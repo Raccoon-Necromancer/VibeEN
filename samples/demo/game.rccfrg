@@ -8,5 +8,10 @@
   "start": { "map": "meadow", "x": 20, "y": 18, "direction": "down" },
   "player": { "sheet": "hero" },
   "font": "assets/fonts/Inter-Regular.ttf",
-  "windowSkin": "assets/system/window.meta.json"
+  "windowSkin": "assets/system/window.meta.json",
+  "sounds": {
+    "cursor": "assets/audio/sounds/cursor.ogg",
+    "ok": "assets/audio/sounds/ok.ogg",
+    "cancel": "assets/audio/sounds/cancel.ogg"
+  }
 }

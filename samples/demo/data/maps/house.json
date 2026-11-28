@@ -1,0 +1,304 @@
+{
+  "format": "rccfrg.map",
+  "version": 2,
+  "id": "house",
+  "name": "str:map.house",
+  "width": 11,
+  "height": 9,
+  "tileset": "field",
+  "music": "assets/audio/music/house.ogg",
+  "layers": [
+    { "name": "ground", "tiles": [
+      23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+      23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
+      23, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23,
+      23, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23,
+      23, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23,
+      23, 22, 22, 22, 28, 28, 28, 22, 22, 22, 23,
+      23, 22, 22, 22, 28, 28, 28, 22, 22, 22, 23,
+      23, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23,
+      23, 23, 23, 23, 23, 24, 23, 23, 23, 23, 23
+    ] },
+    { "name": "decor", "tiles": [
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, 27, 27, -1, -1, -1, -1, -1, -1, -1,
+      -1, 29, -1, -1, -1, -1, -1, -1, -1, 26, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, 26, -1,
+      -1, -1, -1, -1, -1, 25, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, 29, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+    ] }
+  ],
+  "events": [
+    {
+      "id": 1,
+      "name": "Хозяйка",
+      "x": 3,
+      "y": 4,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "villager",
+            "direction": "down"
+          },
+          "movement": {
+            "type": "random",
+            "speed": 2,
+            "frequency": 2
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.hostess",
+              "text": "str:hostess.offer"
+            },
+            {
+              "cmd": "loop",
+              "commands": [
+                {
+                  "cmd": "set-var",
+                  "id": 4,
+                  "op": "+=",
+                  "value": 1
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": 4,
+                      "op": "==",
+                      "value": 4
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "set-var",
+                      "id": 4,
+                      "op": "=",
+                      "value": 1
+                    }
+                  ]
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": 4,
+                      "op": "==",
+                      "value": 1
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.hostess",
+                      "text": "str:hostess.story1"
+                    }
+                  ]
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": 4,
+                      "op": "==",
+                      "value": 2
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.hostess",
+                      "text": "str:hostess.story2"
+                    }
+                  ]
+                },
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": 4,
+                      "op": "==",
+                      "value": 3
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.hostess",
+                      "text": "str:hostess.story3"
+                    }
+                  ]
+                },
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.hostess",
+                  "text": "str:hostess.more"
+                },
+                {
+                  "cmd": "choice",
+                  "options": [
+                    "str:choice.more",
+                    "str:choice.enough"
+                  ],
+                  "cancel": 1,
+                  "branches": [
+                    [],
+                    [
+                      {
+                        "cmd": "break"
+                      }
+                    ]
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.hostess",
+              "text": "str:hostess.bye"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Енотёнок",
+      "x": 8,
+      "y": 6,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "hero",
+            "direction": "left"
+          },
+          "trigger": "event-touch",
+          "movement": {
+            "type": "toward-player",
+            "speed": 3,
+            "frequency": 3
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.kit",
+              "text": "str:kit.caught"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "hero",
+            "direction": "left"
+          },
+          "movement": {
+            "type": "away-from-player",
+            "speed": 4,
+            "frequency": 4
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.kit",
+              "text": "str:kit.run"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A",
+              "value": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Приветствие",
+      "x": 1,
+      "y": 7,
+      "pages": [
+        {
+          "trigger": "autorun",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "move-route",
+              "target": 1,
+              "route": [
+                {
+                  "move": "down"
+                },
+                {
+                  "move": "down"
+                },
+                {
+                  "move": "down"
+                },
+                {
+                  "move": "right"
+                },
+                {
+                  "turn": "toward-player"
+                }
+              ]
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.hostess",
+              "text": "str:hostess.welcome"
+            },
+            {
+              "cmd": "set-switch",
+              "id": 1
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "priority": "below"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Выход",
+      "x": 5,
+      "y": 8,
+      "pages": [
+        {
+          "trigger": "touch",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "call-common",
+              "id": 2
+            },
+            {
+              "cmd": "transfer",
+              "map": "meadow",
+              "x": 31,
+              "y": 21,
+              "direction": "down"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

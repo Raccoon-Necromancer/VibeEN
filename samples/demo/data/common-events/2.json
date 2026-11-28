@@ -1,0 +1,15 @@
+{
+  "format": "rccfrg.common-event",
+  "version": 1,
+  "id": 2,
+  "name": "Скрип двери",
+  "trigger": "none",
+  "commands": [
+    {
+      "cmd": "play-sound",
+      "file": "assets/audio/sounds/ok.ogg",
+      "volume": 80,
+      "pitch": 60
+    }
+  ]
+}

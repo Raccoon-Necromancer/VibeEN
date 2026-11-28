@@ -1,0 +1,20 @@
+{
+  "format": "rccfrg.common-event",
+  "version": 1,
+  "id": 1,
+  "name": "Часы",
+  "trigger": "parallel",
+  "switch": 1,
+  "commands": [
+    {
+      "cmd": "wait",
+      "frames": 60
+    },
+    {
+      "cmd": "set-var",
+      "id": 3,
+      "op": "+=",
+      "value": 1
+    }
+  ]
+}

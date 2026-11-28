@@ -82,6 +82,28 @@ jobs:
             echo "::error::Предупреждения в диалоге демо"
             exit 1
           fi
+      - name: Переход в дом и автозапуск (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Герой идёт к двери дома Соседа, событие «касание» переносит его в дом с затемнением,
+          # там автозапуск: Хозяйка подходит по маршруту и здоровается. Снимок — с её сообщением.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --press "$PRESS" \
+            --steps 560 --screenshot house-${{ matrix.preset }}.png 2>&1 | tee house.log
+          grep -q "Снимок кадра сохранён" house.log
+          grep -q 'Перенос: "meadow" → "house"' house.log
+          if grep -q "\[vulkan\]" house.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game)\]" house.log; then
+            echo "::error::Предупреждения при переходе в дом"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -91,6 +113,8 @@ jobs:
             player.log
             dialog-${{ matrix.preset }}.png
             dialog.log
+            house-${{ matrix.preset }}.png
+            house.log
           if-no-files-found: ignore
 
   windows:

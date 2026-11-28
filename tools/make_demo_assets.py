@@ -12,7 +12,7 @@
 рядом и правятся руками; номера тайлов в карте должны совпадать
 с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
 
-Тайлсет field.png: 8 столбцов × 3 строки по 48 px, поле 1 px по краю (margin) и 2 px между
+Тайлсет field.png: 8 столбцов × 4 строки по 48 px, поле 1 px по краю (margin) и 2 px между
 тайлами (spacing), поля заполнены копией крайних пикселей.
 """
 
@@ -27,7 +27,7 @@ SAMPLE = ROOT / "samples" / "demo"
 
 TILE = 48
 COLUMNS = 8
-ROWS = 3
+ROWS = 4
 MARGIN = 1
 SPACING = 2
 
@@ -38,6 +38,8 @@ FRAME_H = 64
 GRASS_A, GRASS_B, FLOWERS, PATH, BRIDGE, WATER, WATER_2, WATER_3 = range(8)
 STONE_WALL, ROCK, BUSH, STUMP, FENCE_TOP, FENCE_LEFT, FENCE_CORNER, TALL_FLOWERS = range(8, 16)
 TREE_CROWN, TREE_TRUNK = 16, 17
+ROOF, HOUSE_WALL, DOOR, WINDOW_WALL, FLOOR, INNER_WALL = range(18, 24)
+DOORMAT, TABLE, BED, BOOKSHELF, RUG, PLANT = range(24, 30)
 
 TRANSPARENT = (0, 0, 0, 0)
 
@@ -251,6 +253,149 @@ def tree_trunk(rng):
     return tile
 
 
+# --------------------------------------------------------------------------- дом
+
+def planks(base, dark, light, vertical=False):
+    tile = Image.new("RGBA", (TILE, TILE), base)
+    d = ImageDraw.Draw(tile)
+    for i in range(0, TILE, 12):
+        if vertical:
+            d.line([i, 0, i, TILE - 1], fill=dark)
+            d.line([i + 1, 0, i + 1, TILE - 1], fill=light)
+            d.point([(i + 6, (i * 7) % TILE), (i + 5, (i * 13 + 20) % TILE)], fill=dark)
+        else:
+            d.line([0, i, TILE - 1, i], fill=dark)
+            d.line([0, i + 1, TILE - 1, i + 1], fill=light)
+            d.point([((i * 7) % TILE, i + 6), ((i * 13 + 20) % TILE, i + 5)], fill=dark)
+    return tile
+
+
+def roof():
+    tile = Image.new("RGBA", (TILE, TILE), (150, 62, 48, 255))
+    d = ImageDraw.Draw(tile)
+    for row in range(4):
+        y0 = row * 12
+        offset = 0 if row % 2 == 0 else 8
+        for col in range(-1, 4):
+            x0 = col * 16 + offset
+            d.rounded_rectangle([x0 + 1, y0, x0 + 15, y0 + 11], 3, fill=(178, 76, 58, 255))
+            d.line([x0 + 2, y0 + 10, x0 + 14, y0 + 10], fill=(120, 48, 38, 255))
+            d.line([x0 + 3, y0 + 1, x0 + 12, y0 + 1], fill=(206, 104, 82, 255))
+    return tile
+
+
+def house_wall():
+    return planks((196, 160, 112, 255), (150, 116, 76, 255), (220, 188, 140, 255))
+
+
+def door():
+    tile = house_wall()
+    d = ImageDraw.Draw(tile)
+    d.rectangle([9, 4, 38, TILE - 1], fill=(92, 58, 34, 255))
+    d.rectangle([12, 7, 35, TILE - 1], fill=(124, 80, 46, 255))
+    for x in (19, 27):
+        d.line([x, 7, x, TILE - 1], fill=(100, 64, 36, 255))
+    d.ellipse([30, 26, 34, 30], fill=(232, 200, 96, 255))
+    return tile
+
+
+def window_wall():
+    tile = house_wall()
+    d = ImageDraw.Draw(tile)
+    d.rectangle([8, 10, 39, 37], fill=(110, 76, 46, 255))
+    d.rectangle([11, 13, 36, 34], fill=(126, 182, 224, 255))
+    d.polygon([(13, 15), (22, 15), (13, 26)], fill=(196, 228, 248, 255))
+    d.line([23, 13, 23, 34], fill=(110, 76, 46, 255), width=2)
+    d.line([11, 23, 36, 23], fill=(110, 76, 46, 255), width=2)
+    d.rectangle([6, 37, 41, 40], fill=(140, 98, 58, 255))
+    return tile
+
+
+def floor():
+    return planks((168, 120, 76, 255), (128, 88, 54, 255), (190, 142, 94, 255), vertical=True)
+
+
+def inner_wall():
+    tile = Image.new("RGBA", (TILE, TILE), (232, 214, 178, 255))
+    d = ImageDraw.Draw(tile)
+    for y in range(0, 30, 6):
+        d.line([0, y + 3, TILE - 1, y + 3], fill=(222, 202, 166, 255))
+    d.rectangle([0, 30, TILE - 1, TILE - 1], fill=(134, 92, 56, 255))
+    d.line([0, 30, TILE - 1, 30], fill=(96, 64, 38, 255), width=2)
+    for x in range(4, TILE, 12):
+        d.line([x, 33, x, TILE - 3], fill=(112, 76, 46, 255))
+    return tile
+
+
+def doormat():
+    tile = floor()
+    d = ImageDraw.Draw(tile)
+    d.rounded_rectangle([6, 10, 41, 38], 4, fill=(150, 52, 44, 255))
+    d.rounded_rectangle([10, 14, 37, 34], 3, outline=(214, 170, 96, 255), width=2)
+    return tile
+
+
+def table():
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([6, 38, 42, 46], fill=(0, 0, 0, 60))
+    for x in (9, 36):
+        d.rectangle([x, 24, x + 3, 42], fill=(92, 58, 34, 255))
+    d.rounded_rectangle([3, 12, 44, 28], 4, fill=(112, 72, 42, 255))
+    d.rounded_rectangle([3, 10, 44, 24], 4, fill=(156, 104, 62, 255))
+    d.ellipse([18, 8, 30, 16], fill=(240, 236, 226, 255))  # чашка
+    d.ellipse([21, 9, 27, 13], fill=(140, 90, 50, 255))
+    return tile
+
+
+def bed():
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.rounded_rectangle([4, 2, 43, 46], 4, fill=(110, 70, 40, 255))
+    d.rounded_rectangle([7, 6, 40, 43], 3, fill=(244, 240, 230, 255))
+    d.rounded_rectangle([10, 8, 37, 17], 4, fill=(255, 255, 250, 255))
+    d.rectangle([7, 22, 40, 43], fill=(76, 120, 186, 255))
+    d.line([7, 22, 40, 22], fill=(120, 160, 220, 255), width=2)
+    return tile
+
+
+def bookshelf():
+    tile = Image.new("RGBA", (TILE, TILE), (104, 66, 38, 255))
+    d = ImageDraw.Draw(tile)
+    d.rectangle([3, 3, 44, 44], fill=(70, 44, 26, 255))
+    colors = [(176, 64, 56), (64, 110, 170), (214, 178, 70), (90, 150, 90), (150, 90, 160), (220, 220, 210)]
+    for shelf, y in enumerate((4, 18, 32)):
+        x = 5
+        i = shelf
+        while x < 42:
+            w = 4 + (i * 3) % 4
+            h = 10 + (i * 5) % 4
+            d.rectangle([x, y + 13 - h, x + w - 1, y + 12], fill=colors[i % len(colors)] + (255,))
+            x += w + 1
+            i += 1
+        d.rectangle([3, y + 13, 44, y + 14], fill=(104, 66, 38, 255))
+    return tile
+
+
+def rug():
+    tile = Image.new("RGBA", (TILE, TILE), (166, 60, 52, 255))
+    d = ImageDraw.Draw(tile)
+    d.rectangle([0, 0, TILE - 1, TILE - 1], outline=(214, 170, 96, 255), width=1)
+    d.polygon([(24, 8), (40, 24), (24, 40), (8, 24)], outline=(214, 170, 96, 255))
+    d.polygon([(24, 16), (32, 24), (24, 32), (16, 24)], fill=(120, 40, 36, 255))
+    return tile
+
+
+def plant(rng):
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([12, 40, 36, 46], fill=(0, 0, 0, 60))
+    d.polygon([(14, 30), (34, 30), (31, 44), (17, 44)], fill=(176, 96, 60, 255))
+    d.rectangle([13, 28, 35, 31], fill=(200, 118, 76, 255))
+    foliage(tile, rng, [(10, 6, 26, 26), (22, 8, 38, 28), (16, 0, 32, 20)])
+    return tile
+
+
 def make_tileset():
     rng = random.Random(20261128)
     tiles = {
@@ -272,6 +417,18 @@ def make_tileset():
         TALL_FLOWERS: tall_flowers(rng),
         TREE_CROWN: tree_crown(rng),
         TREE_TRUNK: tree_trunk(rng),
+        ROOF: roof(),
+        HOUSE_WALL: house_wall(),
+        DOOR: door(),
+        WINDOW_WALL: window_wall(),
+        FLOOR: floor(),
+        INNER_WALL: inner_wall(),
+        DOORMAT: doormat(),
+        TABLE: table(),
+        BED: bed(),
+        BOOKSHELF: bookshelf(),
+        RUG: rug(),
+        PLANT: plant(rng),
     }
     step = TILE + SPACING
     image = Image.new("RGBA", (MARGIN * 2 + COLUMNS * step - SPACING, MARGIN * 2 + ROWS * step - SPACING), TRANSPARENT)
@@ -547,8 +704,18 @@ def make_map():
         decor[y][x] = [ROCK, BUSH, STUMP, TALL_FLOWERS][placed % 4]
         placed += 1
 
+    # Дом Соседа: крыша в два ряда, стена с окнами и дверью (31, 20). Ставится после украшений,
+    # чтобы их случайная расстановка на остальной поляне не менялась.
+    for y in range(17, 22):
+        for x in range(28, 35):
+            decor[y][x] = -1
+    for x in range(29, 34):
+        decor[18][x] = ROOF
+        decor[19][x] = ROOF
+        decor[20][x] = DOOR if x == 31 else (WINDOW_WALL if x in (29, 33) else HOUSE_WALL)
+
     # Старт героя и жители держатся свободными.
-    for x, y in [(20, 18), (8, 7), (23, 17), (31, 22)]:
+    for x, y in [(20, 18), (8, 7), (23, 17), (31, 22), (26, 8)]:
         decor[y][x] = -1
 
     flat = lambda layer: [tile for row in layer for tile in row]
@@ -560,6 +727,7 @@ def make_map():
         "width": MAP_W,
         "height": MAP_H,
         "tileset": "field",
+        "music": "assets/audio/music/meadow.ogg",
         "layers": [
             {"name": "ground", "tiles": flat(ground)},
             {"name": "decor", "tiles": flat(decor)},
@@ -595,9 +763,14 @@ def var_is(var_id, value, op="=="):
     return {"variable": {"id": var_id, "op": op, "value": value}}
 
 
-# Переменные демо (имена — вместе со схемой БД в M3):
+# Переменные, переключатели и общие события демо (имена — вместе со схемой БД в M3):
 VAR_GARDEN = 1     # ответ Огороднице: 0 — не спрашивала, 1 — помог, 2 — отказался
 VAR_NEIGHBOR = 2   # сколько раз говорили с Соседом
+VAR_WALK = 3       # секунд с первого визита в дом (общее событие «Часы»)
+VAR_STORY = 4      # какую историю Хозяйка рассказывает следующей
+SWITCH_CLOCK = 1   # часы идут: включает Хозяйка при первой встрече
+COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду VAR_WALK += 1
+COMMON_DOOR = 2    # общее событие без триггера: скрип двери
 
 
 def make_events():
@@ -644,7 +817,23 @@ def make_events():
                            "then": [text("str:neighbor.refused", "str:npc.neighbor")],
                            "else": [text("str:neighbor.not_helped", "str:npc.neighbor")]}]},
                 text("str:neighbor.count", "str:npc.neighbor"),
+                text("str:neighbor.house", "str:npc.neighbor"),
             ]},
+        ]},
+        # Дверь дома Соседа: наступил — скрип (общее событие) и перенос в дом с затемнением.
+        {"id": 5, "name": "Дверь", "x": 31, "y": 20, "pages": [
+            {"trigger": "touch", "priority": "below", "commands": [
+                {"cmd": "call-common", "id": COMMON_DOOR},
+                {"cmd": "transfer", "map": "house", "x": 5, "y": 7, "direction": "up"},
+            ]},
+        ]},
+        # Рыбак ходит по мосту туда и обратно (маршрут страницы, повторяется).
+        {"id": 6, "name": "Рыбак", "x": 26, "y": 8, "pages": [
+            {"graphic": villager("right"),
+             "movement": {"type": "route", "speed": 2, "route":
+                          [{"move": "right"}] * 6 + [{"turn": "down"}, {"wait": 90}] +
+                          [{"move": "left"}] * 6 + [{"turn": "down"}, {"wait": 90}]},
+             "commands": [text("str:fisher.hello", "str:npc.fisher")]},
         ]},
         # Невидимое событие на перекрёстке: срабатывает, когда герой наступает на клетку, один раз.
         {"id": 4, "name": "Перекрёсток", "x": 20, "y": 16, "pages": [
@@ -659,11 +848,114 @@ def make_events():
     ]
 
 
+def make_house_map():
+    """Дом Соседа: 11×9, стены по краю, коврик у выхода в нижней стене."""
+    w, h = 11, 9
+    ground = [[FLOOR] * w for _ in range(h)]
+    decor = [[-1] * w for _ in range(h)]
+    for x in range(w):
+        ground[0][x] = INNER_WALL
+        ground[1][x] = INNER_WALL
+        ground[h - 1][x] = INNER_WALL
+    for y in range(h):
+        ground[y][0] = INNER_WALL
+        ground[y][w - 1] = INNER_WALL
+    ground[h - 1][5] = DOORMAT
+    for y in (5, 6):
+        for x in (4, 5, 6):
+            ground[y][x] = RUG
+    decor[1][2] = BOOKSHELF
+    decor[1][3] = BOOKSHELF
+    decor[2][9] = BED
+    decor[3][9] = BED
+    decor[4][5] = TABLE
+    decor[2][1] = PLANT
+    decor[7][9] = PLANT
+
+    flat = lambda layer: [tile for row in layer for tile in row]
+    hostess = "str:npc.hostess"
+    story = lambda n: {"cmd": "if", "cond": var_is(VAR_STORY, n), "then": [text(f"str:hostess.story{n}", hostess)]}
+    return {
+        "format": "rccfrg.map",
+        "version": 2,
+        "id": "house",
+        "name": "str:map.house",
+        "width": w,
+        "height": h,
+        "tileset": "field",
+        "music": "assets/audio/music/house.ogg",
+        "layers": [
+            {"name": "ground", "tiles": flat(ground)},
+            {"name": "decor", "tiles": flat(decor)},
+        ],
+        "events": [
+            # Хозяйка: рассказывает истории по кругу, пока не надоест (loop + choice + break).
+            {"id": 1, "name": "Хозяйка", "x": 3, "y": 4, "pages": [
+                {"graphic": {"sheet": "villager", "direction": "down"},
+                 "movement": {"type": "random", "speed": 2, "frequency": 2},
+                 "commands": [
+                     text("str:hostess.offer", hostess),
+                     {"cmd": "loop", "commands": [
+                         set_var(VAR_STORY, 1, "+="),
+                         {"cmd": "if", "cond": var_is(VAR_STORY, 4), "then": [set_var(VAR_STORY, 1)]},
+                         story(1), story(2), story(3),
+                         text("str:hostess.more", hostess),
+                         choice(["str:choice.more", "str:choice.enough"],
+                                [[], [{"cmd": "break"}]], cancel=1),
+                     ]},
+                     text("str:hostess.bye", hostess),
+                 ]},
+            ]},
+            # Енотёнок бежит к герою и «ловит» его (event-touch), потом убегает — и так по кругу.
+            {"id": 2, "name": "Енотёнок", "x": 8, "y": 6, "pages": [
+                {"graphic": {"sheet": "hero", "direction": "left"}, "trigger": "event-touch",
+                 "movement": {"type": "toward-player", "speed": 3, "frequency": 3},
+                 "commands": [text("str:kit.caught", "str:npc.kit"), {"cmd": "self-switch", "id": "A"}]},
+                {"conditions": {"selfSwitch": "A"}, "graphic": {"sheet": "hero", "direction": "left"},
+                 "movement": {"type": "away-from-player", "speed": 4, "frequency": 4},
+                 "commands": [text("str:kit.run", "str:npc.kit"),
+                              {"cmd": "self-switch", "id": "A", "value": False}]},
+            ]},
+            # Первый визит: автозапуск — приветствие, Хозяйка подходит к гостю (маршрут), часы идут.
+            {"id": 3, "name": "Приветствие", "x": 1, "y": 7, "pages": [
+                {"trigger": "autorun", "priority": "below", "commands": [
+                    {"cmd": "move-route", "target": 1, "route": [{"move": "down"}, {"move": "down"}, {"move": "down"},
+                                                                {"move": "right"}, {"turn": "toward-player"}]},
+                    text("str:hostess.welcome", hostess),
+                    {"cmd": "set-switch", "id": SWITCH_CLOCK},
+                    {"cmd": "self-switch", "id": "A"},
+                ]},
+                {"conditions": {"selfSwitch": "A"}, "priority": "below"},
+            ]},
+            # Выход: коврик в нижней стене.
+            {"id": 4, "name": "Выход", "x": 5, "y": h - 1, "pages": [
+                {"trigger": "touch", "priority": "below", "commands": [
+                    {"cmd": "call-common", "id": COMMON_DOOR},
+                    {"cmd": "transfer", "map": "meadow", "x": 31, "y": 21, "direction": "down"},
+                ]},
+            ]},
+        ],
+    }
+
+
+def make_common_events():
+    return {
+        COMMON_CLOCK: {"format": "rccfrg.common-event", "version": 1, "id": COMMON_CLOCK, "name": "Часы",
+                       "trigger": "parallel", "switch": SWITCH_CLOCK,
+                       "commands": [{"cmd": "wait", "frames": 60}, set_var(VAR_WALK, 1, "+=")]},
+        COMMON_DOOR: {"format": "rccfrg.common-event", "version": 1, "id": COMMON_DOOR, "name": "Скрип двери",
+                      "trigger": "none",
+                      "commands": [{"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 80,
+                                    "pitch": 60}]},
+    }
+
+
 def write_map(path, data):
     """JSON со строкой карты на строку файла — чтобы диффы в git были читаемыми."""
     lines = ["{"]
-    for key in ("format", "version", "id", "name", "width", "height", "tileset"):
-        lines.append(f'  "{key}": {json.dumps(data[key], ensure_ascii=False)},')
+    for key in ("format", "version", "id", "name", "width", "height", "tileset", "music"):
+        if key in data:
+            lines.append(f'  "{key}": {json.dumps(data[key], ensure_ascii=False)},')
     lines.append('  "layers": [')
     for li, layer in enumerate(data["layers"]):
         lines.append(f'    {{ "name": "{layer["name"]}", "tiles": [')
@@ -788,6 +1080,21 @@ def main():
     map_path.parent.mkdir(parents=True, exist_ok=True)
     write_map(map_path, make_map())
     outputs.append(map_path)
+    house_path = SAMPLE / "data" / "maps" / "house.json"
+    write_map(house_path, make_house_map())
+    outputs.append(house_path)
+
+    common_dir = SAMPLE / "data" / "common-events"
+    common_dir.mkdir(parents=True, exist_ok=True)
+    common = make_common_events()
+    for event_id, event in common.items():
+        path = common_dir / f"{event_id}.json"
+        path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        outputs.append(path)
+    index_path = common_dir / "index.json"
+    index = {"format": "rccfrg.common-events", "version": 1, "events": sorted(common)}
+    index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    outputs.append(index_path)
 
     for path in outputs:
         print(path.relative_to(ROOT))
