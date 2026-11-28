@@ -41,6 +41,34 @@ scene::Entity MapWorld::spawnCharacter(const CharacterSpawn& spawn) {
     return entity;
 }
 
+void MapWorld::reconfigureCharacter(scene::Entity entity, const CharacterSheet* sheet, data::EventPriority priority,
+                                    bool through) {
+    if (!m_registry.valid(entity) || !m_registry.all_of<CharacterGraphic, Body, scene::GridPosition>(entity)) {
+        return;
+    }
+    CharacterGraphic& graphic = m_registry.get<CharacterGraphic>(entity);
+    if (graphic.sheet != sheet) {
+        graphic.sheet = sheet;
+        graphic.clip = {};
+        if (sheet != nullptr) {
+            graphic.clip.play(sheet->def.clip("idle"));
+        }
+    }
+    graphic.priority = priority;
+
+    // Твёрдость тела задаётся при создании: тело пересоздаётся в той же клетке.
+    Body& body = m_registry.get<Body>(entity);
+    const auto& grid = m_registry.get<scene::GridPosition>(entity);
+    physics::BodyDesc desc;
+    desc.cell = {grid.x, grid.y};
+    desc.solid = priority == data::EventPriority::Same;
+    desc.through = through;
+    if (body.id != physics::kNoBody) {
+        m_collision.removeBody(body.id);
+    }
+    body.id = m_collision.addBody(desc);
+}
+
 void MapWorld::beginStep() {
     m_registry.view<scene::Motion>().each([](scene::Motion& motion) { motion.beginStep(); });
 }

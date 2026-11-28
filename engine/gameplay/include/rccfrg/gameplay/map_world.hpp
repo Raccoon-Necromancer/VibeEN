@@ -103,6 +103,10 @@ public:
     [[nodiscard]] const physics::CollisionWorld& collision() const noexcept { return m_collision; }
 
     scene::Entity spawnCharacter(const CharacterSpawn& spawn);
+    // Сменить графику, приоритет и «сквозь» персонажа (смена страницы события). sheet == nullptr —
+    // персонаж невидим. Тело пересоздаётся в той же клетке: «на уровне персонажей» — твёрдое.
+    void reconfigureCharacter(scene::Entity entity, const CharacterSheet* sheet, data::EventPriority priority,
+                              bool through);
 
     // Начало логического шага: запомнить положения для интерполяции.
     void beginStep();

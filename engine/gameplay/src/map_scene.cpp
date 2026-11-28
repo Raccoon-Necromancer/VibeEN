@@ -24,7 +24,7 @@ RectF toRect(const anim::FrameRect& rect) {
 } // namespace
 
 data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& game, ResourceCache& resources,
-                                                            input::Input& input, const Start& start,
+                                                            input::Input& input, GameState& state, const Start& start,
                                                             render::TextRenderer* text) {
     using Result = data::LoadResult<std::unique_ptr<MapScene>>;
 
@@ -53,21 +53,23 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& gam
                                ") за пределами карты \"" + start.mapId + "\"");
     }
 
-    auto world = std::make_unique<MapWorld>(std::move(*map.value), tileset);
-
-    for (const data::MapEventDef& event : world->map().events) {
-        const data::EventPage& page = event.pages.front();
-        const CharacterSheet* sheet = nullptr;
-        if (!page.graphic.sheet.empty()) {
-            auto loaded = resources.characterSheet(page.graphic.sheet);
+    // Листы персонажей всех страниц грузятся сразу: смена страницы не обращается к диску.
+    std::map<std::string, const CharacterSheet*, std::less<>> sheets;
+    for (const data::MapEventDef& event : map.value->events) {
+        for (const data::EventPage& page : event.pages) {
+            const std::string& name = page.graphic.sheet;
+            if (name.empty() || sheets.contains(name)) {
+                continue;
+            }
+            auto loaded = resources.characterSheet(name);
             if (!loaded) {
                 return Result::failure(loaded.error);
             }
-            sheet = *loaded.value;
+            sheets.emplace(name, *loaded.value);
         }
-        world->spawnCharacter({event.x, event.y, page.graphic.direction, sheet, page.priority, page.through,
-                               static_cast<std::uint32_t>(event.id)});
     }
+
+    auto world = std::make_unique<MapWorld>(std::move(*map.value), tileset);
 
     auto playerSheet = resources.characterSheet(game.project.playerSheet);
     if (!playerSheet) {
@@ -79,21 +81,35 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& gam
 
     std::string mapName = game.text(world->map().name);
     auto scene = std::unique_ptr<MapScene>(
-        new MapScene(input, std::move(world), *tilesetTexture.value, std::move(mapName)));
+        new MapScene(input, state, std::move(world), *tilesetTexture.value, std::move(mapName)));
+    scene->m_sheets = std::move(sheets);
+
+    // События появляются без страницы, затем получают активную по состоянию игры.
+    MapWorld& sceneWorld = *scene->m_world;
+    for (const data::MapEventDef& event : sceneWorld.map().events) {
+        EventSlot slot;
+        slot.entity = sceneWorld.spawnCharacter({event.x, event.y, Direction::Down, nullptr, data::EventPriority::Below,
+                                                 true, static_cast<std::uint32_t>(event.id)});
+        scene->m_events.push_back(slot);
+    }
+    scene->refreshPages(true);
+
     // ID 0 — герой: у событий карты ID начинаются с 1.
-    scene->m_player = scene->m_world->spawnCharacter(
+    scene->m_player = sceneWorld.spawnCharacter(
         {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
-    scene->m_world->registry().emplace<PlayerTag>(scene->m_player);
+    sceneWorld.registry().emplace<PlayerTag>(scene->m_player);
     scene->buildTileLayers(resources.renderer());
     scene->m_text = text;
 
-    RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", scene->m_world->map().id.c_str(),
-                    scene->m_world->map().width, scene->m_world->map().height, scene->m_world->map().events.size());
+    RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", sceneWorld.map().id.c_str(), sceneWorld.map().width,
+                    sceneWorld.map().height, sceneWorld.map().events.size());
     return Result::success(std::move(scene));
 }
 
-MapScene::MapScene(input::Input& input, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName)
-    : m_input(input), m_world(std::move(world)), m_tilesetTexture(tileset), m_mapName(std::move(mapName)) {}
+MapScene::MapScene(input::Input& input, GameState& state, std::unique_ptr<MapWorld> world, render::Texture tileset,
+                   std::string mapName)
+    : m_input(input), m_state(state), m_world(std::move(world)), m_tilesetTexture(tileset),
+      m_mapName(std::move(mapName)), m_interpreter(state, m_messages) {}
 
 std::string MapScene::statusText() const {
     const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
@@ -133,20 +149,219 @@ bool MapScene::screenToWorld(float pixelX, float pixelY, float& worldX, float& w
 }
 
 void MapScene::update() {
-    if (m_input.isTriggered(input::Action::Cancel)) {
+    // Событие, которое шло в начале шага, забирает ввод на весь шаг: кнопка, закрывшая последнее
+    // сообщение, не должна тут же начать разговор заново.
+    const bool busy = m_interpreter.running();
+    if (!busy && m_input.isTriggered(input::Action::Cancel)) {
         m_showSafeArea = !m_showSafeArea;
     }
 
     m_world->beginStep();
+    const bool playerWasMoving = m_world->isMoving(m_player);
     m_world->advanceMovement();
-    // Новый шаг начинается в том же логическом шаге, в котором закончился предыдущий:
-    // при удержании направления герой идёт без остановок на каждой клетке.
-    if (!m_world->isMoving(m_player)) {
-        if (const std::optional<StepIntent> intent = playerIntent()) {
-            m_world->tryStep(m_player, *intent, m_input.isPressed(input::Action::Dash));
-        }
+
+    if (m_messageView != nullptr) {
+        m_messageView->update(m_messages);
+    } else if (m_messages.isOpen()) {
+        m_messages.answer(m_messages.request().hasChoices() ? 0 : -1);
+    }
+    m_interpreter.update();
+    if (m_runningEvent && !m_interpreter.running()) {
+        finishEvent();
+    }
+    refreshPages(false);
+
+    if (busy) {
+        m_pointerBlocked = m_pointerBlocked || m_input.pointer().pressed;
+    } else {
+        controlPlayer(playerWasMoving && !m_world->isMoving(m_player));
     }
     m_world->updateAnimations();
+}
+
+void MapScene::controlPlayer(bool finishedStep) {
+    if (m_pointerBlocked && !m_input.pointer().pressed) {
+        m_pointerBlocked = false;
+    }
+    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+    const physics::Cell here{grid.x, grid.y};
+
+    // Наступил на событие «ниже» или «выше персонажей» с триггером «касание».
+    if (finishedStep) {
+        if (const auto index = findEvent(here, false, {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
+            startEvent(*index, false);
+            return;
+        }
+    }
+    if (m_world->isMoving(m_player)) {
+        return;
+    }
+
+    if (m_input.isTriggered(input::Action::Ok)) {
+        // Сначала тот, кто стоит перед героем, затем событие под ногами.
+        const physics::Cell front = physics::neighbor(here, grid.direction);
+        if (const auto index = findEvent(front, true, {data::EventTrigger::Action})) {
+            startEvent(*index, true);
+            return;
+        }
+        if (const auto index = findEvent(here, false, {data::EventTrigger::Action})) {
+            startEvent(*index, false);
+            return;
+        }
+    }
+    if (handleTap()) {
+        return;
+    }
+
+    if (const std::optional<StepIntent> intent = playerIntent()) {
+        if (!m_world->tryStep(m_player, *intent, m_input.isPressed(input::Action::Dash))) {
+            // Упёрся в жителя с триггером «касание».
+            const auto& turned = m_world->registry().get<scene::GridPosition>(m_player);
+            const physics::Cell front = physics::neighbor(here, turned.direction);
+            if (const auto index =
+                    findEvent(front, true, {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
+                startEvent(*index, false);
+            }
+        }
+    }
+}
+
+bool MapScene::handleTap() {
+    const input::PointerState& pointer = m_input.pointer();
+    float worldX = 0.0f;
+    float worldY = 0.0f;
+    if (!pointer.triggered || m_pointerBlocked || !screenToWorld(pointer.x, pointer.y, worldX, worldY)) {
+        return false;
+    }
+    const auto tile = static_cast<float>(m_world->tileSize());
+    const physics::Cell cell{static_cast<int>(std::floor(worldX / tile)), static_cast<int>(std::floor(worldY / tile))};
+    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+    const int dx = cell.x - grid.x;
+    const int dy = cell.y - grid.y;
+    if (std::abs(dx) + std::abs(dy) != 1) {
+        return false;
+    }
+    const auto index = findEvent(cell, true, {data::EventTrigger::Action});
+    if (!index) {
+        return false;
+    }
+    // Тап по соседу = повернуться к нему и нажать «действие».
+    m_world->registry().get<scene::GridPosition>(m_player).direction =
+        dx < 0 ? Direction::Left : dx > 0 ? Direction::Right : dy < 0 ? Direction::Up : Direction::Down;
+    m_pointerBlocked = true;
+    startEvent(*index, true);
+    return true;
+}
+
+const data::EventPage* MapScene::activePageOf(std::size_t index) const {
+    const int page = m_events[index].page;
+    return page < 0 ? nullptr : &m_world->map().events[index].pages[static_cast<std::size_t>(page)];
+}
+
+std::optional<std::size_t> MapScene::findEvent(physics::Cell cell, bool same,
+                                               std::initializer_list<data::EventTrigger> triggers) const {
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const data::EventPage* page = activePageOf(i);
+        if (page == nullptr || (page->priority == data::EventPriority::Same) != same) {
+            continue;
+        }
+        if (std::find(triggers.begin(), triggers.end(), page->trigger) == triggers.end()) {
+            continue;
+        }
+        const auto& grid = m_world->registry().get<scene::GridPosition>(m_events[i].entity);
+        if (grid.x == cell.x && grid.y == cell.y) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void MapScene::startEvent(std::size_t index, bool faceHero) {
+    const data::EventPage* page = activePageOf(index);
+    if (page == nullptr || page->commands.empty()) {
+        return;
+    }
+    EventSlot& slot = m_events[index];
+    if (faceHero) {
+        // Житель поворачивается к герою, после разговора — обратно.
+        auto& grid = m_world->registry().get<scene::GridPosition>(slot.entity);
+        const Direction heroFacing = m_world->registry().get<scene::GridPosition>(m_player).direction;
+        slot.prelockDirection = grid.direction;
+        grid.direction = data::opposite(heroFacing);
+    }
+    const data::MapEventDef& event = m_world->map().events[index];
+    m_interpreter.start(page->commands, m_world->map().id, event.id);
+    m_runningEvent = index;
+}
+
+void MapScene::finishEvent() {
+    if (!m_runningEvent) {
+        return;
+    }
+    EventSlot& slot = m_events[*m_runningEvent];
+    if (slot.prelockDirection) {
+        m_world->registry().get<scene::GridPosition>(slot.entity).direction = *slot.prelockDirection;
+        slot.prelockDirection.reset();
+    }
+    m_runningEvent.reset();
+}
+
+void MapScene::refreshPages(bool force) {
+    if (!force && m_state.revision() == m_seenRevision) {
+        return;
+    }
+    m_seenRevision = m_state.revision();
+    const data::MapDef& map = m_world->map();
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const int page = activePage(map.events[i], m_state, map.id);
+        if (force || page != m_events[i].page) {
+            applyPage(i, page);
+        }
+    }
+}
+
+void MapScene::applyPage(std::size_t index, int page) {
+    EventSlot& slot = m_events[index];
+    const data::EventPage* previous = activePageOf(index);
+    slot.page = page;
+    const data::EventPage* current = activePageOf(index);
+    if (current == nullptr) {
+        // Ни одна страница не подходит: события на карте как будто нет.
+        m_world->reconfigureCharacter(slot.entity, nullptr, data::EventPriority::Below, true);
+        return;
+    }
+    const CharacterSheet* sheet = nullptr;
+    if (!current->graphic.sheet.empty()) {
+        const auto found = m_sheets.find(current->graphic.sheet);
+        sheet = found == m_sheets.end() ? nullptr : found->second;
+    }
+    m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through);
+    // Направление меняется, только если у новой страницы оно другое: житель, у которого
+    // посреди разговора сменилась страница, продолжает смотреть на героя.
+    if (previous == nullptr || previous->graphic.direction != current->graphic.direction) {
+        m_world->registry().get<scene::GridPosition>(slot.entity).direction = current->graphic.direction;
+        slot.prelockDirection.reset();
+    }
+}
+
+scene::Entity MapScene::eventEntity(int eventId) const noexcept {
+    const auto& events = m_world->map().events;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        if (events[i].id == eventId) {
+            return m_events[i].entity;
+        }
+    }
+    return scene::kNoEntity;
+}
+
+int MapScene::eventPage(int eventId) const noexcept {
+    const auto& events = m_world->map().events;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        if (events[i].id == eventId) {
+            return m_events[i].page;
+        }
+    }
+    return -1;
 }
 
 void MapScene::draw(render::Renderer& renderer, double alpha) {
@@ -174,6 +389,7 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     m_haveView = true;
     m_lastViewport = viewport;
     m_lastCamera = camera;
+    m_lastAlpha = alpha;
 
     renderer.beginUi();
     drawUi(renderer);
@@ -263,6 +479,9 @@ void MapScene::drawUi(render::Renderer& renderer) {
         drawSafeArea(renderer);
     }
     drawMapBanner(renderer);
+    if (m_messageView != nullptr) {
+        m_messageView->draw(renderer, m_messages, m_lastAlpha);
+    }
     if (m_showSafeArea) {
         drawDebugPanel(renderer);
     }

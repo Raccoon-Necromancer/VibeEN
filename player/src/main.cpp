@@ -20,6 +20,7 @@
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -194,8 +195,10 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Состояние игры (переключатели, переменные) живёт дольше карт.
+    gameplay::GameState gameState;
     auto mapScene =
-        gameplay::MapScene::create(*game.value, resources, input,
+        gameplay::MapScene::create(*game.value, resources, input, gameState,
                                    {project.startMap, project.startX, project.startY, project.startDirection},
                                    text.get());
     if (!mapScene) {
