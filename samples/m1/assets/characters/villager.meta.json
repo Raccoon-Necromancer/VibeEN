@@ -1,0 +1,11 @@
+{
+  "format": "rccfrg.character",
+  "version": 1,
+  "frame": { "width": 48, "height": 64 },
+  "anchor": { "x": 24, "y": 60 },
+  "directions": ["down", "left", "right", "up"],
+  "clips": {
+    "idle": { "frames": [0], "loop": true },
+    "walk": { "frames": [1, 2, 3, 0], "frameTime": 6, "loop": true, "events": { "0": "footstep", "2": "footstep" } }
+  }
+}

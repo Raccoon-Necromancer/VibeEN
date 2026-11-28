@@ -1,0 +1,29 @@
+{
+  "format": "rccfrg.tilesets",
+  "version": 1,
+  "tilesets": [
+    {
+      "id": "field",
+      "name": "str:tileset.field",
+      "image": "assets/tilesets/field.png",
+      "tileSize": 48,
+      "columns": 8,
+      "rows": 3,
+      "margin": 1,
+      "spacing": 2,
+      "tiles": {
+        "4": { "terrainTag": 2 },
+        "5": { "passage": "blocked", "terrainTag": 1, "animation": { "frames": 3, "frameTime": 20 } },
+        "8": { "passage": "blocked" },
+        "9": { "passage": "blocked" },
+        "10": { "passage": "blocked" },
+        "11": { "passage": "blocked" },
+        "12": { "blockedSides": ["up"] },
+        "13": { "blockedSides": ["left"] },
+        "14": { "blockedSides": ["up", "left"] },
+        "16": { "passage": "above" },
+        "17": { "passage": "blocked" }
+      }
+    }
+  ]
+}

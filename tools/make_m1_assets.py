@@ -1,0 +1,623 @@
+#!/usr/bin/env python3
+"""Генератор демо-проекта этапа M1: тайлсет, листы персонажей и карта «Луговая поляна».
+
+Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
+поэтому её можно свободно менять и пересоздавать:
+
+    python3 tools/make_m1_assets.py
+
+Скрипт пишет в samples/m1/ изображения и данные карты. Файлы проекта, тайлсетов, строк
+и метаданные листов лежат рядом и правятся руками; номера тайлов в карте должны совпадать
+с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
+
+Тайлсет field.png: 8 столбцов × 3 строки по 48 px, поле 1 px по краю (margin) и 2 px между
+тайлами (spacing), поля заполнены копией крайних пикселей.
+"""
+
+import json
+import pathlib
+import random
+
+from PIL import Image, ImageDraw, ImageOps
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SAMPLE = ROOT / "samples" / "m1"
+
+TILE = 48
+COLUMNS = 8
+ROWS = 3
+MARGIN = 1
+SPACING = 2
+
+FRAME_W = 48
+FRAME_H = 64
+
+# Раскладка тайлсета (номер тайла → что это).
+GRASS_A, GRASS_B, FLOWERS, PATH, BRIDGE, WATER, WATER_2, WATER_3 = range(8)
+STONE_WALL, ROCK, BUSH, STUMP, FENCE_TOP, FENCE_LEFT, FENCE_CORNER, TALL_FLOWERS = range(8, 16)
+TREE_CROWN, TREE_TRUNK = 16, 17
+
+TRANSPARENT = (0, 0, 0, 0)
+
+
+# --------------------------------------------------------------------------- тайлы
+
+def noise_tile(rng, base, dark, light, density=0.12):
+    tile = Image.new("RGBA", (TILE, TILE), base)
+    px = tile.load()
+    for y in range(TILE):
+        for x in range(TILE):
+            r = rng.random()
+            if r < density / 2:
+                px[x, y] = dark
+            elif r < density:
+                px[x, y] = light
+    return tile
+
+
+def grass(rng, base):
+    tile = noise_tile(rng, base, (72, 132, 60, 255), (124, 190, 98, 255))
+    d = ImageDraw.Draw(tile)
+    for _ in range(6):  # пучки травы
+        x = rng.randrange(2, TILE - 4)
+        y = rng.randrange(4, TILE - 2)
+        d.line([x, y, x - 1, y - 3], fill=(60, 116, 52, 255))
+        d.line([x + 2, y, x + 3, y - 3], fill=(60, 116, 52, 255))
+    return tile
+
+
+def sprinkle_flowers(rng, tile, count):
+    d = ImageDraw.Draw(tile)
+    colors = [(250, 250, 240, 255), (250, 214, 80, 255), (240, 128, 160, 255), (170, 150, 250, 255)]
+    for i in range(count):
+        color = colors[i % len(colors)]
+        x = rng.randrange(4, TILE - 6)
+        y = rng.randrange(4, TILE - 6)
+        d.rectangle([x - 1, y, x + 1, y], fill=color)
+        d.rectangle([x, y - 1, x, y + 1], fill=color)
+        d.point([x, y], fill=(240, 180, 40, 255))
+    return tile
+
+
+def path(rng):
+    tile = noise_tile(rng, (186, 146, 98, 255), (160, 120, 76, 255), (208, 172, 122, 255), 0.18)
+    d = ImageDraw.Draw(tile)
+    for _ in range(5):
+        x = rng.randrange(3, TILE - 5)
+        y = rng.randrange(3, TILE - 5)
+        d.rectangle([x, y, x + 2, y + 1], fill=(138, 108, 76, 255))
+    return tile
+
+
+def water(frame):
+    tile = Image.new("RGBA", (TILE, TILE), (58, 120, 196, 255))
+    d = ImageDraw.Draw(tile)
+    # Волны сдвигаются от кадра к кадру; период — ровно тайл, поэтому соседние тайлы стыкуются.
+    for row in range(4):
+        y = 5 + row * 12
+        offset = (frame * 8 + row * 13) % TILE
+        for x0 in range(-TILE, TILE, 24):
+            x = x0 + offset
+            d.line([x, y, x + 6, y], fill=(120, 180, 236, 255))
+            d.line([x + 6, y + 1, x + 10, y + 1], fill=(88, 150, 220, 255))
+    for i in range(3):  # блики
+        x = (7 + i * 17 + frame * 5) % (TILE - 2)
+        y = (9 + i * 14) % (TILE - 2)
+        d.point([x, y], fill=(220, 240, 255, 255))
+    return tile
+
+
+def bridge():
+    tile = Image.new("RGBA", (TILE, TILE), (58, 120, 196, 255))
+    d = ImageDraw.Draw(tile)
+    d.rectangle([0, 6, TILE - 1, TILE - 7], fill=(150, 104, 62, 255))
+    for x in range(0, TILE, 8):  # доски поперёк
+        d.line([x, 6, x, TILE - 7], fill=(110, 74, 42, 255))
+        d.line([x + 1, 7, x + 1, TILE - 8], fill=(178, 132, 84, 255))
+    for y in (4, TILE - 6):  # перила
+        d.rectangle([0, y, TILE - 1, y + 2], fill=(92, 60, 34, 255))
+        d.line([0, y, TILE - 1, y], fill=(140, 98, 58, 255))
+    return tile
+
+
+def stone_wall():
+    tile = Image.new("RGBA", (TILE, TILE), (92, 94, 108, 255))
+    d = ImageDraw.Draw(tile)
+    brick_h = 12
+    for row in range(TILE // brick_h):
+        y0 = row * brick_h
+        offset = 0 if row % 2 == 0 else 12
+        for col in range(-1, 3):
+            x0 = col * 24 + offset
+            d.rectangle([x0 + 1, y0 + 1, x0 + 22, y0 + brick_h - 2], fill=(126, 128, 142, 255))
+            d.line([x0 + 1, y0 + 1, x0 + 22, y0 + 1], fill=(156, 158, 172, 255))
+            d.line([x0 + 1, y0 + brick_h - 2, x0 + 22, y0 + brick_h - 2], fill=(104, 106, 120, 255))
+    return tile
+
+
+def rock():
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([6, 38, 42, 46], fill=(0, 0, 0, 70))
+    d.polygon([(8, 40), (10, 22), (20, 12), (32, 13), (40, 24), (41, 40)], fill=(56, 58, 70, 255))
+    d.polygon([(10, 39), (12, 23), (21, 14), (31, 15), (38, 25), (39, 39)], fill=(132, 134, 146, 255))
+    d.polygon([(13, 24), (21, 16), (29, 17), (24, 25)], fill=(176, 178, 190, 255))
+    d.line([(24, 26), (31, 34)], fill=(96, 98, 110, 255), width=2)
+    return tile
+
+
+def bush(rng):
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([5, 36, 43, 46], fill=(0, 0, 0, 70))
+    for box, color in [([4, 14, 30, 42], (34, 96, 44, 255)), ([18, 10, 44, 42], (34, 96, 44, 255)),
+                       ([6, 16, 28, 40], (66, 146, 62, 255)), ([20, 12, 42, 40], (66, 146, 62, 255)),
+                       ([12, 6, 36, 34], (34, 96, 44, 255)), ([14, 8, 34, 32], (90, 172, 76, 255))]:
+        d.ellipse(box, fill=color)
+    for _ in range(14):
+        x = rng.randrange(10, 38)
+        y = rng.randrange(10, 36)
+        d.point([x, y], fill=(150, 210, 110, 255))
+    for x, y in [(14, 22), (30, 18), (24, 30)]:  # ягоды
+        d.rectangle([x, y, x + 2, y + 2], fill=(214, 60, 70, 255))
+    return tile
+
+
+def stump():
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([8, 36, 40, 46], fill=(0, 0, 0, 70))
+    d.rectangle([12, 22, 36, 40], fill=(110, 72, 40, 255))
+    d.ellipse([12, 34, 36, 44], fill=(110, 72, 40, 255))
+    for x in (16, 22, 29):
+        d.line([x, 26, x, 40], fill=(84, 54, 30, 255))
+    d.ellipse([11, 16, 37, 28], fill=(84, 54, 30, 255))
+    d.ellipse([13, 17, 35, 27], fill=(214, 172, 112, 255))
+    d.ellipse([18, 19, 30, 25], outline=(176, 132, 82, 255))
+    return tile
+
+
+def fence(top, left):
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    wood, dark, light = (168, 118, 70, 255), (96, 64, 36, 255), (206, 160, 104, 255)
+    if top:  # забор по верхнему краю клетки: стоящий в клетке персонаж оказывается перед ним
+        for y in (4, 12):
+            d.rectangle([0, y, TILE - 1, y + 3], fill=dark)
+            d.rectangle([0, y, TILE - 1, y + 2], fill=wood)
+            d.line([0, y, TILE - 1, y], fill=light)
+        for x in (4, 28):
+            d.rectangle([x, 0, x + 6, 20], fill=dark)
+            d.rectangle([x + 1, 0, x + 5, 19], fill=wood)
+            d.line([x + 1, 0, x + 1, 19], fill=light)
+    if left:
+        for x in (2, 8):
+            d.rectangle([x, 0, x + 3, TILE - 1], fill=dark)
+            d.rectangle([x, 0, x + 2, TILE - 1], fill=wood)
+        for y in (6, 30):
+            d.rectangle([0, y, 12, y + 8], fill=dark)
+            d.rectangle([1, y + 1, 11, y + 6], fill=wood)
+            d.line([1, y + 1, 11, y + 1], fill=light)
+    return tile
+
+
+def tall_flowers(rng):
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    for i in range(9):
+        x = 6 + i * 4 + rng.randrange(-1, 2)
+        top = rng.randrange(14, 26)
+        d.line([x, 44, x, top], fill=(54, 120, 50, 255))
+        d.line([x, 36, x - 3, 32], fill=(54, 120, 50, 255))
+        color = [(250, 214, 80, 255), (240, 128, 160, 255), (250, 250, 240, 255)][i % 3]
+        d.ellipse([x - 3, top - 3, x + 3, top + 3], fill=color)
+        d.point([x, top], fill=(200, 130, 40, 255))
+    return tile
+
+
+def foliage(img, rng, boxes):
+    d = ImageDraw.Draw(img)
+    dark, mid, light = (30, 88, 46, 255), (52, 128, 58, 255), (86, 166, 76, 255)
+    for box in boxes:
+        d.ellipse(box, fill=dark)
+    for x0, y0, x1, y1 in boxes:
+        d.ellipse([x0 + 2, y0 + 1, x1 - 2, y1 - 3], fill=mid)
+    for x0, y0, x1, y1 in boxes:
+        d.ellipse([x0 + 5, y0 + 3, x1 - 8, y1 - 9], fill=light)
+    for _ in range(20):
+        x = rng.randrange(6, 42)
+        y = rng.randrange(4, 44)
+        if img.getpixel((x, y))[3]:
+            d.point([x, y], fill=(130, 200, 100, 255))
+
+
+def tree_crown(rng):
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    foliage(tile, rng, [[4, 10, 30, 40], [18, 8, 44, 40], [10, 0, 38, 30], [2, 22, 46, 54]])
+    return tile
+
+
+def tree_trunk(rng):
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([8, 36, 40, 46], fill=(0, 0, 0, 80))
+    d.rectangle([18, 10, 30, 42], fill=(90, 58, 32, 255))
+    d.rectangle([20, 10, 26, 42], fill=(126, 84, 48, 255))
+    d.line([(18, 42), (14, 44)], fill=(90, 58, 32, 255), width=3)
+    d.line([(30, 42), (34, 44)], fill=(90, 58, 32, 255), width=3)
+    foliage(tile, rng, [[2, -24, 46, 22], [8, -10, 40, 18]])  # нижняя часть кроны
+    return tile
+
+
+def make_tileset():
+    rng = random.Random(20261128)
+    tiles = {
+        GRASS_A: grass(rng, (96, 164, 80, 255)),
+        GRASS_B: grass(rng, (102, 172, 84, 255)),
+        FLOWERS: sprinkle_flowers(rng, grass(rng, (92, 160, 76, 255)), 8),
+        PATH: path(rng),
+        BRIDGE: bridge(),
+        WATER: water(0),
+        WATER_2: water(1),
+        WATER_3: water(2),
+        STONE_WALL: stone_wall(),
+        ROCK: rock(),
+        BUSH: bush(rng),
+        STUMP: stump(),
+        FENCE_TOP: fence(top=True, left=False),
+        FENCE_LEFT: fence(top=False, left=True),
+        FENCE_CORNER: fence(top=True, left=True),
+        TALL_FLOWERS: tall_flowers(rng),
+        TREE_CROWN: tree_crown(rng),
+        TREE_TRUNK: tree_trunk(rng),
+    }
+    step = TILE + SPACING
+    image = Image.new("RGBA", (MARGIN * 2 + COLUMNS * step - SPACING, MARGIN * 2 + ROWS * step - SPACING), TRANSPARENT)
+    for index, tile in tiles.items():
+        x = MARGIN + (index % COLUMNS) * step
+        y = MARGIN + (index // COLUMNS) * step
+        paste_extruded(image, tile, x, y)
+    return image
+
+
+def paste_extruded(image, tile, x, y):
+    """Тайл и его крайние пиксели на 1 px наружу — от «подтекания» соседей при масштабировании."""
+    image.paste(tile, (x, y))
+    image.paste(tile.crop((0, 0, TILE, 1)), (x, y - 1))
+    image.paste(tile.crop((0, TILE - 1, TILE, TILE)), (x, y + TILE))
+    image.paste(tile.crop((0, 0, 1, TILE)), (x - 1, y))
+    image.paste(tile.crop((TILE - 1, 0, TILE, TILE)), (x + TILE, y))
+    for cx, cy, sx, sy in [(x - 1, y - 1, 0, 0), (x + TILE, y - 1, TILE - 1, 0),
+                           (x - 1, y + TILE, 0, TILE - 1), (x + TILE, y + TILE, TILE - 1, TILE - 1)]:
+        image.putpixel((cx, cy), tile.getpixel((sx, sy)))
+
+
+# --------------------------------------------------------------------------- персонажи
+
+OUTLINE = (38, 34, 46, 255)
+
+RACCOON = {
+    "fur": (146, 146, 158, 255),
+    "fur_dark": (106, 106, 120, 255),
+    "fur_light": (196, 196, 206, 255),
+    "muzzle": (232, 228, 220, 255),
+    "mask": (50, 46, 58, 255),
+    "ear_inner": (70, 64, 76, 255),
+    "tail_ring": (58, 54, 66, 255),
+    "tail_tip": (58, 54, 66, 255),
+    "scarf": (206, 70, 64, 255),
+    "scarf_dark": (150, 44, 44, 255),
+}
+
+FOX = {
+    "fur": (220, 126, 58, 255),
+    "fur_dark": (170, 86, 36, 255),
+    "fur_light": (244, 170, 98, 255),
+    "muzzle": (250, 240, 226, 255),
+    "mask": None,
+    "ear_inner": (90, 50, 36, 255),
+    "tail_ring": None,
+    "tail_tip": (250, 240, 226, 255),
+    "scarf": (72, 140, 96, 255),
+    "scarf_dark": (44, 100, 66, 255),
+}
+
+
+def draw_tail(d, p, base_x, base_y, side, up=1.0):
+    """Пушистый хвост из перекрывающихся кругов; side — куда он отходит (-1 влево, 1 вправо),
+    up — насколько он задран вверх."""
+    offsets = [(2, 0), (6, 4 * up + 2), (8, 9 * up + 4), (9, 15 * up + 6)]
+    points = [(base_x + side * dx, round(base_y - dy)) for dx, dy in offsets]
+    radii = [6, 7, 7, 6]
+    for (x, y), r in zip(points, radii):
+        d.ellipse([x - r - 1, y - r - 1, x + r + 1, y + r + 1], fill=OUTLINE)
+    for i, ((x, y), r) in enumerate(zip(points, radii)):
+        color = p["fur"]
+        if p["tail_ring"] and i % 2 == 1:
+            color = p["tail_ring"]
+        if i == len(points) - 1 and p["tail_tip"]:
+            color = p["tail_tip"]
+        d.ellipse([x - r, y - r, x + r, y + r], fill=color)
+
+
+def draw_critter(p, direction, frame):
+    """Персонаж 48×64: direction 0 вниз, 1 влево, 3 вверх (вправо — зеркало левого);
+    frame 0 стоит, 1 шаг левой, 2 стоит (покачивание), 3 шаг правой."""
+    img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    bob = [0, -1, 1, -1][frame]
+    cx = 24
+
+    d.ellipse([12, 56, 36, 63], fill=(0, 0, 0, 72))  # тень
+
+    # Ноги: при шаге одна выдвигается вперёд (ниже/выше на пару пикселей).
+    lift = {1: (-2, 1), 3: (1, -2)}.get(frame, (0, 0))
+    if direction in (0, 3):
+        for i, fx in enumerate((cx - 7, cx + 3)):
+            fy = 54 + lift[i]
+            d.ellipse([fx - 1, fy - 1, fx + 5, fy + 6], fill=OUTLINE)
+            d.ellipse([fx, fy, fx + 4, fy + 5], fill=p["fur_dark"])
+    else:
+        for i, fx in enumerate((cx - 6 + lift[0] * 2, cx + 1 + lift[1] * 2)):
+            d.ellipse([fx - 1, 53, fx + 6, 60], fill=OUTLINE)
+            d.ellipse([fx, 54, fx + 5, 59], fill=p["fur_dark"])
+
+    body_top = 38 + bob
+    if direction == 1:
+        draw_tail(d, p, cx + 6, body_top + 12, side=1)
+    elif direction == 0:
+        draw_tail(d, p, cx + 6, body_top + 10, side=1)
+
+    # Туловище.
+    d.ellipse([cx - 11, body_top - 1, cx + 11, body_top + 19], fill=OUTLINE)
+    d.ellipse([cx - 10, body_top, cx + 10, body_top + 18], fill=p["fur"])
+    if direction == 0:
+        d.ellipse([cx - 6, body_top + 4, cx + 6, body_top + 17], fill=p["muzzle"])
+
+    # Лапки.
+    swing = {1: 2, 3: -2}.get(frame, 0)
+    if direction in (0, 3):
+        for side in (-1, 1):
+            ax = cx + side * 10
+            ay = body_top + 7 + side * swing // 2
+            d.ellipse([ax - 3, ay - 2, ax + 3, ay + 6], fill=OUTLINE)
+            d.ellipse([ax - 2, ay - 1, ax + 2, ay + 5], fill=p["fur_dark"])
+    else:
+        ax = cx - 1 + swing
+        d.ellipse([ax - 3, body_top + 6, ax + 3, body_top + 14], fill=OUTLINE)
+        d.ellipse([ax - 2, body_top + 7, ax + 2, body_top + 13], fill=p["fur_dark"])
+
+    # Шарф.
+    d.rectangle([cx - 9, body_top - 1, cx + 9, body_top + 3], fill=p["scarf"])
+    d.line([cx - 9, body_top + 3, cx + 9, body_top + 3], fill=p["scarf_dark"])
+    if direction == 3:
+        d.rectangle([cx + 2, body_top + 3, cx + 6, body_top + 10], fill=p["scarf"])
+
+    # Голова.
+    head_top = 10 + bob
+    hx = cx - 2 if direction == 1 else cx
+    # Уши.
+    for side in (-1, 1):
+        ex = hx + side * 10
+        if direction == 1 and side == 1:
+            ex = hx + 7
+        ear = [(ex - 6, head_top + 8), (ex - side * 1 + side * 2, head_top - 4), (ex + 6, head_top + 8)]
+        d.polygon([(x, y) for x, y in ear], fill=OUTLINE)
+        inner = [(ex - 3, head_top + 7), (ex + side, head_top), (ex + 3, head_top + 7)]
+        d.polygon(inner, fill=p["ear_inner"] if direction != 3 else p["fur_dark"])
+    d.ellipse([hx - 15, head_top + 1, hx + 15, head_top + 27], fill=OUTLINE)
+    d.ellipse([hx - 14, head_top + 2, hx + 14, head_top + 26], fill=p["fur"])
+    d.ellipse([hx - 10, head_top + 3, hx + 6, head_top + 10], fill=p["fur_light"])  # блик
+
+    eye_y = head_top + 13
+    if direction == 0:
+        if p["mask"]:
+            d.ellipse([hx - 13, eye_y - 4, hx - 1, eye_y + 5], fill=p["mask"])
+            d.ellipse([hx + 1, eye_y - 4, hx + 13, eye_y + 5], fill=p["mask"])
+        d.ellipse([hx - 8, eye_y + 2, hx + 8, head_top + 26], fill=p["muzzle"])
+        for ex in (hx - 7, hx + 4):
+            d.rectangle([ex, eye_y - 1, ex + 3, eye_y + 3], fill=(16, 14, 20, 255))
+            d.point([ex + 1, eye_y], fill=(255, 255, 255, 255))
+        d.rectangle([hx - 2, eye_y + 5, hx + 1, eye_y + 7], fill=(24, 20, 28, 255))
+        d.line([hx - 3, eye_y + 10, hx + 2, eye_y + 10], fill=(90, 70, 70, 255))
+    elif direction == 1:
+        if p["mask"]:
+            d.ellipse([hx - 14, eye_y - 4, hx + 2, eye_y + 5], fill=p["mask"])
+        d.ellipse([hx - 19, eye_y + 1, hx - 4, head_top + 24], fill=OUTLINE)
+        d.ellipse([hx - 18, eye_y + 2, hx - 5, head_top + 23], fill=p["muzzle"])
+        d.rectangle([hx - 20, eye_y + 3, hx - 17, eye_y + 6], fill=(24, 20, 28, 255))
+        d.rectangle([hx - 8, eye_y - 1, hx - 5, eye_y + 3], fill=(16, 14, 20, 255))
+        d.point([hx - 7, eye_y], fill=(255, 255, 255, 255))
+    else:  # спиной: полоски по шее
+        d.ellipse([hx - 9, head_top + 16, hx + 9, head_top + 26], fill=p["fur_dark"])
+        draw_tail(d, p, cx + 3, body_top + 17, side=1, up=0.6)
+    return img
+
+
+def make_character(palette):
+    sheet = Image.new("RGBA", (FRAME_W * 4, FRAME_H * 4), TRANSPARENT)
+    rows = {0: 0, 1: 1, 2: 2, 3: 3}  # down, left, right, up
+    for frame in range(4):
+        down = draw_critter(palette, 0, frame)
+        left = draw_critter(palette, 1, frame)
+        right = ImageOps.mirror(draw_critter(palette, 1, [0, 3, 2, 1][frame]))
+        up = draw_critter(palette, 3, frame)
+        for direction, img in ((0, down), (1, left), (2, right), (3, up)):
+            sheet.paste(img, (frame * FRAME_W, rows[direction] * FRAME_H), img)
+    return sheet
+
+
+# --------------------------------------------------------------------------- карта
+
+MAP_W = 40
+MAP_H = 30
+
+
+def make_map():
+    rng = random.Random(7)
+    ground = [[GRASS_A if rng.random() < 0.6 else GRASS_B for _ in range(MAP_W)] for _ in range(MAP_H)]
+    decor = [[-1] * MAP_W for _ in range(MAP_H)]
+    over = [[-1] * MAP_W for _ in range(MAP_H)]
+    reserved = set()  # клетки, куда не ставим случайные украшения
+
+    def tree(x, y):
+        decor[y][x] = TREE_TRUNK
+        if y > 0:
+            over[y - 1][x] = TREE_CROWN
+        reserved.add((x, y))
+
+    # Лес по краю карты. Верхний ряд — под кронами, туда не пройти.
+    for x in range(MAP_W):
+        tree(x, 1)
+        tree(x, MAP_H - 1)
+    for y in range(2, MAP_H - 1):
+        tree(0, y)
+        tree(MAP_W - 1, y)
+
+    # Тропы: вертикальная и горизонтальная, плюс тропа к мосту.
+    for y in range(2, MAP_H - 1):
+        ground[y][20] = PATH
+        reserved.add((20, y))
+    for x in range(1, MAP_W - 1):
+        ground[16][x] = PATH
+        reserved.add((x, 16))
+    for x in range(21, 38):
+        ground[8][x] = PATH
+        reserved.add((x, 8))
+
+    # Пруд с мостом.
+    cx, cy, rx, ry = 29.5, 8.0, 6.6, 4.4
+    for y in range(2, 15):
+        for x in range(22, 38):
+            if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
+                ground[y][x] = BRIDGE if y == 8 else WATER
+                reserved.add((x, y))
+    for y in range(2, 15):  # вокруг пруда тоже без украшений
+        for x in range(21, 39):
+            if ((x - cx) / (rx + 1.2)) ** 2 + ((y - cy) / (ry + 1.2)) ** 2 <= 1.0:
+                reserved.add((x, y))
+
+    # Огород за забором: вход снизу, в клетке (8, 11).
+    gx0, gy0, gx1, gy1 = 4, 4, 12, 10
+    for y in range(gy0, gy1 + 1):
+        for x in range(gx0, gx1 + 1):
+            ground[y][x] = FLOWERS if (x + y) % 3 == 0 else GRASS_B
+            reserved.add((x, y))
+    for x in range(gx0, gx1 + 1):
+        decor[gy0][x] = FENCE_TOP
+        if x != 8:
+            decor[gy1 + 1][x] = FENCE_TOP
+        reserved.add((x, gy1 + 1))
+    for y in range(gy0, gy1 + 1):
+        decor[y][gx0] = FENCE_CORNER if y == gy0 else FENCE_LEFT
+        decor[y][gx1 + 1] = FENCE_LEFT
+        reserved.add((gx1 + 1, y))
+    for x in (6, 7, 10):
+        decor[6][x] = TALL_FLOWERS
+        decor[9][x] = TALL_FLOWERS
+    reserved.add((8, gy1 + 2))
+
+    # Развалины каменной стены.
+    for x in range(5, 14):
+        for y in (21, 22):
+            if x != 9:
+                ground[y][x] = STONE_WALL
+            reserved.add((x, y))
+    for x in range(4, 15):
+        reserved.add((x, 23))
+        reserved.add((x, 20))
+
+    # Деревья внутри поляны и мелкие украшения (детерминированно).
+    for x, y in [(15, 4), (17, 11), (3, 13), (26, 20), (33, 23), (35, 18), (14, 26), (6, 26), (24, 26), (30, 27)]:
+        tree(x, y)
+    spots = [(x, y) for y in range(3, MAP_H - 2) for x in range(2, MAP_W - 2) if (x, y) not in reserved]
+    rng.shuffle(spots)
+    placed = 0
+    for x, y in spots:
+        if placed >= 34:
+            break
+        if decor[y][x] != -1 or decor[y - 1][x] == TREE_TRUNK or decor[y + 1][x] == TREE_TRUNK:
+            continue
+        roll = rng.random()
+        if roll < 0.35:
+            ground[y][x] = FLOWERS
+            continue
+        decor[y][x] = [ROCK, BUSH, STUMP, TALL_FLOWERS][placed % 4]
+        placed += 1
+
+    # Старт героя и жители держатся свободными.
+    for x, y in [(20, 18), (8, 7), (23, 17), (31, 22)]:
+        decor[y][x] = -1
+
+    flat = lambda layer: [tile for row in layer for tile in row]
+    return {
+        "format": "rccfrg.map",
+        "version": 1,
+        "id": "meadow",
+        "name": "str:map.meadow",
+        "width": MAP_W,
+        "height": MAP_H,
+        "tileset": "field",
+        "layers": [
+            {"name": "ground", "tiles": flat(ground)},
+            {"name": "decor", "tiles": flat(decor)},
+            {"name": "over", "tiles": flat(over)},
+        ],
+        "events": [
+            {"id": 1, "name": "Огородница", "x": 8, "y": 7, "direction": "down", "sheet": "villager"},
+            {"id": 2, "name": "Путница", "x": 23, "y": 17, "direction": "left", "sheet": "villager"},
+            {"id": 3, "name": "Сосед", "x": 31, "y": 22, "direction": "up", "sheet": "hero"},
+        ],
+    }
+
+
+def write_map(path, data):
+    """JSON со строкой карты на строку файла — чтобы диффы в git были читаемыми."""
+    lines = ["{"]
+    for key in ("format", "version", "id", "name", "width", "height", "tileset"):
+        lines.append(f'  "{key}": {json.dumps(data[key], ensure_ascii=False)},')
+    lines.append('  "layers": [')
+    for li, layer in enumerate(data["layers"]):
+        lines.append(f'    {{ "name": "{layer["name"]}", "tiles": [')
+        tiles = layer["tiles"]
+        for y in range(data["height"]):
+            row = tiles[y * data["width"]:(y + 1) * data["width"]]
+            comma = "," if y < data["height"] - 1 else ""
+            lines.append("      " + ", ".join(f"{t:2d}" for t in row) + comma)
+        lines.append("    ] }" + ("," if li < len(data["layers"]) - 1 else ""))
+    lines.append("  ],")
+    lines.append('  "events": [')
+    for ei, event in enumerate(data["events"]):
+        comma = "," if ei < len(data["events"]) - 1 else ""
+        lines.append("    " + json.dumps(event, ensure_ascii=False) + comma)
+    lines.append("  ]")
+    lines.append("}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main():
+    outputs = []
+
+    tileset = SAMPLE / "assets" / "tilesets" / "field.png"
+    tileset.parent.mkdir(parents=True, exist_ok=True)
+    make_tileset().save(tileset, optimize=True)
+    outputs.append(tileset)
+
+    characters = SAMPLE / "assets" / "characters"
+    characters.mkdir(parents=True, exist_ok=True)
+    for name, palette in (("hero", RACCOON), ("villager", FOX)):
+        path = characters / f"{name}.png"
+        make_character(palette).save(path, optimize=True)
+        outputs.append(path)
+
+    map_path = SAMPLE / "data" / "maps" / "meadow.json"
+    map_path.parent.mkdir(parents=True, exist_ok=True)
+    write_map(map_path, make_map())
+    outputs.append(map_path)
+
+    for path in outputs:
+        print(path.relative_to(ROOT))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+{
+  "format": "rccfrg.project",
+  "version": 1,
+  "title": "str:game.title",
+  "language": "ru",
+  "tileSize": 48,
+  "filter": "pixel-art",
+  "start": { "map": "meadow", "x": 20, "y": 18, "direction": "down" },
+  "player": { "sheet": "hero" }
+}

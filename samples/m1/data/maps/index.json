@@ -1,0 +1,7 @@
+{
+  "format": "rccfrg.map-index",
+  "version": 1,
+  "maps": [
+    { "id": "meadow", "file": "meadow.json" }
+  ]
+}

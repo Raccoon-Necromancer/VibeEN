@@ -1,0 +1,10 @@
+{
+  "format": "rccfrg.strings",
+  "version": 1,
+  "language": "ru",
+  "strings": {
+    "game.title": "Енот на лугу",
+    "map.meadow": "Луговая поляна",
+    "tileset.field": "Поле"
+  }
+}
