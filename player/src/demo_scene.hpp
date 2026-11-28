@@ -1,13 +1,13 @@
 #pragma once
 
-#include <vibeen/input/input.hpp>
-#include <vibeen/render/renderer.hpp>
-#include <vibeen/scene/scene_manager.hpp>
+#include <rccfrg/input/input.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/scene/scene_manager.hpp>
 
 #include <array>
 #include <cstdint>
 
-namespace vibeen::player {
+namespace rccfrg::player {
 
 // Демо-сцена этапа M0: поле тайлов, герой-слайм и камера.
 //
@@ -62,4 +62,4 @@ private:
     Vec2 m_lastCamera;
 };
 
-} // namespace vibeen::player
+} // namespace rccfrg::player

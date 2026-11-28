@@ -4,7 +4,7 @@
 #include <cmath>
 #include <numbers>
 
-namespace vibeen::player {
+namespace rccfrg::player {
 
 namespace {
 
@@ -248,4 +248,4 @@ void DemoScene::draw(render::Renderer& renderer, double alpha) {
     m_lastCamera = camera;
 }
 
-} // namespace vibeen::player
+} // namespace rccfrg::player

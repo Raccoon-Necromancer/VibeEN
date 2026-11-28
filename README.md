@@ -1,4 +1,4 @@
-# VibeEN
+# Raccoon RPG Forge
 
 2D-движок для создания ролевых игр. Игру собирают в редакторе из карт, событий и базы данных без программирования, а плеер запускает её на Windows, Linux и Android. Плагины на JavaScript нужны тем, кому мало стандартных возможностей.
 
@@ -36,10 +36,10 @@ C++20, CMake, SDL3, Vulkan 1.1 (volk, Vulkan Memory Allocator), stb_image. Да�
 cmake --preset windows-msvc
 cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
-build\windows-msvc\player\Debug\vibeen-player.exe
+build\windows-msvc\player\Debug\rccfrg-player.exe
 ```
 
-Готовый плеер для Windows собирается в CI: артефакт `vibeen-player-windows` во вкладке Actions.
+Готовый плеер для Windows собирается в CI: артефакт `rccfrg-player-windows` во вкладке Actions.
 
 ### Linux
 
@@ -52,7 +52,7 @@ sudo apt-get install ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 ctest --preset linux-debug
-./build/linux-debug/player/vibeen-player
+./build/linux-debug/player/rccfrg-player
 ```
 
 Параметры плеера для проверок: `--size 2400x1080`, `--seconds 5`, `--frames 100`, `--screenshot кадр.png`, `--validation` / `--no-validation`, `--no-vsync`. В отладочной сборке слой проверки Vulkan включён по умолчанию (если установлен пакет `vulkan-validationlayers`).
@@ -66,13 +66,13 @@ cd android
 ./gradlew assembleDebug          # APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Если версии NDK или CMake другие, укажите их: `-Pvibeen.ndkVersion=... -Pvibeen.cmakeVersion=...`. Готовый отладочный APK собирается в CI: артефакт `vibeen-player-android`. Минимальная версия — Android 9 с Vulkan 1.1.
+Если версии NDK или CMake другие, укажите их: `-Prccfrg.ndkVersion=... -Prccfrg.cmakeVersion=...`. Готовый отладочный APK собирается в CI: артефакт `rccfrg-player-android`. Минимальная версия — Android 9 с Vulkan 1.1.
 
 Проверка на телефоне или планшете (нужен [adb](https://developer.android.com/tools/adb) и включённая отладка по USB):
 
 ```bash
 adb install -r app-debug.apk
-adb logcat -c && adb shell am start -n dev.vibeen.player/.PlayerActivity
+adb logcat -c && adb shell am start -n dev.raccoonforge.player/.PlayerActivity
 adb logcat -s SDL/APP     # строки [core], [render], [input], [player] — пригодятся, если что-то не так
 ```
 

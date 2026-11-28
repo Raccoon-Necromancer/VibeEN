@@ -1,6 +1,6 @@
 #pragma once
 
-namespace vibeen::render {
+namespace rccfrg::render {
 
 // Правила вывода картинки на экран любого размера и пропорций.
 // Обоснование и примеры — docs/decisions/0002-resolution-and-tiles.md.
@@ -47,4 +47,4 @@ struct Viewport {
 // физических пикселей.
 [[nodiscard]] Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings& settings = {});
 
-} // namespace vibeen::render
+} // namespace rccfrg::render

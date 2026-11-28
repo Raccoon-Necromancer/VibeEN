@@ -1,13 +1,13 @@
-#include <vibeen/core/log.hpp>
-#include <vibeen/core/platform.hpp>
-#include <vibeen/core/version.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/version.hpp>
 
 #include <SDL3/SDL.h>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 Platform::Platform(const char* appName) {
-    SDL_SetAppMetadata(appName, versionString(), "dev.vibeen.player");
+    SDL_SetAppMetadata(appName, versionString(), "dev.raccoonforge.player");
 
     // Android: кнопка «Назад» приходит в игру как клавиша, а не закрывает приложение.
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
@@ -18,11 +18,11 @@ Platform::Platform(const char* appName) {
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_EVENTS)) {
-        VIBEEN_LOG_ERROR("core", "SDL_Init не удался: %s", SDL_GetError());
+        RCCFRG_LOG_ERROR("core", "SDL_Init не удался: %s", SDL_GetError());
         return;
     }
     m_ok = true;
-    VIBEEN_LOG_INFO("core", "VibeEN %s, платформа %s, SDL %d.%d.%d", versionString(), name(),
+    RCCFRG_LOG_INFO("core", "Raccoon RPG Forge %s, платформа %s, SDL %d.%d.%d", versionString(), name(),
                     SDL_VERSIONNUM_MAJOR(SDL_GetVersion()), SDL_VERSIONNUM_MINOR(SDL_GetVersion()),
                     SDL_VERSIONNUM_MICRO(SDL_GetVersion()));
 }
@@ -50,7 +50,7 @@ std::chrono::nanoseconds monotonicTime() noexcept {
 }
 
 void showFatalError(const std::string& title, const std::string& message) {
-    VIBEEN_LOG_ERROR("core", "%s: %s", title.c_str(), message.c_str());
+    RCCFRG_LOG_ERROR("core", "%s: %s", title.c_str(), message.c_str());
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
 }
 
@@ -62,14 +62,14 @@ std::unique_ptr<Window> Window::create(const WindowConfig& config) {
 
     SDL_Window* window = SDL_CreateWindow(config.title.c_str(), config.width, config.height, flags);
     if (window == nullptr) {
-        VIBEEN_LOG_ERROR("core", "Не удалось создать окно: %s", SDL_GetError());
+        RCCFRG_LOG_ERROR("core", "Не удалось создать окно: %s", SDL_GetError());
         return nullptr;
     }
     SDL_SetWindowMinimumSize(window, 320, 180);
 
     auto result = std::unique_ptr<Window>(new Window(window));
     const PixelSize size = result->pixelSize();
-    VIBEEN_LOG_INFO("core", "Окно %dx%d пикселей, плотность %.2f", size.width, size.height,
+    RCCFRG_LOG_INFO("core", "Окно %dx%d пикселей, плотность %.2f", size.width, size.height,
                     static_cast<double>(result->pixelDensity()));
     return result;
 }
@@ -97,4 +97,4 @@ void Window::setTitle(const std::string& title) {
     SDL_SetWindowTitle(m_window, title.c_str());
 }
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

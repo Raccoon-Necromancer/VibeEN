@@ -1,9 +1,9 @@
-#include <vibeen/core/version.hpp>
+#include <rccfrg/core/version.hpp>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 const char* versionString() noexcept {
-    return VIBEEN_VERSION_STRING;
+    return RCCFRG_VERSION_STRING;
 }
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

@@ -3,11 +3,11 @@
 #include <memory>
 #include <vector>
 
-namespace vibeen::render {
+namespace rccfrg::render {
 class Renderer;
 }
 
-namespace vibeen::scene {
+namespace rccfrg::scene {
 
 class SceneManager;
 
@@ -78,4 +78,4 @@ private:
     bool m_pendingFade = false;
 };
 
-} // namespace vibeen::scene
+} // namespace rccfrg::scene

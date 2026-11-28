@@ -1,10 +1,10 @@
-#include <vibeen/core/fixed_step_clock.hpp>
+#include <rccfrg/core/fixed_step_clock.hpp>
 
 #include <doctest/doctest.h>
 
 using namespace std::chrono_literals;
-using vibeen::core::FixedStepClock;
-using vibeen::core::FixedStepConfig;
+using rccfrg::core::FixedStepClock;
+using rccfrg::core::FixedStepConfig;
 
 namespace {
 

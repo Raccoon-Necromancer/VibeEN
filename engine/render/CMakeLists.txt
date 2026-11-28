@@ -1,4 +1,4 @@
-vibeen_add_module(render
+rccfrg_add_module(render
     LAYER 1
     DEPENDS core
     SOURCES
@@ -6,9 +6,9 @@ vibeen_add_module(render
         src/viewport.cpp
         src/vulkan_renderer.cpp
     PRIVATE_LIBS
-        vibeen::volk
-        vibeen::vma
-        vibeen::stb
+        rccfrg::volk
+        rccfrg::vma
+        rccfrg::stb
     TESTS
         tests/image_tests.cpp
         tests/viewport_tests.cpp)

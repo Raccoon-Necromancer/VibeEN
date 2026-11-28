@@ -3,13 +3,13 @@ plugins {
 }
 
 android {
-    namespace = "dev.vibeen.player"
+    namespace = "dev.raccoonforge.player"
     // TODO: перед публикацией поднять compileSdk/targetSdk до уровня, который требует Google Play.
     compileSdk = 35
-    ndkVersion = providers.gradleProperty("vibeen.ndkVersion").get()
+    ndkVersion = providers.gradleProperty("rccfrg.ndkVersion").get()
 
     defaultConfig {
-        applicationId = "dev.vibeen.player"
+        applicationId = "dev.raccoonforge.player"
         minSdk = 28 // Android 9: Vulkan 1.1 (ADR-0001)
         targetSdk = 35
         versionCode = 1
@@ -22,7 +22,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf(
-                    "-DVIBEEN_BUILD_TESTS=OFF",
+                    "-DRCCFRG_BUILD_TESTS=OFF",
                     "-DANDROID_STL=c++_static",
                 )
                 targets += listOf("main", "SDL3-shared")
@@ -34,7 +34,7 @@ android {
         cmake {
             // Весь движок собирается тем же CMake, что и на десктопе.
             path = file("../../CMakeLists.txt")
-            version = providers.gradleProperty("vibeen.cmakeVersion").get()
+            version = providers.gradleProperty("rccfrg.cmakeVersion").get()
         }
     }
 

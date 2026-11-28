@@ -1,11 +1,11 @@
 // Примеры совпадают с таблицей в docs/decisions/0002-resolution-and-tiles.md.
 
-#include <vibeen/render/viewport.hpp>
+#include <rccfrg/render/viewport.hpp>
 
 #include <doctest/doctest.h>
 
-using vibeen::render::computeViewport;
-using vibeen::render::Viewport;
+using rccfrg::render::computeViewport;
+using rccfrg::render::Viewport;
 
 namespace {
 

@@ -6,7 +6,7 @@
 
 struct SDL_Window;
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 // Инициализация платформы (SDL3): видео, события, геймпады. Один объект на всю программу,
 // живёт дольше окна и рендера. Если ok() == false, причина уже записана в лог.
@@ -43,7 +43,7 @@ struct PixelSize {
 };
 
 struct WindowConfig {
-    std::string title = "VibeEN";
+    std::string title = "Raccoon RPG Forge";
     // Размер окна в логических единицах ОС (на HiDPI-экране пикселей будет больше).
     int width = 1280;
     int height = 720;
@@ -76,4 +76,4 @@ private:
     SDL_Window* m_window = nullptr;
 };
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

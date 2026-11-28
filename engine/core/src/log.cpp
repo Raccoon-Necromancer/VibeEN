@@ -1,11 +1,11 @@
-#include <vibeen/core/log.hpp>
+#include <rccfrg/core/log.hpp>
 
 #include <SDL3/SDL_log.h>
 
 #include <cstdarg>
 #include <cstdio>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 namespace {
 
@@ -35,4 +35,4 @@ void log(LogLevel level, const char* channel, const char* format, ...) {
     SDL_LogMessage(SDL_LOG_CATEGORY_APPLICATION, toSdlPriority(level), "[%s] %s", channel, message);
 }
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

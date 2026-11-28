@@ -1,15 +1,15 @@
-#include <vibeen/core/file.hpp>
-#include <vibeen/core/log.hpp>
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
 
 #include <SDL3/SDL.h>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
     std::size_t size = 0;
     void* data = SDL_LoadFile(path.c_str(), &size);
     if (data == nullptr) {
-        VIBEEN_LOG_ERROR("core", "Не удалось прочитать '%s': %s", path.c_str(), SDL_GetError());
+        RCCFRG_LOG_ERROR("core", "Не удалось прочитать '%s': %s", path.c_str(), SDL_GetError());
         return std::nullopt;
     }
     const auto* bytes = static_cast<const std::uint8_t*>(data);
@@ -20,7 +20,7 @@ std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
 
 bool writeFile(const std::string& path, std::span<const std::uint8_t> data) {
     if (!SDL_SaveFile(path.c_str(), data.data(), data.size())) {
-        VIBEEN_LOG_ERROR("core", "Не удалось записать '%s': %s", path.c_str(), SDL_GetError());
+        RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", path.c_str(), SDL_GetError());
         return false;
     }
     return true;
@@ -38,4 +38,4 @@ std::string assetPath(std::string_view relative) {
 #endif
 }
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

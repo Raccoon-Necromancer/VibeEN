@@ -1,10 +1,10 @@
-#include <vibeen/render/renderer.hpp>
+#include <rccfrg/render/renderer.hpp>
 
 #include <doctest/doctest.h>
 
-using vibeen::render::decodePng;
-using vibeen::render::encodePng;
-using vibeen::render::Image;
+using rccfrg::render::decodePng;
+using rccfrg::render::encodePng;
+using rccfrg::render::Image;
 
 TEST_CASE("PNG: кодирование и декодирование дают те же пиксели") {
     Image image;

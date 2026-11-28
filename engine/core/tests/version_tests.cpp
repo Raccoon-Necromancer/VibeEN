@@ -1,11 +1,11 @@
-#include <vibeen/core/version.hpp>
+#include <rccfrg/core/version.hpp>
 
 #include <doctest/doctest.h>
 
 #include <string_view>
 
 TEST_CASE("версия движка в формате мажор.минор.патч") {
-    const std::string_view version = vibeen::core::versionString();
+    const std::string_view version = rccfrg::core::versionString();
     REQUIRE_FALSE(version.empty());
 
     int dots = 0;

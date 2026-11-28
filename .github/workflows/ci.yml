@@ -42,7 +42,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DVIBEEN_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset ${{ matrix.preset }} -DRCCFRG_WARNINGS_AS_ERRORS=ON
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
@@ -54,7 +54,7 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/vibeen-player --validation --simulate-background \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --simulate-background \
             --seconds 4 --screenshot screenshot-${{ matrix.preset }}.png 2>&1 | tee player.log
           grep -q "Снимок кадра сохранён" player.log
           if grep -q "\[vulkan\]" player.log; then
@@ -78,7 +78,7 @@ jobs:
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
-        run: cmake --preset windows-msvc -DVIBEEN_WARNINGS_AS_ERRORS=ON
+        run: cmake --preset windows-msvc -DRCCFRG_WARNINGS_AS_ERRORS=ON
       - name: Build (Debug)
         run: cmake --build --preset windows-msvc-debug
       - name: Test
@@ -87,9 +87,9 @@ jobs:
         run: cmake --build --preset windows-msvc-release
       - uses: actions/upload-artifact@v4
         with:
-          name: vibeen-player-windows
+          name: rccfrg-player-windows
           path: |
-            build/windows-msvc/player/Release/vibeen-player.exe
+            build/windows-msvc/player/Release/rccfrg-player.exe
             build/windows-msvc/player/Release/assets/
 
   android:
@@ -113,10 +113,10 @@ jobs:
           echo "NDK $NDK_VERSION, CMake $CMAKE_VERSION ($CMAKE_BIN)"
           echo "cmake.dir=$(dirname "$(dirname "$CMAKE_BIN")")" > local.properties
           ./gradlew --no-daemon assembleDebug \
-            -Pvibeen.ndkVersion="$NDK_VERSION" -Pvibeen.cmakeVersion="$CMAKE_VERSION"
+            -Prccfrg.ndkVersion="$NDK_VERSION" -Prccfrg.cmakeVersion="$CMAKE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: vibeen-player-android
+          name: rccfrg-player-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   android-emulator:
@@ -130,7 +130,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: vibeen-player-android
+          name: rccfrg-player-android
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -147,7 +147,7 @@ jobs:
           script: |
             adb install -r app-debug.apk
             adb logcat -c
-            adb shell am start -n dev.vibeen.player/.PlayerActivity
+            adb shell am start -n dev.raccoonforge.player/.PlayerActivity
             sleep 20
             adb exec-out screencap -p > android-screenshot.png
             adb logcat -d > logcat.txt

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vibeen/render/viewport.hpp>
+#include <rccfrg/render/viewport.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -11,7 +11,7 @@
 
 struct SDL_Window;
 
-namespace vibeen::render {
+namespace rccfrg::render {
 
 struct Color {
     float r = 1.0f;
@@ -104,4 +104,4 @@ public:
     [[nodiscard]] virtual std::string deviceName() const = 0;
 };
 
-} // namespace vibeen::render
+} // namespace rccfrg::render

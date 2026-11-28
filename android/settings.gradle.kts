@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VibeEN"
+rootProject.name = "Raccoon RPG Forge"
 include(":app")

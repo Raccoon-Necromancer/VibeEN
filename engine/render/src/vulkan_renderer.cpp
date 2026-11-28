@@ -13,9 +13,9 @@
 //    только если действительно изменился размер, иначе ушли бы в бесконечное пересоздание.
 //    Собственный учёт поворота (pre-rotation) — следующий шаг, после проверки на устройствах.
 
-#include <vibeen/core/file.hpp>
-#include <vibeen/core/log.hpp>
-#include <vibeen/render/renderer.hpp>
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/render/renderer.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -30,7 +30,7 @@
 #include <functional>
 #include <string_view>
 
-namespace vibeen::render {
+namespace rccfrg::render {
 
 namespace {
 
@@ -111,7 +111,7 @@ bool check(VkResult result, const char* what) {
     if (result == VK_SUCCESS) {
         return true;
     }
-    VIBEEN_LOG_ERROR("render", "%s: %s (%d)", what, resultName(result), static_cast<int>(result));
+    RCCFRG_LOG_ERROR("render", "%s: %s (%d)", what, resultName(result), static_cast<int>(result));
     return false;
 }
 
@@ -125,9 +125,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBits
                                              const VkDebugUtilsMessengerCallbackDataEXT* data, void* /*user*/) {
     const char* message = data != nullptr && data->pMessage != nullptr ? data->pMessage : "";
     if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
-        VIBEEN_LOG_ERROR("vulkan", "%s", message);
+        RCCFRG_LOG_ERROR("vulkan", "%s", message);
     } else if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
-        VIBEEN_LOG_WARN("vulkan", "%s", message);
+        RCCFRG_LOG_WARN("vulkan", "%s", message);
     }
     return VK_FALSE;
 }
@@ -316,7 +316,7 @@ bool VulkanRenderer::createInstance(std::string& error) {
         if (hasValidation) {
             layers.push_back(kValidationLayer);
         } else {
-            VIBEEN_LOG_WARN("render", "Слой проверки Vulkan не установлен, работаем без него");
+            RCCFRG_LOG_WARN("render", "Слой проверки Vulkan не установлен, работаем без него");
         }
 
         std::uint32_t extensionCount = 0;
@@ -331,9 +331,9 @@ bool VulkanRenderer::createInstance(std::string& error) {
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "VibeEN Player";
+    app.pApplicationName = "Raccoon RPG Forge Player";
     app.applicationVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
-    app.pEngineName = "VibeEN";
+    app.pEngineName = "Raccoon RPG Forge";
     app.engineVersion = VK_MAKE_API_VERSION(0, 0, 1, 0);
     app.apiVersion = VK_API_VERSION_1_1;
 
@@ -364,7 +364,7 @@ bool VulkanRenderer::createInstance(std::string& error) {
         check(vkCreateDebugUtilsMessengerEXT(m_instance, &messenger, nullptr, &m_debugMessenger),
               "vkCreateDebugUtilsMessengerEXT");
     }
-    VIBEEN_LOG_INFO("render", "Vulkan: загрузчик %s, слой проверки %s", versionText(loaderVersion).c_str(),
+    RCCFRG_LOG_INFO("render", "Vulkan: загрузчик %s, слой проверки %s", versionText(loaderVersion).c_str(),
                     layers.empty() ? "выключен" : "включён");
     return true;
 }
@@ -439,7 +439,7 @@ bool VulkanRenderer::pickPhysicalDevice(std::string& error) {
         error = "Не найдена видеокарта с поддержкой Vulkan 1.1 и вывода в окно.";
         return false;
     }
-    VIBEEN_LOG_INFO("render", "GPU: %s, Vulkan %s, драйвер %u", m_properties.deviceName,
+    RCCFRG_LOG_INFO("render", "GPU: %s, Vulkan %s, драйвер %u", m_properties.deviceName,
                     versionText(m_properties.apiVersion).c_str(), m_properties.driverVersion);
     return true;
 }
@@ -812,7 +812,7 @@ bool VulkanRenderer::recreateSwapchain() {
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
     vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, formats.data());
     if (formats.empty()) {
-        VIBEEN_LOG_ERROR("render", "Поверхность не сообщила ни одного формата");
+        RCCFRG_LOG_ERROR("render", "Поверхность не сообщила ни одного формата");
         return false;
     }
     // UNORM, а не SRGB: цвета пиксель-арта задаются в sRGB и смешиваются так же, как в редакторах графики.
@@ -960,7 +960,7 @@ bool VulkanRenderer::recreateSwapchain() {
     m_viewport = computeViewport(static_cast<int>(m_extent.width), static_cast<int>(m_extent.height),
                                  m_config.viewport);
     m_swapchainDirty = false;
-    VIBEEN_LOG_INFO("render", "Swapchain %ux%u, %u образов, формат %d, поворот экрана 0x%x, видимая область %.0fx%.0f лп",
+    RCCFRG_LOG_INFO("render", "Swapchain %ux%u, %u образов, формат %d, поворот экрана 0x%x, видимая область %.0fx%.0f лп",
                     m_extent.width, m_extent.height, count, static_cast<int>(m_swapchainFormat),
                     static_cast<unsigned>(caps.currentTransform), m_viewport.visibleWidth, m_viewport.visibleHeight);
     return true;
@@ -1001,19 +1001,19 @@ void VulkanRenderer::loseSurface(bool restoreImmediately) {
     }
     m_surfaceLost = true;
     m_restoreRequested = restoreImmediately;
-    VIBEEN_LOG_INFO("render", "Поверхность окна освобождена");
+    RCCFRG_LOG_INFO("render", "Поверхность окна освобождена");
 }
 
 bool VulkanRenderer::tryRestoreSurface() {
     if (!SDL_Vulkan_CreateSurface(m_window, m_instance, nullptr, &m_surface)) {
-        VIBEEN_LOG_WARN("render", "Поверхность пока недоступна: %s", SDL_GetError());
+        RCCFRG_LOG_WARN("render", "Поверхность пока недоступна: %s", SDL_GetError());
         m_surface = VK_NULL_HANDLE;
         return false;
     }
     VkBool32 supported = VK_FALSE;
     vkGetPhysicalDeviceSurfaceSupportKHR(m_physicalDevice, m_queueFamily, m_surface, &supported);
     if (supported != VK_TRUE) {
-        VIBEEN_LOG_ERROR("render", "Новая поверхность не поддерживает вывод через выбранную очередь");
+        RCCFRG_LOG_ERROR("render", "Новая поверхность не поддерживает вывод через выбранную очередь");
         vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
         m_surface = VK_NULL_HANDLE;
         return false;
@@ -1021,7 +1021,7 @@ bool VulkanRenderer::tryRestoreSurface() {
     m_surfaceLost = false;
     m_restoreRequested = false;
     m_swapchainDirty = true;
-    VIBEEN_LOG_INFO("render", "Поверхность окна восстановлена");
+    RCCFRG_LOG_INFO("render", "Поверхность окна восстановлена");
     return true;
 }
 
@@ -1125,11 +1125,11 @@ bool VulkanRenderer::immediateSubmit(const std::function<void(VkCommandBuffer)>&
 Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) {
     const std::size_t bytes = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4u;
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() != bytes) {
-        VIBEEN_LOG_ERROR("render", "Некорректное изображение %dx%d", image.width, image.height);
+        RCCFRG_LOG_ERROR("render", "Некорректное изображение %dx%d", image.width, image.height);
         return {};
     }
     if (m_textures.size() >= kMaxTextures) {
-        VIBEEN_LOG_ERROR("render", "Превышен лимит текстур (%u)", kMaxTextures);
+        RCCFRG_LOG_ERROR("render", "Превышен лимит текстур (%u)", kMaxTextures);
         return {};
     }
 
@@ -1237,7 +1237,7 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
 
 bool VulkanRenderer::beginFrame(Color barColor) {
     if (m_inFrame) {
-        VIBEEN_LOG_ERROR("render", "beginFrame без endFrame");
+        RCCFRG_LOG_ERROR("render", "beginFrame без endFrame");
         return false;
     }
     if (m_surfaceLost && (!m_restoreRequested || !tryRestoreSurface())) {
@@ -1327,7 +1327,7 @@ void VulkanRenderer::drawSprite(const Texture& texture, const RectF& source, con
     }
     if (m_vertexCount + 4 > kMaxVertices) {
         if (!m_overflowWarned) {
-            VIBEEN_LOG_WARN("render", "Больше %u спрайтов за кадр — лишние не рисуются", kMaxSprites);
+            RCCFRG_LOG_WARN("render", "Больше %u спрайтов за кадр — лишние не рисуются", kMaxSprites);
             m_overflowWarned = true;
         }
         return;
@@ -1387,7 +1387,7 @@ void VulkanRenderer::endFrame() {
                                      m_swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB ||
                                      m_swapchainFormat == VK_FORMAT_R8G8B8A8_SRGB;
         if (!m_canCopyFromSwapchain || !supportedFormat) {
-            VIBEEN_LOG_WARN("render", "Снимок кадра не поддерживается этой поверхностью");
+            RCCFRG_LOG_WARN("render", "Снимок кадра не поддерживается этой поверхностью");
         } else {
             if (m_screenshot.readback.size < bytes) {
                 destroyBuffer(m_screenshot.readback);
@@ -1489,7 +1489,7 @@ void VulkanRenderer::finishScreenshot() {
 
     const std::vector<std::uint8_t> png = encodePng(image);
     if (!png.empty() && core::writeFile(m_screenshot.path, png)) {
-        VIBEEN_LOG_INFO("render", "Снимок кадра сохранён: %s", m_screenshot.path.c_str());
+        RCCFRG_LOG_INFO("render", "Снимок кадра сохранён: %s", m_screenshot.path.c_str());
     }
 }
 
@@ -1567,10 +1567,10 @@ VulkanRenderer::~VulkanRenderer() {
 std::unique_ptr<Renderer> Renderer::create(SDL_Window* window, const RendererConfig& config, std::string& error) {
     auto renderer = std::make_unique<VulkanRenderer>();
     if (!renderer->init(window, config, error)) {
-        VIBEEN_LOG_ERROR("render", "%s", error.c_str());
+        RCCFRG_LOG_ERROR("render", "%s", error.c_str());
         return nullptr;
     }
     return renderer;
 }
 
-} // namespace vibeen::render
+} // namespace rccfrg::render

@@ -1,5 +1,5 @@
-#include <vibeen/core/log.hpp>
-#include <vibeen/input/input.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/input/input.hpp>
 
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_mouse.h>
@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace vibeen::input {
+namespace rccfrg::input {
 
 namespace {
 
@@ -140,7 +140,7 @@ void Input::onGamepadAdded(SDL_JoystickID id) {
         pad.handle = SDL_OpenGamepad(id);
         if (pad.handle != nullptr) {
             const char* name = SDL_GetGamepadName(pad.handle);
-            VIBEEN_LOG_INFO("input", "Подключён геймпад: %s", name != nullptr ? name : "без названия");
+            RCCFRG_LOG_INFO("input", "Подключён геймпад: %s", name != nullptr ? name : "без названия");
         }
     }
 }
@@ -154,7 +154,7 @@ void Input::onGamepadRemoved(SDL_JoystickID id) {
         SDL_CloseGamepad(it->handle);
     }
     m_gamepads.erase(it);
-    VIBEEN_LOG_INFO("input", "Геймпад отключён");
+    RCCFRG_LOG_INFO("input", "Геймпад отключён");
 }
 
 void Input::onGamepadButton(SDL_JoystickID id, int button, bool down) {
@@ -425,4 +425,4 @@ void applyDefaultKeyBindings(Input& input) {
     }
 }
 
-} // namespace vibeen::input
+} // namespace rccfrg::input

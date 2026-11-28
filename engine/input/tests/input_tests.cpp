@@ -1,14 +1,14 @@
 // Тесты ввода на синтетических событиях SDL: SDL_Init не нужен.
 
-#include <vibeen/input/input.hpp>
+#include <rccfrg/input/input.hpp>
 
 #include <doctest/doctest.h>
 
 #include <cmath>
 
-using vibeen::input::Action;
-using vibeen::input::Device;
-using vibeen::input::Input;
+using rccfrg::input::Action;
+using rccfrg::input::Device;
+using rccfrg::input::Input;
 
 namespace {
 
@@ -64,7 +64,7 @@ SDL_Event finger(SDL_EventType type, SDL_FingerID id, float x, float y, SDL_Touc
 
 TEST_CASE("клавиша: triggered в первом шаге, pressed пока удерживается, released после отпускания") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
 
     input.handleEvent(key(SDL_SCANCODE_Z, true));
     input.beginStep();
@@ -87,7 +87,7 @@ TEST_CASE("клавиша: triggered в первом шаге, pressed пока 
 
 TEST_CASE("короткое нажатие между шагами не теряется") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
 
     input.handleEvent(key(SDL_SCANCODE_RETURN, true));
     input.handleEvent(key(SDL_SCANCODE_RETURN, false));
@@ -102,7 +102,7 @@ TEST_CASE("короткое нажатие между шагами не теря
 
 TEST_CASE("повторное нажатие за один шаг при удержании другой клавиши того же действия") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
 
     input.handleEvent(key(SDL_SCANCODE_Z, true));
     input.beginStep();
@@ -116,7 +116,7 @@ TEST_CASE("повторное нажатие за один шаг при уде�
 
 TEST_CASE("автоповтор ОС игнорируется, автоповтор движка идёт по шагам") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
     input.setRepeatSettings({.firstDelaySteps = 3, .intervalSteps = 2});
 
     input.handleEvent(key(SDL_SCANCODE_DOWN, true));
@@ -135,7 +135,7 @@ TEST_CASE("автоповтор ОС игнорируется, автоповт�
 
 TEST_CASE("направление с клавиатуры: 8 направлений, вектор нормирован") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
 
     input.handleEvent(key(SDL_SCANCODE_RIGHT, true));
     input.handleEvent(key(SDL_SCANCODE_W, true));
@@ -226,7 +226,7 @@ TEST_CASE("синтетические события (мышь из касани
 
 TEST_CASE("потеря фокуса отпускает клавиши") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
     input.handleEvent(key(SDL_SCANCODE_LEFT, true));
     input.beginStep();
     REQUIRE(input.isPressed(Action::Left));
@@ -241,7 +241,7 @@ TEST_CASE("потеря фокуса отпускает клавиши") {
 
 TEST_CASE("кнопка «Назад» на Android — это отмена") {
     Input input;
-    vibeen::input::applyDefaultKeyBindings(input);
+    rccfrg::input::applyDefaultKeyBindings(input);
     input.handleEvent(key(SDL_SCANCODE_AC_BACK, true));
     input.beginStep();
     CHECK(input.isTriggered(Action::Cancel));

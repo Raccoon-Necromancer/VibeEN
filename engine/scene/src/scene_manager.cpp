@@ -1,9 +1,9 @@
-#include <vibeen/render/renderer.hpp>
-#include <vibeen/scene/scene_manager.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/scene/scene_manager.hpp>
 
 #include <algorithm>
 
-namespace vibeen::scene {
+namespace rccfrg::scene {
 
 SceneManager::SceneManager(int fadeSteps) : m_fadeSteps(std::max(1, fadeSteps)) {}
 
@@ -148,4 +148,4 @@ void SceneManager::draw(render::Renderer& renderer, double alpha) {
     }
 }
 
-} // namespace vibeen::scene
+} // namespace rccfrg::scene

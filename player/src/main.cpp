@@ -1,4 +1,4 @@
-// Плеер VibeEN: окно, Vulkan, ввод и игровой цикл. Пока показывает демо-сцену этапа M0.
+// Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Пока показывает демо-сцену этапа M0.
 //
 // Параметры командной строки (десктоп):
 //   --size WxH          размер окна (по умолчанию 1280x720)
@@ -12,14 +12,14 @@
 
 #include "demo_scene.hpp"
 
-#include <vibeen/core/file.hpp>
-#include <vibeen/core/fixed_step_clock.hpp>
-#include <vibeen/core/log.hpp>
-#include <vibeen/core/platform.hpp>
-#include <vibeen/core/version.hpp>
-#include <vibeen/input/input.hpp>
-#include <vibeen/render/renderer.hpp>
-#include <vibeen/scene/scene_manager.hpp>
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/fixed_step_clock.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/version.hpp>
+#include <rccfrg/input/input.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/scene/scene_manager.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -29,7 +29,7 @@
 #include <string>
 #include <string_view>
 
-using namespace vibeen;
+using namespace rccfrg;
 
 namespace {
 
@@ -72,7 +72,7 @@ Options parseOptions(int argc, char** argv) {
             options.simulateBackground = true;
         }
     }
-    if (const char* env = SDL_getenv("VIBEEN_VALIDATION")) {
+    if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         options.validation = std::string_view(env) != "0";
     }
     return options;
@@ -97,15 +97,15 @@ const char* deviceName(input::Device device) {
 int main(int argc, char** argv) {
     const Options options = parseOptions(argc, argv);
 
-    core::Platform platform("VibeEN Player");
+    core::Platform platform("Raccoon RPG Forge Player");
     if (!platform.ok()) {
-        core::showFatalError("VibeEN", std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
+        core::showFatalError("Raccoon RPG Forge", std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
         return 1;
     }
 
-    auto window = core::Window::create({.title = "VibeEN", .width = options.width, .height = options.height});
+    auto window = core::Window::create({.title = "Raccoon RPG Forge", .width = options.width, .height = options.height});
     if (!window) {
-        core::showFatalError("VibeEN", std::string("Не удалось создать окно: ") + SDL_GetError());
+        core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
         return 1;
     }
 
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     auto renderer = render::Renderer::create(
         window->handle(), {.validation = options.validation, .vsync = options.vsync, .viewport = {}}, error);
     if (!renderer) {
-        core::showFatalError("VibeEN", "Не удалось запустить графику Vulkan.\n\n" + error);
+        core::showFatalError("Raccoon RPG Forge", "Не удалось запустить графику Vulkan.\n\n" + error);
         return 1;
     }
 
@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
     const render::Texture atlas =
         atlasImage ? renderer->createTexture(*atlasImage, render::TextureFilter::Nearest) : render::Texture{};
     if (!atlas.valid()) {
-        core::showFatalError("VibeEN", "Не удалось загрузить ресурс " + atlasPath);
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить ресурс " + atlasPath);
         return 1;
     }
 
@@ -229,18 +229,18 @@ int main(int argc, char** argv) {
         if (now - fpsTime >= std::chrono::seconds{1}) {
             const render::Viewport& vp = renderer->viewport();
             char title[256];
-            std::snprintf(title, sizeof(title), "VibeEN %s · M0 · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
+            std::snprintf(title, sizeof(title), "Raccoon RPG Forge %s · M0 · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
                           core::versionString(), vp.output.width, vp.output.height, vp.scale, vp.visibleWidth,
                           vp.visibleHeight, fpsFrames, deviceName(input.lastDevice()));
             window->setTitle(title);
             if (core::Platform::isMobile()) {
-                VIBEEN_LOG_INFO("player", "%s", title);
+                RCCFRG_LOG_INFO("player", "%s", title);
             }
             fpsFrames = 0;
             fpsTime = now;
         }
     }
 
-    VIBEEN_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
+    RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
     return 0;
 }

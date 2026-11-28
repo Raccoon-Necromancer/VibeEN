@@ -1,6 +1,6 @@
 # Модули движка
 
-Каждый модуль живёт в своей папке и собирается в статическую библиотеку `vibeen::<модуль>`. За что отвечает каждый модуль, описано в [docs/architecture](../docs/architecture/README.md).
+Каждый модуль живёт в своей папке и собирается в статическую библиотеку `rccfrg::<модуль>`. За что отвечает каждый модуль, описано в [docs/architecture](../docs/architecture/README.md).
 
 | Папка | Модуль | Слой | Что уже есть |
 |---|---|---|---|
@@ -16,13 +16,13 @@
 
 ```
 engine/<модуль>/
-  CMakeLists.txt                 vibeen_add_module(<модуль> LAYER … DEPENDS … LIBS … SOURCES … TESTS …)
-  include/vibeen/<модуль>/*.hpp  публичный интерфейс
+  CMakeLists.txt                 rccfrg_add_module(<модуль> LAYER … DEPENDS … LIBS … SOURCES … TESTS …)
+  include/rccfrg/<модуль>/*.hpp  публичный интерфейс
   src/*.cpp                      реализация и внутренние заголовки
   tests/*_tests.cpp              модульные тесты (doctest)
 ```
 
-Функция `vibeen_add_module` (в [cmake/VibeenModule.cmake](../cmake/VibeenModule.cmake)):
+Функция `rccfrg_add_module` (в [cmake/RccfrgModule.cmake](../cmake/RccfrgModule.cmake)):
 
 - создаёт библиотеку и цель с тестами;
 - включает строгие предупреждения компилятора;
@@ -35,9 +35,9 @@ engine/<модуль>/
 ## Соглашения по коду
 
 - C++20, без расширений компилятора. Код должен собираться MSVC, GCC, Clang и Clang из Android NDK.
-- Пространства имён: `vibeen::<модуль>`.
+- Пространства имён: `rccfrg::<модуль>`.
 - Имена: типы — `PascalCase`, функции и переменные — `camelCase`, поля классов — `m_camelCase`, константы — `kName`, файлы — `snake_case`.
-- Заголовки начинаются с `#pragma once`. Подключение своих заголовков — в виде `<vibeen/модуль/файл.hpp>`.
+- Заголовки начинаются с `#pragma once`. Подключение своих заголовков — в виде `<rccfrg/модуль/файл.hpp>`.
 - Комментарии пишем на русском, имена в коде — на английском.
 - Форматирование — `.clang-format` в корне репозитория.
 - Платформенный код (`#ifdef _WIN32`, `SDL_PLATFORM_ANDROID` и т.п.) допускается только в ядре и бэкендах рендера, аудио и ввода.

@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 // Прочитать файл целиком. Относительные пути на Android читаются из ресурсов APK.
 // При ошибке возвращает std::nullopt и пишет причину в лог.
@@ -21,4 +21,4 @@ bool writeFile(const std::string& path, std::span<const std::uint8_t> data);
 // Это временная замена виртуальной файловой системы (VFS) из docs/architecture/01-core.md.
 [[nodiscard]] std::string assetPath(std::string_view relative);
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

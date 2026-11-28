@@ -1,4 +1,4 @@
-vibeen_add_module(scene
+rccfrg_add_module(scene
     LAYER 2
     DEPENDS core render
     SOURCES

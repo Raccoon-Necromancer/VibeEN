@@ -1,4 +1,4 @@
-vibeen_add_module(core
+rccfrg_add_module(core
     LAYER 0
     SOURCES
         src/file.cpp
@@ -12,4 +12,4 @@ vibeen_add_module(core
         tests/fixed_step_clock_tests.cpp
         tests/version_tests.cpp)
 
-target_compile_definitions(vibeen_core PRIVATE VIBEEN_VERSION_STRING="${PROJECT_VERSION}")
+target_compile_definitions(rccfrg_core PRIVATE RCCFRG_VERSION_STRING="${PROJECT_VERSION}")

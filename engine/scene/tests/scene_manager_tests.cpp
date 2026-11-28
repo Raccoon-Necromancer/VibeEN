@@ -1,12 +1,12 @@
-#include <vibeen/scene/scene_manager.hpp>
+#include <rccfrg/scene/scene_manager.hpp>
 
 #include <doctest/doctest.h>
 
 #include <string>
 #include <vector>
 
-using vibeen::scene::Scene;
-using vibeen::scene::SceneManager;
+using rccfrg::scene::Scene;
+using rccfrg::scene::SceneManager;
 
 namespace {
 
@@ -21,7 +21,7 @@ public:
     void start() override { m_journal.events.push_back(m_name + ".start"); }
     void stop() override { m_journal.events.push_back(m_name + ".stop"); }
     void update() override { ++updates; }
-    void draw(vibeen::render::Renderer&, double) override {}
+    void draw(rccfrg::render::Renderer&, double) override {}
 
     int updates = 0;
 

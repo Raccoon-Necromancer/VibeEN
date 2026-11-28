@@ -7,7 +7,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_scancode.h>
 
-namespace vibeen::input {
+namespace rccfrg::input {
 
 // Игровые действия. Игра работает с ними, а не с конкретными клавишами и кнопками.
 enum class Action : std::uint8_t {
@@ -152,4 +152,4 @@ private:
 // Раскладка клавиатуры по умолчанию: стрелки и WASD, Enter/Пробел/Z — ok, Esc/X — отмена, Shift — бег…
 void applyDefaultKeyBindings(Input& input);
 
-} // namespace vibeen::input
+} // namespace rccfrg::input

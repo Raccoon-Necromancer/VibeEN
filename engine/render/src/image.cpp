@@ -1,5 +1,5 @@
-#include <vibeen/core/log.hpp>
-#include <vibeen/render/renderer.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/render/renderer.hpp>
 
 #include <stb_image.h>
 #include <stb_image_write.h>
@@ -7,7 +7,7 @@
 #include <climits>
 #include <cstring>
 
-namespace vibeen::render {
+namespace rccfrg::render {
 
 std::optional<Image> decodePng(std::span<const std::uint8_t> data) {
     if (data.empty() || data.size() > static_cast<std::size_t>(INT_MAX)) {
@@ -19,7 +19,7 @@ std::optional<Image> decodePng(std::span<const std::uint8_t> data) {
     stbi_uc* pixels =
         stbi_load_from_memory(data.data(), static_cast<int>(data.size()), &width, &height, &channels, STBI_rgb_alpha);
     if (pixels == nullptr) {
-        VIBEEN_LOG_ERROR("render", "Не удалось декодировать PNG: %s", stbi_failure_reason());
+        RCCFRG_LOG_ERROR("render", "Не удалось декодировать PNG: %s", stbi_failure_reason());
         return std::nullopt;
     }
     Image image;
@@ -49,4 +49,4 @@ std::vector<std::uint8_t> encodePng(const Image& image) {
     return result;
 }
 
-} // namespace vibeen::render
+} // namespace rccfrg::render

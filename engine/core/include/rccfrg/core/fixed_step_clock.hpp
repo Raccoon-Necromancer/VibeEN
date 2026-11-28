@@ -3,7 +3,7 @@
 #include <chrono>
 #include <cstdint>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 // Настройки часов игрового цикла.
 struct FixedStepConfig {
@@ -58,4 +58,4 @@ private:
     std::uint64_t m_totalSteps = 0;
 };
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

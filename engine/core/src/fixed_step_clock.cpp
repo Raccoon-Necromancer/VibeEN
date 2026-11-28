@@ -1,8 +1,8 @@
-#include <vibeen/core/fixed_step_clock.hpp>
+#include <rccfrg/core/fixed_step_clock.hpp>
 
 #include <cassert>
 
-namespace vibeen::core {
+namespace rccfrg::core {
 
 FixedStepClock::FixedStepClock(FixedStepConfig config) : m_config(config) {
     assert(m_config.step.count() > 0 && "длительность шага должна быть положительной");
@@ -44,4 +44,4 @@ void FixedStepClock::resetAccumulator() noexcept {
     m_accumulator = std::chrono::nanoseconds{0};
 }
 
-} // namespace vibeen::core
+} // namespace rccfrg::core

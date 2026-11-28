@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VibeEN
+project(RaccoonRPGForge
     VERSION 0.1.0
     DESCRIPTION "2D-движок для ролевых игр"
     LANGUAGES C CXX)
@@ -10,12 +10,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(VIBEEN_BUILD_TESTS "Собирать модульные тесты" ON)
-option(VIBEEN_BUILD_PLAYER "Собирать плеер (исполняемый файл игры)" ON)
-option(VIBEEN_WARNINGS_AS_ERRORS "Считать предупреждения компилятора ошибками" OFF)
+option(RCCFRG_BUILD_TESTS "Собирать модульные тесты" ON)
+option(RCCFRG_BUILD_PLAYER "Собирать плеер (исполняемый файл игры)" ON)
+option(RCCFRG_WARNINGS_AS_ERRORS "Считать предупреждения компилятора ошибками" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-include(VibeenModule)
+include(RccfrgModule)
 
 if(ANDROID)
     # Google Play требует выравнивание страниц 16 КБ для приложений под Android 15+.
@@ -26,13 +26,13 @@ endif()
 # Объявляется после флагов линковки, чтобы они применялись и к libSDL3.so.
 include(Dependencies)
 
-if(VIBEEN_BUILD_TESTS)
+if(RCCFRG_BUILD_TESTS)
     enable_testing()
     include(Doctest)
 endif()
 
 add_subdirectory(engine)
 
-if(VIBEEN_BUILD_PLAYER)
+if(RCCFRG_BUILD_PLAYER)
     add_subdirectory(player)
 endif()

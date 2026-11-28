@@ -1,10 +1,10 @@
-#include <vibeen/render/viewport.hpp>
+#include <rccfrg/render/viewport.hpp>
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 
-namespace vibeen::render {
+namespace rccfrg::render {
 
 Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings& settings) {
     assert(settings.safeWidth > 0.0 && settings.safeHeight > 0.0);
@@ -48,4 +48,4 @@ Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings
     return viewport;
 }
 
-} // namespace vibeen::render
+} // namespace rccfrg::render
