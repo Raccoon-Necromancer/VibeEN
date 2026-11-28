@@ -92,6 +92,10 @@ void MapWorld::advanceMovement() {
 }
 
 bool MapWorld::tryStep(scene::Entity entity, Direction direction, bool dash) {
+    return tryStep(entity, direction, dash ? kDashStepTicks : kWalkStepTicks);
+}
+
+bool MapWorld::tryStep(scene::Entity entity, Direction direction, int stepTicks) {
     if (!m_registry.valid(entity) || !m_registry.all_of<scene::GridPosition, scene::Motion, StepMovement, Body>(entity)) {
         return false;
     }
@@ -119,8 +123,8 @@ bool MapWorld::tryStep(scene::Entity entity, Direction direction, bool dash) {
     step.toX = static_cast<float>(target.x) * tile;
     step.toY = static_cast<float>(target.y) * tile;
     step.elapsed = 0;
-    step.dash = dash;
-    step.length = dash ? kDashStepTicks : kWalkStepTicks;
+    step.length = std::max(1, stepTicks);
+    step.dash = step.length < kWalkStepTicks;
     return true;
 }
 
@@ -152,6 +156,36 @@ void MapWorld::updateAnimations() {
             graphic.clip.advance();
         }
     });
+}
+
+void MapWorld::teleport(scene::Entity entity, int x, int y, std::optional<Direction> direction) {
+    if (!m_registry.valid(entity) || !m_registry.all_of<scene::GridPosition, scene::Motion, StepMovement, Body>(entity)) {
+        return;
+    }
+    auto& grid = m_registry.get<scene::GridPosition>(entity);
+    grid.x = x;
+    grid.y = y;
+    if (direction) {
+        grid.direction = *direction;
+    }
+    const auto tile = static_cast<float>(tileSize());
+    auto& motion = m_registry.get<scene::Motion>(entity);
+    motion.x = static_cast<float>(x) * tile;
+    motion.y = static_cast<float>(y) * tile;
+    motion.beginStep(); // без интерполяции от старого места
+    m_registry.get<StepMovement>(entity).moving = false;
+    m_collision.moveBody(m_registry.get<Body>(entity).id, {x, y});
+}
+
+void MapWorld::setThrough(scene::Entity entity, bool through) {
+    if (const Body* body = m_registry.try_get<Body>(entity)) {
+        m_collision.setThrough(body->id, through);
+    }
+}
+
+physics::BodyId MapWorld::bodyOf(scene::Entity entity) const {
+    const Body* body = m_registry.try_get<Body>(entity);
+    return body == nullptr ? physics::kNoBody : body->id;
 }
 
 bool MapWorld::isMoving(scene::Entity entity) const {

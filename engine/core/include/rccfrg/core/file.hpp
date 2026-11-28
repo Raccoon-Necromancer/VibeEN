@@ -13,6 +13,9 @@ namespace rccfrg::core {
 // При ошибке возвращает std::nullopt и пишет причину в лог.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> readFile(const std::string& path);
 
+// Есть ли файл (на Android — в том числе в ресурсах APK). Ничего не пишет в лог.
+[[nodiscard]] bool fileExists(const std::string& path);
+
 // Записать файл целиком (с заменой).
 bool writeFile(const std::string& path, std::span<const std::uint8_t> data);
 

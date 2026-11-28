@@ -12,27 +12,53 @@
 #include <rccfrg/render/tilemap.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 
+#include <deque>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
+namespace rccfrg::audio {
+class AudioSystem;
+}
+
 namespace rccfrg::gameplay {
 
+// Всё, что карта берёт у игры и что переживает переход между картами. Принадлежит плееру;
+// карта держит ссылку. text, messageView и audio могут быть nullptr.
+struct MapContext {
+    const GameData& game;
+    ResourceCache& resources;
+    input::Input& input;
+    GameState& state;
+    render::TextRenderer* text = nullptr;
+    MessageView* messageView = nullptr; // окно сообщений; без него сообщения пропускаются
+    audio::AudioSystem* audio = nullptr;
+
+    bool showDebug = false; // рамка безопасной области и панель отладки
+    std::string debugText;  // текст панели отладки (строки через '\n'), его собирает плеер
+};
+
 // Экран карты: герой ходит по клеткам, камера следует за ним, события карты запускаются
-// триггерами и выполняются интерпретатором; пока событие идёт, герой стоит.
+// триггерами и выполняются интерпретатором; пока идёт событие (кроме параллельных), герой стоит.
 //
 // Управление:
 //  * стрелки/WASD, стик или крестовина — шаг в сторону; Shift или X/□ — бег;
 //  * Enter/Пробел/Z, кнопка A — действие: заговорить с тем, кто стоит перед героем;
-//  * мышь или палец (пока нажаты) — шаг в сторону указателя относительно героя;
-//    тап по соседней клетке с жителем — действие;
+//  * мышь или палец — герой идёт к клетке под указателем в обход препятствий (A*); тап
+//    по жителю — дойти до него и заговорить;
 //  * Esc/X, кнопка B, «Назад» на Android — рамка безопасной области 1280×720 и панель отладки.
+//
+// События: триггеры action, touch, event-touch, autorun, parallel; общие события с
+// автозапуском и параллельные — пока включён их переключатель; жители ходят сами по типу
+// движения страницы; маршруты движения; перенос на другую карту с затемнением; музыка карты.
 //
 // Интерфейс (проход UI, физические пиксели): название карты при входе, окно сообщений
 // (через MessageView), рамка и панель отладки.
-class MapScene final : public scene::Scene {
+class MapScene final : public scene::Scene, private EventHost {
 public:
     struct Start {
         std::string mapId;
@@ -41,15 +67,10 @@ public:
         Direction direction = Direction::Down;
     };
 
-    // Ошибка загрузки — в тексте результата. text может быть nullptr (у проекта нет шрифта) —
-    // тогда надписи не рисуются. TextRenderer должен жить дольше сцены.
-    // state — состояние игры (переключатели, переменные), оно живёт дольше карты.
-    [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(const GameData& game,
-                                                                            ResourceCache& resources,
-                                                                            input::Input& input, GameState& state,
-                                                                            const Start& start,
-                                                                            render::TextRenderer* text = nullptr);
+    // Ошибка загрузки — в тексте результата. context должен жить дольше сцены.
+    [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start);
 
+    void start() override;
     void update() override;
     void draw(render::Renderer& renderer, double alpha) override;
 
@@ -58,16 +79,8 @@ public:
     // Для заголовка окна: название карты и клетка героя.
     [[nodiscard]] std::string statusText() const;
 
-    // Панель отладки включена (Esc / B / «Назад»).
-    [[nodiscard]] bool debugVisible() const noexcept { return m_showSafeArea; }
-    void setDebugVisible(bool visible) noexcept { m_showSafeArea = visible; }
-    // Текст панели отладки (строки через '\n'), его собирает плеер.
-    void setDebugText(std::string text) { m_debugText = std::move(text); }
-
-    // Окно сообщений (реализует модуль ui). nullptr — сообщения сразу считаются прочитанными,
-    // а в выборе берётся первый вариант. Должно жить дольше сцены.
-    void setMessageView(MessageView* view) noexcept { m_messageView = view; }
     [[nodiscard]] const MessageModel& messages() const noexcept { return m_messages; }
+    // Идёт событие, которое останавливает героя (не параллельное).
     [[nodiscard]] bool eventRunning() const noexcept { return m_interpreter.running(); }
     // Сущность события по ID (kNoEntity — нет такого).
     [[nodiscard]] scene::Entity eventEntity(int eventId) const noexcept;
@@ -75,42 +88,94 @@ public:
     [[nodiscard]] int eventPage(int eventId) const noexcept;
 
 private:
-    // Событие карты во время игры: сущность, активная страница и направление до разговора.
+    // Маршрут движения персонажа: из команды "move-route" (forced) или из страницы ("route").
+    struct RouteRunner {
+        data::MoveRoute route;
+        std::size_t index = 0;
+        int wait = 0;
+        int stepTicks = kWalkStepTicks; // скорость, её меняет шаг "speed"
+        bool forced = false;
+    };
+
+    // Событие карты во время игры.
     struct EventSlot {
         scene::Entity entity = scene::kNoEntity;
         int page = -1;
-        std::optional<Direction> prelockDirection;
+        std::optional<Direction> prelockDirection; // направление до разговора
+        std::unique_ptr<EventInterpreter> parallel; // для страницы с триггером parallel
+        std::optional<RouteRunner> route;
+        int stepTicks = kWalkStepTicks;
+        int idle = 0; // шагов до следующего самостоятельного движения
     };
 
-    MapScene(input::Input& input, GameState& state, std::unique_ptr<MapWorld> world, render::Texture tileset,
-             std::string mapName);
+    // Параллельное общее событие.
+    struct CommonRunner {
+        const data::CommonEventDef* def = nullptr;
+        std::unique_ptr<EventInterpreter> interpreter;
+    };
 
-    // Пересчитать активные страницы, если состояние игры изменилось (force — всегда).
+    // Куда герой идёт по тапу.
+    struct WalkTarget {
+        physics::Cell cell;
+        std::optional<std::size_t> talkTo; // житель, с которым заговорить по приходу
+        std::deque<Direction> steps;
+        bool replanned = false;
+    };
+
+    MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName);
+
+    // --- события (map_events.cpp) ---
     void refreshPages(bool force);
     void applyPage(std::size_t index, int page);
     [[nodiscard]] const data::EventPage* activePageOf(std::size_t index) const;
-    // События в клетке, у которых активная страница с триггером из списка и приоритетом:
+    [[nodiscard]] std::optional<std::size_t> eventIndex(int eventId) const;
+    // Событие в клетке с активной страницей, у которой триггер из списка и приоритет:
     // same == true — «на уровне персонажей», false — «ниже» или «выше».
     [[nodiscard]] std::optional<std::size_t> findEvent(physics::Cell cell, bool same,
                                                        std::initializer_list<data::EventTrigger> triggers) const;
     void startEvent(std::size_t index, bool faceHero);
     void finishEvent();
-    void controlPlayer(bool finishedStep);
-    // Тап по клетке рядом с героем, в которой стоит житель. true — тап обработан.
-    bool handleTap();
+    void startAutorun();
+    void updateParallel();
+    void performTransfer();
 
-    [[nodiscard]] std::optional<StepIntent> playerIntent() const;
+    // EventHost
+    void transfer(const data::TransferCommand& command) override;
+    bool startRoute(int target, int eventId, const data::MoveRoute& route) override;
+    [[nodiscard]] bool routeRunning(int target, int eventId) const override;
+    [[nodiscard]] const data::CommonEventDef* commonEvent(int id) const override;
+    void playMusic(const data::PlayMusicCommand& command) override;
+    void playSound(const data::PlaySoundCommand& command) override;
+
+    // --- движение (map_movement.cpp) ---
+    void updateMovement(bool eventBusy);
+    // Один шаг маршрута; true — маршрут закончился.
+    bool runRoute(scene::Entity entity, RouteRunner& runner);
+    // Самостоятельное движение жителя по типу движения страницы.
+    void selfMove(std::size_t index);
+    // Шаг персонажа; если шагнуть нельзя из-за героя — проверить триггер event-touch.
+    bool stepCharacter(scene::Entity entity, Direction direction, int stepTicks);
+    [[nodiscard]] Direction resolveDirection(scene::Entity entity, data::RouteDirection direction);
+    [[nodiscard]] Direction directionToPlayer(scene::Entity entity, bool away);
+    void controlPlayer(bool finishedStep);
+    void handlePointer();
+    void followWalkTarget();
+    void planWalk(WalkTarget& target);
+
+    [[nodiscard]] std::optional<StepIntent> keyboardIntent() const;
     [[nodiscard]] bool screenToWorld(float pixelX, float pixelY, float& worldX, float& worldY) const;
+
+    // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
     void drawTiles(render::Renderer& renderer, bool above, const render::RectF& view);
     void drawCharacters(render::Renderer& renderer, double alpha, double scale);
-    void drawUi(render::Renderer& renderer);
+    void drawWalkMarker(render::Renderer& renderer);
+    void drawUi(render::Renderer& renderer, double alpha);
     void drawMapBanner(render::Renderer& renderer);
     void drawSafeArea(render::Renderer& renderer);
     void drawDebugPanel(render::Renderer& renderer);
 
-    input::Input& m_input;
-    GameState& m_state;
+    MapContext& m_context;
     std::unique_ptr<MapWorld> m_world;
     render::Texture m_tilesetTexture;
 
@@ -128,27 +193,28 @@ private:
     std::vector<TileLayerGraphics> m_tileLayers;
     scene::Entity m_player = scene::kNoEntity;
     std::string m_mapName;
-    bool m_showSafeArea = false;
-    render::TextRenderer* m_text = nullptr;
-    std::string m_debugText;
 
     // События: слоты по порядку map().events, листы персонажей всех страниц (загружены заранее).
     std::vector<EventSlot> m_events;
+    std::vector<CommonRunner> m_commonParallel;
     std::map<std::string, const CharacterSheet*, std::less<>> m_sheets;
     std::uint64_t m_seenRevision = 0;
     MessageModel m_messages;
     EventInterpreter m_interpreter;
-    MessageView* m_messageView = nullptr;
-    std::optional<std::size_t> m_runningEvent;
-    // Палец или кнопка мыши нажаты во время события или тапа по жителю: до отпускания
-    // указатель не ведёт героя.
+    std::optional<std::size_t> m_runningEvent; // событие карты в основном интерпретаторе
+    std::optional<data::TransferCommand> m_pendingTransfer;
+    bool m_transferring = false;
+
+    std::optional<RouteRunner> m_playerRoute;
+    std::optional<WalkTarget> m_walk;
+    // Палец или кнопка мыши нажаты во время события: до отпускания указатель не ведёт героя.
     bool m_pointerBlocked = false;
+    std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)
 
     // Вид с последней отрисовки: нужен, чтобы перевести координаты указателя в мир.
     bool m_haveView = false;
     render::Viewport m_lastViewport;
     render::Camera2D m_lastCamera;
-    double m_lastAlpha = 0.0;
 };
 
 } // namespace rccfrg::gameplay

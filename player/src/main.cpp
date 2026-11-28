@@ -17,8 +17,10 @@
 //   --no-vsync          без вертикальной синхронизации
 //   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
 //   --show-debug        сразу показать рамку безопасной области и панель отладки
+//   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон», через 1,5 с вернуться — проверка пути Android на десктопе
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/fixed_step_clock.hpp>
 #include <rccfrg/core/log.hpp>
@@ -76,6 +78,7 @@ struct Options {
     bool vsync = true;
     bool simulateBackground = false;
     bool showDebug = false;
+    bool audio = true;
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
 
@@ -156,6 +159,8 @@ Options parseOptions(int argc, char** argv) {
             options.simulateBackground = true;
         } else if (arg == "--show-debug") {
             options.showDebug = true;
+        } else if (arg == "--no-audio") {
+            options.audio = false;
         } else if (arg == "--filter" && hasValue) {
             const std::string_view mode = argv[++i];
             if (mode == "pixel-art") {
@@ -266,18 +271,8 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Состояние игры (переключатели, переменные) живёт дольше карт.
-    gameplay::GameState gameState;
-    auto mapScene =
-        gameplay::MapScene::create(*game.value, resources, input, gameState,
-                                   {project.startMap, project.startX, project.startY, project.startDirection},
-                                   text.get());
-    if (!mapScene) {
-        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить карту.\n\n" + mapScene.error);
-        return 1;
-    }
-    gameplay::MapScene* currentMap = mapScene.value->get();
-    currentMap->setDebugVisible(options.showDebug);
+    // Звук. Без устройства вывода (или с --no-audio) игра идёт молча.
+    std::unique_ptr<audio::AudioSystem> audio = audio::AudioSystem::create({.device = options.audio});
 
     // Скин окон и окно сообщений. Без шрифта окна нет: сообщения пропускаются, в выборе — первый вариант.
     std::optional<ui::WindowSkin> windowSkin;
@@ -289,16 +284,41 @@ int main(int argc, char** argv) {
             RCCFRG_LOG_WARN("player", "Скин окна: %s — окна рисуются без скина", skin.error.c_str());
         }
     }
+
+    // Состояние игры (переключатели, переменные) и всё, что общее у карт, живёт дольше карт.
+    gameplay::GameState gameState;
+    const gameplay::GameData& gameData = *game.value;
+    gameplay::MapContext mapContext{.game = gameData,
+                                    .resources = resources,
+                                    .input = input,
+                                    .state = gameState,
+                                    .text = text.get(),
+                                    .messageView = nullptr,
+                                    .audio = audio.get(),
+                                    .showDebug = options.showDebug,
+                                    .debugText = {}};
+
     std::unique_ptr<ui::MessageWindow> messageWindow;
     if (text) {
         const ui::WindowSkin* skin = windowSkin ? &*windowSkin : nullptr;
-        const gameplay::GameData& gameData = *game.value;
         messageWindow = std::make_unique<ui::MessageWindow>(
             input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin),
             [&gameData](std::string_view key) { return gameData.text(key); });
-        currentMap->setMessageView(messageWindow.get());
+        const auto soundPath = [&gameData](const std::string& file) {
+            return file.empty() ? std::string() : gameData.paths.resolve(file);
+        };
+        messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                               soundPath(project.sounds.cancel)});
+        mapContext.messageView = messageWindow.get();
     } else {
         RCCFRG_LOG_WARN("player", "Без шрифта окна сообщений не показываются");
+    }
+
+    auto mapScene = gameplay::MapScene::create(
+        mapContext, {project.startMap, project.startX, project.startY, project.startDirection});
+    if (!mapScene) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить карту.\n\n" + mapScene.error);
+        return 1;
     }
 
     scene::SceneManager scenes;
@@ -331,12 +351,14 @@ int main(int argc, char** argv) {
                 if (!inBackground) {
                     inBackground = true;
                     renderer->onSurfaceLost();
+                    audio->pause();
                 }
                 break;
             case SDL_EVENT_DID_ENTER_FOREGROUND:
                 if (inBackground) {
                     inBackground = false;
                     renderer->onSurfaceRestored();
+                    audio->resume();
                     clock.resetAccumulator();
                     lastTime = core::monotonicTime();
                 }
@@ -413,7 +435,11 @@ int main(int argc, char** argv) {
             SDL_Delay(16); // окно свёрнуто — не крутим цикл впустую
         }
 
-        if (now - fpsTime >= std::chrono::seconds{1}) {
+        audio->update();
+
+        // Текущая карта — верхняя сцена: после переноса это уже другая карта.
+        const auto* currentMap = dynamic_cast<const gameplay::MapScene*>(scenes.top());
+        if (currentMap != nullptr && now - fpsTime >= std::chrono::seconds{1}) {
             const render::Viewport& vp = renderer->viewport();
             char debug[512];
             const bool pixelArtWorld = renderer->worldScaling() == render::WorldScaling::PixelArt;
@@ -424,7 +450,16 @@ int main(int argc, char** argv) {
                           vp.visibleWidth, vp.visibleHeight, pixelArtWorld ? "пиксель-арт" : "гладкий",
                           renderer->worldSnapScale(), fpsFrames, deviceName(input.lastDevice()),
                           renderer->deviceName().c_str());
-            currentMap->setDebugText(debug);
+            // Состояние игры: переменные и включённые переключатели.
+            std::string state = "Переменные:";
+            for (const auto& [id, value] : gameState.variables()) {
+                state += " " + std::to_string(id) + "=" + std::to_string(value);
+            }
+            state += " · переключатели:";
+            for (const auto& [id, on] : gameState.switches()) {
+                state += " " + std::to_string(id);
+            }
+            mapContext.debugText = std::string(debug) + "\n" + state;
 
             char title[512];
             std::snprintf(title, sizeof(title), "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",

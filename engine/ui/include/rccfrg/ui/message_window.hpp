@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/message.hpp>
@@ -28,6 +29,13 @@ struct MessageWindowSettings {
     int openSteps = 6;              // длительность появления и скрытия окна
 };
 
+// Звуки окна: полные пути (как для core::readFile); пустой — без звука.
+struct MessageSounds {
+    std::string cursor;
+    std::string ok;
+    std::string cancel;
+};
+
 // Разметка с переменными и строками игры, цвета — из скина (или встроенные, если скина нет).
 [[nodiscard]] MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::GameState& state,
                                               const WindowSkin* skin);
@@ -45,6 +53,12 @@ public:
     // Все ссылки должны жить дольше окна.
     MessageWindow(input::Input& input, render::TextRenderer& text, const WindowSkin* skin, MarkupContext markup,
                   std::function<std::string(std::string_view)> resolveText, MessageWindowSettings settings = {});
+
+    // Звуки курсора, выбора и отмены. audio может быть nullptr — тогда тихо.
+    void setSounds(audio::AudioSystem* audio, MessageSounds sounds) {
+        m_audio = audio;
+        m_sounds = std::move(sounds);
+    }
 
     void update(gameplay::MessageModel& model) override;
     void draw(render::Renderer& renderer, const gameplay::MessageModel& model, double alpha) override;
@@ -74,6 +88,7 @@ private:
     void drawChoices(render::Renderer& renderer, float opacity);
     void drawNextArrow(render::Renderer& renderer, float opacity, double alpha);
     [[nodiscard]] render::Color skinColor(std::string_view name, render::Color fallback) const;
+    void play(const std::string& sound, float volume = 1.0f);
 
     input::Input& m_input;
     render::TextRenderer& m_textRenderer;
@@ -81,6 +96,8 @@ private:
     MarkupContext m_markup;
     std::function<std::string(std::string_view)> m_resolve;
     MessageWindowSettings m_settings;
+    audio::AudioSystem* m_audio = nullptr;
+    MessageSounds m_sounds;
 
     std::uint64_t m_serial = 0;
     std::string m_speaker;

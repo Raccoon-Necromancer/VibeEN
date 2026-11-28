@@ -18,6 +18,16 @@ std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
     return result;
 }
 
+bool fileExists(const std::string& path) {
+    // SDL_IOFromFile читает и ресурсы APK на Android, поэтому проверка одна для всех платформ.
+    SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "rb");
+    if (stream == nullptr) {
+        return false;
+    }
+    SDL_CloseIO(stream);
+    return true;
+}
+
 bool writeFile(const std::string& path, std::span<const std::uint8_t> data) {
     if (!SDL_SaveFile(path.c_str(), data.data(), data.size())) {
         RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", path.c_str(), SDL_GetError());

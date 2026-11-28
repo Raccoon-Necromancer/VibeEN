@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/project.hpp>
@@ -14,7 +15,8 @@
 
 namespace rccfrg::gameplay {
 
-// Данные игры, которые загружаются один раз при старте: проект, строки, тайлсеты, дерево карт.
+// Данные игры, которые загружаются один раз при старте: проект, строки, тайлсеты, дерево карт,
+// общие события.
 // Карты грузятся по требованию.
 struct GameData {
     data::ProjectDef project;
@@ -22,6 +24,8 @@ struct GameData {
     data::StringTable strings;
     data::TilesetDatabase tilesets;
     data::MapIndex maps;
+    // Общие события (data/common-events), по ID. Списка нет — общих событий нет.
+    std::map<int, data::CommonEventDef> commonEvents;
 
     [[nodiscard]] std::string text(std::string_view keyOrText) const { return strings.text(keyOrText); }
 };

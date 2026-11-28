@@ -1,0 +1,268 @@
+// События карты: страницы, триггеры, параллельные и общие события, перенос, звук.
+
+#include <rccfrg/gameplay/map_scene.hpp>
+
+#include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/log.hpp>
+
+#include <algorithm>
+
+namespace rccfrg::gameplay {
+
+const data::EventPage* MapScene::activePageOf(std::size_t index) const {
+    const int page = m_events[index].page;
+    return page < 0 ? nullptr : &m_world->map().events[index].pages[static_cast<std::size_t>(page)];
+}
+
+std::optional<std::size_t> MapScene::eventIndex(int eventId) const {
+    const auto& events = m_world->map().events;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        if (events[i].id == eventId) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+scene::Entity MapScene::eventEntity(int eventId) const noexcept {
+    const auto index = eventIndex(eventId);
+    return index ? m_events[*index].entity : scene::kNoEntity;
+}
+
+int MapScene::eventPage(int eventId) const noexcept {
+    const auto index = eventIndex(eventId);
+    return index ? m_events[*index].page : -1;
+}
+
+std::optional<std::size_t> MapScene::findEvent(physics::Cell cell, bool same,
+                                               std::initializer_list<data::EventTrigger> triggers) const {
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const data::EventPage* page = activePageOf(i);
+        if (page == nullptr || (page->priority == data::EventPriority::Same) != same) {
+            continue;
+        }
+        if (std::find(triggers.begin(), triggers.end(), page->trigger) == triggers.end()) {
+            continue;
+        }
+        const auto& grid = m_world->registry().get<scene::GridPosition>(m_events[i].entity);
+        if (grid.x == cell.x && grid.y == cell.y) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void MapScene::startEvent(std::size_t index, bool faceHero) {
+    const data::EventPage* page = activePageOf(index);
+    if (page == nullptr || page->commands.empty() || m_interpreter.running()) {
+        return;
+    }
+    EventSlot& slot = m_events[index];
+    if (faceHero) {
+        // Житель поворачивается к герою, после разговора — обратно.
+        auto& grid = m_world->registry().get<scene::GridPosition>(slot.entity);
+        slot.prelockDirection = grid.direction;
+        grid.direction = directionToPlayer(slot.entity, false);
+    }
+    m_walk.reset();
+    const data::MapEventDef& event = m_world->map().events[index];
+    m_interpreter.start(page->commands, m_world->map().id, event.id);
+    m_runningEvent = index;
+}
+
+void MapScene::finishEvent() {
+    if (!m_runningEvent) {
+        return;
+    }
+    EventSlot& slot = m_events[*m_runningEvent];
+    if (slot.prelockDirection) {
+        m_world->registry().get<scene::GridPosition>(slot.entity).direction = *slot.prelockDirection;
+        slot.prelockDirection.reset();
+    }
+    m_runningEvent.reset();
+}
+
+void MapScene::startAutorun() {
+    // Событие карты с автозапуском повторяется, пока его страница активна (как в RPG Maker).
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const data::EventPage* page = activePageOf(i);
+        if (page != nullptr && page->trigger == data::EventTrigger::Autorun && !page->commands.empty()) {
+            startEvent(i, false);
+            return;
+        }
+    }
+    for (const auto& [id, common] : m_context.game.commonEvents) {
+        if (common.trigger == data::CommonTrigger::Autorun && m_context.state.switchValue(common.switchId) &&
+            !common.commands.empty()) {
+            m_interpreter.start(common.commands, m_world->map().id, 0);
+            return;
+        }
+    }
+}
+
+void MapScene::updateParallel() {
+    const data::MapDef& map = m_world->map();
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        EventSlot& slot = m_events[i];
+        if (!slot.parallel) {
+            continue;
+        }
+        if (!slot.parallel->running()) {
+            slot.parallel->start(activePageOf(i)->commands, map.id, map.events[i].id);
+        }
+        slot.parallel->update();
+    }
+    for (CommonRunner& runner : m_commonParallel) {
+        if (!m_context.state.switchValue(runner.def->switchId)) {
+            runner.interpreter->stop();
+            continue;
+        }
+        if (!runner.interpreter->running() && !runner.def->commands.empty()) {
+            runner.interpreter->start(runner.def->commands, map.id, 0);
+        }
+        runner.interpreter->update();
+    }
+}
+
+void MapScene::refreshPages(bool force) {
+    if (!force && m_context.state.revision() == m_seenRevision) {
+        return;
+    }
+    m_seenRevision = m_context.state.revision();
+    const data::MapDef& map = m_world->map();
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const int page = activePage(map.events[i], m_context.state, map.id);
+        if (force || page != m_events[i].page) {
+            applyPage(i, page);
+        }
+    }
+}
+
+void MapScene::applyPage(std::size_t index, int page) {
+    EventSlot& slot = m_events[index];
+    const data::EventPage* previous = activePageOf(index);
+    slot.page = page;
+    const data::EventPage* current = activePageOf(index);
+
+    // Параллельная страница идёт своим интерпретатором; со сменой страницы он останавливается.
+    slot.parallel.reset();
+    if (slot.route && !slot.route->forced) {
+        slot.route.reset();
+    }
+    if (current == nullptr) {
+        // Ни одна страница не подходит: события на карте как будто нет.
+        m_world->reconfigureCharacter(slot.entity, nullptr, data::EventPriority::Below, true);
+        return;
+    }
+    if (current->trigger == data::EventTrigger::Parallel && !current->commands.empty()) {
+        slot.parallel = std::make_unique<EventInterpreter>(m_context.state, m_messages, static_cast<EventHost*>(this));
+    }
+    slot.stepTicks = data::stepTicksForSpeed(current->movement.speed);
+    slot.idle = data::idleTicksForFrequency(current->movement.frequency);
+
+    const CharacterSheet* sheet = nullptr;
+    if (!current->graphic.sheet.empty()) {
+        const auto found = m_sheets.find(current->graphic.sheet);
+        sheet = found == m_sheets.end() ? nullptr : found->second;
+    }
+    m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through);
+    // Направление меняется, только если у новой страницы оно другое: житель, у которого
+    // посреди разговора сменилась страница, продолжает смотреть на героя.
+    if (previous == nullptr || previous->graphic.direction != current->graphic.direction) {
+        m_world->registry().get<scene::GridPosition>(slot.entity).direction = current->graphic.direction;
+        slot.prelockDirection.reset();
+    }
+}
+
+void MapScene::performTransfer() {
+    const data::TransferCommand command = *m_pendingTransfer;
+    m_pendingTransfer.reset();
+    m_walk.reset();
+    m_playerRoute.reset();
+    const Direction facing =
+        command.direction.value_or(m_world->registry().get<scene::GridPosition>(m_player).direction);
+
+    if (command.map == m_world->map().id) {
+        // Та же карта: герой просто оказывается в новой клетке.
+        if (!m_world->map().contains(command.x, command.y)) {
+            RCCFRG_LOG_ERROR("event", "Перенос: клетка (%d, %d) за пределами карты \"%s\"", command.x, command.y,
+                             command.map.c_str());
+            return;
+        }
+        m_world->teleport(m_player, command.x, command.y, facing);
+        return;
+    }
+
+    auto next = create(m_context, {command.map, command.x, command.y, facing});
+    if (!next) {
+        RCCFRG_LOG_ERROR("event", "Перенос на карту \"%s\" не удался: %s", command.map.c_str(), next.error.c_str());
+        return;
+    }
+    RCCFRG_LOG_INFO("event", "Перенос: \"%s\" → \"%s\" (%d, %d)", m_world->map().id.c_str(), command.map.c_str(),
+                    command.x, command.y);
+    m_transferring = true;
+    scenes().goTo(std::move(*next.value), command.fade);
+}
+
+// ---------------------------------------------------------------------------------------------
+// EventHost
+
+void MapScene::transfer(const data::TransferCommand& command) {
+    if (!m_pendingTransfer && !m_transferring) {
+        m_pendingTransfer = command;
+    }
+}
+
+bool MapScene::startRoute(int target, int eventId, const data::MoveRoute& route) {
+    RouteRunner runner;
+    runner.route = route;
+    runner.forced = true;
+    if (target == data::kRoutePlayer) {
+        m_walk.reset();
+        m_playerRoute = std::move(runner);
+        return true;
+    }
+    const auto index = eventIndex(target == data::kRouteThisEvent ? eventId : target);
+    if (!index) {
+        return false;
+    }
+    runner.stepTicks = m_events[*index].stepTicks;
+    m_events[*index].route = std::move(runner);
+    return true;
+}
+
+bool MapScene::routeRunning(int target, int eventId) const {
+    if (target == data::kRoutePlayer) {
+        return m_playerRoute.has_value();
+    }
+    const auto index = eventIndex(target == data::kRouteThisEvent ? eventId : target);
+    return index && m_events[*index].route && m_events[*index].route->forced;
+}
+
+const data::CommonEventDef* MapScene::commonEvent(int id) const {
+    const auto it = m_context.game.commonEvents.find(id);
+    return it == m_context.game.commonEvents.end() ? nullptr : &it->second;
+}
+
+void MapScene::playMusic(const data::PlayMusicCommand& command) {
+    if (m_context.audio == nullptr) {
+        return;
+    }
+    const float fade = static_cast<float>(command.fadeFrames) / 60.0f;
+    if (command.file.empty()) {
+        m_context.audio->stopMusic(fade);
+    } else {
+        m_context.audio->playMusic(m_context.game.paths.resolve(command.file),
+                                   static_cast<float>(command.volume) / 100.0f, fade);
+    }
+}
+
+void MapScene::playSound(const data::PlaySoundCommand& command) {
+    if (m_context.audio != nullptr) {
+        m_context.audio->playSound(m_context.game.paths.resolve(command.file),
+                                   static_cast<float>(command.volume) / 100.0f,
+                                   static_cast<float>(command.pitch) / 100.0f);
+    }
+}
+
+} // namespace rccfrg::gameplay

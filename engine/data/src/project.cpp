@@ -36,6 +36,12 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
         const Json& player = requireObject(field(document, "player", {}), "player");
         project.playerSheet = asNonEmptyString(field(player, "sheet", "player"), "player.sheet");
 
+        if (const Json* sounds = optionalField(document, "sounds")) {
+            requireObject(*sounds, "sounds");
+            project.sounds.cursor = stringField(*sounds, "cursor", "sounds", {});
+            project.sounds.ok = stringField(*sounds, "ok", "sounds", {});
+            project.sounds.cancel = stringField(*sounds, "cancel", "sounds", {});
+        }
         if (const Json* skin = optionalField(document, "windowSkin")) {
             project.windowSkin = asNonEmptyString(*skin, "windowSkin");
         }

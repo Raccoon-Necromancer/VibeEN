@@ -5,6 +5,7 @@
 #include <stb_vorbis.c>
 
 #define MA_NO_GENERATION
+#define MA_NO_JACK /* JACK играм не нужен, а без сервера он только сыплет ошибками */
 #define MA_NO_ENCODING
 #define MA_NO_FLAC
 #define MA_NO_MP3

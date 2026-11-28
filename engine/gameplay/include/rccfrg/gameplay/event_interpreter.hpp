@@ -49,9 +49,14 @@ public:
 
     // host может быть nullptr: тогда перенос, маршруты, звук и общие события пропускаются.
     EventInterpreter(GameState& state, MessageModel& messages, EventHost* host = nullptr);
+    ~EventInterpreter();
+
+    EventInterpreter(const EventInterpreter&) = delete;
+    EventInterpreter& operator=(const EventInterpreter&) = delete;
 
     // Начать список команд события eventId на карте mapId (для локальных переключателей).
     void start(const data::CommandList& commands, std::string mapId, int eventId);
+    // Остановить; открытое этим событием сообщение закрывается.
     void stop();
 
     [[nodiscard]] bool running() const noexcept { return !m_stack.empty(); }

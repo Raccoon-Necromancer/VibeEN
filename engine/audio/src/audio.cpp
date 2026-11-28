@@ -96,8 +96,10 @@ public:
         }
         m_groupsReady = true;
         if (ma_device* device = ma_engine_get_device(&m_engine)) {
-            RCCFRG_LOG_INFO("audio", "Звук: %s, %u Гц, каналов: %u", ma_get_backend_name(device->pContext->backend),
-                            ma_engine_get_sample_rate(&m_engine), ma_engine_get_channels(&m_engine));
+            const ma_backend backend = device->pContext->backend;
+            RCCFRG_LOG_INFO("audio", "Звук: %s, %u Гц, каналов: %u%s", ma_get_backend_name(backend),
+                            ma_engine_get_sample_rate(&m_engine), ma_engine_get_channels(&m_engine),
+                            backend == ma_backend_null ? " — устройства вывода нет, звук не слышен" : "");
         }
         return true;
     }

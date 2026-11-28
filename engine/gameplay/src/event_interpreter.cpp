@@ -55,7 +55,14 @@ void EventInterpreter::start(const data::CommandList& commands, std::string mapI
     m_stack.push_back({&commands, 0});
 }
 
+EventInterpreter::~EventInterpreter() {
+    stop();
+}
+
 void EventInterpreter::stop() {
+    if (m_waitMessage) {
+        m_messages.cancel();
+    }
     m_stack.clear();
     m_waitMessage = false;
     m_pendingChoice = nullptr;

@@ -115,6 +115,8 @@ public:
     // Попробовать шагнуть: если объект стоит, он поворачивается в сторону direction и,
     // если путь свободен, начинает шаг. Возвращает true, если шаг начат.
     bool tryStep(scene::Entity entity, Direction direction, bool dash);
+    // Шаг заданной длительности (в логических шагах на клетку) — для жителей с разной скоростью.
+    bool tryStep(scene::Entity entity, Direction direction, int stepTicks);
     // То же для намерения с запасным направлением: если основное закрыто, а запасное свободно,
     // шаг идёт по запасному; если закрыты оба — только поворот в основную сторону.
     bool tryStep(scene::Entity entity, const StepIntent& intent, bool dash);
@@ -122,6 +124,11 @@ public:
     void updateAnimations();
 
     [[nodiscard]] bool isMoving(scene::Entity entity) const;
+    // Поставить персонажа в клетку сразу, без шага (перенос в пределах карты).
+    void teleport(scene::Entity entity, int x, int y, std::optional<Direction> direction);
+    // «Сквозь»: проходит через стены и других (шаг маршрута "through").
+    void setThrough(scene::Entity entity, bool through);
+    [[nodiscard]] physics::BodyId bodyOf(scene::Entity entity) const;
     [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
 
     // Персонажи с графикой в порядке отрисовки.

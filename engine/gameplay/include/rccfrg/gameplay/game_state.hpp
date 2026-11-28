@@ -28,6 +28,10 @@ public:
     // Выполнено ли условие для события eventId на карте mapId (для локального переключателя).
     [[nodiscard]] bool check(const data::Condition& condition, std::string_view mapId, int eventId) const;
 
+    // Ненулевые переменные и включённые переключатели (для панели отладки и будущих сохранений).
+    [[nodiscard]] const std::map<int, int>& variables() const noexcept { return m_variables; }
+    [[nodiscard]] const std::map<int, bool>& switches() const noexcept { return m_switches; }
+
     // Растёт при каждом изменении значения: по нему карта понимает, что пора пересчитать
     // активные страницы событий.
     [[nodiscard]] std::uint64_t revision() const noexcept { return m_revision; }

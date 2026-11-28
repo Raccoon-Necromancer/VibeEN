@@ -21,11 +21,13 @@ enum class FilterMode { PixelArt, Smooth };
 //     "start": { "map": "meadow", "x": 10, "y": 7, "direction": "down" },
 //     "player": { "sheet": "hero" },
 //     "font": "assets/fonts/Inter-Regular.ttf",
-//     "windowSkin": "assets/system/window.meta.json" }
+//     "windowSkin": "assets/system/window.meta.json",
+//     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" } }
 //
 // Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
 // "font" необязателен: без него текст интерфейса не рисуется.
 // "windowSkin" необязателен: без него окна рисуются простыми прямоугольниками.
+// "sounds" необязателен: звуки окон сообщений и выбора.
 struct ProjectDef {
     std::string title;
     std::string language = "ru";
@@ -45,6 +47,13 @@ struct ProjectDef {
 
     // Метаданные скина окон (window_skin.hpp), путь от корня проекта. Пусто — скина нет.
     std::string windowSkin;
+
+    // Звуки интерфейса, пути от корня проекта; пустой — без звука.
+    struct UiSounds {
+        std::string cursor; // курсор выбора, листание сообщения
+        std::string ok;     // выбор варианта
+        std::string cancel; // отмена
+    } sounds;
 };
 
 // sourceName — имя файла для сообщений об ошибках.

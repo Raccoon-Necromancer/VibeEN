@@ -68,6 +68,12 @@ render::Color MessageWindow::skinColor(std::string_view name, render::Color fall
     return it == m_skin->def.colors.end() ? fallback : toColor(it->second);
 }
 
+void MessageWindow::play(const std::string& sound, float volume) {
+    if (m_audio != nullptr && !sound.empty()) {
+        m_audio->playSound(sound, volume);
+    }
+}
+
 void MessageWindow::sync(const gameplay::MessageModel& model) {
     if (!model.isOpen() || model.serial() == m_serial) {
         return;
@@ -121,12 +127,14 @@ void MessageWindow::update(gameplay::MessageModel& model) {
     }
     if (!hasChoices) {
         if (ok || tap || cancel) {
+            play(m_sounds.cursor, 0.6f); // тихий щелчок при листании
             model.answer(-1);
         }
         return;
     }
 
     const int count = static_cast<int>(m_choices.size());
+    const int before = m_cursor;
     if (m_input.isRepeated(input::Action::Down)) {
         m_cursor = (m_cursor + 1) % count;
     }
@@ -141,17 +149,23 @@ void MessageWindow::update(gameplay::MessageModel& model) {
             m_cursor = hovered;
         }
     }
+    if (m_cursor != before) {
+        play(m_sounds.cursor);
+    }
     if (tap) {
         if (const int item = choiceAt(pointer.x, pointer.y); item >= 0) {
             m_cursor = item;
+            play(item == m_cancelChoice ? m_sounds.cancel : m_sounds.ok);
             model.answer(item);
         }
         return;
     }
     if (ok) {
+        play(m_sounds.ok);
         model.answer(m_cursor);
     } else if (cancel && m_cancelChoice >= 0) {
         m_cursor = m_cancelChoice;
+        play(m_sounds.cancel);
         model.answer(m_cancelChoice);
     }
 }

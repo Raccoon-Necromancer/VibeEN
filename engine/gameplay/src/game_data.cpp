@@ -1,5 +1,6 @@
 #include <rccfrg/gameplay/game_data.hpp>
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
@@ -35,6 +36,26 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
         return Result::failure(maps.error);
     }
     game.maps = std::move(*maps.value);
+
+    if (const std::string indexPath = game.paths.commonEventIndex(); core::fileExists(indexPath)) {
+        auto ids = data::loadFile(indexPath, data::parseCommonEventIndex);
+        if (!ids) {
+            return Result::failure(ids.error);
+        }
+        for (const int id : *ids.value) {
+            const std::string path = game.paths.commonEvent(id);
+            auto event = data::loadFile(path, data::parseCommonEvent);
+            if (!event) {
+                return Result::failure(event.error);
+            }
+            if (event.value->id != id) {
+                return Result::failure(path + ": поле «id»: " + std::to_string(event.value->id) +
+                                       ", а в списке общих событий — " + std::to_string(id));
+            }
+            game.commonEvents.emplace(id, std::move(*event.value));
+        }
+        RCCFRG_LOG_INFO("game", "Общих событий: %zu", game.commonEvents.size());
+    }
 
     if (game.maps.find(game.project.startMap) == nullptr) {
         return Result::failure(projectFile + ": поле «start.map»: карты \"" + game.project.startMap +
