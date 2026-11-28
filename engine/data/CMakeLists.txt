@@ -1,0 +1,15 @@
+rccfrg_add_module(data
+    LAYER 1
+    DEPENDS core
+    SOURCES
+        src/character_sheet.cpp
+        src/direction.cpp
+        src/json_reader.cpp
+        src/map.cpp
+        src/project.cpp
+        src/strings.cpp
+        src/tileset.cpp
+    PRIVATE_LIBS
+        rccfrg::json
+    TESTS
+        tests/data_tests.cpp)

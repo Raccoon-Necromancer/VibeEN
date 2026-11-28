@@ -1,0 +1,83 @@
+#pragma once
+
+#include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/load_result.hpp>
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rccfrg::data {
+
+// Режим отрисовки мира, см. ADR-0002.
+enum class FilterMode { PixelArt, Smooth };
+
+// Файл проекта *.rccfrg (JSON):
+//
+//   { "format": "rccfrg.project", "version": 1,
+//     "title": "str:game.title", "language": "ru", "tileSize": 48, "filter": "pixel-art",
+//     "start": { "map": "meadow", "x": 10, "y": 7, "direction": "down" },
+//     "player": { "sheet": "hero" } }
+//
+// Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
+struct ProjectDef {
+    std::string title;
+    std::string language = "ru";
+    int tileSize = 48;
+    FilterMode filter = FilterMode::PixelArt;
+
+    std::string startMap;
+    int startX = 0;
+    int startY = 0;
+    Direction startDirection = Direction::Down;
+
+    // Лист персонажа героя: assets/characters/<sheet>.png и <sheet>.meta.json.
+    std::string playerSheet;
+};
+
+// sourceName — имя файла для сообщений об ошибках.
+[[nodiscard]] LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+
+// Пути внутри проекта. Корень — папка с файлом *.rccfrg (на Android — путь внутри ресурсов APK).
+class ProjectPaths {
+public:
+    ProjectPaths() = default;
+    explicit ProjectPaths(std::string root);
+
+    // Путь к файлу проекта → корень (папка, в которой он лежит).
+    [[nodiscard]] static ProjectPaths fromProjectFile(std::string_view projectFile);
+
+    [[nodiscard]] const std::string& root() const noexcept { return m_root; }
+    // relative — путь от корня через "/", например "data/maps/index.json".
+    [[nodiscard]] std::string resolve(std::string_view relative) const;
+
+    [[nodiscard]] std::string mapIndex() const { return resolve("data/maps/index.json"); }
+    [[nodiscard]] std::string map(std::string_view file) const;
+    [[nodiscard]] std::string tilesets() const { return resolve("data/database/tilesets.json"); }
+    [[nodiscard]] std::string strings(std::string_view language) const;
+    [[nodiscard]] std::string characterImage(std::string_view sheet) const;
+    [[nodiscard]] std::string characterMeta(std::string_view sheet) const;
+
+private:
+    std::string m_root; // пусто или оканчивается на "/"
+};
+
+// Прочитать файл целиком. При ошибке — false и текст в error.
+[[nodiscard]] bool readDataFile(const std::string& path, std::vector<std::uint8_t>& bytes, std::string& error);
+
+// Прочитать файл и разобрать его функцией parse(bytes, path), например:
+//   loadFile(paths.tilesets(), parseTilesets)
+template <typename Parse>
+auto loadFile(const std::string& path, Parse parse) -> decltype(parse(std::span<const std::uint8_t>{}, path)) {
+    using Result = decltype(parse(std::span<const std::uint8_t>{}, path));
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+    if (!readDataFile(path, bytes, error)) {
+        return Result::failure(std::move(error));
+    }
+    return parse(std::span<const std::uint8_t>(bytes), path);
+}
+
+} // namespace rccfrg::data

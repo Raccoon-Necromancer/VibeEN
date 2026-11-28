@@ -1,0 +1,89 @@
+#pragma once
+
+#include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/load_result.hpp>
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rccfrg::data {
+
+struct TilesetDef;
+
+// Пустая клетка слоя.
+inline constexpr int kNoTile = -1;
+
+struct TileLayerDef {
+    std::string name;
+    // width × height индексов тайлов построчно сверху вниз; kNoTile — пусто.
+    std::vector<int> tiles;
+};
+
+// Как событие расположено относительно персонажей.
+enum class EventPriority : std::uint8_t {
+    Below, // ниже персонажей, не мешает ходить (люк, надпись на полу)
+    Same,  // на уровне персонажей, сталкивается с ними
+    Above  // выше персонажей, не мешает ходить
+};
+
+// Событие на карте. В M1 — только неподвижный объект с графикой; страницы и команды — в M2.
+struct MapEventDef {
+    int id = 0; // стабильный ID внутри карты
+    std::string name;
+    int x = 0;
+    int y = 0;
+    Direction direction = Direction::Down;
+    std::string sheet; // лист персонажа; пусто — без графики
+    bool through = false;
+    EventPriority priority = EventPriority::Same;
+};
+
+// Карта (data/maps/<файл>.json):
+//
+//   { "format": "rccfrg.map", "version": 1, "id": "meadow", "name": "str:map.meadow",
+//     "width": 40, "height": 30, "tileset": "field",
+//     "layers": [ { "name": "ground", "tiles": [ ... ] }, { "name": "decor", "tiles": [ ... ] } ],
+//     "events": [ { "id": 1, "name": "Житель", "x": 12, "y": 9, "direction": "left", "sheet": "villager" } ] }
+//
+// Слои перечислены снизу вверх.
+struct MapDef {
+    std::string id;
+    std::string name;
+    int width = 0;
+    int height = 0;
+    std::string tileset;
+    std::vector<TileLayerDef> layers;
+    std::vector<MapEventDef> events;
+
+    [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
+    [[nodiscard]] int tileAt(std::size_t layer, int x, int y) const noexcept;
+};
+
+[[nodiscard]] LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+
+// Проверить, что карта подходит к тайлсету: индексы тайлов в его пределах.
+// Пустая строка — всё в порядке.
+[[nodiscard]] std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset);
+
+// Дерево карт (data/maps/index.json):
+//
+//   { "format": "rccfrg.map-index", "version": 1,
+//     "maps": [ { "id": "meadow", "file": "meadow.json" }, { "id": "house", "file": "house.json", "parent": "meadow" } ] }
+struct MapIndexEntry {
+    std::string id;
+    std::string file;   // относительно data/maps/
+    std::string parent; // пусто — корень дерева
+};
+
+struct MapIndex {
+    std::vector<MapIndexEntry> maps;
+
+    [[nodiscard]] const MapIndexEntry* find(std::string_view id) const noexcept;
+};
+
+[[nodiscard]] LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+
+} // namespace rccfrg::data

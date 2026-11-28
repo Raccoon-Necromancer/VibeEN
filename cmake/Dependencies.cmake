@@ -56,7 +56,21 @@ FetchContent_Declare(stb
     GIT_TAG 9f755b604db3492df2cbeb39bf84b81e3e3932e3 # 2026-11-12, обновление версий
     SOURCE_SUBDIR docs)
 
-FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb)
+# --- nlohmann/json: JSON и CBOR (MIT) ------------------------------------------
+FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.12.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR single_include)  # без CMakeLists: нужен только заголовок
+
+# --- EnTT: сущности и компоненты (MIT) -------------------------------------------
+FetchContent_Declare(entt
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG v3.16.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR src)             # без CMakeLists: нужны только заголовки
+
+FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt)
 
 function(rccfrg_third_party_quiet target)
     if(MSVC)
@@ -91,3 +105,14 @@ add_library(rccfrg_stb STATIC ${PROJECT_SOURCE_DIR}/third_party/stb_impl.c)
 add_library(rccfrg::stb ALIAS rccfrg_stb)
 target_include_directories(rccfrg_stb SYSTEM PUBLIC ${stb_SOURCE_DIR})
 rccfrg_third_party_quiet(rccfrg_stb)
+
+# JSON. Неявные преобразования выключены: типы полей проверяются явно.
+add_library(rccfrg_json INTERFACE)
+add_library(rccfrg::json ALIAS rccfrg_json)
+target_include_directories(rccfrg_json SYSTEM INTERFACE ${nlohmann_json_SOURCE_DIR}/single_include)
+target_compile_definitions(rccfrg_json INTERFACE JSON_USE_IMPLICIT_CONVERSIONS=0)
+
+add_library(rccfrg_entt INTERFACE)
+add_library(rccfrg::entt ALIAS rccfrg_entt)
+target_include_directories(rccfrg_entt SYSTEM INTERFACE ${entt_SOURCE_DIR}/src)
+target_compile_features(rccfrg_entt INTERFACE cxx_std_20)
