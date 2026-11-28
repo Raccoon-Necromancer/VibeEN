@@ -9,6 +9,8 @@
 | [volk](https://github.com/zeux/volk) | vulkan-sdk-1.4.363.0 | MIT | рендер (загрузка функций Vulkan) |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | v3.5.0 | MIT | рендер (память GPU) |
 | [stb_image, stb_image_write](https://github.com/nothings/stb) | коммит 9f755b6 | public domain / MIT | рендер (загрузка PNG, снимки кадра) |
+| [nlohmann/json](https://github.com/nlohmann/json) | v3.12.0 | MIT | данные (разбор JSON) |
+| [EnTT](https://github.com/skypjack/entt) | v3.16.0 | MIT | сцена и геймплей (сущности и компоненты) |
 | [doctest](https://github.com/doctest/doctest) | v2.4.11 | MIT | тесты |
 
 Java-обвязка SDL для Android скопирована из того же релиза SDL в `android/app/src/main/java/org/libsdl/app/` (см. `tools/sync_sdl_android.py`).
