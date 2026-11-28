@@ -56,15 +56,16 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& gam
     auto world = std::make_unique<MapWorld>(std::move(*map.value), tileset);
 
     for (const data::MapEventDef& event : world->map().events) {
+        const data::EventPage& page = event.pages.front();
         const CharacterSheet* sheet = nullptr;
-        if (!event.sheet.empty()) {
-            auto loaded = resources.characterSheet(event.sheet);
+        if (!page.graphic.sheet.empty()) {
+            auto loaded = resources.characterSheet(page.graphic.sheet);
             if (!loaded) {
                 return Result::failure(loaded.error);
             }
             sheet = *loaded.value;
         }
-        world->spawnCharacter({event.x, event.y, event.direction, sheet, event.priority, event.through,
+        world->spawnCharacter({event.x, event.y, page.graphic.direction, sheet, page.priority, page.through,
                                static_cast<std::uint32_t>(event.id)});
     }
 

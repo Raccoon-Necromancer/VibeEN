@@ -25,7 +25,7 @@ std::string element(const std::string& path, std::size_t index) {
     return path + "[" + std::to_string(index) + "]";
 }
 
-Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format) {
+Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format, int maxVersion) {
     Json document = Json::parse(bytes.begin(), bytes.end(), nullptr, /*allow_exceptions=*/false,
                                 /*ignore_comments=*/false);
     if (document.is_discarded()) {
@@ -49,9 +49,9 @@ Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format)
     if (version < 1) {
         fail("version", "версия должна быть не меньше 1");
     }
-    if (version > kFormatVersion) {
+    if (version > maxVersion) {
         fail("version", "файл версии " + std::to_string(version) + " создан более новой версией движка (" +
-                            "поддерживается до " + std::to_string(kFormatVersion) + ")");
+                            "поддерживается до " + std::to_string(maxVersion) + ")");
     }
     return document;
 }

@@ -33,8 +33,9 @@ struct DataError {
 [[nodiscard]] std::string child(const std::string& path, std::string_view key);
 [[nodiscard]] std::string element(const std::string& path, std::size_t index);
 
-// Разобрать документ, проверить, что это объект с "format" == format и поддерживаемой "version".
-[[nodiscard]] Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format);
+// Разобрать документ, проверить, что это объект с "format" == format и "version" от 1 до maxVersion.
+[[nodiscard]] Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format,
+                                 int maxVersion = kFormatVersion);
 
 const Json& requireObject(const Json& value, const std::string& path);
 const Json& requireArray(const Json& value, const std::string& path);

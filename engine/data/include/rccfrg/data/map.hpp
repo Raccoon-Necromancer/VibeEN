@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
 
 #include <cstdint>
@@ -22,31 +23,29 @@ struct TileLayerDef {
     std::vector<int> tiles;
 };
 
-// Как событие расположено относительно персонажей.
-enum class EventPriority : std::uint8_t {
-    Below, // ниже персонажей, не мешает ходить (люк, надпись на полу)
-    Same,  // на уровне персонажей, сталкивается с ними
-    Above  // выше персонажей, не мешает ходить
-};
-
-// Событие на карте. В M1 — только неподвижный объект с графикой; страницы и команды — в M2.
+// Событие на карте: страницы с условиями, графикой и командами (event.hpp). Активна последняя
+// страница, условия которой выполнены; если ни одной — события на карте как будто нет.
 struct MapEventDef {
     int id = 0; // стабильный ID внутри карты
     std::string name;
     int x = 0;
     int y = 0;
-    Direction direction = Direction::Down;
-    std::string sheet; // лист персонажа; пусто — без графики
-    bool through = false;
-    EventPriority priority = EventPriority::Same;
+    std::vector<EventPage> pages;
 };
+
+// Версия формата карты: 2 — события со страницами. Версию 1 загрузчик тоже принимает:
+// событие версии 1 ("direction", "sheet", "through", "priority" прямо в событии) становится
+// одной страницей без команд.
+inline constexpr int kMapFormatVersion = 2;
 
 // Карта (data/maps/<файл>.json):
 //
-//   { "format": "rccfrg.map", "version": 1, "id": "meadow", "name": "str:map.meadow",
+//   { "format": "rccfrg.map", "version": 2, "id": "meadow", "name": "str:map.meadow",
 //     "width": 40, "height": 30, "tileset": "field",
 //     "layers": [ { "name": "ground", "tiles": [ ... ] }, { "name": "decor", "tiles": [ ... ] } ],
-//     "events": [ { "id": 1, "name": "Житель", "x": 12, "y": 9, "direction": "left", "sheet": "villager" } ] }
+//     "events": [ { "id": 1, "name": "Житель", "x": 12, "y": 9,
+//                   "pages": [ { "graphic": { "sheet": "villager", "direction": "left" },
+//                                "commands": [ { "cmd": "text", "text": "str:villager.hello" } ] } ] } ] }
 //
 // Слои перечислены снизу вверх.
 struct MapDef {

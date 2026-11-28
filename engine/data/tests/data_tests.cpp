@@ -1,4 +1,5 @@
 #include <rccfrg/data/character_sheet.hpp>
+#include <rccfrg/data/event.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/strings.hpp>
@@ -9,6 +10,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
+#include <vector>
 
 using namespace rccfrg::data;
 
@@ -157,7 +160,7 @@ TEST_CASE("Тайлсет: ошибки") {
     CHECK(contains(parseTilesets(bytes(badPassage), "t").error, "«tilesets[0].tiles.1.passage»"));
 }
 
-TEST_CASE("Карта: слои и события") {
+TEST_CASE("Карта версии 1: событие без страниц — одна страница без команд") {
     const auto result = parseMap(bytes(kMap), "meadow.json");
     REQUIRE_MESSAGE(result.ok(), result.error);
     const MapDef& map = *result.value;
@@ -172,11 +175,17 @@ TEST_CASE("Карта: слои и события") {
     CHECK(map.tileAt(5, 0, 0) == kNoTile); // нет слоя
     REQUIRE(map.events.size() == 2);
     CHECK(map.events[0].name == "Житель");
-    CHECK(map.events[0].direction == Direction::Up);
-    CHECK(map.events[0].sheet == "villager");
-    CHECK(map.events[0].priority == EventPriority::Same);
-    CHECK(map.events[1].through);
-    CHECK(map.events[1].priority == EventPriority::Below);
+    REQUIRE(map.events[0].pages.size() == 1);
+    const EventPage& page = map.events[0].pages[0];
+    CHECK(page.graphic.direction == Direction::Up);
+    CHECK(page.graphic.sheet == "villager");
+    CHECK(page.priority == EventPriority::Same);
+    CHECK(page.trigger == EventTrigger::Action);
+    CHECK(page.conditions.empty());
+    CHECK(page.commands.empty());
+    REQUIRE(map.events[1].pages.size() == 1);
+    CHECK(map.events[1].pages[0].through);
+    CHECK(map.events[1].pages[0].priority == EventPriority::Below);
 
     const auto tilesets = parseTilesets(bytes(kTilesets), "t");
     REQUIRE(tilesets.ok());
@@ -204,6 +213,159 @@ TEST_CASE("Карта: ошибки") {
     const auto tilesets = parseTilesets(bytes(kTilesets), "t");
     const std::string error = validateMapTiles(*map.value, *tilesets.value->find("field"));
     CHECK(contains(error, "клетка (1, 1): тайла 8 нет"));
+}
+
+namespace {
+
+// Карта версии 2 с одним событием; events — содержимое массива "events".
+std::string mapV2(std::string_view events) {
+    return std::string(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 4, "height": 4,
+        "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0] } ],
+        "events": [ )") +
+           std::string(events) + " ] }";
+}
+
+constexpr std::string_view kGardener = R"({ "id": 1, "name": "Огородница", "x": 1, "y": 2, "pages": [
+  { "graphic": { "sheet": "villager", "direction": "left" },
+    "commands": [
+      { "cmd": "comment", "text": "первый разговор" },
+      { "cmd": "text", "speaker": "str:npc.gardener", "text": "str:gardener.hello" },
+      { "cmd": "choice", "options": ["str:yes", "str:no"], "cancel": 1,
+        "branches": [ [ { "cmd": "set-var", "id": 1, "op": "=", "value": 1 },
+                        { "cmd": "if", "cond": { "switch": { "id": 2, "value": false } },
+                          "then": [ { "cmd": "set-switch", "id": 2 } ] } ],
+                      [ { "cmd": "text", "text": "str:gardener.sad" }, { "cmd": "wait", "frames": 30 } ] ] },
+      { "cmd": "self-switch", "id": "A" } ] },
+  { "conditions": { "switch": 3, "variable": { "id": 2, "op": ">=", "value": 1 }, "selfSwitch": "A" },
+    "trigger": "touch", "priority": "below", "through": true,
+    "movement": { "type": "random", "speed": 4, "frequency": 2 },
+    "commands": [ { "cmd": "if", "cond": { "variable": { "id": 1, "op": "==", "value": 1 } },
+                    "then": [ { "cmd": "text", "text": "a" } ], "else": [ { "cmd": "text", "text": "b" } ] } ] } ] })";
+
+} // namespace
+
+TEST_CASE("Карта версии 2: страницы событий и дерево команд") {
+    const auto result = parseMap(bytes(mapV2(kGardener)), "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    REQUIRE(result.value->events.size() == 1);
+    const MapEventDef& event = result.value->events[0];
+    CHECK(event.name == "Огородница");
+    REQUIRE(event.pages.size() == 2);
+
+    const EventPage& first = event.pages[0];
+    CHECK(first.conditions.empty());
+    CHECK(first.graphic.sheet == "villager");
+    CHECK(first.graphic.direction == Direction::Left);
+    CHECK(first.trigger == EventTrigger::Action);
+    CHECK(first.priority == EventPriority::Same);
+    REQUIRE(first.commands.size() == 4);
+    CHECK(std::get<CommentCommand>(first.commands[0].body).text == "первый разговор");
+    const auto& text = std::get<TextCommand>(first.commands[1].body);
+    CHECK(text.speaker == "str:npc.gardener");
+    CHECK(text.text == "str:gardener.hello");
+    const auto& choice = std::get<ChoiceCommand>(first.commands[2].body);
+    CHECK(choice.options == std::vector<std::string>{"str:yes", "str:no"});
+    CHECK(choice.cancel == 1);
+    REQUIRE(choice.branches.size() == 2);
+    REQUIRE(choice.branches[0].size() == 2);
+    const auto& setVar = std::get<SetVariableCommand>(choice.branches[0][0].body);
+    CHECK(setVar.id == 1);
+    CHECK(setVar.op == AssignOp::Set);
+    CHECK(setVar.value == 1);
+    const auto& nestedIf = std::get<IfCommand>(choice.branches[0][1].body);
+    REQUIRE(nestedIf.condition.switchCheck.has_value());
+    CHECK(nestedIf.condition.switchCheck->id == 2);
+    CHECK_FALSE(nestedIf.condition.switchCheck->value);
+    REQUIRE(nestedIf.thenBranch.size() == 1);
+    CHECK(std::get<SetSwitchCommand>(nestedIf.thenBranch[0].body).value);
+    CHECK(nestedIf.elseBranch.empty());
+    CHECK(std::get<WaitCommand>(choice.branches[1][1].body).frames == 30);
+    CHECK(std::get<SelfSwitchCommand>(first.commands[3].body).letter == 'A');
+
+    const EventPage& second = event.pages[1];
+    REQUIRE(second.conditions.switchCheck.has_value());
+    CHECK(second.conditions.switchCheck->id == 3);
+    REQUIRE(second.conditions.variable.has_value());
+    CHECK(second.conditions.variable->op == CompareOp::GreaterEqual);
+    REQUIRE(second.conditions.selfSwitch.has_value());
+    CHECK(second.conditions.selfSwitch->letter == 'A');
+    CHECK(second.trigger == EventTrigger::Touch);
+    CHECK(second.priority == EventPriority::Below);
+    CHECK(second.through);
+    CHECK(second.movement.type == MovementType::Random);
+    CHECK(second.movement.speed == 4);
+    CHECK(second.movement.frequency == 2);
+    const auto& ifCommand = std::get<IfCommand>(second.commands[0].body);
+    CHECK(ifCommand.condition.variable->op == CompareOp::Equal);
+    CHECK(std::get<TextCommand>(ifCommand.elseBranch[0].body).text == "b");
+}
+
+TEST_CASE("Карта версии 2: ошибки в командах с путём до поля") {
+    const auto errorFor = [](std::string_view from, std::string_view to) {
+        std::string events(kGardener);
+        const std::size_t at = events.find(from);
+        REQUIRE_MESSAGE(at != std::string::npos, from);
+        events.replace(at, from.size(), to);
+        const auto result = parseMap(bytes(mapV2(events)), "m.json");
+        CHECK_FALSE(result.ok());
+        return result.error;
+    };
+
+    SUBCASE("неизвестная команда") {
+        const std::string error = errorFor(R"("cmd": "wait")", R"("cmd": "dance")");
+        CHECK(contains(error, "m.json: поле «events[0].pages[0].commands[2].branches[1][1].cmd»"));
+        CHECK(contains(error, "неизвестная команда \"dance\""));
+    }
+    SUBCASE("неверный тип внутри ветви") {
+        const std::string error = errorFor(R"("value": 1 },
+                        { "cmd": "if")", R"("value": "один" },
+                        { "cmd": "if")");
+        CHECK(contains(error, "«events[0].pages[0].commands[2].branches[0][0].value»: ожидалось целое число"));
+    }
+    SUBCASE("ветвей меньше, чем вариантов") {
+        const std::string error = errorFor(R"(["str:yes", "str:no"])", R"(["str:yes", "str:no", "str:maybe"])");
+        CHECK(contains(error, "«events[0].pages[0].commands[2].branches»: ветвей должно быть столько же"));
+    }
+    SUBCASE("отмена указывает за пределы вариантов") {
+        CHECK(contains(errorFor(R"("cancel": 1)", R"("cancel": 2)"), "«events[0].pages[0].commands[2].cancel»"));
+    }
+    SUBCASE("неверная операция и буква") {
+        CHECK(contains(errorFor(R"("op": ">=")", R"("op": "=>")"), "«events[0].pages[1].conditions.variable.op»"));
+        CHECK(contains(errorFor(R"("selfSwitch": "A")", R"("selfSwitch": "E")"),
+                       "«events[0].pages[1].conditions.selfSwitch»"));
+    }
+    SUBCASE("пустое условие if и неверный триггер") {
+        CHECK(contains(errorFor(R"("cond": { "switch": { "id": 2, "value": false } })", R"("cond": {})"),
+                       "«events[0].pages[0].commands[2].branches[0][1].cond»: условие пустое"));
+        CHECK(contains(errorFor(R"("trigger": "touch")", R"("trigger": "push")"), "«events[0].pages[1].trigger»"));
+    }
+    SUBCASE("ID переключателя вне диапазона, нет страниц") {
+        CHECK(contains(errorFor(R"("switch": 3)", R"("switch": 0)"), "«events[0].pages[1].conditions.switch»"));
+        const auto empty = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [] })")), "m.json");
+        CHECK(contains(empty.error, "«events[0].pages»: у события должна быть хотя бы одна страница"));
+    }
+    SUBCASE("версия 3 не поддерживается") {
+        std::string text = mapV2("");
+        text.replace(text.find(R"("version": 2)"), 12, R"("version": 3)");
+        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 2"));
+    }
+}
+
+TEST_CASE("Сравнение и присваивание переменных") {
+    CHECK(compare(1, CompareOp::Equal, 1));
+    CHECK(compare(1, CompareOp::NotEqual, 2));
+    CHECK(compare(1, CompareOp::Less, 2));
+    CHECK(compare(2, CompareOp::LessEqual, 2));
+    CHECK(compare(3, CompareOp::Greater, 2));
+    CHECK_FALSE(compare(1, CompareOp::GreaterEqual, 2));
+    CHECK(assign(5, AssignOp::Set, 2) == 2);
+    CHECK(assign(5, AssignOp::Add, 2) == 7);
+    CHECK(assign(5, AssignOp::Subtract, 2) == 3);
+    CHECK(assign(5, AssignOp::Multiply, 2) == 10);
+    CHECK(assign(5, AssignOp::Divide, 2) == 2);
+    CHECK(assign(5, AssignOp::Modulo, 2) == 1);
+    CHECK(assign(5, AssignOp::Divide, 0) == 5);
+    CHECK(assign(2'000'000'000, AssignOp::Add, 2'000'000'000) == 2'147'483'647);
 }
 
 TEST_CASE("Дерево карт") {

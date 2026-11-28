@@ -4,6 +4,7 @@ rccfrg_add_module(data
     SOURCES
         src/character_sheet.cpp
         src/direction.cpp
+        src/event.cpp
         src/json_reader.cpp
         src/map.cpp
         src/project.cpp

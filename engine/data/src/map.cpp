@@ -1,6 +1,7 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tileset.hpp>
 
+#include "event_reader.hpp"
 #include "json_reader.hpp"
 
 #include <unordered_set>
@@ -12,20 +13,6 @@ using namespace detail;
 namespace {
 
 constexpr int kMaxMapSide = 1024;
-
-EventPriority parsePriority(const Json& value, const std::string& path) {
-    const std::string name = asString(value, path);
-    if (name == "below") {
-        return EventPriority::Below;
-    }
-    if (name == "same") {
-        return EventPriority::Same;
-    }
-    if (name == "above") {
-        return EventPriority::Above;
-    }
-    fail(path, "ожидалось \"below\", \"same\" или \"above\"");
-}
 
 TileLayerDef parseLayer(const Json& object, const std::string& path, int width, int height) {
     requireObject(object, path);
@@ -45,18 +32,35 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, int width, 
     return layer;
 }
 
-MapEventDef parseEvent(const Json& object, const std::string& path, int width, int height) {
+MapEventDef parseEvent(const Json& object, const std::string& path, int width, int height, int version) {
     requireObject(object, path);
     MapEventDef event;
     event.id = asIntInRange(field(object, "id", path), child(path, "id"), 1, 1 << 20);
     event.name = stringField(object, "name", path, {});
     event.x = asIntInRange(field(object, "x", path), child(path, "x"), 0, width - 1);
     event.y = asIntInRange(field(object, "y", path), child(path, "y"), 0, height - 1);
-    event.direction = directionField(object, "direction", path, Direction::Down);
-    event.sheet = stringField(object, "sheet", path, {});
-    event.through = boolField(object, "through", path, false);
-    if (const Json* priority = optionalField(object, "priority")) {
-        event.priority = parsePriority(*priority, child(path, "priority"));
+
+    if (version == 1) {
+        // Версия 1: событие без страниц — неподвижный объект с графикой.
+        EventPage page;
+        page.graphic.direction = directionField(object, "direction", path, Direction::Down);
+        page.graphic.sheet = stringField(object, "sheet", path, {});
+        page.through = boolField(object, "through", path, false);
+        if (const Json* priority = optionalField(object, "priority")) {
+            page.priority = parsePriority(*priority, child(path, "priority"));
+        }
+        event.pages.push_back(std::move(page));
+        return event;
+    }
+
+    const std::string pagesPath = child(path, "pages");
+    const Json& pages = requireArray(field(object, "pages", path), pagesPath);
+    if (pages.empty()) {
+        fail(pagesPath, "у события должна быть хотя бы одна страница");
+    }
+    event.pages.reserve(pages.size());
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+        event.pages.push_back(parseEventPage(pages[i], element(pagesPath, i)));
     }
     return event;
 }
@@ -73,7 +77,8 @@ int MapDef::tileAt(std::size_t layer, int x, int y) const noexcept {
 
 LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     return guard<MapDef>(sourceName, [&] {
-        const Json document = parseDocument(bytes, "rccfrg.map");
+        const Json document = parseDocument(bytes, "rccfrg.map", kMapFormatVersion);
+        const int version = document["version"].get<int>();
         MapDef map;
         map.id = asNonEmptyString(field(document, "id", {}), "id");
         map.name = stringField(document, "name", {}, map.id);
@@ -100,7 +105,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
             std::unordered_set<int> ids;
             for (std::size_t i = 0; i < events->size(); ++i) {
                 const std::string path = element("events", i);
-                MapEventDef event = parseEvent((*events)[i], path, map.width, map.height);
+                MapEventDef event = parseEvent((*events)[i], path, map.width, map.height, version);
                 if (!ids.insert(event.id).second) {
                     fail(child(path, "id"), "событие с ID " + std::to_string(event.id) + " уже есть");
                 }
