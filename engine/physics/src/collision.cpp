@@ -114,14 +114,22 @@ MoveCheck CollisionWorld::canMove(BodyId body, Direction direction) const {
     if (entry == nullptr) {
         return {false, BlockReason::None, kNoBody};
     }
-    const Cell to = neighbor(entry->desc.cell, direction);
+    return canMoveFrom(body, entry->desc.cell, direction);
+}
+
+MoveCheck CollisionWorld::canMoveFrom(BodyId body, Cell from, Direction direction) const {
+    const Body* entry = find(body);
+    if (entry == nullptr) {
+        return {false, BlockReason::None, kNoBody};
+    }
+    const Cell to = neighbor(from, direction);
     if (!m_grid.contains(to)) {
         return {false, BlockReason::MapEdge, kNoBody};
     }
     if (entry->desc.through) {
         return {true, BlockReason::None, kNoBody};
     }
-    if (!m_grid.canStep(entry->desc.cell, direction)) {
+    if (!m_grid.canStep(from, direction)) {
         return {false, BlockReason::Tile, kNoBody};
     }
     if (entry->desc.solid) {

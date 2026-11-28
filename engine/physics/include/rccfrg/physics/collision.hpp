@@ -114,6 +114,8 @@ public:
     [[nodiscard]] Cell cellOf(BodyId body) const noexcept;
 
     [[nodiscard]] MoveCheck canMove(BodyId body, Direction direction) const;
+    // То же, как если бы тело стояло в клетке from (для поиска пути).
+    [[nodiscard]] MoveCheck canMoveFrom(BodyId body, Cell from, Direction direction) const;
     // Тела в клетке.
     [[nodiscard]] std::vector<BodyId> bodiesAt(Cell cell) const;
     // Первое тело в клетке, которое помешает телу exclude (kNoBody — никто).
