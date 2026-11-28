@@ -11,10 +11,13 @@
 | `data/strings/ru.json` | Строки на русском (ключи `str:…`) |
 | `assets/tilesets/field.png` | Тайлсет 8×3 тайла по 48 px с полями |
 | `assets/characters/*.png`, `*.meta.json` | Листы персонажей 4×4 кадра по 48×64 и их метаданные |
+| `assets/fonts/Inter-Regular.ttf`, `OFL.txt` | Шрифт интерфейса Inter 4.1 и его лицензия |
 
 ## Ресурсы и лицензия
 
 Вся графика — собственная работа проекта: её рисует скрипт [`tools/make_m1_assets.py`](../../tools/make_m1_assets.py), он же собирает карту `meadow.json`. Можно свободно использовать и менять вместе с движком. Остальные файлы данных написаны руками.
+
+Шрифт [Inter](https://github.com/rsms/inter) (© The Inter Project Authors) распространяется по лицензии SIL Open Font License 1.1, её текст — в [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt). Шрифт можно встраивать в игры, в том числе коммерческие; продавать сам шрифт отдельно нельзя.
 
 После правки скрипта:
 

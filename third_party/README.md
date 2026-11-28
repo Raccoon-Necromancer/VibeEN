@@ -2,6 +2,8 @@
 
 Исходники библиотек скачиваются при конфигурации CMake (`cmake/Dependencies.cmake`, `cmake/Doctest.cmake`) и в репозиторий не попадают. Здесь лежат только единицы трансляции с реализациями header-only библиотек.
 
+FTL требует упомянуть FreeType в документации к распространяемой программе: «Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.» Это нужно будет включить в экран «О программе» и в файлы собранной игры (M6).
+
 | Библиотека | Версия | Лицензия | Где используется |
 |---|---|---|---|
 | [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.20 | zlib | ядро, ввод, окно и Vulkan-поверхность |
@@ -11,6 +13,8 @@
 | [stb_image, stb_image_write](https://github.com/nothings/stb) | коммит 9f755b6 | public domain / MIT | рендер (загрузка PNG, снимки кадра) |
 | [nlohmann/json](https://github.com/nlohmann/json) | v3.12.0 | MIT | данные (разбор JSON) |
 | [EnTT](https://github.com/skypjack/entt) | v3.16.0 | MIT | сцена и геймплей (сущности и компоненты) |
+| [FreeType](https://github.com/freetype/freetype) | VER-2-15-0 | FTL (BSD-подобная) | рендер (растеризация глифов) |
+| [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.1.0 | MIT | рендер (сборка строк из глифов) |
 | [doctest](https://github.com/doctest/doctest) | v2.4.11 | MIT | тесты |
 
 Java-обвязка SDL для Android скопирована из того же релиза SDL в `android/app/src/main/java/org/libsdl/app/` (см. `tools/sync_sdl_android.py`).
