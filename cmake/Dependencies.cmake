@@ -95,7 +95,15 @@ FetchContent_Declare(harfbuzz
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR docs)
 
-FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz)
+# --- miniaudio: вывод звука и декодеры (public domain / MIT-0) --------------------
+# Ogg Vorbis декодирует stb_vorbis из уже подключённого stb (см. third_party/miniaudio_impl.c).
+FetchContent_Declare(miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG 0.11.26
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR website)         # свой CMake miniaudio не подключаем
+
+FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio)
 
 function(rccfrg_third_party_quiet target)
     if(MSVC)
@@ -158,3 +166,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
     target_link_libraries(rccfrg_harfbuzz PRIVATE Threads::Threads)
 endif()
 rccfrg_third_party_quiet(rccfrg_harfbuzz)
+
+# miniaudio + stb_vorbis одной единицей трансляции. Бэкенды (WASAPI, PulseAudio/ALSA, AAudio/
+# OpenSL ES) miniaudio загружает во время выполнения, поэтому линковать их не нужно.
+add_library(rccfrg_miniaudio STATIC ${PROJECT_SOURCE_DIR}/third_party/miniaudio_impl.c)
+add_library(rccfrg::miniaudio ALIAS rccfrg_miniaudio)
+target_include_directories(rccfrg_miniaudio SYSTEM PUBLIC ${miniaudio_SOURCE_DIR} PRIVATE ${stb_SOURCE_DIR})
+find_package(Threads REQUIRED)
+target_link_libraries(rccfrg_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+if(NOT WIN32 AND NOT APPLE)
+    target_link_libraries(rccfrg_miniaudio PUBLIC m)
+endif()
+rccfrg_third_party_quiet(rccfrg_miniaudio)

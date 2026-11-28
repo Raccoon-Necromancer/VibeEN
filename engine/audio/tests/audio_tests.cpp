@@ -1,0 +1,87 @@
+#include <rccfrg/audio/audio.hpp>
+#include <rccfrg/audio/decode.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <vector>
+
+using namespace rccfrg::audio;
+
+namespace {
+
+void put16(std::vector<std::uint8_t>& out, std::uint32_t value) {
+    out.push_back(static_cast<std::uint8_t>(value & 0xff));
+    out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xff));
+}
+
+void put32(std::vector<std::uint8_t>& out, std::uint32_t value) {
+    put16(out, value & 0xffff);
+    put16(out, value >> 16);
+}
+
+// WAV PCM 16 бит моно: frames отсчётов тишины.
+std::vector<std::uint8_t> makeWav(std::uint32_t sampleRate, std::uint32_t frames) {
+    std::vector<std::uint8_t> out;
+    const std::uint32_t dataSize = frames * 2;
+    for (const char c : {'R', 'I', 'F', 'F'}) {
+        out.push_back(static_cast<std::uint8_t>(c));
+    }
+    put32(out, 36 + dataSize);
+    for (const char c : {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '}) {
+        out.push_back(static_cast<std::uint8_t>(c));
+    }
+    put32(out, 16);
+    put16(out, 1); // PCM
+    put16(out, 1); // моно
+    put32(out, sampleRate);
+    put32(out, sampleRate * 2);
+    put16(out, 2);
+    put16(out, 16);
+    for (const char c : {'d', 'a', 't', 'a'}) {
+        out.push_back(static_cast<std::uint8_t>(c));
+    }
+    put32(out, dataSize);
+    out.resize(out.size() + dataSize, 0);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Разбор звука из памяти: WAV и мусор") {
+    const std::vector<std::uint8_t> wav = makeWav(22050, 11025);
+    const auto info = probeSound(wav);
+    REQUIRE(info.has_value());
+    CHECK(info->channels == 1);
+    CHECK(info->sampleRate == 22050);
+    CHECK(info->frames == 11025);
+    CHECK(info->seconds() == doctest::Approx(0.5));
+
+    const std::vector<std::uint8_t> junk(100, 0x42);
+    CHECK_FALSE(probeSound(junk).has_value());
+}
+
+TEST_CASE("Звук без устройства вывода работает молча") {
+    auto audio = AudioSystem::create({.device = false});
+    REQUIRE(audio != nullptr);
+    CHECK_FALSE(audio->available());
+
+    audio->playMusic("assets/audio/meadow.ogg");
+    CHECK(audio->currentMusic() == "assets/audio/meadow.ogg");
+    audio->playMusic("");
+    CHECK(audio->currentMusic().empty());
+
+    audio->playSound("нет/такого/файла.ogg");
+    CHECK(audio->activeSounds() == 0);
+
+    audio->setVolume(Bus::Music, 1.5f);
+    CHECK(audio->volume(Bus::Music) == doctest::Approx(1.0f));
+    audio->setVolume(Bus::Sound, 0.25f);
+    CHECK(audio->volume(Bus::Sound) == doctest::Approx(0.25f));
+
+    audio->pause();
+    CHECK(audio->paused());
+    audio->resume();
+    CHECK_FALSE(audio->paused());
+    audio->update();
+}
