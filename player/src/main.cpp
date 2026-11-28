@@ -10,6 +10,8 @@
 //   --validation        включить слой проверки Vulkan (по умолчанию включён в отладочной сборке)
 //   --no-validation     выключить слой проверки Vulkan
 //   --no-vsync          без вертикальной синхронизации
+//   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
+//   --show-debug        сразу показать рамку безопасной области и панель отладки
 //   --simulate-background  через 1 с «уйти в фон», через 1,5 с вернуться — проверка пути Android на десктопе
 
 #include <rccfrg/core/file.hpp>
@@ -21,6 +23,7 @@
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/text.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 
 #include <SDL3/SDL.h>
@@ -28,6 +31,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -50,6 +55,8 @@ struct Options {
 #endif
     bool vsync = true;
     bool simulateBackground = false;
+    bool showDebug = false;
+    std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
 
 Options parseOptions(int argc, char** argv) {
@@ -75,6 +82,15 @@ Options parseOptions(int argc, char** argv) {
             options.vsync = false;
         } else if (arg == "--simulate-background") {
             options.simulateBackground = true;
+        } else if (arg == "--show-debug") {
+            options.showDebug = true;
+        } else if (arg == "--filter" && hasValue) {
+            const std::string_view mode = argv[++i];
+            if (mode == "pixel-art") {
+                options.filter = data::FilterMode::PixelArt;
+            } else if (mode == "smooth") {
+                options.filter = data::FilterMode::Smooth;
+            }
         }
     }
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
@@ -149,19 +165,45 @@ int main(int argc, char** argv) {
     input::Input input;
     input::applyDefaultKeyBindings(input);
 
-    const render::TextureFilter filter = game.value->project.filter == data::FilterMode::PixelArt
-                                             ? render::TextureFilter::Nearest
-                                             : render::TextureFilter::Linear;
+    const data::FilterMode filterMode = options.filter.value_or(game.value->project.filter);
+    const bool pixelArt = filterMode == data::FilterMode::PixelArt;
+    renderer->setWorldScaling(pixelArt ? render::WorldScaling::PixelArt : render::WorldScaling::Smooth);
+    const render::TextureFilter filter = pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear;
     gameplay::ResourceCache resources(*renderer, game.value->paths, filter);
 
     const data::ProjectDef& project = game.value->project;
-    auto mapScene = gameplay::MapScene::create(
-        *game.value, resources, input, {project.startMap, project.startX, project.startY, project.startDirection});
+
+    // Шрифт интерфейса. Без него игра идёт, но без надписей.
+    std::unique_ptr<render::TextRenderer> text;
+    if (project.font.empty()) {
+        RCCFRG_LOG_WARN("player", "В проекте не указан шрифт (поле \"font\"): надписи не рисуются");
+    } else {
+        const std::string fontPath = game.value->paths.resolve(project.font);
+        std::string fontError;
+        std::unique_ptr<render::Font> font;
+        if (auto bytes = core::readFile(fontPath)) {
+            font = render::Font::load(std::move(*bytes), fontError);
+        } else {
+            fontError = "не удалось прочитать файл";
+        }
+        if (font) {
+            RCCFRG_LOG_INFO("player", "Шрифт: %s", font->familyName().c_str());
+            text = std::make_unique<render::TextRenderer>(*renderer, std::move(font));
+        } else {
+            RCCFRG_LOG_WARN("player", "Шрифт %s: %s — надписи не рисуются", fontPath.c_str(), fontError.c_str());
+        }
+    }
+
+    auto mapScene =
+        gameplay::MapScene::create(*game.value, resources, input,
+                                   {project.startMap, project.startX, project.startY, project.startDirection},
+                                   text.get());
     if (!mapScene) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить карту.\n\n" + mapScene.error);
         return 1;
     }
-    const gameplay::MapScene* currentMap = mapScene.value->get();
+    gameplay::MapScene* currentMap = mapScene.value->get();
+    currentMap->setDebugVisible(options.showDebug);
 
     scene::SceneManager scenes;
     scenes.goTo(std::move(*mapScene.value));
@@ -261,6 +303,17 @@ int main(int argc, char** argv) {
 
         if (now - fpsTime >= std::chrono::seconds{1}) {
             const render::Viewport& vp = renderer->viewport();
+            char debug[512];
+            const bool pixelArtWorld = renderer->worldScaling() == render::WorldScaling::PixelArt;
+            std::snprintf(debug, sizeof(debug),
+                          "%s\nЭкран %d×%d · масштаб ×%.2f · видно %.0f×%.0f лп\nМир: %s, сетка ×%.2f\n%d FPS · ввод: "
+                          "%s\n%s",
+                          currentMap->statusText().c_str(), vp.output.width, vp.output.height, vp.scale,
+                          vp.visibleWidth, vp.visibleHeight, pixelArtWorld ? "пиксель-арт" : "гладкий",
+                          renderer->worldSnapScale(), fpsFrames, deviceName(input.lastDevice()),
+                          renderer->deviceName().c_str());
+            currentMap->setDebugText(debug);
+
             char title[512];
             std::snprintf(title, sizeof(title), "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
                           gameTitle.c_str(), currentMap->statusText().c_str(), core::versionString(), vp.output.width,

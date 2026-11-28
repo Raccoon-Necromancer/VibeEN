@@ -24,7 +24,8 @@ RectF toRect(const anim::FrameRect& rect) {
 } // namespace
 
 data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& game, ResourceCache& resources,
-                                                            input::Input& input, const Start& start) {
+                                                            input::Input& input, const Start& start,
+                                                            render::TextRenderer* text) {
     using Result = data::LoadResult<std::unique_ptr<MapScene>>;
 
     auto map = loadMap(game, start.mapId);
@@ -83,6 +84,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& gam
         {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
     scene->m_world->registry().emplace<PlayerTag>(scene->m_player);
     scene->buildTileLayers(resources.renderer());
+    scene->m_text = text;
 
     RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", scene->m_world->map().id.c_str(),
                     scene->m_world->map().width, scene->m_world->map().height, scene->m_world->map().events.size());
@@ -168,13 +170,12 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     drawCharacters(renderer, alpha, snapScale);
     drawTiles(renderer, true, view);
 
-    if (m_showSafeArea) {
-        drawSafeArea(renderer);
-    }
-
     m_haveView = true;
     m_lastViewport = viewport;
     m_lastCamera = camera;
+
+    renderer.beginUi();
+    drawUi(renderer);
 }
 
 void MapScene::buildTileLayers(render::Renderer& renderer) {
@@ -252,25 +253,128 @@ void MapScene::drawCharacters(render::Renderer& renderer, double alpha, double s
     }
 }
 
-void MapScene::drawSafeArea(render::Renderer& renderer) const {
+// ---------------------------------------------------------------------------------------------
+// Интерфейс: координаты — физические пиксели области вывода, размеры задаются в логических
+// пикселях и умножаются на масштаб, поэтому текст чёткий и одного видимого размера на любом экране.
+
+void MapScene::drawUi(render::Renderer& renderer) {
+    if (m_showSafeArea) {
+        drawSafeArea(renderer);
+    }
+    drawMapBanner(renderer);
+    if (m_showSafeArea) {
+        drawDebugPanel(renderer);
+    }
+}
+
+void MapScene::drawMapBanner(render::Renderer& renderer) {
+    if (m_text == nullptr || m_mapName.empty()) {
+        return;
+    }
+    // Название карты при входе: появляется за 0,3 с, держится 2,5 с, гаснет за 0,5 с.
+    constexpr double kFadeIn = 18.0;
+    constexpr double kHoldEnd = 168.0;
+    constexpr double kFadeOutEnd = 198.0;
+    const auto time = static_cast<double>(m_world->time());
+    if (time >= kFadeOutEnd) {
+        return;
+    }
+    double opacity = 1.0;
+    if (time < kFadeIn) {
+        opacity = time / kFadeIn;
+    } else if (time > kHoldEnd) {
+        opacity = (kFadeOutEnd - time) / (kFadeOutEnd - kHoldEnd);
+    }
+    const auto alpha = static_cast<float>(opacity);
+
     const render::Viewport& viewport = renderer.viewport();
-    const auto visibleWidth = static_cast<float>(viewport.visibleWidth);
-    const auto visibleHeight = static_cast<float>(viewport.visibleHeight);
-    renderer.setView({0.0f, 0.0f, visibleWidth, visibleHeight});
-    const float x = (visibleWidth - kSafeWidth) / 2.0f;
-    const float y = (visibleHeight - kSafeHeight) / 2.0f;
-    const float thickness = 3.0f;
-    const render::Color frameColor{1.0f, 0.86f, 0.3f, 0.85f};
-    renderer.drawRect({x, y, kSafeWidth, thickness}, frameColor);
-    renderer.drawRect({x, y + kSafeHeight - thickness, kSafeWidth, thickness}, frameColor);
-    renderer.drawRect({x, y, thickness, kSafeHeight}, frameColor);
-    renderer.drawRect({x + kSafeWidth - thickness, y, thickness, kSafeHeight}, frameColor);
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+    const float centerX = static_cast<float>(viewport.output.width) / 2.0f;
+    // Верх безопасной области + отступ.
+    const float top = px((viewport.visibleHeight - kSafeHeight) / 2.0 + 28.0);
+
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(30.0f, scale);
+    style.align = render::TextAlign::Center;
+    style.color = {1.0f, 1.0f, 1.0f, alpha};
+    style.shadow = true;
+    style.shadowColor = {0.0f, 0.0f, 0.0f, 0.5f * alpha};
+    const render::TextSize size = m_text->measure(m_mapName, style.pixelSize);
+
+    const float padX = px(28.0);
+    const float padY = px(10.0);
+    const RectF plate{std::round(centerX - size.width / 2.0f - padX), top, std::round(size.width + padX * 2.0f),
+                      std::round(size.height + padY * 2.0f)};
+    renderer.drawRect(plate, {0.08f, 0.1f, 0.14f, 0.6f * alpha});
+    const float line = std::max(1.0f, px(2.0));
+    const render::Color accent{1.0f, 0.86f, 0.3f, 0.9f * alpha};
+    renderer.drawRect({plate.x + padX / 2.0f, plate.y + plate.height - line * 2.0f, plate.width - padX, line}, accent);
+    m_text->draw(m_mapName, centerX, top + padY, style);
+}
+
+void MapScene::drawSafeArea(render::Renderer& renderer) {
+    const render::Viewport& viewport = renderer.viewport();
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+    const auto outW = static_cast<float>(viewport.output.width);
+    const auto outH = static_cast<float>(viewport.output.height);
+    const float x = px((viewport.visibleWidth - kSafeWidth) / 2.0);
+    const float y = px((viewport.visibleHeight - kSafeHeight) / 2.0);
+    const float w = px(kSafeWidth);
+    const float h = px(kSafeHeight);
+
     // Затемнение того, что видно сверх безопасной области.
     const render::Color outside{0.0f, 0.0f, 0.0f, 0.25f};
-    renderer.drawRect({0.0f, 0.0f, visibleWidth, y}, outside);
-    renderer.drawRect({0.0f, y + kSafeHeight, visibleWidth, visibleHeight - y - kSafeHeight}, outside);
-    renderer.drawRect({0.0f, y, x, kSafeHeight}, outside);
-    renderer.drawRect({x + kSafeWidth, y, visibleWidth - x - kSafeWidth, kSafeHeight}, outside);
+    renderer.drawRect({0.0f, 0.0f, outW, y}, outside);
+    renderer.drawRect({0.0f, y + h, outW, outH - y - h}, outside);
+    renderer.drawRect({0.0f, y, x, h}, outside);
+    renderer.drawRect({x + w, y, outW - x - w, h}, outside);
+
+    const float thickness = std::max(2.0f, px(3.0));
+    const render::Color frameColor{1.0f, 0.86f, 0.3f, 0.85f};
+    renderer.drawRect({x, y, w, thickness}, frameColor);
+    renderer.drawRect({x, y + h - thickness, w, thickness}, frameColor);
+    renderer.drawRect({x, y, thickness, h}, frameColor);
+    renderer.drawRect({x + w - thickness, y, thickness, h}, frameColor);
+
+    if (m_text != nullptr) {
+        render::TextStyle style;
+        style.pixelSize = render::TextRenderer::pixelSizeFor(16.0f, scale);
+        style.align = render::TextAlign::Right;
+        style.color = frameColor;
+        style.shadow = true;
+        const std::string_view label = "Безопасная область 1280×720 лп";
+        const render::TextSize size = m_text->measure(label, style.pixelSize);
+        const float pad = px(6.0);
+        const float right = x + w - thickness - px(8.0);
+        const float bottom = y + h - thickness - px(8.0);
+        renderer.drawRect({std::round(right - size.width - pad * 2.0f), std::round(bottom - size.height - pad * 2.0f),
+                           std::round(size.width + pad * 2.0f), std::round(size.height + pad * 2.0f)},
+                          {0.05f, 0.06f, 0.09f, 0.6f});
+        m_text->draw(label, right - pad, bottom - pad - size.height, style);
+    }
+}
+
+void MapScene::drawDebugPanel(render::Renderer& renderer) {
+    if (m_text == nullptr || m_debugText.empty()) {
+        return;
+    }
+    const render::Viewport& viewport = renderer.viewport();
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(16.0f, scale);
+    style.color = {0.95f, 0.97f, 1.0f, 1.0f};
+    const render::TextSize size = m_text->measure(m_debugText, style.pixelSize);
+    const float pad = px(10.0);
+    // Левый верхний угол безопасной области — панель видна на любом экране.
+    const float x = px((viewport.visibleWidth - kSafeWidth) / 2.0 + 16.0);
+    const float y = px((viewport.visibleHeight - kSafeHeight) / 2.0 + 16.0);
+    renderer.drawRect({x, y, std::round(size.width + pad * 2.0f), std::round(size.height + pad * 2.0f)},
+                      {0.05f, 0.06f, 0.09f, 0.75f});
+    m_text->draw(m_debugText, x + pad, y + pad, style);
 }
 
 } // namespace rccfrg::gameplay
