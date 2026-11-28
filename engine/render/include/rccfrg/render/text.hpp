@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <cstddef>
 #include <optional>
 #include <string_view>
 #include <unordered_map>
@@ -50,6 +51,20 @@ struct TextSize {
     float height = 0.0f;
 };
 
+// Строка после переноса: байты [begin, end) исходного текста, без пробелов на месте переноса
+// и без '\n'.
+struct TextLineRange {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+
+    friend bool operator==(const TextLineRange&, const TextLineRange&) = default;
+};
+
+// Перенос по словам: строки не шире maxWidth пикселей при размере pixelSize. Строки рвутся
+// по '\n' и по обычным пробелам (неразрывный пробел U+00A0 не рвёт), пробелы на месте переноса
+// отбрасываются. Слово шире строки режется по символам. Пустой текст — одна пустая строка.
+[[nodiscard]] std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth);
+
 // Текст в проходе интерфейса: строки собираются шрифтом, глифы растеризуются по требованию
 // в атлас (текстура 1024×1024) и рисуются обычными спрайтами с цветом в tint.
 // Координаты и размеры — физические пиксели. Переводы строки — '\n'.
@@ -66,6 +81,11 @@ public:
     [[nodiscard]] static int pixelSizeFor(float logicalSize, double scale) noexcept;
 
     [[nodiscard]] TextSize measure(std::string_view utf8, int pixelSize);
+    // Ширина одной строки (без '\n') в пикселях.
+    [[nodiscard]] float lineWidth(std::string_view utf8, int pixelSize) { return m_font->shape(utf8, pixelSize).width; }
+    [[nodiscard]] std::vector<TextLineRange> wrap(std::string_view utf8, int pixelSize, float maxWidth) {
+        return wrapText(*m_font, utf8, pixelSize, maxWidth);
+    }
     [[nodiscard]] FontMetrics metrics(int pixelSize) { return m_font->metrics(pixelSize); }
 
     // (x, y) — левый верхний угол первой строки (по выравниванию Center и Right — середина или

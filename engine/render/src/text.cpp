@@ -84,7 +84,100 @@ void forEachLine(std::string_view text, Fn fn) {
     }
 }
 
+// Длина символа UTF-8 по первому байту (битая последовательность — 1 байт).
+std::size_t utf8Length(unsigned char lead) noexcept {
+    if (lead < 0x80) {
+        return 1;
+    }
+    if ((lead & 0xe0) == 0xc0) {
+        return 2;
+    }
+    if ((lead & 0xf0) == 0xe0) {
+        return 3;
+    }
+    if ((lead & 0xf8) == 0xf0) {
+        return 4;
+    }
+    return 1;
+}
+
+// Перенос одного абзаца [begin, end) без '\n'.
+void wrapParagraph(Font& font, std::string_view text, std::size_t begin, std::size_t end, int pixelSize,
+                   float maxWidth, std::vector<TextLineRange>& lines) {
+    const auto width = [&](std::size_t from, std::size_t to) {
+        return font.shape(text.substr(from, to - from), pixelSize).width;
+    };
+    std::size_t lineStart = begin;
+    std::size_t lineEnd = begin; // конец последнего слова, уже принятого в строку
+    bool hasWord = false;
+    std::size_t pos = begin;
+    while (pos < end) {
+        // Следующее слово: [wordStart, wordEnd).
+        std::size_t wordStart = pos;
+        while (wordStart < end && text[wordStart] == ' ') {
+            ++wordStart;
+        }
+        if (wordStart >= end) {
+            break;
+        }
+        std::size_t wordEnd = wordStart;
+        while (wordEnd < end && text[wordEnd] != ' ') {
+            ++wordEnd;
+        }
+        if (width(lineStart, wordEnd) <= maxWidth) {
+            lineEnd = wordEnd;
+            hasWord = true;
+            pos = wordEnd;
+            continue;
+        }
+        if (hasWord) {
+            // Слово не помещается: перенос перед ним.
+            lines.push_back({lineStart, lineEnd});
+            lineStart = wordStart;
+            lineEnd = wordStart;
+            hasWord = false;
+            pos = wordStart;
+            continue;
+        }
+        // Слово шире целой строки: режем по символам (хотя бы один символ на строку).
+        std::size_t cut = lineStart;
+        while (cut < wordEnd) {
+            const std::size_t next = std::min(wordEnd, cut + utf8Length(static_cast<unsigned char>(text[cut])));
+            if (cut > lineStart && width(lineStart, next) > maxWidth) {
+                break;
+            }
+            cut = next;
+        }
+        if (cut >= wordEnd) {
+            lineEnd = wordEnd;
+            hasWord = true;
+            pos = wordEnd;
+            continue;
+        }
+        lines.push_back({lineStart, cut});
+        lineStart = cut;
+        lineEnd = cut;
+        pos = cut;
+    }
+    lines.push_back({lineStart, hasWord ? lineEnd : lineStart});
+}
+
 } // namespace
+
+std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth) {
+    std::vector<TextLineRange> lines;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t newline = utf8.find('\n', start);
+        const std::size_t end = newline == std::string_view::npos ? utf8.size() : newline;
+        wrapParagraph(font, utf8, start, end, pixelSize, maxWidth, lines);
+        if (newline == std::string_view::npos) {
+            break;
+        }
+        start = newline + 1;
+    }
+    return lines;
+}
 
 TextRenderer::TextRenderer(Renderer& renderer, std::unique_ptr<Font> font)
     : m_renderer(renderer), m_font(std::move(font)), m_packer(kAtlasSize, kAtlasSize) {

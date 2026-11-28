@@ -217,3 +217,53 @@ TEST_CASE("текст: переполненный атлас очищается,
         CHECK(renderer.sprites.size() == 29);
     }
 }
+
+namespace {
+
+std::vector<std::string> wrapped(Font& font, std::string_view text, float maxWidth) {
+    std::vector<std::string> lines;
+    for (const TextLineRange& line : wrapText(font, text, 20, maxWidth)) {
+        lines.emplace_back(text.substr(line.begin, line.end - line.begin));
+    }
+    return lines;
+}
+
+} // namespace
+
+TEST_CASE("Перенос по словам") {
+    auto font = loadTestFont();
+    const float word = font->shape("слово", 20).width;
+    const float twoWords = font->shape("слово слово", 20).width;
+
+    SUBCASE("всё помещается — одна строка") {
+        CHECK(wrapped(*font, "слово слово", twoWords + 1.0f) == std::vector<std::string>{"слово слово"});
+    }
+    SUBCASE("перенос по пробелу, пробелы на месте переноса отброшены") {
+        CHECK(wrapped(*font, "слово   слово слово", twoWords + 1.0f) ==
+              std::vector<std::string>{"слово", "слово слово"});
+        CHECK(wrapped(*font, "слово слово слово", word + 1.0f) ==
+              std::vector<std::string>{"слово", "слово", "слово"});
+    }
+    SUBCASE("переводы строки и пустые строки сохраняются") {
+        CHECK(wrapped(*font, "слово\n\nслово", 1000.0f) == std::vector<std::string>{"слово", "", "слово"});
+        CHECK(wrapped(*font, "", 1000.0f) == std::vector<std::string>{""});
+    }
+    SUBCASE("неразрывный пробел не рвёт строку") {
+        CHECK(wrapped(*font, "слово слово\u00a0слово", twoWords + 1.0f) ==
+              std::vector<std::string>{"слово", "слово\u00a0слово"});
+    }
+    SUBCASE("слово шире строки режется по символам, UTF-8 не ломается") {
+        const std::vector<std::string> lines = wrapped(*font, "длинноеслово", word);
+        REQUIRE(lines.size() >= 2);
+        std::string joined;
+        for (const std::string& line : lines) {
+            CHECK_FALSE(line.empty());
+            CHECK(font->shape(line, 20).width <= word);
+            joined += line;
+        }
+        CHECK(joined == "длинноеслово");
+    }
+    SUBCASE("ширина меньше символа — по символу на строку") {
+        CHECK(wrapped(*font, "аб", 1.0f) == std::vector<std::string>{"а", "б"});
+    }
+}
