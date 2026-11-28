@@ -464,3 +464,128 @@ TEST_CASE("Скин окна") {
     badColor.replace(badColor.find("#ffd75e"), 7, "yellow!");
     CHECK(contains(parseWindowSkin(bytes(badColor), "w").error, "«colors.accent»"));
 }
+
+namespace {
+
+// Карта версии 2 с одним событием, у страницы которого заданы команды и движение.
+std::string mapWithPage(std::string_view page) {
+    return mapV2(std::string(R"({ "id": 1, "x": 0, "y": 0, "pages": [ )") + std::string(page) + " ] }");
+}
+
+} // namespace
+
+TEST_CASE("Команды M2b: перенос, маршрут, общие события, цикл, звук") {
+    const auto result = parseMap(bytes(mapWithPage(R"({
+      "movement": { "type": "route", "speed": 2, "route": [ { "move": "left" }, { "wait": 30 }, { "turn": "toward-player" } ] },
+      "commands": [
+        { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "direction": "up", "fade": false },
+        { "cmd": "transfer", "map": "meadow", "x": 1, "y": 2 },
+        { "cmd": "move-route", "target": "player", "route": [ { "move": "forward" }, { "speed": 5 }, { "through": true } ],
+          "skip": false, "wait": false },
+        { "cmd": "move-route", "target": 3, "route": [ { "move": "random" } ], "repeat": true },
+        { "cmd": "call-common", "id": 2 },
+        { "cmd": "loop", "commands": [ { "cmd": "wait", "frames": 5 },
+            { "cmd": "if", "cond": { "switch": 1 }, "then": [ { "cmd": "break" } ] } ] },
+        { "cmd": "play-music", "file": "assets/audio/music/house.ogg", "volume": 80, "fade": 30 },
+        { "cmd": "play-music" },
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "pitch": 120 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const EventPage& page = result.value->events[0].pages[0];
+    CHECK(page.movement.type == MovementType::Route);
+    CHECK(page.movement.speed == 2);
+    CHECK(page.movement.route.repeat); // у движения страницы маршрут по умолчанию повторяется
+    REQUIRE(page.movement.route.steps.size() == 3);
+    CHECK(page.movement.route.steps[1].kind == RouteStepKind::Wait);
+    CHECK(page.movement.route.steps[1].value == 30);
+    CHECK(page.movement.route.steps[2].direction == RouteDirection::TowardPlayer);
+
+    const CommandList& c = page.commands;
+    REQUIRE(c.size() == 9);
+    const auto& transfer = std::get<TransferCommand>(c[0].body);
+    CHECK(transfer.map == "house");
+    CHECK(transfer.direction == Direction::Up);
+    CHECK_FALSE(transfer.fade);
+    CHECK_FALSE(std::get<TransferCommand>(c[1].body).direction.has_value());
+    CHECK(std::get<TransferCommand>(c[1].body).fade);
+    const auto& playerRoute = std::get<MoveRouteCommand>(c[2].body);
+    CHECK(playerRoute.target == kRoutePlayer);
+    CHECK_FALSE(playerRoute.wait);
+    CHECK_FALSE(playerRoute.route.skip);
+    CHECK_FALSE(playerRoute.route.repeat);
+    CHECK(playerRoute.route.steps[0].direction == RouteDirection::Forward);
+    CHECK(playerRoute.route.steps[1].value == 5);
+    CHECK(playerRoute.route.steps[2].value == 1);
+    CHECK(std::get<MoveRouteCommand>(c[3].body).target == 3);
+    CHECK(std::get<MoveRouteCommand>(c[3].body).route.repeat);
+    CHECK(std::get<CallCommonCommand>(c[4].body).id == 2);
+    const auto& loop = std::get<LoopCommand>(c[5].body);
+    REQUIRE(loop.body.size() == 2);
+    CHECK(std::holds_alternative<BreakCommand>(std::get<IfCommand>(loop.body[1].body).thenBranch[0].body));
+    CHECK(std::get<PlayMusicCommand>(c[6].body).volume == 80);
+    CHECK(std::get<PlayMusicCommand>(c[6].body).fadeFrames == 30);
+    CHECK(std::get<PlayMusicCommand>(c[7].body).file.empty());
+    CHECK(std::get<PlaySoundCommand>(c[8].body).pitch == 120);
+}
+
+TEST_CASE("Команды M2b: ошибки") {
+    const auto errorOf = [](std::string_view page) { return parseMap(bytes(mapWithPage(page)), "m.json").error; };
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "break" } ] })"),
+                   "«events[0].pages[0].commands[0]»: \"break\" вне цикла"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "loop", "commands": [] } ] })"), "пустой цикл"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "route": [ { "move": "left", "wait": 3 } ] } ] })"),
+                   "«events[0].pages[0].commands[0].route[0]»: шаг маршрута — объект с одним полем"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "route": [ { "move": "north" } ] } ] })"),
+                   "«events[0].pages[0].commands[0].route[0].move»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "target": "hero", "route": [ { "wait": 1 } ] } ] })"),
+                   "«events[0].pages[0].commands[0].target»"));
+    CHECK(contains(errorOf(R"({ "movement": { "type": "route", "route": [ { "turn": "left" } ] } })"),
+                   "нужен хотя бы один шаг"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-sound", "file": "a.ogg", "volume": 150 } ] })"),
+                   "«events[0].pages[0].commands[0].volume»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "transfer", "x": 1, "y": 1 } ] })"),
+                   "«events[0].pages[0].commands[0].map»"));
+}
+
+TEST_CASE("Общее событие и список общих событий") {
+    const auto event = parseCommonEvent(bytes(R"({ "format": "rccfrg.common-event", "version": 1, "id": 3,
+        "name": "Часы", "trigger": "parallel", "switch": 7,
+        "commands": [ { "cmd": "set-var", "id": 4, "op": "+=", "value": 1 }, { "cmd": "wait", "frames": 60 } ] })"),
+                                        "3.json");
+    REQUIRE_MESSAGE(event.ok(), event.error);
+    CHECK(event.value->id == 3);
+    CHECK(event.value->trigger == CommonTrigger::Parallel);
+    CHECK(event.value->switchId == 7);
+    CHECK(event.value->commands.size() == 2);
+
+    const auto noSwitch = parseCommonEvent(
+        bytes(R"({ "format": "rccfrg.common-event", "version": 1, "id": 1, "trigger": "autorun", "commands": [] })"),
+        "1.json");
+    CHECK(contains(noSwitch.error, "1.json: поле «switch»"));
+
+    const auto index = parseCommonEventIndex(
+        bytes(R"({ "format": "rccfrg.common-events", "version": 1, "events": [1, 3] })"), "index.json");
+    REQUIRE(index.ok());
+    CHECK(*index.value == std::vector<int>{1, 3});
+    const auto duplicate = parseCommonEventIndex(
+        bytes(R"({ "format": "rccfrg.common-events", "version": 1, "events": [1, 1] })"), "index.json");
+    CHECK(contains(duplicate.error, "«events[1]»"));
+}
+
+TEST_CASE("Скорость и частота движения") {
+    CHECK(stepTicksForSpeed(4) == 12);
+    CHECK(stepTicksForSpeed(1) > stepTicksForSpeed(2));
+    CHECK(stepTicksForSpeed(6) < stepTicksForSpeed(5));
+    CHECK(stepTicksForSpeed(99) == stepTicksForSpeed(6));
+    CHECK(idleTicksForFrequency(5) == 0);
+    CHECK(idleTicksForFrequency(1) > idleTicksForFrequency(3));
+}
+
+TEST_CASE("Музыка карты") {
+    std::string text = mapV2("");
+    const std::string_view tileset = R"("tileset": "field")";
+    text.replace(text.find(tileset), tileset.size(), R"("tileset": "field", "music": "assets/audio/music/meadow.ogg")");
+    const auto map = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    CHECK(map.value->music == "assets/audio/music/meadow.ogg");
+}

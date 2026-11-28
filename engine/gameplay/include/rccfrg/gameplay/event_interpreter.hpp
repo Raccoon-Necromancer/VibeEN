@@ -6,6 +6,7 @@
 #include <rccfrg/gameplay/message.hpp>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,18 +16,39 @@ namespace rccfrg::gameplay {
 // Активная страница события: последняя, условия которой выполнены; -1 — ни одной.
 [[nodiscard]] int activePage(const data::MapEventDef& event, const GameState& state, std::string_view mapId);
 
+// То, что команды событий делают за пределами интерпретатора: карта, движение, звук.
+// Реализует карта (MapScene); в тестах — заглушка.
+class EventHost {
+public:
+    virtual ~EventHost() = default;
+
+    // Перенос героя. После него событие заканчивается: команды старой карты больше не выполняются.
+    virtual void transfer(const data::TransferCommand& command) = 0;
+    // Маршрут для героя (kRoutePlayer), самого события (kRouteThisEvent) или события по ID.
+    // false — такого персонажа нет.
+    virtual bool startRoute(int target, int eventId, const data::MoveRoute& route) = 0;
+    [[nodiscard]] virtual bool routeRunning(int target, int eventId) const = 0;
+    [[nodiscard]] virtual const data::CommonEventDef* commonEvent(int id) const = 0;
+    virtual void playMusic(const data::PlayMusicCommand& command) = 0;
+    virtual void playSound(const data::PlaySoundCommand& command) = 0;
+};
+
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).
 // update() выполняет команды до первого ожидания (сообщение открыто, выбор не сделан,
-// "wait" N шагов) и продолжает с того же места в следующем шаге. Ветви "choice" и "if" —
-// новые кадры стека.
+// "wait" N шагов, маршрут с "wait") и продолжает с того же места в следующем шаге. Ветви
+// "choice" и "if", тело "loop" и общее событие из "call-common" — новые кадры стека.
+// Если окно сообщений занято другим событием (параллельным), сообщение ждёт своей очереди.
 //
 // Списки команд принадлежат карте (data::MapDef) и должны жить, пока событие идёт.
 class EventInterpreter {
 public:
     // Предохранитель от бесконечных циклов: сколько команд выполняется за шаг, не больше.
     static constexpr int kMaxCommandsPerStep = 10000;
+    // Глубина вложенности (ветви, циклы, общие события), больше которой "call-common" не идёт.
+    static constexpr std::size_t kMaxDepth = 100;
 
-    EventInterpreter(GameState& state, MessageModel& messages);
+    // host может быть nullptr: тогда перенос, маршруты, звук и общие события пропускаются.
+    EventInterpreter(GameState& state, MessageModel& messages, EventHost* host = nullptr);
 
     // Начать список команд события eventId на карте mapId (для локальных переключателей).
     void start(const data::CommandList& commands, std::string mapId, int eventId);
@@ -41,16 +63,19 @@ private:
     struct Frame {
         const data::CommandList* list = nullptr;
         std::size_t index = 0;
+        bool loop = false; // тело "loop": после конца — снова с начала
     };
 
     // false — команда начала ожидание, выполнение шага закончено.
     bool execute(const data::EventCommand& command);
+    void breakLoop();
     void showText(const data::TextCommand& text);
     void showChoice(const data::ChoiceCommand& choice, const data::TextCommand* text);
     void pushBranch(const data::CommandList& list);
 
     GameState& m_state;
     MessageModel& m_messages;
+    EventHost* m_host;
     std::vector<Frame> m_stack;
     std::string m_mapId;
     int m_eventId = 0;
@@ -58,6 +83,7 @@ private:
     bool m_waitMessage = false;
     const data::ChoiceCommand* m_pendingChoice = nullptr; // выбор, ответа на который ждём
     int m_waitFrames = 0;
+    std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
 };
 
 } // namespace rccfrg::gameplay

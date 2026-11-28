@@ -65,6 +65,10 @@ public:
 
     [[nodiscard]] std::string mapIndex() const { return resolve("data/maps/index.json"); }
     [[nodiscard]] std::string map(std::string_view file) const;
+    [[nodiscard]] std::string commonEventIndex() const { return resolve("data/common-events/index.json"); }
+    [[nodiscard]] std::string commonEvent(int id) const {
+        return resolve("data/common-events/" + std::to_string(id) + ".json");
+    }
     [[nodiscard]] std::string tilesets() const { return resolve("data/database/tilesets.json"); }
     [[nodiscard]] std::string strings(std::string_view language) const;
     [[nodiscard]] std::string characterImage(std::string_view sheet) const;

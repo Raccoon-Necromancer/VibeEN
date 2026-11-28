@@ -2,9 +2,11 @@
 
 #include <doctest/doctest.h>
 
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace rccfrg;
 using namespace rccfrg::gameplay;
@@ -206,4 +208,115 @@ TEST_CASE("Модель сообщений: ответ читается один
     CHECK_FALSE(model.takeAnswer().has_value());
     model.open({"", "Ещё", {}, -1});
     CHECK(model.serial() == serial + 1);
+}
+
+namespace {
+
+// Заглушка карты: запоминает, что просили события.
+struct FakeHost final : EventHost {
+    std::vector<std::string> log;
+    int routeSteps = 0; // сколько ещё шагов «идёт» маршрут
+    std::map<int, data::CommonEventDef> common;
+
+    void transfer(const data::TransferCommand& command) override {
+        log.push_back("transfer " + command.map + " " + std::to_string(command.x) + "," + std::to_string(command.y));
+    }
+    bool startRoute(int target, int eventId, const data::MoveRoute& route) override {
+        if (target == 99) {
+            return false;
+        }
+        log.push_back("route " + std::to_string(target) + " from " + std::to_string(eventId) + " steps " +
+                      std::to_string(route.steps.size()));
+        routeSteps = 3;
+        return true;
+    }
+    bool routeRunning(int, int) const override { return routeSteps > 0; }
+    const data::CommonEventDef* commonEvent(int id) const override {
+        const auto it = common.find(id);
+        return it == common.end() ? nullptr : &it->second;
+    }
+    void playMusic(const data::PlayMusicCommand& command) override { log.push_back("music " + command.file); }
+    void playSound(const data::PlaySoundCommand& command) override { log.push_back("sound " + command.file); }
+};
+
+struct HostFixture {
+    GameState state;
+    MessageModel messages;
+    FakeHost host;
+    EventInterpreter interpreter{state, messages, &host};
+};
+
+} // namespace
+
+TEST_CASE("Цикл и break: повторяет тело, пока условие не выполнено") {
+    HostFixture f;
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "loop", "commands": [
+          { "cmd": "set-var", "id": 1, "op": "+=", "value": 1 },
+          { "cmd": "if", "cond": { "variable": { "id": 1, "op": ">=", "value": 5 } },
+            "then": [ { "cmd": "break" } ] } ] },
+      { "cmd": "set-var", "id": 2, "value": 1 } ] } ])");
+    f.interpreter.start(event.pages[0].commands, "m", event.id);
+    f.interpreter.update();
+    CHECK(f.state.variable(1) == 5);
+    CHECK(f.state.variable(2) == 1);
+    CHECK_FALSE(f.interpreter.running());
+}
+
+TEST_CASE("Бесконечный цикл не вешает шаг") {
+    HostFixture f;
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "loop", "commands": [ { "cmd": "set-var", "id": 1, "op": "+=", "value": 1 } ] } ] } ])");
+    f.interpreter.start(event.pages[0].commands, "m", event.id);
+    f.interpreter.update();
+    CHECK(f.state.variable(1) > 0);
+    CHECK(f.state.variable(1) <= EventInterpreter::kMaxCommandsPerStep);
+    CHECK(f.interpreter.running());
+}
+
+TEST_CASE("Маршрут с ожиданием, звук, музыка, общее событие, перенос") {
+    HostFixture f;
+    data::CommonEventDef common;
+    common.id = 2;
+    common.commands = eventFrom(R"([ { "commands": [ { "cmd": "set-switch", "id": 5 } ] } ])").pages[0].commands;
+    f.host.common[2] = common;
+
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "play-music", "file": "m.ogg" },
+      { "cmd": "move-route", "target": "player", "route": [ { "move": "up" }, { "move": "up" } ] },
+      { "cmd": "play-sound", "file": "s.ogg" },
+      { "cmd": "move-route", "target": 99, "route": [ { "move": "up" } ] },
+      { "cmd": "call-common", "id": 2 },
+      { "cmd": "call-common", "id": 3 },
+      { "cmd": "transfer", "map": "house", "x": 4, "y": 6 },
+      { "cmd": "set-var", "id": 1, "value": 1 } ] } ])");
+    f.interpreter.start(event.pages[0].commands, "m", event.id);
+    f.interpreter.update();
+    CHECK(f.host.log == std::vector<std::string>{"music m.ogg", "route -1 from 7 steps 2"});
+
+    // Пока маршрут идёт, событие ждёт.
+    f.interpreter.update();
+    CHECK(f.host.log.size() == 2);
+    f.host.routeSteps = 0;
+    f.interpreter.update();
+    CHECK(f.host.log == std::vector<std::string>{"music m.ogg", "route -1 from 7 steps 2", "sound s.ogg",
+                                                 "transfer house 4,6"});
+    CHECK(f.state.switchValue(5));       // общее событие выполнено
+    CHECK(f.state.variable(1) == 0);     // после переноса событие закончилось
+    CHECK_FALSE(f.interpreter.running());
+}
+
+TEST_CASE("Сообщение ждёт, пока окно занято другим событием") {
+    HostFixture f;
+    f.messages.open({"", "чужое", {}, -1});
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "set-var", "id": 1, "value": 1 }, { "cmd": "text", "text": "моё" } ] } ])");
+    f.interpreter.start(event.pages[0].commands, "m", event.id);
+    f.interpreter.update();
+    CHECK(f.state.variable(1) == 1);
+    CHECK(f.messages.request().text == "чужое");
+    f.messages.answer(-1);
+    (void)f.messages.takeAnswer(); // ответ забрал владелец чужого сообщения
+    f.interpreter.update();
+    CHECK(f.messages.request().text == "моё");
 }

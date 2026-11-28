@@ -1,10 +1,13 @@
 #pragma once
 
 #include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/load_result.hpp>
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -121,9 +124,79 @@ struct CommentCommand {
     std::string text;
 };
 
+// { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "direction": "up", "fade": true }
+// Перенос героя на карту (можно на ту же). Без "direction" герой смотрит, куда смотрел.
+struct TransferCommand {
+    std::string map;
+    int x = 0;
+    int y = 0;
+    std::optional<Direction> direction;
+    bool fade = true;
+};
+
+// Шаг маршрута движения — объект с одним полем:
+//   { "move": "down" | "left" | "right" | "up" | "forward" | "random" | "toward-player" | "away-from-player" }
+//   { "turn": то же, что у "move" }   { "wait": 30 }   { "speed": 4 }   { "through": true }
+enum class RouteStepKind : std::uint8_t { Move, Turn, Wait, Speed, Through };
+enum class RouteDirection : std::uint8_t { Down, Left, Right, Up, Forward, Random, TowardPlayer, AwayFromPlayer };
+
+struct RouteStep {
+    RouteStepKind kind = RouteStepKind::Move;
+    RouteDirection direction = RouteDirection::Down; // для Move и Turn
+    int value = 0;                                   // шаги для Wait, 1…6 для Speed, 0/1 для Through
+};
+
+// Маршрут: "repeat" — по кругу; "skip" — шаг, которому мешают, пропускается (иначе персонаж ждёт).
+struct MoveRoute {
+    std::vector<RouteStep> steps;
+    bool repeat = false;
+    bool skip = true;
+};
+
+// Кому задают маршрут: герой, само событие или событие карты по ID.
+inline constexpr int kRoutePlayer = -1;
+inline constexpr int kRouteThisEvent = 0;
+
+// { "cmd": "move-route", "target": "player" | "this" | 3, "route": [ … ], "repeat": false,
+//   "skip": true, "wait": true } — "wait": ждать конца маршрута (у повторяющегося — не ждать).
+struct MoveRouteCommand {
+    int target = kRouteThisEvent;
+    MoveRoute route;
+    bool wait = true;
+};
+
+// { "cmd": "call-common", "id": 1 } — выполнить общее событие и вернуться.
+struct CallCommonCommand {
+    int id = 0;
+};
+
+// { "cmd": "loop", "commands": [ … ] } — повторять, пока не встретится "break".
+struct LoopCommand {
+    CommandList body;
+};
+
+// { "cmd": "break" } — выйти из ближайшего "loop". Вне цикла — ошибка разбора.
+struct BreakCommand {};
+
+// { "cmd": "play-music", "file": "assets/audio/music/meadow.ogg", "volume": 80, "fade": 60 }
+// Без "file" (или пустой) — музыка затихает. "volume" — проценты, "fade" — шаги (60 = 1 с).
+struct PlayMusicCommand {
+    std::string file;
+    int volume = 100;
+    int fadeFrames = 60;
+};
+
+// { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 100, "pitch": 100 }
+struct PlaySoundCommand {
+    std::string file;
+    int volume = 100;
+    int pitch = 100;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
-                 WaitCommand, CommentCommand>
+                 WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
+                 BreakCommand, PlayMusicCommand, PlaySoundCommand>
         body;
 };
 
@@ -131,9 +204,9 @@ struct EventCommand {
 enum class EventTrigger : std::uint8_t {
     Action,     // кнопка действия рядом и лицом к событию (или тап по нему)
     Touch,      // игрок наступил на событие или упёрся в него
-    EventTouch, // событие коснулось игрока (M2b)
-    Autorun,    // запускается само и останавливает игру, пока идёт (M2b)
-    Parallel    // идёт параллельно с игрой (M2b)
+    EventTouch, // событие коснулось героя (шагнуло в него) или герой упёрся в событие
+    Autorun,    // запускается само и останавливает игру, пока идёт; повторяется, пока страница активна
+    Parallel    // идёт параллельно с игрой, по кругу, пока страница активна
 };
 
 // Как событие расположено относительно персонажей.
@@ -143,13 +216,35 @@ enum class EventPriority : std::uint8_t {
     Above  // выше персонажей, не мешает ходить
 };
 
-enum class MovementType : std::uint8_t { Fixed, Random, TowardPlayer, AwayFromPlayer };
+enum class MovementType : std::uint8_t { Fixed, Random, TowardPlayer, AwayFromPlayer, Route };
 
-// Самостоятельное движение события (работает с M2b).
+// Самостоятельное движение события:
+//   { "type": "random", "speed": 3, "frequency": 3 }
+//   { "type": "route", "route": [ { "move": "left" }, { "wait": 30 } ], "repeat": true, "skip": true }
+// "speed" 1…6 (4 — как герой шагом), "frequency" 1…5 (5 — без пауз между шагами).
 struct MovementDef {
     MovementType type = MovementType::Fixed;
-    int speed = 3;     // 1…6
-    int frequency = 3; // 1…5
+    int speed = 3;
+    int frequency = 3;
+    MoveRoute route; // для Route; repeat по умолчанию true
+};
+
+// Общее событие (data/common-events/<id>.json):
+//
+//   { "format": "rccfrg.common-event", "version": 1, "id": 1, "name": "Часы",
+//     "trigger": "none" | "autorun" | "parallel", "switch": 5, "commands": [ … ] }
+//
+// "none" — только через команду "call-common"; "autorun" и "parallel" работают, пока включён
+// переключатель "switch" (для них он обязателен). Список общих событий —
+// data/common-events/index.json: { "format": "rccfrg.common-events", "version": 1, "events": [1, 2] }.
+enum class CommonTrigger : std::uint8_t { None, Autorun, Parallel };
+
+struct CommonEventDef {
+    int id = 0;
+    std::string name;
+    CommonTrigger trigger = CommonTrigger::None;
+    int switchId = 0;
+    CommandList commands;
 };
 
 struct EventGraphic {
@@ -174,5 +269,16 @@ struct EventPage {
     MovementDef movement;
     CommandList commands;
 };
+
+[[nodiscard]] LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes,
+                                                         std::string_view sourceName);
+// Список ID общих событий из data/common-events/index.json.
+[[nodiscard]] LoadResult<std::vector<int>> parseCommonEventIndex(std::span<const std::uint8_t> bytes,
+                                                                 std::string_view sourceName);
+
+// Шагов на клетку для скорости движения 1…6 (4 — 12 шагов, как герой шагом).
+[[nodiscard]] int stepTicksForSpeed(int speed) noexcept;
+// Пауза между шагами для частоты 1…5 (5 — без паузы).
+[[nodiscard]] int idleTicksForFrequency(int frequency) noexcept;
 
 } // namespace rccfrg::data

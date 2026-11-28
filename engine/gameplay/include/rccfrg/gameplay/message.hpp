@@ -29,6 +29,8 @@ class MessageModel {
 public:
     // --- сторона логики ---
     void open(MessageRequest request);
+    // Запрос открыт или ответ ещё не прочитан: новое сообщение должно подождать.
+    [[nodiscard]] bool busy() const noexcept { return m_state != State::Idle; }
     // Ответ интерфейса, если он уже есть: номер варианта или -1 для сообщения без выбора.
     // После чтения модель снова пуста.
     [[nodiscard]] std::optional<int> takeAnswer();

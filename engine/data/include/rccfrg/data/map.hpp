@@ -41,7 +41,7 @@ inline constexpr int kMapFormatVersion = 2;
 // Карта (data/maps/<файл>.json):
 //
 //   { "format": "rccfrg.map", "version": 2, "id": "meadow", "name": "str:map.meadow",
-//     "width": 40, "height": 30, "tileset": "field",
+//     "width": 40, "height": 30, "tileset": "field", "music": "assets/audio/music/meadow.ogg",
 //     "layers": [ { "name": "ground", "tiles": [ ... ] }, { "name": "decor", "tiles": [ ... ] } ],
 //     "events": [ { "id": 1, "name": "Житель", "x": 12, "y": 9,
 //                   "pages": [ { "graphic": { "sheet": "villager", "direction": "left" },
@@ -54,6 +54,8 @@ struct MapDef {
     int width = 0;
     int height = 0;
     std::string tileset;
+    // Музыка карты (путь от корня проекта): играет при входе. Пусто — музыка не меняется.
+    std::string music;
     std::vector<TileLayerDef> layers;
     std::vector<MapEventDef> events;
 

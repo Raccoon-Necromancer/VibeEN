@@ -45,7 +45,8 @@ int activePage(const data::MapEventDef& event, const GameState& state, std::stri
     return -1;
 }
 
-EventInterpreter::EventInterpreter(GameState& state, MessageModel& messages) : m_state(state), m_messages(messages) {}
+EventInterpreter::EventInterpreter(GameState& state, MessageModel& messages, EventHost* host)
+    : m_state(state), m_messages(messages), m_host(host) {}
 
 void EventInterpreter::start(const data::CommandList& commands, std::string mapId, int eventId) {
     stop();
@@ -59,6 +60,7 @@ void EventInterpreter::stop() {
     m_waitMessage = false;
     m_pendingChoice = nullptr;
     m_waitFrames = 0;
+    m_waitRoute.reset();
 }
 
 void EventInterpreter::pushBranch(const data::CommandList& list) {
@@ -88,23 +90,52 @@ void EventInterpreter::update() {
             return;
         }
     }
+    if (m_waitRoute) {
+        if (m_host != nullptr && m_host->routeRunning(*m_waitRoute, m_eventId)) {
+            return;
+        }
+        m_waitRoute.reset();
+    }
 
     for (int executed = 0; executed < kMaxCommandsPerStep; ++executed) {
         // Закончившиеся списки снимаются со стека: продолжается список, из которого пришли в ветвь.
+        // Тело цикла начинается заново.
         while (!m_stack.empty() && m_stack.back().index >= m_stack.back().list->size()) {
+            if (m_stack.back().loop) {
+                m_stack.back().index = 0;
+                break;
+            }
             m_stack.pop_back();
         }
         if (m_stack.empty()) {
             return;
         }
         Frame& frame = m_stack.back();
-        const data::EventCommand& command = (*frame.list)[frame.index++];
+        const data::EventCommand& command = (*frame.list)[frame.index];
+        // Окно занято другим событием: сообщение подождёт, команда не пропадает.
+        const bool needsWindow = std::holds_alternative<data::TextCommand>(command.body) ||
+                                 std::holds_alternative<data::ChoiceCommand>(command.body);
+        if (needsWindow && m_messages.busy()) {
+            return;
+        }
+        ++frame.index;
         if (!execute(command)) {
             return;
         }
     }
     RCCFRG_LOG_WARN("event", "Событие %d выполнило %d команд за один шаг: продолжение в следующем", m_eventId,
                     kMaxCommandsPerStep);
+}
+
+void EventInterpreter::breakLoop() {
+    // Выйти из ближайшего цикла: снять его кадр и всё, что выше (ветви внутри тела).
+    while (!m_stack.empty()) {
+        const bool loop = m_stack.back().loop;
+        m_stack.pop_back();
+        if (loop) {
+            return;
+        }
+    }
 }
 
 void EventInterpreter::showText(const data::TextCommand& text) {
@@ -160,8 +191,51 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::WaitCommand>) {
                 m_waitFrames = cmd.frames;
                 return false;
+            } else if constexpr (std::is_same_v<T, data::CommentCommand>) {
+                return true;
+            } else if constexpr (std::is_same_v<T, data::TransferCommand>) {
+                if (m_host != nullptr) {
+                    m_host->transfer(cmd);
+                }
+                stop();
+                return false;
+            } else if constexpr (std::is_same_v<T, data::MoveRouteCommand>) {
+                if (m_host == nullptr || !m_host->startRoute(cmd.target, m_eventId, cmd.route)) {
+                    RCCFRG_LOG_WARN("event", "Событие %d: маршрут — нет персонажа %d", m_eventId, cmd.target);
+                    return true;
+                }
+                if (cmd.wait && !cmd.route.repeat) {
+                    m_waitRoute = cmd.target;
+                    return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::CallCommonCommand>) {
+                const data::CommonEventDef* common = m_host != nullptr ? m_host->commonEvent(cmd.id) : nullptr;
+                if (common == nullptr) {
+                    RCCFRG_LOG_WARN("event", "Событие %d: общего события %d нет", m_eventId, cmd.id);
+                } else if (m_stack.size() >= kMaxDepth) {
+                    RCCFRG_LOG_WARN("event", "Событие %d: слишком глубокая вложенность вызовов общих событий",
+                                    m_eventId);
+                } else {
+                    pushBranch(common->commands);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::LoopCommand>) {
+                m_stack.push_back({&cmd.body, 0, true});
+                return true;
+            } else if constexpr (std::is_same_v<T, data::BreakCommand>) {
+                breakLoop();
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PlayMusicCommand>) {
+                if (m_host != nullptr) {
+                    m_host->playMusic(cmd);
+                }
+                return true;
             } else {
-                static_assert(std::is_same_v<T, data::CommentCommand>);
+                static_assert(std::is_same_v<T, data::PlaySoundCommand>);
+                if (m_host != nullptr) {
+                    m_host->playSound(cmd);
+                }
                 return true;
             }
         },
