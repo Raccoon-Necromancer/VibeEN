@@ -3,3 +3,5 @@
 
 add_subdirectory(core)    # 1 · Ядро                         (слой 0)
 add_subdirectory(render)  # 2 · Рендерер                     (слой 1)
+add_subdirectory(input)   # 9 · Ввод                         (слой 1)
+add_subdirectory(scene)   # 5 · Сцена и сущности             (слой 2)

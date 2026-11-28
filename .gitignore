@@ -9,7 +9,9 @@ CMakeUserPresets.json
 .idea/
 *.user
 
-# Android (появится в M0)
+# Android
 /android/.gradle/
 /android/**/build/
 /android/local.properties
+/android/app/.cxx/
+/android/.idea/

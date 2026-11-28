@@ -4,31 +4,75 @@
 
 ## Статус
 
-Начало этапа M0 (каркас). Архитектура и разбивка на модули описаны в [docs/architecture](docs/architecture/README.md), ключевые решения — в [docs/decisions](docs/decisions/README.md).
+Этап **M0 (каркас)**: окно SDL3 и рендер на Vulkan на Windows, Linux и Android, игровой цикл 60 Гц, ввод с клавиатуры, мыши, касаний и геймпада, демо-сцена с управляемым персонажем.
+
+Архитектура и разбивка на модули описаны в [docs/architecture](docs/architecture/README.md), ключевые решения — в [docs/decisions](docs/decisions/README.md).
 
 ## Технологии
 
-C++20, CMake, SDL3, Vulkan 1.1, QuickJS-ng (плагины на JavaScript), miniaudio, FreeType + HarfBuzz, Dear ImGui (редактор). Обоснование — в [ADR-0001](docs/decisions/0001-tech-stack.md).
+C++20, CMake, SDL3, Vulkan 1.1 (volk, Vulkan Memory Allocator), stb_image. Дальше подключатся QuickJS-ng (плагины на JavaScript), miniaudio, FreeType + HarfBuzz, Dear ImGui (редактор). Обоснование — в [ADR-0001](docs/decisions/0001-tech-stack.md), список библиотек и версий — в [third_party/README.md](third_party/README.md).
+
+## Демо M0
+
+| Действие | Клавиатура и мышь | Геймпад | Сенсорный экран |
+|---|---|---|---|
+| Идти | стрелки или WASD | левый стик или крестовина | — |
+| Бежать | Shift (удерживать) | X / □ (удерживать) | — |
+| Идти к точке | клик (если держать — герой следует за курсором) | — | касание (если держать — за пальцем) |
+| Прыжок | Enter, Пробел или Z | A / ✕ | касание героя |
+| Рамка безопасной области 1280×720 | Esc, X или Backspace | B / ○ | кнопка «Назад» |
+
+В заголовке окна видны размер области вывода, масштаб, видимая область в логических пикселях, FPS и последнее использованное устройство ввода.
 
 ## Сборка
 
-Нужны CMake 3.25+ и компилятор C++20: MSVC 2022, GCC 13+ или Clang 17+. Для Android — NDK r28+.
+Зависимости (SDL3, Vulkan-Headers, volk, VMA, stb, doctest) CMake скачивает сам при первой конфигурации, нужен доступ к GitHub.
 
-```bash
-# Linux
-cmake --preset linux-debug
-cmake --build --preset linux-debug
-ctest --preset linux-debug
+### Windows
 
-# Windows (Visual Studio 2022)
+Нужны Visual Studio 2022 с компонентом «Разработка классических приложений на C++» и драйвер видеокарты с Vulkan 1.1. Откройте папку в Visual Studio или в Developer PowerShell выполните:
+
+```powershell
 cmake --preset windows-msvc
 cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
-
-# Android (arm64-v8a), путь к NDK — в переменной ANDROID_NDK_HOME
-cmake --preset android-arm64
-cmake --build --preset android-arm64
+build\windows-msvc\player\Debug\vibeen-player.exe
 ```
+
+Готовый плеер для Windows собирается в CI: артефакт `vibeen-player-windows` во вкладке Actions.
+
+### Linux
+
+Нужны CMake 3.25+, Ninja, GCC 13+ или Clang 17+ и заголовки X11/Wayland для SDL. Для Ubuntu 24.04:
+
+```bash
+sudo apt-get install ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+  libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev \
+  libudev-dev libdbus-1-dev
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+ctest --preset linux-debug
+./build/linux-debug/player/vibeen-player
+```
+
+Параметры плеера для проверок: `--size 2400x1080`, `--seconds 5`, `--frames 100`, `--screenshot кадр.png`, `--validation` / `--no-validation`, `--no-vsync`. В отладочной сборке слой проверки Vulkan включён по умолчанию (если установлен пакет `vulkan-validationlayers`).
+
+### Android
+
+Нужны JDK 17 и Android SDK с NDK 28.2 и CMake 3.25+ (через SDK Manager в Android Studio). Проект Gradle лежит в `android/`: его можно открыть в Android Studio или собрать из командной строки:
+
+```bash
+cd android
+./gradlew assembleDebug          # APK: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Если версии NDK или CMake другие, укажите их: `-Pvibeen.ndkVersion=... -Pvibeen.cmakeVersion=...`. Готовый отладочный APK собирается в CI: артефакт `vibeen-player-android`. Минимальная версия — Android 9 с Vulkan 1.1.
+
+## Инструменты
+
+- `tools/compile_shaders.py` — компиляция встроенных шейдеров GLSL в SPIR-V (нужен `glslangValidator`).
+- `tools/make_m0_assets.py` — генератор графики демо-сцены (персонаж и тайлы нарисованы скриптом, это собственные ресурсы проекта).
+- `tools/sync_sdl_android.py` — копирование Java-обвязки SDL в `android/` после обновления SDL.
 
 ## Модули движка
 

@@ -1,0 +1,14 @@
+# Сторонние библиотеки
+
+Исходники библиотек скачиваются при конфигурации CMake (`cmake/Dependencies.cmake`, `cmake/Doctest.cmake`) и в репозиторий не попадают. Здесь лежат только единицы трансляции с реализациями header-only библиотек.
+
+| Библиотека | Версия | Лицензия | Где используется |
+|---|---|---|---|
+| [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.20 | zlib | ядро, ввод, окно и Vulkan-поверхность |
+| [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | vulkan-sdk-1.4.363.0 | Apache-2.0 | рендер |
+| [volk](https://github.com/zeux/volk) | vulkan-sdk-1.4.363.0 | MIT | рендер (загрузка функций Vulkan) |
+| [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | v3.5.0 | MIT | рендер (память GPU) |
+| [stb_image, stb_image_write](https://github.com/nothings/stb) | коммит 9f755b6 | public domain / MIT | рендер (загрузка PNG, снимки кадра) |
+| [doctest](https://github.com/doctest/doctest) | v2.4.11 | MIT | тесты |
+
+Java-обвязка SDL для Android скопирована из того же релиза SDL в `android/app/src/main/java/org/libsdl/app/` (см. `tools/sync_sdl_android.py`).

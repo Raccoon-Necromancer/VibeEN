@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.25)
 project(VibeEN
     VERSION 0.1.0
     DESCRIPTION "2D-движок для ролевых игр"
-    LANGUAGES CXX)
+    LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,6 +22,9 @@ if(ANDROID)
     # NDK r28+ делает так по умолчанию; флаг оставляем явно для более старых NDK.
     add_link_options("LINKER:-z,max-page-size=16384")
 endif()
+
+# Объявляется после флагов линковки, чтобы они применялись и к libSDL3.so.
+include(Dependencies)
 
 if(VIBEEN_BUILD_TESTS)
     enable_testing()

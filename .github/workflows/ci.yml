@@ -10,7 +10,24 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Заголовки, без которых SDL3 соберётся без поддержки X11/Wayland и не сможет открыть окно.
+  LINUX_SDL_DEPS: >-
+    ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+    libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev
+    libudev-dev libdbus-1-dev
+
 jobs:
+  checks:
+    name: Проверки исходников
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install glslang
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - name: Сгенерированные шейдеры актуальны
+        run: python3 tools/compile_shaders.py --check
+
   linux:
     name: Linux · ${{ matrix.preset }}
     runs-on: ubuntu-24.04
@@ -20,14 +37,38 @@ jobs:
         preset: [linux-debug, linux-clang-debug]
     steps:
       - uses: actions/checkout@v4
-      - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DVIBEEN_WARNINGS_AS_ERRORS=ON
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
+      - name: Java-обвязка SDL совпадает с версией SDL
+        run: python3 tools/sync_sdl_android.py --check --sdl build/${{ matrix.preset }}/_deps/sdl3-src
+      - name: Запуск плеера (программный Vulkan + Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/vibeen-player --validation --simulate-background \
+            --seconds 4 --screenshot screenshot-${{ matrix.preset }}.png 2>&1 | tee player.log
+          grep -q "Снимок кадра сохранён" player.log
+          if grep -q "\[vulkan\]" player.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-${{ matrix.preset }}-screenshot
+          path: |
+            screenshot-${{ matrix.preset }}.png
+            player.log
+          if-no-files-found: ignore
 
   windows:
     name: Windows · MSVC
@@ -38,22 +79,83 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
         run: cmake --preset windows-msvc -DVIBEEN_WARNINGS_AS_ERRORS=ON
-      - name: Build
+      - name: Build (Debug)
         run: cmake --build --preset windows-msvc-debug
       - name: Test
         run: ctest --preset windows-msvc-debug
+      - name: Build (Release)
+        run: cmake --build --preset windows-msvc-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vibeen-player-windows
+          path: |
+            build/windows-msvc/player/Release/vibeen-player.exe
+            build/windows-msvc/player/Release/assets/
 
   android:
-    name: Android · arm64-v8a
+    name: Android · APK
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Configure
+      - name: Build APK
+        working-directory: android
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          echo "NDK: $ANDROID_NDK_HOME"
-          cmake --preset android-arm64 -DVIBEEN_WARNINGS_AS_ERRORS=ON
-      - name: Build
-        run: cmake --build --preset android-arm64
+          NDK_VERSION="$(basename "$ANDROID_NDK_LATEST_HOME")"
+          CMAKE_BIN="$(command -v cmake)"
+          CMAKE_VERSION="$(cmake --version | head -1 | awk '{print $3}')"
+          echo "NDK $NDK_VERSION, CMake $CMAKE_VERSION ($CMAKE_BIN)"
+          echo "cmake.dir=$(dirname "$(dirname "$CMAKE_BIN")")" > local.properties
+          ./gradlew --no-daemon assembleDebug \
+            -Pvibeen.ndkVersion="$NDK_VERSION" -Pvibeen.cmakeVersion="$CMAKE_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vibeen-player-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  android-emulator:
+    name: Android · запуск в эмуляторе (эксперимент)
+    needs: android
+    runs-on: ubuntu-24.04
+    # Эмулятор с программным Vulkan не всегда стабилен — задача информационная и не блокирует PR.
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vibeen-player-android
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run in emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            adb install -r app-debug.apk
+            adb logcat -c
+            adb shell am start -n dev.vibeen.player/.PlayerActivity
+            sleep 20
+            adb exec-out screencap -p > android-screenshot.png
+            adb logcat -d > logcat.txt
+            grep -E "\[(core|render|input|player)\]" logcat.txt || true
+            grep -q "Swapchain" logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-result
+          path: |
+            android-screenshot.png
+            logcat.txt
+          if-no-files-found: ignore

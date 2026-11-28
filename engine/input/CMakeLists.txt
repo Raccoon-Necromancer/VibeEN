@@ -1,0 +1,7 @@
+vibeen_add_module(input
+    LAYER 1
+    DEPENDS core
+    SOURCES
+        src/input.cpp
+    TESTS
+        tests/input_tests.cpp)

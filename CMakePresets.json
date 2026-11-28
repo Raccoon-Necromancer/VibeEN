@@ -26,7 +26,7 @@
       "name": "linux-clang-debug",
       "displayName": "Linux · Debug (Clang)",
       "inherits": "linux-debug",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" }
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
     },
     {
       "name": "windows-msvc",
@@ -34,7 +34,7 @@
       "description": "Запускать из Developer PowerShell for VS 2022 или открыть папку в Visual Studio.",
       "inherits": "base",
       "generator": "Ninja Multi-Config",
-      "cacheVariables": { "CMAKE_CXX_COMPILER": "cl" },
+      "cacheVariables": { "CMAKE_C_COMPILER": "cl", "CMAKE_CXX_COMPILER": "cl" },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {

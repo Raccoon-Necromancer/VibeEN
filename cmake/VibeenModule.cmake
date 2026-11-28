@@ -4,6 +4,8 @@
 #     LAYER <0..4>                 слой модуля, см. docs/architecture/README.md
 #     SOURCES <файлы...>           исходники библиотеки
 #     [DEPENDS <модули...>]        модули движка, от которых зависит этот (без префикса vibeen_)
+#     [LIBS <цели...>]             сторонние библиотеки, видимые пользователям модуля (PUBLIC)
+#     [PRIVATE_LIBS <цели...>]     сторонние библиотеки только для реализации (PRIVATE)
 #     [TESTS <файлы...>])          исходники тестов на doctest
 #
 # Создаёт статическую библиотеку vibeen_<имя> с псевдонимом vibeen::<имя>.
@@ -15,6 +17,8 @@ function(vibeen_set_warnings target)
     if(MSVC)
         # /utf-8 — исходники в UTF-8 (в комментариях есть кириллица).
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
+        # sscanf и т.п. — стандартные функции; предупреждения MSVC о «небезопасности» отключаем.
+        target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
         if(VIBEEN_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)
         endif()
@@ -28,7 +32,7 @@ function(vibeen_set_warnings target)
 endfunction()
 
 function(vibeen_add_module name)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "LAYER" "SOURCES;DEPENDS;TESTS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "LAYER" "SOURCES;DEPENDS;LIBS;PRIVATE_LIBS;TESTS")
 
     if(NOT DEFINED ARG_LAYER)
         message(FATAL_ERROR "vibeen_add_module(${name}): не указан LAYER")
@@ -62,6 +66,12 @@ function(vibeen_add_module name)
         endif()
         target_link_libraries(${target} PUBLIC vibeen::${dep})
     endforeach()
+    if(ARG_LIBS)
+        target_link_libraries(${target} PUBLIC ${ARG_LIBS})
+    endif()
+    if(ARG_PRIVATE_LIBS)
+        target_link_libraries(${target} PRIVATE ${ARG_PRIVATE_LIBS})
+    endif()
 
     if(VIBEEN_BUILD_TESTS AND ARG_TESTS)
         add_executable(${target}_tests ${ARG_TESTS})

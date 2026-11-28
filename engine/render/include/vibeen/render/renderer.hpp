@@ -1,0 +1,107 @@
+#pragma once
+
+#include <vibeen/render/viewport.hpp>
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+struct SDL_Window;
+
+namespace vibeen::render {
+
+struct Color {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+
+    [[nodiscard]] static constexpr Color rgba8(int red, int green, int blue, int alpha = 255) noexcept {
+        return {static_cast<float>(red) / 255.0f, static_cast<float>(green) / 255.0f, static_cast<float>(blue) / 255.0f,
+                static_cast<float>(alpha) / 255.0f};
+    }
+};
+
+struct RectF {
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+};
+
+// Изображение в памяти: RGBA, 8 бит на канал, строки сверху вниз.
+struct Image {
+    int width = 0;
+    int height = 0;
+    std::vector<std::uint8_t> pixels;
+};
+
+[[nodiscard]] std::optional<Image> decodePng(std::span<const std::uint8_t> data);
+// Пустой результат — ошибка кодирования.
+[[nodiscard]] std::vector<std::uint8_t> encodePng(const Image& image);
+
+enum class TextureFilter {
+    Nearest, // пиксель-арт
+    Linear   // рисованная графика
+};
+
+struct Texture {
+    std::uint32_t id = 0;
+    int width = 0;
+    int height = 0;
+
+    [[nodiscard]] bool valid() const noexcept { return id != 0; }
+};
+
+struct RendererConfig {
+    // Слой проверки Vulkan (VK_LAYER_KHRONOS_validation), если он установлен в системе.
+    bool validation = false;
+    bool vsync = true;
+    ViewportSettings viewport;
+};
+
+// Рендерер. Сейчас один бэкенд — Vulkan 1.1 (см. ADR-0001).
+//
+// Кадр:  beginFrame() → setView() → drawSprite()… → endFrame().
+// Все координаты рисования — в логических пикселях текущего вида (setView).
+// Вид отображается в область вывода viewport().output по правилам ADR-0002.
+class Renderer {
+public:
+    // При ошибке возвращает nullptr, причина — в error (на русском, для показа пользователю).
+    [[nodiscard]] static std::unique_ptr<Renderer> create(SDL_Window* window, const RendererConfig& config,
+                                                          std::string& error);
+
+    virtual ~Renderer() = default;
+
+    [[nodiscard]] virtual Texture createTexture(const Image& image, TextureFilter filter) = 0;
+    // Белая текстура 1×1 для заливки прямоугольников цветом.
+    [[nodiscard]] virtual Texture whiteTexture() const = 0;
+
+    // false — рисовать сейчас некуда (окно свёрнуто, приложение в фоне); кадр нужно пропустить.
+    [[nodiscard]] virtual bool beginFrame(Color barColor) = 0;
+    [[nodiscard]] virtual const Viewport& viewport() const = 0;
+
+    // Какой прямоугольник логических координат показать в области вывода.
+    // По умолчанию в начале кадра: (0, 0, visibleWidth, visibleHeight).
+    virtual void setView(const RectF& logicalRect) = 0;
+    // source — в пикселях текстуры, target — в логических пикселях вида.
+    virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {}) = 0;
+    void drawRect(const RectF& target, Color color) { drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color); }
+
+    virtual void endFrame() = 0;
+
+    // События окна и жизненного цикла.
+    virtual void onWindowResized() = 0;
+    virtual void onSurfaceLost() = 0;     // Android: приложение уходит в фон, поверхность окна исчезает
+    virtual void onSurfaceRestored() = 0; // Android: приложение вернулось
+
+    // Сохранить следующий кадр в PNG (для отладки и автоматических проверок).
+    virtual void requestScreenshot(const std::string& path) = 0;
+
+    [[nodiscard]] virtual std::string deviceName() const = 0;
+};
+
+} // namespace vibeen::render
