@@ -17,7 +17,7 @@ else()
     add_custom_command(TARGET rccfrg_player POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:rccfrg_player>/assets
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${PROJECT_SOURCE_DIR}/samples/m1 $<TARGET_FILE_DIR:rccfrg_player>/assets
+            ${PROJECT_SOURCE_DIR}/samples/demo $<TARGET_FILE_DIR:rccfrg_player>/assets
         COMMAND ${CMAKE_COMMAND} -E rm -f $<TARGET_FILE_DIR:rccfrg_player>/assets/README.md
         COMMENT "Копирование демо-проекта M1")
 endif()

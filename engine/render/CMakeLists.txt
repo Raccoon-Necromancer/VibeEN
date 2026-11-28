@@ -25,5 +25,5 @@ rccfrg_add_module(render
 # Тесты текста читают шрифт демо-проекта.
 if(TARGET rccfrg_render_tests)
     target_compile_definitions(rccfrg_render_tests PRIVATE
-        RCCFRG_TEST_FONT="${PROJECT_SOURCE_DIR}/samples/m1/assets/fonts/Inter-Regular.ttf")
+        RCCFRG_TEST_FONT="${PROJECT_SOURCE_DIR}/samples/demo/assets/fonts/Inter-Regular.ttf")
 endif()

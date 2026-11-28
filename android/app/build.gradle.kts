@@ -41,7 +41,7 @@ android {
     sourceSets {
         getByName("main") {
             // Демо-проект M1 (game.rccfrg, data/, assets/) лежит в корне ресурсов APK.
-            assets.srcDirs("../../samples/m1")
+            assets.srcDirs("../../samples/demo")
         }
     }
 
