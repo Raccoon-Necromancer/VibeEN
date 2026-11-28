@@ -40,6 +40,8 @@ public:
     ResourceCache(const ResourceCache&) = delete;
     ResourceCache& operator=(const ResourceCache&) = delete;
 
+    [[nodiscard]] render::Renderer& renderer() const noexcept { return m_renderer; }
+
     // Изображение по пути от корня проекта.
     [[nodiscard]] data::LoadResult<render::Texture> texture(const std::string& relativePath);
     // Лист персонажа: assets/characters/<name>.png и <name>.meta.json.

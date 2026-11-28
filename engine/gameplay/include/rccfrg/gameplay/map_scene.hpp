@@ -5,10 +5,12 @@
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/tilemap.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace rccfrg::gameplay {
 
@@ -45,13 +47,27 @@ private:
 
     [[nodiscard]] std::optional<StepIntent> playerIntent() const;
     [[nodiscard]] bool screenToWorld(float pixelX, float pixelY, float& worldX, float& worldY) const;
-    void drawTiles(render::Renderer& renderer, bool above, int firstX, int firstY, int lastX, int lastY);
+    void buildTileLayers(render::Renderer& renderer);
+    void drawTiles(render::Renderer& renderer, bool above, const render::RectF& view);
     void drawCharacters(render::Renderer& renderer, double alpha, double scale);
     void drawSafeArea(render::Renderer& renderer) const;
 
     input::Input& m_input;
     std::unique_ptr<MapWorld> m_world;
     render::Texture m_tilesetTexture;
+
+    // Графика слоя карты: статичные тайлы — чанками в памяти GPU, анимированные (вода) —
+    // списком клеток, они рисуются каждый кадр поверх чанков своего слоя.
+    struct AnimatedCell {
+        int x = 0;
+        int y = 0;
+        int tile = 0;
+    };
+    struct TileLayerGraphics {
+        render::ChunkedTileLayer chunks[2]; // [0] — под персонажами, [1] — над ними
+        std::vector<AnimatedCell> animated[2];
+    };
+    std::vector<TileLayerGraphics> m_tileLayers;
     scene::Entity m_player = scene::kNoEntity;
     std::string m_mapName;
     bool m_showSafeArea = false;

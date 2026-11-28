@@ -82,6 +82,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& gam
     scene->m_player = scene->m_world->spawnCharacter(
         {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
     scene->m_world->registry().emplace<PlayerTag>(scene->m_player);
+    scene->buildTileLayers(resources.renderer());
 
     RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", scene->m_world->map().id.c_str(),
                     scene->m_world->map().width, scene->m_world->map().height, scene->m_world->map().events.size());
@@ -159,18 +160,13 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     const double snapScale = renderer.worldSnapScale();
     const render::Camera2D camera = render::followCamera(heroX, heroY, visibleWidth, visibleHeight,
                                                          m_world->pixelWidth(), m_world->pixelHeight(), snapScale);
-    renderer.setView({camera.x, camera.y, visibleWidth, visibleHeight});
+    const RectF view{camera.x, camera.y, visibleWidth, visibleHeight};
+    renderer.setView(view);
 
-    // Видимые клетки. Карта меньше экрана — камера в минусе, клетки за краем отсекаются.
-    const data::MapDef& map = m_world->map();
-    const int firstX = std::max(0, static_cast<int>(std::floor(camera.x / tile)));
-    const int firstY = std::max(0, static_cast<int>(std::floor(camera.y / tile)));
-    const int lastX = std::min(map.width - 1, static_cast<int>(std::floor((camera.x + visibleWidth) / tile)));
-    const int lastY = std::min(map.height - 1, static_cast<int>(std::floor((camera.y + visibleHeight) / tile)));
-
-    drawTiles(renderer, false, firstX, firstY, lastX, lastY);
+    // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
+    drawTiles(renderer, false, view);
     drawCharacters(renderer, alpha, snapScale);
-    drawTiles(renderer, true, firstX, firstY, lastX, lastY);
+    drawTiles(renderer, true, view);
 
     if (m_showSafeArea) {
         drawSafeArea(renderer);
@@ -181,25 +177,56 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     m_lastCamera = camera;
 }
 
-void MapScene::drawTiles(render::Renderer& renderer, bool above, int firstX, int firstY, int lastX, int lastY) {
+void MapScene::buildTileLayers(render::Renderer& renderer) {
     const data::MapDef& map = m_world->map();
     const data::TilesetDef& tileset = m_world->tileset();
     const auto tile = static_cast<float>(m_world->tileSize());
+    m_tileLayers.clear();
+    m_tileLayers.resize(map.layers.size());
+    int meshes = 0;
+    std::size_t animated = 0;
     for (std::size_t layer = 0; layer < map.layers.size(); ++layer) {
-        for (int y = firstY; y <= lastY; ++y) {
-            for (int x = firstX; x <= lastX; ++x) {
+        TileLayerGraphics& graphics = m_tileLayers[layer];
+        for (int pass = 0; pass < 2; ++pass) {
+            const bool above = pass == 1;
+            const auto source = [&](int x, int y) -> std::optional<RectF> {
                 const int index = map.tileAt(layer, x, y);
                 if (index == data::kNoTile) {
-                    continue;
+                    return std::nullopt;
                 }
                 const data::TileProps& props = tileset.props(index);
                 if ((props.passage == data::Passage::Above) != above) {
-                    continue;
+                    return std::nullopt;
                 }
-                const int frame = anim::animatedTile(index, props, m_world->time());
-                renderer.drawSprite(m_tilesetTexture, toRect(anim::tileRect(tileset, frame)),
-                                    {static_cast<float>(x) * tile, static_cast<float>(y) * tile, tile, tile});
+                if (props.animation.frames > 1) {
+                    graphics.animated[pass].push_back({x, y, index});
+                    return std::nullopt;
+                }
+                return toRect(anim::tileRect(tileset, index));
+            };
+            graphics.chunks[pass].build(renderer, m_tilesetTexture, map.width, map.height, tile, source);
+            meshes += graphics.chunks[pass].meshCount();
+            animated += graphics.animated[pass].size();
+        }
+    }
+    RCCFRG_LOG_INFO("game", "Тайлы карты: чанков %d, анимированных клеток %zu", meshes, animated);
+}
+
+void MapScene::drawTiles(render::Renderer& renderer, bool above, const render::RectF& view) {
+    const data::TilesetDef& tileset = m_world->tileset();
+    const auto tile = static_cast<float>(m_world->tileSize());
+    const int pass = above ? 1 : 0;
+    // Видимые клетки для анимированных тайлов: за краем вида они не рисуются.
+    const render::CellRange cells = render::visibleCells(view, tile, m_world->map().width, m_world->map().height);
+    for (TileLayerGraphics& graphics : m_tileLayers) {
+        graphics.chunks[pass].draw(renderer, view);
+        for (const AnimatedCell& cell : graphics.animated[pass]) {
+            if (cell.x < cells.firstX || cell.x > cells.lastX || cell.y < cells.firstY || cell.y > cells.lastY) {
+                continue;
             }
+            const int frame = anim::animatedTile(cell.tile, tileset.props(cell.tile), m_world->time());
+            renderer.drawSprite(m_tilesetTexture, toRect(anim::tileRect(tileset, frame)),
+                                {static_cast<float>(cell.x) * tile, static_cast<float>(cell.y) * tile, tile, tile});
         }
     }
 }

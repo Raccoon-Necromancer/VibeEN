@@ -1,0 +1,67 @@
+#pragma once
+
+#include <rccfrg/render/renderer.hpp>
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+namespace rccfrg::render {
+
+// Прямоугольный диапазон клеток (границы включительно).
+struct CellRange {
+    int firstX = 0;
+    int firstY = 0;
+    int lastX = -1;
+    int lastY = -1;
+
+    [[nodiscard]] bool isEmpty() const noexcept { return lastX < firstX || lastY < firstY; }
+};
+
+// Клетки сетки width × height (размер клетки cellSize), которые пересекает прямоугольник view.
+// Всё за краем сетки отсекается; view целиком вне сетки — пустой диапазон.
+[[nodiscard]] CellRange visibleCells(const RectF& view, float cellSize, int width, int height) noexcept;
+
+// Источник тайла в клетке (x, y): прямоугольник в пикселях текстуры или nullopt, если клетка пуста.
+using TileSource = std::function<std::optional<RectF>(int x, int y)>;
+
+// Прямоугольники одного чанка chunkSize × chunkSize клеток (крайние чанки карты могут быть меньше).
+// Позиции — в логических пикселях мира: клетка (x, y) занимает (x·tileSize, y·tileSize).
+[[nodiscard]] std::vector<SpriteQuad> buildChunkQuads(int chunkX, int chunkY, int chunkSize, int width, int height,
+                                                      float tileSize, const TileSource& source);
+
+// Статичный слой тайлов, разбитый на чанки. Каждый непустой чанк — меш в памяти GPU: тайлы
+// не пересылаются каждый кадр, а рисуются только чанки, попавшие в вид.
+// Анимированные тайлы в чанки не кладут: их рисуют отдельно, чтобы не перестраивать меши.
+class ChunkedTileLayer {
+public:
+    static constexpr int kDefaultChunkSize = 16;
+
+    ChunkedTileLayer() = default;
+    ~ChunkedTileLayer();
+    ChunkedTileLayer(ChunkedTileLayer&& other) noexcept;
+    ChunkedTileLayer& operator=(ChunkedTileLayer&& other) noexcept;
+    ChunkedTileLayer(const ChunkedTileLayer&) = delete;
+    ChunkedTileLayer& operator=(const ChunkedTileLayer&) = delete;
+
+    // Слой width × height клеток по tileSize логических пикселей, тайлы — из texture.
+    // Рендерер должен жить дольше слоя.
+    void build(Renderer& renderer, const Texture& texture, int width, int height, float tileSize,
+               const TileSource& source, int chunkSize = kDefaultChunkSize);
+    void clear();
+
+    // view — видимая область мира в логических пикселях.
+    void draw(Renderer& renderer, const RectF& view) const;
+
+    // Число непустых чанков (мешей).
+    [[nodiscard]] int meshCount() const noexcept;
+
+private:
+    Renderer* m_renderer = nullptr;
+    int m_chunksX = 0;
+    int m_chunksY = 0;
+    float m_chunkPixels = 0.0f;
+    std::vector<SpriteMesh> m_meshes; // по строкам чанков; пустой чанк — невалидный меш
+};
+
+} // namespace rccfrg::render
