@@ -58,6 +58,12 @@ TilesetDef parseTileset(const Json& object, const std::string& path) {
     tileset.tileSize = asIntInRange(field(object, "tileSize", path), child(path, "tileSize"), 8, 256);
     tileset.columns = asIntInRange(field(object, "columns", path), child(path, "columns"), 1, 256);
     tileset.rows = asIntInRange(field(object, "rows", path), child(path, "rows"), 1, 256);
+    if (const Json* margin = optionalField(object, "margin")) {
+        tileset.margin = asIntInRange(*margin, child(path, "margin"), 0, 64);
+    }
+    if (const Json* spacing = optionalField(object, "spacing")) {
+        tileset.spacing = asIntInRange(*spacing, child(path, "spacing"), 0, 64);
+    }
 
     if (const Json* tiles = optionalField(object, "tiles")) {
         const std::string tilesPath = child(path, "tiles");

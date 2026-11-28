@@ -20,7 +20,8 @@ FrameRect tileRect(const data::TilesetDef& tileset, int tile) noexcept {
     if (tileset.columns <= 0 || tile < 0) {
         return {};
     }
-    return {(tile % tileset.columns) * tileset.tileSize, (tile / tileset.columns) * tileset.tileSize,
+    const int step = tileset.tileSize + tileset.spacing;
+    return {tileset.margin + (tile % tileset.columns) * step, tileset.margin + (tile / tileset.columns) * step,
             tileset.tileSize, tileset.tileSize};
 }
 

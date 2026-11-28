@@ -107,4 +107,11 @@ TEST_CASE("Кадры листа и анимированные тайлы") {
     const anim::FrameRect tile = anim::tileRect(tileset, 10);
     CHECK(tile.x == 96);
     CHECK(tile.y == 48);
+
+    tileset.margin = 1;
+    tileset.spacing = 2;
+    const anim::FrameRect padded = anim::tileRect(tileset, 10);
+    CHECK(padded.x == 1 + 2 * 50);
+    CHECK(padded.y == 1 + 50);
+    CHECK(padded.width == 48);
 }

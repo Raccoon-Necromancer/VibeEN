@@ -1,0 +1,247 @@
+#include <rccfrg/gameplay/map_scene.hpp>
+
+#include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/core/log.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace rccfrg::gameplay {
+
+namespace {
+
+using render::RectF;
+
+constexpr float kSafeWidth = 1280.0f;
+constexpr float kSafeHeight = 720.0f;
+
+RectF toRect(const anim::FrameRect& rect) {
+    return {static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.width),
+            static_cast<float>(rect.height)};
+}
+
+} // namespace
+
+data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(const GameData& game, ResourceCache& resources,
+                                                            input::Input& input, const Start& start) {
+    using Result = data::LoadResult<std::unique_ptr<MapScene>>;
+
+    auto map = loadMap(game, start.mapId);
+    if (!map) {
+        return Result::failure(map.error);
+    }
+    const data::TilesetDef& tileset = *game.tilesets.find(map.value->tileset);
+
+    auto tilesetTexture = resources.texture(tileset.image);
+    if (!tilesetTexture) {
+        return Result::failure(tilesetTexture.error);
+    }
+    const int step = tileset.tileSize + tileset.spacing;
+    const int needWidth = tileset.margin * 2 + tileset.columns * step - tileset.spacing;
+    const int needHeight = tileset.margin * 2 + tileset.rows * step - tileset.spacing;
+    if (tilesetTexture.value->width < needWidth || tilesetTexture.value->height < needHeight) {
+        return Result::failure(game.paths.resolve(tileset.image) + ": для тайлсета \"" + tileset.id + "\" (" +
+                               std::to_string(tileset.columns) + "×" + std::to_string(tileset.rows) +
+                               " тайлов) изображение должно быть не меньше " + std::to_string(needWidth) + "×" +
+                               std::to_string(needHeight));
+    }
+
+    if (!map.value->contains(start.x, start.y)) {
+        return Result::failure("Стартовая клетка (" + std::to_string(start.x) + ", " + std::to_string(start.y) +
+                               ") за пределами карты \"" + start.mapId + "\"");
+    }
+
+    auto world = std::make_unique<MapWorld>(std::move(*map.value), tileset);
+
+    for (const data::MapEventDef& event : world->map().events) {
+        const CharacterSheet* sheet = nullptr;
+        if (!event.sheet.empty()) {
+            auto loaded = resources.characterSheet(event.sheet);
+            if (!loaded) {
+                return Result::failure(loaded.error);
+            }
+            sheet = *loaded.value;
+        }
+        world->spawnCharacter({event.x, event.y, event.direction, sheet, event.priority, event.through,
+                               static_cast<std::uint32_t>(event.id)});
+    }
+
+    auto playerSheet = resources.characterSheet(game.project.playerSheet);
+    if (!playerSheet) {
+        return Result::failure(playerSheet.error);
+    }
+    if (world->collision().grid().blockedSides({start.x, start.y}) == physics::kAllSides) {
+        RCCFRG_LOG_WARN("game", "Стартовая клетка (%d, %d) непроходима", start.x, start.y);
+    }
+
+    std::string mapName = game.text(world->map().name);
+    auto scene = std::unique_ptr<MapScene>(
+        new MapScene(input, std::move(world), *tilesetTexture.value, std::move(mapName)));
+    // ID 0 — герой: у событий карты ID начинаются с 1.
+    scene->m_player = scene->m_world->spawnCharacter(
+        {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
+    scene->m_world->registry().emplace<PlayerTag>(scene->m_player);
+
+    RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", scene->m_world->map().id.c_str(),
+                    scene->m_world->map().width, scene->m_world->map().height, scene->m_world->map().events.size());
+    return Result::success(std::move(scene));
+}
+
+MapScene::MapScene(input::Input& input, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName)
+    : m_input(input), m_world(std::move(world)), m_tilesetTexture(tileset), m_mapName(std::move(mapName)) {}
+
+std::string MapScene::statusText() const {
+    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+    return m_mapName + " (" + std::to_string(grid.x) + ", " + std::to_string(grid.y) + ")";
+}
+
+std::optional<StepIntent> MapScene::playerIntent() const {
+    const Direction facing = m_world->registry().get<scene::GridPosition>(m_player).direction;
+    const input::Vec2 move = m_input.moveVector();
+    if (auto intent = intentFromVector(move.x, move.y, facing)) {
+        return intent;
+    }
+
+    // Указатель: шаг в его сторону относительно героя, пока кнопка или палец нажаты.
+    const input::PointerState& pointer = m_input.pointer();
+    float worldX = 0.0f;
+    float worldY = 0.0f;
+    if (!pointer.pressed || !screenToWorld(pointer.x, pointer.y, worldX, worldY)) {
+        return std::nullopt;
+    }
+    const auto& motion = m_world->registry().get<scene::Motion>(m_player);
+    const auto tile = static_cast<float>(m_world->tileSize());
+    const float dx = (worldX - (motion.x + tile / 2.0f)) / tile;
+    const float dy = (worldY - (motion.y + tile / 2.0f)) / tile;
+    return intentFromVector(dx, dy, facing, 0.5f); // палец над героем (полклетки) — стоим
+}
+
+bool MapScene::screenToWorld(float pixelX, float pixelY, float& worldX, float& worldY) const {
+    if (!m_haveView || m_lastViewport.isEmpty()) {
+        return false;
+    }
+    const render::PixelRect& out = m_lastViewport.output;
+    const auto scale = static_cast<float>(m_lastViewport.scale);
+    worldX = m_lastCamera.x + (pixelX - static_cast<float>(out.x)) / scale;
+    worldY = m_lastCamera.y + (pixelY - static_cast<float>(out.y)) / scale;
+    return true;
+}
+
+void MapScene::update() {
+    if (m_input.isTriggered(input::Action::Cancel)) {
+        m_showSafeArea = !m_showSafeArea;
+    }
+
+    m_world->beginStep();
+    m_world->advanceMovement();
+    // Новый шаг начинается в том же логическом шаге, в котором закончился предыдущий:
+    // при удержании направления герой идёт без остановок на каждой клетке.
+    if (!m_world->isMoving(m_player)) {
+        if (const std::optional<StepIntent> intent = playerIntent()) {
+            m_world->tryStep(m_player, *intent, m_input.isPressed(input::Action::Dash));
+        }
+    }
+    m_world->updateAnimations();
+}
+
+void MapScene::draw(render::Renderer& renderer, double alpha) {
+    const render::Viewport& viewport = renderer.viewport();
+    const auto visibleWidth = static_cast<float>(viewport.visibleWidth);
+    const auto visibleHeight = static_cast<float>(viewport.visibleHeight);
+    const auto tile = static_cast<float>(m_world->tileSize());
+
+    // Камера следует за серединой клетки героя (с интерполяцией между логическими шагами).
+    const auto& motion = m_world->registry().get<scene::Motion>(m_player);
+    const float heroX = motion.interpolatedX(alpha) + tile / 2.0f;
+    const float heroY = motion.interpolatedY(alpha) + tile / 2.0f;
+    const render::Camera2D camera = render::followCamera(heroX, heroY, visibleWidth, visibleHeight,
+                                                         m_world->pixelWidth(), m_world->pixelHeight(), viewport.scale);
+    renderer.setView({camera.x, camera.y, visibleWidth, visibleHeight});
+
+    // Видимые клетки. Карта меньше экрана — камера в минусе, клетки за краем отсекаются.
+    const data::MapDef& map = m_world->map();
+    const int firstX = std::max(0, static_cast<int>(std::floor(camera.x / tile)));
+    const int firstY = std::max(0, static_cast<int>(std::floor(camera.y / tile)));
+    const int lastX = std::min(map.width - 1, static_cast<int>(std::floor((camera.x + visibleWidth) / tile)));
+    const int lastY = std::min(map.height - 1, static_cast<int>(std::floor((camera.y + visibleHeight) / tile)));
+
+    drawTiles(renderer, false, firstX, firstY, lastX, lastY);
+    drawCharacters(renderer, alpha, viewport.scale);
+    drawTiles(renderer, true, firstX, firstY, lastX, lastY);
+
+    if (m_showSafeArea) {
+        drawSafeArea(renderer);
+    }
+
+    m_haveView = true;
+    m_lastViewport = viewport;
+    m_lastCamera = camera;
+}
+
+void MapScene::drawTiles(render::Renderer& renderer, bool above, int firstX, int firstY, int lastX, int lastY) {
+    const data::MapDef& map = m_world->map();
+    const data::TilesetDef& tileset = m_world->tileset();
+    const auto tile = static_cast<float>(m_world->tileSize());
+    for (std::size_t layer = 0; layer < map.layers.size(); ++layer) {
+        for (int y = firstY; y <= lastY; ++y) {
+            for (int x = firstX; x <= lastX; ++x) {
+                const int index = map.tileAt(layer, x, y);
+                if (index == data::kNoTile) {
+                    continue;
+                }
+                const data::TileProps& props = tileset.props(index);
+                if ((props.passage == data::Passage::Above) != above) {
+                    continue;
+                }
+                const int frame = anim::animatedTile(index, props, m_world->time());
+                renderer.drawSprite(m_tilesetTexture, toRect(anim::tileRect(tileset, frame)),
+                                    {static_cast<float>(x) * tile, static_cast<float>(y) * tile, tile, tile});
+            }
+        }
+    }
+}
+
+void MapScene::drawCharacters(render::Renderer& renderer, double alpha, double scale) {
+    const scene::World& registry = m_world->registry();
+    const auto tile = static_cast<float>(m_world->tileSize());
+    for (const scene::Entity entity : m_world->charactersInDrawOrder(alpha)) {
+        const auto& graphic = registry.get<CharacterGraphic>(entity);
+        const auto& motion = registry.get<scene::Motion>(entity);
+        const auto& grid = registry.get<scene::GridPosition>(entity);
+        const data::CharacterSheetDef& sheet = graphic.sheet->def;
+
+        // Точка на земле — середина нижнего края клетки; в ней стоит якорь кадра.
+        const float groundX = motion.interpolatedX(alpha) + tile / 2.0f;
+        const float groundY = motion.interpolatedY(alpha) + tile;
+        // Привязка к сетке физических пикселей: пиксель-арт не «дрожит» при движении.
+        const float left = render::snapToPixels(groundX - static_cast<float>(sheet.anchorX), scale);
+        const float top = render::snapToPixels(groundY - static_cast<float>(sheet.anchorY), scale);
+        const anim::FrameRect frame = anim::characterFrame(sheet, grid.direction, graphic.clip.frame());
+        renderer.drawSprite(graphic.sheet->texture, toRect(frame),
+                            {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)});
+    }
+}
+
+void MapScene::drawSafeArea(render::Renderer& renderer) const {
+    const render::Viewport& viewport = renderer.viewport();
+    const auto visibleWidth = static_cast<float>(viewport.visibleWidth);
+    const auto visibleHeight = static_cast<float>(viewport.visibleHeight);
+    renderer.setView({0.0f, 0.0f, visibleWidth, visibleHeight});
+    const float x = (visibleWidth - kSafeWidth) / 2.0f;
+    const float y = (visibleHeight - kSafeHeight) / 2.0f;
+    const float thickness = 3.0f;
+    const render::Color frameColor{1.0f, 0.86f, 0.3f, 0.85f};
+    renderer.drawRect({x, y, kSafeWidth, thickness}, frameColor);
+    renderer.drawRect({x, y + kSafeHeight - thickness, kSafeWidth, thickness}, frameColor);
+    renderer.drawRect({x, y, thickness, kSafeHeight}, frameColor);
+    renderer.drawRect({x + kSafeWidth - thickness, y, thickness, kSafeHeight}, frameColor);
+    // Затемнение того, что видно сверх безопасной области.
+    const render::Color outside{0.0f, 0.0f, 0.0f, 0.25f};
+    renderer.drawRect({0.0f, 0.0f, visibleWidth, y}, outside);
+    renderer.drawRect({0.0f, y + kSafeHeight, visibleWidth, visibleHeight - y - kSafeHeight}, outside);
+    renderer.drawRect({0.0f, y, x, kSafeHeight}, outside);
+    renderer.drawRect({x + kSafeWidth, y, visibleWidth - x - kSafeWidth, kSafeHeight}, outside);
+}
+
+} // namespace rccfrg::gameplay

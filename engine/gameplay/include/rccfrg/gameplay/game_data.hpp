@@ -1,0 +1,56 @@
+#pragma once
+
+#include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/map.hpp>
+#include <rccfrg/data/project.hpp>
+#include <rccfrg/data/strings.hpp>
+#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/gameplay/map_world.hpp>
+#include <rccfrg/render/renderer.hpp>
+
+#include <map>
+#include <memory>
+#include <string>
+
+namespace rccfrg::gameplay {
+
+// Данные игры, которые загружаются один раз при старте: проект, строки, тайлсеты, дерево карт.
+// Карты грузятся по требованию.
+struct GameData {
+    data::ProjectDef project;
+    data::ProjectPaths paths;
+    data::StringTable strings;
+    data::TilesetDatabase tilesets;
+    data::MapIndex maps;
+
+    [[nodiscard]] std::string text(std::string_view keyOrText) const { return strings.text(keyOrText); }
+};
+
+// projectFile — путь к файлу *.rccfrg.
+[[nodiscard]] data::LoadResult<GameData> loadGameData(const std::string& projectFile);
+
+// Загрузить карту по ID из дерева карт и проверить её по тайлсету.
+[[nodiscard]] data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view mapId);
+
+// Текстуры и листы персонажей проекта. Каждый файл загружается один раз.
+class ResourceCache {
+public:
+    ResourceCache(render::Renderer& renderer, data::ProjectPaths paths, render::TextureFilter filter);
+
+    ResourceCache(const ResourceCache&) = delete;
+    ResourceCache& operator=(const ResourceCache&) = delete;
+
+    // Изображение по пути от корня проекта.
+    [[nodiscard]] data::LoadResult<render::Texture> texture(const std::string& relativePath);
+    // Лист персонажа: assets/characters/<name>.png и <name>.meta.json.
+    [[nodiscard]] data::LoadResult<const CharacterSheet*> characterSheet(const std::string& name);
+
+private:
+    render::Renderer& m_renderer;
+    data::ProjectPaths m_paths;
+    render::TextureFilter m_filter;
+    std::map<std::string, render::Texture, std::less<>> m_textures;
+    std::map<std::string, std::unique_ptr<CharacterSheet>, std::less<>> m_sheets;
+};
+
+} // namespace rccfrg::gameplay

@@ -1,0 +1,140 @@
+#pragma once
+
+#include <rccfrg/anim/clip_player.hpp>
+#include <rccfrg/data/character_sheet.hpp>
+#include <rccfrg/data/map.hpp>
+#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/physics/collision.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/scene/components.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace rccfrg::gameplay {
+
+using data::Direction;
+
+// Сколько логических шагов занимает переход на соседнюю клетку (не зависит от размера тайла).
+inline constexpr int kWalkStepTicks = 12; // 5 клеток в секунду
+inline constexpr int kDashStepTicks = 6;  // бег вдвое быстрее
+
+// Лист персонажа вместе с текстурой (текстуры нет в тестах без рендера).
+struct CharacterSheet {
+    data::CharacterSheetDef def;
+    render::Texture texture;
+};
+
+// --- компоненты, которые нужны геймплею ----------------------------------------
+
+// Шаг с клетки на клетку.
+struct StepMovement {
+    bool moving = false;
+    float fromX = 0.0f;
+    float fromY = 0.0f;
+    float toX = 0.0f;
+    float toY = 0.0f;
+    int elapsed = 0;
+    int length = kWalkStepTicks;
+    bool dash = false;
+};
+
+struct Body {
+    physics::BodyId id = physics::kNoBody;
+};
+
+struct CharacterGraphic {
+    const CharacterSheet* sheet = nullptr;
+    anim::ClipPlayer clip;
+    data::EventPriority priority = data::EventPriority::Same;
+};
+
+// Герой, которым управляет игрок.
+struct PlayerTag {};
+
+struct CharacterSpawn {
+    int x = 0;
+    int y = 0;
+    Direction direction = Direction::Down;
+    const CharacterSheet* sheet = nullptr;
+    data::EventPriority priority = data::EventPriority::Same;
+    bool through = false;
+    std::uint32_t stableId = 0;
+};
+
+// Куда игрок хочет шагнуть.
+struct StepIntent {
+    Direction primary = Direction::Down;
+    std::optional<Direction> secondary; // для диагонального ввода — вторая ось
+
+    friend bool operator==(const StepIntent&, const StepIntent&) = default;
+};
+
+// Порядок отрисовки персонажей: сначала «ниже персонажей», затем на их уровне по Y (кто ниже
+// на экране — тот ближе), затем «выше персонажей». При равенстве — по стабильному ID, чтобы
+// порядок не «мигал».
+struct DrawKey {
+    data::EventPriority priority = data::EventPriority::Same;
+    float groundY = 0.0f;
+    std::uint32_t stableId = 0;
+
+    friend bool operator<(const DrawKey& a, const DrawKey& b) noexcept;
+};
+
+// Мир карты: сущности (герой, события), столкновения и общий таймер анимации тайлов.
+// Работает без окна и рендера, поэтому его логика покрыта модульными тестами.
+class MapWorld {
+public:
+    MapWorld(data::MapDef map, const data::TilesetDef& tileset);
+
+    MapWorld(const MapWorld&) = delete;
+    MapWorld& operator=(const MapWorld&) = delete;
+
+    [[nodiscard]] const data::MapDef& map() const noexcept { return m_map; }
+    [[nodiscard]] const data::TilesetDef& tileset() const noexcept { return m_tileset; }
+    [[nodiscard]] int tileSize() const noexcept { return m_tileset.tileSize; }
+    [[nodiscard]] float pixelWidth() const noexcept { return static_cast<float>(m_map.width * tileSize()); }
+    [[nodiscard]] float pixelHeight() const noexcept { return static_cast<float>(m_map.height * tileSize()); }
+
+    [[nodiscard]] scene::World& registry() noexcept { return m_registry; }
+    [[nodiscard]] const scene::World& registry() const noexcept { return m_registry; }
+    [[nodiscard]] physics::CollisionWorld& collision() noexcept { return m_collision; }
+    [[nodiscard]] const physics::CollisionWorld& collision() const noexcept { return m_collision; }
+
+    scene::Entity spawnCharacter(const CharacterSpawn& spawn);
+
+    // Начало логического шага: запомнить положения для интерполяции.
+    void beginStep();
+    // Продвинуть начатые шаги по клеткам.
+    void advanceMovement();
+    // Попробовать шагнуть: если объект стоит, он поворачивается в сторону direction и,
+    // если путь свободен, начинает шаг. Возвращает true, если шаг начат.
+    bool tryStep(scene::Entity entity, Direction direction, bool dash);
+    // То же для намерения с запасным направлением: если основное закрыто, а запасное свободно,
+    // шаг идёт по запасному; если закрыты оба — только поворот в основную сторону.
+    bool tryStep(scene::Entity entity, const StepIntent& intent, bool dash);
+    // Обновить анимации персонажей (ходьба во время шага, иначе ожидание) и таймер тайлов.
+    void updateAnimations();
+
+    [[nodiscard]] bool isMoving(scene::Entity entity) const;
+    [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
+
+    // Персонажи с графикой в порядке отрисовки.
+    [[nodiscard]] std::vector<scene::Entity> charactersInDrawOrder(double alpha) const;
+
+private:
+    data::MapDef m_map;
+    data::TilesetDef m_tileset;
+    scene::World m_registry;
+    physics::CollisionWorld m_collision;
+    std::uint64_t m_time = 0;
+};
+
+// Намерение шага из вектора ввода (стик, клавиши, направление на палец).
+// Меньше deadZone — нет намерения. Почти диагональ — сначала ось, перпендикулярная взгляду:
+// так, удерживая «вправо-вниз», персонаж идёт лесенкой, а вдоль стены просто идёт по второй оси.
+[[nodiscard]] std::optional<StepIntent> intentFromVector(float x, float y, Direction facing,
+                                                         float deadZone = 0.3f) noexcept;
+
+} // namespace rccfrg::gameplay

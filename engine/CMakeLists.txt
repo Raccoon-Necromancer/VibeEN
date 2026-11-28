@@ -8,3 +8,4 @@ add_subdirectory(data)    # 12 · Данные проекта              (сл
 add_subdirectory(scene)   # 5 · Сцена и сущности             (слой 2)
 add_subdirectory(physics) # 3 · Физика и столкновения        (слой 2)
 add_subdirectory(anim)    # 6 · Анимация                     (слой 2)
+add_subdirectory(gameplay) # 4 · Логика и геймплей          (слой 3)

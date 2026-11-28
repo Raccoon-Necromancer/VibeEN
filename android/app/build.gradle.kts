@@ -40,8 +40,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            // Ресурсы демо-сцены M0 лежат в корне APK-ассетов.
-            assets.srcDirs("../../samples/m0/assets")
+            // Демо-проект M1 (game.rccfrg, data/, assets/) лежит в корне ресурсов APK.
+            assets.srcDirs("../../samples/m1")
         }
     }
 

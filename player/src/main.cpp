@@ -1,6 +1,8 @@
-// Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Пока показывает демо-сцену этапа M0.
+// Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Загружает проект игры
+// (по умолчанию assets/game.rccfrg — демо этапа M1) и показывает стартовую карту.
 //
 // Параметры командной строки (десктоп):
+//   --project PATH      файл проекта *.rccfrg или папка с game.rccfrg
 //   --size WxH          размер окна (по умолчанию 1280x720)
 //   --frames N          закрыться после N отрисованных кадров (для автоматических проверок)
 //   --seconds S         закрыться через S секунд
@@ -10,13 +12,13 @@
 //   --no-vsync          без вертикальной синхронизации
 //   --simulate-background  через 1 с «уйти в фон», через 1,5 с вернуться — проверка пути Android на десктопе
 
-#include "demo_scene.hpp"
-
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/fixed_step_clock.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
@@ -39,6 +41,7 @@ struct Options {
     long frames = 0;
     double seconds = 0.0;
     std::string screenshot;
+    std::string project;
     bool validation =
 #ifdef NDEBUG
         false;
@@ -60,6 +63,8 @@ Options parseOptions(int argc, char** argv) {
             options.frames = std::strtol(argv[++i], nullptr, 10);
         } else if (arg == "--seconds" && hasValue) {
             options.seconds = std::strtod(argv[++i], nullptr);
+        } else if (arg == "--project" && hasValue) {
+            options.project = argv[++i];
         } else if (arg == "--screenshot" && hasValue) {
             options.screenshot = argv[++i];
         } else if (arg == "--validation") {
@@ -92,6 +97,21 @@ const char* deviceName(input::Device device) {
     return "?";
 }
 
+// Путь к файлу проекта: из --project или стандартный в ресурсах плеера.
+std::string projectFile(const Options& options) {
+    if (options.project.empty()) {
+        return core::assetPath("game.rccfrg");
+    }
+    std::string path = options.project;
+    if (path.ends_with(".rccfrg")) {
+        return path;
+    }
+    if (!path.ends_with('/') && !path.ends_with('\\')) {
+        path += '/';
+    }
+    return path + "game.rccfrg";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -117,21 +137,34 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const std::string atlasPath = core::assetPath("atlas.png");
-    const auto atlasBytes = core::readFile(atlasPath);
-    const auto atlasImage = atlasBytes ? render::decodePng(*atlasBytes) : std::nullopt;
-    const render::Texture atlas =
-        atlasImage ? renderer->createTexture(*atlasImage, render::TextureFilter::Nearest) : render::Texture{};
-    if (!atlas.valid()) {
-        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить ресурс " + atlasPath);
+    const std::string gameFile = projectFile(options);
+    data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(gameFile);
+    if (!game) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
         return 1;
     }
+    const std::string gameTitle = game.value->text(game.value->project.title);
+    RCCFRG_LOG_INFO("player", "Игра «%s»: %s", gameTitle.c_str(), gameFile.c_str());
 
     input::Input input;
     input::applyDefaultKeyBindings(input);
 
+    const render::TextureFilter filter = game.value->project.filter == data::FilterMode::PixelArt
+                                             ? render::TextureFilter::Nearest
+                                             : render::TextureFilter::Linear;
+    gameplay::ResourceCache resources(*renderer, game.value->paths, filter);
+
+    const data::ProjectDef& project = game.value->project;
+    auto mapScene = gameplay::MapScene::create(
+        *game.value, resources, input, {project.startMap, project.startX, project.startY, project.startDirection});
+    if (!mapScene) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить карту.\n\n" + mapScene.error);
+        return 1;
+    }
+    const gameplay::MapScene* currentMap = mapScene.value->get();
+
     scene::SceneManager scenes;
-    scenes.goTo(std::make_unique<player::DemoScene>(input, atlas));
+    scenes.goTo(std::move(*mapScene.value));
 
     core::FixedStepClock clock;
     auto lastTime = core::monotonicTime();
@@ -228,10 +261,11 @@ int main(int argc, char** argv) {
 
         if (now - fpsTime >= std::chrono::seconds{1}) {
             const render::Viewport& vp = renderer->viewport();
-            char title[256];
-            std::snprintf(title, sizeof(title), "Raccoon RPG Forge %s · M0 · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
-                          core::versionString(), vp.output.width, vp.output.height, vp.scale, vp.visibleWidth,
-                          vp.visibleHeight, fpsFrames, deviceName(input.lastDevice()));
+            char title[512];
+            std::snprintf(title, sizeof(title), "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
+                          gameTitle.c_str(), currentMap->statusText().c_str(), core::versionString(), vp.output.width,
+                          vp.output.height, vp.scale, vp.visibleWidth, vp.visibleHeight, fpsFrames,
+                          deviceName(input.lastDevice()));
             window->setTitle(title);
             if (core::Platform::isMobile()) {
                 RCCFRG_LOG_INFO("player", "%s", title);

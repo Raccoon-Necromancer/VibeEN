@@ -32,6 +32,7 @@ constexpr std::string_view kProject = R"({
 constexpr std::string_view kTilesets = R"({
   "format": "rccfrg.tilesets", "version": 1,
   "tilesets": [ { "id": "field", "image": "assets/tilesets/field.png", "tileSize": 48, "columns": 4, "rows": 2,
+                  "margin": 1, "spacing": 2,
                   "tiles": { "1": { "passage": "blocked" },
                              "2": { "passage": "above" },
                              "3": { "blockedSides": ["down", "right"], "terrainTag": 5 },
@@ -113,6 +114,8 @@ TEST_CASE("Тайлсет: проходимость, стороны, анима�
     const TilesetDef* tileset = result.value->find("field");
     REQUIRE(tileset != nullptr);
     CHECK(tileset->tileCount() == 8);
+    CHECK(tileset->margin == 1);
+    CHECK(tileset->spacing == 2);
     CHECK(tileset->name == "field");
     CHECK(tileset->props(0).passage == Passage::Passable);
     CHECK(tileset->props(1).passage == Passage::Blocked);

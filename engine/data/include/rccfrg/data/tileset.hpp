@@ -38,13 +38,15 @@ struct TileProps {
 //
 //   { "format": "rccfrg.tilesets", "version": 1,
 //     "tilesets": [ { "id": "field", "name": "str:tileset.field", "image": "assets/tilesets/field.png",
-//                     "tileSize": 48, "columns": 8, "rows": 8,
+//                     "tileSize": 48, "columns": 8, "rows": 8, "margin": 1, "spacing": 2,
 //                     "tiles": { "12": { "passage": "blocked" },
 //                                "20": { "passage": "above" },
 //                                "24": { "animation": { "frames": 3, "frameTime": 20 } },
 //                                "30": { "blockedSides": ["down"], "terrainTag": 2 } } } ] }
 //
 // Тайл с индексом i лежит в столбце i % columns и строке i / columns изображения.
+// margin — поле по краю изображения, spacing — промежуток между тайлами (в пикселях). Поля
+// заполняют копией крайних пикселей тайла, чтобы соседние тайлы не «подтекали» при масштабировании.
 // Тайлы без записи в "tiles" проходимы.
 struct TilesetDef {
     std::string id;
@@ -53,6 +55,8 @@ struct TilesetDef {
     int tileSize = 48;
     int columns = 0;
     int rows = 0;
+    int margin = 0;
+    int spacing = 0;
 
     [[nodiscard]] int tileCount() const noexcept { return columns * rows; }
     [[nodiscard]] const TileProps& props(int tile) const;
