@@ -26,7 +26,8 @@ constexpr std::string_view kProject = R"({
   "format": "rccfrg.project", "version": 1,
   "title": "str:game.title", "tileSize": 48, "filter": "pixel-art",
   "start": { "map": "meadow", "x": 3, "y": 4, "direction": "left" },
-  "player": { "sheet": "hero" }
+  "player": { "sheet": "hero" },
+  "font": "assets/fonts/main.ttf"
 })";
 
 constexpr std::string_view kTilesets = R"({
@@ -63,6 +64,21 @@ TEST_CASE("Файл проекта разбирается целиком") {
     CHECK(project.startY == 4);
     CHECK(project.startDirection == Direction::Left);
     CHECK(project.playerSheet == "hero");
+    CHECK(project.font == "assets/fonts/main.ttf");
+}
+
+TEST_CASE("Файл проекта: шрифт необязателен, но не может быть пустым") {
+    std::string text(kProject);
+    const std::string fontLine = R"(,
+  "font": "assets/fonts/main.ttf")";
+    text.replace(text.find(fontLine), fontLine.size(), "");
+    const auto withoutFont = parseProject(bytes(text), "game.rccfrg");
+    REQUIRE_MESSAGE(withoutFont.ok(), withoutFont.error);
+    CHECK(withoutFont.value->font.empty());
+
+    std::string empty(kProject);
+    empty.replace(empty.find("assets/fonts/main.ttf"), 21, "");
+    CHECK(contains(parseProject(bytes(empty), "game.rccfrg").error, "«font»"));
 }
 
 TEST_CASE("Ошибки в файле проекта: имя файла и поле в сообщении") {

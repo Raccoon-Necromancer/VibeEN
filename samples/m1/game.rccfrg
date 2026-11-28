@@ -6,5 +6,6 @@
   "tileSize": 48,
   "filter": "pixel-art",
   "start": { "map": "meadow", "x": 20, "y": 18, "direction": "down" },
-  "player": { "sheet": "hero" }
+  "player": { "sheet": "hero" },
+  "font": "assets/fonts/Inter-Regular.ttf"
 }

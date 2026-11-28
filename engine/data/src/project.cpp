@@ -35,6 +35,10 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
 
         const Json& player = requireObject(field(document, "player", {}), "player");
         project.playerSheet = asNonEmptyString(field(player, "sheet", "player"), "player.sheet");
+
+        if (const Json* font = optionalField(document, "font")) {
+            project.font = asNonEmptyString(*font, "font");
+        }
         return project;
     });
 }

@@ -70,7 +70,32 @@ FetchContent_Declare(entt
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR src)             # без CMakeLists: нужны только заголовки
 
-FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt)
+# --- FreeType: растеризация глифов (FTL) ------------------------------------------
+# Без внешних библиотек: шрифты TTF/OTF без сжатия, строки собирает HarfBuzz.
+set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
+
+FetchContent_Declare(freetype
+    GIT_REPOSITORY https://github.com/freetype/freetype.git
+    GIT_TAG VER-2-15-0
+    GIT_SHALLOW TRUE
+    SYSTEM)
+
+# --- HarfBuzz: сборка строк из глифов (MIT) --------------------------------------
+# Свой CMake HarfBuzz не подключаем: собираем единицу src/harfbuzz.cc без hb-ft.
+# Глифы и метрики HarfBuzz берёт из собственных функций OpenType, FreeType только
+# растеризует глифы по номеру — так между библиотеками нет циклической зависимости.
+FetchContent_Declare(harfbuzz
+    GIT_REPOSITORY https://github.com/harfbuzz/harfbuzz.git
+    GIT_TAG 15.1.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR docs)
+
+FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz)
 
 function(rccfrg_third_party_quiet target)
     if(MSVC)
@@ -116,3 +141,20 @@ add_library(rccfrg_entt INTERFACE)
 add_library(rccfrg::entt ALIAS rccfrg_entt)
 target_include_directories(rccfrg_entt SYSTEM INTERFACE ${entt_SOURCE_DIR}/src)
 target_compile_features(rccfrg_entt INTERFACE cxx_std_20)
+
+# FreeType собран своим CMake (цель freetype); предупреждения в нём не наши.
+rccfrg_third_party_quiet(freetype)
+add_library(rccfrg::freetype ALIAS freetype)
+
+add_library(rccfrg_harfbuzz STATIC ${harfbuzz_SOURCE_DIR}/src/harfbuzz.cc)
+add_library(rccfrg::harfbuzz ALIAS rccfrg_harfbuzz)
+target_include_directories(rccfrg_harfbuzz SYSTEM PUBLIC ${harfbuzz_SOURCE_DIR}/src)
+target_compile_features(rccfrg_harfbuzz PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(rccfrg_harfbuzz PRIVATE /bigobj /utf-8)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR ANDROID)
+    find_package(Threads REQUIRED)
+    target_link_libraries(rccfrg_harfbuzz PRIVATE Threads::Threads)
+endif()
+rccfrg_third_party_quiet(rccfrg_harfbuzz)

@@ -3,7 +3,9 @@ rccfrg_add_module(render
     DEPENDS core
     SOURCES
         src/camera.cpp
+        src/font.cpp
         src/image.cpp
+        src/text.cpp
         src/tilemap.cpp
         src/viewport.cpp
         src/vulkan_renderer.cpp
@@ -11,8 +13,17 @@ rccfrg_add_module(render
         rccfrg::volk
         rccfrg::vma
         rccfrg::stb
+        rccfrg::freetype
+        rccfrg::harfbuzz
     TESTS
         tests/camera_tests.cpp
         tests/image_tests.cpp
+        tests/text_tests.cpp
         tests/tilemap_tests.cpp
         tests/viewport_tests.cpp)
+
+# Тесты текста читают шрифт демо-проекта.
+if(TARGET rccfrg_render_tests)
+    target_compile_definitions(rccfrg_render_tests PRIVATE
+        RCCFRG_TEST_FONT="${PROJECT_SOURCE_DIR}/samples/m1/assets/fonts/Inter-Regular.ttf")
+endif()

@@ -19,9 +19,11 @@ enum class FilterMode { PixelArt, Smooth };
 //   { "format": "rccfrg.project", "version": 1,
 //     "title": "str:game.title", "language": "ru", "tileSize": 48, "filter": "pixel-art",
 //     "start": { "map": "meadow", "x": 10, "y": 7, "direction": "down" },
-//     "player": { "sheet": "hero" } }
+//     "player": { "sheet": "hero" },
+//     "font": "assets/fonts/Inter-Regular.ttf" }
 //
 // Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
+// "font" необязателен: без него текст интерфейса не рисуется.
 struct ProjectDef {
     std::string title;
     std::string language = "ru";
@@ -35,6 +37,9 @@ struct ProjectDef {
 
     // Лист персонажа героя: assets/characters/<sheet>.png и <sheet>.meta.json.
     std::string playerSheet;
+
+    // Основной шрифт интерфейса (TTF или OTF), путь от корня проекта. Пусто — шрифта нет.
+    std::string font;
 };
 
 // sourceName — имя файла для сообщений об ошибках.
