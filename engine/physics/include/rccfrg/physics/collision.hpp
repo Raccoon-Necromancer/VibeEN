@@ -1,0 +1,138 @@
+#pragma once
+
+#include <rccfrg/data/direction.hpp>
+
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace rccfrg::data {
+struct MapDef;
+struct TilesetDef;
+} // namespace rccfrg::data
+
+namespace rccfrg::physics {
+
+using data::Direction;
+
+struct Cell {
+    int x = 0;
+    int y = 0;
+
+    friend bool operator==(const Cell&, const Cell&) = default;
+};
+
+[[nodiscard]] constexpr Cell neighbor(Cell cell, Direction direction) noexcept {
+    return {cell.x + data::directionDx(direction), cell.y + data::directionDy(direction)};
+}
+
+// Проходимость клеток карты по свойствам тайлов (docs/architecture/03-physics.md, 3.1).
+//
+// Решает верхний непустой тайл, не помеченный «над персонажем»: стена закрывает клетку со всех
+// сторон, проходимый тайл может закрывать отдельные стороны. Клетка, где решающего тайла нет
+// (пустота), непроходима.
+class PassabilityGrid {
+public:
+    PassabilityGrid() = default;
+    PassabilityGrid(int width, int height); // все клетки проходимы — для тестов и генераторов
+
+    [[nodiscard]] static PassabilityGrid build(const data::MapDef& map, const data::TilesetDef& tileset);
+
+    [[nodiscard]] int width() const noexcept { return m_width; }
+    [[nodiscard]] int height() const noexcept { return m_height; }
+    [[nodiscard]] bool contains(Cell cell) const noexcept {
+        return cell.x >= 0 && cell.y >= 0 && cell.x < m_width && cell.y < m_height;
+    }
+
+    // Закрытые стороны клетки. За краем карты закрыто всё.
+    [[nodiscard]] data::SideMask blockedSides(Cell cell) const noexcept;
+    [[nodiscard]] int terrainTag(Cell cell) const noexcept;
+
+    // Можно ли шагнуть из from в соседнюю клетку по направлению: из from можно выйти
+    // в эту сторону, а в соседнюю — войти с противоположной.
+    [[nodiscard]] bool canStep(Cell from, Direction direction) const noexcept;
+
+    void setCell(Cell cell, data::SideMask blockedSides, int terrainTag = 0);
+    // Пересчитать клетку после смены тайла (например, событием).
+    void rebuildCell(const data::MapDef& map, const data::TilesetDef& tileset, Cell cell);
+
+private:
+    struct CellInfo {
+        data::SideMask blocked = 0;
+        int terrainTag = 0;
+    };
+
+    [[nodiscard]] std::size_t index(Cell cell) const noexcept {
+        return static_cast<std::size_t>(cell.y) * static_cast<std::size_t>(m_width) + static_cast<std::size_t>(cell.x);
+    }
+
+    int m_width = 0;
+    int m_height = 0;
+    std::vector<CellInfo> m_cells;
+};
+
+inline constexpr data::SideMask kAllSides = 0x0f;
+
+using BodyId = std::uint32_t;
+inline constexpr BodyId kNoBody = 0;
+
+struct BodyDesc {
+    Cell cell;
+    // На уровне персонажей: мешает другим и упирается в них сам.
+    // Тела «ниже» и «выше персонажей» с другими телами не сталкиваются.
+    bool solid = true;
+    // «Сквозь»: проходит через стены и тела, и тела проходят через него.
+    bool through = false;
+};
+
+enum class BlockReason : std::uint8_t { None, MapEdge, Tile, Body };
+
+struct MoveCheck {
+    bool ok = false;
+    BlockReason reason = BlockReason::None;
+    BodyId blocker = kNoBody; // кто мешает, если reason == Body
+};
+
+// Мир столкновений карты: проходимость тайлов и тела в клетках (игрок, события).
+// Физика только отвечает, можно ли шагнуть; что делать после касания, решает Логика.
+class CollisionWorld {
+public:
+    CollisionWorld() = default;
+    explicit CollisionWorld(PassabilityGrid grid);
+
+    [[nodiscard]] const PassabilityGrid& grid() const noexcept { return m_grid; }
+    [[nodiscard]] PassabilityGrid& grid() noexcept { return m_grid; }
+
+    BodyId addBody(const BodyDesc& desc);
+    void removeBody(BodyId body);
+    // Перенести тело в клетку. В начале шага по клетке, а не в конце: так двое не займут
+    // одну клетку, начав шаг одновременно.
+    void moveBody(BodyId body, Cell cell);
+    void setThrough(BodyId body, bool through);
+
+    [[nodiscard]] bool exists(BodyId body) const noexcept;
+    [[nodiscard]] Cell cellOf(BodyId body) const noexcept;
+
+    [[nodiscard]] MoveCheck canMove(BodyId body, Direction direction) const;
+    // Тела в клетке.
+    [[nodiscard]] std::vector<BodyId> bodiesAt(Cell cell) const;
+    // Первое тело в клетке, которое помешает телу exclude (kNoBody — никто).
+    [[nodiscard]] BodyId blockerAt(Cell cell, BodyId exclude) const;
+
+private:
+    struct Body {
+        BodyDesc desc;
+        bool alive = false;
+    };
+
+    [[nodiscard]] const Body* find(BodyId body) const noexcept;
+    [[nodiscard]] int cellKey(Cell cell) const noexcept { return cell.y * m_grid.width() + cell.x; }
+    void link(BodyId body, Cell cell);
+    void unlink(BodyId body, Cell cell);
+
+    PassabilityGrid m_grid;
+    std::vector<Body> m_bodies;                               // индекс = id - 1
+    std::unordered_map<int, std::vector<BodyId>> m_occupancy; // клетка → тела
+};
+
+} // namespace rccfrg::physics

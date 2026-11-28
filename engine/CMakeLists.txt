@@ -6,3 +6,4 @@ add_subdirectory(render)  # 2 · Рендерер                     (слой 
 add_subdirectory(input)   # 9 · Ввод                         (слой 1)
 add_subdirectory(data)    # 12 · Данные проекта              (слой 1)
 add_subdirectory(scene)   # 5 · Сцена и сущности             (слой 2)
+add_subdirectory(physics) # 3 · Физика и столкновения        (слой 2)
