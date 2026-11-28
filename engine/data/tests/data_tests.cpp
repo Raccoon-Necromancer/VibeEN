@@ -305,7 +305,7 @@ TEST_CASE("Карта версии 2: ошибки в командах с пут
     const auto errorFor = [](std::string_view from, std::string_view to) {
         std::string events(kGardener);
         const std::size_t at = events.find(from);
-        REQUIRE_MESSAGE(at != std::string::npos, from);
+        REQUIRE_MESSAGE(at != std::string::npos, std::string(from)); // string_view doctest на MSVC не печатает
         events.replace(at, from.size(), to);
         const auto result = parseMap(bytes(mapV2(events)), "m.json");
         CHECK_FALSE(result.ok());
