@@ -17,4 +17,6 @@ FTL требует упомянуть FreeType в документации к р
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.1.0 | MIT | рендер (сборка строк из глифов) |
 | [doctest](https://github.com/doctest/doctest) | v2.4.11 | MIT | тесты |
 
+В M2a новых библиотек нет. Для следующих шагов этапа M2 выбраны (последний релиз старше двух недель, даты проверены 28.11.2026): miniaudio `0.11.26` (31.10.2026, звук, M2b) и QuickJS-ng `v0.18.0` (01.11.2026, плагины на JavaScript, M2c); stb_vorbis входит в уже подключённый stb. Строки в таблицу добавляются вместе с подключением.
+
 Java-обвязка SDL для Android скопирована из того же релиза SDL в `android/app/src/main/java/org/libsdl/app/` (см. `tools/sync_sdl_android.py`).
