@@ -8,7 +8,8 @@ struct Camera2D {
     float y = 0.0f;
 };
 
-// Округлить логическую координату до сетки физических пикселей, чтобы пиксель-арт не «дрожал».
+// Округлить логическую координату до сетки пикселей при масштабе scale (физических пикселей
+// экрана или промежуточной текстуры мира), чтобы пиксель-арт не «дрожал».
 [[nodiscard]] float snapToPixels(float value, double scale) noexcept;
 
 // Положение камеры по одной оси: цель по центру, но не за краем мира.
@@ -16,7 +17,7 @@ struct Camera2D {
 [[nodiscard]] float cameraAxis(float target, float visible, float world) noexcept;
 
 // Камера, следующая за целью (targetX, targetY) в мире worldWidth × worldHeight,
-// с привязкой к сетке физических пикселей при масштабе scale (см. Viewport::scale).
+// с привязкой к сетке пикселей при масштабе scale (см. Renderer::worldSnapScale).
 [[nodiscard]] Camera2D followCamera(float targetX, float targetY, float visibleWidth, float visibleHeight,
                                     float worldWidth, float worldHeight, double scale) noexcept;
 

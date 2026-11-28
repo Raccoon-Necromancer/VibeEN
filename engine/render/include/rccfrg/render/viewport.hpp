@@ -43,6 +43,23 @@ struct Viewport {
     [[nodiscard]] bool isEmpty() const noexcept { return output.width <= 0 || output.height <= 0; }
 };
 
+// Промежуточная текстура мира в режиме «пиксель-арт».
+struct WorldTarget {
+    int width = 0;  // размер текстуры в пикселях
+    int height = 0;
+    int prescale = 0; // целое увеличение мира; 0 — текстура не нужна или не помещается
+    // Часть текстуры, занятая видимой областью: visibleWidth·prescale × visibleHeight·prescale.
+    double usedWidth = 0.0;
+    double usedHeight = 0.0;
+
+    [[nodiscard]] bool isEmpty() const noexcept { return prescale <= 0; }
+};
+
+// Размер промежуточной текстуры для области вывода. Увеличение — viewport.pixelArtPrescale;
+// если текстура не помещается в maxDimension (предел GPU), увеличение уменьшается.
+// Пустой результат: область вывода пуста или текстура не помещается даже при ×1.
+[[nodiscard]] WorldTarget pixelArtTarget(const Viewport& viewport, int maxDimension);
+
 // Рассчитать область вывода для экрана (или окна) размером pixelWidth × pixelHeight
 // физических пикселей.
 [[nodiscard]] Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings& settings = {});

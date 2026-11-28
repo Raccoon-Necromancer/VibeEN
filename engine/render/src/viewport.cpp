@@ -48,4 +48,27 @@ Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings
     return viewport;
 }
 
+WorldTarget pixelArtTarget(const Viewport& viewport, int maxDimension) {
+    WorldTarget target;
+    if (viewport.isEmpty() || viewport.visibleWidth <= 0.0 || viewport.visibleHeight <= 0.0) {
+        return target;
+    }
+    for (int prescale = std::max(1, viewport.pixelArtPrescale); prescale >= 1; --prescale) {
+        const double usedWidth = viewport.visibleWidth * prescale;
+        const double usedHeight = viewport.visibleHeight * prescale;
+        // Допуск: 1280,0000001 × 2 не должно превращаться в 2561.
+        const int width = static_cast<int>(std::ceil(usedWidth - 1e-6));
+        const int height = static_cast<int>(std::ceil(usedHeight - 1e-6));
+        if (width <= maxDimension && height <= maxDimension) {
+            target.width = width;
+            target.height = height;
+            target.prescale = prescale;
+            target.usedWidth = usedWidth;
+            target.usedHeight = usedHeight;
+            return target;
+        }
+    }
+    return target;
+}
+
 } // namespace rccfrg::render

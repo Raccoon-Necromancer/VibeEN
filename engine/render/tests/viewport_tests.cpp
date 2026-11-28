@@ -105,3 +105,43 @@ TEST_CASE("свёрнутое окно — пустая область выво�
     CHECK(computeViewport(-1, 1080).isEmpty());
     CHECK_FALSE(computeViewport(1, 1).isEmpty());
 }
+
+TEST_CASE("промежуточная текстура мира — видимая область × целое увеличение") {
+    using rccfrg::render::pixelArtTarget;
+    using rccfrg::render::WorldTarget;
+
+    const WorldTarget fullHd = pixelArtTarget(computeViewport(1920, 1080), 16384);
+    CHECK(fullHd.prescale == 2);
+    CHECK(fullHd.width == 2560);
+    CHECK(fullHd.height == 1440);
+    CHECK(fullHd.usedWidth == doctest::Approx(2560.0));
+
+    // 1366×768: видимая область 1280,6 лп — текстура на пиксель шире используемой части.
+    const WorldTarget laptop = pixelArtTarget(computeViewport(1366, 768), 16384);
+    CHECK(laptop.prescale == 2);
+    CHECK(laptop.width == 2562);
+    CHECK(laptop.height == 1440);
+    CHECK(laptop.usedWidth == doctest::Approx(2561.25).epsilon(1e-4));
+
+    const WorldTarget phone = pixelArtTarget(computeViewport(2400, 1080), 16384);
+    CHECK(phone.prescale == 2);
+    CHECK(phone.width == 3200);
+    CHECK(phone.height == 1440);
+
+    const WorldTarget uhd = pixelArtTarget(computeViewport(3840, 2160), 16384);
+    CHECK(uhd.prescale == 3);
+    CHECK(uhd.width == 3840);
+    CHECK(uhd.height == 2160);
+}
+
+TEST_CASE("промежуточная текстура мира — пределы GPU снижают увеличение") {
+    using rccfrg::render::pixelArtTarget;
+
+    // 4K: ×3 = 3840 не помещается в 2048, ×1 = 1280 помещается.
+    const auto limited = pixelArtTarget(computeViewport(3840, 2160), 2048);
+    CHECK(limited.prescale == 1);
+    CHECK(limited.width == 1280);
+
+    CHECK(pixelArtTarget(computeViewport(3840, 2160), 1000).isEmpty());
+    CHECK(pixelArtTarget(computeViewport(0, 0), 16384).isEmpty());
+}

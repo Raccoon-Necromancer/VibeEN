@@ -155,8 +155,10 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     const auto& motion = m_world->registry().get<scene::Motion>(m_player);
     const float heroX = motion.interpolatedX(alpha) + tile / 2.0f;
     const float heroY = motion.interpolatedY(alpha) + tile / 2.0f;
+    // Сетка привязки — пиксели промежуточной текстуры мира (или экрана в гладком режиме).
+    const double snapScale = renderer.worldSnapScale();
     const render::Camera2D camera = render::followCamera(heroX, heroY, visibleWidth, visibleHeight,
-                                                         m_world->pixelWidth(), m_world->pixelHeight(), viewport.scale);
+                                                         m_world->pixelWidth(), m_world->pixelHeight(), snapScale);
     renderer.setView({camera.x, camera.y, visibleWidth, visibleHeight});
 
     // Видимые клетки. Карта меньше экрана — камера в минусе, клетки за краем отсекаются.
@@ -167,7 +169,7 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     const int lastY = std::min(map.height - 1, static_cast<int>(std::floor((camera.y + visibleHeight) / tile)));
 
     drawTiles(renderer, false, firstX, firstY, lastX, lastY);
-    drawCharacters(renderer, alpha, viewport.scale);
+    drawCharacters(renderer, alpha, snapScale);
     drawTiles(renderer, true, firstX, firstY, lastX, lastY);
 
     if (m_showSafeArea) {

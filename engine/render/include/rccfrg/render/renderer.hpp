@@ -56,18 +56,49 @@ struct Texture {
     [[nodiscard]] bool valid() const noexcept { return id != 0; }
 };
 
+// Как мир выводится в область вывода (ADR-0002).
+enum class WorldScaling {
+    // Мир рисуется в промежуточную текстуру с целым увеличением (ближайший сосед),
+    // затем плавно сводится к размеру области вывода: пиксели чёткие и одинаковые при любом масштабе.
+    PixelArt,
+    // Мир рисуется сразу в область вывода, текстуры фильтруются как заданы (для рисованной графики).
+    Smooth
+};
+
+// Прямоугольник статичного меша: source — в пикселях текстуры, target — в логических пикселях.
+struct SpriteQuad {
+    RectF source;
+    RectF target;
+    Color tint;
+};
+
+// Набор спрайтов в памяти GPU (например, чанк тайлмапа): рисуется одним вызовом без
+// пересылки вершин каждый кадр. Все прямоугольники берутся из одной текстуры.
+struct SpriteMesh {
+    std::uint32_t id = 0;
+    std::uint32_t quads = 0;
+
+    [[nodiscard]] bool valid() const noexcept { return id != 0; }
+};
+
 struct RendererConfig {
     // Слой проверки Vulkan (VK_LAYER_KHRONOS_validation), если он установлен в системе.
     bool validation = false;
     bool vsync = true;
     ViewportSettings viewport;
+    WorldScaling worldScaling = WorldScaling::PixelArt;
 };
 
 // Рендерер. Сейчас один бэкенд — Vulkan 1.1 (см. ADR-0001).
 //
-// Кадр:  beginFrame() → setView() → drawSprite()… → endFrame().
-// Все координаты рисования — в логических пикселях текущего вида (setView).
-// Вид отображается в область вывода viewport().output по правилам ADR-0002.
+// Кадр состоит из двух проходов:
+//   beginFrame() → мир: setView(), drawSprite(), drawSpriteMesh()…
+//   → beginUi()  → интерфейс: drawSprite()… → endFrame().
+// В проходе мира координаты — логические пиксели текущего вида (setView); вид отображается
+// в область вывода viewport().output по правилам ADR-0002 (в режиме «пиксель-арт» — через
+// промежуточную текстуру). В проходе интерфейса вид по умолчанию — физические пиксели
+// области вывода: (0, 0) — её левый верхний угол, (output.width, output.height) — правый нижний.
+// Если beginUi() не вызван, endFrame() вызывает его сам.
 class Renderer {
 public:
     // При ошибке возвращает nullptr, причина — в error (на русском, для показа пользователю).
@@ -77,8 +108,23 @@ public:
     virtual ~Renderer() = default;
 
     [[nodiscard]] virtual Texture createTexture(const Image& image, TextureFilter filter) = 0;
+    // Заменить часть текстуры (x, y — левый верхний угол области). Ждёт завершения работы GPU,
+    // поэтому годится для редких обновлений (атлас глифов), а не для каждого кадра.
+    virtual bool updateTexture(const Texture& texture, int x, int y, const Image& region) = 0;
     // Белая текстура 1×1 для заливки прямоугольников цветом.
     [[nodiscard]] virtual Texture whiteTexture() const = 0;
+
+    // Статичный меш из прямоугольников текстуры texture (не больше 16384 штук).
+    [[nodiscard]] virtual SpriteMesh createSpriteMesh(const Texture& texture, std::span<const SpriteQuad> quads) = 0;
+    // Ждёт завершения работы GPU: меши удаляются редко (смена карты).
+    virtual void destroySpriteMesh(SpriteMesh& mesh) = 0;
+
+    // Режим вывода мира. Меняется между кадрами.
+    virtual void setWorldScaling(WorldScaling scaling) = 0;
+    [[nodiscard]] virtual WorldScaling worldScaling() const = 0;
+    // Масштаб сетки, к которой привязываются позиции в мире (см. snapToPixels): в режиме
+    // «пиксель-арт» — увеличение промежуточной текстуры, в гладком — viewport().scale.
+    [[nodiscard]] virtual double worldSnapScale() const = 0;
 
     // false — рисовать сейчас некуда (окно свёрнуто, приложение в фоне); кадр нужно пропустить.
     [[nodiscard]] virtual bool beginFrame(Color barColor) = 0;
@@ -87,9 +133,13 @@ public:
     // Какой прямоугольник логических координат показать в области вывода.
     // По умолчанию в начале кадра: (0, 0, visibleWidth, visibleHeight).
     virtual void setView(const RectF& logicalRect) = 0;
-    // source — в пикселях текстуры, target — в логических пикселях вида.
+    // source — в пикселях текстуры, target — в координатах вида.
     virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {}) = 0;
     void drawRect(const RectF& target, Color color) { drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color); }
+    virtual void drawSpriteMesh(const SpriteMesh& mesh) = 0;
+
+    // Закончить проход мира и начать проход интерфейса (вид — физические пиксели области вывода).
+    virtual void beginUi() = 0;
 
     virtual void endFrame() = 0;
 
