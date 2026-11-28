@@ -1,9 +1,11 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/audio/decode.hpp>
+#include <rccfrg/core/file.hpp>
 
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 using namespace rccfrg::audio;
@@ -84,4 +86,26 @@ TEST_CASE("Звук без устройства вывода работает м
     audio->resume();
     CHECK_FALSE(audio->paused());
     audio->update();
+}
+
+TEST_CASE("Ogg Vorbis демо-проекта декодируется") {
+    struct Expected {
+        const char* file;
+        double minSeconds;
+        double maxSeconds;
+    };
+    const Expected files[] = {
+        {"/music/meadow.ogg", 60.0, 80.0}, {"/music/house.ogg", 40.0, 60.0}, {"/sounds/cursor.ogg", 0.1, 0.5},
+        {"/sounds/ok.ogg", 0.1, 0.5},      {"/sounds/cancel.ogg", 0.1, 0.5},
+    };
+    for (const Expected& expected : files) {
+        CAPTURE(expected.file);
+        const auto bytes = rccfrg::core::readFile(std::string(RCCFRG_TEST_AUDIO_DIR) + expected.file);
+        REQUIRE(bytes.has_value());
+        const auto info = probeSound(*bytes);
+        REQUIRE(info.has_value());
+        CHECK(info->sampleRate == 44100);
+        CHECK(info->seconds() > expected.minSeconds);
+        CHECK(info->seconds() < expected.maxSeconds);
+    }
 }
