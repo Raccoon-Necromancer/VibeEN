@@ -9,3 +9,4 @@ add_subdirectory(scene)   # 5 · Сцена и сущности             (с�
 add_subdirectory(physics) # 3 · Физика и столкновения        (слой 2)
 add_subdirectory(anim)    # 6 · Анимация                     (слой 2)
 add_subdirectory(gameplay) # 4 · Логика и геймплей          (слой 3)
+add_subdirectory(ui)      # 11 · UI и окна (читает модели Логики) (слой 3)

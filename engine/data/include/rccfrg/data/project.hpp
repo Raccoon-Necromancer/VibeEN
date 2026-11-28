@@ -20,10 +20,12 @@ enum class FilterMode { PixelArt, Smooth };
 //     "title": "str:game.title", "language": "ru", "tileSize": 48, "filter": "pixel-art",
 //     "start": { "map": "meadow", "x": 10, "y": 7, "direction": "down" },
 //     "player": { "sheet": "hero" },
-//     "font": "assets/fonts/Inter-Regular.ttf" }
+//     "font": "assets/fonts/Inter-Regular.ttf",
+//     "windowSkin": "assets/system/window.meta.json" }
 //
 // Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
 // "font" необязателен: без него текст интерфейса не рисуется.
+// "windowSkin" необязателен: без него окна рисуются простыми прямоугольниками.
 struct ProjectDef {
     std::string title;
     std::string language = "ru";
@@ -40,6 +42,9 @@ struct ProjectDef {
 
     // Основной шрифт интерфейса (TTF или OTF), путь от корня проекта. Пусто — шрифта нет.
     std::string font;
+
+    // Метаданные скина окон (window_skin.hpp), путь от корня проекта. Пусто — скина нет.
+    std::string windowSkin;
 };
 
 // sourceName — имя файла для сообщений об ошибках.

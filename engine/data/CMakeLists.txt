@@ -10,6 +10,7 @@ rccfrg_add_module(data
         src/project.cpp
         src/strings.cpp
         src/tileset.cpp
+        src/window_skin.cpp
     PRIVATE_LIBS
         rccfrg::json
     TESTS

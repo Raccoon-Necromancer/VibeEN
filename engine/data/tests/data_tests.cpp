@@ -4,6 +4,7 @@
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/strings.hpp>
 #include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/window_skin.hpp>
 
 #include <doctest/doctest.h>
 
@@ -423,4 +424,43 @@ TEST_CASE("Лист персонажа") {
         "frame": {"width": 8, "height": 8}, "clips": {"idle": {"frames": [0], "events": {"4": "x"}}}})"),
                                               "x.meta.json");
     CHECK(contains(badEvent.error, "«clips.idle.events.4»"));
+}
+
+TEST_CASE("Цвет \"#rrggbb\" и \"#rrggbbaa\"") {
+    CHECK(parseHexColor("#ffcc00") == Rgba8{255, 204, 0, 255});
+    CHECK(parseHexColor("#FFCC0080") == Rgba8{255, 204, 0, 128});
+    CHECK_FALSE(parseHexColor("ffcc00").has_value());
+    CHECK_FALSE(parseHexColor("#ffcc0").has_value());
+    CHECK_FALSE(parseHexColor("#ggcc00").has_value());
+}
+
+TEST_CASE("Скин окна") {
+    constexpr std::string_view kSkin = R"({ "format": "rccfrg.window-skin", "version": 1,
+      "image": "assets/system/window.png", "scale": 2,
+      "frame": { "x": 0, "y": 0, "width": 96, "height": 96, "border": [24, 20, 24, 28] },
+      "cursor": { "x": 100, "y": 0, "width": 48, "height": 48, "border": [12, 12, 12, 12] },
+      "nextArrow": { "x": 100, "y": 52, "width": 32, "height": 24 },
+      "padding": { "x": 24, "y": 16 },
+      "colors": { "text": "#f4f1e8", "accent": "#ffd75e" } })";
+    const auto result = parseWindowSkin(bytes(kSkin), "window.meta.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const WindowSkinDef& skin = *result.value;
+    CHECK(skin.image == "assets/system/window.png");
+    CHECK(skin.scale == 2);
+    CHECK(skin.frame.rect.width == 96);
+    CHECK(skin.frame.top == 20);
+    CHECK(skin.frame.bottom == 28);
+    CHECK(skin.cursor.rect.x == 100);
+    CHECK(skin.nextArrow.height == 24);
+    CHECK(skin.paddingX == 24);
+    CHECK(skin.color("accent", {}) == Rgba8{255, 215, 94, 255});
+    CHECK(skin.color("нет", Rgba8{1, 2, 3, 4}) == Rgba8{1, 2, 3, 4});
+
+    std::string wideBorder(kSkin);
+    wideBorder.replace(wideBorder.find("[24, 20, 24, 28]"), 16, "[50, 20, 50, 28]");
+    CHECK(contains(parseWindowSkin(bytes(wideBorder), "w").error, "«frame.border»: края шире"));
+
+    std::string badColor(kSkin);
+    badColor.replace(badColor.find("#ffd75e"), 7, "yellow!");
+    CHECK(contains(parseWindowSkin(bytes(badColor), "w").error, "«colors.accent»"));
 }
