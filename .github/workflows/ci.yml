@@ -123,7 +123,9 @@ jobs:
     name: Android · запуск в эмуляторе (эксперимент)
     needs: android
     runs-on: ubuntu-24.04
-    # Эмулятор с программным Vulkan не всегда стабилен — задача информационная и не блокирует PR.
+    # Эксперимент: на стандартных раннерах эмулятор пока не загружается (таймаут ожидания adb),
+    # поэтому задача запускается только вручную (Actions → CI → Run workflow) и не блокирует PR.
+    if: github.event_name == 'workflow_dispatch'
     continue-on-error: true
     steps:
       - uses: actions/download-artifact@v4
