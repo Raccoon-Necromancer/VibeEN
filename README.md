@@ -1,10 +1,34 @@
 # VibeEN
 
-2D-движок для создания ролевых игр, вдохновлённый RPG Maker MZ. Игру собирают в редакторе из карт, событий и базы данных без программирования, а плеер запускает её на разных платформах. Плагины нужны тем, кому мало стандартных возможностей.
+2D-движок для создания ролевых игр. Игру собирают в редакторе из карт, событий и базы данных без программирования, а плеер запускает её на Windows, Linux и Android. Плагины на JavaScript нужны тем, кому мало стандартных возможностей.
 
 ## Статус
 
-Этап проектирования. Архитектура и разбивка на модули описаны в [docs/architecture](docs/architecture/README.md).
+Начало этапа M0 (каркас). Архитектура и разбивка на модули описаны в [docs/architecture](docs/architecture/README.md), ключевые решения — в [docs/decisions](docs/decisions/README.md).
+
+## Технологии
+
+C++20, CMake, SDL3, Vulkan 1.1, QuickJS-ng (плагины на JavaScript), miniaudio, FreeType + HarfBuzz, Dear ImGui (редактор). Обоснование — в [ADR-0001](docs/decisions/0001-tech-stack.md).
+
+## Сборка
+
+Нужны CMake 3.25+ и компилятор C++20: MSVC 2022, GCC 13+ или Clang 17+. Для Android — NDK r28+.
+
+```bash
+# Linux
+cmake --preset linux-debug
+cmake --build --preset linux-debug
+ctest --preset linux-debug
+
+# Windows (Visual Studio 2022)
+cmake --preset windows-msvc
+cmake --build --preset windows-msvc-debug
+ctest --preset windows-msvc-debug
+
+# Android (arm64-v8a), путь к NDK — в переменной ANDROID_NDK_HOME
+cmake --preset android-arm64
+cmake --build --preset android-arm64
+```
 
 ## Модули движка
 

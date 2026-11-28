@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(VibeEN
+    VERSION 0.1.0
+    DESCRIPTION "2D-движок для ролевых игр"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(VIBEEN_BUILD_TESTS "Собирать модульные тесты" ON)
+option(VIBEEN_BUILD_PLAYER "Собирать плеер (исполняемый файл игры)" ON)
+option(VIBEEN_WARNINGS_AS_ERRORS "Считать предупреждения компилятора ошибками" OFF)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include(VibeenModule)
+
+if(ANDROID)
+    # Google Play требует выравнивание страниц 16 КБ для приложений под Android 15+.
+    # NDK r28+ делает так по умолчанию; флаг оставляем явно для более старых NDK.
+    add_link_options("LINKER:-z,max-page-size=16384")
+endif()
+
+if(VIBEEN_BUILD_TESTS)
+    enable_testing()
+    include(Doctest)
+endif()
+
+add_subdirectory(engine)
+
+if(VIBEEN_BUILD_PLAYER)
+    add_subdirectory(player)
+endif()

@@ -1,0 +1,15 @@
+# Сборка
+/build/
+/out/
+
+# Локальные настройки CMake и IDE
+CMakeUserPresets.json
+.vs/
+.vscode/
+.idea/
+*.user
+
+# Android (появится в M0)
+/android/.gradle/
+/android/**/build/
+/android/local.properties

@@ -1,0 +1,107 @@
+// Примеры совпадают с таблицей в docs/decisions/0002-resolution-and-tiles.md.
+
+#include <vibeen/render/viewport.hpp>
+
+#include <doctest/doctest.h>
+
+using vibeen::render::computeViewport;
+using vibeen::render::Viewport;
+
+namespace {
+
+struct Expected {
+    int screenWidth;
+    int screenHeight;
+    double scale;
+    double visibleWidth;
+    double visibleHeight;
+};
+
+constexpr double kTile = 48.0;
+
+void checkFullScreen(const Expected& e) {
+    CAPTURE(e.screenWidth);
+    CAPTURE(e.screenHeight);
+    const Viewport vp = computeViewport(e.screenWidth, e.screenHeight);
+
+    // Экран в допустимом диапазоне пропорций: картинка занимает его целиком, полей нет.
+    CHECK(vp.output.x == 0);
+    CHECK(vp.output.y == 0);
+    CHECK(vp.output.width == e.screenWidth);
+    CHECK(vp.output.height == e.screenHeight);
+
+    CHECK(vp.scale == doctest::Approx(e.scale).epsilon(1e-3));
+    CHECK(vp.visibleWidth == doctest::Approx(e.visibleWidth).epsilon(1e-3));
+    CHECK(vp.visibleHeight == doctest::Approx(e.visibleHeight).epsilon(1e-3));
+
+    // Безопасная область 1280×720 видна всегда.
+    CHECK(vp.visibleWidth >= 1280.0 - 1e-6);
+    CHECK(vp.visibleHeight >= 720.0 - 1e-6);
+}
+
+} // namespace
+
+TEST_CASE("16:9 — ровно безопасная область, 15 тайлов по вертикали") {
+    checkFullScreen({1920, 1080, 1.5, 1280, 720});
+    checkFullScreen({2560, 1440, 2.0, 1280, 720});
+    checkFullScreen({3840, 2160, 3.0, 1280, 720});
+    checkFullScreen({1280, 720, 1.0, 1280, 720});
+    checkFullScreen({1366, 768, 1.0667, 1280.6, 720});
+
+    const Viewport vp = computeViewport(1920, 1080);
+    CHECK(vp.visibleHeight / kTile == doctest::Approx(15.0));
+    CHECK(vp.visibleWidth / kTile == doctest::Approx(26.667).epsilon(1e-3));
+}
+
+TEST_CASE("16:10 и 4:3 — видимая область растёт по высоте") {
+    checkFullScreen({1920, 1200, 1.5, 1280, 800});
+    checkFullScreen({2560, 1600, 2.0, 1280, 800});
+    checkFullScreen({2048, 1536, 1.6, 1280, 960});
+
+    CHECK(computeViewport(2048, 1536).visibleHeight / kTile == doctest::Approx(20.0));
+}
+
+TEST_CASE("широкие мониторы и телефоны — видимая область растёт по ширине") {
+    checkFullScreen({2560, 1080, 1.5, 1706.67, 720});
+    checkFullScreen({3440, 1440, 2.0, 1720, 720});
+    checkFullScreen({2400, 1080, 1.5, 1600, 720});
+    checkFullScreen({2340, 1080, 1.5, 1560, 720});
+    checkFullScreen({3200, 1440, 2.0, 1600, 720});
+}
+
+TEST_CASE("шире 2,4:1 — поля по бокам") {
+    const Viewport vp = computeViewport(3840, 1080);
+    CHECK(vp.output.width == 2592);
+    CHECK(vp.output.height == 1080);
+    CHECK(vp.output.x == 624);
+    CHECK(vp.output.y == 0);
+    CHECK(vp.scale == doctest::Approx(1.5));
+    CHECK(vp.visibleWidth == doctest::Approx(1728.0));
+    CHECK(vp.visibleHeight == doctest::Approx(720.0));
+}
+
+TEST_CASE("уже 4:3 — поля сверху и снизу") {
+    const Viewport vp = computeViewport(1024, 1024);
+    CHECK(vp.output.width == 1024);
+    CHECK(vp.output.height == 768);
+    CHECK(vp.output.x == 0);
+    CHECK(vp.output.y == 128);
+    CHECK(vp.scale == doctest::Approx(0.8));
+    CHECK(vp.visibleWidth == doctest::Approx(1280.0));
+    CHECK(vp.visibleHeight == doctest::Approx(960.0));
+}
+
+TEST_CASE("увеличение для режима «пиксель-арт» — ближайшее целое сверху") {
+    CHECK(computeViewport(1280, 720).pixelArtPrescale == 1);
+    CHECK(computeViewport(1920, 1080).pixelArtPrescale == 2);
+    CHECK(computeViewport(2560, 1440).pixelArtPrescale == 2);
+    CHECK(computeViewport(3840, 2160).pixelArtPrescale == 3);
+    CHECK(computeViewport(1024, 1024).pixelArtPrescale == 1);
+}
+
+TEST_CASE("свёрнутое окно — пустая область вывода") {
+    CHECK(computeViewport(0, 0).isEmpty());
+    CHECK(computeViewport(1920, 0).isEmpty());
+    CHECK(computeViewport(-1, 1080).isEmpty());
+    CHECK_FALSE(computeViewport(1, 1).isEmpty());
+}
