@@ -246,3 +246,35 @@ TEST_CASE("кнопка «Назад» на Android — это отмена") {
     input.beginStep();
     CHECK(input.isTriggered(Action::Cancel));
 }
+
+TEST_CASE("короткое нажатие стрелки между шагами даёт направление на один шаг") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, true));
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, false));
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(1.0f));
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(0.0f));
+}
+
+TEST_CASE("автоматический ввод: нажатие действия и касание на один шаг") {
+    Input input;
+    input.injectPress(Action::Ok);
+    input.injectPress(Action::Down);
+    input.injectTap(100.0f, 200.0f);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    CHECK(input.isPressed(Action::Ok));
+    CHECK(input.moveVector().y == doctest::Approx(1.0f));
+    CHECK(input.pointer().triggered);
+    CHECK(input.pointer().released);
+    CHECK(input.pointer().x == doctest::Approx(100.0f));
+    CHECK(input.pointer().device == Device::Touch);
+
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    CHECK(input.isReleased(Action::Ok));
+    CHECK_FALSE(input.pointer().pressed);
+    CHECK(input.moveVector().y == doctest::Approx(0.0f));
+}

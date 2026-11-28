@@ -1,6 +1,6 @@
 {
   "format": "rccfrg.map",
-  "version": 1,
+  "version": 2,
   "id": "meadow",
   "name": "str:map.meadow",
   "width": 40,
@@ -105,8 +105,306 @@
     ] }
   ],
   "events": [
-    {"id": 1, "name": "Огородница", "x": 8, "y": 7, "direction": "down", "sheet": "villager"},
-    {"id": 2, "name": "Путница", "x": 23, "y": 17, "direction": "left", "sheet": "villager"},
-    {"id": 3, "name": "Сосед", "x": 31, "y": 22, "direction": "up", "sheet": "hero"}
+    {
+      "id": 1,
+      "name": "Огородница",
+      "x": 8,
+      "y": 7,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "villager",
+            "direction": "down"
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.gardener",
+              "text": "str:gardener.hello"
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.gardener",
+              "text": "str:gardener.ask"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:choice.help",
+                "str:choice.busy"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "set-var",
+                    "id": 1,
+                    "op": "=",
+                    "value": 1
+                  },
+                  {
+                    "cmd": "text",
+                    "speaker": "str:npc.gardener",
+                    "text": "str:gardener.thanks"
+                  }
+                ],
+                [
+                  {
+                    "cmd": "set-var",
+                    "id": 1,
+                    "op": "=",
+                    "value": 2
+                  },
+                  {
+                    "cmd": "text",
+                    "speaker": "str:npc.gardener",
+                    "text": "str:gardener.sad"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "variable": {
+              "id": 1,
+              "op": "==",
+              "value": 2
+            }
+          },
+          "graphic": {
+            "sheet": "villager",
+            "direction": "down"
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.gardener",
+              "text": "str:gardener.again"
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.gardener",
+              "text": "str:gardener.ask_again"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:choice.help",
+                "str:choice.busy"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "set-var",
+                    "id": 1,
+                    "op": "=",
+                    "value": 1
+                  },
+                  {
+                    "cmd": "text",
+                    "speaker": "str:npc.gardener",
+                    "text": "str:gardener.thanks"
+                  }
+                ],
+                [
+                  {
+                    "cmd": "set-var",
+                    "id": 1,
+                    "op": "=",
+                    "value": 2
+                  },
+                  {
+                    "cmd": "text",
+                    "speaker": "str:npc.gardener",
+                    "text": "str:gardener.sad"
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "variable": {
+              "id": 1,
+              "op": "==",
+              "value": 1
+            }
+          },
+          "graphic": {
+            "sheet": "villager",
+            "direction": "down"
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.gardener",
+              "text": "str:gardener.after_help"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Путница",
+      "x": 23,
+      "y": 17,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "villager",
+            "direction": "left"
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.traveler",
+              "text": "str:traveler.hello"
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.traveler",
+              "text": "str:traveler.tip"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "villager",
+            "direction": "left"
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "str:npc.traveler",
+              "text": "str:traveler.again"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Сосед",
+      "x": 31,
+      "y": 22,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "hero",
+            "direction": "up"
+          },
+          "commands": [
+            {
+              "cmd": "set-var",
+              "id": 2,
+              "op": "+=",
+              "value": 1
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.neighbor",
+              "text": "str:neighbor.hello"
+            },
+            {
+              "cmd": "if",
+              "cond": {
+                "variable": {
+                  "id": 1,
+                  "op": "==",
+                  "value": 1
+                }
+              },
+              "then": [
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.neighbor",
+                  "text": "str:neighbor.helped"
+                }
+              ],
+              "else": [
+                {
+                  "cmd": "if",
+                  "cond": {
+                    "variable": {
+                      "id": 1,
+                      "op": "==",
+                      "value": 2
+                    }
+                  },
+                  "then": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.neighbor",
+                      "text": "str:neighbor.refused"
+                    }
+                  ],
+                  "else": [
+                    {
+                      "cmd": "text",
+                      "speaker": "str:npc.neighbor",
+                      "text": "str:neighbor.not_helped"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.neighbor",
+              "text": "str:neighbor.count"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Перекрёсток",
+      "x": 20,
+      "y": 16,
+      "pages": [
+        {
+          "trigger": "touch",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "comment",
+              "text": "герой останавливается и принюхивается"
+            },
+            {
+              "cmd": "wait",
+              "frames": 20
+            },
+            {
+              "cmd": "text",
+              "text": "str:crossroads.smell"
+            },
+            {
+              "cmd": "self-switch",
+              "id": "A"
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "trigger": "touch",
+          "priority": "below"
+        }
+      ]
+    }
   ]
 }

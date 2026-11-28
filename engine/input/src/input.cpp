@@ -328,10 +328,27 @@ Vec2 Input::stickVector() const noexcept {
     return {best.x / bestLength * scaled, best.y / bestLength * scaled};
 }
 
+void Input::injectPress(Action action) noexcept {
+    notePress(action);
+}
+
+void Input::injectTap(float x, float y) noexcept {
+    m_pointerRaw.x = x;
+    m_pointerRaw.y = y;
+    m_pointerRaw.device = Device::Touch;
+    m_pointerRaw.pendingPress = true;
+    m_pointerRaw.pendingRelease = !m_pointerRaw.down;
+    m_lastDevice = Device::Touch;
+}
+
 void Input::beginStep() {
+    // Клавиши и кнопки (без стика) в этом шаге — для вектора движения. Короткое нажатие между
+    // шагами тоже считается: иначе быстрый тап по стрелке не сдвинул бы героя.
+    std::array<bool, kActionCount> digital{};
     for (std::size_t i = 0; i < kActionCount; ++i) {
         const auto action = static_cast<Action>(i);
         ActionState& state = m_actions[i];
+        digital[i] = digitalHeld(action) || state.pendingPress;
         const bool held = digitalHeld(action) || stickHeld(action);
         const bool pressedNow = held || state.pendingPress;
 
@@ -354,8 +371,8 @@ void Input::beginStep() {
     }
 
     // Направление: клавиши и крестовина (8 направлений) важнее стика; без них — аналоговый стик.
-    const auto axis = [this](Action negative, Action positive) {
-        return (digitalHeld(positive) ? 1.0f : 0.0f) - (digitalHeld(negative) ? 1.0f : 0.0f);
+    const auto axis = [&digital](Action negative, Action positive) {
+        return (digital[index(positive)] ? 1.0f : 0.0f) - (digital[index(negative)] ? 1.0f : 0.0f);
     };
     const float digitalX = axis(Action::Left, Action::Right);
     const float digitalY = axis(Action::Up, Action::Down);

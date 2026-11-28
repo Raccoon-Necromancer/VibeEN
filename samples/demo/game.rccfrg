@@ -7,5 +7,6 @@
   "filter": "pixel-art",
   "start": { "map": "meadow", "x": 20, "y": 18, "direction": "down" },
   "player": { "sheet": "hero" },
-  "font": "assets/fonts/Inter-Regular.ttf"
+  "font": "assets/fonts/Inter-Regular.ttf",
+  "windowSkin": "assets/system/window.meta.json"
 }

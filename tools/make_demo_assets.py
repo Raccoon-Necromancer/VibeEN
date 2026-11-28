@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей и карта «Луговая поляна».
+"""Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна
+и карта «Луговая поляна» с событиями.
 
 Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
 поэтому её можно свободно менять и пересоздавать:
 
     python3 tools/make_demo_assets.py
 
-Скрипт пишет в samples/demo/ изображения и данные карты. Файлы проекта, тайлсетов, строк
-и метаданные листов лежат рядом и правятся руками; номера тайлов в карте должны совпадать
+Скрипт пишет в samples/demo/ изображения, скин окна с метаданными и карту с событиями (реплики —
+ключи "str:" из data/strings/ru.json). Файлы проекта, тайлсетов, строк и метаданные листов лежат
+рядом и правятся руками; номера тайлов в карте должны совпадать
 с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
 
 Тайлсет field.png: 8 столбцов × 3 строки по 48 px, поле 1 px по краю (margin) и 2 px между
@@ -552,7 +554,7 @@ def make_map():
     flat = lambda layer: [tile for row in layer for tile in row]
     return {
         "format": "rccfrg.map",
-        "version": 1,
+        "version": 2,
         "id": "meadow",
         "name": "str:map.meadow",
         "width": MAP_W,
@@ -563,12 +565,98 @@ def make_map():
             {"name": "decor", "tiles": flat(decor)},
             {"name": "over", "tiles": flat(over)},
         ],
-        "events": [
-            {"id": 1, "name": "Огородница", "x": 8, "y": 7, "direction": "down", "sheet": "villager"},
-            {"id": 2, "name": "Путница", "x": 23, "y": 17, "direction": "left", "sheet": "villager"},
-            {"id": 3, "name": "Сосед", "x": 31, "y": 22, "direction": "up", "sheet": "hero"},
-        ],
+        "events": make_events(),
     }
+
+
+# --------------------------------------------------------------------------- события
+
+def text(key, speaker=None):
+    command = {"cmd": "text"}
+    if speaker:
+        command["speaker"] = speaker
+    command["text"] = key
+    return command
+
+
+def choice(options, branches, cancel=None):
+    command = {"cmd": "choice", "options": options}
+    if cancel is not None:
+        command["cancel"] = cancel
+    command["branches"] = branches
+    return command
+
+
+def set_var(var_id, value, op="="):
+    return {"cmd": "set-var", "id": var_id, "op": op, "value": value}
+
+
+def var_is(var_id, value, op="=="):
+    return {"variable": {"id": var_id, "op": op, "value": value}}
+
+
+# Переменные демо (имена — вместе со схемой БД в M3):
+VAR_GARDEN = 1     # ответ Огороднице: 0 — не спрашивала, 1 — помог, 2 — отказался
+VAR_NEIGHBOR = 2   # сколько раз говорили с Соседом
+
+
+def make_events():
+    gardener = "str:npc.gardener"
+    agree = [set_var(VAR_GARDEN, 1), text("str:gardener.thanks", gardener)]
+    refuse = [set_var(VAR_GARDEN, 2), text("str:gardener.sad", gardener)]
+    villager = lambda direction: {"sheet": "villager", "direction": direction}
+    return [
+        {"id": 1, "name": "Огородница", "x": 8, "y": 7, "pages": [
+            # Первая встреча: просит помочь, ответ запоминается в переменной.
+            {"graphic": villager("down"), "commands": [
+                text("str:gardener.hello", gardener),
+                text("str:gardener.ask", gardener),
+                choice(["str:choice.help", "str:choice.busy"], [agree, refuse], cancel=1),
+            ]},
+            # Отказался: спрашивает ещё раз.
+            {"conditions": var_is(VAR_GARDEN, 2), "graphic": villager("down"), "commands": [
+                text("str:gardener.again", gardener),
+                text("str:gardener.ask_again", gardener),
+                choice(["str:choice.help", "str:choice.busy"], [agree, refuse], cancel=1),
+            ]},
+            # Помог: благодарит.
+            {"conditions": var_is(VAR_GARDEN, 1), "graphic": villager("down"), "commands": [
+                text("str:gardener.after_help", gardener),
+            ]},
+        ]},
+        {"id": 2, "name": "Путница", "x": 23, "y": 17, "pages": [
+            {"graphic": villager("left"), "commands": [
+                text("str:traveler.hello", "str:npc.traveler"),
+                text("str:traveler.tip", "str:npc.traveler"),
+                {"cmd": "self-switch", "id": "A"},
+            ]},
+            {"conditions": {"selfSwitch": "A"}, "graphic": villager("left"), "commands": [
+                text("str:traveler.again", "str:npc.traveler"),
+            ]},
+        ]},
+        {"id": 3, "name": "Сосед", "x": 31, "y": 22, "pages": [
+            {"graphic": {"sheet": "hero", "direction": "up"}, "commands": [
+                set_var(VAR_NEIGHBOR, 1, "+="),
+                text("str:neighbor.hello", "str:npc.neighbor"),
+                {"cmd": "if", "cond": var_is(VAR_GARDEN, 1),
+                 "then": [text("str:neighbor.helped", "str:npc.neighbor")],
+                 "else": [{"cmd": "if", "cond": var_is(VAR_GARDEN, 2),
+                           "then": [text("str:neighbor.refused", "str:npc.neighbor")],
+                           "else": [text("str:neighbor.not_helped", "str:npc.neighbor")]}]},
+                text("str:neighbor.count", "str:npc.neighbor"),
+            ]},
+        ]},
+        # Невидимое событие на перекрёстке: срабатывает, когда герой наступает на клетку, один раз.
+        {"id": 4, "name": "Перекрёсток", "x": 20, "y": 16, "pages": [
+            {"trigger": "touch", "priority": "below", "commands": [
+                {"cmd": "comment", "text": "герой останавливается и принюхивается"},
+                {"cmd": "wait", "frames": 20},
+                text("str:crossroads.smell"),
+                {"cmd": "self-switch", "id": "A"},
+            ]},
+            {"conditions": {"selfSwitch": "A"}, "trigger": "touch", "priority": "below"},
+        ]},
+    ]
 
 
 def write_map(path, data):
@@ -586,13 +674,90 @@ def write_map(path, data):
             lines.append("      " + ", ".join(f"{t:2d}" for t in row) + comma)
         lines.append("    ] }" + ("," if li < len(data["layers"]) - 1 else ""))
     lines.append("  ],")
-    lines.append('  "events": [')
-    for ei, event in enumerate(data["events"]):
-        comma = "," if ei < len(data["events"]) - 1 else ""
-        lines.append("    " + json.dumps(event, ensure_ascii=False) + comma)
-    lines.append("  ]")
+    events = json.dumps(data["events"], ensure_ascii=False, indent=2)
+    lines.append('  "events": ' + events.replace("\n", "\n  "))
     lines.append("}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- скин окна
+
+SKIN_SCALE = 2  # пикселей изображения на логический пиксель
+SKIN_FRAME = (0, 0, 96, 96)
+SKIN_FRAME_BORDER = 24
+SKIN_CURSOR = (100, 0, 48, 48)
+SKIN_CURSOR_BORDER = 14
+SKIN_ARROW = (100, 52, 32, 24)
+SUPERSAMPLE = 4
+
+
+def rounded_panel(size, radius, fill_top, fill_bottom, outline, outline_width, inner=None):
+    """Скруглённый прямоугольник с вертикальным градиентом и рамкой, со сглаживанием."""
+    w, h = size
+    big = (w * SUPERSAMPLE, h * SUPERSAMPLE)
+    r = radius * SUPERSAMPLE
+    mask = Image.new("L", big, 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big[0] - 1, big[1] - 1), r, fill=255)
+    gradient = Image.new("RGBA", big)
+    gp = gradient.load()
+    for y in range(big[1]):
+        t = y / max(1, big[1] - 1)
+        color = tuple(round(a + (b - a) * t) for a, b in zip(fill_top, fill_bottom))
+        for x in range(big[0]):
+            gp[x, y] = color
+    panel = Image.new("RGBA", big, TRANSPARENT)
+    panel.paste(gradient, (0, 0), mask)
+    d = ImageDraw.Draw(panel)
+    ow = outline_width * SUPERSAMPLE
+    d.rounded_rectangle((ow // 2, ow // 2, big[0] - 1 - ow // 2, big[1] - 1 - ow // 2), r - ow // 2,
+                        outline=outline, width=ow)
+    if inner:
+        color, offset = inner
+        o = offset * SUPERSAMPLE
+        d.rounded_rectangle((o, o, big[0] - 1 - o, big[1] - 1 - o), max(1, r - o), outline=color,
+                            width=SUPERSAMPLE)
+    return panel.resize(size, Image.LANCZOS)
+
+
+def make_window_skin():
+    image = Image.new("RGBA", (152, 96), TRANSPARENT)
+    frame = rounded_panel(SKIN_FRAME[2:], 18, (30, 40, 72, 236), (16, 22, 42, 236), (239, 227, 194, 255), 3,
+                          inner=((255, 215, 94, 90), 7))
+    image.paste(frame, SKIN_FRAME[:2])
+    cursor = rounded_panel(SKIN_CURSOR[2:], 10, (255, 215, 94, 80), (255, 190, 60, 60), (255, 215, 94, 220), 2)
+    image.paste(cursor, SKIN_CURSOR[:2])
+
+    # Стрелка «дальше»: треугольник вершиной вниз с тёмной обводкой.
+    aw, ah = SKIN_ARROW[2:]
+    big = Image.new("RGBA", (aw * SUPERSAMPLE, ah * SUPERSAMPLE), TRANSPARENT)
+    d = ImageDraw.Draw(big)
+    S = SUPERSAMPLE
+    d.polygon([(3 * S, 3 * S), ((aw - 3) * S, 3 * S), (aw / 2 * S, (ah - 3) * S)], fill=(20, 24, 40, 200))
+    d.polygon([(6 * S, 5 * S), ((aw - 6) * S, 5 * S), (aw / 2 * S, (ah - 6) * S)], fill=(255, 215, 94, 255))
+    image.paste(big.resize((aw, ah), Image.LANCZOS), SKIN_ARROW[:2])
+    return image
+
+
+def skin_meta():
+    rect = lambda r: {"x": r[0], "y": r[1], "width": r[2], "height": r[3]}
+    return {
+        "format": "rccfrg.window-skin",
+        "version": 1,
+        "image": "assets/system/window.png",
+        "scale": SKIN_SCALE,
+        "frame": {**rect(SKIN_FRAME), "border": [SKIN_FRAME_BORDER] * 4},
+        "cursor": {**rect(SKIN_CURSOR), "border": [SKIN_CURSOR_BORDER] * 4},
+        "nextArrow": rect(SKIN_ARROW),
+        "padding": {"x": 24, "y": 16},
+        "colors": {
+            "text": "#f4f1e8",
+            "speaker": "#ffd75e",
+            "accent": "#ffd75e",
+            "selected": "#fff6d8",
+            "muted": "#c9c3b5",
+            "shadow": "#00000099",
+        },
+    }
 
 
 def main():
@@ -609,6 +774,15 @@ def main():
         path = characters / f"{name}.png"
         make_character(palette).save(path, optimize=True)
         outputs.append(path)
+
+    system = SAMPLE / "assets" / "system"
+    system.mkdir(parents=True, exist_ok=True)
+    skin_path = system / "window.png"
+    make_window_skin().save(skin_path, optimize=True)
+    outputs.append(skin_path)
+    meta_path = system / "window.meta.json"
+    meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    outputs.append(meta_path)
 
     map_path = SAMPLE / "data" / "maps" / "meadow.json"
     map_path.parent.mkdir(parents=True, exist_ok=True)

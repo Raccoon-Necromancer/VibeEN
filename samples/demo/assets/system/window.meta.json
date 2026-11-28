@@ -1,0 +1,48 @@
+{
+  "format": "rccfrg.window-skin",
+  "version": 1,
+  "image": "assets/system/window.png",
+  "scale": 2,
+  "frame": {
+    "x": 0,
+    "y": 0,
+    "width": 96,
+    "height": 96,
+    "border": [
+      24,
+      24,
+      24,
+      24
+    ]
+  },
+  "cursor": {
+    "x": 100,
+    "y": 0,
+    "width": 48,
+    "height": 48,
+    "border": [
+      14,
+      14,
+      14,
+      14
+    ]
+  },
+  "nextArrow": {
+    "x": 100,
+    "y": 52,
+    "width": 32,
+    "height": 24
+  },
+  "padding": {
+    "x": 24,
+    "y": 16
+  },
+  "colors": {
+    "text": "#f4f1e8",
+    "speaker": "#ffd75e",
+    "accent": "#ffd75e",
+    "selected": "#fff6d8",
+    "muted": "#c9c3b5",
+    "shadow": "#00000099"
+  }
+}

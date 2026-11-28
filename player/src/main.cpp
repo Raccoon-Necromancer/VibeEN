@@ -1,12 +1,17 @@
 // Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Загружает проект игры
-// (по умолчанию assets/game.rccfrg — демо этапа M1) и показывает стартовую карту.
+// (по умолчанию assets/game.rccfrg — демо-проект samples/demo) и показывает стартовую карту.
 //
 // Параметры командной строки (десктоп):
 //   --project PATH      файл проекта *.rccfrg или папка с game.rccfrg
 //   --size WxH          размер окна (по умолчанию 1280x720)
 //   --frames N          закрыться после N отрисованных кадров (для автоматических проверок)
 //   --seconds S         закрыться через S секунд
-//   --screenshot PATH   сохранить последний кадр в PNG (вместе с --frames или --seconds)
+//   --steps N           закрыться после N логических шагов (1/60 с; вместе с --press — повторяемо)
+//   --screenshot PATH   сохранить последний кадр в PNG (вместе с --frames, --seconds или --steps)
+//   --press LIST        автоматический ввод по логическим шагам, через запятую: действие@шаг
+//                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown)
+//                       или касание tap:X:Y@шаг (физические пиксели окна),
+//                       например --press right@10,ok@90,down@150,tap:900:500@200
 //   --validation        включить слой проверки Vulkan (по умолчанию включён в отладочной сборке)
 //   --no-validation     выключить слой проверки Vulkan
 //   --no-vsync          без вертикальной синхронизации
@@ -26,6 +31,8 @@
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/ui/message_window.hpp>
+#include <rccfrg/ui/window_skin.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -36,15 +43,27 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace rccfrg;
 
 namespace {
 
+// Одно нажатие автоматического ввода (--press).
+struct ScriptedInput {
+    long step = 0;
+    bool tap = false;
+    input::Action action = input::Action::Ok;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
 struct Options {
     int width = 1280;
     int height = 720;
     long frames = 0;
+    long steps = 0;
+    std::vector<ScriptedInput> presses;
     double seconds = 0.0;
     std::string screenshot;
     std::string project;
@@ -60,6 +79,53 @@ struct Options {
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
 
+std::optional<input::Action> actionByName(std::string_view name) {
+    constexpr std::pair<std::string_view, input::Action> kNames[] = {
+        {"up", input::Action::Up},         {"down", input::Action::Down},     {"left", input::Action::Left},
+        {"right", input::Action::Right},   {"ok", input::Action::Ok},         {"cancel", input::Action::Cancel},
+        {"menu", input::Action::Menu},     {"dash", input::Action::Dash},     {"pageup", input::Action::PageUp},
+        {"pagedown", input::Action::PageDown},
+    };
+    for (const auto& [key, action] : kNames) {
+        if (key == name) {
+            return action;
+        }
+    }
+    return std::nullopt;
+}
+
+// "ok@90,down@150,tap:640:600@180"
+std::vector<ScriptedInput> parsePresses(std::string_view list) {
+    std::vector<ScriptedInput> presses;
+    while (!list.empty()) {
+        const std::size_t comma = list.find(',');
+        const std::string entry(list.substr(0, comma));
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+        const std::size_t at = entry.rfind('@');
+        if (at == std::string::npos) {
+            RCCFRG_LOG_WARN("player", "--press: нет номера шага в «%s»", entry.c_str());
+            continue;
+        }
+        ScriptedInput press;
+        press.step = std::strtol(entry.c_str() + at + 1, nullptr, 10);
+        const std::string name = entry.substr(0, at);
+        if (name.starts_with("tap:")) {
+            press.tap = true;
+            if (std::sscanf(name.c_str(), "tap:%f:%f", &press.x, &press.y) != 2) {
+                RCCFRG_LOG_WARN("player", "--press: касание пишется как tap:X:Y@шаг, а не «%s»", entry.c_str());
+                continue;
+            }
+        } else if (const auto action = actionByName(name)) {
+            press.action = *action;
+        } else {
+            RCCFRG_LOG_WARN("player", "--press: неизвестное действие «%s»", name.c_str());
+            continue;
+        }
+        presses.push_back(press);
+    }
+    return presses;
+}
+
 Options parseOptions(int argc, char** argv) {
     Options options;
     for (int i = 1; i < argc; ++i) {
@@ -69,6 +135,11 @@ Options parseOptions(int argc, char** argv) {
             std::sscanf(argv[++i], "%dx%d", &options.width, &options.height);
         } else if (arg == "--frames" && hasValue) {
             options.frames = std::strtol(argv[++i], nullptr, 10);
+        } else if (arg == "--steps" && hasValue) {
+            options.steps = std::strtol(argv[++i], nullptr, 10);
+        } else if (arg == "--press" && hasValue) {
+            const std::vector<ScriptedInput> more = parsePresses(argv[++i]);
+            options.presses.insert(options.presses.end(), more.begin(), more.end());
         } else if (arg == "--seconds" && hasValue) {
             options.seconds = std::strtod(argv[++i], nullptr);
         } else if (arg == "--project" && hasValue) {
@@ -208,6 +279,28 @@ int main(int argc, char** argv) {
     gameplay::MapScene* currentMap = mapScene.value->get();
     currentMap->setDebugVisible(options.showDebug);
 
+    // Скин окон и окно сообщений. Без шрифта окна нет: сообщения пропускаются, в выборе — первый вариант.
+    std::optional<ui::WindowSkin> windowSkin;
+    if (!project.windowSkin.empty()) {
+        auto skin = ui::loadWindowSkin(*renderer, game.value->paths, project.windowSkin);
+        if (skin) {
+            windowSkin = std::move(*skin.value);
+        } else {
+            RCCFRG_LOG_WARN("player", "Скин окна: %s — окна рисуются без скина", skin.error.c_str());
+        }
+    }
+    std::unique_ptr<ui::MessageWindow> messageWindow;
+    if (text) {
+        const ui::WindowSkin* skin = windowSkin ? &*windowSkin : nullptr;
+        const gameplay::GameData& gameData = *game.value;
+        messageWindow = std::make_unique<ui::MessageWindow>(
+            input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin),
+            [&gameData](std::string_view key) { return gameData.text(key); });
+        currentMap->setMessageView(messageWindow.get());
+    } else {
+        RCCFRG_LOG_WARN("player", "Без шрифта окна сообщений не показываются");
+    }
+
     scene::SceneManager scenes;
     scenes.goTo(std::move(*mapScene.value));
 
@@ -216,6 +309,7 @@ int main(int argc, char** argv) {
     auto fpsTime = lastTime;
     int fpsFrames = 0;
     long renderedFrames = 0;
+    long logicSteps = 0; // номер следующего логического шага (для --press и --steps)
     const auto startTime = lastTime;
     bool lastFrame = false; // следующий отрисованный кадр — последний (--frames / --seconds)
     bool running = true;
@@ -280,11 +374,26 @@ int main(int argc, char** argv) {
         }
 
         for (int step = 0; step < tick.steps; ++step) {
+            if (options.steps > 0 && logicSteps >= options.steps) {
+                break; // дальше не считаем: снимок — ровно после заданного шага
+            }
+            for (const ScriptedInput& press : options.presses) {
+                if (press.step != logicSteps) {
+                    continue;
+                }
+                if (press.tap) {
+                    input.injectTap(press.x, press.y);
+                } else {
+                    input.injectPress(press.action);
+                }
+            }
             input.beginStep();
             scenes.update();
+            ++logicSteps;
         }
 
         if (!lastFrame && ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
+                           (options.steps > 0 && logicSteps >= options.steps) ||
                            (options.seconds > 0.0 &&
                             std::chrono::duration<double>(now - startTime).count() >= options.seconds))) {
             lastFrame = true;

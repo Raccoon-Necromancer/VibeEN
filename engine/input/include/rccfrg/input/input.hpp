@@ -90,6 +90,11 @@ public:
     // Отпустить всё (например, при потере фокуса окна), чтобы клавиши не «залипали».
     void releaseAll() noexcept;
 
+    // Автоматический ввод (проверки без человека, плеер --press): короткое нажатие действия
+    // и короткое касание в точке окна (физические пиксели). Видны в следующем шаге.
+    void injectPress(Action action) noexcept;
+    void injectTap(float x, float y) noexcept;
+
 private:
     struct Gamepad {
         SDL_JoystickID id = 0;

@@ -61,6 +61,27 @@ jobs:
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1
           fi
+      - name: Диалог с выбором (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Герой идёт на перекрёсток (событие «касание»), закрывает сообщение, идёт к Огороднице
+          # и заговаривает с ней; снимок — когда на экране вопрос и выбор вариантов.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,down@660"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --press "$PRESS" \
+            --steps 680 --screenshot dialog-${{ matrix.preset }}.png 2>&1 | tee dialog.log
+          grep -q "Снимок кадра сохранён" dialog.log
+          if grep -q "\[vulkan\]" dialog.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^WARNING: \[(ui|event|player)\]" dialog.log; then
+            echo "::error::Предупреждения в диалоге демо"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,6 +89,8 @@ jobs:
           path: |
             screenshot-${{ matrix.preset }}.png
             player.log
+            dialog-${{ matrix.preset }}.png
+            dialog.log
           if-no-files-found: ignore
 
   windows:
