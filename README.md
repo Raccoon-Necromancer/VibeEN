@@ -68,6 +68,16 @@ cd android
 
 Если версии NDK или CMake другие, укажите их: `-Pvibeen.ndkVersion=... -Pvibeen.cmakeVersion=...`. Готовый отладочный APK собирается в CI: артефакт `vibeen-player-android`. Минимальная версия — Android 9 с Vulkan 1.1.
 
+Проверка на телефоне или планшете (нужен [adb](https://developer.android.com/tools/adb) и включённая отладка по USB):
+
+```bash
+adb install -r app-debug.apk
+adb logcat -c && adb shell am start -n dev.vibeen.player/.PlayerActivity
+adb logcat -s SDL/APP     # строки [core], [render], [input], [player] — пригодятся, если что-то не так
+```
+
+Что стоит проверить: картинка в альбомной ориентации на весь экран, касание ведёт героя, касание героя — прыжок, «Назад» переключает рамку, после сворачивания и возврата игра продолжает рисоваться, геймпад (если есть) управляет героем.
+
 ## Инструменты
 
 - `tools/compile_shaders.py` — компиляция встроенных шейдеров GLSL в SPIR-V (нужен `glslangValidator`).

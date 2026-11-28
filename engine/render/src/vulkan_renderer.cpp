@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <string_view>
@@ -684,9 +685,9 @@ bool VulkanRenderer::createRenderPassAndPipeline(VkFormat format) {
 
     VkVertexInputBindingDescription vertexBinding{0, sizeof(SpriteVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     std::array<VkVertexInputAttributeDescription, 3> attributes{{
-        {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(SpriteVertex, x)},
-        {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(SpriteVertex, u)},
-        {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(SpriteVertex, color)},
+        {0, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(SpriteVertex, x))},
+        {1, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(SpriteVertex, u))},
+        {2, 0, VK_FORMAT_R8G8B8A8_UNORM, static_cast<std::uint32_t>(offsetof(SpriteVertex, color))},
     }};
     VkPipelineVertexInputStateCreateInfo vertexInput{};
     vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -1287,14 +1288,14 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     vkCmdBeginRenderPass(frame.commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
 
     const PixelRect& out = m_viewport.output;
-    VkViewport viewport{static_cast<float>(out.x),
+    VkViewport outputViewport{static_cast<float>(out.x),
                         static_cast<float>(out.y),
                         static_cast<float>(out.width),
                         static_cast<float>(out.height),
                         0.0f,
                         1.0f};
     VkRect2D scissor{{out.x, out.y}, {static_cast<std::uint32_t>(out.width), static_cast<std::uint32_t>(out.height)}};
-    vkCmdSetViewport(frame.commands, 0, 1, &viewport);
+    vkCmdSetViewport(frame.commands, 0, 1, &outputViewport);
     vkCmdSetScissor(frame.commands, 0, 1, &scissor);
     vkCmdBindPipeline(frame.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline);
     vkCmdBindIndexBuffer(frame.commands, m_indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT16);
