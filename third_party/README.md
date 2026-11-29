@@ -17,7 +17,7 @@ FTL требует упомянуть FreeType в документации к р
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.1.0 | MIT | рендер (сборка строк из глифов) |
 | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.26 | public domain / MIT-0 | аудио (вывод звука, декодеры; собирается без JACK, FLAC и MP3) |
 | stb_vorbis (из того же stb) | коммит 9f755b6 | public domain / MIT | аудио (декодер Ogg Vorbis) |
-| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | v0.18.0 | MIT | плагины на JavaScript (только библиотека, без консоли и os/std) |
+| [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | v0.18.0 | MIT | плагины на JavaScript и выражения в данных — формулы урона (только библиотека, без консоли и os/std) |
 | [zstd](https://github.com/facebook/zstd) | v1.5.7 | BSD-3-Clause | данные (сжатие тела файлов сохранения; только lib/common, compress, decompress, без ассемблера и многопоточности). v1.6.0 (23.11.2026) — моложе двух недель на 29.11.2026 |
 | [doctest](https://github.com/doctest/doctest) | v2.4.11 | MIT | тесты |
 
