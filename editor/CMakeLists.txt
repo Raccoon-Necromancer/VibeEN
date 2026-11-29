@@ -1,0 +1,68 @@
+# Редактор rccfrg-editor (модуль 10, слой L4): только Windows и Linux.
+#
+# rccfrg_editor_core — часть без окна и GPU (проект, история правок, операции над картами):
+# её проверяют модульные тесты. rccfrg-editor — программа: окно, Dear ImGui поверх рендера движка,
+# панели редактора карт, плейтест.
+
+rccfrg_add_module(editor_core
+    LAYER 4
+    DEPENDS core data gameplay
+    SOURCES
+        src/core/history.cpp
+        src/core/map_documents.cpp
+        src/core/project.cpp
+        src/core/tile_ops.cpp
+    TESTS
+        tests/editor_core_tests.cpp)
+
+if(TARGET rccfrg_editor_core_tests)
+    target_compile_definitions(rccfrg_editor_core_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+endif()
+
+add_executable(rccfrg_editor
+    src/app/console.cpp
+    src/app/editor_app.cpp
+    src/app/imgui_backend.cpp
+    src/app/main.cpp
+    src/app/map_view.cpp
+    src/app/panels.cpp
+    src/app/playtest.cpp
+    src/app/settings.cpp
+    src/app/terms.cpp)
+# Рядом с плеером: плейтест запускает rccfrg-player из той же папки.
+set_target_properties(rccfrg_editor PROPERTIES
+    OUTPUT_NAME rccfrg-editor
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/player)
+target_include_directories(rccfrg_editor PRIVATE src/app)
+target_link_libraries(rccfrg_editor PRIVATE
+    rccfrg::editor_core rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
+    rccfrg::imgui)
+target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
+rccfrg_set_warnings(rccfrg_editor)
+
+# Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
+# (Inter из демо-проекта) и шаблон нового проекта (template/ и графика демо).
+add_custom_command(TARGET rccfrg_editor POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:rccfrg_editor>/editor
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:rccfrg_editor>/editor/lang
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/template $<TARGET_FILE_DIR:rccfrg_editor>/editor/template
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/fonts
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/fonts
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/tilesets
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/characters
+    COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/fonts/Inter-Regular.ttf
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/fonts/Inter-Regular.ttf
+    COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/fonts/Inter-Regular.ttf
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/fonts/OFL.txt
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/fonts/
+    COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/tilesets/field.png
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/tilesets/field.png
+    COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/characters/hero.png
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/characters/hero.meta.json
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/characters/
+    COMMENT "Ресурсы редактора и шаблон проекта")

@@ -120,6 +120,17 @@ FetchContent_Declare(zstd
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR doc)
 
+# --- Dear ImGui, ветка docking: интерфейс редактора (MIT) ----------------------------
+# Только для редактора (Windows и Linux). Свой CMake у ImGui нет — цель собирается ниже.
+# v1.93.1-docking (26.11.2026) моложе двух недель на 29.11.2026 — берём v1.93.0-docking.
+if(RCCFRG_BUILD_EDITOR)
+    FetchContent_Declare(imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG v1.93.0-docking
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(imgui)
+endif()
+
 FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs zstd)
 
 function(rccfrg_third_party_quiet target)
@@ -230,3 +241,26 @@ add_library(rccfrg::zstd ALIAS rccfrg_zstd)
 target_include_directories(rccfrg_zstd SYSTEM PUBLIC ${zstd_SOURCE_DIR}/lib)
 target_compile_definitions(rccfrg_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_MULTITHREAD=0)
 rccfrg_third_party_quiet(rccfrg_zstd)
+
+# Dear ImGui: ядро, ввод через SDL3 (imgui_impl_sdl3 рендер не трогает) и растеризация FreeType.
+# Отрисовка — свой бэкенд поверх модуля рендера (editor/src/imgui_backend.cpp, решение 1 плана M5).
+# Индексы 32-битные: так их принимает Renderer::uploadGeometry.
+if(RCCFRG_BUILD_EDITOR)
+    add_library(rccfrg_imgui STATIC
+        ${imgui_SOURCE_DIR}/imgui.cpp
+        ${imgui_SOURCE_DIR}/imgui_draw.cpp
+        ${imgui_SOURCE_DIR}/imgui_tables.cpp
+        ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+        ${imgui_SOURCE_DIR}/imgui_demo.cpp
+        ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+        ${imgui_SOURCE_DIR}/misc/freetype/imgui_freetype.cpp
+        ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp)
+    add_library(rccfrg::imgui ALIAS rccfrg_imgui)
+    target_include_directories(rccfrg_imgui SYSTEM PUBLIC
+        ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends ${imgui_SOURCE_DIR}/misc/cpp ${imgui_SOURCE_DIR}/misc/freetype)
+    target_compile_definitions(rccfrg_imgui PUBLIC
+        IMGUI_ENABLE_FREETYPE IMGUI_DISABLE_OBSOLETE_FUNCTIONS "ImDrawIdx=unsigned int")
+    target_link_libraries(rccfrg_imgui PUBLIC SDL3::SDL3 PRIVATE freetype)
+    target_compile_features(rccfrg_imgui PUBLIC cxx_std_20)
+    rccfrg_third_party_quiet(rccfrg_imgui)
+endif()

@@ -1,0 +1,37 @@
+{
+  "format": "rccfrg.tilesets",
+  "version": 1,
+  "tilesets": [
+    {
+      "id": "field",
+      "name": "Поле",
+      "image": "assets/tilesets/field.png",
+      "tileSize": 48,
+      "columns": 8,
+      "rows": 4,
+      "margin": 1,
+      "spacing": 2,
+      "tiles": {
+        "4": { "terrainTag": 2 },
+        "5": { "passage": "blocked", "terrainTag": 1, "animation": { "frames": 3, "frameTime": 20 } },
+        "8": { "passage": "blocked" },
+        "9": { "passage": "blocked" },
+        "10": { "passage": "blocked" },
+        "11": { "passage": "blocked" },
+        "12": { "blockedSides": ["up"] },
+        "13": { "blockedSides": ["left"] },
+        "14": { "blockedSides": ["up", "left"] },
+        "16": { "passage": "above" },
+        "17": { "passage": "blocked" },
+        "18": { "passage": "blocked" },
+        "19": { "passage": "blocked" },
+        "21": { "passage": "blocked" },
+        "23": { "passage": "blocked" },
+        "25": { "passage": "blocked" },
+        "26": { "passage": "blocked" },
+        "27": { "passage": "blocked" },
+        "29": { "passage": "blocked" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+#include "playtest.hpp"
+
+#include "console.hpp"
+#include "terms.hpp"
+
+#include <rccfrg/core/file.hpp>
+
+#include <SDL3/SDL.h>
+
+namespace rccfrg::editor {
+
+Playtest::~Playtest() {
+    stop();
+}
+
+std::string Playtest::playerPath() {
+    if (const char* env = SDL_getenv("RCCFRG_PLAYER"); env != nullptr && *env != '\0') {
+        return env;
+    }
+    const char* base = SDL_GetBasePath();
+#ifdef _WIN32
+    const char* name = "rccfrg-player.exe";
+#else
+    const char* name = "rccfrg-player";
+#endif
+    return std::string(base != nullptr ? base : "") + name;
+}
+
+bool Playtest::start(const PlaytestStart& start) {
+    stop();
+    const std::string player = playerPath();
+    if (!core::fileExists(player)) {
+        m_console.add(ConsoleLevel::Error, trf("playtest.noPlayer", player));
+        return false;
+    }
+    std::vector<std::string> args{player, "--project", start.projectFile};
+    if (!start.mapId.empty()) {
+        args.insert(args.end(), {"--start-map", start.mapId});
+    }
+    if (start.cell) {
+        args.insert(args.end(), {"--start-pos", std::to_string(start.cell->first) + "," + std::to_string(start.cell->second)});
+    }
+    std::vector<const char*> argv;
+    std::string commandLine;
+    for (const std::string& arg : args) {
+        argv.push_back(arg.c_str());
+        commandLine += (commandLine.empty() ? "" : " ") + arg;
+    }
+    argv.push_back(nullptr);
+
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+    m_process = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (m_process == nullptr) {
+        m_console.add(ConsoleLevel::Error, trf("playtest.failed", SDL_GetError()));
+        return false;
+    }
+    m_console.add(ConsoleLevel::Info, trf("playtest.started", commandLine));
+    return true;
+}
+
+void Playtest::readOutput() {
+    SDL_IOStream* output = SDL_GetProcessOutput(m_process);
+    if (output == nullptr) {
+        return;
+    }
+    char buffer[4096];
+    for (;;) {
+        const std::size_t read = SDL_ReadIO(output, buffer, sizeof(buffer));
+        if (read == 0) {
+            break;
+        }
+        m_pending.append(buffer, read);
+    }
+    for (std::size_t newline = m_pending.find('\n'); newline != std::string::npos; newline = m_pending.find('\n')) {
+        std::string line = m_pending.substr(0, newline);
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        m_pending.erase(0, newline + 1);
+        m_console.addPlayerLine(line);
+    }
+}
+
+void Playtest::poll() {
+    if (m_process == nullptr) {
+        return;
+    }
+    readOutput();
+    int exitCode = 0;
+    if (SDL_WaitProcess(m_process, false, &exitCode)) {
+        readOutput();
+        if (!m_pending.empty()) {
+            m_console.addPlayerLine(m_pending);
+            m_pending.clear();
+        }
+        m_console.add(exitCode == 0 ? ConsoleLevel::Info : ConsoleLevel::Error,
+                      trf("playtest.finished", std::to_string(exitCode)));
+        SDL_DestroyProcess(m_process);
+        m_process = nullptr;
+    }
+}
+
+void Playtest::stop() {
+    if (m_process == nullptr) {
+        return;
+    }
+    SDL_KillProcess(m_process, false);
+    int exitCode = 0;
+    SDL_WaitProcess(m_process, true, &exitCode);
+    readOutput();
+    SDL_DestroyProcess(m_process);
+    m_process = nullptr;
+    m_pending.clear();
+    m_console.add(ConsoleLevel::Info, tr("playtest.stopped"));
+}
+
+} // namespace rccfrg::editor

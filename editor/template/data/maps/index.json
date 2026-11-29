@@ -1,0 +1,7 @@
+{
+  "format": "rccfrg.map-index",
+  "version": 1,
+  "maps": [
+    { "id": "map001", "file": "map001.json" }
+  ]
+}

@@ -1,0 +1,184 @@
+#include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/map_documents.hpp>
+#include <rccfrg/editor/project.hpp>
+#include <rccfrg/editor/tile_ops.hpp>
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace rccfrg;
+using namespace rccfrg::editor;
+
+namespace {
+
+const std::filesystem::path kTemplate = std::filesystem::path(RCCFRG_DEMO_DIR) / "../../editor/template";
+
+std::string readText(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// Копия шаблона нового проекта во временной папке.
+std::filesystem::path copyTemplate(const char* name) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::copy(kTemplate, dir, std::filesystem::copy_options::recursive);
+    return dir;
+}
+
+std::vector<int> grid(std::initializer_list<int> values) {
+    return values;
+}
+
+} // namespace
+
+TEST_CASE("штамп: обрезка по краю, пустые клетки стирают или пропускаются") {
+    std::vector<int> cells(9, 0);
+    const TileBlock stamp{2, 2, {1, 2, data::kNoTile, 4}};
+    CHECK(applyStamp({cells, 3, 3}, stamp, 2, 2) == CellRect{2, 2, 1, 1});
+    CHECK(cells == grid({0, 0, 0, 0, 0, 0, 0, 0, 1}));
+    CHECK(applyStamp({cells, 3, 3}, stamp, 0, 0, false) == CellRect{0, 0, 2, 2});
+    CHECK(cells == grid({1, 2, 0, 0, 4, 0, 0, 0, 1}));
+    CHECK(applyStamp({cells, 3, 3}, stamp, 0, 0, false).empty()); // ничего не изменилось
+}
+
+TEST_CASE("прямоугольник и заливка — штамп узором") {
+    std::vector<int> cells(16, 0);
+    const TileBlock checker{2, 1, {7, 8}};
+    CHECK(fillRect({cells, 4, 4}, checker, CellRect::fromCorners(3, 1, 1, 1)) == CellRect{1, 1, 3, 1});
+    CHECK(cells == grid({0, 0, 0, 0, 0, 7, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0}));
+
+    // Заливка: связная по сторонам область нулей.
+    std::vector<int> fill = {0, 0, 5, 0, 5, 5, 0, 5, 0};
+    CHECK(floodFill({fill, 3, 3}, TileBlock::single(9), 0, 0) == CellRect{0, 0, 2, 3});
+    CHECK(fill == grid({9, 9, 5, 9, 5, 5, 9, 5, 0})); // нижний правый ноль не связан с областью
+    // Узор, содержащий значение области, не обрывает заливку.
+    std::vector<int> same(4, 1);
+    floodFill({same, 2, 2}, TileBlock{2, 1, {1, 2}}, 0, 0);
+    CHECK(same == grid({1, 2, 1, 2}));
+}
+
+TEST_CASE("копия блока и новый размер слоя") {
+    const std::vector<int> cells = {1, 2, 3, 4, 5, 6};
+    const TileBlock block = copyBlock(cells, 3, 2, {1, 1, 3, 2});
+    CHECK(block.width == 3);
+    CHECK(block.cells == grid({5, 6, data::kNoTile, data::kNoTile, data::kNoTile, data::kNoTile}));
+    CHECK(resizeCells(cells, 3, 2, 2, 3, -1) == grid({1, 2, 4, 5, -1, -1}));
+}
+
+TEST_CASE("дерево карт: добавление, удаление, смена родителя без циклов") {
+    JsonDocument index = JsonDocument::parse(R"({"format": "rccfrg.map-index", "version": 1, "maps": [
+        {"id": "a", "file": "a.json"}, {"id": "b", "file": "b.json", "parent": "a"}]})");
+    CHECK(uniqueMapId(index) == "map001");
+    addMapEntry(index, "c", "c.json", "b");
+    CHECK(mapParent(index, "c") == "b");
+    CHECK_FALSE(setMapParent(index, "a", "c")); // a стала бы потомком c
+    CHECK(setMapParent(index, "c", ""));
+    CHECK(mapParent(index, "c").empty());
+    CHECK(setMapParent(index, "c", "b"));
+    CHECK(removeMapEntry(index, "b") == "b.json");
+    CHECK(mapParent(index, "c") == "a"); // дочерняя карта перешла к родителю удалённой
+}
+
+TEST_CASE("документ карты: размер, слои, клетки") {
+    JsonDocument map = newMapDocument("m", "Карта", 3, 2, "field", 0);
+    writeMapCells(map, 1, {9, 9, 9, 9, 9, 9}, 1, 0, 1, 2);
+    CHECK(mapCells(map, 1) == grid({-1, 9, -1, -1, 9, -1}));
+    writeMapCells(map, kRegionsLayer, {0, 0, 3, 0, 0, 0}, 2, 0, 1, 1);
+    CHECK(mapCells(map, kRegionsLayer) == grid({0, 0, 3, 0, 0, 0}));
+    map["events"].push_back(JsonDocument::parse(R"({"id": 1, "x": 2, "y": 1, "pages": [{}]})"));
+    CHECK(resizeMapDocument(map, 2, 2) == 1);
+    CHECK(map["events"][0]["x"].get<int>() == 1);
+    CHECK(mapCells(map, 0) == grid({0, 0, 0, 0}));
+    CHECK(mapCells(map, kRegionsLayer) == grid({0, 0, 0, 0}));
+    addMapLayer(map, uniqueLayerName(map, "decor"));
+    CHECK(map["layers"][2]["name"].get<std::string>() == "decor 2");
+    moveMapLayer(map, 2, -2);
+    CHECK(map["layers"][0]["name"].get<std::string>() == "decor 2");
+    removeMapLayer(map, 0);
+    CHECK(map["layers"].size() == 2);
+}
+
+TEST_CASE("шаблон: файлы в стабильном виде, проект открывается") {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(kTemplate)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string relative = std::filesystem::relative(entry.path(), kTemplate).generic_string();
+        CAPTURE(relative);
+        const std::string original = readText(entry.path());
+        std::string error;
+        const auto document = data::parseJsonDocument(
+            {reinterpret_cast<const std::uint8_t*>(original.data()), original.size()}, error);
+        REQUIRE(document);
+        CHECK(data::writeJson(*document, data::jsonStyleForPath(relative)) == original);
+    }
+    const std::filesystem::path dir = copyTemplate("rccfrg-editor-template-test");
+    auto project = EditorProject::open((dir / "game.rccfrg").string());
+    INFO(project.error);
+    REQUIRE(project);
+    auto map = (*project.value)->parseMap("map001");
+    INFO(map.error);
+    CHECK(map);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("проект: правка, отмена и повтор, сохранение и удаление файла") {
+    const std::filesystem::path dir = copyTemplate("rccfrg-editor-project-test");
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE(opened);
+    EditorProject& project = **opened.value;
+    History history;
+    const std::string mapPath = project.mapPath("map001");
+    REQUIRE(mapPath == "data/maps/map001.json");
+    CHECK_FALSE(project.dirty());
+
+    // Мазок: одна правка в истории.
+    Transaction stroke(project, "Карандаш", {mapPath});
+    const std::uint64_t revision = project.revision(mapPath);
+    JsonDocument* map = project.edit(mapPath);
+    REQUIRE(map != nullptr);
+    writeMapCells(*map, 1, std::vector<int>(300, 20), 0, 0, 2, 2);
+    CHECK(project.revision(mapPath) > revision);
+    CHECK(stroke.commit(history));
+    CHECK(history.canUndo());
+    CHECK(project.dirty());
+
+    // Новая карта и запись в дерево — тоже одна правка.
+    Transaction create(project, "Новая карта", {std::string(kMapIndexPath), "data/maps/map002.json"});
+    JsonDocument* index = project.edit(kMapIndexPath);
+    addMapEntry(*index, "map002", "map002.json", "map001");
+    project.setDocument("data/maps/map002.json", newMapDocument("map002", "Вторая", 5, 5, "field", 1));
+    CHECK(create.commit(history));
+    CHECK(project.parseMap("map002"));
+
+    std::string error;
+    REQUIRE(project.save(error));
+    CHECK(std::filesystem::exists(dir / "data/maps/map002.json"));
+    CHECK_FALSE(project.dirty());
+
+    // Отмена создания удаляет файл при следующем сохранении.
+    const std::vector<std::string> touched = history.undo(project);
+    CHECK(touched.size() == 2);
+    CHECK(project.mapPath("map002").empty());
+    REQUIRE(project.save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / "data/maps/map002.json"));
+
+    history.undo(project);
+    CHECK(mapCells(*project.document(mapPath), 1)[0] == data::kNoTile);
+    history.redo(project);
+    CHECK(mapCells(*project.document(mapPath), 1)[0] == 20);
+    CHECK(history.redoLabel() == "Новая карта");
+
+    // Неизменённый документ после пустой правки — шаг не добавляется.
+    Transaction nothing(project, "Ничего", {mapPath});
+    CHECK_FALSE(nothing.commit(history));
+
+    // Строки: имя "str:" правится в таблице, обычный текст — прямо в данных.
+    CHECK(project.setText("Карта 1", "Луг") == "Луг");
+    std::filesystem::remove_all(dir);
+}

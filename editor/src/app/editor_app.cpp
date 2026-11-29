@@ -1,0 +1,718 @@
+#include "editor_app.hpp"
+
+#include "terms.hpp"
+
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/core/version.hpp>
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_internal.h>
+#include <imgui_stdlib.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <system_error>
+
+namespace rccfrg::editor {
+
+namespace {
+
+// Путь к файлу проекта: файл *.rccfrg или папка с game.rccfrg.
+std::string projectFilePath(std::string path) {
+    if (path.ends_with(".rccfrg")) {
+        return path;
+    }
+    if (!path.ends_with('/') && !path.ends_with('\\')) {
+        path += '/';
+    }
+    return path + "game.rccfrg";
+}
+
+void applyStyle(float scale) {
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 4.0f;
+    style.FrameRounding = 3.0f;
+    style.GrabRounding = 3.0f;
+    style.TabRounding = 3.0f;
+    style.WindowPadding = ImVec2(8.0f, 8.0f);
+    style.FramePadding = ImVec2(6.0f, 4.0f);
+    style.ItemSpacing = ImVec2(8.0f, 6.0f);
+    ImVec4* colors = style.Colors;
+    colors[ImGuiCol_WindowBg] = ImVec4(0.11f, 0.12f, 0.14f, 1.0f);
+    colors[ImGuiCol_TitleBgActive] = ImVec4(0.18f, 0.30f, 0.25f, 1.0f);
+    colors[ImGuiCol_Header] = ImVec4(0.22f, 0.40f, 0.32f, 0.70f);
+    colors[ImGuiCol_HeaderHovered] = ImVec4(0.26f, 0.50f, 0.38f, 0.80f);
+    colors[ImGuiCol_HeaderActive] = ImVec4(0.30f, 0.58f, 0.44f, 1.0f);
+    colors[ImGuiCol_Button] = ImVec4(0.22f, 0.40f, 0.32f, 0.60f);
+    colors[ImGuiCol_ButtonHovered] = ImVec4(0.28f, 0.52f, 0.40f, 1.0f);
+    colors[ImGuiCol_ButtonActive] = ImVec4(0.32f, 0.60f, 0.46f, 1.0f);
+    colors[ImGuiCol_Tab] = ImVec4(0.16f, 0.24f, 0.21f, 1.0f);
+    colors[ImGuiCol_TabSelected] = ImVec4(0.24f, 0.44f, 0.34f, 1.0f);
+    colors[ImGuiCol_TabHovered] = ImVec4(0.30f, 0.56f, 0.42f, 1.0f);
+    colors[ImGuiCol_CheckMark] = ImVec4(0.55f, 0.90f, 0.65f, 1.0f);
+    colors[ImGuiCol_SliderGrab] = ImVec4(0.45f, 0.80f, 0.58f, 1.0f);
+    colors[ImGuiCol_DockingPreview] = ImVec4(0.40f, 0.80f, 0.55f, 0.6f);
+    style.ScaleAllSizes(scale);
+    style.FontScaleDpi = scale;
+}
+
+} // namespace
+
+EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOptions options)
+    : m_window(window), m_renderer(renderer), m_options(std::move(options)) {
+    m_console.captureLog();
+    const char* base = SDL_GetBasePath();
+    m_resourceDir = std::string(base != nullptr ? base : "") + "editor/";
+    m_settingsDir = m_options.settingsDir;
+    if (m_settingsDir.empty()) {
+        m_settingsDir = core::userDataPath("RaccoonRPGForge", "editor");
+    } else if (!m_settingsDir.ends_with('/') && !m_settingsDir.ends_with('\\')) {
+        m_settingsDir += '/';
+    }
+    core::createDirectories(m_settingsDir);
+    m_settings = loadSettings(m_settingsDir);
+    if (!loadTerms(m_resourceDir + "lang/", m_settings.language) && !loadTerms(m_resourceDir + "lang/", "ru")) {
+        RCCFRG_LOG_ERROR("editor", "Нет таблицы терминов в %slang/ — надписи показываются ключами", m_resourceDir.c_str());
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+    m_iniPath = m_settingsDir + "imgui.ini";
+    io.IniFilename = m_iniPath.c_str();
+    if (m_settings.layoutVersion != EditorSettings::kLayoutVersion) {
+        m_resetLayout = true;
+    }
+
+    const float scale = SDL_GetWindowDisplayScale(window.handle()) > 0.0f ? SDL_GetWindowDisplayScale(window.handle()) : 1.0f;
+    applyStyle(scale);
+    ImGui::GetStyle().FontSizeBase = 16.0f;
+    const std::string fontPath = m_resourceDir + "fonts/Inter-Regular.ttf";
+    if (core::fileExists(fontPath) && io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 16.0f) != nullptr) {
+        RCCFRG_LOG_INFO("editor", "Шрифт интерфейса: %s", fontPath.c_str());
+    } else {
+        RCCFRG_LOG_WARN("editor", "Нет шрифта %s — встроенный шрифт ImGui (без кириллицы)", fontPath.c_str());
+        io.Fonts->AddFontDefault();
+    }
+
+    ImGui_ImplSDL3_InitForOther(window.handle());
+    m_imguiRenderer = std::make_unique<ImGuiRenderer>(renderer);
+    RCCFRG_LOG_INFO("editor", "Raccoon RPG Forge %s · редактор · Dear ImGui %s", core::versionString(), IMGUI_VERSION);
+
+    std::string project = m_options.project;
+    if (!m_options.newProject.empty()) {
+        createProject(m_options.newProject);
+    } else if (project.empty()) {
+        for (const std::string& recent : m_settings.recentProjects) {
+            if (core::fileExists(recent)) {
+                project = recent;
+                break;
+            }
+        }
+    }
+    if (!project.empty() && m_options.newProject.empty()) {
+        openProject(projectFilePath(project));
+    }
+    if (!m_options.map.empty() && m_project) {
+        selectMap(m_options.map);
+    }
+}
+
+EditorApp::~EditorApp() {
+    m_playtest.stop();
+    m_map = {};
+    m_resources.reset();
+    m_imguiRenderer.reset();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    saveSettings(m_settingsDir, m_settings);
+    m_console.releaseLog();
+}
+
+int EditorApp::run() {
+    if (m_options.resave) {
+        if (!m_project) {
+            RCCFRG_LOG_ERROR("editor", "--resave: проект не открыт");
+            return 1;
+        }
+        resaveAll();
+        return m_project->dirty() ? 1 : 0;
+    }
+    while (m_running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            handleEvent(event);
+        }
+        m_playtest.poll();
+        processDialogResults();
+        if ((SDL_GetWindowFlags(m_window.handle()) & SDL_WINDOW_MINIMIZED) != 0) {
+            SDL_Delay(16);
+            continue;
+        }
+        m_time = SDL_GetTicks() * 60 / 1000;
+
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        frame();
+        ImGui::Render();
+        ImDrawData* drawData = ImGui::GetDrawData();
+        m_imguiRenderer->updateTextures(drawData);
+
+        const bool lastFrame = m_options.frames > 0 && m_frameCount >= m_options.frames - 1;
+        if (lastFrame && !m_options.screenshot.empty()) {
+            m_renderer.requestScreenshot(m_options.screenshot);
+        }
+        if (m_renderer.beginFrame({0.08f, 0.08f, 0.09f, 1.0f})) {
+            m_renderer.beginUi();
+            m_imguiRenderer->render(drawData);
+            m_renderer.endFrame();
+            ++m_frameCount;
+            if (lastFrame) {
+                m_running = false;
+            }
+        } else {
+            SDL_Delay(16);
+        }
+    }
+    RCCFRG_LOG_INFO("editor", "Завершение, кадров: %ld", m_frameCount);
+    return 0;
+}
+
+void EditorApp::handleEvent(const SDL_Event& event) {
+    ImGui_ImplSDL3_ProcessEvent(&event);
+    switch (event.type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        requestPending(Pending::Quit);
+        break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        m_renderer.onWindowResized();
+        break;
+    default:
+        break;
+    }
+}
+
+void EditorApp::frame() {
+    syncMap();
+    handleShortcuts();
+    drawMenuBar();
+    drawDockspace();
+    if (m_project) {
+        if (m_showMaps) {
+            drawMapTree();
+        }
+        if (m_showProperties) {
+            drawMapProperties();
+        }
+        if (m_showPalette) {
+            drawTilePalette();
+        }
+        if (m_showLayers) {
+            drawLayers();
+        }
+        drawMapWindow();
+    } else {
+        drawWelcome();
+    }
+    if (m_showConsole) {
+        m_console.draw(windowTitle("panel.console", "console").c_str(), &m_showConsole);
+    }
+    if (m_showDemo) {
+        ImGui::ShowDemoWindow(&m_showDemo);
+    }
+    drawModals();
+    updateTitle();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Меню, раскладка, приветствие
+
+void EditorApp::drawMenuBar() {
+    if (!ImGui::BeginMainMenuBar()) {
+        return;
+    }
+    if (ImGui::BeginMenu(tr("menu.project"))) {
+        if (ImGui::MenuItem(tr("menu.project.new"))) {
+            requestNewProjectDialog();
+        }
+        if (ImGui::MenuItem(tr("menu.project.open"), "Ctrl+O")) {
+            requestOpenDialog();
+        }
+        if (ImGui::BeginMenu(tr("menu.project.recent"), !m_settings.recentProjects.empty())) {
+            for (const std::string& recent : m_settings.recentProjects) {
+                if (ImGui::MenuItem(recent.c_str())) {
+                    requestPending(Pending::Open, recent);
+                }
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("menu.project.save"), "Ctrl+S", false, m_project != nullptr)) {
+            save();
+        }
+        if (ImGui::MenuItem(tr("menu.project.close"), nullptr, false, m_project != nullptr)) {
+            requestPending(Pending::Close);
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("menu.project.quit"), "Alt+F4")) {
+            requestPending(Pending::Quit);
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("menu.edit"))) {
+        const std::string undoText = m_history.canUndo() ? trf("menu.edit.undoWhat", m_history.undoLabel())
+                                                         : std::string(tr("menu.edit.undo"));
+        const std::string redoText = m_history.canRedo() ? trf("menu.edit.redoWhat", m_history.redoLabel())
+                                                         : std::string(tr("menu.edit.redo"));
+        if (ImGui::MenuItem(undoText.c_str(), "Ctrl+Z", false, m_history.canUndo())) {
+            undo();
+        }
+        if (ImGui::MenuItem(redoText.c_str(), "Ctrl+Y", false, m_history.canRedo())) {
+            redo();
+        }
+        ImGui::Separator();
+        const bool selection = m_selection.has_value() && m_map.def.has_value();
+        if (ImGui::MenuItem(tr("menu.edit.cut"), "Ctrl+X", false, selection)) {
+            copySelection(true);
+        }
+        if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, selection)) {
+            copySelection(false);
+        }
+        if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, !m_clipboard.empty())) {
+            pasteClipboard();
+        }
+        if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, selection)) {
+            deleteSelection();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("menu.view"))) {
+        ImGui::MenuItem(tr("panel.maps"), nullptr, &m_showMaps);
+        ImGui::MenuItem(tr("panel.properties"), nullptr, &m_showProperties);
+        ImGui::MenuItem(tr("panel.palette"), nullptr, &m_showPalette);
+        ImGui::MenuItem(tr("panel.layers"), nullptr, &m_showLayers);
+        ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
+            m_resetLayout = true;
+        }
+        ImGui::MenuItem(tr("menu.view.imguiDemo"), nullptr, &m_showDemo);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("menu.game"))) {
+        if (ImGui::MenuItem(tr("menu.game.playtest"), "F5", false, m_project != nullptr)) {
+            startPlaytest({}, std::nullopt);
+        }
+        if (ImGui::MenuItem(tr("menu.game.playtestMap"), "Shift+F5", false, m_map.def.has_value())) {
+            startPlaytest(m_map.id, std::nullopt);
+        }
+        if (ImGui::MenuItem(tr("menu.game.stop"), nullptr, false, m_playtest.running())) {
+            m_playtest.stop();
+        }
+        ImGui::EndMenu();
+    }
+    if (m_playtest.running()) {
+        ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.65f, 1.0f), "%s", tr("status.playtestRunning"));
+    }
+    ImGui::EndMainMenuBar();
+}
+
+void EditorApp::drawDockspace() {
+    const ImGuiID dockspace = ImGui::GetID("MainDockspace");
+    if (m_resetLayout || ImGui::DockBuilderGetNode(dockspace) == nullptr) {
+        buildDefaultLayout(dockspace);
+        m_resetLayout = false;
+        m_settings.layoutVersion = EditorSettings::kLayoutVersion;
+        saveSettings(m_settingsDir, m_settings);
+    }
+    ImGui::DockSpaceOverViewport(dockspace, ImGui::GetMainViewport());
+}
+
+void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImGui::DockBuilderRemoveNode(dockspace);
+    ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
+    ImGui::DockBuilderSetNodeSize(dockspace, viewport->WorkSize);
+    ImGuiID center = dockspace;
+    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.20f, nullptr, &center);
+    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
+    const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.50f, nullptr, &left);
+    const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.30f, nullptr, &right);
+    ImGui::DockBuilderDockWindow("###maps", left);
+    ImGui::DockBuilderDockWindow("###properties", leftBottom);
+    ImGui::DockBuilderDockWindow("###palette", right);
+    ImGui::DockBuilderDockWindow("###layers", rightBottom);
+    ImGui::DockBuilderDockWindow("###console", bottom);
+    ImGui::DockBuilderDockWindow("###map", center);
+    ImGui::DockBuilderDockWindow("###welcome", center);
+    ImGui::DockBuilderFinish(dockspace);
+}
+
+void EditorApp::drawWelcome() {
+    if (!ImGui::Begin(windowTitle("panel.welcome", "welcome").c_str())) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextUnformatted("Raccoon RPG Forge");
+    ImGui::TextDisabled("%s", tr("welcome.subtitle"));
+    ImGui::Spacing();
+    if (ImGui::Button(tr("menu.project.new"))) {
+        requestNewProjectDialog();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("menu.project.open"))) {
+        requestOpenDialog();
+    }
+    ImGui::Spacing();
+    ImGui::SeparatorText(tr("menu.project.recent"));
+    if (m_settings.recentProjects.empty()) {
+        ImGui::TextDisabled("%s", tr("welcome.noRecent"));
+    }
+    for (const std::string& recent : m_settings.recentProjects) {
+        if (ImGui::Selectable(recent.c_str())) {
+            requestPending(Pending::Open, recent);
+        }
+    }
+    ImGui::End();
+}
+
+void EditorApp::updateTitle() {
+    std::string title = tr("app.title");
+    if (m_project) {
+        title += " · " + m_project->text(m_project->game().project.title);
+        if (m_project->dirty()) {
+            title += " *";
+        }
+    }
+    if (title != m_lastTitle) {
+        m_window.setTitle(title);
+        m_lastTitle = title;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Горячие клавиши и окна-вопросы
+
+void EditorApp::handleShortcuts() {
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal) && m_project) {
+        save();
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal)) {
+        requestOpenDialog();
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat)) {
+        undo();
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat) ||
+        ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat)) {
+        redo();
+    }
+    if (ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) && m_project) {
+        startPlaytest({}, std::nullopt);
+    }
+    if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) && m_map.def) {
+        startPlaytest(m_map.id, std::nullopt);
+    }
+}
+
+void EditorApp::showError(std::string message) {
+    RCCFRG_LOG_ERROR("editor", "%s", message.c_str());
+    m_errorText = std::move(message);
+}
+
+void EditorApp::drawModals() {
+    if (m_askSave) {
+        ImGui::OpenPopup(tr("modal.unsaved.title"));
+        m_askSave = false;
+    }
+    if (ImGui::BeginPopupModal(tr("modal.unsaved.title"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted(tr("modal.unsaved.text"));
+        for (const std::string& file : m_project ? m_project->dirtyFiles() : std::vector<std::string>{}) {
+            ImGui::BulletText("%s", file.c_str());
+        }
+        ImGui::Spacing();
+        if (ImGui::Button(tr("modal.unsaved.save"))) {
+            ImGui::CloseCurrentPopup();
+            if (save()) {
+                runPending();
+            } else {
+                m_pending = Pending::None;
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("modal.unsaved.discard"))) {
+            ImGui::CloseCurrentPopup();
+            runPending();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("modal.cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+            m_pending = Pending::None;
+        }
+        ImGui::EndPopup();
+    }
+
+    if (!m_errorText.empty()) {
+        ImGui::OpenPopup(tr("modal.error.title"));
+    }
+    if (ImGui::BeginPopupModal(tr("modal.error.title"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
+        ImGui::TextUnformatted(m_errorText.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button(tr("modal.ok")) || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            m_errorText.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (!m_renameId.empty()) {
+        ImGui::OpenPopup(tr("modal.rename.title"));
+    }
+    if (ImGui::BeginPopupModal(tr("modal.rename.title"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::IsWindowAppearing()) {
+            ImGui::SetKeyboardFocusHere();
+        }
+        const bool enter = ImGui::InputText("##name", &m_renameText, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (ImGui::Button(tr("modal.ok")) || enter) {
+            const std::string id = m_renameId;
+            const std::string path = m_project->mapPath(id);
+            Transaction rename(*m_project, trf("history.renameMap", id), {path, m_project->stringsPath()});
+            if (JsonDocument* map = m_project->edit(path)) {
+                const std::string current = map->value("name", id);
+                (*map)["name"] = m_project->setText(current, m_renameText);
+            }
+            rename.commit(m_history);
+            m_renameId.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("modal.cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            m_renameId.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (!m_deleteId.empty()) {
+        ImGui::OpenPopup(tr("modal.deleteMap.title"));
+    }
+    if (ImGui::BeginPopupModal(tr("modal.deleteMap.title"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+        ImGui::TextUnformatted(trf("modal.deleteMap.text", mapDisplayName(m_deleteId), m_deleteId).c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button(tr("modal.delete"))) {
+            deleteMap(m_deleteId);
+            m_deleteId.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("modal.cancel")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            m_deleteId.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Системные диалоги (SDL3): ответ приходит в колбэк, возможно из другого потока.
+
+void EditorApp::requestOpenDialog() {
+    static const SDL_DialogFileFilter filters[] = {{"Raccoon RPG Forge", "rccfrg"}};
+    auto* context = new std::pair<EditorApp*, DialogKind>(this, DialogKind::OpenProject);
+    SDL_ShowOpenFileDialog(
+        [](void* userdata, const char* const* files, int) {
+            auto* request = static_cast<std::pair<EditorApp*, DialogKind>*>(userdata);
+            if (files != nullptr && files[0] != nullptr) {
+                const std::lock_guard lock(request->first->m_dialogMutex);
+                request->first->m_dialogResults.emplace_back(request->second, files[0]);
+            } else if (files == nullptr) {
+                RCCFRG_LOG_WARN("editor", "Диалог выбора файла: %s", SDL_GetError());
+            }
+            delete request;
+        },
+        context, m_window.handle(), filters, 1, nullptr, false);
+}
+
+void EditorApp::requestNewProjectDialog() {
+    auto* context = new std::pair<EditorApp*, DialogKind>(this, DialogKind::NewProjectFolder);
+    SDL_ShowOpenFolderDialog(
+        [](void* userdata, const char* const* files, int) {
+            auto* request = static_cast<std::pair<EditorApp*, DialogKind>*>(userdata);
+            if (files != nullptr && files[0] != nullptr) {
+                const std::lock_guard lock(request->first->m_dialogMutex);
+                request->first->m_dialogResults.emplace_back(request->second, files[0]);
+            } else if (files == nullptr) {
+                RCCFRG_LOG_WARN("editor", "Диалог выбора папки: %s", SDL_GetError());
+            }
+            delete request;
+        },
+        context, m_window.handle(), nullptr, false);
+}
+
+void EditorApp::processDialogResults() {
+    std::vector<std::pair<DialogKind, std::string>> results;
+    {
+        const std::lock_guard lock(m_dialogMutex);
+        results.swap(m_dialogResults);
+    }
+    for (const auto& [kind, path] : results) {
+        requestPending(kind == DialogKind::OpenProject ? Pending::Open : Pending::New, path);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Проекты
+
+void EditorApp::requestPending(Pending action, std::string path) {
+    m_pending = action;
+    m_pendingPath = std::move(path);
+    if (m_project && m_project->dirty() && m_options.frames == 0) {
+        m_askSave = true;
+    } else {
+        runPending();
+    }
+}
+
+void EditorApp::runPending() {
+    const Pending action = std::exchange(m_pending, Pending::None);
+    switch (action) {
+    case Pending::Quit:
+        m_running = false;
+        break;
+    case Pending::Open:
+        openProject(projectFilePath(m_pendingPath));
+        break;
+    case Pending::New:
+        createProject(m_pendingPath);
+        break;
+    case Pending::Close:
+        closeProject();
+        break;
+    case Pending::None:
+        break;
+    }
+}
+
+bool EditorApp::openProject(const std::string& path) {
+    data::LoadResult<std::unique_ptr<EditorProject>> opened = EditorProject::open(path);
+    if (!opened) {
+        showError(trf("error.openProject", path, opened.error));
+        m_settings.removeRecent(path);
+        return false;
+    }
+    closeProject();
+    m_project = std::move(*opened.value);
+    const bool pixelArt = m_project->game().project.filter == data::FilterMode::PixelArt;
+    m_resources = std::make_unique<gameplay::ResourceCache>(
+        m_renderer, m_project->paths(), pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear);
+    std::error_code ec;
+    const std::string absolute = std::filesystem::absolute(path, ec).lexically_normal().string();
+    m_settings.addRecent(ec ? path : absolute);
+    saveSettings(m_settingsDir, m_settings);
+    const data::MapIndex& index = mapIndex();
+    const std::string& start = m_project->game().project.startMap;
+    selectMap(index.find(start) != nullptr ? start : (index.maps.empty() ? std::string() : index.maps.front().id));
+    return true;
+}
+
+bool EditorApp::createProject(const std::string& folder) {
+    std::error_code ec;
+    const std::filesystem::path target(folder);
+    if (std::filesystem::exists(target / "game.rccfrg", ec)) {
+        showError(trf("error.projectExists", folder));
+        return false;
+    }
+    const std::filesystem::path source = std::filesystem::path(m_resourceDir) / "template";
+    std::filesystem::copy(source, target,
+                          std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, ec);
+    if (ec) {
+        showError(trf("error.createProject", folder, ec.message()));
+        return false;
+    }
+    const std::string projectFile = (target / "game.rccfrg").string();
+    if (!openProject(projectFile)) {
+        return false;
+    }
+    // ID проекта — по имени папки (латиница, цифры, «-» и «_»): по нему — папка сохранений игры.
+    std::string id;
+    for (const char c : target.filename().string()) {
+        const bool latin = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        id += latin ? static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) : '-';
+    }
+    if (JsonDocument* project = m_project->edit(m_project->projectFileName()); project != nullptr && !id.empty()) {
+        (*project)["id"] = id;
+    }
+    save();
+    RCCFRG_LOG_INFO("editor", "Новый проект: %s", projectFile.c_str());
+    return true;
+}
+
+void EditorApp::closeProject() {
+    m_playtest.stop();
+    m_map = {};
+    m_currentMap.clear();
+    m_history.clear();
+    m_selection.reset();
+    m_resources.reset();
+    m_project.reset();
+    m_indexRevision = 0;
+}
+
+bool EditorApp::save() {
+    if (!m_project) {
+        return false;
+    }
+    if (m_stroke.active()) {
+        endStroke();
+    }
+    std::string error;
+    if (!m_project->save(error)) {
+        showError(trf("error.save", error));
+        return false;
+    }
+    return true;
+}
+
+void EditorApp::resaveAll() {
+    m_project->markAllDirty();
+    const std::size_t files = m_project->dirtyFiles().size();
+    std::string error;
+    if (!m_project->save(error)) {
+        RCCFRG_LOG_ERROR("editor", "--resave: %s", error.c_str());
+        return;
+    }
+    RCCFRG_LOG_INFO("editor", "--resave: записано файлов: %zu", files);
+}
+
+void EditorApp::undo() {
+    if (m_stroke.active() || !m_project) {
+        return;
+    }
+    m_history.undo(*m_project);
+}
+
+void EditorApp::redo() {
+    if (m_stroke.active() || !m_project) {
+        return;
+    }
+    m_history.redo(*m_project);
+}
+
+void EditorApp::startPlaytest(const std::string& mapId, std::optional<std::pair<int, int>> cell) {
+    if (!m_project || !save()) {
+        return;
+    }
+    m_showConsole = true;
+    m_playtest.start({m_project->projectFile(), mapId, cell});
+}
+
+} // namespace rccfrg::editor

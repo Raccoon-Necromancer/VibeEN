@@ -12,6 +12,13 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(RCCFRG_BUILD_TESTS "Собирать модульные тесты" ON)
 option(RCCFRG_BUILD_PLAYER "Собирать плеер (исполняемый файл игры)" ON)
+# Редактор — только для Windows и Linux (на Android собирается один плеер).
+if(ANDROID)
+    set(RCCFRG_EDITOR_DEFAULT OFF)
+else()
+    set(RCCFRG_EDITOR_DEFAULT ON)
+endif()
+option(RCCFRG_BUILD_EDITOR "Собирать редактор rccfrg-editor (Windows, Linux)" ${RCCFRG_EDITOR_DEFAULT})
 option(RCCFRG_WARNINGS_AS_ERRORS "Считать предупреждения компилятора ошибками" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -35,4 +42,8 @@ add_subdirectory(engine)
 
 if(RCCFRG_BUILD_PLAYER)
     add_subdirectory(player)
+endif()
+
+if(RCCFRG_BUILD_EDITOR)
+    add_subdirectory(editor)
 endif()

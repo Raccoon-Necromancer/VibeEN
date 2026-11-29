@@ -1,0 +1,278 @@
+#include <rccfrg/editor/map_documents.hpp>
+
+#include <rccfrg/editor/tile_ops.hpp>
+
+#include <algorithm>
+#include <cstdio>
+
+namespace rccfrg::editor {
+
+namespace {
+
+int intOr(const JsonDocument& object, const char* key, int fallback) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_number_integer() ? it->get<int>() : fallback;
+}
+
+JsonDocument numbers(const std::vector<int>& values) {
+    JsonDocument array = JsonDocument::array();
+    for (const int value : values) {
+        array.push_back(value);
+    }
+    return array;
+}
+
+JsonDocument* findEntry(JsonDocument& index, const std::string& id) {
+    if (!index.contains("maps")) {
+        return nullptr;
+    }
+    for (JsonDocument& entry : index["maps"]) {
+        if (entry.value("id", std::string()) == id) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+JsonDocument newMapDocument(const std::string& id, const std::string& name, int width, int height,
+                            const std::string& tileset, int fillTile) {
+    const auto cells = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    JsonDocument map = JsonDocument::object();
+    map["format"] = "rccfrg.map";
+    map["version"] = data::kMapFormatVersion;
+    map["id"] = id;
+    map["name"] = name;
+    map["width"] = width;
+    map["height"] = height;
+    map["tileset"] = tileset;
+    JsonDocument ground = JsonDocument::object();
+    ground["name"] = "ground";
+    ground["tiles"] = numbers(std::vector<int>(cells, fillTile));
+    JsonDocument decor = JsonDocument::object();
+    decor["name"] = "decor";
+    decor["tiles"] = numbers(std::vector<int>(cells, data::kNoTile));
+    map["layers"] = JsonDocument::array({ground, decor});
+    map["events"] = JsonDocument::array();
+    return map;
+}
+
+int resizeMapDocument(JsonDocument& map, int width, int height) {
+    const int oldWidth = intOr(map, "width", 0);
+    const int oldHeight = intOr(map, "height", 0);
+    if (map.contains("layers")) {
+        for (std::size_t layer = 0; layer < map["layers"].size(); ++layer) {
+            const std::vector<int> cells = mapCells(map, static_cast<int>(layer));
+            map["layers"][layer]["tiles"] = numbers(resizeCells(cells, oldWidth, oldHeight, width, height, data::kNoTile));
+        }
+    }
+    if (map.contains("regions")) {
+        map["regions"] = numbers(resizeCells(mapCells(map, kRegionsLayer), oldWidth, oldHeight, width, height, 0));
+    }
+    map["width"] = width;
+    map["height"] = height;
+    int moved = 0;
+    if (map.contains("events")) {
+        for (JsonDocument& event : map["events"]) {
+            const int x = intOr(event, "x", 0);
+            const int y = intOr(event, "y", 0);
+            const int nx = std::clamp(x, 0, width - 1);
+            const int ny = std::clamp(y, 0, height - 1);
+            if (nx != x || ny != y) {
+                event["x"] = nx;
+                event["y"] = ny;
+                ++moved;
+            }
+        }
+    }
+    return moved;
+}
+
+std::vector<int> mapCells(const JsonDocument& map, int layer) {
+    const auto count = static_cast<std::size_t>(std::max(0, intOr(map, "width", 0))) *
+                       static_cast<std::size_t>(std::max(0, intOr(map, "height", 0)));
+    const JsonDocument* source = nullptr;
+    if (layer == kRegionsLayer) {
+        if (map.contains("regions")) {
+            source = &map["regions"];
+        }
+    } else if (map.contains("layers") && static_cast<std::size_t>(layer) < map["layers"].size()) {
+        const JsonDocument& entry = map["layers"][static_cast<std::size_t>(layer)];
+        if (entry.contains("tiles")) {
+            source = &entry["tiles"];
+        }
+    }
+    std::vector<int> cells(count, layer == kRegionsLayer ? 0 : data::kNoTile);
+    if (source != nullptr && source->is_array()) {
+        for (std::size_t i = 0; i < std::min(count, source->size()); ++i) {
+            if ((*source)[i].is_number_integer()) {
+                cells[i] = (*source)[i].get<int>();
+            }
+        }
+    }
+    return cells;
+}
+
+void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, int x, int y, int w, int h) {
+    const int width = intOr(map, "width", 0);
+    const int height = intOr(map, "height", 0);
+    JsonDocument* target = nullptr;
+    if (layer == kRegionsLayer) {
+        if (!map.contains("regions") || map["regions"].size() != cells.size()) {
+            // Место поля в файле задаёт запись карты (JsonStyle::Map) — после слоёв.
+            map["regions"] = numbers(std::vector<int>(cells.size(), 0));
+        }
+        target = &map["regions"];
+    } else {
+        target = &map["layers"][static_cast<std::size_t>(layer)]["tiles"];
+    }
+    if (target->size() != cells.size()) {
+        *target = numbers(cells);
+        return;
+    }
+    for (int cy = std::max(0, y); cy < std::min(height, y + h); ++cy) {
+        for (int cx = std::max(0, x); cx < std::min(width, x + w); ++cx) {
+            const std::size_t i = static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx);
+            (*target)[i] = cells[i];
+        }
+    }
+}
+
+std::string uniqueLayerName(const JsonDocument& map, const std::string& base) {
+    const auto exists = [&map](const std::string& name) {
+        if (!map.contains("layers")) {
+            return false;
+        }
+        for (const JsonDocument& layer : map["layers"]) {
+            if (layer.value("name", std::string()) == name) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!exists(base)) {
+        return base;
+    }
+    for (int n = 2;; ++n) {
+        const std::string name = base + " " + std::to_string(n);
+        if (!exists(name)) {
+            return name;
+        }
+    }
+}
+
+void addMapLayer(JsonDocument& map, const std::string& name) {
+    const auto count = static_cast<std::size_t>(std::max(0, intOr(map, "width", 0))) *
+                       static_cast<std::size_t>(std::max(0, intOr(map, "height", 0)));
+    JsonDocument layer = JsonDocument::object();
+    layer["name"] = name;
+    layer["tiles"] = numbers(std::vector<int>(count, data::kNoTile));
+    map["layers"].push_back(std::move(layer));
+}
+
+void removeMapLayer(JsonDocument& map, int layer) {
+    if (map.contains("layers") && layer >= 0 && static_cast<std::size_t>(layer) < map["layers"].size() &&
+        map["layers"].size() > 1) {
+        map["layers"].erase(static_cast<std::size_t>(layer));
+    }
+}
+
+void moveMapLayer(JsonDocument& map, int layer, int delta) {
+    if (!map.contains("layers")) {
+        return;
+    }
+    JsonDocument& layers = map["layers"];
+    const int target = layer + delta;
+    if (layer < 0 || target < 0 || static_cast<std::size_t>(layer) >= layers.size() ||
+        static_cast<std::size_t>(target) >= layers.size()) {
+        return;
+    }
+    std::swap(layers[static_cast<std::size_t>(layer)], layers[static_cast<std::size_t>(target)]);
+}
+
+std::string uniqueMapId(const JsonDocument& index) {
+    for (int n = 1;; ++n) {
+        char id[32];
+        std::snprintf(id, sizeof(id), "map%03d", n);
+        bool used = false;
+        if (index.contains("maps")) {
+            for (const JsonDocument& entry : index["maps"]) {
+                used = used || entry.value("id", std::string()) == id || entry.value("file", std::string()) == std::string(id) + ".json";
+            }
+        }
+        if (!used) {
+            return id;
+        }
+    }
+}
+
+void addMapEntry(JsonDocument& index, const std::string& id, const std::string& file, const std::string& parent) {
+    JsonDocument entry = JsonDocument::object();
+    entry["id"] = id;
+    entry["file"] = file;
+    if (!parent.empty()) {
+        entry["parent"] = parent;
+    }
+    index["maps"].push_back(std::move(entry));
+}
+
+std::string removeMapEntry(JsonDocument& index, const std::string& id) {
+    if (!index.contains("maps")) {
+        return {};
+    }
+    JsonDocument& maps = index["maps"];
+    const std::string parent = mapParent(index, id);
+    std::string file;
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        if (maps[i].value("id", std::string()) == id) {
+            file = maps[i].value("file", std::string());
+            maps.erase(i);
+            break;
+        }
+    }
+    for (JsonDocument& entry : maps) {
+        if (entry.value("parent", std::string()) == id) {
+            if (parent.empty()) {
+                entry.erase("parent");
+            } else {
+                entry["parent"] = parent;
+            }
+        }
+    }
+    return file;
+}
+
+std::string mapParent(const JsonDocument& index, const std::string& id) {
+    if (!index.contains("maps")) {
+        return {};
+    }
+    for (const JsonDocument& entry : index["maps"]) {
+        if (entry.value("id", std::string()) == id) {
+            return entry.value("parent", std::string());
+        }
+    }
+    return {};
+}
+
+bool setMapParent(JsonDocument& index, const std::string& id, const std::string& parent) {
+    // Новый родитель не должен быть самой картой или её потомком (счётчик — защита от цикла в файле).
+    std::size_t guard = index.contains("maps") ? index["maps"].size() + 1 : 1;
+    for (std::string current = parent; !current.empty() && guard > 0; current = mapParent(index, current), --guard) {
+        if (current == id) {
+            return false;
+        }
+    }
+    JsonDocument* entry = findEntry(index, id);
+    if (entry == nullptr) {
+        return false;
+    }
+    if (parent.empty()) {
+        entry->erase("parent");
+    } else {
+        (*entry)["parent"] = parent;
+    }
+    return true;
+}
+
+} // namespace rccfrg::editor
