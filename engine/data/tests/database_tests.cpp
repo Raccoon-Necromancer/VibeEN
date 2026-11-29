@@ -241,3 +241,196 @@ TEST_CASE("Имена переменных и переключателей") {
                                   "names.json");
     REQUIRE_FALSE(badId.ok());
 }
+
+namespace {
+
+constexpr std::string_view kSkills = R"({ "format": "rccfrg.skills", "version": 1, "skills": [
+  { "id": 1, "name": "str:skill.attack", "scope": "enemy", "hitType": "physical", "successRate": 95,
+    "damage": { "type": "hp-damage", "formula": "user.atk * 4 - target.def * 2", "critical": true } },
+  { "id": 2, "name": "str:skill.heal", "mpCost": 5, "scope": "ally", "occasion": "always",
+    "damage": { "type": "hp-recover", "formula": "user.mat * 2 + 20", "variance": 0 },
+    "effects": [ { "type": "recover-mp", "value": 1 } ], "message": "str:skill.heal.message" },
+  { "id": 3, "name": "str:skill.howl", "scope": "none" } ] })";
+
+constexpr std::string_view kEnemies = R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
+  { "id": 1, "name": "str:enemy.slime", "image": "assets/enemies/slime.png",
+    "params": { "maxHp": 40, "maxMp": 0, "attack": 12, "defense": 6, "magicAttack": 5,
+                "magicDefense": 5, "agility": 8, "luck": 5 },
+    "exp": 12, "gold": 8, "drops": [ { "item": 1, "chance": 50 }, { "equipment": 2 } ],
+    "actions": [ { "skill": 1, "weight": 5 }, { "skill": 3, "weight": 1 } ] } ] })";
+
+constexpr std::string_view kTroops = R"({ "format": "rccfrg.troops", "version": 1, "troops": [
+  { "id": 1, "name": "str:troop.slime", "members": [ { "enemy": 1 } ] },
+  { "id": 2, "members": [ { "enemy": 1 }, { "enemy": 1, "x": 0.2, "y": 0.5 } ] } ] })";
+
+Database battleDatabase() {
+    Database db = demoDatabase();
+    auto skills = parseSkills(bytes(kSkills), "skills.json");
+    auto enemies = parseEnemies(bytes(kEnemies), "enemies.json");
+    auto troops = parseTroops(bytes(kTroops), "troops.json");
+    REQUIRE_MESSAGE(skills.ok(), skills.error);
+    REQUIRE_MESSAGE(enemies.ok(), enemies.error);
+    REQUIRE_MESSAGE(troops.ok(), troops.error);
+    db.skills = *skills.value;
+    db.enemies = *enemies.value;
+    db.troops = *troops.value;
+    return db;
+}
+
+} // namespace
+
+TEST_CASE("Навыки, враги и группы врагов разбираются") {
+    const Database db = battleDatabase();
+    CHECK(validateDatabase(db).empty());
+
+    const SkillDef* attack = db.skill(1);
+    REQUIRE(attack != nullptr);
+    CHECK(attack->scope == SkillScope::Enemy);
+    CHECK(attack->hitType == HitType::Physical);
+    CHECK(attack->successRate == 95);
+    CHECK(attack->occasion == ItemOccasion::Battle);
+    CHECK(attack->damage.type == DamageType::HpDamage);
+    CHECK(attack->damage.formula == "user.atk * 4 - target.def * 2");
+    CHECK(attack->damage.variance == 20);
+    CHECK(attack->damage.critical);
+    CHECK(attack->targetsOpponents());
+    CHECK(attack->needsTarget());
+    const SkillDef* heal = db.skill(2);
+    CHECK(heal->mpCost == 5);
+    CHECK(heal->scope == SkillScope::Ally);
+    CHECK_FALSE(heal->targetsOpponents());
+    CHECK(heal->damage.variance == 0);
+    CHECK(heal->effects.size() == 1);
+    CHECK(heal->message == "str:skill.heal.message");
+    CHECK(db.skill(3)->damage.type == DamageType::None);
+    CHECK_FALSE(db.skill(3)->needsTarget());
+
+    const EnemyDef* slime = db.enemy(1);
+    REQUIRE(slime != nullptr);
+    CHECK(slime->param(Param::MaxHp) == 40);
+    CHECK(slime->param(Param::Agility) == 8);
+    CHECK(slime->level == 1);
+    CHECK(slime->exp == 12);
+    CHECK(slime->gold == 8);
+    REQUIRE(slime->drops.size() == 2);
+    CHECK(slime->drops[0].chance == 50);
+    CHECK(slime->drops[1].kind == ItemKind::Equipment);
+    CHECK(slime->drops[1].chance == 100);
+    CHECK(slime->actions.at(1).weight == 1);
+
+    const TroopDef* pair = db.troop(2);
+    REQUIRE(pair != nullptr);
+    CHECK(pair->members.at(0).x == doctest::Approx(0.25));
+    CHECK(pair->members.at(0).y == doctest::Approx(0.85));
+    CHECK(pair->members.at(1).x == doctest::Approx(0.2));
+    CHECK(pair->members.at(1).y == doctest::Approx(0.5));
+    CHECK(db.troop(1)->members.at(0).x == doctest::Approx(0.5));
+}
+
+TEST_CASE("Настройки боя в system.json") {
+    // Без "battle" — вид спереди, d20 и таблица имён по умолчанию.
+    const auto plain = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1 })"), "system.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->battle.view == BattleView::Front);
+    CHECK(plain.value->battle.turnOrder == TurnOrder::D20);
+    CHECK(plain.value->battle.attackSkill == 1);
+    REQUIRE(plain.value->battle.params.size() == 11);
+    CHECK(plain.value->battle.params[2].key == "atk");
+    CHECK(plain.value->battle.params[2].stat == FormulaStat::Attack);
+    CHECK(plain.value->battle.params.back().key == "level");
+
+    // Свои имена в формулах — редактор переименовывает ключи и меняет привязку.
+    const auto custom = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {
+        "view": "front", "turnOrder": "d20", "attackSkill": 3, "criticalRate": 10,
+        "background": "assets/battlebacks/meadow.png",
+        "params": [ { "key": "power", "stat": "attack", "name": "Сила" }, { "key": "lvl", "stat": "level" } ] } })"),
+                                    "system.json");
+    REQUIRE_MESSAGE(custom.ok(), custom.error);
+    CHECK(custom.value->battle.attackSkill == 3);
+    CHECK(custom.value->battle.criticalRate == 10);
+    CHECK(custom.value->battle.background == "assets/battlebacks/meadow.png");
+    REQUIRE(custom.value->battle.params.size() == 2);
+    CHECK(custom.value->battle.params[0].key == "power");
+    CHECK(custom.value->battle.params[0].name == "Сила");
+    CHECK(custom.value->battle.params[1].stat == FormulaStat::Level);
+    CHECK(formulaStatKey(FormulaStat::MagicDefense) == "magicDefense");
+    CHECK(formulaStatByKey("hp") == FormulaStat::Hp);
+
+    const auto errorOf = [](std::string_view battle) {
+        return parseSystem(bytes(std::string(R"({ "format": "rccfrg.system", "version": 1, "battle": )") +
+                                 std::string(battle) + " }"),
+                           "system.json")
+            .error;
+    };
+    CHECK(contains(errorOf(R"({ "view": "side" })"), "«battle.view»: ожидалось одно из: \"front\""));
+    CHECK(contains(errorOf(R"({ "turnOrder": "atb" })"), "«battle.turnOrder»"));
+    CHECK(contains(errorOf(R"({ "params": [ { "key": "1x", "stat": "attack" } ] })"), "«battle.params[0].key»"));
+    CHECK(contains(errorOf(R"({ "params": [ { "key": "a", "stat": "attack" }, { "key": "a", "stat": "luck" } ] })"),
+                   "«battle.params[1].key»: имя \"a\" уже есть"));
+    CHECK(contains(errorOf(R"({ "params": [ { "key": "a", "stat": "speed" } ] })"), "«battle.params[0].stat»"));
+    CHECK(contains(errorOf(R"({ "params": [ { "key": "a" } ] })"), "«battle.params[0].stat»: обязательное"));
+}
+
+TEST_CASE("Ошибки разбора и ссылок у навыков, врагов и групп") {
+    const auto skillError = [](std::string_view skill) {
+        return parseSkills(bytes(std::string(R"({ "format": "rccfrg.skills", "version": 1, "skills": [ )") +
+                                 std::string(skill) + " ] }"),
+                           "skills.json")
+            .error;
+    };
+    CHECK(contains(skillError(R"({ "id": 1, "name": "a", "scope": "everyone" })"), "«skills[0].scope»"));
+    CHECK(contains(skillError(R"({ "id": 1, "name": "a", "damage": { "type": "hp-damage" } })"),
+                   "«skills[0].damage.formula»: обязательное"));
+    CHECK(contains(skillError(R"({ "id": 1, "name": "a", "damage": { "formula": "1" } })"),
+                   "«skills[0].damage.type»"));
+    CHECK(contains(skillError(R"({ "id": 1, "name": "a", "successRate": 120 })"), "«skills[0].successRate»"));
+
+    const auto enemyError = [](std::string_view enemy) {
+        return parseEnemies(bytes(std::string(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [ )") +
+                                  std::string(enemy) + " ] }"),
+                            "enemies.json")
+            .error;
+    };
+    CHECK(contains(enemyError(R"({ "id": 1, "name": "a", "params": { "maxHp": 5 } })"),
+                   "«enemies[0].params.maxMp»: обязательное"));
+    CHECK(contains(enemyError(R"({ "id": 1, "name": "a", "params": { "speed": 5 } })"), "«enemies[0].params.speed»"));
+    CHECK(contains(enemyError(R"({ "id": 1, "name": "a", "params": { "maxHp": 0, "maxMp": 0, "attack": 0,
+        "defense": 0, "magicAttack": 0, "magicDefense": 0, "agility": 0, "luck": 0 } })"),
+                   "«enemies[0].params.maxHp»"));
+
+    const auto troopError = [](std::string_view troop) {
+        return parseTroops(bytes(std::string(R"({ "format": "rccfrg.troops", "version": 1, "troops": [ )") +
+                                 std::string(troop) + " ] }"),
+                           "troops.json")
+            .error;
+    };
+    CHECK(contains(troopError(R"({ "id": 1, "members": [] })"), "«troops[0].members»: в группе от 1 до 8"));
+    CHECK(contains(troopError(R"({ "id": 1, "members": [ { "enemy": 1, "x": 1.5 } ] })"),
+                   "«troops[0].members[0].x»: ожидалась доля"));
+
+    SUBCASE("навыка врага нет") {
+        Database db = battleDatabase();
+        db.enemies[0].actions[1].skill = 7;
+        CHECK(validateDatabase(db) == "enemies.json: поле «enemies[0].actions[1].skill»: навыка 7 нет в skills.json");
+    }
+    SUBCASE("добычи нет") {
+        Database db = battleDatabase();
+        db.enemies[0].drops[0].id = 9;
+        CHECK(validateDatabase(db) == "enemies.json: поле «enemies[0].drops[0].item»: предмета 9 нет в items.json");
+    }
+    SUBCASE("врага в группе нет") {
+        Database db = battleDatabase();
+        db.troops[1].members[1].enemy = 4;
+        CHECK(validateDatabase(db) == "troops.json: поле «troops[1].members[1].enemy»: врага 4 нет в enemies.json");
+    }
+    SUBCASE("навыка персонажа нет") {
+        Database db = battleDatabase();
+        db.actors[0].skills = {2, 8};
+        CHECK(validateDatabase(db) == "actors.json: поле «actors[0].skills[1]»: навыка 8 нет в skills.json");
+    }
+    SUBCASE("навыка атаки нет") {
+        Database db = battleDatabase();
+        db.system.battle.attackSkill = 5;
+        CHECK(contains(validateDatabase(db), "system.json: поле «battle.attackSkill»: навыка 5 нет в skills.json"));
+    }
+}

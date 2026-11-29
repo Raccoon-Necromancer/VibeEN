@@ -81,6 +81,7 @@ void EventInterpreter::stop() {
     m_waitFrames = 0;
     m_waitRoute.reset();
     m_waitScreen = false;
+    m_pendingBattle = nullptr;
 }
 
 void EventInterpreter::pushBranch(const data::CommandList& list) {
@@ -121,6 +122,16 @@ void EventInterpreter::update() {
             return;
         }
         m_waitScreen = false;
+        if (const data::BattleCommand* battle = std::exchange(m_pendingBattle, nullptr)) {
+            const std::optional<BattleOutcome> outcome = m_host != nullptr ? m_host->takeBattleOutcome() : std::nullopt;
+            if (outcome == BattleOutcome::Victory) {
+                pushBranch(battle->win);
+            } else if (outcome == BattleOutcome::Escape) {
+                pushBranch(battle->escape);
+            } else if (outcome == BattleOutcome::Defeat) {
+                pushBranch(battle->lose);
+            }
+        }
     }
 
     for (int executed = 0; executed < kMaxCommandsPerStep; ++executed) {
@@ -327,9 +338,17 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                     return false;
                 }
                 return true;
-            } else {
-                static_assert(std::is_same_v<T, data::SaveAccessCommand>);
+            } else if constexpr (std::is_same_v<T, data::SaveAccessCommand>) {
                 m_state.setSaveEnabled(cmd.enabled);
+                return true;
+            } else {
+                static_assert(std::is_same_v<T, data::BattleCommand>);
+                if (m_host != nullptr && m_host->openBattle(cmd)) {
+                    m_waitScreen = true;
+                    m_pendingBattle = &cmd;
+                    return false;
+                }
+                RCCFRG_LOG_WARN("event", "Событие %d: бой с группой %d пропущен — экранов нет", m_eventId, cmd.troop);
                 return true;
             }
         },

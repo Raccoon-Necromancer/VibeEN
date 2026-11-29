@@ -655,6 +655,33 @@ EventCommand parseSaveAccess(const Json& object, const std::string& path, ParseC
     return {SaveAccessCommand{asBool(field(object, "enabled", path), child(path, "enabled"))}};
 }
 
+EventCommand parseBattle(const Json& object, const std::string& path, ParseContext& context) {
+    BattleCommand command;
+    const std::string troopPath = child(path, "troop");
+    command.troop = asIntInRange(field(object, "troop", path), troopPath, 1, 9999);
+    if (context.database != nullptr && context.database->troop(command.troop) == nullptr) {
+        fail(troopPath, "группы врагов " + std::to_string(command.troop) + " нет в data/database/troops.json");
+    }
+    command.canEscape = boolField(object, "canEscape", path, true);
+    command.canLose = boolField(object, "canLose", path, false);
+    if (const Json* win = optionalField(object, "win")) {
+        command.win = parseCommands(*win, child(path, "win"), context);
+    }
+    if (const Json* escape = optionalField(object, "escape")) {
+        if (!command.canEscape) {
+            fail(child(path, "escape"), "ветвь побега без \"canEscape\": true никогда не выполнится");
+        }
+        command.escape = parseCommands(*escape, child(path, "escape"), context);
+    }
+    if (const Json* lose = optionalField(object, "lose")) {
+        if (!command.canLose) {
+            fail(child(path, "lose"), "ветвь поражения без \"canLose\": true никогда не выполнится");
+        }
+        command.lose = parseCommands(*lose, child(path, "lose"), context);
+    }
+    return {std::move(command)};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -670,7 +697,7 @@ constexpr CommandEntry kCommands[] = {
     {"change-items", parseChangeItems}, {"change-party", parseChangeParty}, {"change-exp", parseChangeExp},
     {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll}, {"shop", parseShop},
     {"open-menu", parseOpenMenu},       {"menu-access", parseMenuAccess},  {"save-menu", parseSaveMenu},
-    {"save-access", parseSaveAccess},
+    {"save-access", parseSaveAccess},   {"battle", parseBattle},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

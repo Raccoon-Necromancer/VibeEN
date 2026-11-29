@@ -326,12 +326,29 @@ struct SaveAccessCommand {
     bool enabled = true;
 };
 
+// { "cmd": "battle", "troop": 1, "canEscape": true, "canLose": false,
+//   "win": [ … ], "escape": [ … ], "lose": [ … ] }
+// Бой с группой врагов (troops.json); событие ждёт его конца и продолжает ветвью по исходу.
+// "canEscape" (по умолчанию true) — в бою есть команда «Побег»; "canLose" (по умолчанию false) —
+// поражение не заканчивает игру: выполняется ветвь "lose", партия остаётся с 1 HP. Без "canLose"
+// поражение открывает окно «Поражение» (последнее сохранение или титул). Ветви необязательны;
+// "escape" без "canEscape" и "lose" без "canLose" — ошибка разбора (они никогда не выполнятся).
+struct BattleCommand {
+    int troop = 0;
+    bool canEscape = true;
+    bool canLose = false;
+    CommandList win;
+    CommandList escape;
+    CommandList lose;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
                  BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
-                 ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand>
+                 ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand,
+                 BattleCommand>
         body;
 };
 

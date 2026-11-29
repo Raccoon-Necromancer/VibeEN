@@ -71,6 +71,49 @@ int priceField(const Json& object, const std::string& path) {
     return price == nullptr ? 0 : asIntInRange(*price, child(path, "price"), 0, kMaxPrice);
 }
 
+// Необязательное целое поле в диапазоне.
+int intRange(const Json& object, std::string_view key, const std::string& path, int min, int max, int fallback) {
+    const Json* value = optionalField(object, key);
+    return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
+}
+
+// Необязательный список ID записей: "skills": [1, 2].
+std::vector<int> idList(const Json& object, std::string_view key, const std::string& path) {
+    std::vector<int> ids;
+    const Json* list = optionalField(object, key);
+    if (list == nullptr) {
+        return ids;
+    }
+    const std::string listPath = child(path, key);
+    requireArray(*list, listPath);
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        ids.push_back(asIntInRange((*list)[i], element(listPath, i), 1, kMaxRecordId));
+    }
+    return ids;
+}
+
+// Строка из списка вариантов: имя → значение; иначе ошибка с перечнем.
+template <typename T, std::size_t N>
+T enumField(const Json& object, std::string_view key, const std::string& path,
+            const std::pair<std::string_view, T> (&names)[N], T fallback) {
+    const Json* value = optionalField(object, key);
+    if (value == nullptr) {
+        return fallback;
+    }
+    const std::string valuePath = child(path, key);
+    const std::string name = asString(*value, valuePath);
+    std::string known;
+    for (const auto& [text, result] : names) {
+        if (text == name) {
+            return result;
+        }
+        known += known.empty() ? "\"" : ", \"";
+        known += text;
+        known += '"';
+    }
+    fail(valuePath, "ожидалось одно из: " + known);
+}
+
 Curve parseCurve(const Json& value, const std::string& path) {
     requireObject(value, path);
     Curve curve;
@@ -156,6 +199,7 @@ ActorDef parseActor(const Json& object, const std::string& path) {
             def.equipment.emplace(slot, asIntInRange(value, child(equipmentPath, slot), 1, kMaxRecordId));
         }
     }
+    def.skills = idList(object, "skills", path);
     return def;
 }
 
@@ -261,6 +305,200 @@ EquipmentDef parseEquipmentRecord(const Json& object, const std::string& path) {
     return def;
 }
 
+constexpr std::pair<std::string_view, ItemOccasion> kOccasions[] = {
+    {"always", ItemOccasion::Always}, {"menu", ItemOccasion::Menu}, {"battle", ItemOccasion::Battle},
+    {"never", ItemOccasion::Never}};
+
+constexpr std::pair<std::string_view, SkillScope> kSkillScopes[] = {
+    {"enemy", SkillScope::Enemy}, {"all-enemies", SkillScope::AllEnemies}, {"ally", SkillScope::Ally},
+    {"all-allies", SkillScope::AllAllies}, {"user", SkillScope::User}, {"none", SkillScope::None}};
+
+constexpr std::pair<std::string_view, DamageType> kDamageTypes[] = {
+    {"none", DamageType::None},           {"hp-damage", DamageType::HpDamage}, {"hp-recover", DamageType::HpRecover},
+    {"mp-damage", DamageType::MpDamage}, {"mp-recover", DamageType::MpRecover}};
+
+constexpr std::pair<std::string_view, HitType> kHitTypes[] = {
+    {"certain", HitType::Certain}, {"physical", HitType::Physical}, {"magical", HitType::Magical}};
+
+constexpr std::pair<std::string_view, FormulaStat> kFormulaStats[] = {
+    {"maxHp", FormulaStat::MaxHp},
+    {"maxMp", FormulaStat::MaxMp},
+    {"attack", FormulaStat::Attack},
+    {"defense", FormulaStat::Defense},
+    {"magicAttack", FormulaStat::MagicAttack},
+    {"magicDefense", FormulaStat::MagicDefense},
+    {"agility", FormulaStat::Agility},
+    {"luck", FormulaStat::Luck},
+    {"hp", FormulaStat::Hp},
+    {"mp", FormulaStat::Mp},
+    {"level", FormulaStat::Level},
+};
+
+SkillDef parseSkill(const Json& object, const std::string& path) {
+    SkillDef def;
+    def.id = recordId(object, path);
+    def.name = asNonEmptyString(field(object, "name", path), child(path, "name"));
+    def.description = stringField(object, "description", path, {});
+    def.icon = iconField(object, path);
+    def.mpCost = intRange(object, "mpCost", path, 0, kMaxParamValue, 0);
+    def.scope = enumField(object, "scope", path, kSkillScopes, SkillScope::Enemy);
+    def.hitType = enumField(object, "hitType", path, kHitTypes, HitType::Certain);
+    def.successRate = intRange(object, "successRate", path, 0, 100, 100);
+    def.occasion = enumField(object, "occasion", path, kOccasions, ItemOccasion::Battle);
+    if (const Json* damage = optionalField(object, "damage")) {
+        const std::string damagePath = child(path, "damage");
+        requireObject(*damage, damagePath);
+        def.damage.type = enumField(*damage, "type", damagePath, kDamageTypes, DamageType::None);
+        if (def.damage.type == DamageType::None) {
+            fail(child(damagePath, "type"), "у урона нужен тип: \"hp-damage\", \"hp-recover\", \"mp-damage\" или "
+                                             "\"mp-recover\"");
+        }
+        def.damage.formula = asNonEmptyString(field(*damage, "formula", damagePath), child(damagePath, "formula"));
+        def.damage.variance = intRange(*damage, "variance", damagePath, 0, 100, 20);
+        def.damage.critical = boolField(*damage, "critical", damagePath, false);
+    }
+    if (const Json* effects = optionalField(object, "effects")) {
+        const std::string effectsPath = child(path, "effects");
+        requireArray(*effects, effectsPath);
+        for (std::size_t i = 0; i < effects->size(); ++i) {
+            def.effects.push_back(parseEffect((*effects)[i], element(effectsPath, i)));
+        }
+    }
+    def.message = stringField(object, "message", path, {});
+    return def;
+}
+
+EnemyDef parseEnemy(const Json& object, const std::string& path) {
+    EnemyDef def;
+    def.id = recordId(object, path);
+    def.name = asNonEmptyString(field(object, "name", path), child(path, "name"));
+    def.image = stringField(object, "image", path, {});
+    def.level = intRange(object, "level", path, 1, kMaxLevel, 1);
+    const std::string paramsPath = child(path, "params");
+    const Json& params = requireObject(field(object, "params", path), paramsPath);
+    for (const auto& [key, value] : params.items()) {
+        if (!paramByKey(key)) {
+            fail(child(paramsPath, key), "неизвестный параметр (есть: maxHp, maxMp, attack, defense, magicAttack, "
+                                         "magicDefense, agility, luck)");
+        }
+        (void)value;
+    }
+    for (const auto& [key, param] : kParamKeys) {
+        const int min = param == Param::MaxHp ? 1 : 0;
+        def.params[static_cast<std::size_t>(param)] =
+            asIntInRange(field(params, key, paramsPath), child(paramsPath, key), min, kMaxParamValue);
+    }
+    def.exp = intRange(object, "exp", path, 0, kMaxParamValue, 0);
+    def.gold = intRange(object, "gold", path, 0, kMaxGold, 0);
+    if (const Json* drops = optionalField(object, "drops")) {
+        const std::string dropsPath = child(path, "drops");
+        requireArray(*drops, dropsPath);
+        for (std::size_t i = 0; i < drops->size(); ++i) {
+            const std::string dropPath = element(dropsPath, i);
+            const Json& entry = requireObject((*drops)[i], dropPath);
+            const Json* item = optionalField(entry, "item");
+            const Json* equipment = optionalField(entry, "equipment");
+            if ((item == nullptr) == (equipment == nullptr)) {
+                fail(dropPath, "нужно одно из полей: \"item\" (ID предмета) или \"equipment\" (ID снаряжения)");
+            }
+            EnemyDrop drop;
+            drop.kind = item != nullptr ? ItemKind::Item : ItemKind::Equipment;
+            drop.id = asIntInRange(item != nullptr ? *item : *equipment,
+                                   child(dropPath, item != nullptr ? "item" : "equipment"), 1, kMaxRecordId);
+            drop.chance = intRange(entry, "chance", dropPath, 1, 100, 100);
+            def.drops.push_back(drop);
+        }
+    }
+    if (const Json* actions = optionalField(object, "actions")) {
+        const std::string actionsPath = child(path, "actions");
+        requireArray(*actions, actionsPath);
+        for (std::size_t i = 0; i < actions->size(); ++i) {
+            const std::string actionPath = element(actionsPath, i);
+            const Json& entry = requireObject((*actions)[i], actionPath);
+            EnemyAction action;
+            action.skill = asIntInRange(field(entry, "skill", actionPath), child(actionPath, "skill"), 1, kMaxRecordId);
+            action.weight = intRange(entry, "weight", actionPath, 1, 100, 5);
+            def.actions.push_back(action);
+        }
+    }
+    return def;
+}
+
+double fractionField(const Json& object, std::string_view key, const std::string& path, double fallback) {
+    const Json* value = optionalField(object, key);
+    if (value == nullptr) {
+        return fallback;
+    }
+    const std::string valuePath = child(path, key);
+    const double number = asNumber(*value, valuePath);
+    if (!(number >= 0.0 && number <= 1.0)) {
+        fail(valuePath, "ожидалась доля от 0 до 1");
+    }
+    return number;
+}
+
+TroopDef parseTroop(const Json& object, const std::string& path) {
+    TroopDef def;
+    def.id = recordId(object, path);
+    def.name = stringField(object, "name", path, {});
+    def.background = stringField(object, "background", path, {});
+    const std::string membersPath = child(path, "members");
+    const Json& members = requireArray(field(object, "members", path), membersPath);
+    if (members.empty() || members.size() > 8) {
+        fail(membersPath, "в группе от 1 до 8 врагов");
+    }
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        const std::string memberPath = element(membersPath, i);
+        const Json& entry = requireObject(members[i], memberPath);
+        TroopMember member;
+        member.enemy = asIntInRange(field(entry, "enemy", memberPath), child(memberPath, "enemy"), 1, kMaxRecordId);
+        // Без "x" враги стоят поровну по ширине.
+        member.x = fractionField(entry, "x", memberPath,
+                                 (static_cast<double>(i) + 0.5) / static_cast<double>(members.size()));
+        member.y = fractionField(entry, "y", memberPath, 0.85);
+        def.members.push_back(member);
+    }
+    return def;
+}
+
+BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
+    requireObject(object, path);
+    BattleSystemDef battle;
+    constexpr std::pair<std::string_view, BattleView> kViews[] = {{"front", BattleView::Front}};
+    constexpr std::pair<std::string_view, TurnOrder> kOrders[] = {{"d20", TurnOrder::D20}};
+    battle.view = enumField(object, "view", path, kViews, BattleView::Front);
+    battle.turnOrder = enumField(object, "turnOrder", path, kOrders, TurnOrder::D20);
+    battle.attackSkill = intRange(object, "attackSkill", path, 1, kMaxRecordId, 1);
+    battle.criticalRate = intRange(object, "criticalRate", path, 0, 100, 5);
+    battle.background = stringField(object, "background", path, {});
+    const Json* params = optionalField(object, "params");
+    if (params == nullptr) {
+        battle.params = defaultFormulaParams();
+        return battle;
+    }
+    const std::string paramsPath = child(path, "params");
+    requireArray(*params, paramsPath);
+    for (std::size_t i = 0; i < params->size(); ++i) {
+        const std::string entryPath = element(paramsPath, i);
+        const Json& entry = requireObject((*params)[i], entryPath);
+        FormulaParam param;
+        param.key = asNonEmptyString(field(entry, "key", entryPath), child(entryPath, "key"));
+        if (!validName(param.key)) {
+            fail(child(entryPath, "key"), "имя в формулах — латинские буквы, цифры и «_», не с цифры");
+        }
+        for (const FormulaParam& other : battle.params) {
+            if (other.key == param.key) {
+                fail(child(entryPath, "key"), "имя \"" + param.key + "\" уже есть в таблице");
+            }
+        }
+        (void)field(entry, "stat", entryPath); // обязательное
+        param.stat = enumField(entry, "stat", entryPath, kFormulaStats, FormulaStat::Attack);
+        param.name = stringField(entry, "name", entryPath, {});
+        battle.params.push_back(std::move(param));
+    }
+    return battle;
+}
+
 std::map<int, std::string> parseNameMap(const Json& document, std::string_view key) {
     std::map<int, std::string> names;
     const Json* object = optionalField(document, key);
@@ -302,6 +540,54 @@ const T* findRecord(const std::vector<T>& records, int id) noexcept {
 
 std::string issue(const std::string& source, const std::string& path, const std::string& what) {
     return source + ": поле «" + path + "»: " + what;
+}
+
+std::string validateBattle(const Database& db, const DatabaseSources& sources) {
+    for (std::size_t i = 0; i < db.actors.size(); ++i) {
+        const ActorDef& actor = db.actors[i];
+        for (std::size_t k = 0; k < actor.skills.size(); ++k) {
+            if (db.skill(actor.skills[k]) == nullptr) {
+                return issue(sources.actors, element(child(element("actors", i), "skills"), k),
+                             "навыка " + std::to_string(actor.skills[k]) + " нет в " + sources.skills);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < db.enemies.size(); ++i) {
+        const EnemyDef& enemy = db.enemies[i];
+        const std::string path = element("enemies", i);
+        for (std::size_t k = 0; k < enemy.actions.size(); ++k) {
+            if (db.skill(enemy.actions[k].skill) == nullptr) {
+                return issue(sources.enemies, child(element(child(path, "actions"), k), "skill"),
+                             "навыка " + std::to_string(enemy.actions[k].skill) + " нет в " + sources.skills);
+            }
+        }
+        for (std::size_t k = 0; k < enemy.drops.size(); ++k) {
+            const EnemyDrop& drop = enemy.drops[k];
+            const bool item = drop.kind == ItemKind::Item;
+            const bool exists = item ? db.item(drop.id) != nullptr : db.equipmentDef(drop.id) != nullptr;
+            if (!exists) {
+                return issue(sources.enemies, child(element(child(path, "drops"), k), item ? "item" : "equipment"),
+                             (item ? "предмета " : "снаряжения ") + std::to_string(drop.id) + " нет в " +
+                                 (item ? sources.items : sources.equipment));
+            }
+        }
+    }
+    for (std::size_t i = 0; i < db.troops.size(); ++i) {
+        const TroopDef& troop = db.troops[i];
+        for (std::size_t k = 0; k < troop.members.size(); ++k) {
+            if (db.enemy(troop.members[k].enemy) == nullptr) {
+                return issue(sources.troops, child(element(child(element("troops", i), "members"), k), "enemy"),
+                             "врага " + std::to_string(troop.members[k].enemy) + " нет в " + sources.enemies);
+            }
+        }
+    }
+    // Навык атаки нужен, как только есть с кем драться.
+    if (!db.troops.empty() && db.skill(db.system.battle.attackSkill) == nullptr) {
+        return issue(sources.system, "battle.attackSkill",
+                     "навыка " + std::to_string(db.system.battle.attackSkill) + " нет в " + sources.skills +
+                         " (команда «Атака» и действие врага по умолчанию)");
+    }
+    return {};
 }
 
 } // namespace
@@ -373,6 +659,50 @@ std::optional<int> NameTable::switchId(std::string_view name) const noexcept {
     return std::nullopt;
 }
 
+std::string_view formulaStatKey(FormulaStat stat) noexcept {
+    for (const auto& [key, value] : kFormulaStats) {
+        if (value == stat) {
+            return key;
+        }
+    }
+    return {};
+}
+
+std::optional<FormulaStat> formulaStatByKey(std::string_view key) noexcept {
+    for (const auto& [name, stat] : kFormulaStats) {
+        if (name == key) {
+            return stat;
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<FormulaParam> defaultFormulaParams() {
+    return {{"mhp", FormulaStat::MaxHp, "str:param.maxHp"},
+            {"mmp", FormulaStat::MaxMp, "str:param.maxMp"},
+            {"atk", FormulaStat::Attack, "str:param.attack"},
+            {"def", FormulaStat::Defense, "str:param.defense"},
+            {"mat", FormulaStat::MagicAttack, "str:param.magicAttack"},
+            {"mdf", FormulaStat::MagicDefense, "str:param.magicDefense"},
+            {"agi", FormulaStat::Agility, "str:param.agility"},
+            {"luk", FormulaStat::Luck, "str:param.luck"},
+            {"hp", FormulaStat::Hp, {}},
+            {"mp", FormulaStat::Mp, {}},
+            {"level", FormulaStat::Level, {}}};
+}
+
+const SkillDef* Database::skill(int id) const noexcept {
+    return findRecord(skills, id);
+}
+
+const EnemyDef* Database::enemy(int id) const noexcept {
+    return findRecord(enemies, id);
+}
+
+const TroopDef* Database::troop(int id) const noexcept {
+    return findRecord(troops, id);
+}
+
 const ActorDef* Database::actor(int id) const noexcept {
     return findRecord(actors, id);
 }
@@ -404,6 +734,18 @@ LoadResult<std::vector<ItemDef>> parseItems(std::span<const std::uint8_t> bytes,
 LoadResult<std::vector<EquipmentDef>> parseEquipment(std::span<const std::uint8_t> bytes,
                                                      std::string_view sourceName) {
     return parseRecords<EquipmentDef>(bytes, sourceName, "rccfrg.equipment", "equipment", parseEquipmentRecord);
+}
+
+LoadResult<std::vector<SkillDef>> parseSkills(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+    return parseRecords<SkillDef>(bytes, sourceName, "rccfrg.skills", "skills", parseSkill);
+}
+
+LoadResult<std::vector<EnemyDef>> parseEnemies(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+    return parseRecords<EnemyDef>(bytes, sourceName, "rccfrg.enemies", "enemies", parseEnemy);
+}
+
+LoadResult<std::vector<TroopDef>> parseTroops(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+    return parseRecords<TroopDef>(bytes, sourceName, "rccfrg.troops", "troops", parseTroop);
 }
 
 LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
@@ -454,6 +796,11 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
             if (const Json* size = optionalField(*icons, "size")) {
                 system.icons.size = asIntInRange(*size, "icons.size", 8, 512);
             }
+        }
+        if (const Json* battle = optionalField(document, "battle")) {
+            system.battle = parseBattleSystem(*battle, "battle");
+        } else {
+            system.battle.params = defaultFormulaParams();
         }
         return system;
     });
@@ -525,15 +872,17 @@ std::string validateDatabase(const Database& db, const DatabaseSources& sources)
             return issue(sources.system, path, "персонаж " + std::to_string(id) + " уже в партии");
         }
     }
-    return {};
+    return validateBattle(db, sources);
 }
 
 LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
     using Result = LoadResult<Database>;
     Database db;
+    db.system.battle.params = defaultFormulaParams(); // system.json может не быть
     DatabaseSources sources{paths.database("actors.json"), paths.database("classes.json"),
                             paths.database("items.json"), paths.database("equipment.json"),
-                            paths.database("system.json")};
+                            paths.database("system.json"),  paths.database("skills.json"),
+                            paths.database("enemies.json"), paths.database("troops.json")};
 
     // Раздел из файла, если файл есть. false — ошибка (в error).
     std::string error;
@@ -552,6 +901,9 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
     if (!section(sources.classes, parseClasses, db.classes) || !section(sources.actors, parseActors, db.actors) ||
         !section(sources.items, parseItems, db.items) ||
         !section(sources.equipment, parseEquipment, db.equipment) ||
+        !section(sources.skills, parseSkills, db.skills) ||
+        !section(sources.enemies, parseEnemies, db.enemies) ||
+        !section(sources.troops, parseTroops, db.troops) ||
         !section(sources.system, parseSystem, db.system) ||
         !section(paths.database("names.json"), parseNames, db.names)) {
         return Result::failure(std::move(error));

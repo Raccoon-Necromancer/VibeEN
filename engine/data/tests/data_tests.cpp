@@ -795,3 +795,46 @@ TEST_CASE("Команды партии: ошибки ссылок и имён") 
     CHECK(noDb(R"([ { "cmd": "change-items", "item": 9 } ])").ok());
     CHECK(contains(noDb(R"([ { "cmd": "set-switch", "id": "clock" } ])").error, "только с базой данных"));
 }
+
+TEST_CASE("Команда battle") {
+    Database db = partyDatabase();
+    db.troops.resize(1);
+    db.troops[0].id = 2;
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "battle", "troop": 2, "canLose": true,
+          "win": [ { "cmd": "self-switch", "id": "A", "value": true } ],
+          "escape": [ { "cmd": "comment", "text": "сбежали" } ],
+          "lose": [ { "cmd": "recover-all" }, { "cmd": "comment" } ] },
+        { "cmd": "battle", "troop": 2, "canEscape": false }
+      ] })")),
+                                 "m.json", &db);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events.at(0).pages.at(0).commands;
+    REQUIRE(c.size() == 2);
+    const auto& battle = std::get<BattleCommand>(c[0].body);
+    CHECK(battle.troop == 2);
+    CHECK(battle.canEscape);
+    CHECK(battle.canLose);
+    CHECK(battle.win.size() == 1);
+    CHECK(battle.escape.size() == 1);
+    CHECK(battle.lose.size() == 2);
+    const auto& plain = std::get<BattleCommand>(c[1].body);
+    CHECK_FALSE(plain.canEscape);
+    CHECK_FALSE(plain.canLose);
+    CHECK(plain.win.empty());
+
+    const auto errorOf = [&db](std::string_view commands) {
+        return parseMap(bytes(mapWithPage(std::string(R"({ "commands": )") + std::string(commands) + " }")), "m.json",
+                        &db)
+            .error;
+    };
+    CHECK(contains(errorOf(R"([ { "cmd": "battle" } ])"), "commands[0].troop»: обязательное"));
+    CHECK(contains(errorOf(R"([ { "cmd": "battle", "troop": 5 } ])"),
+                   "commands[0].troop»: группы врагов 5 нет в data/database/troops.json"));
+    CHECK(contains(errorOf(R"([ { "cmd": "battle", "troop": 2, "lose": [] } ])"),
+                   "commands[0].lose»: ветвь поражения без \"canLose\""));
+    CHECK(contains(errorOf(R"([ { "cmd": "battle", "troop": 2, "canEscape": false, "escape": [] } ])"),
+                   "commands[0].escape»: ветвь побега"));
+    CHECK(contains(errorOf(R"([ { "cmd": "battle", "troop": 2, "win": [ { "cmd": "nope" } ] } ])"),
+                   "commands[0].win[0].cmd»: неизвестная команда"));
+}

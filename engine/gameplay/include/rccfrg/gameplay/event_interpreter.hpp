@@ -7,6 +7,7 @@
 #include <rccfrg/gameplay/message.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,9 @@ namespace rccfrg::gameplay {
 
 // Активная страница события: последняя, условия которой выполнены; -1 — ни одной.
 [[nodiscard]] int activePage(const data::MapEventDef& event, const GameState& state, std::string_view mapId);
+
+// Чем закончился бой (команда "battle").
+enum class BattleOutcome : std::uint8_t { Victory, Escape, Defeat };
 
 // То, что команды событий делают за пределами интерпретатора: карта, движение, звук.
 // Реализует карта (MapScene); в тестах — заглушка.
@@ -40,6 +44,11 @@ public:
     virtual bool openShop(const data::ShopCommand& /*command*/) { return false; }
     virtual bool openMenu() { return false; }
     virtual bool openSaveMenu() { return false; }
+    // Бой (команда "battle") — экран поверх карты, событие ждёт его конца; false — экранов нет,
+    // команда пропускается. Исход боя забирают после закрытия экрана (nullopt — неизвестен:
+    // после поражения игра ушла на титул или загрузку).
+    virtual bool openBattle(const data::BattleCommand& /*command*/) { return false; }
+    [[nodiscard]] virtual std::optional<BattleOutcome> takeBattleOutcome() { return std::nullopt; }
     [[nodiscard]] virtual bool screenOpen() const { return false; }
 };
 
@@ -103,7 +112,8 @@ private:
     const data::ChoiceCommand* m_pendingChoice = nullptr; // выбор, ответа на который ждём
     int m_waitFrames = 0;
     std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
-    bool m_waitScreen = false;      // ждём, пока закроется магазин или меню
+    bool m_waitScreen = false;      // ждём, пока закроется магазин, меню или бой
+    const data::BattleCommand* m_pendingBattle = nullptr; // бой, исхода которого ждём
 };
 
 } // namespace rccfrg::gameplay
