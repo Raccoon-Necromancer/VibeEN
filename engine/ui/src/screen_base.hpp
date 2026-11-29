@@ -159,6 +159,11 @@ public:
     void drawGold(const UiPainter& painter, const render::RectF& rect) const;
     // Портрет, имя, класс, уровень, HP и MP в прямоугольнике (пиксели). compact — без портрета.
     void drawActor(const UiPainter& painter, int actorId, const render::RectF& rect, bool compact = false) const;
+    // Иконки состояний (номера в листе иконок) в ряд слева направо от (x, y) — пиксели; не больше max.
+    void drawStateIcons(const UiPainter& painter, const std::vector<int>& icons, float x, float y,
+                        float sizeLogical, int max = 4) const;
+    // Иконки состояний персонажа по приоритету (без иконки — пропускаются).
+    [[nodiscard]] std::vector<int> stateIcons(const gameplay::ActorState& actor) const;
     // Иконка и название в строке списка; enabled — обычным цветом, иначе приглушённо.
     void drawItemName(const UiPainter& painter, const ItemInfo& info, const render::RectF& rect, bool enabled) const;
     // Плотная подложка под окно поверх другой страницы (лп интерфейса): страница не просвечивает.

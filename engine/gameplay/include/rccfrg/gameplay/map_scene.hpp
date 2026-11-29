@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/random.hpp>
 #include <rccfrg/gameplay/event_interpreter.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -45,6 +46,8 @@ public:
                                                                      std::function<void(BattleOutcome)> /*onFinish*/) {
         return nullptr;
     }
+    // Окно «Поражение» вне боя: вся партия «Без сил» на карте (яд при slipDeathOnMap). nullptr — нет.
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createGameOver() { return nullptr; }
 };
 
 class MapScene;
@@ -211,6 +214,11 @@ private:
     [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
     // Выполнить общее событие, зарезервированное меню (эффект предмета).
     void startReservedCommon();
+    // Герой закончил шаг: яд и снятие состояний по шагам, случайная встреча.
+    void afterHeroStep();
+    // Случайная встреча (регионы и "encounters" карты, решение 4 M4b): true — бой начат.
+    bool checkEncounter();
+    void resetEncounter();
 
     // --- движение (map_movement.cpp) ---
     void updateMovement(bool eventBusy);
@@ -243,6 +251,7 @@ private:
     void drawDebugPanel(render::Renderer& renderer);
     void drawDebugButton(render::Renderer& renderer);
     void drawMenuButton(render::Renderer& renderer);
+    void drawFlash(render::Renderer& renderer);
     // Кнопки «≡» и «dbg» в физических пикселях области вывода.
     [[nodiscard]] render::RectF menuButtonRect(const render::Viewport& viewport) const;
     [[nodiscard]] render::RectF debugButtonRect(const render::Viewport& viewport) const;
@@ -292,6 +301,10 @@ private:
     // Палец или кнопка мыши нажаты во время события: до отпускания указатель не ведёт героя.
     bool m_pointerBlocked = false;
     std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)
+    core::Random m_encounterRandom;   // шаги до встречи и выбор группы — повторяемо
+    int m_encounterCount = -1;        // шагов до случайной встречи (-1 — ещё не брошено)
+    int m_flash = 0;                  // вспышка экрана от урона «каждый ход» (шагов осталось)
+    static constexpr int kFlashSteps = 24;
 
     // Вид с последней отрисовки: нужен, чтобы перевести координаты указателя в мир.
     bool m_haveView = false;

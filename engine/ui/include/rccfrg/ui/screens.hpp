@@ -47,6 +47,7 @@ struct ScreenEnv {
     std::vector<int>* reservedCommonEvents = nullptr;
     GameFlow* flow = nullptr; // nullptr — без сохранений, настроек и титула
     gameplay::FormulaEngine* formulas = nullptr; // формулы урона в бою; nullptr — урон 0
+    gameplay::MessageView* messages = nullptr;   // окно сообщений (боевые события); nullptr — без окна
 };
 
 // Стандартные экраны (docs/architecture/11-ui.md, 11.5) — сцены поверх карты.
@@ -73,6 +74,8 @@ struct ScreenEnv {
 // исход боя (не вызывается, если после поражения игрок ушёл на титул или в загрузку).
 [[nodiscard]] std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
                                                               std::function<void(gameplay::BattleOutcome)> onFinish);
+// Окно «Поражение» вне боя (вся партия «Без сил» на карте): последнее сохранение или титул.
+[[nodiscard]] std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env);
 // Титул: фон и музыка из проекта (titleScreen), название игры, Новая игра, Продолжить (самое
 // новое сохранение), Загрузить, Настройки, Выход.
 [[nodiscard]] std::unique_ptr<scene::Scene> createTitleScene(const ScreenEnv& env);
@@ -93,6 +96,7 @@ public:
         const data::BattleCommand& command, std::function<void(gameplay::BattleOutcome)> onFinish) override {
         return createBattleScene(m_env, command, std::move(onFinish));
     }
+    [[nodiscard]] std::unique_ptr<scene::Scene> createGameOver() override { return createGameOverScene(m_env); }
 
 private:
     ScreenEnv m_env;

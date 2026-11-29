@@ -6,6 +6,7 @@
 
 #include "screen_base.hpp"
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/gameplay/battle/battle.hpp>
 #include <rccfrg/input/input.hpp>
@@ -51,8 +52,7 @@ enum class Mode {
     Items,       // список предметов
     TargetEnemy, // цель среди врагов
     TargetAlly,  // цель среди партии
-    Rewards,     // окно наград
-    Defeat       // окно «Поражение»
+    Rewards      // окно наград
 };
 
 // Отложенная команда: что выбрано до выбора цели.
@@ -60,6 +60,93 @@ struct Pending {
     ActionKind kind = ActionKind::Attack;
     int id = 0;
     Mode back = Mode::Commands; // куда «отмена» из выбора цели
+};
+
+[[nodiscard]] bool hasSave(const ScreenScene& screen) {
+    return screen.env().flow != nullptr && screen.env().flow->saves().latest().has_value();
+}
+
+// Окно «Поражение» (решение 5 плана M4): «Последнее сохранение» — самое свежее по времени (ручное
+// или автосохранение; без сохранений пункт недоступен), «В главное меню» — титул. Поверх боя или
+// одно на экране (вся партия «Без сил» на карте).
+class DefeatPage final : public Page {
+public:
+    // noFlow — что делать без хода игры (проверки без окна): например, закрыть бой.
+    explicit DefeatPage(std::function<void(ScreenScene&)> noFlow) : m_noFlow(std::move(noFlow)) {
+        RCCFRG_LOG_INFO("battle", "Окно «Поражение»");
+    }
+
+    [[nodiscard]] bool overlay() const override { return true; }
+
+    void update(ScreenScene& screen) override {
+        layout(screen);
+        if (!m_started) {
+            m_started = true;
+            m_list.setIndex(hasSave(screen) ? 0 : 1);
+        }
+        const ListResult result = m_list.update(screen, true);
+        if (result.event != ListEvent::Ok) {
+            return;
+        }
+        GameFlow* flow = screen.env().flow;
+        if (m_list.index() == 0) {
+            const std::optional<int> latest = flow != nullptr ? flow->saves().latest() : std::nullopt;
+            if (!latest) {
+                screen.playError();
+                return;
+            }
+            screen.playOk();
+            RCCFRG_LOG_INFO("battle", "Поражение: загрузка последнего сохранения (слот %d)", *latest);
+            if (!flow->loadGame(*latest)) {
+                screen.playError();
+            }
+            return;
+        }
+        screen.playOk();
+        if (flow == nullptr) {
+            if (m_noFlow) {
+                m_noFlow(screen);
+            } else {
+                screen.close();
+            }
+            return;
+        }
+        RCCFRG_LOG_INFO("battle", "Поражение: в главное меню");
+        flow->toTitle();
+    }
+
+    void draw(const UiPainter& painter, ScreenScene& screen) override {
+        layout(screen);
+        screen.drawBacking(painter, m_title);
+        const RectF title = painter.toPixels(m_title);
+        painter.frame(title);
+        painter.textIn(screen.term("battle.defeatTitle", "Поражение"), title, kTitleFont,
+                       screen.ui().color("accent", colors::kAccent), render::TextAlign::Center);
+        screen.drawBacking(painter, m_list.rect());
+        const bool save = hasSave(screen);
+        const Color text = screen.ui().color("text", colors::kText);
+        m_list.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const bool enabled = index != 0 || save;
+            painter.textIn(index == 0 ? screen.term("battle.lastSave", "Последнее сохранение")
+                                      : screen.term("battle.toTitle", "В главное меню"),
+                           rect, kFont, enabled ? text : colors::kDisabled, render::TextAlign::Center);
+        });
+    }
+
+private:
+    void layout(const ScreenScene& screen) {
+        const float width = std::min(520.0f, screen.width() - kMargin * 2.0f);
+        m_title = {std::round((screen.width() - width) / 2.0f), std::round(screen.height() * 0.3f), width,
+                   screen.windowHeight(1)};
+        const int index = m_list.index();
+        m_list.layout(screen, {m_title.x, m_title.y + m_title.height + kGap, width, screen.windowHeight(2)}, 2);
+        m_list.setIndex(std::max(0, index));
+    }
+
+    std::function<void(ScreenScene&)> m_noFlow;
+    bool m_started = false;
+    RectF m_title;
+    ListWindow m_list;
 };
 
 class BattlePage final : public Page {
@@ -73,7 +160,8 @@ public:
                         return env.game.strings.has(key)
                                    ? env.game.text(std::string(data::kStringKeyPrefix) + std::string(key))
                                    : std::string(fallback);
-                    }) {
+                    },
+                    services(env)) {
         m_skills.list().setTapToConfirm(true); // первый тап — описание, второй — применить
         m_items.list().setTapToConfirm(true);
         m_manager.start();
@@ -113,9 +201,6 @@ public:
                 finish(screen, BattleOutcome::Victory);
             }
             break;
-        case Mode::Defeat:
-            updateDefeat(screen);
-            break;
         }
     }
 
@@ -132,12 +217,36 @@ public:
         if (m_mode == Mode::Rewards) {
             drawRewards(painter, screen);
         }
-        if (m_mode == Mode::Defeat) {
-            drawDefeat(painter, screen);
+        // Сообщения боевых событий — обычным окном сообщений поверх боя.
+        if (gameplay::MessageView* view = screen.env().messages;
+            view != nullptr && m_manager.eventRunning() && m_pending.empty() && m_wait == 0) {
+            view->draw(painter.renderer(), m_manager.messages(), 0.0);
         }
     }
 
 private:
+    // Что нужно боевым событиям: общие события проекта, звук и музыка.
+    static gameplay::battle::BattleServices services(const ScreenEnv& env) {
+        gameplay::battle::BattleServices result;
+        result.commonEvents = &env.game.commonEvents;
+        audio::AudioSystem* audio = env.ui.audio;
+        if (audio != nullptr) {
+            result.playSound = [audio, &env](const data::PlaySoundCommand& command) {
+                audio->playSound(env.game.paths.resolve(command.file), static_cast<float>(command.volume) / 100.0f,
+                                 static_cast<float>(command.pitch) / 100.0f);
+            };
+            result.playMusic = [audio, &env](const data::PlayMusicCommand& command) {
+                if (command.file.empty()) {
+                    audio->stopMusic(static_cast<float>(command.fadeFrames) / 60.0f);
+                } else {
+                    audio->playMusic(env.game.paths.resolve(command.file), static_cast<float>(command.volume) / 100.0f,
+                                     static_cast<float>(command.fadeFrames) / 60.0f);
+                }
+            };
+        }
+        return result;
+    }
+
     // Зерно боя: от игрового времени и числа боёв — повторяемо в проверках по шагам (--press).
     static std::uint32_t seedFor(const ScreenEnv& env) {
         const std::uint64_t frames = env.state.playFrames();
@@ -208,8 +317,21 @@ private:
             show(screen, event);
             return;
         }
+        if (m_manager.eventRunning()) {
+            // Боевое событие группы: окно сообщений поверх боя; бой ждёт.
+            if (gameplay::MessageView* view = screen.env().messages) {
+                view->update(m_manager.messages());
+            } else if (m_manager.messages().isOpen()) {
+                m_manager.messages().answer(m_manager.messages().request().hasChoices() ? 0 : -1);
+            }
+            m_manager.updateEvent();
+            collect();
+            return;
+        }
         if (m_manager.finished()) {
-            ended(screen);
+            if (!m_finishedDefeat) {
+                ended(screen);
+            }
             return;
         }
         if (m_manager.phase() == BattleManager::Phase::Input) {
@@ -233,9 +355,10 @@ private:
             if (m_command.canLose) {
                 finish(screen, BattleOutcome::Defeat);
             } else {
-                m_mode = Mode::Defeat;
-                m_defeat.setIndex(hasSave(screen) ? 0 : 1);
-                RCCFRG_LOG_INFO("battle", "Окно «Поражение»");
+                // Окно поверх боя; без хода игры (проверки без окна) — просто конец боя.
+                screen.pushPage(std::make_unique<DefeatPage>(
+                    [this](ScreenScene& owner) { finish(owner, BattleOutcome::Defeat); }));
+                m_finishedDefeat = true;
             }
             break;
         default:
@@ -353,7 +476,7 @@ private:
             screen.playOk();
             if (skill->needsTarget()) {
                 m_pendingAction = {ActionKind::Skill, id, Mode::Skills};
-                enterTarget(skill->targetsOpponents());
+                enterTarget(skill->targetsOpponents(), m_manager.revives(skill->effects));
             } else {
                 submit(screen, gameplay::battle::makeAction(ActionKind::Skill, id));
             }
@@ -369,17 +492,29 @@ private:
         screen.playOk();
         if (item->scope == data::ItemScope::Actor) {
             m_pendingAction = {ActionKind::Item, id, Mode::Items};
-            enterTarget(false);
+            enterTarget(false, m_manager.revives(item->effects));
         } else {
             submit(screen, gameplay::battle::makeAction(ActionKind::Item, id));
         }
     }
 
-    void enterTarget(bool enemies) {
+    // Цели выбора: живые враги или союзники; для поднимающих предметов и навыков — сначала выбывшие.
+    [[nodiscard]] std::vector<BattlerRef> targetList(bool enemies) const {
+        if (enemies || !m_targetDead) {
+            return m_manager.targets(actor(), enemies);
+        }
+        std::vector<BattlerRef> list = m_manager.targets(actor(), false, true);
+        const std::vector<BattlerRef> alive = m_manager.targets(actor(), false);
+        list.insert(list.end(), alive.begin(), alive.end());
+        return list;
+    }
+
+    void enterTarget(bool enemies, bool dead = false) {
         m_mode = enemies ? Mode::TargetEnemy : Mode::TargetAlly;
-        const std::vector<BattlerRef> targets = m_manager.targets(actor(), enemies);
+        m_targetDead = dead;
+        const std::vector<BattlerRef> targets = targetList(enemies);
         m_target = 0;
-        if (!enemies) {
+        if (!enemies && !dead) {
             // Свой ход — по умолчанию на себя.
             for (std::size_t i = 0; i < targets.size(); ++i) {
                 if (targets[i] == actor()) {
@@ -391,7 +526,7 @@ private:
 
     void updateTarget(ScreenScene& screen) {
         const bool enemies = m_mode == Mode::TargetEnemy;
-        const std::vector<BattlerRef> targets = m_manager.targets(actor(), enemies);
+        const std::vector<BattlerRef> targets = targetList(enemies);
         if (targets.empty()) {
             m_mode = m_pendingAction.back;
             return;
@@ -441,40 +576,6 @@ private:
         collect();
     }
 
-    // --- поражение ---
-
-    [[nodiscard]] static bool hasSave(const ScreenScene& screen) {
-        return screen.env().flow != nullptr && screen.env().flow->saves().latest().has_value();
-    }
-
-    void updateDefeat(ScreenScene& screen) {
-        const ListResult result = m_defeat.update(screen, true);
-        if (result.event != ListEvent::Ok) {
-            return;
-        }
-        GameFlow* flow = screen.env().flow;
-        if (m_defeat.index() == 0) {
-            const std::optional<int> latest = flow != nullptr ? flow->saves().latest() : std::nullopt;
-            if (!latest) {
-                screen.playError();
-                return;
-            }
-            screen.playOk();
-            RCCFRG_LOG_INFO("battle", "Поражение: загрузка последнего сохранения (слот %d)", *latest);
-            if (!flow->loadGame(*latest)) {
-                screen.playError();
-            }
-            return;
-        }
-        screen.playOk();
-        if (flow == nullptr) {
-            finish(screen, BattleOutcome::Defeat);
-            return;
-        }
-        RCCFRG_LOG_INFO("battle", "Поражение: в главное меню");
-        flow->toTitle();
-    }
-
     // --- раскладка (лп интерфейса) ---
 
     void layout(const ScreenScene& screen) {
@@ -504,15 +605,6 @@ private:
         const int itemIndex = m_items.index();
         m_items.layout(screen, listRect, static_cast<int>(m_manager.battleItems().size()), kRow, 2);
         m_items.setIndex(std::max(0, itemIndex));
-
-        const float boxWidth = std::min(520.0f, width);
-        const float defeatHeight = screen.windowHeight(2);
-        const int defeatIndex = m_defeat.index();
-        m_defeatTitle = {std::round((screen.width() - boxWidth) / 2.0f), std::round(screen.height() * 0.3f), boxWidth,
-                         screen.windowHeight(1)};
-        m_defeat.layout(screen,
-                        {m_defeatTitle.x, m_defeatTitle.y + m_defeatTitle.height + kGap, boxWidth, defeatHeight}, 2);
-        m_defeat.setIndex(std::max(0, defeatIndex));
 
         // Враги: середина по "x", низ по "y" поля; размер — от высоты экрана, но в поле.
         const data::TroopDef* troop = m_manager.troop();
@@ -578,6 +670,15 @@ private:
                     withOpacity({}, opacity * painter.opacity()));
             } else {
                 painter.fill(rect, withOpacity({0.4f, 0.7f, 0.5f, 0.8f}, opacity));
+            }
+            // Состояния врага — иконками над ним.
+            const std::vector<int> icons = m_manager.stateIcons(enemy.ref);
+            if (!icons.empty() && !gone) {
+                const float size = 26.0f;
+                const int shown = std::min(4, static_cast<int>(icons.size()));
+                const float width = painter.px(size + 2.0f) * static_cast<float>(shown);
+                screen.drawStateIcons(painter, icons, std::round(rect.x + (rect.width - width) / 2.0f),
+                                      rect.y - painter.px(size + 4.0f), size, shown);
             }
         }
     }
@@ -689,7 +790,7 @@ private:
         const Color accent = screen.ui().color("accent", colors::kAccent);
         const std::optional<BattlerRef> current = m_manager.current();
         const std::vector<BattlerRef> allyTargets =
-            m_mode == Mode::TargetAlly ? m_manager.targets(actor(), false) : std::vector<BattlerRef>{};
+            m_mode == Mode::TargetAlly ? targetList(false) : std::vector<BattlerRef>{};
         for (const Battler& member : m_manager.party()) {
             const RectF row = painter.toPixels(partyRow(screen, member.ref.index));
             const bool turn = current && *current == member.ref && m_mode != Mode::Playing;
@@ -710,8 +811,18 @@ private:
             const float inset = painter.px(10.0f);
             const float nameWidth = std::round(row.width * 0.3f);
             const RectF nameRect{row.x + inset, row.y, nameWidth - inset, row.height};
-            painter.textIn(member.name, nameRect, kFont,
-                           !member.alive() ? colors::kDisabled : (turn ? accent : text));
+            const float nameWidthPx = painter.textIn(member.name, nameRect, kFont,
+                                                     !member.alive() ? colors::kDisabled : (turn ? accent : text));
+            // Состояния — иконками после имени (сколько помещается до шкал).
+            const std::vector<int> icons = m_manager.stateIcons(member.ref);
+            if (!icons.empty()) {
+                const float size = 22.0f;
+                const float iconsX = nameRect.x + nameWidthPx + painter.px(6.0f);
+                const float room = row.x + nameWidth - iconsX;
+                const int fits = std::max(0, static_cast<int>(room / painter.px(size + 2.0f)));
+                screen.drawStateIcons(painter, icons, iconsX, std::round(row.y + (row.height - painter.px(size)) / 2.0f),
+                                      size, std::min(fits, 3));
+            }
             const float gap = painter.px(14.0f);
             const float gaugesX = row.x + nameWidth;
             const float gaugeWidth = (row.x + row.width - inset - gaugesX - gap) / 2.0f;
@@ -788,32 +899,15 @@ private:
         }
     }
 
-    void drawDefeat(const UiPainter& painter, ScreenScene& screen) {
-        // Поле боя темнеет.
-        painter.fill(painter.toPixels({0.0f, 0.0f, screen.width(), screen.height()}), {0.02f, 0.02f, 0.05f, 0.6f});
-        screen.drawBacking(painter, m_defeatTitle);
-        const RectF title = painter.toPixels(m_defeatTitle);
-        painter.frame(title);
-        painter.textIn(screen.term("battle.defeatTitle", "Поражение"), title, kTitleFont,
-                       screen.ui().color("accent", colors::kAccent), render::TextAlign::Center);
-        screen.drawBacking(painter, m_defeat.rect());
-        const bool save = hasSave(screen);
-        const Color text = screen.ui().color("text", colors::kText);
-        m_defeat.draw(painter, screen, true, [&](int index, const RectF& rect) {
-            const bool enabled = index != 0 || save;
-            painter.textIn(index == 0 ? screen.term("battle.lastSave", "Последнее сохранение")
-                                      : screen.term("battle.toTitle", "В главное меню"),
-                           rect, kFont, enabled ? text : colors::kDisabled, render::TextAlign::Center);
-        });
-    }
-
     data::BattleCommand m_command;
     std::function<void(BattleOutcome)> m_onFinish;
     BattleManager m_manager;
     Mode m_mode = Mode::Playing;
     Pending m_pendingAction;
     int m_target = 0;
+    bool m_targetDead = false; // цель — выбывший союзник (предмет или навык поднимает)
     bool m_finished = false;
+    bool m_finishedDefeat = false; // окно «Поражение» уже открыто
     std::uint64_t m_ticks = 0;
 
     std::deque<Event> m_pending;        // записи журнала, которые ещё не показаны
@@ -828,12 +922,10 @@ private:
     RectF m_logRect;
     RectF m_partyRect;
     RectF m_field;
-    RectF m_defeatTitle;
     std::vector<RectF> m_enemyRects;
     ListWindow m_commands;
     ListWindow m_skills;
     ListWindow m_items;
-    ListWindow m_defeat;
 };
 
 class BattleScene final : public ScreenScene {
@@ -878,8 +970,30 @@ private:
     int m_troop = 0;
 };
 
+// «Поражение» на карте: тёмный экран и окно выбора.
+class GameOverScene final : public ScreenScene {
+public:
+    explicit GameOverScene(const ScreenEnv& env) : ScreenScene(env) {
+        m_opaque = true;
+        m_closeOnMenu = false;
+        m_keepRoot = true;
+        pushPage(std::make_unique<DefeatPage>(nullptr));
+    }
+
+protected:
+    void drawBackground(render::Renderer& renderer, float /*opacity*/) override {
+        const render::Viewport& viewport = renderer.viewport();
+        renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+                          {0.05f, 0.03f, 0.05f, 1.0f});
+    }
+};
+
 } // namespace
 } // namespace detail
+
+std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env) {
+    return std::make_unique<detail::GameOverScene>(env);
+}
 
 std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
                                                 std::function<void(gameplay::BattleOutcome)> onFinish) {

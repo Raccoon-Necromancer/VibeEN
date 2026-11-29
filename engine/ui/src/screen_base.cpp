@@ -432,6 +432,16 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
             painter.textIn(this->text(classDef->name), row(0), kSmallFont, muted, render::TextAlign::Right);
         }
         painter.textIn(level, row(1), kSmallFont, text);
+        // Состояния — справа в строке уровня.
+        const std::vector<int> icons = stateIcons(*actor);
+        if (!icons.empty()) {
+            const float size = 22.0f;
+            const int shown = std::min(4, static_cast<int>(icons.size()));
+            const RectF r = row(1);
+            const float iconsWidth = painter.px(size + 2.0f) * static_cast<float>(shown);
+            drawStateIcons(painter, icons, r.x + r.width - iconsWidth, std::round(r.y + (r.height - painter.px(size)) / 2.0f),
+                           size, 4);
+        }
     }
     const int hpRow = compact ? 1 : 2;
 
@@ -447,6 +457,33 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
     };
     bar(hpRow, "HP", actor->hp, rules.maxHp(*actor), colors::kHpFrom, colors::kHpTo);
     bar(hpRow + 1, "MP", actor->mp, rules.maxMp(*actor), colors::kMpFrom, colors::kMpTo);
+}
+
+void ScreenScene::drawStateIcons(const UiPainter& painter, const std::vector<int>& icons, float x, float y,
+                                 float sizeLogical, int max) const {
+    if (ui().icons == nullptr) {
+        return;
+    }
+    const float step = painter.px(sizeLogical + 2.0f);
+    for (std::size_t i = 0; i < icons.size() && static_cast<int>(i) < max; ++i) {
+        painter.icon(icons[i], x + step * static_cast<float>(i), y, sizeLogical);
+    }
+}
+
+std::vector<int> ScreenScene::stateIcons(const gameplay::ActorState& actor) const {
+    std::vector<const data::StateDef*> states;
+    for (const gameplay::StateInstance& state : actor.states) {
+        if (const data::StateDef* def = db().state(state.id); def != nullptr && def->icon >= 0) {
+            states.push_back(def);
+        }
+    }
+    std::stable_sort(states.begin(), states.end(),
+                     [](const data::StateDef* a, const data::StateDef* b) { return a->priority > b->priority; });
+    std::vector<int> icons;
+    for (const data::StateDef* def : states) {
+        icons.push_back(def->icon);
+    }
+    return icons;
 }
 
 void ScreenScene::drawItemName(const UiPainter& painter, const ItemInfo& info, const RectF& rect, bool enabled) const {

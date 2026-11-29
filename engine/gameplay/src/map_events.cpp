@@ -1,6 +1,7 @@
 // События карты: страницы, триггеры, параллельные и общие события, перенос, звук.
 
 #include <rccfrg/gameplay/map_scene.hpp>
+#include <rccfrg/gameplay/party.hpp>
 
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
@@ -343,6 +344,89 @@ bool MapScene::openBattle(const data::BattleCommand& command) {
     m_screenOpen = true;
     scenes().push(std::move(battle));
     RCCFRG_LOG_INFO("map", "Бой с группой %d", command.troop);
+    return true;
+}
+
+void MapScene::afterHeroStep() {
+    const Party::MapStep step = Party(m_context.state, m_context.game.database).onMapStep();
+    if (step.slip) {
+        m_flash = kFlashSteps;
+    }
+    // Вся партия «Без сил» на карте (только при slipDeathOnMap) — поражение.
+    const auto& party = m_context.state.party();
+    const bool allDown = !party.empty() && std::all_of(party.begin(), party.end(), [this](int id) {
+        const ActorState* actor = m_context.state.actor(id);
+        return actor == nullptr || Party::knockedOut(*actor);
+    });
+    if (allDown) {
+        if (m_context.screens != nullptr) {
+            if (std::unique_ptr<scene::Scene> over = m_context.screens->createGameOver()) {
+                RCCFRG_LOG_INFO("map", "Вся партия без сил — поражение");
+                m_walk.reset();
+                scenes().push(std::move(over));
+                return;
+            }
+        }
+        return;
+    }
+    if (!m_interpreter.running() && !m_pendingTransfer && !m_transferring) {
+        (void)checkEncounter();
+    }
+}
+
+void MapScene::resetEncounter() {
+    const int steps = std::max(1, m_world->map().encounterSteps);
+    // Как в RPG Maker: сумма двух бросков — чаще около среднего.
+    m_encounterCount = m_encounterRandom.range(0, steps - 1) + m_encounterRandom.range(0, steps - 1) + 1;
+}
+
+bool MapScene::checkEncounter() {
+    const data::MapDef& map = m_world->map();
+    if (map.encounters.empty() || m_context.screens == nullptr) {
+        return false;
+    }
+    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+    const int region = map.regionAt(grid.x, grid.y);
+    // Группы, которые встречаются в этой клетке; шаги считаются только там, где встреча возможна.
+    std::vector<const data::EncounterDef*> candidates;
+    int total = 0;
+    for (const data::EncounterDef& encounter : map.encounters) {
+        const bool here = encounter.regions.empty() ||
+                          std::find(encounter.regions.begin(), encounter.regions.end(), region) != encounter.regions.end();
+        if (here) {
+            candidates.push_back(&encounter);
+            total += encounter.weight;
+        }
+    }
+    if (candidates.empty()) {
+        return false;
+    }
+    if (m_encounterCount < 0) {
+        resetEncounter();
+    }
+    if (--m_encounterCount > 0) {
+        return false;
+    }
+    resetEncounter();
+    int roll = m_encounterRandom.range(1, total);
+    const data::EncounterDef* chosen = candidates.back();
+    for (const data::EncounterDef* encounter : candidates) {
+        roll -= encounter->weight;
+        if (roll <= 0) {
+            chosen = encounter;
+            break;
+        }
+    }
+    data::BattleCommand command;
+    command.troop = chosen->troop;
+    command.canEscape = true;
+    std::unique_ptr<scene::Scene> battle = m_context.screens->createBattle(command, {});
+    if (!battle) {
+        return false;
+    }
+    RCCFRG_LOG_INFO("map", "Случайная встреча: группа %d (регион %d)", chosen->troop, region);
+    m_walk.reset();
+    scenes().push(std::move(battle));
     return true;
 }
 

@@ -123,6 +123,13 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         }
     }
 
+    // Зерно встреч — от ID карты и числа шагов (FNV-1a: одинаково на всех платформах).
+    std::uint32_t seed = 2166136261u;
+    for (const char c : sceneWorld.map().id) {
+        seed = (seed ^ static_cast<std::uint8_t>(c)) * 16777619u;
+    }
+    scene->m_encounterRandom = core::Random(seed ^ static_cast<std::uint32_t>(context.state.steps()));
+
     RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", sceneWorld.map().id.c_str(), sceneWorld.map().width,
                     sceneWorld.map().height, sceneWorld.map().events.size());
     return Result::success(std::move(scene));
@@ -267,6 +274,10 @@ void MapScene::update() {
     m_world->updateAnimations();
     if (playerWasMoving && !m_world->isMoving(m_player)) {
         m_context.state.addStep();
+        afterHeroStep();
+    }
+    if (m_flash > 0) {
+        --m_flash;
     }
 
     if (m_pendingTransfer) {
@@ -412,6 +423,18 @@ void MapScene::drawUi(render::Renderer& renderer, double alpha) {
     if (menuButtonVisible()) {
         drawMenuButton(renderer);
     }
+    drawFlash(renderer);
+}
+
+void MapScene::drawFlash(render::Renderer& renderer) {
+    if (m_flash <= 0) {
+        return;
+    }
+    // Урон «каждый ход» (яд): экран коротко вспыхивает красным.
+    const render::Viewport& viewport = renderer.viewport();
+    const float strength = static_cast<float>(m_flash) / static_cast<float>(kFlashSteps);
+    renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+                      {0.85f, 0.15f, 0.25f, 0.4f * strength});
 }
 
 void MapScene::drawWalkMarker(render::Renderer& renderer) {

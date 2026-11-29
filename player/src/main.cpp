@@ -460,22 +460,6 @@ int main(int argc, char** argv) {
         mapContext.showDebug = true;
     }
 
-    const ui::ScreenEnv screenEnv{.game = gameData,
-                                  .state = gameState,
-                                  .ui = uiContext,
-                                  .image = portrait,
-                                  .reservedCommonEvents = &mapContext.reservedCommonEvents,
-                                  .flow = &flow,
-                                  .formulas = &formulas};
-    std::unique_ptr<ui::Screens> screens;
-    if (text) {
-        screens = std::make_unique<ui::Screens>(screenEnv);
-        mapContext.screens = screens.get();
-        flow.setScreenEnv(screenEnv);
-    } else {
-        RCCFRG_LOG_WARN("player", "Без шрифта меню, магазина и титула нет");
-    }
-
     std::unique_ptr<ui::MessageWindow> messageWindow;
     if (text) {
         const ui::WindowSkin* skin = windowSkin ? &*windowSkin : nullptr;
@@ -489,6 +473,23 @@ int main(int argc, char** argv) {
         mapContext.messageView = messageWindow.get();
     } else {
         RCCFRG_LOG_WARN("player", "Без шрифта окна сообщений не показываются");
+    }
+
+    const ui::ScreenEnv screenEnv{.game = gameData,
+                                  .state = gameState,
+                                  .ui = uiContext,
+                                  .image = portrait,
+                                  .reservedCommonEvents = &mapContext.reservedCommonEvents,
+                                  .flow = &flow,
+                                  .formulas = &formulas,
+                                  .messages = messageWindow.get()};
+    std::unique_ptr<ui::Screens> screens;
+    if (text) {
+        screens = std::make_unique<ui::Screens>(screenEnv);
+        mapContext.screens = screens.get();
+        flow.setScreenEnv(screenEnv);
+    } else {
+        RCCFRG_LOG_WARN("player", "Без шрифта меню, магазина и титула нет");
     }
 
     // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot).
