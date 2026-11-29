@@ -26,6 +26,7 @@ inline constexpr float kFont = 24.0f;
 inline constexpr float kSmallFont = 20.0f;
 inline constexpr float kTitleFont = 28.0f;
 inline constexpr float kIcon = 32.0f;
+inline constexpr float kScrollColumn = 64.0f; // колонка кнопок ▲/▼ у прокручиваемого списка
 
 class ScreenScene;
 
@@ -62,9 +63,16 @@ public:
     void draw(const UiPainter& painter, ScreenScene& screen, bool active,
               const std::function<void(int, const render::RectF&)>& drawItem, bool showCursor = true) const;
 
+    // Список не помещается: справа кнопки ▲/▼ (листать страницами пальцем, если свайп неудобен).
+    [[nodiscard]] bool scrollable() const noexcept { return m_scrollable; }
+
 private:
+    [[nodiscard]] render::RectF upButton(const ScreenScene& screen) const;
+    [[nodiscard]] render::RectF downButton(const ScreenScene& screen) const;
+
     render::RectF m_rect;
     float m_rowHeight = kRow;
+    bool m_scrollable = false;
     SelectableList m_list;
 };
 
@@ -123,7 +131,8 @@ public:
     void playCursor() const { ui().play(ui().sounds.cursor); }
     void playOk() const { ui().play(ui().sounds.ok); }
     void playCancel() const { ui().play(ui().sounds.cancel); }
-    void playError() const { ui().play(!ui().sounds.error.empty() ? ui().sounds.error : ui().sounds.cancel); }
+    // «Нельзя»: звук ошибки (или отмены, если его нет) и строка в лог — по ней видно отказ в logcat.
+    void playError() const;
     void playBuy() const { ui().play(!ui().sounds.buy.empty() ? ui().sounds.buy : ui().sounds.ok); }
     void playUse() const { ui().play(!ui().sounds.use.empty() ? ui().sounds.use : ui().sounds.ok); }
     void playEquip() const { ui().play(!ui().sounds.equip.empty() ? ui().sounds.equip : ui().sounds.ok); }

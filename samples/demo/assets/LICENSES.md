@@ -21,10 +21,10 @@
 | `audio/sounds/cursor.ogg` | beep-03 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | моно, первые 0,2 с с затуханием, Ogg Vorbis |
 | `audio/sounds/cancel.ogg` | beep-01 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | моно, первые 0,22 с с затуханием, Ogg Vorbis |
 | `audio/sounds/ok.ogg` | 8bit Menu Select | Fupi | https://opengameart.org/content/8bit-menu-select | CC0 1.0 | моно, первые 0,3 с с затуханием, Ogg Vorbis |
-| `audio/sounds/buy.ogg` | item_coins_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, затухание с 0,3 с, Ogg Vorbis |
-| `audio/sounds/use.ogg` | item_gem_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, Ogg Vorbis |
-| `audio/sounds/equip.ogg` | metal_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, затухание с 0,33 с, Ogg Vorbis |
-| `audio/sounds/error.ogg` | beep-00 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | первые 0,1 с на тон ниже (×0,62), дважды с паузой — «нельзя», моно, Ogg Vorbis |
+| `audio/sounds/buy.ogg` | item_coins_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, затухание с 0,3 с, Ogg Vorbis |
+| `audio/sounds/use.ogg` | item_gem_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis |
+| `audio/sounds/equip.ogg` | metal_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, затухание с 0,33 с, Ogg Vorbis |
+| `audio/sounds/error.ogg` | beep-00 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | первые 0,09 с на октаву ниже и громче, дважды с паузой — «нельзя», моно, Ogg Vorbis |
 
 Перекодирование (ffmpeg и oggenc из vorbis-tools):
 
@@ -34,8 +34,8 @@ ffmpeg -i Loop_The_Old_Tower_Inn.wav -f wav - | oggenc -q 1 -o music/house.ogg -
 ffmpeg -i beep-03.wav -ac 1 -t 0.2 -af "afade=t=out:st=0.12:d=0.08" -f wav - | oggenc -q 3 -o sounds/cursor.ogg -
 ffmpeg -i beep-01.wav -ac 1 -t 0.22 -af "afade=t=out:st=0.14:d=0.08" -f wav - | oggenc -q 3 -o sounds/cancel.ogg -
 ffmpeg -i vgmenuselect_0.ogg -ac 1 -t 0.3 -af "afade=t=out:st=0.2:d=0.1" -f wav - | oggenc -q 3 -o sounds/ok.ogg -
-ffmpeg -i item_coins_01.ogg -ac 1 -af "afade=t=out:st=0.3:d=0.1" -f wav - | oggenc -q 3 -o sounds/buy.ogg -
-ffmpeg -i item_gem_01.ogg -ac 1 -f wav - | oggenc -q 3 -o sounds/use.ogg -
-ffmpeg -i metal_03.ogg -ac 1 -af "afade=t=out:st=0.33:d=0.09" -f wav - | oggenc -q 3 -o sounds/equip.ogg -
-ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.1,asetrate=44100*0.62,aresample=44100,afade=t=out:st=0.1:d=0.06,asplit[b][c];[c]adelay=170[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0" -f wav - | oggenc -q 3 -o sounds/error.ogg -
+ffmpeg -i item_coins_01.ogg -ac 1 -ar 44100 -af "afade=t=out:st=0.3:d=0.1" -f wav - | oggenc -q 3 -o sounds/buy.ogg -
+ffmpeg -i item_gem_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/use.ogg -
+ffmpeg -i metal_03.ogg -ac 1 -ar 44100 -af "afade=t=out:st=0.33:d=0.09" -f wav - | oggenc -q 3 -o sounds/equip.ogg -
+ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.09,asetrate=44100*0.5,aresample=44100,volume=1.6,afade=t=out:st=0.12:d=0.06,asplit[b][c];[c]adelay=200[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0,alimiter=limit=0.95" -f wav - | oggenc -q 3 -o sounds/error.ogg -
 ```

@@ -96,7 +96,8 @@ TEST_CASE("Ogg Vorbis демо-проекта декодируется") {
     };
     const Expected files[] = {
         {"/music/meadow.ogg", 60.0, 80.0}, {"/music/house.ogg", 40.0, 60.0}, {"/sounds/cursor.ogg", 0.1, 0.5},
-        {"/sounds/ok.ogg", 0.1, 0.5},      {"/sounds/cancel.ogg", 0.1, 0.5},
+        {"/sounds/ok.ogg", 0.1, 0.5},      {"/sounds/cancel.ogg", 0.1, 0.5},  {"/sounds/error.ogg", 0.1, 0.5},
+        {"/sounds/buy.ogg", 0.1, 0.6},     {"/sounds/use.ogg", 0.1, 0.5},     {"/sounds/equip.ogg", 0.1, 0.6},
     };
     for (const Expected& expected : files) {
         CAPTURE(expected.file);

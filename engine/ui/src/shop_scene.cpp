@@ -152,7 +152,9 @@ private:
 
 class ShopPage final : public Page {
 public:
-    explicit ShopPage(data::ShopCommand command) : m_command(std::move(command)) {}
+    explicit ShopPage(data::ShopCommand command) : m_command(std::move(command)) {
+        m_list.list().setTapToConfirm(true); // первый тап — описание и кому подойдёт, второй — количество
+    }
 
     void update(ScreenScene& screen) override {
         rebuild(screen);

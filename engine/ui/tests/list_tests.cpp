@@ -220,3 +220,96 @@ TEST_CASE("Список: наведение мышью — только когд
     CHECK(list.update(input, geometry()).moved);
     CHECK(list.index() == 3);
 }
+
+TEST_CASE("Список: двойной тап — первый выделяет, второй выбирает") {
+    Input input;
+    input.setWindowMetrics(1000, 1000, 1.0f);
+    SelectableList list;
+    list.setVisibleRows(5);
+    list.setCount(8);
+    list.setTapToConfirm(true);
+
+    // Курсор на первом пункте, но тап по нему без выделения — только выделение.
+    input.injectTap(200.0f, 60.0f);
+    input.beginStep();
+    ListResult result = list.update(input, geometry());
+    CHECK(result.tapped);
+    CHECK(result.event == ListEvent::None);
+    input.injectTap(200.0f, 60.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::Ok);
+
+    // Тап по другому пункту — выделение, повторный — выбор.
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    result = list.update(input, geometry());
+    CHECK(result.moved);
+    CHECK(result.event == ListEvent::None);
+    CHECK(list.index() == 2);
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    result = list.update(input, geometry());
+    CHECK(result.event == ListEvent::Ok);
+    CHECK(result.touch);
+    // Выделенный остаётся выделенным: ещё тап — снова Ok (вторая морковка тому же персонажу).
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::Ok);
+
+    // Список терял фокус — выделять заново.
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    list.update(input, geometry());
+    input.beginStep();
+    list.update(input, geometry(), false);
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::None);
+}
+
+TEST_CASE("Список: скрытый курсор показывают клавиша или тап") {
+    Input input;
+    input.setWindowMetrics(1000, 1000, 1.0f);
+    SelectableList list;
+    list.setVisibleRows(5);
+    list.setCount(3);
+    list.hideCursor();
+    CHECK(press(input, list, Action::Ok).event == ListEvent::None); // только показал курсор
+    CHECK_FALSE(list.cursorHidden());
+    CHECK(press(input, list, Action::Ok).event == ListEvent::Ok);
+
+    list.hideCursor();
+    input.injectTap(200.0f, 100.0f); // второй пункт
+    input.beginStep();
+    const ListResult result = list.update(input, geometry());
+    CHECK(result.event == ListEvent::Ok);
+    CHECK_FALSE(list.cursorHidden());
+    CHECK(list.index() == 1);
+}
+
+TEST_CASE("Список: прокрутку свайпом не отменяет повторная раскладка") {
+    Input input;
+    input.setWindowMetrics(1000, 1000, 1.0f);
+    SelectableList list;
+    list.setVisibleRows(5);
+    list.setCount(12);
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 200.0f, 230.0f));
+    input.beginStep();
+    list.update(input, geometry());
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 200.0f, 110.0f));
+    input.beginStep();
+    list.update(input, geometry());
+    // Экран раскладывает окно каждый кадр.
+    list.setVisibleRows(5);
+    list.setCount(12);
+    CHECK(list.topRow() == 3);
+    CHECK(list.index() == 0); // курсор остался на месте, он просто не виден
+
+    CHECK(list.scrollBy(5));
+    CHECK(list.topRow() == 7);
+    CHECK(list.index() == 7); // курсор подтянулся в видимую часть
+    CHECK_FALSE(list.scrollBy(1));
+    CHECK(list.scrollBy(-10));
+    CHECK(list.topRow() == 0);
+    CHECK(list.index() == 4);
+}

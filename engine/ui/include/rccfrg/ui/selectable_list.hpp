@@ -18,6 +18,7 @@ struct ListResult {
     bool moved = false;   // курсор сдвинулся (для звука курсора)
     bool scrolled = false;
     bool touch = false;   // Ok пришёл от тапа или щелчка мыши, а не от кнопки
+    bool tapped = false;  // в этом шаге тап по пункту (с Ok или только выделение)
 };
 
 // Где на экране пункты: область пунктов в координатах прохода UI (физические пиксели от угла
@@ -39,9 +40,21 @@ struct ListGeometry {
 // по пункту — Ok. Касание: тап по пункту — выбрать его и Ok, вертикальный свайп — прокрутка.
 class SelectableList {
 public:
+    // Число пунктов, колонки, видимые строки. Прокрутку они только зажимают в допустимые
+    // пределы и не возвращают к курсору — иначе свайп отменялся бы каждый кадр.
     void setCount(int count);
     void setColumns(int columns);
     void setVisibleRows(int rows);
+
+    // Двойной тап: первый тап по пункту выделяет его, второй по выделенному — Ok (предметы,
+    // снаряжение, товары: сначала видно описание и сравнение). Иначе тап — сразу Ok.
+    void setTapToConfirm(bool enabled) noexcept { m_tapToConfirm = enabled; }
+    // Спрятать курсор (список открыли пальцем, ничего ещё не выбрано). Клавиша или тап его покажут;
+    // пока он скрыт, клавиша «действие» только показывает его.
+    void hideCursor() noexcept { m_cursorHidden = true; }
+    [[nodiscard]] bool cursorHidden() const noexcept { return m_cursorHidden; }
+    // Прокрутить на rows строк (кнопки ▲/▼); курсор остаётся среди видимых строк. true — сдвинулось.
+    bool scrollBy(int rows);
 
     [[nodiscard]] int count() const noexcept { return m_count; }
     [[nodiscard]] int columns() const noexcept { return m_columns; }
@@ -83,6 +96,9 @@ private:
     int m_index = -1;
     int m_top = 0;
     std::optional<Touch> m_touch;
+    bool m_tapToConfirm = false;
+    bool m_cursorHidden = false;
+    int m_tapSelected = -1; // пункт, выделенный первым тапом (двойной тап)
     bool m_mouseKnown = false;
     float m_lastMouseX = -1.0f;
     float m_lastMouseY = -1.0f;

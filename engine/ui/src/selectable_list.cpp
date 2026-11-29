@@ -17,7 +17,6 @@ void SelectableList::setCount(int count) {
         m_index = std::clamp(m_index < 0 ? 0 : m_index, 0, m_count - 1);
     }
     m_top = std::clamp(m_top, 0, maxTopRow());
-    ensureVisible();
 }
 
 void SelectableList::setColumns(int columns) {
@@ -28,7 +27,21 @@ void SelectableList::setColumns(int columns) {
 void SelectableList::setVisibleRows(int rows) {
     m_visibleRows = std::max(1, rows);
     m_top = std::clamp(m_top, 0, maxTopRow());
-    ensureVisible();
+}
+
+bool SelectableList::scrollBy(int rows) {
+    const int top = m_top;
+    setTopRow(m_top + rows);
+    if (m_index >= 0) {
+        const int row = m_index / m_columns;
+        const int column = m_index % m_columns;
+        if (row < m_top) {
+            m_index = std::min(m_count - 1, m_top * m_columns + column);
+        } else if (row >= m_top + m_visibleRows) {
+            m_index = std::min(m_count - 1, (m_top + m_visibleRows - 1) * m_columns + column);
+        }
+    }
+    return m_top != top;
 }
 
 void SelectableList::setIndex(int index) {
@@ -113,6 +126,19 @@ ListResult SelectableList::update(const input::Input& in, const ListGeometry& ge
     ListResult result;
     if (!keys) {
         m_touch.reset();
+        m_tapSelected = -1; // вернулись к списку — выделять заново
+        return result;
+    }
+    // Скрытый курсор: первая клавиша направления или «действие» только показывает его.
+    if (m_cursorHidden && (in.isTriggered(Action::Up) || in.isTriggered(Action::Down) ||
+                           in.isTriggered(Action::Left) || in.isTriggered(Action::Right) ||
+                           in.isTriggered(Action::Ok))) {
+        m_cursorHidden = false;
+        ensureVisible();
+        result.moved = true;
+        if (in.isTriggered(Action::Cancel)) {
+            result.event = ListEvent::Cancel;
+        }
         return result;
     }
 
@@ -147,6 +173,9 @@ ListResult SelectableList::update(const input::Input& in, const ListGeometry& ge
             }
         }
         result.moved = m_index != before;
+        if (result.moved) {
+            m_tapSelected = -1;
+        }
     }
     if (in.isTriggered(Action::PageDown)) {
         result.event = ListEvent::PageDown;
@@ -200,6 +229,8 @@ ListResult SelectableList::update(const input::Input& in, const ListGeometry& ge
         m_lastMouseY = pointer.y;
         if (const std::optional<int> hovered = itemAt(geometry, x, y)) {
             result.moved = moveTo(*hovered) || result.moved;
+            m_tapSelected = *hovered; // для мыши наведение — это выделение: щелчок сразу выбирает
+            m_cursorHidden = false;
         }
     }
 
@@ -227,9 +258,17 @@ ListResult SelectableList::update(const input::Input& in, const ListGeometry& ge
         m_touch.reset();
         if (!touch.dragging && touch.item) {
             if (const std::optional<int> item = itemAt(geometry, x, y); item && *item == *touch.item) {
-                result.moved = moveTo(*item) || result.moved;
-                result.event = ListEvent::Ok;
-                result.touch = true;
+                const bool wasHidden = m_cursorHidden;
+                m_cursorHidden = false;
+                result.tapped = true;
+                result.moved = moveTo(*item) || result.moved || wasHidden;
+                if (m_tapToConfirm && m_tapSelected != *item) {
+                    m_tapSelected = *item; // первый тап — только выделить
+                } else {
+                    m_tapSelected = *item; // остаётся выделенным: следующий тап по нему — снова Ok
+                    result.event = ListEvent::Ok;
+                    result.touch = true;
+                }
             }
         }
     }

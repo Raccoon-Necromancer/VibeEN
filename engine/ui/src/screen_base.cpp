@@ -1,5 +1,6 @@
 #include "screen_base.hpp"
 
+#include <rccfrg/core/log.hpp>
 #include <rccfrg/input/input.hpp>
 
 #include <algorithm>
@@ -38,21 +39,58 @@ constexpr ParamTerm kParamTerms[] = {
 void ListWindow::layout(const ScreenScene& screen, const RectF& rect, int count, float rowHeight, int columns) {
     m_rect = rect;
     m_rowHeight = rowHeight;
+    m_scrollable = false;
     const RectF inner = content(screen);
+    const int visible = std::max(1, static_cast<int>(std::floor(inner.height / rowHeight + 0.001f)));
+    columns = std::max(1, columns);
+    m_scrollable = (count + columns - 1) / columns > visible;
     m_list.setColumns(columns);
-    m_list.setVisibleRows(std::max(1, static_cast<int>(std::floor(inner.height / rowHeight + 0.001f))));
+    m_list.setVisibleRows(visible);
     m_list.setCount(count);
 }
 
 RectF ListWindow::content(const ScreenScene& screen) const {
     const float padX = std::round(screen.ui().paddingX() / 2.0f);
     const float padY = screen.ui().paddingY();
-    return {m_rect.x + padX, m_rect.y + padY, m_rect.width - padX * 2.0f, m_rect.height - padY * 2.0f};
+    const float buttons = m_scrollable ? kScrollColumn : 0.0f;
+    return {m_rect.x + padX, m_rect.y + padY, m_rect.width - padX * 2.0f - buttons, m_rect.height - padY * 2.0f};
+}
+
+RectF ListWindow::upButton(const ScreenScene& screen) const {
+    const RectF inner = content(screen);
+    const float size = std::min(kScrollColumn - 8.0f, inner.height / 2.0f);
+    return {inner.x + inner.width + 8.0f, inner.y, size, size};
+}
+
+RectF ListWindow::downButton(const ScreenScene& screen) const {
+    const RectF inner = content(screen);
+    const float size = std::min(kScrollColumn - 8.0f, inner.height / 2.0f);
+    return {inner.x + inner.width + 8.0f, inner.y + inner.height - size, size, size};
 }
 
 ListResult ListWindow::update(ScreenScene& screen, bool active) {
+    if (active && m_scrollable) {
+        // Кнопки ▲/▼ листают на страницу.
+        const int page = std::max(1, m_list.visibleRows() - 1);
+        int scroll = 0;
+        if (screen.tapped(upButton(screen))) {
+            scroll = -page;
+        } else if (screen.tapped(downButton(screen))) {
+            scroll = page;
+        }
+        if (scroll != 0) {
+            m_list.cancelTouch();
+            ListResult result;
+            result.scrolled = m_list.scrollBy(scroll);
+            if (result.scrolled) {
+                screen.playCursor();
+            }
+            return result;
+        }
+    }
     const ListResult result = m_list.update(screen.input(), screen.geometry(content(screen), m_rowHeight), active);
-    if (result.moved) {
+    // Тап, который сразу выбирает пункт, звучит звуком действия, а не курсора.
+    if (result.moved && !(result.event == ListEvent::Ok && result.touch)) {
         screen.playCursor();
     }
     return result;
@@ -70,18 +108,25 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
         if (!item) {
             continue;
         }
-        if (showCursor && i == m_list.index()) {
+        if (showCursor && i == m_list.index() && !m_list.cursorHidden()) {
             painter.cursor(*item, screen.pulse(), !active);
         }
         drawItem(i, *item);
     }
-    const float centerX = frame.x + frame.width / 2.0f;
-    if (m_list.canScrollUp()) {
-        painter.arrow(centerX, frame.y + painter.px(9.0f), 14.0f, true);
+    if (!m_scrollable) {
+        return;
     }
-    if (m_list.canScrollDown()) {
-        painter.arrow(centerX, frame.y + frame.height - painter.px(9.0f), 14.0f, false);
-    }
+    // Кнопки ▲/▼: приглушённые, если дальше листать некуда.
+    const auto button = [&](const RectF& logical, bool up, bool enabled) {
+        const RectF rect = painter.toPixels(logical);
+        painter.fill(rect, {0.12f, 0.14f, 0.22f, enabled ? 0.9f : 0.4f});
+        painter.cursor(rect, 0.0f, true);
+        if (enabled) {
+            painter.arrow(rect.x + rect.width / 2.0f, rect.y + rect.height / 2.0f, 20.0f, up);
+        }
+    };
+    button(upButton(screen), true, m_list.canScrollUp());
+    button(downButton(screen), false, m_list.canScrollDown());
 }
 
 // --- ScreenScene ---
@@ -201,6 +246,11 @@ bool ScreenScene::tapped(const RectF& logical) const {
     const float x = pointer.x - m_outputX;
     const float y = pointer.y - m_outputY;
     return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+}
+
+void ScreenScene::playError() const {
+    RCCFRG_LOG_INFO("ui", "Нельзя: звук ошибки");
+    ui().play(!ui().sounds.error.empty() ? ui().sounds.error : ui().sounds.cancel);
 }
 
 float ScreenScene::pulse() const noexcept {
