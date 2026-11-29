@@ -7,6 +7,7 @@
 #include <miniaudio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -63,7 +64,7 @@ public:
 private:
     std::string m_music;
     float m_volumes[3] = {1.0f, 1.0f, 1.0f};
-    bool m_paused = false;
+    std::atomic<bool> m_paused{false};
 };
 
 class MiniaudioSystem final : public AudioSystem {
@@ -171,16 +172,16 @@ public:
     float volume(Bus bus) const override { return m_volumes[static_cast<int>(bus)]; }
 
     void pause() override {
-        if (!m_paused) {
-            m_paused = true;
+        if (!m_paused.exchange(true)) {
             ma_engine_stop(&m_engine);
+            RCCFRG_LOG_INFO("audio", "Звук на паузе");
         }
     }
 
     void resume() override {
-        if (m_paused) {
-            m_paused = false;
+        if (m_paused.exchange(false)) {
             ma_engine_start(&m_engine);
+            RCCFRG_LOG_INFO("audio", "Звук продолжен");
         }
     }
 
@@ -251,7 +252,8 @@ private:
     ma_sound_group m_soundGroup{};
     bool m_engineReady = false;
     bool m_groupsReady = false;
-    bool m_paused = false;
+    // pause() и resume() можно звать из наблюдателя событий SDL — не обязательно из главного потока.
+    std::atomic<bool> m_paused{false};
     float m_volumes[3] = {1.0f, 1.0f, 1.0f};
 
     std::map<std::string, Bytes, std::less<>> m_files;

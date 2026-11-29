@@ -57,6 +57,11 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-player --validation --simulate-background --show-debug \
             --seconds 4 --screenshot screenshot-${{ matrix.preset }}.png 2>&1 | tee player.log
           grep -q "Снимок кадра сохранён" player.log
+          # Звук замолкает до того, как главный поток «заблокирован» уходом в фон (как на Android).
+          if ! grep -q "Имитация фона: главный поток заблокирован, звук на паузе" player.log; then
+            echo "::error::При уходе в фон звук не встал на паузу вовремя"
+            exit 1
+          fi
           if grep -q "\[vulkan\]" player.log; then
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1

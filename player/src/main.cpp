@@ -18,7 +18,8 @@
 //   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
 //   --show-debug        сразу показать рамку безопасной области и панель отладки
 //   --no-audio          без звука (не открывать устройство вывода)
-//   --simulate-background  через 1 с «уйти в фон», через 1,5 с вернуться — проверка пути Android на десктопе
+//   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
+//                       и вернуться — проверка пути Android на десктопе
 
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/file.hpp>
@@ -190,6 +191,17 @@ const char* deviceName(input::Device device) {
     return "?";
 }
 
+// Наблюдатель событий SDL: пауза и продолжение звука при уходе в фон и возврате.
+bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
+    auto* audio = static_cast<audio::AudioSystem*>(userdata);
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        audio->pause();
+    } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        audio->resume();
+    }
+    return true;
+}
+
 // Путь к файлу проекта: из --project или стандартный в ресурсах плеера.
 std::string projectFile(const Options& options) {
     if (options.project.empty()) {
@@ -334,6 +346,12 @@ int main(int argc, char** argv) {
     bool lastFrame = false; // следующий отрисованный кадр — последний (--frames / --seconds)
     bool running = true;
     bool inBackground = false;
+    bool simulatedBackground = false;
+
+    // Звук при уходе в фон: наблюдатель событий вызывается в момент постановки события в очередь.
+    // На Android главный поток блокируется сразу после этого, и в цикле событий пауза пришла бы
+    // только после возврата — вместе с продолжением, а в фоне звук продолжал бы играть.
+    SDL_AddEventWatch(onAppLifecycle, audio.get());
 
     while (running) {
         SDL_Event event;
@@ -351,14 +369,12 @@ int main(int argc, char** argv) {
                 if (!inBackground) {
                     inBackground = true;
                     renderer->onSurfaceLost();
-                    audio->pause();
                 }
                 break;
             case SDL_EVENT_DID_ENTER_FOREGROUND:
                 if (inBackground) {
                     inBackground = false;
                     renderer->onSurfaceRestored();
-                    audio->resume();
                     clock.resetAccumulator();
                     lastTime = core::monotonicTime();
                 }
@@ -371,16 +387,20 @@ int main(int argc, char** argv) {
             break;
         }
 
-        if (options.simulateBackground) {
-            const double elapsed = std::chrono::duration<double>(core::monotonicTime() - startTime).count();
+        if (options.simulateBackground && !simulatedBackground &&
+            std::chrono::duration<double>(core::monotonicTime() - startTime).count() >= 1.0) {
+            // Как на Android: событие ухода в фон ставится в очередь, и главный поток сразу
+            // блокируется до возврата — до цикла событий оба события доходят только после него.
+            // Звук должен замолчать ещё до блокировки (его ставит на паузу наблюдатель событий).
+            simulatedBackground = true;
             SDL_Event fake{};
-            if (!inBackground && elapsed >= 1.0 && elapsed < 1.5) {
-                fake.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
-                SDL_PushEvent(&fake);
-            } else if (inBackground && elapsed >= 1.5) {
-                fake.type = SDL_EVENT_DID_ENTER_FOREGROUND;
-                SDL_PushEvent(&fake);
-            }
+            fake.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+            SDL_PushEvent(&fake);
+            RCCFRG_LOG_INFO("player", "Имитация фона: главный поток заблокирован, звук %s",
+                            audio->paused() ? "на паузе" : "ИГРАЕТ");
+            SDL_Delay(500);
+            fake.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+            SDL_PushEvent(&fake);
         }
 
         const core::PixelSize size = window->pixelSize();
@@ -475,6 +495,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    SDL_RemoveEventWatch(onAppLifecycle, audio.get());
     RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
     return 0;
 }

@@ -47,6 +47,9 @@ public:
     [[nodiscard]] virtual float volume(Bus bus) const = 0;
 
     // Приложение ушло в фон и вернулось (Android): звук замолкает и продолжается с того же места.
+    // Можно звать из наблюдателя событий SDL (SDL_AddEventWatch): на Android главный поток
+    // блокируется сразу после постановки события ухода в фон в очередь, и до цикла событий оно
+    // доходит только после возврата.
     virtual void pause() = 0;
     virtual void resume() = 0;
     [[nodiscard]] virtual bool paused() const = 0;
