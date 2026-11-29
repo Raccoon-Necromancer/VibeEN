@@ -6,6 +6,7 @@
 #include <rccfrg/gameplay/map_world.hpp>
 #include <rccfrg/gameplay/message.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
+#include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -14,6 +15,7 @@
 #include <rccfrg/scene/scene_manager.hpp>
 
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -34,7 +36,11 @@ public:
     virtual ~ScreenFactory() = default;
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createMenu() = 0;
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createShop(const data::ShopCommand& command) = 0;
+    // Экран сохранения (команда "save-menu"); nullptr — сохранений нет.
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createSaveMenu() { return nullptr; }
 };
+
+class MapScene;
 
 // Всё, что карта берёт у игры и что переживает переход между картами. Принадлежит плееру;
 // карта держит ссылку. text, messageView, audio, screens и uiMetrics могут быть nullptr.
@@ -52,6 +58,12 @@ struct MapContext {
     const render::UiMetrics* uiMetrics = nullptr; // масштаб UI и вырез камеры (кнопки на экране)
     // Общие события, которые нужно выполнить на карте (эффект предмета из меню), по очереди.
     std::vector<int> reservedCommonEvents;
+    // Текущая музыка — путь от корня проекта (для снимка); пусто — тишина.
+    std::string music;
+    // «Всегда бежать» (настройка): Shift и кнопка бега тогда переводят на шаг.
+    bool alwaysDash = false;
+    // Автосохранение после перехода на другую карту (её первый start()); пусто — нет.
+    std::function<void(const MapScene&)> autosave;
 
     bool showDebug = false;   // рамка безопасной области и панель отладки
     bool debugButton = false; // экранная кнопка «dbg» (отладочная сборка на телефоне, --debug-button)
@@ -88,6 +100,10 @@ public:
         int x = 0;
         int y = 0;
         Direction direction = Direction::Down;
+        // Загрузка сохранения: положения событий и музыка из снимка (остальное — в GameState).
+        const GameSnapshot* restore = nullptr;
+        // Карта открыта переходом: после входа — автосохранение (MapContext::autosave).
+        bool autosave = false;
     };
 
     // Ошибка загрузки — в тексте результата. context должен жить дольше сцены.
@@ -102,6 +118,13 @@ public:
     [[nodiscard]] scene::Entity player() const noexcept { return m_player; }
     // Для заголовка окна: название карты и клетка героя.
     [[nodiscard]] std::string statusText() const;
+    [[nodiscard]] const std::string& mapName() const noexcept { return m_mapName; }
+
+    // Снимок для сохранения: GameState, клетка героя, положения событий, музыка. Данные плагинов
+    // добавляет плеер.
+    [[nodiscard]] GameSnapshot snapshot() const;
+    // Можно ли сейчас делать снимок: нет события (кроме параллельных) и перехода.
+    [[nodiscard]] bool canSnapshot() const noexcept;
 
     [[nodiscard]] const MessageModel& messages() const noexcept { return m_messages; }
     // Идёт событие, которое останавливает героя (не параллельное).
@@ -174,6 +197,7 @@ private:
     void script(const data::ScriptCommand& command, int eventId) override;
     bool openShop(const data::ShopCommand& command) override;
     bool openMenu() override;
+    bool openSaveMenu() override;
     [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
     // Выполнить общее событие, зарезервированное меню (эффект предмета).
     void startReservedCommon();
@@ -247,6 +271,8 @@ private:
     bool m_entered = false;    // start() уже был: следующий — возврат из меню или магазина
     bool m_covered = false;    // сверху меню или магазин
     bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu)
+    bool m_autosaveOnEnter = false;
+    std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке
 
     std::optional<RouteRunner> m_playerRoute;
     std::optional<WalkTarget> m_walk;

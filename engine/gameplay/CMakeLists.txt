@@ -10,7 +10,11 @@ rccfrg_add_module(gameplay
         src/map_scene.cpp
         src/map_world.cpp
         src/party.cpp
+        src/save_game.cpp
     TESTS
         tests/event_tests.cpp
         tests/map_world_tests.cpp
-        tests/party_tests.cpp)
+        tests/party_tests.cpp
+        tests/save_tests.cpp)
+
+target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)

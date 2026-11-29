@@ -31,6 +31,9 @@ struct ActorState {
 // (уровни, параметры, кто может войти в партию) — в Party, здесь только значения.
 class GameState {
 public:
+    // Локальный переключатель: карта, событие, буква.
+    using SelfSwitchKey = std::tuple<std::string, int, char>;
+
     [[nodiscard]] bool switchValue(int id) const noexcept;
     void setSwitch(int id, bool value);
 
@@ -87,8 +90,19 @@ public:
     // активные страницы событий.
     [[nodiscard]] std::uint64_t revision() const noexcept { return m_revision; }
 
+    // Включённые локальные переключатели (для сохранений).
+    [[nodiscard]] const std::set<SelfSwitchKey, std::less<>>& selfSwitches() const noexcept { return m_selfSwitches; }
+
+    // Игровое время в логических шагах (1/60 с) и шаги героя. Не меняют revision(): страницы
+    // событий от них не зависят.
+    [[nodiscard]] std::uint64_t playFrames() const noexcept { return m_playFrames; }
+    void addPlayFrame() noexcept { ++m_playFrames; }
+    void setPlayFrames(std::uint64_t frames) noexcept { m_playFrames = frames; }
+    [[nodiscard]] std::uint64_t steps() const noexcept { return m_steps; }
+    void addStep() noexcept { ++m_steps; }
+    void setSteps(std::uint64_t steps) noexcept { m_steps = steps; }
+
 private:
-    using SelfSwitchKey = std::tuple<std::string, int, char>;
 
     std::map<int, bool> m_switches;
     std::map<int, int> m_variables;
@@ -100,6 +114,8 @@ private:
     std::map<int, ActorState> m_actors;
     bool m_menuEnabled = true;
     bool m_saveEnabled = true;
+    std::uint64_t m_playFrames = 0;
+    std::uint64_t m_steps = 0;
     std::uint64_t m_revision = 0;
 };
 

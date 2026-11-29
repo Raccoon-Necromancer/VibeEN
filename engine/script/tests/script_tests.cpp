@@ -148,3 +148,32 @@ TEST_CASE("Плагин читает золото, инвентарь и пар�
     )js"));
     CHECK(f.run("test.summary") == "42,2,true,1,1,2,4,60,130,26,1");
 }
+
+TEST_CASE("Хранилище плагина: по объекту на плагин, попадает в сохранение") {
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands, storage } from "rccfrg";
+        commands.register("test.count", () => {
+            const talks = (storage.get("talks") ?? 0) + 1;
+            storage.set("talks", talks);
+            storage.set("last", { map: "meadow", list: [1, 2] });
+            return String(talks);
+        });
+        commands.register("test.forget", () => storage.set("last", undefined));
+    )js"));
+    CHECK(f.run("test.count") == "1");
+    CHECK(f.run("test.count") == "2");
+    f.engine.runScript(R"js(rccfrg.storage.set("x", true))js", {"meadow", 0});
+    CHECK(f.engine.saveData() == R"({"script":{"x":true},"test":{"last":{"list":[1,2],"map":"meadow"},"talks":2}})");
+
+    (void)f.run("test.forget");
+    CHECK(f.engine.saveData() == R"({"script":{"x":true},"test":{"talks":2}})");
+
+    // Загрузка заменяет всё; новая игра — пустой объект.
+    f.engine.loadData(R"({"test":{"talks":10}})");
+    CHECK(f.run("test.count") == "11");
+    f.engine.loadData("{}");
+    CHECK(f.run("test.count") == "1");
+    f.engine.loadData("не JSON");
+    CHECK(f.engine.saveData() == "{}");
+}

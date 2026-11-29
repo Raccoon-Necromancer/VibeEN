@@ -35,6 +35,7 @@ struct PluginInfo {
 //   state.setVariable(5, state.getVariable(5) + 1);   // и getSwitch, setSwitch
 //   state.gold(); state.items(); state.equipment();     // золото, { ID: количество }
 //   state.party();                                      // [ { id, level, exp, hp, mp, equipment } ]
+//   storage.set("talks", 3); storage.get("talks");     // данные плагина, попадают в сохранение
 //
 // В коде команды "script" тот же API доступен как глобальный объект rccfrg.
 // Все плагины живут в одном контексте JS. Исключение пишется в лог со стеком и не роняет игру;
@@ -64,6 +65,8 @@ public:
     void runScript(const std::string& code, const gameplay::PluginCallContext& context) override;
     void onFrame(const gameplay::FrameInfo& frame) override;
     void onMapEnter(const std::string& mapId) override;
+    [[nodiscard]] std::string saveData() const override;
+    void loadData(const std::string& json) override;
 
     struct Impl;
 

@@ -5,5 +5,6 @@ rccfrg_add_module(script
         src/script_engine.cpp
     PRIVATE_LIBS
         rccfrg::quickjs
+        rccfrg::json
     TESTS
         tests/script_tests.cpp)

@@ -36,6 +36,10 @@ public:
 
     virtual void onFrame(const FrameInfo& frame) = 0;
     virtual void onMapEnter(const std::string& mapId) = 0;
+    // Данные плагинов для сохранения: JSON-объект «ID плагина → его объект» (rccfrg.storage).
+    [[nodiscard]] virtual std::string saveData() const { return "{}"; }
+    // Загрузка сохранения или новая игра ("{}"): заменить данные плагинов.
+    virtual void loadData(const std::string& /*json*/) {}
 };
 
 } // namespace rccfrg::gameplay

@@ -194,7 +194,9 @@ void MapScene::performTransfer() {
         return;
     }
 
-    auto next = create(m_context, {command.map, command.x, command.y, facing});
+    Start start{command.map, command.x, command.y, facing};
+    start.autosave = true;
+    auto next = create(m_context, start);
     if (!next) {
         RCCFRG_LOG_ERROR("event", "Перенос на карту \"%s\" не удался: %s", command.map.c_str(), next.error.c_str());
         return;
@@ -250,6 +252,7 @@ void MapScene::playMusic(const data::PlayMusicCommand& command) {
         return;
     }
     const float fade = static_cast<float>(command.fadeFrames) / 60.0f;
+    m_context.music = command.file;
     if (command.file.empty()) {
         m_context.audio->stopMusic(fade);
     } else {
@@ -308,6 +311,20 @@ bool MapScene::openMenu() {
     m_screenOpen = true;
     scenes().push(std::move(menu));
     RCCFRG_LOG_INFO("map", "Открыто меню");
+    return true;
+}
+
+bool MapScene::openSaveMenu() {
+    if (m_context.screens == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда save-menu: экранов нет — пропущена");
+        return false;
+    }
+    std::unique_ptr<scene::Scene> screen = m_context.screens->createSaveMenu();
+    if (!screen) {
+        return false;
+    }
+    m_screenOpen = true;
+    scenes().push(std::move(screen));
     return true;
 }
 

@@ -98,6 +98,17 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
     sceneWorld.registry().emplace<PlayerTag>(scene->m_player);
     scene->refreshPages(true);
+    scene->m_autosaveOnEnter = start.autosave;
+    if (start.restore != nullptr) {
+        // Загрузка: события стоят там, где были при сохранении.
+        for (const SavedEvent& saved : start.restore->events) {
+            const scene::Entity entity = scene->eventEntity(saved.id);
+            if (entity != scene::kNoEntity && sceneWorld.map().contains(saved.x, saved.y)) {
+                sceneWorld.teleport(entity, saved.x, saved.y, saved.direction);
+            }
+        }
+        scene->m_restoredMusic = start.restore->music;
+    }
     scene->buildTileLayers(resources.renderer());
 
     // Параллельные общие события живут вместе с картой.
@@ -134,11 +145,46 @@ void MapScene::start() {
     if (m_context.plugins != nullptr) {
         m_context.plugins->onMapEnter(m_world->map().id);
     }
-    // Музыка карты: если у карты её нет, продолжает играть прежняя.
-    const std::string& music = m_world->map().music;
-    if (!music.empty() && m_context.audio != nullptr) {
-        m_context.audio->playMusic(m_context.game.paths.resolve(music));
+    // Музыка карты: если у карты её нет, продолжает играть прежняя. После загрузки — та, что
+    // играла при сохранении.
+    const std::string music = m_restoredMusic.value_or(m_world->map().music);
+    if (m_restoredMusic || !music.empty()) {
+        m_context.music = music;
+        if (m_context.audio != nullptr) {
+            if (music.empty()) {
+                m_context.audio->stopMusic(1.0f);
+            } else {
+                m_context.audio->playMusic(m_context.game.paths.resolve(music));
+            }
+        }
     }
+    if (m_autosaveOnEnter && m_context.autosave) {
+        m_context.autosave(*this);
+    }
+}
+
+GameSnapshot MapScene::snapshot() const {
+    GameSnapshot snapshot;
+    snapshot.state = m_context.state;
+    const auto& registry = m_world->registry();
+    const auto& hero = registry.get<scene::GridPosition>(m_player);
+    snapshot.mapId = m_world->map().id;
+    snapshot.x = hero.x;
+    snapshot.y = hero.y;
+    snapshot.direction = hero.direction;
+    const data::MapDef& map = m_world->map();
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const auto& grid = registry.get<scene::GridPosition>(m_events[i].entity);
+        // Направление до разговора, а не «лицом к герою».
+        const Direction direction = m_events[i].prelockDirection.value_or(grid.direction);
+        snapshot.events.push_back({map.events[i].id, grid.x, grid.y, direction});
+    }
+    snapshot.music = m_context.music;
+    return snapshot;
+}
+
+bool MapScene::canSnapshot() const noexcept {
+    return !m_interpreter.running() && !m_pendingTransfer && !m_transferring;
 }
 
 void MapScene::stop() {
@@ -183,6 +229,7 @@ void MapScene::update() {
     }
 
     ++m_context.frame;
+    m_context.state.addPlayFrame();
     if (m_context.plugins != nullptr) {
         const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
         m_context.plugins->onFrame({m_context.frame, m_world->map().id, grid.x, grid.y});
@@ -218,6 +265,9 @@ void MapScene::update() {
         controlPlayer(playerWasMoving && !m_world->isMoving(m_player));
     }
     m_world->updateAnimations();
+    if (playerWasMoving && !m_world->isMoving(m_player)) {
+        m_context.state.addStep();
+    }
 
     if (m_pendingTransfer) {
         performTransfer();

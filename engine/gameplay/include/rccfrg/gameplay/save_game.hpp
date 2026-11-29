@@ -1,0 +1,95 @@
+#pragma once
+
+#include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/load_result.hpp>
+#include <rccfrg/gameplay/game_state.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace rccfrg::gameplay {
+
+using data::Direction;
+
+// Положение события карты в снимке.
+struct SavedEvent {
+    int id = 0;
+    int x = 0;
+    int y = 0;
+    Direction direction = Direction::Down;
+
+    friend bool operator==(const SavedEvent&, const SavedEvent&) = default;
+};
+
+// Снимок игры (docs/architecture/12-data.md, 12.5): всё, что нужно, чтобы продолжить с того же
+// места. Идущее событие не сохраняется: снимок делается вне событий (кроме параллельных), а
+// сохранение командой "save-menu" после загрузки продолжается без остатка события.
+struct GameSnapshot {
+    GameState state;
+    std::string mapId;
+    int x = 0;
+    int y = 0;
+    Direction direction = Direction::Down;
+    std::vector<SavedEvent> events; // события текущей карты
+    std::string music;              // путь от корня проекта; пусто — тишина
+    std::string pluginData = "{}";  // JSON: ID плагина → его объект (rccfrg.storage)
+};
+
+// Заголовок слота: то, что показывает список сохранений, не распаковывая тело.
+struct SaveHeader {
+    std::string mapName;           // название карты, как его видел игрок
+    std::uint64_t playFrames = 0;  // игровое время в шагах (60 в секунду)
+    std::vector<int> party;        // ID персонажей по порядку
+    std::vector<int> levels;       // их уровни
+    std::int64_t savedAt = 0;      // время записи, секунды с 1970 года (UTC)
+};
+
+// Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры».
+inline constexpr int kSnapshotVersion = 1;
+
+[[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);
+
+// Файл сохранения целиком (контейнер data/save_file.hpp). Пустой — ошибка (в логе).
+[[nodiscard]] std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapshot& snapshot);
+
+struct LoadedSave {
+    SaveHeader header;
+    GameSnapshot snapshot;
+};
+[[nodiscard]] data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+[[nodiscard]] data::LoadResult<SaveHeader> decodeSaveHeader(std::span<const std::uint8_t> bytes,
+                                                            std::string_view sourceName);
+
+// Слоты сохранений в папке: 0 — автосохранение (auto.rccsave), 1…slots — slot01.rccsave…
+// Запись атомарная, с резервной копией .bak; если основной файл повреждён, читается копия.
+class SaveStore {
+public:
+    static constexpr int kAutosave = 0;
+
+    SaveStore(std::string directory, int slots);
+
+    [[nodiscard]] const std::string& directory() const noexcept { return m_directory; }
+    [[nodiscard]] int slots() const noexcept { return m_slots; }
+    [[nodiscard]] std::string path(int slot) const;
+    [[nodiscard]] bool exists(int slot) const;
+
+    bool write(int slot, std::span<const std::uint8_t> bytes);
+    bool write(int slot, const SaveHeader& header, const GameSnapshot& snapshot);
+    [[nodiscard]] data::LoadResult<LoadedSave> read(int slot) const;
+    // Заголовок слота; nullopt — пусто или файл не читается (причина в логе).
+    [[nodiscard]] std::optional<SaveHeader> header(int slot) const;
+    // Самое новое сохранение по времени записи файла (для «Продолжить»).
+    [[nodiscard]] std::optional<int> latest() const;
+
+private:
+    std::string m_directory; // с '/' на конце
+    int m_slots;
+};
+
+// Время игры «Ч:ММ:СС».
+[[nodiscard]] std::string formatPlayTime(std::uint64_t frames);
+
+} // namespace rccfrg::gameplay

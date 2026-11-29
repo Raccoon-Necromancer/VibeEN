@@ -250,7 +250,7 @@ void MapScene::controlPlayer(bool finishedStep) {
 
     if (const std::optional<StepIntent> intent = keyboardIntent()) {
         m_walk.reset(); // клавиши и стик отменяют путь по тапу
-        if (!m_world->tryStep(m_player, *intent, input.isPressed(input::Action::Dash))) {
+        if (!m_world->tryStep(m_player, *intent, input.isPressed(input::Action::Dash) != m_context.alwaysDash)) {
             // Упёрся в жителя с триггером «касание».
             const auto& turned = m_world->registry().get<scene::GridPosition>(m_player);
             if (const auto index = findEvent(physics::neighbor(here, turned.direction), true,
@@ -333,7 +333,7 @@ void MapScene::followWalkTarget() {
         return;
     }
     const Direction direction = m_walk->steps.front();
-    if (m_world->tryStep(m_player, direction, m_context.input.isPressed(input::Action::Dash))) {
+    if (m_world->tryStep(m_player, direction, m_context.input.isPressed(input::Action::Dash) != m_context.alwaysDash)) {
         m_walk->steps.pop_front();
         return;
     }

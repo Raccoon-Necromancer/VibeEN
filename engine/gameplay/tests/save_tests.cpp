@@ -1,0 +1,146 @@
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/gameplay/save_game.hpp>
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <ostream>
+#include <string>
+
+using namespace rccfrg;
+using namespace rccfrg::gameplay;
+
+namespace {
+
+GameSnapshot sampleSnapshot() {
+    GameSnapshot snapshot;
+    GameState& state = snapshot.state;
+    state.setSwitch(1, true);
+    state.setSwitch(7, true);
+    state.setVariable(2, -15);
+    state.setVariable(40, 123456);
+    state.setSelfSwitch("meadow", 3, 'A', true);
+    state.setSelfSwitch("house", 1, 'D', true);
+    state.setGold(321);
+    state.setItemCount(data::ItemKind::Item, 1, 2);
+    state.setItemCount(data::ItemKind::Equipment, 1, 1);
+    ActorState hero;
+    hero.id = 1;
+    hero.level = 3;
+    hero.exp = 80;
+    hero.hp = 77;
+    hero.mp = 5;
+    hero.equipment = {{"body", 3}, {"weapon", 1}};
+    state.setActor(hero);
+    ActorState kit;
+    kit.id = 2;
+    kit.hp = 80;
+    state.setActor(kit);
+    state.setParty({2, 1});
+    state.setMenuEnabled(false);
+    state.setSaveEnabled(false);
+    state.setPlayFrames(60 * 3725);
+    state.setSteps(4242);
+
+    snapshot.mapId = "house";
+    snapshot.x = 5;
+    snapshot.y = 7;
+    snapshot.direction = Direction::Up;
+    snapshot.events = {{1, 4, 3, Direction::Left}, {2, 8, 6, Direction::Down}};
+    snapshot.music = "assets/audio/music/house.ogg";
+    snapshot.pluginData = R"({"chatter":{"phrases":3}})";
+    return snapshot;
+}
+
+std::filesystem::path freshDir(const char* name) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    return dir;
+}
+
+} // namespace
+
+TEST_CASE("Снимок: круг «сохранить → загрузить → то же состояние»") {
+    const GameSnapshot snapshot = sampleSnapshot();
+    const SaveHeader header = makeSaveHeader(snapshot, "Дом Соседа", 1795000000);
+    CHECK(header.party == std::vector<int>{2, 1});
+    CHECK(header.levels == std::vector<int>{1, 3});
+
+    const auto bytes = encodeSave(header, snapshot);
+    REQUIRE_FALSE(bytes.empty());
+    const auto loaded = decodeSave(bytes, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    const GameSnapshot& back = loaded.value->snapshot;
+    const GameState& state = back.state;
+
+    CHECK(state.switches() == snapshot.state.switches());
+    CHECK(state.variables() == snapshot.state.variables());
+    CHECK(state.selfSwitches() == snapshot.state.selfSwitches());
+    CHECK(state.gold() == 321);
+    CHECK(state.items() == snapshot.state.items());
+    CHECK(state.equipmentItems() == snapshot.state.equipmentItems());
+    CHECK(state.party() == std::vector<int>{2, 1});
+    CHECK(state.actors() == snapshot.state.actors());
+    CHECK_FALSE(state.menuEnabled());
+    CHECK_FALSE(state.saveEnabled());
+    CHECK(state.playFrames() == 60u * 3725u);
+    CHECK(state.steps() == 4242u);
+    CHECK(back.mapId == "house");
+    CHECK(back.x == 5);
+    CHECK(back.y == 7);
+    CHECK(back.direction == Direction::Up);
+    CHECK(back.events == snapshot.events);
+    CHECK(back.music == "assets/audio/music/house.ogg");
+    CHECK(back.pluginData == R"({"chatter":{"phrases":3}})");
+
+    const SaveHeader& headerBack = loaded.value->header;
+    CHECK(headerBack.mapName == "Дом Соседа");
+    CHECK(headerBack.playFrames == 60u * 3725u);
+    CHECK(headerBack.savedAt == 1795000000);
+    CHECK(formatPlayTime(headerBack.playFrames) == "1:02:05");
+
+    const auto onlyHeader = decodeSaveHeader(bytes, "slot01.rccsave");
+    REQUIRE(onlyHeader.ok());
+    CHECK(onlyHeader.value->levels == std::vector<int>{1, 3});
+}
+
+TEST_CASE("Слоты: запись, резервная копия при порче, самое новое") {
+    const std::filesystem::path dir = freshDir("rccfrg_save_tests");
+    SaveStore store(dir.string(), 8);
+    CHECK(store.path(SaveStore::kAutosave).ends_with("/auto.rccsave"));
+    CHECK(store.path(3).ends_with("/slot03.rccsave"));
+    CHECK_FALSE(store.exists(1));
+    CHECK_FALSE(store.latest().has_value());
+    CHECK_FALSE(store.read(1).ok());
+    CHECK_FALSE(store.header(1).has_value());
+
+    GameSnapshot first = sampleSnapshot();
+    first.state.setGold(10);
+    REQUIRE(store.write(1, makeSaveHeader(first, "Поляна", 1), first));
+    GameSnapshot second = sampleSnapshot();
+    second.state.setGold(20);
+    REQUIRE(store.write(1, makeSaveHeader(second, "Поляна", 2), second));
+    REQUIRE(store.exists(1));
+    CHECK(store.read(1).value->snapshot.state.gold() == 20);
+    CHECK(store.header(1)->mapName == "Поляна");
+    CHECK_FALSE(store.write(9, makeSaveHeader(first, "x", 0), first)); // такого слота нет
+
+    // Основной файл испорчен — читается резервная копия (предыдущее сохранение).
+    auto bytes = core::readFile(store.path(1));
+    REQUIRE(bytes.has_value());
+    (*bytes)[bytes->size() / 2] ^= 0xFFu;
+    REQUIRE(core::writeFile(store.path(1), *bytes));
+    const auto fallback = store.read(1);
+    REQUIRE_MESSAGE(fallback.ok(), fallback.error);
+    CHECK(fallback.value->snapshot.state.gold() == 10);
+
+    // Оба файла испорчены — понятная ошибка.
+    REQUIRE(core::writeFile(store.path(1) + ".bak", *bytes));
+    const auto broken = store.read(1);
+    CHECK_FALSE(broken.ok());
+    CHECK(broken.error.find("контрольная сумма") != std::string::npos);
+
+    REQUIRE(store.write(SaveStore::kAutosave, makeSaveHeader(first, "Поляна", 3), first));
+    CHECK(store.latest() == SaveStore::kAutosave);
+    std::filesystem::remove_all(dir);
+}

@@ -3,6 +3,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
+#include <nlohmann/json.hpp>
 #include <quickjs.h>
 
 #include <chrono>
@@ -39,6 +40,8 @@ struct ScriptEngine::Impl {
     std::vector<Handler> mapEnterHandlers;
     std::vector<PluginInfo> plugins;
     std::string currentPlugin; // чей код сейчас выполняется (для log и регистрации)
+    // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
+    std::map<std::string, std::map<std::string, std::string>> storage;
     Clock::time_point deadline = Clock::time_point::max();
 
     Impl(gameplay::GameState& gameState, ScriptLimits scriptLimits) : state(gameState), limits(scriptLimits) {}
@@ -295,6 +298,49 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
+    // storage.get(key) — значение или undefined; storage.set(key, value) — запомнить (undefined —
+    // забыть). Значение — то, что переживает JSON.stringify.
+    static JSValue storageGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+        Impl& self = from(ctx);
+        if (argc < 1) {
+            return JS_ThrowTypeError(ctx, "storage.get(key)");
+        }
+        const std::string plugin = self.currentPlugin.empty() ? "script" : self.currentPlugin;
+        const std::string key = self.toString(argv[0]);
+        const auto owner = self.storage.find(plugin);
+        if (owner == self.storage.end()) {
+            return JS_UNDEFINED;
+        }
+        const auto it = owner->second.find(key);
+        if (it == owner->second.end()) {
+            return JS_UNDEFINED;
+        }
+        return JS_ParseJSON(ctx, it->second.c_str(), it->second.size(), "storage");
+    }
+
+    static JSValue storageSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+        Impl& self = from(ctx);
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, "storage.set(key, value)");
+        }
+        const std::string plugin = self.currentPlugin.empty() ? "script" : self.currentPlugin;
+        const std::string key = self.toString(argv[0]);
+        if (JS_IsUndefined(argv[1])) {
+            self.storage[plugin].erase(key);
+            return JS_UNDEFINED;
+        }
+        JSValue json = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
+        if (JS_IsException(json)) {
+            return json;
+        }
+        if (JS_IsUndefined(json)) {
+            return JS_ThrowTypeError(ctx, "storage.set: значение не переводится в JSON");
+        }
+        self.storage[plugin][key] = self.toString(json);
+        JS_FreeValue(ctx, json);
+        return JS_UNDEFINED;
+    }
+
     void addFunction(JSValueConst object, const char* name, JSCFunction* function, int length) {
         JS_SetPropertyStr(context, object, name, JS_NewCFunction(context, function, name, length));
     }
@@ -320,6 +366,11 @@ struct ScriptEngine::Impl {
         addFunction(stateObject, "party", party, 0);
         JS_SetPropertyStr(context, api, "state", stateObject);
 
+        JSValue storageObject = JS_NewObject(context);
+        addFunction(storageObject, "get", storageGet, 1);
+        addFunction(storageObject, "set", storageSet, 2);
+        JS_SetPropertyStr(context, api, "storage", storageObject);
+
         addFunction(api, "log", log, 1);
 
         // Для команды "script": тот же API глобальным объектом.
@@ -330,7 +381,7 @@ struct ScriptEngine::Impl {
 
     // --- модули --------------------------------------------------------------------------
 
-    static constexpr const char* kExports[] = {"commands", "events", "state", "log"};
+    static constexpr const char* kExports[] = {"commands", "events", "state", "storage", "log"};
 
     static int initApiModule(JSContext* ctx, JSModuleDef* module) {
         Impl& self = from(ctx);
@@ -552,6 +603,35 @@ void ScriptEngine::onMapEnter(const std::string& mapId) {
         JSValueConst argv[] = {name};
         JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие mapEnter"));
         JS_FreeValue(ctx, name);
+    }
+}
+
+std::string ScriptEngine::saveData() const {
+    nlohmann::json data = nlohmann::json::object();
+    for (const auto& [plugin, values] : m_impl->storage) {
+        nlohmann::json object = nlohmann::json::object();
+        for (const auto& [key, text] : values) {
+            object[key] = nlohmann::json::parse(text, nullptr, false);
+        }
+        data[plugin] = std::move(object);
+    }
+    return data.dump();
+}
+
+void ScriptEngine::loadData(const std::string& json) {
+    m_impl->storage.clear();
+    const nlohmann::json data = nlohmann::json::parse(json, nullptr, false);
+    if (!data.is_object()) {
+        RCCFRG_LOG_WARN("plugin", "Данные плагинов в сохранении — не объект, пропущены");
+        return;
+    }
+    for (const auto& [plugin, values] : data.items()) {
+        if (!values.is_object()) {
+            continue;
+        }
+        for (const auto& [key, value] : values.items()) {
+            m_impl->storage[plugin][key] = value.dump();
+        }
     }
 }
 
