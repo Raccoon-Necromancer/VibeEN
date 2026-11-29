@@ -197,6 +197,34 @@ TEST_CASE("мышь: координаты в физических пикселя
     CHECK_FALSE(input.pointer().pressed);
 }
 
+TEST_CASE("колесо мыши: щелчки за шаг, перевёрнутое направление") {
+    Input input;
+    input.setWindowMetrics(1280, 720, 1.0f);
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.which = 1;
+    event.wheel.y = 1.0f;
+    event.wheel.mouse_x = 30.0f;
+    event.wheel.mouse_y = 40.0f;
+    event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+    input.handleEvent(event);
+    input.handleEvent(event);
+    event.wheel.direction = SDL_MOUSEWHEEL_FLIPPED;
+    event.wheel.y = 0.5f;
+    input.handleEvent(event);
+    input.beginStep();
+    CHECK(input.pointer().wheel == doctest::Approx(1.5f));
+    CHECK(input.pointer().x == doctest::Approx(30.0f));
+    CHECK_FALSE(input.pointer().triggered);
+    input.beginStep();
+    CHECK(input.pointer().wheel == doctest::Approx(0.0f));
+
+    input.injectWheel(5.0f, 6.0f, -2.0f);
+    input.beginStep();
+    CHECK(input.pointer().wheel == doctest::Approx(-2.0f));
+    CHECK(input.pointer().y == doctest::Approx(6.0f));
+}
+
 TEST_CASE("касание: нормированные координаты переводятся в пиксели, второй палец не мешает") {
     Input input;
     input.setWindowMetrics(2400, 1080, 1.0f);

@@ -43,6 +43,8 @@ struct PointerState {
     float x = 0.0f;
     float y = 0.0f;
     Device device = Device::Mouse;
+    // Колесо мыши за шаг, в «щелчках»: больше нуля — от себя (прокрутка вверх).
+    float wheel = 0.0f;
 };
 
 struct RepeatSettings {
@@ -95,6 +97,8 @@ public:
     // и короткое касание в точке окна (физические пиксели). Видны в следующем шаге.
     void injectPress(Action action) noexcept;
     void injectTap(float x, float y) noexcept;
+    // Поворот колеса мыши (щелчки, больше нуля — от себя) в точке окна.
+    void injectWheel(float x, float y, float clicks) noexcept;
 
 private:
     struct Gamepad {
@@ -123,6 +127,7 @@ private:
         Device device = Device::Mouse;
         SDL_FingerID finger = 0;
         bool fingerActive = false;
+        float wheel = 0.0f;
     };
 
     void onKey(SDL_Scancode scancode, bool down, bool repeat);

@@ -232,6 +232,19 @@ void Input::handleEvent(const SDL_Event& event) {
         m_pointerRaw.y = event.motion.y * m_pixelDensity;
         break;
 
+    case SDL_EVENT_MOUSE_WHEEL: {
+        if (event.wheel.which == SDL_TOUCH_MOUSEID) {
+            break;
+        }
+        const float clicks = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+        m_pointerRaw.wheel += clicks;
+        m_pointerRaw.device = Device::Mouse;
+        m_pointerRaw.x = event.wheel.mouse_x * m_pixelDensity;
+        m_pointerRaw.y = event.wheel.mouse_y * m_pixelDensity;
+        m_lastDevice = Device::Mouse;
+        break;
+    }
+
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_MOTION:
     case SDL_EVENT_FINGER_UP:
@@ -341,6 +354,14 @@ void Input::injectTap(float x, float y) noexcept {
     m_lastDevice = Device::Touch;
 }
 
+void Input::injectWheel(float x, float y, float clicks) noexcept {
+    m_pointerRaw.x = x;
+    m_pointerRaw.y = y;
+    m_pointerRaw.device = Device::Mouse;
+    m_pointerRaw.wheel += clicks;
+    m_lastDevice = Device::Mouse;
+}
+
 void Input::beginStep() {
     // Клавиши и кнопки (без стика) в этом шаге — для вектора движения. Короткое нажатие между
     // шагами тоже считается: иначе быстрый тап по стрелке не сдвинул бы героя.
@@ -389,6 +410,8 @@ void Input::beginStep() {
     m_pointer.x = m_pointerRaw.x;
     m_pointer.y = m_pointerRaw.y;
     m_pointer.device = m_pointerRaw.device;
+    m_pointer.wheel = m_pointerRaw.wheel;
+    m_pointerRaw.wheel = 0.0f;
     m_pointerRaw.pendingPress = false;
     m_pointerRaw.pendingRelease = false;
 }
