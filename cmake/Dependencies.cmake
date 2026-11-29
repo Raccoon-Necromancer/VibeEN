@@ -103,7 +103,15 @@ FetchContent_Declare(miniaudio
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR website)         # свой CMake miniaudio не подключаем
 
-FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio)
+# --- QuickJS-ng: движок JavaScript для плагинов (MIT) ----------------------------------
+# Свой CMake QuickJS-ng собирает ещё консоль, компилятор и тесты — собираем только библиотеку.
+FetchContent_Declare(quickjs
+    GIT_REPOSITORY https://github.com/quickjs-ng/quickjs.git
+    GIT_TAG v0.18.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR docs)
+
+FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs)
 
 function(rccfrg_third_party_quiet target)
     if(MSVC)
@@ -178,3 +186,26 @@ if(NOT WIN32 AND NOT APPLE)
     target_link_libraries(rccfrg_miniaudio PUBLIC m)
 endif()
 rccfrg_third_party_quiet(rccfrg_miniaudio)
+
+# QuickJS-ng: те же настройки, что в его собственном CMake (C11 с расширениями, атомарные операции
+# C11 на MSVC), без консоли и стандартной библиотеки os/std — плагинам они не нужны.
+add_library(rccfrg_quickjs STATIC
+    ${quickjs_SOURCE_DIR}/dtoa.c
+    ${quickjs_SOURCE_DIR}/libregexp.c
+    ${quickjs_SOURCE_DIR}/libunicode.c
+    ${quickjs_SOURCE_DIR}/quickjs.c)
+add_library(rccfrg::quickjs ALIAS rccfrg_quickjs)
+set_target_properties(rccfrg_quickjs PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
+target_include_directories(rccfrg_quickjs SYSTEM PUBLIC ${quickjs_SOURCE_DIR})
+target_compile_definitions(rccfrg_quickjs PRIVATE _GNU_SOURCE QUICKJS_NG_BUILD)
+if(WIN32)
+    target_compile_definitions(rccfrg_quickjs PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
+endif()
+if(MSVC)
+    target_compile_options(rccfrg_quickjs PRIVATE /experimental:c11atomics)
+else()
+    target_compile_options(rccfrg_quickjs PRIVATE -funsigned-char)
+    target_link_libraries(rccfrg_quickjs PUBLIC m)
+endif()
+target_link_libraries(rccfrg_quickjs PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+rccfrg_third_party_quiet(rccfrg_quickjs)

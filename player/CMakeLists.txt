@@ -22,6 +22,6 @@ else()
         COMMENT "Копирование демо-проекта")
 endif()
 
-target_link_libraries(${PLAYER_TARGET} PRIVATE rccfrg::core rccfrg::render rccfrg::input rccfrg::scene rccfrg::audio rccfrg::gameplay rccfrg::ui)
+target_link_libraries(${PLAYER_TARGET} PRIVATE rccfrg::core rccfrg::render rccfrg::input rccfrg::scene rccfrg::audio rccfrg::gameplay rccfrg::ui rccfrg::script)
 target_compile_features(${PLAYER_TARGET} PRIVATE cxx_std_20)
 rccfrg_set_warnings(${PLAYER_TARGET})

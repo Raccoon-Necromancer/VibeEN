@@ -34,6 +34,7 @@
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/script/script_engine.hpp>
 #include <rccfrg/ui/message_window.hpp>
 #include <rccfrg/ui/window_skin.hpp>
 
@@ -300,6 +301,10 @@ int main(int argc, char** argv) {
     // Состояние игры (переключатели, переменные) и всё, что общее у карт, живёт дольше карт.
     gameplay::GameState gameState;
     const gameplay::GameData& gameData = *game.value;
+
+    // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
+    script::ScriptEngine scripts(gameState);
+    scripts.loadPlugins(gameData.paths, project.plugins);
     gameplay::MapContext mapContext{.game = gameData,
                                     .resources = resources,
                                     .input = input,
@@ -307,6 +312,8 @@ int main(int argc, char** argv) {
                                     .text = text.get(),
                                     .messageView = nullptr,
                                     .audio = audio.get(),
+                                    .plugins = &scripts,
+                                    .frame = 0,
                                     .showDebug = options.showDebug,
                                     .debugText = {}};
 
@@ -478,6 +485,13 @@ int main(int argc, char** argv) {
             state += " · переключатели:";
             for (const auto& [id, on] : gameState.switches()) {
                 state += " " + std::to_string(id);
+            }
+            if (!scripts.plugins().empty()) {
+                state += "\nПлагины:";
+                for (const script::PluginInfo& plugin : scripts.plugins()) {
+                    state += " " + plugin.id + (plugin.loaded ? "" : " (ошибка)");
+                }
+                state += " · команд: " + std::to_string(scripts.commandIds().size());
             }
             mapContext.debugText = std::string(debug) + "\n" + state;
 
