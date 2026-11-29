@@ -83,6 +83,7 @@ private:
     int m_index = -1;
     int m_top = 0;
     std::optional<Touch> m_touch;
+    bool m_mouseKnown = false;
     float m_lastMouseX = -1.0f;
     float m_lastMouseY = -1.0f;
     float m_wheel = 0.0f; // накопленная дробная прокрутка колесом

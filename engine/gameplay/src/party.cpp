@@ -210,6 +210,8 @@ bool Party::equip(int actorId, std::string_view slot, int equipmentId) {
     }
     clampHpMp(*actor);
     m_state.markChanged();
+    RCCFRG_LOG_INFO("party", "Снаряжение: персонаж %d, слот %.*s — %d", actorId, static_cast<int>(slot.size()),
+                    slot.data(), equipmentId);
     return true;
 }
 

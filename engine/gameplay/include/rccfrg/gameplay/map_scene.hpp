@@ -28,8 +28,16 @@ class AudioSystem;
 
 namespace rccfrg::gameplay {
 
+// Экраны поверх карты (главное меню, магазин) — их делает модуль UI, карта только открывает.
+class ScreenFactory {
+public:
+    virtual ~ScreenFactory() = default;
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createMenu() = 0;
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createShop(const data::ShopCommand& command) = 0;
+};
+
 // Всё, что карта берёт у игры и что переживает переход между картами. Принадлежит плееру;
-// карта держит ссылку. text, messageView и audio могут быть nullptr.
+// карта держит ссылку. text, messageView, audio, screens и uiMetrics могут быть nullptr.
 struct MapContext {
     const GameData& game;
     ResourceCache& resources;
@@ -40,9 +48,14 @@ struct MapContext {
     audio::AudioSystem* audio = nullptr;
     PluginHost* plugins = nullptr; // плагины JavaScript; nullptr — без плагинов
     std::uint64_t frame = 0;       // логических шагов с начала игры (для событий плагинов)
+    ScreenFactory* screens = nullptr;           // nullptr — меню и магазина нет
+    const render::UiMetrics* uiMetrics = nullptr; // масштаб UI и вырез камеры (кнопки на экране)
+    // Общие события, которые нужно выполнить на карте (эффект предмета из меню), по очереди.
+    std::vector<int> reservedCommonEvents;
 
     bool showDebug = false;   // рамка безопасной области и панель отладки
     bool debugButton = false; // экранная кнопка «dbg» (отладочная сборка на телефоне, --debug-button)
+    bool menuButton = false;  // экранная кнопка меню «≡» (телефон, --menu-button)
     std::string debugText;    // текст панели отладки (строки через '\n'), его собирает плеер
 };
 
@@ -54,10 +67,13 @@ struct MapContext {
 //  * Enter/Пробел/Z, кнопка A — действие: заговорить с тем, кто стоит перед героем;
 //  * мышь или палец — герой идёт к клетке под указателем в обход препятствий (A*); тап
 //    по жителю — дойти до него и заговорить;
-//  * Esc/Tab/M, Start или Y — меню (появится в M3b, пока только запись в лог); отмена (X, B,
-//    «Назад» на Android) на карте ничего не делает;
-//  * F3 или экранная кнопка «dbg» в правом верхнем углу (отладочная сборка на телефоне) — рамка
+//  * Esc/Tab/M, Start или Y, экранная кнопка «≡» в левом верхнем углу (телефон) — главное
+//    меню, если оно не запрещено командой "menu-access"; отмена (X, B, «Назад» на Android) на
+//    карте ничего не делает;
+//  * F3 или экранная кнопка «dbg» на левом краю посередине (отладочная сборка на телефоне) — рамка
 //    безопасной области 1280×720 и панель отладки.
+//
+// Меню и магазин — сцены поверх карты (ScreenFactory): пока они открыты, карта стоит.
 //
 // События: триггеры action, touch, event-touch, autorun, parallel; общие события с
 // автозапуском и параллельные — пока включён их переключатель; жители ходят сами по типу
@@ -78,6 +94,7 @@ public:
     [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start);
 
     void start() override;
+    void stop() override;
     void update() override;
     void draw(render::Renderer& renderer, double alpha) override;
 
@@ -155,6 +172,11 @@ private:
     void playSound(const data::PlaySoundCommand& command) override;
     std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) override;
     void script(const data::ScriptCommand& command, int eventId) override;
+    bool openShop(const data::ShopCommand& command) override;
+    bool openMenu() override;
+    [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
+    // Выполнить общее событие, зарезервированное меню (эффект предмета).
+    void startReservedCommon();
 
     // --- движение (map_movement.cpp) ---
     void updateMovement(bool eventBusy);
@@ -184,10 +206,14 @@ private:
     void drawSafeArea(render::Renderer& renderer);
     void drawDebugPanel(render::Renderer& renderer);
     void drawDebugButton(render::Renderer& renderer);
-    // Кнопка «dbg» в физических пикселях области вывода.
-    [[nodiscard]] static render::RectF debugButtonRect(const render::Viewport& viewport);
-    // Тап по кнопке «dbg» в этом шаге.
-    [[nodiscard]] bool debugButtonTapped() const;
+    void drawMenuButton(render::Renderer& renderer);
+    // Кнопки «≡» и «dbg» в физических пикселях области вывода.
+    [[nodiscard]] render::RectF menuButtonRect(const render::Viewport& viewport) const;
+    [[nodiscard]] render::RectF debugButtonRect(const render::Viewport& viewport) const;
+    // Тап по кнопке в этом шаге.
+    [[nodiscard]] bool buttonTapped(const render::RectF& rect) const;
+    // Кнопка меню видна: есть экраны, меню разрешено, не идёт событие.
+    [[nodiscard]] bool menuButtonVisible() const;
 
     MapContext& m_context;
     std::unique_ptr<MapWorld> m_world;
@@ -218,6 +244,9 @@ private:
     std::optional<std::size_t> m_runningEvent; // событие карты в основном интерпретаторе
     std::optional<data::TransferCommand> m_pendingTransfer;
     bool m_transferring = false;
+    bool m_entered = false;    // start() уже был: следующий — возврат из меню или магазина
+    bool m_covered = false;    // сверху меню или магазин
+    bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu)
 
     std::optional<RouteRunner> m_playerRoute;
     std::optional<WalkTarget> m_walk;

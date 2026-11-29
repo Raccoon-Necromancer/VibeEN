@@ -282,4 +282,46 @@ void MapScene::script(const data::ScriptCommand& command, int eventId) {
     m_context.plugins->runScript(command.code, {m_world->map().id, eventId});
 }
 
+bool MapScene::openShop(const data::ShopCommand& command) {
+    if (m_context.screens == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда shop: экранов нет — магазин пропущен");
+        return false;
+    }
+    std::unique_ptr<scene::Scene> shop = m_context.screens->createShop(command);
+    if (!shop) {
+        return false;
+    }
+    m_screenOpen = true;
+    scenes().push(std::move(shop));
+    return true;
+}
+
+bool MapScene::openMenu() {
+    if (m_context.screens == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда open-menu: экранов нет — меню пропущено");
+        return false;
+    }
+    std::unique_ptr<scene::Scene> menu = m_context.screens->createMenu();
+    if (!menu) {
+        return false;
+    }
+    m_screenOpen = true;
+    scenes().push(std::move(menu));
+    RCCFRG_LOG_INFO("map", "Открыто меню");
+    return true;
+}
+
+void MapScene::startReservedCommon() {
+    std::vector<int>& reserved = m_context.reservedCommonEvents;
+    while (!reserved.empty() && !m_interpreter.running()) {
+        const int id = reserved.front();
+        reserved.erase(reserved.begin());
+        if (const data::CommonEventDef* common = commonEvent(id); common != nullptr && !common->commands.empty()) {
+            m_interpreter.start(common->commands, m_world->map().id, 0);
+        } else {
+            RCCFRG_LOG_WARN("event", "Общего события %d нет — эффект предмета пропущен", id);
+        }
+    }
+}
+
 } // namespace rccfrg::gameplay

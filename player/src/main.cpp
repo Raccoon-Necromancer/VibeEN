@@ -18,6 +18,8 @@
 //   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
 //   --show-debug        сразу показать рамку безопасной области и панель отладки (F3 — показать и скрыть)
 //   --debug-button      экранная кнопка «dbg» (на телефоне в отладочной сборке она есть всегда)
+//   --menu-button       экранная кнопка меню «≡» (на телефоне она есть всегда)
+//   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
 //   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
 //                       и вернуться — проверка пути Android на десктопе
@@ -38,6 +40,8 @@
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/script/script_engine.hpp>
 #include <rccfrg/ui/message_window.hpp>
+#include <rccfrg/ui/screens.hpp>
+#include <rccfrg/ui/ui_kit.hpp>
 #include <rccfrg/ui/window_skin.hpp>
 
 #include <SDL3/SDL.h>
@@ -84,6 +88,8 @@ struct Options {
     bool simulateBackground = false;
     bool showDebug = false;
     bool debugButton = false;
+    bool menuButton = false;
+    double uiScale = 0.0; // 0 — по умолчанию
     bool audio = true;
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
@@ -167,6 +173,10 @@ Options parseOptions(int argc, char** argv) {
             options.showDebug = true;
         } else if (arg == "--debug-button") {
             options.debugButton = true;
+        } else if (arg == "--menu-button") {
+            options.menuButton = true;
+        } else if (arg == "--ui-scale" && hasValue) {
+            options.uiScale = std::strtod(argv[++i], nullptr);
         } else if (arg == "--no-audio") {
             options.audio = false;
         } else if (arg == "--filter" && hasValue) {
@@ -182,6 +192,7 @@ Options parseOptions(int argc, char** argv) {
     // В отладочной сборке на телефоне F3 нет — панель отладки включает экранная кнопка.
     options.debugButton = options.debugButton || core::Platform::isMobile();
 #endif
+    options.menuButton = options.menuButton || core::Platform::isMobile();
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         options.validation = std::string_view(env) != "0";
     }
@@ -211,6 +222,23 @@ bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
         audio->resume();
     }
     return true;
+}
+
+// Изображение интерфейса (иконки, портреты) с линейной фильтрацией: оно рисуется с дробным
+// масштабом в физических пикселях. Ошибка — в лог, результат пустой.
+render::Texture loadUiTexture(render::Renderer& renderer, const data::ProjectPaths& paths, const std::string& file) {
+    const std::string path = paths.resolve(file);
+    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path);
+    if (!bytes) {
+        RCCFRG_LOG_WARN("player", "Не удалось прочитать %s", path.c_str());
+        return {};
+    }
+    const std::optional<render::Image> image = render::decodePng(*bytes);
+    if (!image) {
+        RCCFRG_LOG_WARN("player", "%s: не удалось декодировать PNG", path.c_str());
+        return {};
+    }
+    return renderer.createTexture(*image, render::TextureFilter::Linear);
 }
 
 // Путь к файлу проекта: из --project или стандартный в ресурсах плеера.
@@ -317,6 +345,9 @@ int main(int argc, char** argv) {
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState);
     scripts.loadPlugins(gameData.paths, project.plugins);
+    // Масштаб интерфейса и вырез камеры — пересчитываются каждый кадр (поворот, смена окна).
+    render::UiMetrics uiMetrics;
+
     gameplay::MapContext mapContext{.game = gameData,
                                     .resources = resources,
                                     .input = input,
@@ -326,9 +357,58 @@ int main(int argc, char** argv) {
                                     .audio = audio.get(),
                                     .plugins = &scripts,
                                     .frame = 0,
+                                    .screens = nullptr,
+                                    .uiMetrics = &uiMetrics,
+                                    .reservedCommonEvents = {},
                                     .showDebug = options.showDebug,
                                     .debugButton = options.debugButton,
+                                    .menuButton = options.menuButton,
                                     .debugText = {}};
+
+    // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).
+    const auto soundPath = [&gameData](const std::string& file) {
+        return file.empty() ? std::string() : gameData.paths.resolve(file);
+    };
+    const data::SystemDef& system = gameData.database.system;
+
+    // Иконки предметов и портреты персонажей.
+    std::optional<ui::IconSheet> icons;
+    if (!system.icons.image.empty()) {
+        const render::Texture texture = loadUiTexture(*renderer, gameData.paths, system.icons.image);
+        if (texture.valid()) {
+            icons = ui::IconSheet{texture, system.icons.size};
+        }
+    }
+    std::map<std::string, render::Texture, std::less<>> portraits;
+    const auto portrait = [&](const std::string& file) -> const render::Texture* {
+        auto it = portraits.find(file);
+        if (it == portraits.end()) {
+            it = portraits.emplace(file, loadUiTexture(*renderer, gameData.paths, file)).first;
+        }
+        return it->second.valid() ? &it->second : nullptr;
+    };
+
+    const ui::UiContext uiContext{.input = input,
+                                  .text = text.get(),
+                                  .skin = windowSkin ? &*windowSkin : nullptr,
+                                  .audio = audio.get(),
+                                  .metrics = &uiMetrics,
+                                  .icons = icons ? &*icons : nullptr,
+                                  .sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                             soundPath(project.sounds.cancel), soundPath(system.sounds.error),
+                                             soundPath(system.sounds.buy), soundPath(system.sounds.use),
+                                             soundPath(system.sounds.equip)}};
+    std::unique_ptr<ui::Screens> screens;
+    if (text) {
+        screens = std::make_unique<ui::Screens>(ui::ScreenEnv{.game = gameData,
+                                                              .state = gameState,
+                                                              .ui = uiContext,
+                                                              .portrait = portrait,
+                                                              .reservedCommonEvents = &mapContext.reservedCommonEvents});
+        mapContext.screens = screens.get();
+    } else {
+        RCCFRG_LOG_WARN("player", "Без шрифта меню и магазина нет");
+    }
 
     std::unique_ptr<ui::MessageWindow> messageWindow;
     if (text) {
@@ -336,9 +416,7 @@ int main(int argc, char** argv) {
         messageWindow = std::make_unique<ui::MessageWindow>(
             input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin),
             [&gameData](std::string_view key) { return gameData.text(key); });
-        const auto soundPath = [&gameData](const std::string& file) {
-            return file.empty() ? std::string() : gameData.paths.resolve(file);
-        };
+        messageWindow->setMetrics(&uiMetrics);
         messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                                soundPath(project.sounds.cancel)});
         mapContext.messageView = messageWindow.get();
@@ -367,6 +445,7 @@ int main(int argc, char** argv) {
     bool running = true;
     bool inBackground = false;
     bool simulatedBackground = false;
+    double reportedUiScale = 0.0;
 
     // Звук при уходе в фон: наблюдатель событий вызывается в момент постановки события в очередь.
     // На Android главный поток блокируется сразу после этого, и в цикле событий пауза пришла бы
@@ -425,6 +504,23 @@ int main(int argc, char** argv) {
 
         const core::PixelSize size = window->pixelSize();
         input.setWindowMetrics(size.width, size.height, window->pixelDensity());
+        // Масштаб интерфейса: из --ui-scale, на телефоне — чтобы пункты были не меньше 7 мм.
+        if (const std::optional<core::PixelBounds> safe = window->safeArea()) {
+            uiMetrics.deviceSafeArea = render::PixelRect{safe->x, safe->y, safe->width, safe->height};
+        } else {
+            uiMetrics.deviceSafeArea.reset();
+        }
+        if (options.uiScale > 0.0) {
+            uiMetrics.scale = options.uiScale;
+        } else if (core::Platform::isMobile()) {
+            uiMetrics.scale = render::defaultUiScale(render::computeViewport(size.width, size.height).scale,
+                                                     window->estimatedDpi());
+        }
+        if (uiMetrics.scale != reportedUiScale) {
+            reportedUiScale = uiMetrics.scale;
+            RCCFRG_LOG_INFO("player", "Масштаб интерфейса ×%.2f (плотность ≈%.0f dpi)", uiMetrics.scale,
+                            window->estimatedDpi());
+        }
 
         const auto now = core::monotonicTime();
         const core::FrameTick tick = clock.advance(now - lastTime);
@@ -477,8 +573,8 @@ int main(int argc, char** argv) {
 
         audio->update();
 
-        // Текущая карта — верхняя сцена: после переноса это уже другая карта.
-        const auto* currentMap = dynamic_cast<const gameplay::MapScene*>(scenes.top());
+        // Текущая карта — нижняя сцена (над ней может быть меню): после переноса это уже другая карта.
+        const auto* currentMap = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
         if (currentMap != nullptr && now - fpsTime >= std::chrono::seconds{1}) {
             const render::Viewport& vp = renderer->viewport();
             char debug[512];

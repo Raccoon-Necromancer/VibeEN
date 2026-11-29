@@ -3,8 +3,11 @@ rccfrg_add_module(ui
     DEPENDS core render input audio data scene gameplay
     SOURCES
         src/markup.cpp
+        src/menu_scene.cpp
         src/message_window.cpp
+        src/screen_base.cpp
         src/selectable_list.cpp
+        src/shop_scene.cpp
         src/typewriter.cpp
         src/ui_kit.cpp
         src/window_skin.cpp

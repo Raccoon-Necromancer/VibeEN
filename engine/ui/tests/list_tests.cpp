@@ -198,3 +198,25 @@ TEST_CASE("Список: прямоугольник и пункт под точ�
     CHECK(rect->x == doctest::Approx(250.0f));
     CHECK(rect->width == doctest::Approx(150.0f));
 }
+
+TEST_CASE("Список: наведение мышью — только когда мышь сдвинулась") {
+    Input input;
+    input.setWindowMetrics(1000, 1000, 1.0f);
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.which = 1;
+    motion.motion.x = 200.0f;
+    motion.motion.y = 145.0f; // третья строка
+    input.handleEvent(motion);
+    SelectableList list;
+    list.setVisibleRows(5);
+    list.setCount(8);
+    input.beginStep();
+    list.update(input, geometry());
+    CHECK(list.index() == 0); // мышь стояла там до открытия списка
+    motion.motion.y = 185.0f; // четвёртая строка
+    input.handleEvent(motion);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).moved);
+    CHECK(list.index() == 3);
+}

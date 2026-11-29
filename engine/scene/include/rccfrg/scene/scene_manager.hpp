@@ -56,6 +56,8 @@ public:
     void draw(render::Renderer& renderer, double alpha);
 
     [[nodiscard]] Scene* top() const noexcept { return m_stack.empty() ? nullptr : m_stack.back().get(); }
+    // Нижняя сцена стека (например, карта под меню).
+    [[nodiscard]] Scene* bottom() const noexcept { return m_stack.empty() ? nullptr : m_stack.front().get(); }
     [[nodiscard]] std::size_t depth() const noexcept { return m_stack.size(); }
     [[nodiscard]] bool isTransitioning() const noexcept { return m_phase != Phase::Idle; }
     // Непрозрачность затемнения, 0 — нет, 1 — полностью чёрный экран.

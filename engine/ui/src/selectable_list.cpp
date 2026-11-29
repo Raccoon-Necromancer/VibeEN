@@ -188,9 +188,14 @@ ListResult SelectableList::update(const input::Input& in, const ListGeometry& ge
         }
     }
 
-    // Наведение мышью.
-    if (pointer.device == input::Device::Mouse && !pointer.pressed &&
-        (pointer.x != m_lastMouseX || pointer.y != m_lastMouseY)) {
+    // Наведение мышью: только если мышь сдвинулась, пока список на экране (иначе курсор прыгал бы
+    // под неподвижную мышь при открытии окна).
+    if (!m_mouseKnown) {
+        m_mouseKnown = true;
+        m_lastMouseX = pointer.x;
+        m_lastMouseY = pointer.y;
+    } else if (pointer.device == input::Device::Mouse && !pointer.pressed &&
+               (pointer.x != m_lastMouseX || pointer.y != m_lastMouseY)) {
         m_lastMouseX = pointer.x;
         m_lastMouseY = pointer.y;
         if (const std::optional<int> hovered = itemAt(geometry, x, y)) {
