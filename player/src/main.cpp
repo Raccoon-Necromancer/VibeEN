@@ -45,6 +45,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -491,12 +492,17 @@ int main(int argc, char** argv) {
                           renderer->deviceName().c_str());
             // Состояние игры: переменные и включённые переключатели.
             std::string state = "Переменные:";
+            // Имя из names.json, если есть, иначе номер.
+            const auto label = [](const std::map<int, std::string>& names, int id) {
+                const auto it = names.find(id);
+                return it != names.end() ? it->second : std::to_string(id);
+            };
             for (const auto& [id, value] : gameState.variables()) {
-                state += " " + std::to_string(id) + "=" + std::to_string(value);
+                state += " " + label(gameData.database.names.variables, id) + "=" + std::to_string(value);
             }
             state += " · переключатели:";
             for (const auto& [id, on] : gameState.switches()) {
-                state += " " + std::to_string(id);
+                state += " " + label(gameData.database.names.switches, id);
             }
             // Партия, золото и инвентарь.
             const gameplay::Party party(gameState, gameData.database);

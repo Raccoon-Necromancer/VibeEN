@@ -139,7 +139,7 @@
                 [
                   {
                     "cmd": "set-var",
-                    "id": 1,
+                    "id": "garden_answer",
                     "op": "=",
                     "value": 1
                   },
@@ -147,12 +147,41 @@
                     "cmd": "text",
                     "speaker": "str:npc.gardener",
                     "text": "str:gardener.thanks"
+                  },
+                  {
+                    "cmd": "change-items",
+                    "item": 1,
+                    "amount": 2
+                  },
+                  {
+                    "cmd": "change-gold",
+                    "amount": 30
+                  },
+                  {
+                    "cmd": "change-exp",
+                    "actor": "party",
+                    "amount": 40
+                  },
+                  {
+                    "cmd": "play-sound",
+                    "file": "assets/audio/sounds/ok.ogg",
+                    "volume": 90,
+                    "pitch": 120
+                  },
+                  {
+                    "cmd": "text",
+                    "speaker": "str:npc.gardener",
+                    "text": "str:gardener.gift"
+                  },
+                  {
+                    "cmd": "text",
+                    "text": "str:gardener.exp"
                   }
                 ],
                 [
                   {
                     "cmd": "set-var",
-                    "id": 1,
+                    "id": "garden_answer",
                     "op": "=",
                     "value": 2
                   },
@@ -169,7 +198,7 @@
         {
           "conditions": {
             "variable": {
-              "id": 1,
+              "id": "garden_answer",
               "op": "==",
               "value": 2
             }
@@ -200,7 +229,7 @@
                 [
                   {
                     "cmd": "set-var",
-                    "id": 1,
+                    "id": "garden_answer",
                     "op": "=",
                     "value": 1
                   },
@@ -208,12 +237,41 @@
                     "cmd": "text",
                     "speaker": "str:npc.gardener",
                     "text": "str:gardener.thanks"
+                  },
+                  {
+                    "cmd": "change-items",
+                    "item": 1,
+                    "amount": 2
+                  },
+                  {
+                    "cmd": "change-gold",
+                    "amount": 30
+                  },
+                  {
+                    "cmd": "change-exp",
+                    "actor": "party",
+                    "amount": 40
+                  },
+                  {
+                    "cmd": "play-sound",
+                    "file": "assets/audio/sounds/ok.ogg",
+                    "volume": 90,
+                    "pitch": 120
+                  },
+                  {
+                    "cmd": "text",
+                    "speaker": "str:npc.gardener",
+                    "text": "str:gardener.gift"
+                  },
+                  {
+                    "cmd": "text",
+                    "text": "str:gardener.exp"
                   }
                 ],
                 [
                   {
                     "cmd": "set-var",
-                    "id": 1,
+                    "id": "garden_answer",
                     "op": "=",
                     "value": 2
                   },
@@ -230,7 +288,7 @@
         {
           "conditions": {
             "variable": {
-              "id": 1,
+              "id": "garden_answer",
               "op": "==",
               "value": 1
             }
@@ -309,7 +367,7 @@
           "commands": [
             {
               "cmd": "set-var",
-              "id": 2,
+              "id": "neighbor_talks",
               "op": "+=",
               "value": 1
             },
@@ -322,7 +380,7 @@
               "cmd": "if",
               "cond": {
                 "variable": {
-                  "id": 1,
+                  "id": "garden_answer",
                   "op": "==",
                   "value": 1
                 }
@@ -339,7 +397,7 @@
                   "cmd": "if",
                   "cond": {
                     "variable": {
-                      "id": 1,
+                      "id": "garden_answer",
                       "op": "==",
                       "value": 2
                     }

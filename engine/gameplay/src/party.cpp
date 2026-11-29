@@ -5,10 +5,20 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <string>
 
 namespace rccfrg::gameplay {
 
 namespace {
+
+void logParty(const GameState& state) {
+    std::string list;
+    for (const int id : state.party()) {
+        list += list.empty() ? "" : ", ";
+        list += std::to_string(id);
+    }
+    RCCFRG_LOG_INFO("party", "Партия: %s", list.empty() ? "пусто" : list.c_str());
+}
 
 int clampedSum(int value, int delta) noexcept {
     const std::int64_t sum = static_cast<std::int64_t>(value) + delta;
@@ -60,6 +70,7 @@ bool Party::add(int actorId, bool initialize) {
     std::vector<int> party = m_state.party();
     party.push_back(actorId);
     m_state.setParty(std::move(party));
+    logParty(m_state);
     return true;
 }
 
@@ -71,6 +82,7 @@ bool Party::remove(int actorId) {
     }
     party.erase(it);
     m_state.setParty(std::move(party));
+    logParty(m_state);
     return true;
 }
 

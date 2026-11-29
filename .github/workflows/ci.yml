@@ -114,6 +114,32 @@ jobs:
             echo "::error::Предупреждения при переходе в дом"
             exit 1
           fi
+      - name: Сундук и Енотёнок в партии (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # В доме Соседа: тап по сундуку — герой подходит и открывает его (деревянный меч), тап по
+          # Хозяйке — истории («Хватит»), она отпускает Енотёнка в партию. Снимок — с панелью отладки.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210,ok@570,tap:1104:410@600,ok@900,tap:888:720@1000"
+          PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --show-debug \
+            --press "$PRESS" --steps 1900 --screenshot party-${{ matrix.preset }}.png 2>&1 | tee party.log
+          grep -q "Снимок кадра сохранён" party.log
+          if ! grep -q "\[party\] Партия: 1, 2" party.log; then
+            echo "::error::Енотёнок не присоединился к партии"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" party.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party)\]" party.log; then
+            echo "::error::Предупреждения в сценарии с партией"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -125,6 +151,8 @@ jobs:
             dialog.log
             house-${{ matrix.preset }}.png
             house.log
+            party-${{ matrix.preset }}.png
+            party.log
           if-no-files-found: ignore
 
   windows:

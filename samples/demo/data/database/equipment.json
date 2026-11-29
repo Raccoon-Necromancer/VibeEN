@@ -1,0 +1,44 @@
+{
+  "format": "rccfrg.equipment",
+  "version": 1,
+  "equipment": [
+    {
+      "id": 1,
+      "name": "str:equip.wooden_sword",
+      "description": "str:equip.wooden_sword.desc",
+      "icon": 8,
+      "price": 40,
+      "slot": "weapon",
+      "params": {
+        "attack": 5
+      },
+      "classes": [
+        1
+      ]
+    },
+    {
+      "id": 2,
+      "name": "str:equip.straw_hat",
+      "description": "str:equip.straw_hat.desc",
+      "icon": 9,
+      "price": 20,
+      "slot": "head",
+      "params": {
+        "defense": 2,
+        "luck": 1
+      }
+    },
+    {
+      "id": 3,
+      "name": "str:equip.leaf_cloak",
+      "description": "str:equip.leaf_cloak.desc",
+      "icon": 10,
+      "price": 25,
+      "slot": "body",
+      "params": {
+        "defense": 3,
+        "agility": 1
+      }
+    }
+  ]
+}

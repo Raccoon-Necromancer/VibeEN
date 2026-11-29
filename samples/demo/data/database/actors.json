@@ -1,0 +1,26 @@
+{
+  "format": "rccfrg.actors",
+  "version": 1,
+  "actors": [
+    {
+      "id": 1,
+      "name": "str:actor.hero",
+      "class": 1,
+      "level": 1,
+      "sheet": "hero",
+      "equipment": {
+        "body": 3
+      }
+    },
+    {
+      "id": 2,
+      "name": "str:actor.kit",
+      "class": 2,
+      "level": 1,
+      "sheet": "hero",
+      "equipment": {
+        "head": 2
+      }
+    }
+  ]
+}

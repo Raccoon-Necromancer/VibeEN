@@ -1,0 +1,36 @@
+{
+  "format": "rccfrg.items",
+  "version": 1,
+  "items": [
+    {
+      "id": 1,
+      "name": "str:item.carrot",
+      "description": "str:item.carrot.desc",
+      "icon": 0,
+      "price": 10,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "str:item.pie",
+      "description": "str:item.pie.desc",
+      "icon": 1,
+      "price": 30,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "percent": 50
+        },
+        {
+          "type": "recover-mp",
+          "value": 10
+        }
+      ]
+    }
+  ]
+}

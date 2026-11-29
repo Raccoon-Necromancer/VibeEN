@@ -4,7 +4,7 @@
   "id": 1,
   "name": "Часы",
   "trigger": "parallel",
-  "switch": 1,
+  "switch": "clock",
   "commands": [
     {
       "cmd": "wait",
@@ -12,7 +12,7 @@
     },
     {
       "cmd": "set-var",
-      "id": 3,
+      "id": "house_seconds",
       "op": "+=",
       "value": 1
     }

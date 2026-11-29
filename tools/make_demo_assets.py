@@ -7,9 +7,9 @@
 
     python3 tools/make_demo_assets.py
 
-Скрипт пишет в samples/demo/ изображения, скин окна с метаданными и карту с событиями (реплики —
-ключи "str:" из data/strings/ru.json). Файлы проекта, тайлсетов, строк и метаданные листов лежат
-рядом и правятся руками; номера тайлов в карте должны совпадать
+Скрипт пишет в samples/demo/ изображения, скин окна с метаданными, карты с событиями (реплики —
+ключи "str:" из data/strings/ru.json), общие события и базу данных (data/database/, кроме
+tilesets.json). Файлы проекта, тайлсетов, строк и метаданные листов лежат рядом и правятся руками; номера тайлов в карте должны совпадать
 с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
 
 Тайлсет field.png: 8 столбцов × 4 строки по 48 px, поле 1 px по краю (margin) и 2 px между
@@ -606,6 +606,50 @@ def make_character(palette):
     return sheet
 
 
+def draw_chest(opened):
+    """Сундук 48×64 (как кадр персонажа, опора — низ): закрытый или открытый."""
+    img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    wood, wood_dark, wood_light = (150, 96, 52, 255), (104, 62, 32, 255), (186, 128, 74, 255)
+    metal, metal_dark = (214, 186, 92, 255), (150, 120, 50, 255)
+    d.ellipse([6, 54, 42, 63], fill=(0, 0, 0, 72))  # тень
+    # Корпус.
+    d.rectangle([7, 38, 40, 59], fill=OUTLINE)
+    d.rectangle([8, 39, 39, 58], fill=wood)
+    for y in (45, 52):
+        d.line([9, y, 38, y], fill=wood_dark)
+    d.line([9, 39, 38, 39], fill=wood_light)
+    for x in (8, 37):
+        d.rectangle([x, 39, x + 2, 58], fill=metal_dark)
+    if opened:
+        # Крышка откинута назад, видно тёмное нутро и блеск внутри.
+        d.rectangle([7, 22, 40, 39], fill=OUTLINE)
+        d.rectangle([8, 23, 39, 31], fill=wood_dark)
+        d.line([9, 24, 38, 24], fill=wood)
+        d.rectangle([9, 32, 38, 38], fill=(48, 30, 18, 255))
+        d.ellipse([20, 33, 27, 37], fill=(250, 230, 140, 255))
+    else:
+        # Крышка с полукруглым верхом, железная полоса и замок.
+        d.rounded_rectangle([7, 26, 40, 41], radius=6, fill=OUTLINE)
+        d.rounded_rectangle([8, 27, 39, 40], radius=5, fill=wood)
+        d.line([12, 29, 35, 29], fill=wood_light)
+        d.line([8, 37, 39, 37], fill=metal)
+        d.line([8, 38, 39, 38], fill=metal_dark)
+        d.rectangle([21, 35, 26, 43], fill=OUTLINE)
+        d.rectangle([22, 36, 25, 42], fill=metal)
+        d.point((23, 39), fill=OUTLINE)
+    return img
+
+
+def make_chest():
+    """Лист сундука: строки down, left, right — закрыт, up — открыт (страница с directionFix)."""
+    sheet = Image.new("RGBA", (FRAME_W, FRAME_H * 4), TRANSPARENT)
+    for row in range(4):
+        img = draw_chest(opened=row == 3)
+        sheet.paste(img, (0, row * FRAME_H), img)
+    return sheet
+
+
 # --------------------------------------------------------------------------- карта
 
 MAP_W = 40
@@ -763,21 +807,43 @@ def var_is(var_id, value, op="=="):
     return {"variable": {"id": var_id, "op": op, "value": value}}
 
 
-# Переменные, переключатели и общие события демо (имена — вместе со схемой БД в M3):
-VAR_GARDEN = 1     # ответ Огороднице: 0 — не спрашивала, 1 — помог, 2 — отказался
-VAR_NEIGHBOR = 2   # сколько раз говорили с Соседом
-VAR_WALK = 3       # секунд с первого визита в дом (общее событие «Часы»)
-VAR_STORY = 4      # какую историю Хозяйка рассказывает следующей
-VAR_STEPS = 5      # шагов героя — считает плагин «Болтовня» (plugins/chatter)
-VAR_FISHER = 6     # сколько раз говорили с Рыбаком (команда "script")
-SWITCH_CLOCK = 1   # часы идут: включает Хозяйка при первой встрече
-COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду VAR_WALK += 1
+# Переменные и переключатели демо: номер и имя (data/database/names.json). В командах — по имени,
+# в коде JavaScript и плагине — по номеру.
+VARIABLES = {
+    1: "garden_answer",   # ответ Огороднице: 0 — не спрашивала, 1 — помог, 2 — отказался
+    2: "neighbor_talks",  # сколько раз говорили с Соседом
+    3: "house_seconds",   # секунд с первого визита в дом (общее событие «Часы»)
+    4: "next_story",      # какую историю Хозяйка рассказывает следующей
+    5: "hero_steps",      # шагов героя — считает плагин «Болтовня» (plugins/chatter)
+    6: "fisher_talks",    # сколько раз говорили с Рыбаком (команда "script")
+}
+SWITCHES = {
+    1: "clock",           # часы идут: включает Хозяйка при первой встрече
+}
+VAR_GARDEN, VAR_NEIGHBOR, VAR_WALK, VAR_STORY = "garden_answer", "neighbor_talks", "house_seconds", "next_story"
+VAR_FISHER_ID = 6
+SWITCH_CLOCK = "clock"
+COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду house_seconds += 1
 COMMON_DOOR = 2    # общее событие без триггера: скрип двери
+
+# База данных демо (data/database): персонажи, предметы, снаряжение.
+ACTOR_HERO, ACTOR_KIT = 1, 2
+ITEM_CARROT, ITEM_PIE = 1, 2
+EQUIP_SWORD, EQUIP_HAT, EQUIP_CLOAK = 1, 2, 3
 
 
 def make_events():
     gardener = "str:npc.gardener"
-    agree = [set_var(VAR_GARDEN, 1), text("str:gardener.thanks", gardener)]
+    agree = [
+        set_var(VAR_GARDEN, 1), text("str:gardener.thanks", gardener),
+        # Подарок за помощь: морковка, жёлуди и опыт всей партии.
+        {"cmd": "change-items", "item": ITEM_CARROT, "amount": 2},
+        {"cmd": "change-gold", "amount": 30},
+        {"cmd": "change-exp", "actor": "party", "amount": 40},
+        {"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 90, "pitch": 120},
+        text("str:gardener.gift", gardener),
+        text("str:gardener.exp"),
+    ]
     refuse = [set_var(VAR_GARDEN, 2), text("str:gardener.sad", gardener)]
     villager = lambda direction: {"sheet": "villager", "direction": direction}
     return [
@@ -839,7 +905,7 @@ def make_events():
              "commands": [
                  # Счётчик разговоров — кодом JavaScript (команда "script").
                  {"cmd": "script",
-                  "code": f"rccfrg.state.setVariable({VAR_FISHER}, rccfrg.state.getVariable({VAR_FISHER}) + 1)"},
+                  "code": f"rccfrg.state.setVariable({VAR_FISHER_ID}, rccfrg.state.getVariable({VAR_FISHER_ID}) + 1)"},
                  text("str:fisher.hello", "str:npc.fisher"),
                  text("str:fisher.count", "str:npc.fisher"),
              ]},
@@ -913,6 +979,16 @@ def make_house_map():
                                 [[], [{"cmd": "break"}]], cancel=1),
                      ]},
                      text("str:hostess.bye", hostess),
+                     # Енотёнок ещё дома — Хозяйка отпускает его гулять с героем.
+                     {"cmd": "if", "cond": {"actor": {"id": ACTOR_KIT, "inParty": False}}, "then": [
+                         text("str:hostess.kit_ask", hostess),
+                         choice(["str:choice.take_kit", "str:choice.not_now"], [
+                             [{"cmd": "change-party", "actor": ACTOR_KIT},
+                              {"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "pitch": 130},
+                              text("str:hostess.kit_joined", hostess)],
+                             [text("str:hostess.kit_later", hostess)],
+                         ], cancel=1),
+                     ]},
                  ]},
             ]},
             # Енотёнок бежит к герою и «ловит» его (event-touch), потом убегает — и так по кругу.
@@ -924,6 +1000,19 @@ def make_house_map():
                  "movement": {"type": "away-from-player", "speed": 4, "frequency": 4},
                  "commands": [text("str:kit.run", "str:npc.kit"),
                               {"cmd": "self-switch", "id": "A", "value": False}]},
+                # Ушёл гулять с героем: в доме его больше нет.
+                {"conditions": {"actor": ACTOR_KIT}, "priority": "below"},
+            ]},
+            # Сундук у кровати: деревянный меч (снаряжение), потом пусто.
+            {"id": 5, "name": "Сундук", "x": 7, "y": 2, "pages": [
+                {"graphic": {"sheet": "chest", "direction": "down"}, "directionFix": True, "commands": [
+                    {"cmd": "play-sound", "file": "assets/audio/sounds/cursor.ogg", "pitch": 70},
+                    {"cmd": "self-switch", "id": "A"},
+                    {"cmd": "change-items", "equipment": EQUIP_SWORD},
+                    text("str:chest.sword"),
+                ]},
+                {"conditions": {"selfSwitch": "A"}, "graphic": {"sheet": "chest", "direction": "up"},
+                 "directionFix": True, "commands": [text("str:chest.empty")]},
             ]},
             # Первый визит: автозапуск — приветствие, Хозяйка подходит к гостю (маршрут), часы идут.
             {"id": 3, "name": "Приветствие", "x": 1, "y": 7, "pages": [
@@ -957,6 +1046,60 @@ def make_common_events():
                       "commands": [{"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 80,
                                     "pitch": 60}]},
     }
+
+
+def curve(base, growth):
+    return {"base": base, "growth": growth}
+
+
+def make_database():
+    """Разделы data/database/ (кроме tilesets.json, он правится руками)."""
+    def records(fmt, key, items):
+        return {"format": fmt, "version": 1, key: items}
+
+    classes = records("rccfrg.classes", "classes", [
+        {"id": 1, "name": "str:class.wanderer", "exp": curve(30, 20), "params": {
+            "maxHp": curve(120, 18), "maxMp": curve(20, 4), "attack": curve(12, 2.5), "defense": curve(10, 2),
+            "magicAttack": curve(8, 1.5), "magicDefense": curve(8, 1.5), "agility": curve(11, 1.5),
+            "luck": curve(10, 1)}},
+        {"id": 2, "name": "str:class.scamp", "exp": curve(25, 15), "params": {
+            "maxHp": curve(80, 12), "maxMp": curve(30, 6), "attack": curve(8, 1.5), "defense": curve(7, 1),
+            "magicAttack": curve(12, 2.5), "magicDefense": curve(11, 2), "agility": curve(16, 2.5),
+            "luck": curve(14, 1.5)}},
+    ])
+    actors = records("rccfrg.actors", "actors", [
+        {"id": ACTOR_HERO, "name": "str:actor.hero", "class": 1, "level": 1, "sheet": "hero",
+         "equipment": {"body": EQUIP_CLOAK}},
+        {"id": ACTOR_KIT, "name": "str:actor.kit", "class": 2, "level": 1, "sheet": "hero",
+         "equipment": {"head": EQUIP_HAT}},
+    ])
+    items = records("rccfrg.items", "items", [
+        {"id": ITEM_CARROT, "name": "str:item.carrot", "description": "str:item.carrot.desc", "icon": 0,
+         "price": 10, "effects": [{"type": "recover-hp", "value": 40}]},
+        {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": 1, "price": 30,
+         "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}]},
+    ])
+    equipment = records("rccfrg.equipment", "equipment", [
+        {"id": EQUIP_SWORD, "name": "str:equip.wooden_sword", "description": "str:equip.wooden_sword.desc",
+         "icon": 8, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1]},
+        {"id": EQUIP_HAT, "name": "str:equip.straw_hat", "description": "str:equip.straw_hat.desc",
+         "icon": 9, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1}},
+        {"id": EQUIP_CLOAK, "name": "str:equip.leaf_cloak", "description": "str:equip.leaf_cloak.desc",
+         "icon": 10, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1}},
+    ])
+    system = {
+        "format": "rccfrg.system", "version": 1,
+        "party": [ACTOR_HERO], "gold": 0, "currency": "str:term.currency",
+        "equipSlots": [{"id": slot, "name": f"str:slot.{slot}"}
+                       for slot in ("weapon", "shield", "head", "body", "accessory")],
+    }
+    names = {
+        "format": "rccfrg.names", "version": 1,
+        "variables": {str(k): v for k, v in VARIABLES.items()},
+        "switches": {str(k): v for k, v in SWITCHES.items()},
+    }
+    return {"classes.json": classes, "actors.json": actors, "items.json": items,
+            "equipment.json": equipment, "system.json": system, "names.json": names}
 
 
 def write_map(path, data):
@@ -1076,6 +1219,10 @@ def main():
         make_character(palette).save(path, optimize=True)
         outputs.append(path)
 
+    chest_path = characters / "chest.png"
+    make_chest().save(chest_path, optimize=True)
+    outputs.append(chest_path)
+
     system = SAMPLE / "assets" / "system"
     system.mkdir(parents=True, exist_ok=True)
     skin_path = system / "window.png"
@@ -1104,6 +1251,12 @@ def main():
     index = {"format": "rccfrg.common-events", "version": 1, "events": sorted(common)}
     index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(index_path)
+
+    database_dir = SAMPLE / "data" / "database"
+    for name, content in make_database().items():
+        path = database_dir / name
+        path.write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        outputs.append(path)
 
     for path in outputs:
         print(path.relative_to(ROOT))

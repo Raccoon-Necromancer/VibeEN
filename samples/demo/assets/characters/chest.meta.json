@@ -1,0 +1,10 @@
+{
+  "format": "rccfrg.character",
+  "version": 1,
+  "frame": { "width": 48, "height": 64 },
+  "anchor": { "x": 24, "y": 60 },
+  "directions": ["down", "left", "right", "up"],
+  "clips": {
+    "idle": { "frames": [0], "loop": true }
+  }
+}

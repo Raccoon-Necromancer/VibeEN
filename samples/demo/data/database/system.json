@@ -1,0 +1,31 @@
+{
+  "format": "rccfrg.system",
+  "version": 1,
+  "party": [
+    1
+  ],
+  "gold": 0,
+  "currency": "str:term.currency",
+  "equipSlots": [
+    {
+      "id": "weapon",
+      "name": "str:slot.weapon"
+    },
+    {
+      "id": "shield",
+      "name": "str:slot.shield"
+    },
+    {
+      "id": "head",
+      "name": "str:slot.head"
+    },
+    {
+      "id": "body",
+      "name": "str:slot.body"
+    },
+    {
+      "id": "accessory",
+      "name": "str:slot.accessory"
+    }
+  ]
+}
