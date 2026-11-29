@@ -17,8 +17,10 @@ namespace rccfrg::ui {
 //   [instant]…[/instant]                                фрагмент появляется сразу целиком
 //   [wait=30]                                           пауза вывода в логических шагах
 //   [pause]                                             ждать нажатия «действия»
-//   {var:12}                                            значение переменной
+//   {var:12}, {var:garden_answer}                       значение переменной (по ID или имени)
 //   {t:menu.items}                                      строка из таблицы строк
+//   {actor:1}, {item:3}, {equip:1}                      имя персонажа, название предмета, снаряжения
+//   {gold}, {currency}                                  золото партии, название валюты
 //   [[ и {{                                             сами символы «[» и «{»
 //
 // Ошибки не останавливают показ: незакрытый или неизвестный тег и неверная вставка выводятся
@@ -28,7 +30,12 @@ namespace rccfrg::ui {
 struct MarkupContext {
     std::function<std::optional<render::Color>(std::string_view name)> namedColor;
     std::function<std::optional<std::string>(int variableId)> variable;
+    // Имя переменной → ID (для {var:имя}).
+    std::function<std::optional<int>(std::string_view name)> variableId;
     std::function<std::optional<std::string>(std::string_view key)> translate;
+    // Остальные вставки: {key:arg} или {key} (arg пустой) — actor, item, equip, gold, currency.
+    // nullopt — вставка неизвестна или неверна (выводится как текст, с предупреждением).
+    std::function<std::optional<std::string>(std::string_view key, std::string_view arg)> lookup;
 };
 
 // Диапазон байтов готового текста [begin, end).

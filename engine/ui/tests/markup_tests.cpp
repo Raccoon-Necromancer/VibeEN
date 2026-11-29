@@ -130,3 +130,33 @@ TEST_CASE("Разметка: ошибки выводятся как текст �
         CHECK(hasWarning(text, "нет закрывающей"));
     }
 }
+
+TEST_CASE("Разметка: переменная по имени, персонажи, предметы, золото") {
+    MarkupContext ctx = context();
+    ctx.variableId = [](std::string_view name) -> std::optional<int> {
+        return name == "garden_answer" ? std::optional<int>(3) : std::nullopt;
+    };
+    ctx.lookup = [](std::string_view key, std::string_view arg) -> std::optional<std::string> {
+        if (key == "actor" && arg == "2") {
+            return "Енотёнок";
+        }
+        if (key == "item" && arg == "1") {
+            return "Морковка";
+        }
+        if (key == "gold" && arg.empty()) {
+            return "25";
+        }
+        if (key == "currency" && arg.empty()) {
+            return "желудей";
+        }
+        return std::nullopt;
+    };
+    const MarkedText text =
+        parseMarkup("{actor:2} нашёл {item:1}! У тебя {gold} {currency}, ответ {var:garden_answer}", ctx);
+    CHECK(text.text == "Енотёнок нашёл Морковка! У тебя 25 желудей, ответ 30");
+    CHECK(text.warnings.empty());
+
+    const MarkedText wrong = parseMarkup("{actor:9}{var:nope}{equip:x}", ctx);
+    CHECK(wrong.text == "{actor:9}{var:nope}{equip:x}");
+    CHECK(wrong.warnings.size() == 3);
+}

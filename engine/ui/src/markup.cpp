@@ -146,13 +146,23 @@ private:
     void insert(std::string_view inner, std::string_view raw) {
         std::optional<std::string> value;
         if (inner.starts_with("var:")) {
-            if (const std::optional<int> id = parseInt(inner.substr(4), 1, 9999); id && m_context.variable) {
+            const std::string_view arg = inner.substr(4);
+            std::optional<int> id = parseInt(arg, 1, 9999);
+            if (!id && m_context.variableId) {
+                id = m_context.variableId(arg);
+            }
+            if (id && m_context.variable) {
                 value = m_context.variable(*id);
             }
         } else if (inner.starts_with("t:") && inner.size() > 2) {
             if (m_context.translate) {
                 value = m_context.translate(inner.substr(2));
             }
+        } else if (m_context.lookup && !inner.empty()) {
+            const std::size_t colon = inner.find(':');
+            const std::string_view key = inner.substr(0, colon);
+            const std::string_view arg = colon == std::string_view::npos ? std::string_view{} : inner.substr(colon + 1);
+            value = m_context.lookup(key, arg);
         }
         if (value) {
             text(std::move(*value));

@@ -3,6 +3,7 @@
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <utility>
 
@@ -47,6 +48,37 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
         return std::nullopt;
     };
     context.variable = [&state](int id) -> std::optional<std::string> { return std::to_string(state.variable(id)); };
+    context.variableId = [&game](std::string_view name) { return game.database.names.variableId(name); };
+    context.lookup = [&game, &state](std::string_view key, std::string_view arg) -> std::optional<std::string> {
+        if (arg.empty()) {
+            if (key == "gold") {
+                return std::to_string(state.gold());
+            }
+            if (key == "currency") {
+                return game.text(game.database.system.currency);
+            }
+            return std::nullopt;
+        }
+        int id = 0;
+        const auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), id);
+        if (error != std::errc{} || end != arg.data() + arg.size()) {
+            return std::nullopt;
+        }
+        const data::Database& db = game.database;
+        if (key == "actor") {
+            const data::ActorDef* actor = db.actor(id);
+            return actor != nullptr ? std::optional(game.text(actor->name)) : std::nullopt;
+        }
+        if (key == "item") {
+            const data::ItemDef* item = db.item(id);
+            return item != nullptr ? std::optional(game.text(item->name)) : std::nullopt;
+        }
+        if (key == "equip") {
+            const data::EquipmentDef* equipment = db.equipmentDef(id);
+            return equipment != nullptr ? std::optional(game.text(equipment->name)) : std::nullopt;
+        }
+        return std::nullopt;
+    };
     // Нет ключа — строка "str:ключ", как и в остальных данных: пропуск заметен в игре.
     context.translate = [&game](std::string_view key) -> std::optional<std::string> {
         return game.text(std::string(data::kStringKeyPrefix) + std::string(key));
