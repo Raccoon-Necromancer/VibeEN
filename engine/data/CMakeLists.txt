@@ -2,6 +2,7 @@ rccfrg_add_module(data
     LAYER 1
     DEPENDS core
     SOURCES
+        src/animation.cpp
         src/character_sheet.cpp
         src/database.cpp
         src/direction.cpp

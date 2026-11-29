@@ -68,6 +68,9 @@ struct MapDef {
     std::string tileset;
     // Музыка карты (путь от корня проекта): играет при входе. Пусто — музыка не меняется.
     std::string music;
+    // Фон боя на этой карте (путь от корня проекта); пусто — "battle.background" из system.json.
+    // Фон у группы врагов ("background") важнее.
+    std::string battleBackground;
     std::vector<TileLayerDef> layers;
     std::vector<MapEventDef> events;
     std::vector<std::uint8_t> regions; // пусто — регионов нет

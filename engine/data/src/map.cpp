@@ -118,6 +118,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         map.height = asIntInRange(field(document, "height", {}), "height", 1, kMaxMapSide);
         map.tileset = asNonEmptyString(field(document, "tileset", {}), "tileset");
         map.music = stringField(document, "music", {}, {});
+        map.battleBackground = stringField(document, "battleBackground", {}, {});
 
         const Json& layers = requireArray(field(document, "layers", {}), "layers");
         if (layers.empty()) {

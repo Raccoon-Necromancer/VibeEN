@@ -650,3 +650,96 @@ TEST_CASE("Ошибки разбора и ссылок M4b") {
         CHECK(contains(validateDatabase(db), "troops.json: поле «troops[0].pages[0].conditions.enemyHp.enemy»"));
     }
 }
+
+TEST_CASE("Анимации эффектов и подача боя (M4c)") {
+    const auto animations = parseAnimations(bytes(R"({ "format": "rccfrg.animations", "version": 1, "animations": [
+      { "id": 1, "name": "Удар", "image": "assets/animations/slash.png", "cellWidth": 192, "frameSteps": 3,
+        "frames": [ 0, 1, [ { "cell": 2, "x": 4, "y": -10, "scale": 120, "opacity": 200, "blend": "add" }, 3 ], -1 ],
+        "events": [ { "frame": 0, "type": "sound", "file": "assets/audio/sounds/slash.ogg", "volume": 80, "pitch": 120 },
+                    { "frame": 2, "type": "flash-target", "color": "#ff000080", "steps": 10 },
+                    { "frame": 3, "type": "shake", "power": 6, "steps": 20 } ] },
+      { "id": 2, "position": "screen", "hit": 0, "frames": [ 5 ] } ] })"),
+                                            "animations.json");
+    REQUIRE_MESSAGE(animations.ok(), animations.error);
+    REQUIRE(animations.value->size() == 2);
+    const AnimationDef& slash = (*animations.value)[0];
+    CHECK(slash.cellWidth == 192);
+    CHECK(slash.cellHeight == 192);
+    REQUIRE(slash.frames.size() == 4);
+    CHECK(slash.frames[0].size() == 1);
+    CHECK(slash.frames[3].empty());
+    REQUIRE(slash.frames[2].size() == 2);
+    CHECK(slash.frames[2][0].add);
+    CHECK(slash.frames[2][0].scale == 120);
+    CHECK(slash.frames[2][1].cell == 3);
+    CHECK(slash.hitFrame() == 1); // середина: (4 − 1) / 2
+    REQUIRE(slash.events.size() == 3);
+    CHECK(slash.events[0].type == AnimationEventType::Sound);
+    CHECK(slash.events[0].pitch == 120);
+    CHECK(slash.events[1].color == Rgba8{255, 0, 0, 128});
+    // Кадры 4 × 3 шага, но тряска с кадра 3 (шаг 9) длится 20 шагов.
+    CHECK(slash.durationSteps() == 29);
+    CHECK((*animations.value)[1].position == AnimationPosition::Screen);
+    CHECK((*animations.value)[1].hitFrame() == 0);
+
+    const auto animationError = [](std::string_view animation) {
+        return parseAnimations(
+                   bytes(std::string(R"({ "format": "rccfrg.animations", "version": 1, "animations": [ )") +
+                         std::string(animation) + " ] }"),
+                   "animations.json")
+            .error;
+    };
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [] })"), "«animations[0].frames»: нужен хотя бы один кадр"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ "a" ] })"), "«animations[0].frames[0]»"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "hit": 3 })"), "«animations[0].hit»"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "type": "boom" } ] })"),
+                   "«animations[0].events[0].type»"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "frame": 2, "type": "shake" } ] })"),
+                   "«animations[0].events[0].frame»"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "type": "flash-screen", "color": "red" } ] })"),
+                   "«animations[0].events[0].color»"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ [ { "cell": 0, "blend": "mul" } ] ] })"),
+                   "«animations[0].frames[0][0].blend»"));
+
+    // Музыка, фанфары и звуки боя.
+    const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {
+        "attackAnimation": 1, "music": "assets/audio/music/battle.ogg", "victoryMusic": "assets/audio/music/victory.ogg",
+        "sounds": { "enemyDamage": "hit.ogg", "miss": "miss.ogg" } } })"),
+                                    "system.json");
+    REQUIRE_MESSAGE(system.ok(), system.error);
+    CHECK(system.value->battle.attackAnimation == 1);
+    CHECK(system.value->battle.music == "assets/audio/music/battle.ogg");
+    CHECK(system.value->battle.victoryMusic == "assets/audio/music/victory.ogg");
+    CHECK(system.value->battle.sounds.enemyDamage == "hit.ogg");
+    CHECK(system.value->battle.sounds.miss == "miss.ogg");
+    CHECK(system.value->battle.sounds.start.empty());
+    CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {
+        "sounds": { "boom": "a.ogg" } } })"), "system.json").error,
+                   "«battle.sounds.boom»: неизвестный звук боя"));
+
+    Database db = battleDatabase();
+    db.animations = *animations.value;
+    SUBCASE("ссылки на анимации") {
+        db.skills[0].animation = -1; // анимация атаки бойца
+        db.skills[1].animation = 2;
+        db.items[0].animation = 1;
+        db.equipment[0].animation = 1;
+        db.enemies[0].attackAnimation = 2;
+        db.system.battle.attackAnimation = 1;
+        CHECK(validateDatabase(db).empty());
+        CHECK(db.animation(2) != nullptr);
+        CHECK(db.animation(3) == nullptr);
+    }
+    SUBCASE("анимации нет") {
+        db.skills[1].animation = 7;
+        CHECK(validateDatabase(db) == "skills.json: поле «skills[1].animation»: анимации 7 нет в animations.json");
+    }
+    SUBCASE("анимации атаки врага нет") {
+        db.enemies[0].attackAnimation = 5;
+        CHECK(contains(validateDatabase(db), "«enemies[0].attackAnimation»: анимации 5 нет"));
+    }
+    SUBCASE("анимации атаки в системе нет") {
+        db.system.battle.attackAnimation = 9;
+        CHECK(contains(validateDatabase(db), "system.json: поле «battle.attackAnimation»"));
+    }
+}

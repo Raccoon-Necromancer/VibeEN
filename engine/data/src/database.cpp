@@ -401,6 +401,7 @@ ItemDef parseItem(const Json& object, const std::string& path) {
             def.effects.push_back(parseEffect((*effects)[i], element(effectsPath, i)));
         }
     }
+    def.animation = intRange(object, "animation", path, 0, kMaxRecordId, 0);
     return def;
 }
 
@@ -433,6 +434,7 @@ EquipmentDef parseEquipmentRecord(const Json& object, const std::string& path) {
         }
     }
     def.traits = traitsField(object, path);
+    def.animation = intRange(object, "animation", path, 0, kMaxRecordId, 0);
     return def;
 }
 
@@ -497,6 +499,7 @@ SkillDef parseSkill(const Json& object, const std::string& path) {
         }
     }
     def.message = stringField(object, "message", path, {});
+    def.animation = intRange(object, "animation", path, -1, kMaxRecordId, 0);
     return def;
 }
 
@@ -589,6 +592,7 @@ EnemyDef parseEnemy(const Json& object, const std::string& path, const Database*
         }
     }
     def.traits = traitsField(object, path);
+    def.attackAnimation = intRange(object, "attackAnimation", path, 0, kMaxRecordId, 0);
     return def;
 }
 
@@ -645,6 +649,7 @@ TroopDef parseTroop(const Json& object, const std::string& path, const Database*
     def.id = recordId(object, path);
     def.name = stringField(object, "name", path, {});
     def.background = stringField(object, "background", path, {});
+    def.music = stringField(object, "music", path, {});
     const std::string membersPath = child(path, "members");
     const Json& members = requireArray(field(object, "members", path), membersPath);
     if (members.empty() || members.size() > 8) {
@@ -723,6 +728,29 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
     battle.background = stringField(object, "background", path, {});
     battle.knockoutState = intRange(object, "knockoutState", path, 1, kMaxRecordId, 0);
     battle.slipDeathOnMap = boolField(object, "slipDeathOnMap", path, false);
+    battle.attackAnimation = intRange(object, "attackAnimation", path, 0, kMaxRecordId, 0);
+    battle.music = stringField(object, "music", path, {});
+    battle.victoryMusic = stringField(object, "victoryMusic", path, {});
+    if (const Json* sounds = optionalField(object, "sounds")) {
+        const std::string soundsPath = child(path, "sounds");
+        requireObject(*sounds, soundsPath);
+        BattleSounds& out = battle.sounds;
+        const std::pair<std::string_view, std::string*> kSounds[] = {
+            {"start", &out.start},           {"enemyDamage", &out.enemyDamage},
+            {"enemyCollapse", &out.enemyCollapse}, {"actorDamage", &out.actorDamage},
+            {"actorCollapse", &out.actorCollapse}, {"recovery", &out.recovery},
+            {"miss", &out.miss},             {"evade", &out.evade},
+            {"escape", &out.escape}};
+        for (const auto& [key, value] : sounds->items()) {
+            const auto known = std::find_if(std::begin(kSounds), std::end(kSounds),
+                                            [&key](const auto& entry) { return entry.first == key; });
+            if (known == std::end(kSounds)) {
+                fail(child(soundsPath, key), "неизвестный звук боя (есть: start, enemyDamage, enemyCollapse, "
+                                             "actorDamage, actorCollapse, recovery, miss, evade, escape)");
+            }
+            *known->second = asString(value, child(soundsPath, key));
+        }
+    }
     const Json* params = optionalField(object, "params");
     if (params == nullptr) {
         battle.params = defaultFormulaParams();
@@ -908,6 +936,45 @@ std::string validateTraitsAndEffects(const Database& db, const DatabaseSources& 
     return problem;
 }
 
+// Ссылки на анимации: навыки (-1 — анимация атаки), предметы, оружие, враги, система.
+std::string validateAnimations(const Database& db, const DatabaseSources& sources) {
+    const auto missing = [&](int id, const std::string& source, const std::string& path, bool allowAttack) {
+        if (id == 0 || (allowAttack && id == -1) || db.animation(id) != nullptr) {
+            return std::string{};
+        }
+        return issue(source, path, "анимации " + std::to_string(id) + " нет в " + sources.animations);
+    };
+    for (std::size_t i = 0; i < db.skills.size(); ++i) {
+        if (std::string problem = missing(db.skills[i].animation, sources.skills,
+                                          child(element("skills", i), "animation"), true);
+            !problem.empty()) {
+            return problem;
+        }
+    }
+    for (std::size_t i = 0; i < db.items.size(); ++i) {
+        if (std::string problem =
+                missing(db.items[i].animation, sources.items, child(element("items", i), "animation"), false);
+            !problem.empty()) {
+            return problem;
+        }
+    }
+    for (std::size_t i = 0; i < db.equipment.size(); ++i) {
+        if (std::string problem = missing(db.equipment[i].animation, sources.equipment,
+                                          child(element("equipment", i), "animation"), false);
+            !problem.empty()) {
+            return problem;
+        }
+    }
+    for (std::size_t i = 0; i < db.enemies.size(); ++i) {
+        if (std::string problem = missing(db.enemies[i].attackAnimation, sources.enemies,
+                                          child(element("enemies", i), "attackAnimation"), false);
+            !problem.empty()) {
+            return problem;
+        }
+    }
+    return missing(db.system.battle.attackAnimation, sources.system, "battle.attackAnimation", false);
+}
+
 std::string validateBattle(const Database& db, const DatabaseSources& sources) {
     if (std::string problem = validateTraitsAndEffects(db, sources); !problem.empty()) {
         return problem;
@@ -949,6 +1016,9 @@ std::string validateBattle(const Database& db, const DatabaseSources& sources) {
                              "врага " + std::to_string(troop.members[k].enemy) + " нет в " + sources.enemies);
             }
         }
+    }
+    if (std::string problem = validateAnimations(db, sources); !problem.empty()) {
+        return problem;
     }
     // Навык атаки нужен, как только есть с кем драться.
     if (!db.troops.empty() && db.skill(db.system.battle.attackSkill) == nullptr) {
@@ -1074,6 +1144,10 @@ const TroopDef* Database::troop(int id) const noexcept {
 
 const StateDef* Database::state(int id) const noexcept {
     return findRecord(states, id);
+}
+
+const AnimationDef* Database::animation(int id) const noexcept {
+    return findRecord(animations, id);
 }
 
 const ElementDef* SystemDef::element(std::string_view id) const noexcept {
@@ -1294,7 +1368,7 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
                             paths.database("items.json"), paths.database("equipment.json"),
                             paths.database("system.json"),  paths.database("skills.json"),
                             paths.database("enemies.json"), paths.database("troops.json"),
-                            paths.database("states.json")};
+                            paths.database("states.json"),  paths.database("animations.json")};
 
     // Раздел из файла, если файл есть. false — ошибка (в error).
     std::string error;
@@ -1323,6 +1397,7 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
         !section(sources.equipment, parseEquipment, db.equipment) ||
         !section(sources.skills, parseSkills, db.skills) ||
         !section(sources.states, parseStates, db.states) ||
+        !section(sources.animations, parseAnimations, db.animations) ||
         !section(sources.system, parseSystem, db.system) ||
         !section(sources.enemies, withDatabase(parseEnemies), db.enemies) ||
         !section(sources.troops, withDatabase(parseTroops), db.troops)) {

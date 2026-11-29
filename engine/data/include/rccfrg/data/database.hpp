@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/animation.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
 
@@ -191,7 +192,8 @@ struct ItemEffect {
 //                  "effects": [ { "type": "recover-hp", "value": 50 } ] } ] }
 //
 // "icon" — номер иконки в листе иконок (M3b), -1 — без иконки. "price" 0 — не продаётся.
-// По умолчанию: расходуемый, "occasion": "always", "scope": "actor".
+// По умолчанию: расходуемый, "occasion": "always", "scope": "actor". "animation" — анимация в бою
+// (animations.json), 0 — без анимации.
 struct ItemDef {
     int id = 0;
     std::string name;
@@ -202,6 +204,7 @@ struct ItemDef {
     ItemOccasion occasion = ItemOccasion::Always;
     ItemScope scope = ItemScope::Actor;
     std::vector<ItemEffect> effects;
+    int animation = 0;
 };
 
 // Снаряжение (equipment.json) — единая категория со слотами (4.5):
@@ -212,7 +215,8 @@ struct ItemDef {
 //                      "classes": [1, 2] } ] }
 //
 // "params" — прибавки к параметрам (могут быть отрицательными). "classes" — какие классы могут
-// носить; без поля — все. "traits" — особенности (стихия атаки, сопротивления…).
+// носить; без поля — все. "traits" — особенности (стихия атаки, сопротивления…). "animation" — анимация
+// атаки этим оружием (animations.json; 0 — нет, тогда "battle.attackAnimation").
 struct EquipmentDef {
     int id = 0;
     std::string name;
@@ -223,6 +227,7 @@ struct EquipmentDef {
     ParamArray params{};
     std::vector<int> classes;
     std::vector<Trait> traits; // "traits"
+    int animation = 0;         // "animation"
 
     [[nodiscard]] bool allowedFor(int classId) const noexcept;
 };
@@ -277,7 +282,8 @@ struct SkillDamage {
 //
 // "message" — строка журнала боя, когда навык применяют: {user} — кто, {skill} — название навыка;
 // без неё — «{user}: {skill}!». По умолчанию: "scope": "enemy", "hitType": "certain",
-// "successRate": 100, "occasion": "battle".
+// "successRate": 100, "occasion": "battle". "animation" — анимация в бою (animations.json): 0 — без
+// анимации, -1 — анимация атаки бойца (оружия, врага или "battle.attackAnimation").
 struct SkillDef {
     int id = 0;
     std::string name;
@@ -291,6 +297,7 @@ struct SkillDef {
     SkillDamage damage;
     std::vector<ItemEffect> effects;
     std::string message;
+    int animation = 0;
 
     // Навык действует на противников (иначе — на своих или ни на кого).
     [[nodiscard]] bool targetsOpponents() const noexcept {
@@ -355,7 +362,8 @@ struct EnemyAction {
 //                    "actions": [ { "skill": 1, "weight": 5 } ] } ] }
 //
 // Параметры — числа (кривых у врагов нет), все восемь обязательны. Без "actions" враг только
-// атакует (навык "battle.attackSkill").
+// атакует (навык "battle.attackSkill"). "attackAnimation" — анимация его атаки (0 —
+// "battle.attackAnimation").
 struct EnemyDef {
     int id = 0;
     std::string name;
@@ -367,6 +375,7 @@ struct EnemyDef {
     std::vector<EnemyDrop> drops;
     std::vector<EnemyAction> actions;
     std::vector<Trait> traits; // "traits"
+    int attackAnimation = 0;
 
     [[nodiscard]] int param(Param which) const noexcept { return params[static_cast<std::size_t>(which)]; }
 };
@@ -412,13 +421,15 @@ struct TroopPage {
 //                   "members": [ { "enemy": 1, "x": 0.5 } ],
 //                   "pages": [ { "conditions": { … }, "span": "battle", "commands": [ … ] } ] } ] }
 //
-// "background" — фон боя (без поля — "battle.background" из system.json). "pages" — боевые
+// "background" — фон боя (без поля — фон карты "battleBackground", затем "battle.background" из
+// system.json). "music" — музыка боя (без поля — "battle.music"). "pages" — боевые
 // события: команды событий в бою (сообщения — окном сообщений поверх боя, "change-hp",
 // "change-state", "enemy-escape" и обычные команды).
 struct TroopDef {
     int id = 0;
     std::string name;
     std::string background;
+    std::string music;
     std::vector<TroopMember> members;
     std::vector<TroopPage> pages;
 };
@@ -507,6 +518,22 @@ struct FormulaParam {
 // критического удара в процентах (урон ×2). "knockoutState" — состояние «Без сил», "slipDeathOnMap" —
 // может ли урон «каждый ход» убить на карте. Без "params" — таблица по умолчанию:
 // mhp, mmp, atk, def, mat, mdf, agi, luk (параметры), hp, mp, level.
+// Подача (M4c): "attackAnimation" — анимация атаки без оружия, "music" — музыка боя по умолчанию,
+// "victoryMusic" — фанфары победы (играют один раз), "sounds" — звуки боя:
+//   "sounds": { "start": "…", "enemyDamage": "…", "enemyCollapse": "…", "actorDamage": "…",
+//               "actorCollapse": "…", "recovery": "…", "miss": "…", "evade": "…", "escape": "…" }
+struct BattleSounds {
+    std::string start;         // встреча с врагом (начало перехода)
+    std::string enemyDamage;   // враг получил урон
+    std::string enemyCollapse; // враг повержен
+    std::string actorDamage;   // боец партии получил урон
+    std::string actorCollapse; // боец партии без сил
+    std::string recovery;      // лечение
+    std::string miss;          // промах
+    std::string evade;         // уклонение
+    std::string escape;        // побег партии
+};
+
 struct BattleSystemDef {
     BattleView view = BattleView::Front;
     TurnOrder turnOrder = TurnOrder::D20;
@@ -518,6 +545,10 @@ struct BattleSystemDef {
     int knockoutState = 0;
     // Яд на карте может довести до «Без сил» (решение 2 M4b); по умолчанию — не ниже 1 HP.
     bool slipDeathOnMap = false;
+    int attackAnimation = 0;
+    std::string music;
+    std::string victoryMusic;
+    BattleSounds sounds;
 };
 
 [[nodiscard]] std::string_view formulaStatKey(FormulaStat stat) noexcept;
@@ -597,6 +628,7 @@ struct Database {
     std::vector<EnemyDef> enemies;
     std::vector<TroopDef> troops;
     std::vector<StateDef> states;
+    std::vector<AnimationDef> animations;
     SystemDef system;
     NameTable names;
 
@@ -608,6 +640,7 @@ struct Database {
     [[nodiscard]] const EnemyDef* enemy(int id) const noexcept;
     [[nodiscard]] const TroopDef* troop(int id) const noexcept;
     [[nodiscard]] const StateDef* state(int id) const noexcept;
+    [[nodiscard]] const AnimationDef* animation(int id) const noexcept;
 };
 
 [[nodiscard]] LoadResult<std::vector<ActorDef>> parseActors(std::span<const std::uint8_t> bytes,
@@ -644,11 +677,12 @@ struct DatabaseSources {
     std::string enemies = "enemies.json";
     std::string troops = "troops.json";
     std::string states = "states.json";
+    std::string animations = "animations.json";
 };
 
 // Проверить ссылки между разделами: класс персонажа, начальное снаряжение (есть, подходит к слоту
 // и классу), слоты снаряжения, начальная партия, уровни, навыки персонажей и врагов, добыча,
-// враги в группах, навык атаки. Пустая строка — всё в порядке; иначе
+// враги в группах, навык атаки, анимации. Пустая строка — всё в порядке; иначе
 // «файл: поле «путь»: что не так».
 [[nodiscard]] std::string validateDatabase(const Database& database, const DatabaseSources& sources = {});
 
