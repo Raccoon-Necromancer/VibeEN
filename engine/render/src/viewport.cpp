@@ -71,4 +71,48 @@ WorldTarget pixelArtTarget(const Viewport& viewport, int maxDimension) {
     return target;
 }
 
+float UiArea::px(float logical) const noexcept {
+    return std::round(logical * unit);
+}
+
+UiArea computeUiArea(const Viewport& viewport, const UiMetrics& metrics, double safeWidth, double safeHeight) {
+    UiArea area;
+    if (viewport.isEmpty() || viewport.scale <= 0.0) {
+        return area;
+    }
+    const double scale = viewport.scale;
+    const double width = std::min(safeWidth, viewport.visibleWidth);
+    const double height = std::min(safeHeight, viewport.visibleHeight);
+    double left = (viewport.visibleWidth - width) / 2.0 * scale;
+    double top = (viewport.visibleHeight - height) / 2.0 * scale;
+    double right = left + width * scale;
+    double bottom = top + height * scale;
+    if (metrics.deviceSafeArea && metrics.deviceSafeArea->width > 0 && metrics.deviceSafeArea->height > 0) {
+        // Системная область — в пикселях окна, а проход UI начинается от угла области вывода.
+        const PixelRect& safe = *metrics.deviceSafeArea;
+        left = std::max(left, static_cast<double>(safe.x - viewport.output.x));
+        top = std::max(top, static_cast<double>(safe.y - viewport.output.y));
+        right = std::min(right, static_cast<double>(safe.x + safe.width - viewport.output.x));
+        bottom = std::min(bottom, static_cast<double>(safe.y + safe.height - viewport.output.y));
+    }
+    area.x = static_cast<float>(std::round(left));
+    area.y = static_cast<float>(std::round(top));
+    area.width = static_cast<float>(std::max(0.0, std::round(right) - std::round(left)));
+    area.height = static_cast<float>(std::max(0.0, std::round(bottom) - std::round(top)));
+    area.unit = static_cast<float>(scale * std::clamp(metrics.scale, 0.5, 3.0));
+    return area;
+}
+
+double defaultUiScale(double viewportScale, double dpi, double targetLogical, double minMillimeters,
+                      double maxScale) noexcept {
+    if (dpi <= 0.0 || viewportScale <= 0.0 || targetLogical <= 0.0) {
+        return 1.0;
+    }
+    const double millimeters = targetLogical * viewportScale / dpi * 25.4;
+    const double needed = minMillimeters / millimeters;
+    // Шаг 0,05: масштаб не «дрожит» от мелких отличий плотности.
+    const double rounded = std::ceil(needed * 20.0 - 1e-9) / 20.0;
+    return std::clamp(rounded, 1.0, std::max(1.0, maxScale));
+}
+
 } // namespace rccfrg::render

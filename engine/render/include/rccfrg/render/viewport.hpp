@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 namespace rccfrg::render {
 
 // Правила вывода картинки на экран любого размера и пропорций.
@@ -63,5 +65,44 @@ struct WorldTarget {
 // Рассчитать область вывода для экрана (или окна) размером pixelWidth × pixelHeight
 // физических пикселей.
 [[nodiscard]] Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings& settings = {});
+
+// Масштаб интерфейса и системная безопасная область окна (вырез камеры, скруглённые углы).
+// Принадлежит плееру, окна и сцены читают её каждый кадр.
+struct UiMetrics {
+    // Множитель масштаба UI (docs/architecture/11-ui.md, 11.2): на телефонах 1–1,5.
+    double scale = 1.0;
+    // Системная безопасная область в физических пикселях окна; нет — весь экран.
+    std::optional<PixelRect> deviceSafeArea;
+};
+
+// Область интерфейса в проходе UI: безопасная область ADR-0002 (по центру видимой, в пределах
+// видимой), обрезанная системной безопасной областью. Внутри неё работают «лп интерфейса»:
+// логические пиксели, умноженные на масштаб UI.
+struct UiArea {
+    // Физические пиксели области вывода (как координаты прохода UI).
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    // Физических пикселей на один лп интерфейса: Viewport::scale × UiMetrics::scale.
+    float unit = 1.0f;
+
+    // Размер области в лп интерфейса.
+    [[nodiscard]] float logicalWidth() const noexcept { return width / unit; }
+    [[nodiscard]] float logicalHeight() const noexcept { return height / unit; }
+    // Длина в лп интерфейса → целые физические пиксели.
+    [[nodiscard]] float px(float logical) const noexcept;
+
+    friend bool operator==(const UiArea&, const UiArea&) = default;
+};
+
+// safeWidth × safeHeight — безопасная область в лп (по умолчанию 1280×720).
+[[nodiscard]] UiArea computeUiArea(const Viewport& viewport, const UiMetrics& metrics, double safeWidth = 1280.0,
+                                   double safeHeight = 720.0);
+
+// Масштаб UI по умолчанию, чтобы элемент высотой targetLogical лп был не меньше minMillimeters
+// на экране с плотностью dpi (точек на дюйм), в пределах [1, maxScale]. dpi ≤ 0 — 1.
+[[nodiscard]] double defaultUiScale(double viewportScale, double dpi, double targetLogical = 56.0,
+                                    double minMillimeters = 7.0, double maxScale = 1.5) noexcept;
 
 } // namespace rccfrg::render

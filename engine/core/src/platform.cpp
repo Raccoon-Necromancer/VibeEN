@@ -93,6 +93,32 @@ float Window::pixelDensity() const {
     return density > 0.0f ? density : 1.0f;
 }
 
+std::optional<PixelBounds> Window::safeArea() const {
+    SDL_Rect rect{};
+    if (!SDL_GetWindowSafeArea(m_window, &rect) || rect.w <= 0 || rect.h <= 0) {
+        return std::nullopt;
+    }
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(m_window, &width, &height);
+    if (rect.x == 0 && rect.y == 0 && rect.w == width && rect.h == height) {
+        return std::nullopt;
+    }
+    // Безопасная область — в координатах окна, а рисуем в пикселях.
+    const float density = pixelDensity();
+    const auto pixels = [density](int value) { return static_cast<int>(static_cast<float>(value) * density + 0.5f); };
+    return PixelBounds{pixels(rect.x), pixels(rect.y), pixels(rect.w), pixels(rect.h)};
+}
+
+double Window::estimatedDpi() const {
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(m_window);
+    const float contentScale = display != 0 ? SDL_GetDisplayContentScale(display) : 0.0f;
+    if (contentScale <= 0.0f) {
+        return 0.0;
+    }
+    return static_cast<double>(contentScale) * (Platform::isMobile() ? 160.0 : 96.0);
+}
+
 void Window::setTitle(const std::string& title) {
     SDL_SetWindowTitle(m_window, title.c_str());
 }

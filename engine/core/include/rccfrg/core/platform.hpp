@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 
 struct SDL_Window;
@@ -42,6 +43,14 @@ struct PixelSize {
     int height = 0;
 };
 
+// Прямоугольник в физических пикселях окна.
+struct PixelBounds {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+};
+
 struct WindowConfig {
     std::string title = "Raccoon RPG Forge";
     // Размер окна в логических единицах ОС (на HiDPI-экране пикселей будет больше).
@@ -67,6 +76,14 @@ public:
 
     // Сколько физических пикселей приходится на единицу координат окна (2.0 на Retina-подобных экранах).
     [[nodiscard]] float pixelDensity() const;
+
+    // Системная безопасная область (без выреза камеры и скруглённых углов) в физических пикселях;
+    // nullopt — неизвестна или совпадает со всем окном.
+    [[nodiscard]] std::optional<PixelBounds> safeArea() const;
+
+    // Плотность экрана в точках на дюйм — оценка по масштабу содержимого ОС (на Android 1,0 =
+    // 160 dpi, на десктопе 1,0 = 96 dpi). 0 — неизвестна.
+    [[nodiscard]] double estimatedDpi() const;
 
     void setTitle(const std::string& title);
 

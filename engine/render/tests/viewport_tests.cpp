@@ -6,6 +6,11 @@
 
 using rccfrg::render::computeViewport;
 using rccfrg::render::Viewport;
+using rccfrg::render::computeUiArea;
+using rccfrg::render::defaultUiScale;
+using rccfrg::render::PixelRect;
+using rccfrg::render::UiArea;
+using rccfrg::render::UiMetrics;
 
 namespace {
 
@@ -144,4 +149,55 @@ TEST_CASE("промежуточная текстура мира — предел
 
     CHECK(pixelArtTarget(computeViewport(3840, 2160), 1000).isEmpty());
     CHECK(pixelArtTarget(computeViewport(0, 0), 16384).isEmpty());
+}
+
+TEST_CASE("область интерфейса — безопасная область, вырез камеры и масштаб UI") {
+    // Телефон 2400×1080: видно 1600×720 лп, масштаб 1,5; безопасная область — 1920 px по центру.
+    const Viewport phone = computeViewport(2400, 1080);
+    UiMetrics metrics;
+    UiArea area = computeUiArea(phone, metrics);
+    CHECK(area.x == doctest::Approx(240.0f));
+    CHECK(area.y == doctest::Approx(0.0f));
+    CHECK(area.width == doctest::Approx(1920.0f));
+    CHECK(area.height == doctest::Approx(1080.0f));
+    CHECK(area.unit == doctest::Approx(1.5f));
+    CHECK(area.logicalWidth() == doctest::Approx(1280.0f));
+    CHECK(area.px(10.3f) == doctest::Approx(15.0f));
+
+    // Масштаб UI 1,25 — те же пиксели, но лп интерфейса крупнее.
+    metrics.scale = 1.25;
+    area = computeUiArea(phone, metrics);
+    CHECK(area.unit == doctest::Approx(1.875f));
+    CHECK(area.logicalWidth() == doctest::Approx(1024.0f));
+    CHECK(area.logicalHeight() == doctest::Approx(576.0f));
+
+    // Широкий вырез камеры слева (300 px) срезает безопасную область.
+    metrics.deviceSafeArea = PixelRect{300, 0, 2100, 1080};
+    area = computeUiArea(phone, metrics);
+    CHECK(area.x == doctest::Approx(300.0f));
+    CHECK(area.width == doctest::Approx(1860.0f));
+    // Узкий вырез внутри полей ничего не меняет.
+    metrics.deviceSafeArea = PixelRect{120, 0, 2160, 1080};
+    CHECK(computeUiArea(phone, metrics).x == doctest::Approx(240.0f));
+
+    // Поля сверху и снизу: системная область — в координатах окна, UI — от угла области вывода.
+    // Вывод 1000×750 с y = 125, масштаб 0,78125: безопасная область — y 94…656 от угла вывода.
+    const Viewport tall = computeViewport(1000, 1000);
+    metrics = {};
+    metrics.deviceSafeArea = PixelRect{0, 300, 1000, 500}; // от угла вывода — 175…675
+    area = computeUiArea(tall, metrics);
+    CHECK(area.y == doctest::Approx(175.0f));
+    CHECK(area.height == doctest::Approx(481.0f));
+
+    CHECK(computeUiArea(computeViewport(0, 0), {}).width == doctest::Approx(0.0f));
+}
+
+TEST_CASE("масштаб UI по умолчанию — пункт не меньше 7 мм") {
+    // 2400×1080 при 420 dpi: 56 лп × 1,5 = 84 px ≈ 5,1 мм → нужно ×1,4.
+    CHECK(defaultUiScale(1.5, 420.0) == doctest::Approx(1.4));
+    // Огромный экран — 1 (не меньше).
+    CHECK(defaultUiScale(1.5, 96.0) == doctest::Approx(1.0));
+    // Очень плотный маленький экран — не больше 1,5.
+    CHECK(defaultUiScale(1.0, 600.0) == doctest::Approx(1.5));
+    CHECK(defaultUiScale(1.5, 0.0) == doctest::Approx(1.0));
 }
