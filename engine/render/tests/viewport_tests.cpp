@@ -189,6 +189,14 @@ TEST_CASE("область интерфейса — безопасная обла
     CHECK(area.y == doctest::Approx(175.0f));
     CHECK(area.height == doctest::Approx(481.0f));
 
+    // Вытянутый телефон: отступы сверху и снизу — зоны жестов, область их не учитывает; слева — да.
+    metrics = {};
+    metrics.deviceSafeArea = PixelRect{300, 110, 2000, 860};
+    area = computeUiArea(phone, metrics);
+    CHECK(area.y == doctest::Approx(0.0f));
+    CHECK(area.height == doctest::Approx(1080.0f));
+    CHECK(area.x == doctest::Approx(300.0f));
+
     CHECK(computeUiArea(computeViewport(0, 0), {}).width == doctest::Approx(0.0f));
 }
 

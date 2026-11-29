@@ -91,9 +91,16 @@ UiArea computeUiArea(const Viewport& viewport, const UiMetrics& metrics, double 
         // Системная область — в пикселях окна, а проход UI начинается от угла области вывода.
         const PixelRect& safe = *metrics.deviceSafeArea;
         left = std::max(left, static_cast<double>(safe.x - viewport.output.x));
-        top = std::max(top, static_cast<double>(safe.y - viewport.output.y));
         right = std::min(right, static_cast<double>(safe.x + safe.width - viewport.output.x));
-        bottom = std::min(bottom, static_cast<double>(safe.y + safe.height - viewport.output.y));
+        // На вытянутом телефоне в альбомной ориентации система сообщает сверху и снизу зоны жестов
+        // (шторка, «домой»), а не то, что закрывает экран: вырез камеры здесь сбоку. Окна их не
+        // избегают — иначе интерфейс отодвигается от краёв безопасной области. На планшетах камера
+        // бывает на длинной стороне — там отступы сверху и снизу учитываются.
+        const double aspect = static_cast<double>(viewport.output.width) / std::max(1, viewport.output.height);
+        if (aspect < kWidePhoneAspect) {
+            top = std::max(top, static_cast<double>(safe.y - viewport.output.y));
+            bottom = std::min(bottom, static_cast<double>(safe.y + safe.height - viewport.output.y));
+        }
     }
     area.x = static_cast<float>(std::round(left));
     area.y = static_cast<float>(std::round(top));

@@ -579,10 +579,16 @@ int main(int argc, char** argv) {
         const core::PixelSize size = window->pixelSize();
         input.setWindowMetrics(size.width, size.height, window->pixelDensity());
         // Масштаб интерфейса: из --ui-scale, на телефоне — чтобы пункты были не меньше 7 мм.
+        const std::optional<render::PixelRect> previousSafe = uiMetrics.deviceSafeArea;
         if (const std::optional<core::PixelBounds> safe = window->safeArea()) {
             uiMetrics.deviceSafeArea = render::PixelRect{safe->x, safe->y, safe->width, safe->height};
         } else {
             uiMetrics.deviceSafeArea.reset();
+        }
+        if (uiMetrics.deviceSafeArea != previousSafe && uiMetrics.deviceSafeArea) {
+            const render::PixelRect& safe = *uiMetrics.deviceSafeArea;
+            RCCFRG_LOG_INFO("player", "Системная безопасная область: %d,%d %d×%d (окно %d×%d)", safe.x, safe.y,
+                            safe.width, safe.height, size.width, size.height);
         }
         double automaticScale = 1.0;
         if (options.uiScale > 0.0) {
