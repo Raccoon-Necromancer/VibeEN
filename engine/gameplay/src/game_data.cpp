@@ -4,6 +4,7 @@
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
+#include <span>
 #include <utility>
 
 namespace rccfrg::gameplay {
@@ -31,6 +32,15 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
     }
     game.tilesets = std::move(*tilesets.value);
 
+    auto database = data::loadDatabase(game.paths);
+    if (!database) {
+        return Result::failure(database.error);
+    }
+    game.database = std::move(*database.value);
+    RCCFRG_LOG_INFO("game", "База данных: персонажей %zu, классов %zu, предметов %zu, снаряжения %zu",
+                    game.database.actors.size(), game.database.classes.size(), game.database.items.size(),
+                    game.database.equipment.size());
+
     auto maps = data::loadFile(game.paths.mapIndex(), data::parseMapIndex);
     if (!maps) {
         return Result::failure(maps.error);
@@ -44,7 +54,9 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
         }
         for (const int id : *ids.value) {
             const std::string path = game.paths.commonEvent(id);
-            auto event = data::loadFile(path, data::parseCommonEvent);
+            auto event = data::loadFile(path, [&game](std::span<const std::uint8_t> bytes, const std::string& source) {
+                return data::parseCommonEvent(bytes, source, &game.database);
+            });
             if (!event) {
                 return Result::failure(event.error);
             }
@@ -55,6 +67,19 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
             game.commonEvents.emplace(id, std::move(*event.value));
         }
         RCCFRG_LOG_INFO("game", "Общих событий: %zu", game.commonEvents.size());
+    }
+
+    // Эффект предмета «вызвать общее событие» ссылается на существующее событие.
+    for (std::size_t i = 0; i < game.database.items.size(); ++i) {
+        const data::ItemDef& item = game.database.items[i];
+        for (std::size_t e = 0; e < item.effects.size(); ++e) {
+            const data::ItemEffect& effect = item.effects[e];
+            if (effect.type == data::EffectType::CommonEvent && !game.commonEvents.contains(effect.commonEvent)) {
+                return Result::failure(game.paths.database("items.json") + ": поле «items[" + std::to_string(i) +
+                                       "].effects[" + std::to_string(e) + "].id»: общего события " +
+                                       std::to_string(effect.commonEvent) + " нет в data/common-events");
+            }
+        }
     }
 
     if (game.maps.find(game.project.startMap) == nullptr) {
@@ -71,7 +96,9 @@ data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view ma
         return Result::failure("Карты \"" + std::string(mapId) + "\" нет в data/maps/index.json");
     }
     const std::string path = game.paths.map(entry->file);
-    auto map = data::loadFile(path, data::parseMap);
+    auto map = data::loadFile(path, [&game](std::span<const std::uint8_t> bytes, const std::string& source) {
+        return data::parseMap(bytes, source, &game.database);
+    });
     if (!map) {
         return map;
     }

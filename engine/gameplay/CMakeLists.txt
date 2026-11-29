@@ -9,6 +9,8 @@ rccfrg_add_module(gameplay
         src/map_movement.cpp
         src/map_scene.cpp
         src/map_world.cpp
+        src/party.cpp
     TESTS
         tests/event_tests.cpp
-        tests/map_world_tests.cpp)
+        tests/map_world_tests.cpp
+        tests/party_tests.cpp)

@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/gameplay/party.hpp>
 
 #include <type_traits>
 #include <utility>
@@ -45,8 +46,19 @@ int activePage(const data::MapEventDef& event, const GameState& state, std::stri
     return -1;
 }
 
-EventInterpreter::EventInterpreter(GameState& state, MessageModel& messages, EventHost* host)
-    : m_state(state), m_messages(messages), m_host(host) {}
+namespace {
+
+const data::Database& emptyDatabase() {
+    static const data::Database kEmpty;
+    return kEmpty;
+}
+
+} // namespace
+
+EventInterpreter::EventInterpreter(GameState& state, MessageModel& messages, EventHost* host,
+                                   const data::Database* database)
+    : m_state(state), m_messages(messages), m_host(host),
+      m_database(database != nullptr ? *database : emptyDatabase()) {}
 
 void EventInterpreter::start(const data::CommandList& commands, std::string mapId, int eventId) {
     stop();
@@ -256,11 +268,37 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                 m_messages.open({cmd.speaker, std::move(*text), {}, -1});
                 m_waitMessage = true;
                 return false;
-            } else {
-                static_assert(std::is_same_v<T, data::ScriptCommand>);
+            } else if constexpr (std::is_same_v<T, data::ScriptCommand>) {
                 if (m_host != nullptr) {
                     m_host->script(cmd, m_eventId);
                 }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ChangeGoldCommand>) {
+                Party(m_state, m_database).changeGold(cmd.delta);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ChangeItemsCommand>) {
+                Party(m_state, m_database).changeItems(cmd.kind, cmd.id, cmd.delta);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ChangePartyCommand>) {
+                Party party(m_state, m_database);
+                if (cmd.add) {
+                    party.add(cmd.actor, cmd.initialize);
+                } else {
+                    party.remove(cmd.actor);
+                    if (cmd.initialize) {
+                        party.initializeActor(cmd.actor);
+                    }
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ChangeExpCommand>) {
+                Party(m_state, m_database).changeExp(cmd.actor, cmd.delta);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ChangeLevelCommand>) {
+                Party(m_state, m_database).changeLevel(cmd.actor, cmd.delta);
+                return true;
+            } else {
+                static_assert(std::is_same_v<T, data::RecoverAllCommand>);
+                Party(m_state, m_database).recoverAll(cmd.actor);
                 return true;
             }
         },

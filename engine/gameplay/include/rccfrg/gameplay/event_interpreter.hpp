@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -51,7 +52,10 @@ public:
     static constexpr std::size_t kMaxDepth = 100;
 
     // host может быть nullptr: тогда перенос, маршруты, звук и общие события пропускаются.
-    EventInterpreter(GameState& state, MessageModel& messages, EventHost* host = nullptr);
+    // database — определения для команд партии (опыт, уровни, вход в партию); nullptr — пустая БД:
+    // золото и инвентарь меняются, а команды персонажей пропускаются.
+    EventInterpreter(GameState& state, MessageModel& messages, EventHost* host = nullptr,
+                     const data::Database* database = nullptr);
     ~EventInterpreter();
 
     EventInterpreter(const EventInterpreter&) = delete;
@@ -84,6 +88,7 @@ private:
     GameState& m_state;
     MessageModel& m_messages;
     EventHost* m_host;
+    const data::Database& m_database;
     std::vector<Frame> m_stack;
     std::string m_mapId;
     int m_eventId = 0;

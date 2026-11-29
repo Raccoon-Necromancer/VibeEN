@@ -155,7 +155,8 @@ void MapScene::applyPage(std::size_t index, int page) {
         return;
     }
     if (current->trigger == data::EventTrigger::Parallel && !current->commands.empty()) {
-        slot.parallel = std::make_unique<EventInterpreter>(m_context.state, m_messages, static_cast<EventHost*>(this));
+        slot.parallel = std::make_unique<EventInterpreter>(m_context.state, m_messages, static_cast<EventHost*>(this),
+                                                           &m_context.game.database);
     }
     slot.stepTicks = data::stepTicksForSpeed(current->movement.speed);
     slot.idle = data::idleTicksForFrequency(current->movement.frequency);

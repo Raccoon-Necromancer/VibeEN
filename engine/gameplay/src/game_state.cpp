@@ -1,5 +1,10 @@
 #include <rccfrg/gameplay/game_state.hpp>
 
+#include <rccfrg/data/database.hpp>
+
+#include <algorithm>
+#include <utility>
+
 namespace rccfrg::gameplay {
 
 bool GameState::switchValue(int id) const noexcept {
@@ -48,6 +53,74 @@ void GameState::setSelfSwitch(std::string_view mapId, int eventId, char letter, 
     }
 }
 
+void GameState::setGold(int value) {
+    value = std::clamp(value, 0, data::kMaxGold);
+    if (value != m_gold) {
+        m_gold = value;
+        ++m_revision;
+    }
+}
+
+int GameState::itemCount(data::ItemKind kind, int id) const noexcept {
+    const std::map<int, int>& items = kind == data::ItemKind::Item ? m_items : m_equipment;
+    const auto it = items.find(id);
+    return it == items.end() ? 0 : it->second;
+}
+
+void GameState::setItemCount(data::ItemKind kind, int id, int count) {
+    count = std::clamp(count, 0, data::kMaxItemCount);
+    if (count == itemCount(kind, id)) {
+        return;
+    }
+    std::map<int, int>& items = kind == data::ItemKind::Item ? m_items : m_equipment;
+    if (count == 0) {
+        items.erase(id);
+    } else {
+        items[id] = count;
+    }
+    ++m_revision;
+}
+
+bool GameState::inParty(int actorId) const noexcept {
+    return std::find(m_party.begin(), m_party.end(), actorId) != m_party.end();
+}
+
+void GameState::setParty(std::vector<int> party) {
+    if (party != m_party) {
+        m_party = std::move(party);
+        ++m_revision;
+    }
+}
+
+const ActorState* GameState::actor(int id) const noexcept {
+    const auto it = m_actors.find(id);
+    return it == m_actors.end() ? nullptr : &it->second;
+}
+
+ActorState* GameState::actor(int id) noexcept {
+    const auto it = m_actors.find(id);
+    return it == m_actors.end() ? nullptr : &it->second;
+}
+
+ActorState& GameState::setActor(ActorState actor) {
+    ++m_revision;
+    ActorState& slot = m_actors[actor.id];
+    slot = std::move(actor);
+    return slot;
+}
+
+int GameState::equippedCount(int equipmentId) const noexcept {
+    int count = 0;
+    for (const int id : m_party) {
+        if (const ActorState* member = actor(id)) {
+            for (const auto& [slot, equipped] : member->equipment) {
+                count += equipped == equipmentId ? 1 : 0;
+            }
+        }
+    }
+    return count;
+}
+
 bool GameState::check(const data::Condition& condition, std::string_view mapId, int eventId) const {
     if (condition.switchCheck && switchValue(condition.switchCheck->id) != condition.switchCheck->value) {
         return false;
@@ -58,6 +131,24 @@ bool GameState::check(const data::Condition& condition, std::string_view mapId, 
     }
     if (condition.selfSwitch &&
         selfSwitch(mapId, eventId, condition.selfSwitch->letter) != condition.selfSwitch->value) {
+        return false;
+    }
+    if (condition.item && itemCount(data::ItemKind::Item, condition.item->id) < condition.item->count) {
+        return false;
+    }
+    if (condition.equipment) {
+        int count = itemCount(data::ItemKind::Equipment, condition.equipment->id);
+        if (condition.equipment->includeEquipped) {
+            count += equippedCount(condition.equipment->id);
+        }
+        if (count < condition.equipment->count) {
+            return false;
+        }
+    }
+    if (condition.gold && !data::compare(m_gold, condition.gold->op, condition.gold->value)) {
+        return false;
+    }
+    if (condition.actor && inParty(condition.actor->id) != condition.actor->inParty) {
         return false;
     }
     return true;

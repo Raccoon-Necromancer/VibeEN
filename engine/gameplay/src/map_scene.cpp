@@ -106,7 +106,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             CommonRunner runner;
             runner.def = &common;
             runner.interpreter = std::make_unique<EventInterpreter>(context.state, scene->m_messages,
-                                                                  static_cast<EventHost*>(scene.get()));
+                                                                  static_cast<EventHost*>(scene.get()),
+                                                                  &game.database);
             scene->m_commonParallel.push_back(std::move(runner));
         }
     }
@@ -118,7 +119,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
 
 MapScene::MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName)
     : m_context(context), m_world(std::move(world)), m_tilesetTexture(tileset), m_mapName(std::move(mapName)),
-      m_interpreter(context.state, m_messages, this) {}
+      m_interpreter(context.state, m_messages, this, &context.game.database) {}
 
 void MapScene::start() {
     if (m_context.plugins != nullptr) {

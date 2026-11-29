@@ -8,12 +8,27 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <vector>
 
 namespace rccfrg::gameplay {
 
-// Состояние игры, которое меняют события: переключатели, переменные (целые) и локальные
-// переключатели событий (карта, событие, буква). Без ссылок на графику и сущности —
-// это будущий снимок для сохранений (M3).
+// Экземпляр персонажа (4.1): то, что меняется в игре. Определение (имя, класс, кривые) — в БД
+// по id, здесь не копируется. Параметры считает Party (кривая класса + снаряжение).
+struct ActorState {
+    int id = 0;
+    int level = 1;
+    int exp = 0; // всего набрано
+    int hp = 0;
+    int mp = 0;
+    std::map<std::string, int, std::less<>> equipment; // слот → ID снаряжения (нет записи — пусто)
+
+    friend bool operator==(const ActorState&, const ActorState&) = default;
+};
+
+// Состояние игры, которое меняют события: переключатели, переменные (целые), локальные
+// переключатели событий (карта, событие, буква), партия, экземпляры персонажей, инвентарь и
+// золото. Без ссылок на графику и сущности — это снимок для сохранений (M3c). Правила
+// (уровни, параметры, кто может войти в партию) — в Party, здесь только значения.
 class GameState {
 public:
     [[nodiscard]] bool switchValue(int id) const noexcept;
@@ -24,6 +39,35 @@ public:
 
     [[nodiscard]] bool selfSwitch(std::string_view mapId, int eventId, char letter) const;
     void setSelfSwitch(std::string_view mapId, int eventId, char letter, bool value);
+
+    // --- партия, инвентарь, золото ---
+    [[nodiscard]] int gold() const noexcept { return m_gold; }
+    // Зажимается в 0…kMaxGold.
+    void setGold(int value);
+
+    [[nodiscard]] int itemCount(data::ItemKind kind, int id) const noexcept;
+    // Зажимается в 0…kMaxItemCount; 0 — предмета нет.
+    void setItemCount(data::ItemKind kind, int id, int count);
+    // Предметы и снаряжение в инвентаре: ID → количество (только ненулевые), по возрастанию ID.
+    [[nodiscard]] const std::map<int, int>& items() const noexcept { return m_items; }
+    [[nodiscard]] const std::map<int, int>& equipmentItems() const noexcept { return m_equipment; }
+
+    // Партия: ID персонажей по порядку.
+    [[nodiscard]] const std::vector<int>& party() const noexcept { return m_party; }
+    [[nodiscard]] bool inParty(int actorId) const noexcept;
+    void setParty(std::vector<int> party);
+
+    // Экземпляр персонажа (есть, если персонаж хоть раз входил в партию); nullptr — нет.
+    [[nodiscard]] const ActorState* actor(int id) const noexcept;
+    [[nodiscard]] ActorState* actor(int id) noexcept;
+    // Записать экземпляр (новый или заменить прежний).
+    ActorState& setActor(ActorState actor);
+    [[nodiscard]] const std::map<int, ActorState>& actors() const noexcept { return m_actors; }
+    // Сколько снаряжения id надето на персонажей партии.
+    [[nodiscard]] int equippedCount(int equipmentId) const noexcept;
+
+    // Отметить изменение, которое прошло мимо сеттеров (экземпляр персонажа по указателю).
+    void markChanged() noexcept { ++m_revision; }
 
     // Выполнено ли условие для события eventId на карте mapId (для локального переключателя).
     [[nodiscard]] bool check(const data::Condition& condition, std::string_view mapId, int eventId) const;
@@ -42,6 +86,11 @@ private:
     std::map<int, bool> m_switches;
     std::map<int, int> m_variables;
     std::set<SelfSwitchKey, std::less<>> m_selfSwitches; // включённые
+    int m_gold = 0;
+    std::map<int, int> m_items;     // предметы: ID → количество
+    std::map<int, int> m_equipment; // снаряжение в инвентаре (не надетое): ID → количество
+    std::vector<int> m_party;
+    std::map<int, ActorState> m_actors;
     std::uint64_t m_revision = 0;
 };
 
