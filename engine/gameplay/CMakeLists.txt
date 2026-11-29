@@ -3,6 +3,7 @@ rccfrg_add_module(gameplay
     DEPENDS core render input audio data scene physics anim ai
     SOURCES
         src/event_interpreter.cpp
+        src/formula.cpp
         src/game_data.cpp
         src/game_state.cpp
         src/map_events.cpp
