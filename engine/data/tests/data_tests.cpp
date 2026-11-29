@@ -1,4 +1,5 @@
 #include <rccfrg/data/character_sheet.hpp>
+#include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/project.hpp>
@@ -632,4 +633,125 @@ TEST_CASE("Команды plugin и script") {
 
     const auto empty = parseMap(bytes(mapWithPage(R"({ "commands": [ { "cmd": "script", "code": "" } ] })")), "m.json");
     CHECK(contains(empty.error, "«events[0].pages[0].commands[0].code»"));
+}
+
+namespace {
+
+// Маленькая база данных для команд партии: персонажи 1–2, предмет 3, снаряжение 1, имена.
+Database partyDatabase() {
+    Database db;
+    db.actors.resize(2);
+    db.actors[0].id = 1;
+    db.actors[1].id = 2;
+    db.items.resize(1);
+    db.items[0].id = 3;
+    db.equipment.resize(1);
+    db.equipment[0].id = 1;
+    db.names.variables = {{1, "garden_answer"}};
+    db.names.switches = {{4, "clock"}};
+    return db;
+}
+
+} // namespace
+
+TEST_CASE("Команды партии, инвентаря и золота") {
+    const Database db = partyDatabase();
+    const auto result = parseMap(bytes(mapWithPage(R"({
+      "conditions": { "item": 3, "equipment": { "id": 1, "count": 2, "includeEquipped": false },
+                      "gold": { "op": "<", "value": 50 }, "actor": { "id": 2, "inParty": false } },
+      "commands": [
+        { "cmd": "change-gold", "amount": 25 },
+        { "cmd": "change-gold", "op": "-", "amount": 5 },
+        { "cmd": "change-items", "item": 3, "amount": 2 },
+        { "cmd": "change-items", "equipment": 1, "op": "-" },
+        { "cmd": "change-party", "actor": 2 },
+        { "cmd": "change-party", "actor": 1, "op": "remove", "initialize": true },
+        { "cmd": "change-exp", "actor": "party", "amount": 30 },
+        { "cmd": "change-level", "actor": 2, "op": "-" },
+        { "cmd": "recover-all" },
+        { "cmd": "if", "cond": { "gold": 10 }, "then": [] },
+        { "cmd": "set-var", "id": "garden_answer", "value": 1 },
+        { "cmd": "set-switch", "id": "clock" },
+        { "cmd": "if", "cond": { "switch": "clock", "variable": { "id": "garden_answer", "value": 1 } } }
+      ] })")),
+                                 "m.json", &db);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const EventPage& page = result.value->events.at(0).pages.at(0);
+
+    REQUIRE(page.conditions.item);
+    CHECK(page.conditions.item->id == 3);
+    CHECK(page.conditions.item->count == 1);
+    REQUIRE(page.conditions.equipment);
+    CHECK(page.conditions.equipment->kind == ItemKind::Equipment);
+    CHECK(page.conditions.equipment->count == 2);
+    CHECK_FALSE(page.conditions.equipment->includeEquipped);
+    REQUIRE(page.conditions.gold);
+    CHECK(page.conditions.gold->op == CompareOp::Less);
+    CHECK(page.conditions.gold->value == 50);
+    REQUIRE(page.conditions.actor);
+    CHECK(page.conditions.actor->id == 2);
+    CHECK_FALSE(page.conditions.actor->inParty);
+
+    const CommandList& c = page.commands;
+    REQUIRE(c.size() == 13);
+    CHECK(std::get<ChangeGoldCommand>(c[0].body).delta == 25);
+    CHECK(std::get<ChangeGoldCommand>(c[1].body).delta == -5);
+    const auto& items = std::get<ChangeItemsCommand>(c[2].body);
+    CHECK(items.kind == ItemKind::Item);
+    CHECK(items.id == 3);
+    CHECK(items.delta == 2);
+    const auto& sword = std::get<ChangeItemsCommand>(c[3].body);
+    CHECK(sword.kind == ItemKind::Equipment);
+    CHECK(sword.delta == -1);
+    const auto& join = std::get<ChangePartyCommand>(c[4].body);
+    CHECK(join.actor == 2);
+    CHECK(join.add);
+    CHECK_FALSE(join.initialize);
+    const auto& leave = std::get<ChangePartyCommand>(c[5].body);
+    CHECK_FALSE(leave.add);
+    CHECK(leave.initialize);
+    CHECK(std::get<ChangeExpCommand>(c[6].body).actor == kWholeParty);
+    CHECK(std::get<ChangeExpCommand>(c[6].body).delta == 30);
+    CHECK(std::get<ChangeLevelCommand>(c[7].body).actor == 2);
+    CHECK(std::get<ChangeLevelCommand>(c[7].body).delta == -1);
+    CHECK(std::get<RecoverAllCommand>(c[8].body).actor == kWholeParty);
+    CHECK(std::get<IfCommand>(c[9].body).condition.gold->op == CompareOp::GreaterEqual);
+    CHECK(std::get<SetVariableCommand>(c[10].body).id == 1);
+    CHECK(std::get<SetSwitchCommand>(c[11].body).id == 4);
+    const Condition& named = std::get<IfCommand>(c[12].body).condition;
+    CHECK(named.switchCheck->id == 4);
+    CHECK(named.variable->id == 1);
+}
+
+TEST_CASE("Команды партии: ошибки ссылок и имён") {
+    const Database db = partyDatabase();
+    const auto errorOf = [&db](std::string_view commands) {
+        return parseMap(bytes(mapWithPage(std::string(R"({ "commands": )") + std::string(commands) + " }")), "m.json",
+                        &db)
+            .error;
+    };
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 9 } ])"),
+                   "«events[0].pages[0].commands[0].item»: предмета 9 нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "equipment": 4 } ])"), "снаряжения 4 нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items" } ])"), "нужно одно из полей"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 3, "equipment": 1 } ])"), "нужно одно из полей"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-party", "actor": 7 } ])"), "«events[0].pages[0].commands[0].actor»: "
+                                                                             "персонажа 7 нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-party", "actor": 1, "op": "kick" } ])"), "\"add\" или \"remove\""));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-gold", "op": "*", "amount": 1 } ])"), "\"+\" или \"-\""));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-gold" } ])"), "commands[0].amount»: обязательное"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-exp", "amount": 1 } ])"), "commands[0].actor»"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-exp", "actor": "all", "amount": 1 } ])"), "\"party\""));
+    CHECK(contains(errorOf(R"([ { "cmd": "set-var", "id": "nope", "value": 1 } ])"),
+                   "переменной с именем \"nope\" нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "if", "cond": { "switch": "garden_answer" } } ])"),
+                   "переключателя с именем \"garden_answer\" нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "if", "cond": { "actor": 5 } } ])"), "cond.actor»: персонажа 5 нет"));
+
+    // Без базы данных ссылки не проверяются, а имена не раскрываются.
+    const auto noDb = [](std::string_view commands) {
+        return parseMap(bytes(mapWithPage(std::string(R"({ "commands": )") + std::string(commands) + " }")), "m.json");
+    };
+    CHECK(noDb(R"([ { "cmd": "change-items", "item": 9 } ])").ok());
+    CHECK(contains(noDb(R"([ { "cmd": "set-switch", "id": "clock" } ])").error, "только с базой данных"));
 }

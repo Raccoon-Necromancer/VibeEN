@@ -1,5 +1,7 @@
 #include "event_reader.hpp"
 
+#include <rccfrg/data/database.hpp>
+
 #include <algorithm>
 #include <limits>
 #include <string_view>
@@ -112,12 +114,96 @@ int intRange(const Json& object, std::string_view key, const std::string& path, 
     return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
 }
 
-int switchId(const Json& value, const std::string& path) {
+// Переключатель или переменная: числовой ID или имя из names.json.
+int switchId(const Json& value, const std::string& path, const Database* database) {
+    if (value.is_string()) {
+        const std::string name = asNonEmptyString(value, path);
+        if (database == nullptr) {
+            fail(path, "имя переключателя \"" + name + "\" раскрывается только с базой данных (names.json)");
+        }
+        if (const std::optional<int> id = database->names.switchId(name)) {
+            return *id;
+        }
+        fail(path, "переключателя с именем \"" + name + "\" нет в data/database/names.json");
+    }
     return asIntInRange(value, path, 1, kMaxSwitchId);
 }
 
-int variableId(const Json& value, const std::string& path) {
+int variableId(const Json& value, const std::string& path, const Database* database) {
+    if (value.is_string()) {
+        const std::string name = asNonEmptyString(value, path);
+        if (database == nullptr) {
+            fail(path, "имя переменной \"" + name + "\" раскрывается только с базой данных (names.json)");
+        }
+        if (const std::optional<int> id = database->names.variableId(name)) {
+            return *id;
+        }
+        fail(path, "переменной с именем \"" + name + "\" нет в data/database/names.json");
+    }
     return asIntInRange(value, path, 1, kMaxVariableId);
+}
+
+int actorId(const Json& value, const std::string& path, const Database* database) {
+    const int id = asIntInRange(value, path, 1, kMaxRecordId);
+    if (database != nullptr && database->actor(id) == nullptr) {
+        fail(path, "персонажа " + std::to_string(id) + " нет в data/database/actors.json");
+    }
+    return id;
+}
+
+int itemId(ItemKind kind, const Json& value, const std::string& path, const Database* database) {
+    const int id = asIntInRange(value, path, 1, kMaxRecordId);
+    if (database == nullptr) {
+        return id;
+    }
+    if (kind == ItemKind::Item && database->item(id) == nullptr) {
+        fail(path, "предмета " + std::to_string(id) + " нет в data/database/items.json");
+    }
+    if (kind == ItemKind::Equipment && database->equipmentDef(id) == nullptr) {
+        fail(path, "снаряжения " + std::to_string(id) + " нет в data/database/equipment.json");
+    }
+    return id;
+}
+
+// "actor": ID персонажа или "party" (вся партия); без поля — fallback.
+int actorTarget(const Json& object, const std::string& path, const Database* database, std::optional<int> fallback) {
+    const Json* value = optionalField(object, "actor");
+    const std::string actorPath = child(path, "actor");
+    if (value == nullptr) {
+        if (!fallback) {
+            fail(actorPath, "обязательное поле отсутствует (ID персонажа или \"party\")");
+        }
+        return *fallback;
+    }
+    if (value->is_string()) {
+        if (asString(*value, actorPath) != "party") {
+            fail(actorPath, "ожидался ID персонажа или \"party\"");
+        }
+        return kWholeParty;
+    }
+    return actorId(*value, actorPath, database);
+}
+
+// "op": "+" или "-" и "amount" от 0 до max (по умолчанию fallback) → число со знаком.
+int signedAmount(const Json& object, const std::string& path, int max, std::optional<int> fallback) {
+    int sign = 1;
+    if (const Json* op = optionalField(object, "op")) {
+        const std::string opPath = child(path, "op");
+        const std::string name = asString(*op, opPath);
+        if (name == "-") {
+            sign = -1;
+        } else if (name != "+") {
+            fail(opPath, "ожидалось \"+\" или \"-\"");
+        }
+    }
+    const Json* amount = optionalField(object, "amount");
+    if (amount == nullptr) {
+        if (!fallback) {
+            fail(child(path, "amount"), "обязательное поле отсутствует");
+        }
+        return sign * *fallback;
+    }
+    return sign * asIntInRange(*amount, child(path, "amount"), 0, max);
 }
 
 char selfSwitchLetter(const Json& value, const std::string& path) {
@@ -129,14 +215,31 @@ char selfSwitchLetter(const Json& value, const std::string& path) {
 }
 
 // "switch": 3 или { "id": 3, "value": false }
-SwitchCondition parseSwitchCondition(const Json& value, const std::string& path) {
+SwitchCondition parseSwitchCondition(const Json& value, const std::string& path, const Database* database) {
     if (value.is_object()) {
-        return {switchId(field(value, "id", path), child(path, "id")), boolField(value, "value", path, true)};
+        return {switchId(field(value, "id", path), child(path, "id"), database), boolField(value, "value", path, true)};
     }
-    if (!value.is_number_integer()) {
-        fail(path, "ожидался ID переключателя или объект { \"id\", \"value\" }");
+    if (!value.is_number_integer() && !value.is_string()) {
+        fail(path, "ожидался ID или имя переключателя или объект { \"id\", \"value\" }");
     }
-    return {switchId(value, path), true};
+    return {switchId(value, path, database), true};
+}
+
+// "item": 3 или { "id": 3, "count": 2, "includeEquipped": true }
+ItemCondition parseItemCondition(ItemKind kind, const Json& value, const std::string& path,
+                                 const Database* database) {
+    ItemCondition condition;
+    condition.kind = kind;
+    if (value.is_object()) {
+        condition.id = itemId(kind, field(value, "id", path), child(path, "id"), database);
+        if (const Json* count = optionalField(value, "count")) {
+            condition.count = asIntInRange(*count, child(path, "count"), 1, kMaxItemCount);
+        }
+        condition.includeEquipped = boolField(value, "includeEquipped", path, true);
+        return condition;
+    }
+    condition.id = itemId(kind, value, path, database);
+    return condition;
 }
 
 // "selfSwitch": "A" или { "id": "A", "value": false }
@@ -213,6 +316,7 @@ EventGraphic parseGraphic(const Json& object, const std::string& path) {
 // Где идёт разбор: внутри скольких "loop" (для проверки "break").
 struct ParseContext {
     int loopDepth = 0;
+    const Database* database = nullptr;
 };
 
 CommandList parseCommands(const Json& array, const std::string& path, ParseContext& context);
@@ -255,9 +359,10 @@ EventCommand parseChoice(const Json& object, const std::string& path, [[maybe_un
 EventCommand parseIf(const Json& object, const std::string& path, [[maybe_unused]] ParseContext& context) {
     IfCommand command;
     const std::string condPath = child(path, "cond");
-    command.condition = parseCondition(field(object, "cond", path), condPath);
+    command.condition = parseCondition(field(object, "cond", path), condPath, context.database);
     if (command.condition.empty()) {
-        fail(condPath, "условие пустое: нужно хотя бы одно из \"switch\", \"variable\", \"selfSwitch\"");
+        fail(condPath, "условие пустое: нужно хотя бы одно из \"switch\", \"variable\", \"selfSwitch\", "
+                       "\"item\", \"equipment\", \"gold\", \"actor\"");
     }
     if (const Json* thenBranch = optionalField(object, "then")) {
         command.thenBranch = parseCommands(*thenBranch, child(path, "then"), context);
@@ -268,16 +373,16 @@ EventCommand parseIf(const Json& object, const std::string& path, [[maybe_unused
     return {std::move(command)};
 }
 
-EventCommand parseSetSwitch(const Json& object, const std::string& path, [[maybe_unused]] ParseContext& context) {
+EventCommand parseSetSwitch(const Json& object, const std::string& path, ParseContext& context) {
     SetSwitchCommand command;
-    command.id = switchId(field(object, "id", path), child(path, "id"));
+    command.id = switchId(field(object, "id", path), child(path, "id"), context.database);
     command.value = boolField(object, "value", path, true);
     return {command};
 }
 
-EventCommand parseSetVariable(const Json& object, const std::string& path, [[maybe_unused]] ParseContext& context) {
+EventCommand parseSetVariable(const Json& object, const std::string& path, ParseContext& context) {
     SetVariableCommand command;
-    command.id = variableId(field(object, "id", path), child(path, "id"));
+    command.id = variableId(field(object, "id", path), child(path, "id"), context.database);
     if (const Json* op = optionalField(object, "op")) {
         command.op = parseAssignOp(*op, child(path, "op"));
     }
@@ -460,6 +565,54 @@ EventCommand parseScript(const Json& object, const std::string& path, ParseConte
     return {ScriptCommand{asNonEmptyString(field(object, "code", path), child(path, "code"))}};
 }
 
+EventCommand parseChangeGold(const Json& object, const std::string& path, ParseContext&) {
+    return {ChangeGoldCommand{signedAmount(object, path, kMaxGold, std::nullopt)}};
+}
+
+EventCommand parseChangeItems(const Json& object, const std::string& path, ParseContext& context) {
+    ChangeItemsCommand command;
+    const Json* item = optionalField(object, "item");
+    const Json* equipment = optionalField(object, "equipment");
+    if ((item == nullptr) == (equipment == nullptr)) {
+        fail(path, "нужно одно из полей: \"item\" (ID предмета) или \"equipment\" (ID снаряжения)");
+    }
+    command.kind = item != nullptr ? ItemKind::Item : ItemKind::Equipment;
+    command.id = itemId(command.kind, item != nullptr ? *item : *equipment,
+                        child(path, item != nullptr ? "item" : "equipment"), context.database);
+    command.delta = signedAmount(object, path, kMaxItemCount, 1);
+    return {command};
+}
+
+EventCommand parseChangeParty(const Json& object, const std::string& path, ParseContext& context) {
+    ChangePartyCommand command;
+    command.actor = actorId(field(object, "actor", path), child(path, "actor"), context.database);
+    if (const Json* op = optionalField(object, "op")) {
+        const std::string opPath = child(path, "op");
+        const std::string name = asString(*op, opPath);
+        if (name == "remove") {
+            command.add = false;
+        } else if (name != "add") {
+            fail(opPath, "ожидалось \"add\" или \"remove\"");
+        }
+    }
+    command.initialize = boolField(object, "initialize", path, false);
+    return {command};
+}
+
+EventCommand parseChangeExp(const Json& object, const std::string& path, ParseContext& context) {
+    return {ChangeExpCommand{actorTarget(object, path, context.database, std::nullopt),
+                             signedAmount(object, path, 9'999'999, std::nullopt)}};
+}
+
+EventCommand parseChangeLevel(const Json& object, const std::string& path, ParseContext& context) {
+    return {ChangeLevelCommand{actorTarget(object, path, context.database, std::nullopt),
+                               signedAmount(object, path, kMaxLevel, 1)}};
+}
+
+EventCommand parseRecoverAll(const Json& object, const std::string& path, ParseContext& context) {
+    return {RecoverAllCommand{actorTarget(object, path, context.database, kWholeParty)}};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -471,7 +624,9 @@ constexpr CommandEntry kCommands[] = {
     {"wait", parseWait},          {"comment", parseComment},        {"transfer", parseTransfer},
     {"move-route", parseMoveRoute}, {"call-common", parseCallCommon}, {"loop", parseLoop},
     {"break", parseBreak},        {"play-music", parsePlayMusic},   {"play-sound", parsePlaySound},
-    {"plugin", parsePlugin},      {"script", parseScript},
+    {"plugin", parsePlugin},      {"script", parseScript},           {"change-gold", parseChangeGold},
+    {"change-items", parseChangeItems}, {"change-party", parseChangeParty}, {"change-exp", parseChangeExp},
+    {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {
@@ -517,17 +672,17 @@ EventPriority parsePriority(const Json& value, const std::string& path) {
     fail(path, "ожидалось \"below\", \"same\" или \"above\"");
 }
 
-Condition parseCondition(const Json& object, const std::string& path) {
+Condition parseCondition(const Json& object, const std::string& path, const Database* database) {
     requireObject(object, path);
     Condition condition;
     if (const Json* value = optionalField(object, "switch")) {
-        condition.switchCheck = parseSwitchCondition(*value, child(path, "switch"));
+        condition.switchCheck = parseSwitchCondition(*value, child(path, "switch"), database);
     }
     if (const Json* value = optionalField(object, "variable")) {
         const std::string varPath = child(path, "variable");
         requireObject(*value, varPath);
         VariableCondition variable;
-        variable.id = variableId(field(*value, "id", varPath), child(varPath, "id"));
+        variable.id = variableId(field(*value, "id", varPath), child(varPath, "id"), database);
         if (const Json* op = optionalField(*value, "op")) {
             variable.op = parseCompareOp(*op, child(varPath, "op"));
         }
@@ -537,19 +692,50 @@ Condition parseCondition(const Json& object, const std::string& path) {
     if (const Json* value = optionalField(object, "selfSwitch")) {
         condition.selfSwitch = parseSelfSwitchCondition(*value, child(path, "selfSwitch"));
     }
+    if (const Json* value = optionalField(object, "item")) {
+        condition.item = parseItemCondition(ItemKind::Item, *value, child(path, "item"), database);
+    }
+    if (const Json* value = optionalField(object, "equipment")) {
+        condition.equipment = parseItemCondition(ItemKind::Equipment, *value, child(path, "equipment"), database);
+    }
+    if (const Json* value = optionalField(object, "gold")) {
+        const std::string goldPath = child(path, "gold");
+        GoldCondition gold;
+        if (value->is_object()) {
+            if (const Json* op = optionalField(*value, "op")) {
+                gold.op = parseCompareOp(*op, child(goldPath, "op"));
+            }
+            gold.value = asIntInRange(field(*value, "value", goldPath), child(goldPath, "value"), 0, kMaxGold);
+        } else {
+            gold.value = asIntInRange(*value, goldPath, 0, kMaxGold);
+        }
+        condition.gold = gold;
+    }
+    if (const Json* value = optionalField(object, "actor")) {
+        const std::string actorPath = child(path, "actor");
+        ActorCondition actor;
+        if (value->is_object()) {
+            actor.id = actorId(field(*value, "id", actorPath), child(actorPath, "id"), database);
+            actor.inParty = boolField(*value, "inParty", actorPath, true);
+        } else {
+            actor.id = actorId(*value, actorPath, database);
+        }
+        condition.actor = actor;
+    }
     return condition;
 }
 
-CommandList parseCommandList(const Json& array, const std::string& path) {
+CommandList parseCommandList(const Json& array, const std::string& path, const Database* database) {
     ParseContext context;
+    context.database = database;
     return parseCommands(array, path, context);
 }
 
-EventPage parseEventPage(const Json& object, const std::string& path) {
+EventPage parseEventPage(const Json& object, const std::string& path, const Database* database) {
     requireObject(object, path);
     EventPage page;
     if (const Json* conditions = optionalField(object, "conditions")) {
-        page.conditions = parseCondition(*conditions, child(path, "conditions"));
+        page.conditions = parseCondition(*conditions, child(path, "conditions"), database);
     }
     if (const Json* graphic = optionalField(object, "graphic")) {
         page.graphic = parseGraphic(*graphic, child(path, "graphic"));
@@ -565,14 +751,15 @@ EventPage parseEventPage(const Json& object, const std::string& path) {
         page.movement = parseMovement(*movement, child(path, "movement"));
     }
     if (const Json* commands = optionalField(object, "commands")) {
-        page.commands = parseCommandList(*commands, child(path, "commands"));
+        page.commands = parseCommandList(*commands, child(path, "commands"), database);
     }
     return page;
 }
 
 } // namespace detail
 
-LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes, std::string_view sourceName,
+                                            const Database* database) {
     using namespace detail;
     return guard<CommonEventDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.common-event");
@@ -590,11 +777,11 @@ LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes,
             fail("trigger", "ожидалось \"none\", \"autorun\" или \"parallel\"");
         }
         if (const Json* sw = optionalField(document, "switch")) {
-            event.switchId = asIntInRange(*sw, "switch", 1, kMaxSwitchId);
+            event.switchId = switchId(*sw, "switch", database);
         } else if (event.trigger != CommonTrigger::None) {
             fail("switch", "для \"autorun\" и \"parallel\" нужен переключатель, который их включает");
         }
-        event.commands = parseCommandList(field(document, "commands", {}), "commands");
+        event.commands = parseCommandList(field(document, "commands", {}), "commands", database);
         return event;
     });
 }

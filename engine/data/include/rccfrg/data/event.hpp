@@ -13,6 +13,8 @@
 
 namespace rccfrg::data {
 
+struct Database;
+
 // События карты: страницы с условиями и команды-деревья (docs/architecture/04-gameplay-scripting.md).
 // Команды — вложенные списки JSON, а не плоский список с отступами (ADR-0003):
 //
@@ -23,7 +25,10 @@ namespace rccfrg::data {
 //     { "cmd": "if", "cond": { "variable": { "id": 1, "op": "==", "value": 1 } },
 //       "then": [ ... ], "else": [ ... ] } ]
 //
-// Переключатели и переменные пока задаются только числовым ID (имена — вместе со схемой БД в M3).
+// Переключатели и переменные задаются числовым ID или именем из data/database/names.json:
+// "id": 1 и "id": "garden_answer" — одно и то же. Имена раскрываются при разборе, дальше — только ID.
+// Персонажи, предметы и снаряжение — по ID записи БД; если база данных передана в разбор, ссылки
+// проверяются сразу (ошибка называет поле).
 
 inline constexpr int kMaxSwitchId = 9999;
 inline constexpr int kMaxVariableId = 9999;
@@ -56,18 +61,50 @@ struct SelfSwitchCondition {
     bool value = true;
 };
 
+// Предмет или снаряжение — у них разные ID (items.json и equipment.json).
+enum class ItemKind : std::uint8_t { Item, Equipment };
+
+// "item": 3 или { "id": 3, "count": 2 } — в инвентаре не меньше count.
+// "equipment": 1 или { "id": 1, "count": 1, "includeEquipped": false } — снаряжение в инвентаре;
+// надетое на персонажей партии по умолчанию тоже считается.
+struct ItemCondition {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+    int count = 1;
+    bool includeEquipped = true;
+};
+
+// "gold": 100 (не меньше 100) или { "op": "<", "value": 50 }.
+struct GoldCondition {
+    CompareOp op = CompareOp::GreaterEqual;
+    int value = 0;
+};
+
+// "actor": 2 — персонаж в партии; { "id": 2, "inParty": false } — не в партии.
+struct ActorCondition {
+    int id = 0;
+    bool inParty = true;
+};
+
 // Условие страницы или команды "if": выполнено, когда выполнены все заданные части.
 //
 //   { "switch": 3, "variable": { "id": 2, "op": ">=", "value": 1 }, "selfSwitch": "A" }
 //
 // Переключатель можно проверить и на «выключен»: "switch": { "id": 3, "value": false },
-// локальный — так же: "selfSwitch": { "id": "A", "value": false }.
+// локальный — так же: "selfSwitch": { "id": "A", "value": false }. Ещё части: "item", "equipment",
+// "gold", "actor" (см. выше).
 struct Condition {
     std::optional<SwitchCondition> switchCheck;
     std::optional<VariableCondition> variable;
     std::optional<SelfSwitchCondition> selfSwitch;
+    std::optional<ItemCondition> item;
+    std::optional<ItemCondition> equipment;
+    std::optional<GoldCondition> gold;
+    std::optional<ActorCondition> actor;
 
-    [[nodiscard]] bool empty() const noexcept { return !switchCheck && !variable && !selfSwitch; }
+    [[nodiscard]] bool empty() const noexcept {
+        return !switchCheck && !variable && !selfSwitch && !item && !equipment && !gold && !actor;
+    }
 };
 
 struct EventCommand;
@@ -208,10 +245,55 @@ struct ScriptCommand {
     std::string code;
 };
 
+// Кому адресована команда партии: персонаж по ID или вся партия ("actor": "party").
+inline constexpr int kWholeParty = 0;
+
+// { "cmd": "change-gold", "op": "+", "amount": 50 } — "op": "+" (по умолчанию) или "-".
+// Золото не уходит ниже 0 и выше kMaxGold.
+struct ChangeGoldCommand {
+    int delta = 0;
+};
+
+// { "cmd": "change-items", "item": 3, "op": "+", "amount": 2 }
+// { "cmd": "change-items", "equipment": 1, "op": "-" } — "amount" по умолчанию 1.
+// Количество не уходит ниже 0 и выше kMaxItemCount; надетое снаряжение не снимается.
+struct ChangeItemsCommand {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+    int delta = 0;
+};
+
+// { "cmd": "change-party", "actor": 2, "op": "add", "initialize": false } — "op": "add" или "remove".
+// "initialize": true — персонаж приходит как в начале игры (уровень, снаряжение, полные HP и MP).
+struct ChangePartyCommand {
+    int actor = 0;
+    bool add = true;
+    bool initialize = false;
+};
+
+// { "cmd": "change-exp", "actor": 1 | "party", "op": "+", "amount": 30 }
+// { "cmd": "change-level", "actor": "party", "op": "+", "amount": 1 }
+// Опыт и уровень меняются вместе: новый опыт даёт уровни, новый уровень — опыт его начала.
+struct ChangeExpCommand {
+    int actor = kWholeParty;
+    int delta = 0;
+};
+
+struct ChangeLevelCommand {
+    int actor = kWholeParty;
+    int delta = 0;
+};
+
+// { "cmd": "recover-all", "actor": "party" } — полные HP и MP (без "actor" — вся партия).
+struct RecoverAllCommand {
+    int actor = kWholeParty;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
-                 BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand>
+                 BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
+                 ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand>
         body;
 };
 
@@ -285,8 +367,11 @@ struct EventPage {
     CommandList commands;
 };
 
+// database — для имён переменных и проверки ссылок на персонажей и предметы; без неё имена
+// не раскрываются (ошибка), а ссылки не проверяются.
 [[nodiscard]] LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes,
-                                                         std::string_view sourceName);
+                                                         std::string_view sourceName,
+                                                         const Database* database = nullptr);
 // Список ID общих событий из data/common-events/index.json.
 [[nodiscard]] LoadResult<std::vector<int>> parseCommonEventIndex(std::span<const std::uint8_t> bytes,
                                                                  std::string_view sourceName);

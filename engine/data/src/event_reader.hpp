@@ -10,9 +10,10 @@
 
 namespace rccfrg::data::detail {
 
-[[nodiscard]] EventPage parseEventPage(const Json& object, const std::string& path);
-[[nodiscard]] CommandList parseCommandList(const Json& array, const std::string& path);
-[[nodiscard]] Condition parseCondition(const Json& object, const std::string& path);
+// database может быть nullptr (см. parseMap).
+[[nodiscard]] EventPage parseEventPage(const Json& object, const std::string& path, const Database* database);
+[[nodiscard]] CommandList parseCommandList(const Json& array, const std::string& path, const Database* database);
+[[nodiscard]] Condition parseCondition(const Json& object, const std::string& path, const Database* database);
 [[nodiscard]] EventPriority parsePriority(const Json& value, const std::string& path);
 
 } // namespace rccfrg::data::detail

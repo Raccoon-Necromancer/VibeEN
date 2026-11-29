@@ -32,7 +32,8 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, int width, 
     return layer;
 }
 
-MapEventDef parseEvent(const Json& object, const std::string& path, int width, int height, int version) {
+MapEventDef parseEvent(const Json& object, const std::string& path, int width, int height, int version,
+                       const Database* database) {
     requireObject(object, path);
     MapEventDef event;
     event.id = asIntInRange(field(object, "id", path), child(path, "id"), 1, 1 << 20);
@@ -60,7 +61,7 @@ MapEventDef parseEvent(const Json& object, const std::string& path, int width, i
     }
     event.pages.reserve(pages.size());
     for (std::size_t i = 0; i < pages.size(); ++i) {
-        event.pages.push_back(parseEventPage(pages[i], element(pagesPath, i)));
+        event.pages.push_back(parseEventPage(pages[i], element(pagesPath, i), database));
     }
     return event;
 }
@@ -75,7 +76,8 @@ int MapDef::tileAt(std::size_t layer, int x, int y) const noexcept {
                                static_cast<std::size_t>(x)];
 }
 
-LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName,
+                            const Database* database) {
     return guard<MapDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.map", kMapFormatVersion);
         const int version = document["version"].get<int>();
@@ -106,7 +108,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
             std::unordered_set<int> ids;
             for (std::size_t i = 0; i < events->size(); ++i) {
                 const std::string path = element("events", i);
-                MapEventDef event = parseEvent((*events)[i], path, map.width, map.height, version);
+                MapEventDef event = parseEvent((*events)[i], path, map.width, map.height, version, database);
                 if (!ids.insert(event.id).second) {
                     fail(child(path, "id"), "событие с ID " + std::to_string(event.id) + " уже есть");
                 }

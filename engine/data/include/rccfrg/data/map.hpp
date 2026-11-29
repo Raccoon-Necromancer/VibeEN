@@ -63,7 +63,9 @@ struct MapDef {
     [[nodiscard]] int tileAt(std::size_t layer, int x, int y) const noexcept;
 };
 
-[[nodiscard]] LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+// database — для имён переменных и проверки ссылок в командах событий (см. event.hpp).
+[[nodiscard]] LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName,
+                                          const Database* database = nullptr);
 
 // Проверить, что карта подходит к тайлсету: индексы тайлов в его пределах.
 // Пустая строка — всё в порядке.
