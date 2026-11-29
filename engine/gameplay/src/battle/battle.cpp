@@ -489,9 +489,9 @@ void BattleManager::applyDamage(BattlerRef userRef, BattlerRef targetRef, const 
         emit(std::move(event));
         return;
     }
-    const int before = mp ? target.mp : target.hp;
+    // В журнале — весь урон, даже если у цели оставалось меньше.
     mp ? changeMp(target, -amount) : changeHp(target, -amount);
-    event.value = before - (mp ? target.mp : target.hp);
+    event.value = amount;
     emit(std::move(event));
     if (!target.alive()) {
         target.guarding = false;
@@ -640,14 +640,18 @@ void BattleManager::victory() {
     }
     // Опыт — каждому живому полностью.
     if (m_rewards.exp > 0) {
-        for (const Battler& member : m_party) {
+        for (Battler& member : m_party) {
             const ActorState* actor = m_state.actor(member.actorId);
             if (!member.alive() || actor == nullptr) {
                 continue;
             }
             const int before = actor->level;
             party.changeExp(member.actorId, m_rewards.exp);
-            const int after = m_state.actor(member.actorId)->level;
+            const ActorState* grown = m_state.actor(member.actorId);
+            const int after = grown->level;
+            // Новый уровень — новые параметры: окно партии показывает новый максимум HP и MP.
+            member.level = after;
+            member.params = party.params(*grown);
             if (after > before) {
                 Event level = makeEvent(EventKind::LevelUp);
                 level.subject = member.ref;
@@ -789,7 +793,7 @@ std::string BattleManager::describe(const Event& event) const {
     case EventKind::Gold: {
         const std::string currency =
             m_db.system.currency.empty() ? term("term.currency", "G") : text(m_db.system.currency);
-        return fill(fill(term("battle.gold", "Найдено: {value} {currency}"), "value", std::to_string(event.value)),
+        return fill(fill(term("battle.gold", "{currency}: +{value}"), "value", std::to_string(event.value)),
                     "currency", currency);
     }
     case EventKind::Drop: {

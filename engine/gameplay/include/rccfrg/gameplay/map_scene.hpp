@@ -22,6 +22,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::audio {
@@ -38,6 +39,12 @@ public:
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createShop(const data::ShopCommand& command) = 0;
     // Экран сохранения (команда "save-menu"); nullptr — сохранений нет.
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createSaveMenu() { return nullptr; }
+    // Экран боя (команда "battle"); onFinish получает исход, когда экран закрывается сам (после
+    // поражения с переходом на титул или загрузку — не вызывается). nullptr — боя нет.
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createBattle(const data::BattleCommand& /*command*/,
+                                                                     std::function<void(BattleOutcome)> /*onFinish*/) {
+        return nullptr;
+    }
 };
 
 class MapScene;
@@ -198,6 +205,8 @@ private:
     bool openShop(const data::ShopCommand& command) override;
     bool openMenu() override;
     bool openSaveMenu() override;
+    bool openBattle(const data::BattleCommand& command) override;
+    [[nodiscard]] std::optional<BattleOutcome> takeBattleOutcome() override { return std::exchange(m_battleOutcome, {}); }
     [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
     // Выполнить общее событие, зарезервированное меню (эффект предмета).
     void startReservedCommon();
@@ -270,7 +279,8 @@ private:
     bool m_transferring = false;
     bool m_entered = false;    // start() уже был: следующий — возврат из меню или магазина
     bool m_covered = false;    // сверху меню или магазин
-    bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu)
+    bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu, battle)
+    std::optional<BattleOutcome> m_battleOutcome; // исход последнего боя для интерпретатора
     bool m_autosaveOnEnter = false;
     std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке
 

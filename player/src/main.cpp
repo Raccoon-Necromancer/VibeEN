@@ -43,6 +43,8 @@
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/gameplay/formula.hpp>
+#include <rccfrg/script/expression_engine.hpp>
 #include <rccfrg/script/script_engine.hpp>
 #include <rccfrg/ui/message_window.hpp>
 #include <rccfrg/ui/screens.hpp>
@@ -368,6 +370,19 @@ int main(int argc, char** argv) {
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState);
     scripts.loadPlugins(gameData.paths, project.plugins);
+
+    // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
+    std::vector<std::string> formulaKeys;
+    for (const data::FormulaParam& param : gameData.database.system.battle.params) {
+        formulaKeys.push_back(param.key);
+    }
+    script::ExpressionEngine formulas(std::move(formulaKeys));
+    if (const std::string formulaError =
+            gameplay::compileDatabaseFormulas(formulas, gameData.database, gameData.paths.database("skills.json"));
+        !formulaError.empty()) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + formulaError);
+        return 1;
+    }
     // Масштаб интерфейса и вырез камеры — пересчитываются каждый кадр (поворот, смена окна).
     render::UiMetrics uiMetrics;
 
@@ -450,7 +465,8 @@ int main(int argc, char** argv) {
                                   .ui = uiContext,
                                   .image = portrait,
                                   .reservedCommonEvents = &mapContext.reservedCommonEvents,
-                                  .flow = &flow};
+                                  .flow = &flow,
+                                  .formulas = &formulas};
     std::unique_ptr<ui::Screens> screens;
     if (text) {
         screens = std::make_unique<ui::Screens>(screenEnv);

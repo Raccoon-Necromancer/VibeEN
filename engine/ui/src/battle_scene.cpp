@@ -1,0 +1,893 @@
+// Экран боя (docs/architecture/11-ui.md; логика — gameplay/battle, 4.6): вид спереди.
+//
+// Сверху — журнал боя, посередине — враги на фоне, снизу слева — команды бойца, чей ход,
+// справа — партия (имя, HP и MP). Экран показывает менеджер боя и передаёт ему выбор игрока;
+// записи журнала появляются по одной, «действие» или тап ускоряют.
+
+#include "screen_base.hpp"
+
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/gameplay/battle/battle.hpp>
+#include <rccfrg/input/input.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace rccfrg::ui {
+
+namespace detail {
+namespace {
+
+using gameplay::BattleOutcome;
+using gameplay::battle::Action;
+using gameplay::battle::ActionKind;
+using gameplay::battle::BattleManager;
+using gameplay::battle::Battler;
+using gameplay::battle::BattlerRef;
+using gameplay::battle::Event;
+using gameplay::battle::EventKind;
+using gameplay::battle::Side;
+using render::Color;
+using render::RectF;
+
+constexpr int kLineFrames = 42;    // сколько шагов запись журнала стоит до следующей
+constexpr int kBlinkFrames = 24;   // мигание врага от удара
+constexpr int kFadeFrames = 36;    // враг исчезает
+constexpr int kFlashFrames = 20;   // строка партии вспыхивает от урона
+constexpr int kLogLines = 3;       // строк журнала на экране
+constexpr float kLogRow = 30.0f;
+constexpr float kReferenceHeight = 720.0f; // изображения врагов нарисованы под эту высоту экрана
+
+enum class Command { Attack, Skill, Item, Guard, Escape, Count };
+
+enum class Mode {
+    Playing,     // идут записи журнала, ходят враги
+    Commands,    // команда бойцу партии
+    Skills,      // список навыков
+    Items,       // список предметов
+    TargetEnemy, // цель среди врагов
+    TargetAlly,  // цель среди партии
+    Rewards,     // окно наград
+    Defeat       // окно «Поражение»
+};
+
+// Отложенная команда: что выбрано до выбора цели.
+struct Pending {
+    ActionKind kind = ActionKind::Attack;
+    int id = 0;
+    Mode back = Mode::Commands; // куда «отмена» из выбора цели
+};
+
+class BattlePage final : public Page {
+public:
+    BattlePage(const ScreenEnv& env, data::BattleCommand command, std::function<void(BattleOutcome)> onFinish)
+        : m_command(std::move(command)), m_onFinish(std::move(onFinish)),
+          m_manager(env.state, env.game.database, env.formulas,
+                    {m_command.troop, m_command.canEscape, m_command.canLose, seedFor(env)},
+                    [&env](std::string_view key) { return env.game.text(key); },
+                    [&env](std::string_view key, std::string_view fallback) {
+                        return env.game.strings.has(key)
+                                   ? env.game.text(std::string(data::kStringKeyPrefix) + std::string(key))
+                                   : std::string(fallback);
+                    }) {
+        m_skills.list().setTapToConfirm(true); // первый тап — описание, второй — применить
+        m_items.list().setTapToConfirm(true);
+        m_manager.start();
+        collect();
+    }
+
+    void update(ScreenScene& screen) override {
+        layout(screen);
+        ++m_ticks;
+        for (auto& [index, timer] : m_blink) {
+            timer = std::max(0, timer - 1);
+        }
+        for (auto& [index, timer] : m_fade) {
+            timer = std::max(0, timer - 1);
+        }
+        for (auto& [index, timer] : m_flash) {
+            timer = std::max(0, timer - 1);
+        }
+        switch (m_mode) {
+        case Mode::Playing:
+            updatePlaying(screen);
+            break;
+        case Mode::Commands:
+            updateCommands(screen);
+            break;
+        case Mode::Skills:
+        case Mode::Items:
+            updateList(screen);
+            break;
+        case Mode::TargetEnemy:
+        case Mode::TargetAlly:
+            updateTarget(screen);
+            break;
+        case Mode::Rewards:
+            if (screen.input().isTriggered(input::Action::Ok) || screen.input().pointer().triggered) {
+                screen.playOk();
+                finish(screen, BattleOutcome::Victory);
+            }
+            break;
+        case Mode::Defeat:
+            updateDefeat(screen);
+            break;
+        }
+    }
+
+    void draw(const UiPainter& painter, ScreenScene& screen) override {
+        layout(screen);
+        drawEnemies(painter, screen);
+        drawLog(painter, screen);
+        drawCommands(painter, screen);
+        drawParty(painter, screen);
+        drawTargetMarker(painter, screen);
+        if (m_mode == Mode::Skills || m_mode == Mode::Items) {
+            drawList(painter, screen);
+        }
+        if (m_mode == Mode::Rewards) {
+            drawRewards(painter, screen);
+        }
+        if (m_mode == Mode::Defeat) {
+            drawDefeat(painter, screen);
+        }
+    }
+
+private:
+    // Зерно боя: от игрового времени и числа боёв — повторяемо в проверках по шагам (--press).
+    static std::uint32_t seedFor(const ScreenEnv& env) {
+        const std::uint64_t frames = env.state.playFrames();
+        return static_cast<std::uint32_t>(frames * 2654435761u) ^
+               static_cast<std::uint32_t>(env.state.battleCount() + 1) * 40503u;
+    }
+
+    // --- журнал ---
+
+    void collect() {
+        for (Event& event : m_manager.takeEvents()) {
+            const bool reward = event.kind == EventKind::Exp || event.kind == EventKind::Gold ||
+                                event.kind == EventKind::Drop || event.kind == EventKind::LevelUp;
+            if (reward) {
+                m_rewards.push_back(m_manager.describe(event));
+            } else {
+                m_pending.push_back(std::move(event));
+            }
+        }
+    }
+
+    void show(ScreenScene& screen, const Event& event) {
+        m_log.push_back(m_manager.describe(event));
+        if (m_log.size() > 20) {
+            m_log.erase(m_log.begin());
+        }
+        m_wait = kLineFrames;
+        const auto& target = event.target;
+        switch (event.kind) {
+        case EventKind::Damage:
+            if (target && target->side == Side::Enemies) {
+                m_blink[target->index] = kBlinkFrames;
+            } else if (target) {
+                m_flash[target->index] = kFlashFrames;
+            }
+            screen.playCursor();
+            break;
+        case EventKind::Defeated:
+            if (target && target->side == Side::Enemies) {
+                m_fade[target->index] = kFadeFrames;
+                m_gone.push_back(target->index);
+            }
+            break;
+        case EventKind::Appear:
+        case EventKind::Initiative:
+        case EventKind::Order:
+            m_wait = kLineFrames + 18; // начало боя читается дольше
+            break;
+        default:
+            break;
+        }
+    }
+
+    void updatePlaying(ScreenScene& screen) {
+        const input::Input& in = screen.input();
+        if (m_wait > 0) {
+            // «Действие» или тап — следующая запись сразу.
+            if (in.isTriggered(input::Action::Ok) || in.pointer().triggered) {
+                m_wait = 0;
+            } else {
+                --m_wait;
+                return;
+            }
+        }
+        if (!m_pending.empty()) {
+            const Event event = std::move(m_pending.front());
+            m_pending.pop_front();
+            show(screen, event);
+            return;
+        }
+        if (m_manager.finished()) {
+            ended(screen);
+            return;
+        }
+        if (m_manager.phase() == BattleManager::Phase::Input) {
+            enterCommands();
+            return;
+        }
+        m_manager.step();
+        collect();
+    }
+
+    void ended(ScreenScene& screen) {
+        switch (m_manager.phase()) {
+        case BattleManager::Phase::Victory:
+            m_mode = Mode::Rewards;
+            RCCFRG_LOG_INFO("battle", "Окно наград");
+            break;
+        case BattleManager::Phase::Escaped:
+            finish(screen, BattleOutcome::Escape);
+            break;
+        case BattleManager::Phase::Defeat:
+            if (m_command.canLose) {
+                finish(screen, BattleOutcome::Defeat);
+            } else {
+                m_mode = Mode::Defeat;
+                m_defeat.setIndex(hasSave(screen) ? 0 : 1);
+                RCCFRG_LOG_INFO("battle", "Окно «Поражение»");
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void finish(ScreenScene& screen, BattleOutcome outcome) {
+        if (m_finished) {
+            return;
+        }
+        m_finished = true;
+        constexpr const char* kNames[] = {"победа", "побег", "поражение"};
+        RCCFRG_LOG_INFO("battle", "Экран боя закрыт: %s", kNames[static_cast<int>(outcome)]);
+        if (std::vector<int>* reserved = screen.env().reservedCommonEvents) {
+            reserved->insert(reserved->end(), m_manager.commonEvents().begin(), m_manager.commonEvents().end());
+        }
+        if (m_onFinish) {
+            m_onFinish(outcome);
+        }
+        screen.close();
+    }
+
+    // --- команды ---
+
+    [[nodiscard]] BattlerRef actor() const { return m_manager.current().value_or(BattlerRef{}); }
+
+    void enterCommands() {
+        m_mode = Mode::Commands;
+        m_commands.setIndex(0);
+        RCCFRG_LOG_INFO("battle", "Ход: %s", m_manager.battler(actor()).name.c_str());
+    }
+
+    [[nodiscard]] bool commandEnabled(Command command) const {
+        switch (command) {
+        case Command::Skill:
+            return !m_manager.skills(actor()).empty();
+        case Command::Item:
+            return !m_manager.battleItems().empty();
+        case Command::Escape:
+            return m_command.canEscape;
+        default:
+            return true;
+        }
+    }
+
+    [[nodiscard]] std::string commandName(const ScreenScene& screen, Command command) const {
+        switch (command) {
+        case Command::Attack:
+            return screen.term("battle.attack", "Атака");
+        case Command::Skill:
+            return screen.term("battle.skill", "Навык");
+        case Command::Item:
+            return screen.term("battle.item", "Предмет");
+        case Command::Guard:
+            return screen.term("battle.guardCommand", "Защита");
+        default:
+            return screen.term("battle.escape", "Побег");
+        }
+    }
+
+    void updateCommands(ScreenScene& screen) {
+        const ListResult result = m_commands.update(screen, true);
+        if (result.event != ListEvent::Ok || m_commands.index() < 0) {
+            return; // «отмена» на первом уровне ничего не делает
+        }
+        const auto command = static_cast<Command>(m_commands.index());
+        if (!commandEnabled(command)) {
+            screen.playError();
+            return;
+        }
+        screen.playOk();
+        switch (command) {
+        case Command::Attack:
+            m_pendingAction = {ActionKind::Attack, 0, Mode::Commands};
+            enterTarget(true);
+            break;
+        case Command::Skill:
+            m_mode = Mode::Skills;
+            m_skills.setIndex(0);
+            break;
+        case Command::Item:
+            m_mode = Mode::Items;
+            m_items.setIndex(0);
+            break;
+        case Command::Guard:
+            submit(screen, gameplay::battle::makeAction(ActionKind::Guard));
+            break;
+        default:
+            submit(screen, gameplay::battle::makeAction(ActionKind::Escape));
+            break;
+        }
+    }
+
+    void updateList(ScreenScene& screen) {
+        const bool skills = m_mode == Mode::Skills;
+        ListWindow& list = skills ? m_skills : m_items;
+        const ListResult result = list.update(screen, true);
+        if (result.event == ListEvent::Cancel) {
+            screen.playCancel();
+            m_mode = Mode::Commands;
+            return;
+        }
+        if (result.event != ListEvent::Ok || list.index() < 0) {
+            return;
+        }
+        if (skills) {
+            const std::vector<int> ids = m_manager.skills(actor());
+            const int id = ids.at(static_cast<std::size_t>(list.index()));
+            const data::SkillDef* skill = screen.db().skill(id);
+            if (skill == nullptr || !m_manager.canUseSkill(actor(), id)) {
+                screen.playError();
+                return;
+            }
+            screen.playOk();
+            if (skill->needsTarget()) {
+                m_pendingAction = {ActionKind::Skill, id, Mode::Skills};
+                enterTarget(skill->targetsOpponents());
+            } else {
+                submit(screen, gameplay::battle::makeAction(ActionKind::Skill, id));
+            }
+            return;
+        }
+        const std::vector<int> ids = m_manager.battleItems();
+        const int id = ids.at(static_cast<std::size_t>(list.index()));
+        const data::ItemDef* item = screen.db().item(id);
+        if (item == nullptr) {
+            screen.playError();
+            return;
+        }
+        screen.playOk();
+        if (item->scope == data::ItemScope::Actor) {
+            m_pendingAction = {ActionKind::Item, id, Mode::Items};
+            enterTarget(false);
+        } else {
+            submit(screen, gameplay::battle::makeAction(ActionKind::Item, id));
+        }
+    }
+
+    void enterTarget(bool enemies) {
+        m_mode = enemies ? Mode::TargetEnemy : Mode::TargetAlly;
+        const std::vector<BattlerRef> targets = m_manager.targets(actor(), enemies);
+        m_target = 0;
+        if (!enemies) {
+            // Свой ход — по умолчанию на себя.
+            for (std::size_t i = 0; i < targets.size(); ++i) {
+                if (targets[i] == actor()) {
+                    m_target = static_cast<int>(i);
+                }
+            }
+        }
+    }
+
+    void updateTarget(ScreenScene& screen) {
+        const bool enemies = m_mode == Mode::TargetEnemy;
+        const std::vector<BattlerRef> targets = m_manager.targets(actor(), enemies);
+        if (targets.empty()) {
+            m_mode = m_pendingAction.back;
+            return;
+        }
+        m_target = std::clamp(m_target, 0, static_cast<int>(targets.size()) - 1);
+        const input::Input& in = screen.input();
+        // Тап по врагу или строке партии — сразу эта цель.
+        for (std::size_t i = 0; i < targets.size(); ++i) {
+            const RectF rect = enemies ? m_enemyRects[static_cast<std::size_t>(targets[i].index)] : partyRow(screen, targets[i].index);
+            if (screen.tapped(rect)) {
+                m_target = static_cast<int>(i);
+                screen.playOk();
+                choose(screen, targets[i]);
+                return;
+            }
+        }
+        const int count = static_cast<int>(targets.size());
+        const bool next = enemies ? in.isRepeated(input::Action::Right) || in.isRepeated(input::Action::Down)
+                                  : in.isRepeated(input::Action::Down) || in.isRepeated(input::Action::Right);
+        const bool previous = enemies ? in.isRepeated(input::Action::Left) || in.isRepeated(input::Action::Up)
+                                      : in.isRepeated(input::Action::Up) || in.isRepeated(input::Action::Left);
+        if (next || previous) {
+            m_target = (m_target + (next ? 1 : count - 1)) % count;
+            screen.playCursor();
+            return;
+        }
+        if (in.isTriggered(input::Action::Ok)) {
+            screen.playOk();
+            choose(screen, targets[static_cast<std::size_t>(m_target)]);
+        } else if (in.isTriggered(input::Action::Cancel)) {
+            screen.playCancel();
+            m_mode = m_pendingAction.back;
+        }
+    }
+
+    void choose(ScreenScene& screen, BattlerRef target) {
+        submit(screen, gameplay::battle::makeAction(m_pendingAction.kind, m_pendingAction.id, target));
+    }
+
+    void submit(ScreenScene& screen, const Action& action) {
+        if (!m_manager.act(action)) {
+            screen.playError();
+            m_mode = Mode::Commands;
+            return;
+        }
+        m_mode = Mode::Playing;
+        collect();
+    }
+
+    // --- поражение ---
+
+    [[nodiscard]] static bool hasSave(const ScreenScene& screen) {
+        return screen.env().flow != nullptr && screen.env().flow->saves().latest().has_value();
+    }
+
+    void updateDefeat(ScreenScene& screen) {
+        const ListResult result = m_defeat.update(screen, true);
+        if (result.event != ListEvent::Ok) {
+            return;
+        }
+        GameFlow* flow = screen.env().flow;
+        if (m_defeat.index() == 0) {
+            const std::optional<int> latest = flow != nullptr ? flow->saves().latest() : std::nullopt;
+            if (!latest) {
+                screen.playError();
+                return;
+            }
+            screen.playOk();
+            RCCFRG_LOG_INFO("battle", "Поражение: загрузка последнего сохранения (слот %d)", *latest);
+            if (!flow->loadGame(*latest)) {
+                screen.playError();
+            }
+            return;
+        }
+        screen.playOk();
+        if (flow == nullptr) {
+            finish(screen, BattleOutcome::Defeat);
+            return;
+        }
+        RCCFRG_LOG_INFO("battle", "Поражение: в главное меню");
+        flow->toTitle();
+    }
+
+    // --- раскладка (лп интерфейса) ---
+
+    void layout(const ScreenScene& screen) {
+        const float width = screen.width() - kMargin * 2.0f;
+        m_logRect = {kMargin, kMargin, width, screen.windowHeight(kLogLines, kLogRow)};
+        // Снизу — команды и партия (строка на бойца). Команды — в 3 колонки × 2 строки, если каждой
+        // колонке хватает места (крупный интерфейс на телефоне — 2 × 3).
+        const float commandWidth = std::min(520.0f, std::round(width * 0.42f));
+        const int columns = commandWidth >= 3.0f * 160.0f + screen.ui().paddingX() ? 3 : 2;
+        const int commandRows = (static_cast<int>(Command::Count) + columns - 1) / columns;
+        const int rows = std::max(commandRows, static_cast<int>(m_manager.party().size()));
+        const float bottom = screen.windowHeight(rows);
+        const float top = screen.height() - kMargin - bottom;
+        const int command = m_commands.index();
+        m_commands.layout(screen, {kMargin, top, commandWidth, screen.windowHeight(commandRows)},
+                          static_cast<int>(Command::Count), kRow, columns);
+        m_commands.setIndex(std::max(0, command));
+        m_partyRect = {kMargin + commandWidth + kGap, top, width - commandWidth - kGap, bottom};
+        const float fieldTop = m_logRect.y + m_logRect.height + kGap;
+        m_field = {0.0f, fieldTop, screen.width(), std::max(40.0f, top - kGap - fieldTop)};
+
+        // Списки навыков и предметов — на месте поля боя: окно партии остаётся видно.
+        const RectF listRect{kMargin, m_field.y, width, m_field.height};
+        const int skillIndex = m_skills.index();
+        m_skills.layout(screen, listRect, static_cast<int>(m_manager.skills(actor()).size()), kRow, 2);
+        m_skills.setIndex(std::max(0, skillIndex));
+        const int itemIndex = m_items.index();
+        m_items.layout(screen, listRect, static_cast<int>(m_manager.battleItems().size()), kRow, 2);
+        m_items.setIndex(std::max(0, itemIndex));
+
+        const float boxWidth = std::min(520.0f, width);
+        const float defeatHeight = screen.windowHeight(2);
+        const int defeatIndex = m_defeat.index();
+        m_defeatTitle = {std::round((screen.width() - boxWidth) / 2.0f), std::round(screen.height() * 0.3f), boxWidth,
+                         screen.windowHeight(1)};
+        m_defeat.layout(screen,
+                        {m_defeatTitle.x, m_defeatTitle.y + m_defeatTitle.height + kGap, boxWidth, defeatHeight}, 2);
+        m_defeat.setIndex(std::max(0, defeatIndex));
+
+        // Враги: середина по "x", низ по "y" поля; размер — от высоты экрана, но в поле.
+        const data::TroopDef* troop = m_manager.troop();
+        m_enemyRects.assign(m_manager.enemies().size(), RectF{});
+        for (std::size_t i = 0; i < m_manager.enemies().size(); ++i) {
+            const Battler& enemy = m_manager.enemies()[i];
+            const data::TroopMember member = troop != nullptr && i < troop->members.size() ? troop->members[i]
+                                                                                          : data::TroopMember{};
+            const render::Texture* image = enemyImage(screen, enemy);
+            float w = 120.0f;
+            float h = 100.0f;
+            if (image != nullptr && image->width > 0 && image->height > 0) {
+                const float scale = std::min(screen.height() / kReferenceHeight,
+                                             m_field.height * 0.95f / static_cast<float>(image->height));
+                w = static_cast<float>(image->width) * scale;
+                h = static_cast<float>(image->height) * scale;
+            }
+            const float cx = m_field.x + m_field.width * static_cast<float>(member.x);
+            const float by = m_field.y + m_field.height * static_cast<float>(member.y);
+            m_enemyRects[i] = {std::round(cx - w / 2.0f), std::round(std::max(m_field.y, by - h)), std::round(w),
+                               std::round(h)};
+        }
+    }
+
+    [[nodiscard]] RectF partyRow(const ScreenScene& screen, int index) const {
+        const float padY = screen.ui().paddingY();
+        const float padX = std::round(screen.ui().paddingX() / 2.0f);
+        const int count = std::max(1, static_cast<int>(m_manager.party().size()));
+        const float inner = m_partyRect.height - padY * 2.0f;
+        const float row = std::min(kRow, inner / static_cast<float>(count));
+        return {m_partyRect.x + padX, m_partyRect.y + padY + row * static_cast<float>(index),
+                m_partyRect.width - padX * 2.0f, row};
+    }
+
+    [[nodiscard]] static const render::Texture* enemyImage(const ScreenScene& screen, const Battler& enemy) {
+        const data::EnemyDef* def = screen.db().enemy(enemy.enemyId);
+        if (def == nullptr || def->image.empty() || !screen.env().image) {
+            return nullptr;
+        }
+        return screen.env().image(def->image);
+    }
+
+    // --- рисование ---
+
+    void drawEnemies(const UiPainter& painter, ScreenScene& screen) {
+        for (std::size_t i = 0; i < m_manager.enemies().size(); ++i) {
+            const Battler& enemy = m_manager.enemies()[i];
+            const int index = static_cast<int>(i);
+            float opacity = 1.0f;
+            const bool gone = std::find(m_gone.begin(), m_gone.end(), index) != m_gone.end();
+            if (gone) {
+                opacity = static_cast<float>(m_fade[index]) / static_cast<float>(kFadeFrames);
+                if (opacity <= 0.0f) {
+                    continue;
+                }
+            } else if (m_blink[index] > 0 && (m_blink[index] / 3) % 2 == 0) {
+                continue; // мигание от удара
+            }
+            const RectF rect = painter.toPixels(m_enemyRects[i]);
+            if (const render::Texture* image = enemyImage(screen, enemy)) {
+                painter.renderer().drawSprite(
+                    *image, {0.0f, 0.0f, static_cast<float>(image->width), static_cast<float>(image->height)}, rect,
+                    withOpacity({}, opacity * painter.opacity()));
+            } else {
+                painter.fill(rect, withOpacity({0.4f, 0.7f, 0.5f, 0.8f}, opacity));
+            }
+        }
+    }
+
+    // Метка цели — поверх окон, чтобы имя не пряталось под журналом.
+    void drawTargetMarker(const UiPainter& painter, ScreenScene& screen) {
+        const bool targeting = m_mode == Mode::TargetEnemy;
+        const std::vector<BattlerRef> targets = targeting ? m_manager.targets(actor(), true) : std::vector<BattlerRef>{};
+        if (targeting && !targets.empty()) {
+            const BattlerRef target = targets[static_cast<std::size_t>(std::clamp(m_target, 0, static_cast<int>(targets.size()) - 1))];
+            // Над целью — покачивающаяся стрелка и имя.
+            const RectF logical = m_enemyRects[static_cast<std::size_t>(target.index)];
+            const float bob = 6.0f * screen.pulse();
+            const float arrowY = std::max(m_field.y + 12.0f, logical.y - 14.0f - bob);
+            const RectF arrow = painter.toPixels({logical.x + logical.width / 2.0f, arrowY, 0.0f, 0.0f});
+            painter.arrow(arrow.x, arrow.y, 28.0f, false);
+            // Имя — над стрелкой; если поле низкое (телефон, крупный интерфейс), — под врагом.
+            float labelY = arrowY - 52.0f;
+            if (labelY < m_field.y) {
+                labelY = logical.y + logical.height + 4.0f;
+            }
+            const RectF label = painter.toPixels({logical.x - 120.0f, labelY, logical.width + 240.0f, 34.0f});
+            painter.fill(painter.toPixels({logical.x + logical.width / 2.0f - 110.0f, labelY, 220.0f, 34.0f}),
+                         {0.04f, 0.05f, 0.1f, 0.7f});
+            painter.textIn(m_manager.battler(target).name, label, kFont, screen.ui().color("accent", colors::kAccent),
+                           render::TextAlign::Center);
+        }
+    }
+
+    void drawLog(const UiPainter& painter, ScreenScene& screen) {
+        const RectF frame = painter.toPixels(m_logRect);
+        painter.frame(frame);
+        const float padX = painter.px(screen.ui().paddingX());
+        const float padY = painter.px(screen.ui().paddingY());
+        const float row = painter.px(kLogRow);
+        const Color text = screen.ui().color("text", colors::kText);
+        const Color accent = screen.ui().color("accent", colors::kAccent);
+        const Color muted = screen.ui().color("muted", colors::kMuted);
+        const float width = frame.width - padX * 2.0f;
+
+        std::vector<std::string> lines;
+        Color last = text;
+        if (m_mode == Mode::Skills || m_mode == Mode::Items) {
+            lines = screen.wrapText(listDescription(screen), width, kSmallFont + 2.0f);
+        } else {
+            for (const std::string& entry : m_log) {
+                for (std::string& line : screen.wrapText(entry, width, kSmallFont + 2.0f)) {
+                    lines.push_back(std::move(line));
+                }
+            }
+            if (m_mode == Mode::Commands || m_mode == Mode::TargetEnemy || m_mode == Mode::TargetAlly) {
+                lines.push_back(prompt(screen));
+                last = accent;
+            }
+        }
+        const std::size_t first = lines.size() > static_cast<std::size_t>(kLogLines) ? lines.size() - kLogLines : 0;
+        for (std::size_t i = first; i < lines.size(); ++i) {
+            const bool newest = i + 1 == lines.size();
+            painter.text(lines[i], frame.x + padX, frame.y + padY + row * static_cast<float>(i - first),
+                         kSmallFont + 2.0f, newest ? last : (m_mode == Mode::Playing ? text : muted));
+        }
+    }
+
+    [[nodiscard]] std::string prompt(const ScreenScene& screen) const {
+        const std::string name = m_manager.battler(actor()).name;
+        if (m_mode == Mode::Commands) {
+            return name + ": " + screen.term("battle.prompt", "что делать?");
+        }
+        return name + ": " + screen.term("battle.chooseTarget", "на кого?");
+    }
+
+    [[nodiscard]] std::string listDescription(const ScreenScene& screen) const {
+        if (m_mode == Mode::Skills) {
+            const std::vector<int> ids = m_manager.skills(actor());
+            const int index = m_skills.index();
+            if (index >= 0 && index < static_cast<int>(ids.size())) {
+                if (const data::SkillDef* skill = screen.db().skill(ids[static_cast<std::size_t>(index)])) {
+                    return screen.text(skill->description);
+                }
+            }
+            return {};
+        }
+        const std::vector<int> ids = m_manager.battleItems();
+        const int index = m_items.index();
+        if (index >= 0 && index < static_cast<int>(ids.size())) {
+            return screen.item(data::ItemKind::Item, ids[static_cast<std::size_t>(index)]).description;
+        }
+        return {};
+    }
+
+    void drawCommands(const UiPainter& painter, ScreenScene& screen) {
+        const bool active = m_mode == Mode::Commands;
+        const Color text = screen.ui().color("text", colors::kText);
+        m_commands.draw(
+            painter, screen, active,
+            [&](int index, const RectF& rect) {
+                const auto command = static_cast<Command>(index);
+                const bool enabled = active && commandEnabled(command);
+                painter.textIn(commandName(screen, command), rect, kFont, enabled ? text : colors::kDisabled,
+                               render::TextAlign::Center);
+            },
+            active);
+    }
+
+    void drawParty(const UiPainter& painter, ScreenScene& screen) {
+        painter.frame(painter.toPixels(m_partyRect));
+        const Color text = screen.ui().color("text", colors::kText);
+        const Color muted = screen.ui().color("muted", colors::kMuted);
+        const Color accent = screen.ui().color("accent", colors::kAccent);
+        const std::optional<BattlerRef> current = m_manager.current();
+        const std::vector<BattlerRef> allyTargets =
+            m_mode == Mode::TargetAlly ? m_manager.targets(actor(), false) : std::vector<BattlerRef>{};
+        for (const Battler& member : m_manager.party()) {
+            const RectF row = painter.toPixels(partyRow(screen, member.ref.index));
+            const bool turn = current && *current == member.ref && m_mode != Mode::Playing;
+            bool targeted = false;
+            if (!allyTargets.empty()) {
+                const int t = std::clamp(m_target, 0, static_cast<int>(allyTargets.size()) - 1);
+                targeted = allyTargets[static_cast<std::size_t>(t)] == member.ref;
+            }
+            if (targeted) {
+                painter.cursor(row, screen.pulse());
+            } else if (turn) {
+                painter.cursor(row, 0.0f, true);
+            }
+            if (m_flash[member.ref.index] > 0) {
+                const float strength = static_cast<float>(m_flash[member.ref.index]) / static_cast<float>(kFlashFrames);
+                painter.fill(row, {0.9f, 0.2f, 0.15f, 0.35f * strength});
+            }
+            const float inset = painter.px(10.0f);
+            const float nameWidth = std::round(row.width * 0.3f);
+            const RectF nameRect{row.x + inset, row.y, nameWidth - inset, row.height};
+            painter.textIn(member.name, nameRect, kFont,
+                           !member.alive() ? colors::kDisabled : (turn ? accent : text));
+            const float gap = painter.px(14.0f);
+            const float gaugesX = row.x + nameWidth;
+            const float gaugeWidth = (row.x + row.width - inset - gaugesX - gap) / 2.0f;
+            const auto bar = [&](float x, std::string_view label, int value, int maximum, Color from, Color to) {
+                const float barHeight = std::max(4.0f, painter.px(8.0f));
+                const RectF area{x, row.y + painter.px(4.0f), gaugeWidth, row.height - painter.px(8.0f)};
+                painter.gauge({area.x, std::round(area.y + area.height - barHeight), area.width, barHeight},
+                              maximum > 0 ? static_cast<float>(value) / static_cast<float>(maximum) : 0.0f, from, to);
+                const RectF labelRect{area.x, area.y, area.width, area.height - barHeight};
+                painter.textIn(label, labelRect, kSmallFont - 2.0f, muted);
+                painter.textIn(std::to_string(value) + " / " + std::to_string(maximum), labelRect, kSmallFont - 2.0f,
+                               text, render::TextAlign::Right);
+            };
+            bar(gaugesX, "HP", member.hp, member.maxHp(), colors::kHpFrom, colors::kHpTo);
+            bar(gaugesX + gaugeWidth + gap, "MP", member.mp, member.maxMp(), colors::kMpFrom, colors::kMpTo);
+        }
+    }
+
+    void drawList(const UiPainter& painter, ScreenScene& screen) {
+        const bool skills = m_mode == Mode::Skills;
+        ListWindow& list = skills ? m_skills : m_items;
+        screen.drawBacking(painter, list.rect());
+        const Color text = screen.ui().color("text", colors::kText);
+        const Color muted = screen.ui().color("muted", colors::kMuted);
+        if (skills) {
+            const std::vector<int> ids = m_manager.skills(actor());
+            list.draw(painter, screen, true, [&](int index, const RectF& rect) {
+                const int id = ids.at(static_cast<std::size_t>(index));
+                const data::SkillDef* skill = screen.db().skill(id);
+                if (skill == nullptr) {
+                    return;
+                }
+                const bool usable = m_manager.canUseSkill(actor(), id);
+                ItemInfo info{screen.text(skill->name), {}, skill->icon, 0, true};
+                screen.drawItemName(painter, info, rect, usable);
+                if (skill->mpCost > 0) {
+                    const RectF cost{rect.x, rect.y, rect.width - painter.px(10.0f), rect.height};
+                    painter.textIn(std::to_string(skill->mpCost) + " MP", cost, kSmallFont, usable ? muted : colors::kDisabled,
+                                   render::TextAlign::Right);
+                }
+            });
+            return;
+        }
+        const std::vector<int> ids = m_manager.battleItems();
+        list.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const int id = ids.at(static_cast<std::size_t>(index));
+            screen.drawItemName(painter, screen.item(data::ItemKind::Item, id), rect, true);
+            const RectF count{rect.x, rect.y, rect.width - painter.px(10.0f), rect.height};
+            painter.textIn("× " + std::to_string(screen.env().state.itemCount(data::ItemKind::Item, id)), count,
+                           kSmallFont, text, render::TextAlign::Right);
+        });
+    }
+
+    void drawRewards(const UiPainter& painter, ScreenScene& screen) {
+        std::vector<std::string> lines;
+        lines.push_back(screen.term("battle.victory", "Победа!"));
+        lines.insert(lines.end(), m_rewards.begin(), m_rewards.end());
+        const float width = std::min(620.0f, screen.width() - kMargin * 2.0f);
+        const float row = 40.0f;
+        const float height = screen.windowHeight(static_cast<int>(lines.size()), row);
+        const RectF rect{std::round((screen.width() - width) / 2.0f), std::round((screen.height() - height) / 2.0f),
+                         width, height};
+        screen.drawBacking(painter, rect);
+        const RectF frame = painter.toPixels(rect);
+        painter.frame(frame);
+        const float padY = painter.px(screen.ui().paddingY());
+        const Color text = screen.ui().color("text", colors::kText);
+        const Color accent = screen.ui().color("accent", colors::kAccent);
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const RectF line{frame.x, frame.y + padY + painter.px(row) * static_cast<float>(i), frame.width,
+                             painter.px(row)};
+            painter.textIn(lines[i], line, i == 0 ? kTitleFont : kFont, i == 0 ? accent : text,
+                           render::TextAlign::Center);
+        }
+    }
+
+    void drawDefeat(const UiPainter& painter, ScreenScene& screen) {
+        // Поле боя темнеет.
+        painter.fill(painter.toPixels({0.0f, 0.0f, screen.width(), screen.height()}), {0.02f, 0.02f, 0.05f, 0.6f});
+        screen.drawBacking(painter, m_defeatTitle);
+        const RectF title = painter.toPixels(m_defeatTitle);
+        painter.frame(title);
+        painter.textIn(screen.term("battle.defeatTitle", "Поражение"), title, kTitleFont,
+                       screen.ui().color("accent", colors::kAccent), render::TextAlign::Center);
+        screen.drawBacking(painter, m_defeat.rect());
+        const bool save = hasSave(screen);
+        const Color text = screen.ui().color("text", colors::kText);
+        m_defeat.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const bool enabled = index != 0 || save;
+            painter.textIn(index == 0 ? screen.term("battle.lastSave", "Последнее сохранение")
+                                      : screen.term("battle.toTitle", "В главное меню"),
+                           rect, kFont, enabled ? text : colors::kDisabled, render::TextAlign::Center);
+        });
+    }
+
+    data::BattleCommand m_command;
+    std::function<void(BattleOutcome)> m_onFinish;
+    BattleManager m_manager;
+    Mode m_mode = Mode::Playing;
+    Pending m_pendingAction;
+    int m_target = 0;
+    bool m_finished = false;
+    std::uint64_t m_ticks = 0;
+
+    std::deque<Event> m_pending;        // записи журнала, которые ещё не показаны
+    std::vector<std::string> m_log;     // показанные записи
+    std::vector<std::string> m_rewards; // строки окна наград
+    int m_wait = 0;
+    std::map<int, int> m_blink; // враг → шагов мигания
+    std::map<int, int> m_fade;  // враг → шагов исчезновения
+    std::map<int, int> m_flash; // боец партии → шагов вспышки
+    std::vector<int> m_gone;    // выбывшие враги (в порядке выбывания)
+
+    RectF m_logRect;
+    RectF m_partyRect;
+    RectF m_field;
+    RectF m_defeatTitle;
+    std::vector<RectF> m_enemyRects;
+    ListWindow m_commands;
+    ListWindow m_skills;
+    ListWindow m_items;
+    ListWindow m_defeat;
+};
+
+class BattleScene final : public ScreenScene {
+public:
+    BattleScene(const ScreenEnv& env, data::BattleCommand command, std::function<void(BattleOutcome)> onFinish)
+        : ScreenScene(env), m_troop(command.troop) {
+        m_opaque = true;
+        m_closeOnMenu = false;
+        // Кнопка «←» видна весь бой (раскладка не прыгает); «отмена» на первом уровне ничего не делает.
+        m_keepRoot = false;
+        // Странице — своё окружение экрана (живёт столько же, сколько экран).
+        pushPage(std::make_unique<BattlePage>(this->env(), std::move(command), std::move(onFinish)));
+    }
+
+    void start() override { RCCFRG_LOG_INFO("ui", "Экран боя (вид спереди)"); }
+
+protected:
+    void drawBackground(render::Renderer& renderer, float opacity) override {
+        const render::Viewport& viewport = renderer.viewport();
+        const auto width = static_cast<float>(viewport.output.width);
+        const auto height = static_cast<float>(viewport.output.height);
+        renderer.drawRect({0.0f, 0.0f, width, height}, {0.04f, 0.05f, 0.08f, 1.0f});
+        const data::TroopDef* troop = db().troop(m_troop);
+        const std::string& file =
+            troop != nullptr && !troop->background.empty() ? troop->background : db().system.battle.background;
+        const render::Texture* image = !file.empty() && env().image ? env().image(file) : nullptr;
+        if (image == nullptr || image->width <= 0 || image->height <= 0) {
+            return;
+        }
+        // Фон заполняет область вывода целиком, лишнее по краям обрезается.
+        const float scale =
+            std::max(width / static_cast<float>(image->width), height / static_cast<float>(image->height));
+        const float sourceWidth = width / scale;
+        const float sourceHeight = height / scale;
+        renderer.drawSprite(*image,
+                            {(static_cast<float>(image->width) - sourceWidth) / 2.0f,
+                             (static_cast<float>(image->height) - sourceHeight) / 2.0f, sourceWidth, sourceHeight},
+                            {0.0f, 0.0f, width, height}, withOpacity({}, 0.4f + 0.6f * opacity));
+    }
+
+private:
+    int m_troop = 0;
+};
+
+} // namespace
+} // namespace detail
+
+std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
+                                                std::function<void(gameplay::BattleOutcome)> onFinish) {
+    switch (env.game.database.system.battle.view) {
+    case data::BattleView::Front:
+        break; // другие виды — следующие варианты (решение 1 плана M4)
+    }
+    return std::make_unique<detail::BattleScene>(env, std::move(command), std::move(onFinish));
+}
+
+} // namespace rccfrg::ui

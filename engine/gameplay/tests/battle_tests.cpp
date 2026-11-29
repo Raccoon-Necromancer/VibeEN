@@ -218,7 +218,7 @@ TEST_CASE("Победа: урон по формуле, опыт каждому �
         }
         for (Event& event : manager.takeEvents()) {
             if (event.kind == EventKind::Damage && event.target->side == Side::Enemies) {
-                CHECK(event.value == 30); // 20 × 4 − 5 × 2 = 70, а HP у слайма 30
+                CHECK(event.value == 70); // 20 × 4 − 5 × 2 = 70 (в журнале весь урон, хоть HP у слайма 30)
                 ++damageEvents;
             }
             all.push_back(std::move(event));

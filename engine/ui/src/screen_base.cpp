@@ -367,6 +367,19 @@ void ScreenScene::drawHelp(const UiPainter& painter, const RectF& rect, const st
     }
 }
 
+std::vector<std::string> ScreenScene::wrapText(const std::string& source, float widthPixels,
+                                               float sizeLogical) const {
+    std::vector<std::string> lines;
+    if (ui().text == nullptr || source.empty()) {
+        return lines;
+    }
+    const int pixelSize = render::TextRenderer::pixelSizeFor(sizeLogical, m_area.unit);
+    for (const render::TextLineRange& range : ui().text->wrap(source, pixelSize, widthPixels)) {
+        lines.push_back(source.substr(range.begin, range.end - range.begin));
+    }
+    return lines;
+}
+
 void ScreenScene::drawGold(const UiPainter& painter, const RectF& rect) const {
     const RectF frame = painter.toPixels(rect);
     painter.frame(frame);

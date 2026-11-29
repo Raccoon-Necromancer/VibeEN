@@ -328,6 +328,24 @@ bool MapScene::openSaveMenu() {
     return true;
 }
 
+bool MapScene::openBattle(const data::BattleCommand& command) {
+    if (m_context.screens == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда battle: экранов нет — бой пропущен");
+        return false;
+    }
+    m_battleOutcome.reset();
+    std::unique_ptr<scene::Scene> battle =
+        m_context.screens->createBattle(command, [this](BattleOutcome outcome) { m_battleOutcome = outcome; });
+    if (!battle) {
+        return false;
+    }
+    m_walk.reset();
+    m_screenOpen = true;
+    scenes().push(std::move(battle));
+    RCCFRG_LOG_INFO("map", "Бой с группой %d", command.troop);
+    return true;
+}
+
 void MapScene::startReservedCommon() {
     std::vector<int>& reserved = m_context.reservedCommonEvents;
     while (!reserved.empty() && !m_interpreter.running()) {

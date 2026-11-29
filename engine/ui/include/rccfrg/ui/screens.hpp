@@ -2,6 +2,7 @@
 
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
@@ -45,6 +46,7 @@ struct ScreenEnv {
     // Куда положить общие события из эффектов предметов — их выполнит карта после меню.
     std::vector<int>* reservedCommonEvents = nullptr;
     GameFlow* flow = nullptr; // nullptr — без сохранений, настроек и титула
+    gameplay::FormulaEngine* formulas = nullptr; // формулы урона в бою; nullptr — урон 0
 };
 
 // Стандартные экраны (docs/architecture/11-ui.md, 11.5) — сцены поверх карты.
@@ -66,6 +68,11 @@ struct ScreenEnv {
 [[nodiscard]] std::unique_ptr<scene::Scene> createShopScene(const ScreenEnv& env, data::ShopCommand command);
 // Экран сохранения поверх карты (команда "save-menu"): после записи закрывается.
 [[nodiscard]] std::unique_ptr<scene::Scene> createSaveScene(const ScreenEnv& env);
+// Бой (команда "battle") — непрозрачный экран поверх карты; вид — "battle.view" из system.json
+// (сейчас — вид спереди): враги на фоне, журнал сверху, команды и окно партии снизу. onFinish —
+// исход боя (не вызывается, если после поражения игрок ушёл на титул или в загрузку).
+[[nodiscard]] std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
+                                                              std::function<void(gameplay::BattleOutcome)> onFinish);
 // Титул: фон и музыка из проекта (titleScreen), название игры, Новая игра, Продолжить (самое
 // новое сохранение), Загрузить, Настройки, Выход.
 [[nodiscard]] std::unique_ptr<scene::Scene> createTitleScene(const ScreenEnv& env);
@@ -81,6 +88,10 @@ public:
     }
     [[nodiscard]] std::unique_ptr<scene::Scene> createSaveMenu() override {
         return m_env.flow != nullptr ? createSaveScene(m_env) : nullptr;
+    }
+    [[nodiscard]] std::unique_ptr<scene::Scene> createBattle(
+        const data::BattleCommand& command, std::function<void(gameplay::BattleOutcome)> onFinish) override {
+        return createBattleScene(m_env, command, std::move(onFinish));
     }
 
 private:
