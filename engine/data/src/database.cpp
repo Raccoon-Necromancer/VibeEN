@@ -444,6 +444,10 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
             system.sounds.equip = stringField(*sounds, "equip", "sounds", {});
             system.sounds.error = stringField(*sounds, "error", "sounds", {});
         }
+        if (const Json* slots = optionalField(document, "saveSlots")) {
+            system.saveSlots = asIntInRange(*slots, "saveSlots", 1, 99);
+        }
+        system.saveInMenu = boolField(document, "saveInMenu", {}, true);
         if (const Json* icons = optionalField(document, "icons")) {
             requireObject(*icons, "icons");
             system.icons.image = asNonEmptyString(field(*icons, "image", "icons"), "icons.image");

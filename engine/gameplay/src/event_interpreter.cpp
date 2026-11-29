@@ -318,9 +318,18 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                     return false;
                 }
                 return true;
-            } else {
-                static_assert(std::is_same_v<T, data::MenuAccessCommand>);
+            } else if constexpr (std::is_same_v<T, data::MenuAccessCommand>) {
                 m_state.setMenuEnabled(cmd.enabled);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::SaveMenuCommand>) {
+                if (m_host != nullptr && m_host->openSaveMenu()) {
+                    m_waitScreen = true;
+                    return false;
+                }
+                return true;
+            } else {
+                static_assert(std::is_same_v<T, data::SaveAccessCommand>);
+                m_state.setSaveEnabled(cmd.enabled);
                 return true;
             }
         },

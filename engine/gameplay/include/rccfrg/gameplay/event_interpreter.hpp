@@ -39,6 +39,7 @@ public:
     // пропускается. Пока экран открыт (screenOpen), событие ждёт.
     virtual bool openShop(const data::ShopCommand& /*command*/) { return false; }
     virtual bool openMenu() { return false; }
+    virtual bool openSaveMenu() { return false; }
     [[nodiscard]] virtual bool screenOpen() const { return false; }
 };
 

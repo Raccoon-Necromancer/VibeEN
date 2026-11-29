@@ -36,6 +36,63 @@ bool writeFile(const std::string& path, std::span<const std::uint8_t> data) {
     return true;
 }
 
+bool writeFileAtomic(const std::string& path, std::span<const std::uint8_t> data, bool keepBackup) {
+    const std::string temporary = path + ".tmp";
+    if (!SDL_SaveFile(temporary.c_str(), data.data(), data.size())) {
+        RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", temporary.c_str(), SDL_GetError());
+        return false;
+    }
+    SDL_PathInfo info{};
+    if (keepBackup && SDL_GetPathInfo(path.c_str(), &info) && info.type == SDL_PATHTYPE_FILE) {
+        const std::string backup = path + ".bak";
+        SDL_RemovePath(backup.c_str());
+        if (!SDL_RenamePath(path.c_str(), backup.c_str())) {
+            RCCFRG_LOG_WARN("core", "Резервная копия '%s' не создана: %s", backup.c_str(), SDL_GetError());
+        }
+    }
+    if (!SDL_RenamePath(temporary.c_str(), path.c_str())) {
+        RCCFRG_LOG_ERROR("core", "Не удалось заменить '%s': %s", path.c_str(), SDL_GetError());
+        SDL_RemovePath(temporary.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool removeFile(const std::string& path) {
+    SDL_PathInfo info{};
+    if (!SDL_GetPathInfo(path.c_str(), &info)) {
+        return true;
+    }
+    return SDL_RemovePath(path.c_str());
+}
+
+bool createDirectories(const std::string& path) {
+    if (!SDL_CreateDirectory(path.c_str())) {
+        RCCFRG_LOG_ERROR("core", "Не удалось создать папку '%s': %s", path.c_str(), SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::int64_t> fileModifiedTime(const std::string& path) {
+    SDL_PathInfo info{};
+    if (!SDL_GetPathInfo(path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE) {
+        return std::nullopt;
+    }
+    return static_cast<std::int64_t>(info.modify_time);
+}
+
+std::string userDataPath(const std::string& organization, const std::string& application) {
+    char* path = SDL_GetPrefPath(organization.c_str(), application.c_str());
+    if (path == nullptr) {
+        RCCFRG_LOG_ERROR("core", "Нет папки данных пользователя: %s", SDL_GetError());
+        return {};
+    }
+    std::string result = path;
+    SDL_free(path);
+    return result;
+}
+
 std::string assetPath(std::string_view relative) {
 #if defined(SDL_PLATFORM_ANDROID)
     return std::string(relative);

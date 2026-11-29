@@ -316,12 +316,22 @@ struct MenuAccessCommand {
     bool enabled = true;
 };
 
+// { "cmd": "save-menu" } — открыть экран сохранения (и при запрете сохранения в меню); событие
+// ждёт его закрытия. После загрузки такого сохранения событие не продолжается.
+struct SaveMenuCommand {};
+
+// { "cmd": "save-access", "enabled": false } — запретить (или снова разрешить) сохранение из меню.
+// Команда "save-menu" работает и при запрете.
+struct SaveAccessCommand {
+    bool enabled = true;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
                  BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
-                 ShopCommand, OpenMenuCommand, MenuAccessCommand>
+                 ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand>
         body;
 };
 

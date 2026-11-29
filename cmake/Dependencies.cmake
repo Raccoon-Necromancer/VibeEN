@@ -111,7 +111,16 @@ FetchContent_Declare(quickjs
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR docs)
 
-FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs)
+# --- zstd: сжатие сохранений (BSD) -------------------------------------------------------
+# v1.6.0 (23.11.2026) моложе двух недель — берём v1.5.7. Свой CMake zstd лежит в build/cmake и
+# собирает программы — подключаем только исходники библиотеки.
+FetchContent_Declare(zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG v1.5.7
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR doc)
+
+FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs zstd)
 
 function(rccfrg_third_party_quiet target)
     if(MSVC)
@@ -209,3 +218,15 @@ else()
 endif()
 target_link_libraries(rccfrg_quickjs PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 rccfrg_third_party_quiet(rccfrg_quickjs)
+
+# zstd: только сжатие и распаковка (lib/common, lib/compress, lib/decompress), без словарей,
+# старых форматов, многопоточности и ассемблера (на MSVC и Android он не собирается одинаково).
+file(GLOB rccfrg_zstd_sources CONFIGURE_DEPENDS
+    ${zstd_SOURCE_DIR}/lib/common/*.c
+    ${zstd_SOURCE_DIR}/lib/compress/*.c
+    ${zstd_SOURCE_DIR}/lib/decompress/*.c)
+add_library(rccfrg_zstd STATIC ${rccfrg_zstd_sources})
+add_library(rccfrg::zstd ALIAS rccfrg_zstd)
+target_include_directories(rccfrg_zstd SYSTEM PUBLIC ${zstd_SOURCE_DIR}/lib)
+target_compile_definitions(rccfrg_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_MULTITHREAD=0)
+rccfrg_third_party_quiet(rccfrg_zstd)

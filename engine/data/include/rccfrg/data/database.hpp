@@ -172,7 +172,8 @@ struct EquipSlotDef {
 //     "party": [1], "gold": 0, "currency": "str:term.currency",
 //     "equipSlots": [ { "id": "weapon", "name": "str:slot.weapon" }, { "id": "head", "name": "…" } ],
 //     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…" },
-//     "icons": { "image": "assets/system/icons.png", "size": 64 } }
+//     "icons": { "image": "assets/system/icons.png", "size": 64 },
+//     "saveSlots": 8, "saveInMenu": true }
 //
 // "party" — начальная партия по порядку, "gold" — начальное золото. "icons" — лист иконок
 // предметов и снаряжения: квадратные клетки "size" пикселей слева направо, сверху вниз, номер
@@ -194,6 +195,9 @@ struct SystemDef {
         std::string error;
     } sounds;
     IconSheetDef icons;
+    // Сохранения: число слотов (кроме автосохранения) и пункт «Сохранить» в главном меню.
+    int saveSlots = 8;
+    bool saveInMenu = true;
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
 };

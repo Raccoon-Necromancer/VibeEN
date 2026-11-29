@@ -45,6 +45,14 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
     return guard<ProjectDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.project");
         ProjectDef project;
+        project.id = stringField(document, "id", {}, {});
+        for (const char c : project.id) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+                            c == '_';
+            if (!ok) {
+                fail("id", "ID проекта — латинские буквы, цифры, «-» и «_» (по нему — папка сохранений)");
+            }
+        }
         project.title = stringField(document, "title", {});
         project.language = stringField(document, "language", {}, "ru");
         project.tileSize = asIntInRange(field(document, "tileSize", {}), "tileSize", 8, 256);
@@ -72,6 +80,11 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             project.sounds.cursor = stringField(*sounds, "cursor", "sounds", {});
             project.sounds.ok = stringField(*sounds, "ok", "sounds", {});
             project.sounds.cancel = stringField(*sounds, "cancel", "sounds", {});
+        }
+        if (const Json* title = optionalField(document, "titleScreen")) {
+            requireObject(*title, "titleScreen");
+            project.titleScreen.image = stringField(*title, "image", "titleScreen", {});
+            project.titleScreen.music = stringField(*title, "music", "titleScreen", {});
         }
         if (const Json* plugins = optionalField(document, "plugins")) {
             requireArray(*plugins, "plugins");

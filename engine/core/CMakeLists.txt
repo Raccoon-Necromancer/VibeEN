@@ -9,6 +9,7 @@ rccfrg_add_module(core
     LIBS
         SDL3::SDL3
     TESTS
+        tests/file_tests.cpp
         tests/fixed_step_clock_tests.cpp
         tests/version_tests.cpp)
 

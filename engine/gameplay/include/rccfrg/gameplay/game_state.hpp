@@ -69,6 +69,9 @@ public:
     // Можно ли игроку открыть главное меню (команда "menu-access").
     [[nodiscard]] bool menuEnabled() const noexcept { return m_menuEnabled; }
     void setMenuEnabled(bool enabled);
+    // Можно ли сохраняться из главного меню (команда "save-access").
+    [[nodiscard]] bool saveEnabled() const noexcept { return m_saveEnabled; }
+    void setSaveEnabled(bool enabled);
 
     // Отметить изменение, которое прошло мимо сеттеров (экземпляр персонажа по указателю).
     void markChanged() noexcept { ++m_revision; }
@@ -96,6 +99,7 @@ private:
     std::vector<int> m_party;
     std::map<int, ActorState> m_actors;
     bool m_menuEnabled = true;
+    bool m_saveEnabled = true;
     std::uint64_t m_revision = 0;
 };
 

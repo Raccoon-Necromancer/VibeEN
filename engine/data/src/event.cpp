@@ -647,6 +647,14 @@ EventCommand parseMenuAccess(const Json& object, const std::string& path, ParseC
     return {MenuAccessCommand{asBool(field(object, "enabled", path), child(path, "enabled"))}};
 }
 
+EventCommand parseSaveMenu(const Json&, const std::string&, ParseContext&) {
+    return {SaveMenuCommand{}};
+}
+
+EventCommand parseSaveAccess(const Json& object, const std::string& path, ParseContext&) {
+    return {SaveAccessCommand{asBool(field(object, "enabled", path), child(path, "enabled"))}};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -661,7 +669,8 @@ constexpr CommandEntry kCommands[] = {
     {"plugin", parsePlugin},      {"script", parseScript},           {"change-gold", parseChangeGold},
     {"change-items", parseChangeItems}, {"change-party", parseChangeParty}, {"change-exp", parseChangeExp},
     {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll}, {"shop", parseShop},
-    {"open-menu", parseOpenMenu},       {"menu-access", parseMenuAccess},
+    {"open-menu", parseOpenMenu},       {"menu-access", parseMenuAccess},  {"save-menu", parseSaveMenu},
+    {"save-access", parseSaveAccess},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

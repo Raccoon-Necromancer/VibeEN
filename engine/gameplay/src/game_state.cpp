@@ -60,6 +60,13 @@ void GameState::setMenuEnabled(bool enabled) {
     }
 }
 
+void GameState::setSaveEnabled(bool enabled) {
+    if (enabled != m_saveEnabled) {
+        m_saveEnabled = enabled;
+        ++m_revision;
+    }
+}
+
 void GameState::setGold(int value) {
     value = std::clamp(value, 0, data::kMaxGold);
     if (value != m_gold) {

@@ -31,6 +31,9 @@ enum class FilterMode { PixelArt, Smooth };
 // "sounds" необязателен: звуки окон сообщений и выбора.
 // "plugins" необязателен: включённые плагины JavaScript.
 struct ProjectDef {
+    // Стабильный ID проекта: латинские буквы, цифры, «-» и «_». По нему — папка сохранений и
+    // настроек (SDL_GetPrefPath("RaccoonRPGForge", id)). Пусто — "game".
+    std::string id;
     std::string title;
     std::string language = "ru";
     int tileSize = 48;
@@ -56,6 +59,12 @@ struct ProjectDef {
         std::string ok;     // выбор варианта
         std::string cancel; // отмена
     } sounds;
+
+    // Титул: фон (изображение от корня проекта) и музыка; пусто — тёмный фон, без музыки.
+    struct TitleScreen {
+        std::string image;
+        std::string music;
+    } titleScreen;
 
     // Включённые плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
     std::vector<std::string> plugins;
