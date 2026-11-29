@@ -83,9 +83,10 @@ struct MapContext {
 //
 // Управление:
 //  * стрелки/WASD, стик или крестовина — шаг в сторону; Shift или X/□ — бег;
-//  * Enter/Пробел/Z, кнопка A — действие: заговорить с тем, кто стоит перед героем;
+//  * Enter/Пробел/Z, кнопка A — действие: заговорить с тем, кто стоит перед героем (или запустить
+//    событие с «касанием» перед ним);
 //  * мышь или палец — герой идёт к клетке под указателем в обход препятствий (A*); тап
-//    по жителю — дойти до него и заговорить;
+//    по жителю — дойти до него и заговорить, по событию с «касанием» (враг) — дойти и запустить;
 //  * Esc/Tab/M, Start или Y, экранная кнопка «≡» в левом верхнем углу (телефон) — главное
 //    меню, если оно не запрещено командой "menu-access"; отмена (X, B, «Назад» на Android) на
 //    карте ничего не делает;
@@ -171,7 +172,7 @@ private:
     // Куда герой идёт по тапу.
     struct WalkTarget {
         physics::Cell cell;
-        std::optional<std::size_t> talkTo; // житель, с которым заговорить по приходу
+        std::optional<std::size_t> talkTo; // событие («действие» или «касание»), которое запустить по приходу
         std::deque<Direction> steps;
         bool replanned = false;
     };
@@ -225,6 +226,8 @@ private:
     void handlePointer();
     void followWalkTarget();
     void planWalk(WalkTarget& target);
+    // Событие поворачивается к герою при запуске (триггер «действие»).
+    [[nodiscard]] bool facesHero(std::size_t index) const;
 
     [[nodiscard]] std::optional<StepIntent> keyboardIntent() const;
     [[nodiscard]] bool screenToWorld(float pixelX, float pixelY, float& worldX, float& worldY) const;

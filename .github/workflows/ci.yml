@@ -225,14 +225,15 @@ jobs:
           set -o pipefail
           # Новая игра: вправо по строке 18 и вверх к слаймам у пруда — герой упирается в них, бой.
           # «Действие» каждые 25 шагов: ускоряет журнал, выбирает «Атаку» и первую цель. Первый
-          # запуск — снимок окна наград; второй — до конца: окно закрыто, слаймы пропали.
+          # запуск — снимок окна наград; второй — как на телефоне: тап по слайму (герой подходит
+          # и запускает событие с «касанием»), бой до конца — окно закрыто.
           WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
           PRESS="$WALK"
           for k in $(seq 0 30); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
             --steps 1600 --screenshot battle-${{ matrix.preset }}.png 2>&1 | tee battle.log
-          PRESS="$WALK"
+          PRESS="tap:1320:180@20"
           for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \

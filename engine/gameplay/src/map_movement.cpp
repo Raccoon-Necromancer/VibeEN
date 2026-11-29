@@ -236,10 +236,12 @@ void MapScene::controlPlayer(bool finishedStep) {
     }
 
     if (input.isTriggered(input::Action::Ok)) {
-        // Сначала тот, кто стоит перед героем, затем событие под ногами.
+        // Сначала тот, кто стоит перед героем, затем событие под ногами. Перед героем срабатывает и
+        // «касание» (как в RPG Maker): на телефоне упереться в событие без стрелок нельзя.
         const physics::Cell front = physics::neighbor(here, grid.direction);
-        if (const auto index = findEvent(front, true, {data::EventTrigger::Action})) {
-            startEvent(*index, true);
+        if (const auto index = findEvent(front, true, {data::EventTrigger::Action, data::EventTrigger::Touch,
+                                                       data::EventTrigger::EventTouch})) {
+            startEvent(*index, facesHero(*index));
             return;
         }
         if (const auto index = findEvent(here, false, {data::EventTrigger::Action})) {
@@ -263,6 +265,12 @@ void MapScene::controlPlayer(bool finishedStep) {
 
     handlePointer();
     followWalkTarget();
+}
+
+bool MapScene::facesHero(std::size_t index) const {
+    // К герою поворачивается тот, с кем говорят («действие»); событие с «касанием» — как при упоре.
+    const data::EventPage* page = activePageOf(index);
+    return page != nullptr && page->trigger == data::EventTrigger::Action;
 }
 
 void MapScene::planWalk(WalkTarget& target) {
@@ -295,7 +303,9 @@ void MapScene::handlePointer() {
     }
     WalkTarget target;
     target.cell = cell;
-    target.talkTo = findEvent(cell, true, {data::EventTrigger::Action});
+    // Тап по жителю с «действием» или по событию с «касанием» (враг на карте) — подойти и запустить.
+    target.talkTo =
+        findEvent(cell, true, {data::EventTrigger::Action, data::EventTrigger::Touch, data::EventTrigger::EventTouch});
     planWalk(target);
     m_walk = std::move(target);
 }
@@ -318,7 +328,7 @@ void MapScene::followWalkTarget() {
                 m_pointerBlocked = m_context.input.pointer().pressed;
                 const std::size_t talk = index;
                 m_walk.reset();
-                startEvent(talk, true);
+                startEvent(talk, facesHero(talk));
                 return;
             }
             if (!m_walk->replanned) {
