@@ -39,8 +39,15 @@ constexpr int kLineFrames = 42;    // сколько шагов запись ж�
 constexpr int kBlinkFrames = 24;   // мигание врага от удара
 constexpr int kFadeFrames = 36;    // враг исчезает
 constexpr int kFlashFrames = 20;   // строка партии вспыхивает от урона
-constexpr int kLogLines = 3;       // строк журнала на экране
-constexpr float kLogRow = 30.0f;
+// Раскладка (лп интерфейса): журнал и партия — полупрозрачные полосы без рамки окна, команды —
+// полоса кнопок, видна только в ход бойца. Поле боя — всё, что между ними.
+constexpr int kLogLines = 2;         // строк журнала на экране
+constexpr float kLogRow = 28.0f;
+constexpr float kLogFont = 21.0f;
+constexpr float kBandPad = 8.0f;     // отступ внутри полос
+constexpr float kPartyRow = 40.0f;   // строка бойца в полосе партии
+constexpr float kCommandBar = 50.0f; // высота полосы команд
+const render::Color kBand{0.04f, 0.05f, 0.1f, 0.7f};
 constexpr float kReferenceHeight = 720.0f; // изображения врагов нарисованы под эту высоту экрана
 
 enum class Command { Attack, Skill, Item, Guard, Escape, Count };
@@ -580,30 +587,36 @@ private:
 
     void layout(const ScreenScene& screen) {
         const float width = screen.width() - kMargin * 2.0f;
-        m_logRect = {kMargin, kMargin, width, screen.windowHeight(kLogLines, kLogRow)};
-        // Снизу — команды и партия (строка на бойца). Команды — в 3 колонки × 2 строки, если каждой
-        // колонке хватает места (крупный интерфейс на телефоне — 2 × 3).
-        const float commandWidth = std::min(520.0f, std::round(width * 0.42f));
-        const int columns = commandWidth >= 3.0f * 160.0f + screen.ui().paddingX() ? 3 : 2;
-        const int commandRows = (static_cast<int>(Command::Count) + columns - 1) / columns;
-        const int rows = std::max(commandRows, static_cast<int>(m_manager.party().size()));
-        const float bottom = screen.windowHeight(rows);
-        const float top = screen.height() - kMargin - bottom;
+        m_logRect = {kMargin, kMargin, width, kLogRow * static_cast<float>(kLogLines) + kBandPad * 2.0f};
+        // Снизу — полоса партии (строка на бойца), над ней — полоса команд (одна строка кнопок).
+        const int rows = std::max(1, static_cast<int>(m_manager.party().size()));
+        const float partyHeight = kPartyRow * static_cast<float>(rows) + kBandPad * 2.0f;
+        m_partyRect = {kMargin, screen.height() - kMargin - partyHeight, width, partyHeight};
+        const float commandTop = m_partyRect.y - kGap / 2.0f - kCommandBar;
         const int command = m_commands.index();
-        m_commands.layout(screen, {kMargin, top, commandWidth, screen.windowHeight(commandRows)},
-                          static_cast<int>(Command::Count), kRow, columns);
+        m_commands.setFramed(false);
+        m_commands.layout(screen, {kMargin, commandTop, width, kCommandBar}, static_cast<int>(Command::Count),
+                          kCommandBar, static_cast<int>(Command::Count));
         m_commands.setIndex(std::max(0, command));
-        m_partyRect = {kMargin + commandWidth + kGap, top, width - commandWidth - kGap, bottom};
+        // Поле боя — между журналом и полосой команд (её место держится, чтобы враги не прыгали).
         const float fieldTop = m_logRect.y + m_logRect.height + kGap;
-        m_field = {0.0f, fieldTop, screen.width(), std::max(40.0f, top - kGap - fieldTop)};
+        m_field = {0.0f, fieldTop, screen.width(), std::max(40.0f, commandTop - kGap / 2.0f - fieldTop)};
 
-        // Списки навыков и предметов — на месте поля боя: окно партии остаётся видно.
-        const RectF listRect{kMargin, m_field.y, width, m_field.height};
+        // Списки навыков и предметов — снизу, над полосой партии (вместо полосы команд), высотой по
+        // числу пунктов: враги остаются видны. Длинный список листается.
+        const float listBottom = m_partyRect.y - kGap / 2.0f;
+        const auto listRect = [&](int count) {
+            const int listRows = std::max(1, (count + 1) / 2);
+            const float height = std::min(listBottom - fieldTop, screen.windowHeight(listRows));
+            return RectF{kMargin, listBottom - height, width, height};
+        };
+        const int skillCount = static_cast<int>(m_manager.skills(actor()).size());
         const int skillIndex = m_skills.index();
-        m_skills.layout(screen, listRect, static_cast<int>(m_manager.skills(actor()).size()), kRow, 2);
+        m_skills.layout(screen, listRect(skillCount), skillCount, kRow, 2);
         m_skills.setIndex(std::max(0, skillIndex));
+        const int itemCount = static_cast<int>(m_manager.battleItems().size());
         const int itemIndex = m_items.index();
-        m_items.layout(screen, listRect, static_cast<int>(m_manager.battleItems().size()), kRow, 2);
+        m_items.layout(screen, listRect(itemCount), itemCount, kRow, 2);
         m_items.setIndex(std::max(0, itemIndex));
 
         // Враги: середина по "x", низ по "y" поля; размер — от высоты экрана, но в поле.
@@ -629,14 +642,9 @@ private:
         }
     }
 
-    [[nodiscard]] RectF partyRow(const ScreenScene& screen, int index) const {
-        const float padY = screen.ui().paddingY();
-        const float padX = std::round(screen.ui().paddingX() / 2.0f);
-        const int count = std::max(1, static_cast<int>(m_manager.party().size()));
-        const float inner = m_partyRect.height - padY * 2.0f;
-        const float row = std::min(kRow, inner / static_cast<float>(count));
-        return {m_partyRect.x + padX, m_partyRect.y + padY + row * static_cast<float>(index),
-                m_partyRect.width - padX * 2.0f, row};
+    [[nodiscard]] RectF partyRow(const ScreenScene& /*screen*/, int index) const {
+        return {m_partyRect.x + kBandPad, m_partyRect.y + kBandPad + kPartyRow * static_cast<float>(index),
+                m_partyRect.width - kBandPad * 2.0f, kPartyRow};
     }
 
     [[nodiscard]] static const render::Texture* enemyImage(const ScreenScene& screen, const Battler& enemy) {
@@ -710,9 +718,9 @@ private:
 
     void drawLog(const UiPainter& painter, ScreenScene& screen) {
         const RectF frame = painter.toPixels(m_logRect);
-        painter.frame(frame);
-        const float padX = painter.px(screen.ui().paddingX());
-        const float padY = painter.px(screen.ui().paddingY());
+        painter.fill(frame, kBand);
+        const float padX = painter.px(kBandPad * 2.0f);
+        const float padY = painter.px(kBandPad);
         const float row = painter.px(kLogRow);
         const Color text = screen.ui().color("text", colors::kText);
         const Color accent = screen.ui().color("accent", colors::kAccent);
@@ -722,10 +730,10 @@ private:
         std::vector<std::string> lines;
         Color last = text;
         if (m_mode == Mode::Skills || m_mode == Mode::Items) {
-            lines = screen.wrapText(listDescription(screen), width, kSmallFont + 2.0f);
+            lines = screen.wrapText(listDescription(screen), width, kLogFont);
         } else {
             for (const std::string& entry : m_log) {
-                for (std::string& line : screen.wrapText(entry, width, kSmallFont + 2.0f)) {
+                for (std::string& line : screen.wrapText(entry, width, kLogFont)) {
                     lines.push_back(std::move(line));
                 }
             }
@@ -737,8 +745,8 @@ private:
         const std::size_t first = lines.size() > static_cast<std::size_t>(kLogLines) ? lines.size() - kLogLines : 0;
         for (std::size_t i = first; i < lines.size(); ++i) {
             const bool newest = i + 1 == lines.size();
-            painter.text(lines[i], frame.x + padX, frame.y + padY + row * static_cast<float>(i - first),
-                         kSmallFont + 2.0f, newest ? last : (m_mode == Mode::Playing ? text : muted));
+            const RectF line{frame.x + padX, frame.y + padY + row * static_cast<float>(i - first), width, row};
+            painter.textIn(lines[i], line, kLogFont, newest ? last : (m_mode == Mode::Playing ? text : muted));
         }
     }
 
@@ -770,21 +778,24 @@ private:
     }
 
     void drawCommands(const UiPainter& painter, ScreenScene& screen) {
-        const bool active = m_mode == Mode::Commands;
+        if (m_mode != Mode::Commands) {
+            return; // полоса команд — только в ход бойца
+        }
         const Color text = screen.ui().color("text", colors::kText);
-        m_commands.draw(
-            painter, screen, active,
-            [&](int index, const RectF& rect) {
-                const auto command = static_cast<Command>(index);
-                const bool enabled = active && commandEnabled(command);
-                painter.textIn(commandName(screen, command), rect, kFont, enabled ? text : colors::kDisabled,
-                               render::TextAlign::Center);
-            },
-            active);
+        const float inset = painter.px(3.0f);
+        m_commands.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const auto command = static_cast<Command>(index);
+            const RectF button{rect.x + inset, rect.y + inset, rect.width - inset * 2.0f, rect.height - inset * 2.0f};
+            if (index != m_commands.index()) {
+                painter.fill(button, kBand); // выбранная — под курсором
+            }
+            painter.textIn(commandName(screen, command), button, kFont,
+                           commandEnabled(command) ? text : colors::kDisabled, render::TextAlign::Center);
+        });
     }
 
     void drawParty(const UiPainter& painter, ScreenScene& screen) {
-        painter.frame(painter.toPixels(m_partyRect));
+        painter.fill(painter.toPixels(m_partyRect), kBand);
         const Color text = screen.ui().color("text", colors::kText);
         const Color muted = screen.ui().color("muted", colors::kMuted);
         const Color accent = screen.ui().color("accent", colors::kAccent);
@@ -809,7 +820,7 @@ private:
                 painter.fill(row, {0.9f, 0.2f, 0.15f, 0.35f * strength});
             }
             const float inset = painter.px(10.0f);
-            const float nameWidth = std::round(row.width * 0.3f);
+            const float nameWidth = std::round(row.width * 0.28f);
             const RectF nameRect{row.x + inset, row.y, nameWidth - inset, row.height};
             const float nameWidthPx = painter.textIn(member.name, nameRect, kFont,
                                                      !member.alive() ? colors::kDisabled : (turn ? accent : text));
@@ -827,8 +838,8 @@ private:
             const float gaugesX = row.x + nameWidth;
             const float gaugeWidth = (row.x + row.width - inset - gaugesX - gap) / 2.0f;
             const auto bar = [&](float x, std::string_view label, int value, int maximum, Color from, Color to) {
-                const float barHeight = std::max(4.0f, painter.px(8.0f));
-                const RectF area{x, row.y + painter.px(4.0f), gaugeWidth, row.height - painter.px(8.0f)};
+                const float barHeight = std::max(3.0f, painter.px(6.0f));
+                const RectF area{x, row.y + painter.px(2.0f), gaugeWidth, row.height - painter.px(5.0f)};
                 painter.gauge({area.x, std::round(area.y + area.height - barHeight), area.width, barHeight},
                               maximum > 0 ? static_cast<float>(value) / static_cast<float>(maximum) : 0.0f, from, to);
                 const RectF labelRect{area.x, area.y, area.width, area.height - barHeight};

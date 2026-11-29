@@ -50,6 +50,9 @@ void ListWindow::layout(const ScreenScene& screen, const RectF& rect, int count,
 }
 
 RectF ListWindow::content(const ScreenScene& screen) const {
+    if (!m_framed) {
+        return {m_rect.x, m_rect.y, m_rect.width - (m_scrollable ? kScrollColumn : 0.0f), m_rect.height};
+    }
     const float padX = std::round(screen.ui().paddingX() / 2.0f);
     const float padY = screen.ui().paddingY();
     const float buttons = m_scrollable ? kScrollColumn : 0.0f;
@@ -98,8 +101,9 @@ ListResult ListWindow::update(ScreenScene& screen, bool active) {
 
 void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active,
                       const std::function<void(int, const RectF&)>& drawItem, bool showCursor) const {
-    const RectF frame = painter.toPixels(m_rect);
-    painter.frame(frame);
+    if (m_framed) {
+        painter.frame(painter.toPixels(m_rect));
+    }
     const ListGeometry geometry = screen.geometry(content(screen), m_rowHeight);
     const int first = m_list.topRow() * m_list.columns();
     const int last = std::min(m_list.count(), first + m_list.visibleRows() * m_list.columns());

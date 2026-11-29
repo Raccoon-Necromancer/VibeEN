@@ -71,6 +71,8 @@ public:
 
     // Список не помещается: справа кнопки ▲/▼ (листать страницами пальцем, если свайп неудобен).
     [[nodiscard]] bool scrollable() const noexcept { return m_scrollable; }
+    // Без рамки окна и её отступов (полоса кнопок в бою). По умолчанию — с рамкой.
+    void setFramed(bool framed) noexcept { m_framed = framed; }
 
 private:
     [[nodiscard]] render::RectF upButton(const ScreenScene& screen) const;
@@ -79,6 +81,7 @@ private:
     render::RectF m_rect;
     float m_rowHeight = kRow;
     bool m_scrollable = false;
+    bool m_framed = true;
     SelectableList m_list;
 };
 
