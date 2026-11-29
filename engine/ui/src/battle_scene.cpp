@@ -46,6 +46,9 @@ constexpr float kLogRow = 28.0f;
 constexpr float kLogFont = 21.0f;
 constexpr float kBandPad = 8.0f;     // отступ внутри полос
 constexpr float kPartyRow = 40.0f;   // строка бойца в полосе партии
+constexpr int kPartyColumns = 2;     // бойцы партии — сеткой: 1 2 / 3 4
+constexpr float kPartyColumnGap = 16.0f;
+constexpr float kPartyCellMin = 360.0f; // уже — одна колонка (крупный масштаб на узком экране)
 constexpr float kCommandBar = 50.0f; // высота полосы команд
 const render::Color kBand{0.04f, 0.05f, 0.1f, 0.7f};
 constexpr float kReferenceHeight = 720.0f; // изображения врагов нарисованы под эту высоту экрана
@@ -542,7 +545,7 @@ private:
         const input::Input& in = screen.input();
         // Тап по врагу или строке партии — сразу эта цель.
         for (std::size_t i = 0; i < targets.size(); ++i) {
-            const RectF rect = enemies ? m_enemyRects[static_cast<std::size_t>(targets[i].index)] : partyRow(screen, targets[i].index);
+            const RectF rect = enemies ? m_enemyRects[static_cast<std::size_t>(targets[i].index)] : partyCell(targets[i].index);
             if (screen.tapped(rect)) {
                 m_target = static_cast<int>(i);
                 screen.playOk();
@@ -550,13 +553,12 @@ private:
                 return;
             }
         }
-        const int count = static_cast<int>(targets.size());
-        const bool next = enemies ? in.isRepeated(input::Action::Right) || in.isRepeated(input::Action::Down)
-                                  : in.isRepeated(input::Action::Down) || in.isRepeated(input::Action::Right);
-        const bool previous = enemies ? in.isRepeated(input::Action::Left) || in.isRepeated(input::Action::Up)
-                                      : in.isRepeated(input::Action::Up) || in.isRepeated(input::Action::Left);
+        const bool down = in.isRepeated(input::Action::Down);
+        const bool up = in.isRepeated(input::Action::Up);
+        const bool next = in.isRepeated(input::Action::Right) || down;
+        const bool previous = in.isRepeated(input::Action::Left) || up;
         if (next || previous) {
-            m_target = (m_target + (next ? 1 : count - 1)) % count;
+            m_target = targetStep(targets, m_target, !enemies && (down || up), next);
             screen.playCursor();
             return;
         }
@@ -588,8 +590,13 @@ private:
     void layout(const ScreenScene& screen) {
         const float width = screen.width() - kMargin * 2.0f;
         m_logRect = {kMargin, kMargin, width, kLogRow * static_cast<float>(kLogLines) + kBandPad * 2.0f};
-        // Снизу — полоса партии (строка на бойца), над ней — полоса команд (одна строка кнопок).
-        const int rows = std::max(1, static_cast<int>(m_manager.party().size()));
+        // Снизу — полоса партии, над ней — полоса команд (одна строка кнопок). Бойцы партии — сеткой
+        // в две колонки (1 2 / 3 4): четверо занимают две строки. Если ячейка выходит уже
+        // kPartyCellMin, — одна колонка.
+        const int members = std::max(1, static_cast<int>(m_manager.party().size()));
+        const float cellWidth = (width - kBandPad * 2.0f - kPartyColumnGap) / static_cast<float>(kPartyColumns);
+        m_partyColumns = members > 1 && cellWidth >= kPartyCellMin ? kPartyColumns : 1;
+        const int rows = (members + m_partyColumns - 1) / m_partyColumns;
         const float partyHeight = kPartyRow * static_cast<float>(rows) + kBandPad * 2.0f;
         m_partyRect = {kMargin, screen.height() - kMargin - partyHeight, width, partyHeight};
         const float commandTop = m_partyRect.y - kGap / 2.0f - kCommandBar;
@@ -642,9 +649,38 @@ private:
         }
     }
 
-    [[nodiscard]] RectF partyRow(const ScreenScene& /*screen*/, int index) const {
-        return {m_partyRect.x + kBandPad, m_partyRect.y + kBandPad + kPartyRow * static_cast<float>(index),
-                m_partyRect.width - kBandPad * 2.0f, kPartyRow};
+    // Ячейка бойца партии с номером index: сетка m_partyColumns колонок, по строкам.
+    [[nodiscard]] RectF partyCell(int index) const {
+        const int column = index % m_partyColumns;
+        const int row = index / m_partyColumns;
+        const float gaps = kPartyColumnGap * static_cast<float>(m_partyColumns - 1);
+        const float width = (m_partyRect.width - kBandPad * 2.0f - gaps) / static_cast<float>(m_partyColumns);
+        return {m_partyRect.x + kBandPad + (width + kPartyColumnGap) * static_cast<float>(column),
+                m_partyRect.y + kBandPad + kPartyRow * static_cast<float>(row), width, kPartyRow};
+    }
+
+    // Соседняя цель. Враги — по порядку; союзники — по сетке партии: по горизонтали — предыдущая/следующая,
+    // по вертикали — боец той же колонки в другой строке (если там нет цели — по порядку).
+    [[nodiscard]] int targetStep(const std::vector<BattlerRef>& targets, int from, bool vertical, bool forward) const {
+        const int count = static_cast<int>(targets.size());
+        const int linear = (from + (forward ? 1 : count - 1)) % count;
+        if (!vertical || m_partyColumns == 1) {
+            return linear;
+        }
+        const int members = static_cast<int>(m_manager.party().size());
+        const int rows = (members + m_partyColumns - 1) / m_partyColumns;
+        const int cells = rows * m_partyColumns;
+        const int origin = targets[static_cast<std::size_t>(from)].index;
+        for (int step = 1; step < rows; ++step) {
+            const int shift = (forward ? step : rows - step) * m_partyColumns;
+            const int cell = (origin + shift) % cells;
+            for (int i = 0; i < count; ++i) {
+                if (targets[static_cast<std::size_t>(i)].index == cell) {
+                    return i;
+                }
+            }
+        }
+        return linear;
     }
 
     [[nodiscard]] static const render::Texture* enemyImage(const ScreenScene& screen, const Battler& enemy) {
@@ -803,7 +839,7 @@ private:
         const std::vector<BattlerRef> allyTargets =
             m_mode == Mode::TargetAlly ? targetList(false) : std::vector<BattlerRef>{};
         for (const Battler& member : m_manager.party()) {
-            const RectF row = painter.toPixels(partyRow(screen, member.ref.index));
+            const RectF row = painter.toPixels(partyCell(member.ref.index));
             const bool turn = current && *current == member.ref && m_mode != Mode::Playing;
             bool targeted = false;
             if (!allyTargets.empty()) {
@@ -820,9 +856,16 @@ private:
                 painter.fill(row, {0.9f, 0.2f, 0.15f, 0.35f * strength});
             }
             const float inset = painter.px(10.0f);
-            const float nameWidth = std::round(row.width * 0.28f);
+            const float nameWidth = std::round(row.width * (m_partyColumns > 1 ? 0.32f : 0.28f));
             const RectF nameRect{row.x + inset, row.y, nameWidth - inset, row.height};
-            const float nameWidthPx = painter.textIn(member.name, nameRect, kFont,
+            // Длинное имя в узкой ячейке — мельче (не меньше kSmallFont − 4), чтобы не заходило на шкалы.
+            float nameSize = kFont;
+            const float fullWidth = painter.textWidth(member.name, kFont);
+            const float nameRoom = nameRect.width - painter.px(4.0f);
+            if (fullWidth > nameRoom && fullWidth > 0.0f) {
+                nameSize = std::max(kSmallFont - 4.0f, std::floor(kFont * nameRoom / fullWidth));
+            }
+            const float nameWidthPx = painter.textIn(member.name, nameRect, nameSize,
                                                      !member.alive() ? colors::kDisabled : (turn ? accent : text));
             // Состояния — иконками после имени (сколько помещается до шкал).
             const std::vector<int> icons = m_manager.stateIcons(member.ref);
@@ -931,6 +974,7 @@ private:
     std::vector<int> m_gone;    // выбывшие враги (в порядке выбывания)
 
     RectF m_logRect;
+    int m_partyColumns = 1;
     RectF m_partyRect;
     RectF m_field;
     std::vector<RectF> m_enemyRects;
