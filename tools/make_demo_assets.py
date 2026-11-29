@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна
-и карта «Луговая поляна» с событиями.
+"""Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна,
+иконки предметов, портреты и карта «Луговая поляна» с событиями.
 
 Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
 поэтому её можно свободно менять и пересоздавать:
@@ -482,6 +482,30 @@ FOX = {
 }
 
 
+# Енотёнок: шерсть светлее, синий шарф — чтобы в доме и в меню его не путали с Енотом.
+KIT = dict(RACCOON, **{
+    "fur": (168, 166, 176, 255),
+    "fur_dark": (126, 124, 138, 255),
+    "fur_light": (214, 212, 222, 255),
+    "scarf": (70, 120, 206, 255),
+    "scarf_dark": (44, 80, 150, 255),
+})
+
+# Белка-лавочница: рыжевато-бурая, кисточки на ушах не рисуем — хватает пушистого хвоста; фартук жёлтый.
+SQUIRREL = {
+    "fur": (164, 88, 52, 255),
+    "fur_dark": (118, 58, 32, 255),
+    "fur_light": (206, 132, 88, 255),
+    "muzzle": (244, 226, 198, 255),
+    "mask": None,
+    "ear_inner": (96, 52, 36, 255),
+    "tail_ring": (186, 104, 62, 255),
+    "tail_tip": (214, 148, 96, 255),
+    "scarf": (232, 196, 84, 255),
+    "scarf_dark": (176, 140, 44, 255),
+}
+
+
 def draw_tail(d, p, base_x, base_y, side, up=1.0):
     """Пушистый хвост из перекрывающихся кругов; side — куда он отходит (-1 влево, 1 вправо),
     up — насколько он задран вверх."""
@@ -650,10 +674,129 @@ def make_chest():
     return sheet
 
 
+# --------------------------------------------------------------------------- иконки и портреты
+
+ICON = 64          # клетка листа иконок (рисуется 32 лп — запас для экранов высокой плотности)
+ICON_COLUMNS = 8
+ICON_ROWS = 2
+# Номера иконок (поле "icon" в items.json и equipment.json).
+ICON_CARROT, ICON_PIE = 0, 1
+ICON_SWORD, ICON_HAT, ICON_CLOAK = 8, 9, 10
+
+
+def icon_carrot():
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    # Ботва.
+    for dx, angle in ((-8, -10), (0, 0), (8, 10)):
+        d.polygon([(30 + dx, 22), (26 + dx + angle // 2, 4), (36 + dx + angle // 2, 6), (34 + dx, 22)], fill=OUTLINE)
+        d.polygon([(31 + dx, 21), (28 + dx + angle // 2, 7), (34 + dx + angle // 2, 8), (33 + dx, 21)],
+                  fill=(92, 170, 72, 255))
+    # Корнеплод — треугольник остриём вниз.
+    d.polygon([(16, 22), (48, 22), (32, 60)], fill=OUTLINE)
+    d.polygon([(19, 24), (45, 24), (32, 56)], fill=(236, 128, 40, 255))
+    d.polygon([(21, 25), (30, 25), (31, 50)], fill=(250, 168, 82, 255))
+    for y in (32, 40, 47):
+        d.line([(24 + (y - 24) // 4, y), (30, y)], fill=(176, 84, 24, 255), width=2)
+    return img
+
+
+def icon_pie():
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    d.ellipse([6, 34, 58, 58], fill=OUTLINE)            # блюдо
+    d.ellipse([8, 36, 56, 56], fill=(226, 226, 232, 255))
+    d.pieslice([8, 14, 56, 54], 180, 360, fill=OUTLINE)  # пирог
+    d.rectangle([8, 33, 56, 44], fill=OUTLINE)
+    d.pieslice([10, 16, 54, 52], 180, 360, fill=(214, 150, 74, 255))
+    d.rectangle([10, 33, 54, 42], fill=(196, 128, 58, 255))
+    for x in (18, 28, 38, 46):                            # надрезы
+        d.line([(x, 22 + abs(32 - x) // 4), (x + 3, 30)], fill=(150, 92, 40, 255), width=2)
+    d.rectangle([10, 38, 54, 39], fill=(170, 60, 60, 255))  # ягодная начинка
+    return img
+
+
+def icon_sword():
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    # Деревянный меч по диагонали: клинок, гарда, рукоять.
+    blade = [(14, 50), (46, 10), (54, 10), (54, 18), (22, 52)]
+    d.polygon([(x + dx, y + dy) for x, y in blade for dx, dy in [(0, 0)]], fill=OUTLINE)
+    d.polygon([(17, 49), (47, 13), (51, 13), (51, 17), (21, 49)], fill=(196, 150, 96, 255))
+    d.line([(20, 46), (48, 14)], fill=(226, 186, 130, 255), width=2)
+    d.line([(8, 40), (24, 56)], fill=OUTLINE, width=8)      # гарда
+    d.line([(9, 41), (23, 55)], fill=(132, 84, 46, 255), width=5)
+    d.line([(6, 58), (16, 48)], fill=OUTLINE, width=7)      # рукоять
+    d.line([(7, 57), (15, 49)], fill=(96, 60, 34, 255), width=4)
+    return img
+
+
+def icon_hat():
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    straw, straw_dark, straw_light = (232, 200, 110, 255), (186, 148, 64, 255), (250, 226, 156, 255)
+    d.ellipse([2, 34, 62, 56], fill=OUTLINE)        # поля
+    d.ellipse([4, 36, 60, 54], fill=straw)
+    d.rounded_rectangle([16, 14, 48, 46], radius=10, fill=OUTLINE)  # тулья
+    d.rounded_rectangle([18, 16, 46, 44], radius=9, fill=straw)
+    d.rectangle([18, 34, 46, 40], fill=(206, 70, 64, 255))  # лента
+    for x in range(8, 58, 6):
+        d.point((x, 45), fill=straw_dark)
+    d.line([(22, 20), (30, 18)], fill=straw_light, width=2)
+    return img
+
+
+def icon_cloak():
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    shape = [(22, 8), (42, 8), (54, 56), (32, 60), (10, 56)]
+    d.polygon(shape, fill=OUTLINE)
+    d.polygon([(23, 11), (41, 11), (51, 54), (32, 57), (13, 54)], fill=(92, 156, 74, 255))
+    # Листья-чешуйки.
+    for row, y in enumerate(range(18, 54, 9)):
+        for x in range(16 + (row % 2) * 5, 50, 10):
+            if 14 + (y - 8) // 5 <= x <= 50 - (y - 8) // 5:
+                d.ellipse([x - 4, y - 3, x + 4, y + 4], fill=(70, 128, 56, 255))
+                d.line([(x, y - 2), (x, y + 3)], fill=(124, 186, 96, 255))
+    d.ellipse([28, 8, 36, 15], fill=(206, 170, 80, 255))  # застёжка
+    return img
+
+
+def make_icons():
+    sheet = Image.new("RGBA", (ICON * ICON_COLUMNS, ICON * ICON_ROWS), TRANSPARENT)
+    for index, draw in ((ICON_CARROT, icon_carrot), (ICON_PIE, icon_pie), (ICON_SWORD, icon_sword),
+                        (ICON_HAT, icon_hat), (ICON_CLOAK, icon_cloak)):
+        img = draw()
+        sheet.paste(img, ((index % ICON_COLUMNS) * ICON, (index // ICON_COLUMNS) * ICON), img)
+    return sheet
+
+
+PORTRAIT = 192
+
+
+def make_portrait(palette, top, bottom):
+    """Портрет 192×192: голова персонажа (кадр «вниз», увеличен ×4 без сглаживания) на круглом фоне."""
+    img = Image.new("RGBA", (PORTRAIT, PORTRAIT), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    for y in range(PORTRAIT):  # фон — вертикальный переход цвета
+        t = y / (PORTRAIT - 1)
+        color = tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,)
+        d.line([(0, y), (PORTRAIT - 1, y)], fill=color)
+    mask = Image.new("L", (PORTRAIT, PORTRAIT), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, PORTRAIT - 1, PORTRAIT - 1], radius=28, fill=255)
+    img.putalpha(mask)
+    critter = draw_critter(palette, 0, 0).crop((0, 2, FRAME_W, 2 + 48))
+    critter = critter.resize((PORTRAIT, PORTRAIT), Image.NEAREST)
+    img.alpha_composite(critter, (0, 12))
+    img.putalpha(Image.composite(img.getchannel("A"), Image.new("L", img.size, 0), mask))
+    return img
+
+
 # --------------------------------------------------------------------------- карта
 
 MAP_W = 40
 MAP_H = 30
+SQUIRREL_X, SQUIRREL_Y = 17, 17  # лавочница
 
 
 def make_map():
@@ -758,8 +901,15 @@ def make_map():
         decor[19][x] = ROOF
         decor[20][x] = DOOR if x == 31 else (WINDOW_WALL if x in (29, 33) else HOUSE_WALL)
 
+    # Лавка белки у тропы, левее перекрёстка: прилавок (стол) справа от неё. Подходят к ней с тропы
+    # сверху — клетки, по которым ходят сценарии CI (столбец 20 и строка 12), не задеты.
+    for x, y in [(16, 17), (17, 17), (18, 17)]:
+        decor[y][x] = -1
+        reserved.add((x, y))
+    decor[17][18] = TABLE
+
     # Старт героя и жители держатся свободными.
-    for x, y in [(20, 18), (8, 7), (23, 17), (31, 22), (26, 8)]:
+    for x, y in [(20, 18), (8, 7), (23, 17), (31, 22), (26, 8), (SQUIRREL_X, SQUIRREL_Y)]:
         decor[y][x] = -1
 
     flat = lambda layer: [tile for row in layer for tile in row]
@@ -910,6 +1060,15 @@ def make_events():
                  text("str:fisher.count", "str:npc.fisher"),
              ]},
         ]},
+        # Белка-лавочница: магазин (команда shop) — продаёт еду и вещи, покупает всё, что продаётся.
+        {"id": 7, "name": "Лавочница", "x": SQUIRREL_X, "y": SQUIRREL_Y, "pages": [
+            {"graphic": {"sheet": "squirrel", "direction": "down"}, "commands": [
+                text("str:squirrel.hello", "str:npc.squirrel"),
+                {"cmd": "shop", "goods": [{"item": ITEM_CARROT}, {"item": ITEM_PIE},
+                                          {"equipment": EQUIP_SWORD}, {"equipment": EQUIP_HAT}]},
+                text("str:squirrel.bye", "str:npc.squirrel"),
+            ]},
+        ]},
         # Невидимое событие на перекрёстке: срабатывает, когда герой наступает на клетку, один раз.
         {"id": 4, "name": "Перекрёсток", "x": 20, "y": 16, "pages": [
             {"trigger": "touch", "priority": "below", "commands": [
@@ -993,10 +1152,10 @@ def make_house_map():
             ]},
             # Енотёнок бежит к герою и «ловит» его (event-touch), потом убегает — и так по кругу.
             {"id": 2, "name": "Енотёнок", "x": 8, "y": 6, "pages": [
-                {"graphic": {"sheet": "hero", "direction": "left"}, "trigger": "event-touch",
+                {"graphic": {"sheet": "kit", "direction": "left"}, "trigger": "event-touch",
                  "movement": {"type": "toward-player", "speed": 3, "frequency": 3},
                  "commands": [text("str:kit.caught", "str:npc.kit"), {"cmd": "self-switch", "id": "A"}]},
-                {"conditions": {"selfSwitch": "A"}, "graphic": {"sheet": "hero", "direction": "left"},
+                {"conditions": {"selfSwitch": "A"}, "graphic": {"sheet": "kit", "direction": "left"},
                  "movement": {"type": "away-from-player", "speed": 4, "frequency": 4},
                  "commands": [text("str:kit.run", "str:npc.kit"),
                               {"cmd": "self-switch", "id": "A", "value": False}]},
@@ -1069,29 +1228,31 @@ def make_database():
     ])
     actors = records("rccfrg.actors", "actors", [
         {"id": ACTOR_HERO, "name": "str:actor.hero", "class": 1, "level": 1, "sheet": "hero",
-         "equipment": {"body": EQUIP_CLOAK}},
-        {"id": ACTOR_KIT, "name": "str:actor.kit", "class": 2, "level": 1, "sheet": "hero",
-         "equipment": {"head": EQUIP_HAT}},
+         "portrait": "assets/portraits/hero.png", "equipment": {"body": EQUIP_CLOAK}},
+        {"id": ACTOR_KIT, "name": "str:actor.kit", "class": 2, "level": 1, "sheet": "kit",
+         "portrait": "assets/portraits/kit.png", "equipment": {"head": EQUIP_HAT}},
     ])
     items = records("rccfrg.items", "items", [
-        {"id": ITEM_CARROT, "name": "str:item.carrot", "description": "str:item.carrot.desc", "icon": 0,
+        {"id": ITEM_CARROT, "name": "str:item.carrot", "description": "str:item.carrot.desc", "icon": ICON_CARROT,
          "price": 10, "effects": [{"type": "recover-hp", "value": 40}]},
-        {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": 1, "price": 30,
+        {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": ICON_PIE, "price": 30,
          "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}]},
     ])
     equipment = records("rccfrg.equipment", "equipment", [
         {"id": EQUIP_SWORD, "name": "str:equip.wooden_sword", "description": "str:equip.wooden_sword.desc",
-         "icon": 8, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1]},
+         "icon": ICON_SWORD, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1]},
         {"id": EQUIP_HAT, "name": "str:equip.straw_hat", "description": "str:equip.straw_hat.desc",
-         "icon": 9, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1}},
+         "icon": ICON_HAT, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1}},
         {"id": EQUIP_CLOAK, "name": "str:equip.leaf_cloak", "description": "str:equip.leaf_cloak.desc",
-         "icon": 10, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1}},
+         "icon": ICON_CLOAK, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1}},
     ])
     system = {
         "format": "rccfrg.system", "version": 1,
         "party": [ACTOR_HERO], "gold": 0, "currency": "str:term.currency",
         "equipSlots": [{"id": slot, "name": f"str:slot.{slot}"}
                        for slot in ("weapon", "shield", "head", "body", "accessory")],
+        "sounds": {kind: f"assets/audio/sounds/{kind}.ogg" for kind in ("buy", "use", "equip", "error")},
+        "icons": {"image": "assets/system/icons.png", "size": ICON},
     }
     names = {
         "format": "rccfrg.names", "version": 1,
@@ -1214,9 +1375,22 @@ def main():
 
     characters = SAMPLE / "assets" / "characters"
     characters.mkdir(parents=True, exist_ok=True)
-    for name, palette in (("hero", RACCOON), ("villager", FOX)):
+    hero_meta = (characters / "hero.meta.json").read_text(encoding="utf-8")
+    for name, palette in (("hero", RACCOON), ("villager", FOX), ("kit", KIT), ("squirrel", SQUIRREL)):
         path = characters / f"{name}.png"
         make_character(palette).save(path, optimize=True)
+        outputs.append(path)
+        meta = characters / f"{name}.meta.json"
+        if not meta.exists():  # раскладка кадров у всех персонажей одна — метаданные как у героя
+            meta.write_text(hero_meta, encoding="utf-8")
+            outputs.append(meta)
+
+    portraits = SAMPLE / "assets" / "portraits"
+    portraits.mkdir(parents=True, exist_ok=True)
+    for name, palette, top, bottom in (("hero", RACCOON, (120, 168, 112), (62, 104, 70)),
+                                       ("kit", KIT, (126, 158, 210), (66, 92, 150))):
+        path = portraits / f"{name}.png"
+        make_portrait(palette, top, bottom).save(path, optimize=True)
         outputs.append(path)
 
     chest_path = characters / "chest.png"
@@ -1228,6 +1402,9 @@ def main():
     skin_path = system / "window.png"
     make_window_skin().save(skin_path, optimize=True)
     outputs.append(skin_path)
+    icons_path = system / "icons.png"
+    make_icons().save(icons_path, optimize=True)
+    outputs.append(icons_path)
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)

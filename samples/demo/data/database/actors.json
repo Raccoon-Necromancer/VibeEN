@@ -8,6 +8,7 @@
       "class": 1,
       "level": 1,
       "sheet": "hero",
+      "portrait": "assets/portraits/hero.png",
       "equipment": {
         "body": 3
       }
@@ -17,7 +18,8 @@
       "name": "str:actor.kit",
       "class": 2,
       "level": 1,
-      "sheet": "hero",
+      "sheet": "kit",
+      "portrait": "assets/portraits/kit.png",
       "equipment": {
         "head": 2
       }

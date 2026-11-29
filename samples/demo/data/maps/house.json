@@ -221,7 +221,7 @@
       "pages": [
         {
           "graphic": {
-            "sheet": "hero",
+            "sheet": "kit",
             "direction": "left"
           },
           "trigger": "event-touch",
@@ -247,7 +247,7 @@
             "selfSwitch": "A"
           },
           "graphic": {
-            "sheet": "hero",
+            "sheet": "kit",
             "direction": "left"
           },
           "movement": {

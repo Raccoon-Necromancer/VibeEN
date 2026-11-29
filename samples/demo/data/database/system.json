@@ -27,5 +27,15 @@
       "id": "accessory",
       "name": "str:slot.accessory"
     }
-  ]
+  ],
+  "sounds": {
+    "buy": "assets/audio/sounds/buy.ogg",
+    "use": "assets/audio/sounds/use.ogg",
+    "equip": "assets/audio/sounds/equip.ogg",
+    "error": "assets/audio/sounds/error.ogg"
+  },
+  "icons": {
+    "image": "assets/system/icons.png",
+    "size": 64
+  }
 }

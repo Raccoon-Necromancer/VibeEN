@@ -140,6 +140,85 @@ jobs:
             echo "::error::Предупреждения в сценарии с партией"
             exit 1
           fi
+      - name: Меню — морковка из предметов (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Огородница дарит морковку и опыт (HP после нового уровня не полное); меню → Предметы →
+          # Морковка → Енот. Снимок — окно выбора персонажа после использования.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          PRESS="$PRESS,menu@1150,ok@1180,ok@1210,ok@1240,ok@1270"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --press "$PRESS" \
+            --steps 1300 --screenshot menu-${{ matrix.preset }}.png 2>&1 | tee menu.log
+          if ! grep -q "\[party\] Использован предмет 1 (на 1)" menu.log; then
+            echo "::error::Морковка из меню не использована"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" menu.log
+          if grep -q "\[vulkan\]" menu.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map)\]" menu.log; then
+            echo "::error::Предупреждения в сценарии «Меню»"
+            exit 1
+          fi
+      - name: Снаряжение — деревянный меч (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Сценарий «Сундук и Енотёнок», затем меню → Снаряжение → Енот → Оружие → Деревянный меч.
+          # Снимок — экран снаряжения с надетым мечом.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210,ok@570,tap:1104:410@600,ok@900,tap:888:720@1000"
+          PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
+          PRESS="$PRESS,menu@1850,down@1870,ok@1880,ok@1890,ok@1900,down@1910,ok@1925"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --press "$PRESS" \
+            --steps 1950 --screenshot equip-${{ matrix.preset }}.png 2>&1 | tee equip.log
+          if ! grep -q "\[party\] Снаряжение: персонаж 1, слот weapon — 1" equip.log; then
+            echo "::error::Меч не надет"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" equip.log
+          if grep -q "\[vulkan\]" equip.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map)\]" equip.log; then
+            echo "::error::Предупреждения в сценарии «Снаряжение»"
+            exit 1
+          fi
+      - name: Магазин — покупка у белки (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Подарок Огородницы (30 желудей), тап к лавке и тап по белке-лавочнице, «Купить» →
+          # Пирожок → количество 1 → купить. Снимок — магазин после покупки (желудей 0).
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          PRESS="$PRESS,tap:1260:828@1100,tap:960:900@1320,ok@1520,ok@1545,down@1555,ok@1565,ok@1580"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --press "$PRESS" \
+            --steps 1600 --screenshot shop-${{ matrix.preset }}.png 2>&1 | tee shop.log
+          if ! grep -q "\[shop\] Куплено: предмет 2 ×1 за 30" shop.log; then
+            echo "::error::Покупка в магазине не прошла"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" shop.log
+          if grep -q "\[vulkan\]" shop.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map)\]" shop.log; then
+            echo "::error::Предупреждения в сценарии «Магазин»"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -153,6 +232,12 @@ jobs:
             house.log
             party-${{ matrix.preset }}.png
             party.log
+            menu-${{ matrix.preset }}.png
+            menu.log
+            equip-${{ matrix.preset }}.png
+            equip.log
+            shop-${{ matrix.preset }}.png
+            shop.log
           if-no-files-found: ignore
 
   windows:
