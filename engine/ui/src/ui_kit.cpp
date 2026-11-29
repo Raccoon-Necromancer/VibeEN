@@ -129,6 +129,17 @@ void UiPainter::gauge(const RectF& rect, float ratio, Color from, Color to) cons
     }
 }
 
+void UiPainter::button(const RectF& rect, std::string_view label, float sizeLogical) const {
+    m_renderer.drawRect(rect, withOpacity({0.05f, 0.06f, 0.09f, 0.7f}, m_opacity));
+    const float line = std::max(1.0f, std::round(m_area.unit * 2.0f));
+    const Color frame = withOpacity({1.0f, 0.86f, 0.3f, 0.85f}, m_opacity);
+    m_renderer.drawRect({rect.x, rect.y, rect.width, line}, frame);
+    m_renderer.drawRect({rect.x, rect.y + rect.height - line, rect.width, line}, frame);
+    m_renderer.drawRect({rect.x, rect.y, line, rect.height}, frame);
+    m_renderer.drawRect({rect.x + rect.width - line, rect.y, line, rect.height}, frame);
+    textIn(label, rect, sizeLogical, {1.0f, 0.95f, 0.8f, 1.0f}, render::TextAlign::Center);
+}
+
 void UiPainter::arrow(float centerX, float centerY, float sizeLogical, bool up) const {
     // Треугольник из полосок по одному пикселю: рендер рисует только прямоугольники.
     const float size = std::max(4.0f, px(sizeLogical));

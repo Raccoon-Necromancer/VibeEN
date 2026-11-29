@@ -62,6 +62,8 @@ public:
 
     // Масштаб UI и системная безопасная область; nullptr — масштаб 1. Должны жить дольше окна.
     void setMetrics(const render::UiMetrics* metrics) noexcept { m_metrics = metrics; }
+    // Кнопка «←» слева от выбора, если отмена разрешена (телефон: жест «Назад» неудобен).
+    void setBackButton(bool enabled) noexcept { m_backButton = enabled; }
 
     void update(gameplay::MessageModel& model) override;
     void draw(render::Renderer& renderer, const gameplay::MessageModel& model, double alpha) override;
@@ -75,6 +77,7 @@ private:
         render::RectF window;
         render::RectF speaker;
         render::RectF choices;
+        render::RectF back; // кнопка «←»; пустая — нет
         float padX = 0.0f;
         float padY = 0.0f;
         float itemHeight = 0.0f;
@@ -89,6 +92,7 @@ private:
     void drawFrame(render::Renderer& renderer, const render::RectF& rect, float opacity);
     void drawText(render::Renderer& renderer, float opacity);
     void drawChoices(render::Renderer& renderer, float opacity);
+    void drawBackButton(render::Renderer& renderer, float opacity);
     void drawNextArrow(render::Renderer& renderer, float opacity, double alpha);
     [[nodiscard]] render::Color skinColor(std::string_view name, render::Color fallback) const;
     void play(const std::string& sound, float volume = 1.0f);
@@ -121,6 +125,7 @@ private:
     render::Viewport m_layoutViewport;
     render::UiArea m_layoutArea;
     const render::UiMetrics* m_metrics = nullptr;
+    bool m_backButton = false;
     bool m_layoutValid = false;
 };
 

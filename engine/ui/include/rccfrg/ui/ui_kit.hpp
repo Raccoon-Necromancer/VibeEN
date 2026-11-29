@@ -46,6 +46,8 @@ struct UiContext {
     const render::UiMetrics* metrics = nullptr; // nullptr — масштаб 1, без системной области
     const IconSheet* icons = nullptr;
     UiSounds sounds;
+    // Экранные кнопки для пальца (телефон, --menu-button): «←» в меню, магазине и выборе с отменой.
+    bool touchButtons = false;
 
     void play(const std::string& sound, float volume = 1.0f) const;
 
@@ -99,6 +101,8 @@ public:
     void image(const render::Texture& texture, const render::RectF& rect) const;
     // Шкала: доля ratio (0…1) с переходом цвета from → to.
     void gauge(const render::RectF& rect, float ratio, render::Color from, render::Color to) const;
+    // Экранная кнопка (как «≡» и «dbg» на карте): тёмный фон, рамка, надпись по центру.
+    void button(const render::RectF& rect, std::string_view label, float sizeLogical = 26.0f) const;
     // Треугольник-стрелка прокрутки: up — вершиной вверх.
     void arrow(float centerX, float centerY, float sizeLogical, bool up) const;
 

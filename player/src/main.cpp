@@ -397,7 +397,8 @@ int main(int argc, char** argv) {
                                   .sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                              soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                              soundPath(system.sounds.buy), soundPath(system.sounds.use),
-                                             soundPath(system.sounds.equip)}};
+                                             soundPath(system.sounds.equip)},
+                                  .touchButtons = options.menuButton};
     std::unique_ptr<ui::Screens> screens;
     if (text) {
         screens = std::make_unique<ui::Screens>(ui::ScreenEnv{.game = gameData,
@@ -417,6 +418,7 @@ int main(int argc, char** argv) {
             input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin),
             [&gameData](std::string_view key) { return gameData.text(key); });
         messageWindow->setMetrics(&uiMetrics);
+        messageWindow->setBackButton(options.menuButton);
         messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                                soundPath(project.sounds.cancel)});
         mapContext.messageView = messageWindow.get();

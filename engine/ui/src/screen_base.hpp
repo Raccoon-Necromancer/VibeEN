@@ -26,7 +26,13 @@ inline constexpr float kFont = 24.0f;
 inline constexpr float kSmallFont = 20.0f;
 inline constexpr float kTitleFont = 28.0f;
 inline constexpr float kIcon = 32.0f;
-inline constexpr float kScrollColumn = 64.0f; // колонка кнопок ▲/▼ у прокручиваемого списка
+inline constexpr float kScrollColumn = 58.0f; // колонка кнопок ▲/▼ у прокручиваемого списка
+// Экранная кнопка «←» — там же, где «≡» на карте: отступ 12 лп, 64×44 лп. Окна экранов с ней
+// начинаются правее (kBackShift).
+inline constexpr float kButtonMargin = 12.0f;
+inline constexpr float kButtonWidth = 64.0f;
+inline constexpr float kButtonHeight = 44.0f;
+inline constexpr float kBackShift = kButtonMargin + kButtonWidth + kButtonMargin - kMargin;
 
 class ScreenScene;
 
@@ -128,6 +134,10 @@ public:
     [[nodiscard]] ItemInfo item(data::ItemKind kind, int id) const;
     [[nodiscard]] std::string actorName(int actorId) const;
 
+    // Кнопка «←» (экранные кнопки включены): прямоугольник в пикселях прохода UI.
+    [[nodiscard]] render::RectF backButton() const;
+    [[nodiscard]] bool hasBackButton() const noexcept { return m_env.ui.touchButtons; }
+
     void playCursor() const { ui().play(ui().sounds.cursor); }
     void playOk() const { ui().play(ui().sounds.ok); }
     void playCancel() const { ui().play(ui().sounds.cancel); }
@@ -160,7 +170,8 @@ private:
     std::vector<std::unique_ptr<Page>> m_pages;
     std::vector<const Page*> m_removed; // убрать после шага (страница могла убрать саму себя)
     bool m_popped = false;              // экран уже снят со стека сцен
-    render::UiArea m_area;
+    render::UiArea m_area;      // область для окон (с кнопкой «←» — правее неё)
+    render::UiArea m_fullArea;  // вся область интерфейса
     float m_outputX = 0.0f;
     float m_outputY = 0.0f;
     bool m_drawn = false;

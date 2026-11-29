@@ -59,13 +59,13 @@ RectF ListWindow::content(const ScreenScene& screen) const {
 RectF ListWindow::upButton(const ScreenScene& screen) const {
     const RectF inner = content(screen);
     const float size = std::min(kScrollColumn - 8.0f, inner.height / 2.0f);
-    return {inner.x + inner.width + 8.0f, inner.y, size, size};
+    return {inner.x + inner.width + 6.0f, inner.y, size, size};
 }
 
 RectF ListWindow::downButton(const ScreenScene& screen) const {
     const RectF inner = content(screen);
     const float size = std::min(kScrollColumn - 8.0f, inner.height / 2.0f);
-    return {inner.x + inner.width + 8.0f, inner.y + inner.height - size, size, size};
+    return {inner.x + inner.width + 6.0f, inner.y + inner.height - size, size, size};
 }
 
 ListResult ListWindow::update(ScreenScene& screen, bool active) {
@@ -122,7 +122,7 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
         painter.fill(rect, {0.12f, 0.14f, 0.22f, enabled ? 0.9f : 0.4f});
         painter.cursor(rect, 0.0f, true);
         if (enabled) {
-            painter.arrow(rect.x + rect.width / 2.0f, rect.y + rect.height / 2.0f, 20.0f, up);
+            painter.arrow(rect.x + rect.width / 2.0f, rect.y + rect.height / 2.0f, 18.0f, up);
         }
     };
     button(upButton(screen), true, m_list.canScrollUp());
@@ -154,6 +154,18 @@ void ScreenScene::update() {
         close();
         return;
     }
+    // Кнопка «←» — то же, что «отмена»: в следующем шаге страница получит Cancel. В этом шаге
+    // страницы ввод не видят — тап по кнопке не должен попасть ни во что ещё.
+    if (hasBackButton()) {
+        const input::PointerState& pointer = input().pointer();
+        const RectF back = backButton();
+        const float x = pointer.x - m_outputX;
+        const float y = pointer.y - m_outputY;
+        if (pointer.triggered && x >= back.x && y >= back.y && x < back.x + back.width && y < back.y + back.height) {
+            m_env.ui.input.injectPress(input::Action::Cancel);
+            return;
+        }
+    }
     Page* top = m_pages.back().get();
     top->update(*this);
     if (!m_removed.empty()) {
@@ -171,7 +183,14 @@ void ScreenScene::update() {
 
 void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
     const render::Viewport& viewport = renderer.viewport();
-    m_area = ui().area(viewport);
+    m_fullArea = ui().area(viewport);
+    m_area = m_fullArea;
+    if (hasBackButton()) {
+        // Окна — правее кнопки «←».
+        const float shift = std::round(kBackShift * m_area.unit);
+        m_area.x += shift;
+        m_area.width = std::max(0.0f, m_area.width - shift);
+    }
     m_outputX = static_cast<float>(viewport.output.x);
     m_outputY = static_cast<float>(viewport.output.y);
     m_drawn = true;
@@ -190,6 +209,9 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
         --first;
     }
     const UiPainter painter(renderer, ui(), m_area, opacity);
+    if (hasBackButton()) {
+        UiPainter(renderer, ui(), m_fullArea, opacity).button(backButton(), "←", 28.0f);
+    }
     for (std::size_t i = first; i < m_pages.size(); ++i) {
         if (i > first) {
             // Окно поверх страницы: страница под ним приглушается, чтобы окно читалось.
@@ -225,6 +247,11 @@ RectF ScreenScene::toPixels(const RectF& logical) const noexcept {
     const float right = std::round(m_area.x + (logical.x + logical.width) * m_area.unit);
     const float bottom = std::round(m_area.y + (logical.y + logical.height) * m_area.unit);
     return {x, y, right - x, bottom - y};
+}
+
+RectF ScreenScene::backButton() const {
+    const render::UiArea& a = m_fullArea;
+    return {a.x + a.px(kButtonMargin), a.y + a.px(kButtonMargin), a.px(kButtonWidth), a.px(kButtonHeight)};
 }
 
 ListGeometry ScreenScene::geometry(const RectF& contentLogical, float rowHeightLogical) const {

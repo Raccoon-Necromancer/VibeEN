@@ -184,6 +184,17 @@ void MessageWindow::update(gameplay::MessageModel& model) {
     if (m_cursor != before) {
         play(m_sounds.cursor);
     }
+    if (tap && m_layoutValid && m_layout.back.width > 0.0f && m_typewriter.done()) {
+        const float x = pointer.x - static_cast<float>(m_layoutViewport.output.x);
+        const float y = pointer.y - static_cast<float>(m_layoutViewport.output.y);
+        const render::RectF& back = m_layout.back;
+        if (x >= back.x && y >= back.y && x < back.x + back.width && y < back.y + back.height) {
+            m_cursor = m_cancelChoice;
+            play(m_sounds.cancel);
+            model.answer(m_cancelChoice);
+            return;
+        }
+    }
     if (tap) {
         if (const int item = choiceAt(pointer.x, pointer.y); item >= 0) {
             m_cursor = item;
@@ -200,6 +211,24 @@ void MessageWindow::update(gameplay::MessageModel& model) {
         play(m_sounds.cancel);
         model.answer(m_cancelChoice);
     }
+}
+
+void MessageWindow::drawBackButton(render::Renderer& renderer, float opacity) {
+    const render::RectF& rect = m_layout.back;
+    renderer.drawRect(rect, {0.05f, 0.06f, 0.09f, 0.7f * opacity});
+    const float line = std::max(1.0f, std::round(m_layout.scale * 2.0f));
+    const render::Color frame{1.0f, 0.86f, 0.3f, 0.85f * opacity};
+    renderer.drawRect({rect.x, rect.y, rect.width, line}, frame);
+    renderer.drawRect({rect.x, rect.y + rect.height - line, rect.width, line}, frame);
+    renderer.drawRect({rect.x, rect.y, line, rect.height}, frame);
+    renderer.drawRect({rect.x + rect.width - line, rect.y, line, rect.height}, frame);
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(28.0f, m_layout.scale);
+    style.align = render::TextAlign::Center;
+    style.color = {1.0f, 0.95f, 0.8f, opacity};
+    const render::FontMetrics metrics = m_textRenderer.metrics(style.pixelSize);
+    const float height = metrics.ascender + metrics.descender;
+    m_textRenderer.draw("←", rect.x + rect.width / 2.0f, std::round(rect.y + (rect.height - height) / 2.0f), style);
 }
 
 int MessageWindow::choiceAt(float windowX, float windowY) const {
@@ -284,6 +313,13 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
         const float right = l.window.x + l.window.width;
         const float boxBottom = m_text.text.empty() ? px(bottom) : l.window.y - px(8.0);
         l.choices = {right - width, boxBottom - height, width, height};
+    }
+    // Кнопка «←» — слева от выбора, по нижнему краю.
+    l.back = {};
+    if (m_backButton && !m_choices.empty() && m_cancelChoice >= 0) {
+        const float width = px(64.0);
+        const float height = px(44.0);
+        l.back = {l.choices.x - px(10.0) - width, l.choices.y + l.choices.height - height, width, height};
     }
 }
 
@@ -435,6 +471,9 @@ void MessageWindow::draw(render::Renderer& renderer, const gameplay::MessageMode
     const bool complete = m_typewriter.done();
     if (!m_choices.empty() && complete && model.isOpen()) {
         drawChoices(renderer, opacity);
+        if (m_layout.back.width > 0.0f) {
+            drawBackButton(renderer, opacity);
+        }
     } else if (hasText && model.isOpen() && (complete || m_typewriter.paused()) && opacity >= 1.0f) {
         drawNextArrow(renderer, opacity, alpha);
     }
