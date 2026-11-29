@@ -123,6 +123,13 @@ data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view ma
 ResourceCache::ResourceCache(render::Renderer& renderer, data::ProjectPaths paths, render::TextureFilter filter)
     : m_renderer(renderer), m_paths(std::move(paths)), m_filter(filter) {}
 
+ResourceCache::~ResourceCache() {
+    m_sheets.clear();
+    for (auto& [path, texture] : m_textures) {
+        m_renderer.destroyTexture(texture);
+    }
+}
+
 data::LoadResult<render::Texture> ResourceCache::texture(const std::string& relativePath) {
     using Result = data::LoadResult<render::Texture>;
     if (const auto it = m_textures.find(relativePath); it != m_textures.end()) {

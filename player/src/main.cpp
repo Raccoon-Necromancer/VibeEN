@@ -22,7 +22,7 @@
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
 //   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
-//   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте)
+//   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте, на другой карте — её середина)
 //   --load-slot N       сразу загрузить слот N (0 — автосохранение)
 //   --save-dir PATH     папка сохранений и настроек (по умолчанию — папка данных пользователя)
 //   --no-audio          без звука (не открывать устройство вывода)
@@ -338,6 +338,14 @@ int main(int argc, char** argv) {
                 core::showFatalError("Raccoon RPG Forge",
                                      "Карты \"" + options.startMap + "\" нет в дереве карт (data/maps/index.json).");
                 return 1;
+            }
+            // Другая карта без --start-pos: стартовая клетка проекта может быть за её краем — середина карты.
+            if (!options.startPos && options.startMap != start.startMap) {
+                const data::LoadResult<data::MapDef> map = gameplay::loadMap(*game.value, options.startMap);
+                if (map) {
+                    start.startX = map.value->width / 2;
+                    start.startY = map.value->height / 2;
+                }
             }
             start.startMap = options.startMap;
         }

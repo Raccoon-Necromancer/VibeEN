@@ -38,10 +38,12 @@ struct GameData {
 // Загрузить карту по ID из дерева карт и проверить её по тайлсету.
 [[nodiscard]] data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view mapId);
 
-// Текстуры и листы персонажей проекта. Каждый файл загружается один раз.
+// Текстуры и листы персонажей проекта. Каждый файл загружается один раз. Текстуры удаляются вместе
+// с кэшем (редактор открывает другой проект), поэтому рендерер должен жить дольше кэша.
 class ResourceCache {
 public:
     ResourceCache(render::Renderer& renderer, data::ProjectPaths paths, render::TextureFilter filter);
+    ~ResourceCache();
 
     ResourceCache(const ResourceCache&) = delete;
     ResourceCache& operator=(const ResourceCache&) = delete;
