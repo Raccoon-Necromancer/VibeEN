@@ -46,7 +46,10 @@ ChunkedTileLayer::~ChunkedTileLayer() {
 }
 
 ChunkedTileLayer::ChunkedTileLayer(ChunkedTileLayer&& other) noexcept
-    : m_renderer(std::exchange(other.m_renderer, nullptr)), m_chunksX(std::exchange(other.m_chunksX, 0)),
+    : m_renderer(std::exchange(other.m_renderer, nullptr)), m_texture(std::exchange(other.m_texture, {})),
+      m_width(std::exchange(other.m_width, 0)), m_height(std::exchange(other.m_height, 0)),
+      m_tileSize(std::exchange(other.m_tileSize, 0.0f)), m_chunkSize(std::exchange(other.m_chunkSize, 0)),
+      m_chunksX(std::exchange(other.m_chunksX, 0)),
       m_chunksY(std::exchange(other.m_chunksY, 0)), m_chunkPixels(std::exchange(other.m_chunkPixels, 0.0f)),
       m_meshes(std::move(other.m_meshes)) {
     other.m_meshes.clear();
@@ -56,6 +59,11 @@ ChunkedTileLayer& ChunkedTileLayer::operator=(ChunkedTileLayer&& other) noexcept
     if (this != &other) {
         clear();
         m_renderer = std::exchange(other.m_renderer, nullptr);
+        m_texture = std::exchange(other.m_texture, {});
+        m_width = std::exchange(other.m_width, 0);
+        m_height = std::exchange(other.m_height, 0);
+        m_tileSize = std::exchange(other.m_tileSize, 0.0f);
+        m_chunkSize = std::exchange(other.m_chunkSize, 0);
         m_chunksX = std::exchange(other.m_chunksX, 0);
         m_chunksY = std::exchange(other.m_chunksY, 0);
         m_chunkPixels = std::exchange(other.m_chunkPixels, 0.0f);
@@ -72,6 +80,11 @@ void ChunkedTileLayer::build(Renderer& renderer, const Texture& texture, int wid
         return;
     }
     m_renderer = &renderer;
+    m_texture = texture;
+    m_width = width;
+    m_height = height;
+    m_tileSize = tileSize;
+    m_chunkSize = chunkSize;
     m_chunksX = (width + chunkSize - 1) / chunkSize;
     m_chunksY = (height + chunkSize - 1) / chunkSize;
     m_chunkPixels = static_cast<float>(chunkSize) * tileSize;
@@ -81,6 +94,29 @@ void ChunkedTileLayer::build(Renderer& renderer, const Texture& texture, int wid
             const std::vector<SpriteQuad> quads = buildChunkQuads(cx, cy, chunkSize, width, height, tileSize, source);
             if (!quads.empty()) {
                 m_meshes[static_cast<std::size_t>(cy * m_chunksX + cx)] = renderer.createSpriteMesh(texture, quads);
+            }
+        }
+    }
+}
+
+void ChunkedTileLayer::rebuild(const CellRange& cells, const TileSource& source) {
+    if (m_renderer == nullptr || cells.isEmpty()) {
+        return;
+    }
+    const int firstX = std::max(0, cells.firstX) / m_chunkSize;
+    const int firstY = std::max(0, cells.firstY) / m_chunkSize;
+    const int lastX = std::min(m_width - 1, cells.lastX) / m_chunkSize;
+    const int lastY = std::min(m_height - 1, cells.lastY) / m_chunkSize;
+    for (int cy = firstY; cy <= lastY; ++cy) {
+        for (int cx = firstX; cx <= lastX; ++cx) {
+            SpriteMesh& mesh = m_meshes[static_cast<std::size_t>(cy * m_chunksX + cx)];
+            if (mesh.valid()) {
+                m_renderer->destroySpriteMesh(mesh);
+            }
+            const std::vector<SpriteQuad> quads =
+                buildChunkQuads(cx, cy, m_chunkSize, m_width, m_height, m_tileSize, source);
+            if (!quads.empty()) {
+                mesh = m_renderer->createSpriteMesh(m_texture, quads);
             }
         }
     }
@@ -96,6 +132,9 @@ void ChunkedTileLayer::clear() {
     }
     m_meshes.clear();
     m_renderer = nullptr;
+    m_texture = {};
+    m_width = 0;
+    m_height = 0;
     m_chunksX = 0;
     m_chunksY = 0;
 }

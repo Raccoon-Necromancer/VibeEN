@@ -10,6 +10,7 @@ rccfrg_add_module(gameplay
         src/map_events.cpp
         src/map_movement.cpp
         src/map_scene.cpp
+        src/map_tiles.cpp
         src/map_world.cpp
         src/party.cpp
         src/save_game.cpp

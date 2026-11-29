@@ -48,6 +48,8 @@ public:
     // Рендерер должен жить дольше слоя.
     void build(Renderer& renderer, const Texture& texture, int width, int height, float tileSize,
                const TileSource& source, int chunkSize = kDefaultChunkSize);
+    // Перестроить чанки, которые задевает диапазон клеток cells (правка карты в редакторе).
+    void rebuild(const CellRange& cells, const TileSource& source);
     void clear();
 
     // view — видимая область мира в логических пикселях.
@@ -58,6 +60,11 @@ public:
 
 private:
     Renderer* m_renderer = nullptr;
+    Texture m_texture;
+    int m_width = 0;
+    int m_height = 0;
+    float m_tileSize = 0.0f;
+    int m_chunkSize = 0;
     int m_chunksX = 0;
     int m_chunksY = 0;
     float m_chunkPixels = 0.0f;

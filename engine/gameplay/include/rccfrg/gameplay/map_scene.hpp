@@ -5,6 +5,7 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/map_tiles.hpp>
 #include <rccfrg/gameplay/map_world.hpp>
 #include <rccfrg/gameplay/message.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
@@ -248,7 +249,6 @@ private:
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
-    void drawTiles(render::Renderer& renderer, bool above, const render::RectF& view);
     void drawCharacters(render::Renderer& renderer, double alpha, double scale);
     void drawWalkMarker(render::Renderer& renderer);
     void drawUi(render::Renderer& renderer, double alpha);
@@ -270,18 +270,7 @@ private:
     std::unique_ptr<MapWorld> m_world;
     render::Texture m_tilesetTexture;
 
-    // Графика слоя карты: статичные тайлы — чанками в памяти GPU, анимированные (вода) —
-    // списком клеток, они рисуются каждый кадр поверх чанков своего слоя.
-    struct AnimatedCell {
-        int x = 0;
-        int y = 0;
-        int tile = 0;
-    };
-    struct TileLayerGraphics {
-        render::ChunkedTileLayer chunks[2]; // [0] — под персонажами, [1] — над ними
-        std::vector<AnimatedCell> animated[2];
-    };
-    std::vector<TileLayerGraphics> m_tileLayers;
+    MapTileGraphics m_tiles;
     scene::Entity m_player = scene::kNoEntity;
     std::string m_mapName;
 
