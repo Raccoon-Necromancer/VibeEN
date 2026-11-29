@@ -29,7 +29,7 @@
 
 ## Ресурсы и лицензия
 
-Звуки и музыка — CC0 с OpenGameArt, источники и авторы перечислены в [`assets/LICENSES.md`](assets/LICENSES.md). Вся графика (в том числе иконки, портреты, враги и фон боя) — собственная работа проекта: её рисует скрипт [`tools/make_demo_assets.py`](../../tools/make_demo_assets.py), он же собирает карты `meadow.json` и `house.json` вместе с событиями, общие события, базу данных (`data/database/`, кроме `tilesets.json`) и метаданные скина окна. Можно свободно использовать и менять вместе с движком. Остальные файлы данных написаны руками.
+Звуки и музыка — CC0 с OpenGameArt, источники и авторы перечислены в [`assets/LICENSES.md`](assets/LICENSES.md). Вся графика (в том числе иконки, портреты, враги и фон боя) — собственная работа проекта: её рисует скрипт [`tools/make_demo_assets.py`](../../tools/make_demo_assets.py), он же пишет общие события, базу данных (`data/database/`, кроме `tilesets.json`) и метаданные скина окна. Карты `meadow.json` и `house.json` с событиями до M5 собирал скрипт, с M5 их правит редактор (`rccfrg-editor --project samples/demo`). Можно свободно использовать и менять вместе с движком. Остальные файлы данных написаны руками.
 
 Шрифт [Inter](https://github.com/rsms/inter) (© The Inter Project Authors) распространяется по лицензии SIL Open Font License 1.1, её текст — в [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt). Шрифт можно встраивать в игры, в том числе коммерческие; продавать сам шрифт отдельно нельзя.
 

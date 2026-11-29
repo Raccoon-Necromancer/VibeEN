@@ -19,6 +19,7 @@ FTL требует упомянуть FreeType в документации к р
 | stb_vorbis (из того же stb) | коммит 9f755b6 | public domain / MIT | аудио (декодер Ogg Vorbis) |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | v0.18.0 | MIT | плагины на JavaScript и выражения в данных — формулы урона (только библиотека, без консоли и os/std) |
 | [zstd](https://github.com/facebook/zstd) | v1.5.7 | BSD-3-Clause | данные (сжатие тела файлов сохранения; только lib/common, compress, decompress, без ассемблера и многопоточности). v1.6.0 (23.11.2026) — моложе двух недель на 29.11.2026 |
+| [Dear ImGui](https://github.com/ocornut/imgui) | v1.93.0-docking | MIT | редактор (интерфейс с докингом; свой бэкенд отрисовки поверх модуля рендера, ввод — `imgui_impl_sdl3`, растеризация — `imgui_freetype`; только Windows и Linux). v1.93.1-docking (26.11.2026) — моложе двух недель на 29.11.2026 |
 | [doctest](https://github.com/doctest/doctest) | v2.4.11 | MIT | тесты |
 
 Java-обвязка SDL для Android скопирована из того же релиза SDL в `android/app/src/main/java/org/libsdl/app/` (см. `tools/sync_sdl_android.py`).
