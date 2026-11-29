@@ -595,6 +595,36 @@ void BattleManager::performEnemy(Battler& enemy) {
     perform(enemy.ref, makeAction(attack ? ActionKind::Attack : ActionKind::Skill, decision.skill, target));
 }
 
+Action BattleManager::autoAction(BattlerRef ref) {
+    const int attack = m_db.system.battle.attackSkill;
+    std::vector<int> usable{attack};
+    for (const int id : skills(ref)) {
+        if (id != attack && canUseSkill(ref, id)) {
+            usable.push_back(id);
+        }
+    }
+    const auto view = [this](const std::vector<Battler>& battlers) {
+        std::vector<ai::BattlerView> views;
+        for (const Battler& b : battlers) {
+            views.push_back({b.hp, b.maxHp(), b.mp, b.maxMp(), b.alive(), b.stateIds(), traits(b.ref).targetRate()});
+        }
+        return views;
+    };
+    const std::vector<ai::BattlerView> allies = view(m_party);
+    const std::vector<ai::BattlerView> opponents = view(m_enemies);
+    const ai::ActorDecision decision =
+        ai::chooseActorAction(usable, m_db, allies, static_cast<std::size_t>(ref.index), opponents, m_random);
+    const data::SkillDef* skill = m_db.skill(decision.skill);
+    if (skill == nullptr) {
+        return makeAction(ActionKind::Guard);
+    }
+    std::optional<BattlerRef> target;
+    if (decision.target >= 0) {
+        target = BattlerRef{skill->targetsOpponents() ? Side::Enemies : Side::Party, decision.target};
+    }
+    return makeAction(decision.skill == attack ? ActionKind::Attack : ActionKind::Skill, decision.skill, target);
+}
+
 void BattleManager::performRestricted(Battler& b, data::StateRestriction limit) {
     // «Атакует…»: обычная атака по случайной живой цели нужной стороны.
     std::vector<BattlerRef> candidates;

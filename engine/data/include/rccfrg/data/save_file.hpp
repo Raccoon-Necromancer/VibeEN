@@ -42,9 +42,12 @@ struct SaveData {
 //
 //   { "format": "rccfrg.settings", "version": 1,
 //     "volume": { "master": 100, "music": 80, "sound": 100 },
-//     "alwaysDash": false, "uiScale": "auto" | 1.2, "showDebug": false }
+//     "alwaysDash": false, "uiScale": "auto" | 1.2, "showDebug": false,
+//     "battleSpeed": 1, "autoBattle": false }
 //
 // Громкость — проценты 0…100; "uiScale" — "auto" (по плотности экрана) или 1.0…1.5.
+// "battleSpeed" — скорость боя ×1…×3 (журнал, анимации, цифры), "autoBattle" — партия в бою
+// действует сама (решение 3 M4c).
 struct Settings {
     int masterVolume = 100;
     int musicVolume = 100;
@@ -52,6 +55,8 @@ struct Settings {
     bool alwaysDash = false;
     double uiScale = 0.0; // 0 — «авто»
     bool showDebug = false;
+    int battleSpeed = 1;
+    bool autoBattle = false;
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };

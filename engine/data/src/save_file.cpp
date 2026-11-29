@@ -200,6 +200,10 @@ LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::str
         }
         settings.alwaysDash = boolField(document, "alwaysDash", {}, false);
         settings.showDebug = boolField(document, "showDebug", {}, false);
+        if (const Json* speed = optionalField(document, "battleSpeed")) {
+            settings.battleSpeed = asIntInRange(*speed, "battleSpeed", 1, 3);
+        }
+        settings.autoBattle = boolField(document, "autoBattle", {}, false);
         if (const Json* scale = optionalField(document, "uiScale")) {
             if (scale->is_string() && scale->get<std::string>() == "auto") {
                 settings.uiScale = 0.0;
@@ -221,7 +225,9 @@ std::string serializeSettings(const Settings& settings) {
                      {"volume",
                       {{"master", settings.masterVolume}, {"music", settings.musicVolume}, {"sound", settings.soundVolume}}},
                      {"alwaysDash", settings.alwaysDash},
-                     {"showDebug", settings.showDebug}};
+                     {"showDebug", settings.showDebug},
+                     {"battleSpeed", settings.battleSpeed},
+                     {"autoBattle", settings.autoBattle}};
     if (settings.uiScale > 0.0) {
         document["uiScale"] = std::round(settings.uiScale * 100.0) / 100.0;
     } else {

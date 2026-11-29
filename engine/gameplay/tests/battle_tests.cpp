@@ -695,3 +695,38 @@ TEST_CASE("Состояния «до конца боя» снимаются по
     CHECK(f.state.actor(1)->hasState(2));
     CHECK(f.state.actor(1)->states.front().turns == 0); // ходы бросятся в следующем бою
 }
+
+TEST_CASE("Автобой: партия побеждает сама, раненого лечат") {
+    Fixture f;
+    BattleManager manager = f.make(5, 9); // восемь слаймов
+    manager.start();
+    int actions = 0;
+    bool healed = false;
+    for (int i = 0; i < 2000 && !manager.finished(); ++i) {
+        if (manager.phase() == BattleManager::Phase::Input) {
+            const BattlerRef who = *manager.current();
+            // Енотёнок тяжело ранен — Енот (у него «Лечение») лечит его.
+            if (who.index == 0 && actions == 0) {
+                data::ChangeHpCommand wound;
+                wound.target = {false, 2};
+                wound.delta = 20 - manager.party()[1].hp;
+                manager.eventChangeHp(wound);
+                REQUIRE(manager.party()[1].hp == 20);
+            }
+            const Action action = manager.autoAction(who);
+            CHECK(manager.canAct(action));
+            if (action.kind == ActionKind::Skill && action.id == 2) {
+                REQUIRE(action.target.has_value());
+                CHECK(action.target->index == 1);
+                healed = true;
+            }
+            REQUIRE(manager.act(action));
+            ++actions;
+        } else {
+            manager.step();
+        }
+    }
+    CHECK(manager.phase() == BattleManager::Phase::Victory);
+    CHECK(healed);
+    CHECK(actions > 0);
+}

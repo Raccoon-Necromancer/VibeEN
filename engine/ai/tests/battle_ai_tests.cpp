@@ -129,3 +129,58 @@ TEST_CASE("ИИ врага: условия действий, слабейшая 
     context.switchOn = [](int id) { return id == 4; };
     CHECK(ai::conditionMet(condition, self, context));
 }
+
+TEST_CASE("Автобой партии: лечение, состояния, навыки, атака по слабейшему") {
+    data::Database db = database();
+    db.skills[1].scope = data::SkillScope::Enemy; // «дорогой навык» — удар по врагу за 10 MP
+    db.skills[1].damage.type = data::DamageType::HpDamage;
+    db.skills.resize(5);
+    db.skills[3].id = 4; // колыбельная: сон на всех врагов, без урона
+    db.skills[3].scope = data::SkillScope::AllEnemies;
+    data::ItemEffect sleep;
+    sleep.type = data::EffectType::AddState;
+    sleep.state = 3;
+    db.skills[3].effects = {sleep};
+    db.skills[4].id = 5; // удар по всем врагам
+    db.skills[4].scope = data::SkillScope::AllEnemies;
+    db.skills[4].mpCost = 6;
+    db.skills[4].damage.type = data::DamageType::HpDamage;
+    const std::array<ai::BattlerView, 2> enemies{{{10, 40, 0, 0, true, {}, 1.0}, {35, 40, 0, 0, true, {}, 1.0}}};
+    core::Random random(3);
+
+    // Союзник ранен (HP 30 %) — лечение ему, даже если можно бить.
+    const std::array<ai::BattlerView, 2> hurt{{{100, 100, 20, 20, true, {}, 1.0}, {30, 100, 0, 0, true, {}, 1.0}}};
+    const std::array<int, 3> healer{1, 2, 3};
+    ai::ActorDecision decision = ai::chooseActorAction(healer, db, hurt, 0, enemies, random);
+    CHECK(decision.skill == 3);
+    CHECK(decision.target == 1);
+
+    // Никто не ранен, MP мало — атака по слабейшему врагу.
+    const std::array<ai::BattlerView, 1> tired{{{100, 100, 2, 20, true, {}, 1.0}}};
+    const std::array<int, 2> fighter{1, 2};
+    decision = ai::chooseActorAction(fighter, db, tired, 0, enemies, random);
+    CHECK(decision.skill == 1);
+    CHECK(decision.target == 0);
+
+    // MP с запасом — навыки за MP примерно в половине ходов; колыбельная — только пока враги не спят.
+    const std::array<ai::BattlerView, 1> fresh{{{100, 100, 20, 20, true, {}, 1.0}}};
+    const std::array<int, 4> caster{1, 4, 2, 5};
+    std::map<int, int> chosen;
+    for (int i = 0; i < 400; ++i) {
+        ++chosen[ai::chooseActorAction(caster, db, fresh, 0, enemies, random).skill];
+    }
+    CHECK(chosen[4] > 60);
+    CHECK(chosen[2] + chosen[5] > 100);
+    CHECK(chosen[1] > 30);
+    const std::array<ai::BattlerView, 2> asleep{{{10, 40, 0, 0, true, {3}, 1.0}, {35, 40, 0, 0, true, {3}, 1.0}}};
+    for (int i = 0; i < 50; ++i) {
+        CHECK(ai::chooseActorAction(caster, db, fresh, 0, asleep, random).skill != 4);
+    }
+    // Один враг — ни колыбельной, ни удара по всем.
+    const std::array<ai::BattlerView, 1> single{{{10, 40, 0, 0, true, {}, 1.0}}};
+    for (int i = 0; i < 50; ++i) {
+        const int skill = ai::chooseActorAction(caster, db, fresh, 0, single, random).skill;
+        CHECK(skill != 4);
+        CHECK(skill != 5);
+    }
+}

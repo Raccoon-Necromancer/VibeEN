@@ -48,4 +48,22 @@ struct EnemyDecision {
                                               std::span<const BattlerView> opponents, const AiContext& context,
                                               core::Random& random);
 
+// Решение бойца партии в автобое (решение 3 M4c).
+struct ActorDecision {
+    int skill = 0;   // ID навыка (0 — нечего делать)
+    int target = -1; // индекс цели в стороне навыка; -1 — без выбора цели
+};
+
+// Автобой: usableSkills — навыки бойца, которые можно применить сейчас (хватает MP, разрешены
+// состояниями), навык атаки — первым или среди них. По порядку:
+// 1) союзник ранен (HP не больше 40 %) и есть лечение HP — лечит самого раненого (или всех);
+// 2) навык, накладывающий состояние без урона, — с шансом 30 % на цель, у которой этого состояния
+//    ещё нет (усиление — своим, сон и яд — врагам, если живых врагов двое и больше);
+// 3) атакующий навык с ценой MP, пока MP не меньше половины, — с шансом 50 % (на всех — если врагов
+//    двое и больше);
+// 4) иначе — атака (навык "battle.attackSkill") по слабейшему врагу.
+[[nodiscard]] ActorDecision chooseActorAction(std::span<const int> usableSkills, const data::Database& database,
+                                              std::span<const BattlerView> allies, std::size_t self,
+                                              std::span<const BattlerView> opponents, core::Random& random);
+
 } // namespace rccfrg::ai

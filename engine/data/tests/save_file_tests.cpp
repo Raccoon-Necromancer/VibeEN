@@ -78,7 +78,8 @@ TEST_CASE("CRC-32 — как в zip") {
 
 TEST_CASE("Настройки: разбор, запись, ошибки") {
     const auto parsed = parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1,
-      "volume": { "master": 80, "music": 50 }, "alwaysDash": true, "uiScale": 1.3, "showDebug": true })"),
+      "volume": { "master": 80, "music": 50 }, "alwaysDash": true, "uiScale": 1.3, "showDebug": true,
+      "battleSpeed": 3, "autoBattle": true })"),
                                       "settings.json");
     REQUIRE_MESSAGE(parsed.ok(), parsed.error);
     CHECK(parsed.value->masterVolume == 80);
@@ -86,6 +87,8 @@ TEST_CASE("Настройки: разбор, запись, ошибки") {
     CHECK(parsed.value->soundVolume == 100);
     CHECK(parsed.value->alwaysDash);
     CHECK(parsed.value->uiScale == doctest::Approx(1.3));
+    CHECK(parsed.value->battleSpeed == 3);
+    CHECK(parsed.value->autoBattle);
     CHECK(parsed.value->showDebug);
 
     // Записанное читается обратно тем же.

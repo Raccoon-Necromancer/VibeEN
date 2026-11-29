@@ -124,4 +124,117 @@ EnemyDecision chooseEnemyAction(const data::EnemyDef& enemy, const data::Databas
     return decision;
 }
 
+namespace {
+
+bool hasState(const BattlerView& battler, int state) {
+    return std::find(battler.states.begin(), battler.states.end(), state) != battler.states.end();
+}
+
+int aliveCount(std::span<const BattlerView> side) {
+    return static_cast<int>(std::count_if(side.begin(), side.end(), [](const BattlerView& b) { return b.alive; }));
+}
+
+// Первый живой без хотя бы одного из состояний навыка; -1 — у всех уже есть.
+int lacksStates(std::span<const BattlerView> side, const std::vector<int>& states) {
+    for (std::size_t i = 0; i < side.size(); ++i) {
+        if (!side[i].alive) {
+            continue;
+        }
+        for (const int state : states) {
+            if (!hasState(side[i], state)) {
+                return static_cast<int>(i);
+            }
+        }
+    }
+    return -1;
+}
+
+} // namespace
+
+ActorDecision chooseActorAction(std::span<const int> usableSkills, const data::Database& database,
+                                std::span<const BattlerView> allies, std::size_t self,
+                                std::span<const BattlerView> opponents, core::Random& random) {
+    const BattlerView me = self < allies.size() ? allies[self] : BattlerView{};
+    const int attack = database.system.battle.attackSkill;
+    const int enemiesAlive = aliveCount(opponents);
+    const auto decide = [](int skill, int target) {
+        ActorDecision decision;
+        decision.skill = skill;
+        decision.target = target;
+        return decision;
+    };
+
+    // 1) Лечение раненого союзника.
+    const int wounded = mostWounded(allies);
+    if (wounded >= 0 && percentOf(allies[static_cast<std::size_t>(wounded)].hp,
+                                  allies[static_cast<std::size_t>(wounded)].maxHp) <= 40) {
+        for (const int id : usableSkills) {
+            const data::SkillDef* skill = database.skill(id);
+            if (skill == nullptr || skill->damage.type != data::DamageType::HpRecover) {
+                continue;
+            }
+            if (skill->scope == data::SkillScope::Ally) {
+                return decide(id, wounded);
+            }
+            if (skill->scope == data::SkillScope::AllAllies ||
+                (skill->scope == data::SkillScope::User && static_cast<std::size_t>(wounded) == self)) {
+                return decide(id, -1);
+            }
+        }
+    }
+
+    // 2) Состояния без урона: усиления — своим, ослабления — врагам (если их двое и больше).
+    for (const int id : usableSkills) {
+        const data::SkillDef* skill = database.skill(id);
+        if (skill == nullptr || id == attack || skill->damage.type != data::DamageType::None) {
+            continue;
+        }
+        std::vector<int> states;
+        for (const data::ItemEffect& effect : skill->effects) {
+            if (effect.type == data::EffectType::AddState) {
+                states.push_back(effect.state);
+            }
+        }
+        if (states.empty()) {
+            continue;
+        }
+        const bool opponentsSide = skill->targetsOpponents();
+        if (opponentsSide && enemiesAlive < 2) {
+            continue;
+        }
+        int target = -1;
+        if (skill->scope == data::SkillScope::User) {
+            target = lacksStates(std::span<const BattlerView>(&me, 1), states) == 0 ? 0 : -1;
+        } else {
+            target = lacksStates(opponentsSide ? opponents : allies, states);
+        }
+        if (target < 0 || !random.chance(30)) {
+            continue;
+        }
+        return decide(id, skill->needsTarget() ? target : -1);
+    }
+
+    // 3) Атакующий навык с ценой MP, пока MP хватает с запасом.
+    if (me.maxMp > 0 && me.mp * 2 >= me.maxMp) {
+        for (const int id : usableSkills) {
+            const data::SkillDef* skill = database.skill(id);
+            if (skill == nullptr || id == attack || skill->mpCost <= 0 || !skill->targetsOpponents() ||
+                skill->damage.type != data::DamageType::HpDamage) {
+                continue;
+            }
+            if (skill->scope == data::SkillScope::AllEnemies && enemiesAlive < 2) {
+                continue;
+            }
+            if (!random.chance(50)) {
+                continue;
+            }
+            return decide(id, skill->scope == data::SkillScope::Enemy ? mostWounded(opponents) : -1);
+        }
+    }
+
+    // 4) Атака по слабейшему.
+    const int target = mostWounded(opponents);
+    return decide(target >= 0 ? attack : 0, target);
+}
+
 } // namespace rccfrg::ai

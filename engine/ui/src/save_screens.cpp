@@ -321,8 +321,8 @@ public:
     }
 
 private:
-    static constexpr int kRows = 6;
-    enum Row { Master, Music, Sound, AlwaysDash, UiScale, Debug };
+    static constexpr int kRows = 8;
+    enum Row { Master, Music, Sound, AlwaysDash, BattleSpeed, AutoBattle, UiScale, Debug };
 
     static std::string name(const ScreenScene& screen, int row) {
         switch (row) {
@@ -334,6 +334,10 @@ private:
             return screen.term("options.sound", "Звуки");
         case AlwaysDash:
             return screen.term("options.alwaysDash", "Всегда бежать");
+        case BattleSpeed:
+            return screen.term("options.battleSpeed", "Скорость боя");
+        case AutoBattle:
+            return screen.term("options.autoBattle", "Автобой");
         case UiScale:
             return screen.term("options.uiScale", "Масштаб интерфейса");
         default:
@@ -349,6 +353,10 @@ private:
             return screen.term("options.volumeHelp", "Громкость в процентах: ← → или кнопки «−» и «+».");
         case AlwaysDash:
             return screen.term("options.alwaysDashHelp", "Герой бежит без кнопки бега; с ней — идёт шагом.");
+        case BattleSpeed:
+            return screen.term("options.battleSpeedHelp", "Журнал, анимации и цифры урона в бою — быстрее.");
+        case AutoBattle:
+            return screen.term("options.autoBattleHelp", "Партия в бою действует сама: атакует, лечит, применяет навыки.");
         case UiScale:
             return screen.term("options.uiScaleHelp", "Размер окон и текста. «Авто» — по плотности экрана.");
         default:
@@ -369,6 +377,10 @@ private:
             return std::to_string(s.soundVolume) + " %";
         case AlwaysDash:
             return onOff(s.alwaysDash);
+        case BattleSpeed:
+            return "×" + std::to_string(s.battleSpeed);
+        case AutoBattle:
+            return onOff(s.autoBattle);
         case UiScale: {
             if (s.uiScale <= 0.0) {
                 return screen.term("options.auto", "Авто");
@@ -402,6 +414,17 @@ private:
             break;
         case AlwaysDash:
             s.alwaysDash = !s.alwaysDash;
+            break;
+        case BattleSpeed: {
+            int next = s.battleSpeed + delta;
+            if (byOk && next > 3) {
+                next = 1;
+            }
+            s.battleSpeed = std::clamp(next, 1, 3);
+            break;
+        }
+        case AutoBattle:
+            s.autoBattle = !s.autoBattle;
             break;
         case UiScale: {
             // Авто → 1.0 → 1.1 … 1.5 (и обратно); «действие» — по кругу.

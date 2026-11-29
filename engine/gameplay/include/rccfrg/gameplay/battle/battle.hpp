@@ -204,6 +204,9 @@ public:
     // побега…): ничего не изменилось.
     bool act(const Action& action);
     [[nodiscard]] bool canAct(const Action& action) const;
+    // Автобой (решение 3 M4c): команда бойцу партии ref по ИИ (модуль 8) — атака, навык или
+    // лечение. Предметы автобой не тратит.
+    [[nodiscard]] Action autoAction(BattlerRef ref);
 
     // Боевое событие группы (страница "pages"): идёт — экран показывает окно сообщений messages()
     // и каждый шаг вызывает updateEvent().
