@@ -21,6 +21,8 @@
 //   --menu-button       экранная кнопка меню «≡» (на телефоне она есть всегда)
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
+//   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
+//   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте)
 //   --load-slot N       сразу загрузить слот N (0 — автосохранение)
 //   --save-dir PATH     папка сохранений и настроек (по умолчанию — папка данных пользователя)
 //   --no-audio          без звука (не открывать устройство вывода)
@@ -61,6 +63,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rccfrg;
@@ -98,6 +101,8 @@ struct Options {
     bool menuButton = false;
     double uiScale = 0.0; // 0 — по умолчанию
     bool newGame = false;
+    std::string startMap;
+    std::optional<std::pair<int, int>> startPos;
     int loadSlot = -1;
     std::string saveDir;
     bool audio = true;
@@ -189,6 +194,17 @@ Options parseOptions(int argc, char** argv) {
             options.uiScale = std::strtod(argv[++i], nullptr);
         } else if (arg == "--new-game") {
             options.newGame = true;
+        } else if (arg == "--start-map" && hasValue) {
+            options.startMap = argv[++i];
+            options.newGame = true;
+        } else if (arg == "--start-pos" && hasValue) {
+            int x = 0;
+            int y = 0;
+            if (std::sscanf(argv[++i], "%d,%d", &x, &y) == 2) {
+                options.startPos = std::make_pair(x, y);
+            } else {
+                RCCFRG_LOG_WARN("player", "--start-pos пишется как X,Y, а не «%s»", argv[i]);
+            }
         } else if (arg == "--load-slot" && hasValue) {
             options.loadSlot = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
         } else if (arg == "--save-dir" && hasValue) {
@@ -314,6 +330,24 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::string gameTitle = game.value->text(game.value->project.title);
+    // Плейтест из редактора: новая игра с выбранной карты и клетки.
+    if (!options.startMap.empty() || options.startPos) {
+        data::ProjectDef& start = game.value->project;
+        if (!options.startMap.empty()) {
+            if (game.value->maps.find(options.startMap) == nullptr) {
+                core::showFatalError("Raccoon RPG Forge",
+                                     "Карты \"" + options.startMap + "\" нет в дереве карт (data/maps/index.json).");
+                return 1;
+            }
+            start.startMap = options.startMap;
+        }
+        if (options.startPos) {
+            start.startX = options.startPos->first;
+            start.startY = options.startPos->second;
+        }
+        RCCFRG_LOG_INFO("player", "Старт с карты \"%s\", клетка (%d, %d)", start.startMap.c_str(), start.startX,
+                        start.startY);
+    }
     RCCFRG_LOG_INFO("player", "Игра «%s»: %s", gameTitle.c_str(), gameFile.c_str());
 
     input::Input input;
