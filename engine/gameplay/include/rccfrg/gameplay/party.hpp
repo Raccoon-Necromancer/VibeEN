@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/random.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -12,6 +13,8 @@
 #include <vector>
 
 namespace rccfrg::gameplay {
+
+class FormulaEngine;
 
 // Правила партии (4.5) поверх GameState и определений из БД: новая игра, вход и выход из
 // партии, опыт и уровни, итоговые параметры (кривая класса + снаряжение), золото и инвентарь.
@@ -114,6 +117,23 @@ public:
     // Расходуемый тратится. Общие события эффектов добавляются в commonEvents — их выполняет карта.
     // false — предмета нет, его нельзя использовать в меню или он ничего не изменит.
     bool useItem(int itemId, int actorId, std::vector<int>* commonEvents = nullptr);
+
+    // --- навыки в меню (вне боя) ---
+    // Навык можно применить из меню: "occasion" — "always" или "menu", на своих ("ally",
+    // "all-allies", "user") или ни на кого ("none" — только эффекты вроде общего события).
+    [[nodiscard]] static bool usableInMenu(const data::SkillDef& skill) noexcept;
+    // Сейчас можно: персонаж знает навык, не «Без сил», MP хватает, навык годится для меню.
+    [[nodiscard]] bool canUseSkill(int userId, int skillId) const;
+    // Что-то изменится, если user применит навык к target (kWholeParty — хоть к одному из партии):
+    // лечение HP или MP — у живого с неполными HP или MP, эффекты — как у предметов (снять «Без
+    // сил» — поднять выбывшего).
+    [[nodiscard]] bool skillHasEffect(int userId, const data::SkillDef& skill, int targetId) const;
+    // Применить навык: MP тратятся, лечение по формуле (как в бою, с разбросом; formulas == nullptr —
+    // 0), затем эффекты. Цель — targetId для "ally", вся партия для "all-allies", сам для "user".
+    // Общие события эффектов — в commonEvents. false — нельзя или ничего не изменится; тогда ничего
+    // не меняется.
+    bool useSkill(int userId, int skillId, int targetId, FormulaEngine* formulas, core::Random& random,
+                  std::vector<int>* commonEvents = nullptr);
 
     // --- магазин ---
     // Цена товара: из команды или из БД; -1 — такого предмета нет в БД.

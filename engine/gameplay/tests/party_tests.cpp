@@ -1,4 +1,5 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
+#include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <doctest/doctest.h>
@@ -619,4 +620,88 @@ TEST_CASE("Навыки: свои, класса по уровням, эффек�
     hero.skills.clear();
     party.restoreSkills();
     CHECK(hero.skills == std::vector<int>{1});
+}
+
+namespace {
+
+// Формула лечения — фиксированное число (движок выражений — в модуле script).
+class FixedFormulas final : public FormulaEngine {
+public:
+    double result = 30.0;
+    std::string compile(const std::string&) override { return {}; }
+    std::optional<double> evaluate(const std::string&, const FormulaScope& scope) override {
+        CHECK(scope.user != nullptr);
+        CHECK(scope.target != nullptr);
+        return result;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Навыки в меню: лечение по формуле, подъём «Без сил», MP, охват") {
+    data::Database db = stateDatabase();
+    db.skills = value(data::parseSkills(bytes(R"({ "format": "rccfrg.skills", "version": 1, "skills": [
+      { "id": 1, "name": "Атака" },
+      { "id": 2, "name": "Песенка", "mpCost": 5, "scope": "ally", "occasion": "always",
+        "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } },
+      { "id": 3, "name": "Растормошить", "mpCost": 8, "scope": "ally", "occasion": "menu",
+        "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 25 } ] },
+      { "id": 4, "name": "Хор", "mpCost": 3, "scope": "all-allies", "occasion": "always",
+        "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } },
+      { "id": 5, "name": "Боевая", "mpCost": 1, "scope": "ally",
+        "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } } ] })"),
+                                    "skills.json"));
+    db.classes[0].learnings.clear();
+    db.actors[0].skills = {1, 2, 3, 4, 5};
+    REQUIRE(data::validateDatabase(db).empty());
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    REQUIRE(party.add(2, true));
+    ActorState& hero = *state.actor(1);
+    ActorState& kit = *state.actor(2);
+    FixedFormulas formulas;
+    core::Random random(5);
+
+    CHECK_FALSE(Party::usableInMenu(*db.skill(1))); // только в бою, на врага
+    CHECK(Party::usableInMenu(*db.skill(2)));
+    CHECK_FALSE(Party::usableInMenu(*db.skill(5)));  // "occasion": "battle"
+    CHECK_FALSE(party.canUseSkill(2, 2));            // Енотёнок навыка не знает
+
+    // Все здоровы — лечить некого, MP не тратятся.
+    const int mp = hero.mp;
+    CHECK_FALSE(party.skillHasEffect(1, *db.skill(2), 2));
+    CHECK_FALSE(party.useSkill(1, 2, 2, &formulas, random));
+    CHECK(hero.mp == mp);
+
+    // Раненому — +30 HP по формуле, у героя −5 MP.
+    kit.hp = 10;
+    CHECK(party.useSkill(1, 2, 2, &formulas, random));
+    CHECK(kit.hp == 40);
+    CHECK(hero.mp == mp - 5);
+
+    // «Без сил»: лечение не поднимает, «Растормошить» — снимает и даёт 25 % HP.
+    party.changeHp(2, -10000, true);
+    REQUIRE(kit.hp == 0);
+    CHECK_FALSE(party.useSkill(1, 2, 2, &formulas, random));
+    CHECK(party.useSkill(1, 3, 2, &formulas, random));
+    CHECK_FALSE(kit.hasState(1));
+    CHECK(kit.hp == 1 + party.maxHp(kit) / 4);
+    CHECK(hero.mp == mp - 13);
+
+    // На всех: лечит каждого раненого.
+    hero.hp = 1;
+    kit.hp = 1;
+    CHECK(party.useSkill(1, 4, data::kWholeParty, &formulas, random));
+    CHECK(hero.hp == 31);
+    CHECK(kit.hp == 31);
+
+    // MP не хватает — нельзя.
+    hero.mp = 2;
+    CHECK_FALSE(party.canUseSkill(1, 2));
+    CHECK_FALSE(party.useSkill(1, 2, 2, &formulas, random));
+    // Без сил сам — нельзя.
+    hero.mp = 50;
+    party.changeHp(1, -10000, true);
+    CHECK_FALSE(party.canUseSkill(1, 2));
 }

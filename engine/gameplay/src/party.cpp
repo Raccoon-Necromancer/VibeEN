@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/party.hpp>
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/gameplay/formula.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -567,6 +568,124 @@ bool Party::useItem(int itemId, int actorId, std::vector<int>* commonEvents) {
         changeItems(data::ItemKind::Item, itemId, -1);
     }
     RCCFRG_LOG_INFO("party", "Использован предмет %d (на %d)", itemId, target);
+    return true;
+}
+
+bool Party::usableInMenu(const data::SkillDef& skill) noexcept {
+    const bool occasion = skill.occasion == data::ItemOccasion::Always || skill.occasion == data::ItemOccasion::Menu;
+    const bool scope = skill.scope == data::SkillScope::Ally || skill.scope == data::SkillScope::AllAllies ||
+                       skill.scope == data::SkillScope::User || skill.scope == data::SkillScope::None;
+    return occasion && scope;
+}
+
+bool Party::canUseSkill(int userId, int skillId) const {
+    const data::SkillDef* skill = m_db.skill(skillId);
+    const ActorState* user = m_state.actor(userId);
+    if (skill == nullptr || user == nullptr || !usableInMenu(*skill) || knockedOut(*user) || user->mp < skill->mpCost) {
+        return false;
+    }
+    return std::find(user->skills.begin(), user->skills.end(), skillId) != user->skills.end();
+}
+
+bool Party::skillHasEffect(int userId, const data::SkillDef& skill, int targetId) const {
+    const data::DamageType type = skill.damage.type;
+    const auto affects = [&](const ActorState& actor) {
+        const bool alive = !knockedOut(actor);
+        if (type == data::DamageType::HpRecover && alive && actor.hp < maxHp(actor)) {
+            return true;
+        }
+        if (type == data::DamageType::MpRecover && alive && actor.mp < maxMp(actor)) {
+            return true;
+        }
+        return std::any_of(skill.effects.begin(), skill.effects.end(),
+                           [&](const data::ItemEffect& effect) { return effectApplies(actor, effect); });
+    };
+    if (skill.scope == data::SkillScope::None) {
+        return std::any_of(skill.effects.begin(), skill.effects.end(), [](const data::ItemEffect& effect) {
+            return effect.type == data::EffectType::CommonEvent;
+        });
+    }
+    if (skill.scope == data::SkillScope::User) {
+        targetId = userId;
+    }
+    if (targetId == data::kWholeParty || skill.scope == data::SkillScope::AllAllies) {
+        return std::any_of(m_state.party().begin(), m_state.party().end(), [&](int id) {
+            const ActorState* actor = m_state.actor(id);
+            return actor != nullptr && affects(*actor);
+        });
+    }
+    const ActorState* actor = m_state.actor(targetId);
+    return actor != nullptr && affects(*actor);
+}
+
+bool Party::useSkill(int userId, int skillId, int targetId, FormulaEngine* formulas, core::Random& random,
+                     std::vector<int>* commonEvents) {
+    const data::SkillDef* skill = m_db.skill(skillId);
+    if (skill == nullptr || !canUseSkill(userId, skillId)) {
+        return false;
+    }
+    if (skill->scope == data::SkillScope::User) {
+        targetId = userId;
+    } else if (skill->scope != data::SkillScope::Ally) {
+        targetId = data::kWholeParty;
+    }
+    if (skill->scope == data::SkillScope::Ally && m_state.actor(targetId) == nullptr) {
+        return false;
+    }
+    if (!skillHasEffect(userId, *skill, targetId)) {
+        return false;
+    }
+    ActorState* user = m_state.actor(userId);
+    user->mp -= skill->mpCost;
+    m_state.markChanged();
+    // Характеристики для формулы — как в бою (таблица "battle.params").
+    const auto values = [this](const ActorState& actor) {
+        return formulaValues(m_db.system.battle.params, [&](data::FormulaStat stat) -> double {
+            switch (stat) {
+            case data::FormulaStat::Hp:
+                return actor.hp;
+            case data::FormulaStat::Mp:
+                return actor.mp;
+            case data::FormulaStat::Level:
+                return actor.level;
+            default:
+                return param(actor, static_cast<data::Param>(stat));
+            }
+        });
+    };
+    const data::DamageType type = skill->damage.type;
+    const bool recoverHp = type == data::DamageType::HpRecover;
+    const bool recoverMp = type == data::DamageType::MpRecover;
+    const FormulaValues userValues = values(*user);
+    if (skill->scope != data::SkillScope::None) {
+        forEach(targetId, [&](ActorState& actor, const data::ActorDef&, const data::ClassDef&) {
+            if ((recoverHp || recoverMp) && !knockedOut(actor)) {
+                double value = 0.0;
+                if (formulas != nullptr) {
+                    const FormulaValues targetValues = values(actor);
+                    const FormulaScope scope{&userValues, &targetValues, &m_state, [&random] { return random.unit(); }};
+                    value = formulas->evaluate(skill->damage.formula, scope).value_or(0.0);
+                }
+                const int spread = static_cast<int>(std::lround(std::abs(value) * skill->damage.variance / 100.0));
+                const int amount =
+                    std::max(0, static_cast<int>(std::lround(value)) + (spread > 0 ? random.range(-spread, spread) : 0));
+                if (recoverHp) {
+                    actor.hp = std::min(maxHp(actor), clampedSum(actor.hp, amount));
+                } else {
+                    actor.mp = std::min(maxMp(actor), clampedSum(actor.mp, amount));
+                }
+            }
+            for (const data::ItemEffect& effect : skill->effects) {
+                applyEffect(actor, effect);
+            }
+        });
+    }
+    for (const data::ItemEffect& effect : skill->effects) {
+        if (effect.type == data::EffectType::CommonEvent && commonEvents != nullptr) {
+            commonEvents->push_back(effect.commonEvent);
+        }
+    }
+    RCCFRG_LOG_INFO("party", "Навык %d: персонаж %d (на %d)", skillId, userId, targetId);
     return true;
 }
 

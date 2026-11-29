@@ -184,3 +184,25 @@ TEST_CASE("Автобой партии: лечение, состояния, на
         CHECK(skill != 5);
     }
 }
+
+TEST_CASE("Автобой партии: выбывшего союзника поднимают") {
+    data::Database db = database();
+    db.system.battle.knockoutState = 1;
+    db.skills.resize(4);
+    db.skills[3].id = 4; // «Растормошить»: снять «Без сил»
+    db.skills[3].scope = data::SkillScope::Ally;
+    data::ItemEffect rouse;
+    rouse.type = data::EffectType::RemoveState;
+    rouse.state = 1;
+    db.skills[3].effects = {rouse};
+    const std::array<ai::BattlerView, 2> party{{{100, 100, 20, 20, true, {}, 1.0}, {0, 80, 0, 10, false, {1}, 1.0}}};
+    const std::array<ai::BattlerView, 1> enemies{{{10, 40, 0, 0, true, {}, 1.0}}};
+    core::Random random(2);
+    const std::array<int, 2> skills{1, 4};
+    const ai::ActorDecision decision = ai::chooseActorAction(skills, db, party, 0, enemies, random);
+    CHECK(decision.skill == 4);
+    CHECK(decision.target == 1);
+    // Без такого навыка — атака.
+    const std::array<int, 1> attackOnly{1};
+    CHECK(ai::chooseActorAction(attackOnly, db, party, 0, enemies, random).skill == 1);
+}

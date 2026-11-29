@@ -164,6 +164,25 @@ ActorDecision chooseActorAction(std::span<const int> usableSkills, const data::D
         return decision;
     };
 
+    // 0) Поднять выбывшего союзника.
+    if (const int knockout = database.system.battle.knockoutState; knockout != 0) {
+        for (std::size_t i = 0; i < allies.size(); ++i) {
+            if (allies[i].alive) {
+                continue;
+            }
+            for (const int id : usableSkills) {
+                const data::SkillDef* skill = database.skill(id);
+                const bool revive = skill != nullptr && skill->scope == data::SkillScope::Ally &&
+                                    std::any_of(skill->effects.begin(), skill->effects.end(), [&](const data::ItemEffect& e) {
+                                        return e.type == data::EffectType::RemoveState && e.state == knockout;
+                                    });
+                if (revive) {
+                    return decide(id, static_cast<int>(i));
+                }
+            }
+        }
+    }
+
     // 1) Лечение раненого союзника.
     const int wounded = mostWounded(allies);
     if (wounded >= 0 && percentOf(allies[static_cast<std::size_t>(wounded)].hp,
