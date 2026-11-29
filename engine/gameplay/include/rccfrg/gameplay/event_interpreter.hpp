@@ -31,6 +31,9 @@ public:
     [[nodiscard]] virtual const data::CommonEventDef* commonEvent(int id) const = 0;
     virtual void playMusic(const data::PlayMusicCommand& command) = 0;
     virtual void playSound(const data::PlaySoundCommand& command) = 0;
+    // Команда плагина: строка — показать сообщением; nullopt — ничего.
+    virtual std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) = 0;
+    virtual void script(const data::ScriptCommand& command, int eventId) = 0;
 };
 
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).

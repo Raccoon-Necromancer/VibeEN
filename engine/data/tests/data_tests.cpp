@@ -589,3 +589,47 @@ TEST_CASE("Музыка карты") {
     REQUIRE_MESSAGE(map.ok(), map.error);
     CHECK(map.value->music == "assets/audio/music/meadow.ogg");
 }
+
+TEST_CASE("Плагины: поле проекта и plugin.json") {
+    std::string text(kProject);
+    const std::string_view font = R"("font": "assets/fonts/main.ttf")";
+    text.replace(text.find(font), font.size(), R"("font": "assets/fonts/main.ttf", "plugins": ["chatter", "steps_2"])");
+    const auto project = parseProject(bytes(text), "game.rccfrg");
+    REQUIRE_MESSAGE(project.ok(), project.error);
+    CHECK(project.value->plugins == std::vector<std::string>{"chatter", "steps_2"});
+
+    std::string bad = text;
+    bad.replace(bad.find("steps_2"), 7, "../evil");
+    CHECK(contains(parseProject(bytes(bad), "game.rccfrg").error, "«plugins[1]»"));
+    std::string twice = text;
+    twice.replace(twice.find("steps_2"), 7, "chatter");
+    CHECK(contains(parseProject(bytes(twice), "game.rccfrg").error, "уже есть"));
+
+    const auto plugin = parsePlugin(
+        bytes(R"({ "format": "rccfrg.plugin", "version": 1, "id": "chatter", "name": "Болтовня" })"), "plugin.json");
+    REQUIRE_MESSAGE(plugin.ok(), plugin.error);
+    CHECK(plugin.value->name == "Болтовня");
+    CHECK(plugin.value->main == "main.js");
+    const auto escape = parsePlugin(
+        bytes(R"({ "format": "rccfrg.plugin", "version": 1, "id": "x", "main": "../game.js" })"), "plugin.json");
+    CHECK(contains(escape.error, "«main»"));
+}
+
+TEST_CASE("Команды plugin и script") {
+    const auto result = parseMap(bytes(mapWithPage(R"json({ "commands": [
+        { "cmd": "plugin", "id": "chatter.phrase", "args": { "mood": "happy", "n": [1, 2] }, "speaker": "str:npc" },
+        { "cmd": "plugin", "id": "chatter.ping" },
+        { "cmd": "script", "code": "rccfrg.state.setVariable(6, 1)" } ] })json")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    const auto& plugin = std::get<PluginCommand>(c[0].body);
+    CHECK(plugin.id == "chatter.phrase");
+    CHECK(plugin.argsJson == R"({"mood":"happy","n":[1,2]})");
+    CHECK(plugin.speaker == "str:npc");
+    CHECK(std::get<PluginCommand>(c[1].body).argsJson == "null");
+    CHECK(std::get<ScriptCommand>(c[2].body).code == "rccfrg.state.setVariable(6, 1)");
+
+    const auto empty = parseMap(bytes(mapWithPage(R"({ "commands": [ { "cmd": "script", "code": "" } ] })")), "m.json");
+    CHECK(contains(empty.error, "«events[0].pages[0].commands[0].code»"));
+}

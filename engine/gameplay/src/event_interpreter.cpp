@@ -121,7 +121,8 @@ void EventInterpreter::update() {
         const data::EventCommand& command = (*frame.list)[frame.index];
         // Окно занято другим событием: сообщение подождёт, команда не пропадает.
         const bool needsWindow = std::holds_alternative<data::TextCommand>(command.body) ||
-                                 std::holds_alternative<data::ChoiceCommand>(command.body);
+                                 std::holds_alternative<data::ChoiceCommand>(command.body) ||
+                                 std::holds_alternative<data::PluginCommand>(command.body);
         if (needsWindow && m_messages.busy()) {
             return;
         }
@@ -238,10 +239,27 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                     m_host->playMusic(cmd);
                 }
                 return true;
-            } else {
-                static_assert(std::is_same_v<T, data::PlaySoundCommand>);
+            } else if constexpr (std::is_same_v<T, data::PlaySoundCommand>) {
                 if (m_host != nullptr) {
                     m_host->playSound(cmd);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PluginCommand>) {
+                if (m_host == nullptr) {
+                    return true;
+                }
+                // Строка от обработчика показывается как обычное сообщение.
+                std::optional<std::string> text = m_host->pluginCommand(cmd, m_eventId);
+                if (!text) {
+                    return true;
+                }
+                m_messages.open({cmd.speaker, std::move(*text), {}, -1});
+                m_waitMessage = true;
+                return false;
+            } else {
+                static_assert(std::is_same_v<T, data::ScriptCommand>);
+                if (m_host != nullptr) {
+                    m_host->script(cmd, m_eventId);
                 }
                 return true;
             }

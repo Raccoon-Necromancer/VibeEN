@@ -5,6 +5,7 @@
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_world.hpp>
 #include <rccfrg/gameplay/message.hpp>
+#include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -37,6 +38,8 @@ struct MapContext {
     render::TextRenderer* text = nullptr;
     MessageView* messageView = nullptr; // окно сообщений; без него сообщения пропускаются
     audio::AudioSystem* audio = nullptr;
+    PluginHost* plugins = nullptr; // плагины JavaScript; nullptr — без плагинов
+    std::uint64_t frame = 0;       // логических шагов с начала игры (для событий плагинов)
 
     bool showDebug = false; // рамка безопасной области и панель отладки
     std::string debugText;  // текст панели отладки (строки через '\n'), его собирает плеер
@@ -146,6 +149,8 @@ private:
     [[nodiscard]] const data::CommonEventDef* commonEvent(int id) const override;
     void playMusic(const data::PlayMusicCommand& command) override;
     void playSound(const data::PlaySoundCommand& command) override;
+    std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) override;
+    void script(const data::ScriptCommand& command, int eventId) override;
 
     // --- движение (map_movement.cpp) ---
     void updateMovement(bool eventBusy);

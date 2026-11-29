@@ -193,10 +193,25 @@ struct PlaySoundCommand {
     int pitch = 100;
 };
 
+// { "cmd": "plugin", "id": "chatter.phrase", "args": { … }, "speaker": "str:npc.traveler" }
+// Вызвать команду, которую зарегистрировал плагин JavaScript. "args" — любой JSON, его получает
+// обработчик. Если обработчик вернул строку, она показывается как сообщение (с "speaker").
+struct PluginCommand {
+    std::string id;
+    std::string argsJson = "null";
+    std::string speaker;
+};
+
+// { "cmd": "script", "code": "rccfrg.state.setVariable(6, 1)" } — выполнить код JavaScript.
+// Объект rccfrg — тот же API, что у плагинов.
+struct ScriptCommand {
+    std::string code;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
-                 BreakCommand, PlayMusicCommand, PlaySoundCommand>
+                 BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand>
         body;
 };
 

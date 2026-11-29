@@ -121,6 +121,9 @@ MapScene::MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render:
       m_interpreter(context.state, m_messages, this) {}
 
 void MapScene::start() {
+    if (m_context.plugins != nullptr) {
+        m_context.plugins->onMapEnter(m_world->map().id);
+    }
     // Музыка карты: если у карты её нет, продолжает играть прежняя.
     const std::string& music = m_world->map().music;
     if (!music.empty() && m_context.audio != nullptr) {
@@ -142,6 +145,12 @@ void MapScene::update() {
     const bool busy = m_interpreter.running() || m_playerRoute.has_value();
     if (!busy && m_context.input.isTriggered(input::Action::Cancel) && !m_messages.busy()) {
         m_context.showDebug = !m_context.showDebug;
+    }
+
+    ++m_context.frame;
+    if (m_context.plugins != nullptr) {
+        const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+        m_context.plugins->onFrame({m_context.frame, m_world->map().id, grid.x, grid.y});
     }
 
     m_world->beginStep();

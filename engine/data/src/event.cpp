@@ -446,6 +446,20 @@ EventCommand parsePlaySound(const Json& object, const std::string& path, ParseCo
     return {std::move(command)};
 }
 
+EventCommand parsePlugin(const Json& object, const std::string& path, ParseContext&) {
+    PluginCommand command;
+    command.id = asNonEmptyString(field(object, "id", path), child(path, "id"));
+    if (const Json* args = optionalField(object, "args")) {
+        command.argsJson = args->dump();
+    }
+    command.speaker = stringField(object, "speaker", path, {});
+    return {std::move(command)};
+}
+
+EventCommand parseScript(const Json& object, const std::string& path, ParseContext&) {
+    return {ScriptCommand{asNonEmptyString(field(object, "code", path), child(path, "code"))}};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -457,6 +471,7 @@ constexpr CommandEntry kCommands[] = {
     {"wait", parseWait},          {"comment", parseComment},        {"transfer", parseTransfer},
     {"move-route", parseMoveRoute}, {"call-common", parseCallCommon}, {"loop", parseLoop},
     {"break", parseBreak},        {"play-music", parsePlayMusic},   {"play-sound", parsePlaySound},
+    {"plugin", parsePlugin},      {"script", parseScript},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

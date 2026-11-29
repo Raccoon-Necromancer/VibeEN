@@ -265,4 +265,20 @@ void MapScene::playSound(const data::PlaySoundCommand& command) {
     }
 }
 
+std::optional<std::string> MapScene::pluginCommand(const data::PluginCommand& command, int eventId) {
+    if (m_context.plugins == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда плагина \"%s\": плагины не загружены", command.id.c_str());
+        return std::nullopt;
+    }
+    return m_context.plugins->runCommand(command.id, command.argsJson, {m_world->map().id, eventId});
+}
+
+void MapScene::script(const data::ScriptCommand& command, int eventId) {
+    if (m_context.plugins == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда script: JavaScript не загружен");
+        return;
+    }
+    m_context.plugins->runScript(command.code, {m_world->map().id, eventId});
+}
+
 } // namespace rccfrg::gameplay

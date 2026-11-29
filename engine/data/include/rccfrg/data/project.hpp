@@ -22,12 +22,14 @@ enum class FilterMode { PixelArt, Smooth };
 //     "player": { "sheet": "hero" },
 //     "font": "assets/fonts/Inter-Regular.ttf",
 //     "windowSkin": "assets/system/window.meta.json",
-//     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" } }
+//     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" },
+//     "plugins": ["chatter"] }
 //
 // Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
 // "font" необязателен: без него текст интерфейса не рисуется.
 // "windowSkin" необязателен: без него окна рисуются простыми прямоугольниками.
 // "sounds" необязателен: звуки окон сообщений и выбора.
+// "plugins" необязателен: включённые плагины JavaScript.
 struct ProjectDef {
     std::string title;
     std::string language = "ru";
@@ -54,7 +56,25 @@ struct ProjectDef {
         std::string ok;     // выбор варианта
         std::string cancel; // отмена
     } sounds;
+
+    // Включённые плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
+    std::vector<std::string> plugins;
 };
+
+// Плагин (plugins/<id>/plugin.json):
+//
+//   { "format": "rccfrg.plugin", "version": 1, "id": "chatter", "name": "Болтовня",
+//     "main": "main.js", "description": "…" }
+//
+// "main" — ES-модуль относительно папки плагина (по умолчанию main.js).
+struct PluginDef {
+    std::string id;
+    std::string name;
+    std::string main = "main.js";
+    std::string description;
+};
+
+[[nodiscard]] LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 
 // sourceName — имя файла для сообщений об ошибках.
 [[nodiscard]] LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName);
@@ -74,6 +94,10 @@ public:
 
     [[nodiscard]] std::string mapIndex() const { return resolve("data/maps/index.json"); }
     [[nodiscard]] std::string map(std::string_view file) const;
+    // Папка плагина: plugins/<id>/ (с "/" на конце).
+    [[nodiscard]] std::string pluginDir(std::string_view id) const {
+        return resolve("plugins/" + std::string(id) + "/");
+    }
     [[nodiscard]] std::string commonEventIndex() const { return resolve("data/common-events/index.json"); }
     [[nodiscard]] std::string commonEvent(int id) const {
         return resolve("data/common-events/" + std::to_string(id) + ".json");

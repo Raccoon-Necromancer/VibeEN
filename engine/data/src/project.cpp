@@ -4,11 +4,42 @@
 
 #include "json_reader.hpp"
 
+#include <algorithm>
+#include <string_view>
 #include <utility>
 
 namespace rccfrg::data {
 
 using namespace detail;
+
+namespace {
+
+// ID плагина — имя папки: только латинские буквы, цифры, «-» и «_».
+bool validPluginId(std::string_view id) {
+    return !id.empty() && std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+}
+
+} // namespace
+
+LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+    return guard<PluginDef>(sourceName, [&] {
+        const Json document = parseDocument(bytes, "rccfrg.plugin");
+        PluginDef plugin;
+        plugin.id = asNonEmptyString(field(document, "id", {}), "id");
+        if (!validPluginId(plugin.id)) {
+            fail("id", "ID плагина — латинские буквы, цифры, «-» и «_»");
+        }
+        plugin.name = stringField(document, "name", {}, plugin.id);
+        plugin.main = stringField(document, "main", {}, "main.js");
+        if (plugin.main.empty() || plugin.main.find("..") != std::string::npos || plugin.main.front() == '/') {
+            fail("main", "путь к модулю — внутри папки плагина");
+        }
+        plugin.description = stringField(document, "description", {}, {});
+        return plugin;
+    });
+}
 
 LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     return guard<ProjectDef>(sourceName, [&] {
@@ -41,6 +72,20 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             project.sounds.cursor = stringField(*sounds, "cursor", "sounds", {});
             project.sounds.ok = stringField(*sounds, "ok", "sounds", {});
             project.sounds.cancel = stringField(*sounds, "cancel", "sounds", {});
+        }
+        if (const Json* plugins = optionalField(document, "plugins")) {
+            requireArray(*plugins, "plugins");
+            for (std::size_t i = 0; i < plugins->size(); ++i) {
+                const std::string path = element("plugins", i);
+                std::string id = asNonEmptyString((*plugins)[i], path);
+                if (!validPluginId(id)) {
+                    fail(path, "ID плагина — латинские буквы, цифры, «-» и «_»");
+                }
+                if (std::find(project.plugins.begin(), project.plugins.end(), id) != project.plugins.end()) {
+                    fail(path, "плагин \"" + id + "\" уже есть");
+                }
+                project.plugins.push_back(std::move(id));
+            }
         }
         if (const Json* skin = optionalField(document, "windowSkin")) {
             project.windowSkin = asNonEmptyString(*skin, "windowSkin");

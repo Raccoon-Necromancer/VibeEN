@@ -237,6 +237,14 @@ struct FakeHost final : EventHost {
     }
     void playMusic(const data::PlayMusicCommand& command) override { log.push_back("music " + command.file); }
     void playSound(const data::PlaySoundCommand& command) override { log.push_back("sound " + command.file); }
+    std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) override {
+        log.push_back("plugin " + command.id + " " + command.argsJson + " from " + std::to_string(eventId));
+        if (command.id == "say") {
+            return std::string("Привет от плагина");
+        }
+        return std::nullopt;
+    }
+    void script(const data::ScriptCommand& command, int) override { log.push_back("script " + command.code); }
 };
 
 struct HostFixture {
@@ -319,4 +327,23 @@ TEST_CASE("Сообщение ждёт, пока окно занято друг�
     (void)f.messages.takeAnswer(); // ответ забрал владелец чужого сообщения
     f.interpreter.update();
     CHECK(f.messages.request().text == "моё");
+}
+
+TEST_CASE("Команды плагина и script идут через хост, строка плагина — сообщение") {
+    HostFixture f;
+    const data::MapEventDef event = eventFrom(R"json([ { "commands": [
+      { "cmd": "plugin", "id": "quiet", "args": { "n": 3 } },
+      { "cmd": "script", "code": "1 + 1" },
+      { "cmd": "plugin", "id": "say", "speaker": "Путница" },
+      { "cmd": "set-var", "id": 1, "value": 1 } ] } ])json");
+    f.interpreter.start(event.pages[0].commands, "m", event.id);
+    f.interpreter.update();
+    CHECK(f.host.log == std::vector<std::string>{"plugin quiet {\"n\":3} from 7", "script 1 + 1", "plugin say null from 7"});
+    REQUIRE(f.messages.isOpen());
+    CHECK(f.messages.request().text == "Привет от плагина");
+    CHECK(f.messages.request().speaker == "Путница");
+    CHECK(f.state.variable(1) == 0); // ждёт, пока сообщение прочитают
+    f.messages.answer(-1);
+    f.interpreter.update();
+    CHECK(f.state.variable(1) == 1);
 }
