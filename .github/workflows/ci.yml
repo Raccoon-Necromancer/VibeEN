@@ -73,6 +73,62 @@ jobs:
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1
           fi
+      - name: Редактор — снимок окна с демо (Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings \
+            --size 1600x900 --frames 60 --screenshot editor-${{ matrix.preset }}.png 2>&1 | tee editor.log
+          grep -q "Снимок кадра сохранён" editor.log
+          grep -q "Проект открыт" editor.log
+          if grep -q "\[vulkan\]" editor.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor.log; then
+            echo "::error::Предупреждения при запуске редактора"
+            exit 1
+          fi
+      - name: Редактор — загрузить → сохранить → те же файлы
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf demo-resave && cp -r samples/demo demo-resave
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --no-validation --project demo-resave \
+            --settings-dir editor-settings --resave 2>&1 | tee resave.log
+          grep -q -e "--resave: записано файлов" resave.log
+          if ! diff -r samples/demo demo-resave; then
+            echo "::error::Редактор записал файлы демо не так, как они лежат в репозитории"
+            exit 1
+          fi
+      - name: Редактор — новый проект из шаблона, плеер его запускает
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf new-project
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --no-validation --new-project new-project \
+            --settings-dir editor-settings --frames 5 2>&1 | tee new-project.log
+          grep -q "Новый проект" new-project.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --project new-project --new-game \
+            --save-dir saves-new --steps 30 --screenshot new-project-${{ matrix.preset }}.png 2>&1 | tee new-game.log
+          grep -q 'Карта "map001" 20×15' new-game.log
+          grep -q "Снимок кадра сохранён" new-game.log
+          if grep -q "\[vulkan\]" new-game.log || grep -E "^(WARNING|ERROR): \[(game|player|map)\]" new-game.log; then
+            echo "::error::Ошибки в игре из нового проекта"
+            exit 1
+          fi
+      - name: Плейтест с выбранной карты и клетки (--start-map, --start-pos)
+        shell: bash
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves \
+            --start-map house --start-pos 5,6 --steps 60 --screenshot start-${{ matrix.preset }}.png 2>&1 | tee start.log
+          grep -q 'Старт с карты "house", клетка (5, 6)' start.log
+          grep -q 'Карта "house"' start.log
+          grep -q "Снимок кадра сохранён" start.log
       - name: Диалог с выбором (автоматический ввод --press)
         shell: bash
         run: |
@@ -381,6 +437,20 @@ jobs:
             echo "::error::Предупреждения в сценарии «Сохранение и загрузка»"
             exit 1
           fi
+      - name: Сборка Release для артефакта (редактор и плеер)
+        if: matrix.preset == 'linux-debug'
+        run: |
+          cmake --preset linux-release -DRCCFRG_BUILD_TESTS=OFF
+          cmake --build --preset linux-release --target rccfrg_player rccfrg_editor
+          mkdir -p rccfrg-linux
+          cp -r build/linux-release/player/rccfrg-player build/linux-release/player/rccfrg-editor \
+            build/linux-release/player/assets build/linux-release/player/editor rccfrg-linux/
+          tar -czf rccfrg-linux.tar.gz rccfrg-linux
+      - uses: actions/upload-artifact@v4
+        if: matrix.preset == 'linux-debug'
+        with:
+          name: rccfrg-linux
+          path: rccfrg-linux.tar.gz
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -388,6 +458,14 @@ jobs:
           path: |
             screenshot-${{ matrix.preset }}.png
             player.log
+            editor-${{ matrix.preset }}.png
+            editor.log
+            resave.log
+            new-project.log
+            new-game.log
+            new-project-${{ matrix.preset }}.png
+            start-${{ matrix.preset }}.png
+            start.log
             dialog-${{ matrix.preset }}.png
             dialog.log
             house-${{ matrix.preset }}.png
@@ -431,10 +509,12 @@ jobs:
         run: cmake --build --preset windows-msvc-release
       - uses: actions/upload-artifact@v4
         with:
-          name: rccfrg-player-windows
+          name: rccfrg-windows
           path: |
             build/windows-msvc/player/Release/rccfrg-player.exe
+            build/windows-msvc/player/Release/rccfrg-editor.exe
             build/windows-msvc/player/Release/assets/
+            build/windows-msvc/player/Release/editor/
 
   android:
     name: Android · APK
