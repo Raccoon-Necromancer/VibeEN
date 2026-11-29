@@ -22,6 +22,13 @@ struct AudioConfig {
 //
 // Если устройства вывода нет (CI, сервер), система работает молча: вызовы ничего не делают,
 // причина один раз пишется в лог.
+// Музыка и место в ней (секунды от начала трека) — для возврата после боя.
+struct MusicState {
+    std::string path;
+    float volume = 1.0f;
+    double seconds = 0.0;
+};
+
 class AudioSystem {
 public:
     // Никогда не возвращает nullptr.
@@ -37,6 +44,14 @@ public:
     virtual void stopMusic(float fadeSeconds = 1.0f) = 0;
     // Путь текущей музыки (пусто — тишина).
     [[nodiscard]] virtual const std::string& currentMusic() const = 0;
+    // Сыграть один раз, без зацикливания (фанфары): по окончании — тишина, currentMusic() пусто.
+    // Тот же трек начинается заново.
+    virtual void playMusicOnce(const std::string& path, float volume = 1.0f, float fadeSeconds = 0.0f) = 0;
+    // Текущая музыка и место в ней — запомнить перед боем и продолжить после (resumeMusic).
+    [[nodiscard]] virtual MusicState musicState() const = 0;
+    // Продолжить музыку с места state.seconds с плавным нарастанием. Если этот трек уже играет —
+    // он не перезапускается. Пустой путь — тишина.
+    virtual void resumeMusic(const MusicState& state, float fadeSeconds = 1.0f) = 0;
 
     // pitch — 1 обычная высота; 1.2 — выше и быстрее.
     virtual void playSound(const std::string& path, float volume = 1.0f, float pitch = 1.0f) = 0;

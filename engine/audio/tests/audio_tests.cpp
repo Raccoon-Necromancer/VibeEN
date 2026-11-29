@@ -73,6 +73,20 @@ TEST_CASE("Звук без устройства вывода работает м
     audio->playMusic("");
     CHECK(audio->currentMusic().empty());
 
+    // Перед боем музыка карты запоминается, после — продолжается (без устройства позиция не идёт).
+    audio->playMusic("assets/audio/meadow.ogg", 0.8f);
+    const MusicState saved = audio->musicState();
+    CHECK(saved.path == "assets/audio/meadow.ogg");
+    CHECK(saved.volume == doctest::Approx(0.8f));
+    audio->playMusic("assets/audio/battle.ogg");
+    audio->playMusicOnce("assets/audio/victory.ogg");
+    CHECK(audio->currentMusic().empty()); // фанфары без устройства «доиграли» сразу
+    audio->resumeMusic({"assets/audio/meadow.ogg", 0.8f, 12.5});
+    CHECK(audio->currentMusic() == "assets/audio/meadow.ogg");
+    CHECK(audio->musicState().seconds == doctest::Approx(12.5));
+    audio->resumeMusic({});
+    CHECK(audio->currentMusic().empty());
+
     audio->playSound("нет/такого/файла.ogg");
     CHECK(audio->activeSounds() == 0);
 

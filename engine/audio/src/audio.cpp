@@ -49,9 +49,22 @@ struct Voice {
 class SilentAudio final : public AudioSystem {
 public:
     bool available() const override { return false; }
-    void playMusic(const std::string& path, float, float) override { m_music = path; }
-    void stopMusic(float) override { m_music.clear(); }
-    const std::string& currentMusic() const override { return m_music; }
+    void playMusic(const std::string& path, float volume, float) override {
+        if (path != m_music.path) {
+            m_music = {path, volume, 0.0};
+        }
+        m_music.volume = volume;
+    }
+    void stopMusic(float) override { m_music = {}; }
+    const std::string& currentMusic() const override { return m_music.path; }
+    // Без устройства «однократная» музыка сразу закончилась.
+    void playMusicOnce(const std::string&, float, float) override { m_music = {}; }
+    MusicState musicState() const override { return m_music; }
+    void resumeMusic(const MusicState& state, float) override {
+        if (state.path != m_music.path) {
+            m_music = state;
+        }
+    }
     void playSound(const std::string&, float, float) override {}
     int activeSounds() const override { return 0; }
     void setVolume(Bus bus, float value) override { m_volumes[static_cast<int>(bus)] = std::clamp(value, 0.0f, 1.0f); }
@@ -62,7 +75,7 @@ public:
     void update() override {}
 
 private:
-    std::string m_music;
+    MusicState m_music;
     float m_volumes[3] = {1.0f, 1.0f, 1.0f};
     std::atomic<bool> m_paused{false};
 };
@@ -114,18 +127,10 @@ public:
         }
         if (path == m_musicPath && m_music) {
             ma_sound_set_volume(&m_music->sound, volume);
+            m_musicVolume = volume;
             return;
         }
-        fadeOutMusic(fadeSeconds);
-        m_musicPath = path;
-        m_music = makeVoice(path, &m_musicGroup);
-        if (!m_music) {
-            return;
-        }
-        ma_sound_set_looping(&m_music->sound, MA_TRUE);
-        ma_sound_set_volume(&m_music->sound, volume);
-        ma_sound_set_fade_in_milliseconds(&m_music->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
-        ma_sound_start(&m_music->sound);
+        startMusic(path, volume, fadeSeconds, true, 0.0);
     }
 
     void stopMusic(float fadeSeconds) override {
@@ -134,6 +139,36 @@ public:
     }
 
     const std::string& currentMusic() const override { return m_musicPath; }
+
+    void playMusicOnce(const std::string& path, float volume, float fadeSeconds) override {
+        if (path.empty()) {
+            stopMusic(fadeSeconds);
+            return;
+        }
+        startMusic(path, volume, fadeSeconds, false, 0.0);
+    }
+
+    MusicState musicState() const override {
+        MusicState state{m_musicPath, m_musicVolume, 0.0};
+        float cursor = 0.0f;
+        if (m_music && ma_sound_get_cursor_in_seconds(&m_music->sound, &cursor) == MA_SUCCESS) {
+            state.seconds = static_cast<double>(cursor);
+        }
+        return state;
+    }
+
+    void resumeMusic(const MusicState& state, float fadeSeconds) override {
+        if (state.path.empty()) {
+            stopMusic(fadeSeconds);
+            return;
+        }
+        if (state.path == m_musicPath && m_music) {
+            ma_sound_set_volume(&m_music->sound, state.volume);
+            m_musicVolume = state.volume;
+            return;
+        }
+        startMusic(state.path, state.volume, fadeSeconds, true, state.seconds);
+    }
 
     void playSound(const std::string& path, float volume, float pitch) override {
         // Предохранитель: десятки одинаковых звуков в одном кадре только искажают звук.
@@ -194,10 +229,42 @@ public:
         if (!m_paused) {
             std::erase_if(m_sounds, finished);
             std::erase_if(m_fading, finished);
+            // Однократная музыка (фанфары) доиграла — тишина.
+            if (m_music && !m_musicLoops && ma_sound_at_end(&m_music->sound)) {
+                m_music.reset();
+                m_musicPath.clear();
+            }
         }
     }
 
 private:
+    void startMusic(const std::string& path, float volume, float fadeSeconds, bool loop, double seconds) {
+        fadeOutMusic(fadeSeconds);
+        m_musicPath = path;
+        m_musicVolume = volume;
+        m_musicLoops = loop;
+        m_music = makeVoice(path, &m_musicGroup);
+        if (!m_music) {
+            return;
+        }
+        if (seconds > 0.0) {
+            ma_uint32 sampleRate = 0;
+            if (ma_sound_get_data_format(&m_music->sound, nullptr, nullptr, &sampleRate, nullptr, 0) == MA_SUCCESS &&
+                sampleRate > 0) {
+                ma_uint64 length = 0;
+                ma_uint64 frame = static_cast<ma_uint64>(seconds * static_cast<double>(sampleRate));
+                if (ma_sound_get_length_in_pcm_frames(&m_music->sound, &length) == MA_SUCCESS && length > 0) {
+                    frame %= length;
+                }
+                ma_sound_seek_to_pcm_frame(&m_music->sound, frame);
+            }
+        }
+        ma_sound_set_looping(&m_music->sound, loop ? MA_TRUE : MA_FALSE);
+        ma_sound_set_volume(&m_music->sound, volume);
+        ma_sound_set_fade_in_milliseconds(&m_music->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
+        ma_sound_start(&m_music->sound);
+    }
+
     void fadeOutMusic(float fadeSeconds) {
         if (!m_music) {
             return;
@@ -259,6 +326,8 @@ private:
     std::map<std::string, Bytes, std::less<>> m_files;
     std::set<std::string, std::less<>> m_missing; // о каких файлах уже предупредили
     std::string m_musicPath;
+    float m_musicVolume = 1.0f;
+    bool m_musicLoops = true;
     std::unique_ptr<Voice> m_music;
     std::vector<std::unique_ptr<Voice>> m_fading; // прежняя музыка затихает
     std::vector<std::unique_ptr<Voice>> m_sounds;
