@@ -608,8 +608,8 @@ int main(int argc, char** argv) {
             input.beginStep();
             scenes.update();
             ++logicSteps;
-            // Раз в две секунды — снимок для автосохранения при уходе в фон.
-            if (logicSteps % 120 == 0) {
+            // Раз в секунду — снимок для автосохранения при уходе в фон (первый — через 0,5 с).
+            if (logicSteps % 60 == 30) {
                 flow.prepareBackgroundSave();
             }
         }

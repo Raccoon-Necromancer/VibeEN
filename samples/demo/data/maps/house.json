@@ -277,6 +277,25 @@
       ]
     },
     {
+      "id": 6,
+      "name": "Дневник",
+      "x": 2,
+      "y": 1,
+      "pages": [
+        {
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:diary.open"
+            },
+            {
+              "cmd": "save-menu"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": 5,
       "name": "Сундук",
       "x": 7,

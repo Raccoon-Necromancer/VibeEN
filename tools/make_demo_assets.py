@@ -17,6 +17,7 @@ tilesets.json). Файлы проекта, тайлсетов, строк и м�
 """
 
 import json
+import math
 import pathlib
 import random
 
@@ -792,6 +793,81 @@ def make_portrait(palette, top, bottom):
     return img
 
 
+# --------------------------------------------------------------------------- титул
+
+TITLE_W, TITLE_H = 1280, 720
+
+
+def tile_from(tileset, index):
+    step = TILE + SPACING
+    x = MARGIN + (index % COLUMNS) * step
+    y = MARGIN + (index // COLUMNS) * step
+    return tileset.crop((x, y, x + TILE, y + TILE))
+
+
+def make_title(tileset):
+    """Фон титула 1280×720: рассветное небо, холмы, луг с тропой к домику, Енот и Енотёнок.
+    Верхняя треть свободна — там движок пишет название игры."""
+    rng = random.Random(1129)
+    img = Image.new("RGBA", (TITLE_W, TITLE_H), (0, 0, 0, 255))
+    d = ImageDraw.Draw(img)
+    horizon = 360
+    top, bottom = (104, 160, 222), (250, 210, 164)
+    for y in range(horizon):
+        t = y / (horizon - 1)
+        d.line([(0, y), (TITLE_W, y)], fill=tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
+    # Солнце и облака.
+    for r, alpha in ((90, 40), (70, 70), (52, 255)):
+        d.ellipse([1040 - r, 250 - r, 1040 + r, 250 + r], fill=(255, 236, 170, alpha))
+    for cx, cy, scale in ((210, 120, 1.0), (560, 70, 0.8), (880, 150, 0.7), (1180, 90, 0.9)):
+        for dx, dy, r in ((0, 0, 34), (34, 8, 28), (-34, 8, 26), (14, -16, 26), (-12, -12, 22)):
+            rr = r * scale
+            d.ellipse([cx + dx * scale - rr, cy + dy * scale - rr, cx + dx * scale + rr, cy + dy * scale + rr],
+                      fill=(255, 250, 242, 230))
+    # Холмы: дальние темнее.
+    for color, base, amp, phase in (((92, 140, 110, 255), 330, 36, 0.0), ((84, 150, 82, 255), 352, 26, 1.7)):
+        points = [(0, TITLE_H)]
+        for x in range(0, TITLE_W + 1, 16):
+            points.append((x, base - amp * (0.5 + 0.5 * math.sin(x / 170.0 + phase))))
+        points.append((TITLE_W, TITLE_H))
+        d.polygon(points, fill=color)
+    # Луг тайлами от горизонта вниз.
+    tiles = {i: tile_from(tileset, i) for i in range(COLUMNS * ROWS)}
+    rows = (TITLE_H - horizon) // TILE + 1
+    grid = [[GRASS_A if rng.random() < 0.6 else GRASS_B for _ in range(TITLE_W // TILE + 1)] for _ in range(rows)]
+    path_row = 4
+    for x in range(len(grid[0])):
+        grid[path_row][x] = PATH
+    for x, y in ((3, 1), (6, 2), (10, 5), (14, 1), (17, 6), (22, 2), (1, 6)):
+        if y < rows and grid[y][x] != PATH:
+            grid[y][x] = FLOWERS
+    for y, row in enumerate(grid):
+        for x, index in enumerate(row):
+            img.alpha_composite(tiles[index], (x * TILE, horizon + y * TILE))
+    # Домик справа: крыша в два ряда, стена с окнами и дверью — дверь у тропы.
+    house_x, house_y = 19 * TILE, horizon + 1 * TILE
+    for col in range(5):
+        for r, index in ((0, ROOF), (1, ROOF)):
+            img.alpha_composite(tiles[index], (house_x + col * TILE, house_y + r * TILE))
+        wall = DOOR if col == 2 else (WINDOW_WALL if col in (0, 4) else HOUSE_WALL)
+        img.alpha_composite(tiles[wall], (house_x + col * TILE, house_y + 2 * TILE))
+    # Деревья и кусты по краям, забор у огорода слева.
+    for x, y in ((0, 0), (2, 2), (5, 0), (16, 0), (25, 1), (24, 5), (16, 6)):
+        px, py = x * TILE, horizon + y * TILE
+        img.alpha_composite(tiles[TREE_TRUNK], (px, py))
+        img.alpha_composite(tiles[TREE_CROWN], (px, py - TILE))
+    for x in range(6, 11):
+        img.alpha_composite(tiles[FENCE_TOP], (x * TILE, horizon + 2 * TILE))
+    for x, y, index in ((8, 1, TALL_FLOWERS), (9, 1, TALL_FLOWERS), (13, 2, BUSH), (9, 6, ROCK), (20, 6, STUMP)):
+        img.alpha_composite(tiles[index], (x * TILE, horizon + y * TILE))
+    # Енот и Енотёнок на тропе слева — вдвое крупнее, как на обложке (середину внизу занимают
+    # команды титула).
+    for palette, frame, x in ((RACCOON, 0, 150), (KIT, 2, 250)):
+        sprite = draw_critter(palette, 0, frame).resize((FRAME_W * 2, FRAME_H * 2), Image.NEAREST)
+        img.alpha_composite(sprite, (x, horizon + path_row * TILE - FRAME_H * 2 + TILE + 6))
+    return img
+
+
 # --------------------------------------------------------------------------- карта
 
 MAP_W = 40
@@ -1162,6 +1238,13 @@ def make_house_map():
                 # Ушёл гулять с героем: в доме его больше нет.
                 {"conditions": {"actor": ACTOR_KIT}, "priority": "below"},
             ]},
+            # Дневник на книжной полке: экран сохранения (команда save-menu) — «точка сохранения».
+            {"id": 6, "name": "Дневник", "x": 2, "y": 1, "pages": [
+                {"commands": [
+                    text("str:diary.open"),
+                    {"cmd": "save-menu"},
+                ]},
+            ]},
             # Сундук у кровати: деревянный меч (снаряжение), потом пусто.
             {"id": 5, "name": "Сундук", "x": 7, "y": 2, "pages": [
                 {"graphic": {"sheet": "chest", "direction": "down"}, "directionFix": True, "commands": [
@@ -1253,6 +1336,7 @@ def make_database():
                        for slot in ("weapon", "shield", "head", "body", "accessory")],
         "sounds": {kind: f"assets/audio/sounds/{kind}.ogg" for kind in ("buy", "use", "equip", "error")},
         "icons": {"image": "assets/system/icons.png", "size": ICON},
+        "saveSlots": 8, "saveInMenu": True,
     }
     names = {
         "format": "rccfrg.names", "version": 1,
@@ -1402,6 +1486,9 @@ def main():
     skin_path = system / "window.png"
     make_window_skin().save(skin_path, optimize=True)
     outputs.append(skin_path)
+    title_path = system / "title.png"
+    make_title(make_tileset()).convert("RGB").save(title_path, optimize=True)
+    outputs.append(title_path)
     icons_path = system / "icons.png"
     make_icons().save(icons_path, optimize=True)
     outputs.append(icons_path)

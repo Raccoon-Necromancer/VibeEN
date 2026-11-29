@@ -71,6 +71,7 @@
     "slot.head": "Голова",
     "slot.body": "Тело",
     "slot.accessory": "Аксессуар",
+    "diary.open": "На полке — дневник Соседа. Можно записать в него, как прошёл день.",
     "squirrel.hello": "Заходи, заходи! Морковка с грядки, пироги из печки, а для смелых — [color=accent]{equip:1}[/color].",
     "squirrel.bye": "Приходи ещё! Желуди у меня всегда в цене.",
     "gardener.gift": "Держи гостинец: [color=accent]{item:1}[/color] ×2 и мешочек желудей! Теперь желудей у тебя: [color=accent]{gold}[/color].",

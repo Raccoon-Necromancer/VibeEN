@@ -37,5 +37,7 @@
   "icons": {
     "image": "assets/system/icons.png",
     "size": 64
-  }
+  },
+  "saveSlots": 8,
+  "saveInMenu": true
 }
