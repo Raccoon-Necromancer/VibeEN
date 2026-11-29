@@ -428,6 +428,7 @@ void applyDefaultKeyBindings(Input& input) {
         {Action::Cancel, SDL_SCANCODE_X},
         {Action::Cancel, SDL_SCANCODE_BACKSPACE},
         {Action::Cancel, SDL_SCANCODE_AC_BACK}, // кнопка «Назад» на Android
+        {Action::Menu, SDL_SCANCODE_ESCAPE},
         {Action::Menu, SDL_SCANCODE_TAB},
         {Action::Menu, SDL_SCANCODE_M},
         {Action::Dash, SDL_SCANCODE_LSHIFT},
@@ -436,6 +437,7 @@ void applyDefaultKeyBindings(Input& input) {
         {Action::PageUp, SDL_SCANCODE_PAGEUP},
         {Action::PageDown, SDL_SCANCODE_E},
         {Action::PageDown, SDL_SCANCODE_PAGEDOWN},
+        {Action::Debug, SDL_SCANCODE_F3},
     };
     for (const auto& [action, key] : bindings) {
         input.bindKey(action, key);

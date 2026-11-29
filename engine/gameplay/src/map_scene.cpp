@@ -144,8 +144,17 @@ void MapScene::update() {
     // Событие, которое шло в начале шага, забирает ввод на весь шаг: кнопка, закрывшая последнее
     // сообщение, не должна тут же начать разговор заново.
     const bool busy = m_interpreter.running() || m_playerRoute.has_value();
-    if (!busy && m_context.input.isTriggered(input::Action::Cancel) && !m_messages.busy()) {
+    if (m_context.input.isTriggered(input::Action::Debug)) {
         m_context.showDebug = !m_context.showDebug;
+    }
+    if (!busy && !m_messages.busy()) {
+        if (m_context.input.isTriggered(input::Action::Menu)) {
+            RCCFRG_LOG_INFO("map", "Меню появится в M3b");
+        }
+        if (debugButtonTapped()) {
+            m_context.showDebug = !m_context.showDebug;
+            m_pointerBlocked = true; // тап по кнопке не ведёт героя
+        }
     }
 
     ++m_context.frame;
@@ -312,6 +321,9 @@ void MapScene::drawUi(render::Renderer& renderer, double alpha) {
     if (m_context.showDebug) {
         drawDebugPanel(renderer);
     }
+    if (m_context.debugButton) {
+        drawDebugButton(renderer);
+    }
 }
 
 void MapScene::drawWalkMarker(render::Renderer& renderer) {
@@ -440,6 +452,48 @@ void MapScene::drawDebugPanel(render::Renderer& renderer) {
     renderer.drawRect({x, y, std::round(size.width + pad * 2.0f), std::round(size.height + pad * 2.0f)},
                       {0.05f, 0.06f, 0.09f, 0.75f});
     m_context.text->draw(m_context.debugText, x + pad, y + pad, style);
+}
+
+render::RectF MapScene::debugButtonRect(const render::Viewport& viewport) {
+    // Правый верхний угол безопасной области: 64×44 лп — не меньше ≈7 мм на телефоне.
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+    const double right = (viewport.visibleWidth + kSafeWidth) / 2.0 - 12.0;
+    const double top = (viewport.visibleHeight - kSafeHeight) / 2.0 + 12.0;
+    return {px(right - 64.0), px(top), px(64.0), px(44.0)};
+}
+
+bool MapScene::debugButtonTapped() const {
+    const input::PointerState& pointer = m_context.input.pointer();
+    if (!m_context.debugButton || !pointer.triggered || !m_haveView || m_lastViewport.isEmpty()) {
+        return false;
+    }
+    const RectF rect = debugButtonRect(m_lastViewport);
+    const float x = pointer.x - static_cast<float>(m_lastViewport.output.x);
+    const float y = pointer.y - static_cast<float>(m_lastViewport.output.y);
+    return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+}
+
+void MapScene::drawDebugButton(render::Renderer& renderer) {
+    const RectF rect = debugButtonRect(renderer.viewport());
+    const bool on = m_context.showDebug;
+    renderer.drawRect(rect, on ? render::Color{0.55f, 0.42f, 0.08f, 0.8f} : render::Color{0.05f, 0.06f, 0.09f, 0.55f});
+    const float line = std::max(1.0f, static_cast<float>(std::round(renderer.viewport().scale * 2.0)));
+    const render::Color frame{1.0f, 0.86f, 0.3f, 0.85f};
+    renderer.drawRect({rect.x, rect.y, rect.width, line}, frame);
+    renderer.drawRect({rect.x, rect.y + rect.height - line, rect.width, line}, frame);
+    renderer.drawRect({rect.x, rect.y, line, rect.height}, frame);
+    renderer.drawRect({rect.x + rect.width - line, rect.y, line, rect.height}, frame);
+    if (m_context.text == nullptr) {
+        return;
+    }
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(18.0f, renderer.viewport().scale);
+    style.align = render::TextAlign::Center;
+    style.color = {1.0f, 0.95f, 0.8f, 1.0f};
+    const render::TextSize size = m_context.text->measure("dbg", style.pixelSize);
+    m_context.text->draw("dbg", rect.x + rect.width / 2.0f, std::round(rect.y + (rect.height - size.height) / 2.0f),
+                         style);
 }
 
 } // namespace rccfrg::gameplay

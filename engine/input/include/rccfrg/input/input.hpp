@@ -21,6 +21,7 @@ enum class Action : std::uint8_t {
     Dash,
     PageUp,
     PageDown,
+    Debug, // панель отладки (F3); не игровое действие, геймпадом не вызывается
     Count
 };
 
@@ -154,7 +155,9 @@ private:
     Device m_lastDevice = Device::Keyboard;
 };
 
-// Раскладка клавиатуры по умолчанию: стрелки и WASD, Enter/Пробел/Z — ok, Esc/X — отмена, Shift — бег…
+// Раскладка клавиатуры по умолчанию: стрелки и WASD, Enter/Пробел/Z — ok, Esc/X/Backspace — отмена,
+// Esc/Tab/M — меню (Esc — и то и другое: на карте открывает меню, в окнах отменяет), Shift — бег,
+// F3 — панель отладки…
 void applyDefaultKeyBindings(Input& input);
 
 } // namespace rccfrg::input

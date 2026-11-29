@@ -41,8 +41,9 @@ struct MapContext {
     PluginHost* plugins = nullptr; // плагины JavaScript; nullptr — без плагинов
     std::uint64_t frame = 0;       // логических шагов с начала игры (для событий плагинов)
 
-    bool showDebug = false; // рамка безопасной области и панель отладки
-    std::string debugText;  // текст панели отладки (строки через '\n'), его собирает плеер
+    bool showDebug = false;   // рамка безопасной области и панель отладки
+    bool debugButton = false; // экранная кнопка «dbg» (отладочная сборка на телефоне, --debug-button)
+    std::string debugText;    // текст панели отладки (строки через '\n'), его собирает плеер
 };
 
 // Экран карты: герой ходит по клеткам, камера следует за ним, события карты запускаются
@@ -53,7 +54,10 @@ struct MapContext {
 //  * Enter/Пробел/Z, кнопка A — действие: заговорить с тем, кто стоит перед героем;
 //  * мышь или палец — герой идёт к клетке под указателем в обход препятствий (A*); тап
 //    по жителю — дойти до него и заговорить;
-//  * Esc/X, кнопка B, «Назад» на Android — рамка безопасной области 1280×720 и панель отладки.
+//  * Esc/Tab/M, Start или Y — меню (появится в M3b, пока только запись в лог); отмена (X, B,
+//    «Назад» на Android) на карте ничего не делает;
+//  * F3 или экранная кнопка «dbg» в правом верхнем углу (отладочная сборка на телефоне) — рамка
+//    безопасной области 1280×720 и панель отладки.
 //
 // События: триггеры action, touch, event-touch, autorun, parallel; общие события с
 // автозапуском и параллельные — пока включён их переключатель; жители ходят сами по типу
@@ -179,6 +183,11 @@ private:
     void drawMapBanner(render::Renderer& renderer);
     void drawSafeArea(render::Renderer& renderer);
     void drawDebugPanel(render::Renderer& renderer);
+    void drawDebugButton(render::Renderer& renderer);
+    // Кнопка «dbg» в физических пикселях области вывода.
+    [[nodiscard]] static render::RectF debugButtonRect(const render::Viewport& viewport);
+    // Тап по кнопке «dbg» в этом шаге.
+    [[nodiscard]] bool debugButtonTapped() const;
 
     MapContext& m_context;
     std::unique_ptr<MapWorld> m_world;

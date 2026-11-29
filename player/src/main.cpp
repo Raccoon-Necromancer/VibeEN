@@ -9,14 +9,15 @@
 //   --steps N           закрыться после N логических шагов (1/60 с; вместе с --press — повторяемо)
 //   --screenshot PATH   сохранить последний кадр в PNG (вместе с --frames, --seconds или --steps)
 //   --press LIST        автоматический ввод по логическим шагам, через запятую: действие@шаг
-//                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown)
+//                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown, debug)
 //                       или касание tap:X:Y@шаг (физические пиксели окна),
 //                       например --press right@10,ok@90,down@150,tap:900:500@200
 //   --validation        включить слой проверки Vulkan (по умолчанию включён в отладочной сборке)
 //   --no-validation     выключить слой проверки Vulkan
 //   --no-vsync          без вертикальной синхронизации
 //   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
-//   --show-debug        сразу показать рамку безопасной области и панель отладки
+//   --show-debug        сразу показать рамку безопасной области и панель отладки (F3 — показать и скрыть)
+//   --debug-button      экранная кнопка «dbg» (на телефоне в отладочной сборке она есть всегда)
 //   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
 //                       и вернуться — проверка пути Android на десктопе
@@ -30,6 +31,7 @@
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
+#include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
@@ -80,6 +82,7 @@ struct Options {
     bool vsync = true;
     bool simulateBackground = false;
     bool showDebug = false;
+    bool debugButton = false;
     bool audio = true;
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
@@ -89,7 +92,7 @@ std::optional<input::Action> actionByName(std::string_view name) {
         {"up", input::Action::Up},         {"down", input::Action::Down},     {"left", input::Action::Left},
         {"right", input::Action::Right},   {"ok", input::Action::Ok},         {"cancel", input::Action::Cancel},
         {"menu", input::Action::Menu},     {"dash", input::Action::Dash},     {"pageup", input::Action::PageUp},
-        {"pagedown", input::Action::PageDown},
+        {"pagedown", input::Action::PageDown}, {"debug", input::Action::Debug},
     };
     for (const auto& [key, action] : kNames) {
         if (key == name) {
@@ -161,6 +164,8 @@ Options parseOptions(int argc, char** argv) {
             options.simulateBackground = true;
         } else if (arg == "--show-debug") {
             options.showDebug = true;
+        } else if (arg == "--debug-button") {
+            options.debugButton = true;
         } else if (arg == "--no-audio") {
             options.audio = false;
         } else if (arg == "--filter" && hasValue) {
@@ -172,6 +177,10 @@ Options parseOptions(int argc, char** argv) {
             }
         }
     }
+#ifndef NDEBUG
+    // В отладочной сборке на телефоне F3 нет — панель отладки включает экранная кнопка.
+    options.debugButton = options.debugButton || core::Platform::isMobile();
+#endif
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         options.validation = std::string_view(env) != "0";
     }
@@ -301,6 +310,8 @@ int main(int argc, char** argv) {
     // Состояние игры (переключатели, переменные) и всё, что общее у карт, живёт дольше карт.
     gameplay::GameState gameState;
     const gameplay::GameData& gameData = *game.value;
+    // Новая игра: начальная партия и золото из базы данных (титул и загрузка — в M3c).
+    gameplay::Party(gameState, gameData.database).setupNewGame();
 
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState);
@@ -315,6 +326,7 @@ int main(int argc, char** argv) {
                                     .plugins = &scripts,
                                     .frame = 0,
                                     .showDebug = options.showDebug,
+                                    .debugButton = options.debugButton,
                                     .debugText = {}};
 
     std::unique_ptr<ui::MessageWindow> messageWindow;
@@ -485,6 +497,39 @@ int main(int argc, char** argv) {
             state += " · переключатели:";
             for (const auto& [id, on] : gameState.switches()) {
                 state += " " + std::to_string(id);
+            }
+            // Партия, золото и инвентарь.
+            const gameplay::Party party(gameState, gameData.database);
+            if (gameState.party().empty()) {
+                state += "\nПартия пуста";
+            }
+            for (const int id : gameState.party()) {
+                const data::ActorDef* def = gameData.database.actor(id);
+                const gameplay::ActorState* actor = gameState.actor(id);
+                if (def == nullptr || actor == nullptr) {
+                    continue;
+                }
+                char member[256];
+                std::snprintf(member, sizeof(member), "\n%s · ур. %d (опыт %d) · HP %d/%d · MP %d/%d",
+                              gameData.text(def->name).c_str(), actor->level, actor->exp, actor->hp,
+                              party.maxHp(*actor), actor->mp, party.maxMp(*actor));
+                state += member;
+                for (const auto& [slot, equipmentId] : actor->equipment) {
+                    if (const data::EquipmentDef* equipment = gameData.database.equipmentDef(equipmentId)) {
+                        state += " · " + gameData.text(equipment->name);
+                    }
+                }
+            }
+            state += "\nЗолото: " + std::to_string(gameState.gold()) + " · предметы:";
+            for (const auto& [id, count] : gameState.items()) {
+                const data::ItemDef* item = gameData.database.item(id);
+                state += " " + (item != nullptr ? gameData.text(item->name) : "#" + std::to_string(id)) + "×" +
+                         std::to_string(count);
+            }
+            for (const auto& [id, count] : gameState.equipmentItems()) {
+                const data::EquipmentDef* equipment = gameData.database.equipmentDef(id);
+                state += " " + (equipment != nullptr ? gameData.text(equipment->name) : "#" + std::to_string(id)) +
+                         "×" + std::to_string(count);
             }
             if (!scripts.plugins().empty()) {
                 state += "\nПлагины:";
