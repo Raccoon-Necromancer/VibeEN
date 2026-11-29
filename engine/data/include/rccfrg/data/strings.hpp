@@ -27,6 +27,9 @@ public:
     // был заметен в игре. Строка без префикса возвращается как есть.
     [[nodiscard]] std::string text(std::string_view keyOrText) const;
 
+    // Есть ли строка "str:ключ" (или просто "ключ") в таблице.
+    [[nodiscard]] bool has(std::string_view key) const;
+
     void set(std::string key, std::string value);
 
 private:

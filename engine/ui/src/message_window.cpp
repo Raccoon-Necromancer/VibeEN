@@ -222,29 +222,27 @@ int MessageWindow::choiceAt(float windowX, float windowY) const {
 }
 
 void MessageWindow::computeLayout(const render::Viewport& viewport) {
-    const bool sameViewport = m_layoutViewport.output.width == viewport.output.width &&
-                              m_layoutViewport.output.height == viewport.output.height &&
-                              m_layoutViewport.output.x == viewport.output.x &&
-                              m_layoutViewport.output.y == viewport.output.y && m_layoutViewport.scale == viewport.scale;
-    if (m_layoutValid && sameViewport && m_layoutSerial == m_serial) {
+    // Область интерфейса: безопасная область, вырез камеры и масштаб UI (11.2).
+    const render::UiArea area =
+        render::computeUiArea(viewport, m_metrics != nullptr ? *m_metrics : render::UiMetrics{}, kSafeWidth, kSafeHeight);
+    if (m_layoutValid && area == m_layoutArea && m_layoutSerial == m_serial) {
         return;
     }
+    m_layoutArea = area;
     m_layoutViewport = viewport;
     m_layoutSerial = m_serial;
     m_layoutValid = true;
 
     Layout& l = m_layout;
-    const double scale = viewport.scale;
-    l.scale = static_cast<float>(scale);
+    const double scale = area.unit;
+    l.scale = area.unit;
     const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
 
-    // Безопасная область — по центру видимой.
-    const double visibleWidth = viewport.visibleWidth;
-    const double visibleHeight = viewport.visibleHeight;
-    const double safeWidth = std::min<double>(kSafeWidth, visibleWidth);
-    const double safeHeight = std::min<double>(kSafeHeight, visibleHeight);
-    const double safeX = (visibleWidth - safeWidth) / 2.0;
-    const double safeY = (visibleHeight - safeHeight) / 2.0;
+    // Координаты ниже — в лп интерфейса от угла области вывода.
+    const double safeWidth = area.logicalWidth();
+    const double safeHeight = area.logicalHeight();
+    const double safeX = area.x / scale;
+    const double safeY = area.y / scale;
     const double margin = m_settings.margin;
     const double bottom = safeY + safeHeight - margin;
 

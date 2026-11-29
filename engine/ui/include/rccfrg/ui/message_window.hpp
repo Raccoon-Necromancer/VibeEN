@@ -60,6 +60,9 @@ public:
         m_sounds = std::move(sounds);
     }
 
+    // Масштаб UI и системная безопасная область; nullptr — масштаб 1. Должны жить дольше окна.
+    void setMetrics(const render::UiMetrics* metrics) noexcept { m_metrics = metrics; }
+
     void update(gameplay::MessageModel& model) override;
     void draw(render::Renderer& renderer, const gameplay::MessageModel& model, double alpha) override;
 
@@ -116,6 +119,8 @@ private:
     Layout m_layout;
     std::uint64_t m_layoutSerial = 0;
     render::Viewport m_layoutViewport;
+    render::UiArea m_layoutArea;
+    const render::UiMetrics* m_metrics = nullptr;
     bool m_layoutValid = false;
 };
 

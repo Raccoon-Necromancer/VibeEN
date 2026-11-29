@@ -14,6 +14,13 @@ std::string StringTable::text(std::string_view keyOrText) const {
     return it == m_strings.end() ? std::string(keyOrText) : it->second;
 }
 
+bool StringTable::has(std::string_view key) const {
+    if (key.starts_with(kStringKeyPrefix)) {
+        key.remove_prefix(kStringKeyPrefix.size());
+    }
+    return m_strings.contains(std::string(key));
+}
+
 void StringTable::set(std::string key, std::string value) {
     m_strings[std::move(key)] = std::move(value);
 }

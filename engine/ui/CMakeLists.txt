@@ -1,11 +1,14 @@
 rccfrg_add_module(ui
     LAYER 3
-    DEPENDS core render input audio data gameplay
+    DEPENDS core render input audio data scene gameplay
     SOURCES
         src/markup.cpp
         src/message_window.cpp
+        src/selectable_list.cpp
         src/typewriter.cpp
+        src/ui_kit.cpp
         src/window_skin.cpp
     TESTS
+        tests/list_tests.cpp
         tests/markup_tests.cpp
         tests/typewriter_tests.cpp)

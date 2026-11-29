@@ -1,0 +1,121 @@
+#pragma once
+
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/text.hpp>
+#include <rccfrg/render/viewport.hpp>
+#include <rccfrg/ui/window_skin.hpp>
+
+#include <string>
+#include <string_view>
+
+namespace rccfrg::audio {
+class AudioSystem;
+}
+
+namespace rccfrg::input {
+class Input;
+}
+
+namespace rccfrg::ui {
+
+// Звуки интерфейса: полные пути (как для core::readFile); пустой — без звука.
+struct UiSounds {
+    std::string cursor;
+    std::string ok;
+    std::string cancel;
+    std::string error; // «нельзя»
+    std::string buy;
+    std::string use;
+    std::string equip;
+};
+
+// Лист иконок предметов: квадратные клетки size пикселей, номер — слева направо, сверху вниз.
+struct IconSheet {
+    render::Texture texture;
+    int size = 64;
+};
+
+// Всё, что нужно окнам интерфейса (меню, магазин). Принадлежит плееру; ссылки живут дольше окон.
+// text, skin, audio, icons могут быть nullptr: тогда окна рисуются без надписей, со встроенной
+// рамкой, без звука и без иконок.
+struct UiContext {
+    input::Input& input;
+    render::TextRenderer* text = nullptr;
+    const WindowSkin* skin = nullptr;
+    audio::AudioSystem* audio = nullptr;
+    const render::UiMetrics* metrics = nullptr; // nullptr — масштаб 1, без системной области
+    const IconSheet* icons = nullptr;
+    UiSounds sounds;
+
+    void play(const std::string& sound, float volume = 1.0f) const;
+
+    [[nodiscard]] render::UiArea area(const render::Viewport& viewport) const;
+    // Цвет скина по имени ("text", "accent", "muted"…) или fallback.
+    [[nodiscard]] render::Color color(std::string_view name, render::Color fallback) const;
+    // Отступы содержимого окна от рамки, в лп интерфейса.
+    [[nodiscard]] float paddingX() const;
+    [[nodiscard]] float paddingY() const;
+};
+
+// Стандартные цвета интерфейса (если в скине их нет).
+namespace colors {
+inline constexpr render::Color kText{0.96f, 0.95f, 0.91f, 1.0f};
+inline constexpr render::Color kAccent{1.0f, 0.84f, 0.37f, 1.0f};
+inline constexpr render::Color kMuted{0.79f, 0.76f, 0.71f, 1.0f};
+inline constexpr render::Color kDisabled{0.6f, 0.58f, 0.55f, 0.6f};
+inline constexpr render::Color kShadow{0.0f, 0.0f, 0.0f, 0.6f};
+inline constexpr render::Color kUp{0.55f, 0.92f, 0.55f, 1.0f};   // параметр растёт
+inline constexpr render::Color kDown{1.0f, 0.55f, 0.5f, 1.0f};   // параметр падает
+inline constexpr render::Color kHpFrom{0.85f, 0.35f, 0.3f, 1.0f};
+inline constexpr render::Color kHpTo{1.0f, 0.7f, 0.35f, 1.0f};
+inline constexpr render::Color kMpFrom{0.3f, 0.5f, 0.95f, 1.0f};
+inline constexpr render::Color kMpTo{0.45f, 0.8f, 1.0f, 1.0f};
+} // namespace colors
+
+[[nodiscard]] render::Color withOpacity(render::Color color, float opacity) noexcept;
+
+// Рисование в проходе интерфейса. Прямоугольники — физические пиксели (координаты прохода UI),
+// размеры шрифта и отступы — лп интерфейса (переводятся через area.unit).
+class UiPainter {
+public:
+    UiPainter(render::Renderer& renderer, const UiContext& context, const render::UiArea& area, float opacity = 1.0f)
+        : m_renderer(renderer), m_context(context), m_area(area), m_opacity(opacity) {}
+
+    [[nodiscard]] render::Renderer& renderer() const noexcept { return m_renderer; }
+    [[nodiscard]] const render::UiArea& area() const noexcept { return m_area; }
+    [[nodiscard]] float opacity() const noexcept { return m_opacity; }
+    // Прямоугольник в лп интерфейса (от угла области UI) → физические пиксели.
+    [[nodiscard]] render::RectF toPixels(const render::RectF& logical) const noexcept;
+    [[nodiscard]] float px(float logical) const noexcept { return m_area.px(logical); }
+
+    // Рамка и фон окна по скину (или встроенные).
+    void frame(const render::RectF& rect) const;
+    // Курсор выбора; pulse — 0…1 (мягкое «дыхание»), dim — неактивный список.
+    void cursor(const render::RectF& rect, float pulse, bool dim = false) const;
+    void fill(const render::RectF& rect, render::Color color) const;
+    // Иконка номер index квадратом size лп с левым верхним углом (x, y) в пикселях.
+    void icon(int index, float x, float y, float sizeLogical) const;
+    // Изображение целиком в прямоугольник (портрет).
+    void image(const render::Texture& texture, const render::RectF& rect) const;
+    // Шкала: доля ratio (0…1) с переходом цвета from → to.
+    void gauge(const render::RectF& rect, float ratio, render::Color from, render::Color to) const;
+    // Треугольник-стрелка прокрутки: up — вершиной вверх.
+    void arrow(float centerX, float centerY, float sizeLogical, bool up) const;
+
+    // Текст размером sizeLogical лп. (x, y) — верх строки; по выравниванию Center и Right — середина
+    // или правый край. Возвращает ширину в пикселях.
+    float text(std::string_view utf8, float x, float y, float sizeLogical, render::Color color,
+               render::TextAlign align = render::TextAlign::Left) const;
+    // Текст по вертикали посередине прямоугольника rect (по высоте строк шрифта).
+    float textIn(std::string_view utf8, const render::RectF& rect, float sizeLogical, render::Color color,
+                 render::TextAlign align = render::TextAlign::Left) const;
+    [[nodiscard]] float textWidth(std::string_view utf8, float sizeLogical) const;
+
+private:
+    render::Renderer& m_renderer;
+    const UiContext& m_context;
+    render::UiArea m_area;
+    float m_opacity;
+};
+
+} // namespace rccfrg::ui
