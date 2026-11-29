@@ -39,5 +39,66 @@
     "size": 64
   },
   "saveSlots": 8,
-  "saveInMenu": true
+  "saveInMenu": true,
+  "battle": {
+    "view": "front",
+    "turnOrder": "d20",
+    "attackSkill": 1,
+    "criticalRate": 5,
+    "background": "assets/battlebacks/meadow.png",
+    "params": [
+      {
+        "key": "mhp",
+        "stat": "maxHp",
+        "name": "str:param.maxHp"
+      },
+      {
+        "key": "mmp",
+        "stat": "maxMp",
+        "name": "str:param.maxMp"
+      },
+      {
+        "key": "atk",
+        "stat": "attack",
+        "name": "str:param.attack"
+      },
+      {
+        "key": "def",
+        "stat": "defense",
+        "name": "str:param.defense"
+      },
+      {
+        "key": "mat",
+        "stat": "magicAttack",
+        "name": "str:param.magicAttack"
+      },
+      {
+        "key": "mdf",
+        "stat": "magicDefense",
+        "name": "str:param.magicDefense"
+      },
+      {
+        "key": "agi",
+        "stat": "agility",
+        "name": "str:param.agility"
+      },
+      {
+        "key": "luk",
+        "stat": "luck",
+        "name": "str:param.luck"
+      },
+      {
+        "key": "hp",
+        "stat": "hp"
+      },
+      {
+        "key": "mp",
+        "stat": "mp"
+      },
+      {
+        "key": "level",
+        "stat": "level"
+      }
+    ]
+  }
 }

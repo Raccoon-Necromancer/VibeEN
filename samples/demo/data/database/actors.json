@@ -11,7 +11,10 @@
       "portrait": "assets/portraits/hero.png",
       "equipment": {
         "body": 3
-      }
+      },
+      "skills": [
+        2
+      ]
     },
     {
       "id": 2,
@@ -22,7 +25,10 @@
       "portrait": "assets/portraits/kit.png",
       "equipment": {
         "head": 2
-      }
+      },
+      "skills": [
+        3
+      ]
     }
   ]
 }

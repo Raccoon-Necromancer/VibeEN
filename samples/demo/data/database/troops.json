@@ -1,0 +1,30 @@
+{
+  "format": "rccfrg.troops",
+  "version": 1,
+  "troops": [
+    {
+      "id": 1,
+      "name": "str:troop.slimes",
+      "members": [
+        {
+          "enemy": 1,
+          "x": 0.36
+        },
+        {
+          "enemy": 1,
+          "x": 0.64
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "str:troop.crow",
+      "members": [
+        {
+          "enemy": 2,
+          "x": 0.5
+        }
+      ]
+    }
+  ]
+}

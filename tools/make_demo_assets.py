@@ -9,7 +9,7 @@
 
 Скрипт пишет в samples/demo/ изображения, скин окна с метаданными, карты с событиями (реплики —
 ключи "str:" из data/strings/ru.json), общие события и базу данных (data/database/, кроме
-tilesets.json). Файлы проекта, тайлсетов, строк и метаданные листов лежат рядом и правятся руками; номера тайлов в карте должны совпадать
+tilesets.json), враги и фон боя. Файлы проекта, тайлсетов, строк и метаданные листов лежат рядом и правятся руками; номера тайлов в карте должны совпадать
 с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
 
 Тайлсет field.png: 8 столбцов × 4 строки по 48 px, поле 1 px по краю (margin) и 2 px между
@@ -683,6 +683,7 @@ ICON_ROWS = 2
 # Номера иконок (поле "icon" в items.json и equipment.json).
 ICON_CARROT, ICON_PIE = 0, 1
 ICON_SWORD, ICON_HAT, ICON_CLOAK = 8, 9, 10
+ICON_TAIL, ICON_SONG = 4, 5  # навыки (поле "icon" в skills.json)
 
 
 def icon_carrot():
@@ -763,10 +764,43 @@ def icon_cloak():
     return img
 
 
+def icon_tail():
+    """Удар хвостом: полосатый хвост енота дугой и «вжух»."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    for i, (r, color) in enumerate(((26, OUTLINE), (24, (150, 146, 140, 255)))):
+        d.arc([8 - i, 10 - i, 60 + i, 62 + i], 100, 260, fill=color, width=14 - i * 4)
+    for angle in (130, 170, 210, 245):  # тёмные полосы
+        a = math.radians(angle)
+        x, y = 34 + 25 * math.cos(a), 36 + 25 * math.sin(a)
+        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=(58, 54, 62, 255))
+    for k, y in enumerate((14, 24, 34)):  # «вжух»
+        d.line([(40 + k * 3, y), (58, y - 4)], fill=(250, 250, 255, 255), width=3)
+    return img
+
+
+def icon_song():
+    """Целебная песенка: две ноты и сердечко."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    note = (90, 120, 210, 255)
+    for x, y in ((14, 44), (36, 38)):
+        d.ellipse([x - 1, y - 1, x + 13, y + 11], fill=OUTLINE)
+        d.ellipse([x, y, x + 12, y + 10], fill=note)
+        d.line([(x + 11, y + 4), (x + 11, y - 26)], fill=OUTLINE, width=4)
+    d.polygon([(25, 12), (49, 6), (49, 14), (25, 20)], fill=OUTLINE)
+    heart = [(50, 58), (40, 48), (40, 42), (45, 38), (50, 42), (55, 38), (60, 42), (60, 48)]
+    d.polygon(heart, fill=OUTLINE)
+    d.polygon([(50, 55), (42, 47), (42, 43), (45, 40), (50, 44), (55, 40), (58, 43), (58, 47)],
+              fill=(236, 96, 120, 255))
+    return img
+
+
 def make_icons():
     sheet = Image.new("RGBA", (ICON * ICON_COLUMNS, ICON * ICON_ROWS), TRANSPARENT)
     for index, draw in ((ICON_CARROT, icon_carrot), (ICON_PIE, icon_pie), (ICON_SWORD, icon_sword),
-                        (ICON_HAT, icon_hat), (ICON_CLOAK, icon_cloak)):
+                        (ICON_HAT, icon_hat), (ICON_CLOAK, icon_cloak), (ICON_TAIL, icon_tail),
+                        (ICON_SONG, icon_song)):
         img = draw()
         sheet.paste(img, ((index % ICON_COLUMNS) * ICON, (index // ICON_COLUMNS) * ICON), img)
     return sheet
@@ -866,6 +900,194 @@ def make_title(tileset):
         sprite = draw_critter(palette, 0, frame).resize((FRAME_W * 2, FRAME_H * 2), Image.NEAREST)
         img.alpha_composite(sprite, (x, horizon + path_row * TILE - FRAME_H * 2 + TILE + 6))
     return img
+
+
+# --------------------------------------------------------------------------- враги и фон боя
+
+SLIME = {"body": (104, 196, 120, 255), "dark": (52, 128, 72, 255), "light": (196, 244, 196, 255)}
+CROW = {"body": (56, 58, 78, 255), "dark": (30, 30, 44, 255), "light": (112, 118, 150, 255),
+        "beak": (240, 178, 64, 255), "beak_dark": (176, 116, 32, 255)}
+
+
+def draw_slime_frame(direction, frame):
+    """Слайм на карте 48×64: капля, которая дышит (сжимается и вытягивается по кадрам)."""
+    img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    squash = [0, 2, 0, -2][frame]
+    d.ellipse([10, 56, 38, 63], fill=(0, 0, 0, 72))  # тень
+    top = 36 + squash
+    d.rounded_rectangle([8 - squash // 2, top, 40 + squash // 2, 60], radius=12, fill=OUTLINE)
+    d.rounded_rectangle([9 - squash // 2, top + 1, 39 + squash // 2, 59], radius=11, fill=SLIME["body"])
+    d.rounded_rectangle([11, 52, 37, 58], radius=4, fill=SLIME["dark"])
+    d.ellipse([13, top + 4, 21, top + 9], fill=SLIME["light"])  # блик
+    if direction != 3:  # глаза — кроме вида со спины
+        shift = {0: 0, 1: -5, 2: 5}[direction]
+        for ex in (19 + shift, 28 + shift):
+            d.rectangle([ex - 1, top + 9, ex + 1, top + 13], fill=OUTLINE)
+            d.point((ex, top + 10), fill=(255, 255, 255, 255))
+    return img
+
+
+def draw_crow_frame(direction, frame):
+    """Ворона на карте 48×64: сидит, переминаясь; клюв смотрит в сторону взгляда."""
+    img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    bob = [0, -1, 0, 1][frame]
+    d.ellipse([12, 56, 36, 63], fill=(0, 0, 0, 72))
+    # Лапы.
+    for fx in (19, 27):
+        d.line([fx, 52, fx, 59], fill=CROW["beak_dark"], width=2)
+    # Туловище и хвост.
+    d.ellipse([11, 30 + bob, 37, 56 + bob], fill=OUTLINE)
+    d.ellipse([12, 31 + bob, 36, 55 + bob], fill=CROW["body"])
+    d.polygon([(16, 50 + bob), (32, 50 + bob), (24, 60 + bob)], fill=CROW["dark"])
+    d.arc([14, 35 + bob, 34, 53 + bob], 200, 330, fill=CROW["light"], width=2)  # крыло
+    # Голова.
+    hx = {0: 24, 1: 20, 2: 28, 3: 24}[direction]
+    d.ellipse([hx - 9, 18 + bob, hx + 9, 36 + bob], fill=OUTLINE)
+    d.ellipse([hx - 8, 19 + bob, hx + 8, 35 + bob], fill=CROW["body"])
+    if direction == 0:
+        d.polygon([(hx - 3, 28 + bob), (hx + 3, 28 + bob), (hx, 34 + bob)], fill=CROW["beak"])
+        for ex in (hx - 4, hx + 4):
+            d.rectangle([ex - 1, 24 + bob, ex, 26 + bob], fill=(250, 240, 200, 255))
+    elif direction in (1, 2):
+        sign = -1 if direction == 1 else 1
+        d.polygon([(hx + 6 * sign, 25 + bob), (hx + 14 * sign, 28 + bob), (hx + 6 * sign, 30 + bob)],
+                  fill=CROW["beak"])
+        d.rectangle([hx + 2 * sign - 1, 23 + bob, hx + 2 * sign, 25 + bob], fill=(250, 240, 200, 255))
+    return img
+
+
+def make_sheet(draw_frame):
+    sheet = Image.new("RGBA", (FRAME_W * 4, FRAME_H * 4), TRANSPARENT)
+    for frame in range(4):
+        for direction in range(4):
+            img = draw_frame(direction, frame)
+            sheet.paste(img, (frame * FRAME_W, direction * FRAME_H), img)
+    return sheet
+
+
+BATTLE_SS = 4  # изображения врагов рисуются вчетверо крупнее и сглаживаются уменьшением
+
+
+def make_enemy_slime():
+    """Слайм для боя 200×160 (под экран высотой 720): блестящая капля с глазами и улыбкой."""
+    w, h, s = 200, 160, BATTLE_SS
+    img = Image.new("RGBA", (w * s, h * s), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    S = lambda *v: [round(x * s) for x in v]
+    d.ellipse(S(28, 138, 172, 158), fill=(0, 0, 0, 70))
+    d.rounded_rectangle(S(18, 36, 182, 150), radius=60 * s, fill=OUTLINE)
+    d.rounded_rectangle(S(22, 40, 178, 146), radius=56 * s, fill=SLIME["body"])
+    d.rounded_rectangle(S(30, 112, 170, 144), radius=20 * s, fill=SLIME["dark"])
+    d.rounded_rectangle(S(26, 44, 174, 128), radius=50 * s, fill=SLIME["body"])
+    d.ellipse(S(46, 54, 86, 76), fill=SLIME["light"])  # блик
+    d.ellipse(S(92, 52, 104, 60), fill=SLIME["light"])
+    for ex in (74, 126):  # глаза
+        d.ellipse(S(ex - 13, 76, ex + 13, 106), fill=OUTLINE)
+        d.ellipse(S(ex - 10, 79, ex + 10, 103), fill=(250, 252, 246, 255))
+        d.ellipse(S(ex - 6, 86, ex + 6, 102), fill=OUTLINE)
+        d.ellipse(S(ex - 3, 88, ex + 1, 93), fill=(255, 255, 255, 255))
+    d.arc(S(84, 98, 116, 122), 20, 160, fill=OUTLINE, width=3 * s)  # улыбка
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def make_enemy_crow():
+    """Ворона-задира для боя 230×230: распахнутые крылья, жёлтый клюв, сердитые брови."""
+    w, h, s = 230, 230, BATTLE_SS
+    img = Image.new("RGBA", (w * s, h * s), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    S = lambda *v: [round(x * s) for x in v]
+    P = lambda pts: [(round(x * s), round(y * s)) for x, y in pts]
+    d.ellipse(S(55, 210, 175, 228), fill=(0, 0, 0, 70))
+    # Крылья.
+    for sign in (-1, 1):
+        cx = 115
+        wing = [(cx + sign * 30, 90), (cx + sign * 108, 60), (cx + sign * 112, 96), (cx + sign * 100, 132),
+                (cx + sign * 84, 150), (cx + sign * 40, 160)]
+        d.polygon(P(wing), fill=OUTLINE)
+        inner = [(cx + sign * 34, 96), (cx + sign * 102, 68), (cx + sign * 104, 98), (cx + sign * 94, 128),
+                 (cx + sign * 80, 144), (cx + sign * 42, 152)]
+        d.polygon(P(inner), fill=CROW["body"])
+        for k in range(3):
+            y = 104 + k * 14
+            d.line(P([(cx + sign * 46, y + 10), (cx + sign * (96 - k * 8), y)]), fill=CROW["light"], width=3 * s)
+    # Хвост и лапы.
+    d.polygon(P([(92, 178), (138, 178), (128, 212), (102, 212)]), fill=CROW["dark"])
+    for fx in (100, 130):
+        d.line(S(fx, 190, fx, 214), fill=CROW["beak_dark"], width=5 * s)
+        d.line(S(fx - 8, 214, fx + 8, 214), fill=CROW["beak_dark"], width=4 * s)
+    # Туловище.
+    d.ellipse(S(66, 84, 164, 196), fill=OUTLINE)
+    d.ellipse(S(70, 88, 160, 192), fill=CROW["body"])
+    d.ellipse(S(88, 120, 142, 184), fill=CROW["light"][:3] + (120,))
+    # Голова.
+    d.ellipse(S(78, 30, 152, 104), fill=OUTLINE)
+    d.ellipse(S(82, 34, 148, 100), fill=CROW["body"])
+    d.polygon(P([(100, 70), (130, 70), (115, 98)]), fill=CROW["beak"])
+    d.line(P([(102, 72), (128, 72)]), fill=CROW["beak_dark"], width=2 * s)
+    for ex, sign in ((98, 1), (132, -1)):
+        d.ellipse(S(ex - 9, 50, ex + 9, 66), fill=(250, 240, 200, 255))
+        d.ellipse(S(ex - 4, 54, ex + 4, 64), fill=OUTLINE)
+        d.line(P([(ex - 12 * sign, 42), (ex + 10 * sign, 50)]), fill=OUTLINE, width=4 * s)  # брови
+    return img.resize((w, h), Image.LANCZOS)
+
+
+BATTLEBACK_W, BATTLEBACK_H = 1280, 720
+
+
+def make_battleback():
+    """Фон боя 1280×720: небо, лес на горизонте, луг с травой и цветами, кусочек пруда.
+    Враги стоят в средней полосе (между журналом сверху и окнами снизу)."""
+    rng = random.Random(4242)
+    img = Image.new("RGBA", (BATTLEBACK_W, BATTLEBACK_H), (0, 0, 0, 255))
+    d = ImageDraw.Draw(img)
+    horizon = 300
+    top, bottom = (118, 176, 228), (214, 232, 236)
+    for y in range(horizon):
+        t = y / (horizon - 1)
+        d.line([(0, y), (BATTLEBACK_W, y)], fill=tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,))
+    for cx, cy, scale in ((180, 90, 1.0), (520, 60, 0.7), (900, 110, 0.9), (1180, 70, 0.8)):
+        for dx, dy, r in ((0, 0, 34), (34, 8, 28), (-34, 8, 26), (14, -16, 26)):
+            rr = r * scale
+            d.ellipse([cx + dx * scale - rr, cy + dy * scale - rr, cx + dx * scale + rr, cy + dy * scale + rr],
+                      fill=(255, 252, 246, 220))
+    # Лес на горизонте: кроны-круги в два ряда.
+    for row, (color, base) in enumerate((((70, 118, 88, 255), horizon - 30), ((58, 104, 70, 255), horizon - 8))):
+        x = -20
+        while x < BATTLEBACK_W + 40:
+            r = rng.randint(28, 46)
+            d.ellipse([x - r, base - r, x + r, base + r], fill=color)
+            x += rng.randint(30, 52)
+        d.rectangle([0, base, BATTLEBACK_W, horizon + 4], fill=color)
+    # Луг: полосы от светлого у горизонта к насыщенному внизу.
+    for y in range(horizon, BATTLEBACK_H):
+        t = (y - horizon) / (BATTLEBACK_H - horizon)
+        c0, c1 = (148, 196, 108), (78, 142, 70)
+        d.line([(0, y), (BATTLEBACK_W, y)], fill=tuple(round(a + (b - a) * t) for a, b in zip(c0, c1)) + (255,))
+    # Пруд справа у горизонта.
+    d.ellipse([900, horizon + 14, 1320, horizon + 92], fill=(64, 132, 190, 255))
+    d.ellipse([930, horizon + 24, 1300, horizon + 70], fill=(96, 168, 220, 255))
+    for k in range(5):
+        x = 960 + k * 60
+        d.line([(x, horizon + 44 + (k % 2) * 8), (x + 30, horizon + 44 + (k % 2) * 8)], fill=(200, 232, 250, 255),
+               width=2)
+    # Травинки и цветы — крупнее ближе к зрителю.
+    for _ in range(900):
+        y = rng.randint(horizon + 6, BATTLEBACK_H - 1)
+        x = rng.randint(0, BATTLEBACK_W)
+        t = (y - horizon) / (BATTLEBACK_H - horizon)
+        length = 3 + t * 14
+        shade = rng.choice(((60, 120, 58), (96, 160, 80), (120, 182, 92)))
+        d.line([(x, y), (x + rng.uniform(-3, 3), y - length)], fill=shade + (255,), width=1 + round(t * 2))
+    for _ in range(110):
+        y = rng.randint(horizon + 30, BATTLEBACK_H - 10)
+        x = rng.randint(0, BATTLEBACK_W)
+        t = (y - horizon) / (BATTLEBACK_H - horizon)
+        r = 2 + t * 4
+        color = rng.choice(((250, 240, 120), (248, 160, 190), (255, 255, 255), (190, 170, 250)))
+        d.ellipse([x - r, y - r, x + r, y + r], fill=color + (255,))
+    return img.convert("RGB")
 
 
 # --------------------------------------------------------------------------- карта
@@ -987,6 +1209,11 @@ def make_map():
     # Старт героя и жители держатся свободными.
     for x, y in [(20, 18), (8, 7), (23, 17), (31, 22), (26, 8), (SQUIRREL_X, SQUIRREL_Y)]:
         decor[y][x] = -1
+    # Враги и подходы к ним (сценарий CI «Бой со слаймами» идёт по строке 18 и столбцу 25).
+    # Чистится после украшений — их расстановка на остальной поляне не меняется.
+    for x, y in ([(x, 18) for x in range(21, SLIME_X + 1)] + [(SLIME_X, y) for y in range(SLIME_Y, 18)] +
+                 [(CROW_X, CROW_Y - 2), (CROW_X, CROW_Y - 1), (CROW_X, CROW_Y), (CROW_X, CROW_Y + 1)]):
+        decor[y][x] = -1
 
     flat = lambda layer: [tile for row in layer for tile in row]
     return {
@@ -1052,10 +1279,15 @@ SWITCH_CLOCK = "clock"
 COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду house_seconds += 1
 COMMON_DOOR = 2    # общее событие без триггера: скрип двери
 
-# База данных демо (data/database): персонажи, предметы, снаряжение.
+# База данных демо (data/database): персонажи, предметы, снаряжение, навыки, враги, группы.
 ACTOR_HERO, ACTOR_KIT = 1, 2
 ITEM_CARROT, ITEM_PIE = 1, 2
 EQUIP_SWORD, EQUIP_HAT, EQUIP_CLOAK = 1, 2, 3
+SKILL_ATTACK, SKILL_TAIL, SKILL_SONG, SKILL_SPIT, SKILL_PECK, SKILL_CAW = 1, 2, 3, 4, 5, 6
+ENEMY_SLIME, ENEMY_CROW = 1, 2
+TROOP_SLIMES, TROOP_CROW = 1, 2
+SLIME_X, SLIME_Y = 25, 13  # слаймы в траве у пруда; подход — по строке 18 вправо и вверх по столбцу 25
+CROW_X, CROW_Y = 9, 22     # ворона-задира в проходе развалин
 
 
 def make_events():
@@ -1144,6 +1376,29 @@ def make_events():
                                           {"equipment": EQUIP_SWORD}, {"equipment": EQUIP_HAT}]},
                 text("str:squirrel.bye", "str:npc.squirrel"),
             ]},
+        ]},
+        # Слаймы в траве у пруда: упёрся в них — бой (вдвоём с Енотёнком, если он в партии).
+        # Победа — слаймы пропадают (локальный переключатель), побег — остаются.
+        {"id": 8, "name": "Слаймы", "x": SLIME_X, "y": SLIME_Y, "pages": [
+            {"graphic": {"sheet": "slime", "direction": "down"}, "trigger": "touch", "commands": [
+                {"cmd": "battle", "troop": TROOP_SLIMES, "canEscape": True,
+                 "win": [{"cmd": "self-switch", "id": "A"}]},
+            ]},
+            {"conditions": {"selfSwitch": "A"}, "priority": "below"},
+        ]},
+        # Ворона-задира сторожит проход в развалинах: сильный противник — можно проиграть или сбежать.
+        {"id": 9, "name": "Ворона", "x": CROW_X, "y": CROW_Y, "pages": [
+            {"graphic": {"sheet": "crow", "direction": "down"}, "commands": [
+                text("str:crow.hello", "str:npc.crow"),
+                text("str:crow.ask", "str:npc.crow"),
+                choice(["str:choice.fight", "str:choice.leave"], [
+                    [{"cmd": "battle", "troop": TROOP_CROW, "canEscape": True,
+                      "win": [text("str:crow.lost", "str:npc.crow"), {"cmd": "self-switch", "id": "A"}],
+                      "escape": [text("str:crow.escaped", "str:npc.crow")]}],
+                    [text("str:crow.bye", "str:npc.crow")],
+                ], cancel=1),
+            ]},
+            {"conditions": {"selfSwitch": "A"}, "priority": "below"},
         ]},
         # Невидимое событие на перекрёстке: срабатывает, когда герой наступает на клетку, один раз.
         {"id": 4, "name": "Перекрёсток", "x": 20, "y": 16, "pages": [
@@ -1311,9 +1566,9 @@ def make_database():
     ])
     actors = records("rccfrg.actors", "actors", [
         {"id": ACTOR_HERO, "name": "str:actor.hero", "class": 1, "level": 1, "sheet": "hero",
-         "portrait": "assets/portraits/hero.png", "equipment": {"body": EQUIP_CLOAK}},
+         "portrait": "assets/portraits/hero.png", "equipment": {"body": EQUIP_CLOAK}, "skills": [SKILL_TAIL]},
         {"id": ACTOR_KIT, "name": "str:actor.kit", "class": 2, "level": 1, "sheet": "kit",
-         "portrait": "assets/portraits/kit.png", "equipment": {"head": EQUIP_HAT}},
+         "portrait": "assets/portraits/kit.png", "equipment": {"head": EQUIP_HAT}, "skills": [SKILL_SONG]},
     ])
     items = records("rccfrg.items", "items", [
         {"id": ITEM_CARROT, "name": "str:item.carrot", "description": "str:item.carrot.desc", "icon": ICON_CARROT,
@@ -1329,6 +1584,53 @@ def make_database():
         {"id": EQUIP_CLOAK, "name": "str:equip.leaf_cloak", "description": "str:equip.leaf_cloak.desc",
          "icon": ICON_CLOAK, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1}},
     ])
+    def damage(kind, formula, variance=20, critical=False):
+        result = {"type": kind, "formula": formula, "variance": variance}
+        if critical:
+            result["critical"] = True
+        return result
+
+    skills = records("rccfrg.skills", "skills", [
+        {"id": SKILL_ATTACK, "name": "str:skill.attack", "description": "str:skill.attack.desc",
+         "scope": "enemy", "hitType": "physical", "successRate": 95, "message": "str:skill.attack.message",
+         "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True)},
+        {"id": SKILL_TAIL, "name": "str:skill.tail", "description": "str:skill.tail.desc", "icon": ICON_TAIL,
+         "mpCost": 4, "scope": "enemy", "hitType": "physical", "message": "str:skill.tail.message",
+         "damage": damage("hp-damage", "user.atk * 5 - target.def * 2", 15, critical=True)},
+        {"id": SKILL_SONG, "name": "str:skill.song", "description": "str:skill.song.desc", "icon": ICON_SONG,
+         "mpCost": 5, "scope": "ally", "message": "str:skill.song.message",
+         "damage": damage("hp-recover", "user.mat * 3 + 15", 10)},
+        {"id": SKILL_SPIT, "name": "str:skill.spit", "scope": "enemy", "hitType": "physical", "successRate": 90,
+         "message": "str:skill.spit.message", "damage": damage("hp-damage", "user.atk * 3 - target.def")},
+        {"id": SKILL_PECK, "name": "str:skill.peck", "scope": "enemy", "hitType": "physical", "successRate": 95,
+         "message": "str:skill.peck.message",
+         "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True)},
+        {"id": SKILL_CAW, "name": "str:skill.caw", "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
+         "message": "str:skill.caw.message", "damage": damage("hp-damage", "user.mat * 2 + 10 - target.mdf")},
+    ])
+    enemies = records("rccfrg.enemies", "enemies", [
+        {"id": ENEMY_SLIME, "name": "str:enemy.slime", "image": "assets/enemies/slime.png",
+         "params": {"maxHp": 36, "maxMp": 0, "attack": 10, "defense": 6, "magicAttack": 4, "magicDefense": 4,
+                    "agility": 6, "luck": 4},
+         "exp": 15, "gold": 6, "drops": [{"item": ITEM_CARROT, "chance": 50}],
+         "actions": [{"skill": SKILL_ATTACK, "weight": 4}, {"skill": SKILL_SPIT, "weight": 1}]},
+        {"id": ENEMY_CROW, "name": "str:enemy.crow", "image": "assets/enemies/crow.png", "level": 5,
+         "params": {"maxHp": 320, "maxMp": 30, "attack": 30, "defense": 14, "magicAttack": 22, "magicDefense": 10,
+                    "agility": 20, "luck": 10},
+         "exp": 120, "gold": 50, "drops": [{"item": ITEM_PIE, "chance": 100}],
+         "actions": [{"skill": SKILL_PECK, "weight": 5}, {"skill": SKILL_CAW, "weight": 2}]},
+    ])
+    troops = records("rccfrg.troops", "troops", [
+        {"id": TROOP_SLIMES, "name": "str:troop.slimes",
+         "members": [{"enemy": ENEMY_SLIME, "x": 0.36}, {"enemy": ENEMY_SLIME, "x": 0.64}]},
+        {"id": TROOP_CROW, "name": "str:troop.crow", "members": [{"enemy": ENEMY_CROW, "x": 0.5}]},
+    ])
+    # Имена в формулах (решение 3 плана M4): ключ → характеристика бойца; редактор будет их переименовывать.
+    formula_params = [{"key": key, "stat": stat, "name": f"str:param.{stat}"} for key, stat in (
+        ("mhp", "maxHp"), ("mmp", "maxMp"), ("atk", "attack"), ("def", "defense"), ("mat", "magicAttack"),
+        ("mdf", "magicDefense"), ("agi", "agility"), ("luk", "luck"))]
+    formula_params += [{"key": "hp", "stat": "hp"}, {"key": "mp", "stat": "mp"}, {"key": "level", "stat": "level"}]
+
     system = {
         "format": "rccfrg.system", "version": 1,
         "party": [ACTOR_HERO], "gold": 0, "currency": "str:term.currency",
@@ -1337,6 +1639,8 @@ def make_database():
         "sounds": {kind: f"assets/audio/sounds/{kind}.ogg" for kind in ("buy", "use", "equip", "error")},
         "icons": {"image": "assets/system/icons.png", "size": ICON},
         "saveSlots": 8, "saveInMenu": True,
+        "battle": {"view": "front", "turnOrder": "d20", "attackSkill": SKILL_ATTACK, "criticalRate": 5,
+                   "background": "assets/battlebacks/meadow.png", "params": formula_params},
     }
     names = {
         "format": "rccfrg.names", "version": 1,
@@ -1344,7 +1648,8 @@ def make_database():
         "switches": {str(k): v for k, v in SWITCHES.items()},
     }
     return {"classes.json": classes, "actors.json": actors, "items.json": items,
-            "equipment.json": equipment, "system.json": system, "names.json": names}
+            "equipment.json": equipment, "skills.json": skills, "enemies.json": enemies, "troops.json": troops,
+            "system.json": system, "names.json": names}
 
 
 def write_map(path, data):
@@ -1476,6 +1781,29 @@ def main():
         path = portraits / f"{name}.png"
         make_portrait(palette, top, bottom).save(path, optimize=True)
         outputs.append(path)
+
+    for name, draw in (("slime", draw_slime_frame), ("crow", draw_crow_frame)):
+        path = characters / f"{name}.png"
+        make_sheet(draw).save(path, optimize=True)
+        outputs.append(path)
+        # Враги на карте «дышат» и стоя: idle — все четыре кадра по кругу.
+        meta = json.loads(hero_meta)
+        meta["clips"]["idle"] = {"frames": [0, 1, 2, 3], "frameTime": 12, "loop": True}
+        (characters / f"{name}.meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
+                                                      encoding="utf-8")
+        outputs.append(characters / f"{name}.meta.json")
+
+    enemies = SAMPLE / "assets" / "enemies"
+    enemies.mkdir(parents=True, exist_ok=True)
+    for name, make in (("slime", make_enemy_slime), ("crow", make_enemy_crow)):
+        path = enemies / f"{name}.png"
+        make().save(path, optimize=True)
+        outputs.append(path)
+    battlebacks = SAMPLE / "assets" / "battlebacks"
+    battlebacks.mkdir(parents=True, exist_ok=True)
+    back_path = battlebacks / "meadow.png"
+    make_battleback().save(back_path, optimize=True)
+    outputs.append(back_path)
 
     chest_path = characters / "chest.png"
     make_chest().save(chest_path, optimize=True)
