@@ -1,8 +1,9 @@
-// Главное меню и его страницы: предметы, снаряжение, статус, порядок партии.
+// Главное меню и его страницы: предметы, навыки, снаряжение, статус, порядок партии.
 
 #include "screen_base.hpp"
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/random.hpp>
 #include <rccfrg/input/input.hpp>
 
 #include <algorithm>
@@ -258,6 +259,234 @@ private:
     ListWindow m_items;
     std::vector<Entry> m_entries;
     bool m_inList = false;
+};
+
+// --- навыки ---
+
+// Разброс лечения в меню — от игрового времени (повторяемо в проверках по шагам).
+core::Random menuRandom(const ScreenScene& screen) {
+    return core::Random(static_cast<std::uint32_t>(screen.env().state.playFrames() * 2654435761u) ^ 0x5eedu);
+}
+
+// Применить навык; true — получилось (общие события эффектов — карте, меню закрывается).
+bool useSkillFromMenu(ScreenScene& screen, int userId, int skillId, int targetId) {
+    gameplay::Party party = screen.party();
+    core::Random random = menuRandom(screen);
+    std::vector<int> common;
+    if (!party.useSkill(userId, skillId, targetId, screen.env().formulas, random, &common)) {
+        screen.playError();
+        return false;
+    }
+    screen.playUse();
+    if (!common.empty() && screen.env().reservedCommonEvents != nullptr) {
+        auto& reserved = *screen.env().reservedCommonEvents;
+        reserved.insert(reserved.end(), common.begin(), common.end());
+        screen.close(); // общее событие идёт на карте
+    }
+    return true;
+}
+
+// Навык на одного союзника — выбор цели (как у предметов).
+class SkillTargetPage final : public Page {
+public:
+    SkillTargetPage(int userId, int skillId, bool touch) : m_userId(userId), m_skillId(skillId) {
+        m_actors.list().setTapToConfirm(true);
+        if (touch) {
+            m_actors.list().hideCursor();
+        }
+    }
+
+    [[nodiscard]] bool overlay() const override { return true; }
+
+    void update(ScreenScene& screen) override {
+        layout(screen);
+        const ListResult result = m_actors.update(screen, true);
+        if (result.event == ListEvent::Ok) {
+            if (useSkillFromMenu(screen, m_userId, m_skillId, partyActor(screen, m_actors.index())) &&
+                !screen.party().canUseSkill(m_userId, m_skillId)) {
+                screen.popPage(); // MP кончились
+            }
+        } else if (result.event == ListEvent::Cancel) {
+            screen.playCancel();
+            screen.popPage();
+        }
+    }
+
+    void draw(const UiPainter& painter, ScreenScene& screen) override {
+        layout(screen);
+        screen.drawBacking(painter, m_actors.rect());
+        const data::SkillDef* skill = screen.db().skill(m_skillId);
+        const gameplay::Party party = screen.party();
+        m_actors.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const int actorId = partyActor(screen, index);
+            // Тому, кому навык ничего не даст, — тускло.
+            const bool useful = skill != nullptr && party.skillHasEffect(m_userId, *skill, actorId);
+            const UiPainter dim(painter.renderer(), screen.ui(), painter.area(), painter.opacity() * (useful ? 1.0f : 0.45f));
+            screen.drawActor(dim, actorId, rect, true);
+        });
+    }
+
+private:
+    void layout(const ScreenScene& screen) {
+        const float width = std::min(480.0f, screen.width() - kMargin * 2.0f);
+        const float top = kMargin + screen.windowHeight(2, 30.0f) + kGap;
+        m_actors.layout(screen, {screen.width() - kMargin - width, top, width, screen.height() - top - kMargin},
+                        static_cast<int>(screen.env().state.party().size()), 112.0f);
+    }
+
+    int m_userId;
+    int m_skillId;
+    ListWindow m_actors;
+};
+
+// Навыки персонажа: справка, кто (тап по стрелкам или PageUp/PageDown — другой персонаж), список
+// с ценой MP. Навыки «только в бою» и те, на которые не хватает MP, — серые.
+class SkillPage final : public Page {
+public:
+    explicit SkillPage(int position) : m_position(position) { m_skills.list().setTapToConfirm(true); }
+
+    void update(ScreenScene& screen) override {
+        const int actorId = partyActor(screen, m_position);
+        if (actorId == 0) {
+            screen.popPage();
+            return;
+        }
+        rebuild(screen);
+        layout(screen);
+        if (actorId != m_logged) {
+            m_logged = actorId;
+            RCCFRG_LOG_INFO("ui", "Навыки: %s", screen.actorName(actorId).c_str());
+        }
+        // Другой персонаж: стрелки в окне персонажа или PageUp/PageDown.
+        const bool several = screen.env().state.party().size() > 1;
+        const bool previous = several && screen.tapped(arrowRect(false));
+        const bool next = several && screen.tapped(arrowRect(true));
+        if (previous || next) {
+            switchActor(screen, next ? 1 : -1);
+            return;
+        }
+        const ListResult result = m_skills.update(screen, true);
+        if (result.event == ListEvent::PageDown || result.event == ListEvent::PageUp) {
+            if (several) {
+                switchActor(screen, result.event == ListEvent::PageDown ? 1 : -1);
+            }
+        } else if (result.event == ListEvent::Ok && m_skills.index() >= 0 &&
+                   static_cast<std::size_t>(m_skills.index()) < m_ids.size()) {
+            use(screen, actorId, m_ids[static_cast<std::size_t>(m_skills.index())], result.touch);
+        } else if (result.event == ListEvent::Cancel) {
+            screen.playCancel();
+            screen.popPage();
+        }
+    }
+
+    void draw(const UiPainter& painter, ScreenScene& screen) override {
+        rebuild(screen);
+        layout(screen);
+        const int actorId = partyActor(screen, m_position);
+        const gameplay::Party party = screen.party();
+        std::string help;
+        if (m_skills.index() >= 0 && static_cast<std::size_t>(m_skills.index()) < m_ids.size()) {
+            if (const data::SkillDef* skill = screen.db().skill(m_ids[static_cast<std::size_t>(m_skills.index())])) {
+                help = screen.text(skill->description);
+            }
+        }
+        screen.drawHelp(painter, m_help, help);
+
+        // Персонаж; по бокам — стрелки к другим.
+        screen.drawBacking(painter, m_actor);
+        const RectF actorRect = painter.toPixels(m_actor);
+        painter.frame(actorRect);
+        const float arrow = kArrowWidth;
+        const bool several = screen.env().state.party().size() > 1;
+        const RectF inner{m_actor.x + (several ? arrow : 12.0f), m_actor.y + 4.0f,
+                          m_actor.width - (several ? arrow * 2.0f : 24.0f), m_actor.height - 8.0f};
+        screen.drawActor(painter, actorId, painter.toPixels(inner), true);
+        if (several) {
+            const Color accent = screen.ui().color("accent", colors::kAccent);
+            painter.textIn("←", painter.toPixels(arrowRect(false)), kFont, accent, render::TextAlign::Center);
+            painter.textIn("→", painter.toPixels(arrowRect(true)), kFont, accent, render::TextAlign::Center);
+        }
+
+        const Color text = screen.ui().color("text", colors::kText);
+        if (m_ids.empty()) {
+            const RectF list = painter.toPixels(m_skills.rect());
+            painter.frame(list);
+            painter.textIn(screen.term("menu.noSkills", "Навыков пока нет."), list, kFont, colors::kDisabled,
+                           render::TextAlign::Center);
+            return;
+        }
+        m_skills.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const data::SkillDef* skill = screen.db().skill(m_ids[static_cast<std::size_t>(index)]);
+            if (skill == nullptr) {
+                return;
+            }
+            const bool enabled = party.canUseSkill(actorId, skill->id);
+            screen.drawItemName(painter, {screen.text(skill->name), {}, skill->icon, 0, true}, rect, enabled);
+            if (skill->mpCost > 0) {
+                painter.textIn(std::to_string(skill->mpCost) + " MP",
+                               {rect.x, rect.y, rect.width - painter.px(10.0f), rect.height}, kSmallFont,
+                               enabled ? text : colors::kDisabled, render::TextAlign::Right);
+            }
+        });
+    }
+
+private:
+    static constexpr float kArrowWidth = 56.0f;
+
+    void rebuild(const ScreenScene& screen) {
+        const gameplay::ActorState* actor = screen.env().state.actor(partyActor(screen, m_position));
+        m_ids = actor != nullptr ? actor->skills : std::vector<int>{};
+    }
+
+    void switchActor(ScreenScene& screen, int delta) {
+        const int next = cyclePosition(screen, m_position, delta);
+        if (next == m_position) {
+            return;
+        }
+        m_position = next;
+        m_skills.setIndex(0);
+        m_skills.list().setTopRow(0);
+        screen.playCursor();
+    }
+
+    void use(ScreenScene& screen, int actorId, int skillId, bool touch) {
+        const data::SkillDef* skill = screen.db().skill(skillId);
+        if (skill == nullptr || !screen.party().canUseSkill(actorId, skillId)) {
+            screen.playError();
+            return;
+        }
+        if (skill->scope == data::SkillScope::Ally) {
+            screen.playOk();
+            screen.pushPage(std::make_unique<SkillTargetPage>(actorId, skillId, touch));
+            return;
+        }
+        (void)useSkillFromMenu(screen, actorId, skillId, data::kWholeParty);
+    }
+
+    [[nodiscard]] RectF arrowRect(bool next) const {
+        return {next ? m_actor.x + m_actor.width - kArrowWidth : m_actor.x, m_actor.y, kArrowWidth, m_actor.height};
+    }
+
+    void layout(const ScreenScene& screen) {
+        const float width = screen.width() - kMargin * 2.0f;
+        m_help = {kMargin, kMargin, width, screen.windowHeight(2, 30.0f)};
+        const float actorTop = m_help.y + m_help.height + kGap;
+        const float actorWidth = std::min(width, 560.0f);
+        m_actor = {kMargin, actorTop, actorWidth, 120.0f};
+        const float listTop = actorTop + m_actor.height + kGap;
+        const int columns = screen.width() >= 900.0f ? 2 : 1;
+        const int index = m_skills.index();
+        m_skills.layout(screen, {kMargin, listTop, width, screen.height() - listTop - kMargin},
+                        static_cast<int>(m_ids.size()), kRow, columns);
+        m_skills.setIndex(std::clamp(index, 0, std::max(0, static_cast<int>(m_ids.size()) - 1)));
+    }
+
+    int m_position;
+    int m_logged = 0;
+    RectF m_help;
+    RectF m_actor;
+    ListWindow m_skills;
+    std::vector<int> m_ids;
 };
 
 // --- снаряжение ---
@@ -565,7 +794,7 @@ private:
 
 // --- главное меню ---
 
-enum class Command { Items, Equip, Status, Formation, Save, Options, ToTitle };
+enum class Command { Items, Skills, Equip, Status, Formation, Save, Options, ToTitle };
 
 class MainPage final : public Page {
 public:
@@ -586,6 +815,10 @@ public:
         if (result.event == ListEvent::Ok && m_party.index() >= 0) {
             const int position = m_party.index();
             switch (m_pending) {
+            case Command::Skills:
+                screen.playOk();
+                screen.pushPage(std::make_unique<SkillPage>(position));
+                break;
             case Command::Equip:
                 screen.playOk();
                 screen.pushPage(std::make_unique<EquipPage>(position));
@@ -648,6 +881,8 @@ private:
         switch (command) {
         case Command::Items:
             return screen.term("menu.items", "Предметы");
+        case Command::Skills:
+            return screen.term("menu.skills", "Навыки");
         case Command::Equip:
             return screen.term("menu.equip", "Снаряжение");
         case Command::Status:
@@ -670,6 +905,7 @@ private:
             screen.playOk();
             screen.pushPage(std::make_unique<ItemPage>());
             return;
+        case Command::Skills:
         case Command::Equip:
         case Command::Status:
         case Command::Formation:
@@ -718,7 +954,7 @@ private:
     // Команды меню: «Сохранить» — если проект разрешает сохраняться из меню; настройки и титул —
     // если плеер их поддерживает.
     void buildCommands(const ScreenScene& screen) {
-        m_list = {Command::Items, Command::Equip, Command::Status, Command::Formation};
+        m_list = {Command::Items, Command::Skills, Command::Equip, Command::Status, Command::Formation};
         if (screen.env().flow != nullptr) {
             if (screen.db().system.saveInMenu) {
                 m_list.push_back(Command::Save);
