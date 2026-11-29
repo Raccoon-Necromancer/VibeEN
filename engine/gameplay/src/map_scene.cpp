@@ -345,7 +345,9 @@ void MapScene::drawUi(render::Renderer& renderer, double alpha) {
     if (!m_covered) {
         drawMapBanner(renderer);
     }
-    if (m_context.messageView != nullptr) {
+    // Под меню и магазином окно сообщений не рисуется: карта стоит, и закрывающееся окно
+    // замерло бы на экране.
+    if (m_context.messageView != nullptr && !m_covered) {
         m_context.messageView->draw(renderer, m_messages, alpha);
     }
     if (m_context.showDebug) {

@@ -332,7 +332,15 @@ public:
         const float row = std::floor((params.height - padY * 2.0f) / 9.0f);
         RectF line{params.x + padX, params.y + padY, params.width - padX * 2.0f, row};
         painter.textIn(screen.actorName(actorId), line, kFont, accent);
-        if (screen.env().state.party().size() > 1) {
+        if (m_inItems) {
+            // Выбирается вещь: какой слот.
+            const auto& slots = screen.db().system.equipSlots;
+            const int slot = clampIndex(m_slots.index(), slots.size());
+            if (!slots.empty()) {
+                painter.textIn(screen.text(slots[static_cast<std::size_t>(slot)].name), line, kSmallFont, muted,
+                               render::TextAlign::Right);
+            }
+        } else if (screen.env().state.party().size() > 1) {
             painter.textIn("← →", line, kSmallFont, muted, render::TextAlign::Right);
         }
         const data::ParamArray now = party.params(*actor);
