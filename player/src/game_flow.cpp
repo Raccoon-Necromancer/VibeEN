@@ -97,6 +97,7 @@ bool PlayerFlow::loadGame(int slot) {
     const gameplay::GameSnapshot& snapshot = loaded.value->snapshot;
     const gameplay::GameState previous = m_deps.state;
     m_deps.state = snapshot.state;
+    gameplay::Party(m_deps.state, m_deps.game.database).restoreSkills();
     m_deps.scripts.loadData(snapshot.pluginData);
     gameplay::MapScene::Start start{snapshot.mapId, snapshot.x, snapshot.y, snapshot.direction};
     start.restore = &snapshot;

@@ -342,13 +342,43 @@ struct BattleCommand {
     CommandList lose;
 };
 
+// Кому адресована команда «HP» или «состояние»: персонаж (ID или вся партия) или враг текущего
+// боя (номер в группе с 0 или все враги — kAllEnemies).
+inline constexpr int kAllEnemies = -1;
+struct BattlerTarget {
+    bool enemy = false;
+    int id = kWholeParty; // персонаж: ID или kWholeParty; враг: номер или kAllEnemies
+};
+
+// { "cmd": "change-hp", "actor": 1 | "party", "op": "-", "amount": 20, "canKnockOut": false }
+// { "cmd": "change-hp", "enemy": 0 | "all", "op": "-", "amount": 50 } — только в бою.
+// Без "canKnockOut" урон оставляет хотя бы 1 HP; с ним персонаж может стать «Без сил».
+struct ChangeHpCommand {
+    BattlerTarget target;
+    int delta = 0;
+    bool canKnockOut = false;
+};
+
+// { "cmd": "change-state", "actor": "party", "op": "add" | "remove", "state": 2 }
+// { "cmd": "change-state", "enemy": "all", "op": "add", "state": 3 } — враги — только в бою.
+struct ChangeStateCommand {
+    BattlerTarget target;
+    bool add = true;
+    int state = 0;
+};
+
+// { "cmd": "enemy-escape", "enemy": 0 | "all" } — враг сбегает из боя (вне боя — ничего).
+struct EnemyEscapeCommand {
+    int enemy = kAllEnemies;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
                  BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand,
-                 BattleCommand>
+                 BattleCommand, ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand>
         body;
 };
 

@@ -410,3 +410,288 @@ TEST_CASE("Группы нет — бой сразу кончается") {
     CHECK(manager.phase() == BattleManager::Phase::Victory);
     CHECK(manager.rewards().exp == 0);
 }
+
+namespace {
+
+// База M4b поверх тестовой: состояния, стихия «природа», навыки с эффектами, жук, «живая роса»,
+// группы с боевыми событиями.
+struct StatesFixture {
+    data::Database db = [] {
+        data::Database base = testDatabase();
+        base.states = value(data::parseStates(bytes(R"({ "format": "rccfrg.states", "version": 1, "states": [
+          { "id": 1, "name": "Без сил", "restriction": "cannot-act" },
+          { "id": 2, "name": "Яд", "slip": { "hp": -10 }, "turns": { "min": 3 } },
+          { "id": 3, "name": "Сон", "restriction": "cannot-act", "removeByDamage": 100, "turns": { "min": 5 },
+            "removeAtBattleEnd": true },
+          { "id": 4, "name": "Бодрость", "turns": { "min": 2 }, "removeAtBattleEnd": true,
+            "traits": [ { "type": "initiative", "value": 30 } ] },
+          { "id": 5, "name": "Растерянность", "restriction": "attack-ally", "turns": { "min": 1 } },
+          { "id": 6, "name": "Ловкость", "traits": [ { "type": "evasion", "value": 100 } ] } ] })"),
+                                              "states.json"));
+        base.system.battle.knockoutState = 1;
+        base.skills[0].hitType = data::HitType::Physical; // атака — физическая: есть уклонение
+        base.system.elements = {{"nature", "Природа"}};
+        auto skills = value(data::parseSkills(bytes(R"({ "format": "rccfrg.skills", "version": 1, "skills": [
+          { "id": 5, "name": "Яд", "effects": [ { "type": "add-state", "state": 2 } ] },
+          { "id": 6, "name": "Колыбельная", "scope": "all-enemies", "effects": [ { "type": "add-state", "state": 3 } ] },
+          { "id": 7, "name": "Шипы", "damage": { "type": "hp-damage", "formula": "fixed10", "variance": 0, "element": "nature" } },
+          { "id": 8, "name": "Бодрость", "scope": "user", "effects": [ { "type": "add-state", "state": 4 } ] },
+          { "id": 9, "name": "Сила", "scope": "user", "effects": [ { "type": "buff", "param": "attack", "turns": 2 } ] } ] })"),
+                                              "skills.json"));
+        base.skills.insert(base.skills.end(), skills.begin(), skills.end());
+        base.actors[0].skills = {5, 6, 7, 8, 9};
+        auto items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+          { "id": 3, "name": "Живая роса", "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] } ] })"),
+                                             "items.json"));
+        base.items.insert(base.items.end(), items.begin(), items.end());
+        auto enemies = value(data::parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
+          { "id": 4, "name": "Жук", "params": { "maxHp": 500, "maxMp": 0, "attack": 0, "defense": 0, "magicAttack": 0,
+            "magicDefense": 0, "agility": 1, "luck": 0 }, "exp": 40,
+            "traits": [ { "type": "element-rate", "element": "nature", "percent": 200 } ] },
+          { "id": 5, "name": "Тень", "params": { "maxHp": 500, "maxMp": 0, "attack": 0, "defense": 0, "magicAttack": 0,
+            "magicDefense": 0, "agility": 1, "luck": 0 }, "exp": 7,
+            "traits": [ { "type": "evasion", "value": 100 } ] } ] })"),
+                                                 "enemies.json"));
+        base.enemies.insert(base.enemies.end(), enemies.begin(), enemies.end());
+        auto troops = value(data::parseTroops(bytes(R"({ "format": "rccfrg.troops", "version": 1, "troops": [
+          { "id": 10, "members": [ { "enemy": 4 } ] },
+          { "id": 11, "members": [ { "enemy": 5 } ] },
+          { "id": 12, "members": [ { "enemy": 4 }, { "enemy": 5 } ], "pages": [
+            { "conditions": { "turn": { "a": 0 } }, "commands": [ { "cmd": "text", "text": "Жжж!" } ] },
+            { "conditions": { "enemyHp": { "enemy": 1, "max": 99 } }, "span": "moment",
+              "commands": [ { "cmd": "enemy-escape", "enemy": 1 } ] } ] } ] })"),
+                                               "troops.json", &base));
+        base.troops.insert(base.troops.end(), troops.begin(), troops.end());
+        REQUIRE(data::validateDatabase(base).empty());
+        return base;
+    }();
+    GameState state;
+    FakeFormulas formulas;
+
+    StatesFixture() {
+        Party(state, db).setupNewGame();
+        state.actor(1)->mp = 999;
+        state.actor(2)->mp = 999;
+    }
+
+    BattleManager make(int troop, std::uint32_t seed = 1) {
+        return BattleManager(state, db, &formulas, {troop, true, false, seed});
+    }
+};
+
+// Дойти до хода Енота (остальные бойцы партии защищаются). false — бой кончился раньше.
+bool untilHero(BattleManager& manager) {
+    for (int i = 0; i < 200 && !manager.finished(); ++i) {
+        if (manager.eventRunning()) {
+            manager.messages().answer(-1);
+            manager.updateEvent();
+            continue;
+        }
+        if (manager.phase() == BattleManager::Phase::Input) {
+            if (manager.current()->index == 0) {
+                return true;
+            }
+            REQUIRE(manager.act(makeAction(ActionKind::Guard)));
+        } else {
+            manager.step();
+        }
+    }
+    return false;
+}
+
+int count(const std::vector<Event>& events, EventKind kind) {
+    return static_cast<int>(std::count_if(events.begin(), events.end(), [kind](const Event& e) { return e.kind == kind; }));
+}
+
+} // namespace
+
+TEST_CASE("Состояния в бою: яд каждый ход, сон пропускает ход и снимается уроном") {
+    StatesFixture f;
+    BattleManager manager = f.make(10, 4);
+    manager.start();
+    const BattlerRef beetle{Side::Enemies, 0};
+    REQUIRE(untilHero(manager));
+    (void)manager.takeEvents();
+    REQUIRE(manager.act(makeAction(ActionKind::Skill, 5, beetle)));
+    CHECK(manager.battler(beetle).hasState(2));
+    std::vector<Event> events = manager.takeEvents();
+    CHECK(count(events, EventKind::StateAdded) == 1);
+    CHECK(manager.describe(events.back()) == "Жук: Яд!");
+
+    // Ход жука: в конце — 10 % от 500.
+    REQUIRE(untilHero(manager));
+    events = manager.takeEvents();
+    const auto slip = std::find_if(events.begin(), events.end(), [](const Event& e) {
+        return e.kind == EventKind::Damage && e.target && e.target->side == Side::Enemies;
+    });
+    REQUIRE(slip != events.end());
+    CHECK(slip->value == 50);
+    CHECK(manager.battler(beetle).hp == 450);
+
+    // Колыбельная — жук спит и пропускает ход.
+    REQUIRE(manager.act(makeAction(ActionKind::Skill, 6)));
+    CHECK(manager.battler(beetle).hasState(3));
+    REQUIRE(untilHero(manager));
+    events = manager.takeEvents();
+    CHECK(count(events, EventKind::StatePersist) == 1);
+    CHECK(manager.battler(beetle).hasState(3));
+    // Удар будит (снятие от урона 100 %).
+    REQUIRE(manager.act(makeAction(ActionKind::Attack, 0, beetle)));
+    CHECK_FALSE(manager.battler(beetle).hasState(3));
+    events = manager.takeEvents();
+    CHECK(count(events, EventKind::StateRemoved) == 1);
+}
+
+TEST_CASE("«Без сил» в бою: выбывший не ходит, «живая роса» поднимает") {
+    StatesFixture f;
+    Party(f.state, f.db).changeHp(2, -1000, true);
+    REQUIRE(f.state.actor(2)->hasState(1));
+    f.state.setItemCount(data::ItemKind::Item, 3, 1);
+    BattleManager manager = f.make(10, 2);
+    manager.start();
+    REQUIRE(untilHero(manager));
+    const BattlerRef hero{Side::Party, 0};
+    const BattlerRef kit{Side::Party, 1};
+    CHECK_FALSE(manager.battler(kit).alive());
+    CHECK(manager.targets(hero, false).size() == 1);
+    REQUIRE(manager.targets(hero, false, true) == std::vector<BattlerRef>{kit});
+    CHECK(manager.revives(f.db.item(3)->effects));
+    REQUIRE(manager.act(makeAction(ActionKind::Item, 3, kit)));
+    CHECK(manager.battler(kit).alive());
+    CHECK_FALSE(f.state.actor(2)->hasState(1));
+    CHECK(f.state.actor(2)->hp == 1 + manager.battler(kit).maxHp() / 2);
+}
+
+TEST_CASE("Стихии, уклонение, усиления") {
+    SUBCASE("урон по стихии ×200 %") {
+        StatesFixture f;
+        BattleManager manager = f.make(10, 5);
+        manager.start();
+        REQUIRE(untilHero(manager));
+        REQUIRE(manager.act(makeAction(ActionKind::Skill, 7, BattlerRef{Side::Enemies, 0})));
+        CHECK(manager.battler({Side::Enemies, 0}).hp == 500 - 20);
+    }
+    SUBCASE("уклонение 100 % — физический удар не проходит") {
+        StatesFixture f;
+        BattleManager manager = f.make(11, 5);
+        manager.start();
+        REQUIRE(untilHero(manager));
+        (void)manager.takeEvents();
+        REQUIRE(manager.act(makeAction(ActionKind::Attack, 0, BattlerRef{Side::Enemies, 0})));
+        const std::vector<Event> events = manager.takeEvents();
+        CHECK((count(events, EventKind::Evade) + count(events, EventKind::Miss)) == 1);
+        CHECK(manager.battler({Side::Enemies, 0}).hp == 500);
+    }
+    SUBCASE("усиление атаки +25 % на 2 хода") {
+        StatesFixture f;
+        BattleManager manager = f.make(10, 6);
+        manager.start();
+        REQUIRE(untilHero(manager));
+        const BattlerRef hero{Side::Party, 0};
+        const int attack = manager.battler(hero).param(data::Param::Attack);
+        REQUIRE(manager.act(makeAction(ActionKind::Skill, 9)));
+        // Ход «Силы» сам считается: 2 хода — этот и следующий.
+        CHECK(manager.battler(hero).param(data::Param::Attack) == attack * 5 / 4);
+        REQUIRE(untilHero(manager));
+        REQUIRE(manager.act(makeAction(ActionKind::Guard)));
+        const std::vector<Event> events = manager.takeEvents();
+        CHECK(count(events, EventKind::BuffEnded) == 1);
+        CHECK(manager.battler(hero).param(data::Param::Attack) == attack);
+    }
+}
+
+TEST_CASE("Инициатива: состояние меняет место со следующего раунда, снятие — не меняет") {
+    // Ищем зерно, где Енот ходит не первым.
+    for (std::uint32_t seed = 1; seed < 100; ++seed) {
+        StatesFixture f;
+        BattleManager manager = f.make(10, seed);
+        manager.start();
+        if (manager.order().front() == BattlerRef{Side::Party, 0}) {
+            continue;
+        }
+        REQUIRE(untilHero(manager));
+        REQUIRE(manager.act(makeAction(ActionKind::Skill, 8)));
+        const BattlerRef hero{Side::Party, 0};
+        CHECK(manager.battler(hero).initiativeBonus == 30);
+        const int round = manager.round();
+        REQUIRE(untilHero(manager));
+        CHECK(manager.round() == round + 1);
+        CHECK(manager.order().front() == hero);
+        // «Бодрость» проходит (2 хода), а место в очереди остаётся.
+        for (int i = 0; i < 4; ++i) {
+            REQUIRE(manager.act(makeAction(ActionKind::Guard)));
+            REQUIRE(untilHero(manager));
+        }
+        CHECK_FALSE(manager.battler(hero).hasState(4));
+        CHECK(manager.battler(hero).initiativeBonus == 30);
+        CHECK(manager.order().front() == hero);
+        return;
+    }
+    FAIL("не нашлось зерна, где Енот ходит не первым");
+}
+
+TEST_CASE("«Атакует союзника»: растерянный бьёт своих") {
+    StatesFixture f;
+    REQUIRE(Party(f.state, f.db).addState(2, 5));
+    BattleManager manager = f.make(10, 3);
+    manager.start();
+    const int heroHp = f.state.actor(1)->hp;
+    for (int i = 0; i < 50 && !manager.finished(); ++i) {
+        if (manager.phase() == BattleManager::Phase::Input) {
+            REQUIRE(manager.current()->index == 0); // Енотёнок команд не ждёт
+            REQUIRE(manager.act(makeAction(ActionKind::Guard)));
+        } else {
+            manager.step();
+        }
+        if (!f.state.actor(2)->hasState(5)) {
+            break;
+        }
+    }
+    // Растерянный Енотёнок ударил Енота (атака 20 × 4 − защита 10 × 2 = 60, Енот защищался — 30 или 60).
+    const int lost = heroHp - f.state.actor(1)->hp;
+    CHECK((lost == 60 || lost == 30));
+}
+
+TEST_CASE("Боевые события группы: сообщение в начале боя, побег врага по HP") {
+    StatesFixture f;
+    BattleManager manager = f.make(12, 7);
+    manager.start();
+    // Страница «ход 0»: окно сообщений, бой ждёт.
+    REQUIRE(manager.eventRunning());
+    REQUIRE(manager.messages().isOpen());
+    CHECK(manager.messages().request().text == "Жжж!");
+    manager.step();
+    CHECK(manager.phase() == BattleManager::Phase::Turn);
+    manager.messages().answer(-1);
+    manager.updateEvent();
+    CHECK_FALSE(manager.eventRunning());
+
+    // Удар по Тени (уклоняется всегда) — не попал; «Шипы» (стихия) по ней — урон, HP ≤ 99 % → она сбегает.
+    REQUIRE(untilHero(manager));
+    REQUIRE(manager.act(makeAction(ActionKind::Skill, 7, BattlerRef{Side::Enemies, 1})));
+    std::vector<Event> events = manager.takeEvents();
+    CHECK(count(events, EventKind::EnemyEscape) == 1);
+    CHECK(manager.battler({Side::Enemies, 1}).escaped);
+    CHECK_FALSE(manager.battler({Side::Enemies, 1}).alive());
+    // Добить жука — победа, опыт только за жука.
+    run(manager, [](const BattleManager& m) {
+        return makeAction(ActionKind::Skill, 7, m.targets(*m.current(), true).front());
+    }, 2000);
+    REQUIRE(manager.phase() == BattleManager::Phase::Victory);
+    CHECK(manager.rewards().exp == 40);
+}
+
+TEST_CASE("Состояния «до конца боя» снимаются после победы, яд остаётся") {
+    StatesFixture f;
+    REQUIRE(Party(f.state, f.db).addState(1, 2));
+    BattleManager manager = f.make(1, 9);
+    manager.start();
+    REQUIRE(untilHero(manager));
+    REQUIRE(manager.act(makeAction(ActionKind::Skill, 8)));
+    CHECK(f.state.actor(1)->hasState(4));
+    run(manager, attackFirst);
+    REQUIRE(manager.phase() == BattleManager::Phase::Victory);
+    CHECK_FALSE(f.state.actor(1)->hasState(4));
+    CHECK(f.state.actor(1)->hasState(2));
+    CHECK(f.state.actor(1)->states.front().turns == 0); // ходы бросятся в следующем бою
+}

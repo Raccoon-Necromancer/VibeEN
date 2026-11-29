@@ -341,6 +341,33 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::SaveAccessCommand>) {
                 m_state.setSaveEnabled(cmd.enabled);
                 return true;
+            } else if constexpr (std::is_same_v<T, data::ChangeHpCommand>) {
+                if (m_host != nullptr && m_host->changeHp(cmd)) {
+                    return true;
+                }
+                if (cmd.target.enemy) {
+                    RCCFRG_LOG_WARN("event", "Событие %d: change-hp для врага вне боя пропущена", m_eventId);
+                } else {
+                    Party(m_state, m_database).changeHp(cmd.target.id, cmd.delta, cmd.canKnockOut);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ChangeStateCommand>) {
+                if (m_host != nullptr && m_host->changeState(cmd)) {
+                    return true;
+                }
+                if (cmd.target.enemy) {
+                    RCCFRG_LOG_WARN("event", "Событие %d: change-state для врага вне боя пропущена", m_eventId);
+                } else if (cmd.add) {
+                    Party(m_state, m_database).addState(cmd.target.id, cmd.state);
+                } else {
+                    Party(m_state, m_database).removeState(cmd.target.id, cmd.state);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::EnemyEscapeCommand>) {
+                if (m_host == nullptr || !m_host->enemyEscape(cmd)) {
+                    RCCFRG_LOG_WARN("event", "Событие %d: enemy-escape вне боя пропущена", m_eventId);
+                }
+                return true;
             } else {
                 static_assert(std::is_same_v<T, data::BattleCommand>);
                 if (m_host != nullptr && m_host->openBattle(cmd)) {

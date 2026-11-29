@@ -31,7 +31,11 @@ GameSnapshot sampleSnapshot() {
     hero.hp = 77;
     hero.mp = 5;
     hero.equipment = {{"body", 3}, {"weapon", 1}};
+    hero.states = {{2, 3, 17}, {5, 0, 0}};
+    hero.skills = {2, 4};
+    hero.growth[static_cast<std::size_t>(data::Param::MaxHp)] = 10;
     state.setActor(hero);
+    state.setBattleCount(6);
     ActorState kit;
     kit.id = 2;
     kit.hp = 80;
@@ -85,6 +89,10 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     CHECK_FALSE(state.saveEnabled());
     CHECK(state.playFrames() == 60u * 3725u);
     CHECK(state.steps() == 4242u);
+    CHECK(state.battleCount() == 6);
+    CHECK(state.actor(1)->states == std::vector<StateInstance>{{2, 3, 17}, {5, 0, 0}});
+    CHECK(state.actor(1)->skills == std::vector<int>{2, 4});
+    CHECK(state.actor(1)->growth[0] == 10);
     CHECK(back.mapId == "house");
     CHECK(back.x == 5);
     CHECK(back.y == 7);

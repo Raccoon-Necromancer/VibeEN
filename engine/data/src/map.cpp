@@ -4,6 +4,8 @@
 #include "event_reader.hpp"
 #include "json_reader.hpp"
 
+#include <rccfrg/data/database.hpp>
+
 #include <unordered_set>
 
 namespace rccfrg::data {
@@ -66,7 +68,35 @@ MapEventDef parseEvent(const Json& object, const std::string& path, int width, i
     return event;
 }
 
+EncounterDef parseEncounter(const Json& object, const std::string& path, const Database* database) {
+    requireObject(object, path);
+    EncounterDef encounter;
+    const std::string troopPath = child(path, "troop");
+    encounter.troop = asIntInRange(field(object, "troop", path), troopPath, 1, 9999);
+    if (database != nullptr && database->troop(encounter.troop) == nullptr) {
+        fail(troopPath, "группы врагов " + std::to_string(encounter.troop) + " нет в data/database/troops.json");
+    }
+    if (const Json* weight = optionalField(object, "weight")) {
+        encounter.weight = asIntInRange(*weight, child(path, "weight"), 1, 1000);
+    }
+    if (const Json* regions = optionalField(object, "regions")) {
+        const std::string regionsPath = child(path, "regions");
+        requireArray(*regions, regionsPath);
+        for (std::size_t i = 0; i < regions->size(); ++i) {
+            encounter.regions.push_back(asIntInRange((*regions)[i], element(regionsPath, i), 1, 255));
+        }
+    }
+    return encounter;
+}
+
 } // namespace
+
+int MapDef::regionAt(int x, int y) const noexcept {
+    if (regions.empty() || !contains(x, y)) {
+        return 0;
+    }
+    return regions[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)];
+}
 
 int MapDef::tileAt(std::size_t layer, int x, int y) const noexcept {
     if (layer >= layers.size() || !contains(x, y)) {
@@ -101,6 +131,29 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                 fail(child(path, "name"), "слой \"" + layer.name + "\" уже есть");
             }
             map.layers.push_back(std::move(layer));
+        }
+
+        if (const Json* regions = optionalField(document, "regions")) {
+            requireArray(*regions, "regions");
+            const auto expected = static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height);
+            if (regions->size() != expected) {
+                fail("regions", "ожидалось " + std::to_string(expected) + " чисел (ширина × высота), а в файле " +
+                                    std::to_string(regions->size()));
+            }
+            map.regions.reserve(expected);
+            for (std::size_t i = 0; i < regions->size(); ++i) {
+                map.regions.push_back(static_cast<std::uint8_t>(asIntInRange((*regions)[i], element("regions", i), 0, 255)));
+            }
+        }
+        if (const Json* encounters = optionalField(document, "encounters")) {
+            requireObject(*encounters, "encounters");
+            if (const Json* steps = optionalField(*encounters, "steps")) {
+                map.encounterSteps = asIntInRange(*steps, "encounters.steps", 1, 9999);
+            }
+            const Json& troops = requireArray(field(*encounters, "troops", "encounters"), "encounters.troops");
+            for (std::size_t i = 0; i < troops.size(); ++i) {
+                map.encounters.push_back(parseEncounter(troops[i], element("encounters.troops", i), database));
+            }
         }
 
         if (const Json* events = optionalField(document, "events")) {

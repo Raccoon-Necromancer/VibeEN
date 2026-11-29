@@ -48,6 +48,18 @@ inline constexpr int kMapFormatVersion = 2;
 //                                "commands": [ { "cmd": "text", "text": "str:villager.hello" } ] } ] } ] }
 //
 // Слои перечислены снизу вверх.
+//
+// Случайные встречи (решение 4 M4b): "regions" — слой регионов, номер 0–255 в каждой клетке (0 — без
+// региона; не рисуется), и
+//   "encounters": { "steps": 30, "troops": [ { "troop": 3, "weight": 10, "regions": [1] } ] }
+// — группы врагов с весами; без "regions" группа встречается на всей карте. "steps" — среднее число
+// шагов до встречи (шаги считаются только там, где встреча возможна).
+struct EncounterDef {
+    int troop = 0;
+    int weight = 10;
+    std::vector<int> regions;
+};
+
 struct MapDef {
     std::string id;
     std::string name;
@@ -58,9 +70,14 @@ struct MapDef {
     std::string music;
     std::vector<TileLayerDef> layers;
     std::vector<MapEventDef> events;
+    std::vector<std::uint8_t> regions; // пусто — регионов нет
+    int encounterSteps = 30;
+    std::vector<EncounterDef> encounters;
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
     [[nodiscard]] int tileAt(std::size_t layer, int x, int y) const noexcept;
+    // Номер региона клетки (0 — нет).
+    [[nodiscard]] int regionAt(int x, int y) const noexcept;
 };
 
 // database — для имён переменных и проверки ссылок в командах событий (см. event.hpp).

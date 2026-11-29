@@ -114,8 +114,10 @@ int intRange(const Json& object, std::string_view key, const std::string& path, 
     return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
 }
 
+} // namespace
+
 // Переключатель или переменная: числовой ID или имя из names.json.
-int switchId(const Json& value, const std::string& path, const Database* database) {
+int parseSwitchId(const Json& value, const std::string& path, const Database* database) {
     if (value.is_string()) {
         const std::string name = asNonEmptyString(value, path);
         if (database == nullptr) {
@@ -127,6 +129,12 @@ int switchId(const Json& value, const std::string& path, const Database* databas
         fail(path, "переключателя с именем \"" + name + "\" нет в data/database/names.json");
     }
     return asIntInRange(value, path, 1, kMaxSwitchId);
+}
+
+namespace {
+
+int switchId(const Json& value, const std::string& path, const Database* database) {
+    return parseSwitchId(value, path, database);
 }
 
 int variableId(const Json& value, const std::string& path, const Database* database) {
@@ -682,6 +690,74 @@ EventCommand parseBattle(const Json& object, const std::string& path, ParseConte
     return {std::move(command)};
 }
 
+// "actor": ID | "party" или "enemy": номер | "all" — ровно одно из полей.
+BattlerTarget battlerTarget(const Json& object, const std::string& path, const Database* database) {
+    const Json* actor = optionalField(object, "actor");
+    const Json* enemy = optionalField(object, "enemy");
+    if ((actor == nullptr) == (enemy == nullptr)) {
+        fail(path, "нужно одно из полей: \"actor\" (ID персонажа или \"party\") или \"enemy\" (номер врага с 0 или \"all\")");
+    }
+    BattlerTarget target;
+    if (actor != nullptr) {
+        target.id = actorTarget(object, path, database, std::nullopt);
+        return target;
+    }
+    target.enemy = true;
+    const std::string enemyPath = child(path, "enemy");
+    if (enemy->is_string()) {
+        if (asString(*enemy, enemyPath) != "all") {
+            fail(enemyPath, "ожидался номер врага в группе (с 0) или \"all\"");
+        }
+        target.id = kAllEnemies;
+    } else {
+        target.id = asIntInRange(*enemy, enemyPath, 0, 7);
+    }
+    return target;
+}
+
+int stateId(const Json& value, const std::string& path, const Database* database) {
+    const int id = asIntInRange(value, path, 1, 9999);
+    if (database != nullptr && database->state(id) == nullptr) {
+        fail(path, "состояния " + std::to_string(id) + " нет в data/database/states.json");
+    }
+    return id;
+}
+
+EventCommand parseChangeHp(const Json& object, const std::string& path, ParseContext& context) {
+    ChangeHpCommand command;
+    command.target = battlerTarget(object, path, context.database);
+    command.delta = signedAmount(object, path, 999'999, std::nullopt);
+    command.canKnockOut = boolField(object, "canKnockOut", path, false);
+    return {command};
+}
+
+EventCommand parseChangeState(const Json& object, const std::string& path, ParseContext& context) {
+    ChangeStateCommand command;
+    command.target = battlerTarget(object, path, context.database);
+    const std::string opPath = child(path, "op");
+    const std::string op = stringField(object, "op", path, "add");
+    if (op != "add" && op != "remove") {
+        fail(opPath, "ожидалось \"add\" или \"remove\"");
+    }
+    command.add = op == "add";
+    command.state = stateId(field(object, "state", path), child(path, "state"), context.database);
+    return {command};
+}
+
+EventCommand parseEnemyEscape(const Json& object, const std::string& path, ParseContext&) {
+    EnemyEscapeCommand command;
+    const Json* enemy = optionalField(object, "enemy");
+    if (enemy == nullptr || enemy->is_string()) {
+        if (enemy != nullptr && asString(*enemy, child(path, "enemy")) != "all") {
+            fail(child(path, "enemy"), "ожидался номер врага в группе (с 0) или \"all\"");
+        }
+        command.enemy = kAllEnemies;
+    } else {
+        command.enemy = asIntInRange(*enemy, child(path, "enemy"), 0, 7);
+    }
+    return {command};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -697,7 +773,8 @@ constexpr CommandEntry kCommands[] = {
     {"change-items", parseChangeItems}, {"change-party", parseChangeParty}, {"change-exp", parseChangeExp},
     {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll}, {"shop", parseShop},
     {"open-menu", parseOpenMenu},       {"menu-access", parseMenuAccess},  {"save-menu", parseSaveMenu},
-    {"save-access", parseSaveAccess},   {"battle", parseBattle},
+    {"save-access", parseSaveAccess},   {"battle", parseBattle},          {"change-hp", parseChangeHp},
+    {"change-state", parseChangeState}, {"enemy-escape", parseEnemyEscape},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

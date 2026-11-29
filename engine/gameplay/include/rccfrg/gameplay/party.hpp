@@ -3,8 +3,11 @@
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/traits.hpp>
 
 #include <cstddef>
+#include <cstdint>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -34,13 +37,52 @@ public:
     void changeGold(int delta);
     void changeItems(data::ItemKind kind, int id, int delta);
 
-    // actorId — ID персонажа или data::kWholeParty. Опыт двигает уровень и наоборот.
+    // actorId — ID персонажа или data::kWholeParty. Опыт двигает уровень и наоборот; на новом
+    // уровне персонаж изучает навыки класса ("learnings").
     void changeExp(int actorId, int delta);
     void changeLevel(int actorId, int delta);
+    // Полные HP и MP, все состояния снимаются (в том числе «Без сил»).
     void recoverAll(int actorId);
+    // Изменить HP (команда "change-hp"). Персонажей «Без сил» не трогает; урон без canKnockOut
+    // оставляет хотя бы 1 HP.
+    void changeHp(int actorId, int delta, bool canKnockOut);
 
-    // Итоговый параметр: кривая класса на текущем уровне + снаряжение. Макс. HP не меньше 1,
-    // остальные — не меньше 0.
+    // --- состояния (4.5; решение 1 M4b — «Без сил») ---
+    // Наложить состояние (команда, эффект): не накладывается при иммунитете ("state-resist") и на
+    // персонажа «Без сил». Состояние «Без сил» из system.json ставит HP 0 и снимает остальные.
+    // true — хоть кому-то наложено.
+    bool addState(int actorId, int stateId);
+    // Снять состояние; снятие «Без сил» поднимает с 1 HP. true — хоть с кого-то снято.
+    bool removeState(int actorId, int stateId);
+    bool addState(ActorState& actor, int stateId) const;
+    bool removeState(ActorState& actor, int stateId) const;
+    // HP стало 0 — «Без сил» (если оно задано в system.json); снятое «Без сил» — хотя бы 1 HP.
+    void refreshKnockout(ActorState& actor) const;
+    [[nodiscard]] static bool knockedOut(const ActorState& actor) noexcept { return actor.hp <= 0; }
+
+    // Шаг героя по карте: состояния со снятием по шагам считают шаги, раз в 20 шагов — урон или
+    // лечение «каждый ход» (яд; решение 2 M4b — без slipDeathOnMap не ниже 1 HP).
+    struct MapStep {
+        bool slip = false;                 // кто-то получил урон «каждый ход» — вспышка экрана
+        std::vector<std::pair<int, int>> removed; // (персонаж, состояние), снятые по шагам
+    };
+    static constexpr std::uint64_t kSlipSteps = 20;
+    MapStep onMapStep();
+    // Конец боя: снять состояния с "removeAtBattleEnd".
+    void onBattleEnd();
+
+    // --- навыки ---
+    // После загрузки сохранения: свои навыки персонажей и навыки класса до текущего уровня
+    // (сохранения до M4b навыков не хранят; повторно ничего не добавляется).
+    void restoreSkills();
+    // Изучить навык (без повторов). false — уже знает или навыка нет.
+    bool learnSkill(ActorState& actor, int skillId) const;
+
+    // Особенности персонажа: сам, класс, снаряжение, состояния.
+    [[nodiscard]] TraitSet traits(const ActorState& actor) const;
+
+    // Итоговый параметр: (кривая класса на текущем уровне + снаряжение + рост) × множители
+    // особенностей. Макс. HP не меньше 1, остальные — не меньше 0.
     [[nodiscard]] int param(const ActorState& actor, data::Param param) const;
     [[nodiscard]] data::ParamArray params(const ActorState& actor) const;
     [[nodiscard]] int maxHp(const ActorState& actor) const { return param(actor, data::Param::MaxHp); }
@@ -65,7 +107,8 @@ public:
     // Предмет можно использовать из меню: "occasion" — "always" или "menu".
     [[nodiscard]] static bool usableInMenu(const data::ItemDef& item) noexcept;
     // Что-то изменится, если применить предмет к персонажу (kWholeParty — хоть к одному из партии):
-    // HP или MP не полные, или эффект вызывает общее событие.
+    // HP или MP не полные (и персонаж не «Без сил»), состояние можно наложить или снять, рост,
+    // новый навык, или эффект вызывает общее событие. Усиления вне боя ничего не делают.
     [[nodiscard]] bool hasEffect(const data::ItemDef& item, int actorId) const;
     // Использовать предмет из инвентаря на персонажа (для "scope": "party" и "none" — на всех).
     // Расходуемый тратится. Общие события эффектов добавляются в commonEvents — их выполняет карта.
@@ -91,7 +134,11 @@ private:
     template <typename F>
     void forEach(int actorId, F f);
     void setLevelFromExp(ActorState& actor, const data::ActorDef& def, const data::ClassDef& classDef);
+    void learnClassSkills(ActorState& actor, const data::ClassDef& classDef) const;
     void clampHpMp(ActorState& actor) const;
+    // Применимо ли действие эффекта к персонажу и применить его.
+    [[nodiscard]] bool effectApplies(const ActorState& actor, const data::ItemEffect& effect) const;
+    void applyEffect(ActorState& actor, const data::ItemEffect& effect) const;
 
     GameState& m_state;
     const data::Database& m_db;

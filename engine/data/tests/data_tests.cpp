@@ -838,3 +838,89 @@ TEST_CASE("Команда battle") {
     CHECK(contains(errorOf(R"([ { "cmd": "battle", "troop": 2, "win": [ { "cmd": "nope" } ] } ])"),
                    "commands[0].win[0].cmd»: неизвестная команда"));
 }
+
+TEST_CASE("Команды change-hp, change-state, enemy-escape") {
+    Database db = partyDatabase();
+    db.states.resize(1);
+    db.states[0].id = 2;
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "change-hp", "actor": "party", "op": "-", "amount": 15, "canKnockOut": true },
+        { "cmd": "change-hp", "enemy": 1, "amount": 40 },
+        { "cmd": "change-state", "actor": 2, "op": "remove", "state": 2 },
+        { "cmd": "change-state", "enemy": "all", "state": 2 },
+        { "cmd": "enemy-escape", "enemy": 0 },
+        { "cmd": "enemy-escape" } ] })")),
+                                 "m.json", &db);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events.at(0).pages.at(0).commands;
+    REQUIRE(c.size() == 6);
+    const auto& hp = std::get<ChangeHpCommand>(c[0].body);
+    CHECK_FALSE(hp.target.enemy);
+    CHECK(hp.target.id == kWholeParty);
+    CHECK(hp.delta == -15);
+    CHECK(hp.canKnockOut);
+    const auto& enemyHp = std::get<ChangeHpCommand>(c[1].body);
+    CHECK(enemyHp.target.enemy);
+    CHECK(enemyHp.target.id == 1);
+    CHECK(enemyHp.delta == 40);
+    CHECK_FALSE(enemyHp.canKnockOut);
+    const auto& remove = std::get<ChangeStateCommand>(c[2].body);
+    CHECK_FALSE(remove.add);
+    CHECK(remove.target.id == 2);
+    CHECK(remove.state == 2);
+    CHECK(std::get<ChangeStateCommand>(c[3].body).target.id == kAllEnemies);
+    CHECK(std::get<EnemyEscapeCommand>(c[4].body).enemy == 0);
+    CHECK(std::get<EnemyEscapeCommand>(c[5].body).enemy == kAllEnemies);
+
+    const auto errorOf = [&db](std::string_view commands) {
+        return parseMap(bytes(mapWithPage(std::string(R"({ "commands": )") + std::string(commands) + " }")), "m.json",
+                        &db)
+            .error;
+    };
+    CHECK(contains(errorOf(R"([ { "cmd": "change-hp", "amount": 1 } ])"), "нужно одно из полей: \"actor\""));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-hp", "enemy": "boss", "amount": 1 } ])"), "commands[0].enemy»"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-state", "actor": 1, "state": 9 } ])"),
+                   "commands[0].state»: состояния 9 нет в data/database/states.json"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-state", "actor": 1, "op": "toggle", "state": 2 } ])"),
+                   "\"add\" или \"remove\""));
+}
+
+TEST_CASE("Регионы и случайные встречи на карте") {
+    Database db = partyDatabase();
+    db.troops.resize(2);
+    db.troops[0].id = 3;
+    db.troops[1].id = 4;
+    const std::string map = R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 3, "height": 2,
+        "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0, 0,0,0] } ],
+        "regions": [0, 1, 1, 0, 2, 255],
+        "encounters": { "steps": 25, "troops": [ { "troop": 3, "weight": 20, "regions": [1, 2] }, { "troop": 4 } ] } })";
+    const auto result = parseMap(bytes(map), "m.json", &db);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const MapDef& def = *result.value;
+    CHECK(def.regionAt(0, 0) == 0);
+    CHECK(def.regionAt(1, 0) == 1);
+    CHECK(def.regionAt(1, 1) == 2);
+    CHECK(def.regionAt(2, 1) == 255);
+    CHECK(def.regionAt(5, 5) == 0);
+    CHECK(def.encounterSteps == 25);
+    REQUIRE(def.encounters.size() == 2);
+    CHECK(def.encounters[0].troop == 3);
+    CHECK(def.encounters[0].weight == 20);
+    CHECK(def.encounters[0].regions == std::vector<int>{1, 2});
+    CHECK(def.encounters[1].weight == 10);
+    CHECK(def.encounters[1].regions.empty());
+
+    const auto errorOf = [&db](std::string_view extra) {
+        return parseMap(bytes(std::string(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 3, "height": 2,
+            "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0, 0,0,0] } ], )") +
+                              std::string(extra) + " }"),
+                        "m.json", &db)
+            .error;
+    };
+    CHECK(contains(errorOf(R"("regions": [0, 1])"), "«regions»: ожидалось 6 чисел"));
+    CHECK(contains(errorOf(R"("regions": [0, 1, 1, 0, 2, 256])"), "«regions[5]»"));
+    CHECK(contains(errorOf(R"("encounters": { "troops": [ { "troop": 9 } ] })"),
+                   "«encounters.troops[0].troop»: группы врагов 9 нет"));
+    CHECK(contains(errorOf(R"("encounters": { "troops": [ { "troop": 3, "regions": [0] } ] })"),
+                   "«encounters.troops[0].regions[0]»"));
+}

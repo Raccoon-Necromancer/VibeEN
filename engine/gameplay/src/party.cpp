@@ -3,6 +3,7 @@
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -52,6 +53,12 @@ bool Party::initializeActor(int actorId) {
         actor.exp = classDef->expForLevel(actor.level);
     }
     actor.equipment = def->equipment;
+    for (const int skill : def->skills) {
+        learnSkill(actor, skill);
+    }
+    if (const data::ClassDef* classDef = m_db.classDef(def->classId)) {
+        learnClassSkills(actor, *classDef);
+    }
     actor.hp = maxHp(actor);
     actor.mp = maxMp(actor);
     m_state.setActor(std::move(actor));
@@ -123,12 +130,108 @@ void Party::setLevelFromExp(ActorState& actor, const data::ActorDef& def, const 
         ++level;
     }
     actor.level = level;
+    learnClassSkills(actor, classDef);
     clampHpMp(actor);
+}
+
+void Party::restoreSkills() {
+    for (const auto& [id, state] : m_state.actors()) {
+        ActorState* actor = m_state.actor(id);
+        const data::ActorDef* def = m_db.actor(id);
+        if (actor == nullptr || def == nullptr) {
+            continue;
+        }
+        for (const int skill : def->skills) {
+            (void)learnSkill(*actor, skill);
+        }
+        if (const data::ClassDef* classDef = m_db.classDef(def->classId)) {
+            learnClassSkills(*actor, *classDef);
+        }
+    }
+}
+
+void Party::learnClassSkills(ActorState& actor, const data::ClassDef& classDef) const {
+    for (const data::Learning& learning : classDef.learnings) {
+        if (learning.level <= actor.level && learnSkill(actor, learning.skill)) {
+            RCCFRG_LOG_INFO("party", "Персонаж %d изучил навык %d (уровень %d)", actor.id, learning.skill,
+                            actor.level);
+        }
+    }
+}
+
+bool Party::learnSkill(ActorState& actor, int skillId) const {
+    if (m_db.skill(skillId) == nullptr ||
+        std::find(actor.skills.begin(), actor.skills.end(), skillId) != actor.skills.end()) {
+        return false;
+    }
+    actor.skills.push_back(skillId);
+    return true;
 }
 
 void Party::clampHpMp(ActorState& actor) const {
     actor.hp = std::clamp(actor.hp, 0, maxHp(actor));
     actor.mp = std::clamp(actor.mp, 0, maxMp(actor));
+}
+
+bool Party::effectApplies(const ActorState& actor, const data::ItemEffect& effect) const {
+    const bool alive = !knockedOut(actor);
+    switch (effect.type) {
+    case data::EffectType::RecoverHp:
+        return alive && actor.hp < maxHp(actor) && (effect.value > 0 || effect.percent > 0);
+    case data::EffectType::RecoverMp:
+        return alive && actor.mp < maxMp(actor) && (effect.value > 0 || effect.percent > 0);
+    case data::EffectType::CommonEvent:
+        return true;
+    case data::EffectType::AddState:
+        return alive && !actor.hasState(effect.state) && !traits(actor).resists(effect.state);
+    case data::EffectType::RemoveState:
+        return actor.hasState(effect.state);
+    case data::EffectType::Grow:
+        return effect.value != 0;
+    case data::EffectType::LearnSkill:
+        return std::find(actor.skills.begin(), actor.skills.end(), effect.skill) == actor.skills.end();
+    case data::EffectType::Buff:
+    case data::EffectType::Debuff:
+        return false; // усиления — только в бою
+    }
+    return false;
+}
+
+void Party::applyEffect(ActorState& actor, const data::ItemEffect& effect) const {
+    const auto recover = [&effect](int current, int maximum) {
+        const std::int64_t amount = effect.value + static_cast<std::int64_t>(maximum) * effect.percent / 100;
+        return static_cast<int>(std::clamp<std::int64_t>(current + amount, 0, maximum));
+    };
+    switch (effect.type) {
+    case data::EffectType::RecoverHp:
+        if (!knockedOut(actor)) {
+            actor.hp = recover(actor.hp, maxHp(actor));
+        }
+        break;
+    case data::EffectType::RecoverMp:
+        if (!knockedOut(actor)) {
+            actor.mp = recover(actor.mp, maxMp(actor));
+        }
+        break;
+    case data::EffectType::AddState:
+        (void)addState(actor, effect.state);
+        break;
+    case data::EffectType::RemoveState:
+        (void)removeState(actor, effect.state);
+        break;
+    case data::EffectType::Grow:
+        actor.growth[static_cast<std::size_t>(effect.param)] =
+            clampedSum(actor.growth[static_cast<std::size_t>(effect.param)], effect.value);
+        clampHpMp(actor);
+        break;
+    case data::EffectType::LearnSkill:
+        (void)learnSkill(actor, effect.skill);
+        break;
+    case data::EffectType::CommonEvent:
+    case data::EffectType::Buff:
+    case data::EffectType::Debuff:
+        break;
+    }
 }
 
 void Party::changeExp(int actorId, int delta) {
@@ -142,15 +245,190 @@ void Party::changeLevel(int actorId, int delta) {
     forEach(actorId, [&](ActorState& actor, const data::ActorDef& def, const data::ClassDef& classDef) {
         actor.level = std::clamp(clampedSum(actor.level, delta), 1, def.maxLevel);
         actor.exp = classDef.expForLevel(actor.level);
+        learnClassSkills(actor, classDef);
         clampHpMp(actor);
     });
 }
 
 void Party::recoverAll(int actorId) {
     forEach(actorId, [&](ActorState& actor, const data::ActorDef&, const data::ClassDef&) {
+        actor.states.clear();
         actor.hp = maxHp(actor);
         actor.mp = maxMp(actor);
     });
+}
+
+void Party::changeHp(int actorId, int delta, bool canKnockOut) {
+    forEach(actorId, [&](ActorState& actor, const data::ActorDef&, const data::ClassDef&) {
+        if (knockedOut(actor)) {
+            return; // «Без сил» команда не трогает: поднимают только снятием состояния
+        }
+        const int floor = canKnockOut ? 0 : 1;
+        actor.hp = std::clamp(clampedSum(actor.hp, delta), std::min(floor, actor.hp), maxHp(actor));
+        refreshKnockout(actor);
+    });
+}
+
+void Party::refreshKnockout(ActorState& actor) const {
+    const int knockout = m_db.system.battle.knockoutState;
+    if (actor.hp <= 0) {
+        actor.hp = 0;
+        if (knockout != 0 && !actor.hasState(knockout)) {
+            actor.states.clear(); // «Без сил» снимает остальные состояния
+            actor.states.push_back({knockout, 0, 0});
+            RCCFRG_LOG_INFO("party", "Персонаж %d без сил", actor.id);
+        }
+    } else if (knockout != 0 && actor.hasState(knockout)) {
+        std::erase_if(actor.states, [knockout](const StateInstance& state) { return state.id == knockout; });
+    }
+}
+
+bool Party::addState(ActorState& actor, int stateId) const {
+    const data::StateDef* def = m_db.state(stateId);
+    if (def == nullptr) {
+        return false;
+    }
+    if (stateId == m_db.system.battle.knockoutState) {
+        actor.hp = 0;
+        refreshKnockout(actor);
+        return true;
+    }
+    if (knockedOut(actor) || traits(actor).resists(stateId)) {
+        return false;
+    }
+    for (StateInstance& state : actor.states) {
+        if (state.id == stateId) {
+            state.turns = 0; // наложено снова — ходы бросаются заново
+            return true;
+        }
+    }
+    actor.states.push_back({stateId, 0, 0});
+    clampHpMp(actor);
+    return true;
+}
+
+bool Party::removeState(ActorState& actor, int stateId) const {
+    const auto before = actor.states.size();
+    std::erase_if(actor.states, [stateId](const StateInstance& state) { return state.id == stateId; });
+    if (actor.states.size() == before) {
+        return false;
+    }
+    if (stateId == m_db.system.battle.knockoutState) {
+        actor.hp = std::max(actor.hp, 1); // снятое «Без сил» поднимает
+    }
+    clampHpMp(actor);
+    return true;
+}
+
+bool Party::addState(int actorId, int stateId) {
+    bool any = false;
+    forEach(actorId, [&](ActorState& actor, const data::ActorDef&, const data::ClassDef&) {
+        any = addState(actor, stateId) || any;
+    });
+    return any;
+}
+
+bool Party::removeState(int actorId, int stateId) {
+    bool any = false;
+    forEach(actorId, [&](ActorState& actor, const data::ActorDef&, const data::ClassDef&) {
+        any = removeState(actor, stateId) || any;
+    });
+    return any;
+}
+
+Party::MapStep Party::onMapStep() {
+    MapStep result;
+    const bool slipStep = m_state.steps() > 0 && m_state.steps() % kSlipSteps == 0;
+    for (const int id : m_state.party()) {
+        ActorState* actor = m_state.actor(id);
+        if (actor == nullptr) {
+            continue;
+        }
+        bool changed = false;
+        // Снятие по шагам.
+        for (StateInstance& state : actor->states) {
+            ++state.steps;
+        }
+        std::vector<int> expired;
+        for (const StateInstance& state : actor->states) {
+            const data::StateDef* def = m_db.state(state.id);
+            if (def != nullptr && def->removeBySteps > 0 && state.steps >= def->removeBySteps) {
+                expired.push_back(state.id);
+            }
+        }
+        for (const int stateId : expired) {
+            removeState(*actor, stateId);
+            result.removed.emplace_back(id, stateId);
+            changed = true;
+            RCCFRG_LOG_INFO("party", "Персонаж %d: состояние %d прошло (шаги)", id, stateId);
+        }
+        // Урон или лечение «каждый ход» — раз в kSlipSteps шагов.
+        if (slipStep && !knockedOut(*actor)) {
+            int hpDelta = 0;
+            int mpDelta = 0;
+            for (const StateInstance& state : actor->states) {
+                if (const data::StateDef* def = m_db.state(state.id)) {
+                    hpDelta += maxHp(*actor) * def->slipHp / 100;
+                    mpDelta += maxMp(*actor) * def->slipMp / 100;
+                }
+            }
+            if (hpDelta != 0 || mpDelta != 0) {
+                const int floor = m_db.system.battle.slipDeathOnMap ? 0 : 1;
+                actor->hp = std::clamp(clampedSum(actor->hp, hpDelta), std::min(floor, actor->hp), maxHp(*actor));
+                actor->mp = std::clamp(clampedSum(actor->mp, mpDelta), 0, maxMp(*actor));
+                refreshKnockout(*actor);
+                result.slip = result.slip || hpDelta < 0;
+                changed = true;
+                RCCFRG_LOG_INFO("party", "Персонаж %d: «каждый ход» на карте HP %+d (стало %d)", id, hpDelta,
+                                actor->hp);
+            }
+        }
+        if (changed) {
+            m_state.markChanged();
+        }
+    }
+    return result;
+}
+
+void Party::onBattleEnd() {
+    for (const int id : m_state.party()) {
+        ActorState* actor = m_state.actor(id);
+        if (actor == nullptr) {
+            continue;
+        }
+        std::vector<int> expired;
+        for (const StateInstance& state : actor->states) {
+            const data::StateDef* def = m_db.state(state.id);
+            if (def != nullptr && def->removeAtBattleEnd) {
+                expired.push_back(state.id);
+            }
+        }
+        for (const int stateId : expired) {
+            removeState(*actor, stateId);
+        }
+        for (StateInstance& state : actor->states) {
+            state.turns = 0; // в следующем бою ходы бросаются заново
+        }
+    }
+    m_state.markChanged();
+}
+
+TraitSet Party::traits(const ActorState& actor) const {
+    TraitSet set;
+    const data::ActorDef* def = m_db.actor(actor.id);
+    if (def != nullptr) {
+        set.add(def->traits);
+        if (const data::ClassDef* classDef = m_db.classDef(def->classId)) {
+            set.add(classDef->traits);
+        }
+    }
+    for (const auto& [slot, equipmentId] : actor.equipment) {
+        if (const data::EquipmentDef* equipment = m_db.equipmentDef(equipmentId)) {
+            set.add(equipment->traits);
+        }
+    }
+    addStateTraits(set, m_db, actor.stateIds());
+    return set;
 }
 
 int Party::param(const ActorState& actor, data::Param which) const {
@@ -165,6 +443,11 @@ int Party::param(const ActorState& actor, data::Param which) const {
         if (const data::EquipmentDef* equipment = m_db.equipmentDef(equipmentId)) {
             value = clampedSum(value, equipment->params[static_cast<std::size_t>(which)]);
         }
+    }
+    value = clampedSum(value, actor.growth[static_cast<std::size_t>(which)]);
+    const double rate = traits(actor).paramRate(which);
+    if (rate != 1.0) {
+        value = static_cast<int>(std::lround(std::clamp(value * rate, -1e9, 1e9)));
     }
     return std::max(which == data::Param::MaxHp ? 1 : 0, value);
 }
@@ -244,23 +527,8 @@ bool Party::usableInMenu(const data::ItemDef& item) noexcept {
 
 bool Party::hasEffect(const data::ItemDef& item, int actorId) const {
     const auto affects = [&](const ActorState& actor) {
-        for (const data::ItemEffect& effect : item.effects) {
-            switch (effect.type) {
-            case data::EffectType::RecoverHp:
-                if (actor.hp < maxHp(actor) && (effect.value > 0 || effect.percent > 0)) {
-                    return true;
-                }
-                break;
-            case data::EffectType::RecoverMp:
-                if (actor.mp < maxMp(actor) && (effect.value > 0 || effect.percent > 0)) {
-                    return true;
-                }
-                break;
-            case data::EffectType::CommonEvent:
-                return true;
-            }
-        }
-        return false;
+        return std::any_of(item.effects.begin(), item.effects.end(),
+                           [&](const data::ItemEffect& effect) { return effectApplies(actor, effect); });
     };
     if (actorId == data::kWholeParty || item.scope != data::ItemScope::Actor) {
         for (const int id : m_state.party()) {
@@ -268,13 +536,10 @@ bool Party::hasEffect(const data::ItemDef& item, int actorId) const {
                 return true;
             }
         }
-        // Предмет без цели (только общее событие) действует и без партии.
-        return item.scope == data::ItemScope::None &&
-               std::any_of(item.effects.begin(), item.effects.end(),
-                           [](const data::ItemEffect& e) { return e.type == data::EffectType::CommonEvent; });
+        return false;
     }
     const ActorState* actor = m_state.actor(actorId);
-    return actor != nullptr && m_state.inParty(actorId) && affects(*actor);
+    return actor != nullptr && affects(*actor);
 }
 
 bool Party::useItem(int itemId, int actorId, std::vector<int>* commonEvents) {
@@ -286,19 +551,10 @@ bool Party::useItem(int itemId, int actorId, std::vector<int>* commonEvents) {
     if (!hasEffect(*item, target)) {
         return false;
     }
-    const auto recover = [](int current, int maximum, const data::ItemEffect& effect) {
-        const std::int64_t amount =
-            effect.value + static_cast<std::int64_t>(maximum) * effect.percent / 100;
-        return static_cast<int>(std::clamp<std::int64_t>(current + amount, 0, maximum));
-    };
     if (item->scope != data::ItemScope::None) {
         forEach(target, [&](ActorState& actor, const data::ActorDef&, const data::ClassDef&) {
             for (const data::ItemEffect& effect : item->effects) {
-                if (effect.type == data::EffectType::RecoverHp) {
-                    actor.hp = recover(actor.hp, maxHp(actor), effect);
-                } else if (effect.type == data::EffectType::RecoverMp) {
-                    actor.mp = recover(actor.mp, maxMp(actor), effect);
-                }
+                applyEffect(actor, effect);
             }
         });
     }

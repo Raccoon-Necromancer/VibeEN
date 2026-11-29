@@ -49,6 +49,12 @@ public:
     // после поражения игра ушла на титул или загрузку).
     virtual bool openBattle(const data::BattleCommand& /*command*/) { return false; }
     [[nodiscard]] virtual std::optional<BattleOutcome> takeBattleOutcome() { return std::nullopt; }
+    // Команды "change-hp", "change-state", "enemy-escape". В бою их выполняет бой (персонажей
+    // и врагов); true — выполнено. false — вне боя: персонажей меняет интерпретатор (Party),
+    // а команды для врагов пропускаются.
+    virtual bool changeHp(const data::ChangeHpCommand& /*command*/) { return false; }
+    virtual bool changeState(const data::ChangeStateCommand& /*command*/) { return false; }
+    virtual bool enemyEscape(const data::EnemyEscapeCommand& /*command*/) { return false; }
     [[nodiscard]] virtual bool screenOpen() const { return false; }
 };
 

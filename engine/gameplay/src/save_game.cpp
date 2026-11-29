@@ -98,12 +98,19 @@ Json stateToJson(const GameState& state) {
         for (const auto& [slot, equipmentId] : actor.equipment) {
             equipment[slot] = equipmentId;
         }
+        Json states = Json::array();
+        for (const StateInstance& instance : actor.states) {
+            states.push_back(Json::array({instance.id, instance.turns, instance.steps}));
+        }
         actors.push_back({{"id", actor.id},
                           {"level", actor.level},
                           {"exp", actor.exp},
                           {"hp", actor.hp},
                           {"mp", actor.mp},
-                          {"equipment", equipment}});
+                          {"equipment", equipment},
+                          {"states", states},
+                          {"skills", actor.skills},
+                          {"growth", actor.growth}});
     }
     return {{"switches", switches},
             {"variables", intMap(state.variables())},
@@ -154,6 +161,30 @@ GameState stateFromJson(const Json& object) {
         actor.mp = intOf(need(entry, "mp"), "actors.mp");
         for (const auto& [slot, id] : need(entry, "equipment").items()) {
             actor.equipment.emplace(slot, intOf(id, "actors.equipment"));
+        }
+        // Состояния, навыки и рост — с M4b; в старых сохранениях их нет (навыки восстановит
+        // Party::restoreSkills при загрузке).
+        if (const auto states = entry.find("states"); states != entry.end()) {
+            for (const Json& item : *states) {
+                if (!item.is_array() || item.size() != 3) {
+                    broken("неверное состояние персонажа");
+                }
+                actor.states.push_back({intOf(item[0], "actors.states"), intOf(item[1], "actors.states"),
+                                        intOf(item[2], "actors.states")});
+            }
+        }
+        if (const auto skills = entry.find("skills"); skills != entry.end()) {
+            for (const Json& id : *skills) {
+                actor.skills.push_back(intOf(id, "actors.skills"));
+            }
+        }
+        if (const auto growth = entry.find("growth"); growth != entry.end()) {
+            if (!growth->is_array() || growth->size() != actor.growth.size()) {
+                broken("неверный рост параметров персонажа");
+            }
+            for (std::size_t i = 0; i < actor.growth.size(); ++i) {
+                actor.growth[i] = intOf((*growth)[i], "actors.growth");
+            }
         }
         state.setActor(std::move(actor));
     }

@@ -47,6 +47,38 @@ using ParamArray = std::array<int, kParamCount>;
 [[nodiscard]] std::string_view paramKey(Param param) noexcept;
 [[nodiscard]] std::optional<Param> paramByKey(std::string_view key) noexcept;
 
+// Особенность (trait, 4.5) — модификатор, который дают персонаж, класс, снаряжение, состояние или
+// враг; итог собирается со всех источников бойца:
+//   { "type": "param-rate", "param": "attack", "percent": 120 }    параметр × 120 %
+//   { "type": "element-rate", "element": "nature", "percent": 200 } урон по стихии × 200 %
+//   { "type": "attack-element", "element": "physical" }           стихия обычной атаки
+//   { "type": "state-rate", "state": 3, "percent": 50 }           шанс получить состояние × 50 %
+//   { "type": "state-resist", "state": 3 }                        состояние не накладывается
+//   { "type": "hit", "value": 5 }, { "type": "evasion", "value": 5 }, { "type": "critical", "value": 5 }
+//                                     меткость, уклонение, шанс крита: +N процентных пунктов
+//   { "type": "initiative", "value": 3 }                          бросок d20 за очередь +N (решение 3 M4b)
+//   { "type": "target-rate", "percent": 200 }                     вдвое чаще становится целью врагов
+enum class TraitType : std::uint8_t {
+    ParamRate,
+    ElementRate,
+    AttackElement,
+    StateRate,
+    StateResist,
+    Hit,
+    Evasion,
+    Critical,
+    Initiative,
+    TargetRate
+};
+
+struct Trait {
+    TraitType type = TraitType::ParamRate;
+    Param param = Param::MaxHp; // ParamRate
+    std::string element;        // ElementRate, AttackElement
+    int state = 0;              // StateRate, StateResist
+    int value = 0;              // проценты у *Rate, пункты у Hit, Evasion, Critical, Initiative
+};
+
 // Кривая «база + рост × (уровень − 1)», с округлением: на 1-м уровне — база.
 //   { "base": 120, "growth": 18.5 }
 struct Curve {
@@ -66,12 +98,20 @@ struct Curve {
 //                                "agility": { … }, "luck": { … } } } ] }
 //
 // "exp" — сколько опыта нужно с уровня L на L + 1: base + growth × (L − 1). Все восемь
-// параметров обязательны.
+// параметров обязательны. Необязательно: "learnings" — навыки по уровням, "traits" — особенности.
+// Навык класса по уровню: { "level": 3, "skill": 5 } — на 3-м уровне персонаж его изучает.
+struct Learning {
+    int level = 1;
+    int skill = 0;
+};
+
 struct ClassDef {
     int id = 0;
     std::string name;
     Curve exp;
     std::array<Curve, kParamCount> params{};
+    std::vector<Learning> learnings; // "learnings"
+    std::vector<Trait> traits;       // "traits"
 
     // Сколько опыта нужно набрать всего, чтобы оказаться на уровне level (на 1-м — 0).
     [[nodiscard]] int expForLevel(int level) const noexcept;
@@ -99,6 +139,7 @@ struct ActorDef {
     std::string portrait;
     std::map<std::string, int, std::less<>> equipment; // слот → ID снаряжения
     std::vector<int> skills;
+    std::vector<Trait> traits; // "traits"
 };
 
 // Когда предмет можно использовать.
@@ -107,18 +148,39 @@ enum class ItemOccasion : std::uint8_t { Always, Menu, Battle, Never };
 // только вызывает общее событие).
 enum class ItemScope : std::uint8_t { Actor, Party, None };
 
-enum class EffectType : std::uint8_t { RecoverHp, RecoverMp, CommonEvent };
+enum class EffectType : std::uint8_t {
+    RecoverHp,
+    RecoverMp,
+    CommonEvent,
+    AddState,
+    RemoveState,
+    Buff,
+    Debuff,
+    Grow,
+    LearnSkill
+};
 
-// Эффект предмета:
+// Эффект предмета или навыка:
 //   { "type": "recover-hp", "value": 50 }      восстановить 50 HP
 //   { "type": "recover-mp", "percent": 30 }    восстановить 30 % макс. MP
 //   { "type": "common-event", "id": 2 }        вызвать общее событие после использования
+//   { "type": "add-state", "state": 2, "chance": 60 }    наложить состояние (шанс в %, по умолчанию 100)
+//   { "type": "remove-state", "state": 2 }     снять состояние (снятие «Без сил» поднимает с 1 HP)
+//   { "type": "buff", "param": "attack", "turns": 3 }    усиление параметра на ступень (в бою)
+//   { "type": "debuff", "param": "defense", "turns": 3, "chance": 80 }  ослабление на ступень
+//   { "type": "grow", "param": "maxHp", "value": 5 }     навсегда +5 к параметру
+//   { "type": "learn-skill", "skill": 4 }      изучить навык
 // У восстановления можно задать и "value", и "percent" — они складываются.
 struct ItemEffect {
     EffectType type = EffectType::RecoverHp;
     int value = 0;
     int percent = 0;
     int commonEvent = 0;
+    int state = 0;
+    int chance = 100;
+    Param param = Param::MaxHp;
+    int turns = 3;
+    int skill = 0;
 };
 
 // Предмет (items.json):
@@ -150,7 +212,7 @@ struct ItemDef {
 //                      "classes": [1, 2] } ] }
 //
 // "params" — прибавки к параметрам (могут быть отрицательными). "classes" — какие классы могут
-// носить; без поля — все.
+// носить; без поля — все. "traits" — особенности (стихия атаки, сопротивления…).
 struct EquipmentDef {
     int id = 0;
     std::string name;
@@ -160,6 +222,7 @@ struct EquipmentDef {
     std::string slot;
     ParamArray params{};
     std::vector<int> classes;
+    std::vector<Trait> traits; // "traits"
 
     [[nodiscard]] bool allowedFor(int classId) const noexcept;
 };
@@ -190,7 +253,7 @@ enum class DamageType : std::uint8_t {
 enum class HitType : std::uint8_t { Certain, Physical, Magical };
 
 // "damage": { "type": "hp-damage", "formula": "user.atk * 4 - target.def * 2", "variance": 20,
-//             "critical": true }
+//             "critical": true, "element": "physical" }
 // Формула — выражение JavaScript (4.4): имена параметров бойцов — из таблицы "battle.params"
 // в system.json (user.atk, target.def…), vars[N] — переменная игры, Math.* — математика.
 // "variance" — разброс в процентах (0…100), "critical" — может ли быть критический удар.
@@ -199,6 +262,9 @@ struct SkillDamage {
     std::string formula;
     int variance = 20;
     bool critical = false;
+    // Стихия из "elements" в system.json; "attack" — стихия атаки бойца (особенность
+    // "attack-element"); пусто — без стихии.
+    std::string element;
 };
 
 // Навык (skills.json):
@@ -241,11 +307,42 @@ struct EnemyDrop {
     int chance = 100;
 };
 
-// Действие врага: { "skill": 3, "weight": 5 } — навык и вес (1…100) при случайном выборе (ИИ, модуль 8).
-// Условия действий — в M4b.
+// Ход боя для условий: "turn": { "a": 2, "b": 3 } — ход a, a + b, a + 2b…; b = 0 — только ход a.
+struct TurnCondition {
+    int a = 1;
+    int b = 0;
+
+    [[nodiscard]] bool matches(int turn) const noexcept {
+        return b == 0 ? turn == a : turn >= a && (turn - a) % b == 0;
+    }
+};
+
+// Условие действия врага (все заданные части должны выполняться):
+//   { "turn": { "a": 2, "b": 3 }, "hp": { "min": 0, "max": 50 }, "mp": { "min": 20 }, "state": 3,
+//     "partyLevel": 5, "switch": 4 }
+// "hp" и "mp" — доля у самого врага в процентах, "state" — у врага есть состояние, "partyLevel" —
+// наибольший уровень в партии не меньше, "switch" — переключатель (ID или имя) включён.
+struct EnemyActionCondition {
+    std::optional<TurnCondition> turn;
+    int hpMin = 0;
+    int hpMax = 100;
+    int mpMin = 0;
+    int mpMax = 100;
+    int state = 0;
+    int partyLevel = 0;
+    int switchId = 0;
+};
+
+// Кого бьёт враг: случайно (с весом особенности "target-rate") или слабейшего (меньшая доля HP).
+enum class EnemyTargeting : std::uint8_t { Random, Weakest };
+
+// Действие врага: { "skill": 3, "weight": 5, "condition": { … }, "target": "weakest" } — навык, вес
+// (1…100) при случайном выборе среди действий с выполненными условиями (ИИ, модуль 8).
 struct EnemyAction {
     int skill = 0;
     int weight = 5;
+    EnemyActionCondition condition;
+    EnemyTargeting targeting = EnemyTargeting::Random;
 };
 
 // Враг (enemies.json):
@@ -269,6 +366,7 @@ struct EnemyDef {
     int gold = 0;
     std::vector<EnemyDrop> drops;
     std::vector<EnemyAction> actions;
+    std::vector<Trait> traits; // "traits"
 
     [[nodiscard]] int param(Param which) const noexcept { return params[static_cast<std::size_t>(which)]; }
 };
@@ -281,18 +379,95 @@ struct TroopMember {
     double y = 0.85;
 };
 
+// Как часто выполняется страница боевого события: один раз за бой, раз за ход, каждый раз, когда
+// условия выполнены (проверка — в начале боя, в начале хода и после каждого действия).
+enum class TroopSpan : std::uint8_t { Battle, Turn, Moment };
+
+// Условия страницы боевого события (все заданные части):
+//   { "turn": { "a": 1, "b": 0 }, "enemyHp": { "enemy": 0, "max": 50 }, "actorHp": { "actor": 1, "max": 30 },
+//     "switch": 3 }
+// "enemyHp" — у врага группы с этим номером (с 0) HP не больше max %, "actorHp" — у персонажа партии.
+// Страница без условий не выполняется.
+struct TroopPageConditions {
+    std::optional<TurnCondition> turn;
+    std::optional<int> enemy; // номер врага в группе
+    int enemyHpMax = 100;
+    std::optional<int> actor; // ID персонажа
+    int actorHpMax = 100;
+    int switchId = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return !turn && !enemy && !actor && switchId == 0; }
+};
+
+struct TroopPage {
+    TroopPageConditions conditions;
+    TroopSpan span = TroopSpan::Battle;
+    CommandList commands;
+};
+
 // Группа врагов (troops.json):
 //
 //   { "format": "rccfrg.troops", "version": 1,
 //     "troops": [ { "id": 1, "name": "str:troop.slime", "background": "assets/battlebacks/meadow.png",
-//                   "members": [ { "enemy": 1, "x": 0.5 } ] } ] }
+//                   "members": [ { "enemy": 1, "x": 0.5 } ],
+//                   "pages": [ { "conditions": { … }, "span": "battle", "commands": [ … ] } ] } ] }
 //
-// "background" — фон боя (без поля — "battle.background" из system.json). Боевые события — в M4b.
+// "background" — фон боя (без поля — "battle.background" из system.json). "pages" — боевые
+// события: команды событий в бою (сообщения — окном сообщений поверх боя, "change-hp",
+// "change-state", "enemy-escape" и обычные команды).
 struct TroopDef {
     int id = 0;
     std::string name;
     std::string background;
     std::vector<TroopMember> members;
+    std::vector<TroopPage> pages;
+};
+
+// Ограничение состояния: что боец может делать.
+enum class StateRestriction : std::uint8_t {
+    None,         // "none"
+    CannotAct,    // "cannot-act" — пропускает ход (сон, оглушение)
+    AttackEnemy,  // "attack-enemy" — сам атакует случайного противника
+    AttackAnyone, // "attack-anyone" — атакует кого попало
+    AttackAlly    // "attack-ally" — атакует своих
+};
+
+// Состояние (states.json):
+//
+//   { "format": "rccfrg.states", "version": 1,
+//     "states": [ { "id": 2, "name": "str:state.poison", "icon": 17, "priority": 60, "restriction": "none",
+//                   "removeAtBattleEnd": false, "turns": { "min": 3, "max": 5 }, "removeByDamage": 0,
+//                   "removeBySteps": 60, "slip": { "hp": -10, "mp": 0 }, "traits": [ … ],
+//                   "messages": { "inflicted": "str:state.poison.on", "persist": "…", "removed": "…" } } ] }
+//
+// "priority" — какие иконки показываются первыми (больше — раньше). "turns" — снимается в конце
+// хода бойца через случайное число ходов от min до max (без поля — по ходам не снимается).
+// "removeByDamage" — шанс снятия при уроне HP, %. "removeBySteps" — снимается на карте через
+// столько шагов героя. "slip" — изменение HP и MP в конце каждого хода бойца, % от максимума
+// (минус — урон, как у яда); на карте — раз в 20 шагов. Сообщения журнала — с {target}.
+struct StateDef {
+    int id = 0;
+    std::string name;
+    int icon = -1;
+    int priority = 50;
+    StateRestriction restriction = StateRestriction::None;
+    bool removeAtBattleEnd = false;
+    int minTurns = 0; // 0 — по ходам не снимается
+    int maxTurns = 0;
+    int removeByDamage = 0;
+    int removeBySteps = 0;
+    int slipHp = 0;
+    int slipMp = 0;
+    std::vector<Trait> traits;
+    std::string messageInflicted;
+    std::string messagePersist;
+    std::string messageRemoved;
+};
+
+// Стихия: { "id": "nature", "name": "str:element.nature" }.
+struct ElementDef {
+    std::string id; // латинские буквы, цифры, «-» и «_»
+    std::string name;
 };
 
 // Вид боя (решение 1 плана M4): как бой показан. Логика у видов общая.
@@ -329,7 +504,8 @@ struct FormulaParam {
 //               "params": [ { "key": "atk", "stat": "attack" }, … ] }
 //
 // "attackSkill" — навык команды «Атака» (и действие врага по умолчанию). "criticalRate" — шанс
-// критического удара в процентах (урон ×2). Без "params" — таблица по умолчанию:
+// критического удара в процентах (урон ×2). "knockoutState" — состояние «Без сил», "slipDeathOnMap" —
+// может ли урон «каждый ход» убить на карте. Без "params" — таблица по умолчанию:
 // mhp, mmp, atk, def, mat, mdf, agi, luk (параметры), hp, mp, level.
 struct BattleSystemDef {
     BattleView view = BattleView::Front;
@@ -338,6 +514,10 @@ struct BattleSystemDef {
     int criticalRate = 5;
     std::string background;
     std::vector<FormulaParam> params;
+    // Состояние «Без сил» (решение 1 M4b): накладывается при HP 0; 0 — состояний нет, HP 0 — просто выбыл.
+    int knockoutState = 0;
+    // Яд на карте может довести до «Без сил» (решение 2 M4b); по умолчанию — не ниже 1 HP.
+    bool slipDeathOnMap = false;
 };
 
 [[nodiscard]] std::string_view formulaStatKey(FormulaStat stat) noexcept;
@@ -358,7 +538,8 @@ struct EquipSlotDef {
 //     "equipSlots": [ { "id": "weapon", "name": "str:slot.weapon" }, { "id": "head", "name": "…" } ],
 //     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…" },
 //     "icons": { "image": "assets/system/icons.png", "size": 64 },
-//     "saveSlots": 8, "saveInMenu": true, "battle": { … см. BattleSystemDef … } }
+//     "saveSlots": 8, "saveInMenu": true, "battle": { … см. BattleSystemDef … },
+//     "elements": [ { "id": "physical", "name": "str:element.physical" } ] }
 //
 // "party" — начальная партия по порядку, "gold" — начальное золото. "icons" — лист иконок
 // предметов и снаряжения: квадратные клетки "size" пикселей слева направо, сверху вниз, номер
@@ -384,8 +565,10 @@ struct SystemDef {
     int saveSlots = 8;
     bool saveInMenu = true;
     BattleSystemDef battle;
+    std::vector<ElementDef> elements; // "elements": стихии урона
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
+    [[nodiscard]] const ElementDef* element(std::string_view id) const noexcept;
 };
 
 // Имена переменных и переключателей (names.json):
@@ -413,6 +596,7 @@ struct Database {
     std::vector<SkillDef> skills;
     std::vector<EnemyDef> enemies;
     std::vector<TroopDef> troops;
+    std::vector<StateDef> states;
     SystemDef system;
     NameTable names;
 
@@ -423,6 +607,7 @@ struct Database {
     [[nodiscard]] const SkillDef* skill(int id) const noexcept;
     [[nodiscard]] const EnemyDef* enemy(int id) const noexcept;
     [[nodiscard]] const TroopDef* troop(int id) const noexcept;
+    [[nodiscard]] const StateDef* state(int id) const noexcept;
 };
 
 [[nodiscard]] LoadResult<std::vector<ActorDef>> parseActors(std::span<const std::uint8_t> bytes,
@@ -435,9 +620,15 @@ struct Database {
                                                                    std::string_view sourceName);
 [[nodiscard]] LoadResult<std::vector<SkillDef>> parseSkills(std::span<const std::uint8_t> bytes,
                                                            std::string_view sourceName);
+// database — для имён переключателей в условиях действий (может быть nullptr).
 [[nodiscard]] LoadResult<std::vector<EnemyDef>> parseEnemies(std::span<const std::uint8_t> bytes,
-                                                            std::string_view sourceName);
+                                                            std::string_view sourceName,
+                                                            const Database* database = nullptr);
+// database — для имён переменных и проверки ссылок в командах боевых событий (может быть nullptr).
 [[nodiscard]] LoadResult<std::vector<TroopDef>> parseTroops(std::span<const std::uint8_t> bytes,
+                                                           std::string_view sourceName,
+                                                           const Database* database = nullptr);
+[[nodiscard]] LoadResult<std::vector<StateDef>> parseStates(std::span<const std::uint8_t> bytes,
                                                            std::string_view sourceName);
 [[nodiscard]] LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 [[nodiscard]] LoadResult<NameTable> parseNames(std::span<const std::uint8_t> bytes, std::string_view sourceName);
@@ -452,6 +643,7 @@ struct DatabaseSources {
     std::string skills = "skills.json";
     std::string enemies = "enemies.json";
     std::string troops = "troops.json";
+    std::string states = "states.json";
 };
 
 // Проверить ссылки между разделами: класс персонажа, начальное снаряжение (есть, подходит к слоту

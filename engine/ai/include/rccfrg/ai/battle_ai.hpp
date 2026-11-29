@@ -3,7 +3,9 @@
 #include <rccfrg/core/random.hpp>
 #include <rccfrg/data/database.hpp>
 
+#include <functional>
 #include <span>
+#include <vector>
 
 namespace rccfrg::ai {
 
@@ -17,6 +19,15 @@ struct BattlerView {
     int mp = 0;
     int maxMp = 0;
     bool alive = true;
+    std::vector<int> states;  // ID состояний
+    double targetRate = 1.0;  // вес «быть целью» (особенность "target-rate")
+};
+
+// Что ещё нужно для условий действий.
+struct AiContext {
+    int turn = 1;                       // номер хода боя (раунда), с 1
+    int partyLevel = 1;                 // наибольший уровень в партии
+    std::function<bool(int)> switchOn;  // переключатель включён; пусто — все выключены
 };
 
 struct EnemyDecision {
@@ -24,12 +35,17 @@ struct EnemyDecision {
     int target = -1; // индекс цели в стороне, на которую действует навык; -1 — без выбора цели
 };
 
-// Действие врага: навык выбирается случайно по весам среди тех, на которые хватает MP (нет ни
-// одного — навык атаки из system.json). Цель противника — случайный живой; цель-союзник для
-// лечения — самый раненый живой (по доле HP). Условия действий и выбор слабейшего — в M4b.
-// self — индекс врага среди allies.
+// Выполнено ли условие действия для врага self (индекс среди allies).
+[[nodiscard]] bool conditionMet(const data::EnemyActionCondition& condition, const BattlerView& self,
+                                const AiContext& context);
+
+// Действие врага: навык выбирается случайно по весам среди действий с выполненными условиями, на
+// которые хватает MP (нет ни одного — навык атаки из system.json). Цель-противник — по "target"
+// действия: случайный живой с весом "target-rate" или слабейший (меньшая доля HP); цель-союзник
+// для лечения — самый раненый живой.
 [[nodiscard]] EnemyDecision chooseEnemyAction(const data::EnemyDef& enemy, const data::Database& database,
                                               std::span<const BattlerView> allies, std::size_t self,
-                                              std::span<const BattlerView> opponents, core::Random& random);
+                                              std::span<const BattlerView> opponents, const AiContext& context,
+                                              core::Random& random);
 
 } // namespace rccfrg::ai

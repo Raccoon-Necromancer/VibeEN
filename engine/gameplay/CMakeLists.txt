@@ -13,6 +13,7 @@ rccfrg_add_module(gameplay
         src/map_world.cpp
         src/party.cpp
         src/save_game.cpp
+        src/traits.cpp
     TESTS
         tests/battle_tests.cpp
         tests/event_tests.cpp

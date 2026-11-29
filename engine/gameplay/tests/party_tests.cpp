@@ -469,3 +469,154 @@ TEST_CASE("Команды shop, open-menu, menu-access: событие ждёт 
     bare.update();
     CHECK_FALSE(bare.running());
 }
+
+namespace {
+
+// База партии с состояниями: 1 — «Без сил», 2 — яд (−10 % каждый ход, проходит за 30 шагов),
+// 3 — сон (до конца боя), 4 — «Крепость» (защита ×150 %). Навык 2 — на 3-м уровне класса.
+data::Database stateDatabase() {
+    data::Database db = testDatabase();
+    db.states = value(data::parseStates(bytes(R"({ "format": "rccfrg.states", "version": 1, "states": [
+      { "id": 1, "name": "Без сил", "restriction": "cannot-act" },
+      { "id": 2, "name": "Яд", "slip": { "hp": -10 }, "removeBySteps": 30 },
+      { "id": 3, "name": "Сон", "restriction": "cannot-act", "removeAtBattleEnd": true },
+      { "id": 4, "name": "Крепость", "traits": [ { "type": "param-rate", "param": "defense", "percent": 150 } ] } ] })"),
+                                        "states.json"));
+    db.skills = value(data::parseSkills(bytes(R"({ "format": "rccfrg.skills", "version": 1, "skills": [
+      { "id": 1, "name": "Атака" }, { "id": 2, "name": "Рык" }, { "id": 3, "name": "Тайна" } ] })"),
+                                        "skills.json"));
+    db.classes[0].learnings = {{3, 2}};
+    db.actors[0].skills = {1};
+    data::Trait resist;
+    resist.type = data::TraitType::StateResist;
+    resist.state = 3;
+    db.equipment[0].traits = {resist}; // меч героя защищает от сна
+    db.equipment[0].params = {};       // без «макс. HP −500» из базы партии
+    db.items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+      { "id": 1, "name": "carrot", "effects": [ { "type": "recover-hp", "value": 50 } ] },
+      { "id": 2, "name": "dew", "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] },
+      { "id": 3, "name": "antidote", "effects": [ { "type": "remove-state", "state": 2 } ] },
+      { "id": 4, "name": "seed", "effects": [ { "type": "grow", "param": "attack", "value": 3 }, { "type": "learn-skill", "skill": 3 } ] } ] })"),
+                                      "items.json"));
+    db.system.battle.knockoutState = 1;
+    REQUIRE(data::validateDatabase(db).empty());
+    return db;
+}
+
+} // namespace
+
+TEST_CASE("«Без сил», состояния и особенности вне боя") {
+    const data::Database db = stateDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    ActorState& hero = *state.actor(1);
+    const int defense = party.param(hero, data::Param::Defense);
+
+    // Особенность состояния меняет параметр; иммунитет от снаряжения не даёт наложить сон.
+    CHECK(party.addState(1, 4));
+    CHECK(party.param(hero, data::Param::Defense) == (defense * 3 + 1) / 2);
+    CHECK_FALSE(party.addState(1, 3));
+    CHECK(party.traits(hero).resists(3));
+
+    // HP 0 — «Без сил», остальные состояния снимаются, лечение не действует.
+    party.changeHp(1, -10000, true);
+    CHECK(hero.hp == 0);
+    CHECK(hero.stateIds() == std::vector<int>{1});
+    state.setItemCount(data::ItemKind::Item, 1, 1);
+    state.setItemCount(data::ItemKind::Item, 2, 1);
+    CHECK_FALSE(party.hasEffect(*db.item(1), 1));
+    CHECK_FALSE(party.useItem(1, 1));
+    CHECK_FALSE(party.addState(1, 2)); // без сил — яд не накладывается
+    // «Живая роса»: снимает «Без сил» (1 HP) и лечит половину.
+    CHECK(party.useItem(2, 1));
+    CHECK(hero.stateIds().empty());
+    CHECK(hero.hp == 1 + party.maxHp(hero) / 2);
+
+    // change-hp без canKnockOut не опускает ниже 1 HP; recover-all снимает всё.
+    party.changeHp(1, -10000, false);
+    CHECK(hero.hp == 1);
+    CHECK(party.addState(1, 2));
+    party.recoverAll(1);
+    CHECK(hero.states.empty());
+    CHECK(hero.hp == party.maxHp(hero));
+    // Состояние «Без сил» командой: HP 0.
+    CHECK(party.addState(1, 1));
+    CHECK(hero.hp == 0);
+    CHECK(party.removeState(1, 1));
+    CHECK(hero.hp == 1);
+}
+
+TEST_CASE("Яд на карте: раз в 20 шагов, не ниже 1 HP; снятие по шагам; конец боя") {
+    data::Database db = stateDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    ActorState& hero = *state.actor(1);
+    const int max = party.maxHp(hero);
+    REQUIRE(party.addState(1, 2));
+    int flashes = 0;
+    for (int step = 1; step <= 29; ++step) {
+        state.addStep();
+        const Party::MapStep result = party.onMapStep();
+        flashes += result.slip ? 1 : 0;
+        CHECK(result.removed.empty());
+    }
+    CHECK(flashes == 1); // на 20-м шаге
+    CHECK(hero.hp == max - max / 10);
+    state.addStep();
+    const Party::MapStep last = party.onMapStep();
+    REQUIRE(last.removed.size() == 1);
+    CHECK(last.removed[0] == std::pair<int, int>{1, 2});
+    CHECK_FALSE(hero.hasState(2));
+
+    // Без slipDeathOnMap — не ниже 1 HP.
+    hero.hp = 3;
+    REQUIRE(party.addState(1, 2));
+    hero.states.back().steps = -1000; // долго не пройдёт
+    for (int step = 0; step < 200; ++step) {
+        state.addStep();
+        (void)party.onMapStep();
+    }
+    CHECK(hero.hp == 1);
+    // С slipDeathOnMap — до «Без сил».
+    db.system.battle.slipDeathOnMap = true;
+    for (int step = 0; step < 40; ++step) {
+        state.addStep();
+        (void)party.onMapStep();
+    }
+    CHECK(hero.hp == 0);
+    CHECK(hero.hasState(1));
+
+    // Конец боя снимает «до конца боя».
+    party.recoverAll(1);
+    state.actor(1)->equipment.clear(); // без меча — сон накладывается
+    REQUIRE(party.addState(1, 3));
+    party.onBattleEnd();
+    CHECK_FALSE(hero.hasState(3));
+}
+
+TEST_CASE("Навыки: свои, класса по уровням, эффекты; восстановление после загрузки") {
+    const data::Database db = stateDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    ActorState& hero = *state.actor(1);
+    CHECK(hero.skills == std::vector<int>{1});
+    party.changeLevel(1, 2); // 3-й уровень — «Рык»
+    CHECK(hero.skills == std::vector<int>{1, 2});
+    party.changeLevel(1, -1);
+    CHECK(hero.skills == std::vector<int>{1, 2}); // не забывается
+
+    // Семечко: рост атаки и новый навык.
+    state.setItemCount(data::ItemKind::Item, 4, 1);
+    const int attack = party.param(hero, data::Param::Attack);
+    CHECK(party.useItem(4, 1));
+    CHECK(party.param(hero, data::Param::Attack) == attack + 3);
+    CHECK(hero.skills == std::vector<int>{1, 2, 3});
+
+    // Старое сохранение без навыков: восстанавливаются свои и класса до текущего (2-го) уровня.
+    hero.skills.clear();
+    party.restoreSkills();
+    CHECK(hero.skills == std::vector<int>{1});
+}

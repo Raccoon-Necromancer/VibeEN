@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 
 #include <cstdint>
@@ -12,8 +13,19 @@
 
 namespace rccfrg::gameplay {
 
+// Состояние на персонаже: ID, сколько ходов осталось (0 — ещё не брошено или не снимается по
+// ходам: бой бросает при начале), сколько шагов героя сделано с ним (снятие по шагам).
+struct StateInstance {
+    int id = 0;
+    int turns = 0;
+    int steps = 0;
+
+    friend bool operator==(const StateInstance&, const StateInstance&) = default;
+};
+
 // Экземпляр персонажа (4.1): то, что меняется в игре. Определение (имя, класс, кривые) — в БД
-// по id, здесь не копируется. Параметры считает Party (кривая класса + снаряжение).
+// по id, здесь не копируется. Параметры считает Party (кривая класса + снаряжение + рост, с
+// особенностями).
 struct ActorState {
     int id = 0;
     int level = 1;
@@ -21,6 +33,25 @@ struct ActorState {
     int hp = 0;
     int mp = 0;
     std::map<std::string, int, std::less<>> equipment; // слот → ID снаряжения (нет записи — пусто)
+    std::vector<StateInstance> states;  // по порядку наложения
+    std::vector<int> skills;            // изученные навыки (свои, класса по уровням, от эффектов)
+    data::ParamArray growth{};          // постоянный рост параметров (эффект "grow")
+
+    [[nodiscard]] bool hasState(int stateId) const noexcept {
+        for (const StateInstance& state : states) {
+            if (state.id == stateId) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] std::vector<int> stateIds() const {
+        std::vector<int> ids;
+        for (const StateInstance& state : states) {
+            ids.push_back(state.id);
+        }
+        return ids;
+    }
 
     friend bool operator==(const ActorState&, const ActorState&) = default;
 };

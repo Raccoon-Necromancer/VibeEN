@@ -2,12 +2,19 @@
 
 #include <rccfrg/core/random.hpp>
 #include <rccfrg/data/database.hpp>
+#include <rccfrg/gameplay/event_interpreter.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/message.hpp>
+#include <rccfrg/gameplay/traits.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,12 +22,18 @@
 namespace rccfrg::gameplay::battle {
 
 // Боевая система (docs/architecture/04-gameplay-scripting.md, 4.6) — менеджер боя без графики и
-// ввода: фазы, очередь ходов, действия, урон, награды, поражение. Экран боя (модуль UI) показывает
-// его состояние и журнал и передаёт выбор игрока; тесты гоняют целые бои с зерном случайности.
+// ввода: фазы, очередь ходов, действия, урон, состояния, усиления, награды, поражение, боевые
+// события группы. Экран боя (модуль UI) показывает его состояние, журнал и окно сообщений событий
+// и передаёт выбор игрока; тесты гоняют целые бои с зерном случайности.
 //
 // Порядок ходов — "battle.turnOrder" из system.json; сейчас один вариант — "d20" (решение 2 плана
-// M4): в начале боя каждый боец бросает d20, больше — раньше; равные броски решает «камень, ножницы,
-// бумага». Очередь держится до конца боя. Команду бойцу партии игрок выбирает в его очередь.
+// M4): в начале боя каждый боец бросает d20 (+ особенность «инициатива»), больше — раньше; равные
+// броски решает «камень, ножницы, бумага». Очередь держится до конца боя; боец, получивший
+// состояние с «инициативой», меняет место со следующего раунда, а при снятии состояния итог не
+// пересчитывается (решение 3 M4b). Команду бойцу партии игрок выбирает в его очередь.
+//
+// Ход бойца: в начале — снимается защита; «не может действовать» — пропуск, «атакует…» — сам бьёт;
+// в конце — урон «каждый ход» (яд), ходы состояний и усилений. Раунд — проход по всей очереди.
 
 enum class Side : std::uint8_t { Party, Enemies };
 
@@ -32,6 +45,8 @@ struct BattlerRef {
     friend bool operator==(const BattlerRef&, const BattlerRef&) = default;
 };
 
+inline constexpr int kMaxBuffStage = 2; // ступени усиления и ослабления: −2…+2, по 25 %
+
 struct Battler {
     BattlerRef ref;
     int actorId = 0; // персонаж (партия)
@@ -40,14 +55,35 @@ struct Battler {
     int level = 1;
     int hp = 0;
     int mp = 0;
-    data::ParamArray params{}; // итоговые (для партии — с снаряжением)
-    int initiative = 0;        // бросок d20
-    bool guarding = false;     // защищается до своего следующего хода
+    data::ParamArray params{};             // итоговые: с особенностями и усилениями
+    std::vector<StateInstance> states;     // у бойца партии — копия ActorState::states
+    std::array<int, data::kParamCount> buffs{};     // ступень −2…+2
+    std::array<int, data::kParamCount> buffTurns{}; // ходов до конца усиления
+    int initiative = 0;      // бросок d20
+    int initiativeBonus = 0; // особенности «инициатива» (накапливается, решение 3 M4b)
+    bool guarding = false;   // защищается до своего следующего хода
+    bool escaped = false;    // враг сбежал (команда "enemy-escape")
 
-    [[nodiscard]] bool alive() const noexcept { return hp > 0; }
+    [[nodiscard]] bool alive() const noexcept { return hp > 0 && !escaped; }
     [[nodiscard]] int param(data::Param which) const noexcept { return params[static_cast<std::size_t>(which)]; }
     [[nodiscard]] int maxHp() const noexcept { return param(data::Param::MaxHp); }
     [[nodiscard]] int maxMp() const noexcept { return param(data::Param::MaxMp); }
+    [[nodiscard]] int initiativeTotal() const noexcept { return initiative + initiativeBonus; }
+    [[nodiscard]] bool hasState(int id) const noexcept {
+        for (const StateInstance& state : states) {
+            if (state.id == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] std::vector<int> stateIds() const {
+        std::vector<int> ids;
+        for (const StateInstance& state : states) {
+            ids.push_back(state.id);
+        }
+        return ids;
+    }
 };
 
 enum class ActionKind : std::uint8_t { Attack, Skill, Item, Guard, Escape };
@@ -68,16 +104,24 @@ enum class Hand : std::uint8_t { Rock, Scissors, Paper };
 
 // Запись журнала боя. Текст строит BattleManager::describe() по терминам проекта.
 enum class EventKind : std::uint8_t {
-    Appear,     // battlers — враги
-    Initiative, // battlers и values — броски d20
-    TieRound,   // battlers и values (Hand) — розыгрыш; value 1 — решено, 0 — ничья, ещё раз
-    Order,      // battlers — очередь ходов
-    Use,        // subject применяет: action (Attack, Skill, Item), id
-    Guard,      // subject защищается
-    Damage,     // target теряет value HP (mp — MP); critical
-    Recover,    // target восстанавливает value HP (mp — MP)
-    Miss,       // по target не попали
-    Defeated,   // target выбывает
+    Appear,       // battlers — враги
+    Initiative,   // battlers, values — броски d20; values2 — модификаторы
+    TieRound,     // battlers и values (Hand) — розыгрыш; value 1 — решено, 0 — ничья, ещё раз
+    Order,        // battlers — очередь ходов
+    Use,          // subject применяет: action (Attack, Skill, Item), id
+    Guard,        // subject защищается
+    Damage,       // target теряет value HP (mp — MP); critical
+    Recover,      // target восстанавливает value HP (mp — MP)
+    Miss,         // по target не попали
+    Evade,        // target увернулся
+    NoEffect,     // на target не подействовало
+    Defeated,     // target выбывает
+    StateAdded,   // target получил состояние id
+    StateRemoved, // с target снято состояние id
+    StatePersist, // target под состоянием id пропускает ход
+    Buff,         // у target параметр id (data::Param) на value ступеней выше (ниже — отрицательное)
+    BuffEnded,    // у target параметр id вернулся к обычному
+    EnemyEscape,  // враг target сбежал
     EscapeFail,
     Escaped,
     Victory,
@@ -86,6 +130,7 @@ enum class EventKind : std::uint8_t {
     Gold,    // value
     Drop,    // itemKind, id
     LevelUp, // subject — персонаж партии, value — новый уровень
+    Learned, // subject изучил навык id
 };
 
 struct Event {
@@ -100,6 +145,7 @@ struct Event {
     data::ItemKind itemKind = data::ItemKind::Item;
     std::vector<BattlerRef> battlers;
     std::vector<int> values;
+    std::vector<int> values2;
 };
 
 struct BattleSetup {
@@ -107,6 +153,13 @@ struct BattleSetup {
     bool canEscape = true;
     bool canLose = false;
     std::uint32_t seed = 1;
+};
+
+// Что нужно боевым событиям сверх БД: общие события, звук и музыка. Всё необязательно.
+struct BattleServices {
+    const std::map<int, data::CommonEventDef>* commonEvents = nullptr;
+    std::function<void(const data::PlaySoundCommand&)> playSound;
+    std::function<void(const data::PlayMusicCommand&)> playMusic;
 };
 
 // Награды победы.
@@ -135,17 +188,28 @@ public:
     // formulas может быть nullptr: тогда урон по формулам — 0. Группы troop нет в БД — бой сразу
     // кончается победой без наград (с предупреждением в логе).
     BattleManager(GameState& state, const data::Database& database, FormulaEngine* formulas, BattleSetup setup,
-                  TextFn text = {}, TermFn term = {});
+                  TextFn text = {}, TermFn term = {}, BattleServices services = {});
+    ~BattleManager();
 
-    // Бойцы, броски, очередь (в журнал). Счётчик боёв в GameState растёт.
+    BattleManager(const BattleManager&) = delete;
+    BattleManager& operator=(const BattleManager&) = delete;
+
+    // Бойцы, броски, очередь (в журнал), боевые события начала боя. Счётчик боёв растёт.
     void start();
-    // Phase::Turn: следующий живой в очереди. Враг сразу действует (решение — ИИ), для бойца
-    // партии — Phase::Input.
+    // Phase::Turn: следующий живой в очереди. Враг (и боец партии под «атакует…») сразу действует,
+    // под «не может действовать» — пропускает ход; иначе для бойца партии — Phase::Input.
+    // Пока идёт боевое событие, ничего не делает.
     void step();
     // Phase::Input: команда бойцу current(). false — так нельзя (не хватает MP, нет предмета, нет
     // побега…): ничего не изменилось.
     bool act(const Action& action);
     [[nodiscard]] bool canAct(const Action& action) const;
+
+    // Боевое событие группы (страница "pages"): идёт — экран показывает окно сообщений messages()
+    // и каждый шаг вызывает updateEvent().
+    [[nodiscard]] bool eventRunning() const;
+    void updateEvent();
+    [[nodiscard]] MessageModel& messages() noexcept { return m_messages; }
 
     [[nodiscard]] Phase phase() const noexcept { return m_phase; }
     [[nodiscard]] bool finished() const noexcept {
@@ -162,14 +226,21 @@ public:
     [[nodiscard]] const data::TroopDef* troop() const noexcept { return m_troop; }
     [[nodiscard]] const BattleSetup& setup() const noexcept { return m_setup; }
     [[nodiscard]] const data::Database& database() const noexcept { return m_db; }
+    // Особенности бойца: у персонажа — сам, класс, снаряжение, состояния; у врага — враг и состояния.
+    [[nodiscard]] TraitSet traits(BattlerRef ref) const;
+    // Иконки состояний бойца по приоритету (без иконки — пропускаются).
+    [[nodiscard]] std::vector<int> stateIcons(BattlerRef ref) const;
 
-    // Навыки бойца партии (ActorDef::skills) и можно ли применить сейчас (MP, когда можно).
+    // Навыки бойца партии (изученные) и можно ли применить сейчас (MP, когда можно).
     [[nodiscard]] std::vector<int> skills(BattlerRef ref) const;
     [[nodiscard]] bool canUseSkill(BattlerRef ref, int skillId) const;
     // Предметы, которые можно применить в бою ("occasion": "always" или "battle") и есть в инвентаре.
     [[nodiscard]] std::vector<int> battleItems() const;
     // Кого можно выбрать целью: живые противники или союзники user (для навыка или предмета на одного).
-    [[nodiscard]] std::vector<BattlerRef> targets(BattlerRef user, bool opponents) const;
+    // deadAllies — союзники «Без сил» (предмет, который снимает «Без сил»).
+    [[nodiscard]] std::vector<BattlerRef> targets(BattlerRef user, bool opponents, bool deadAllies = false) const;
+    // Предмет или навык снимает «Без сил» (цель — выбывший союзник).
+    [[nodiscard]] bool revives(const std::vector<data::ItemEffect>& effects) const;
 
     // Новые записи журнала с прошлого вызова (каждая уже записана в лог «[battle] …»).
     [[nodiscard]] std::vector<Event> takeEvents();
@@ -180,6 +251,13 @@ public:
     // Общие события из эффектов навыков и предметов — их выполнит карта после боя.
     [[nodiscard]] const std::vector<int>& commonEvents() const noexcept { return m_commonEvents; }
 
+    // --- для боевых событий (команды "change-hp", "change-state", "enemy-escape") ---
+    void eventChangeHp(const data::ChangeHpCommand& command);
+    void eventChangeState(const data::ChangeStateCommand& command);
+    void eventEnemyEscape(const data::EnemyEscapeCommand& command);
+
+    class EventHostImpl;
+
 private:
     Battler& mutableBattler(BattlerRef ref);
     [[nodiscard]] std::vector<Battler>& side(Side which) { return which == Side::Party ? m_party : m_enemies; }
@@ -189,33 +267,59 @@ private:
     [[nodiscard]] static Side opposite(Side which) noexcept {
         return which == Side::Party ? Side::Enemies : Side::Party;
     }
+    // Бойцы, к которым применяется пачка изменений, по цели команды события.
+    [[nodiscard]] std::vector<BattlerRef> eventTargets(const data::BattlerTarget& target) const;
 
     void rollInitiative();
     // Упорядочить равные броски розыгрышем «камень, ножницы, бумага».
     std::vector<BattlerRef> breakTie(std::vector<BattlerRef> group);
+    void newRound();
+    [[nodiscard]] data::StateRestriction restriction(const Battler& battler) const;
     void performEnemy(Battler& enemy);
+    void performRestricted(Battler& battler, data::StateRestriction restriction);
     void perform(BattlerRef user, const Action& action);
     void useSkill(BattlerRef user, const data::SkillDef& skill, std::optional<BattlerRef> target);
     void useItem(BattlerRef user, const data::ItemDef& item, std::optional<BattlerRef> target);
     void tryEscape();
+    // Конец хода бойца: урон «каждый ход», ходы состояний и усилений, проверка конца боя и событий.
+    void endTurn(BattlerRef ref);
+    void afterAction();
     // Цели навыка или предмета по охвату.
-    std::vector<BattlerRef> resolveTargets(BattlerRef user, data::SkillScope scope, std::optional<BattlerRef> target);
+    std::vector<BattlerRef> resolveTargets(BattlerRef user, data::SkillScope scope, std::optional<BattlerRef> target,
+                                           bool revive = false);
     void applyDamage(BattlerRef user, BattlerRef target, const data::SkillDef& skill);
-    void applyEffects(BattlerRef target, const std::vector<data::ItemEffect>& effects);
-    void changeHp(Battler& target, int delta);
+    void applyEffects(BattlerRef user, BattlerRef target, const std::vector<data::ItemEffect>& effects);
+    [[nodiscard]] double elementRate(BattlerRef user, BattlerRef target, const data::SkillDamage& damage) const;
+    // Изменение HP и MP бойца с «Без сил»; removeByDamage — урон от удара снимает состояния
+    // с "removeByDamage" (сон).
+    void changeHp(Battler& target, int delta, bool removeByDamage = true);
     void changeMp(Battler& target, int delta);
-    // Записать HP и MP бойца партии в его экземпляр в GameState.
-    void writeBack(const Battler& battler);
+    void knockOut(Battler& target);
+    // Состояния в бою. true — наложено (снято).
+    bool addState(Battler& target, int stateId);
+    bool removeState(Battler& target, int stateId);
+    void addBuff(Battler& target, data::Param param, int stages, int turns);
+    // Параметры с особенностями и усилениями.
+    void refreshParams(Battler& battler);
+    // Записать HP, MP и состояния бойца партии в его экземпляр в GameState (и обратно).
+    void writeBack(Battler& battler);
+    void syncFromState();
     [[nodiscard]] FormulaValues formulaValues(const Battler& battler) const;
+    // Боевые события группы: запустить подходящую страницу. true — событие пошло.
+    bool checkPages();
+    [[nodiscard]] bool pageMet(const data::TroopPage& page) const;
     // Победа или поражение, если пора. true — бой кончился.
     bool checkEnd();
     void victory();
     void defeat();
+    void finishStates();
 
     void emit(Event event);
     [[nodiscard]] std::string term(std::string_view key, std::string_view fallback) const;
     [[nodiscard]] std::string text(std::string_view keyOrText) const;
     [[nodiscard]] std::string names(const std::vector<BattlerRef>& refs) const;
+    [[nodiscard]] std::string paramName(data::Param param) const;
+    [[nodiscard]] std::string stateName(int id) const;
 
     GameState& m_state;
     const data::Database& m_db;
@@ -223,6 +327,7 @@ private:
     BattleSetup m_setup;
     TextFn m_text;
     TermFn m_term;
+    BattleServices m_services;
     const data::TroopDef* m_troop = nullptr;
     core::Random m_random;
 
@@ -232,8 +337,16 @@ private:
     std::vector<BattlerRef> m_order;
     int m_turn = -1; // индекс в m_order того, кто ходит
     int m_round = 0;
+    bool m_reorder = false; // кто-то получил «инициативу» — пересортировать в начале раунда
     std::optional<BattlerRef> m_current;
     int m_escapeFailures = 0;
+
+    // Боевые события группы.
+    MessageModel m_messages;
+    std::unique_ptr<EventHostImpl> m_host;
+    std::unique_ptr<EventInterpreter> m_interpreter;
+    std::set<std::size_t> m_pagesDone;          // страницы "battle", уже выполненные
+    std::map<std::size_t, int> m_pageRound;     // страницы "turn": в каком раунде выполнялись
 
     std::vector<Event> m_events;
     Rewards m_rewards;

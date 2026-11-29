@@ -434,3 +434,219 @@ TEST_CASE("Ошибки разбора и ссылок у навыков, вра
         CHECK(contains(validateDatabase(db), "system.json: поле «battle.attackSkill»: навыка 5 нет в skills.json"));
     }
 }
+
+namespace {
+
+constexpr std::string_view kStates = R"({ "format": "rccfrg.states", "version": 1, "states": [
+  { "id": 1, "name": "str:state.knockout", "icon": 16, "priority": 100, "restriction": "cannot-act" },
+  { "id": 2, "name": "str:state.poison", "icon": 17, "priority": 60, "turns": { "min": 3, "max": 5 },
+    "removeBySteps": 60, "slip": { "hp": -10 },
+    "messages": { "inflicted": "str:state.poison.on", "persist": "str:state.poison.persist", "removed": "str:state.poison.off" } },
+  { "id": 3, "name": "str:state.sleep", "restriction": "cannot-act", "removeAtBattleEnd": true,
+    "turns": { "min": 2 }, "removeByDamage": 100,
+    "traits": [ { "type": "evasion", "value": -100 }, { "type": "initiative", "value": -5 } ] } ] })";
+
+} // namespace
+
+TEST_CASE("Состояния, особенности, эффекты, навыки по уровням, условия врагов, события групп") {
+    Database db = battleDatabase();
+    db.states = [] {
+        auto states = parseStates(bytes(kStates), "states.json");
+        REQUIRE_MESSAGE(states.ok(), states.error);
+        return *states.value;
+    }();
+    CHECK(validateDatabase(db).empty());
+
+    const StateDef* poison = db.state(2);
+    REQUIRE(poison != nullptr);
+    CHECK(poison->icon == 17);
+    CHECK(poison->priority == 60);
+    CHECK(poison->restriction == StateRestriction::None);
+    CHECK(poison->minTurns == 3);
+    CHECK(poison->maxTurns == 5);
+    CHECK(poison->removeBySteps == 60);
+    CHECK(poison->slipHp == -10);
+    CHECK(poison->messagePersist == "str:state.poison.persist");
+    const StateDef* sleep = db.state(3);
+    CHECK(sleep->restriction == StateRestriction::CannotAct);
+    CHECK(sleep->removeAtBattleEnd);
+    CHECK(sleep->minTurns == 2);
+    CHECK(sleep->maxTurns == 2);
+    CHECK(sleep->removeByDamage == 100);
+    REQUIRE(sleep->traits.size() == 2);
+    CHECK(sleep->traits[0].type == TraitType::Evasion);
+    CHECK(sleep->traits[0].value == -100);
+    CHECK(sleep->traits[1].type == TraitType::Initiative);
+
+    // Особенности, эффекты и навыки по уровням в остальных разделах.
+    const auto classes = parseClasses(bytes(R"({ "format": "rccfrg.classes", "version": 1, "classes": [
+      { "id": 1, "name": "c", "exp": { "base": 10 }, "params": { "maxHp": { "base": 100 }, "maxMp": { "base": 10 },
+        "attack": { "base": 10 }, "defense": { "base": 5 }, "magicAttack": { "base": 5 }, "magicDefense": { "base": 5 },
+        "agility": { "base": 8 }, "luck": { "base": 3 } },
+        "learnings": [ { "level": 3, "skill": 2 } ],
+        "traits": [ { "type": "param-rate", "param": "defense", "percent": 120 },
+                    { "type": "element-rate", "element": "nature", "percent": 200 },
+                    { "type": "attack-element", "element": "physical" },
+                    { "type": "state-rate", "state": 2, "percent": 50 }, { "type": "state-resist", "state": 3 },
+                    { "type": "hit", "value": 5 }, { "type": "critical", "value": 10 },
+                    { "type": "target-rate", "percent": 150 } ] } ] })"),
+                                        "classes.json");
+    REQUIRE_MESSAGE(classes.ok(), classes.error);
+    const ClassDef& cls = classes.value->at(0);
+    REQUIRE(cls.learnings.size() == 1);
+    CHECK(cls.learnings[0].level == 3);
+    CHECK(cls.learnings[0].skill == 2);
+    REQUIRE(cls.traits.size() == 8);
+    CHECK(cls.traits[0].param == Param::Defense);
+    CHECK(cls.traits[0].value == 120);
+    CHECK(cls.traits[1].element == "nature");
+    CHECK(cls.traits[3].state == 2);
+    CHECK(cls.traits[7].type == TraitType::TargetRate);
+
+    const auto items = parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+      { "id": 1, "name": "i", "effects": [ { "type": "remove-state", "state": 1 }, { "type": "add-state", "state": 2, "chance": 60 },
+        { "type": "buff", "param": "attack", "turns": 4 }, { "type": "debuff", "param": "agility", "chance": 70 },
+        { "type": "grow", "param": "maxHp", "value": 5 }, { "type": "learn-skill", "skill": 3 } ] } ] })"),
+                                  "items.json");
+    REQUIRE_MESSAGE(items.ok(), items.error);
+    const auto& effects = items.value->at(0).effects;
+    REQUIRE(effects.size() == 6);
+    CHECK(effects[0].type == EffectType::RemoveState);
+    CHECK(effects[0].chance == 100);
+    CHECK(effects[1].chance == 60);
+    CHECK(effects[2].type == EffectType::Buff);
+    CHECK(effects[2].param == Param::Attack);
+    CHECK(effects[2].turns == 4);
+    CHECK(effects[3].type == EffectType::Debuff);
+    CHECK(effects[3].turns == 3);
+    CHECK(effects[4].value == 5);
+    CHECK(effects[5].skill == 3);
+
+    // Условия действий врагов и выбор цели.
+    const auto enemies = parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
+      { "id": 1, "name": "e", "params": { "maxHp": 10, "maxMp": 0, "attack": 1, "defense": 1, "magicAttack": 1,
+        "magicDefense": 1, "agility": 1, "luck": 1 },
+        "traits": [ { "type": "element-rate", "element": "nature", "percent": 50 } ],
+        "actions": [ { "skill": 1, "condition": { "turn": { "a": 2, "b": 3 }, "hp": { "max": 50 }, "mp": { "min": 10 },
+                       "state": 2, "partyLevel": 4, "switch": 7 }, "target": "weakest" } ] } ] })"),
+                                      "enemies.json");
+    REQUIRE_MESSAGE(enemies.ok(), enemies.error);
+    const EnemyAction& action = enemies.value->at(0).actions.at(0);
+    REQUIRE(action.condition.turn.has_value());
+    CHECK(action.condition.turn->matches(2));
+    CHECK(action.condition.turn->matches(8));
+    CHECK_FALSE(action.condition.turn->matches(3));
+    CHECK(action.condition.hpMax == 50);
+    CHECK(action.condition.mpMin == 10);
+    CHECK(action.condition.state == 2);
+    CHECK(action.condition.partyLevel == 4);
+    CHECK(action.condition.switchId == 7);
+    CHECK(action.targeting == EnemyTargeting::Weakest);
+    CHECK(enemies.value->at(0).traits.size() == 1);
+    CHECK(TurnCondition{1, 0}.matches(1));
+    CHECK_FALSE(TurnCondition{1, 0}.matches(2));
+
+    // Страницы боевых событий группы.
+    const auto troops = parseTroops(bytes(R"({ "format": "rccfrg.troops", "version": 1, "troops": [
+      { "id": 1, "members": [ { "enemy": 1 } ], "pages": [
+        { "conditions": { "turn": { "a": 0 } }, "commands": [ { "cmd": "text", "text": "Кар!" } ] },
+        { "conditions": { "enemyHp": { "enemy": 0, "max": 50 }, "actorHp": { "actor": 1, "max": 30 }, "switch": 2 },
+          "span": "turn", "commands": [ { "cmd": "enemy-escape", "enemy": 0 } ] } ] } ] })"),
+                                    "troops.json", &db);
+    REQUIRE_MESSAGE(troops.ok(), troops.error);
+    const auto& pages = troops.value->at(0).pages;
+    REQUIRE(pages.size() == 2);
+    CHECK(pages[0].span == TroopSpan::Battle);
+    CHECK(pages[0].conditions.turn->a == 0);
+    CHECK(pages[0].commands.size() == 1);
+    CHECK(pages[1].span == TroopSpan::Turn);
+    CHECK(pages[1].conditions.enemy == 0);
+    CHECK(pages[1].conditions.enemyHpMax == 50);
+    CHECK(pages[1].conditions.actor == 1);
+    CHECK(pages[1].conditions.actorHpMax == 30);
+    CHECK(pages[1].conditions.switchId == 2);
+    CHECK(TroopPageConditions{}.empty());
+
+    // Стихии и «Без сил» в system.json.
+    const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
+        "elements": [ { "id": "physical", "name": "str:element.physical" }, { "id": "nature" } ],
+        "battle": { "knockoutState": 1, "slipDeathOnMap": true } })"),
+                                    "system.json");
+    REQUIRE_MESSAGE(system.ok(), system.error);
+    CHECK(system.value->elements.size() == 2);
+    CHECK(system.value->element("nature")->name == "nature");
+    CHECK(system.value->battle.knockoutState == 1);
+    CHECK(system.value->battle.slipDeathOnMap);
+}
+
+TEST_CASE("Ошибки разбора и ссылок M4b") {
+    const auto stateError = [](std::string_view state) {
+        return parseStates(bytes(std::string(R"({ "format": "rccfrg.states", "version": 1, "states": [ )") +
+                                 std::string(state) + " ] }"),
+                           "states.json")
+            .error;
+    };
+    CHECK(contains(stateError(R"({ "id": 1, "name": "s", "restriction": "dance" })"), "«states[0].restriction»"));
+    CHECK(contains(stateError(R"({ "id": 1, "name": "s", "turns": { "min": 4, "max": 2 } })"), "«states[0].turns.max»"));
+    CHECK(contains(stateError(R"({ "id": 1, "name": "s", "traits": [ { "type": "speed" } ] })"),
+                   "«states[0].traits[0].type»: ожидалось одно из"));
+    CHECK(contains(stateError(R"({ "id": 1, "name": "s", "traits": [ { "type": "param-rate", "param": "attack" } ] })"),
+                   "«states[0].traits[0].percent»: обязательное"));
+    CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
+        "elements": [ { "id": "fire" }, { "id": "fire" } ] })"), "system.json").error,
+                   "«elements[1].id»: стихия \"fire\" уже есть"));
+    CHECK(contains(parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
+      { "id": 1, "name": "e", "params": { "maxHp": 10, "maxMp": 0, "attack": 1, "defense": 1, "magicAttack": 1,
+        "magicDefense": 1, "agility": 1, "luck": 1 }, "actions": [ { "skill": 1, "condition": { "switch": "boss" } } ] } ] })"),
+                                    "enemies.json")
+                       .error,
+                   "только с базой данных"));
+
+    Database base = battleDatabase();
+    base.states = [] {
+        auto states = parseStates(bytes(kStates), "states.json");
+        REQUIRE(states.ok());
+        return *states.value;
+    }();
+    SUBCASE("особенность ссылается на неизвестную стихию") {
+        Database db = base;
+        Trait trait;
+        trait.type = TraitType::ElementRate;
+        trait.element = "ice";
+        trait.value = 50;
+        db.equipment[0].traits.push_back(trait);
+        CHECK(contains(validateDatabase(db), "equipment.json: поле «equipment[0].traits[0].element»: стихии \"ice\" нет"));
+    }
+    SUBCASE("эффект ссылается на неизвестное состояние") {
+        Database db = base;
+        ItemEffect effect;
+        effect.type = EffectType::AddState;
+        effect.state = 9;
+        db.items[0].effects.push_back(effect);
+        CHECK(contains(validateDatabase(db), "items.json: поле «items[0].effects[2].state»: состояния 9 нет"));
+    }
+    SUBCASE("навык класса") {
+        Database db = base;
+        db.classes[0].learnings.push_back({2, 99});
+        CHECK(contains(validateDatabase(db), "classes.json: поле «classes[0].learnings[0].skill»: навыка 99 нет"));
+    }
+    SUBCASE("стихия навыка") {
+        Database db = base;
+        db.skills[0].damage.element = "fire";
+        CHECK(contains(validateDatabase(db), "skills.json: поле «skills[0].damage.element»: стихии \"fire\" нет"));
+        db.skills[0].damage.element = "attack";
+        CHECK(validateDatabase(db).empty());
+    }
+    SUBCASE("«Без сил»") {
+        Database db = base;
+        db.system.battle.knockoutState = 7;
+        CHECK(contains(validateDatabase(db), "system.json: поле «battle.knockoutState»: состояния 7 нет"));
+    }
+    SUBCASE("страница группы ссылается на несуществующего врага") {
+        Database db = base;
+        TroopPage page;
+        page.conditions.enemy = 3;
+        db.troops[0].pages.push_back(page);
+        CHECK(contains(validateDatabase(db), "troops.json: поле «troops[0].pages[0].conditions.enemyHp.enemy»"));
+    }
+}
