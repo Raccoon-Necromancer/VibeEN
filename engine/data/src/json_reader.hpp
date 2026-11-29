@@ -45,6 +45,8 @@ const Json& requireArray(const Json& value, const std::string& path);
 [[nodiscard]] int asInt(const Json& value, const std::string& path);
 [[nodiscard]] int asIntInRange(const Json& value, const std::string& path, int min, int max);
 [[nodiscard]] bool asBool(const Json& value, const std::string& path);
+// Любое число (целое или дробное).
+[[nodiscard]] double asNumber(const Json& value, const std::string& path);
 [[nodiscard]] std::string asString(const Json& value, const std::string& path);
 [[nodiscard]] std::string asNonEmptyString(const Json& value, const std::string& path);
 

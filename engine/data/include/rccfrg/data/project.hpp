@@ -103,6 +103,10 @@ public:
         return resolve("data/common-events/" + std::to_string(id) + ".json");
     }
     [[nodiscard]] std::string tilesets() const { return resolve("data/database/tilesets.json"); }
+    // Раздел базы данных: data/database/<file>, например "actors.json".
+    [[nodiscard]] std::string database(std::string_view file) const {
+        return resolve("data/database/" + std::string(file));
+    }
     [[nodiscard]] std::string strings(std::string_view language) const;
     [[nodiscard]] std::string characterImage(std::string_view sheet) const;
     [[nodiscard]] std::string characterMeta(std::string_view sheet) const;

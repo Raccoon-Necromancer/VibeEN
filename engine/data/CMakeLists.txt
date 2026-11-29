@@ -3,6 +3,7 @@ rccfrg_add_module(data
     DEPENDS core
     SOURCES
         src/character_sheet.cpp
+        src/database.cpp
         src/direction.cpp
         src/event.cpp
         src/json_reader.cpp
@@ -14,4 +15,5 @@ rccfrg_add_module(data
     PRIVATE_LIBS
         rccfrg::json
     TESTS
-        tests/data_tests.cpp)
+        tests/data_tests.cpp
+        tests/database_tests.cpp)

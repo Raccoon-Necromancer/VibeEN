@@ -114,6 +114,13 @@ bool asBool(const Json& value, const std::string& path) {
     return value.get<bool>();
 }
 
+double asNumber(const Json& value, const std::string& path) {
+    if (!value.is_number()) {
+        fail(path, "ожидалось число");
+    }
+    return value.get<double>();
+}
+
 std::string asString(const Json& value, const std::string& path) {
     if (!value.is_string()) {
         fail(path, "ожидалась строка");
