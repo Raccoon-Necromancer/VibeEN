@@ -8,12 +8,17 @@ rccfrg_add_module(editor_core
     LAYER 4
     DEPENDS core data gameplay
     SOURCES
+        src/core/command_list.cpp
+        src/core/command_table.cpp
+        src/core/event_documents.cpp
         src/core/history.cpp
+        src/core/json_utils.cpp
         src/core/map_documents.cpp
         src/core/project.cpp
         src/core/tile_ops.cpp
     TESTS
-        tests/editor_core_tests.cpp)
+        tests/editor_core_tests.cpp
+        tests/event_editor_tests.cpp)
 
 if(TARGET rccfrg_editor_core_tests)
     target_compile_definitions(rccfrg_editor_core_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")

@@ -1,0 +1,279 @@
+#include <rccfrg/editor/event_documents.hpp>
+
+#include <rccfrg/data/strings.hpp>
+
+#include <algorithm>
+
+namespace rccfrg::editor {
+
+namespace {
+
+JsonDocument* eventsOf(JsonDocument& map) {
+    if (!map.is_object()) {
+        return nullptr;
+    }
+    if (!map.contains("events") || !map["events"].is_array()) {
+        map["events"] = JsonDocument::array();
+    }
+    return &map["events"];
+}
+
+JsonDocument* pagesOf(JsonDocument& event) {
+    if (!event.is_object()) {
+        return nullptr;
+    }
+    if (!event.contains("pages") || !event["pages"].is_array()) {
+        setOrdered(event, "pages", JsonDocument::array(), kEventKeyOrder);
+    }
+    return &event["pages"];
+}
+
+} // namespace
+
+int eventIndex(const JsonDocument& map, int id) {
+    const JsonDocument* events = fieldOf(map, "events");
+    if (events == nullptr || !events->is_array()) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < events->size(); ++i) {
+        if (intOr((*events)[i], "id", 0) == id) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int eventAt(const JsonDocument& map, int x, int y) {
+    const JsonDocument* events = fieldOf(map, "events");
+    if (events == nullptr || !events->is_array()) {
+        return 0;
+    }
+    for (std::size_t i = events->size(); i-- > 0;) {
+        const JsonDocument& event = (*events)[i];
+        if (intOr(event, "x", -1) == x && intOr(event, "y", -1) == y) {
+            return intOr(event, "id", 0);
+        }
+    }
+    return 0;
+}
+
+int nextEventId(const JsonDocument& map) {
+    int highest = 0;
+    if (const JsonDocument* events = fieldOf(map, "events"); events != nullptr && events->is_array()) {
+        for (const JsonDocument& event : *events) {
+            highest = std::max(highest, intOr(event, "id", 0));
+        }
+    }
+    return highest + 1;
+}
+
+JsonPointer eventPointer(int index) {
+    return JsonPointer("/events") / static_cast<std::size_t>(index);
+}
+
+JsonPointer pageCommandsPointer(int eventIndex, int page) {
+    return eventPointer(eventIndex) / "pages" / static_cast<std::size_t>(page) / "commands";
+}
+
+JsonDocument newEventPage() {
+    JsonDocument page = JsonDocument::object();
+    page["commands"] = JsonDocument::array();
+    return page;
+}
+
+JsonDocument newEvent(int id, const std::string& name, int x, int y) {
+    JsonDocument event = JsonDocument::object();
+    event["id"] = id;
+    event["name"] = name;
+    event["x"] = x;
+    event["y"] = y;
+    event["pages"] = JsonDocument::array({newEventPage()});
+    return event;
+}
+
+int addEvent(JsonDocument& map, JsonDocument event, int x, int y) {
+    JsonDocument* events = eventsOf(map);
+    if (events == nullptr) {
+        return 0;
+    }
+    const int id = nextEventId(map);
+    if (!event.is_object()) {
+        event = newEvent(id, {}, x, y);
+    }
+    setOrdered(event, "id", id, kEventKeyOrder);
+    setOrdered(event, "x", x, kEventKeyOrder);
+    setOrdered(event, "y", y, kEventKeyOrder);
+    if (!event.contains("pages") || !event["pages"].is_array() || event["pages"].empty()) {
+        setOrdered(event, "pages", JsonDocument::array({newEventPage()}), kEventKeyOrder);
+    }
+    events->push_back(std::move(event));
+    return id;
+}
+
+bool moveEvent(JsonDocument& map, int id, int x, int y) {
+    const int index = eventIndex(map, id);
+    if (index < 0) {
+        return false;
+    }
+    JsonDocument& event = map["events"][static_cast<std::size_t>(index)];
+    if (intOr(event, "x", -1) == x && intOr(event, "y", -1) == y) {
+        return false;
+    }
+    setOrdered(event, "x", x, kEventKeyOrder);
+    setOrdered(event, "y", y, kEventKeyOrder);
+    return true;
+}
+
+bool removeEvent(JsonDocument& map, int id) {
+    const int index = eventIndex(map, id);
+    if (index < 0) {
+        return false;
+    }
+    map["events"].erase(static_cast<std::size_t>(index));
+    return true;
+}
+
+void insertPage(JsonDocument& event, std::size_t index, JsonDocument page) {
+    JsonDocument* pages = pagesOf(event);
+    if (pages == nullptr) {
+        return;
+    }
+    index = std::min(index, pages->size());
+    pages->insert(pages->begin() + static_cast<std::ptrdiff_t>(index), std::move(page));
+}
+
+bool removePage(JsonDocument& event, std::size_t index) {
+    JsonDocument* pages = pagesOf(event);
+    if (pages == nullptr || pages->size() <= 1 || index >= pages->size()) {
+        return false;
+    }
+    pages->erase(index);
+    return true;
+}
+
+bool movePage(JsonDocument& event, std::size_t index, int delta) {
+    JsonDocument* pages = pagesOf(event);
+    if (pages == nullptr || index >= pages->size()) {
+        return false;
+    }
+    const auto target = static_cast<long long>(index) + delta;
+    if (target < 0 || target >= static_cast<long long>(pages->size()) || delta == 0) {
+        return false;
+    }
+    JsonDocument page = (*pages)[index];
+    pages->erase(index);
+    pages->insert(pages->begin() + static_cast<std::ptrdiff_t>(target), std::move(page));
+    return true;
+}
+
+std::size_t pageCount(const JsonDocument& event) {
+    const JsonDocument* pages = fieldOf(event, "pages");
+    return pages != nullptr && pages->is_array() ? pages->size() : 0;
+}
+
+std::string commonEventPath(int id) {
+    return "data/common-events/" + std::to_string(id) + ".json";
+}
+
+JsonDocument newCommonEventIndex() {
+    JsonDocument index = JsonDocument::object();
+    index["format"] = "rccfrg.common-events";
+    index["version"] = 1;
+    index["events"] = JsonDocument::array();
+    return index;
+}
+
+JsonDocument newCommonEvent(int id, const std::string& name) {
+    JsonDocument event = JsonDocument::object();
+    event["format"] = "rccfrg.common-event";
+    event["version"] = 1;
+    event["id"] = id;
+    event["name"] = name;
+    event["trigger"] = "none";
+    event["commands"] = JsonDocument::array();
+    return event;
+}
+
+std::vector<int> commonEventIds(const JsonDocument& index) {
+    std::vector<int> ids;
+    if (const JsonDocument* events = fieldOf(index, "events"); events != nullptr && events->is_array()) {
+        for (const JsonDocument& id : *events) {
+            if (id.is_number_integer()) {
+                ids.push_back(id.get<int>());
+            }
+        }
+    }
+    return ids;
+}
+
+int nextCommonEventId(const JsonDocument& index) {
+    int highest = 0;
+    for (const int id : commonEventIds(index)) {
+        highest = std::max(highest, id);
+    }
+    return highest + 1;
+}
+
+void addCommonEventId(JsonDocument& index, int id) {
+    if (!index.is_object()) {
+        index = newCommonEventIndex();
+    }
+    if (!index.contains("events") || !index["events"].is_array()) {
+        index["events"] = JsonDocument::array();
+    }
+    index["events"].push_back(id);
+}
+
+bool removeCommonEventId(JsonDocument& index, int id) {
+    if (!index.is_object() || !index.contains("events") || !index["events"].is_array()) {
+        return false;
+    }
+    JsonDocument& events = index["events"];
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        if (events[i].is_number_integer() && events[i].get<int>() == id) {
+            events.erase(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string clipboardText(ClipboardKind kind, const JsonDocument& items) {
+    JsonDocument document = JsonDocument::object();
+    document["format"] = "rccfrg.clipboard";
+    document["kind"] = kind == ClipboardKind::Events ? "events" : "commands";
+    document["items"] = items.is_array() ? items : JsonDocument::array();
+    return data::writeJson(document, data::JsonStyle::Expanded);
+}
+
+std::optional<ClipboardContent> parseClipboard(std::string_view text) {
+    std::string error;
+    std::optional<JsonDocument> document = data::parseJsonDocument(
+        {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error);
+    if (!document || stringOr(*document, "format") != "rccfrg.clipboard") {
+        return std::nullopt;
+    }
+    const std::string kind = stringOr(*document, "kind");
+    const JsonDocument* items = fieldOf(*document, "items");
+    if ((kind != "events" && kind != "commands") || items == nullptr || !items->is_array()) {
+        return std::nullopt;
+    }
+    return ClipboardContent{kind == "events" ? ClipboardKind::Events : ClipboardKind::Commands, *items};
+}
+
+void countStringKeys(const JsonDocument& document, std::map<std::string, int, std::less<>>& uses) {
+    if (document.is_string()) {
+        const std::string& value = document.get_ref<const std::string&>();
+        if (value.starts_with(data::kStringKeyPrefix)) {
+            ++uses[value];
+        }
+        return;
+    }
+    if (document.is_array() || document.is_object()) {
+        for (const JsonDocument& child : document) {
+            countStringKeys(child, uses);
+        }
+    }
+}
+
+} // namespace rccfrg::editor

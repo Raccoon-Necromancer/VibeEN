@@ -1,10 +1,13 @@
 #include <rccfrg/editor/project.hpp>
 
+#include <rccfrg/editor/event_documents.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/data/tileset.hpp>
 
 #include <filesystem>
+#include <set>
 #include <system_error>
 
 namespace rccfrg::editor {
@@ -171,7 +174,8 @@ bool EditorProject::save(std::string& error) {
     return true;
 }
 
-void EditorProject::markAllDirty() {
+std::vector<std::string> EditorProject::jsonFiles() {
+    std::set<std::string> files;
     const std::filesystem::path root =
         paths().root().empty() ? std::filesystem::path(".") : std::filesystem::path(paths().root());
     std::error_code ec;
@@ -183,13 +187,40 @@ void EditorProject::markAllDirty() {
             continue;
         }
         const std::string relative = std::filesystem::relative(path, root).generic_string();
-        if (relative.starts_with(".")) {
-            continue;
-        }
-        if (edit(relative) == nullptr) {
-            RCCFRG_LOG_WARN("editor", "%s: не JSON, пропускаем", relative.c_str());
+        if (!relative.starts_with(".")) {
+            files.insert(relative);
         }
     }
+    // Файлы в памяти: созданные — добавить, удалённые — убрать.
+    for (const auto& [path, file] : m_files) {
+        if (file.document) {
+            files.insert(path);
+        } else {
+            files.erase(path);
+        }
+    }
+    return {files.begin(), files.end()};
+}
+
+void EditorProject::markAllDirty() {
+    for (const std::string& path : jsonFiles()) {
+        if (edit(path) == nullptr) {
+            RCCFRG_LOG_WARN("editor", "%s: не JSON, пропускаем", path.c_str());
+        }
+    }
+}
+
+std::map<std::string, int, std::less<>> EditorProject::stringKeyUses() {
+    std::map<std::string, int, std::less<>> uses;
+    for (const std::string& path : jsonFiles()) {
+        if (path.starts_with("data/strings/")) {
+            continue;
+        }
+        if (const JsonDocument* document = this->document(path)) {
+            countStringKeys(*document, uses);
+        }
+    }
+    return uses;
 }
 
 data::MapIndex EditorProject::mapIndex() {

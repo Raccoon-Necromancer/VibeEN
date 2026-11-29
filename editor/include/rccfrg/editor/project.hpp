@@ -50,6 +50,13 @@ public:
     [[nodiscard]] std::optional<JsonDocument> snapshot(std::string_view path);
     // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним).
     [[nodiscard]] std::uint64_t revision(std::string_view path) const;
+    // Номер последней правки любого файла проекта (кэши по всему проекту сверяются с ним).
+    [[nodiscard]] std::uint64_t changeCount() const noexcept { return m_nextRevision; }
+    // Файлы JSON проекта — на диске и созданные в редакторе, без удалённых; пути от корня.
+    [[nodiscard]] std::vector<std::string> jsonFiles();
+    // Сколько раз каждый ключ "str:…" встречается в данных проекта (все файлы JSON, кроме таблиц
+    // строк) — решение 7 плана M5b: правка текста по общему ключу меняет его во всех местах.
+    [[nodiscard]] std::map<std::string, int, std::less<>> stringKeyUses();
 
     [[nodiscard]] bool dirty() const;
     [[nodiscard]] std::vector<std::string> dirtyFiles() const;
