@@ -731,6 +731,7 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
     battle.attackAnimation = intRange(object, "attackAnimation", path, 0, kMaxRecordId, 0);
     battle.music = stringField(object, "music", path, {});
     battle.victoryMusic = stringField(object, "victoryMusic", path, {});
+    battle.defeatMusic = stringField(object, "defeatMusic", path, {});
     if (const Json* sounds = optionalField(object, "sounds")) {
         const std::string soundsPath = child(path, "sounds");
         requireObject(*sounds, soundsPath);

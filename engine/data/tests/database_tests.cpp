@@ -704,12 +704,14 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
     // Музыка, фанфары и звуки боя.
     const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {
         "attackAnimation": 1, "music": "assets/audio/music/battle.ogg", "victoryMusic": "assets/audio/music/victory.ogg",
+        "defeatMusic": "assets/audio/music/defeat.ogg",
         "sounds": { "enemyDamage": "hit.ogg", "miss": "miss.ogg" } } })"),
                                     "system.json");
     REQUIRE_MESSAGE(system.ok(), system.error);
     CHECK(system.value->battle.attackAnimation == 1);
     CHECK(system.value->battle.music == "assets/audio/music/battle.ogg");
     CHECK(system.value->battle.victoryMusic == "assets/audio/music/victory.ogg");
+    CHECK(system.value->battle.defeatMusic == "assets/audio/music/defeat.ogg");
     CHECK(system.value->battle.sounds.enemyDamage == "hit.ogg");
     CHECK(system.value->battle.sounds.miss == "miss.ogg");
     CHECK(system.value->battle.sounds.start.empty());

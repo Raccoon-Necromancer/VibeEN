@@ -45,6 +45,10 @@
       },
       "learnings": [
         {
+          "level": 2,
+          "skill": 12
+        },
+        {
           "level": 3,
           "skill": 9
         }

@@ -42,11 +42,11 @@
       "image": "assets/enemies/crow.png",
       "level": 5,
       "params": {
-        "maxHp": 320,
+        "maxHp": 260,
         "maxMp": 30,
-        "attack": 30,
+        "attack": 24,
         "defense": 14,
-        "magicAttack": 22,
+        "magicAttack": 20,
         "magicDefense": 10,
         "agility": 20,
         "luck": 10
@@ -69,7 +69,7 @@
           "weight": 4,
           "condition": {
             "hp": {
-              "max": 50
+              "max": 60
             }
           }
         },

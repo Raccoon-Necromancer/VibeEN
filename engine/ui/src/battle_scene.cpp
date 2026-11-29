@@ -100,6 +100,15 @@ public:
         if (!m_started) {
             m_started = true;
             m_list.setIndex(hasSave(screen) ? 0 : 1);
+            // Музыка поражения — один раз (решение по замечанию после M4c); без неё — тишина.
+            if (audio::AudioSystem* audio = screen.env().ui.audio) {
+                const std::string& music = screen.db().system.battle.defeatMusic;
+                if (music.empty()) {
+                    audio->stopMusic(1.0f);
+                } else {
+                    audio->playMusicOnce(screen.env().game.paths.resolve(music), 1.0f, 0.5f);
+                }
+            }
         }
         const ListResult result = m_list.update(screen, true);
         if (result.event != ListEvent::Ok) {

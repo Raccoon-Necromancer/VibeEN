@@ -43,6 +43,7 @@
       "icon": 5,
       "mpCost": 5,
       "scope": "ally",
+      "occasion": "always",
       "message": "str:skill.song.message",
       "damage": {
         "type": "hp-recover",
@@ -186,6 +187,27 @@
         }
       ],
       "animation": 7
+    },
+    {
+      "id": 12,
+      "name": "str:skill.rouse",
+      "description": "str:skill.rouse.desc",
+      "icon": 16,
+      "mpCost": 6,
+      "scope": "ally",
+      "occasion": "always",
+      "message": "str:skill.rouse.message",
+      "effects": [
+        {
+          "type": "remove-state",
+          "state": 1
+        },
+        {
+          "type": "recover-hp",
+          "percent": 25
+        }
+      ],
+      "animation": 11
     }
   ]
 }

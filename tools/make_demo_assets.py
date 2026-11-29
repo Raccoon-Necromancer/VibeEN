@@ -695,13 +695,14 @@ def make_chest():
 
 ICON = 64          # клетка листа иконок (рисуется 32 лп — запас для экранов высокой плотности)
 ICON_COLUMNS = 8
-ICON_ROWS = 2
+ICON_ROWS = 3
 # Номера иконок (поле "icon" в items.json и equipment.json).
 ICON_CARROT, ICON_PIE = 0, 1
 ICON_SWORD, ICON_HAT, ICON_CLOAK = 8, 9, 10
 ICON_TAIL, ICON_SONG = 4, 5  # навыки (поле "icon" в skills.json)
 ICON_DEW, ICON_CHAMOMILE, ICON_LULLABY, ICON_THORNS = 2, 3, 6, 7
 ICON_KO, ICON_POISON, ICON_SLEEP, ICON_STUN, ICON_CHEER = 11, 12, 13, 14, 15  # состояния
+ICON_ROUSE = 16  # «Растормошить» (третий ряд листа)
 
 
 def icon_carrot():
@@ -828,6 +829,27 @@ def icon_dew():
     return img
 
 
+def icon_rouse():
+    """Растормошить: енотовая лапка и жёлтая искорка."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    paw = (88, 84, 96, 255)
+    d.ellipse([14, 28, 46, 58], fill=OUTLINE)
+    d.ellipse([17, 31, 43, 55], fill=paw)
+    for cx, cy in ((14, 22), (24, 14), (36, 14), (46, 22)):
+        d.ellipse([cx - 7, cy - 7, cx + 7, cy + 7], fill=OUTLINE)
+        d.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=paw)
+    d.ellipse([22, 38, 38, 50], fill=(196, 170, 160, 255))
+    cx, cy, r = 50, 46, 11
+    pts = []
+    for k in range(8):
+        a = math.radians(-90 + k * 45)
+        rr = r if k % 2 == 0 else r * 0.38
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    d.polygon(pts, fill=(255, 220, 90, 255))
+    return img
+
+
 def icon_chamomile():
     """Отвар ромашки: чашка с цветком."""
     img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
@@ -912,7 +934,7 @@ def make_icons():
                         (ICON_LULLABY, icon_lullaby), (ICON_THORNS, icon_thorns),
                         (ICON_KO, lambda: icon_state("ko")), (ICON_POISON, lambda: icon_state("poison")),
                         (ICON_SLEEP, lambda: icon_state("sleep")), (ICON_STUN, lambda: icon_state("stun")),
-                        (ICON_CHEER, lambda: icon_state("cheer"))):
+                        (ICON_CHEER, lambda: icon_state("cheer")), (ICON_ROUSE, icon_rouse)):
         img = draw()
         sheet.paste(img, ((index % ICON_COLUMNS) * ICON, (index // ICON_COLUMNS) * ICON), img)
     return sheet
@@ -1663,6 +1685,7 @@ ITEM_CARROT, ITEM_PIE = 1, 2
 EQUIP_SWORD, EQUIP_HAT, EQUIP_CLOAK = 1, 2, 3
 SKILL_ATTACK, SKILL_TAIL, SKILL_SONG, SKILL_SPIT, SKILL_PECK, SKILL_CAW = 1, 2, 3, 4, 5, 6
 SKILL_LULLABY, SKILL_THORNS, SKILL_CHEER, SKILL_BITE, SKILL_STUN_PECK = 7, 8, 9, 10, 11
+SKILL_ROUSE = 12  # поднять товарища «Без сил» — в бою и из меню
 STATE_KO, STATE_POISON, STATE_SLEEP, STATE_STUN, STATE_CHEER = 1, 2, 3, 4, 5
 ITEM_DEW, ITEM_CHAMOMILE = 3, 4
 ENEMY_SLIME, ENEMY_CROW = 1, 2
@@ -1947,7 +1970,8 @@ def make_database():
         {"id": 1, "name": "str:class.wanderer", "exp": curve(30, 20), "params": {
             "maxHp": curve(120, 18), "maxMp": curve(20, 4), "attack": curve(12, 2.5), "defense": curve(10, 2),
             "magicAttack": curve(8, 1.5), "magicDefense": curve(8, 1.5), "agility": curve(11, 1.5),
-            "luck": curve(10, 1)}, "learnings": [{"level": 3, "skill": SKILL_CHEER}]},
+            "luck": curve(10, 1)},
+         "learnings": [{"level": 2, "skill": SKILL_ROUSE}, {"level": 3, "skill": SKILL_CHEER}]},
         {"id": 2, "name": "str:class.scamp", "exp": curve(25, 15), "params": {
             "maxHp": curve(80, 12), "maxMp": curve(30, 6), "attack": curve(8, 1.5), "defense": curve(7, 1),
             "magicAttack": curve(12, 2.5), "magicDefense": curve(11, 2), "agility": curve(16, 2.5),
@@ -1999,7 +2023,7 @@ def make_database():
          "mpCost": 4, "scope": "enemy", "hitType": "physical", "message": "str:skill.tail.message",
          "damage": damage("hp-damage", "user.atk * 5 - target.def * 2", 15, critical=True), "animation": ANIM_TAIL},
         {"id": SKILL_SONG, "name": "str:skill.song", "description": "str:skill.song.desc", "icon": ICON_SONG,
-         "mpCost": 5, "scope": "ally", "message": "str:skill.song.message",
+         "mpCost": 5, "scope": "ally", "occasion": "always", "message": "str:skill.song.message",
          "damage": damage("hp-recover", "user.mat * 3 + 15", 10), "animation": ANIM_HEAL},
         {"id": SKILL_SPIT, "name": "str:skill.spit", "scope": "enemy", "hitType": "physical", "successRate": 90,
          "message": "str:skill.spit.message", "damage": damage("hp-damage", "user.atk * 3 - target.def"),
@@ -2029,6 +2053,11 @@ def make_database():
          "successRate": 90, "message": "str:skill.stunPeck.message",
          "damage": damage("hp-damage", "user.atk * 2 - target.def"),
          "effects": [{"type": "add-state", "state": STATE_STUN, "chance": 80}], "animation": ANIM_IMPACT},
+        # «Растормошить» (Енот, 2-й уровень): поднимает «Без сил» с 25 % HP — в бою и из меню.
+        {"id": SKILL_ROUSE, "name": "str:skill.rouse", "description": "str:skill.rouse.desc", "icon": ICON_ROUSE,
+         "mpCost": 6, "scope": "ally", "occasion": "always", "message": "str:skill.rouse.message",
+         "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 25}],
+         "animation": ANIM_DEW},
     ])
     states = records("rccfrg.states", "states", [
         {"id": STATE_KO, "name": "str:state.ko", "icon": ICON_KO, "priority": 100, "restriction": "cannot-act"},
@@ -2058,12 +2087,14 @@ def make_database():
          "actions": [{"skill": SKILL_ATTACK, "weight": 4}, {"skill": SKILL_SPIT, "weight": 1}],
          "attackAnimation": ANIM_SPLASH},
         {"id": ENEMY_CROW, "name": "str:enemy.crow", "image": "assets/enemies/crow.png", "level": 5,
-         "params": {"maxHp": 320, "maxMp": 30, "attack": 30, "defense": 14, "magicAttack": 22, "magicDefense": 10,
+         # Подобрано симуляцией (300 боёв на автобое, Енот 2-го уровня, Енотёнок 1-го или 2-го): ворону
+         # доводят до половины HP в 74–92 % боёв, карканье — в 58–79 %, победа — в 19–53 %.
+         "params": {"maxHp": 260, "maxMp": 30, "attack": 24, "defense": 14, "magicAttack": 20, "magicDefense": 10,
                     "agility": 20, "luck": 10},
          "exp": 120, "gold": 50, "drops": [{"item": ITEM_PIE, "chance": 100}],
-         # Карканье — только когда ворону потрепали (HP ≤ 50 %), оглушающий клевок — на ходах 2, 5, 8…
+         # Карканье — только когда ворону потрепали (HP ≤ 60 %), оглушающий клевок — на ходах 2, 5, 8…
          "actions": [{"skill": SKILL_PECK, "weight": 5},
-                     {"skill": SKILL_CAW, "weight": 4, "condition": {"hp": {"max": 50}}},
+                     {"skill": SKILL_CAW, "weight": 4, "condition": {"hp": {"max": 60}}},
                      {"skill": SKILL_STUN_PECK, "weight": 6, "condition": {"turn": {"a": 2, "b": 3}},
                       "target": "weakest"}],
          "traits": [{"type": "element-rate", "element": "physical", "percent": 80}], "attackAnimation": ANIM_IMPACT},
@@ -2107,7 +2138,7 @@ def make_database():
                    "slipDeathOnMap": False, "params": formula_params,
                    # Подача (M4c): анимация атаки без оружия, музыка боя и фанфары, звуки боя.
                    "attackAnimation": ANIM_SLASH, "music": "assets/audio/music/battle.ogg",
-                   "victoryMusic": "assets/audio/music/victory.ogg",
+                   "victoryMusic": "assets/audio/music/victory.ogg", "defeatMusic": "assets/audio/music/defeat.ogg",
                    "sounds": {key: f"assets/audio/sounds/{file}.ogg" for key, file in (
                        ("start", "encounter"), ("enemyDamage", "enemy_damage"), ("enemyCollapse", "enemy_collapse"),
                        ("actorDamage", "actor_damage"), ("actorCollapse", "actor_collapse"),

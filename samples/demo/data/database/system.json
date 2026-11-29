@@ -105,6 +105,7 @@
     "attackAnimation": 1,
     "music": "assets/audio/music/battle.ogg",
     "victoryMusic": "assets/audio/music/victory.ogg",
+    "defeatMusic": "assets/audio/music/defeat.ogg",
     "sounds": {
       "start": "assets/audio/sounds/encounter.ogg",
       "enemyDamage": "assets/audio/sounds/enemy_damage.ogg",

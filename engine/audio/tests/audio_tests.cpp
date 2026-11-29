@@ -113,6 +113,7 @@ TEST_CASE("Ogg Vorbis демо-проекта декодируется") {
         {"/sounds/ok.ogg", 0.1, 0.5},      {"/sounds/cancel.ogg", 0.1, 0.5},  {"/sounds/error.ogg", 0.1, 0.5},
         {"/sounds/buy.ogg", 0.1, 0.6},     {"/sounds/use.ogg", 0.1, 0.5},     {"/sounds/equip.ogg", 0.1, 0.6},
         {"/music/battle.ogg", 50.0, 60.0}, {"/music/boss.ogg", 105.0, 120.0}, {"/music/victory.ogg", 10.0, 14.0},
+        {"/music/defeat.ogg", 40.0, 50.0},
         {"/sounds/slash.ogg", 0.1, 0.5},   {"/sounds/enemy_damage.ogg", 0.3, 0.9},
         {"/sounds/encounter.ogg", 0.2, 0.6},
     };

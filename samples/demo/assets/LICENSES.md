@@ -28,6 +28,7 @@
 | `audio/sounds/error.ogg` | beep-00 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | первые 0,09 с на октаву ниже и громче, дважды с паузой — «нельзя», моно, Ogg Vorbis |
 | `audio/music/battle.ogg` | Action3 — Preparing For Battle (из «JRPG Music Pack #5 [Action]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-5-action | CC0 1.0 | 44,1 кГц, Ogg Vorbis, качество 1 (музыка боя по умолчанию) |
 | `audio/music/boss.ogg` | Action1 — Encounter With The Witches (из «JRPG Music Pack #5 [Action]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-5-action | CC0 1.0 | 44,1 кГц, Ogg Vorbis, качество 1 (бой с вороной) |
+| `audio/music/defeat.ogg` | Medieval Defeat Theme (`defeat.wav`) | RandomMind | https://opengameart.org/content/medieval-defeat-theme | CC0 1.0 | из WAV в Ogg Vorbis, качество 1 (музыка окна «Поражение»; лицензия проверена 29.11.2026) |
 | `audio/music/victory.ogg` | Victory Fanfare Short (`Heavy_ConceptB.wav`) | cynicmusic | https://opengameart.org/content/victory-fanfare-short | CC0 1.0 | из WAV в Ogg Vorbis, качество 2 (фанфары победы) |
 | `audio/sounds/slash.ogg` | blade_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (анимация «Удар») |
 | `audio/sounds/thump.ogg` | wood_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Удар хвостом») |
@@ -64,6 +65,7 @@ ffmpeg -i metal_03.ogg -ac 1 -ar 44100 -af "afade=t=out:st=0.33:d=0.09" -f wav -
 ffmpeg -i "Action3 - Preparing For Battle.ogg" -ar 44100 -f wav - | oggenc -q 1 -o music/battle.ogg -
 ffmpeg -i "Action1 - Encounter With The Witches.ogg" -ar 44100 -f wav - | oggenc -q 1 -o music/boss.ogg -
 ffmpeg -i Heavy_ConceptB.wav -ar 44100 -f wav - | oggenc -q 2 -o music/victory.ogg -
+ffmpeg -i defeat.wav -ar 44100 -f wav - | oggenc -q 1 -o music/defeat.ogg -
 # звуки боя из «80 CC0 RPG SFX»: slash ← blade_01, thump ← wood_01, heal ← spell_01 … (см. таблицу)
 ffmpeg -i blade_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/slash.ogg -
 ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.09,asetrate=44100*0.5,aresample=44100,volume=1.6,afade=t=out:st=0.12:d=0.06,asplit[b][c];[c]adelay=200[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0,alimiter=limit=0.95" -f wav - | oggenc -q 3 -o sounds/error.ogg -

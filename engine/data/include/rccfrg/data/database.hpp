@@ -519,7 +519,8 @@ struct FormulaParam {
 // может ли урон «каждый ход» убить на карте. Без "params" — таблица по умолчанию:
 // mhp, mmp, atk, def, mat, mdf, agi, luk (параметры), hp, mp, level.
 // Подача (M4c): "attackAnimation" — анимация атаки без оружия, "music" — музыка боя по умолчанию,
-// "victoryMusic" — фанфары победы (играют один раз), "sounds" — звуки боя:
+// "victoryMusic" — фанфары победы (играют один раз), "defeatMusic" — музыка окна «Поражение»
+// (один раз; в бою и на карте), "sounds" — звуки боя:
 //   "sounds": { "start": "…", "enemyDamage": "…", "enemyCollapse": "…", "actorDamage": "…",
 //               "actorCollapse": "…", "recovery": "…", "miss": "…", "evade": "…", "escape": "…" }
 struct BattleSounds {
@@ -548,6 +549,7 @@ struct BattleSystemDef {
     int attackAnimation = 0;
     std::string music;
     std::string victoryMusic;
+    std::string defeatMusic;
     BattleSounds sounds;
 };
 
