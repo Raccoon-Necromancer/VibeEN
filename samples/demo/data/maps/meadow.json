@@ -287,9 +287,9 @@
           },
           "commands": [
             {
-              "cmd": "text",
-              "speaker": "str:npc.traveler",
-              "text": "str:traveler.again"
+              "cmd": "plugin",
+              "id": "chatter.phrase",
+              "speaker": "str:npc.traveler"
             }
           ]
         }
@@ -467,9 +467,18 @@
           },
           "commands": [
             {
+              "cmd": "script",
+              "code": "rccfrg.state.setVariable(6, rccfrg.state.getVariable(6) + 1)"
+            },
+            {
               "cmd": "text",
               "speaker": "str:npc.fisher",
               "text": "str:fisher.hello"
+            },
+            {
+              "cmd": "text",
+              "speaker": "str:npc.fisher",
+              "text": "str:fisher.count"
             }
           ]
         }

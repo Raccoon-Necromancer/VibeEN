@@ -13,5 +13,6 @@
     "cursor": "assets/audio/sounds/cursor.ogg",
     "ok": "assets/audio/sounds/ok.ogg",
     "cancel": "assets/audio/sounds/cancel.ogg"
-  }
+  },
+  "plugins": ["chatter"]
 }

@@ -768,6 +768,8 @@ VAR_GARDEN = 1     # ответ Огороднице: 0 — не спрашив�
 VAR_NEIGHBOR = 2   # сколько раз говорили с Соседом
 VAR_WALK = 3       # секунд с первого визита в дом (общее событие «Часы»)
 VAR_STORY = 4      # какую историю Хозяйка рассказывает следующей
+VAR_STEPS = 5      # шагов героя — считает плагин «Болтовня» (plugins/chatter)
+VAR_FISHER = 6     # сколько раз говорили с Рыбаком (команда "script")
 SWITCH_CLOCK = 1   # часы идут: включает Хозяйка при первой встрече
 COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду VAR_WALK += 1
 COMMON_DOOR = 2    # общее событие без триггера: скрип двери
@@ -803,8 +805,9 @@ def make_events():
                 text("str:traveler.tip", "str:npc.traveler"),
                 {"cmd": "self-switch", "id": "A"},
             ]},
+            # Уже знакомы: случайная фраза от плагина «Болтовня» (plugins/chatter).
             {"conditions": {"selfSwitch": "A"}, "graphic": villager("left"), "commands": [
-                text("str:traveler.again", "str:npc.traveler"),
+                {"cmd": "plugin", "id": "chatter.phrase", "speaker": "str:npc.traveler"},
             ]},
         ]},
         {"id": 3, "name": "Сосед", "x": 31, "y": 22, "pages": [
@@ -833,7 +836,13 @@ def make_events():
              "movement": {"type": "route", "speed": 2, "route":
                           [{"move": "right"}] * 6 + [{"turn": "down"}, {"wait": 90}] +
                           [{"move": "left"}] * 6 + [{"turn": "down"}, {"wait": 90}]},
-             "commands": [text("str:fisher.hello", "str:npc.fisher")]},
+             "commands": [
+                 # Счётчик разговоров — кодом JavaScript (команда "script").
+                 {"cmd": "script",
+                  "code": f"rccfrg.state.setVariable({VAR_FISHER}, rccfrg.state.getVariable({VAR_FISHER}) + 1)"},
+                 text("str:fisher.hello", "str:npc.fisher"),
+                 text("str:fisher.count", "str:npc.fisher"),
+             ]},
         ]},
         # Невидимое событие на перекрёстке: срабатывает, когда герой наступает на клетку, один раз.
         {"id": 4, "name": "Перекрёсток", "x": 20, "y": 16, "pages": [

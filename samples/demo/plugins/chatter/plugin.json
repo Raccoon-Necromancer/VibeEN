@@ -1,0 +1,8 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 1,
+  "id": "chatter",
+  "name": "Болтовня",
+  "main": "main.js",
+  "description": "Случайные фразы для жителей (команда chatter.phrase) и счётчик шагов героя в переменной 5."
+}
