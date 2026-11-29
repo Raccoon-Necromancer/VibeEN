@@ -190,7 +190,7 @@
     "crow.battle_start": "Кар! Сейчас узнаешь, чей это проход!",
     "crow.battle_hurt": "Кар-р! Ну всё, теперь держись!",
     "battle.evade": "{target} уворачивается!",
-    "battle.noEffect": "На {target} не действует.",
+    "battle.noEffect": "{target}: без эффекта.",
     "battle.buff": "{target}: {param} растёт!",
     "battle.debuff": "{target}: {param} падает!",
     "battle.buffEnded": "{target}: {param} — как прежде.",

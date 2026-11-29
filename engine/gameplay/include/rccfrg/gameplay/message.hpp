@@ -41,7 +41,8 @@ public:
     // Запрос показан и ждёт ответа игрока.
     [[nodiscard]] bool isOpen() const noexcept { return m_state == State::Open; }
     [[nodiscard]] const MessageRequest& request() const noexcept { return m_request; }
-    // Номер запроса: меняется при каждом open(), по нему интерфейс узнаёт новое сообщение.
+    // Номер запроса: при каждом open() новый и не повторяется между моделями (окно сообщений одно
+    // на карту, бой и следующую карту), по нему интерфейс узнаёт новое сообщение.
     [[nodiscard]] std::uint64_t serial() const noexcept { return m_serial; }
     // Игрок дочитал сообщение (choice = -1) или выбрал вариант.
     void answer(int choice);

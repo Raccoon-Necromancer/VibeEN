@@ -1,5 +1,7 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 
+#include <atomic>
+
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
@@ -13,10 +15,14 @@ namespace rccfrg::gameplay {
 // MessageModel
 
 void MessageModel::open(MessageRequest request) {
+    // Номер — общий для всех моделей (карта, бой, следующая карта): окно сообщений одно на всю
+    // игру и узнаёт новое сообщение по номеру. Свой счётчик у каждой модели повторялся — и после
+    // загрузки или перехода окно показывало прежний текст с тем же номером.
+    static std::atomic<std::uint64_t> next{0};
     m_request = std::move(request);
     m_state = State::Open;
     m_answer = -1;
-    ++m_serial;
+    m_serial = ++next;
 }
 
 std::optional<int> MessageModel::takeAnswer() {

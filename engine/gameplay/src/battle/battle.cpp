@@ -854,6 +854,12 @@ void BattleManager::applyDamage(BattlerRef userRef, BattlerRef targetRef, const 
 void BattleManager::applyEffects(BattlerRef userRef, BattlerRef targetRef, const std::vector<data::ItemEffect>& effects) {
     for (const data::ItemEffect& effect : effects) {
         Battler& target = mutableBattler(targetRef);
+        // Выбывший (например, от урона этого же удара) — только «снять состояние» (поднять) и общее
+        // событие; без записей «без эффекта».
+        if (!target.alive() && effect.type != data::EffectType::RemoveState &&
+            effect.type != data::EffectType::CommonEvent) {
+            continue;
+        }
         switch (effect.type) {
         case data::EffectType::CommonEvent:
             m_commonEvents.push_back(effect.commonEvent);
@@ -1550,7 +1556,7 @@ std::string BattleManager::describe(const Event& event) const {
     case EventKind::Evade:
         return fill(term("battle.evade", "{target} уворачивается!"), "target", nameOf(event.target));
     case EventKind::NoEffect:
-        return fill(term("battle.noEffect", "На {target} не действует."), "target", nameOf(event.target));
+        return fill(term("battle.noEffect", "{target}: без эффекта."), "target", nameOf(event.target));
     case EventKind::Defeated:
         if (event.target && event.target->side == Side::Party) {
             return fill(term("battle.actorDown", "{target} выбывает из боя."), "target", nameOf(event.target));

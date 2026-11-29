@@ -347,3 +347,17 @@ TEST_CASE("Команды плагина и script идут через хост,
     f.interpreter.update();
     CHECK(f.state.variable(1) == 1);
 }
+
+TEST_CASE("Номера сообщений не повторяются между моделями (карта, бой, новая карта)") {
+    // Окно сообщений одно на всю игру и узнаёт новое сообщение по номеру: у модели новой карты
+    // первый номер не должен совпасть с последним номером модели боя.
+    MessageModel battle;
+    battle.open({"Ворона", "Кар!", {}, -1});
+    const std::uint64_t battleSerial = battle.serial();
+    MessageModel freshMap;
+    freshMap.open({"Путница", "Привет", {}, -1});
+    CHECK(freshMap.serial() != battleSerial);
+    battle.open({"Ворона", "Ещё кар!", {}, -1});
+    CHECK(battle.serial() != freshMap.serial());
+    CHECK(battle.serial() > battleSerial);
+}
