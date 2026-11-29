@@ -745,3 +745,19 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
         CHECK(contains(validateDatabase(db), "system.json: поле «battle.attackAnimation»"));
     }
 }
+
+TEST_CASE("Охват «выбывший союзник» у навыков и предметов") {
+    const auto skills = parseSkills(bytes(R"({ "format": "rccfrg.skills", "version": 1, "skills": [
+      { "id": 1, "name": "Растормошить", "scope": "dead-ally" } ] })"), "skills.json");
+    REQUIRE_MESSAGE(skills.ok(), skills.error);
+    CHECK((*skills.value)[0].scope == SkillScope::DeadAlly);
+    CHECK((*skills.value)[0].needsTarget());
+    CHECK_FALSE((*skills.value)[0].targetsOpponents());
+    const auto items = parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+      { "id": 1, "name": "Роса", "scope": "dead-actor" } ] })"), "items.json");
+    REQUIRE_MESSAGE(items.ok(), items.error);
+    CHECK((*items.value)[0].scope == ItemScope::DeadActor);
+    CHECK(contains(parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+      { "id": 1, "name": "Роса", "scope": "dead" } ] })"), "items.json").error,
+                   "\"dead-actor\""));
+}

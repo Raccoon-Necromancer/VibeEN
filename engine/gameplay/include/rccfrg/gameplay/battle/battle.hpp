@@ -240,9 +240,10 @@ public:
     // Предметы, которые можно применить в бою ("occasion": "always" или "battle") и есть в инвентаре.
     [[nodiscard]] std::vector<int> battleItems() const;
     // Кого можно выбрать целью: живые противники или союзники user (для навыка или предмета на одного).
-    // deadAllies — союзники «Без сил» (предмет, который снимает «Без сил»).
+    // deadAllies — союзники «Без сил» (охват "dead-ally" / "dead-actor").
     [[nodiscard]] std::vector<BattlerRef> targets(BattlerRef user, bool opponents, bool deadAllies = false) const;
-    // Предмет или навык снимает «Без сил» (цель — выбывший союзник).
+    // Эффекты снимают «Без сил»: на всю партию такой навык или предмет действует и на выбывших.
+    // Одного выбывшего выбирают по охвату "dead-ally" / "dead-actor".
     [[nodiscard]] bool revives(const std::vector<data::ItemEffect>& effects) const;
 
     // Новые записи журнала с прошлого вызова (каждая уже записана в лог «[battle] …»).
@@ -288,6 +289,8 @@ private:
     void endTurn(BattlerRef ref);
     void afterAction();
     // Цели навыка или предмета по охвату.
+    // Цели не нашлось (поднимать некого): «без эффекта» у выбранной цели.
+    void noTarget(std::optional<BattlerRef> target);
     std::vector<BattlerRef> resolveTargets(BattlerRef user, data::SkillScope scope, std::optional<BattlerRef> target,
                                            bool revive = false);
     void applyDamage(BattlerRef user, BattlerRef target, const data::SkillDef& skill);

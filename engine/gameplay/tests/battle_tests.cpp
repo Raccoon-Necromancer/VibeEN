@@ -441,7 +441,8 @@ struct StatesFixture {
         base.skills.insert(base.skills.end(), skills.begin(), skills.end());
         base.actors[0].skills = {5, 6, 7, 8, 9};
         auto items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
-          { "id": 3, "name": "Живая роса", "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] } ] })"),
+          { "id": 3, "name": "Живая роса", "scope": "dead-actor",
+            "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] } ] })"),
                                              "items.json"));
         base.items.insert(base.items.end(), items.begin(), items.end());
         auto enemies = value(data::parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
@@ -560,6 +561,24 @@ TEST_CASE("«Без сил» в бою: выбывший не ходит, «жи
     CHECK(manager.battler(kit).alive());
     CHECK_FALSE(f.state.actor(2)->hasState(1));
     CHECK(f.state.actor(2)->hp == 1 + manager.battler(kit).maxHp() / 2);
+}
+
+TEST_CASE("Поднимающий предмет на живых не действует") {
+    StatesFixture f;
+    Party(f.state, f.db).changeHp(1, -50, false); // Енот ранен, но жив
+    const int hp = f.state.actor(1)->hp;
+    f.state.setItemCount(data::ItemKind::Item, 3, 1);
+    BattleManager manager = f.make(10, 2);
+    manager.start();
+    REQUIRE(untilHero(manager));
+    const BattlerRef hero{Side::Party, 0};
+    CHECK(manager.targets(hero, false, true).empty()); // выбывших нет
+    (void)manager.takeEvents();
+    REQUIRE(manager.act(makeAction(ActionKind::Item, 3, hero)));
+    const std::vector<Event> events = manager.takeEvents();
+    CHECK(hasEvent(events, EventKind::NoEffect));
+    CHECK_FALSE(hasEvent(events, EventKind::Recover));
+    CHECK(manager.battler(hero).hp == hp);
 }
 
 TEST_CASE("Стихии, уклонение, усиления") {

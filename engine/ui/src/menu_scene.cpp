@@ -232,7 +232,11 @@ private:
         }
         const data::ItemDef* def = screen.db().item(entry.id);
         gameplay::Party party = screen.party();
-        if (def->scope == data::ItemScope::Actor) {
+        if (def->scope == data::ItemScope::DeadActor && !party.hasEffect(*def, data::kWholeParty)) {
+            screen.playError(); // поднимать некого
+            return;
+        }
+        if (def->scope == data::ItemScope::Actor || def->scope == data::ItemScope::DeadActor) {
             if (screen.env().state.party().empty()) {
                 screen.playError();
                 return;
@@ -451,11 +455,13 @@ private:
 
     void use(ScreenScene& screen, int actorId, int skillId, bool touch) {
         const data::SkillDef* skill = screen.db().skill(skillId);
-        if (skill == nullptr || !screen.party().canUseSkill(actorId, skillId)) {
-            screen.playError();
+        if (skill == nullptr || !screen.party().canUseSkill(actorId, skillId) ||
+            (skill->scope == data::SkillScope::DeadAlly &&
+             !screen.party().skillHasEffect(actorId, *skill, data::kWholeParty))) {
+            screen.playError(); // нельзя или поднимать некого
             return;
         }
-        if (skill->scope == data::SkillScope::Ally) {
+        if (skill->scope == data::SkillScope::Ally || skill->scope == data::SkillScope::DeadAlly) {
             screen.playOk();
             screen.pushPage(std::make_unique<SkillTargetPage>(actorId, skillId, touch));
             return;

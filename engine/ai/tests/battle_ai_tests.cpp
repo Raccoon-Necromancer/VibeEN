@@ -189,8 +189,8 @@ TEST_CASE("Автобой партии: выбывшего союзника по
     data::Database db = database();
     db.system.battle.knockoutState = 1;
     db.skills.resize(4);
-    db.skills[3].id = 4; // «Растормошить»: снять «Без сил»
-    db.skills[3].scope = data::SkillScope::Ally;
+    db.skills[3].id = 4; // «Растормошить»: снять «Без сил» у выбывшего
+    db.skills[3].scope = data::SkillScope::DeadAlly;
     data::ItemEffect rouse;
     rouse.type = data::EffectType::RemoveState;
     rouse.state = 1;
@@ -205,4 +205,9 @@ TEST_CASE("Автобой партии: выбывшего союзника по
     // Без такого навыка — атака.
     const std::array<int, 1> attackOnly{1};
     CHECK(ai::chooseActorAction(attackOnly, db, party, 0, enemies, random).skill == 1);
+    // Все живы — навык подъёма не выбирается (даже если кто-то ранен).
+    const std::array<ai::BattlerView, 2> alive{{{100, 100, 20, 20, true, {}, 1.0}, {10, 80, 0, 10, true, {}, 1.0}}};
+    for (int i = 0; i < 30; ++i) {
+        CHECK(ai::chooseActorAction(skills, db, alive, 0, enemies, random).skill != 4);
+    }
 }

@@ -527,11 +527,16 @@ bool Party::usableInMenu(const data::ItemDef& item) noexcept {
 }
 
 bool Party::hasEffect(const data::ItemDef& item, int actorId) const {
+    const bool single = item.scope == data::ItemScope::Actor || item.scope == data::ItemScope::DeadActor;
     const auto affects = [&](const ActorState& actor) {
+        // На одного: "actor" — только живой, "dead-actor" — только «Без сил».
+        if (single && knockedOut(actor) != (item.scope == data::ItemScope::DeadActor)) {
+            return false;
+        }
         return std::any_of(item.effects.begin(), item.effects.end(),
                            [&](const data::ItemEffect& effect) { return effectApplies(actor, effect); });
     };
-    if (actorId == data::kWholeParty || item.scope != data::ItemScope::Actor) {
+    if (actorId == data::kWholeParty || !single) {
         for (const int id : m_state.party()) {
             if (const ActorState* actor = m_state.actor(id); actor != nullptr && affects(*actor)) {
                 return true;
@@ -548,7 +553,8 @@ bool Party::useItem(int itemId, int actorId, std::vector<int>* commonEvents) {
     if (item == nullptr || m_state.itemCount(data::ItemKind::Item, itemId) <= 0 || !usableInMenu(*item)) {
         return false;
     }
-    const int target = item->scope == data::ItemScope::Actor ? actorId : data::kWholeParty;
+    const bool single = item->scope == data::ItemScope::Actor || item->scope == data::ItemScope::DeadActor;
+    const int target = single ? actorId : data::kWholeParty;
     if (!hasEffect(*item, target)) {
         return false;
     }
@@ -573,8 +579,9 @@ bool Party::useItem(int itemId, int actorId, std::vector<int>* commonEvents) {
 
 bool Party::usableInMenu(const data::SkillDef& skill) noexcept {
     const bool occasion = skill.occasion == data::ItemOccasion::Always || skill.occasion == data::ItemOccasion::Menu;
-    const bool scope = skill.scope == data::SkillScope::Ally || skill.scope == data::SkillScope::AllAllies ||
-                       skill.scope == data::SkillScope::User || skill.scope == data::SkillScope::None;
+    const bool scope = skill.scope == data::SkillScope::Ally || skill.scope == data::SkillScope::DeadAlly ||
+                       skill.scope == data::SkillScope::AllAllies || skill.scope == data::SkillScope::User ||
+                       skill.scope == data::SkillScope::None;
     return occasion && scope;
 }
 
@@ -589,8 +596,13 @@ bool Party::canUseSkill(int userId, int skillId) const {
 
 bool Party::skillHasEffect(int userId, const data::SkillDef& skill, int targetId) const {
     const data::DamageType type = skill.damage.type;
+    const bool single = skill.scope == data::SkillScope::Ally || skill.scope == data::SkillScope::DeadAlly;
     const auto affects = [&](const ActorState& actor) {
         const bool alive = !knockedOut(actor);
+        // На одного: "ally" — только живой, "dead-ally" — только «Без сил».
+        if (single && alive == (skill.scope == data::SkillScope::DeadAlly)) {
+            return false;
+        }
         if (type == data::DamageType::HpRecover && alive && actor.hp < maxHp(actor)) {
             return true;
         }
@@ -624,12 +636,13 @@ bool Party::useSkill(int userId, int skillId, int targetId, FormulaEngine* formu
     if (skill == nullptr || !canUseSkill(userId, skillId)) {
         return false;
     }
+    const bool single = skill->scope == data::SkillScope::Ally || skill->scope == data::SkillScope::DeadAlly;
     if (skill->scope == data::SkillScope::User) {
         targetId = userId;
-    } else if (skill->scope != data::SkillScope::Ally) {
+    } else if (!single) {
         targetId = data::kWholeParty;
     }
-    if (skill->scope == data::SkillScope::Ally && m_state.actor(targetId) == nullptr) {
+    if (single && m_state.actor(targetId) == nullptr) {
         return false;
     }
     if (!skillHasEffect(userId, *skill, targetId)) {

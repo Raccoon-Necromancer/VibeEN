@@ -109,7 +109,8 @@ public:
     // --- предметы ---
     // Предмет можно использовать из меню: "occasion" — "always" или "menu".
     [[nodiscard]] static bool usableInMenu(const data::ItemDef& item) noexcept;
-    // Что-то изменится, если применить предмет к персонажу (kWholeParty — хоть к одному из партии):
+    // Что-то изменится, если применить предмет к персонажу (kWholeParty — хоть к одному из партии;
+    // "actor" — только к живому, "dead-actor" — только к «Без сил»):
     // HP или MP не полные (и персонаж не «Без сил»), состояние можно наложить или снять, рост,
     // новый навык, или эффект вызывает общее событие. Усиления вне боя ничего не делают.
     [[nodiscard]] bool hasEffect(const data::ItemDef& item, int actorId) const;
@@ -120,16 +121,17 @@ public:
 
     // --- навыки в меню (вне боя) ---
     // Навык можно применить из меню: "occasion" — "always" или "menu", на своих ("ally",
-    // "all-allies", "user") или ни на кого ("none" — только эффекты вроде общего события).
+    // "dead-ally", "all-allies", "user") или ни на кого ("none" — только эффекты вроде общего события).
     [[nodiscard]] static bool usableInMenu(const data::SkillDef& skill) noexcept;
     // Сейчас можно: персонаж знает навык, не «Без сил», MP хватает, навык годится для меню.
     [[nodiscard]] bool canUseSkill(int userId, int skillId) const;
     // Что-то изменится, если user применит навык к target (kWholeParty — хоть к одному из партии):
-    // лечение HP или MP — у живого с неполными HP или MP, эффекты — как у предметов (снять «Без
-    // сил» — поднять выбывшего).
+    // лечение HP или MP — у живого с неполными HP или MP, эффекты — как у предметов. На одного:
+    // "ally" — только живой, "dead-ally" — только «Без сил» (подъём на живых не действует).
     [[nodiscard]] bool skillHasEffect(int userId, const data::SkillDef& skill, int targetId) const;
     // Применить навык: MP тратятся, лечение по формуле (как в бою, с разбросом; formulas == nullptr —
-    // 0), затем эффекты. Цель — targetId для "ally", вся партия для "all-allies", сам для "user".
+    // 0), затем эффекты. Цель — targetId для "ally" и "dead-ally", вся партия для "all-allies", сам для
+    // "user".
     // Общие события эффектов — в commonEvents. false — нельзя или ничего не изменится; тогда ничего
     // не меняется.
     bool useSkill(int userId, int skillId, int targetId, FormulaEngine* formulas, core::Random& random,

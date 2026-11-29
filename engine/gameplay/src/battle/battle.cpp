@@ -721,21 +721,20 @@ std::vector<BattlerRef> BattleManager::resolveTargets(BattlerRef user, data::Ski
     const Side other = opposite(own);
     switch (scope) {
     case data::SkillScope::Enemy:
-    case data::SkillScope::Ally: {
+    case data::SkillScope::Ally:
+    case data::SkillScope::DeadAlly: {
         const Side wanted = scope == data::SkillScope::Enemy ? other : own;
-        const bool deadAllies = revive && scope == data::SkillScope::Ally;
-        // Выбывшая или чужая цель заменяется первой подходящей на той же стороне.
+        // "dead-ally" — только союзники «Без сил», остальные — только живые.
+        const bool dead = scope == data::SkillScope::DeadAlly;
+        // Неподходящая или чужая цель заменяется первой подходящей на той же стороне.
         if (target && target->side == wanted && target->index >= 0 &&
             target->index < static_cast<int>(side(wanted).size())) {
             const Battler& chosen = battler(*target);
-            if (deadAllies ? (!chosen.escaped && chosen.hp <= 0) || chosen.alive() : chosen.alive()) {
+            if (dead ? !chosen.escaped && chosen.hp <= 0 : chosen.alive()) {
                 return {*target};
             }
         }
-        std::vector<BattlerRef> list = targets(user, scope == data::SkillScope::Enemy, deadAllies);
-        if (list.empty() && deadAllies) {
-            list = targets(user, false); // некого поднимать — на живого
-        }
+        const std::vector<BattlerRef> list = targets(user, scope == data::SkillScope::Enemy, dead);
         if (list.empty()) {
             return {};
         }
@@ -762,7 +761,11 @@ std::vector<BattlerRef> BattleManager::resolveTargets(BattlerRef user, data::Ski
 void BattleManager::useSkill(BattlerRef user, const data::SkillDef& skill, std::optional<BattlerRef> target) {
     const TraitSet userTraits = traits(user);
     const bool revive = revives(skill.effects);
-    for (const BattlerRef ref : resolveTargets(user, skill.scope, target, revive)) {
+    const std::vector<BattlerRef> refs = resolveTargets(user, skill.scope, target, revive);
+    if (refs.empty() && skill.scope == data::SkillScope::DeadAlly) {
+        noTarget(target); // поднимать некого — без эффекта
+    }
+    for (const BattlerRef ref : refs) {
         // Попадание: шанс навыка; физическое — с меткостью, затем уклонение цели.
         int chance = skill.successRate;
         if (skill.hitType == data::HitType::Physical) {
@@ -800,6 +803,12 @@ void BattleManager::useItem(BattlerRef user, const data::ItemDef& item, std::opt
     case data::ItemScope::Actor:
         refs = resolveTargets(user, data::SkillScope::Ally, target, revive);
         break;
+    case data::ItemScope::DeadActor:
+        refs = resolveTargets(user, data::SkillScope::DeadAlly, target, revive);
+        if (refs.empty()) {
+            noTarget(target); // поднимать некого — без эффекта (предмет потрачен, как в RPG Maker)
+        }
+        break;
     case data::ItemScope::Party:
         refs = resolveTargets(user, data::SkillScope::AllAllies, target, revive);
         break;
@@ -815,6 +824,15 @@ void BattleManager::useItem(BattlerRef user, const data::ItemDef& item, std::opt
     for (const BattlerRef ref : refs) {
         applyEffects(user, ref, item.effects);
     }
+}
+
+void BattleManager::noTarget(std::optional<BattlerRef> target) {
+    if (!target) {
+        return;
+    }
+    Event none = makeEvent(EventKind::NoEffect);
+    none.target = target;
+    emit(std::move(none));
 }
 
 double BattleManager::elementRate(BattlerRef user, BattlerRef target, const data::SkillDamage& damage) const {

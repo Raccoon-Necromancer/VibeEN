@@ -145,9 +145,10 @@ struct ActorDef {
 
 // Когда предмет можно использовать.
 enum class ItemOccasion : std::uint8_t { Always, Menu, Battle, Never };
-// На кого действует предмет: на одного персонажа, на всю партию или ни на кого (например,
-// только вызывает общее событие).
-enum class ItemScope : std::uint8_t { Actor, Party, None };
+// На кого действует предмет: "actor" — один живой персонаж, "dead-actor" — один персонаж «Без
+// сил» (поднимающие предметы: на живых не действуют), "party" — вся партия, "none" — ни на кого
+// (только общее событие).
+enum class ItemScope : std::uint8_t { Actor, Party, None, DeadActor };
 
 enum class EffectType : std::uint8_t {
     RecoverHp,
@@ -238,10 +239,11 @@ struct EquipmentDef {
 enum class SkillScope : std::uint8_t {
     Enemy,      // "enemy" — один противник (для врага — один из партии)
     AllEnemies, // "all-enemies"
-    Ally,       // "ally" — один союзник
+    Ally,       // "ally" — один живой союзник
     AllAllies,  // "all-allies"
     User,       // "user" — сам
-    None        // "none" — ни на кого (только сообщение)
+    None,       // "none" — ни на кого (только сообщение)
+    DeadAlly    // "dead-ally" — один союзник «Без сил» (подъём: на живых не действует)
 };
 
 // Что делает формула навыка.
@@ -304,7 +306,9 @@ struct SkillDef {
         return scope == SkillScope::Enemy || scope == SkillScope::AllEnemies;
     }
     // Цель выбирают (один противник или один союзник).
-    [[nodiscard]] bool needsTarget() const noexcept { return scope == SkillScope::Enemy || scope == SkillScope::Ally; }
+    [[nodiscard]] bool needsTarget() const noexcept {
+        return scope == SkillScope::Enemy || scope == SkillScope::Ally || scope == SkillScope::DeadAlly;
+    }
 };
 
 // Добыча врага: { "item": 1, "chance": 50 } или { "equipment": 2, "chance": 10 } — шанс в процентах.

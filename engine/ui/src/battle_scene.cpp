@@ -779,10 +779,15 @@ private:
                 screen.playError();
                 return;
             }
+            const bool dead = skill->scope == data::SkillScope::DeadAlly;
+            if (dead && m_manager.targets(actor(), false, true).empty()) {
+                screen.playError(); // поднимать некого
+                return;
+            }
             screen.playOk();
             if (skill->needsTarget()) {
                 m_pendingAction = {ActionKind::Skill, id, Mode::Skills};
-                enterTarget(skill->targetsOpponents(), m_manager.revives(skill->effects));
+                enterTarget(skill->targetsOpponents(), dead);
             } else {
                 submit(screen, gameplay::battle::makeAction(ActionKind::Skill, id));
             }
@@ -795,24 +800,24 @@ private:
             screen.playError();
             return;
         }
+        const bool dead = item->scope == data::ItemScope::DeadActor;
+        if (dead && m_manager.targets(actor(), false, true).empty()) {
+            screen.playError(); // поднимать некого
+            return;
+        }
         screen.playOk();
-        if (item->scope == data::ItemScope::Actor) {
+        if (item->scope == data::ItemScope::Actor || dead) {
             m_pendingAction = {ActionKind::Item, id, Mode::Items};
-            enterTarget(false, m_manager.revives(item->effects));
+            enterTarget(false, dead);
         } else {
             submit(screen, gameplay::battle::makeAction(ActionKind::Item, id));
         }
     }
 
-    // Цели выбора: живые враги или союзники; для поднимающих предметов и навыков — сначала выбывшие.
+    // Цели выбора: живые враги или союзники; для поднимающих ("dead-ally", "dead-actor") — только
+    // союзники «Без сил».
     [[nodiscard]] std::vector<BattlerRef> targetList(bool enemies) const {
-        if (enemies || !m_targetDead) {
-            return m_manager.targets(actor(), enemies);
-        }
-        std::vector<BattlerRef> list = m_manager.targets(actor(), false, true);
-        const std::vector<BattlerRef> alive = m_manager.targets(actor(), false);
-        list.insert(list.end(), alive.begin(), alive.end());
-        return list;
+        return m_manager.targets(actor(), enemies, !enemies && m_targetDead);
     }
 
     void enterTarget(bool enemies, bool dead = false) {
@@ -1358,7 +1363,7 @@ private:
     Mode m_mode = Mode::Playing;
     Pending m_pendingAction;
     int m_target = 0;
-    bool m_targetDead = false; // цель — выбывший союзник (предмет или навык поднимает)
+    bool m_targetDead = false; // цель — союзник «Без сил» (охват "dead-ally" / "dead-actor")
     bool m_finished = false;
     bool m_finishedDefeat = false; // окно «Поражение» уже открыто
     std::uint64_t m_ticks = 0;

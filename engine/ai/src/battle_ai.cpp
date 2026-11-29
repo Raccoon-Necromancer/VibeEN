@@ -120,6 +120,14 @@ EnemyDecision chooseEnemyAction(const data::EnemyDef& enemy, const data::Databas
     } else if (skill->scope == data::SkillScope::Ally) {
         const bool recover = skill->damage.type == data::DamageType::HpRecover;
         decision.target = recover ? mostWounded(allies) : weightedAlive(allies, random);
+    } else if (skill->scope == data::SkillScope::DeadAlly) {
+        // Поднять — первого выбывшего (нет таких — некого: менеджер боя напишет «без эффекта»).
+        for (std::size_t i = 0; i < allies.size(); ++i) {
+            if (!allies[i].alive) {
+                decision.target = static_cast<int>(i);
+                break;
+            }
+        }
     }
     return decision;
 }
@@ -164,21 +172,15 @@ ActorDecision chooseActorAction(std::span<const int> usableSkills, const data::D
         return decision;
     };
 
-    // 0) Поднять выбывшего союзника.
-    if (const int knockout = database.system.battle.knockoutState; knockout != 0) {
-        for (std::size_t i = 0; i < allies.size(); ++i) {
-            if (allies[i].alive) {
-                continue;
-            }
-            for (const int id : usableSkills) {
-                const data::SkillDef* skill = database.skill(id);
-                const bool revive = skill != nullptr && skill->scope == data::SkillScope::Ally &&
-                                    std::any_of(skill->effects.begin(), skill->effects.end(), [&](const data::ItemEffect& e) {
-                                        return e.type == data::EffectType::RemoveState && e.state == knockout;
-                                    });
-                if (revive) {
-                    return decide(id, static_cast<int>(i));
-                }
+    // 0) Поднять выбывшего союзника навыком на выбывшего ("dead-ally").
+    for (std::size_t i = 0; i < allies.size(); ++i) {
+        if (allies[i].alive) {
+            continue;
+        }
+        for (const int id : usableSkills) {
+            const data::SkillDef* skill = database.skill(id);
+            if (skill != nullptr && skill->scope == data::SkillScope::DeadAlly) {
+                return decide(id, static_cast<int>(i));
             }
         }
     }

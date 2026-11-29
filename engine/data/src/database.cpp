@@ -390,8 +390,10 @@ ItemDef parseItem(const Json& object, const std::string& path) {
             def.scope = ItemScope::Party;
         } else if (name == "none") {
             def.scope = ItemScope::None;
+        } else if (name == "dead-actor") {
+            def.scope = ItemScope::DeadActor;
         } else {
-            fail(scopePath, "ожидалось \"actor\", \"party\" или \"none\"");
+            fail(scopePath, "ожидалось \"actor\", \"dead-actor\", \"party\" или \"none\"");
         }
     }
     if (const Json* effects = optionalField(object, "effects")) {
@@ -444,7 +446,8 @@ constexpr std::pair<std::string_view, ItemOccasion> kOccasions[] = {
 
 constexpr std::pair<std::string_view, SkillScope> kSkillScopes[] = {
     {"enemy", SkillScope::Enemy}, {"all-enemies", SkillScope::AllEnemies}, {"ally", SkillScope::Ally},
-    {"all-allies", SkillScope::AllAllies}, {"user", SkillScope::User}, {"none", SkillScope::None}};
+    {"all-allies", SkillScope::AllAllies}, {"user", SkillScope::User}, {"none", SkillScope::None},
+    {"dead-ally", SkillScope::DeadAlly}};
 
 constexpr std::pair<std::string_view, DamageType> kDamageTypes[] = {
     {"none", DamageType::None},           {"hp-damage", DamageType::HpDamage}, {"hp-recover", DamageType::HpRecover},

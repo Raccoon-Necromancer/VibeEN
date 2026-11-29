@@ -495,7 +495,8 @@ data::Database stateDatabase() {
     db.equipment[0].params = {};       // без «макс. HP −500» из базы партии
     db.items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
       { "id": 1, "name": "carrot", "effects": [ { "type": "recover-hp", "value": 50 } ] },
-      { "id": 2, "name": "dew", "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] },
+      { "id": 2, "name": "dew", "scope": "dead-actor",
+        "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] },
       { "id": 3, "name": "antidote", "effects": [ { "type": "remove-state", "state": 2 } ] },
       { "id": 4, "name": "seed", "effects": [ { "type": "grow", "param": "attack", "value": 3 }, { "type": "learn-skill", "skill": 3 } ] } ] })"),
                                       "items.json"));
@@ -519,6 +520,13 @@ TEST_CASE("«Без сил», состояния и особенности вн�
     CHECK(party.param(hero, data::Param::Defense) == (defense * 3 + 1) / 2);
     CHECK_FALSE(party.addState(1, 3));
     CHECK(party.traits(hero).resists(3));
+
+    // «Живая роса» — только на «Без сил»: раненому живому не действует.
+    state.setItemCount(data::ItemKind::Item, 2, 1);
+    party.changeHp(1, -10, false);
+    CHECK_FALSE(party.hasEffect(*db.item(2), 1));
+    CHECK_FALSE(party.useItem(2, 1));
+    CHECK(state.itemCount(data::ItemKind::Item, 2) == 1);
 
     // HP 0 — «Без сил», остальные состояния снимаются, лечение не действует.
     party.changeHp(1, -10000, true);
@@ -644,7 +652,7 @@ TEST_CASE("Навыки в меню: лечение по формуле, под�
       { "id": 1, "name": "Атака" },
       { "id": 2, "name": "Песенка", "mpCost": 5, "scope": "ally", "occasion": "always",
         "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } },
-      { "id": 3, "name": "Растормошить", "mpCost": 8, "scope": "ally", "occasion": "menu",
+      { "id": 3, "name": "Растормошить", "mpCost": 8, "scope": "dead-ally", "occasion": "menu",
         "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 25 } ] },
       { "id": 4, "name": "Хор", "mpCost": 3, "scope": "all-allies", "occasion": "always",
         "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } },
@@ -679,6 +687,13 @@ TEST_CASE("Навыки в меню: лечение по формуле, под�
     CHECK(party.useSkill(1, 2, 2, &formulas, random));
     CHECK(kit.hp == 40);
     CHECK(hero.mp == mp - 5);
+
+    // «Растормошить» — только на «Без сил»: раненого живого не лечит, MP не тратятся.
+    const int before = hero.mp;
+    CHECK_FALSE(party.skillHasEffect(1, *db.skill(3), 2));
+    CHECK_FALSE(party.useSkill(1, 3, 2, &formulas, random));
+    CHECK(kit.hp == 40);
+    CHECK(hero.mp == before);
 
     // «Без сил»: лечение не поднимает, «Растормошить» — снимает и даёт 25 % HP.
     party.changeHp(2, -10000, true);
