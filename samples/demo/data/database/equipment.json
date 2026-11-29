@@ -20,7 +20,8 @@
           "type": "attack-element",
           "element": "physical"
         }
-      ]
+      ],
+      "animation": 1
     },
     {
       "id": 2,

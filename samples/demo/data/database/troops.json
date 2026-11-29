@@ -19,6 +19,7 @@
     {
       "id": 2,
       "name": "str:troop.crow",
+      "music": "assets/audio/music/boss.ogg",
       "members": [
         {
           "enemy": 2,

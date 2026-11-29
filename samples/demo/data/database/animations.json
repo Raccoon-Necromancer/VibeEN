@@ -1,0 +1,377 @@
+{
+  "format": "rccfrg.animations",
+  "version": 1,
+  "animations": [
+    {
+      "id": 1,
+      "name": "Удар",
+      "image": "assets/animations/slash.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/slash.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#ffffffc0",
+          "steps": 12
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "Удар хвостом",
+      "image": "assets/animations/tail.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 3,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 3,
+          "type": "sound",
+          "file": "assets/audio/sounds/thump.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 3,
+          "type": "flash-target",
+          "color": "#fff4d0c0",
+          "steps": 12
+        },
+        {
+          "frame": 3,
+          "type": "shake",
+          "power": 4,
+          "steps": 14
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Исцеление",
+      "image": "assets/animations/heal.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/heal.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#90ff9c90",
+          "steps": 12
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Колыбельная",
+      "image": "assets/animations/sleep.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 3,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/lullaby.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 3,
+          "type": "flash-target",
+          "color": "#a0b4ff90",
+          "steps": 12
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Шипы",
+      "image": "assets/animations/thorns.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 1,
+          "type": "sound",
+          "file": "assets/audio/sounds/thorns.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#c8ffb0a0",
+          "steps": 12
+        },
+        {
+          "frame": 2,
+          "type": "shake",
+          "power": 3,
+          "steps": 14
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Слизь",
+      "image": "assets/animations/splash.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 2,
+          "type": "sound",
+          "file": "assets/audio/sounds/splash.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#80ff80a0",
+          "steps": 12
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Клевок",
+      "image": "assets/animations/impact.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 1,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 1,
+          "type": "sound",
+          "file": "assets/audio/sounds/peck.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 1,
+          "type": "flash-target",
+          "color": "#ffe8a0c0",
+          "steps": 12
+        },
+        {
+          "frame": 1,
+          "type": "shake",
+          "power": 3,
+          "steps": 14
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Карканье",
+      "image": "assets/animations/caw.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 3,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/caw.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 3,
+          "type": "flash-screen",
+          "color": "#30204050",
+          "steps": 10
+        },
+        {
+          "frame": 3,
+          "type": "shake",
+          "power": 5,
+          "steps": 14
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "Клич",
+      "image": "assets/animations/cheer.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/cheer.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#ffc06090",
+          "steps": 12
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "Укус",
+      "image": "assets/animations/bite.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 2,
+          "type": "sound",
+          "file": "assets/audio/sounds/bite.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#d090ffa0",
+          "steps": 12
+        },
+        {
+          "frame": 2,
+          "type": "shake",
+          "power": 2,
+          "steps": 14
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Роса",
+      "image": "assets/animations/dew.png",
+      "cellWidth": 192,
+      "frameSteps": 4,
+      "hit": 2,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/dew.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 2,
+          "type": "flash-target",
+          "color": "#a0dcff90",
+          "steps": 12
+        }
+      ]
+    }
+  ]
+}

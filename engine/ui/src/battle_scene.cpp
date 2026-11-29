@@ -308,7 +308,7 @@ private:
                 m_blink[target->index] = kBlinkFrames;
                 playFile(screen, system.sounds.enemyDamage, true);
             } else if (target) {
-                m_cellFlash[target->index].start({230, 60, 50, 110}, kFlashFrames);
+                m_cellFlash[target->index].start({230, 60, 50, 80}, kFlashFrames);
                 m_partyShake.start(5, 14);
                 playFile(screen, system.sounds.actorDamage, true);
             }
@@ -1075,7 +1075,7 @@ private:
             const RectF rect = anchorRect(target);
             // На бойце партии — меньше: ячейка ниже и уже изображения врага.
             const bool party = target.side == Side::Party;
-            drawAt(rect.x + rect.width / 2.0f, party ? rect.y : rect.y + rect.height / 2.0f, party ? 0.55f : 1.0f);
+            drawAt(rect.x + rect.width / 2.0f, party ? rect.y : rect.y + rect.height / 2.0f, party ? 0.8f : 1.0f);
         }
     }
 

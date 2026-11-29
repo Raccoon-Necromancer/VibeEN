@@ -258,6 +258,44 @@ jobs:
             echo "::error::Предупреждения в сценарии «Бой со слаймами»"
             exit 1
           fi
+      - name: Анимации и автобой (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Настройки игрока: автобой (партия ходит сама). Новая игра, путь к слаймам — переход
+          # «встреча» (вспышки, наезд), бой без ввода. Первый запуск — снимок кадра с анимацией
+          # плевка слизью по Еноту и цифрой урона; второй — скорость ×3 до окна наград.
+          WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          rm -rf saves-auto saves-fast && mkdir -p saves-auto saves-fast
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 1 }' > saves-auto/settings.json
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 3 }' > saves-fast/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-auto \
+            --press "$WALK" --steps 474 --screenshot effect-${{ matrix.preset }}.png 2>&1 | tee effect.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-fast \
+            --press "$WALK" --steps 700 2>&1 | tee auto.log
+          for line in "\[map\] Бой с группой 1" "\[battle\] Слайм A атакует!" "\[battle\] Енот получает 12 урона"; do
+            if ! grep -q "$line" effect.log; then
+              echo "::error::Нет строки «$line» в логе анимаций"
+              exit 1
+            fi
+          done
+          for line in "\[battle\] Автобой: Енот" "\[battle\] Победа!" "\[battle\] Окно наград"; do
+            if ! grep -q "$line" auto.log; then
+              echo "::error::Нет строки «$line» в логе автобоя на скорости ×3"
+              exit 1
+            fi
+          done
+          grep -q "Снимок кадра сохранён" effect.log
+          if grep -q "\[vulkan\]" effect.log auto.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula|audio)\]" effect.log auto.log; then
+            echo "::error::Предупреждения в сценарии «Анимации и автобой»"
+            exit 1
+          fi
       - name: Случайная встреча в траве (автоматический ввод --press)
         shell: bash
         run: |
@@ -340,6 +378,9 @@ jobs:
             battle-end.log
             encounter-${{ matrix.preset }}.png
             encounter.log
+            effect-${{ matrix.preset }}.png
+            effect.log
+            auto.log
           if-no-files-found: ignore
 
   windows:

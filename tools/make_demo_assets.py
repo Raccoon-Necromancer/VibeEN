@@ -1231,6 +1231,229 @@ def make_battleback():
     return img.convert("RGB")
 
 
+# --------------------------------------------------------------------------- эффекты боя
+
+EFFECT_CELL = 192   # клетка листа эффекта (под высоту экрана 720, как враги)
+EFFECT_FRAMES = 6
+SS = 2              # рисуем вдвое крупнее и уменьшаем — сглаженные края
+
+
+def effect_sheet(draw_frame, frames=EFFECT_FRAMES, seed=1):
+    """Лист эффекта: кадры в ряд по EFFECT_CELL. draw_frame(d, f, rng) рисует кадр f на холсте
+    2×EFFECT_CELL (координаты — в пикселях холста)."""
+    size = EFFECT_CELL * SS
+    sheet = Image.new("RGBA", (EFFECT_CELL * frames, EFFECT_CELL), TRANSPARENT)
+    for f in range(frames):
+        canvas = Image.new("RGBA", (size, size), TRANSPARENT)
+        draw_frame(ImageDraw.Draw(canvas), f, random.Random(seed * 100 + f))
+        sheet.paste(canvas.resize((EFFECT_CELL, EFFECT_CELL), Image.LANCZOS), (f * EFFECT_CELL, 0))
+    return sheet
+
+
+def fade(color, alpha):
+    return color[:3] + (max(0, min(255, round(alpha))),)
+
+
+def star4(d, cx, cy, r, color):
+    """Четырёхлучевая искра."""
+    w = r * 0.28
+    d.polygon([(cx, cy - r), (cx + w, cy - w), (cx + r, cy), (cx + w, cy + w), (cx, cy + r), (cx - w, cy + w),
+               (cx - r, cy), (cx - w, cy - w)], fill=color)
+
+
+def note(d, cx, cy, s, color):
+    """Нота: головка и штиль с флажком."""
+    d.ellipse([cx - s, cy - s * 0.7, cx + s, cy + s * 0.7], fill=color)
+    d.line([(cx + s * 0.9, cy), (cx + s * 0.9, cy - s * 3.2)], fill=color, width=max(2, round(s * 0.35)))
+    d.line([(cx + s * 0.9, cy - s * 3.2), (cx + s * 2.0, cy - s * 2.4)], fill=color, width=max(2, round(s * 0.35)))
+
+
+def anim_slash(d, f, rng):
+    """Удар когтями или мечом: три косые полосы прочерчивают цель сверху вниз и гаснут."""
+    c = EFFECT_CELL * SS / 2
+    progress = min(1.0, (f + 1) / 3)
+    alpha = 255 if f < 3 else (190, 110, 40)[f - 3]
+    for k in range(3):
+        ox = (k - 1) * 46
+        x0, y0 = c + 120 + ox, c - 130 + abs(k - 1) * 14
+        x1, y1 = c - 120 + ox, c + 130 - abs(k - 1) * 14
+        xe, ye = x0 + (x1 - x0) * progress, y0 + (y1 - y0) * progress
+        d.line([(x0, y0), (xe, ye)], fill=fade((170, 205, 255), alpha), width=22)
+        d.line([(x0, y0), (xe, ye)], fill=fade((255, 255, 255), alpha), width=9)
+    if 1 <= f <= 3:
+        for _ in range(5):
+            star4(d, c + rng.uniform(-110, 110), c + rng.uniform(-110, 110), rng.uniform(8, 16),
+                  fade((255, 255, 255), alpha))
+
+
+def anim_tail(d, f, rng):
+    """Удар хвостом: полосатый взмах снизу вверх, на ударе — облачка пыли."""
+    c = EFFECT_CELL * SS / 2
+    if f <= 3:
+        progress = (f + 1) / 4
+        for k in range(5):
+            r = 110 + k * 14
+            color = (126, 102, 84) if k % 2 == 0 else (60, 48, 42)
+            d.arc([c - r, c - r + 30, c + r, c + r + 30], 150, 150 + 200 * progress, fill=fade(color, 235), width=12)
+    if f >= 3:
+        alpha = (230, 180, 110)[f - 3]
+        for _ in range(7):
+            x, y = c + rng.uniform(-110, 110), c + rng.uniform(20, 130)
+            r = rng.uniform(16, 30) * (1 + (f - 3) * 0.3)
+            d.ellipse([x - r, y - r, x + r, y + r], fill=fade((236, 226, 206), alpha))
+        star4(d, c, c, 60 + (f - 3) * 14, fade((255, 250, 220), alpha))
+
+
+def anim_heal(d, f, rng, color=(120, 240, 140), note_color=(250, 255, 250)):
+    """Исцеление: искры и ноты всплывают, круг света вспыхивает и гаснет."""
+    c = EFFECT_CELL * SS / 2
+    alpha = (160, 230, 255, 230, 150, 70)[f]
+    r = 60 + f * 22
+    d.ellipse([c - r, c - r * 0.45 + 90, c + r, c + r * 0.45 + 90], outline=fade(color, alpha), width=8)
+    for k in range(9):
+        x = c + math.cos(k * 2.1) * (40 + k * 12)
+        y = c + 120 - f * 34 - (k % 3) * 30
+        star4(d, x, y, 10 + (k % 3) * 6, fade(color if k % 2 else (255, 255, 255), alpha))
+    for k in range(2):
+        note(d, c - 70 + k * 130, c + 40 - f * 26 - k * 30, 12, fade(note_color, alpha))
+
+
+def anim_dew(d, f, rng):
+    """Живая роса: голубые капли падают и вспыхивают искрами."""
+    c = EFFECT_CELL * SS / 2
+    alpha = (200, 255, 255, 230, 150, 70)[f]
+    for k in range(7):
+        x = c - 120 + k * 40
+        y = -40 + f * 70 + (k % 3) * 30
+        if y < c + 140:
+            d.ellipse([x - 9, y - 9, x + 9, y + 12], fill=fade((140, 210, 255), alpha))
+            d.polygon([(x - 8, y), (x + 8, y), (x, y - 22)], fill=fade((140, 210, 255), alpha))
+    if f >= 2:
+        anim_heal(d, f, rng, color=(150, 220, 255), note_color=(220, 245, 255))
+
+
+def z_letter(d, x, y, s, color):
+    w = max(3, round(s * 0.22))
+    d.line([(x, y), (x + s, y), (x, y + s), (x + s, y + s)], fill=color, width=w, joint="curve")
+
+
+def anim_sleep(d, f, rng):
+    """Колыбельная: синие «Z» и ноты плывут вверх и растут."""
+    c = EFFECT_CELL * SS / 2
+    alpha = (170, 230, 255, 255, 190, 90)[f]
+    for k in range(3):
+        t = f + k * 0.8
+        z_letter(d, c - 60 + k * 50 + t * 6, c + 50 - t * 30, 26 + k * 10 + f * 3, fade((150, 180, 255), alpha))
+    note(d, c + 90, c + 70 - f * 22, 11, fade((210, 220, 255), alpha))
+    note(d, c - 110, c + 20 - f * 18, 9, fade((210, 220, 255), alpha))
+
+
+def anim_thorns(d, f, rng):
+    """Шипы лопуха: зелёные шипы вырастают из земли и уходят обратно."""
+    c = EFFECT_CELL * SS / 2
+    height = (60, 170, 230, 210, 140, 60)[f]
+    alpha = (220, 255, 255, 255, 200, 120)[f]
+    base = c + 150
+    for k in range(7):
+        x = c - 150 + k * 50
+        h = height * (0.65 + 0.35 * ((k * 37) % 10) / 10)
+        d.polygon([(x - 18, base), (x + 18, base), (x + 4, base - h)], fill=fade((70, 150, 70), alpha))
+        d.line([(x - 4, base - h * 0.4), (x - 16, base - h * 0.5)], fill=fade((40, 110, 50), alpha), width=5)
+    if 1 <= f <= 3:
+        for _ in range(5):
+            star4(d, c + rng.uniform(-120, 120), c + rng.uniform(-40, 100), rng.uniform(10, 18),
+                  fade((220, 255, 200), alpha))
+
+
+def anim_splash(d, f, rng):
+    """Плевок слизью: зелёный комок прилетает и разлетается брызгами."""
+    c = EFFECT_CELL * SS / 2
+    color = (110, 210, 120)
+    if f < 2:
+        x, y = c - 110 + f * 100, c - 110 + f * 100
+        d.ellipse([x - 40, y - 40, x + 40, y + 40], fill=fade(color, 255))
+        d.ellipse([x - 20, y - 26, x + 4, y - 6], fill=(220, 255, 220, 220))
+        return
+    alpha = (255, 235, 170, 90)[f - 2]
+    spread = 40 + (f - 2) * 36
+    d.ellipse([c - 80 - spread * 0.4, c - 46, c + 80 + spread * 0.4, c + 46], fill=fade(color, alpha))
+    d.ellipse([c - 40, c - 30, c + 10, c - 8], fill=fade((220, 255, 220), alpha))
+    for k in range(10):
+        a = k * 0.63 + 0.3
+        x, y = c + math.cos(a) * spread * 2.2, c + math.sin(a) * spread * 1.6
+        r = 18 - (f - 2) * 3
+        d.ellipse([x - r, y - r, x + r, y + r], fill=fade(color, alpha))
+
+
+def anim_impact(d, f, rng):
+    """Клевок или удар врага: жёлто-оранжевая звезда с лучами расширяется и гаснет."""
+    c = EFFECT_CELL * SS / 2
+    r = (40, 110, 150, 175, 190, 200)[f]
+    alpha = (255, 255, 240, 190, 120, 50)[f]
+    points = []
+    for k in range(16):
+        a = math.pi * 2 * k / 16
+        rr = r if k % 2 == 0 else r * 0.45
+        points.append((c + math.cos(a) * rr, c + math.sin(a) * rr))
+    d.polygon(points, fill=fade((255, 190, 80), alpha))
+    star4(d, c, c, r * 0.55, fade((255, 250, 210), alpha))
+    for k in range(8):
+        a = math.pi * 2 * k / 8 + 0.2
+        d.line([(c + math.cos(a) * r * 1.05, c + math.sin(a) * r * 1.05),
+                (c + math.cos(a) * r * 1.35, c + math.sin(a) * r * 1.35)], fill=fade((255, 230, 150), alpha), width=8)
+
+
+def anim_caw(d, f, rng):
+    """Карканье: тёмные дуги звука расходятся волнами."""
+    c = EFFECT_CELL * SS / 2
+    for k in range(3):
+        t = f - k
+        if t < 0:
+            continue
+        r = 40 + t * 30
+        alpha = max(0, 230 - t * 50)
+        d.arc([c - r, c - r, c + r, c + r], 200, 340, fill=fade((50, 40, 70), alpha), width=12)
+        d.arc([c - r, c - r, c + r, c + r], 20, 160, fill=fade((50, 40, 70), alpha), width=12)
+
+
+def anim_cheer(d, f, rng):
+    """Боевой клич: оранжевые лучи вспыхивают вокруг."""
+    c = EFFECT_CELL * SS / 2
+    length = (60, 130, 170, 180, 170, 150)[f]
+    alpha = (220, 255, 255, 220, 150, 70)[f]
+    for k in range(12):
+        a = math.pi * 2 * k / 12
+        d.line([(c + math.cos(a) * 40, c + math.sin(a) * 40), (c + math.cos(a) * length, c + math.sin(a) * length)],
+               fill=fade((255, 170, 60) if k % 2 else (255, 230, 120), alpha), width=14)
+    star4(d, c, c, 36 + f * 6, fade((255, 250, 220), alpha))
+
+
+def anim_bite(d, f, rng):
+    """Укус: челюсти с зубами смыкаются, потом — фиолетовые пузырьки яда."""
+    c = EFFECT_CELL * SS / 2
+    gap = (130, 80, 10, 10, 30, 50)[f]
+    alpha = (230, 255, 255, 230, 150, 70)[f]
+    for side in (-1, 1):
+        y = c + side * gap
+        d.chord([c - 140, y - 60, c + 140, y + 60], 180 if side < 0 else 0, 360 if side < 0 else 180,
+                fill=fade((90, 60, 60), alpha))
+        for k in range(6):
+            x = c - 110 + k * 44
+            d.polygon([(x - 14, y), (x + 14, y), (x, y - side * 34)], fill=fade((250, 250, 240), alpha))
+    if f >= 3:
+        for k in range(6):
+            x, y = c - 90 + k * 36, c + 60 - (f - 3) * 40 - (k % 2) * 25
+            r = 10 + (k % 3) * 4
+            d.ellipse([x - r, y - r, x + r, y + r], outline=fade((190, 110, 230), alpha), width=5)
+
+
+EFFECTS = [  # имя файла, рисование, зерно
+    ("slash", anim_slash, 1), ("tail", anim_tail, 2), ("heal", anim_heal, 3), ("sleep", anim_sleep, 4),
+    ("thorns", anim_thorns, 5), ("splash", anim_splash, 6), ("impact", anim_impact, 7), ("caw", anim_caw, 8),
+    ("cheer", anim_cheer, 9), ("bite", anim_bite, 10), ("dew", anim_dew, 11),
+]
+
+
 # --------------------------------------------------------------------------- карта
 
 MAP_W = 40
@@ -1446,6 +1669,9 @@ ENEMY_SLIME, ENEMY_CROW = 1, 2
 TROOP_SLIMES, TROOP_CROW = 1, 2
 TROOP_BEETLE, TROOP_BEETLE_SLIME = 3, 4
 ENEMY_BEETLE = 3
+# Анимации эффектов боя (animations.json, листы — EFFECTS).
+(ANIM_SLASH, ANIM_TAIL, ANIM_HEAL, ANIM_SLEEP, ANIM_THORNS, ANIM_SPLASH, ANIM_IMPACT, ANIM_CAW, ANIM_CHEER,
+ ANIM_BITE, ANIM_DEW) = range(1, 12)
 REGION_GRASS = 1
 GRASS_X0, GRASS_X1, GRASS_Y0, GRASS_Y1 = 32, 37, 11, 15  # высокая трава у пруда
 SLIME_X, SLIME_Y = 25, 13  # слаймы в траве у пруда; подход — по строке 18 вправо и вверх по столбцу 25
@@ -1736,19 +1962,21 @@ def make_database():
     ])
     items = records("rccfrg.items", "items", [
         {"id": ITEM_CARROT, "name": "str:item.carrot", "description": "str:item.carrot.desc", "icon": ICON_CARROT,
-         "price": 10, "effects": [{"type": "recover-hp", "value": 40}]},
+         "price": 10, "effects": [{"type": "recover-hp", "value": 40}], "animation": ANIM_HEAL},
         {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": ICON_PIE, "price": 30,
-         "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}]},
+         "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}], "animation": ANIM_HEAL},
         # «Живая роса» поднимает «Без сил» (решение 1 M4b): снять состояние — 1 HP, затем лечение.
         {"id": ITEM_DEW, "name": "str:item.dew", "description": "str:item.dew.desc", "icon": ICON_DEW, "price": 60,
-         "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 50}]},
+         "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 50}],
+         "animation": ANIM_DEW},
         {"id": ITEM_CHAMOMILE, "name": "str:item.chamomile", "description": "str:item.chamomile.desc",
-         "icon": ICON_CHAMOMILE, "price": 15, "effects": [{"type": "remove-state", "state": STATE_POISON}]},
+         "icon": ICON_CHAMOMILE, "price": 15, "effects": [{"type": "remove-state", "state": STATE_POISON}],
+         "animation": ANIM_HEAL},
     ])
     equipment = records("rccfrg.equipment", "equipment", [
         {"id": EQUIP_SWORD, "name": "str:equip.wooden_sword", "description": "str:equip.wooden_sword.desc",
          "icon": ICON_SWORD, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1],
-         "traits": [{"type": "attack-element", "element": "physical"}]},
+         "traits": [{"type": "attack-element", "element": "physical"}], "animation": ANIM_SLASH},
         {"id": EQUIP_HAT, "name": "str:equip.straw_hat", "description": "str:equip.straw_hat.desc",
          "icon": ICON_HAT, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1},
          "traits": [{"type": "state-rate", "state": STATE_SLEEP, "percent": 50}]},
@@ -1765,37 +1993,42 @@ def make_database():
     skills = records("rccfrg.skills", "skills", [
         {"id": SKILL_ATTACK, "name": "str:skill.attack", "description": "str:skill.attack.desc",
          "scope": "enemy", "hitType": "physical", "successRate": 95, "message": "str:skill.attack.message",
-         "damage": dict(damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True), element="attack")},
+         "damage": dict(damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True), element="attack"),
+         "animation": -1},
         {"id": SKILL_TAIL, "name": "str:skill.tail", "description": "str:skill.tail.desc", "icon": ICON_TAIL,
          "mpCost": 4, "scope": "enemy", "hitType": "physical", "message": "str:skill.tail.message",
-         "damage": damage("hp-damage", "user.atk * 5 - target.def * 2", 15, critical=True)},
+         "damage": damage("hp-damage", "user.atk * 5 - target.def * 2", 15, critical=True), "animation": ANIM_TAIL},
         {"id": SKILL_SONG, "name": "str:skill.song", "description": "str:skill.song.desc", "icon": ICON_SONG,
          "mpCost": 5, "scope": "ally", "message": "str:skill.song.message",
-         "damage": damage("hp-recover", "user.mat * 3 + 15", 10)},
+         "damage": damage("hp-recover", "user.mat * 3 + 15", 10), "animation": ANIM_HEAL},
         {"id": SKILL_SPIT, "name": "str:skill.spit", "scope": "enemy", "hitType": "physical", "successRate": 90,
-         "message": "str:skill.spit.message", "damage": damage("hp-damage", "user.atk * 3 - target.def")},
+         "message": "str:skill.spit.message", "damage": damage("hp-damage", "user.atk * 3 - target.def"),
+         "animation": ANIM_SPLASH},
         {"id": SKILL_PECK, "name": "str:skill.peck", "scope": "enemy", "hitType": "physical", "successRate": 95,
          "message": "str:skill.peck.message",
-         "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True)},
+         "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True), "animation": ANIM_IMPACT},
         {"id": SKILL_CAW, "name": "str:skill.caw", "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
-         "message": "str:skill.caw.message", "damage": damage("hp-damage", "user.mat * 2 + 10 - target.mdf")},
+         "message": "str:skill.caw.message", "damage": damage("hp-damage", "user.mat * 2 + 10 - target.mdf"),
+         "animation": ANIM_CAW},
         {"id": SKILL_LULLABY, "name": "str:skill.lullaby", "description": "str:skill.lullaby.desc",
          "icon": ICON_LULLABY, "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
-         "message": "str:skill.lullaby.message", "effects": [{"type": "add-state", "state": STATE_SLEEP, "chance": 70}]},
+         "message": "str:skill.lullaby.message", "effects": [{"type": "add-state", "state": STATE_SLEEP, "chance": 70}],
+         "animation": ANIM_SLEEP},
         {"id": SKILL_THORNS, "name": "str:skill.thorns", "description": "str:skill.thorns.desc",
          "icon": ICON_THORNS, "mpCost": 5, "scope": "enemy", "hitType": "magical",
          "message": "str:skill.thorns.message",
-         "damage": dict(damage("hp-damage", "user.mat * 3 + 10 - target.mdf", 15), element="nature")},
+         "damage": dict(damage("hp-damage", "user.mat * 3 + 10 - target.mdf", 15), element="nature"),
+         "animation": ANIM_THORNS},
         {"id": SKILL_CHEER, "name": "str:skill.cheer", "description": "str:skill.cheer.desc", "icon": ICON_CHEER,
          "mpCost": 5, "scope": "user", "message": "str:skill.cheer.message",
-         "effects": [{"type": "add-state", "state": STATE_CHEER}]},
+         "effects": [{"type": "add-state", "state": STATE_CHEER}], "animation": ANIM_CHEER},
         {"id": SKILL_BITE, "name": "str:skill.bite", "scope": "enemy", "hitType": "physical", "successRate": 90,
          "message": "str:skill.bite.message", "damage": damage("hp-damage", "user.atk * 3 - target.def"),
-         "effects": [{"type": "add-state", "state": STATE_POISON, "chance": 60}]},
+         "effects": [{"type": "add-state", "state": STATE_POISON, "chance": 60}], "animation": ANIM_BITE},
         {"id": SKILL_STUN_PECK, "name": "str:skill.stunPeck", "scope": "enemy", "hitType": "physical",
          "successRate": 90, "message": "str:skill.stunPeck.message",
          "damage": damage("hp-damage", "user.atk * 2 - target.def"),
-         "effects": [{"type": "add-state", "state": STATE_STUN, "chance": 80}]},
+         "effects": [{"type": "add-state", "state": STATE_STUN, "chance": 80}], "animation": ANIM_IMPACT},
     ])
     states = records("rccfrg.states", "states", [
         {"id": STATE_KO, "name": "str:state.ko", "icon": ICON_KO, "priority": 100, "restriction": "cannot-act"},
@@ -1822,7 +2055,8 @@ def make_database():
          "params": {"maxHp": 36, "maxMp": 0, "attack": 10, "defense": 6, "magicAttack": 4, "magicDefense": 4,
                     "agility": 6, "luck": 4},
          "exp": 15, "gold": 6, "drops": [{"item": ITEM_CARROT, "chance": 50}],
-         "actions": [{"skill": SKILL_ATTACK, "weight": 4}, {"skill": SKILL_SPIT, "weight": 1}]},
+         "actions": [{"skill": SKILL_ATTACK, "weight": 4}, {"skill": SKILL_SPIT, "weight": 1}],
+         "attackAnimation": ANIM_SPLASH},
         {"id": ENEMY_CROW, "name": "str:enemy.crow", "image": "assets/enemies/crow.png", "level": 5,
          "params": {"maxHp": 320, "maxMp": 30, "attack": 30, "defense": 14, "magicAttack": 22, "magicDefense": 10,
                     "agility": 20, "luck": 10},
@@ -1832,19 +2066,20 @@ def make_database():
                      {"skill": SKILL_CAW, "weight": 4, "condition": {"hp": {"max": 50}}},
                      {"skill": SKILL_STUN_PECK, "weight": 6, "condition": {"turn": {"a": 2, "b": 3}},
                       "target": "weakest"}],
-         "traits": [{"type": "element-rate", "element": "physical", "percent": 80}]},
+         "traits": [{"type": "element-rate", "element": "physical", "percent": 80}], "attackAnimation": ANIM_IMPACT},
         {"id": ENEMY_BEETLE, "name": "str:enemy.beetle", "image": "assets/enemies/beetle.png", "level": 2,
          "params": {"maxHp": 50, "maxMp": 0, "attack": 12, "defense": 8, "magicAttack": 6, "magicDefense": 4,
                     "agility": 9, "luck": 5},
          "exp": 14, "gold": 7, "drops": [{"item": ITEM_CHAMOMILE, "chance": 40}],
          "actions": [{"skill": SKILL_ATTACK, "weight": 3}, {"skill": SKILL_BITE, "weight": 2}],
-         "traits": [{"type": "element-rate", "element": "nature", "percent": 200}]},
+         "traits": [{"type": "element-rate", "element": "nature", "percent": 200}], "attackAnimation": ANIM_IMPACT},
     ])
     troops = records("rccfrg.troops", "troops", [
         {"id": TROOP_SLIMES, "name": "str:troop.slimes",
          "members": [{"enemy": ENEMY_SLIME, "x": 0.36}, {"enemy": ENEMY_SLIME, "x": 0.64}]},
         # Боевые события вороны: реплика в начале боя и когда её потрепали.
-        {"id": TROOP_CROW, "name": "str:troop.crow", "members": [{"enemy": ENEMY_CROW, "x": 0.5}], "pages": [
+        {"id": TROOP_CROW, "name": "str:troop.crow", "music": "assets/audio/music/boss.ogg",
+         "members": [{"enemy": ENEMY_CROW, "x": 0.5}], "pages": [
             {"conditions": {"turn": {"a": 0}}, "commands": [text("str:crow.battle_start", "str:npc.crow")]},
             {"conditions": {"enemyHp": {"enemy": 0, "max": 50}},
              "commands": [text("str:crow.battle_hurt", "str:npc.crow")]},
@@ -1869,17 +2104,51 @@ def make_database():
         "saveSlots": 8, "saveInMenu": True,
         "battle": {"view": "front", "turnOrder": "d20", "attackSkill": SKILL_ATTACK, "criticalRate": 5,
                    "background": "assets/battlebacks/meadow.png", "knockoutState": STATE_KO,
-                   "slipDeathOnMap": False, "params": formula_params},
+                   "slipDeathOnMap": False, "params": formula_params,
+                   # Подача (M4c): анимация атаки без оружия, музыка боя и фанфары, звуки боя.
+                   "attackAnimation": ANIM_SLASH, "music": "assets/audio/music/battle.ogg",
+                   "victoryMusic": "assets/audio/music/victory.ogg",
+                   "sounds": {key: f"assets/audio/sounds/{file}.ogg" for key, file in (
+                       ("start", "encounter"), ("enemyDamage", "enemy_damage"), ("enemyCollapse", "enemy_collapse"),
+                       ("actorDamage", "actor_damage"), ("actorCollapse", "actor_collapse"),
+                       ("recovery", "recovery"), ("miss", "miss"), ("evade", "miss"), ("escape", "escape"))}},
         "elements": [{"id": "physical", "name": "str:element.physical"},
                      {"id": "nature", "name": "str:element.nature"}],
     }
+    # Анимации: лист 6 кадров по 192 px, кадр — 4 шага; звук, вспышка цели и тряска на кадрах.
+    def animation(anim_id, name, image, sound, sound_frame, hit, flash=None, shake=0, screen=None, pitch=100):
+        events = [{"frame": sound_frame, "type": "sound", "file": f"assets/audio/sounds/{sound}.ogg", "volume": 90,
+                   "pitch": pitch}]
+        if flash:
+            events.append({"frame": hit, "type": "flash-target", "color": flash, "steps": 12})
+        if screen:
+            events.append({"frame": hit, "type": "flash-screen", "color": screen, "steps": 10})
+        if shake:
+            events.append({"frame": hit, "type": "shake", "power": shake, "steps": 14})
+        return {"id": anim_id, "name": name, "image": f"assets/animations/{image}.png", "cellWidth": EFFECT_CELL,
+                "frameSteps": 4, "hit": hit, "frames": list(range(EFFECT_FRAMES)), "events": events}
+
+    animations = records("rccfrg.animations", "animations", [
+        animation(ANIM_SLASH, "Удар", "slash", "slash", 0, 2, flash="#ffffffc0"),
+        animation(ANIM_TAIL, "Удар хвостом", "tail", "thump", 3, 3, flash="#fff4d0c0", shake=4),
+        animation(ANIM_HEAL, "Исцеление", "heal", "heal", 0, 2, flash="#90ff9c90"),
+        animation(ANIM_SLEEP, "Колыбельная", "sleep", "lullaby", 0, 3, flash="#a0b4ff90"),
+        animation(ANIM_THORNS, "Шипы", "thorns", "thorns", 1, 2, flash="#c8ffb0a0", shake=3),
+        animation(ANIM_SPLASH, "Слизь", "splash", "splash", 2, 2, flash="#80ff80a0"),
+        animation(ANIM_IMPACT, "Клевок", "impact", "peck", 1, 1, flash="#ffe8a0c0", shake=3),
+        animation(ANIM_CAW, "Карканье", "caw", "caw", 0, 3, screen="#30204050", shake=5),
+        animation(ANIM_CHEER, "Клич", "cheer", "cheer", 0, 2, flash="#ffc06090"),
+        animation(ANIM_BITE, "Укус", "bite", "bite", 2, 2, flash="#d090ffa0", shake=2),
+        animation(ANIM_DEW, "Роса", "dew", "dew", 0, 2, flash="#a0dcff90"),
+    ])
     names = {
         "format": "rccfrg.names", "version": 1,
         "variables": {str(k): v for k, v in VARIABLES.items()},
         "switches": {str(k): v for k, v in SWITCHES.items()},
     }
     return {"classes.json": classes, "actors.json": actors, "items.json": items,
-            "equipment.json": equipment, "skills.json": skills, "states.json": states, "enemies.json": enemies, "troops.json": troops,
+            "equipment.json": equipment, "skills.json": skills, "states.json": states, "enemies.json": enemies,
+            "troops.json": troops, "animations.json": animations,
             "system.json": system, "names.json": names}
 
 
@@ -2039,6 +2308,12 @@ def main():
     for name, make in (("slime", make_enemy_slime), ("crow", make_enemy_crow), ("beetle", make_enemy_beetle)):
         path = enemies / f"{name}.png"
         make().save(path, optimize=True)
+        outputs.append(path)
+    animations = SAMPLE / "assets" / "animations"
+    animations.mkdir(parents=True, exist_ok=True)
+    for name, draw, seed in EFFECTS:
+        path = animations / f"{name}.png"
+        effect_sheet(draw, seed=seed).save(path, optimize=True)
         outputs.append(path)
     battlebacks = SAMPLE / "assets" / "battlebacks"
     battlebacks.mkdir(parents=True, exist_ok=True)

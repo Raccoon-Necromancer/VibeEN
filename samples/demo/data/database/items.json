@@ -13,7 +13,8 @@
           "type": "recover-hp",
           "value": 40
         }
-      ]
+      ],
+      "animation": 3
     },
     {
       "id": 2,
@@ -30,7 +31,8 @@
           "type": "recover-mp",
           "value": 10
         }
-      ]
+      ],
+      "animation": 3
     },
     {
       "id": 3,
@@ -47,7 +49,8 @@
           "type": "recover-hp",
           "percent": 50
         }
-      ]
+      ],
+      "animation": 11
     },
     {
       "id": 4,
@@ -60,7 +63,8 @@
           "type": "remove-state",
           "state": 2
         }
-      ]
+      ],
+      "animation": 3
     }
   ]
 }

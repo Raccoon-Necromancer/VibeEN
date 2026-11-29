@@ -101,7 +101,21 @@
         "key": "level",
         "stat": "level"
       }
-    ]
+    ],
+    "attackAnimation": 1,
+    "music": "assets/audio/music/battle.ogg",
+    "victoryMusic": "assets/audio/music/victory.ogg",
+    "sounds": {
+      "start": "assets/audio/sounds/encounter.ogg",
+      "enemyDamage": "assets/audio/sounds/enemy_damage.ogg",
+      "enemyCollapse": "assets/audio/sounds/enemy_collapse.ogg",
+      "actorDamage": "assets/audio/sounds/actor_damage.ogg",
+      "actorCollapse": "assets/audio/sounds/actor_collapse.ogg",
+      "recovery": "assets/audio/sounds/recovery.ogg",
+      "miss": "assets/audio/sounds/miss.ogg",
+      "evade": "assets/audio/sounds/miss.ogg",
+      "escape": "assets/audio/sounds/escape.ogg"
+    }
   },
   "elements": [
     {
