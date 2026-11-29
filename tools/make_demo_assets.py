@@ -41,6 +41,7 @@ STONE_WALL, ROCK, BUSH, STUMP, FENCE_TOP, FENCE_LEFT, FENCE_CORNER, TALL_FLOWERS
 TREE_CROWN, TREE_TRUNK = 16, 17
 ROOF, HOUSE_WALL, DOOR, WINDOW_WALL, FLOOR, INNER_WALL = range(18, 24)
 DOORMAT, TABLE, BED, BOOKSHELF, RUG, PLANT = range(24, 30)
+TALL_GRASS = 30  # высокая трава у пруда: случайные встречи (регион 1)
 
 TRANSPARENT = (0, 0, 0, 0)
 
@@ -217,6 +218,20 @@ def tall_flowers(rng):
         color = [(250, 214, 80, 255), (240, 128, 160, 255), (250, 250, 240, 255)][i % 3]
         d.ellipse([x - 3, top - 3, x + 3, top + 3], fill=color)
         d.point([x, top], fill=(200, 130, 40, 255))
+    return tile
+
+
+def tall_grass(rng):
+    """Высокая трава (слой decor, прозрачный фон): густые травинки выше героя по пояс."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    shades = [(52, 118, 54, 255), (70, 142, 62, 255), (92, 164, 72, 255), (120, 186, 88, 255)]
+    for row, base in enumerate((20, 30, 40, 48)):
+        for i in range(10):
+            x = rng.randrange(0, TILE)
+            top = base - rng.randrange(14, 22)
+            lean = rng.randrange(-5, 6)
+            d.line([x, base, x + lean, top], fill=shades[(row + i) % 4], width=2)
     return tile
 
 
@@ -430,6 +445,7 @@ def make_tileset():
         BOOKSHELF: bookshelf(),
         RUG: rug(),
         PLANT: plant(rng),
+        TALL_GRASS: tall_grass(random.Random(30)),  # своё зерно — остальные тайлы не меняются
     }
     step = TILE + SPACING
     image = Image.new("RGBA", (MARGIN * 2 + COLUMNS * step - SPACING, MARGIN * 2 + ROWS * step - SPACING), TRANSPARENT)
@@ -684,6 +700,8 @@ ICON_ROWS = 2
 ICON_CARROT, ICON_PIE = 0, 1
 ICON_SWORD, ICON_HAT, ICON_CLOAK = 8, 9, 10
 ICON_TAIL, ICON_SONG = 4, 5  # навыки (поле "icon" в skills.json)
+ICON_DEW, ICON_CHAMOMILE, ICON_LULLABY, ICON_THORNS = 2, 3, 6, 7
+ICON_KO, ICON_POISON, ICON_SLEEP, ICON_STUN, ICON_CHEER = 11, 12, 13, 14, 15  # состояния
 
 
 def icon_carrot():
@@ -796,11 +814,105 @@ def icon_song():
     return img
 
 
+def icon_dew():
+    """Живая роса: светящаяся капля на листке."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    d.ellipse([8, 36, 56, 58], fill=OUTLINE)
+    d.ellipse([10, 38, 54, 56], fill=(98, 170, 78, 255))
+    d.line([(14, 47), (50, 47)], fill=(62, 128, 56, 255), width=2)
+    drop = [(32, 4), (46, 28), (44, 38), (32, 46), (20, 38), (18, 28)]
+    d.polygon(drop, fill=OUTLINE)
+    d.polygon([(32, 8), (43, 28), (41, 36), (32, 42), (23, 36), (21, 28)], fill=(150, 220, 250, 255))
+    d.ellipse([25, 24, 31, 32], fill=(240, 252, 255, 255))
+    return img
+
+
+def icon_chamomile():
+    """Отвар ромашки: чашка с цветком."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([10, 26, 46, 58], radius=8, fill=OUTLINE)
+    d.rounded_rectangle([12, 28, 44, 56], radius=7, fill=(236, 230, 214, 255))
+    d.arc([40, 32, 58, 50], 270, 90, fill=OUTLINE, width=4)
+    d.rectangle([14, 30, 42, 36], fill=(214, 172, 80, 255))
+    for k in range(6):
+        a = math.radians(k * 60)
+        x, y = 30 + 9 * math.cos(a), 14 + 9 * math.sin(a)
+        d.ellipse([x - 5, y - 5, x + 5, y + 5], fill=(255, 255, 255, 255), outline=OUTLINE)
+    d.ellipse([25, 9, 35, 19], fill=(250, 210, 60, 255), outline=OUTLINE)
+    return img
+
+
+def icon_lullaby():
+    """Колыбельная: месяц и нота."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    d.ellipse([6, 8, 50, 52], fill=OUTLINE)
+    d.ellipse([8, 10, 48, 50], fill=(250, 226, 120, 255))
+    d.ellipse([20, 4, 58, 42], fill=TRANSPARENT)  # вырез — получается месяц
+    d.ellipse([40, 44, 52, 54], fill=(110, 130, 220, 255), outline=OUTLINE)
+    d.line([(51, 48), (51, 26)], fill=OUTLINE, width=3)
+    return img
+
+
+def icon_thorns():
+    """Шипы лопуха: колючий шар-репей."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    for k in range(12):
+        a = math.radians(k * 30)
+        d.line([(32, 32), (32 + 26 * math.cos(a), 32 + 26 * math.sin(a))], fill=OUTLINE, width=4)
+        d.line([(32, 32), (32 + 24 * math.cos(a), 32 + 24 * math.sin(a))], fill=(146, 98, 170, 255), width=2)
+    d.ellipse([16, 16, 48, 48], fill=OUTLINE)
+    d.ellipse([18, 18, 46, 46], fill=(120, 168, 82, 255))
+    d.ellipse([24, 22, 32, 30], fill=(170, 210, 120, 255))
+    return img
+
+
+def icon_state(kind):
+    """Иконки состояний: «Без сил», яд, сон, оглушение, бодрость — кружок с символом."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    colors = {"ko": (150, 60, 64), "poison": (124, 70, 168), "sleep": (64, 98, 178), "stun": (196, 150, 40),
+              "cheer": (206, 82, 52)}
+    d.ellipse([4, 4, 60, 60], fill=OUTLINE)
+    d.ellipse([7, 7, 57, 57], fill=colors[kind] + (255,))
+    white = (250, 248, 240, 255)
+    if kind == "ko":  # крестик
+        d.line([(20, 20), (44, 44)], fill=white, width=7)
+        d.line([(44, 20), (20, 44)], fill=white, width=7)
+    elif kind == "poison":  # капля и пузырьки
+        d.polygon([(32, 14), (44, 34), (40, 46), (24, 46), (20, 34)], fill=(186, 236, 120, 255))
+        d.ellipse([40, 14, 48, 22], fill=white)
+        d.ellipse([16, 18, 22, 24], fill=white)
+    elif kind == "sleep":  # «Zz»
+        for x, y, size in ((16, 18, 18), (34, 32, 12)):
+            d.line([(x, y), (x + size, y)], fill=white, width=4)
+            d.line([(x + size, y), (x, y + size)], fill=white, width=4)
+            d.line([(x, y + size), (x + size, y + size)], fill=white, width=4)
+    elif kind == "stun":  # звёздочки
+        for cx, cy, r in ((24, 26, 9), (42, 38, 7)):
+            pts = []
+            for k in range(10):
+                a = math.radians(-90 + k * 36)
+                rr = r if k % 2 == 0 else r * 0.45
+                pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+            d.polygon(pts, fill=white)
+    else:  # бодрость — стрелка вверх
+        d.polygon([(32, 12), (48, 32), (38, 32), (38, 50), (26, 50), (26, 32), (16, 32)], fill=white)
+    return img
+
+
 def make_icons():
     sheet = Image.new("RGBA", (ICON * ICON_COLUMNS, ICON * ICON_ROWS), TRANSPARENT)
     for index, draw in ((ICON_CARROT, icon_carrot), (ICON_PIE, icon_pie), (ICON_SWORD, icon_sword),
                         (ICON_HAT, icon_hat), (ICON_CLOAK, icon_cloak), (ICON_TAIL, icon_tail),
-                        (ICON_SONG, icon_song)):
+                        (ICON_SONG, icon_song), (ICON_DEW, icon_dew), (ICON_CHAMOMILE, icon_chamomile),
+                        (ICON_LULLABY, icon_lullaby), (ICON_THORNS, icon_thorns),
+                        (ICON_KO, lambda: icon_state("ko")), (ICON_POISON, lambda: icon_state("poison")),
+                        (ICON_SLEEP, lambda: icon_state("sleep")), (ICON_STUN, lambda: icon_state("stun")),
+                        (ICON_CHEER, lambda: icon_state("cheer"))):
         img = draw()
         sheet.paste(img, ((index % ICON_COLUMNS) * ICON, (index // ICON_COLUMNS) * ICON), img)
     return sheet
@@ -1033,6 +1145,35 @@ def make_enemy_crow():
     return img.resize((w, h), Image.LANCZOS)
 
 
+def make_enemy_beetle():
+    """Жук-вонючка для боя 200×150: блестящий панцирь, усы, зелёное облачко запаха."""
+    w, h, s = 200, 150, BATTLE_SS
+    img = Image.new("RGBA", (w * s, h * s), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    S = lambda *v: [round(x * s) for x in v]
+    P = lambda pts: [(round(x * s), round(y * s)) for x, y in pts]
+    d.ellipse(S(30, 128, 170, 146), fill=(0, 0, 0, 70))
+    for k, cy in enumerate((22, 34, 40)):  # облачко запаха
+        d.ellipse(S(140 + k * 14, cy, 166 + k * 14, cy + 22), fill=(150, 196, 90, 120))
+    for side in (-1, 1):  # лапки
+        for k in range(3):
+            x0 = 100 + side * (34 + k * 8)
+            d.line(P([(x0, 100), (x0 + side * 26, 118 + k * 6), (x0 + side * 34, 134)]), fill=OUTLINE, width=5 * s)
+    d.ellipse(S(40, 48, 160, 134), fill=OUTLINE)            # панцирь
+    d.ellipse(S(44, 52, 156, 130), fill=(64, 94, 70, 255))
+    d.line(P([(100, 54), (100, 128)]), fill=OUTLINE, width=3 * s)
+    d.ellipse(S(60, 62, 92, 84), fill=(120, 160, 120, 255))  # блики
+    d.ellipse(S(110, 66, 130, 80), fill=(110, 148, 112, 255))
+    d.ellipse(S(70, 22, 130, 70), fill=OUTLINE)             # голова
+    d.ellipse(S(74, 26, 126, 66), fill=(46, 62, 52, 255))
+    for ex in (88, 112):
+        d.ellipse(S(ex - 8, 36, ex + 8, 52), fill=(250, 240, 200, 255))
+        d.ellipse(S(ex - 3, 41, ex + 4, 50), fill=OUTLINE)
+    d.line(P([(88, 28), (70, 6), (60, 8)]), fill=OUTLINE, width=3 * s)  # усы
+    d.line(P([(112, 28), (130, 6), (140, 8)]), fill=OUTLINE, width=3 * s)
+    return img.resize((w, h), Image.LANCZOS)
+
+
 BATTLEBACK_W, BATTLEBACK_H = 1280, 720
 
 
@@ -1209,6 +1350,15 @@ def make_map():
     # Старт героя и жители держатся свободными.
     for x, y in [(20, 18), (8, 7), (23, 17), (31, 22), (26, 8), (SQUIRREL_X, SQUIRREL_Y)]:
         decor[y][x] = -1
+    # Высокая трава юго-восточнее пруда — случайные встречи (регион 1). Только на траве, без украшений
+    # и подальше от путей сценариев CI.
+    regions = [[0] * MAP_W for _ in range(MAP_H)]
+    for y in range(GRASS_Y0, GRASS_Y1 + 1):
+        for x in range(GRASS_X0, GRASS_X1 + 1):
+            if ground[y][x] in (GRASS_A, GRASS_B, FLOWERS) and decor[y][x] == -1 and over[y][x] == -1:
+                decor[y][x] = TALL_GRASS
+                regions[y][x] = REGION_GRASS
+
     # Враги и подходы к ним (сценарий CI «Бой со слаймами» идёт по строке 18 и столбцу 25).
     # Чистится после украшений — их расстановка на остальной поляне не меняется.
     for x, y in ([(x, 18) for x in range(21, SLIME_X + 1)] + [(SLIME_X, y) for y in range(SLIME_Y, 18)] +
@@ -1230,6 +1380,11 @@ def make_map():
             {"name": "decor", "tiles": flat(decor)},
             {"name": "over", "tiles": flat(over)},
         ],
+        "regions": flat(regions),
+        "encounters": {"steps": 12, "troops": [
+            {"troop": TROOP_BEETLE, "weight": 6, "regions": [REGION_GRASS]},
+            {"troop": TROOP_BEETLE_SLIME, "weight": 3, "regions": [REGION_GRASS]},
+        ]},
         "events": make_events(),
     }
 
@@ -1284,8 +1439,15 @@ ACTOR_HERO, ACTOR_KIT = 1, 2
 ITEM_CARROT, ITEM_PIE = 1, 2
 EQUIP_SWORD, EQUIP_HAT, EQUIP_CLOAK = 1, 2, 3
 SKILL_ATTACK, SKILL_TAIL, SKILL_SONG, SKILL_SPIT, SKILL_PECK, SKILL_CAW = 1, 2, 3, 4, 5, 6
+SKILL_LULLABY, SKILL_THORNS, SKILL_CHEER, SKILL_BITE, SKILL_STUN_PECK = 7, 8, 9, 10, 11
+STATE_KO, STATE_POISON, STATE_SLEEP, STATE_STUN, STATE_CHEER = 1, 2, 3, 4, 5
+ITEM_DEW, ITEM_CHAMOMILE = 3, 4
 ENEMY_SLIME, ENEMY_CROW = 1, 2
 TROOP_SLIMES, TROOP_CROW = 1, 2
+TROOP_BEETLE, TROOP_BEETLE_SLIME = 3, 4
+ENEMY_BEETLE = 3
+REGION_GRASS = 1
+GRASS_X0, GRASS_X1, GRASS_Y0, GRASS_Y1 = 32, 37, 11, 15  # высокая трава у пруда
 SLIME_X, SLIME_Y = 25, 13  # слаймы в траве у пруда; подход — по строке 18 вправо и вверх по столбцу 25
 CROW_X, CROW_Y = 9, 22     # ворона-задира в проходе развалин
 
@@ -1373,7 +1535,8 @@ def make_events():
             {"graphic": {"sheet": "squirrel", "direction": "down"}, "commands": [
                 text("str:squirrel.hello", "str:npc.squirrel"),
                 {"cmd": "shop", "goods": [{"item": ITEM_CARROT}, {"item": ITEM_PIE},
-                                          {"equipment": EQUIP_SWORD}, {"equipment": EQUIP_HAT}]},
+                                          {"equipment": EQUIP_SWORD}, {"equipment": EQUIP_HAT},
+                                          {"item": ITEM_DEW}, {"item": ITEM_CHAMOMILE}]},
                 text("str:squirrel.bye", "str:npc.squirrel"),
             ]},
         ]},
@@ -1558,11 +1721,12 @@ def make_database():
         {"id": 1, "name": "str:class.wanderer", "exp": curve(30, 20), "params": {
             "maxHp": curve(120, 18), "maxMp": curve(20, 4), "attack": curve(12, 2.5), "defense": curve(10, 2),
             "magicAttack": curve(8, 1.5), "magicDefense": curve(8, 1.5), "agility": curve(11, 1.5),
-            "luck": curve(10, 1)}},
+            "luck": curve(10, 1)}, "learnings": [{"level": 3, "skill": SKILL_CHEER}]},
         {"id": 2, "name": "str:class.scamp", "exp": curve(25, 15), "params": {
             "maxHp": curve(80, 12), "maxMp": curve(30, 6), "attack": curve(8, 1.5), "defense": curve(7, 1),
             "magicAttack": curve(12, 2.5), "magicDefense": curve(11, 2), "agility": curve(16, 2.5),
-            "luck": curve(14, 1.5)}},
+            "luck": curve(14, 1.5)},
+         "learnings": [{"level": 2, "skill": SKILL_LULLABY}, {"level": 3, "skill": SKILL_THORNS}]},
     ])
     actors = records("rccfrg.actors", "actors", [
         {"id": ACTOR_HERO, "name": "str:actor.hero", "class": 1, "level": 1, "sheet": "hero",
@@ -1575,14 +1739,22 @@ def make_database():
          "price": 10, "effects": [{"type": "recover-hp", "value": 40}]},
         {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": ICON_PIE, "price": 30,
          "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}]},
+        # «Живая роса» поднимает «Без сил» (решение 1 M4b): снять состояние — 1 HP, затем лечение.
+        {"id": ITEM_DEW, "name": "str:item.dew", "description": "str:item.dew.desc", "icon": ICON_DEW, "price": 60,
+         "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 50}]},
+        {"id": ITEM_CHAMOMILE, "name": "str:item.chamomile", "description": "str:item.chamomile.desc",
+         "icon": ICON_CHAMOMILE, "price": 15, "effects": [{"type": "remove-state", "state": STATE_POISON}]},
     ])
     equipment = records("rccfrg.equipment", "equipment", [
         {"id": EQUIP_SWORD, "name": "str:equip.wooden_sword", "description": "str:equip.wooden_sword.desc",
-         "icon": ICON_SWORD, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1]},
+         "icon": ICON_SWORD, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1],
+         "traits": [{"type": "attack-element", "element": "physical"}]},
         {"id": EQUIP_HAT, "name": "str:equip.straw_hat", "description": "str:equip.straw_hat.desc",
-         "icon": ICON_HAT, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1}},
+         "icon": ICON_HAT, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1},
+         "traits": [{"type": "state-rate", "state": STATE_SLEEP, "percent": 50}]},
         {"id": EQUIP_CLOAK, "name": "str:equip.leaf_cloak", "description": "str:equip.leaf_cloak.desc",
-         "icon": ICON_CLOAK, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1}},
+         "icon": ICON_CLOAK, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1},
+         "traits": [{"type": "evasion", "value": 5}]},
     ])
     def damage(kind, formula, variance=20, critical=False):
         result = {"type": kind, "formula": formula, "variance": variance}
@@ -1593,7 +1765,7 @@ def make_database():
     skills = records("rccfrg.skills", "skills", [
         {"id": SKILL_ATTACK, "name": "str:skill.attack", "description": "str:skill.attack.desc",
          "scope": "enemy", "hitType": "physical", "successRate": 95, "message": "str:skill.attack.message",
-         "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True)},
+         "damage": dict(damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True), element="attack")},
         {"id": SKILL_TAIL, "name": "str:skill.tail", "description": "str:skill.tail.desc", "icon": ICON_TAIL,
          "mpCost": 4, "scope": "enemy", "hitType": "physical", "message": "str:skill.tail.message",
          "damage": damage("hp-damage", "user.atk * 5 - target.def * 2", 15, critical=True)},
@@ -1607,6 +1779,43 @@ def make_database():
          "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True)},
         {"id": SKILL_CAW, "name": "str:skill.caw", "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
          "message": "str:skill.caw.message", "damage": damage("hp-damage", "user.mat * 2 + 10 - target.mdf")},
+        {"id": SKILL_LULLABY, "name": "str:skill.lullaby", "description": "str:skill.lullaby.desc",
+         "icon": ICON_LULLABY, "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
+         "message": "str:skill.lullaby.message", "effects": [{"type": "add-state", "state": STATE_SLEEP, "chance": 70}]},
+        {"id": SKILL_THORNS, "name": "str:skill.thorns", "description": "str:skill.thorns.desc",
+         "icon": ICON_THORNS, "mpCost": 5, "scope": "enemy", "hitType": "magical",
+         "message": "str:skill.thorns.message",
+         "damage": dict(damage("hp-damage", "user.mat * 3 + 10 - target.mdf", 15), element="nature")},
+        {"id": SKILL_CHEER, "name": "str:skill.cheer", "description": "str:skill.cheer.desc", "icon": ICON_CHEER,
+         "mpCost": 5, "scope": "user", "message": "str:skill.cheer.message",
+         "effects": [{"type": "add-state", "state": STATE_CHEER}]},
+        {"id": SKILL_BITE, "name": "str:skill.bite", "scope": "enemy", "hitType": "physical", "successRate": 90,
+         "message": "str:skill.bite.message", "damage": damage("hp-damage", "user.atk * 3 - target.def"),
+         "effects": [{"type": "add-state", "state": STATE_POISON, "chance": 60}]},
+        {"id": SKILL_STUN_PECK, "name": "str:skill.stunPeck", "scope": "enemy", "hitType": "physical",
+         "successRate": 90, "message": "str:skill.stunPeck.message",
+         "damage": damage("hp-damage", "user.atk * 2 - target.def"),
+         "effects": [{"type": "add-state", "state": STATE_STUN, "chance": 80}]},
+    ])
+    states = records("rccfrg.states", "states", [
+        {"id": STATE_KO, "name": "str:state.ko", "icon": ICON_KO, "priority": 100, "restriction": "cannot-act"},
+        {"id": STATE_POISON, "name": "str:state.poison", "icon": ICON_POISON, "priority": 60,
+         "turns": {"min": 4, "max": 6}, "removeBySteps": 100, "slip": {"hp": -10},
+         "messages": {"inflicted": "str:state.poison.on", "removed": "str:state.poison.off"}},
+        {"id": STATE_SLEEP, "name": "str:state.sleep", "icon": ICON_SLEEP, "priority": 70, "restriction": "cannot-act",
+         "removeAtBattleEnd": True, "turns": {"min": 2, "max": 3}, "removeByDamage": 100,
+         "traits": [{"type": "evasion", "value": -100}],
+         "messages": {"inflicted": "str:state.sleep.on", "persist": "str:state.sleep.persist",
+                      "removed": "str:state.sleep.off"}},
+        {"id": STATE_STUN, "name": "str:state.stun", "icon": ICON_STUN, "priority": 80, "restriction": "cannot-act",
+         "removeAtBattleEnd": True, "turns": {"min": 1},
+         "messages": {"inflicted": "str:state.stun.on", "persist": "str:state.stun.persist",
+                      "removed": "str:state.stun.off"}},
+        # «Бодрость»: +6 к броску d20 за очередь (решение 3 M4b) и атака ×120 %.
+        {"id": STATE_CHEER, "name": "str:state.cheer", "icon": ICON_CHEER, "priority": 40, "removeAtBattleEnd": True,
+         "turns": {"min": 3},
+         "traits": [{"type": "initiative", "value": 6}, {"type": "param-rate", "param": "attack", "percent": 120}],
+         "messages": {"inflicted": "str:state.cheer.on", "removed": "str:state.cheer.off"}},
     ])
     enemies = records("rccfrg.enemies", "enemies", [
         {"id": ENEMY_SLIME, "name": "str:enemy.slime", "image": "assets/enemies/slime.png",
@@ -1618,12 +1827,31 @@ def make_database():
          "params": {"maxHp": 320, "maxMp": 30, "attack": 30, "defense": 14, "magicAttack": 22, "magicDefense": 10,
                     "agility": 20, "luck": 10},
          "exp": 120, "gold": 50, "drops": [{"item": ITEM_PIE, "chance": 100}],
-         "actions": [{"skill": SKILL_PECK, "weight": 5}, {"skill": SKILL_CAW, "weight": 2}]},
+         # Карканье — только когда ворону потрепали (HP ≤ 50 %), оглушающий клевок — на ходах 2, 5, 8…
+         "actions": [{"skill": SKILL_PECK, "weight": 5},
+                     {"skill": SKILL_CAW, "weight": 4, "condition": {"hp": {"max": 50}}},
+                     {"skill": SKILL_STUN_PECK, "weight": 6, "condition": {"turn": {"a": 2, "b": 3}},
+                      "target": "weakest"}],
+         "traits": [{"type": "element-rate", "element": "physical", "percent": 80}]},
+        {"id": ENEMY_BEETLE, "name": "str:enemy.beetle", "image": "assets/enemies/beetle.png", "level": 2,
+         "params": {"maxHp": 50, "maxMp": 0, "attack": 12, "defense": 8, "magicAttack": 6, "magicDefense": 4,
+                    "agility": 9, "luck": 5},
+         "exp": 14, "gold": 7, "drops": [{"item": ITEM_CHAMOMILE, "chance": 40}],
+         "actions": [{"skill": SKILL_ATTACK, "weight": 3}, {"skill": SKILL_BITE, "weight": 2}],
+         "traits": [{"type": "element-rate", "element": "nature", "percent": 200}]},
     ])
     troops = records("rccfrg.troops", "troops", [
         {"id": TROOP_SLIMES, "name": "str:troop.slimes",
          "members": [{"enemy": ENEMY_SLIME, "x": 0.36}, {"enemy": ENEMY_SLIME, "x": 0.64}]},
-        {"id": TROOP_CROW, "name": "str:troop.crow", "members": [{"enemy": ENEMY_CROW, "x": 0.5}]},
+        # Боевые события вороны: реплика в начале боя и когда её потрепали.
+        {"id": TROOP_CROW, "name": "str:troop.crow", "members": [{"enemy": ENEMY_CROW, "x": 0.5}], "pages": [
+            {"conditions": {"turn": {"a": 0}}, "commands": [text("str:crow.battle_start", "str:npc.crow")]},
+            {"conditions": {"enemyHp": {"enemy": 0, "max": 50}},
+             "commands": [text("str:crow.battle_hurt", "str:npc.crow")]},
+        ]},
+        {"id": TROOP_BEETLE, "name": "str:troop.beetle", "members": [{"enemy": ENEMY_BEETLE, "x": 0.5}]},
+        {"id": TROOP_BEETLE_SLIME, "name": "str:troop.beetleSlime",
+         "members": [{"enemy": ENEMY_BEETLE, "x": 0.36}, {"enemy": ENEMY_SLIME, "x": 0.64}]},
     ])
     # Имена в формулах (решение 3 плана M4): ключ → характеристика бойца; редактор будет их переименовывать.
     formula_params = [{"key": key, "stat": stat, "name": f"str:param.{stat}"} for key, stat in (
@@ -1640,7 +1868,10 @@ def make_database():
         "icons": {"image": "assets/system/icons.png", "size": ICON},
         "saveSlots": 8, "saveInMenu": True,
         "battle": {"view": "front", "turnOrder": "d20", "attackSkill": SKILL_ATTACK, "criticalRate": 5,
-                   "background": "assets/battlebacks/meadow.png", "params": formula_params},
+                   "background": "assets/battlebacks/meadow.png", "knockoutState": STATE_KO,
+                   "slipDeathOnMap": False, "params": formula_params},
+        "elements": [{"id": "physical", "name": "str:element.physical"},
+                     {"id": "nature", "name": "str:element.nature"}],
     }
     names = {
         "format": "rccfrg.names", "version": 1,
@@ -1648,7 +1879,7 @@ def make_database():
         "switches": {str(k): v for k, v in SWITCHES.items()},
     }
     return {"classes.json": classes, "actors.json": actors, "items.json": items,
-            "equipment.json": equipment, "skills.json": skills, "enemies.json": enemies, "troops.json": troops,
+            "equipment.json": equipment, "skills.json": skills, "states.json": states, "enemies.json": enemies, "troops.json": troops,
             "system.json": system, "names.json": names}
 
 
@@ -1668,6 +1899,16 @@ def write_map(path, data):
             lines.append("      " + ", ".join(f"{t:2d}" for t in row) + comma)
         lines.append("    ] }" + ("," if li < len(data["layers"]) - 1 else ""))
     lines.append("  ],")
+    if "regions" in data:
+        lines.append('  "regions": [')
+        regions = data["regions"]
+        for y in range(data["height"]):
+            row = regions[y * data["width"]:(y + 1) * data["width"]]
+            comma = "," if y < data["height"] - 1 else ""
+            lines.append("    " + ", ".join(str(r) for r in row) + comma)
+        lines.append("  ],")
+    if "encounters" in data:
+        lines.append('  "encounters": ' + json.dumps(data["encounters"], ensure_ascii=False) + ",")
     events = json.dumps(data["events"], ensure_ascii=False, indent=2)
     lines.append('  "events": ' + events.replace("\n", "\n  "))
     lines.append("}")
@@ -1795,7 +2036,7 @@ def main():
 
     enemies = SAMPLE / "assets" / "enemies"
     enemies.mkdir(parents=True, exist_ok=True)
-    for name, make in (("slime", make_enemy_slime), ("crow", make_enemy_crow)):
+    for name, make in (("slime", make_enemy_slime), ("crow", make_enemy_crow), ("beetle", make_enemy_beetle)):
         path = enemies / f"{name}.png"
         make().save(path, optimize=True)
         outputs.append(path)

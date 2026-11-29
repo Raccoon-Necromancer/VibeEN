@@ -65,7 +65,71 @@
         },
         {
           "skill": 6,
+          "weight": 4,
+          "condition": {
+            "hp": {
+              "max": 50
+            }
+          }
+        },
+        {
+          "skill": 11,
+          "weight": 6,
+          "condition": {
+            "turn": {
+              "a": 2,
+              "b": 3
+            }
+          },
+          "target": "weakest"
+        }
+      ],
+      "traits": [
+        {
+          "type": "element-rate",
+          "element": "physical",
+          "percent": 80
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "str:enemy.beetle",
+      "image": "assets/enemies/beetle.png",
+      "level": 2,
+      "params": {
+        "maxHp": 50,
+        "maxMp": 0,
+        "attack": 12,
+        "defense": 8,
+        "magicAttack": 6,
+        "magicDefense": 4,
+        "agility": 9,
+        "luck": 5
+      },
+      "exp": 14,
+      "gold": 7,
+      "drops": [
+        {
+          "item": 4,
+          "chance": 40
+        }
+      ],
+      "actions": [
+        {
+          "skill": 1,
+          "weight": 3
+        },
+        {
+          "skill": 10,
           "weight": 2
+        }
+      ],
+      "traits": [
+        {
+          "type": "element-rate",
+          "element": "nature",
+          "percent": 200
         }
       ]
     }

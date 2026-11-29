@@ -42,7 +42,13 @@
           "base": 10,
           "growth": 1
         }
-      }
+      },
+      "learnings": [
+        {
+          "level": 3,
+          "skill": 9
+        }
+      ]
     },
     {
       "id": 2,
@@ -84,7 +90,17 @@
           "base": 14,
           "growth": 1.5
         }
-      }
+      },
+      "learnings": [
+        {
+          "level": 2,
+          "skill": 7
+        },
+        {
+          "level": 3,
+          "skill": 8
+        }
+      ]
     }
   ]
 }

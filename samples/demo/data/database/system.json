@@ -46,6 +46,8 @@
     "attackSkill": 1,
     "criticalRate": 5,
     "background": "assets/battlebacks/meadow.png",
+    "knockoutState": 1,
+    "slipDeathOnMap": false,
     "params": [
       {
         "key": "mhp",
@@ -100,5 +102,15 @@
         "stat": "level"
       }
     ]
-  }
+  },
+  "elements": [
+    {
+      "id": "physical",
+      "name": "str:element.physical"
+    },
+    {
+      "id": "nature",
+      "name": "str:element.nature"
+    }
+  ]
 }

@@ -14,6 +14,12 @@
       },
       "classes": [
         1
+      ],
+      "traits": [
+        {
+          "type": "attack-element",
+          "element": "physical"
+        }
       ]
     },
     {
@@ -26,7 +32,14 @@
       "params": {
         "defense": 2,
         "luck": 1
-      }
+      },
+      "traits": [
+        {
+          "type": "state-rate",
+          "state": 3,
+          "percent": 50
+        }
+      ]
     },
     {
       "id": 3,
@@ -38,7 +51,13 @@
       "params": {
         "defense": 3,
         "agility": 1
-      }
+      },
+      "traits": [
+        {
+          "type": "evasion",
+          "value": 5
+        }
+      ]
     }
   ]
 }
