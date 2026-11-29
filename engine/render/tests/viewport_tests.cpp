@@ -11,6 +11,7 @@ using rccfrg::render::defaultUiScale;
 using rccfrg::render::PixelRect;
 using rccfrg::render::UiArea;
 using rccfrg::render::UiMetrics;
+using rccfrg::render::ViewportSettings;
 
 namespace {
 
@@ -208,4 +209,16 @@ TEST_CASE("масштаб UI по умолчанию — пункт не мен�
     // Очень плотный маленький экран — не больше 1,5.
     CHECK(defaultUiScale(1.0, 600.0) == doctest::Approx(1.5));
     CHECK(defaultUiScale(1.5, 0.0) == doctest::Approx(1.0));
+}
+
+TEST_CASE("вывод на всё окно (редактор) — без полей, масштаб 1") {
+    ViewportSettings settings;
+    settings.fillWindow = true;
+    const Viewport viewport = computeViewport(1000, 3000, settings);
+    CHECK(viewport.output == PixelRect{0, 0, 1000, 3000});
+    CHECK(viewport.scale == doctest::Approx(1.0));
+    CHECK(viewport.visibleWidth == doctest::Approx(1000.0));
+    CHECK(viewport.visibleHeight == doctest::Approx(3000.0));
+    CHECK(viewport.pixelArtPrescale == 1);
+    CHECK(computeViewport(0, 10, settings).isEmpty());
 }

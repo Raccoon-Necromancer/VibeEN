@@ -7,6 +7,17 @@
 namespace rccfrg::render {
 
 Viewport computeViewport(int pixelWidth, int pixelHeight, const ViewportSettings& settings) {
+    if (settings.fillWindow) {
+        Viewport viewport;
+        if (pixelWidth > 0 && pixelHeight > 0) {
+            viewport.output = {0, 0, pixelWidth, pixelHeight};
+            viewport.scale = 1.0;
+            viewport.visibleWidth = pixelWidth;
+            viewport.visibleHeight = pixelHeight;
+            viewport.pixelArtPrescale = 1;
+        }
+        return viewport;
+    }
     assert(settings.safeWidth > 0.0 && settings.safeHeight > 0.0);
     assert(settings.minAspect > 0.0 && settings.minAspect <= settings.maxAspect);
     assert(settings.safeWidth / settings.safeHeight >= settings.minAspect - 1e-9 &&

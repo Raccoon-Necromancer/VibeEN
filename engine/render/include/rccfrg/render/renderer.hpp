@@ -81,6 +81,27 @@ struct SpriteMesh {
     [[nodiscard]] bool valid() const noexcept { return id != 0; }
 };
 
+// Вершина произвольной геометрии (интерфейс редактора): позиция в координатах вида, текстурные
+// координаты 0…1, цвет RGBA8 (R — в младшем байте). Раскладка совпадает с ImDrawVert Dear ImGui.
+struct Vertex2D {
+    float x = 0.0f;
+    float y = 0.0f;
+    float u = 0.0f;
+    float v = 0.0f;
+    std::uint32_t color = 0xffffffffu;
+};
+static_assert(sizeof(Vertex2D) == 20);
+
+// Геометрия, загруженная в буферы текущего кадра (uploadGeometry). Действует до endFrame.
+struct GeometryRange {
+    std::uint32_t chunk = 0; // 0 — загрузить не удалось
+    std::uint32_t firstVertex = 0;
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+
+    [[nodiscard]] bool valid() const noexcept { return chunk != 0; }
+};
+
 struct RendererConfig {
     // Слой проверки Vulkan (VK_LAYER_KHRONOS_validation), если он установлен в системе.
     bool validation = false;
@@ -113,6 +134,9 @@ public:
     virtual bool updateTexture(const Texture& texture, int x, int y, const Image& region) = 0;
     // Белая текстура 1×1 для заливки прямоугольников цветом.
     [[nodiscard]] virtual Texture whiteTexture() const = 0;
+    // Удалить текстуру (её номер может достаться следующей). Ждёт завершения работы GPU, поэтому
+    // годится для редких случаев: смена проекта в редакторе, перестройка атласа шрифта ImGui.
+    virtual void destroyTexture(Texture& texture) = 0;
 
     // Статичный меш из прямоугольников текстуры texture (не больше 16384 штук).
     [[nodiscard]] virtual SpriteMesh createSpriteMesh(const Texture& texture, std::span<const SpriteQuad> quads) = 0;
@@ -137,6 +161,21 @@ public:
     virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {}) = 0;
     void drawRect(const RectF& target, Color color) { drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color); }
     virtual void drawSpriteMesh(const SpriteMesh& mesh) = 0;
+
+    // Треугольники с индексами (интерфейс Dear ImGui в редакторе): вершины и индексы копируются
+    // в буферы текущего кадра. Индексы — от первой вершины этой загрузки.
+    [[nodiscard]] virtual GeometryRange uploadGeometry(std::span<const Vertex2D> vertices,
+                                                       std::span<const std::uint32_t> indices) = 0;
+    // Нарисовать indexCount индексов загруженной геометрии, начиная с firstIndex (от начала загрузки),
+    // текстурой texture в текущем виде и с текущей обрезкой.
+    virtual void drawGeometry(const Texture& texture, const GeometryRange& geometry, std::uint32_t firstIndex,
+                              std::uint32_t indexCount) = 0;
+
+    // Обрезка в проходе интерфейса: рисуется только внутри rect (физические пиксели области вывода,
+    // как координаты прохода UI). Сбрасывается в начале прохода UI и вызовом resetClip().
+    // В проходе мира не действует.
+    virtual void setClip(const PixelRect& rect) = 0;
+    virtual void resetClip() = 0;
 
     // Закончить проход мира и начать проход интерфейса (вид — физические пиксели области вывода).
     virtual void beginUi() = 0;

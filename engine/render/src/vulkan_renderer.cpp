@@ -64,6 +64,13 @@ struct SpriteVertex {
     std::uint32_t color; // RGBA8, байты в порядке R, G, B, A
 };
 static_assert(sizeof(SpriteVertex) == 20);
+static_assert(sizeof(SpriteVertex) == sizeof(Vertex2D) && offsetof(SpriteVertex, u) == offsetof(Vertex2D, u) &&
+              offsetof(SpriteVertex, color) == offsetof(Vertex2D, color));
+
+// Части буферов произвольной геометрии (uploadGeometry) одного кадра в полёте. Начальный размер
+// подходит для интерфейса редактора; не хватает — добавляется ещё часть (нужного размера).
+constexpr std::uint32_t kGeometryChunkVertices = 1u << 16;
+constexpr std::uint32_t kGeometryChunkIndices = 3u << 16;
 
 struct ViewTransform {
     float scaleX;
@@ -174,12 +181,22 @@ struct WorldTargetResource {
 
 enum class Phase { None, World, Ui };
 
+struct GeometryChunk {
+    Buffer vertices;
+    Buffer indices;
+    std::uint32_t vertexCapacity = 0;
+    std::uint32_t indexCapacity = 0;
+    std::uint32_t vertexCount = 0;
+    std::uint32_t indexCount = 0;
+};
+
 struct FrameResources {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
     VkSemaphore imageAvailable = VK_NULL_HANDLE;
     VkFence inFlight = VK_NULL_HANDLE;
     Buffer vertices;
+    std::vector<GeometryChunk> geometry; // заполняются по порядку, сбрасываются в начале кадра
 };
 
 struct ScreenshotState {
@@ -207,6 +224,7 @@ public:
     Texture createTexture(const Image& image, TextureFilter filter) override;
     bool updateTexture(const Texture& texture, int x, int y, const Image& region) override;
     Texture whiteTexture() const override { return m_white; }
+    void destroyTexture(Texture& texture) override;
 
     SpriteMesh createSpriteMesh(const Texture& texture, std::span<const SpriteQuad> quads) override;
     void destroySpriteMesh(SpriteMesh& mesh) override;
@@ -220,6 +238,11 @@ public:
     void setView(const RectF& logicalRect) override;
     void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint) override;
     void drawSpriteMesh(const SpriteMesh& mesh) override;
+    GeometryRange uploadGeometry(std::span<const Vertex2D> vertices, std::span<const std::uint32_t> indices) override;
+    void drawGeometry(const Texture& texture, const GeometryRange& geometry, std::uint32_t firstIndex,
+                      std::uint32_t indexCount) override;
+    void setClip(const PixelRect& rect) override;
+    void resetClip() override;
     void beginUi() override;
     void endFrame() override;
 
@@ -257,6 +280,8 @@ private:
     void pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight, const RectF& source,
                   const RectF& target, Color tint);
     void flushBatch();
+    void bindSpriteBuffers();
+    void bindDescriptor(VkDescriptorSet descriptor);
     void finishScreenshot();
 
     SDL_Window* m_window = nullptr;
@@ -320,6 +345,8 @@ private:
     std::uint32_t m_batchStart = 0;
     VkDescriptorSet m_batchDescriptor = VK_NULL_HANDLE;
     bool m_overflowWarned = false;
+    // Какие буферы вершин и индексов привязаны: 0 — спрайтов кадра, иначе номер части геометрии.
+    std::uint32_t m_boundGeometry = 0;
 
     ScreenshotState m_screenshot;
 };
@@ -1409,10 +1436,15 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
         RCCFRG_LOG_ERROR("render", "Некорректное изображение %dx%d", image.width, image.height);
         return {};
     }
-    if (m_textures.size() >= kMaxTextures) {
+    // Свободное место после destroyTexture: его набор дескрипторов используется снова.
+    const auto freeSlot = std::find_if(m_textures.begin(), m_textures.end(),
+                                       [](const TextureResource& t) { return t.image == VK_NULL_HANDLE; });
+    if (freeSlot == m_textures.end() && m_textures.size() >= kMaxTextures) {
         RCCFRG_LOG_ERROR("render", "Превышен лимит текстур (%u)", kMaxTextures);
         return {};
     }
+    const std::size_t slot = freeSlot == m_textures.end() ? m_textures.size()
+                                                         : static_cast<std::size_t>(freeSlot - m_textures.begin());
 
     Buffer staging;
     if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
@@ -1425,6 +1457,9 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     TextureResource texture;
     texture.width = image.width;
     texture.height = image.height;
+    if (slot < m_textures.size()) {
+        texture.descriptor = m_textures[slot].descriptor;
+    }
 
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
@@ -1488,7 +1523,8 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     setAlloc.pSetLayouts = &m_setLayout;
 
     if (!uploaded || !check(vkCreateImageView(m_device, &view, nullptr, &texture.view), "vkCreateImageView") ||
-        !check(vkAllocateDescriptorSets(m_device, &setAlloc, &texture.descriptor), "vkAllocateDescriptorSets")) {
+        (texture.descriptor == VK_NULL_HANDLE &&
+         !check(vkAllocateDescriptorSets(m_device, &setAlloc, &texture.descriptor), "vkAllocateDescriptorSets"))) {
         if (texture.view != VK_NULL_HANDLE) {
             vkDestroyImageView(m_device, texture.view, nullptr);
         }
@@ -1509,8 +1545,30 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     write.pImageInfo = &imageInfo;
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
 
-    m_textures.push_back(texture);
-    return {static_cast<std::uint32_t>(m_textures.size()), image.width, image.height};
+    if (slot < m_textures.size()) {
+        m_textures[slot] = texture;
+    } else {
+        m_textures.push_back(texture);
+    }
+    return {static_cast<std::uint32_t>(slot + 1), image.width, image.height};
+}
+
+void VulkanRenderer::destroyTexture(Texture& texture) {
+    if (texture.valid() && texture.id <= m_textures.size() && texture.id != m_white.id) {
+        TextureResource& resource = m_textures[texture.id - 1];
+        if (resource.image != VK_NULL_HANDLE) {
+            vkDeviceWaitIdle(m_device);
+            vkDestroyImageView(m_device, resource.view, nullptr);
+            vmaDestroyImage(m_allocator, resource.image, resource.allocation);
+            const VkDescriptorSet descriptor = resource.descriptor; // пул без освобождения — набор переиспользуется
+            resource = {};
+            resource.descriptor = descriptor;
+            if (m_batchDescriptor == descriptor) {
+                m_batchDescriptor = VK_NULL_HANDLE;
+            }
+        }
+    }
+    texture = {};
 }
 
 bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const Image& region) {
@@ -1519,7 +1577,7 @@ bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const I
     }
     const TextureResource& resource = m_textures[texture.id - 1];
     const std::size_t bytes = static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height) * 4u;
-    if (region.width <= 0 || region.height <= 0 || region.pixels.size() != bytes || x < 0 || y < 0 ||
+    if (resource.image == VK_NULL_HANDLE || region.width <= 0 || region.height <= 0 || region.pixels.size() != bytes || x < 0 || y < 0 ||
         x + region.width > resource.width || y + region.height > resource.height) {
         RCCFRG_LOG_ERROR("render", "Некорректная область %dx%d в (%d, %d) для текстуры %dx%d", region.width,
                          region.height, x, y, resource.width, resource.height);
@@ -1570,7 +1628,8 @@ bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const I
 // Статичные меши
 
 SpriteMesh VulkanRenderer::createSpriteMesh(const Texture& texture, std::span<const SpriteQuad> quads) {
-    if (!texture.valid() || texture.id > m_textures.size() || quads.empty()) {
+    if (!texture.valid() || texture.id > m_textures.size() || m_textures[texture.id - 1].image == VK_NULL_HANDLE ||
+        quads.empty()) {
         return {};
     }
     if (quads.size() > kMaxSprites) {
@@ -1706,6 +1765,11 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     m_vertexCount = 0;
     m_batchStart = 0;
     m_batchDescriptor = VK_NULL_HANDLE;
+    m_boundGeometry = 0;
+    for (GeometryChunk& chunk : frame.geometry) {
+        chunk.vertexCount = 0;
+        chunk.indexCount = 0;
+    }
     m_inFrame = true;
     m_worldInTarget = m_worldScaling == WorldScaling::PixelArt && !m_worldTarget.isEmpty();
 
@@ -1786,7 +1850,8 @@ void VulkanRenderer::setView(const RectF& rect) {
 }
 
 void VulkanRenderer::drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint) {
-    if (!m_inFrame || !texture.valid() || texture.id > m_textures.size()) {
+    if (!m_inFrame || !texture.valid() || texture.id > m_textures.size() ||
+        m_textures[texture.id - 1].image == VK_NULL_HANDLE) {
         return;
     }
     pushQuad(m_textures[texture.id - 1].descriptor, static_cast<float>(texture.width),
@@ -1804,11 +1869,12 @@ void VulkanRenderer::pushQuad(VkDescriptorSet descriptor, float textureWidth, fl
     }
 
     FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    if (m_boundGeometry != 0) {
+        bindSpriteBuffers();
+    }
     if (descriptor != m_batchDescriptor) {
         flushBatch();
-        m_batchDescriptor = descriptor;
-        vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1, &descriptor,
-                                0, nullptr);
+        bindDescriptor(descriptor);
     }
 
     const float u0 = source.x / textureWidth;
@@ -1839,10 +1905,11 @@ void VulkanRenderer::drawSpriteMesh(const SpriteMesh& mesh) {
     }
     flushBatch();
     FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    if (m_boundGeometry != 0) {
+        bindSpriteBuffers();
+    }
     if (resource.descriptor != m_batchDescriptor) {
-        m_batchDescriptor = resource.descriptor;
-        vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipelineLayout, 0, 1,
-                                &resource.descriptor, 0, nullptr);
+        bindDescriptor(resource.descriptor);
     }
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(frame.commands, 0, 1, &resource.vertices.buffer, &offset);
@@ -1869,6 +1936,109 @@ void VulkanRenderer::beginUi() {
     }
     m_phase = Phase::Ui;
     setView(physical);
+    resetClip();
+}
+
+void VulkanRenderer::bindDescriptor(VkDescriptorSet descriptor) {
+    m_batchDescriptor = descriptor;
+    vkCmdBindDescriptorSets(m_frames[static_cast<std::size_t>(m_frameIndex)].commands, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            m_pipelineLayout, 0, 1, &descriptor, 0, nullptr);
+}
+
+void VulkanRenderer::bindSpriteBuffers() {
+    FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    const VkDeviceSize offset = 0;
+    vkCmdBindVertexBuffers(frame.commands, 0, 1, &frame.vertices.buffer, &offset);
+    vkCmdBindIndexBuffer(frame.commands, m_indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT16);
+    m_boundGeometry = 0;
+}
+
+GeometryRange VulkanRenderer::uploadGeometry(std::span<const Vertex2D> vertices, std::span<const std::uint32_t> indices) {
+    if (!m_inFrame || vertices.empty() || indices.empty() || vertices.size() > UINT32_MAX / 2 ||
+        indices.size() > UINT32_MAX / 2) {
+        return {};
+    }
+    const auto vertexCount = static_cast<std::uint32_t>(vertices.size());
+    const auto indexCount = static_cast<std::uint32_t>(indices.size());
+    FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    std::size_t chunkIndex = 0;
+    for (; chunkIndex < frame.geometry.size(); ++chunkIndex) {
+        const GeometryChunk& chunk = frame.geometry[chunkIndex];
+        if (chunk.vertexCapacity - chunk.vertexCount >= vertexCount &&
+            chunk.indexCapacity - chunk.indexCount >= indexCount) {
+            break;
+        }
+    }
+    if (chunkIndex == frame.geometry.size()) {
+        GeometryChunk chunk;
+        chunk.vertexCapacity = std::max(kGeometryChunkVertices, vertexCount);
+        chunk.indexCapacity = std::max(kGeometryChunkIndices, indexCount);
+        if (!createBuffer(sizeof(SpriteVertex) * chunk.vertexCapacity, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, chunk.vertices) ||
+            !createBuffer(sizeof(std::uint32_t) * chunk.indexCapacity, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, chunk.indices)) {
+            destroyBuffer(chunk.vertices);
+            destroyBuffer(chunk.indices);
+            return {};
+        }
+        RCCFRG_LOG_INFO("render", "Буфер геометрии кадра %d: часть %zu на %u вершин", m_frameIndex, chunkIndex + 1,
+                        chunk.vertexCapacity);
+        frame.geometry.push_back(chunk);
+    }
+    GeometryChunk& chunk = frame.geometry[chunkIndex];
+    std::memcpy(static_cast<SpriteVertex*>(chunk.vertices.mapped) + chunk.vertexCount, vertices.data(),
+                vertices.size_bytes());
+    std::memcpy(static_cast<std::uint32_t*>(chunk.indices.mapped) + chunk.indexCount, indices.data(),
+                indices.size_bytes());
+    const GeometryRange range{static_cast<std::uint32_t>(chunkIndex + 1), chunk.vertexCount, chunk.indexCount,
+                              indexCount};
+    chunk.vertexCount += vertexCount;
+    chunk.indexCount += indexCount;
+    return range;
+}
+
+void VulkanRenderer::drawGeometry(const Texture& texture, const GeometryRange& geometry, std::uint32_t firstIndex,
+                                  std::uint32_t indexCount) {
+    FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    if (!m_inFrame || !geometry.valid() || geometry.chunk > frame.geometry.size() || !texture.valid() ||
+        texture.id > m_textures.size() || m_textures[texture.id - 1].image == VK_NULL_HANDLE || indexCount == 0 ||
+        firstIndex > geometry.indexCount || indexCount > geometry.indexCount - firstIndex) {
+        return;
+    }
+    flushBatch();
+    if (m_boundGeometry != geometry.chunk) {
+        const GeometryChunk& chunk = frame.geometry[geometry.chunk - 1];
+        const VkDeviceSize offset = 0;
+        vkCmdBindVertexBuffers(frame.commands, 0, 1, &chunk.vertices.buffer, &offset);
+        vkCmdBindIndexBuffer(frame.commands, chunk.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+        m_boundGeometry = geometry.chunk;
+    }
+    const VkDescriptorSet descriptor = m_textures[texture.id - 1].descriptor;
+    if (descriptor != m_batchDescriptor) {
+        bindDescriptor(descriptor);
+    }
+    vkCmdDrawIndexed(frame.commands, indexCount, 1, geometry.firstIndex + firstIndex,
+                     static_cast<std::int32_t>(geometry.firstVertex), 0);
+}
+
+void VulkanRenderer::setClip(const PixelRect& rect) {
+    if (!m_inFrame || m_phase != Phase::Ui) {
+        return;
+    }
+    flushBatch();
+    const PixelRect& out = m_viewport.output;
+    const int left = std::clamp(rect.x, 0, out.width);
+    const int top = std::clamp(rect.y, 0, out.height);
+    const int right = std::clamp(rect.x + std::max(rect.width, 0), left, out.width);
+    const int bottom = std::clamp(rect.y + std::max(rect.height, 0), top, out.height);
+    const VkRect2D scissor{{out.x + left, out.y + top},
+                           {static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top)}};
+    vkCmdSetScissor(m_frames[static_cast<std::size_t>(m_frameIndex)].commands, 0, 1, &scissor);
+}
+
+void VulkanRenderer::resetClip() {
+    const PixelRect& out = m_viewport.output;
+    setClip({0, 0, out.width, out.height});
 }
 
 void VulkanRenderer::flushBatch() {
@@ -1944,6 +2114,12 @@ void VulkanRenderer::endFrame() {
 
     vkEndCommandBuffer(frame.commands);
     vmaFlushAllocation(m_allocator, frame.vertices.allocation, 0, sizeof(SpriteVertex) * m_vertexCount);
+    for (const GeometryChunk& chunk : frame.geometry) {
+        if (chunk.vertexCount > 0) {
+            vmaFlushAllocation(m_allocator, chunk.vertices.allocation, 0, sizeof(SpriteVertex) * chunk.vertexCount);
+            vmaFlushAllocation(m_allocator, chunk.indices.allocation, 0, sizeof(std::uint32_t) * chunk.indexCount);
+        }
+    }
 
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo submit{};
@@ -2015,8 +2191,10 @@ VulkanRenderer::~VulkanRenderer() {
             finishScreenshot();
         }
         for (TextureResource& texture : m_textures) {
-            vkDestroyImageView(m_device, texture.view, nullptr);
-            vmaDestroyImage(m_allocator, texture.image, texture.allocation);
+            if (texture.image != VK_NULL_HANDLE) {
+                vkDestroyImageView(m_device, texture.view, nullptr);
+                vmaDestroyImage(m_allocator, texture.image, texture.allocation);
+            }
         }
         m_textures.clear();
         for (MeshResource& mesh : m_meshes) {
@@ -2035,6 +2213,10 @@ VulkanRenderer::~VulkanRenderer() {
         }
         for (FrameResources& frame : m_frames) {
             destroyBuffer(frame.vertices);
+            for (GeometryChunk& chunk : frame.geometry) {
+                destroyBuffer(chunk.vertices);
+                destroyBuffer(chunk.indices);
+            }
             if (frame.imageAvailable != VK_NULL_HANDLE) {
                 vkDestroySemaphore(m_device, frame.imageAvailable, nullptr);
             }

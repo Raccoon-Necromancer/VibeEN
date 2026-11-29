@@ -41,6 +41,7 @@ public:
         return true;
     }
     Texture whiteTexture() const override { return {1000, 1, 1}; }
+    void destroyTexture(Texture& texture) override { texture = {}; }
     SpriteMesh createSpriteMesh(const Texture&, std::span<const SpriteQuad>) override { return {}; }
     void destroySpriteMesh(SpriteMesh& mesh) override { mesh = {}; }
     void setWorldScaling(WorldScaling) override {}
@@ -53,6 +54,10 @@ public:
         sprites.push_back({source, target});
     }
     void drawSpriteMesh(const SpriteMesh&) override {}
+    GeometryRange uploadGeometry(std::span<const Vertex2D>, std::span<const std::uint32_t>) override { return {}; }
+    void drawGeometry(const Texture&, const GeometryRange&, std::uint32_t, std::uint32_t) override {}
+    void setClip(const PixelRect&) override {}
+    void resetClip() override {}
     void beginUi() override {}
     void endFrame() override {}
     void onWindowResized() override {}
