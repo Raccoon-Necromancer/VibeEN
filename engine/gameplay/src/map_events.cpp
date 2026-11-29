@@ -7,6 +7,8 @@
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 
 namespace rccfrg::gameplay {
 
@@ -336,15 +338,72 @@ bool MapScene::openBattle(const data::BattleCommand& command) {
     }
     m_battleOutcome.reset();
     std::unique_ptr<scene::Scene> battle =
-        m_context.screens->createBattle(command, [this](BattleOutcome outcome) { m_battleOutcome = outcome; });
+        m_context.screens->createBattle(command, [this](BattleOutcome outcome) { m_battleOutcome = outcome; },
+                                        m_world->map().battleBackground);
     if (!battle) {
         return false;
     }
-    m_walk.reset();
     m_screenOpen = true;
-    scenes().push(std::move(battle));
     RCCFRG_LOG_INFO("map", "Бой с группой %d", command.troop);
+    beginEncounter(std::move(battle), command.troop);
     return true;
+}
+
+void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
+    m_walk.reset();
+    m_encounterBattle = std::move(battle);
+    m_encounterStep = 0;
+    const data::BattleSystemDef& system = m_context.game.database.system.battle;
+    if (m_context.audio != nullptr) {
+        // Музыка карты — с того места, где была; музыка боя (у группы или в системе) — сразу.
+        m_mapMusic = m_context.audio->musicState();
+        const data::TroopDef* def = m_context.game.database.troop(troop);
+        const std::string& music = def != nullptr && !def->music.empty() ? def->music : system.music;
+        if (!music.empty()) {
+            m_context.audio->playMusic(m_context.game.paths.resolve(music), 1.0f, 0.2f);
+        }
+        if (!system.sounds.start.empty()) {
+            m_context.audio->playSound(m_context.game.paths.resolve(system.sounds.start));
+        }
+    }
+}
+
+void MapScene::updateEncounter() {
+    if (++m_encounterStep < kEncounterSteps) {
+        return;
+    }
+    m_encounterStep = -1;
+    if (m_encounterBattle) {
+        scenes().push(std::move(m_encounterBattle));
+    }
+}
+
+float MapScene::encounterZoom() const noexcept {
+    if (m_encounterStep < kEncounterFlashSteps) {
+        return 1.0f;
+    }
+    const float t = static_cast<float>(m_encounterStep - kEncounterFlashSteps) /
+                    static_cast<float>(kEncounterSteps - kEncounterFlashSteps);
+    return 1.0f + 1.2f * t * t; // разгоняется к концу
+}
+
+void MapScene::drawEncounter(render::Renderer& renderer) {
+    if (m_encounterStep < 0) {
+        return;
+    }
+    const render::Viewport& viewport = renderer.viewport();
+    const render::RectF screen{0.0f, 0.0f, static_cast<float>(viewport.output.width),
+                               static_cast<float>(viewport.output.height)};
+    if (m_encounterStep < kEncounterFlashSteps) {
+        // Две вспышки по 9 шагов: белое вспыхивает и гаснет.
+        const int phase = m_encounterStep % 9;
+        const float strength = 1.0f - static_cast<float>(std::abs(phase - 3)) / 6.0f;
+        renderer.drawRect(screen, {1.0f, 1.0f, 1.0f, 0.85f * std::max(0.0f, strength)});
+        return;
+    }
+    const float t = static_cast<float>(m_encounterStep - kEncounterFlashSteps) /
+                    static_cast<float>(kEncounterSteps - kEncounterFlashSteps - 4);
+    renderer.drawRect(screen, {0.0f, 0.0f, 0.0f, std::clamp(t, 0.0f, 1.0f)});
 }
 
 void MapScene::afterHeroStep() {
@@ -420,13 +479,12 @@ bool MapScene::checkEncounter() {
     data::BattleCommand command;
     command.troop = chosen->troop;
     command.canEscape = true;
-    std::unique_ptr<scene::Scene> battle = m_context.screens->createBattle(command, {});
+    std::unique_ptr<scene::Scene> battle = m_context.screens->createBattle(command, {}, map.battleBackground);
     if (!battle) {
         return false;
     }
     RCCFRG_LOG_INFO("map", "Случайная встреча: группа %d (регион %d)", chosen->troop, region);
-    m_walk.reset();
-    scenes().push(std::move(battle));
+    beginEncounter(std::move(battle), chosen->troop);
     return true;
 }
 

@@ -17,8 +17,7 @@ namespace rccfrg::data {
 //     "animations": [ { "id": 1, "name": "Удар", "image": "assets/animations/slash.png",
 //                       "cellWidth": 192, "cellHeight": 192, "frameSteps": 3, "position": "target",
 //                       "scale": 100, "hit": 2,
-//                       "frames": [ 0, 1, [ { "cell": 2, "x": 0, "y": -10, "scale": 120, "opacity": 200,
-//                                            "blend": "add" } ], -1 ],
+//                       "frames": [ 0, 1, [ { "cell": 2, "x": 0, "y": -10, "scale": 120, "opacity": 200 } ], -1 ],
 //                       "events": [ { "frame": 0, "type": "sound", "file": "assets/audio/sounds/slash.ogg",
 //                                     "volume": 90, "pitch": 100 },
 //                                   { "frame": 2, "type": "flash-target", "color": "#ffffffc0", "steps": 8 },
@@ -37,7 +36,6 @@ struct AnimationCell {
     int y = 0;
     int scale = 100;   // %
     int opacity = 255; // 0…255
-    bool add = false;  // "blend": "add" — сложение цветов (свечение); иначе "normal"
 };
 
 enum class AnimationEventType : std::uint8_t {

@@ -146,6 +146,11 @@ void MapScene::start() {
         // экран, не ведёт героя.
         m_screenOpen = false;
         m_pointerBlocked = true;
+        // После боя музыка карты продолжается с того места, где её прервал бой.
+        if (m_mapMusic && m_context.audio != nullptr) {
+            m_context.audio->resumeMusic(*m_mapMusic, 1.0f);
+        }
+        m_mapMusic.reset();
         return;
     }
     m_entered = true;
@@ -206,6 +211,10 @@ std::string MapScene::statusText() const {
 void MapScene::update() {
     if (m_transferring) {
         return; // ждём затемнения: сцена вот-вот сменится
+    }
+    if (m_encounterStep >= 0) {
+        updateEncounter(); // переход к бою: карта стоит
+        return;
     }
     // Событие, которое шло в начале шага, забирает ввод на весь шаг: кнопка, закрывшая последнее
     // сообщение, не должна тут же начать разговор заново.
@@ -299,7 +308,12 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     const double snapScale = renderer.worldSnapScale();
     const render::Camera2D camera = render::followCamera(heroX, heroY, visibleWidth, visibleHeight,
                                                          m_world->pixelWidth(), m_world->pixelHeight(), snapScale);
-    const RectF view{camera.x, camera.y, visibleWidth, visibleHeight};
+    RectF view{camera.x, camera.y, visibleWidth, visibleHeight};
+    // Переход к бою: вид сужается к герою — он остаётся на месте, мир вокруг приближается.
+    if (const float zoom = encounterZoom(); zoom > 1.0f) {
+        view = {heroX - (heroX - camera.x) / zoom, heroY - (heroY - camera.y) / zoom, visibleWidth / zoom,
+                visibleHeight / zoom};
+    }
     renderer.setView(view);
 
     // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
@@ -424,6 +438,7 @@ void MapScene::drawUi(render::Renderer& renderer, double alpha) {
         drawMenuButton(renderer);
     }
     drawFlash(renderer);
+    drawEncounter(renderer);
 }
 
 void MapScene::drawFlash(render::Renderer& renderer) {
@@ -620,7 +635,7 @@ bool MapScene::buttonTapped(const RectF& rect) const {
 
 bool MapScene::menuButtonVisible() const {
     return m_context.menuButton && m_context.screens != nullptr && m_context.state.menuEnabled() &&
-           !m_interpreter.running() && !m_messages.isOpen() && !m_transferring;
+           !m_interpreter.running() && !m_messages.isOpen() && !m_transferring && m_encounterStep < 0;
 }
 
 void MapScene::drawMenuButton(render::Renderer& renderer) {

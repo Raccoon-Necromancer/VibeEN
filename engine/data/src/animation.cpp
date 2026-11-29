@@ -34,15 +34,6 @@ AnimationCell parseCell(const Json& value, const std::string& path) {
     cell.y = intRange(value, "y", path, -kMaxOffset, kMaxOffset, 0);
     cell.scale = intRange(value, "scale", path, 1, 1000, 100);
     cell.opacity = intRange(value, "opacity", path, 0, 255, 255);
-    if (const Json* blend = optionalField(value, "blend")) {
-        const std::string blendPath = child(path, "blend");
-        const std::string name = asString(*blend, blendPath);
-        if (name == "add") {
-            cell.add = true;
-        } else if (name != "normal") {
-            fail(blendPath, "ожидалось \"normal\" или \"add\"");
-        }
-    }
     return cell;
 }
 

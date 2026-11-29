@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/random.hpp>
 #include <rccfrg/gameplay/event_interpreter.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -26,10 +27,6 @@
 #include <utility>
 #include <vector>
 
-namespace rccfrg::audio {
-class AudioSystem;
-}
-
 namespace rccfrg::gameplay {
 
 // Экраны поверх карты (главное меню, магазин) — их делает модуль UI, карта только открывает.
@@ -41,9 +38,11 @@ public:
     // Экран сохранения (команда "save-menu"); nullptr — сохранений нет.
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createSaveMenu() { return nullptr; }
     // Экран боя (команда "battle"); onFinish получает исход, когда экран закрывается сам (после
-    // поражения с переходом на титул или загрузку — не вызывается). nullptr — боя нет.
+    // поражения с переходом на титул или загрузку — не вызывается). mapBackground — фон боя карты
+    // ("battleBackground"; фон группы важнее). nullptr — боя нет.
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createBattle(const data::BattleCommand& /*command*/,
-                                                                     std::function<void(BattleOutcome)> /*onFinish*/) {
+                                                                     std::function<void(BattleOutcome)> /*onFinish*/,
+                                                                     const std::string& /*mapBackground*/) {
         return nullptr;
     }
     // Окно «Поражение» вне боя: вся партия «Без сил» на карте (яд при slipDeathOnMap). nullptr — нет.
@@ -219,6 +218,13 @@ private:
     // Случайная встреча (регионы и "encounters" карты, решение 4 M4b): true — бой начат.
     bool checkEncounter();
     void resetEncounter();
+    // Переход «встреча с врагом» (решение 4 M4c): музыка боя сразу, две вспышки, наезд камеры на
+    // героя с затемнением — потом экран боя. Музыка карты запоминается и после боя продолжается.
+    void beginEncounter(std::unique_ptr<scene::Scene> battle, int troop);
+    void updateEncounter();
+    void drawEncounter(render::Renderer& renderer);
+    // Наезд камеры (1 — нет).
+    [[nodiscard]] float encounterZoom() const noexcept;
 
     // --- движение (map_movement.cpp) ---
     void updateMovement(bool eventBusy);
@@ -305,6 +311,13 @@ private:
     int m_encounterCount = -1;        // шагов до случайной встречи (-1 — ещё не брошено)
     int m_flash = 0;                  // вспышка экрана от урона «каждый ход» (шагов осталось)
     static constexpr int kFlashSteps = 24;
+    // Переход к бою: шаг перехода (-1 — нет), экран боя, который откроется после него, и музыка
+    // карты до боя (продолжится с того же места).
+    std::unique_ptr<scene::Scene> m_encounterBattle;
+    int m_encounterStep = -1;
+    std::optional<audio::MusicState> m_mapMusic;
+    static constexpr int kEncounterFlashSteps = 18; // две вспышки
+    static constexpr int kEncounterSteps = 44;      // всего (около 0,7 с)
 
     // Вид с последней отрисовки: нужен, чтобы перевести координаты указателя в мир.
     bool m_haveView = false;

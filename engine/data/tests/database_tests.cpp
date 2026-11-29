@@ -654,7 +654,7 @@ TEST_CASE("Ошибки разбора и ссылок M4b") {
 TEST_CASE("Анимации эффектов и подача боя (M4c)") {
     const auto animations = parseAnimations(bytes(R"({ "format": "rccfrg.animations", "version": 1, "animations": [
       { "id": 1, "name": "Удар", "image": "assets/animations/slash.png", "cellWidth": 192, "frameSteps": 3,
-        "frames": [ 0, 1, [ { "cell": 2, "x": 4, "y": -10, "scale": 120, "opacity": 200, "blend": "add" }, 3 ], -1 ],
+        "frames": [ 0, 1, [ { "cell": 2, "x": 4, "y": -10, "scale": 120, "opacity": 200 }, 3 ], -1 ],
         "events": [ { "frame": 0, "type": "sound", "file": "assets/audio/sounds/slash.ogg", "volume": 80, "pitch": 120 },
                     { "frame": 2, "type": "flash-target", "color": "#ff000080", "steps": 10 },
                     { "frame": 3, "type": "shake", "power": 6, "steps": 20 } ] },
@@ -669,7 +669,7 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
     CHECK(slash.frames[0].size() == 1);
     CHECK(slash.frames[3].empty());
     REQUIRE(slash.frames[2].size() == 2);
-    CHECK(slash.frames[2][0].add);
+    CHECK(slash.frames[2][0].opacity == 200);
     CHECK(slash.frames[2][0].scale == 120);
     CHECK(slash.frames[2][1].cell == 3);
     CHECK(slash.hitFrame() == 1); // середина: (4 − 1) / 2
@@ -698,8 +698,8 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
                    "«animations[0].events[0].frame»"));
     CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "type": "flash-screen", "color": "red" } ] })"),
                    "«animations[0].events[0].color»"));
-    CHECK(contains(animationError(R"({ "id": 1, "frames": [ [ { "cell": 0, "blend": "mul" } ] ] })"),
-                   "«animations[0].frames[0][0].blend»"));
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ [ { "x": 4 } ] ] })"),
+                   "«animations[0].frames[0][0].cell»: обязательное"));
 
     // Музыка, фанфары и звуки боя.
     const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {

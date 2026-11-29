@@ -1,6 +1,6 @@
 rccfrg_add_module(ui
     LAYER 3
-    DEPENDS core render input audio data scene gameplay
+    DEPENDS core render input audio data scene anim gameplay
     SOURCES
         src/battle_scene.cpp
         src/markup.cpp

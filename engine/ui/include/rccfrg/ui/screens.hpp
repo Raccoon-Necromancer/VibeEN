@@ -71,9 +71,11 @@ struct ScreenEnv {
 [[nodiscard]] std::unique_ptr<scene::Scene> createSaveScene(const ScreenEnv& env);
 // Бой (команда "battle") — непрозрачный экран поверх карты; вид — "battle.view" из system.json
 // (сейчас — вид спереди): враги на фоне, журнал сверху, команды и окно партии снизу. onFinish —
-// исход боя (не вызывается, если после поражения игрок ушёл на титул или в загрузку).
+// исход боя (не вызывается, если после поражения игрок ушёл на титул или в загрузку). Фон —
+// у группы, иначе mapBackground (фон карты), иначе "battle.background".
 [[nodiscard]] std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
-                                                              std::function<void(gameplay::BattleOutcome)> onFinish);
+                                                              std::function<void(gameplay::BattleOutcome)> onFinish,
+                                                              std::string mapBackground = {});
 // Окно «Поражение» вне боя (вся партия «Без сил» на карте): последнее сохранение или титул.
 [[nodiscard]] std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env);
 // Титул: фон и музыка из проекта (titleScreen), название игры, Новая игра, Продолжить (самое
@@ -92,9 +94,10 @@ public:
     [[nodiscard]] std::unique_ptr<scene::Scene> createSaveMenu() override {
         return m_env.flow != nullptr ? createSaveScene(m_env) : nullptr;
     }
-    [[nodiscard]] std::unique_ptr<scene::Scene> createBattle(
-        const data::BattleCommand& command, std::function<void(gameplay::BattleOutcome)> onFinish) override {
-        return createBattleScene(m_env, command, std::move(onFinish));
+    [[nodiscard]] std::unique_ptr<scene::Scene> createBattle(const data::BattleCommand& command,
+                                                             std::function<void(gameplay::BattleOutcome)> onFinish,
+                                                             const std::string& mapBackground) override {
+        return createBattleScene(m_env, command, std::move(onFinish), mapBackground);
     }
     [[nodiscard]] std::unique_ptr<scene::Scene> createGameOver() override { return createGameOverScene(m_env); }
 
