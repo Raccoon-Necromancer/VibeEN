@@ -73,13 +73,14 @@ jobs:
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1
           fi
-      - name: Редактор — снимок окна с демо (Xvfb + слой проверки)
+      - name: Редактор — снимок окна с демо и открытым событием (Xvfb + слой проверки)
         shell: bash
         run: |
           set -o pipefail
+          # Открыто событие 10 (Пчеловод): панель «Событие» со страницами и списком команд с выбором.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings \
-            --size 1600x900 --frames 60 --screenshot editor-${{ matrix.preset }}.png 2>&1 | tee editor.log
+            --size 1600x900 --frames 60 --event 10 --screenshot editor-${{ matrix.preset }}.png 2>&1 | tee editor.log
           grep -q "Снимок кадра сохранён" editor.log
           grep -q "Проект открыт" editor.log
           if grep -q "\[vulkan\]" editor.log; then
@@ -170,6 +171,29 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game)\]" house.log; then
             echo "::error::Предупреждения при переходе в дом"
+            exit 1
+          fi
+      - name: Табличка и Пчеловод — события из редактора (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Табличка у старта — графика страницы «тайл» (M5b); герой читает её, идёт к Пчеловоду
+          # (событие, созданное в редакторе: реплики текстом в данных), выбирает «Хочу!».
+          # Снимок — с ответом Пчеловода.
+          PRESS="up@10,right@30,ok@50,ok@160,ok@175"
+          for k in $(seq 0 6); do PRESS="$PRESS,down@$((190 + 14 * k))"; done
+          for k in $(seq 0 13); do PRESS="$PRESS,right@$((290 + 14 * k))"; done
+          PRESS="$PRESS,ok@500,ok@600,ok@615"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-bee --press "$PRESS" \
+            --steps 680 --screenshot bee-${{ matrix.preset }}.png 2>&1 | tee bee.log
+          grep -q "Снимок кадра сохранён" bee.log
+          if grep -q "\[vulkan\]" bee.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game)\]" bee.log; then
+            echo "::error::Предупреждения в сценарии с табличкой и Пчеловодом"
             exit 1
           fi
       - name: Сундук и Енотёнок в партии (автоматический ввод --press)
@@ -470,6 +494,8 @@ jobs:
             dialog.log
             house-${{ matrix.preset }}.png
             house.log
+            bee-${{ matrix.preset }}.png
+            bee.log
             party-${{ matrix.preset }}.png
             party.log
             menu-${{ matrix.preset }}.png

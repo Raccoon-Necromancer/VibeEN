@@ -7,9 +7,9 @@
 
     python3 tools/make_demo_assets.py
 
-Скрипт пишет в samples/demo/ изображения, скин окна с метаданными, общие события и базу данных
-(data/database/, кроме tilesets.json; после M5c — редактором). Карты и события на них с M5 правятся
-редактором (rccfrg-editor, решение 5 плана M5) — скрипт их не трогает. Файлы проекта, тайлсетов,
+Скрипт пишет в samples/demo/ изображения, скин окна с метаданными и базу данных (data/database/,
+кроме tilesets.json; после M5c — редактором). Карты и события на них с M5a, общие события с M5b
+правятся редактором (rccfrg-editor, решения 5 плана M5 и 6 плана M5b) — скрипт их не трогает. Файлы проекта, тайлсетов,
 строк и метаданные листов правятся руками или редактором; номера тайлов в картах должны совпадать
 с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
 
@@ -43,6 +43,7 @@ TREE_CROWN, TREE_TRUNK = 16, 17
 ROOF, HOUSE_WALL, DOOR, WINDOW_WALL, FLOOR, INNER_WALL = range(18, 24)
 DOORMAT, TABLE, BED, BOOKSHELF, RUG, PLANT = range(24, 30)
 TALL_GRASS = 30  # высокая трава у пруда: случайные встречи (регион 1)
+SIGNPOST = 31    # табличка на столбике: графика события «тайл» (M5b), не слой карты
 
 TRANSPARENT = (0, 0, 0, 0)
 
@@ -413,6 +414,21 @@ def plant(rng):
     return tile
 
 
+def signpost():
+    """Табличка на столбике — графика события-таблички ("graphic": { "tile": 31 })."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([14, 40, 34, 46], fill=(0, 0, 0, 60))
+    d.rectangle([21, 22, 26, 43], fill=(92, 58, 34, 255))  # столбик
+    d.line([22, 22, 22, 43], fill=(130, 86, 50, 255))
+    d.rounded_rectangle([5, 6, 42, 26], 3, fill=(92, 58, 34, 255))  # доска с рамкой
+    d.rounded_rectangle([7, 8, 40, 24], 2, fill=(176, 124, 72, 255))
+    for y in (12, 16, 20):  # строчки надписи
+        d.line([11, y, 36 - (y % 8), y], fill=(96, 62, 36, 255), width=2)
+    d.line([8, 9, 39, 9], fill=(206, 154, 98, 255))
+    return tile
+
+
 def make_tileset():
     rng = random.Random(20261128)
     tiles = {
@@ -447,6 +463,7 @@ def make_tileset():
         RUG: rug(),
         PLANT: plant(rng),
         TALL_GRASS: tall_grass(random.Random(30)),  # своё зерно — остальные тайлы не меняются
+        SIGNPOST: signpost(),
     }
     step = TILE + SPACING
     image = Image.new("RGBA", (MARGIN * 2 + COLUMNS * step - SPACING, MARGIN * 2 + ROWS * step - SPACING), TRANSPARENT)
@@ -1477,7 +1494,7 @@ EFFECTS = [  # имя файла, рисование, зерно
 ]
 
 
-# --------------------------------------------------------------------------- общие события и переменные
+# --------------------------------------------------------------------------- команды и переменные
 
 def text(key, speaker=None):
     command = {"cmd": "text"}
@@ -1485,12 +1502,6 @@ def text(key, speaker=None):
         command["speaker"] = speaker
     command["text"] = key
     return command
-
-
-def set_var(var_id, value, op="="):
-    return {"cmd": "set-var", "id": var_id, "op": op, "value": value}
-
-
 
 
 # Переменные и переключатели демо: номер и имя (data/database/names.json). В командах — по имени,
@@ -1506,10 +1517,6 @@ VARIABLES = {
 SWITCHES = {
     1: "clock",           # часы идут: включает Хозяйка при первой встрече
 }
-VAR_WALK = "house_seconds"
-SWITCH_CLOCK = "clock"
-COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду house_seconds += 1
-COMMON_DOOR = 2    # общее событие без триггера: скрип двери
 
 # База данных демо (data/database): персонажи, предметы, снаряжение, навыки, враги, группы.
 ACTOR_HERO, ACTOR_KIT = 1, 2
@@ -1527,18 +1534,6 @@ ENEMY_BEETLE = 3
 # Анимации эффектов боя (animations.json, листы — EFFECTS).
 (ANIM_SLASH, ANIM_TAIL, ANIM_HEAL, ANIM_SLEEP, ANIM_THORNS, ANIM_SPLASH, ANIM_IMPACT, ANIM_CAW, ANIM_CHEER,
  ANIM_BITE, ANIM_DEW) = range(1, 12)
-
-
-def make_common_events():
-    return {
-        COMMON_CLOCK: {"format": "rccfrg.common-event", "version": 1, "id": COMMON_CLOCK, "name": "Часы",
-                       "trigger": "parallel", "switch": SWITCH_CLOCK,
-                       "commands": [{"cmd": "wait", "frames": 60}, set_var(VAR_WALK, 1, "+=")]},
-        COMMON_DOOR: {"format": "rccfrg.common-event", "version": 1, "id": COMMON_DOOR, "name": "Скрип двери",
-                      "trigger": "none",
-                      "commands": [{"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 80,
-                                    "pitch": 60}]},
-    }
 
 
 def curve(base, growth):
@@ -1925,18 +1920,6 @@ def main():
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)
-
-    common_dir = SAMPLE / "data" / "common-events"
-    common_dir.mkdir(parents=True, exist_ok=True)
-    common = make_common_events()
-    for event_id, event in common.items():
-        path = common_dir / f"{event_id}.json"
-        path.write_text(json.dumps(event, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        outputs.append(path)
-    index_path = common_dir / "index.json"
-    index = {"format": "rccfrg.common-events", "version": 1, "events": sorted(common)}
-    index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    outputs.append(index_path)
 
     database_dir = SAMPLE / "data" / "database"
     for name, content in make_database().items():

@@ -768,6 +768,96 @@
           "priority": "below"
         }
       ]
+    },
+    {
+      "id": 10,
+      "name": "Пчеловод",
+      "x": 34,
+      "y": 24,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "villager",
+            "direction": "left"
+          },
+          "commands": [
+            {
+              "cmd": "comment",
+              "text": "Событие создано в редакторе (M5b): реплики — текстом прямо в данных, без ключей str:."
+            },
+            {
+              "cmd": "text",
+              "speaker": "Пчеловод",
+              "text": "Ж-ж-ж… Ой, это я не тебе, это пчёлам. Хочешь [color=accent]мёду[/color]?"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "Хочу!",
+                "Не сейчас"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "text",
+                    "speaker": "Пчеловод",
+                    "text": "Держи соты! Пчёлы сегодня добрые."
+                  },
+                  {
+                    "cmd": "self-switch",
+                    "id": "A",
+                    "value": true
+                  }
+                ],
+                [
+                  {
+                    "cmd": "text",
+                    "speaker": "Пчеловод",
+                    "text": "Как надумаешь — приходи. Мёд никуда не денется."
+                  }
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "villager",
+            "direction": "left"
+          },
+          "commands": [
+            {
+              "cmd": "text",
+              "speaker": "Пчеловод",
+              "text": "Как мёд? Пчёлы спрашивают, понравился ли."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "Табличка",
+      "x": 21,
+      "y": 17,
+      "pages": [
+        {
+          "graphic": {
+            "tile": 31
+          },
+          "directionFix": true,
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "[color=accent]Луговая поляна[/color]\nОгород — на северо-запад, пруд с мостиком — на северо-восток, дом Соседа — на юго-восток."
+            }
+          ]
+        }
+      ]
     }
   ]
 }
