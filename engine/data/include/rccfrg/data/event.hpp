@@ -352,17 +352,19 @@ struct EventGraphic {
 // Страница события:
 //
 //   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" },
-//     "trigger": "action", "priority": "same", "through": false,
+//     "trigger": "action", "priority": "same", "through": false, "directionFix": false,
 //     "movement": { "type": "fixed", "speed": 3, "frequency": 3 },
 //     "commands": [ ... ] }
 //
-// Все поля необязательны.
+// Все поля необязательны. "directionFix": true — событие не поворачивается к герою при разговоре
+// (сундук, табличка: направление листа — это их вид, например закрытый и открытый сундук).
 struct EventPage {
     Condition conditions;
     EventGraphic graphic;
     EventTrigger trigger = EventTrigger::Action;
     EventPriority priority = EventPriority::Same;
     bool through = false;
+    bool directionFix = false;
     MovementDef movement;
     CommandList commands;
 };

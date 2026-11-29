@@ -58,7 +58,7 @@ void MapScene::startEvent(std::size_t index, bool faceHero) {
         return;
     }
     EventSlot& slot = m_events[index];
-    if (faceHero) {
+    if (faceHero && !page->directionFix) {
         // Житель поворачивается к герою, после разговора — обратно.
         auto& grid = m_world->registry().get<scene::GridPosition>(slot.entity);
         slot.prelockDirection = grid.direction;

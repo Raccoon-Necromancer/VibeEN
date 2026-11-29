@@ -747,6 +747,7 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
         page.priority = parsePriority(*priority, child(path, "priority"));
     }
     page.through = boolField(object, "through", path, false);
+    page.directionFix = boolField(object, "directionFix", path, false);
     if (const Json* movement = optionalField(object, "movement")) {
         page.movement = parseMovement(*movement, child(path, "movement"));
     }

@@ -239,7 +239,7 @@ constexpr std::string_view kGardener = R"({ "id": 1, "name": "Огородниц
                       [ { "cmd": "text", "text": "str:gardener.sad" }, { "cmd": "wait", "frames": 30 } ] ] },
       { "cmd": "self-switch", "id": "A" } ] },
   { "conditions": { "switch": 3, "variable": { "id": 2, "op": ">=", "value": 1 }, "selfSwitch": "A" },
-    "trigger": "touch", "priority": "below", "through": true,
+    "trigger": "touch", "priority": "below", "through": true, "directionFix": true,
     "movement": { "type": "random", "speed": 4, "frequency": 2 },
     "commands": [ { "cmd": "if", "cond": { "variable": { "id": 1, "op": "==", "value": 1 } },
                     "then": [ { "cmd": "text", "text": "a" } ], "else": [ { "cmd": "text", "text": "b" } ] } ] } ] })";
@@ -294,6 +294,7 @@ TEST_CASE("Карта версии 2: страницы событий и дер�
     CHECK(second.trigger == EventTrigger::Touch);
     CHECK(second.priority == EventPriority::Below);
     CHECK(second.through);
+    CHECK(second.directionFix);
     CHECK(second.movement.type == MovementType::Random);
     CHECK(second.movement.speed == 4);
     CHECK(second.movement.frequency == 2);
@@ -657,6 +658,7 @@ Database partyDatabase() {
 TEST_CASE("Команды партии, инвентаря и золота") {
     const Database db = partyDatabase();
     const auto result = parseMap(bytes(mapWithPage(R"({
+      "directionFix": false,
       "conditions": { "item": 3, "equipment": { "id": 1, "count": 2, "includeEquipped": false },
                       "gold": { "op": "<", "value": 50 }, "actor": { "id": 2, "inParty": false } },
       "commands": [
@@ -678,6 +680,7 @@ TEST_CASE("Команды партии, инвентаря и золота") {
     REQUIRE_MESSAGE(result.ok(), result.error);
     const EventPage& page = result.value->events.at(0).pages.at(0);
 
+    CHECK_FALSE(page.directionFix);
     REQUIRE(page.conditions.item);
     CHECK(page.conditions.item->id == 3);
     CHECK(page.conditions.item->count == 1);
