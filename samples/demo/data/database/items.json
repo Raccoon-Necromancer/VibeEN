@@ -39,13 +39,8 @@
       "name": "str:item.dew",
       "description": "str:item.dew.desc",
       "icon": 2,
-      "price": 60,
-      "scope": "dead-actor",
+      "price": 20,
       "effects": [
-        {
-          "type": "remove-state",
-          "state": 1
-        },
         {
           "type": "recover-hp",
           "percent": 50

@@ -1989,11 +1989,10 @@ def make_database():
          "price": 10, "effects": [{"type": "recover-hp", "value": 40}], "animation": ANIM_HEAL},
         {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": ICON_PIE, "price": 30,
          "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}], "animation": ANIM_HEAL},
-        # «Живая роса» поднимает «Без сил» (решение 1 M4b): снять состояние — 1 HP, затем лечение.
-        # Охват "dead-actor" — только на выбывшего: живого не лечит.
-        {"id": ITEM_DEW, "name": "str:item.dew", "description": "str:item.dew.desc", "icon": ICON_DEW, "price": 60,
-         "scope": "dead-actor",
-         "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 50}],
+        # «Живая роса» — только на живых (уточнение пользователя после M4c): лечит половину HP, «Без сил»
+        # не поднимает — это делает навык Енота «Растормошить».
+        {"id": ITEM_DEW, "name": "str:item.dew", "description": "str:item.dew.desc", "icon": ICON_DEW, "price": 20,
+         "effects": [{"type": "recover-hp", "percent": 50}],
          "animation": ANIM_DEW},
         {"id": ITEM_CHAMOMILE, "name": "str:item.chamomile", "description": "str:item.chamomile.desc",
          "icon": ICON_CHAMOMILE, "price": 15, "effects": [{"type": "remove-state", "state": STATE_POISON}],
