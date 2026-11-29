@@ -8,16 +8,24 @@ rccfrg_add_module(data
         src/direction.cpp
         src/event.cpp
         src/json_reader.cpp
+        src/json_writer.cpp
         src/map.cpp
         src/project.cpp
         src/save_file.cpp
         src/strings.cpp
         src/tileset.cpp
         src/window_skin.cpp
+    LIBS
+        rccfrg::json # документы JSON для редактора (json_writer.hpp)
     PRIVATE_LIBS
-        rccfrg::json
         rccfrg::zstd
     TESTS
         tests/data_tests.cpp
         tests/database_tests.cpp
+        tests/json_writer_tests.cpp
         tests/save_file_tests.cpp)
+
+# Тест «загрузить → записать → те же байты» проходит по всем файлам демо-проекта.
+if(TARGET rccfrg_data_tests)
+    target_compile_definitions(rccfrg_data_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+endif()

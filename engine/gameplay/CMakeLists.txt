@@ -16,9 +16,15 @@ rccfrg_add_module(gameplay
         src/traits.cpp
     TESTS
         tests/battle_tests.cpp
+        tests/demo_project_tests.cpp
         tests/event_tests.cpp
         tests/map_world_tests.cpp
         tests/party_tests.cpp
         tests/save_tests.cpp)
 
 target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)
+
+# Тесты на демо-проекте: правка документов редактора и разбор движком.
+if(TARGET rccfrg_gameplay_tests)
+    target_compile_definitions(rccfrg_gameplay_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+endif()

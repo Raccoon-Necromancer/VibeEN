@@ -10,10 +10,7 @@
   "player": { "sheet": "hero" },
   "font": "assets/fonts/Inter-Regular.ttf",
   "windowSkin": "assets/system/window.meta.json",
-  "titleScreen": {
-    "image": "assets/system/title.png",
-    "music": "assets/audio/music/title.ogg"
-  },
+  "titleScreen": { "image": "assets/system/title.png", "music": "assets/audio/music/title.ogg" },
   "sounds": {
     "cursor": "assets/audio/sounds/cursor.ogg",
     "ok": "assets/audio/sounds/ok.ogg",

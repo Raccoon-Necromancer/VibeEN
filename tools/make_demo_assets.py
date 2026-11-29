@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна,
-иконки предметов, портреты и карта «Луговая поляна» с событиями.
+иконки предметов, портреты, враги, анимации эффектов и фон боя.
 
 Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
 поэтому её можно свободно менять и пересоздавать:
 
     python3 tools/make_demo_assets.py
 
-Скрипт пишет в samples/demo/ изображения, скин окна с метаданными, карты с событиями (реплики —
-ключи "str:" из data/strings/ru.json), общие события и базу данных (data/database/, кроме
-tilesets.json), враги и фон боя. Файлы проекта, тайлсетов, строк и метаданные листов лежат рядом и правятся руками; номера тайлов в карте должны совпадать
+Скрипт пишет в samples/demo/ изображения, скин окна с метаданными, общие события и базу данных
+(data/database/, кроме tilesets.json; после M5c — редактором). Карты и события на них с M5 правятся
+редактором (rccfrg-editor, решение 5 плана M5) — скрипт их не трогает. Файлы проекта, тайлсетов,
+строк и метаданные листов правятся руками или редактором; номера тайлов в картах должны совпадать
 с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
 
 Тайлсет field.png: 8 столбцов × 4 строки по 48 px, поле 1 px по краю (margin) и 2 px между
@@ -1476,165 +1477,7 @@ EFFECTS = [  # имя файла, рисование, зерно
 ]
 
 
-# --------------------------------------------------------------------------- карта
-
-MAP_W = 40
-MAP_H = 30
-SQUIRREL_X, SQUIRREL_Y = 17, 17  # лавочница
-
-
-def make_map():
-    rng = random.Random(7)
-    ground = [[GRASS_A if rng.random() < 0.6 else GRASS_B for _ in range(MAP_W)] for _ in range(MAP_H)]
-    decor = [[-1] * MAP_W for _ in range(MAP_H)]
-    over = [[-1] * MAP_W for _ in range(MAP_H)]
-    reserved = set()  # клетки, куда не ставим случайные украшения
-
-    def tree(x, y):
-        decor[y][x] = TREE_TRUNK
-        if y > 0:
-            over[y - 1][x] = TREE_CROWN
-        reserved.add((x, y))
-
-    # Лес по краю карты. Верхний ряд — под кронами, туда не пройти.
-    for x in range(MAP_W):
-        tree(x, 1)
-        tree(x, MAP_H - 1)
-    for y in range(2, MAP_H - 1):
-        tree(0, y)
-        tree(MAP_W - 1, y)
-
-    # Тропы: вертикальная и горизонтальная, плюс тропа к мосту.
-    for y in range(2, MAP_H - 1):
-        ground[y][20] = PATH
-        reserved.add((20, y))
-    for x in range(1, MAP_W - 1):
-        ground[16][x] = PATH
-        reserved.add((x, 16))
-    for x in range(21, 38):
-        ground[8][x] = PATH
-        reserved.add((x, 8))
-
-    # Пруд с мостом.
-    cx, cy, rx, ry = 29.5, 8.0, 6.6, 4.4
-    for y in range(2, 15):
-        for x in range(22, 38):
-            if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
-                ground[y][x] = BRIDGE if y == 8 else WATER
-                reserved.add((x, y))
-    for y in range(2, 15):  # вокруг пруда тоже без украшений
-        for x in range(21, 39):
-            if ((x - cx) / (rx + 1.2)) ** 2 + ((y - cy) / (ry + 1.2)) ** 2 <= 1.0:
-                reserved.add((x, y))
-
-    # Огород за забором: вход снизу, в клетке (8, 11).
-    gx0, gy0, gx1, gy1 = 4, 4, 12, 10
-    for y in range(gy0, gy1 + 1):
-        for x in range(gx0, gx1 + 1):
-            ground[y][x] = FLOWERS if (x + y) % 3 == 0 else GRASS_B
-            reserved.add((x, y))
-    for x in range(gx0, gx1 + 1):
-        decor[gy0][x] = FENCE_TOP
-        if x != 8:
-            decor[gy1 + 1][x] = FENCE_TOP
-        reserved.add((x, gy1 + 1))
-    for y in range(gy0, gy1 + 1):
-        decor[y][gx0] = FENCE_CORNER if y == gy0 else FENCE_LEFT
-        decor[y][gx1 + 1] = FENCE_LEFT
-        reserved.add((gx1 + 1, y))
-    for x in (6, 7, 10):
-        decor[6][x] = TALL_FLOWERS
-        decor[9][x] = TALL_FLOWERS
-    reserved.add((8, gy1 + 2))
-
-    # Развалины каменной стены.
-    for x in range(5, 14):
-        for y in (21, 22):
-            if x != 9:
-                ground[y][x] = STONE_WALL
-            reserved.add((x, y))
-    for x in range(4, 15):
-        reserved.add((x, 23))
-        reserved.add((x, 20))
-
-    # Деревья внутри поляны и мелкие украшения (детерминированно).
-    for x, y in [(15, 4), (17, 11), (3, 13), (26, 20), (33, 23), (35, 18), (14, 26), (6, 26), (24, 26), (30, 27)]:
-        tree(x, y)
-    spots = [(x, y) for y in range(3, MAP_H - 2) for x in range(2, MAP_W - 2) if (x, y) not in reserved]
-    rng.shuffle(spots)
-    placed = 0
-    for x, y in spots:
-        if placed >= 34:
-            break
-        if decor[y][x] != -1 or decor[y - 1][x] == TREE_TRUNK or decor[y + 1][x] == TREE_TRUNK:
-            continue
-        roll = rng.random()
-        if roll < 0.35:
-            ground[y][x] = FLOWERS
-            continue
-        decor[y][x] = [ROCK, BUSH, STUMP, TALL_FLOWERS][placed % 4]
-        placed += 1
-
-    # Дом Соседа: крыша в два ряда, стена с окнами и дверью (31, 20). Ставится после украшений,
-    # чтобы их случайная расстановка на остальной поляне не менялась.
-    for y in range(17, 22):
-        for x in range(28, 35):
-            decor[y][x] = -1
-    for x in range(29, 34):
-        decor[18][x] = ROOF
-        decor[19][x] = ROOF
-        decor[20][x] = DOOR if x == 31 else (WINDOW_WALL if x in (29, 33) else HOUSE_WALL)
-
-    # Лавка белки у тропы, левее перекрёстка: прилавок (стол) справа от неё. Подходят к ней с тропы
-    # сверху — клетки, по которым ходят сценарии CI (столбец 20 и строка 12), не задеты.
-    for x, y in [(16, 17), (17, 17), (18, 17)]:
-        decor[y][x] = -1
-        reserved.add((x, y))
-    decor[17][18] = TABLE
-
-    # Старт героя и жители держатся свободными.
-    for x, y in [(20, 18), (8, 7), (23, 17), (31, 22), (26, 8), (SQUIRREL_X, SQUIRREL_Y)]:
-        decor[y][x] = -1
-    # Высокая трава юго-восточнее пруда — случайные встречи (регион 1). Только на траве, без украшений
-    # и подальше от путей сценариев CI.
-    regions = [[0] * MAP_W for _ in range(MAP_H)]
-    for y in range(GRASS_Y0, GRASS_Y1 + 1):
-        for x in range(GRASS_X0, GRASS_X1 + 1):
-            if ground[y][x] in (GRASS_A, GRASS_B, FLOWERS) and decor[y][x] == -1 and over[y][x] == -1:
-                decor[y][x] = TALL_GRASS
-                regions[y][x] = REGION_GRASS
-
-    # Враги и подходы к ним (сценарий CI «Бой со слаймами» идёт по строке 18 и столбцу 25).
-    # Чистится после украшений — их расстановка на остальной поляне не меняется.
-    for x, y in ([(x, 18) for x in range(21, SLIME_X + 1)] + [(SLIME_X, y) for y in range(SLIME_Y, 18)] +
-                 [(CROW_X, CROW_Y - 2), (CROW_X, CROW_Y - 1), (CROW_X, CROW_Y), (CROW_X, CROW_Y + 1)]):
-        decor[y][x] = -1
-
-    flat = lambda layer: [tile for row in layer for tile in row]
-    return {
-        "format": "rccfrg.map",
-        "version": 2,
-        "id": "meadow",
-        "name": "str:map.meadow",
-        "width": MAP_W,
-        "height": MAP_H,
-        "tileset": "field",
-        "music": "assets/audio/music/meadow.ogg",
-        "layers": [
-            {"name": "ground", "tiles": flat(ground)},
-            {"name": "decor", "tiles": flat(decor)},
-            {"name": "over", "tiles": flat(over)},
-        ],
-        "regions": flat(regions),
-        "encounters": {"steps": 12, "troops": [
-            {"troop": TROOP_BEETLE, "weight": 6, "regions": [REGION_GRASS]},
-            {"troop": TROOP_BEETLE_SLIME, "weight": 3, "regions": [REGION_GRASS]},
-        ]},
-        "events": make_events(),
-    }
-
-
-# --------------------------------------------------------------------------- события
+# --------------------------------------------------------------------------- общие события и переменные
 
 def text(key, speaker=None):
     command = {"cmd": "text"}
@@ -1644,20 +1487,10 @@ def text(key, speaker=None):
     return command
 
 
-def choice(options, branches, cancel=None):
-    command = {"cmd": "choice", "options": options}
-    if cancel is not None:
-        command["cancel"] = cancel
-    command["branches"] = branches
-    return command
-
-
 def set_var(var_id, value, op="="):
     return {"cmd": "set-var", "id": var_id, "op": op, "value": value}
 
 
-def var_is(var_id, value, op="=="):
-    return {"variable": {"id": var_id, "op": op, "value": value}}
 
 
 # Переменные и переключатели демо: номер и имя (data/database/names.json). В командах — по имени,
@@ -1673,8 +1506,7 @@ VARIABLES = {
 SWITCHES = {
     1: "clock",           # часы идут: включает Хозяйка при первой встрече
 }
-VAR_GARDEN, VAR_NEIGHBOR, VAR_WALK, VAR_STORY = "garden_answer", "neighbor_talks", "house_seconds", "next_story"
-VAR_FISHER_ID = 6
+VAR_WALK = "house_seconds"
 SWITCH_CLOCK = "clock"
 COMMON_CLOCK = 1   # параллельное общее событие: раз в секунду house_seconds += 1
 COMMON_DOOR = 2    # общее событие без триггера: скрип двери
@@ -1695,254 +1527,6 @@ ENEMY_BEETLE = 3
 # Анимации эффектов боя (animations.json, листы — EFFECTS).
 (ANIM_SLASH, ANIM_TAIL, ANIM_HEAL, ANIM_SLEEP, ANIM_THORNS, ANIM_SPLASH, ANIM_IMPACT, ANIM_CAW, ANIM_CHEER,
  ANIM_BITE, ANIM_DEW) = range(1, 12)
-REGION_GRASS = 1
-GRASS_X0, GRASS_X1, GRASS_Y0, GRASS_Y1 = 32, 37, 11, 15  # высокая трава у пруда
-SLIME_X, SLIME_Y = 25, 13  # слаймы в траве у пруда; подход — по строке 18 вправо и вверх по столбцу 25
-CROW_X, CROW_Y = 9, 22     # ворона-задира в проходе развалин
-
-
-def make_events():
-    gardener = "str:npc.gardener"
-    agree = [
-        set_var(VAR_GARDEN, 1), text("str:gardener.thanks", gardener),
-        # Подарок за помощь: морковка, жёлуди и опыт всей партии.
-        {"cmd": "change-items", "item": ITEM_CARROT, "amount": 2},
-        {"cmd": "change-gold", "amount": 30},
-        {"cmd": "change-exp", "actor": "party", "amount": 40},
-        {"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 90, "pitch": 120},
-        text("str:gardener.gift", gardener),
-        text("str:gardener.exp"),
-    ]
-    refuse = [set_var(VAR_GARDEN, 2), text("str:gardener.sad", gardener)]
-    villager = lambda direction: {"sheet": "villager", "direction": direction}
-    return [
-        {"id": 1, "name": "Огородница", "x": 8, "y": 7, "pages": [
-            # Первая встреча: просит помочь, ответ запоминается в переменной.
-            {"graphic": villager("down"), "commands": [
-                text("str:gardener.hello", gardener),
-                text("str:gardener.ask", gardener),
-                choice(["str:choice.help", "str:choice.busy"], [agree, refuse], cancel=1),
-            ]},
-            # Отказался: спрашивает ещё раз.
-            {"conditions": var_is(VAR_GARDEN, 2), "graphic": villager("down"), "commands": [
-                text("str:gardener.again", gardener),
-                text("str:gardener.ask_again", gardener),
-                choice(["str:choice.help", "str:choice.busy"], [agree, refuse], cancel=1),
-            ]},
-            # Помог: благодарит.
-            {"conditions": var_is(VAR_GARDEN, 1), "graphic": villager("down"), "commands": [
-                text("str:gardener.after_help", gardener),
-            ]},
-        ]},
-        {"id": 2, "name": "Путница", "x": 23, "y": 17, "pages": [
-            {"graphic": villager("left"), "commands": [
-                text("str:traveler.hello", "str:npc.traveler"),
-                text("str:traveler.tip", "str:npc.traveler"),
-                {"cmd": "self-switch", "id": "A"},
-            ]},
-            # Уже знакомы: случайная фраза от плагина «Болтовня» (plugins/chatter).
-            {"conditions": {"selfSwitch": "A"}, "graphic": villager("left"), "commands": [
-                {"cmd": "plugin", "id": "chatter.phrase", "speaker": "str:npc.traveler"},
-            ]},
-        ]},
-        {"id": 3, "name": "Сосед", "x": 31, "y": 22, "pages": [
-            {"graphic": {"sheet": "hero", "direction": "up"}, "commands": [
-                set_var(VAR_NEIGHBOR, 1, "+="),
-                text("str:neighbor.hello", "str:npc.neighbor"),
-                {"cmd": "if", "cond": var_is(VAR_GARDEN, 1),
-                 "then": [text("str:neighbor.helped", "str:npc.neighbor")],
-                 "else": [{"cmd": "if", "cond": var_is(VAR_GARDEN, 2),
-                           "then": [text("str:neighbor.refused", "str:npc.neighbor")],
-                           "else": [text("str:neighbor.not_helped", "str:npc.neighbor")]}]},
-                text("str:neighbor.count", "str:npc.neighbor"),
-                text("str:neighbor.house", "str:npc.neighbor"),
-            ]},
-        ]},
-        # Дверь дома Соседа: наступил — скрип (общее событие) и перенос в дом с затемнением.
-        {"id": 5, "name": "Дверь", "x": 31, "y": 20, "pages": [
-            {"trigger": "touch", "priority": "below", "commands": [
-                {"cmd": "call-common", "id": COMMON_DOOR},
-                {"cmd": "transfer", "map": "house", "x": 5, "y": 7, "direction": "up"},
-            ]},
-        ]},
-        # Рыбак ходит по мосту туда и обратно (маршрут страницы, повторяется).
-        {"id": 6, "name": "Рыбак", "x": 26, "y": 8, "pages": [
-            {"graphic": villager("right"),
-             "movement": {"type": "route", "speed": 2, "route":
-                          [{"move": "right"}] * 6 + [{"turn": "down"}, {"wait": 90}] +
-                          [{"move": "left"}] * 6 + [{"turn": "down"}, {"wait": 90}]},
-             "commands": [
-                 # Счётчик разговоров — кодом JavaScript (команда "script").
-                 {"cmd": "script",
-                  "code": f"rccfrg.state.setVariable({VAR_FISHER_ID}, rccfrg.state.getVariable({VAR_FISHER_ID}) + 1)"},
-                 text("str:fisher.hello", "str:npc.fisher"),
-                 text("str:fisher.count", "str:npc.fisher"),
-             ]},
-        ]},
-        # Белка-лавочница: магазин (команда shop) — продаёт еду и вещи, покупает всё, что продаётся.
-        {"id": 7, "name": "Лавочница", "x": SQUIRREL_X, "y": SQUIRREL_Y, "pages": [
-            {"graphic": {"sheet": "squirrel", "direction": "down"}, "commands": [
-                text("str:squirrel.hello", "str:npc.squirrel"),
-                {"cmd": "shop", "goods": [{"item": ITEM_CARROT}, {"item": ITEM_PIE},
-                                          {"equipment": EQUIP_SWORD}, {"equipment": EQUIP_HAT},
-                                          {"item": ITEM_DEW}, {"item": ITEM_CHAMOMILE}]},
-                text("str:squirrel.bye", "str:npc.squirrel"),
-            ]},
-        ]},
-        # Слаймы в траве у пруда: упёрся в них — бой (вдвоём с Енотёнком, если он в партии).
-        # Победа — слаймы пропадают (локальный переключатель), побег — остаются.
-        {"id": 8, "name": "Слаймы", "x": SLIME_X, "y": SLIME_Y, "pages": [
-            {"graphic": {"sheet": "slime", "direction": "down"}, "trigger": "touch", "commands": [
-                {"cmd": "battle", "troop": TROOP_SLIMES, "canEscape": True,
-                 "win": [{"cmd": "self-switch", "id": "A"}]},
-            ]},
-            {"conditions": {"selfSwitch": "A"}, "priority": "below"},
-        ]},
-        # Ворона-задира сторожит проход в развалинах: сильный противник — можно проиграть или сбежать.
-        {"id": 9, "name": "Ворона", "x": CROW_X, "y": CROW_Y, "pages": [
-            {"graphic": {"sheet": "crow", "direction": "down"}, "commands": [
-                text("str:crow.hello", "str:npc.crow"),
-                text("str:crow.ask", "str:npc.crow"),
-                choice(["str:choice.fight", "str:choice.leave"], [
-                    [{"cmd": "battle", "troop": TROOP_CROW, "canEscape": True,
-                      "win": [text("str:crow.lost", "str:npc.crow"), {"cmd": "self-switch", "id": "A"}],
-                      "escape": [text("str:crow.escaped", "str:npc.crow")]}],
-                    [text("str:crow.bye", "str:npc.crow")],
-                ], cancel=1),
-            ]},
-            {"conditions": {"selfSwitch": "A"}, "priority": "below"},
-        ]},
-        # Невидимое событие на перекрёстке: срабатывает, когда герой наступает на клетку, один раз.
-        {"id": 4, "name": "Перекрёсток", "x": 20, "y": 16, "pages": [
-            {"trigger": "touch", "priority": "below", "commands": [
-                {"cmd": "comment", "text": "герой останавливается и принюхивается"},
-                {"cmd": "wait", "frames": 20},
-                text("str:crossroads.smell"),
-                {"cmd": "self-switch", "id": "A"},
-            ]},
-            {"conditions": {"selfSwitch": "A"}, "trigger": "touch", "priority": "below"},
-        ]},
-    ]
-
-
-def make_house_map():
-    """Дом Соседа: 11×9, стены по краю, коврик у выхода в нижней стене."""
-    w, h = 11, 9
-    ground = [[FLOOR] * w for _ in range(h)]
-    decor = [[-1] * w for _ in range(h)]
-    for x in range(w):
-        ground[0][x] = INNER_WALL
-        ground[1][x] = INNER_WALL
-        ground[h - 1][x] = INNER_WALL
-    for y in range(h):
-        ground[y][0] = INNER_WALL
-        ground[y][w - 1] = INNER_WALL
-    ground[h - 1][5] = DOORMAT
-    for y in (5, 6):
-        for x in (4, 5, 6):
-            ground[y][x] = RUG
-    decor[1][2] = BOOKSHELF
-    decor[1][3] = BOOKSHELF
-    decor[2][9] = BED
-    decor[3][9] = BED
-    decor[4][5] = TABLE
-    decor[2][1] = PLANT
-    decor[7][9] = PLANT
-
-    flat = lambda layer: [tile for row in layer for tile in row]
-    hostess = "str:npc.hostess"
-    story = lambda n: {"cmd": "if", "cond": var_is(VAR_STORY, n), "then": [text(f"str:hostess.story{n}", hostess)]}
-    return {
-        "format": "rccfrg.map",
-        "version": 2,
-        "id": "house",
-        "name": "str:map.house",
-        "width": w,
-        "height": h,
-        "tileset": "field",
-        "music": "assets/audio/music/house.ogg",
-        "layers": [
-            {"name": "ground", "tiles": flat(ground)},
-            {"name": "decor", "tiles": flat(decor)},
-        ],
-        "events": [
-            # Хозяйка: рассказывает истории по кругу, пока не надоест (loop + choice + break).
-            {"id": 1, "name": "Хозяйка", "x": 3, "y": 4, "pages": [
-                {"graphic": {"sheet": "villager", "direction": "down"},
-                 "movement": {"type": "random", "speed": 2, "frequency": 2},
-                 "commands": [
-                     text("str:hostess.offer", hostess),
-                     {"cmd": "loop", "commands": [
-                         set_var(VAR_STORY, 1, "+="),
-                         {"cmd": "if", "cond": var_is(VAR_STORY, 4), "then": [set_var(VAR_STORY, 1)]},
-                         story(1), story(2), story(3),
-                         text("str:hostess.more", hostess),
-                         choice(["str:choice.more", "str:choice.enough"],
-                                [[], [{"cmd": "break"}]], cancel=1),
-                     ]},
-                     text("str:hostess.bye", hostess),
-                     # Енотёнок ещё дома — Хозяйка отпускает его гулять с героем.
-                     {"cmd": "if", "cond": {"actor": {"id": ACTOR_KIT, "inParty": False}}, "then": [
-                         text("str:hostess.kit_ask", hostess),
-                         choice(["str:choice.take_kit", "str:choice.not_now"], [
-                             [{"cmd": "change-party", "actor": ACTOR_KIT},
-                              {"cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "pitch": 130},
-                              text("str:hostess.kit_joined", hostess)],
-                             [text("str:hostess.kit_later", hostess)],
-                         ], cancel=1),
-                     ]},
-                 ]},
-            ]},
-            # Енотёнок бежит к герою и «ловит» его (event-touch), потом убегает — и так по кругу.
-            {"id": 2, "name": "Енотёнок", "x": 8, "y": 6, "pages": [
-                {"graphic": {"sheet": "kit", "direction": "left"}, "trigger": "event-touch",
-                 "movement": {"type": "toward-player", "speed": 3, "frequency": 3},
-                 "commands": [text("str:kit.caught", "str:npc.kit"), {"cmd": "self-switch", "id": "A"}]},
-                {"conditions": {"selfSwitch": "A"}, "graphic": {"sheet": "kit", "direction": "left"},
-                 "movement": {"type": "away-from-player", "speed": 4, "frequency": 4},
-                 "commands": [text("str:kit.run", "str:npc.kit"),
-                              {"cmd": "self-switch", "id": "A", "value": False}]},
-                # Ушёл гулять с героем: в доме его больше нет.
-                {"conditions": {"actor": ACTOR_KIT}, "priority": "below"},
-            ]},
-            # Дневник на книжной полке: экран сохранения (команда save-menu) — «точка сохранения».
-            {"id": 6, "name": "Дневник", "x": 2, "y": 1, "pages": [
-                {"commands": [
-                    text("str:diary.open"),
-                    {"cmd": "save-menu"},
-                ]},
-            ]},
-            # Сундук у кровати: деревянный меч (снаряжение), потом пусто.
-            {"id": 5, "name": "Сундук", "x": 7, "y": 2, "pages": [
-                {"graphic": {"sheet": "chest", "direction": "down"}, "directionFix": True, "commands": [
-                    {"cmd": "play-sound", "file": "assets/audio/sounds/cursor.ogg", "pitch": 70},
-                    {"cmd": "self-switch", "id": "A"},
-                    {"cmd": "change-items", "equipment": EQUIP_SWORD},
-                    text("str:chest.sword"),
-                ]},
-                {"conditions": {"selfSwitch": "A"}, "graphic": {"sheet": "chest", "direction": "up"},
-                 "directionFix": True, "commands": [text("str:chest.empty")]},
-            ]},
-            # Первый визит: автозапуск — приветствие, Хозяйка подходит к гостю (маршрут), часы идут.
-            {"id": 3, "name": "Приветствие", "x": 1, "y": 7, "pages": [
-                {"trigger": "autorun", "priority": "below", "commands": [
-                    {"cmd": "move-route", "target": 1, "route": [{"move": "down"}, {"move": "down"}, {"move": "down"},
-                                                                {"move": "right"}, {"turn": "toward-player"}]},
-                    text("str:hostess.welcome", hostess),
-                    {"cmd": "set-switch", "id": SWITCH_CLOCK},
-                    {"cmd": "self-switch", "id": "A"},
-                ]},
-                {"conditions": {"selfSwitch": "A"}, "priority": "below"},
-            ]},
-            # Выход: коврик в нижней стене.
-            {"id": 4, "name": "Выход", "x": 5, "y": h - 1, "pages": [
-                {"trigger": "touch", "priority": "below", "commands": [
-                    {"cmd": "call-common", "id": COMMON_DOOR},
-                    {"cmd": "transfer", "map": "meadow", "x": 31, "y": 21, "direction": "down"},
-                ]},
-            ]},
-        ],
-    }
 
 
 def make_common_events():
@@ -2185,38 +1769,6 @@ def make_database():
             "system.json": system, "names.json": names}
 
 
-def write_map(path, data):
-    """JSON со строкой карты на строку файла — чтобы диффы в git были читаемыми."""
-    lines = ["{"]
-    for key in ("format", "version", "id", "name", "width", "height", "tileset", "music"):
-        if key in data:
-            lines.append(f'  "{key}": {json.dumps(data[key], ensure_ascii=False)},')
-    lines.append('  "layers": [')
-    for li, layer in enumerate(data["layers"]):
-        lines.append(f'    {{ "name": "{layer["name"]}", "tiles": [')
-        tiles = layer["tiles"]
-        for y in range(data["height"]):
-            row = tiles[y * data["width"]:(y + 1) * data["width"]]
-            comma = "," if y < data["height"] - 1 else ""
-            lines.append("      " + ", ".join(f"{t:2d}" for t in row) + comma)
-        lines.append("    ] }" + ("," if li < len(data["layers"]) - 1 else ""))
-    lines.append("  ],")
-    if "regions" in data:
-        lines.append('  "regions": [')
-        regions = data["regions"]
-        for y in range(data["height"]):
-            row = regions[y * data["width"]:(y + 1) * data["width"]]
-            comma = "," if y < data["height"] - 1 else ""
-            lines.append("    " + ", ".join(str(r) for r in row) + comma)
-        lines.append("  ],")
-    if "encounters" in data:
-        lines.append('  "encounters": ' + json.dumps(data["encounters"], ensure_ascii=False) + ",")
-    events = json.dumps(data["events"], ensure_ascii=False, indent=2)
-    lines.append('  "events": ' + events.replace("\n", "\n  "))
-    lines.append("}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
 # --------------------------------------------------------------------------- скин окна
 
 SKIN_SCALE = 2  # пикселей изображения на логический пиксель
@@ -2329,11 +1881,12 @@ def main():
         path = characters / f"{name}.png"
         make_sheet(draw).save(path, optimize=True)
         outputs.append(path)
-        # Враги на карте «дышат» и стоя: idle — все четыре кадра по кругу.
-        meta = json.loads(hero_meta)
-        meta["clips"]["idle"] = {"frames": [0, 1, 2, 3], "frameTime": 12, "loop": True}
-        (characters / f"{name}.meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
-                                                      encoding="utf-8")
+        # Враги на карте «дышат» и стоя: idle — все четыре кадра по кругу. Вид файла — как у героя
+        # (стиль Compact записи редактора, engine/data/include/rccfrg/data/json_writer.hpp).
+        idle = '"idle": { "frames": [0], "loop": true }'
+        assert idle in hero_meta
+        meta = hero_meta.replace(idle, '"idle": { "frames": [0, 1, 2, 3], "frameTime": 12, "loop": true }')
+        (characters / f"{name}.meta.json").write_text(meta, encoding="utf-8")
         outputs.append(characters / f"{name}.meta.json")
 
     enemies = SAMPLE / "assets" / "enemies"
@@ -2372,14 +1925,6 @@ def main():
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)
-
-    map_path = SAMPLE / "data" / "maps" / "meadow.json"
-    map_path.parent.mkdir(parents=True, exist_ok=True)
-    write_map(map_path, make_map())
-    outputs.append(map_path)
-    house_path = SAMPLE / "data" / "maps" / "house.json"
-    write_map(house_path, make_house_map())
-    outputs.append(house_path)
 
     common_dir = SAMPLE / "data" / "common-events"
     common_dir.mkdir(parents=True, exist_ok=True)
