@@ -258,6 +258,32 @@ jobs:
             echo "::error::Предупреждения в сценарии «Бой со слаймами»"
             exit 1
           fi
+      - name: Случайная встреча в траве (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра: тап к высокой траве у пруда (регион 1), шаги туда-обратно по траве — случайная
+          # встреча с жуком-вонючкой. Снимок — экран боя (иконки состояний, журнал).
+          PRESS="tap:1752:324@10"
+          for k in $(seq 0 20); do PRESS="$PRESS,right@$((200 + 28 * k)),left@$((214 + 28 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 900 --screenshot encounter-${{ matrix.preset }}.png 2>&1 | tee encounter.log
+          for line in "\[map\] Случайная встреча: группа" "\[battle\] Начало боя: группа"; do
+            if ! grep -q "$line" encounter.log; then
+              echo "::error::Нет строки «$line» в логе случайной встречи"
+              exit 1
+            fi
+          done
+          grep -q "Снимок кадра сохранён" encounter.log
+          if grep -q "\[vulkan\]" encounter.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula)\]" encounter.log; then
+            echo "::error::Предупреждения в сценарии «Случайная встреча»"
+            exit 1
+          fi
       - name: Сохранение и загрузка (автоматический ввод --press)
         shell: bash
         run: |
@@ -312,6 +338,8 @@ jobs:
             battle-${{ matrix.preset }}.png
             battle.log
             battle-end.log
+            encounter-${{ matrix.preset }}.png
+            encounter.log
           if-no-files-found: ignore
 
   windows:
