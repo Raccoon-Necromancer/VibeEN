@@ -127,6 +127,18 @@ render::PixelRect ImGuiRenderer::clipRect(const ImDrawCmd& cmd) {
             std::max(0, static_cast<int>(std::ceil(bottom)) - y0)};
 }
 
+render::RectF ImGuiRenderer::pixelView() {
+    return {0.0f, 0.0f, g_displaySize.x * g_framebufferScale.x, g_displaySize.y * g_framebufferScale.y};
+}
+
+render::RectF ImGuiRenderer::toPixels(float minX, float minY, float maxX, float maxY) {
+    const float x0 = std::round((minX - g_displayPos.x) * g_framebufferScale.x);
+    const float y0 = std::round((minY - g_displayPos.y) * g_framebufferScale.y);
+    const float x1 = std::round((maxX - g_displayPos.x) * g_framebufferScale.x);
+    const float y1 = std::round((maxY - g_displayPos.y) * g_framebufferScale.y);
+    return {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+}
+
 void ImGuiRenderer::setupState(ImDrawData* drawData) {
     g_displayPos = drawData->DisplayPos;
     g_displaySize = drawData->DisplaySize;

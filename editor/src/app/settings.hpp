@@ -9,7 +9,7 @@
 namespace rccfrg::editor {
 
 struct EditorSettings {
-    static constexpr int kLayoutVersion = 1; // раскладка по умолчанию; новая версия — раскладка заново
+    static constexpr int kLayoutVersion = 2; // раскладка по умолчанию; новая версия — раскладка заново
     static constexpr std::size_t kMaxRecent = 10;
 
     std::string language = "ru";

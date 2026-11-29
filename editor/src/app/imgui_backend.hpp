@@ -38,6 +38,10 @@ public:
     [[nodiscard]] static render::RectF uiView();
     // Обрезка команды в физических пикселях области вывода.
     [[nodiscard]] static render::PixelRect clipRect(const ImDrawCmd& cmd);
+    // Вид, в котором координаты — физические пиксели области вывода (как в проходе UI игры).
+    [[nodiscard]] static render::RectF pixelView();
+    // Прямоугольник в точках ImGui → физические пиксели области вывода.
+    [[nodiscard]] static render::RectF toPixels(float minX, float minY, float maxX, float maxY);
 
     // ImTextureID для текстуры рендера (ImGui::Image, ImDrawList::AddImage).
     [[nodiscard]] static unsigned long long textureId(const render::Texture& texture) noexcept { return texture.id; }

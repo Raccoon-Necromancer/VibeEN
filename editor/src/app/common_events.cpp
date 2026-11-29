@@ -1,0 +1,96 @@
+// Общие события (решение 6 плана M5b): список из data/common-events/index.json, создание и удаление
+// (файл события вместе с записью в списке — одним шагом истории). Открытое общее событие правится
+// в панели «Событие» тем же редактором команд, что события карты.
+
+#include "editor_app.hpp"
+#include "terms.hpp"
+
+#include <imgui.h>
+
+namespace rccfrg::editor {
+
+void EditorApp::drawCommonEvents() {
+    if (!ImGui::Begin(windowTitle("panel.common", "common").c_str(), &m_showCommon)) {
+        ImGui::End();
+        return;
+    }
+    if (ImGui::Button(tr("common.new"))) {
+        createCommonEvent();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_commonSelected == 0);
+    if (ImGui::Button(tr("common.delete"))) {
+        deleteCommonEvent(m_commonSelected);
+    }
+    ImGui::EndDisabled();
+    ImGui::Separator();
+    const JsonDocument* index = m_project->document(kCommonIndexPath);
+    const std::vector<int> ids = index != nullptr ? commonEventIds(*index) : std::vector<int>{};
+    if (ids.empty()) {
+        ImGui::TextDisabled("%s", tr("common.none"));
+    }
+    ImGui::BeginChild("list");
+    for (const int id : ids) {
+        const JsonDocument* event = m_project->document(commonEventPath(id));
+        std::string label = "#" + std::to_string(id);
+        if (event != nullptr) {
+            label += " " + stringOr(*event, "name");
+            const std::string trigger = stringOr(*event, "trigger", "none");
+            if (trigger != "none") {
+                const std::string key = "value.commonTrigger." + trigger;
+                label += "  · " + std::string(tr(key.c_str()));
+            }
+        } else {
+            label += " " + std::string(tr("common.missing"));
+        }
+        ImGui::PushID(id);
+        const bool open = m_event.kind == EventTarget::Kind::Common && m_event.id == id;
+        if (ImGui::Selectable(label.c_str(), open || m_commonSelected == id, ImGuiSelectableFlags_AllowDoubleClick)) {
+            m_commonSelected = id;
+            if (!open) {
+                m_event = {EventTarget::Kind::Common, {}, id, 0};
+                m_commandSelection = {};
+                m_commandCursor = -1;
+            }
+            m_showEvent = true;
+            m_focusEvent = 3;
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+void EditorApp::createCommonEvent() {
+    const JsonDocument* index = m_project->document(kCommonIndexPath);
+    const int id = index != nullptr ? nextCommonEventId(*index) : 1;
+    const std::string path = commonEventPath(id);
+    Transaction create(*m_project, trf("history.newCommon", std::to_string(id)), {std::string(kCommonIndexPath), path});
+    if (index == nullptr) {
+        m_project->setDocument(kCommonIndexPath, newCommonEventIndex());
+    }
+    addCommonEventId(*m_project->edit(kCommonIndexPath), id);
+    m_project->setDocument(path, newCommonEvent(id, trf("common.defaultName", std::to_string(id))));
+    create.commit(m_history);
+    m_commonSelected = id;
+    m_event = {EventTarget::Kind::Common, {}, id, 0};
+    m_commandSelection = {};
+    m_showEvent = true;
+    m_focusEvent = 3;
+}
+
+void EditorApp::deleteCommonEvent(int id) {
+    const std::string path = commonEventPath(id);
+    Transaction remove(*m_project, trf("history.deleteCommon", std::to_string(id)), {std::string(kCommonIndexPath), path});
+    if (JsonDocument* index = m_project->edit(kCommonIndexPath)) {
+        removeCommonEventId(*index, id);
+    }
+    m_project->setDocument(path, std::nullopt);
+    remove.commit(m_history);
+    if (m_event.kind == EventTarget::Kind::Common && m_event.id == id) {
+        m_event = {};
+    }
+    m_commonSelected = 0;
+}
+
+} // namespace rccfrg::editor

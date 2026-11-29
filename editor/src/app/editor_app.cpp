@@ -43,6 +43,10 @@ void applyStyle(float scale) {
     style.ItemSpacing = ImVec2(8.0f, 6.0f);
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_WindowBg] = ImVec4(0.11f, 0.12f, 0.14f, 1.0f);
+    // Поля ввода и флажки — заметно светлее фона окон и всплывающих окон.
+    colors[ImGuiCol_FrameBg] = ImVec4(0.20f, 0.22f, 0.25f, 1.0f);
+    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.26f, 0.29f, 0.33f, 1.0f);
+    colors[ImGuiCol_FrameBgActive] = ImVec4(0.29f, 0.33f, 0.38f, 1.0f);
     colors[ImGuiCol_TitleBgActive] = ImVec4(0.18f, 0.30f, 0.25f, 1.0f);
     colors[ImGuiCol_Header] = ImVec4(0.22f, 0.40f, 0.32f, 0.70f);
     colors[ImGuiCol_HeaderHovered] = ImVec4(0.26f, 0.50f, 0.38f, 0.80f);
@@ -121,10 +125,20 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     if (!m_options.map.empty() && m_project) {
         selectMap(m_options.map);
     }
+    if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
+        // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
+        m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
+        m_selectedEvent = m_options.event;
+        m_layer = kEventsLayer;
+        m_focusEvent = 3;
+        m_selectPage = true;
+    }
 }
 
 EditorApp::~EditorApp() {
     m_playtest.stop();
+    m_preview.reset();
+    m_miniMap = {};
     m_map = {};
     m_resources.reset();
     m_imguiRenderer.reset();
@@ -216,7 +230,16 @@ void EditorApp::frame() {
         if (m_showLayers) {
             drawLayers();
         }
+        if (m_showCommon) {
+            drawCommonEvents();
+        }
         drawMapWindow();
+        if (m_showEvent) {
+            drawEventPanel();
+        }
+        drawPalette();
+        drawCommandForm();
+        drawRouteForm();
     } else {
         drawWelcome();
     }
@@ -277,18 +300,40 @@ void EditorApp::drawMenuBar() {
             redo();
         }
         ImGui::Separator();
-        const bool selection = m_selection.has_value() && m_map.def.has_value();
-        if (ImGui::MenuItem(tr("menu.edit.cut"), "Ctrl+X", false, selection)) {
-            copySelection(true);
-        }
-        if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, selection)) {
-            copySelection(false);
-        }
-        if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, !m_clipboard.empty())) {
-            pasteClipboard();
-        }
-        if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, selection)) {
-            deleteSelection();
+        if (m_layer == kEventsLayer && m_map.def) {
+            // Слой событий: правка — выбранного события.
+            const bool selected = m_selectedEvent != 0;
+            if (ImGui::MenuItem(tr("menu.edit.cut"), "Ctrl+X", false, selected)) {
+                copyMapEvent(m_selectedEvent);
+                deleteMapEvent(m_selectedEvent);
+            }
+            if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, selected)) {
+                copyMapEvent(m_selectedEvent);
+            }
+            if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, clipboardHas(ClipboardKind::Events))) {
+                const MapSession::EventSprite* sprite = nullptr;
+                for (const MapSession::EventSprite& event : m_map.events) {
+                    sprite = event.id == m_selectedEvent ? &event : sprite;
+                }
+                pasteMapEvents(sprite != nullptr ? sprite->x : 0, sprite != nullptr ? sprite->y : 0);
+            }
+            if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, selected)) {
+                deleteMapEvent(m_selectedEvent);
+            }
+        } else {
+            const bool selection = m_selection.has_value() && m_map.def.has_value();
+            if (ImGui::MenuItem(tr("menu.edit.cut"), "Ctrl+X", false, selection)) {
+                copySelection(true);
+            }
+            if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, selection)) {
+                copySelection(false);
+            }
+            if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, !m_clipboard.empty())) {
+                pasteClipboard();
+            }
+            if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, selection)) {
+                deleteSelection();
+            }
         }
         ImGui::EndMenu();
     }
@@ -297,6 +342,8 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.properties"), nullptr, &m_showProperties);
         ImGui::MenuItem(tr("panel.palette"), nullptr, &m_showPalette);
         ImGui::MenuItem(tr("panel.layers"), nullptr, &m_showLayers);
+        ImGui::MenuItem(tr("panel.event"), nullptr, &m_showEvent);
+        ImGui::MenuItem(tr("panel.common"), nullptr, &m_showCommon);
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
@@ -340,15 +387,18 @@ void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
     ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace, viewport->WorkSize);
     ImGuiID center = dockspace;
-    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.20f, nullptr, &center);
-    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.18f, nullptr, &center);
+    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.42f, nullptr, &center);
     const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
     const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.50f, nullptr, &left);
-    const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.30f, nullptr, &right);
+    // Справа — палитра тайлов и панель «Событие» вкладками на всю высоту (командам нужно место);
+    // слои — вкладкой рядом со свойствами карты.
     ImGui::DockBuilderDockWindow("###maps", left);
+    ImGui::DockBuilderDockWindow("###common", left);
     ImGui::DockBuilderDockWindow("###properties", leftBottom);
+    ImGui::DockBuilderDockWindow("###layers", leftBottom);
     ImGui::DockBuilderDockWindow("###palette", right);
-    ImGui::DockBuilderDockWindow("###layers", rightBottom);
+    ImGui::DockBuilderDockWindow("###event", right);
     ImGui::DockBuilderDockWindow("###console", bottom);
     ImGui::DockBuilderDockWindow("###map", center);
     ImGui::DockBuilderDockWindow("###welcome", center);
@@ -658,6 +708,19 @@ bool EditorApp::createProject(const std::string& folder) {
 
 void EditorApp::closeProject() {
     m_playtest.stop();
+    m_form = {};
+    m_routeForm = {};
+    m_paletteOpen = false;
+    m_event = {};
+    m_selectedEvent = 0;
+    m_commonSelected = 0;
+    m_commandSelection = {};
+    m_listPath.clear();
+    m_sheetsScanned = false;
+    m_miniMap = {};
+    m_stringUses.clear();
+    m_stringUsesRevision = 0;
+    m_preview.reset();
     m_map = {};
     m_currentMap.clear();
     m_history.clear();
@@ -694,14 +757,15 @@ void EditorApp::resaveAll() {
 }
 
 void EditorApp::undo() {
-    if (m_stroke.active() || !m_project) {
+    // Пока открыта форма, она правит копию: отмена под ней сделала бы её устаревшей.
+    if (m_stroke.active() || !m_project || m_form.open || m_routeForm.open) {
         return;
     }
     m_history.undo(*m_project);
 }
 
 void EditorApp::redo() {
-    if (m_stroke.active() || !m_project) {
+    if (m_stroke.active() || !m_project || m_form.open || m_routeForm.open) {
         return;
     }
     m_history.redo(*m_project);

@@ -116,14 +116,18 @@ void MessageWindow::sync(const gameplay::MessageModel& model) {
 
     const std::string source = request.text.empty() ? std::string() : m_resolve(request.text);
     m_text = parseMarkup(source, m_markup);
-    logWarnings(m_text, source);
+    if (!m_preview) { // предпросмотр показывает ошибки разметки сам, пока автор печатает
+        logWarnings(m_text, source);
+    }
     m_typewriter.start(&m_text, m_settings.charactersPerStep);
 
     m_choices.clear();
     for (const std::string& option : request.choices) {
         const std::string optionSource = m_resolve(option);
         MarkedText marked = parseMarkup(optionSource, m_markup);
-        logWarnings(marked, optionSource);
+        if (!m_preview) {
+            logWarnings(marked, optionSource);
+        }
         m_choices.push_back(std::move(marked.text));
     }
     m_cancelChoice = request.cancelChoice;

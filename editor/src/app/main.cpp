@@ -5,6 +5,7 @@
 //   --project PATH      файл проекта *.rccfrg или папка с game.rccfrg (по умолчанию — последний проект)
 //   --new-project PATH  создать проект из шаблона в папке PATH и открыть его
 //   --map ID            открыть карту
+//   --event ID          открыть событие текущей карты в панели «Событие» (снимки проверок)
 //   --size WxH          размер окна (по умолчанию 1600x900)
 //   --frames N          закрыться после N кадров (автоматические проверки)
 //   --screenshot PATH   снимок окна последнего кадра в PNG (вместе с --frames)
@@ -47,6 +48,8 @@ int main(int argc, char** argv) {
             options.newProject = argv[++i];
         } else if (arg == "--map" && hasValue) {
             options.map = argv[++i];
+        } else if (arg == "--event" && hasValue) {
+            options.event = std::atoi(argv[++i]);
         } else if (arg == "--size" && hasValue) {
             std::sscanf(argv[++i], "%dx%d", &width, &height);
         } else if (arg == "--frames" && hasValue) {

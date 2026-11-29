@@ -25,11 +25,17 @@ if(TARGET rccfrg_editor_core_tests)
 endif()
 
 add_executable(rccfrg_editor
+    src/app/command_editor.cpp
+    src/app/command_forms.cpp
+    src/app/common_events.cpp
     src/app/console.cpp
     src/app/editor_app.cpp
+    src/app/event_panel.cpp
     src/app/imgui_backend.cpp
     src/app/main.cpp
+    src/app/map_events.cpp
     src/app/map_view.cpp
+    src/app/message_preview.cpp
     src/app/panels.cpp
     src/app/playtest.cpp
     src/app/settings.cpp
@@ -41,7 +47,7 @@ set_target_properties(rccfrg_editor PROPERTIES
 target_include_directories(rccfrg_editor PRIVATE src/app)
 target_link_libraries(rccfrg_editor PRIVATE
     rccfrg::editor_core rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
-    rccfrg::imgui)
+    rccfrg::input rccfrg::ui rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 

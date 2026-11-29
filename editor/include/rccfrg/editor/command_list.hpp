@@ -36,10 +36,10 @@ struct CommandRow {
     int indent = 0;
     // Command, Insert — список, где стоит строка, и номер в нём (у Insert — длина списка).
     // Branch — список ветви, index 0. End — список владельца и номер владельца.
-    JsonPointer list;
+    JsonPointer list = JsonPointer();
     std::size_t index = 0;
     // Command — сама команда; Branch, End — команда-владелец блока.
-    JsonPointer command;
+    JsonPointer command = JsonPointer();
     // Branch: ключ ветви от команды ("else", "branches/1", "win"), термин строки и подпись (вариант выбора).
     std::string branch;
     std::string term;

@@ -599,19 +599,19 @@ std::string conditionSummary(const JsonDocument& condition, const SummaryContext
 
 std::string routeStepSummary(const JsonDocument& step, const SummaryContext& context) {
     if (const JsonDocument* move = fieldOf(step, "move"); move != nullptr && move->is_string()) {
-        return format(context, "route.move", {term(context, "value.route." + move->get<std::string>())});
+        return format(context, "route.step.move", {term(context, "value.route." + move->get<std::string>())});
     }
     if (const JsonDocument* turn = fieldOf(step, "turn"); turn != nullptr && turn->is_string()) {
-        return format(context, "route.turn", {term(context, "value.route." + turn->get<std::string>())});
+        return format(context, "route.step.turn", {term(context, "value.route." + turn->get<std::string>())});
     }
     if (const JsonDocument* wait = fieldOf(step, "wait"); wait != nullptr && wait->is_number_integer()) {
-        return format(context, "route.wait", {std::to_string(wait->get<int>())});
+        return format(context, "route.step.wait", {std::to_string(wait->get<int>())});
     }
     if (const JsonDocument* speed = fieldOf(step, "speed"); speed != nullptr && speed->is_number_integer()) {
-        return format(context, "route.speed", {std::to_string(speed->get<int>())});
+        return format(context, "route.step.speed", {std::to_string(speed->get<int>())});
     }
     if (const JsonDocument* through = fieldOf(step, "through"); through != nullptr && through->is_boolean()) {
-        return format(context, "route.through", {onOff(through->get<bool>(), context)});
+        return format(context, "route.step.through", {onOff(through->get<bool>(), context)});
     }
     return data::writeJsonLine(step);
 }

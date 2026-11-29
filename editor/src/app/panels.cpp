@@ -73,6 +73,11 @@ void EditorApp::selectMap(const std::string& id) {
     }
     m_currentMap = id;
     m_selection.reset();
+    m_selectedEvent = 0;
+    m_draggingEvent = false;
+    if (m_event.kind == EventTarget::Kind::Map && m_event.mapId != id) {
+        m_event = {};
+    }
 }
 
 template <typename Change>
@@ -430,6 +435,11 @@ void EditorApp::drawTilePalette() {
         ImGui::End();
         return;
     }
+    if (m_layer == kEventsLayer) {
+        ImGui::TextWrapped("%s", tr("palette.eventsHint"));
+        ImGui::End();
+        return;
+    }
     if (m_layer == kRegionsLayer) {
         ImGui::TextWrapped("%s", tr("palette.regionsHint"));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
@@ -577,6 +587,12 @@ void EditorApp::drawLayers() {
     if (ImGui::Selectable(tr("layers.regions"), m_layer == kRegionsLayer)) {
         m_layer = kRegionsLayer;
     }
+    if (ImGui::Selectable(tr("layers.events"), m_layer == kEventsLayer)) {
+        m_layer = kEventsLayer;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("layers.eventsHint"));
+    }
     ImGui::Separator();
 
     if (ImGui::Button(tr("layers.add"))) {
@@ -586,7 +602,7 @@ void EditorApp::drawLayers() {
         });
         m_layer = count;
     }
-    if (m_layer != kRegionsLayer) {
+    if (m_layer >= 0) {
         ImGui::SameLine();
         ImGui::BeginDisabled(def.layers.size() <= 1);
         if (ImGui::Button(tr("layers.remove"))) {

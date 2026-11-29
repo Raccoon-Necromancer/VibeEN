@@ -110,8 +110,15 @@ void EditorApp::reloadMap() {
     session.revision = m_project->revision(session.path);
     const bool sameMap = m_map.id == session.id;
     if (!parsed) {
+        RCCFRG_LOG_WARN("editor", "%s", parsed.error.c_str());
+        if (sameMap && m_map.def) {
+            // Правка сломала карту: показываем последнюю разобранную и ошибку (её место подсвечивают
+            // панели), правка тайлов недоступна до исправления или отмены.
+            m_map.error = std::move(parsed.error);
+            m_map.revision = session.revision;
+            return;
+        }
         session.error = std::move(parsed.error);
-        RCCFRG_LOG_WARN("editor", "%s", session.error.c_str());
         m_map = std::move(session);
         return;
     }
@@ -126,8 +133,13 @@ void EditorApp::reloadMap() {
         session.tiles.build(m_renderer, session.tilesetTexture, def, session.tileset, session.tileSize());
     }
     for (const data::MapEventDef& event : def.events) {
-        MapSession::EventSprite sprite{event.id, event.x, event.y, nullptr, data::Direction::Down};
+        MapSession::EventSprite sprite;
+        sprite.id = event.id;
+        sprite.x = event.x;
+        sprite.y = event.y;
+        sprite.name = event.name;
         const data::EventGraphic& graphic = event.pages.front().graphic;
+        sprite.tile = graphic.tile;
         if (!graphic.sheet.empty()) {
             data::LoadResult<const gameplay::CharacterSheet*> sheet = m_resources->characterSheet(graphic.sheet);
             if (sheet) {
@@ -146,7 +158,7 @@ void EditorApp::reloadMap() {
         m_selection.reset();
         m_layerHidden.assign(static_cast<std::size_t>(layers), false);
         m_layer = std::min(m_layer, layers - 1);
-        if (m_layer < 0 && m_layer != kRegionsLayer) {
+        if (m_layer < 0 && m_layer != kRegionsLayer && m_layer != kEventsLayer) {
             m_layer = 0;
         }
     } else {
@@ -159,6 +171,9 @@ void EditorApp::reloadMap() {
 
 std::vector<int> EditorApp::layerCells() const {
     const data::MapDef& def = *m_map.def;
+    if (m_layer == kEventsLayer) {
+        return {};
+    }
     if (m_layer == kRegionsLayer) {
         std::vector<int> cells(static_cast<std::size_t>(def.width) * static_cast<std::size_t>(def.height), 0);
         for (std::size_t i = 0; i < def.regions.size() && i < cells.size(); ++i) {
@@ -216,7 +231,7 @@ TileBlock EditorApp::currentStamp() const {
 }
 
 void EditorApp::pick(int x, int y) {
-    if (!m_map.def || !m_map.def->contains(x, y)) {
+    if (!m_map.def || !m_map.def->contains(x, y) || m_layer == kEventsLayer) {
         return;
     }
     const std::vector<int> cells = layerCells();
@@ -234,7 +249,7 @@ void EditorApp::pick(int x, int y) {
 }
 
 void EditorApp::copySelection(bool cut) {
-    if (!m_map.def || !m_selection) {
+    if (!m_map.def || !m_selection || m_layer == kEventsLayer) {
         return;
     }
     m_clipboard = copyBlock(layerCells(), m_map.def->width, m_map.def->height, *m_selection);
@@ -244,7 +259,7 @@ void EditorApp::copySelection(bool cut) {
 }
 
 void EditorApp::deleteSelection() {
-    if (!m_map.def || !m_selection) {
+    if (!m_map.def || !m_selection || m_layer == kEventsLayer || !m_map.error.empty()) {
         return;
     }
     beginStroke(tr("history.deleteCells"));
@@ -297,6 +312,12 @@ void EditorApp::drawMapWindow() {
         ImGui::End();
         return;
     }
+    if (!m_map.error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
+        ImGui::TextWrapped("%s", m_map.error.c_str());
+        ImGui::PopStyleColor();
+        ImGui::TextDisabled("%s", tr("map.errorTilesLocked"));
+    }
     drawMapToolbar();
     drawMapCanvas();
     ImGui::End();
@@ -313,7 +334,9 @@ void EditorApp::drawMapToolbar() {
                                             {Tool::Fill, "tool.fill", ImGuiKey_F},
                                             {Tool::Eyedropper, "tool.eyedropper", ImGuiKey_I},
                                             {Tool::Select, "tool.select", ImGuiKey_M}};
-    const bool keys = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput;
+    const bool keys = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
+                      m_layer != kEventsLayer;
+    ImGui::BeginDisabled(m_layer == kEventsLayer);
     for (const ToolButton& button : kTools) {
         const bool active = m_tool == button.tool;
         if (active) {
@@ -330,6 +353,7 @@ void EditorApp::drawMapToolbar() {
         }
         ImGui::SameLine();
     }
+    ImGui::EndDisabled();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
     if (ImGui::Button("-")) {
@@ -431,6 +455,12 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
         }
     }
     for (const MapSession::EventSprite& event : m_map.events) {
+        if (event.sheet == nullptr && event.tile >= 0 && event.tile < m_map.tileset.tileCount()) {
+            const int frameTile = anim::animatedTile(event.tile, m_map.tileset.props(event.tile), m_time);
+            renderer.drawSprite(m_map.tilesetTexture, toRect(anim::tileRect(m_map.tileset, frameTile)),
+                                {static_cast<float>(event.x) * tile, static_cast<float>(event.y) * tile, tile, tile});
+            continue;
+        }
         if (event.sheet == nullptr) {
             continue;
         }
@@ -484,7 +514,7 @@ void EditorApp::drawMapCanvas() {
     if (m_hoverCell && def.contains(m_hoverCell->first, m_hoverCell->second)) {
         const auto [x, y] = *m_hoverCell;
         status += " · " + trf("map.status.cell", std::to_string(x), std::to_string(y));
-        if (m_layer != kRegionsLayer) {
+        if (m_layer >= 0) {
             status += " · " + trf("map.status.tile", std::to_string(def.tileAt(static_cast<std::size_t>(m_layer), x, y)));
         }
         if (const int region = def.regionAt(x, y); region != 0) {
@@ -506,10 +536,36 @@ void EditorApp::drawMapCanvas() {
         if (ImGui::MenuItem(tr("map.menu.setStart"))) {
             setStart(x, y);
         }
-        if (ImGui::MenuItem(tr("map.menu.pick"))) {
+        if (ImGui::MenuItem(tr("map.menu.pick"), nullptr, false, m_layer != kEventsLayer)) {
             pick(x, y);
         }
+        drawCellEventMenu(x, y);
         ImGui::EndPopup();
+    }
+}
+
+void EditorApp::drawCellEventMenu(int x, int y) {
+    const JsonDocument* map = m_project->document(m_map.path);
+    if (map == nullptr || !m_map.def || !m_map.def->contains(x, y)) {
+        return;
+    }
+    ImGui::Separator();
+    const int id = eventAt(*map, x, y);
+    if (id != 0) {
+        if (ImGui::MenuItem(tr("map.menu.editEvent"), "Enter")) {
+            openMapEvent(id);
+        }
+        if (ImGui::MenuItem(tr("map.menu.copyEvent"), "Ctrl+C")) {
+            copyMapEvent(id);
+        }
+    } else if (ImGui::MenuItem(tr("map.menu.newEvent"))) {
+        openMapEvent(createMapEvent(x, y));
+    }
+    if (ImGui::MenuItem(tr("map.menu.pasteEvent"), "Ctrl+V", false, clipboardHas(ClipboardKind::Events))) {
+        pasteMapEvents(x, y);
+    }
+    if (id != 0 && ImGui::MenuItem(tr("map.menu.deleteEvent"), "Delete")) {
+        deleteMapEvent(id);
     }
 }
 
@@ -590,15 +646,23 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
     }
 
     // События и старт игры.
+    const bool eventLayer = m_layer == kEventsLayer;
     for (const MapSession::EventSprite& event : m_map.events) {
         const ImVec2 a = screen(event.x, event.y);
         const ImVec2 b = screen(event.x + 1, event.y + 1);
-        if (event.sheet == nullptr) {
-            drawList.AddRectFilled(a, b, IM_COL32(90, 160, 255, 70));
+        if (event.sheet == nullptr && event.tile < 0) {
+            drawList.AddRectFilled(a, b, IM_COL32(90, 160, 255, eventLayer ? 110 : 70));
         }
-        drawList.AddRect(a, b, IM_COL32(120, 190, 255, 220), 2.0f, 1.5f);
+        const bool selected = event.id == m_selectedEvent || (m_event.kind == EventTarget::Kind::Map &&
+                                                               m_event.mapId == m_map.id && m_event.id == event.id);
+        drawList.AddRect(a, b, selected ? IM_COL32(255, 220, 80, 255) : IM_COL32(120, 190, 255, eventLayer ? 255 : 220),
+                         2.0f, selected ? 3.0f : 1.5f);
         if (cell >= 22.0f) {
             drawList.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(200, 230, 255, 255), std::to_string(event.id).c_str());
+        }
+        if (m_draggingEvent && event.id == m_selectedEvent && m_hoverCell && def.contains(m_hoverCell->first, m_hoverCell->second)) {
+            const auto [hx, hy] = *m_hoverCell;
+            drawList.AddRect(screen(hx, hy), screen(hx + 1, hy + 1), IM_COL32(255, 220, 80, 200), 2.0f, 2.0f);
         }
     }
     if (const JsonDocument* project = m_project->document(m_project->projectFileName());
@@ -630,7 +694,10 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
         } else if (m_tool == Tool::Rectangle && m_painting) {
             cursor = CellRect::fromCorners(m_dragStart.first, m_dragStart.second, hx, hy);
         }
-        if (m_tool != Tool::Select) {
+        if (m_tool != Tool::Select || eventLayer) {
+            if (eventLayer) {
+                cursor = {hx, hy, 1, 1};
+            }
             drawList.AddRect(screen(cursor.x, cursor.y), screen(cursor.x + cursor.width, cursor.y + cursor.height),
                              IM_COL32(255, 255, 255, 220), 0.0f, 2.0f);
         }
@@ -661,6 +728,64 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
                          IM_COL32(255, 230, 90, 230), 0.0f, 2.0f);
         drawList.AddText(ImVec2(a.x + 4.0f, a.y + 2.0f), IM_COL32(110, 210, 255, 255),
                          trf("map.safeAreaLabel", aspect.label).c_str());
+    }
+}
+
+void EditorApp::handleEventLayerInput(int x, int y, bool hovered) {
+    const JsonDocument* map = m_project->document(m_map.path);
+    if (map == nullptr) {
+        return;
+    }
+    const data::MapDef& def = *m_map.def;
+    const int cellX = std::clamp(x, 0, def.width - 1);
+    const int cellY = std::clamp(y, 0, def.height - 1);
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && def.contains(x, y)) {
+        // Двойной щелчок: открыть событие, по пустой клетке — создать.
+        m_draggingEvent = false;
+        const int id = eventAt(*map, x, y);
+        openMapEvent(id != 0 ? id : createMapEvent(x, y));
+        return;
+    }
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        m_selectedEvent = def.contains(x, y) ? eventAt(*map, x, y) : 0;
+        m_draggingEvent = m_selectedEvent != 0;
+        m_dragStart = {cellX, cellY};
+    }
+    if (m_draggingEvent && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        m_draggingEvent = false;
+        if (cellX != m_dragStart.first || cellY != m_dragStart.second) {
+            moveMapEvent(m_selectedEvent, cellX, cellY);
+        }
+    }
+    if (hovered && !m_draggingEvent) {
+        if (const int id = eventAt(*map, x, y); id != 0) {
+            const int index = eventIndex(*map, id);
+            const std::string name = stringOr((*map)["events"][static_cast<std::size_t>(index)], "name");
+            ImGui::SetTooltip("%s", trf("map.eventTooltip", std::to_string(id), name).c_str());
+        }
+    }
+    if (!ImGui::IsWindowFocused() || ImGui::GetIO().WantTextInput) {
+        return;
+    }
+    const std::pair<int, int> target = m_hoverCell ? std::make_pair(cellX, cellY) : m_dragStart;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C) && m_selectedEvent != 0) {
+        copyMapEvent(m_selectedEvent);
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X) && m_selectedEvent != 0) {
+        copyMapEvent(m_selectedEvent);
+        deleteMapEvent(m_selectedEvent);
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V)) {
+        pasteMapEvents(target.first, target.second);
+    }
+    if (ImGui::Shortcut(ImGuiKey_Delete) && m_selectedEvent != 0) {
+        deleteMapEvent(m_selectedEvent);
+    }
+    if ((ImGui::Shortcut(ImGuiKey_Enter) || ImGui::Shortcut(ImGuiKey_KeypadEnter)) && m_selectedEvent != 0) {
+        openMapEvent(m_selectedEvent);
+    }
+    if (ImGui::Shortcut(ImGuiKey_Escape)) {
+        m_selectedEvent = 0;
     }
 }
 
@@ -711,6 +836,15 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
         m_menuCell = *cell;
         ImGui::OpenPopup("cellmenu");
+    }
+
+    if (m_layer == kEventsLayer) {
+        handleEventLayerInput(x, y, hovered);
+        return;
+    }
+    // Карта с ошибкой показана последней разобранной: тайлы правятся только после исправления.
+    if (!m_map.error.empty()) {
+        return;
     }
 
     // Нажатие.

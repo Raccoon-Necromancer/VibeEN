@@ -6,10 +6,14 @@
 
 #include "console.hpp"
 #include "imgui_backend.hpp"
+#include "message_preview.hpp"
 #include "playtest.hpp"
 #include "settings.hpp"
 
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/editor/command_list.hpp>
+#include <rccfrg/editor/command_table.hpp>
+#include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
@@ -40,11 +44,70 @@ struct EditorOptions {
     std::string newProject;  // создать проект из шаблона в этой папке и открыть его
     std::string settingsDir; // папка настроек; пусто — папка данных пользователя
     std::string screenshot;  // снимок окна последнего кадра
+    int event = 0;           // открыть событие текущей карты в панели «Событие»
     long frames = 0;         // закрыться после N кадров
     bool resave = false;     // открыть проект, записать все файлы JSON и закрыться
 };
 
 enum class Tool { Pencil, Rectangle, Fill, Eyedropper, Select };
+
+// Слой событий в панели слоёв (как kRegionsLayer — регионы).
+inline constexpr int kEventsLayer = -2;
+
+// Что открыто в панели «Событие»: событие карты или общее событие.
+struct EventTarget {
+    enum class Kind { None, Map, Common };
+    Kind kind = Kind::None;
+    std::string mapId; // для события карты
+    int id = 0;        // ID события карты или общего события
+    int page = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return kind == Kind::None; }
+};
+
+// Выделение в списке команд: команды first…last одного списка; first == длине списка — строка вставки.
+struct CommandSelection {
+    JsonPointer list = JsonPointer();
+    std::size_t first = 0;
+    std::size_t last = 0;
+    bool valid = false;
+};
+
+// Форма команды поверх окна: правка или вставка рабочей копии одним шагом истории.
+struct CommandForm {
+    bool open = false;
+    bool insert = false;
+    std::string path;      // файл документа
+    JsonPointer list = JsonPointer(); // список команд
+    std::size_t index = 0; // номер команды (при вставке — куда)
+    JsonDocument command;  // рабочая копия
+    // Тексты полей с ключом "str:…": указатель поля в команде → текст для таблицы строк.
+    std::map<std::string, std::string> texts;
+    std::map<std::string, std::string> jsonTexts; // поля JSON: текст, пока его правят
+    int routeStep = -1;                           // выбранный шаг маршрута
+    std::string transferMap;                      // карта мини-карты переноса (кэш)
+};
+
+// Записи базы данных в списках выбора.
+enum class Record { Actor, Item, Equipment, Troop, State, CommonEvent };
+
+// Мини-карта в форме переноса: разобранная карта и её тайлсет.
+struct MiniMap {
+    std::string id;
+    std::uint64_t revision = 0;
+    std::optional<data::MapDef> def;
+    data::TilesetDef tileset;
+    render::Texture texture;
+};
+
+// Окно маршрута движения страницы ("movement" с типом "route").
+struct RouteForm {
+    bool open = false;
+    std::string path;
+    JsonPointer movement = JsonPointer(); // объект "movement" страницы
+    JsonDocument value;   // рабочая копия объекта
+    int step = -1;
+};
 
 // Открытая карта: документ разобран движком, графика построена.
 struct MapSession {
@@ -62,7 +125,9 @@ struct MapSession {
         int id = 0;
         int x = 0;
         int y = 0;
-        const gameplay::CharacterSheet* sheet = nullptr; // nullptr — без графики
+        std::string name;
+        const gameplay::CharacterSheet* sheet = nullptr; // nullptr — без листа
+        int tile = -1;                                   // тайл вместо листа
         data::Direction direction = data::Direction::Down;
     };
     std::vector<EventSprite> events;
@@ -139,6 +204,80 @@ private:
     void deleteSelection();
     void pasteClipboard();
     void setStart(int x, int y);
+    void handleEventLayerInput(int x, int y, bool hovered);
+    void drawCellEventMenu(int x, int y);
+
+    // --- события на карте (map_events.cpp)
+    void openMapEvent(int id);
+    int createMapEvent(int x, int y);
+    void copyMapEvent(int id);
+    void pasteMapEvents(int x, int y);
+    void deleteMapEvent(int id);
+    void moveMapEvent(int id, int x, int y);
+    [[nodiscard]] bool clipboardHas(ClipboardKind kind) const;
+
+    // --- панель «Событие» (event_panel.cpp)
+    void drawEventPanel();
+    void drawMapEventHeader(const JsonDocument& event, int index);
+    void drawCommonEventHeader(const JsonDocument& event);
+    void drawPageTabs(const JsonDocument& event, const JsonPointer& eventPointer);
+    void drawPageSettings(const JsonDocument& page, const JsonPointer& pagePointer);
+    void drawPageGraphic(const JsonDocument& page, const JsonPointer& pagePointer);
+    void drawPageMovement(const JsonDocument& page, const JsonPointer& pagePointer);
+    // Документ и указатель того, что открыто в панели; false — открытого больше нет.
+    bool eventTarget(std::string& path, JsonPointer& root);
+    // Правка документа path одним шагом истории; change получает документ. Тексты "str:" меняются
+    // через m_project->setText — файл строк добавляется в шаг сам.
+    template <typename Change>
+    bool editDocument(const std::string& path, const std::string& label, Change&& change);
+    // Ошибка разбора открытого: сообщение и путь поля (пусто — ошибки нет).
+    [[nodiscard]] std::string eventError();
+    [[nodiscard]] SummaryContext summaryContext();
+    [[nodiscard]] CommandDefaults commandDefaults();
+
+    // --- общие события (common_events.cpp)
+    void drawCommonEvents();
+    void createCommonEvent();
+    void deleteCommonEvent(int id);
+
+    // --- список команд и формы (command_editor.cpp)
+    void drawCommandList(const std::string& path, const JsonPointer& root, const std::string& errorPath);
+    void commandListKeys(const std::string& path, const std::vector<CommandRow>& rows);
+    void selectRow(const CommandRow& row, bool extend);
+    [[nodiscard]] bool rowSelected(const CommandRow& row) const;
+    void openPalette(const std::string& path);
+    void drawPalette();
+    void openCommandForm(std::string path, JsonPointer list, std::size_t index, JsonDocument command, bool insert);
+    void insertCommand(const std::string& path, const JsonPointer& list, std::size_t index, JsonDocument command);
+    void applyCommandForm();
+    void drawCommandForm();
+    void drawFields(const CommandDesc& desc, JsonDocument& command);
+    bool drawField(const FieldDesc& field, JsonDocument& command, const JsonPointer& at);
+    bool drawTextField(const char* label, JsonDocument& object, std::string_view key, const JsonPointer& at,
+                       bool multiline, bool markup);
+    void drawTextForm(JsonDocument& command);
+    void drawChoiceForm(JsonDocument& command);
+    void drawTransferForm(JsonDocument& command);
+    void drawMoveRouteForm(JsonDocument& command);
+    void drawShopForm(JsonDocument& command);
+    bool drawConditionEditor(JsonDocument& condition, bool page);
+    bool drawRouteEditor(JsonDocument& owner, int& selected, bool command);
+    void drawRouteForm();
+    void copyCommands(const std::string& path, bool cut);
+    void pasteCommands(const std::string& path);
+    void deleteCommands(const std::string& path);
+    // Выбор записей: переключатель, переменная, запись БД, карта.
+    bool switchCombo(const char* label, JsonDocument& value);
+    bool variableCombo(const char* label, JsonDocument& value);
+    bool recordCombo(const char* label, Record kind, int& id);
+    [[nodiscard]] std::string recordName(Record kind, int id);
+    bool mapCombo(const char* label, std::string& mapId);
+    bool fileCombo(const char* label, const char* folder, std::string& file);
+    // Текст поля для показа в форме (ключ "str:" — текст из таблицы строк или из правок формы).
+    [[nodiscard]] std::string formText(const JsonPointer& at, const std::string& value);
+    void drawMiniMap(const std::string& mapId, int& x, int& y);
+    void drawMessagePreview(const gameplay::MessageRequest& request);
+    void refreshStringUses();
 
     // --- панели (panels.cpp)
     void drawMapTree();
@@ -212,8 +351,38 @@ private:
     TileBlock m_clipboard;
     std::pair<int, int> m_menuCell{0, 0};
 
+    // События: выбранное на карте, перетаскивание, открытое в панели.
+    int m_selectedEvent = 0;
+    bool m_draggingEvent = false;
+    EventTarget m_event;
+    int m_focusEvent = 0; // кадров, в которые панели «Событие» ещё дать фокус
+    bool m_selectPage = false; // выбрать вкладку m_event.page (страница сменилась не щелчком по вкладке)
+    int m_commonSelected = 0;
+    // Список команд, палитра, формы.
+    std::string m_listPath;
+    JsonPointer m_listRoot;
+    CommandSelection m_commandSelection;
+    int m_commandCursor = -1;    // строка курсора (для клавиш)
+    bool m_scrollToCursor = false;
+    bool m_commandDragging = false;
+    bool m_paletteOpen = false;
+    std::string m_palettePath;
+    std::string m_paletteSearch;
+    bool m_paletteFocus = false;
+    CommandForm m_form;
+    RouteForm m_routeForm;
+    std::unique_ptr<MessagePreview> m_preview;
+    std::uint64_t m_stringUsesRevision = 0;
+    std::map<std::string, int, std::less<>> m_stringUses;
+    std::vector<std::string> m_sheetNames; // листы персонажей проекта (assets/characters/*.meta.json)
+    bool m_sheetsScanned = false;
+    MiniMap m_miniMap;
+    std::size_t m_selectionAnchor = 0;     // команда, от которой Shift расширяет выделение
+
     // Панели
     bool m_showMaps = true;
+    bool m_showEvent = true;
+    bool m_showCommon = true;
     bool m_showProperties = true;
     bool m_showPalette = true;
     bool m_showLayers = true;
@@ -245,5 +414,20 @@ private:
     long m_frameCount = 0;
     std::string m_lastTitle;
 };
+
+template <typename Change>
+bool EditorApp::editDocument(const std::string& path, const std::string& label, Change&& change) {
+    if (!m_project || path.empty()) {
+        return false;
+    }
+    Transaction edit(*m_project, label, {path, m_project->stringsPath()});
+    JsonDocument* document = m_project->edit(path);
+    if (document == nullptr) {
+        edit.cancel();
+        return false;
+    }
+    change(*document);
+    return edit.commit(m_history);
+}
 
 } // namespace rccfrg::editor
