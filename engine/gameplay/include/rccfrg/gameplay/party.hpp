@@ -4,6 +4,10 @@
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
 namespace rccfrg::gameplay {
 
 // Правила партии (4.5) поверх GameState и определений из БД: новая игра, вход и выход из
@@ -43,6 +47,42 @@ public:
     [[nodiscard]] int maxMp(const ActorState& actor) const { return param(actor, data::Param::MaxMp); }
     // Сколько опыта нужно до следующего уровня (0 — уровень максимальный).
     [[nodiscard]] int expToNext(const ActorState& actor) const;
+
+    // --- снаряжение (экран снаряжения) ---
+    // Может ли персонаж носить вещь: класс подходит и у вещи есть такой слот в system.json.
+    [[nodiscard]] bool canEquip(const ActorState& actor, const data::EquipmentDef& equipment) const;
+    // Надеть вещь из инвентаря в слот (equipmentId 0 — снять). Снятое возвращается в инвентарь,
+    // HP и MP зажимаются в новые максимумы. false — персонажа нет в партии, слота нет, вещи нет
+    // в инвентаре или она не подходит; тогда ничего не меняется.
+    bool equip(int actorId, std::string_view slot, int equipmentId);
+    // Параметры, если бы в слоте была вещь equipmentId (0 — пусто): сравнение на экране снаряжения.
+    [[nodiscard]] data::ParamArray paramsWith(const ActorState& actor, std::string_view slot, int equipmentId) const;
+
+    // Поменять местами персонажей партии на позициях a и b (экран «Порядок»).
+    bool swap(std::size_t a, std::size_t b);
+
+    // --- предметы ---
+    // Предмет можно использовать из меню: "occasion" — "always" или "menu".
+    [[nodiscard]] static bool usableInMenu(const data::ItemDef& item) noexcept;
+    // Что-то изменится, если применить предмет к персонажу (kWholeParty — хоть к одному из партии):
+    // HP или MP не полные, или эффект вызывает общее событие.
+    [[nodiscard]] bool hasEffect(const data::ItemDef& item, int actorId) const;
+    // Использовать предмет из инвентаря на персонажа (для "scope": "party" и "none" — на всех).
+    // Расходуемый тратится. Общие события эффектов добавляются в commonEvents — их выполняет карта.
+    // false — предмета нет, его нельзя использовать в меню или он ничего не изменит.
+    bool useItem(int itemId, int actorId, std::vector<int>* commonEvents = nullptr);
+
+    // --- магазин ---
+    // Цена товара: из команды или из БД; -1 — такого предмета нет в БД.
+    [[nodiscard]] int buyPrice(const data::ShopGood& good) const;
+    // Цена продажи: половина цены в БД (вниз); 0 — не продаётся.
+    [[nodiscard]] int sellPrice(data::ItemKind kind, int id) const;
+    // Сколько можно купить по цене price: хватает золота и есть место в инвентаре.
+    [[nodiscard]] int maxBuy(data::ItemKind kind, int id, int price) const;
+    // Купить count штук по цене price. false — денег или места не хватает.
+    bool buy(data::ItemKind kind, int id, int count, int price);
+    // Продать count штук из инвентаря (надетое не продаётся). false — столько нет или не продаётся.
+    bool sell(data::ItemKind kind, int id, int count);
 
     [[nodiscard]] const data::Database& database() const noexcept { return m_db; }
 

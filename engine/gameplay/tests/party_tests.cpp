@@ -216,3 +216,256 @@ TEST_CASE("Без базы данных команды персонажей пр
     CHECK(state.gold() == 7);
     CHECK(state.itemCount(data::ItemKind::Item, 4) == 1);
 }
+
+namespace {
+
+// Для меню и магазина: Странник (класс 1) и Непоседа (класс 2); меч — только классу 1.
+data::Database menuDatabase() {
+    data::Database db;
+    db.classes = value(data::parseClasses(bytes(R"({ "format": "rccfrg.classes", "version": 1, "classes": [
+      { "id": 1, "name": "c1", "exp": { "base": 10 },
+        "params": { "maxHp": { "base": 100 }, "maxMp": { "base": 20 }, "attack": { "base": 10 },
+                    "defense": { "base": 5 }, "magicAttack": { "base": 5 }, "magicDefense": { "base": 5 },
+                    "agility": { "base": 8 }, "luck": { "base": 3 } } },
+      { "id": 2, "name": "c2", "exp": { "base": 10 },
+        "params": { "maxHp": { "base": 80 }, "maxMp": { "base": 30 }, "attack": { "base": 7 },
+                    "defense": { "base": 4 }, "magicAttack": { "base": 9 }, "magicDefense": { "base": 6 },
+                    "agility": { "base": 12 }, "luck": { "base": 5 } } } ] })"),
+                                          "classes.json"));
+    db.actors = value(data::parseActors(bytes(R"({ "format": "rccfrg.actors", "version": 1, "actors": [
+      { "id": 1, "name": "hero", "class": 1, "equipment": { "head": 2 } },
+      { "id": 2, "name": "kit", "class": 2 } ] })"),
+                                        "actors.json"));
+    db.items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+      { "id": 1, "name": "carrot", "price": 10, "effects": [ { "type": "recover-hp", "value": 40 } ] },
+      { "id": 2, "name": "soup", "price": 31, "scope": "party",
+        "effects": [ { "type": "recover-hp", "percent": 50 }, { "type": "recover-mp", "value": 5 } ] },
+      { "id": 3, "name": "bell", "consumable": false, "scope": "none",
+        "effects": [ { "type": "common-event", "id": 7 } ] },
+      { "id": 4, "name": "bomb", "occasion": "battle", "effects": [ { "type": "recover-hp", "value": 1 } ] },
+      { "id": 5, "name": "stone", "price": 0 } ] })"),
+                                      "items.json"));
+    db.equipment = value(data::parseEquipment(bytes(R"({ "format": "rccfrg.equipment", "version": 1, "equipment": [
+      { "id": 1, "name": "sword", "price": 40, "slot": "weapon", "params": { "attack": 5 }, "classes": [1] },
+      { "id": 2, "name": "hat", "price": 21, "slot": "head", "params": { "defense": 2, "maxHp": 20 } } ] })"),
+                                              "equipment.json"));
+    db.system = value(data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1, 2],
+      "gold": 100, "equipSlots": [ { "id": "weapon" }, { "id": "head" } ] })"),
+                                        "system.json"));
+    REQUIRE(data::validateDatabase(db).empty());
+    return db;
+}
+
+} // namespace
+
+TEST_CASE("Снаряжение: надеть, снять, проверка класса и сравнение") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    ActorState& hero = *state.actor(1);
+    REQUIRE(hero.hp == 120); // 100 + шляпа 20
+
+    // Меча нет в инвентаре — надеть нельзя.
+    CHECK_FALSE(party.equip(1, "weapon", 1));
+    party.changeItems(data::ItemKind::Equipment, 1, 1);
+    CHECK(party.paramsWith(hero, "weapon", 1)[static_cast<std::size_t>(data::Param::Attack)] == 15);
+    CHECK(party.param(hero, data::Param::Attack) == 10); // сравнение ничего не меняет
+    // Меч только классу 1: Непоседе нельзя.
+    CHECK_FALSE(party.canEquip(*state.actor(2), *db.equipmentDef(1)));
+    CHECK_FALSE(party.equip(2, "weapon", 1));
+    // Не в свой слот — нельзя.
+    CHECK_FALSE(party.equip(1, "head", 1));
+    CHECK_FALSE(party.equip(1, "boots", 0));
+
+    CHECK(party.equip(1, "weapon", 1));
+    CHECK(hero.equipment.at("weapon") == 1);
+    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 0);
+    CHECK(party.param(hero, data::Param::Attack) == 15);
+
+    // Снять шляпу: она в инвентаре, HP зажимается в новый максимум.
+    CHECK(party.equip(1, "head", 0));
+    CHECK_FALSE(hero.equipment.contains("head"));
+    CHECK(state.itemCount(data::ItemKind::Equipment, 2) == 1);
+    CHECK(hero.hp == 100);
+    // Шляпа подходит всем: надеть Непоседе.
+    CHECK(party.equip(2, "head", 2));
+    CHECK(state.actor(2)->equipment.at("head") == 2);
+    CHECK(state.itemCount(data::ItemKind::Equipment, 2) == 0);
+    // Не в партии — нельзя.
+    party.remove(2);
+    CHECK_FALSE(party.equip(2, "head", 0));
+}
+
+TEST_CASE("Порядок партии") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    CHECK(party.swap(0, 1));
+    CHECK(state.party() == std::vector<int>{2, 1});
+    CHECK(party.swap(1, 1));
+    CHECK_FALSE(party.swap(0, 2));
+    CHECK(state.party() == std::vector<int>{2, 1});
+}
+
+TEST_CASE("Предметы в меню: эффект, расход, общее событие") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    ActorState& hero = *state.actor(1);
+    ActorState& kit = *state.actor(2);
+    party.changeItems(data::ItemKind::Item, 1, 2);
+    party.changeItems(data::ItemKind::Item, 2, 1);
+    party.changeItems(data::ItemKind::Item, 3, 1);
+    party.changeItems(data::ItemKind::Item, 4, 1);
+
+    // Все здоровы — морковка ничего не изменит и не тратится.
+    CHECK_FALSE(party.hasEffect(*db.item(1), 1));
+    CHECK_FALSE(party.useItem(1, 1));
+    CHECK(state.itemCount(data::ItemKind::Item, 1) == 2);
+
+    hero.hp = 50;
+    CHECK(party.hasEffect(*db.item(1), 1));
+    CHECK(party.hasEffect(*db.item(1), data::kWholeParty));
+    CHECK(party.useItem(1, 1));
+    CHECK(hero.hp == 90);
+    CHECK(state.itemCount(data::ItemKind::Item, 1) == 1);
+    CHECK(party.useItem(1, 1));
+    CHECK(hero.hp == 120); // не выше максимума
+    CHECK(state.itemCount(data::ItemKind::Item, 1) == 0);
+    CHECK_FALSE(party.useItem(1, 1)); // кончилась
+
+    // Суп — на всю партию: HP +50 %, MP +5.
+    hero.hp = 10;
+    kit.mp = 0;
+    CHECK(party.useItem(2, 1));
+    CHECK(hero.hp == 70);
+    CHECK(kit.hp == 80);
+    CHECK(kit.mp == 5);
+    CHECK(state.itemCount(data::ItemKind::Item, 2) == 0);
+
+    // Колокольчик — общее событие, не тратится.
+    std::vector<int> common;
+    CHECK(party.useItem(3, 0, &common));
+    CHECK(common == std::vector<int>{7});
+    CHECK(state.itemCount(data::ItemKind::Item, 3) == 1);
+
+    // Только в бою — в меню нельзя.
+    hero.hp = 1;
+    CHECK_FALSE(Party::usableInMenu(*db.item(4)));
+    CHECK_FALSE(party.useItem(4, 1));
+}
+
+TEST_CASE("Магазин: цены, покупка, продажа") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame();
+    REQUIRE(state.gold() == 100);
+
+    CHECK(party.buyPrice({data::ItemKind::Item, 1, -1}) == 10);
+    CHECK(party.buyPrice({data::ItemKind::Item, 1, 3}) == 3);
+    CHECK(party.buyPrice({data::ItemKind::Equipment, 1, -1}) == 40);
+    CHECK(party.buyPrice({data::ItemKind::Item, 42, -1}) == -1);
+    CHECK(party.sellPrice(data::ItemKind::Item, 2) == 15); // 31 / 2 вниз
+    CHECK(party.sellPrice(data::ItemKind::Equipment, 2) == 10);
+    CHECK(party.sellPrice(data::ItemKind::Item, 5) == 0);
+
+    CHECK(party.maxBuy(data::ItemKind::Item, 1, 10) == 10);
+    CHECK(party.maxBuy(data::ItemKind::Equipment, 1, 40) == 2);
+    CHECK(party.maxBuy(data::ItemKind::Item, 5, 0) == data::kMaxItemCount);
+    CHECK_FALSE(party.buy(data::ItemKind::Equipment, 1, 3, 40));
+    CHECK(party.buy(data::ItemKind::Equipment, 1, 2, 40));
+    CHECK(state.gold() == 20);
+    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 2);
+
+    // Место в инвентаре ограничено.
+    state.setItemCount(data::ItemKind::Item, 1, data::kMaxItemCount - 1);
+    CHECK(party.maxBuy(data::ItemKind::Item, 1, 1) == 1);
+
+    CHECK(party.sell(data::ItemKind::Equipment, 1, 2));
+    CHECK(state.gold() == 60);
+    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 0);
+    CHECK_FALSE(party.sell(data::ItemKind::Equipment, 1, 1)); // нет в инвентаре
+    // Надетое не продаётся: шляпа на Еноте, в инвентаре её нет.
+    CHECK_FALSE(party.sell(data::ItemKind::Equipment, 2, 1));
+    state.setItemCount(data::ItemKind::Item, 5, 3);
+    CHECK_FALSE(party.sell(data::ItemKind::Item, 5, 1)); // цена 0
+}
+
+namespace {
+
+struct ShopHost final : EventHost {
+    int shops = 0;
+    int menus = 0;
+    bool open = false;
+    std::size_t goods = 0;
+
+    void transfer(const data::TransferCommand&) override {}
+    bool startRoute(int, int, const data::MoveRoute&) override { return false; }
+    bool routeRunning(int, int) const override { return false; }
+    const data::CommonEventDef* commonEvent(int) const override { return nullptr; }
+    void playMusic(const data::PlayMusicCommand&) override {}
+    void playSound(const data::PlaySoundCommand&) override {}
+    std::optional<std::string> pluginCommand(const data::PluginCommand&, int) override { return std::nullopt; }
+    void script(const data::ScriptCommand&, int) override {}
+    bool openShop(const data::ShopCommand& command) override {
+        ++shops;
+        goods = command.goods.size();
+        open = true;
+        return true;
+    }
+    bool openMenu() override {
+        ++menus;
+        open = true;
+        return true;
+    }
+    bool screenOpen() const override { return open; }
+};
+
+} // namespace
+
+TEST_CASE("Команды shop, open-menu, menu-access: событие ждёт закрытия экрана") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    MessageModel messages;
+    ShopHost host;
+    EventInterpreter interpreter(state, messages, &host, &db);
+    const std::string text = R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 1, "height": 1,
+      "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
+      "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [
+          { "cmd": "menu-access", "enabled": false },
+          { "cmd": "shop", "goods": [ { "item": 1 }, { "equipment": 2 } ] },
+          { "cmd": "set-var", "id": 1, "value": 1 },
+          { "cmd": "open-menu" },
+          { "cmd": "set-var", "id": 1, "value": 2 },
+          { "cmd": "menu-access", "enabled": true } ] } ] } ] })";
+    const data::MapDef map = value(data::parseMap(bytes(text), "m.json", &db));
+    interpreter.start(map.events[0].pages[0].commands, "m", 1);
+
+    interpreter.update();
+    CHECK(host.shops == 1);
+    CHECK(host.goods == 2);
+    CHECK_FALSE(state.menuEnabled());
+    CHECK(state.variable(1) == 0);
+    interpreter.update(); // магазин открыт — ждём
+    CHECK(state.variable(1) == 0);
+
+    host.open = false;
+    interpreter.update();
+    CHECK(state.variable(1) == 1);
+    CHECK(host.menus == 1);
+    host.open = false;
+    interpreter.update();
+    CHECK(state.variable(1) == 2);
+    CHECK(state.menuEnabled());
+    CHECK_FALSE(interpreter.running());
+
+    // Без экранов (хост по умолчанию) команды пропускаются.
+    EventInterpreter bare(state, messages, nullptr, &db);
+    bare.start(map.events[0].pages[0].commands, "m", 1);
+    bare.update();
+    CHECK_FALSE(bare.running());
+}
