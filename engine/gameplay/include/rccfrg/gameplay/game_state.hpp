@@ -101,6 +101,10 @@ public:
     [[nodiscard]] std::uint64_t steps() const noexcept { return m_steps; }
     void addStep() noexcept { ++m_steps; }
     void setSteps(std::uint64_t steps) noexcept { m_steps = steps; }
+    // Сколько боёв начато (4.6). Не меняет revision().
+    [[nodiscard]] int battleCount() const noexcept { return m_battleCount; }
+    void addBattle() noexcept { ++m_battleCount; }
+    void setBattleCount(int count) noexcept { m_battleCount = count; }
 
 private:
 
@@ -116,6 +120,7 @@ private:
     bool m_saveEnabled = true;
     std::uint64_t m_playFrames = 0;
     std::uint64_t m_steps = 0;
+    int m_battleCount = 0;
     std::uint64_t m_revision = 0;
 };
 

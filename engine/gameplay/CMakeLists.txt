@@ -2,6 +2,7 @@ rccfrg_add_module(gameplay
     LAYER 3
     DEPENDS core render input audio data scene physics anim ai
     SOURCES
+        src/battle/battle.cpp
         src/event_interpreter.cpp
         src/formula.cpp
         src/game_data.cpp
@@ -13,6 +14,7 @@ rccfrg_add_module(gameplay
         src/party.cpp
         src/save_game.cpp
     TESTS
+        tests/battle_tests.cpp
         tests/event_tests.cpp
         tests/map_world_tests.cpp
         tests/party_tests.cpp

@@ -116,7 +116,8 @@ Json stateToJson(const GameState& state) {
             {"menuEnabled", state.menuEnabled()},
             {"saveEnabled", state.saveEnabled()},
             {"playFrames", state.playFrames()},
-            {"steps", state.steps()}};
+            {"steps", state.steps()},
+            {"battles", state.battleCount()}};
 }
 
 GameState stateFromJson(const Json& object) {
@@ -165,6 +166,10 @@ GameState stateFromJson(const Json& object) {
     state.setSaveEnabled(need(object, "saveEnabled").get<bool>());
     state.setPlayFrames(u64Of(need(object, "playFrames"), "playFrames"));
     state.setSteps(u64Of(need(object, "steps"), "steps"));
+    // Счётчик боёв — с M4a; в сохранениях M3 его нет.
+    if (const auto battles = object.find("battles"); battles != object.end()) {
+        state.setBattleCount(intOf(*battles, "battles"));
+    }
     return state;
 }
 
