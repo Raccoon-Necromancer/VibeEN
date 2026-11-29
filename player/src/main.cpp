@@ -20,9 +20,14 @@
 //   --debug-button      экранная кнопка «dbg» (на телефоне в отладочной сборке она есть всегда)
 //   --menu-button       экранная кнопка меню «≡» (на телефоне она есть всегда)
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
+//   --new-game          сразу новая игра, без титула (автоматические проверки)
+//   --load-slot N       сразу загрузить слот N (0 — автосохранение)
+//   --save-dir PATH     папка сохранений и настроек (по умолчанию — папка данных пользователя)
 //   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
 //                       и вернуться — проверка пути Android на десктопе
+
+#include "game_flow.hpp"
 
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/file.hpp>
@@ -90,6 +95,9 @@ struct Options {
     bool debugButton = false;
     bool menuButton = false;
     double uiScale = 0.0; // 0 — по умолчанию
+    bool newGame = false;
+    int loadSlot = -1;
+    std::string saveDir;
     bool audio = true;
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
@@ -177,6 +185,12 @@ Options parseOptions(int argc, char** argv) {
             options.menuButton = true;
         } else if (arg == "--ui-scale" && hasValue) {
             options.uiScale = std::strtod(argv[++i], nullptr);
+        } else if (arg == "--new-game") {
+            options.newGame = true;
+        } else if (arg == "--load-slot" && hasValue) {
+            options.loadSlot = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
+        } else if (arg == "--save-dir" && hasValue) {
+            options.saveDir = argv[++i];
         } else if (arg == "--no-audio") {
             options.audio = false;
         } else if (arg == "--filter" && hasValue) {
@@ -213,13 +227,23 @@ const char* deviceName(input::Device device) {
     return "?";
 }
 
-// Наблюдатель событий SDL: пауза и продолжение звука при уходе в фон и возврате.
+struct LifecycleWatch {
+    audio::AudioSystem* audio = nullptr;
+    player::PlayerFlow* flow = nullptr;
+};
+
+// Наблюдатель событий SDL: при уходе в фон — пауза звука и автосохранение, при возврате —
+// продолжение звука. Вызывается в момент постановки события в очередь (на Android — из потока
+// Java, пока главный поток вот-вот заблокируется).
 bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
-    auto* audio = static_cast<audio::AudioSystem*>(userdata);
+    auto* watch = static_cast<LifecycleWatch*>(userdata);
     if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
-        audio->pause();
+        watch->audio->pause();
+        if (watch->flow != nullptr) {
+            watch->flow->writeBackgroundSave();
+        }
     } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
-        audio->resume();
+        watch->audio->resume();
     }
     return true;
 }
@@ -337,10 +361,9 @@ int main(int argc, char** argv) {
     }
 
     // Состояние игры (переключатели, переменные) и всё, что общее у карт, живёт дольше карт.
+    // Новую игру или загрузку начинает PlayerFlow (титул, --new-game, --load-slot).
     gameplay::GameState gameState;
     const gameplay::GameData& gameData = *game.value;
-    // Новая игра: начальная партия и золото из базы данных (титул и загрузка — в M3c).
-    gameplay::Party(gameState, gameData.database).setupNewGame();
 
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState);
@@ -402,16 +425,39 @@ int main(int argc, char** argv) {
                                              soundPath(system.sounds.buy), soundPath(system.sounds.use),
                                              soundPath(system.sounds.equip)},
                                   .touchButtons = options.menuButton};
+    // Ход игры: титул, сохранения, настройки. Папка — из --save-dir или папка данных пользователя
+    // по ID проекта (решение M3: SDL_GetPrefPath).
+    scene::SceneManager scenes;
+    bool running = true;
+    std::string saveDir = options.saveDir;
+    if (saveDir.empty()) {
+        saveDir = core::userDataPath("RaccoonRPGForge", project.id.empty() ? "game" : project.id);
+    }
+    player::PlayerFlow flow({.scenes = scenes,
+                             .map = mapContext,
+                             .state = gameState,
+                             .scripts = scripts,
+                             .game = gameData,
+                             .audio = audio.get(),
+                             .running = running},
+                            saveDir);
+    if (options.showDebug) {
+        mapContext.showDebug = true;
+    }
+
+    const ui::ScreenEnv screenEnv{.game = gameData,
+                                  .state = gameState,
+                                  .ui = uiContext,
+                                  .image = portrait,
+                                  .reservedCommonEvents = &mapContext.reservedCommonEvents,
+                                  .flow = &flow};
     std::unique_ptr<ui::Screens> screens;
     if (text) {
-        screens = std::make_unique<ui::Screens>(ui::ScreenEnv{.game = gameData,
-                                                              .state = gameState,
-                                                              .ui = uiContext,
-                                                              .portrait = portrait,
-                                                              .reservedCommonEvents = &mapContext.reservedCommonEvents});
+        screens = std::make_unique<ui::Screens>(screenEnv);
         mapContext.screens = screens.get();
+        flow.setScreenEnv(screenEnv);
     } else {
-        RCCFRG_LOG_WARN("player", "Без шрифта меню и магазина нет");
+        RCCFRG_LOG_WARN("player", "Без шрифта меню, магазина и титула нет");
     }
 
     std::unique_ptr<ui::MessageWindow> messageWindow;
@@ -429,15 +475,21 @@ int main(int argc, char** argv) {
         RCCFRG_LOG_WARN("player", "Без шрифта окна сообщений не показываются");
     }
 
-    auto mapScene = gameplay::MapScene::create(
-        mapContext, {project.startMap, project.startX, project.startY, project.startDirection});
-    if (!mapScene) {
-        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить карту.\n\n" + mapScene.error);
+    // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot).
+    bool started = true;
+    if (options.newGame) {
+        started = flow.startNewGame();
+    } else if (options.loadSlot >= 0) {
+        if (!flow.loadGame(options.loadSlot)) {
+            flow.showTitle();
+        }
+    } else {
+        flow.showTitle();
+    }
+    if (!started) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить стартовую карту (подробности — в логе).");
         return 1;
     }
-
-    scene::SceneManager scenes;
-    scenes.goTo(std::move(*mapScene.value));
 
     core::FixedStepClock clock;
     auto lastTime = core::monotonicTime();
@@ -447,7 +499,6 @@ int main(int argc, char** argv) {
     long logicSteps = 0; // номер следующего логического шага (для --press и --steps)
     const auto startTime = lastTime;
     bool lastFrame = false; // следующий отрисованный кадр — последний (--frames / --seconds)
-    bool running = true;
     bool inBackground = false;
     bool simulatedBackground = false;
     double reportedUiScale = 0.0;
@@ -455,7 +506,8 @@ int main(int argc, char** argv) {
     // Звук при уходе в фон: наблюдатель событий вызывается в момент постановки события в очередь.
     // На Android главный поток блокируется сразу после этого, и в цикле событий пауза пришла бы
     // только после возврата — вместе с продолжением, а в фоне звук продолжал бы играть.
-    SDL_AddEventWatch(onAppLifecycle, audio.get());
+    LifecycleWatch lifecycle{audio.get(), &flow};
+    SDL_AddEventWatch(onAppLifecycle, &lifecycle);
 
     while (running) {
         SDL_Event event;
@@ -515,12 +567,15 @@ int main(int argc, char** argv) {
         } else {
             uiMetrics.deviceSafeArea.reset();
         }
+        double automaticScale = 1.0;
         if (options.uiScale > 0.0) {
-            uiMetrics.scale = options.uiScale;
+            automaticScale = options.uiScale;
         } else if (core::Platform::isMobile()) {
-            uiMetrics.scale = render::defaultUiScale(render::computeViewport(size.width, size.height).scale,
-                                                     window->estimatedDpi());
+            automaticScale = render::defaultUiScale(render::computeViewport(size.width, size.height).scale,
+                                                    window->estimatedDpi());
         }
+        // Настройка игрока важнее; флаг --ui-scale — важнее всего (проверки).
+        uiMetrics.scale = options.uiScale > 0.0 ? options.uiScale : flow.uiScale(automaticScale);
         if (uiMetrics.scale != reportedUiScale) {
             reportedUiScale = uiMetrics.scale;
             RCCFRG_LOG_INFO("player", "Масштаб интерфейса ×%.2f (плотность ≈%.0f dpi)", uiMetrics.scale,
@@ -553,6 +608,10 @@ int main(int argc, char** argv) {
             input.beginStep();
             scenes.update();
             ++logicSteps;
+            // Раз в две секунды — снимок для автосохранения при уходе в фон.
+            if (logicSteps % 120 == 0) {
+                flow.prepareBackgroundSave();
+            }
         }
 
         if (!lastFrame && ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
@@ -661,7 +720,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    SDL_RemoveEventWatch(onAppLifecycle, audio.get());
+    SDL_RemoveEventWatch(onAppLifecycle, &lifecycle);
     RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
     return 0;
 }

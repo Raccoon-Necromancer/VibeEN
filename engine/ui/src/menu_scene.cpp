@@ -565,7 +565,7 @@ private:
 
 // --- главное меню ---
 
-enum class Command { Items, Equip, Status, Formation, Options, Count };
+enum class Command { Items, Equip, Status, Formation, Save, Options, ToTitle };
 
 class MainPage final : public Page {
 public:
@@ -575,7 +575,7 @@ public:
             // Тап по партии сразу выбирает персонажа для последней команды, где он нужен.
             const ListResult result = m_commands.update(screen, true);
             if (result.event == ListEvent::Ok) {
-                choose(screen, static_cast<Command>(m_commands.index()), result.touch);
+                choose(screen, m_list[static_cast<std::size_t>(m_commands.index())], result.touch);
             } else if (result.event == ListEvent::Cancel) {
                 screen.playCancel();
                 screen.close();
@@ -629,9 +629,10 @@ public:
         layout(screen);
         const Color text = screen.ui().color("text", colors::kText);
         m_commands.draw(painter, screen, !m_inParty, [&](int index, const RectF& rect) {
-            const auto command = static_cast<Command>(index);
+            const Command command = m_list[static_cast<std::size_t>(index)];
+            const bool disabled = command == Command::Save && !screen.env().state.saveEnabled();
             painter.textIn(commandName(screen, command), {rect.x + painter.px(12.0f), rect.y, rect.width, rect.height},
-                           kFont, command == Command::Options ? colors::kDisabled : text);
+                           kFont, disabled ? colors::kDisabled : text);
         });
         m_party.draw(painter, screen, m_inParty, [&](int index, const RectF& rect) {
             if (index == m_formationFirst) {
@@ -653,11 +654,14 @@ private:
             return screen.term("menu.status", "Статус");
         case Command::Formation:
             return screen.term("menu.formation", "Порядок");
+        case Command::Save:
+            return screen.term("menu.save", "Сохранить");
         case Command::Options:
-        case Command::Count:
+            return screen.term("menu.options", "Настройки");
+        case Command::ToTitle:
             break;
         }
-        return screen.term("menu.options", "Настройки");
+        return screen.term("menu.toTitle", "На титул");
     }
 
     void choose(ScreenScene& screen, Command command, bool touch) {
@@ -686,20 +690,54 @@ private:
                 m_party.list().hideCursor();
             }
             return;
-        case Command::Options: // настройки — в M3c
-        case Command::Count:
-            screen.playError();
+        case Command::Save:
+            if (!screen.env().state.saveEnabled()) {
+                screen.playError();
+                return;
+            }
+            screen.playOk();
+            screen.pushPage(makeSlotPage(true, false));
+            return;
+        case Command::Options:
+            screen.playOk();
+            screen.pushPage(makeSettingsPage());
+            return;
+        case Command::ToTitle:
+            screen.playOk();
+            screen.pushPage(makeConfirmPage(
+                screen.term("menu.toTitleAsk", "Выйти на титул? Несохранённое пропадёт."),
+                [](ScreenScene& s) {
+                    if (s.env().flow != nullptr) {
+                        s.env().flow->toTitle();
+                    }
+                }));
             return;
         }
     }
 
+    // Команды меню: «Сохранить» — если проект разрешает сохраняться из меню; настройки и титул —
+    // если плеер их поддерживает.
+    void buildCommands(const ScreenScene& screen) {
+        m_list = {Command::Items, Command::Equip, Command::Status, Command::Formation};
+        if (screen.env().flow != nullptr) {
+            if (screen.db().system.saveInMenu) {
+                m_list.push_back(Command::Save);
+            }
+            m_list.push_back(Command::Options);
+            m_list.push_back(Command::ToTitle);
+        }
+    }
+
     void layout(const ScreenScene& screen) {
+        buildCommands(screen);
         const float width = std::min(250.0f, std::round(screen.width() * 0.26f));
         const int command = std::max(0, m_commands.index());
-        m_commands.layout(screen, {kMargin, kMargin, width, screen.windowHeight(static_cast<int>(Command::Count))},
-                          static_cast<int>(Command::Count));
-        m_commands.setIndex(command);
         const float goldHeight = screen.windowHeight(1, 44.0f);
+        const auto count = static_cast<int>(m_list.size());
+        const float height =
+            std::min(screen.windowHeight(count), screen.height() - kMargin * 2.0f - goldHeight - kGap);
+        m_commands.layout(screen, {kMargin, kMargin, width, height}, count);
+        m_commands.setIndex(command);
         m_gold = {kMargin, screen.height() - kMargin - goldHeight, width, goldHeight};
         const float left = kMargin + width + kGap;
         const RectF status{left, kMargin, screen.width() - left - kMargin, screen.height() - kMargin * 2.0f};
@@ -712,6 +750,7 @@ private:
         }
     }
 
+    std::vector<Command> m_list;
     ListWindow m_commands;
     ListWindow m_party;
     RectF m_gold;

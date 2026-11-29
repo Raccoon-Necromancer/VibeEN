@@ -3,6 +3,7 @@
 # На Android — общая библиотека libmain.so: её загружает Java-обвязка SDL (android/).
 
 set(PLAYER_SOURCES
+    src/game_flow.cpp
     src/main.cpp)
 
 if(ANDROID)

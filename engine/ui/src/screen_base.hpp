@@ -98,7 +98,7 @@ public:
 
     void update() final;
     void draw(render::Renderer& renderer, double alpha) final;
-    [[nodiscard]] bool isOpaque() const override { return false; }
+    [[nodiscard]] bool isOpaque() const override { return m_opaque; }
 
     void pushPage(std::unique_ptr<Page> page);
     // Убрать верхнюю страницу; последнюю — закрыть экран.
@@ -136,7 +136,9 @@ public:
 
     // Кнопка «←» (экранные кнопки включены): прямоугольник в пикселях прохода UI.
     [[nodiscard]] render::RectF backButton() const;
-    [[nodiscard]] bool hasBackButton() const noexcept { return m_env.ui.touchButtons; }
+    [[nodiscard]] bool hasBackButton() const noexcept {
+        return m_env.ui.touchButtons && (!m_keepRoot || m_pages.size() > 1);
+    }
 
     void playCursor() const { ui().play(ui().sounds.cursor); }
     void playOk() const { ui().play(ui().sounds.ok); }
@@ -162,8 +164,14 @@ public:
     [[nodiscard]] float windowHeight(int rows, float rowHeight = kRow) const;
 
 protected:
+    // Фон под окнами: по умолчанию затемнение карты под экраном. Титул рисует свой.
+    virtual void drawBackground(render::Renderer& renderer, float opacity);
+
     // Страницы могут закрыть экран по «Меню».
     bool m_closeOnMenu = true;
+    bool m_opaque = false;
+    // Последнюю страницу «отмена» не закрывает (титул): кнопки «←» на ней нет.
+    bool m_keepRoot = false;
 
 private:
     ScreenEnv m_env;
@@ -179,5 +187,13 @@ private:
     int m_openness = 0; // 0…kOpenSteps
     bool m_closing = false;
 };
+
+// Общие страницы (save_screens.cpp).
+// Слоты сохранений: save — сохранить (автосохранение только видно), иначе загрузить.
+// closeAfterSave — после записи закрыть весь экран (команда "save-menu").
+[[nodiscard]] std::unique_ptr<Page> makeSlotPage(bool save, bool closeAfterSave);
+// Вопрос «Да / Нет» окном поверх страницы; onYes вызывается после закрытия окна.
+[[nodiscard]] std::unique_ptr<Page> makeConfirmPage(std::string question, std::function<void(ScreenScene&)> onYes);
+[[nodiscard]] std::unique_ptr<Page> makeSettingsPage();
 
 } // namespace rccfrg::ui::detail

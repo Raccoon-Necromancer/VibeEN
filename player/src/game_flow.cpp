@@ -1,0 +1,190 @@
+#include "game_flow.hpp"
+
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/gameplay/party.hpp>
+
+#include <SDL3/SDL_time.h>
+#include <SDL3/SDL_timer.h>
+
+namespace rccfrg::player {
+
+namespace {
+
+std::int64_t nowSeconds() {
+    SDL_Time now = 0;
+    if (!SDL_GetCurrentTime(&now)) {
+        return 0;
+    }
+    return static_cast<std::int64_t>(now / SDL_NS_PER_SECOND);
+}
+
+} // namespace
+
+PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
+    : m_deps(deps), m_directory(std::move(saveDirectory)),
+      m_saves(m_directory, deps.game.database.system.saveSlots) {
+    if (!m_directory.empty() && !m_directory.ends_with('/') && !m_directory.ends_with('\\')) {
+        m_directory += '/';
+    }
+    RCCFRG_LOG_INFO("save", "Папка сохранений: %s", m_directory.c_str());
+    loadSettings();
+}
+
+double PlayerFlow::uiScale(double automatic) const noexcept {
+    return m_settings.uiScale > 0.0 ? m_settings.uiScale : automatic;
+}
+
+gameplay::MapScene* PlayerFlow::currentMap() const {
+    // Карта — нижняя сцена: над ней может быть меню или экран сохранения.
+    return dynamic_cast<gameplay::MapScene*>(m_deps.scenes.bottom());
+}
+
+std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) const {
+    gameplay::GameSnapshot snapshot = map.snapshot();
+    snapshot.pluginData = m_deps.scripts.saveData();
+    return gameplay::encodeSave(gameplay::makeSaveHeader(snapshot, map.mapName(), nowSeconds()), snapshot);
+}
+
+bool PlayerFlow::enterMap(const gameplay::MapScene::Start& start) {
+    m_deps.map.reservedCommonEvents.clear();
+    auto map = gameplay::MapScene::create(m_deps.map, start);
+    if (!map) {
+        RCCFRG_LOG_ERROR("player", "Не удалось загрузить карту: %s", map.error.c_str());
+        return false;
+    }
+    m_deps.map.autosave = [this](const gameplay::MapScene& entered) {
+        if (m_saves.write(gameplay::SaveStore::kAutosave, encode(entered))) {
+            RCCFRG_LOG_INFO("save", "Автосохранение: переход на карту \"%s\"", entered.world().map().id.c_str());
+        }
+    };
+    m_deps.scenes.goTo(std::move(*map.value));
+    return true;
+}
+
+void PlayerFlow::showTitle() {
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        m_backgroundSave.clear(); // на титуле автосохранять нечего
+    }
+    if (m_env == nullptr) {
+        (void)startNewGame(); // без шрифта титула нет — сразу игра
+        return;
+    }
+    m_deps.scenes.goTo(ui::createTitleScene(*m_env));
+}
+
+void PlayerFlow::newGame() {
+    (void)startNewGame();
+}
+
+bool PlayerFlow::startNewGame() {
+    m_deps.state = gameplay::GameState{};
+    gameplay::Party(m_deps.state, m_deps.game.database).setupNewGame();
+    m_deps.scripts.loadData("{}");
+    m_deps.map.music.clear();
+    const data::ProjectDef& project = m_deps.game.project;
+    RCCFRG_LOG_INFO("player", "Новая игра");
+    return enterMap({project.startMap, project.startX, project.startY, project.startDirection});
+}
+
+bool PlayerFlow::loadGame(int slot) {
+    auto loaded = m_saves.read(slot);
+    if (!loaded) {
+        RCCFRG_LOG_ERROR("save", "Загрузка не удалась: %s", loaded.error.c_str());
+        return false;
+    }
+    const gameplay::GameSnapshot& snapshot = loaded.value->snapshot;
+    const gameplay::GameState previous = m_deps.state;
+    m_deps.state = snapshot.state;
+    m_deps.scripts.loadData(snapshot.pluginData);
+    gameplay::MapScene::Start start{snapshot.mapId, snapshot.x, snapshot.y, snapshot.direction};
+    start.restore = &snapshot;
+    if (!enterMap(start)) {
+        m_deps.state = previous;
+        return false;
+    }
+    RCCFRG_LOG_INFO("save", "Загружено: слот %d (карта \"%s\", время %s)", slot, snapshot.mapId.c_str(),
+                    gameplay::formatPlayTime(snapshot.state.playFrames()).c_str());
+    return true;
+}
+
+bool PlayerFlow::saveGame(int slot) {
+    const gameplay::MapScene* map = currentMap();
+    if (map == nullptr) {
+        return false;
+    }
+    return m_saves.write(slot, encode(*map));
+}
+
+void PlayerFlow::toTitle() {
+    RCCFRG_LOG_INFO("player", "Выход на титул");
+    showTitle();
+}
+
+void PlayerFlow::quit() {
+    RCCFRG_LOG_INFO("player", "Выход из игры");
+    m_deps.running = false;
+}
+
+void PlayerFlow::prepareBackgroundSave() {
+    const gameplay::MapScene* map = currentMap();
+    if (map == nullptr || !map->canSnapshot()) {
+        return; // посреди события — остаётся прежний снимок
+    }
+    std::vector<std::uint8_t> bytes = encode(*map);
+    if (bytes.empty()) {
+        return;
+    }
+    const std::lock_guard lock(m_backgroundMutex);
+    m_backgroundSave = std::move(bytes);
+}
+
+void PlayerFlow::writeBackgroundSave() {
+    const std::lock_guard lock(m_backgroundMutex);
+    if (m_backgroundSave.empty()) {
+        return;
+    }
+    if (m_saves.write(gameplay::SaveStore::kAutosave, m_backgroundSave)) {
+        RCCFRG_LOG_INFO("save", "Автосохранение: уход в фон");
+    }
+}
+
+void PlayerFlow::loadSettings() {
+    const std::string path = m_directory + "settings.json";
+    if (!core::fileModifiedTime(path)) {
+        applySettings();
+        return;
+    }
+    const auto bytes = core::readFile(path);
+    if (bytes) {
+        auto parsed = data::parseSettings(*bytes, path);
+        if (parsed) {
+            m_settings = *parsed.value;
+        } else {
+            RCCFRG_LOG_WARN("save", "Настройки не прочитаны (%s) — по умолчанию", parsed.error.c_str());
+        }
+    }
+    applySettings();
+}
+
+void PlayerFlow::applySettings() {
+    if (m_deps.audio != nullptr) {
+        m_deps.audio->setVolume(audio::Bus::Master, static_cast<float>(m_settings.masterVolume) / 100.0f);
+        m_deps.audio->setVolume(audio::Bus::Music, static_cast<float>(m_settings.musicVolume) / 100.0f);
+        m_deps.audio->setVolume(audio::Bus::Sound, static_cast<float>(m_settings.soundVolume) / 100.0f);
+    }
+    m_deps.map.alwaysDash = m_settings.alwaysDash;
+    m_deps.map.showDebug = m_settings.showDebug;
+}
+
+void PlayerFlow::storeSettings() {
+    core::createDirectories(m_directory);
+    const std::string text = data::serializeSettings(m_settings);
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(text.data());
+    if (core::writeFileAtomic(m_directory + "settings.json", {bytes, text.size()})) {
+        RCCFRG_LOG_INFO("save", "Настройки сохранены");
+    }
+}
+
+} // namespace rccfrg::player

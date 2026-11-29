@@ -182,6 +182,10 @@ void ScreenScene::update() {
 }
 
 void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
+    if (m_opaque) {
+        // Под непрозрачным экраном (титул) нет карты, которая начала бы проход интерфейса.
+        renderer.beginUi();
+    }
     const render::Viewport& viewport = renderer.viewport();
     m_fullArea = ui().area(viewport);
     m_area = m_fullArea;
@@ -197,9 +201,7 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
 
     const float t = static_cast<float>(m_openness) / static_cast<float>(kOpenSteps);
     const float opacity = t * t * (3.0f - 2.0f * t);
-    // Карта под экраном темнеет.
-    renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
-                      {0.02f, 0.03f, 0.06f, 0.5f * opacity});
+    drawBackground(renderer, opacity);
     if (m_pages.empty() || m_area.width <= 0.0f) {
         return;
     }
@@ -221,11 +223,21 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
     }
 }
 
+void ScreenScene::drawBackground(render::Renderer& renderer, float opacity) {
+    // Карта под экраном темнеет.
+    const render::Viewport& viewport = renderer.viewport();
+    renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+                      {0.02f, 0.03f, 0.06f, 0.5f * opacity});
+}
+
 void ScreenScene::pushPage(std::unique_ptr<Page> page) {
     m_pages.push_back(std::move(page));
 }
 
 void ScreenScene::popPage() {
+    if (m_keepRoot && m_pages.size() - m_removed.size() <= 1) {
+        return; // корневая страница титула остаётся
+    }
     if (!m_pages.empty()) {
         // Страница может убрать себя из своего же update(): удаляем после шага.
         for (auto it = m_pages.rbegin(); it != m_pages.rend(); ++it) {
@@ -380,7 +392,7 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
     if (!compact) {
         const float size = std::min(rect.height - inset * 2.0f, painter.px(96.0f));
         const render::Texture* portrait =
-            !def->portrait.empty() && m_env.portrait ? m_env.portrait(def->portrait) : nullptr;
+            !def->portrait.empty() && m_env.image ? m_env.image(def->portrait) : nullptr;
         const RectF box{x, std::round(rect.y + (rect.height - size) / 2.0f), size, size};
         if (portrait != nullptr) {
             painter.image(*portrait, box);

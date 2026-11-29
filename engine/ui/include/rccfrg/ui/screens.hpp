@@ -1,9 +1,11 @@
 #pragma once
 
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/save_file.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
+#include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/ui/ui_kit.hpp>
 
@@ -14,20 +16,41 @@
 
 namespace rccfrg::ui {
 
-// Что нужно экранам меню и магазина. Ссылки живут дольше экранов.
+// Ход игры, который экраны просят у плеера: титул, новая игра, загрузка и сохранение, выход,
+// настройки. Реализует плеер (он владеет сценами, папкой сохранений и звуком).
+class GameFlow {
+public:
+    virtual ~GameFlow() = default;
+    virtual void newGame() = 0;
+    // false — слот не загрузился (причина в логе), экран остаётся.
+    virtual bool loadGame(int slot) = 0;
+    // Сохранить текущую игру в слот (снимок карты под экраном).
+    virtual bool saveGame(int slot) = 0;
+    virtual void toTitle() = 0;
+    virtual void quit() = 0;
+    [[nodiscard]] virtual const gameplay::SaveStore& saves() const = 0;
+    [[nodiscard]] virtual data::Settings& settings() = 0;
+    // Применить настройки сразу (громкость, масштаб, бег) и записать их в файл.
+    virtual void applySettings() = 0;
+    virtual void storeSettings() = 0;
+};
+
+// Что нужно экранам меню, магазина, сохранений и титула. Ссылки живут дольше экранов.
 struct ScreenEnv {
     const gameplay::GameData& game;
     gameplay::GameState& state;
     const UiContext& ui;
-    // Портрет по пути от корня проекта (nullptr — нет или не загрузился).
-    std::function<const render::Texture*(const std::string&)> portrait;
+    // Изображение по пути от корня проекта: портреты, фон титула (nullptr — нет или не загрузилось).
+    std::function<const render::Texture*(const std::string&)> image;
     // Куда положить общие события из эффектов предметов — их выполнит карта после меню.
     std::vector<int>* reservedCommonEvents = nullptr;
+    GameFlow* flow = nullptr; // nullptr — без сохранений, настроек и титула
 };
 
 // Стандартные экраны (docs/architecture/11-ui.md, 11.5) — сцены поверх карты.
 //
-// Главное меню: Предметы, Снаряжение, Статус, Порядок, Настройки (до M3c недоступны); справа —
+// Главное меню: Предметы, Снаряжение, Статус, Порядок, Сохранить (если system.json разрешает),
+// Настройки, На титул (с подтверждением); справа —
 // партия (портрет, имя, класс, уровень, HP и MP), снизу слева — золото. Для снаряжения, статуса
 // и порядка курсор переходит на партию. «Отмена» — шаг назад, с первого уровня — закрыть меню;
 // «Меню» закрывает меню целиком.
@@ -41,6 +64,11 @@ struct ScreenEnv {
 // «−» и «+» для пальца), золото в углу, кто из партии может надеть вещь и как изменятся параметры.
 [[nodiscard]] std::unique_ptr<scene::Scene> createMenuScene(const ScreenEnv& env);
 [[nodiscard]] std::unique_ptr<scene::Scene> createShopScene(const ScreenEnv& env, data::ShopCommand command);
+// Экран сохранения поверх карты (команда "save-menu"): после записи закрывается.
+[[nodiscard]] std::unique_ptr<scene::Scene> createSaveScene(const ScreenEnv& env);
+// Титул: фон и музыка из проекта (titleScreen), название игры, Новая игра, Продолжить (самое
+// новое сохранение), Загрузить, Настройки, Выход.
+[[nodiscard]] std::unique_ptr<scene::Scene> createTitleScene(const ScreenEnv& env);
 
 // Фабрика экранов для карты.
 class Screens final : public gameplay::ScreenFactory {
@@ -50,6 +78,9 @@ public:
     [[nodiscard]] std::unique_ptr<scene::Scene> createMenu() override { return createMenuScene(m_env); }
     [[nodiscard]] std::unique_ptr<scene::Scene> createShop(const data::ShopCommand& command) override {
         return createShopScene(m_env, command);
+    }
+    [[nodiscard]] std::unique_ptr<scene::Scene> createSaveMenu() override {
+        return m_env.flow != nullptr ? createSaveScene(m_env) : nullptr;
     }
 
 private:
