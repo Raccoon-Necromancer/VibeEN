@@ -194,7 +194,7 @@
       "description": "str:skill.rouse.desc",
       "icon": 16,
       "mpCost": 6,
-      "scope": "ally",
+      "scope": "dead-ally",
       "occasion": "always",
       "message": "str:skill.rouse.message",
       "effects": [

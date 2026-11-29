@@ -1990,7 +1990,9 @@ def make_database():
         {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": ICON_PIE, "price": 30,
          "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}], "animation": ANIM_HEAL},
         # «Живая роса» поднимает «Без сил» (решение 1 M4b): снять состояние — 1 HP, затем лечение.
+        # Охват "dead-actor" — только на выбывшего: живого не лечит.
         {"id": ITEM_DEW, "name": "str:item.dew", "description": "str:item.dew.desc", "icon": ICON_DEW, "price": 60,
+         "scope": "dead-actor",
          "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 50}],
          "animation": ANIM_DEW},
         {"id": ITEM_CHAMOMILE, "name": "str:item.chamomile", "description": "str:item.chamomile.desc",
@@ -2053,9 +2055,10 @@ def make_database():
          "successRate": 90, "message": "str:skill.stunPeck.message",
          "damage": damage("hp-damage", "user.atk * 2 - target.def"),
          "effects": [{"type": "add-state", "state": STATE_STUN, "chance": 80}], "animation": ANIM_IMPACT},
-        # «Растормошить» (Енот, 2-й уровень): поднимает «Без сил» с 25 % HP — в бою и из меню.
+        # «Растормошить» (Енот, 2-й уровень): поднимает «Без сил» с 25 % HP — в бою и из меню; охват
+        # "dead-ally" — только на выбывшего, живого не лечит.
         {"id": SKILL_ROUSE, "name": "str:skill.rouse", "description": "str:skill.rouse.desc", "icon": ICON_ROUSE,
-         "mpCost": 6, "scope": "ally", "occasion": "always", "message": "str:skill.rouse.message",
+         "mpCost": 6, "scope": "dead-ally", "occasion": "always", "message": "str:skill.rouse.message",
          "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 25}],
          "animation": ANIM_DEW},
     ])

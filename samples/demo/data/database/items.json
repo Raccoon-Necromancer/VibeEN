@@ -40,6 +40,7 @@
       "description": "str:item.dew.desc",
       "icon": 2,
       "price": 60,
+      "scope": "dead-actor",
       "effects": [
         {
           "type": "remove-state",
