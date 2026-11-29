@@ -15,6 +15,11 @@ add_library(rccfrg_doctest INTERFACE)
 add_library(rccfrg::doctest ALIAS rccfrg_doctest)
 # SYSTEM — чтобы наши строгие предупреждения не срабатывали на код doctest.
 target_include_directories(rccfrg_doctest SYSTEM INTERFACE ${doctest_SOURCE_DIR})
+# Настоящие <ostream>/<istream> вместо забегающих объявлений std: иначе на MSVC
+# сравнение std::string_view в CHECK не собирается — doctest печатает значение через
+# operator<<, а basic_ostream там остаётся неполным типом (GCC и Clang подключают
+# <ostream> транзитивно, поэтому на Linux ошибка не видна).
+target_compile_definitions(rccfrg_doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
 
 add_library(rccfrg_doctest_main STATIC ${PROJECT_SOURCE_DIR}/tests/doctest_main.cpp)
 add_library(rccfrg::doctest_main ALIAS rccfrg_doctest_main)
