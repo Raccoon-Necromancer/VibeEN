@@ -43,7 +43,7 @@ constexpr std::string_view kEquipment = R"({ "format": "rccfrg.equipment", "vers
 constexpr std::string_view kSystem = R"({ "format": "rccfrg.system", "version": 1,
   "party": [1], "gold": 15, "currency": "str:term.currency",
   "equipSlots": [ { "id": "weapon", "name": "str:slot.weapon" }, { "id": "head", "name": "str:slot.head" } ],
-  "sounds": { "buy": "assets/audio/sounds/buy.ogg" } })";
+  "sounds": { "buy": "assets/audio/sounds/buy.ogg" }, "icons": { "image": "assets/system/icons.png", "size": 48 } })";
 
 Database demoDatabase() {
     Database db;
@@ -110,6 +110,8 @@ TEST_CASE("Разделы базы данных разбираются") {
     CHECK(db.system.slot("head")->name == "str:slot.head");
     CHECK(db.system.sounds.buy == "assets/audio/sounds/buy.ogg");
     CHECK(db.system.sounds.error.empty());
+    CHECK(db.system.icons.image == "assets/system/icons.png");
+    CHECK(db.system.icons.size == 48);
 }
 
 TEST_CASE("Кривые параметров и опыта") {

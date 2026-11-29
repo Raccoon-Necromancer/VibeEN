@@ -80,6 +80,7 @@ void EventInterpreter::stop() {
     m_pendingChoice = nullptr;
     m_waitFrames = 0;
     m_waitRoute.reset();
+    m_waitScreen = false;
 }
 
 void EventInterpreter::pushBranch(const data::CommandList& list) {
@@ -114,6 +115,12 @@ void EventInterpreter::update() {
             return;
         }
         m_waitRoute.reset();
+    }
+    if (m_waitScreen) {
+        if (m_host != nullptr && m_host->screenOpen()) {
+            return;
+        }
+        m_waitScreen = false;
     }
 
     for (int executed = 0; executed < kMaxCommandsPerStep; ++executed) {
@@ -296,9 +303,24 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::ChangeLevelCommand>) {
                 Party(m_state, m_database).changeLevel(cmd.actor, cmd.delta);
                 return true;
-            } else {
-                static_assert(std::is_same_v<T, data::RecoverAllCommand>);
+            } else if constexpr (std::is_same_v<T, data::RecoverAllCommand>) {
                 Party(m_state, m_database).recoverAll(cmd.actor);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ShopCommand>) {
+                if (m_host != nullptr && m_host->openShop(cmd)) {
+                    m_waitScreen = true;
+                    return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::OpenMenuCommand>) {
+                if (m_host != nullptr && m_host->openMenu()) {
+                    m_waitScreen = true;
+                    return false;
+                }
+                return true;
+            } else {
+                static_assert(std::is_same_v<T, data::MenuAccessCommand>);
+                m_state.setMenuEnabled(cmd.enabled);
                 return true;
             }
         },

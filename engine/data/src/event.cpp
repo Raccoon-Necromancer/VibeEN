@@ -613,6 +613,40 @@ EventCommand parseRecoverAll(const Json& object, const std::string& path, ParseC
     return {RecoverAllCommand{actorTarget(object, path, context.database, kWholeParty)}};
 }
 
+EventCommand parseShop(const Json& object, const std::string& path, ParseContext& context) {
+    ShopCommand command;
+    const std::string goodsPath = child(path, "goods");
+    const Json& goods = requireArray(field(object, "goods", path), goodsPath);
+    if (goods.empty()) {
+        fail(goodsPath, "в магазине нет ни одного товара");
+    }
+    for (std::size_t i = 0; i < goods.size(); ++i) {
+        const std::string goodPath = element(goodsPath, i);
+        const Json& entry = requireObject(goods[i], goodPath);
+        const Json* item = optionalField(entry, "item");
+        const Json* equipment = optionalField(entry, "equipment");
+        if ((item == nullptr) == (equipment == nullptr)) {
+            fail(goodPath, "нужно одно из полей: \"item\" (ID предмета) или \"equipment\" (ID снаряжения)");
+        }
+        ShopGood good;
+        good.kind = item != nullptr ? ItemKind::Item : ItemKind::Equipment;
+        good.id = itemId(good.kind, item != nullptr ? *item : *equipment,
+                         child(goodPath, item != nullptr ? "item" : "equipment"), context.database);
+        good.price = intRange(entry, "price", goodPath, 0, kMaxGold, -1);
+        command.goods.push_back(good);
+    }
+    command.purchaseOnly = boolField(object, "purchaseOnly", path, false);
+    return {std::move(command)};
+}
+
+EventCommand parseOpenMenu(const Json&, const std::string&, ParseContext&) {
+    return {OpenMenuCommand{}};
+}
+
+EventCommand parseMenuAccess(const Json& object, const std::string& path, ParseContext&) {
+    return {MenuAccessCommand{asBool(field(object, "enabled", path), child(path, "enabled"))}};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -626,7 +660,8 @@ constexpr CommandEntry kCommands[] = {
     {"break", parseBreak},        {"play-music", parsePlayMusic},   {"play-sound", parsePlaySound},
     {"plugin", parsePlugin},      {"script", parseScript},           {"change-gold", parseChangeGold},
     {"change-items", parseChangeItems}, {"change-party", parseChangeParty}, {"change-exp", parseChangeExp},
-    {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll},
+    {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll}, {"shop", parseShop},
+    {"open-menu", parseOpenMenu},       {"menu-access", parseMenuAccess},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

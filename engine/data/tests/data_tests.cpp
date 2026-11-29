@@ -726,6 +726,43 @@ TEST_CASE("Команды партии, инвентаря и золота") {
     CHECK(named.variable->id == 1);
 }
 
+TEST_CASE("Магазин и меню") {
+    const Database db = partyDatabase();
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "shop", "goods": [ { "item": 3 }, { "equipment": 1, "price": 15 } ], "purchaseOnly": true },
+        { "cmd": "shop", "goods": [ { "item": 3, "price": 0 } ] },
+        { "cmd": "open-menu" },
+        { "cmd": "menu-access", "enabled": false }
+      ] })")),
+                                 "m.json", &db);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events.at(0).pages.at(0).commands;
+    REQUIRE(c.size() == 4);
+    const auto& shop = std::get<ShopCommand>(c[0].body);
+    CHECK(shop.purchaseOnly);
+    REQUIRE(shop.goods.size() == 2);
+    CHECK(shop.goods[0] == ShopGood{ItemKind::Item, 3, -1});
+    CHECK(shop.goods[1] == ShopGood{ItemKind::Equipment, 1, 15});
+    const auto& free = std::get<ShopCommand>(c[1].body);
+    CHECK_FALSE(free.purchaseOnly);
+    CHECK(free.goods.at(0).price == 0);
+    CHECK(std::holds_alternative<OpenMenuCommand>(c[2].body));
+    CHECK_FALSE(std::get<MenuAccessCommand>(c[3].body).enabled);
+
+    const auto errorOf = [&db](std::string_view commands) {
+        return parseMap(bytes(mapWithPage(std::string(R"({ "commands": )") + std::string(commands) + " }")), "m.json",
+                        &db)
+            .error;
+    };
+    CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [] } ])"), "commands[0].goods»: в магазине нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "item": 9 } ] } ])"),
+                   "commands[0].goods[0].item»: предмета 9 нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "price": 5 } ] } ])"), "нужно одно из полей"));
+    CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "item": 3, "price": -2 } ] } ])"),
+                   "goods[0].price»"));
+    CHECK(contains(errorOf(R"([ { "cmd": "menu-access" } ])"), "commands[0].enabled»: обязательное"));
+}
+
 TEST_CASE("Команды партии: ошибки ссылок и имён") {
     const Database db = partyDatabase();
     const auto errorOf = [&db](std::string_view commands) {

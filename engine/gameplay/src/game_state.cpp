@@ -53,6 +53,13 @@ void GameState::setSelfSwitch(std::string_view mapId, int eventId, char letter, 
     }
 }
 
+void GameState::setMenuEnabled(bool enabled) {
+    if (enabled != m_menuEnabled) {
+        m_menuEnabled = enabled;
+        ++m_revision;
+    }
+}
+
 void GameState::setGold(int value) {
     value = std::clamp(value, 0, data::kMaxGold);
     if (value != m_gold) {

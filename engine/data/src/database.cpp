@@ -444,6 +444,13 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
             system.sounds.equip = stringField(*sounds, "equip", "sounds", {});
             system.sounds.error = stringField(*sounds, "error", "sounds", {});
         }
+        if (const Json* icons = optionalField(document, "icons")) {
+            requireObject(*icons, "icons");
+            system.icons.image = asNonEmptyString(field(*icons, "image", "icons"), "icons.image");
+            if (const Json* size = optionalField(*icons, "size")) {
+                system.icons.size = asIntInRange(*size, "icons.size", 8, 512);
+            }
+        }
         return system;
     });
 }

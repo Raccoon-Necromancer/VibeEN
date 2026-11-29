@@ -66,6 +66,10 @@ public:
     // Сколько снаряжения id надето на персонажей партии.
     [[nodiscard]] int equippedCount(int equipmentId) const noexcept;
 
+    // Можно ли игроку открыть главное меню (команда "menu-access").
+    [[nodiscard]] bool menuEnabled() const noexcept { return m_menuEnabled; }
+    void setMenuEnabled(bool enabled);
+
     // Отметить изменение, которое прошло мимо сеттеров (экземпляр персонажа по указателю).
     void markChanged() noexcept { ++m_revision; }
 
@@ -91,6 +95,7 @@ private:
     std::map<int, int> m_equipment; // снаряжение в инвентаре (не надетое): ID → количество
     std::vector<int> m_party;
     std::map<int, ActorState> m_actors;
+    bool m_menuEnabled = true;
     std::uint64_t m_revision = 0;
 };
 

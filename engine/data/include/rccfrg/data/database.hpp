@@ -171,9 +171,17 @@ struct EquipSlotDef {
 //   { "format": "rccfrg.system", "version": 1,
 //     "party": [1], "gold": 0, "currency": "str:term.currency",
 //     "equipSlots": [ { "id": "weapon", "name": "str:slot.weapon" }, { "id": "head", "name": "…" } ],
-//     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…" } }
+//     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…" },
+//     "icons": { "image": "assets/system/icons.png", "size": 64 } }
 //
-// "party" — начальная партия по порядку, "gold" — начальное золото. Все поля необязательны.
+// "party" — начальная партия по порядку, "gold" — начальное золото. "icons" — лист иконок
+// предметов и снаряжения: квадратные клетки "size" пикселей слева направо, сверху вниз, номер
+// клетки — поле "icon" записи. Все поля необязательны.
+struct IconSheetDef {
+    std::string image; // пусто — иконок нет
+    int size = 64;
+};
+
 struct SystemDef {
     std::vector<int> party;
     int gold = 0;
@@ -185,6 +193,7 @@ struct SystemDef {
         std::string equip;
         std::string error;
     } sounds;
+    IconSheetDef icons;
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
 };

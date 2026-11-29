@@ -289,11 +289,39 @@ struct RecoverAllCommand {
     int actor = kWholeParty;
 };
 
+// Товар магазина: предмет или снаряжение; price < 0 — цена из БД.
+struct ShopGood {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+    int price = -1;
+
+    friend bool operator==(const ShopGood&, const ShopGood&) = default;
+};
+
+// { "cmd": "shop", "goods": [ { "item": 1 }, { "item": 2, "price": 25 }, { "equipment": 1 } ],
+//   "purchaseOnly": false }
+// Открыть магазин; событие ждёт, пока игрок из него не выйдет. "purchaseOnly": true — только
+// покупка. Продаётся за половину цены из БД (вниз); с ценой 0 — не продаётся.
+struct ShopCommand {
+    std::vector<ShopGood> goods;
+    bool purchaseOnly = false;
+};
+
+// { "cmd": "open-menu" } — открыть главное меню; событие ждёт его закрытия.
+struct OpenMenuCommand {};
+
+// { "cmd": "menu-access", "enabled": false } — запретить (или снова разрешить) открывать меню
+// игроку. Команда "open-menu" работает и при запрете.
+struct MenuAccessCommand {
+    bool enabled = true;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
                  BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
-                 ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand>
+                 ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
+                 ShopCommand, OpenMenuCommand, MenuAccessCommand>
         body;
 };
 

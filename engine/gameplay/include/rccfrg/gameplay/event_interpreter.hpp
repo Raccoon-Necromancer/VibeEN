@@ -35,11 +35,16 @@ public:
     // Команда плагина: строка — показать сообщением; nullopt — ничего.
     virtual std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) = 0;
     virtual void script(const data::ScriptCommand& command, int eventId) = 0;
+    // Магазин и главное меню поверх карты. false — экранов нет (проверки без окна): команда
+    // пропускается. Пока экран открыт (screenOpen), событие ждёт.
+    virtual bool openShop(const data::ShopCommand& /*command*/) { return false; }
+    virtual bool openMenu() { return false; }
+    [[nodiscard]] virtual bool screenOpen() const { return false; }
 };
 
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).
 // update() выполняет команды до первого ожидания (сообщение открыто, выбор не сделан,
-// "wait" N шагов, маршрут с "wait") и продолжает с того же места в следующем шаге. Ветви
+// "wait" N шагов, маршрут с "wait", открытый магазин или меню) и продолжает с того же места в следующем шаге. Ветви
 // "choice" и "if", тело "loop" и общее событие из "call-common" — новые кадры стека.
 // Если окно сообщений занято другим событием (параллельным), сообщение ждёт своей очереди.
 //
@@ -97,6 +102,7 @@ private:
     const data::ChoiceCommand* m_pendingChoice = nullptr; // выбор, ответа на который ждём
     int m_waitFrames = 0;
     std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
+    bool m_waitScreen = false;      // ждём, пока закроется магазин или меню
 };
 
 } // namespace rccfrg::gameplay
