@@ -253,7 +253,9 @@ int MessageWindow::choiceAt(float windowX, float windowY) const {
 void MessageWindow::computeLayout(const render::Viewport& viewport) {
     // Область интерфейса: безопасная область, вырез камеры и масштаб UI (11.2).
     const render::UiArea area =
-        render::computeUiArea(viewport, m_metrics != nullptr ? *m_metrics : render::UiMetrics{}, kSafeWidth, kSafeHeight);
+        m_area ? *m_area
+               : render::computeUiArea(viewport, m_metrics != nullptr ? *m_metrics : render::UiMetrics{}, kSafeWidth,
+                                       kSafeHeight);
     if (m_layoutValid && area == m_layoutArea && m_layoutSerial == m_serial) {
         return;
     }
@@ -445,6 +447,13 @@ void MessageWindow::drawNextArrow(render::Renderer& renderer, float opacity, dou
 
 void MessageWindow::draw(render::Renderer& renderer, const gameplay::MessageModel& model, double alpha) {
     sync(model);
+    if (m_preview && model.isOpen()) {
+        m_openness = m_settings.openSteps;
+        // Каждое «действие» показывает текст до следующей остановки [pause].
+        for (int i = 0; i < 256 && !m_typewriter.done(); ++i) {
+            m_typewriter.advance();
+        }
+    }
     if (m_openness <= 0) {
         return;
     }

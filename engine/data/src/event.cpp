@@ -318,6 +318,12 @@ EventGraphic parseGraphic(const Json& object, const std::string& path) {
     EventGraphic graphic;
     graphic.sheet = stringField(object, "sheet", path, {});
     graphic.direction = directionField(object, "direction", path, Direction::Down);
+    if (const Json* tile = optionalField(object, "tile")) {
+        graphic.tile = asIntInRange(*tile, child(path, "tile"), 0, 1 << 16);
+        if (!graphic.sheet.empty()) {
+            fail(path, "графика страницы — лист персонажа (\"sheet\") или тайл (\"tile\"), не оба сразу");
+        }
+    }
     return graphic;
 }
 

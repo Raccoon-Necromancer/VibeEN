@@ -344,6 +344,15 @@ void MapScene::drawCharacters(render::Renderer& renderer, double alpha, double s
         const auto& graphic = registry.get<CharacterGraphic>(entity);
         const auto& motion = registry.get<scene::Motion>(entity);
         const auto& grid = registry.get<scene::GridPosition>(entity);
+        if (graphic.sheet == nullptr) {
+            // Тайл тайлсета карты в клетке события (с анимацией тайла, как на карте).
+            const data::TilesetDef& tileset = m_world->tileset();
+            const int frameTile = anim::animatedTile(graphic.tile, tileset.props(graphic.tile), m_world->time());
+            const float left = render::snapToPixels(motion.interpolatedX(alpha), scale);
+            const float top = render::snapToPixels(motion.interpolatedY(alpha), scale);
+            renderer.drawSprite(m_tilesetTexture, toRect(anim::tileRect(tileset, frameTile)), {left, top, tile, tile});
+            continue;
+        }
         const data::CharacterSheetDef& sheet = graphic.sheet->def;
 
         // Точка на земле — середина нижнего края клетки; в ней стоит якорь кадра.

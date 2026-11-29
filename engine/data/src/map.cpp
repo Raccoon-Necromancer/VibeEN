@@ -185,6 +185,16 @@ std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset) {
             }
         }
     }
+    for (const MapEventDef& event : map.events) {
+        for (std::size_t page = 0; page < event.pages.size(); ++page) {
+            const int tile = event.pages[page].graphic.tile;
+            if (tile >= tileset.tileCount()) {
+                return "карта \"" + map.id + "\", событие " + std::to_string(event.id) + ", страница " +
+                       std::to_string(page + 1) + ": тайла " + std::to_string(tile) + " нет в тайлсете \"" +
+                       tileset.id + "\" (в нём " + std::to_string(tileset.tileCount()) + " тайлов)";
+            }
+        }
+    }
     return {};
 }
 

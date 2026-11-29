@@ -354,6 +354,35 @@ TEST_CASE("Карта версии 2: ошибки в командах с пут
     }
 }
 
+TEST_CASE("Графика страницы — тайл тайлсета карты") {
+    const auto result = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [
+        { "graphic": { "tile": 2 } }, { "graphic": { "sheet": "villager" } }, {} ] })")), "m");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const MapEventDef& event = result.value->events[0];
+    CHECK(event.pages[0].graphic.tile == 2);
+    CHECK(event.pages[0].graphic.sheet.empty());
+    CHECK_FALSE(event.pages[0].graphic.empty());
+    CHECK(event.pages[1].graphic.tile == -1);
+    CHECK(event.pages[2].graphic.empty());
+
+    const auto tilesets = parseTilesets(bytes(kTilesets), "t");
+    REQUIRE(tilesets.ok());
+    const TilesetDef& field = *tilesets.value->find("field");
+    CHECK(validateMapTiles(*result.value, field).empty());
+
+    // Тайла нет в тайлсете — ошибка называет событие и страницу.
+    const auto big = parseMap(bytes(mapV2(R"({ "id": 3, "x": 0, "y": 0, "pages": [ {}, { "graphic": { "tile": 99 } } ] })")), "m");
+    REQUIRE(big.ok());
+    CHECK(contains(validateMapTiles(*big.value, field), "событие 3, страница 2: тайла 99 нет"));
+
+    // Лист и тайл сразу — ошибка разбора.
+    const auto both = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [
+        { "graphic": { "sheet": "villager", "tile": 1 } } ] })")), "m");
+    CHECK(contains(both.error, "«events[0].pages[0].graphic»: графика страницы — лист персонажа"));
+    const auto negative = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [ { "graphic": { "tile": -1 } } ] })")), "m");
+    CHECK(contains(negative.error, "«events[0].pages[0].graphic.tile»"));
+}
+
 TEST_CASE("Сравнение и присваивание переменных") {
     CHECK(compare(1, CompareOp::Equal, 1));
     CHECK(compare(1, CompareOp::NotEqual, 2));

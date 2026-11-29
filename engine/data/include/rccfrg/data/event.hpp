@@ -429,14 +429,20 @@ struct CommonEventDef {
     CommandList commands;
 };
 
+// Графика страницы: лист персонажа ("sheet" и "direction") или тайл тайлсета карты ("tile": 21 —
+// табличка, рычаг, открытая дверь; рисуется в клетке события, с анимацией тайла). Оба сразу — ошибка
+// разбора; ни одного — событие невидимо.
 struct EventGraphic {
     std::string sheet; // лист персонажа; пусто — без графики
     Direction direction = Direction::Down;
+    int tile = -1; // номер тайла в тайлсете карты; -1 — нет
+
+    [[nodiscard]] bool empty() const noexcept { return sheet.empty() && tile < 0; }
 };
 
 // Страница события:
 //
-//   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" },
+//   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" } (или { "tile": 21 }),
 //     "trigger": "action", "priority": "same", "through": false, "directionFix": false,
 //     "movement": { "type": "fixed", "speed": 3, "frequency": 3 },
 //     "commands": [ ... ] }

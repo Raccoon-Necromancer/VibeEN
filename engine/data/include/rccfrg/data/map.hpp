@@ -87,7 +87,7 @@ struct MapDef {
 [[nodiscard]] LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName,
                                           const Database* database = nullptr);
 
-// Проверить, что карта подходит к тайлсету: индексы тайлов в его пределах.
+// Проверить, что карта подходит к тайлсету: индексы тайлов слоёв и графики событий в его пределах.
 // Пустая строка — всё в порядке.
 [[nodiscard]] std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset);
 

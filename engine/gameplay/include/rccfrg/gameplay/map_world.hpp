@@ -44,10 +44,14 @@ struct Body {
     physics::BodyId id = physics::kNoBody;
 };
 
+// Вид персонажа: лист персонажа или тайл тайлсета карты (графика страницы { "tile": N }).
 struct CharacterGraphic {
     const CharacterSheet* sheet = nullptr;
+    int tile = -1; // тайл вместо листа; -1 — нет
     anim::ClipPlayer clip;
     data::EventPriority priority = data::EventPriority::Same;
+
+    [[nodiscard]] bool visible() const noexcept { return sheet != nullptr || tile >= 0; }
 };
 
 // Герой, которым управляет игрок.
@@ -103,10 +107,10 @@ public:
     [[nodiscard]] const physics::CollisionWorld& collision() const noexcept { return m_collision; }
 
     scene::Entity spawnCharacter(const CharacterSpawn& spawn);
-    // Сменить графику, приоритет и «сквозь» персонажа (смена страницы события). sheet == nullptr —
-    // персонаж невидим. Тело пересоздаётся в той же клетке: «на уровне персонажей» — твёрдое.
+    // Сменить графику, приоритет и «сквозь» персонажа (смена страницы события). Без листа и тайла
+    // (tile < 0) персонаж невидим. Тело пересоздаётся в той же клетке: «на уровне персонажей» — твёрдое.
     void reconfigureCharacter(scene::Entity entity, const CharacterSheet* sheet, data::EventPriority priority,
-                              bool through);
+                              bool through, int tile = -1);
 
     // Начало логического шага: запомнить положения для интерполяции.
     void beginStep();

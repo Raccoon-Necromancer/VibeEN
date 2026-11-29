@@ -210,4 +210,14 @@ TEST_CASE("Порядок отрисовки: по приоритету, зат�
     const scene::Entity bird = f.world.spawnCharacter({0, 0, Direction::Down, &f.sheet, data::EventPriority::Above, false, 8});
     const std::vector<scene::Entity> order = f.world.charactersInDrawOrder(0.0);
     CHECK(order == std::vector<scene::Entity>{rug, back, f.hero, front, bird});
+
+    // Графика-тайл (табличка) рисуется, как персонаж; без листа и тайла — невидим.
+    f.world.reconfigureCharacter(rug, nullptr, data::EventPriority::Below, false, 3);
+    CHECK(f.world.registry().get<CharacterGraphic>(rug).tile == 3);
+    CHECK(f.world.charactersInDrawOrder(0.0) == std::vector<scene::Entity>{rug, back, f.hero, front, bird});
+    f.world.reconfigureCharacter(rug, nullptr, data::EventPriority::Below, false);
+    CHECK(f.world.charactersInDrawOrder(0.0) == std::vector<scene::Entity>{back, f.hero, front, bird});
+    // Лист важнее тайла.
+    f.world.reconfigureCharacter(rug, &f.sheet, data::EventPriority::Below, false, 3);
+    CHECK(f.world.registry().get<CharacterGraphic>(rug).tile == -1);
 }

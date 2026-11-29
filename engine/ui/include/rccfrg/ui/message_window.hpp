@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,16 @@ public:
     void setMetrics(const render::UiMetrics* metrics) noexcept { m_metrics = metrics; }
     // Кнопка «←» слева от выбора, если отмена разрешена (телефон: жест «Назад» неудобен).
     void setBackButton(bool enabled) noexcept { m_backButton = enabled; }
+
+    // Раскладка в заданной области вместо безопасной области экрана (предпросмотр в редакторе):
+    // прямоугольник — в координатах прохода UI, unit — пикселей на лп интерфейса (как у
+    // render::computeUiArea). nullopt — как в игре.
+    void setArea(std::optional<render::UiArea> area) noexcept {
+        m_area = area;
+        m_layoutValid = false;
+    }
+    // Предпросмотр: открытый запрос показывается сразу — окно открыто, текст целиком, выбор на экране.
+    void setPreview(bool preview) noexcept { m_preview = preview; }
 
     void update(gameplay::MessageModel& model) override;
     void draw(render::Renderer& renderer, const gameplay::MessageModel& model, double alpha) override;
@@ -125,7 +136,9 @@ private:
     render::Viewport m_layoutViewport;
     render::UiArea m_layoutArea;
     const render::UiMetrics* m_metrics = nullptr;
+    std::optional<render::UiArea> m_area;
     bool m_backButton = false;
+    bool m_preview = false;
     bool m_layoutValid = false;
 };
 

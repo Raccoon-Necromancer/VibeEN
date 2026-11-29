@@ -42,7 +42,7 @@ scene::Entity MapWorld::spawnCharacter(const CharacterSpawn& spawn) {
 }
 
 void MapWorld::reconfigureCharacter(scene::Entity entity, const CharacterSheet* sheet, data::EventPriority priority,
-                                    bool through) {
+                                    bool through, int tile) {
     if (!m_registry.valid(entity) || !m_registry.all_of<CharacterGraphic, Body, scene::GridPosition>(entity)) {
         return;
     }
@@ -54,6 +54,7 @@ void MapWorld::reconfigureCharacter(scene::Entity entity, const CharacterSheet* 
             graphic.clip.play(sheet->def.clip("idle"));
         }
     }
+    graphic.tile = sheet == nullptr ? tile : -1;
     graphic.priority = priority;
 
     // Твёрдость тела задаётся при создании: тело пересоздаётся в той же клетке.
@@ -197,7 +198,7 @@ std::vector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha) const {
     std::vector<std::pair<DrawKey, scene::Entity>> items;
     const auto view = m_registry.view<scene::Motion, CharacterGraphic, scene::StableId>();
     for (auto [entity, motion, graphic, id] : view.each()) {
-        if (graphic.sheet == nullptr) {
+        if (!graphic.visible()) {
             continue;
         }
         const float y = motion.interpolatedY(alpha) + static_cast<float>(tileSize());
