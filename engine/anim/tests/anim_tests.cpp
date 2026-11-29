@@ -1,8 +1,11 @@
 #include <rccfrg/anim/clip_player.hpp>
+#include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/anim/sprite_sheet.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 using namespace rccfrg;
@@ -114,4 +117,125 @@ TEST_CASE("Кадры листа и анимированные тайлы") {
     CHECK(padded.x == 1 + 2 * 50);
     CHECK(padded.y == 1 + 50);
     CHECK(padded.width == 48);
+}
+
+namespace {
+
+data::AnimationDef slashAnimation() {
+    data::AnimationDef def;
+    def.id = 1;
+    def.frameSteps = 3;
+    def.frames = {{{0}}, {{1}}, {{2}}, {}}; // 4 кадра, последний пустой
+    data::AnimationEvent sound;
+    sound.frame = 0;
+    sound.type = data::AnimationEventType::Sound;
+    sound.file = "slash.ogg";
+    data::AnimationEvent flash;
+    flash.frame = 2;
+    flash.type = data::AnimationEventType::FlashTarget;
+    flash.steps = 10;
+    def.events = {sound, flash};
+    def.hit = 2;
+    return def;
+}
+
+} // namespace
+
+TEST_CASE("Таймлайн эффекта: кадры, события, кадр удара") {
+    const data::AnimationDef def = slashAnimation();
+    REQUIRE(def.durationSteps() == 16); // вспышка с кадра 2 (шаг 6) на 10 шагов
+    anim::EffectPlayer player;
+    CHECK_FALSE(player.playing());
+    player.play(&def);
+    CHECK(player.playing());
+    CHECK(player.frame() == -1);
+
+    std::vector<int> frames;
+    int sounds = 0;
+    int flashes = 0;
+    int hitStep = -1;
+    int steps = 0;
+    while (player.playing()) {
+        player.advance();
+        ++steps;
+        frames.push_back(player.frame());
+        for (const data::AnimationEvent* event : player.events()) {
+            sounds += event->type == data::AnimationEventType::Sound ? 1 : 0;
+            flashes += event->type == data::AnimationEventType::FlashTarget ? 1 : 0;
+        }
+        if (player.hitNow()) {
+            CHECK(hitStep == -1);
+            hitStep = steps;
+        }
+    }
+    CHECK(sounds == 1);
+    CHECK(flashes == 1);
+    CHECK(hitStep == 7); // кадр 2 начинается на 7-м шаге
+    // Каждый кадр виден frameSteps шагов, потом — только вспышка (кадр -1), на 17-м шаге — конец.
+    const std::vector<int> expected = {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, -1, -1, -1, -1, -1};
+    CHECK(frames == expected);
+    CHECK(player.finished());
+    CHECK(player.cells().empty());
+
+    // Ускорение ×3: события пропущенных кадров не теряются, кадр удара — ровно один раз.
+    player.play(&def);
+    sounds = 0;
+    flashes = 0;
+    int hits = 0;
+    steps = 0;
+    while (player.playing()) {
+        player.advance(3);
+        ++steps;
+        for (const data::AnimationEvent* event : player.events()) {
+            sounds += event->type == data::AnimationEventType::Sound ? 1 : 0;
+            flashes += event->type == data::AnimationEventType::FlashTarget ? 1 : 0;
+        }
+        hits += player.hitNow() ? 1 : 0;
+    }
+    CHECK(sounds == 1);
+    CHECK(flashes == 1);
+    CHECK(hits == 1);
+    CHECK(steps == 6);
+
+    // Без кадров с событиями и без своего "hit": удар — в середине.
+    data::AnimationDef single;
+    single.frames = {{{5}}};
+    single.frameSteps = 2;
+    player.play(&single);
+    player.advance();
+    CHECK(player.hitNow());
+    REQUIRE(player.cells().size() == 1);
+    CHECK(player.cells()[0].cell == 5);
+    player.stop();
+    CHECK_FALSE(player.playing());
+}
+
+TEST_CASE("Вспышка и тряска") {
+    anim::Flash flash;
+    CHECK_FALSE(flash.active());
+    CHECK(flash.color().a == 0);
+    flash.start({255, 255, 255, 200}, 4);
+    CHECK(flash.color().a == 200);
+    flash.advance();
+    CHECK(flash.color().a == 150);
+    flash.advance(2);
+    CHECK(flash.color().a == 50);
+    flash.advance();
+    CHECK_FALSE(flash.active());
+    CHECK(flash.color().a == 0);
+
+    anim::Shake shake;
+    CHECK(shake.offset() == 0.0f);
+    shake.start(8, 12);
+    std::vector<float> offsets;
+    for (int i = 0; i < 12; ++i) {
+        shake.advance();
+        offsets.push_back(shake.offset());
+    }
+    CHECK_FALSE(shake.active());
+    CHECK(offsets.back() == 0.0f);
+    // Туда-обратно: есть и положительные, и отрицательные смещения, не больше силы.
+    CHECK(std::any_of(offsets.begin(), offsets.end(), [](float v) { return v > 0.5f; }));
+    CHECK(std::any_of(offsets.begin(), offsets.end(), [](float v) { return v < -0.5f; }));
+    CHECK(std::all_of(offsets.begin(), offsets.end(), [](float v) { return std::abs(v) <= 8.0f; }));
 }
