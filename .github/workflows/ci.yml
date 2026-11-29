@@ -219,6 +219,44 @@ jobs:
             echo "::error::Предупреждения в сценарии «Магазин»"
             exit 1
           fi
+      - name: Бой со слаймами (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра: вправо по строке 18 и вверх к слаймам у пруда — герой упирается в них, бой.
+          # «Действие» каждые 25 шагов: ускоряет журнал, выбирает «Атаку» и первую цель. Первый
+          # запуск — снимок окна наград; второй — до конца: окно закрыто, слаймы пропали.
+          WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          PRESS="$WALK"
+          for k in $(seq 0 30); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1600 --screenshot battle-${{ matrix.preset }}.png 2>&1 | tee battle.log
+          PRESS="$WALK"
+          for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1400 2>&1 | tee battle-end.log
+          for line in "\[battle\] Броски d20:" "\[battle\] Очередь:" "\[battle\] Победа!" "\[battle\] Опыт: +30" \
+                      "уровень повышен" "\[battle\] Окно наград"; do
+            if ! grep -q "$line" battle.log; then
+              echo "::error::Нет строки «$line» в логе боя"
+              exit 1
+            fi
+          done
+          if ! grep -q "\[battle\] Экран боя закрыт: победа" battle-end.log; then
+            echo "::error::Экран боя не закрылся после победы"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" battle.log
+          if grep -q "\[vulkan\]" battle.log battle-end.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula)\]" battle.log battle-end.log; then
+            echo "::error::Предупреждения в сценарии «Бой со слаймами»"
+            exit 1
+          fi
       - name: Сохранение и загрузка (автоматический ввод --press)
         shell: bash
         run: |
@@ -270,6 +308,9 @@ jobs:
             shop.log
             load-${{ matrix.preset }}.png
             load.log
+            battle-${{ matrix.preset }}.png
+            battle.log
+            battle-end.log
           if-no-files-found: ignore
 
   windows:
