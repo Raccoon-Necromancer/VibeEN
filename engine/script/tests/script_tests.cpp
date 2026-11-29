@@ -122,3 +122,29 @@ TEST_CASE("Неверные вызовы API — исключения JS") {
     CHECK_FALSE(f.load(R"js(import { events } from "rccfrg"; events.on("tick", () => 0);)js"));
     CHECK_FALSE(f.load(R"js(import { commands } from "rccfrg"; commands.register("x", 5);)js"));
 }
+
+TEST_CASE("Плагин читает золото, инвентарь и партию") {
+    Fixture f;
+    f.state.setGold(42);
+    f.state.setItemCount(data::ItemKind::Item, 3, 2);
+    f.state.setItemCount(data::ItemKind::Equipment, 1, 1);
+    gameplay::ActorState kit;
+    kit.id = 2;
+    kit.level = 4;
+    kit.exp = 60;
+    kit.hp = 130;
+    kit.mp = 26;
+    kit.equipment = {{"weapon", 1}};
+    f.state.setActor(kit);
+    f.state.setParty({2});
+    REQUIRE(f.load(R"js(
+        import { commands, state } from "rccfrg";
+        commands.register("test.summary", () => {
+            const items = state.items();
+            const member = state.party()[0];
+            return [state.gold(), items[3], items[4] === undefined, state.equipment()[1], state.party().length,
+                    member.id, member.level, member.exp, member.hp, member.mp, member.equipment.weapon].join(",");
+        });
+    )js"));
+    CHECK(f.run("test.summary") == "42,2,true,1,1,2,4,60,130,26,1");
+}

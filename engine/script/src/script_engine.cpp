@@ -6,6 +6,7 @@
 #include <quickjs.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -233,6 +234,53 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
+    // Партия, инвентарь и золото — только чтение (полный API — в M6).
+    static JSValue gold(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return JS_NewInt32(ctx, from(ctx).state.gold());
+    }
+
+    // { "1": 2, "3": 1 } — ID → количество.
+    static JSValue countsObject(JSContext* ctx, const std::map<int, int>& counts) {
+        JSValue object = JS_NewObject(ctx);
+        for (const auto& [id, count] : counts) {
+            JS_SetPropertyUint32(ctx, object, static_cast<std::uint32_t>(id), JS_NewInt32(ctx, count));
+        }
+        return object;
+    }
+
+    static JSValue items(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return countsObject(ctx, from(ctx).state.items());
+    }
+
+    static JSValue equipment(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return countsObject(ctx, from(ctx).state.equipmentItems());
+    }
+
+    // [ { id, level, exp, hp, mp, equipment: { слот: ID } } ] по порядку партии.
+    static JSValue party(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        const gameplay::GameState& state = from(ctx).state;
+        JSValue list = JS_NewArray(ctx);
+        std::uint32_t index = 0;
+        for (const int id : state.party()) {
+            const gameplay::ActorState* actor = state.actor(id);
+            JSValue member = JS_NewObject(ctx);
+            JS_SetPropertyStr(ctx, member, "id", JS_NewInt32(ctx, id));
+            if (actor != nullptr) {
+                JS_SetPropertyStr(ctx, member, "level", JS_NewInt32(ctx, actor->level));
+                JS_SetPropertyStr(ctx, member, "exp", JS_NewInt32(ctx, actor->exp));
+                JS_SetPropertyStr(ctx, member, "hp", JS_NewInt32(ctx, actor->hp));
+                JS_SetPropertyStr(ctx, member, "mp", JS_NewInt32(ctx, actor->mp));
+                JSValue slots = JS_NewObject(ctx);
+                for (const auto& [slot, equipmentId] : actor->equipment) {
+                    JS_SetPropertyStr(ctx, slots, slot.c_str(), JS_NewInt32(ctx, equipmentId));
+                }
+                JS_SetPropertyStr(ctx, member, "equipment", slots);
+            }
+            JS_SetPropertyUint32(ctx, list, index++, member);
+        }
+        return list;
+    }
+
     static JSValue log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         Impl& self = from(ctx);
         std::string text;
@@ -266,6 +314,10 @@ struct ScriptEngine::Impl {
         addFunction(stateObject, "setSwitch", setSwitch, 2);
         addFunction(stateObject, "getVariable", getVariable, 1);
         addFunction(stateObject, "setVariable", setVariable, 2);
+        addFunction(stateObject, "gold", gold, 0);
+        addFunction(stateObject, "items", items, 0);
+        addFunction(stateObject, "equipment", equipment, 0);
+        addFunction(stateObject, "party", party, 0);
         JS_SetPropertyStr(context, api, "state", stateObject);
 
         addFunction(api, "log", log, 1);

@@ -33,6 +33,8 @@ struct PluginInfo {
 //   events.on("frame", (frame) => { … frame.mapId, frame.playerX, frame.playerY … });
 //   events.on("mapEnter", (mapId) => log("карта", mapId));
 //   state.setVariable(5, state.getVariable(5) + 1);   // и getSwitch, setSwitch
+//   state.gold(); state.items(); state.equipment();     // золото, { ID: количество }
+//   state.party();                                      // [ { id, level, exp, hp, mp, equipment } ]
 //
 // В коде команды "script" тот же API доступен как глобальный объект rccfrg.
 // Все плагины живут в одном контексте JS. Исключение пишется в лог со стеком и не роняет игру;
