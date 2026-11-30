@@ -612,6 +612,9 @@
                 },
                 {
                   "item": 4
+                },
+                {
+                  "item": 5
                 }
               ]
             },
@@ -803,6 +806,12 @@
                     "cmd": "text",
                     "speaker": "Пчеловод",
                     "text": "Держи соты! Пчёлы сегодня добрые."
+                  },
+                  {
+                    "cmd": "change-items",
+                    "item": 5,
+                    "op": "+",
+                    "amount": 1
                   },
                   {
                     "cmd": "self-switch",

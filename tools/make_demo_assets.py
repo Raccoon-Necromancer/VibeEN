@@ -7,11 +7,11 @@
 
     python3 tools/make_demo_assets.py
 
-Скрипт пишет в samples/demo/ изображения, скин окна с метаданными и базу данных (data/database/,
-кроме tilesets.json; после M5c — редактором). Карты и события на них с M5a, общие события с M5b
-правятся редактором (rccfrg-editor, решения 5 плана M5 и 6 плана M5b) — скрипт их не трогает. Файлы проекта, тайлсетов,
-строк и метаданные листов правятся руками или редактором; номера тайлов в картах должны совпадать
-с раскладкой тайлсета ниже (TILES) и со свойствами в data/database/tilesets.json.
+Скрипт пишет в samples/demo/ только изображения и скин окна с метаданными. Карты и события на них
+(с M5a), общие события (с M5b) и база данных (с M5c, решение 10 плана M5c) правятся редактором
+(rccfrg-editor) — скрипт их не трогает. Файлы проекта, тайлсетов, строк и метаданные листов правятся
+руками или редактором; номера тайлов в картах должны совпадать с раскладкой тайлсета ниже (TILES) и
+со свойствами в data/database/tilesets.json, номера иконок в базе данных — с листом иконок (ICON_*).
 
 Тайлсет field.png: 8 столбцов × 4 строки по 48 px, поле 1 px по краю (margin) и 2 px между
 тайлами (spacing), поля заполнены копией крайних пикселей.
@@ -721,6 +721,7 @@ ICON_TAIL, ICON_SONG = 4, 5  # навыки (поле "icon" в skills.json)
 ICON_DEW, ICON_CHAMOMILE, ICON_LULLABY, ICON_THORNS = 2, 3, 6, 7
 ICON_KO, ICON_POISON, ICON_SLEEP, ICON_STUN, ICON_CHEER = 11, 12, 13, 14, 15  # состояния
 ICON_ROUSE = 16  # «Растормошить» (третий ряд листа)
+ICON_HONEYCOMB = 17  # «Соты» — предмет M5c, создан в редакторе
 
 
 def icon_carrot():
@@ -944,6 +945,28 @@ def icon_state(kind):
     return img
 
 
+def icon_honeycomb():
+    """Соты: шестиугольные ячейки мёда, одна — с каплей."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+
+    def hexagon(cx, cy, r):
+        return [(cx + r * math.cos(math.radians(60 * k)), cy + r * math.sin(math.radians(60 * k))) for k in range(6)]
+
+    cells = [(20, 18), (38, 18), (11, 33), (29, 33), (47, 33), (20, 48), (38, 48)]
+    for cx, cy in cells:
+        d.polygon(hexagon(cx, cy, 10.5), fill=OUTLINE)
+    for i, (cx, cy) in enumerate(cells):
+        d.polygon(hexagon(cx, cy, 8.5), fill=(236, 172, 48, 255) if i % 3 else (250, 204, 86, 255))
+        d.polygon(hexagon(cx - 1.5, cy - 1.5, 4), fill=(255, 226, 132, 255))
+    # Капля мёда.
+    d.ellipse([44, 50, 54, 60], fill=OUTLINE)
+    d.polygon([(46, 53), (49, 44), (52, 53)], fill=OUTLINE)
+    d.ellipse([45, 51, 53, 59], fill=(232, 150, 30, 255))
+    d.polygon([(47, 53), (49, 47), (51, 53)], fill=(232, 150, 30, 255))
+    return img
+
+
 def make_icons():
     sheet = Image.new("RGBA", (ICON * ICON_COLUMNS, ICON * ICON_ROWS), TRANSPARENT)
     for index, draw in ((ICON_CARROT, icon_carrot), (ICON_PIE, icon_pie), (ICON_SWORD, icon_sword),
@@ -952,7 +975,8 @@ def make_icons():
                         (ICON_LULLABY, icon_lullaby), (ICON_THORNS, icon_thorns),
                         (ICON_KO, lambda: icon_state("ko")), (ICON_POISON, lambda: icon_state("poison")),
                         (ICON_SLEEP, lambda: icon_state("sleep")), (ICON_STUN, lambda: icon_state("stun")),
-                        (ICON_CHEER, lambda: icon_state("cheer")), (ICON_ROUSE, icon_rouse)):
+                        (ICON_CHEER, lambda: icon_state("cheer")), (ICON_ROUSE, icon_rouse),
+                        (ICON_HONEYCOMB, icon_honeycomb)):
         img = draw()
         sheet.paste(img, ((index % ICON_COLUMNS) * ICON, (index // ICON_COLUMNS) * ICON), img)
     return sheet
@@ -1494,276 +1518,6 @@ EFFECTS = [  # имя файла, рисование, зерно
 ]
 
 
-# --------------------------------------------------------------------------- команды и переменные
-
-def text(key, speaker=None):
-    command = {"cmd": "text"}
-    if speaker:
-        command["speaker"] = speaker
-    command["text"] = key
-    return command
-
-
-# Переменные и переключатели демо: номер и имя (data/database/names.json). В командах — по имени,
-# в коде JavaScript и плагине — по номеру.
-VARIABLES = {
-    1: "garden_answer",   # ответ Огороднице: 0 — не спрашивала, 1 — помог, 2 — отказался
-    2: "neighbor_talks",  # сколько раз говорили с Соседом
-    3: "house_seconds",   # секунд с первого визита в дом (общее событие «Часы»)
-    4: "next_story",      # какую историю Хозяйка рассказывает следующей
-    5: "hero_steps",      # шагов героя — считает плагин «Болтовня» (plugins/chatter)
-    6: "fisher_talks",    # сколько раз говорили с Рыбаком (команда "script")
-}
-SWITCHES = {
-    1: "clock",           # часы идут: включает Хозяйка при первой встрече
-}
-
-# База данных демо (data/database): персонажи, предметы, снаряжение, навыки, враги, группы.
-ACTOR_HERO, ACTOR_KIT = 1, 2
-ITEM_CARROT, ITEM_PIE = 1, 2
-EQUIP_SWORD, EQUIP_HAT, EQUIP_CLOAK = 1, 2, 3
-SKILL_ATTACK, SKILL_TAIL, SKILL_SONG, SKILL_SPIT, SKILL_PECK, SKILL_CAW = 1, 2, 3, 4, 5, 6
-SKILL_LULLABY, SKILL_THORNS, SKILL_CHEER, SKILL_BITE, SKILL_STUN_PECK = 7, 8, 9, 10, 11
-SKILL_ROUSE = 12  # поднять товарища «Без сил» — в бою и из меню
-STATE_KO, STATE_POISON, STATE_SLEEP, STATE_STUN, STATE_CHEER = 1, 2, 3, 4, 5
-ITEM_DEW, ITEM_CHAMOMILE = 3, 4
-ENEMY_SLIME, ENEMY_CROW = 1, 2
-TROOP_SLIMES, TROOP_CROW = 1, 2
-TROOP_BEETLE, TROOP_BEETLE_SLIME = 3, 4
-ENEMY_BEETLE = 3
-# Анимации эффектов боя (animations.json, листы — EFFECTS).
-(ANIM_SLASH, ANIM_TAIL, ANIM_HEAL, ANIM_SLEEP, ANIM_THORNS, ANIM_SPLASH, ANIM_IMPACT, ANIM_CAW, ANIM_CHEER,
- ANIM_BITE, ANIM_DEW) = range(1, 12)
-
-
-def curve(base, growth):
-    return {"base": base, "growth": growth}
-
-
-def make_database():
-    """Разделы data/database/ (кроме tilesets.json, он правится руками)."""
-    def records(fmt, key, items):
-        return {"format": fmt, "version": 1, key: items}
-
-    classes = records("rccfrg.classes", "classes", [
-        {"id": 1, "name": "str:class.wanderer", "exp": curve(30, 20), "params": {
-            "maxHp": curve(120, 18), "maxMp": curve(20, 4), "attack": curve(12, 2.5), "defense": curve(10, 2),
-            "magicAttack": curve(8, 1.5), "magicDefense": curve(8, 1.5), "agility": curve(11, 1.5),
-            "luck": curve(10, 1)},
-         "learnings": [{"level": 2, "skill": SKILL_ROUSE}, {"level": 3, "skill": SKILL_CHEER}]},
-        {"id": 2, "name": "str:class.scamp", "exp": curve(25, 15), "params": {
-            "maxHp": curve(80, 12), "maxMp": curve(30, 6), "attack": curve(8, 1.5), "defense": curve(7, 1),
-            "magicAttack": curve(12, 2.5), "magicDefense": curve(11, 2), "agility": curve(16, 2.5),
-            "luck": curve(14, 1.5)},
-         "learnings": [{"level": 2, "skill": SKILL_LULLABY}, {"level": 3, "skill": SKILL_THORNS}]},
-    ])
-    actors = records("rccfrg.actors", "actors", [
-        {"id": ACTOR_HERO, "name": "str:actor.hero", "class": 1, "level": 1, "sheet": "hero",
-         "portrait": "assets/portraits/hero.png", "equipment": {"body": EQUIP_CLOAK}, "skills": [SKILL_TAIL]},
-        {"id": ACTOR_KIT, "name": "str:actor.kit", "class": 2, "level": 1, "sheet": "kit",
-         "portrait": "assets/portraits/kit.png", "equipment": {"head": EQUIP_HAT}, "skills": [SKILL_SONG]},
-    ])
-    items = records("rccfrg.items", "items", [
-        {"id": ITEM_CARROT, "name": "str:item.carrot", "description": "str:item.carrot.desc", "icon": ICON_CARROT,
-         "price": 10, "effects": [{"type": "recover-hp", "value": 40}], "animation": ANIM_HEAL},
-        {"id": ITEM_PIE, "name": "str:item.pie", "description": "str:item.pie.desc", "icon": ICON_PIE, "price": 30,
-         "effects": [{"type": "recover-hp", "percent": 50}, {"type": "recover-mp", "value": 10}], "animation": ANIM_HEAL},
-        # «Живая роса» — только на живых (уточнение пользователя после M4c): лечит половину HP, «Без сил»
-        # не поднимает — это делает навык Енота «Растормошить».
-        {"id": ITEM_DEW, "name": "str:item.dew", "description": "str:item.dew.desc", "icon": ICON_DEW, "price": 20,
-         "effects": [{"type": "recover-hp", "percent": 50}],
-         "animation": ANIM_DEW},
-        {"id": ITEM_CHAMOMILE, "name": "str:item.chamomile", "description": "str:item.chamomile.desc",
-         "icon": ICON_CHAMOMILE, "price": 15, "effects": [{"type": "remove-state", "state": STATE_POISON}],
-         "animation": ANIM_HEAL},
-    ])
-    equipment = records("rccfrg.equipment", "equipment", [
-        {"id": EQUIP_SWORD, "name": "str:equip.wooden_sword", "description": "str:equip.wooden_sword.desc",
-         "icon": ICON_SWORD, "price": 40, "slot": "weapon", "params": {"attack": 5}, "classes": [1],
-         "traits": [{"type": "attack-element", "element": "physical"}], "animation": ANIM_SLASH},
-        {"id": EQUIP_HAT, "name": "str:equip.straw_hat", "description": "str:equip.straw_hat.desc",
-         "icon": ICON_HAT, "price": 20, "slot": "head", "params": {"defense": 2, "luck": 1},
-         "traits": [{"type": "state-rate", "state": STATE_SLEEP, "percent": 50}]},
-        {"id": EQUIP_CLOAK, "name": "str:equip.leaf_cloak", "description": "str:equip.leaf_cloak.desc",
-         "icon": ICON_CLOAK, "price": 25, "slot": "body", "params": {"defense": 3, "agility": 1},
-         "traits": [{"type": "evasion", "value": 5}]},
-    ])
-    def damage(kind, formula, variance=20, critical=False):
-        result = {"type": kind, "formula": formula, "variance": variance}
-        if critical:
-            result["critical"] = True
-        return result
-
-    skills = records("rccfrg.skills", "skills", [
-        {"id": SKILL_ATTACK, "name": "str:skill.attack", "description": "str:skill.attack.desc",
-         "scope": "enemy", "hitType": "physical", "successRate": 95, "message": "str:skill.attack.message",
-         "damage": dict(damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True), element="attack"),
-         "animation": -1},
-        {"id": SKILL_TAIL, "name": "str:skill.tail", "description": "str:skill.tail.desc", "icon": ICON_TAIL,
-         "mpCost": 4, "scope": "enemy", "hitType": "physical", "message": "str:skill.tail.message",
-         "damage": damage("hp-damage", "user.atk * 5 - target.def * 2", 15, critical=True), "animation": ANIM_TAIL},
-        {"id": SKILL_SONG, "name": "str:skill.song", "description": "str:skill.song.desc", "icon": ICON_SONG,
-         "mpCost": 5, "scope": "ally", "occasion": "always", "message": "str:skill.song.message",
-         "damage": damage("hp-recover", "user.mat * 3 + 15", 10), "animation": ANIM_HEAL},
-        {"id": SKILL_SPIT, "name": "str:skill.spit", "scope": "enemy", "hitType": "physical", "successRate": 90,
-         "message": "str:skill.spit.message", "damage": damage("hp-damage", "user.atk * 3 - target.def"),
-         "animation": ANIM_SPLASH},
-        {"id": SKILL_PECK, "name": "str:skill.peck", "scope": "enemy", "hitType": "physical", "successRate": 95,
-         "message": "str:skill.peck.message",
-         "damage": damage("hp-damage", "user.atk * 4 - target.def * 2", critical=True), "animation": ANIM_IMPACT},
-        {"id": SKILL_CAW, "name": "str:skill.caw", "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
-         "message": "str:skill.caw.message", "damage": damage("hp-damage", "user.mat * 2 + 10 - target.mdf"),
-         "animation": ANIM_CAW},
-        {"id": SKILL_LULLABY, "name": "str:skill.lullaby", "description": "str:skill.lullaby.desc",
-         "icon": ICON_LULLABY, "mpCost": 6, "scope": "all-enemies", "hitType": "magical",
-         "message": "str:skill.lullaby.message", "effects": [{"type": "add-state", "state": STATE_SLEEP, "chance": 70}],
-         "animation": ANIM_SLEEP},
-        {"id": SKILL_THORNS, "name": "str:skill.thorns", "description": "str:skill.thorns.desc",
-         "icon": ICON_THORNS, "mpCost": 5, "scope": "enemy", "hitType": "magical",
-         "message": "str:skill.thorns.message",
-         "damage": dict(damage("hp-damage", "user.mat * 3 + 10 - target.mdf", 15), element="nature"),
-         "animation": ANIM_THORNS},
-        {"id": SKILL_CHEER, "name": "str:skill.cheer", "description": "str:skill.cheer.desc", "icon": ICON_CHEER,
-         "mpCost": 5, "scope": "user", "message": "str:skill.cheer.message",
-         "effects": [{"type": "add-state", "state": STATE_CHEER}], "animation": ANIM_CHEER},
-        {"id": SKILL_BITE, "name": "str:skill.bite", "scope": "enemy", "hitType": "physical", "successRate": 90,
-         "message": "str:skill.bite.message", "damage": damage("hp-damage", "user.atk * 3 - target.def"),
-         "effects": [{"type": "add-state", "state": STATE_POISON, "chance": 60}], "animation": ANIM_BITE},
-        {"id": SKILL_STUN_PECK, "name": "str:skill.stunPeck", "scope": "enemy", "hitType": "physical",
-         "successRate": 90, "message": "str:skill.stunPeck.message",
-         "damage": damage("hp-damage", "user.atk * 2 - target.def"),
-         "effects": [{"type": "add-state", "state": STATE_STUN, "chance": 80}], "animation": ANIM_IMPACT},
-        # «Растормошить» (Енот, 2-й уровень): поднимает «Без сил» с 25 % HP — в бою и из меню; охват
-        # "dead-ally" — только на выбывшего, живого не лечит.
-        {"id": SKILL_ROUSE, "name": "str:skill.rouse", "description": "str:skill.rouse.desc", "icon": ICON_ROUSE,
-         "mpCost": 6, "scope": "dead-ally", "occasion": "always", "message": "str:skill.rouse.message",
-         "effects": [{"type": "remove-state", "state": STATE_KO}, {"type": "recover-hp", "percent": 25}],
-         "animation": ANIM_DEW},
-    ])
-    states = records("rccfrg.states", "states", [
-        {"id": STATE_KO, "name": "str:state.ko", "icon": ICON_KO, "priority": 100, "restriction": "cannot-act"},
-        {"id": STATE_POISON, "name": "str:state.poison", "icon": ICON_POISON, "priority": 60,
-         "turns": {"min": 4, "max": 6}, "removeBySteps": 100, "slip": {"hp": -10},
-         "messages": {"inflicted": "str:state.poison.on", "removed": "str:state.poison.off"}},
-        {"id": STATE_SLEEP, "name": "str:state.sleep", "icon": ICON_SLEEP, "priority": 70, "restriction": "cannot-act",
-         "removeAtBattleEnd": True, "turns": {"min": 2, "max": 3}, "removeByDamage": 100,
-         "traits": [{"type": "evasion", "value": -100}],
-         "messages": {"inflicted": "str:state.sleep.on", "persist": "str:state.sleep.persist",
-                      "removed": "str:state.sleep.off"}},
-        {"id": STATE_STUN, "name": "str:state.stun", "icon": ICON_STUN, "priority": 80, "restriction": "cannot-act",
-         "removeAtBattleEnd": True, "turns": {"min": 1},
-         "messages": {"inflicted": "str:state.stun.on", "persist": "str:state.stun.persist",
-                      "removed": "str:state.stun.off"}},
-        # «Бодрость»: +6 к броску d20 за очередь (решение 3 M4b) и атака ×120 %.
-        {"id": STATE_CHEER, "name": "str:state.cheer", "icon": ICON_CHEER, "priority": 40, "removeAtBattleEnd": True,
-         "turns": {"min": 3},
-         "traits": [{"type": "initiative", "value": 6}, {"type": "param-rate", "param": "attack", "percent": 120}],
-         "messages": {"inflicted": "str:state.cheer.on", "removed": "str:state.cheer.off"}},
-    ])
-    enemies = records("rccfrg.enemies", "enemies", [
-        {"id": ENEMY_SLIME, "name": "str:enemy.slime", "image": "assets/enemies/slime.png",
-         "params": {"maxHp": 36, "maxMp": 0, "attack": 10, "defense": 6, "magicAttack": 4, "magicDefense": 4,
-                    "agility": 6, "luck": 4},
-         "exp": 15, "gold": 6, "drops": [{"item": ITEM_CARROT, "chance": 50}],
-         "actions": [{"skill": SKILL_ATTACK, "weight": 4}, {"skill": SKILL_SPIT, "weight": 1}],
-         "attackAnimation": ANIM_SPLASH},
-        {"id": ENEMY_CROW, "name": "str:enemy.crow", "image": "assets/enemies/crow.png", "level": 5,
-         # Подобрано симуляцией (300 боёв на автобое, Енот 2-го уровня, Енотёнок 1-го или 2-го): ворону
-         # доводят до половины HP в 74–92 % боёв, карканье — в 58–79 %, победа — в 19–53 %.
-         "params": {"maxHp": 260, "maxMp": 30, "attack": 24, "defense": 14, "magicAttack": 20, "magicDefense": 10,
-                    "agility": 20, "luck": 10},
-         "exp": 120, "gold": 50, "drops": [{"item": ITEM_PIE, "chance": 100}],
-         # Карканье — только когда ворону потрепали (HP ≤ 60 %), оглушающий клевок — на ходах 2, 5, 8…
-         "actions": [{"skill": SKILL_PECK, "weight": 5},
-                     {"skill": SKILL_CAW, "weight": 4, "condition": {"hp": {"max": 60}}},
-                     {"skill": SKILL_STUN_PECK, "weight": 6, "condition": {"turn": {"a": 2, "b": 3}},
-                      "target": "weakest"}],
-         "traits": [{"type": "element-rate", "element": "physical", "percent": 80}], "attackAnimation": ANIM_IMPACT},
-        {"id": ENEMY_BEETLE, "name": "str:enemy.beetle", "image": "assets/enemies/beetle.png", "level": 2,
-         "params": {"maxHp": 50, "maxMp": 0, "attack": 12, "defense": 8, "magicAttack": 6, "magicDefense": 4,
-                    "agility": 9, "luck": 5},
-         "exp": 14, "gold": 7, "drops": [{"item": ITEM_CHAMOMILE, "chance": 40}],
-         "actions": [{"skill": SKILL_ATTACK, "weight": 3}, {"skill": SKILL_BITE, "weight": 2}],
-         "traits": [{"type": "element-rate", "element": "nature", "percent": 200}], "attackAnimation": ANIM_IMPACT},
-    ])
-    troops = records("rccfrg.troops", "troops", [
-        {"id": TROOP_SLIMES, "name": "str:troop.slimes",
-         "members": [{"enemy": ENEMY_SLIME, "x": 0.36}, {"enemy": ENEMY_SLIME, "x": 0.64}]},
-        # Боевые события вороны: реплика в начале боя и когда её потрепали.
-        {"id": TROOP_CROW, "name": "str:troop.crow", "music": "assets/audio/music/boss.ogg",
-         "members": [{"enemy": ENEMY_CROW, "x": 0.5}], "pages": [
-            {"conditions": {"turn": {"a": 0}}, "commands": [text("str:crow.battle_start", "str:npc.crow")]},
-            {"conditions": {"enemyHp": {"enemy": 0, "max": 50}},
-             "commands": [text("str:crow.battle_hurt", "str:npc.crow")]},
-        ]},
-        {"id": TROOP_BEETLE, "name": "str:troop.beetle", "members": [{"enemy": ENEMY_BEETLE, "x": 0.5}]},
-        {"id": TROOP_BEETLE_SLIME, "name": "str:troop.beetleSlime",
-         "members": [{"enemy": ENEMY_BEETLE, "x": 0.36}, {"enemy": ENEMY_SLIME, "x": 0.64}]},
-    ])
-    # Имена в формулах (решение 3 плана M4): ключ → характеристика бойца; редактор будет их переименовывать.
-    formula_params = [{"key": key, "stat": stat, "name": f"str:param.{stat}"} for key, stat in (
-        ("mhp", "maxHp"), ("mmp", "maxMp"), ("atk", "attack"), ("def", "defense"), ("mat", "magicAttack"),
-        ("mdf", "magicDefense"), ("agi", "agility"), ("luk", "luck"))]
-    formula_params += [{"key": "hp", "stat": "hp"}, {"key": "mp", "stat": "mp"}, {"key": "level", "stat": "level"}]
-
-    system = {
-        "format": "rccfrg.system", "version": 1,
-        "party": [ACTOR_HERO], "gold": 0, "currency": "str:term.currency",
-        "equipSlots": [{"id": slot, "name": f"str:slot.{slot}"}
-                       for slot in ("weapon", "shield", "head", "body", "accessory")],
-        "sounds": {kind: f"assets/audio/sounds/{kind}.ogg" for kind in ("buy", "use", "equip", "error")},
-        "icons": {"image": "assets/system/icons.png", "size": ICON},
-        "saveSlots": 8, "saveInMenu": True,
-        "battle": {"view": "front", "turnOrder": "d20", "attackSkill": SKILL_ATTACK, "criticalRate": 5,
-                   "background": "assets/battlebacks/meadow.png", "knockoutState": STATE_KO,
-                   "slipDeathOnMap": False, "params": formula_params,
-                   # Подача (M4c): анимация атаки без оружия, музыка боя и фанфары, звуки боя.
-                   "attackAnimation": ANIM_SLASH, "music": "assets/audio/music/battle.ogg",
-                   "victoryMusic": "assets/audio/music/victory.ogg", "defeatMusic": "assets/audio/music/defeat.ogg",
-                   "sounds": {key: f"assets/audio/sounds/{file}.ogg" for key, file in (
-                       ("start", "encounter"), ("enemyDamage", "enemy_damage"), ("enemyCollapse", "enemy_collapse"),
-                       ("actorDamage", "actor_damage"), ("actorCollapse", "actor_collapse"),
-                       ("recovery", "recovery"), ("miss", "miss"), ("evade", "miss"), ("escape", "escape"))}},
-        "elements": [{"id": "physical", "name": "str:element.physical"},
-                     {"id": "nature", "name": "str:element.nature"}],
-    }
-    # Анимации: лист 6 кадров по 192 px, кадр — 4 шага; звук, вспышка цели и тряска на кадрах.
-    def animation(anim_id, name, image, sound, sound_frame, hit, flash=None, shake=0, screen=None, pitch=100):
-        events = [{"frame": sound_frame, "type": "sound", "file": f"assets/audio/sounds/{sound}.ogg", "volume": 90,
-                   "pitch": pitch}]
-        if flash:
-            events.append({"frame": hit, "type": "flash-target", "color": flash, "steps": 12})
-        if screen:
-            events.append({"frame": hit, "type": "flash-screen", "color": screen, "steps": 10})
-        if shake:
-            events.append({"frame": hit, "type": "shake", "power": shake, "steps": 14})
-        return {"id": anim_id, "name": name, "image": f"assets/animations/{image}.png", "cellWidth": EFFECT_CELL,
-                "frameSteps": 4, "hit": hit, "frames": list(range(EFFECT_FRAMES)), "events": events}
-
-    animations = records("rccfrg.animations", "animations", [
-        animation(ANIM_SLASH, "Удар", "slash", "slash", 0, 2, flash="#ffffffc0"),
-        animation(ANIM_TAIL, "Удар хвостом", "tail", "thump", 3, 3, flash="#fff4d0c0", shake=4),
-        animation(ANIM_HEAL, "Исцеление", "heal", "heal", 0, 2, flash="#90ff9c90"),
-        animation(ANIM_SLEEP, "Колыбельная", "sleep", "lullaby", 0, 3, flash="#a0b4ff90"),
-        animation(ANIM_THORNS, "Шипы", "thorns", "thorns", 1, 2, flash="#c8ffb0a0", shake=3),
-        animation(ANIM_SPLASH, "Слизь", "splash", "splash", 2, 2, flash="#80ff80a0"),
-        animation(ANIM_IMPACT, "Клевок", "impact", "peck", 1, 1, flash="#ffe8a0c0", shake=3),
-        animation(ANIM_CAW, "Карканье", "caw", "caw", 0, 3, screen="#30204050", shake=5),
-        animation(ANIM_CHEER, "Клич", "cheer", "cheer", 0, 2, flash="#ffc06090"),
-        animation(ANIM_BITE, "Укус", "bite", "bite", 2, 2, flash="#d090ffa0", shake=2),
-        animation(ANIM_DEW, "Роса", "dew", "dew", 0, 2, flash="#a0dcff90"),
-    ])
-    names = {
-        "format": "rccfrg.names", "version": 1,
-        "variables": {str(k): v for k, v in VARIABLES.items()},
-        "switches": {str(k): v for k, v in SWITCHES.items()},
-    }
-    return {"classes.json": classes, "actors.json": actors, "items.json": items,
-            "equipment.json": equipment, "skills.json": skills, "states.json": states, "enemies.json": enemies,
-            "troops.json": troops, "animations.json": animations,
-            "system.json": system, "names.json": names}
-
-
 # --------------------------------------------------------------------------- скин окна
 
 SKIN_SCALE = 2  # пикселей изображения на логический пиксель
@@ -1920,12 +1674,6 @@ def main():
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)
-
-    database_dir = SAMPLE / "data" / "database"
-    for name, content in make_database().items():
-        path = database_dir / name
-        path.write_text(json.dumps(content, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        outputs.append(path)
 
     for path in outputs:
         print(path.relative_to(ROOT))

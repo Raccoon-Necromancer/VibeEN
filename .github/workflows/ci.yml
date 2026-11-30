@@ -91,6 +91,47 @@ jobs:
             echo "::error::Предупреждения при запуске редактора"
             exit 1
           fi
+      - name: Редактор — снимок окна с открытой записью базы данных (Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Панель «База данных», запись «Соты» (предмет 5): форма предмета — иконка, цена, эффект.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-db \
+            --size 1600x900 --frames 60 --database items:5 --screenshot editor-db-${{ matrix.preset }}.png 2>&1 | tee editor-db.log
+          grep -q "Снимок кадра сохранён" editor-db.log
+          if grep -q "\[vulkan\]" editor-db.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-db.log; then
+            echo "::error::Предупреждения при запуске редактора с базой данных"
+            exit 1
+          fi
+      - name: Редактор — проверка проекта (--check)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Демо — без ошибок (код 0).
+          build/${{ matrix.preset }}/player/rccfrg-editor --project samples/demo --check 2>&1 | tee check.log
+          grep -q "Проверка проекта: ошибок 0" check.log
+          # Копия с удалённым предметом 1: ошибка с путём до поля и код 1.
+          rm -rf demo-broken && cp -r samples/demo demo-broken
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path("demo-broken/data/database/items.json")
+          items = json.loads(path.read_text(encoding="utf-8"))
+          items["items"] = [item for item in items["items"] if item["id"] != 1]
+          path.write_text(json.dumps(items, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          if build/${{ matrix.preset }}/player/rccfrg-editor --project demo-broken --check > check-broken.log 2>&1; then
+            cat check-broken.log
+            echo "::error::--check не нашёл ошибку в копии демо без предмета 1"
+            exit 1
+          fi
+          cat check-broken.log
+          grep -q "data/database/enemies.json: поле «enemies\[0\].drops\[0\].item»: предмета 1 нет" check-broken.log
+          grep -q "data/maps/meadow.json: поле «events\[" check-broken.log
       - name: Редактор — загрузить → сохранить → те же файлы
         shell: bash
         run: |
@@ -130,6 +171,21 @@ jobs:
           grep -q 'Старт с карты "house", клетка (5, 6)' start.log
           grep -q 'Карта "house"' start.log
           grep -q "Снимок кадра сохранён" start.log
+      - name: Тестовый бой плеера (--test-battle, --test-party)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Как из окна «Тестовый бой» редактора: жук, партия Енот 5-го уровня и Енотёнок 4-го — сразу бой.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves-test \
+            --test-battle 3 --test-party 1:5,2:4 --steps 200 --screenshot test-battle-${{ matrix.preset }}.png 2>&1 | tee test-battle.log
+          grep -q "Тестовый бой: группа 3, партия 1:5, 2:4" test-battle.log
+          grep -q "Экран боя (вид спереди)" test-battle.log
+          grep -q "Снимок кадра сохранён" test-battle.log
+          if grep -q "\[vulkan\]" test-battle.log || grep -E "^(WARNING|ERROR): \[(ui|player|game|battle|formula)\]" test-battle.log; then
+            echo "::error::Ошибки в тестовом бою"
+            exit 1
+          fi
       - name: Диалог с выбором (автоматический ввод --press)
         shell: bash
         run: |
@@ -484,10 +540,16 @@ jobs:
             player.log
             editor-${{ matrix.preset }}.png
             editor.log
+            editor-db-${{ matrix.preset }}.png
+            editor-db.log
+            check.log
+            check-broken.log
             resave.log
             new-project.log
             new-game.log
             new-project-${{ matrix.preset }}.png
+            test-battle-${{ matrix.preset }}.png
+            test-battle.log
             start-${{ matrix.preset }}.png
             start.log
             dialog-${{ matrix.preset }}.png

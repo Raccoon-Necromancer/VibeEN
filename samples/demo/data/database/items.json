@@ -61,6 +61,20 @@
         }
       ],
       "animation": 3
+    },
+    {
+      "id": 5,
+      "name": "Соты",
+      "description": "Медовые соты от Пчеловода. Восстанавливают 60 HP.",
+      "icon": 17,
+      "price": 24,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "value": 60
+        }
+      ],
+      "animation": 3
     }
   ]
 }
