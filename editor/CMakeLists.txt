@@ -6,7 +6,7 @@
 
 rccfrg_add_module(editor_core
     LAYER 4
-    DEPENDS core data gameplay
+    DEPENDS core data gameplay script
     SOURCES
         src/core/command_list.cpp
         src/core/command_table.cpp
@@ -18,6 +18,7 @@ rccfrg_add_module(editor_core
         src/core/project.cpp
         src/core/references.cpp
         src/core/tile_ops.cpp
+        src/core/tileset_documents.cpp
     TESTS
         tests/database_editor_tests.cpp
         tests/editor_core_tests.cpp

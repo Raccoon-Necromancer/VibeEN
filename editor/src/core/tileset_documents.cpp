@@ -1,0 +1,181 @@
+#include <rccfrg/editor/tileset_documents.hpp>
+
+#include <rccfrg/data/json_writer.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+
+namespace rccfrg::editor {
+
+namespace {
+
+constexpr std::string_view kTileKeyOrder[] = {"passage", "blockedSides", "terrainTag", "animation"};
+constexpr data::Direction kSideOrder[] = {data::Direction::Up, data::Direction::Down, data::Direction::Left,
+                                          data::Direction::Right};
+
+// Объект свойств тайла (создаётся по месту — ключи тайлов по возрастанию номера).
+JsonDocument& tileObject(JsonDocument& tileset, int tile) {
+    JsonDocument& tiles = tileset["tiles"];
+    if (!tiles.is_object()) {
+        tiles = JsonDocument::object();
+    }
+    const std::string key = std::to_string(tile);
+    if (!tiles.contains(key)) {
+        JsonDocument rebuilt = JsonDocument::object();
+        bool inserted = false;
+        for (auto it = tiles.begin(); it != tiles.end(); ++it) {
+            if (!inserted && std::atoi(it.key().c_str()) > tile) {
+                rebuilt[key] = JsonDocument::object();
+                inserted = true;
+            }
+            rebuilt[it.key()] = *it;
+        }
+        if (!inserted) {
+            rebuilt[key] = JsonDocument::object();
+        }
+        tiles = std::move(rebuilt);
+    }
+    return tiles[key];
+}
+
+// Тайл без свойств убрать; пустой "tiles" — тоже.
+void cleanup(JsonDocument& tileset, int tile) {
+    if (!tileset.contains("tiles") || !tileset["tiles"].is_object()) {
+        return;
+    }
+    JsonDocument& tiles = tileset["tiles"];
+    const std::string key = std::to_string(tile);
+    if (tiles.contains(key) && tiles[key].is_object() && tiles[key].empty()) {
+        tiles.erase(key);
+    }
+    if (tiles.empty()) {
+        tileset.erase("tiles");
+    }
+}
+
+} // namespace
+
+int tilesetIndex(const JsonDocument& document, std::string_view id) {
+    const JsonDocument* list = fieldOf(document, "tilesets");
+    if (list == nullptr || !list->is_array()) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        if (stringOr((*list)[i], "id") == id) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+std::string uniqueTilesetId(const JsonDocument& document) {
+    for (int n = 2;; ++n) {
+        const std::string id = "tileset" + std::to_string(n);
+        if (tilesetIndex(document, id) < 0) {
+            return id;
+        }
+    }
+}
+
+JsonDocument newTileset(const std::string& id, const std::string& name, const JsonDocument* sample) {
+    JsonDocument tileset = JsonDocument::object();
+    tileset["id"] = id;
+    tileset["name"] = name;
+    tileset["image"] = sample != nullptr ? stringOr(*sample, "image") : std::string();
+    tileset["tileSize"] = sample != nullptr ? intOr(*sample, "tileSize", 48) : 48;
+    tileset["columns"] = sample != nullptr ? intOr(*sample, "columns", 8) : 8;
+    tileset["rows"] = sample != nullptr ? intOr(*sample, "rows", 8) : 8;
+    for (const char* key : {"margin", "spacing"}) {
+        if (sample != nullptr && sample->contains(key)) {
+            tileset[key] = (*sample)[key];
+        }
+    }
+    return tileset;
+}
+
+data::TileProps tileProps(const JsonDocument& tileset, int tile) {
+    data::TileProps props;
+    const JsonDocument* tiles = fieldOf(tileset, "tiles");
+    const JsonDocument* object = tiles != nullptr ? fieldOf(*tiles, std::to_string(tile)) : nullptr;
+    if (object == nullptr || !object->is_object()) {
+        return props;
+    }
+    const std::string passage = stringOr(*object, "passage", "passable");
+    props.passage = passage == "blocked" ? data::Passage::Blocked
+                    : passage == "above" ? data::Passage::Above
+                                         : data::Passage::Passable;
+    if (const JsonDocument* sides = fieldOf(*object, "blockedSides"); sides != nullptr && sides->is_array()) {
+        for (const JsonDocument& side : *sides) {
+            if (side.is_string()) {
+                if (const std::optional<data::Direction> direction = data::parseDirection(side.get<std::string>())) {
+                    props.blockedSides |= data::sideBit(*direction);
+                }
+            }
+        }
+    }
+    props.terrainTag = intOr(*object, "terrainTag", 0);
+    if (const JsonDocument* animation = fieldOf(*object, "animation"); animation != nullptr && animation->is_object()) {
+        props.animation.frames = intOr(*animation, "frames", 1);
+        props.animation.frameTime = intOr(*animation, "frameTime", 1);
+    }
+    return props;
+}
+
+void setTilePassage(JsonDocument& tileset, int tile, data::Passage passage) {
+    JsonDocument& object = tileObject(tileset, tile);
+    if (passage == data::Passage::Passable) {
+        object.erase("passage");
+    } else {
+        setOrdered(object, "passage", passage == data::Passage::Blocked ? "blocked" : "above", kTileKeyOrder);
+    }
+    cleanup(tileset, tile);
+}
+
+void setTileSide(JsonDocument& tileset, int tile, data::Direction side, bool blocked) {
+    data::SideMask mask = tileProps(tileset, tile).blockedSides;
+    mask = blocked ? static_cast<data::SideMask>(mask | data::sideBit(side))
+                   : static_cast<data::SideMask>(mask & ~data::sideBit(side));
+    JsonDocument& object = tileObject(tileset, tile);
+    if (mask == 0) {
+        object.erase("blockedSides");
+    } else {
+        JsonDocument sides = JsonDocument::array();
+        for (const data::Direction direction : kSideOrder) {
+            if ((mask & data::sideBit(direction)) != 0) {
+                sides.push_back(data::directionName(direction));
+            }
+        }
+        setOrdered(object, "blockedSides", std::move(sides), kTileKeyOrder);
+    }
+    cleanup(tileset, tile);
+}
+
+void setTileTerrain(JsonDocument& tileset, int tile, int tag) {
+    JsonDocument& object = tileObject(tileset, tile);
+    if (tag == 0) {
+        object.erase("terrainTag");
+    } else {
+        setOrdered(object, "terrainTag", tag, kTileKeyOrder);
+    }
+    cleanup(tileset, tile);
+}
+
+void setTileAnimation(JsonDocument& tileset, int tile, int frames, int frameTime) {
+    JsonDocument& object = tileObject(tileset, tile);
+    if (frames <= 1) {
+        object.erase("animation");
+    } else {
+        setOrdered(object, "animation",
+                   JsonDocument::object({{"frames", frames}, {"frameTime", std::max(1, frameTime)}}), kTileKeyOrder);
+    }
+    cleanup(tileset, tile);
+}
+
+std::string checkTilesets(const JsonDocument& document) {
+    const std::string text = data::writeJson(document, data::JsonStyle::Compact);
+    const data::LoadResult<data::TilesetDatabase> parsed = data::parseTilesets(
+        {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, kTilesetsPath);
+    return parsed.ok() ? std::string() : parsed.error;
+}
+
+} // namespace rccfrg::editor

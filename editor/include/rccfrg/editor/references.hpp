@@ -13,6 +13,7 @@
 #include <rccfrg/editor/history.hpp>
 
 #include <functional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,6 +76,11 @@ bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, c
 [[nodiscard]] std::vector<std::string> stringTablePaths(EditorProject& project);
 // Где используется ключ key (без "str:"): значения "str:key" и {t:key} в текстах.
 [[nodiscard]] std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key);
+// Ключ — термин интерфейса игры: движок берёт его из таблицы строк сам (ScreenScene::term и т.п. —
+// пространства battle., menu., options., save., shop., term., title., param.), в данных ссылок нет.
+[[nodiscard]] bool engineTermKey(std::string_view key);
+// Ключи "str:…", которые упоминают плагины JavaScript проекта (plugins/**/*.js).
+[[nodiscard]] std::set<std::string, std::less<>> pluginStringKeys(EditorProject& project);
 // Ключ строки: латинские буквы, цифры, «.», «-» и «_».
 [[nodiscard]] bool validStringKey(std::string_view key);
 // Переименовать ключ во всех таблицах строк и во всех ссылках. false — ключ не подходит или занят.

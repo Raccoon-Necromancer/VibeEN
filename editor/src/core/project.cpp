@@ -5,6 +5,8 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/data/tileset.hpp>
+#include <rccfrg/gameplay/formula.hpp>
+#include <rccfrg/script/expression_engine.hpp>
 
 #include <filesystem>
 #include <set>
@@ -27,17 +29,42 @@ std::string parentDir(const std::string& path) {
 
 data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::string& projectFile) {
     using Result = data::LoadResult<std::unique_ptr<EditorProject>>;
-    data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(projectFile);
-    if (!game) {
-        return Result::failure(std::move(game.error));
+    if (!core::fileExists(projectFile)) {
+        return Result::failure(projectFile + ": файла нет");
     }
     std::unique_ptr<EditorProject> project(new EditorProject());
     project->m_projectFile = projectFile;
     const std::size_t slash = projectFile.find_last_of("/\\");
     project->m_projectFileName = slash == std::string::npos ? projectFile : projectFile.substr(slash + 1);
-    project->m_game = std::move(*game.value);
+    project->m_game.paths = data::ProjectPaths::fromProjectFile(projectFile);
+    // Файл проекта — корень всего остального: без JSON в нём проект не открыть.
+    std::string error;
+    if (project->document(project->m_projectFileName, &error) == nullptr) {
+        return Result::failure(std::move(error));
+    }
+    project->refresh();
     RCCFRG_LOG_INFO("editor", "Проект открыт: %s", projectFile.c_str());
+    if (!project->m_issues.empty()) {
+        RCCFRG_LOG_INFO("editor", "Ошибок в данных: %zu (панель «Проверка»)", project->m_issues.size());
+    }
     return Result::success(std::move(project));
+}
+
+void EditorProject::refresh() {
+    // Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры.
+    const gameplay::FormulaCheck formulas = [](const data::Database& database) {
+        std::vector<std::string> keys;
+        for (const data::FormulaParam& param : database.system.battle.params) {
+            keys.push_back(param.key);
+        }
+        script::ExpressionEngine engine(std::move(keys));
+        return gameplay::compileDatabaseFormulas(engine, database, "data/database/skills.json");
+    };
+    gameplay::ProjectData data = gameplay::checkProject(m_projectFile, files(), formulas, &m_game);
+    m_game = std::move(data.game);
+    m_issues = std::move(data.issues);
+    m_checkedEdit = m_editCount;
+    ++m_checkCount;
 }
 
 EditorProject::File* EditorProject::load(std::string_view path, std::string* error) {
@@ -87,6 +114,7 @@ JsonDocument* EditorProject::edit(std::string_view path) {
     }
     file->dirty = true;
     file->revision = m_nextRevision++;
+    ++m_editCount;
     return &*file->document;
 }
 
@@ -102,6 +130,7 @@ void EditorProject::setDocument(std::string_view path, std::optional<JsonDocumen
     file->document = std::move(document);
     file->dirty = true;
     file->revision = m_nextRevision++;
+    ++m_editCount;
 }
 
 std::optional<JsonDocument> EditorProject::snapshot(std::string_view path) {
@@ -181,13 +210,7 @@ bool EditorProject::save(std::string& error) {
         file.dirty = false;
     }
     RCCFRG_LOG_INFO("editor", "Сохранено: файлов записано %d, удалено %d", written, removed);
-
-    data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(m_projectFile);
-    if (!game) {
-        error = "Файлы сохранены, но проект с ними не загружается:\n" + game.error;
-        return false;
-    }
-    m_game = std::move(*game.value);
+    refresh();
     return true;
 }
 
@@ -272,7 +295,7 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     if (!parsed) {
         return parsed;
     }
-    const data::TilesetDef* tileset = m_game.tilesets.find(parsed.value->tileset);
+    const data::TilesetDef* tileset = tilesets().find(parsed.value->tileset);
     if (tileset == nullptr) {
         return Result::failure(path + ": поле «tileset»: тайлсета \"" + parsed.value->tileset +
                                "\" нет в data/database/tilesets.json");
@@ -281,6 +304,25 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
         return Result::failure(path + ": " + tilesError);
     }
     return parsed;
+}
+
+const data::TilesetDatabase& EditorProject::tilesets() {
+    const std::string path = "data/database/tilesets.json";
+    const JsonDocument* document = this->document(path);
+    const std::uint64_t current = revision(path);
+    if (current != m_tilesetsRevision) {
+        if (m_tilesetsRevision == 0) {
+            m_tilesets = m_game.tilesets;
+        }
+        m_tilesetsRevision = current;
+        if (document != nullptr) {
+            const std::string text = data::writeJson(*document, data::JsonStyle::Compact);
+            if (data::LoadResult<data::TilesetDatabase> parsed = data::parseTilesets(bytesOf(text), path)) {
+                m_tilesets = std::move(*parsed.value);
+            }
+        }
+    }
+    return m_tilesets;
 }
 
 std::string EditorProject::stringsPath() const {

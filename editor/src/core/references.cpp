@@ -2,9 +2,12 @@
 
 #include <rccfrg/editor/command_table.hpp>
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/data/strings.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <type_traits>
@@ -596,6 +599,40 @@ std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key
         });
     }
     return uses;
+}
+
+bool engineTermKey(std::string_view key) {
+    constexpr std::string_view kSpaces[] = {"battle.", "menu.", "options.", "save.", "shop.", "term.", "title.", "param."};
+    return std::any_of(std::begin(kSpaces), std::end(kSpaces), [&](std::string_view space) { return key.starts_with(space); });
+}
+
+std::set<std::string, std::less<>> pluginStringKeys(EditorProject& project) {
+    std::set<std::string, std::less<>> keys;
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::path(project.paths().resolve("plugins"));
+    for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file() || it->path().extension() != ".js") {
+            continue;
+        }
+        const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(it->path().string());
+        if (!bytes) {
+            continue;
+        }
+        const std::string text(bytes->begin(), bytes->end());
+        for (std::size_t at = text.find(data::kStringKeyPrefix); at != std::string::npos;
+             at = text.find(data::kStringKeyPrefix, at + 1)) {
+            std::size_t end = at + data::kStringKeyPrefix.size();
+            while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) != 0 || text[end] == '.' ||
+                                         text[end] == '-' || text[end] == '_')) {
+                ++end;
+            }
+            if (end > at + data::kStringKeyPrefix.size()) {
+                keys.insert(text.substr(at + data::kStringKeyPrefix.size(), end - at - data::kStringKeyPrefix.size()));
+            }
+        }
+    }
+    return keys;
 }
 
 bool validStringKey(std::string_view key) {

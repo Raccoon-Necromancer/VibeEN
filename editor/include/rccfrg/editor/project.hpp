@@ -29,16 +29,29 @@ inline constexpr std::string_view kMapsDir = "data/maps/";
 
 class EditorProject {
 public:
-    // projectFile — путь к файлу *.rccfrg. Проект грузится целиком, как в игре (loadGameData):
-    // ошибка в данных — понятное сообщение, проект не открывается.
+    // projectFile — путь к файлу *.rccfrg. Проект открывается и с ошибками в данных (решение 4 плана
+    // M5c): каждый файл разбирается отдельно, разобравшееся используется, ошибки — issues(). Не
+    // открывается, только если файла проекта нет или в нём не JSON.
     [[nodiscard]] static data::LoadResult<std::unique_ptr<EditorProject>> open(const std::string& projectFile);
 
     [[nodiscard]] const std::string& projectFile() const noexcept { return m_projectFile; }
     // Путь файла проекта от корня ("game.rccfrg").
     [[nodiscard]] const std::string& projectFileName() const noexcept { return m_projectFileName; }
     [[nodiscard]] const data::ProjectPaths& paths() const noexcept { return m_game.paths; }
-    // Данные, загруженные при открытии (и после сохранения): тайлсеты, база данных, строки.
+    // Данные игры из документов (с несохранёнными правками) на момент последней проверки: тайлсеты,
+    // база данных, строки. Раздел с ошибкой — последний исправный (или пустой).
     [[nodiscard]] const gameplay::GameData& game() const noexcept { return m_game; }
+    // Ошибки проекта на момент последней проверки (решение 5 плана M5c): по одной на файл.
+    [[nodiscard]] const std::vector<gameplay::ProjectIssue>& issues() const noexcept { return m_issues; }
+    // Проверить проект заново по документам: данные игры и ошибки. Редактор вызывает её после правок
+    // (с задержкой), при сохранении и кнопкой.
+    void refresh();
+    // Сколько раз проект проверялся: данные игры (game()) сменились — карты разбираются заново.
+    [[nodiscard]] std::uint64_t checkCount() const noexcept { return m_checkCount; }
+    // Номер правки, по которому сделана последняя проверка (сравнивать с editCount()).
+    [[nodiscard]] std::uint64_t checkedEdit() const noexcept { return m_checkedEdit; }
+    // Число правок документов (edit, setDocument) — растёт только от правок, не от чтения файлов.
+    [[nodiscard]] std::uint64_t editCount() const noexcept { return m_editCount; }
 
     // Документ файла path (от корня). Нет в памяти — читается с диска. nullptr — файла нет или
     // в нём ошибка JSON (текст — в error).
@@ -64,8 +77,9 @@ public:
 
     [[nodiscard]] bool dirty() const;
     [[nodiscard]] std::vector<std::string> dirtyFiles() const;
-    // Записать изменённые файлы, удалить удалённые; затем перечитать данные игры. false — ошибка
-    // (текст в error), записанное до ошибки остаётся записанным.
+    // Записать изменённые файлы, удалить удалённые; затем проверить проект заново (ошибки в данных
+    // сохранению не мешают — они в issues()). false — файл не записался (текст в error), записанное
+    // до ошибки остаётся записанным.
     bool save(std::string& error);
     // Отметить изменёнными все файлы JSON проекта (проверка «загрузить → сохранить → те же файлы»).
     void markAllDirty();
@@ -76,6 +90,10 @@ public:
     [[nodiscard]] std::string mapPath(std::string_view mapId);
     // Разобрать карту движком (с базой данных — для имён переменных и ссылок) и проверить по тайлсету.
     [[nodiscard]] data::LoadResult<data::MapDef> parseMap(std::string_view mapId);
+
+    // Тайлсеты, какими они сейчас в редакторе: файл разбирается заново после каждой правки (карта
+    // сразу показывает новую проходимость); файл с ошибкой — последние разобранные.
+    [[nodiscard]] const data::TilesetDatabase& tilesets();
 
     // Путь таблицы строк языка проекта ("data/strings/ru.json").
     [[nodiscard]] std::string stringsPath() const;
@@ -100,6 +118,12 @@ private:
     std::string m_projectFile;
     std::string m_projectFileName;
     gameplay::GameData m_game;
+    std::vector<gameplay::ProjectIssue> m_issues;
+    data::TilesetDatabase m_tilesets;
+    std::uint64_t m_tilesetsRevision = 0;
+    std::uint64_t m_editCount = 0;
+    std::uint64_t m_checkedEdit = 0;
+    std::uint64_t m_checkCount = 0;
     std::map<std::string, File, std::less<>> m_files;
     std::uint64_t m_nextRevision = 1;
 };

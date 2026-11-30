@@ -3,6 +3,7 @@
 
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/references.hpp>
+#include <rccfrg/editor/tileset_documents.hpp>
 
 #include <rccfrg/gameplay/project_check.hpp>
 
@@ -211,4 +212,84 @@ TEST_CASE("ключ строки: места использования и пе�
     const std::string strings = readText(std::filesystem::path(project->paths().root()) / "data/strings/ru.json");
     CHECK(strings.find("\"npc.garden_lady\": \"Огородница\"") != std::string::npos);
     CHECK(strings.find("npc.gardener") == std::string::npos);
+}
+
+TEST_CASE("строки: термины движка и ключи плагинов используются кодом") {
+    auto project = openDemo("rccfrg-db-string-code");
+    CHECK(engineTermKey("battle.attack"));
+    CHECK(engineTermKey("menu.items"));
+    CHECK(!engineTermKey("npc.gardener"));
+    const auto plugin = pluginStringKeys(*project);
+    CHECK(plugin.contains("chatter.weather"));
+    CHECK(!plugin.contains("npc.gardener"));
+}
+
+TEST_CASE("тайлсет: свойства тайлов правятся, файл разбирается, лишнее не пишется") {
+    auto project = openDemo("rccfrg-db-tileset");
+    const JsonDocument* current = project->document(kTilesetsPath);
+    REQUIRE(current != nullptr);
+    const std::string before = data::writeJson(*current, data::JsonStyle::Compact);
+    JsonDocument document = *current;
+    const int index = tilesetIndex(document, "field");
+    REQUIRE(index == 0);
+    JsonDocument& tileset = document["tilesets"][0];
+
+    setTilePassage(tileset, 0, data::Passage::Blocked);
+    setTileSide(tileset, 1, data::Direction::Left, true);
+    setTileSide(tileset, 1, data::Direction::Up, true);
+    setTileTerrain(tileset, 2, 3);
+    setTileAnimation(tileset, 3, 2, 15);
+    CHECK(checkTilesets(document).empty());
+    CHECK(tileProps(tileset, 0).passage == data::Passage::Blocked);
+    CHECK(tileProps(tileset, 1).blockedSides == (data::sideBit(data::Direction::Left) | data::sideBit(data::Direction::Up)));
+    CHECK(tileProps(tileset, 2).terrainTag == 3);
+    CHECK(tileProps(tileset, 3).animation.frames == 2);
+    // Ключи тайлов — по возрастанию номера, стороны — в порядке up, down, left, right.
+    const std::string written = data::writeJson(document, data::JsonStyle::Compact);
+    CHECK(written.find("\"1\": { \"blockedSides\": [\"up\", \"left\"] }") != std::string::npos);
+    CHECK(written.find("\"0\": { \"passage\": \"blocked\" }") < written.find("\"4\": { \"terrainTag\": 2 }"));
+
+    // Вернуть как было — файл побайтно прежний (тайлы без свойств убираются).
+    setTilePassage(tileset, 0, data::Passage::Passable);
+    setTileSide(tileset, 1, data::Direction::Left, false);
+    setTileSide(tileset, 1, data::Direction::Up, false);
+    setTileTerrain(tileset, 2, 0);
+    setTileAnimation(tileset, 3, 1, 1);
+    CHECK(data::writeJson(document, data::JsonStyle::Compact) == before);
+
+    // Новый тайлсет по образцу.
+    const std::string id = uniqueTilesetId(document);
+    CHECK(id == "tileset2");
+    document["tilesets"].push_back(newTileset(id, "Второй", &document["tilesets"][0]));
+    CHECK(checkTilesets(document).empty());
+}
+
+TEST_CASE("проект с ошибками открывается: ошибки по файлам, правка их убирает") {
+    const std::filesystem::path dir = copyDemo("rccfrg-db-broken");
+    {
+        std::ofstream broken(dir / "data/database/classes.json", std::ios::binary | std::ios::trunc);
+        broken << "{ \"format\": \"rccfrg.classes\", ";
+    }
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE_MESSAGE(opened.ok(), opened.error);
+    EditorProject& project = **opened.value;
+    REQUIRE(!project.issues().empty());
+    CHECK(project.issues().front().file == "data/database/classes.json");
+    // Остальное загружено: персонажи, карты, общие события.
+    CHECK(!project.game().database.actors.empty());
+    CHECK(!project.game().maps.maps.empty());
+    // Документа нет (не JSON) — заменить содержимое: ошибки уходят после проверки.
+    CHECK(project.document("data/database/classes.json") == nullptr);
+    const std::filesystem::path demoClasses = std::filesystem::path(RCCFRG_DEMO_DIR) / "data/database/classes.json";
+    std::string error;
+    const std::string text = readText(demoClasses);
+    project.setDocument("data/database/classes.json",
+                        data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error));
+    CHECK(project.editCount() != project.checkedEdit());
+    project.refresh();
+    CHECK(project.issues().empty());
+    CHECK(!project.game().database.classes.empty());
+
+    // Файла проекта нет — не открывается.
+    CHECK(!EditorProject::open((dir / "nothing.rccfrg").string()).ok());
 }
