@@ -326,8 +326,10 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
             const float previewCell = std::clamp(std::floor(available / static_cast<float>(kPreviewWidth)), 16.0f,
                                                  std::floor(static_cast<float>(geometry.tileSize) * 0.75f));
             const ImVec2 at = ImGui::GetCursorScreenPos();
-            ImGui::Dummy(ImVec2(previewCell * kPreviewWidth, previewCell * kPreviewHeight));
-            drawList.AddRectFilled(at, ImVec2(at.x + previewCell * kPreviewWidth, at.y + previewCell * kPreviewHeight),
+            const ImVec2 previewSize(previewCell * static_cast<float>(kPreviewWidth),
+                                     previewCell * static_cast<float>(kPreviewHeight));
+            ImGui::Dummy(previewSize);
+            drawList.AddRectFilled(at, ImVec2(at.x + previewSize.x, at.y + previewSize.y),
                                    IM_COL32(40, 44, 40, 255));
             // Подложка — тайл 0 тайлсета (обычно трава): набор лежит на ней, как на карте.
             for (int y = 0; y < kPreviewHeight; ++y) {
