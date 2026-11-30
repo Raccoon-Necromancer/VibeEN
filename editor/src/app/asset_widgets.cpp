@@ -191,7 +191,8 @@ bool EditorApp::fileCombo(const char* label, const char* folder, std::string& fi
     return audioCombo(label, folder, file, true);
 }
 
-bool EditorApp::imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone) {
+bool EditorApp::imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone,
+                           bool preview) {
     bool changed = false;
     ImGui::PushID(label);
     ImGui::BeginGroup();
@@ -242,7 +243,7 @@ bool EditorApp::imageCombo(const char* label, const std::string& folder, std::st
         ImGui::TextUnformatted(label);
     }
     // Превью выбранной картинки.
-    if (!file.empty()) {
+    if (preview && !file.empty()) {
         if (const data::LoadResult<render::Texture> texture = m_resources->texture(file); texture) {
             ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))),
                          fitSize(*texture.value, ImGui::GetFontSize() * 6.0f));

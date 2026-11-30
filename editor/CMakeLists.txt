@@ -35,6 +35,7 @@ endif()
 add_executable(rccfrg_editor
     src/app/asset_widgets.cpp
     src/app/autotile_panel.cpp
+    src/app/battle_fields.cpp
     src/app/check_panel.cpp
     src/app/command_editor.cpp
     src/app/command_forms.cpp

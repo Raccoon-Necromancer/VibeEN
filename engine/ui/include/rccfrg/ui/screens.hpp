@@ -76,6 +76,16 @@ struct ScreenEnv {
 [[nodiscard]] std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
                                                               std::function<void(gameplay::BattleOutcome)> onFinish,
                                                               std::string mapBackground = {});
+// Раскладка экрана боя (вид спереди) — её же показывают предпросмотры редактора (форма врага, M6a).
+// Поле боя (где стоят враги) на экране width × height лп при партии в partyRows строк: между журналом
+// сверху и полосой команд над партией.
+[[nodiscard]] render::RectF battleFieldRect(float width, float height, int partyRows);
+// Изображение врага imageWidth × imageHeight в поле field: середина — по доле x ширины поля, низ — по
+// доле y его высоты (как в troops.json); размер — от высоты экрана screenHeight (картинки нарисованы
+// под 720 лп), но не выше поля.
+[[nodiscard]] render::RectF battleEnemyRect(const render::RectF& field, float screenHeight, double x, double y,
+                                            int imageWidth, int imageHeight);
+
 // Окно «Поражение» вне боя (вся партия «Без сил» на карте): последнее сохранение или титул.
 [[nodiscard]] std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env);
 // Титул: фон и музыка из проекта (titleScreen), название игры, Новая игра, Продолжить (самое

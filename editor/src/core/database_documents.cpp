@@ -206,7 +206,7 @@ constexpr DbField kEnemyFields[] = {
     field("id", K::Id, "id"),
     field("name", K::Text, "name"),
     optional("image", K::EnemyImage, "enemyImage"),
-    number("level", "level", 1, data::kMaxLevel, 1),
+    number("level", "enemyLevel", 1, data::kMaxLevel, 1),
     field("params", K::EnemyParams, "enemyParams"),
     number("exp", "enemyExp", 0, 999'999, 0),
     number("gold", "enemyGold", 0, data::kMaxGold, 0),

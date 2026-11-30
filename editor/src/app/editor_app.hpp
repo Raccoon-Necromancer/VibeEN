@@ -16,6 +16,7 @@
 #include <rccfrg/editor/command_table.hpp>
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/event_documents.hpp>
+#include <rccfrg/editor/formula_check.hpp>
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
@@ -318,7 +319,9 @@ private:
     bool takeAddedAsset(unsigned int widget, std::string& file);
     void playAudio(const std::string& file, bool music);
     bool audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
-    bool imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
+    // preview — картинка под списком (форма врага показывает свою — на фоне боя).
+    bool imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone,
+                    bool preview = true);
     [[nodiscard]] const std::vector<std::string>& sheetNames();
     void drawSheetFrame(const std::string& sheet, data::Direction direction, float side);
     bool sheetCombo(const char* label, std::string& sheet, bool allowNone);
@@ -370,6 +373,40 @@ private:
     bool drawIdNameList(JsonDocument& object, const std::string& key, std::span<const std::string_view> order,
                         bool elements);
     bool drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    // Имена в формулах (key → подпись) по таблице "battle.params" из документа system.json.
+    [[nodiscard]] std::vector<FormulaWord> formulaWords();
+
+    // --- формы боя: навыки, состояния, враги (battle_fields.cpp, M6a)
+    bool drawDamage(JsonDocument& skill, const std::string& key, std::span<const std::string_view> order);
+    // Поле формулы: правка — по окончании ввода; live — текст, пока его правят (для проверки на лету).
+    bool formulaField(const char* label, const std::string& current, std::string& result, std::string& live);
+    void drawFormulaError(const std::string& formula, const script::ExpressionError& error);
+    // Боец «Проверки»: персонаж с уровнем или враг; true — выбор сменился.
+    bool fighterPicker(const char* id, const char* label, bool& enemy, int& recordId, int& level);
+    [[nodiscard]] std::optional<Fighter> checkFighter(bool enemy, int recordId, int level,
+                                                      const std::map<std::string, int>& edits);
+    void drawFormulaCheck(const data::SkillDamage& damage, const DamageEstimate& estimate,
+                          const std::optional<Fighter>& user, const std::optional<Fighter>& target);
+    [[nodiscard]] script::ExpressionEngine& formulaEngine();
+    bool drawSkillAnimation(const char* label, JsonDocument& object, const std::string& key,
+                            std::span<const std::string_view> order);
+    bool drawStateTurns(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawSlip(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawEnemyImage(const char* label, JsonDocument& object, const std::string& key,
+                        std::span<const std::string_view> order);
+    // Враг на фоне боя (system.json "battle.background") в кадре 1280×720 — тем же размером, что в бою.
+    void drawBattlePreview(const std::string& image);
+    bool drawEnemyParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawDrops(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawEnemyActions(JsonDocument& enemy, const std::string& key, std::span<const std::string_view> order);
+    // Условия действия врага — во всплывающей форме; true — изменились.
+    bool drawActionCondition(JsonDocument& action);
+    // «ход 2 + 3n, HP ≤ 50 %» — сводка условий действия врага.
+    [[nodiscard]] std::string actionConditionSummary(const JsonDocument& condition);
+    // Подпись параметра: из строк проекта ("param.attack"), иначе — термин редактора.
+    [[nodiscard]] std::string paramName(std::string_view key);
+    // Кнопка «Тестовый бой» формы врага: с первой группой, где он есть.
+    void drawEnemyTestBattle(int enemyId);
 
     // --- тайлсеты (tileset_panel.cpp)
     void drawTilesetList();
@@ -535,6 +572,23 @@ private:
     std::map<std::string, std::size_t> m_nameUses;
     std::uint64_t m_nameUsesRevision = 0;
     int m_paramCurve = 2;
+    // Формы боя (M6a): «Проверка» формулы урона и положение боя для шансов действий врага.
+    struct FormulaCheckState {
+        bool userEnemy = false;
+        int userId = 0;    // 0 — первый из начальной партии
+        int userLevel = 0; // 0 — начальный уровень персонажа
+        bool targetEnemy = true;
+        int targetId = 0;  // 0 — первый враг (или персонаж)
+        int targetLevel = 0;
+        std::map<std::string, int> userEdits;   // числа бойцов, поправленные руками: ключ формулы → значение
+        std::map<std::string, int> targetEdits;
+    } m_formulaCheck;
+    std::unique_ptr<script::ExpressionEngine> m_formulaEngine;
+    std::vector<std::string> m_formulaEngineKeys;
+    std::set<std::string> m_formulaSeen; // сколько разных формул скомпилировано (движок пересоздаётся)
+    std::string m_formulaLive;
+    std::map<std::string, std::pair<std::uint64_t, std::optional<Fighter>>> m_fighterCache; // по checkCount()
+    EnemySituation m_enemySituation;
     // Ресурсы
     struct AssetRequest {
         unsigned int widget = 0;

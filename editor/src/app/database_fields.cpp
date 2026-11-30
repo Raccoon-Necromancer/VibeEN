@@ -4,6 +4,7 @@
 // в формулах (с примером формулы — решение 1б плана M5d).
 // Все виджеты правят рабочую копию объекта (object) и возвращают true, если она изменилась.
 
+#include "db_widgets.hpp"
 #include "editor_app.hpp"
 #include "terms.hpp"
 
@@ -31,6 +32,17 @@ constexpr const char* kTraitTypes[] = {"param-rate", "element-rate", "attack-ele
                                        "hit",        "evasion",      "critical",       "initiative", "target-rate"};
 constexpr const char* kFormulaStats[] = {"maxHp",   "maxMp", "attack", "defense", "magicAttack", "magicDefense",
                                          "agility", "luck",  "hp",     "mp",      "level"};
+
+// Вид слота: поле "kind" или по ID слота (data::defaultSlotKind).
+data::ItemKind slotKindOf(const JsonDocument& slot) {
+    const std::string kind = stringOr(slot, "kind");
+    if (const std::optional<data::ItemKind> parsed = data::itemKindByKey(kind); parsed && data::isEquipment(*parsed)) {
+        return *parsed;
+    }
+    return data::defaultSlotKind(stringOr(slot, "id"));
+}
+
+} // namespace
 
 // Число в JSON: целое, если без дробной части (файлы остаются как написанные руками: 18, а не 18.0).
 JsonDocument numberValue(double value) {
@@ -84,16 +96,21 @@ void hintText(const char* text) {
     ImGui::PopStyleColor();
 }
 
-// Вид слота: поле "kind" или по ID слота (data::defaultSlotKind).
-data::ItemKind slotKindOf(const JsonDocument& slot) {
-    const std::string kind = stringOr(slot, "kind");
-    if (const std::optional<data::ItemKind> parsed = data::itemKindByKey(kind); parsed && data::isEquipment(*parsed)) {
-        return *parsed;
-    }
-    return data::defaultSlotKind(stringOr(slot, "id"));
+bool hasTerm(const char* key) {
+    return std::string_view(tr(key)) != key;
 }
 
-} // namespace
+void helpMarker(const char* text) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
 
 // Целое поле объекта: применяется по окончании ввода (Enter, уход фокуса, кнопки ±).
 bool EditorApp::intInput(const char* label, JsonDocument& object, std::string_view key, int min, int max,
@@ -320,6 +337,36 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         ImGui::SeparatorText(label);
         changed = drawFormulaParams(object, key, order);
         break;
+    case DbFieldKind::Damage:
+        ImGui::SeparatorText(label);
+        changed = drawDamage(object, key, order);
+        break;
+    case DbFieldKind::SkillAnimation:
+        changed = drawSkillAnimation(label, object, key, order);
+        break;
+    case DbFieldKind::StateTurns:
+        ImGui::SeparatorText(label);
+        changed = drawStateTurns(object, key, order);
+        break;
+    case DbFieldKind::Slip:
+        ImGui::SeparatorText(label);
+        changed = drawSlip(object, key, order);
+        break;
+    case DbFieldKind::EnemyImage:
+        changed = drawEnemyImage(label, object, key, order);
+        break;
+    case DbFieldKind::EnemyParams:
+        ImGui::SeparatorText(label);
+        changed = drawEnemyParams(object, key, order);
+        break;
+    case DbFieldKind::Drops:
+        ImGui::SeparatorText(label);
+        changed = drawDrops(object, key, order);
+        break;
+    case DbFieldKind::EnemyActions:
+        ImGui::SeparatorText(label);
+        changed = drawEnemyActions(object, key, order);
+        break;
     case DbFieldKind::Object: {
         ImGui::SeparatorText(label);
         JsonDocument child = object.value(key, JsonDocument::object());
@@ -343,6 +390,13 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     }
     if (focused) {
         ImGui::PopStyleColor();
+    }
+    // Подсказка к простому полю (термин "dbhint.<label>"): что значат числа и подстановки в тексте.
+    const std::string hintKey = "dbhint." + std::string(field.label);
+    if (hasTerm(hintKey.c_str()) &&
+        (field.kind == DbFieldKind::Text || field.kind == DbFieldKind::Multiline || field.kind == DbFieldKind::Int ||
+         field.kind == DbFieldKind::Bool || field.kind == DbFieldKind::Choice || field.kind == DbFieldKind::Ref)) {
+        helpMarker(tr(hintKey.c_str()));
     }
     return changed;
 }

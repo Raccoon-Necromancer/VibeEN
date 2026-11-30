@@ -355,6 +355,10 @@ void EditorApp::drawRecordForm(DbSection section) {
         ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ImGui::GetFontSize() * 5.0f);
         ImGui::Checkbox("JSON", &m_dbShowJson);
     }
+    if (section == DbSection::Enemies) {
+        // Враг в бою — сразу из формы (решение 3 плана M6a).
+        drawEnemyTestBattle(m_dbRecord);
+    }
     drawObjectIssues(path, enginePath(pointer));
     ImGui::Separator();
 

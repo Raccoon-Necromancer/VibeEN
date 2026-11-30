@@ -60,6 +60,11 @@ constexpr float kCommandBar = 50.0f; // высота полосы команд
 const render::Color kBand{0.04f, 0.05f, 0.1f, 0.7f};
 constexpr float kReferenceHeight = 720.0f; // изображения врагов нарисованы под эту высоту экрана
 
+// Высота полосы партии в rows строк.
+float partyBandHeight(int rows) {
+    return kPartyRow * static_cast<float>(std::max(1, rows)) + kBandPad * 2.0f;
+}
+
 enum class Command { Attack, Skill, Item, Guard, Escape, Count };
 
 enum class Mode {
@@ -899,7 +904,7 @@ private:
         const float cellWidth = (width - kBandPad * 2.0f - kPartyColumnGap) / static_cast<float>(kPartyColumns);
         m_partyColumns = members > 1 && cellWidth >= kPartyCellMin ? kPartyColumns : 1;
         const int rows = (members + m_partyColumns - 1) / m_partyColumns;
-        const float partyHeight = kPartyRow * static_cast<float>(rows) + kBandPad * 2.0f;
+        const float partyHeight = partyBandHeight(rows);
         m_partyRect = {kMargin, screen.height() - kMargin - partyHeight, width, partyHeight};
         const float commandTop = m_partyRect.y - kGap / 2.0f - kCommandBar;
         const int command = m_commands.index();
@@ -909,7 +914,7 @@ private:
         m_commands.setIndex(std::max(0, command));
         // Поле боя — между журналом и полосой команд (её место держится, чтобы враги не прыгали).
         const float fieldTop = m_logRect.y + m_logRect.height + kGap;
-        m_field = {0.0f, fieldTop, screen.width(), std::max(40.0f, commandTop - kGap / 2.0f - fieldTop)};
+        m_field = battleFieldRect(screen.width(), screen.height(), rows);
 
         // Списки навыков и предметов — снизу, над полосой партии (вместо полосы команд), высотой по
         // числу пунктов: враги остаются видны. Длинный список листается.
@@ -936,18 +941,9 @@ private:
             const data::TroopMember member = troop != nullptr && i < troop->members.size() ? troop->members[i]
                                                                                           : data::TroopMember{};
             const render::Texture* image = enemyImage(screen, enemy);
-            float w = 120.0f;
-            float h = 100.0f;
-            if (image != nullptr && image->width > 0 && image->height > 0) {
-                const float scale = std::min(screen.height() / kReferenceHeight,
-                                             m_field.height * 0.95f / static_cast<float>(image->height));
-                w = static_cast<float>(image->width) * scale;
-                h = static_cast<float>(image->height) * scale;
-            }
-            const float cx = m_field.x + m_field.width * static_cast<float>(member.x);
-            const float by = m_field.y + m_field.height * static_cast<float>(member.y);
-            m_enemyRects[i] = {std::round(cx - w / 2.0f), std::round(std::max(m_field.y, by - h)), std::round(w),
-                               std::round(h)};
+            m_enemyRects[i] = image != nullptr ? battleEnemyRect(m_field, screen.height(), member.x, member.y,
+                                                                 image->width, image->height)
+                                               : battleEnemyRect(m_field, screen.height(), member.x, member.y, 0, 0);
         }
     }
 
@@ -1477,6 +1473,31 @@ protected:
 
 } // namespace
 } // namespace detail
+
+render::RectF battleFieldRect(float width, float height, int partyRows) {
+    using namespace detail;
+    // Как BattleScene::layout: журнал сверху, полоса партии снизу, над ней — полоса команд.
+    const float logBottom = kMargin + kLogRow * static_cast<float>(kLogLines) + kBandPad * 2.0f;
+    const float partyTop = height - kMargin - partyBandHeight(partyRows);
+    const float commandTop = partyTop - kGap / 2.0f - kCommandBar;
+    const float fieldTop = logBottom + kGap;
+    return {0.0f, fieldTop, width, std::max(40.0f, commandTop - kGap / 2.0f - fieldTop)};
+}
+
+render::RectF battleEnemyRect(const render::RectF& field, float screenHeight, double x, double y, int imageWidth,
+                              int imageHeight) {
+    using namespace detail;
+    float w = 120.0f; // без изображения — место под рамку
+    float h = 100.0f;
+    if (imageWidth > 0 && imageHeight > 0) {
+        const float scale = std::min(screenHeight / kReferenceHeight, field.height * 0.95f / static_cast<float>(imageHeight));
+        w = static_cast<float>(imageWidth) * scale;
+        h = static_cast<float>(imageHeight) * scale;
+    }
+    const float cx = field.x + field.width * static_cast<float>(x);
+    const float by = field.y + field.height * static_cast<float>(y);
+    return {std::round(cx - w / 2.0f), std::round(std::max(field.y, by - h)), std::round(w), std::round(h)};
+}
 
 std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env) {
     return std::make_unique<detail::GameOverScene>(env);

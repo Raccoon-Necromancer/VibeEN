@@ -208,6 +208,12 @@ int EditorApp::run() {
             ++m_frameCount;
             if (lastFrame) {
                 m_running = false;
+                // Автоматический прогон (--frames) ничего не правит: если в истории появилась правка,
+                // какая-то форма меняет запись при показе (CI ловит это предупреждение).
+                if (m_history.canUndo()) {
+                    RCCFRG_LOG_WARN("editor", "Проект изменён без правок пользователя: «%s»",
+                                    m_history.undoLabel().c_str());
+                }
             }
         } else {
             SDL_Delay(16);
