@@ -14,7 +14,6 @@ namespace {
 constexpr std::string_view kMemberOrder[] = {"enemy", "x", "y"};
 constexpr std::string_view kCellOrder[] = {"cell", "x", "y", "scale", "opacity"};
 constexpr std::string_view kEventOrder[] = {"frame", "type", "file", "volume", "pitch", "color", "steps", "power"};
-constexpr double kDefaultY = 0.85;
 
 JsonDocument* mutableField(JsonDocument& object, std::string_view key) {
     if (!object.is_object()) {
