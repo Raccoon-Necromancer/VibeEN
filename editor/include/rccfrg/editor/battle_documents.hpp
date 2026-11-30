@@ -9,7 +9,11 @@
 
 #include <rccfrg/editor/json_utils.hpp>
 
+#include <rccfrg/data/animation.hpp>
+
 #include <cstddef>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -54,5 +58,10 @@ void insertAnimationFrame(JsonDocument& animation, std::size_t at, JsonDocument 
 bool removeAnimationFrame(JsonDocument& animation, std::size_t at);
 // Перенести кадр from на место to; события и удар идут за своими кадрами.
 bool moveAnimationFrame(JsonDocument& animation, std::size_t from, std::size_t to);
+// Запись анимации (рабочая копия формы), разобранная движком — для предпросмотра; nullopt — не
+// разбирается (текст — в error).
+[[nodiscard]] std::optional<data::AnimationDef> parseAnimationRecord(const JsonDocument& record, std::string& error);
+// Цвет вспышки "#rrggbbaa" (прозрачность 255 — "#rrggbb").
+[[nodiscard]] std::string colorText(data::Rgba8 color);
 
 } // namespace rccfrg::editor

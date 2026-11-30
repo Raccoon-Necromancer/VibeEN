@@ -117,7 +117,7 @@ bool EditorApp::takeAddedAsset(unsigned int widget, std::string& file) {
     return true;
 }
 
-void EditorApp::playAudio(const std::string& file, bool music) {
+void EditorApp::playAudio(const std::string& file, bool music, float volume, float pitch) {
     if (file.empty()) {
         return;
     }
@@ -132,7 +132,7 @@ void EditorApp::playAudio(const std::string& file, bool music) {
             m_audio->playMusic(path, 1.0f, 0.2f);
         }
     } else {
-        m_audio->playSound(path);
+        m_audio->playSound(path, volume, pitch);
     }
 }
 

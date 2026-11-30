@@ -1,6 +1,9 @@
 #include <rccfrg/editor/battle_documents.hpp>
 
+#include <rccfrg/data/json_writer.hpp>
+
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <functional>
 
@@ -351,6 +354,32 @@ bool moveAnimationFrame(JsonDocument& animation, std::size_t from, std::size_t t
         return f;
     });
     return true;
+}
+
+std::optional<data::AnimationDef> parseAnimationRecord(const JsonDocument& record, std::string& error) {
+    JsonDocument document = JsonDocument::object();
+    document["format"] = "rccfrg.animations";
+    document["version"] = 1;
+    document["animations"] = JsonDocument::array({record});
+    const std::string text = data::writeJson(document, data::JsonStyle::Compact);
+    data::LoadResult<std::vector<data::AnimationDef>> result =
+        data::parseAnimations({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, "animations.json");
+    if (!result.ok() || result.value->empty()) {
+        error = result.ok() ? std::string("нет записи") : result.error;
+        return std::nullopt;
+    }
+    error.clear();
+    return std::move(result.value->front());
+}
+
+std::string colorText(data::Rgba8 color) {
+    char text[16];
+    if (color.a == 255) {
+        std::snprintf(text, sizeof text, "#%02x%02x%02x", color.r, color.g, color.b);
+    } else {
+        std::snprintf(text, sizeof text, "#%02x%02x%02x%02x", color.r, color.g, color.b, color.a);
+    }
+    return text;
 }
 
 } // namespace rccfrg::editor

@@ -10,6 +10,7 @@
 #include "playtest.hpp"
 #include "settings.hpp"
 
+#include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/editor/command_list.hpp>
@@ -317,7 +318,7 @@ private:
     void requestAddAsset(unsigned int widget, const std::string& folder, bool audio);
     void addAsset(const std::string& source);
     bool takeAddedAsset(unsigned int widget, std::string& file);
-    void playAudio(const std::string& file, bool music);
+    void playAudio(const std::string& file, bool music, float volume = 1.0f, float pitch = 1.0f);
     bool audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
     // preview — картинка под списком (форма врага показывает свою — на фоне боя).
     bool imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone,
@@ -426,6 +427,11 @@ private:
     // --- анимации (animation_panel.cpp, M6b)
     bool drawCellSize(const char* label, JsonDocument& animation, std::span<const std::string_view> order);
     bool drawAnimationFrames(JsonDocument& animation, std::span<const std::string_view> order);
+    // Предпросмотр: кадр 1280×720 с целью и ячейками; true — ячейку перетащили (сдвиг записан в кадр).
+    bool drawAnimationPreview(JsonDocument& animation);
+    // Перейти к шагу step без звука (проигрыватель — с начала); один шаг — со звуком или без.
+    void animationSeek(int step);
+    void animationTick(bool sound);
 
     // --- тайлсеты (tileset_panel.cpp)
     void drawTilesetList();
@@ -623,6 +629,33 @@ private:
         double x = 0.0;     // место под мышью (доли поля)
         double y = 0.0;
     } m_troopDrag;
+    // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
+    struct AnimationPreview {
+        int animation = 0; // ID записи, к которой относится состояние
+        int frame = 0;     // выбранный кадр
+        int cell = 0;      // выбранная ячейка кадра
+        bool playing = false;
+        bool loop = false;
+        int step = 0;      // шагов проиграно
+        double clock = 0.0;
+        bool targetEnemy = true;
+        int enemy = 0;     // враг-цель; 0 — первый враг БД
+        bool dragging = false; // ячейку тянут мышью в предпросмотре
+        int dragCell = -1;
+        float grabX = 0.0f;
+        float grabY = 0.0f;
+        int dragX = 0;     // сдвиг ячейки под мышью (пиксели листа)
+        int dragY = 0;
+        std::string json;  // рабочая копия, по которой разобрано def
+        std::string parseError;
+        std::optional<data::AnimationDef> def;
+        anim::EffectPlayer player;
+        anim::Flash targetFlash;
+        anim::Flash screenFlash;
+        anim::Shake shake;
+        int blink = 0;     // мигание врага от вспышки цели (как в бою)
+        int hitAge = -1;   // шагов после кадра удара (-1 — ещё не было)
+    } m_animPreview;
     // Ресурсы
     struct AssetRequest {
         unsigned int widget = 0;
