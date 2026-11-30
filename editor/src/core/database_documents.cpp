@@ -13,7 +13,6 @@ using K = DbFieldKind;
 using S = DbSection;
 
 constexpr int kMaxPrice = 9'999'999;
-constexpr int kMaxParam = 999'999;
 
 constexpr DbField field(std::string_view key, DbFieldKind kind, std::string_view label) {
     return {key, kind, label, 0, 0, 0, {}, S::Actors, {}, false, {}, {}};
