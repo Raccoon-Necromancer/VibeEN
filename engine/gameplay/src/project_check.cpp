@@ -117,11 +117,12 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
     // (в них имена переключателей и ссылки на персонажей, предметы и состояния).
     data::Database& db = game.database;
     db.system.battle.params = data::defaultFormulaParams(); // system.json может не быть
-    const data::DatabaseSources sources{"data/database/actors.json", "data/database/classes.json",
-                                        "data/database/items.json",  "data/database/equipment.json",
-                                        "data/database/system.json", "data/database/skills.json",
-                                        "data/database/enemies.json", "data/database/troops.json",
-                                        "data/database/states.json", "data/database/animations.json"};
+    data::DatabaseSources sources;
+    for (std::string* source : {&sources.actors, &sources.classes, &sources.items, &sources.weapons, &sources.armors,
+                                &sources.accessories, &sources.sets, &sources.system, &sources.skills,
+                                &sources.enemies, &sources.troops, &sources.states, &sources.animations}) {
+        *source = "data/database/" + *source;
+    }
     const auto withDatabase = [&db](auto parse) {
         return [&db, parse](std::span<const std::uint8_t> bytes, std::string_view sourceName) {
             return parse(bytes, sourceName, &db);
@@ -136,8 +137,20 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
                               dbMember(previous, &data::Database::actors), false);
     databaseParsed &= section(files, issues, sources.items, data::parseItems, db.items,
                               dbMember(previous, &data::Database::items), false);
-    databaseParsed &= section(files, issues, sources.equipment, data::parseEquipment, db.equipment,
-                              dbMember(previous, &data::Database::equipment), false);
+    databaseParsed &= section(files, issues, sources.weapons, data::parseWeapons, db.weapons,
+                              dbMember(previous, &data::Database::weapons), false);
+    databaseParsed &= section(files, issues, sources.armors, data::parseArmors, db.armors,
+                              dbMember(previous, &data::Database::armors), false);
+    databaseParsed &= section(files, issues, sources.accessories, data::parseAccessories, db.accessories,
+                              dbMember(previous, &data::Database::accessories), false);
+    databaseParsed &= section(files, issues, sources.sets, data::parseSets, db.sets,
+                              dbMember(previous, &data::Database::sets), false);
+    // Снаряжение до M5d — один файл: его разделили на три вида (решение 2 плана M5d).
+    if (files("data/database/equipment.json")) {
+        issues.add("data/database/equipment.json",
+                   "data/database/equipment.json: снаряжение разделено на weapons.json, armors.json и accessories.json "
+                   "(свои ID у каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\")");
+    }
     databaseParsed &= section(files, issues, sources.skills, data::parseSkills, db.skills,
                               dbMember(previous, &data::Database::skills), false);
     databaseParsed &= section(files, issues, sources.states, data::parseStates, db.states,

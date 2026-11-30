@@ -9,23 +9,28 @@
   "equipSlots": [
     {
       "id": "weapon",
-      "name": "str:slot.weapon"
+      "name": "str:slot.weapon",
+      "kind": "weapon"
     },
     {
       "id": "shield",
-      "name": "str:slot.shield"
+      "name": "str:slot.shield",
+      "kind": "armor"
     },
     {
       "id": "head",
-      "name": "str:slot.head"
+      "name": "str:slot.head",
+      "kind": "armor"
     },
     {
       "id": "body",
-      "name": "str:slot.body"
+      "name": "str:slot.body",
+      "kind": "armor"
     },
     {
       "id": "accessory",
-      "name": "str:slot.accessory"
+      "name": "str:slot.accessory",
+      "kind": "accessory"
     }
   ],
   "sounds": {

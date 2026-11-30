@@ -675,8 +675,8 @@ Database partyDatabase() {
     db.actors[1].id = 2;
     db.items.resize(1);
     db.items[0].id = 3;
-    db.equipment.resize(1);
-    db.equipment[0].id = 1;
+    db.weapons.resize(1);
+    db.weapons[0].id = 1;
     db.names.variables = {{1, "garden_answer"}};
     db.names.switches = {{4, "clock"}};
     return db;
@@ -688,13 +688,13 @@ TEST_CASE("Команды партии, инвентаря и золота") {
     const Database db = partyDatabase();
     const auto result = parseMap(bytes(mapWithPage(R"({
       "directionFix": false,
-      "conditions": { "item": 3, "equipment": { "id": 1, "count": 2, "includeEquipped": false },
+      "conditions": { "item": 3, "weapon": { "id": 1, "count": 2, "includeEquipped": false },
                       "gold": { "op": "<", "value": 50 }, "actor": { "id": 2, "inParty": false } },
       "commands": [
         { "cmd": "change-gold", "amount": 25 },
         { "cmd": "change-gold", "op": "-", "amount": 5 },
         { "cmd": "change-items", "item": 3, "amount": 2 },
-        { "cmd": "change-items", "equipment": 1, "op": "-" },
+        { "cmd": "change-items", "weapon": 1, "op": "-" },
         { "cmd": "change-party", "actor": 2 },
         { "cmd": "change-party", "actor": 1, "op": "remove", "initialize": true },
         { "cmd": "change-exp", "actor": "party", "amount": 30 },
@@ -710,13 +710,14 @@ TEST_CASE("Команды партии, инвентаря и золота") {
     const EventPage& page = result.value->events.at(0).pages.at(0);
 
     CHECK_FALSE(page.directionFix);
-    REQUIRE(page.conditions.item);
-    CHECK(page.conditions.item->id == 3);
-    CHECK(page.conditions.item->count == 1);
-    REQUIRE(page.conditions.equipment);
-    CHECK(page.conditions.equipment->kind == ItemKind::Equipment);
-    CHECK(page.conditions.equipment->count == 2);
-    CHECK_FALSE(page.conditions.equipment->includeEquipped);
+    REQUIRE(page.conditions.item(ItemKind::Item));
+    CHECK(page.conditions.item(ItemKind::Item)->id == 3);
+    CHECK(page.conditions.item(ItemKind::Item)->count == 1);
+    REQUIRE(page.conditions.item(ItemKind::Weapon));
+    CHECK(page.conditions.item(ItemKind::Weapon)->kind == ItemKind::Weapon);
+    CHECK(page.conditions.item(ItemKind::Weapon)->count == 2);
+    CHECK_FALSE(page.conditions.item(ItemKind::Weapon)->includeEquipped);
+    CHECK_FALSE(page.conditions.item(ItemKind::Armor));
     REQUIRE(page.conditions.gold);
     CHECK(page.conditions.gold->op == CompareOp::Less);
     CHECK(page.conditions.gold->value == 50);
@@ -733,7 +734,7 @@ TEST_CASE("Команды партии, инвентаря и золота") {
     CHECK(items.id == 3);
     CHECK(items.delta == 2);
     const auto& sword = std::get<ChangeItemsCommand>(c[3].body);
-    CHECK(sword.kind == ItemKind::Equipment);
+    CHECK(sword.kind == ItemKind::Weapon);
     CHECK(sword.delta == -1);
     const auto& join = std::get<ChangePartyCommand>(c[4].body);
     CHECK(join.actor == 2);
@@ -758,7 +759,7 @@ TEST_CASE("Команды партии, инвентаря и золота") {
 TEST_CASE("Магазин и меню") {
     const Database db = partyDatabase();
     const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
-        { "cmd": "shop", "goods": [ { "item": 3 }, { "equipment": 1, "price": 15 } ], "purchaseOnly": true },
+        { "cmd": "shop", "goods": [ { "item": 3 }, { "weapon": 1, "price": 15 } ], "purchaseOnly": true },
         { "cmd": "shop", "goods": [ { "item": 3, "price": 0 } ] },
         { "cmd": "open-menu" },
         { "cmd": "menu-access", "enabled": false }
@@ -771,7 +772,7 @@ TEST_CASE("Магазин и меню") {
     CHECK(shop.purchaseOnly);
     REQUIRE(shop.goods.size() == 2);
     CHECK(shop.goods[0] == ShopGood{ItemKind::Item, 3, -1});
-    CHECK(shop.goods[1] == ShopGood{ItemKind::Equipment, 1, 15});
+    CHECK(shop.goods[1] == ShopGood{ItemKind::Weapon, 1, 15});
     const auto& free = std::get<ShopCommand>(c[1].body);
     CHECK_FALSE(free.purchaseOnly);
     CHECK(free.goods.at(0).price == 0);
@@ -801,9 +802,14 @@ TEST_CASE("Команды партии: ошибки ссылок и имён") 
     };
     CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 9 } ])"),
                    "«events[0].pages[0].commands[0].item»: предмета 9 нет"));
-    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "equipment": 4 } ])"), "снаряжения 4 нет"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "weapon": 4 } ])"), "оружия 4 нет в data/database/weapons.json"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "armor": 1 } ])"), "экипировки 1 нет в data/database/armors.json"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-items" } ])"), "нужно одно из полей"));
-    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 3, "equipment": 1 } ])"), "нужно одно из полей"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 3, "weapon": 1 } ])"), "их несколько"));
+    // Снаряжение до M5d — одним полем "equipment": ошибка с подсказкой.
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "equipment": 1 } ])"),
+                   "commands[0].equipment»: снаряжение разделено на три вида"));
+    CHECK(contains(errorOf(R"([ { "cmd": "if", "cond": { "equipment": 1 } } ])"), "снаряжение разделено"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-party", "actor": 7 } ])"), "«events[0].pages[0].commands[0].actor»: "
                                                                              "персонажа 7 нет"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-party", "actor": 1, "op": "kick" } ])"), "\"add\" или \"remove\""));

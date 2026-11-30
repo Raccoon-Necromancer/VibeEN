@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,9 @@ struct GameSnapshot {
     std::vector<SavedEvent> events; // события текущей карты
     std::string music;              // путь от корня проекта; пусто — тишина
     std::string pluginData = "{}";  // JSON: ID плагина → его объект (rccfrg.storage)
+    // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
+    // по видам — Party::restoreEquipmentKinds (нужна база данных).
+    std::map<int, int> legacyEquipment;
 };
 
 // Заголовок слота: то, что показывает список сохранений, не распаковывая тело.
@@ -47,8 +51,9 @@ struct SaveHeader {
     std::int64_t savedAt = 0;      // время записи, секунды с 1970 года (UTC)
 };
 
-// Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры».
-inline constexpr int kSnapshotVersion = 1;
+// Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры». Версия 2 (M5d) —
+// снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных).
+inline constexpr int kSnapshotVersion = 2;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);
 

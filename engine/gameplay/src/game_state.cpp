@@ -76,7 +76,7 @@ void GameState::setGold(int value) {
 }
 
 int GameState::itemCount(data::ItemKind kind, int id) const noexcept {
-    const std::map<int, int>& items = kind == data::ItemKind::Item ? m_items : m_equipment;
+    const std::map<int, int>& items = m_inventory[static_cast<std::size_t>(kind)];
     const auto it = items.find(id);
     return it == items.end() ? 0 : it->second;
 }
@@ -86,7 +86,7 @@ void GameState::setItemCount(data::ItemKind kind, int id, int count) {
     if (count == itemCount(kind, id)) {
         return;
     }
-    std::map<int, int>& items = kind == data::ItemKind::Item ? m_items : m_equipment;
+    std::map<int, int>& items = m_inventory[static_cast<std::size_t>(kind)];
     if (count == 0) {
         items.erase(id);
     } else {
@@ -123,12 +123,12 @@ ActorState& GameState::setActor(ActorState actor) {
     return slot;
 }
 
-int GameState::equippedCount(int equipmentId) const noexcept {
+int GameState::equippedCount(data::ItemRef item) const noexcept {
     int count = 0;
     for (const int id : m_party) {
         if (const ActorState* member = actor(id)) {
             for (const auto& [slot, equipped] : member->equipment) {
-                count += equipped == equipmentId ? 1 : 0;
+                count += equipped == item ? 1 : 0;
             }
         }
     }
@@ -147,15 +147,15 @@ bool GameState::check(const data::Condition& condition, std::string_view mapId, 
         selfSwitch(mapId, eventId, condition.selfSwitch->letter) != condition.selfSwitch->value) {
         return false;
     }
-    if (condition.item && itemCount(data::ItemKind::Item, condition.item->id) < condition.item->count) {
-        return false;
-    }
-    if (condition.equipment) {
-        int count = itemCount(data::ItemKind::Equipment, condition.equipment->id);
-        if (condition.equipment->includeEquipped) {
-            count += equippedCount(condition.equipment->id);
+    for (const std::optional<data::ItemCondition>& part : condition.items) {
+        if (!part) {
+            continue;
         }
-        if (count < condition.equipment->count) {
+        int count = itemCount(part->kind, part->id);
+        if (data::isEquipment(part->kind) && part->includeEquipped) {
+            count += equippedCount({part->kind, part->id});
+        }
+        if (count < part->count) {
             return false;
         }
     }

@@ -127,14 +127,15 @@ TEST_CASE("Плагин читает золото, инвентарь и пар�
     Fixture f;
     f.state.setGold(42);
     f.state.setItemCount(data::ItemKind::Item, 3, 2);
-    f.state.setItemCount(data::ItemKind::Equipment, 1, 1);
+    f.state.setItemCount(data::ItemKind::Weapon, 1, 1);
+    f.state.setItemCount(data::ItemKind::Accessory, 2, 3);
     gameplay::ActorState kit;
     kit.id = 2;
     kit.level = 4;
     kit.exp = 60;
     kit.hp = 130;
     kit.mp = 26;
-    kit.equipment = {{"weapon", 1}};
+    kit.equipment = {{"weapon", {data::ItemKind::Weapon, 1}}};
     f.state.setActor(kit);
     f.state.setParty({2});
     REQUIRE(f.load(R"js(
@@ -142,11 +143,12 @@ TEST_CASE("Плагин читает золото, инвентарь и пар�
         commands.register("test.summary", () => {
             const items = state.items();
             const member = state.party()[0];
-            return [state.gold(), items[3], items[4] === undefined, state.equipment()[1], state.party().length,
+            return [state.gold(), items[3], items[4] === undefined, state.weapons()[1], state.accessories()[2], state.armors()[1] === undefined,
+                    state.party().length,
                     member.id, member.level, member.exp, member.hp, member.mp, member.equipment.weapon].join(",");
         });
     )js"));
-    CHECK(f.run("test.summary") == "42,2,true,1,1,2,4,60,130,26,1");
+    CHECK(f.run("test.summary") == "42,2,true,1,3,true,1,2,4,60,130,26,1");
 }
 
 TEST_CASE("Хранилище плагина: по объекту на плагин, попадает в сохранение") {

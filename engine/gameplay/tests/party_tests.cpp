@@ -39,9 +39,9 @@ data::Database testDatabase() {
     db.items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
       { "id": 1, "name": "carrot" } ] })"),
                                       "items.json"));
-    db.equipment = value(data::parseEquipment(bytes(R"({ "format": "rccfrg.equipment", "version": 1, "equipment": [
+    db.weapons = value(data::parseWeapons(bytes(R"({ "format": "rccfrg.weapons", "version": 1, "weapons": [
       { "id": 1, "name": "sword", "slot": "weapon", "params": { "attack": 4, "maxHp": -500 } } ] })"),
-                                              "equipment.json"));
+                                          "weapons.json"));
     db.system = value(data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1], "gold": 30,
       "equipSlots": [ { "id": "weapon" } ] })"),
                                         "system.json"));
@@ -64,7 +64,7 @@ TEST_CASE("Новая игра: начальная партия, золото, �
     REQUIRE(hero != nullptr);
     CHECK(hero->level == 1);
     CHECK(hero->exp == 0);
-    CHECK(hero->equipment.at("weapon") == 1);
+    CHECK(hero->equipment.at("weapon").id == 1);
     CHECK(party.param(*hero, data::Param::Attack) == 14); // 10 + меч 4
     CHECK(party.maxHp(*hero) == 1);                         // 100 − 500, но не меньше 1
     CHECK(hero->hp == 1);
@@ -142,7 +142,7 @@ TEST_CASE("Золото и инвентарь зажаты в пределы") {
 
     party.changeItems(data::ItemKind::Item, 1, 3);
     CHECK(state.itemCount(data::ItemKind::Item, 1) == 3);
-    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 0); // разные ID
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 0); // разные ID
     party.changeItems(data::ItemKind::Item, 1, 500);
     CHECK(state.itemCount(data::ItemKind::Item, 1) == data::kMaxItemCount);
     party.changeItems(data::ItemKind::Item, 1, -1000);
@@ -163,14 +163,14 @@ TEST_CASE("Команды событий меняют партию, услови
         { "commands": [
           { "cmd": "change-gold", "op": "-", "amount": 10 },
           { "cmd": "change-items", "item": 1, "amount": 2 },
-          { "cmd": "change-items", "equipment": 1 },
+          { "cmd": "change-items", "weapon": 1 },
           { "cmd": "change-party", "actor": 2 },
           { "cmd": "change-exp", "actor": "party", "amount": 30 },
           { "cmd": "if", "cond": { "item": { "id": 1, "count": 2 }, "gold": 20, "actor": 2 },
             "then": [ { "cmd": "set-var", "id": "carrots", "value": 1 } ] },
-          { "cmd": "if", "cond": { "equipment": { "id": 1, "count": 2 } },
+          { "cmd": "if", "cond": { "weapon": { "id": 1, "count": 2 } },
             "then": [ { "cmd": "set-var", "id": 3, "value": 1 } ] },
-          { "cmd": "if", "cond": { "equipment": { "id": 1, "count": 2, "includeEquipped": false } },
+          { "cmd": "if", "cond": { "weapon": { "id": 1, "count": 2, "includeEquipped": false } },
             "then": [ { "cmd": "set-var", "id": 4, "value": 1 } ] },
           { "cmd": "change-party", "actor": 1, "op": "remove" },
           { "cmd": "if", "cond": { "actor": { "id": 1, "inParty": false } },
@@ -189,7 +189,7 @@ TEST_CASE("Команды событий меняют партию, услови
 
     CHECK(state.gold() == 20);
     CHECK(state.itemCount(data::ItemKind::Item, 1) == 2);
-    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 1);
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 1);
     CHECK(state.party() == std::vector<int>{2});
     CHECK(state.variable(2) == 1); // все условия первого if выполнены
     CHECK(state.variable(3) == 1); // меч в инвентаре + меч на Еноте
@@ -246,10 +246,12 @@ data::Database menuDatabase() {
       { "id": 4, "name": "bomb", "occasion": "battle", "effects": [ { "type": "recover-hp", "value": 1 } ] },
       { "id": 5, "name": "stone", "price": 0 } ] })"),
                                       "items.json"));
-    db.equipment = value(data::parseEquipment(bytes(R"({ "format": "rccfrg.equipment", "version": 1, "equipment": [
-      { "id": 1, "name": "sword", "price": 40, "slot": "weapon", "params": { "attack": 5 }, "classes": [1] },
+    db.weapons = value(data::parseWeapons(bytes(R"({ "format": "rccfrg.weapons", "version": 1, "weapons": [
+      { "id": 1, "name": "sword", "price": 40, "slot": "weapon", "params": { "attack": 5 }, "classes": [1] } ] })"),
+                                          "weapons.json"));
+    db.armors = value(data::parseArmors(bytes(R"({ "format": "rccfrg.armors", "version": 1, "armors": [
       { "id": 2, "name": "hat", "price": 21, "slot": "head", "params": { "defense": 2, "maxHp": 20 } } ] })"),
-                                              "equipment.json"));
+                                        "armors.json"));
     db.system = value(data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1, 2],
       "gold": 100, "equipSlots": [ { "id": "weapon" }, { "id": "head" } ] })"),
                                         "system.json"));
@@ -269,30 +271,30 @@ TEST_CASE("Снаряжение: надеть, снять, проверка кл
 
     // Меча нет в инвентаре — надеть нельзя.
     CHECK_FALSE(party.equip(1, "weapon", 1));
-    party.changeItems(data::ItemKind::Equipment, 1, 1);
+    party.changeItems(data::ItemKind::Weapon, 1, 1);
     CHECK(party.paramsWith(hero, "weapon", 1)[static_cast<std::size_t>(data::Param::Attack)] == 15);
     CHECK(party.param(hero, data::Param::Attack) == 10); // сравнение ничего не меняет
     // Меч только классу 1: Непоседе нельзя.
-    CHECK_FALSE(party.canEquip(*state.actor(2), *db.equipmentDef(1)));
+    CHECK_FALSE(party.canEquip(*state.actor(2), *db.equipmentDef(data::ItemKind::Weapon, 1)));
     CHECK_FALSE(party.equip(2, "weapon", 1));
     // Не в свой слот — нельзя.
     CHECK_FALSE(party.equip(1, "head", 1));
     CHECK_FALSE(party.equip(1, "boots", 0));
 
     CHECK(party.equip(1, "weapon", 1));
-    CHECK(hero.equipment.at("weapon") == 1);
-    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 0);
+    CHECK(hero.equipment.at("weapon").id == 1);
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 0);
     CHECK(party.param(hero, data::Param::Attack) == 15);
 
     // Снять шляпу: она в инвентаре, HP зажимается в новый максимум.
     CHECK(party.equip(1, "head", 0));
     CHECK_FALSE(hero.equipment.contains("head"));
-    CHECK(state.itemCount(data::ItemKind::Equipment, 2) == 1);
+    CHECK(state.itemCount(data::ItemKind::Armor, 2) == 1);
     CHECK(hero.hp == 100);
     // Шляпа подходит всем: надеть Непоседе.
     CHECK(party.equip(2, "head", 2));
-    CHECK(state.actor(2)->equipment.at("head") == 2);
-    CHECK(state.itemCount(data::ItemKind::Equipment, 2) == 0);
+    CHECK(state.actor(2)->equipment.at("head").id == 2);
+    CHECK(state.itemCount(data::ItemKind::Armor, 2) == 0);
     // Не в партии — нельзя.
     party.remove(2);
     CHECK_FALSE(party.equip(2, "head", 0));
@@ -368,30 +370,30 @@ TEST_CASE("Магазин: цены, покупка, продажа") {
 
     CHECK(party.buyPrice({data::ItemKind::Item, 1, -1}) == 10);
     CHECK(party.buyPrice({data::ItemKind::Item, 1, 3}) == 3);
-    CHECK(party.buyPrice({data::ItemKind::Equipment, 1, -1}) == 40);
+    CHECK(party.buyPrice({data::ItemKind::Weapon, 1, -1}) == 40);
     CHECK(party.buyPrice({data::ItemKind::Item, 42, -1}) == -1);
     CHECK(party.sellPrice(data::ItemKind::Item, 2) == 15); // 31 / 2 вниз
-    CHECK(party.sellPrice(data::ItemKind::Equipment, 2) == 10);
+    CHECK(party.sellPrice(data::ItemKind::Armor, 2) == 10);
     CHECK(party.sellPrice(data::ItemKind::Item, 5) == 0);
 
     CHECK(party.maxBuy(data::ItemKind::Item, 1, 10) == 10);
-    CHECK(party.maxBuy(data::ItemKind::Equipment, 1, 40) == 2);
+    CHECK(party.maxBuy(data::ItemKind::Weapon, 1, 40) == 2);
     CHECK(party.maxBuy(data::ItemKind::Item, 5, 0) == data::kMaxItemCount);
-    CHECK_FALSE(party.buy(data::ItemKind::Equipment, 1, 3, 40));
-    CHECK(party.buy(data::ItemKind::Equipment, 1, 2, 40));
+    CHECK_FALSE(party.buy(data::ItemKind::Weapon, 1, 3, 40));
+    CHECK(party.buy(data::ItemKind::Weapon, 1, 2, 40));
     CHECK(state.gold() == 20);
-    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 2);
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 2);
 
     // Место в инвентаре ограничено.
     state.setItemCount(data::ItemKind::Item, 1, data::kMaxItemCount - 1);
     CHECK(party.maxBuy(data::ItemKind::Item, 1, 1) == 1);
 
-    CHECK(party.sell(data::ItemKind::Equipment, 1, 2));
+    CHECK(party.sell(data::ItemKind::Weapon, 1, 2));
     CHECK(state.gold() == 60);
-    CHECK(state.itemCount(data::ItemKind::Equipment, 1) == 0);
-    CHECK_FALSE(party.sell(data::ItemKind::Equipment, 1, 1)); // нет в инвентаре
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 0);
+    CHECK_FALSE(party.sell(data::ItemKind::Weapon, 1, 1)); // нет в инвентаре
     // Надетое не продаётся: шляпа на Еноте, в инвентаре её нет.
-    CHECK_FALSE(party.sell(data::ItemKind::Equipment, 2, 1));
+    CHECK_FALSE(party.sell(data::ItemKind::Armor, 2, 1));
     state.setItemCount(data::ItemKind::Item, 5, 3);
     CHECK_FALSE(party.sell(data::ItemKind::Item, 5, 1)); // цена 0
 }
@@ -438,7 +440,7 @@ TEST_CASE("Команды shop, open-menu, menu-access: событие ждёт 
       "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
       "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [
           { "cmd": "menu-access", "enabled": false },
-          { "cmd": "shop", "goods": [ { "item": 1 }, { "equipment": 2 } ] },
+          { "cmd": "shop", "goods": [ { "item": 1 }, { "armor": 2 } ] },
           { "cmd": "set-var", "id": 1, "value": 1 },
           { "cmd": "open-menu" },
           { "cmd": "set-var", "id": 1, "value": 2 },
@@ -491,8 +493,8 @@ data::Database stateDatabase() {
     data::Trait resist;
     resist.type = data::TraitType::StateResist;
     resist.state = 3;
-    db.equipment[0].traits = {resist}; // меч героя защищает от сна
-    db.equipment[0].params = {};       // без «макс. HP −500» из базы партии
+    db.weapons[0].traits = {resist}; // меч героя защищает от сна
+    db.weapons[0].params = {};       // без «макс. HP −500» из базы партии
     db.items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
       { "id": 1, "name": "carrot", "effects": [ { "type": "recover-hp", "value": 50 } ] },
       { "id": 2, "name": "dew", "scope": "dead-actor",
@@ -719,4 +721,88 @@ TEST_CASE("Навыки в меню: лечение по формуле, под�
     hero.mp = 50;
     party.changeHp(1, -10000, true);
     CHECK_FALSE(party.canUseSkill(1, 2));
+}
+
+TEST_CASE("Наборы: бонус только за все надетые вещи (M5d)") {
+    data::Database db = menuDatabase();
+    // Ещё два слота: тело (экипировка) и кольцо (аксессуар); набор «шляпа + жилет + кольцо».
+    db.system.equipSlots.push_back({"body", "", data::ItemKind::Armor});
+    db.system.equipSlots.push_back({"ring", "", data::ItemKind::Accessory});
+    data::EquipmentDef vest;
+    vest.kind = data::ItemKind::Armor;
+    vest.id = 3;
+    vest.name = "vest";
+    vest.slot = "body";
+    db.armors.push_back(vest);
+    data::EquipmentDef ring;
+    ring.kind = data::ItemKind::Accessory;
+    ring.id = 1; // свои ID у аксессуаров: 1, как у меча
+    ring.name = "ring";
+    ring.slot = "ring";
+    db.accessories.push_back(ring);
+    data::SetDef set;
+    set.id = 1;
+    set.name = "set";
+    set.items = {{data::ItemKind::Armor, 2}, {data::ItemKind::Armor, 3}, {data::ItemKind::Accessory, 1}};
+    set.params[static_cast<std::size_t>(data::Param::Defense)] = 4;
+    data::Trait strong;
+    strong.type = data::TraitType::ParamRate;
+    strong.param = data::Param::Attack;
+    strong.value = 200;
+    set.traits = {strong};
+    db.sets = {set};
+    INFO(data::validateDatabase(db));
+    REQUIRE(data::validateDatabase(db).empty());
+
+    GameState state;
+    Party party(state, db);
+    party.setupNewGame(); // шляпа на Еноте
+    ActorState& hero = *state.actor(1);
+    const int baseDefense = party.param(hero, data::Param::Defense);
+    const int baseAttack = party.param(hero, data::Param::Attack);
+    party.changeItems(data::ItemKind::Armor, 3, 1);
+    party.changeItems(data::ItemKind::Accessory, 1, 1);
+    party.changeItems(data::ItemKind::Weapon, 1, 1);
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 1);
+    CHECK(state.itemCount(data::ItemKind::Accessory, 1) == 1); // одинаковые ID разных видов — разные вещи
+
+    REQUIRE(party.equip(1, "body", 3));
+    CHECK(party.sets(hero).size() == 1);
+    CHECK(party.sets(hero)[0].worn == 2);
+    CHECK_FALSE(party.sets(hero)[0].complete());
+    CHECK(party.param(hero, data::Param::Defense) == baseDefense); // жилет без прибавок, набор не полный
+    // Сравнение на экране снаряжения учитывает бонус набора.
+    CHECK(party.paramsWith(hero, "ring", 1)[static_cast<std::size_t>(data::Param::Defense)] == baseDefense + 4);
+    // Кольцо — только в слот аксессуара; ID 1 в слоте оружия — это меч.
+    CHECK_FALSE(party.equip(1, "weapon", 2));
+    REQUIRE(party.equip(1, "ring", 1));
+    CHECK(party.setProgress(hero, {data::ItemKind::Accessory, 1}).complete());
+    CHECK(party.param(hero, data::Param::Defense) == baseDefense + 4);
+    CHECK(party.param(hero, data::Param::Attack) == baseAttack * 2); // особенность набора
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 1); // меч не тронут
+
+    // Снять вещь — бонус пропадает.
+    REQUIRE(party.equip(1, "head", 0));
+    CHECK(party.param(hero, data::Param::Defense) == baseDefense - 2); // и шляпы (+2) нет
+    CHECK(party.param(hero, data::Param::Attack) == baseAttack);
+    CHECK(party.setProgress(hero, {data::ItemKind::Armor, 2}).worn == 2);
+    CHECK(party.setProgress(hero, {data::ItemKind::Weapon, 1}).set == nullptr);
+}
+
+TEST_CASE("Сохранение до M5d: вид снаряжения — по слоту и по ID в базе данных") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    ActorState hero;
+    hero.id = 1;
+    hero.level = 1;
+    // Так загружается версия 1: вид — по ID слота по умолчанию (здесь он совпадает), ID — как были.
+    hero.equipment = {{"head", {data::ItemKind::Armor, 2}}};
+    state.setActor(hero);
+    state.setParty({1});
+    Party party(state, db);
+    party.restoreEquipmentKinds({{1, 2}, {2, 1}, {7, 5}}); // меч ×2, шляпа ×1, неизвестная вещь — пропадает
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 2);
+    CHECK(state.itemCount(data::ItemKind::Armor, 2) == 1);
+    CHECK(state.items(data::ItemKind::Accessory).empty());
+    CHECK(state.actor(1)->equipment.at("head") == data::ItemRef{data::ItemKind::Armor, 2});
 }

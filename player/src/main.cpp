@@ -788,8 +788,8 @@ int main(int argc, char** argv) {
                               gameData.text(def->name).c_str(), actor->level, actor->exp, actor->hp,
                               party.maxHp(*actor), actor->mp, party.maxMp(*actor));
                 state += member;
-                for (const auto& [slot, equipmentId] : actor->equipment) {
-                    if (const data::EquipmentDef* equipment = gameData.database.equipmentDef(equipmentId)) {
+                for (const auto& [slot, worn] : actor->equipment) {
+                    if (const data::EquipmentDef* equipment = gameData.database.equipmentDef(worn.kind, worn.id)) {
                         state += " · " + gameData.text(equipment->name);
                     }
                 }
@@ -800,10 +800,12 @@ int main(int argc, char** argv) {
                 state += " " + (item != nullptr ? gameData.text(item->name) : "#" + std::to_string(id)) + "×" +
                          std::to_string(count);
             }
-            for (const auto& [id, count] : gameState.equipmentItems()) {
-                const data::EquipmentDef* equipment = gameData.database.equipmentDef(id);
-                state += " " + (equipment != nullptr ? gameData.text(equipment->name) : "#" + std::to_string(id)) +
-                         "×" + std::to_string(count);
+            for (const data::ItemKind kind : data::kEquipmentKinds) {
+                for (const auto& [id, count] : gameState.items(kind)) {
+                    const data::EquipmentDef* equipment = gameData.database.equipmentDef(kind, id);
+                    state += " " + (equipment != nullptr ? gameData.text(equipment->name) : "#" + std::to_string(id)) +
+                             "×" + std::to_string(count);
+                }
             }
             if (!scripts.plugins().empty()) {
                 state += "\nПлагины:";

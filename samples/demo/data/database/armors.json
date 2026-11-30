@@ -1,28 +1,7 @@
 {
-  "format": "rccfrg.equipment",
+  "format": "rccfrg.armors",
   "version": 1,
-  "equipment": [
-    {
-      "id": 1,
-      "name": "str:equip.wooden_sword",
-      "description": "str:equip.wooden_sword.desc",
-      "icon": 8,
-      "price": 40,
-      "slot": "weapon",
-      "params": {
-        "attack": 5
-      },
-      "classes": [
-        1
-      ],
-      "traits": [
-        {
-          "type": "attack-element",
-          "element": "physical"
-        }
-      ],
-      "animation": 1
-    },
+  "armors": [
     {
       "id": 2,
       "name": "str:equip.straw_hat",

@@ -94,9 +94,10 @@ Json stateToJson(const GameState& state) {
     }
     Json actors = Json::array();
     for (const auto& [id, actor] : state.actors()) {
+        // Надетое: { "слот": { "armor": 2 } } (с версии 2 снимка — вид и ID).
         Json equipment = Json::object();
-        for (const auto& [slot, equipmentId] : actor.equipment) {
-            equipment[slot] = equipmentId;
+        for (const auto& [slot, item] : actor.equipment) {
+            equipment[slot] = Json::object({{std::string(data::itemKindKey(item.kind)), item.id}});
         }
         Json states = Json::array();
         for (const StateInstance& instance : actor.states) {
@@ -116,8 +117,10 @@ Json stateToJson(const GameState& state) {
             {"variables", intMap(state.variables())},
             {"selfSwitches", selfSwitches},
             {"gold", state.gold()},
-            {"items", intMap(state.items())},
-            {"equipment", intMap(state.equipmentItems())},
+            {"items", intMap(state.items(data::ItemKind::Item))},
+            {"weapons", intMap(state.items(data::ItemKind::Weapon))},
+            {"armors", intMap(state.items(data::ItemKind::Armor))},
+            {"accessories", intMap(state.items(data::ItemKind::Accessory))},
             {"party", state.party()},
             {"actors", actors},
             {"menuEnabled", state.menuEnabled()},
@@ -127,7 +130,9 @@ Json stateToJson(const GameState& state) {
             {"battles", state.battleCount()}};
 }
 
-GameState stateFromJson(const Json& object) {
+// legacy — снаряжение инвентаря сохранения версии 1 (один вид, ID → количество): вид по ID узнаёт
+// Party::restoreEquipmentKinds по базе данных.
+GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
     GameState state;
     for (const Json& id : need(object, "switches")) {
         state.setSwitch(intOf(id, "switches"), true);
@@ -149,8 +154,18 @@ GameState stateFromJson(const Json& object) {
     for (const auto& [key, value] : need(object, "items").items()) {
         state.setItemCount(data::ItemKind::Item, keyToInt(key), intOf(value, "items"));
     }
-    for (const auto& [key, value] : need(object, "equipment").items()) {
-        state.setItemCount(data::ItemKind::Equipment, keyToInt(key), intOf(value, "equipment"));
+    if (const auto old = object.find("equipment"); old != object.end()) {
+        for (const auto& [key, value] : old->items()) {
+            legacy[keyToInt(key)] = intOf(value, "equipment");
+        }
+    } else {
+        constexpr std::pair<data::ItemKind, const char*> kLists[] = {
+            {data::ItemKind::Weapon, "weapons"}, {data::ItemKind::Armor, "armors"}, {data::ItemKind::Accessory, "accessories"}};
+        for (const auto& [kind, key] : kLists) {
+            for (const auto& [id, value] : need(object, key).items()) {
+                state.setItemCount(kind, keyToInt(id), intOf(value, key));
+            }
+        }
     }
     for (const Json& entry : need(object, "actors")) {
         ActorState actor;
@@ -159,8 +174,17 @@ GameState stateFromJson(const Json& object) {
         actor.exp = intOf(need(entry, "exp"), "actors.exp");
         actor.hp = intOf(need(entry, "hp"), "actors.hp");
         actor.mp = intOf(need(entry, "mp"), "actors.mp");
-        for (const auto& [slot, id] : need(entry, "equipment").items()) {
-            actor.equipment.emplace(slot, intOf(id, "actors.equipment"));
+        for (const auto& [slot, value] : need(entry, "equipment").items()) {
+            if (value.is_object() && value.size() == 1) {
+                const std::optional<data::ItemKind> kind = data::itemKindByKey(value.begin().key());
+                if (!kind || !data::isEquipment(*kind)) {
+                    broken("неверный вид надетой вещи");
+                }
+                actor.equipment.emplace(slot, data::ItemRef{*kind, intOf(value.begin().value(), "actors.equipment")});
+            } else {
+                // Версия 1: только ID — вид уточнит Party::restoreEquipmentKinds по виду слота.
+                actor.equipment.emplace(slot, data::ItemRef{data::defaultSlotKind(slot), intOf(value, "actors.equipment")});
+            }
         }
         // Состояния, навыки и рост — с M4b; в старых сохранениях их нет (навыки восстановит
         // Party::restoreSkills при загрузке).
@@ -284,7 +308,7 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         LoadedSave loaded;
         loaded.header = headerFromJson(header);
         GameSnapshot& snapshot = loaded.snapshot;
-        snapshot.state = stateFromJson(need(body, "state"));
+        snapshot.state = stateFromJson(need(body, "state"), snapshot.legacyEquipment);
         snapshot.mapId = stringOf(need(body, "map"), "map");
         snapshot.x = intOf(need(body, "x"), "x");
         snapshot.y = intOf(need(body, "y"), "y");

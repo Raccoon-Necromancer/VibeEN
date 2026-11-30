@@ -135,6 +135,11 @@ public:
     [[nodiscard]] std::string paramName(data::Param param) const;
     [[nodiscard]] std::string currency() const;
     [[nodiscard]] ItemInfo item(data::ItemKind kind, int id) const;
+    // «Набор «Лесной наряд»: 2/3» — набор вещи и сколько его вещей надето на actor (nullptr — без
+    // персонажа: «вещей 3»); пусто — вещь не из набора.
+    [[nodiscard]] std::string setNote(data::ItemRef item, const gameplay::ActorState* actor) const;
+    // Справка вещи: описание и набор.
+    [[nodiscard]] std::string itemHelp(data::ItemRef item, const gameplay::ActorState* actor = nullptr) const;
     [[nodiscard]] std::string actorName(int actorId) const;
 
     // Кнопка «←» (экранные кнопки включены): прямоугольник в пикселях прохода UI.

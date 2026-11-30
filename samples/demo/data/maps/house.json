@@ -319,7 +319,7 @@
             },
             {
               "cmd": "change-items",
-              "equipment": 1
+              "weapon": 1
             },
             {
               "cmd": "text",

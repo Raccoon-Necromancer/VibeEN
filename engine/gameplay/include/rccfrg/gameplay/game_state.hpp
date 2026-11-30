@@ -3,6 +3,7 @@
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -32,7 +33,7 @@ struct ActorState {
     int exp = 0; // всего набрано
     int hp = 0;
     int mp = 0;
-    std::map<std::string, int, std::less<>> equipment; // слот → ID снаряжения (нет записи — пусто)
+    std::map<std::string, data::ItemRef, std::less<>> equipment; // слот → вещь (вид слота и ID; нет записи — пусто)
     std::vector<StateInstance> states;  // по порядку наложения
     std::vector<int> skills;            // изученные навыки (свои, класса по уровням, от эффектов)
     data::ParamArray growth{};          // постоянный рост параметров (эффект "grow")
@@ -82,9 +83,11 @@ public:
     [[nodiscard]] int itemCount(data::ItemKind kind, int id) const noexcept;
     // Зажимается в 0…kMaxItemCount; 0 — предмета нет.
     void setItemCount(data::ItemKind kind, int id, int count);
-    // Предметы и снаряжение в инвентаре: ID → количество (только ненулевые), по возрастанию ID.
-    [[nodiscard]] const std::map<int, int>& items() const noexcept { return m_items; }
-    [[nodiscard]] const std::map<int, int>& equipmentItems() const noexcept { return m_equipment; }
+    // Вещи вида kind в инвентаре (снаряжение — не надетое): ID → количество (только ненулевые), по
+    // возрастанию ID.
+    [[nodiscard]] const std::map<int, int>& items(data::ItemKind kind = data::ItemKind::Item) const noexcept {
+        return m_inventory[static_cast<std::size_t>(kind)];
+    }
 
     // Партия: ID персонажей по порядку.
     [[nodiscard]] const std::vector<int>& party() const noexcept { return m_party; }
@@ -97,8 +100,8 @@ public:
     // Записать экземпляр (новый или заменить прежний).
     ActorState& setActor(ActorState actor);
     [[nodiscard]] const std::map<int, ActorState>& actors() const noexcept { return m_actors; }
-    // Сколько снаряжения id надето на персонажей партии.
-    [[nodiscard]] int equippedCount(int equipmentId) const noexcept;
+    // Сколько вещи item надето на персонажей партии.
+    [[nodiscard]] int equippedCount(data::ItemRef item) const noexcept;
 
     // Можно ли игроку открыть главное меню (команда "menu-access").
     [[nodiscard]] bool menuEnabled() const noexcept { return m_menuEnabled; }
@@ -143,8 +146,8 @@ private:
     std::map<int, int> m_variables;
     std::set<SelfSwitchKey, std::less<>> m_selfSwitches; // включённые
     int m_gold = 0;
-    std::map<int, int> m_items;     // предметы: ID → количество
-    std::map<int, int> m_equipment; // снаряжение в инвентаре (не надетое): ID → количество
+    // Инвентарь по видам (предметы, оружие, экипировка, аксессуары): ID → количество.
+    std::array<std::map<int, int>, data::kItemKindCount> m_inventory;
     std::vector<int> m_party;
     std::map<int, ActorState> m_actors;
     bool m_menuEnabled = true;

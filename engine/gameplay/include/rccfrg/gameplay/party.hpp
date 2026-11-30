@@ -80,12 +80,15 @@ public:
     void restoreSkills();
     // Изучить навык (без повторов). false — уже знает или навыка нет.
     bool learnSkill(ActorState& actor, int skillId) const;
+    // После загрузки сохранения до M5d (снаряжение одним файлом): вид надетого — по виду слота, вещи
+    // старого инвентаря legacy (ID → количество) — по ID в оружии, затем экипировке, затем аксессуарах.
+    void restoreEquipmentKinds(const std::map<int, int>& legacy);
 
-    // Особенности персонажа: сам, класс, снаряжение, состояния.
+    // Особенности персонажа: сам, класс, снаряжение, наборы, состояния.
     [[nodiscard]] TraitSet traits(const ActorState& actor) const;
 
-    // Итоговый параметр: (кривая класса на текущем уровне + снаряжение + рост) × множители
-    // особенностей. Макс. HP не меньше 1, остальные — не меньше 0.
+    // Итоговый параметр: (кривая класса на текущем уровне + снаряжение + бонусы наборов + рост) ×
+    // множители особенностей. Макс. HP не меньше 1, остальные — не меньше 0.
     [[nodiscard]] int param(const ActorState& actor, data::Param param) const;
     [[nodiscard]] data::ParamArray params(const ActorState& actor) const;
     [[nodiscard]] int maxHp(const ActorState& actor) const { return param(actor, data::Param::MaxHp); }
@@ -94,14 +97,28 @@ public:
     [[nodiscard]] int expToNext(const ActorState& actor) const;
 
     // --- снаряжение (экран снаряжения) ---
-    // Может ли персонаж носить вещь: класс подходит и у вещи есть такой слот в system.json.
+    // Может ли персонаж носить вещь: класс подходит, у вещи есть такой слот в system.json и он того
+    // же вида (оружие, экипировка, аксессуар).
     [[nodiscard]] bool canEquip(const ActorState& actor, const data::EquipmentDef& equipment) const;
-    // Надеть вещь из инвентаря в слот (equipmentId 0 — снять). Снятое возвращается в инвентарь,
-    // HP и MP зажимаются в новые максимумы. false — персонажа нет в партии, слота нет, вещи нет
-    // в инвентаре или она не подходит; тогда ничего не меняется.
+    // Надеть вещь из инвентаря в слот (equipmentId 0 — снять; вид вещи — вид слота). Снятое
+    // возвращается в инвентарь, HP и MP зажимаются в новые максимумы. false — персонажа нет в
+    // партии, слота нет, вещи нет в инвентаре или она не подходит; тогда ничего не меняется.
     bool equip(int actorId, std::string_view slot, int equipmentId);
-    // Параметры, если бы в слоте была вещь equipmentId (0 — пусто): сравнение на экране снаряжения.
+    // Параметры, если бы в слоте была вещь equipmentId (0 — пусто): сравнение на экране снаряжения
+    // (с бонусами наборов).
     [[nodiscard]] data::ParamArray paramsWith(const ActorState& actor, std::string_view slot, int equipmentId) const;
+
+    // --- наборы (решение 3 плана M5d) ---
+    struct SetProgress {
+        const data::SetDef* set = nullptr;
+        int worn = 0;  // сколько вещей набора надето
+        int total = 0; // сколько вещей в наборе
+        [[nodiscard]] bool complete() const noexcept { return total > 0 && worn == total; }
+    };
+    // Наборы, из которых на персонаже надета хоть одна вещь (по порядку sets.json).
+    [[nodiscard]] std::vector<SetProgress> sets(const ActorState& actor) const;
+    // Набор вещи item и сколько его вещей надето на персонаже; set == nullptr — вещь не из набора.
+    [[nodiscard]] SetProgress setProgress(const ActorState& actor, data::ItemRef item) const;
 
     // Поменять местами персонажей партии на позициях a и b (экран «Порядок»).
     bool swap(std::size_t a, std::size_t b);

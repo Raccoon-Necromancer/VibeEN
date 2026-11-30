@@ -575,7 +575,8 @@ private:
                 if (it == actorState->equipment.end()) {
                     continue;
                 }
-                if (const data::EquipmentDef* item = db.equipmentDef(it->second); item != nullptr && item->animation > 0) {
+                if (const data::EquipmentDef* item = db.equipmentDef(it->second.kind, it->second.id);
+                    item != nullptr && item->animation > 0) {
                     return item->animation;
                 }
             }

@@ -714,7 +714,7 @@ def make_chest():
 ICON = 64          # клетка листа иконок (рисуется 32 лп — запас для экранов высокой плотности)
 ICON_COLUMNS = 8
 ICON_ROWS = 3
-# Номера иконок (поле "icon" в items.json и equipment.json).
+# Номера иконок (поле "icon" в items.json, weapons.json, armors.json и accessories.json).
 ICON_CARROT, ICON_PIE = 0, 1
 ICON_SWORD, ICON_HAT, ICON_CLOAK = 8, 9, 10
 ICON_TAIL, ICON_SONG = 4, 5  # навыки (поле "icon" в skills.json)
@@ -722,6 +722,7 @@ ICON_DEW, ICON_CHAMOMILE, ICON_LULLABY, ICON_THORNS = 2, 3, 6, 7
 ICON_KO, ICON_POISON, ICON_SLEEP, ICON_STUN, ICON_CHEER = 11, 12, 13, 14, 15  # состояния
 ICON_ROUSE = 16  # «Растормошить» (третий ряд листа)
 ICON_HONEYCOMB = 17  # «Соты» — предмет M5c, создан в редакторе
+ICON_AMULET = 18     # «Желудёвый оберег» — аксессуар M5d
 
 
 def icon_carrot():
@@ -967,6 +968,28 @@ def icon_honeycomb():
     return img
 
 
+def icon_amulet():
+    """Желудёвый оберег: жёлудь со шляпкой на шнурке."""
+    img = Image.new("RGBA", (ICON, ICON), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    # Шнурок — дуга сверху.
+    d.arc([12, 2, 52, 40], 200, 340, fill=OUTLINE, width=5)
+    d.arc([12, 2, 52, 40], 200, 340, fill=(190, 140, 80, 255), width=3)
+    # Жёлудь: тело и шляпка.
+    d.ellipse([20, 26, 44, 60], fill=OUTLINE)
+    d.ellipse([22, 28, 42, 58], fill=(196, 124, 52, 255))
+    d.ellipse([26, 34, 32, 50], fill=(226, 164, 88, 255))
+    d.pieslice([16, 16, 48, 44], 180, 360, fill=OUTLINE)
+    d.rectangle([16, 29, 48, 33], fill=OUTLINE)
+    d.pieslice([18, 18, 46, 42], 180, 360, fill=(120, 84, 44, 255))
+    d.rectangle([18, 29, 46, 31], fill=(120, 84, 44, 255))
+    for x in range(21, 45, 5):  # сетка шляпки
+        d.line([(x, 22), (x + 2, 30)], fill=(150, 108, 60, 255), width=1)
+    d.rectangle([30, 10, 34, 19], fill=OUTLINE)  # хвостик
+    d.rectangle([31, 11, 33, 18], fill=(120, 84, 44, 255))
+    return img
+
+
 def make_icons():
     sheet = Image.new("RGBA", (ICON * ICON_COLUMNS, ICON * ICON_ROWS), TRANSPARENT)
     for index, draw in ((ICON_CARROT, icon_carrot), (ICON_PIE, icon_pie), (ICON_SWORD, icon_sword),
@@ -976,7 +999,7 @@ def make_icons():
                         (ICON_KO, lambda: icon_state("ko")), (ICON_POISON, lambda: icon_state("poison")),
                         (ICON_SLEEP, lambda: icon_state("sleep")), (ICON_STUN, lambda: icon_state("stun")),
                         (ICON_CHEER, lambda: icon_state("cheer")), (ICON_ROUSE, icon_rouse),
-                        (ICON_HONEYCOMB, icon_honeycomb)):
+                        (ICON_HONEYCOMB, icon_honeycomb), (ICON_AMULET, icon_amulet)):
         img = draw()
         sheet.paste(img, ((index % ICON_COLUMNS) * ICON, (index // ICON_COLUMNS) * ICON), img)
     return sheet

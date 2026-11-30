@@ -3,6 +3,9 @@
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/load_result.hpp>
 
+#include <array>
+#include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -61,12 +64,35 @@ struct SelfSwitchCondition {
     bool value = true;
 };
 
-// Предмет или снаряжение — у них разные ID (items.json и equipment.json).
-enum class ItemKind : std::uint8_t { Item, Equipment };
+// Вид вещи: предмет или снаряжение одного из трёх видов (решение 2 плана M5d) — у каждого свой файл
+// и свои ID: items.json, weapons.json, armors.json, accessories.json. В данных вид — ключ поля:
+// "item", "weapon", "armor", "accessory".
+enum class ItemKind : std::uint8_t { Item, Weapon, Armor, Accessory };
+
+inline constexpr std::size_t kItemKindCount = 4;
+inline constexpr ItemKind kEquipmentKinds[] = {ItemKind::Weapon, ItemKind::Armor, ItemKind::Accessory};
+
+[[nodiscard]] constexpr bool isEquipment(ItemKind kind) noexcept {
+    return kind != ItemKind::Item;
+}
+// "item", "weapon", "armor", "accessory".
+[[nodiscard]] std::string_view itemKindKey(ItemKind kind) noexcept;
+[[nodiscard]] std::optional<ItemKind> itemKindByKey(std::string_view key) noexcept;
+// Файл раздела вида: "items.json", "weapons.json", "armors.json", "accessories.json".
+[[nodiscard]] std::string_view itemKindFile(ItemKind kind) noexcept;
+
+// Вещь: вид и ID в файле вида.
+struct ItemRef {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+
+    friend bool operator==(const ItemRef&, const ItemRef&) = default;
+    friend auto operator<=>(const ItemRef&, const ItemRef&) = default;
+};
 
 // "item": 3 или { "id": 3, "count": 2 } — в инвентаре не меньше count.
-// "equipment": 1 или { "id": 1, "count": 1, "includeEquipped": false } — снаряжение в инвентаре;
-// надетое на персонажей партии по умолчанию тоже считается.
+// "weapon": 1 (так же "armor", "accessory") или { "id": 1, "count": 1, "includeEquipped": false } —
+// снаряжение в инвентаре; надетое на персонажей партии по умолчанию тоже считается.
 struct ItemCondition {
     ItemKind kind = ItemKind::Item;
     int id = 0;
@@ -91,19 +117,26 @@ struct ActorCondition {
 //   { "switch": 3, "variable": { "id": 2, "op": ">=", "value": 1 }, "selfSwitch": "A" }
 //
 // Переключатель можно проверить и на «выключен»: "switch": { "id": 3, "value": false },
-// локальный — так же: "selfSwitch": { "id": "A", "value": false }. Ещё части: "item", "equipment",
-// "gold", "actor" (см. выше).
+// локальный — так же: "selfSwitch": { "id": "A", "value": false }. Ещё части: "item", "weapon",
+// "armor", "accessory", "gold", "actor" (см. выше).
 struct Condition {
     std::optional<SwitchCondition> switchCheck;
     std::optional<VariableCondition> variable;
     std::optional<SelfSwitchCondition> selfSwitch;
-    std::optional<ItemCondition> item;
-    std::optional<ItemCondition> equipment;
+    // Части «вещь в инвентаре» — по виду (ItemKind): предмет, оружие, экипировка, аксессуар.
+    std::array<std::optional<ItemCondition>, kItemKindCount> items;
     std::optional<GoldCondition> gold;
     std::optional<ActorCondition> actor;
 
+    [[nodiscard]] const std::optional<ItemCondition>& item(ItemKind kind) const noexcept {
+        return items[static_cast<std::size_t>(kind)];
+    }
     [[nodiscard]] bool empty() const noexcept {
-        return !switchCheck && !variable && !selfSwitch && !item && !equipment && !gold && !actor;
+        bool anyItem = false;
+        for (const std::optional<ItemCondition>& part : items) {
+            anyItem = anyItem || part.has_value();
+        }
+        return !switchCheck && !variable && !selfSwitch && !anyItem && !gold && !actor;
     }
 };
 
@@ -255,7 +288,8 @@ struct ChangeGoldCommand {
 };
 
 // { "cmd": "change-items", "item": 3, "op": "+", "amount": 2 }
-// { "cmd": "change-items", "equipment": 1, "op": "-" } — "amount" по умолчанию 1.
+// { "cmd": "change-items", "weapon": 1, "op": "-" } — "amount" по умолчанию 1; вместо "item" —
+// "weapon", "armor" или "accessory".
 // Количество не уходит ниже 0 и выше kMaxItemCount; надетое снаряжение не снимается.
 struct ChangeItemsCommand {
     ItemKind kind = ItemKind::Item;
@@ -289,7 +323,7 @@ struct RecoverAllCommand {
     int actor = kWholeParty;
 };
 
-// Товар магазина: предмет или снаряжение; price < 0 — цена из БД.
+// Товар магазина: предмет или снаряжение (вид — ключ поля); price < 0 — цена из БД.
 struct ShopGood {
     ItemKind kind = ItemKind::Item;
     int id = 0;
@@ -298,7 +332,7 @@ struct ShopGood {
     friend bool operator==(const ShopGood&, const ShopGood&) = default;
 };
 
-// { "cmd": "shop", "goods": [ { "item": 1 }, { "item": 2, "price": 25 }, { "equipment": 1 } ],
+// { "cmd": "shop", "goods": [ { "item": 1 }, { "item": 2, "price": 25 }, { "weapon": 1 }, { "armor": 2 } ],
 //   "purchaseOnly": false }
 // Открыть магазин; событие ждёт, пока игрок из него не выйдет. "purchaseOnly": true — только
 // покупка. Продаётся за половину цены из БД (вниз); с ценой 0 — не продаётся.

@@ -255,8 +255,17 @@ struct ScriptEngine::Impl {
         return countsObject(ctx, from(ctx).state.items());
     }
 
-    static JSValue equipment(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return countsObject(ctx, from(ctx).state.equipmentItems());
+    // Снаряжение в инвентаре по видам (решение 2 плана M5d): { ID: количество }.
+    static JSValue weapons(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return countsObject(ctx, from(ctx).state.items(data::ItemKind::Weapon));
+    }
+
+    static JSValue armors(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return countsObject(ctx, from(ctx).state.items(data::ItemKind::Armor));
+    }
+
+    static JSValue accessories(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return countsObject(ctx, from(ctx).state.items(data::ItemKind::Accessory));
     }
 
     // [ { id, level, exp, hp, mp, equipment: { слот: ID } } ] по порядку партии.
@@ -275,7 +284,7 @@ struct ScriptEngine::Impl {
                 JS_SetPropertyStr(ctx, member, "mp", JS_NewInt32(ctx, actor->mp));
                 JSValue slots = JS_NewObject(ctx);
                 for (const auto& [slot, equipmentId] : actor->equipment) {
-                    JS_SetPropertyStr(ctx, slots, slot.c_str(), JS_NewInt32(ctx, equipmentId));
+                    JS_SetPropertyStr(ctx, slots, slot.c_str(), JS_NewInt32(ctx, equipmentId.id));
                 }
                 JS_SetPropertyStr(ctx, member, "equipment", slots);
             }
@@ -362,7 +371,9 @@ struct ScriptEngine::Impl {
         addFunction(stateObject, "setVariable", setVariable, 2);
         addFunction(stateObject, "gold", gold, 0);
         addFunction(stateObject, "items", items, 0);
-        addFunction(stateObject, "equipment", equipment, 0);
+        addFunction(stateObject, "weapons", weapons, 0);
+        addFunction(stateObject, "armors", armors, 0);
+        addFunction(stateObject, "accessories", accessories, 0);
         addFunction(stateObject, "party", party, 0);
         JS_SetPropertyStr(context, api, "state", stateObject);
 

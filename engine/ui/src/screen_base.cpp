@@ -327,13 +327,43 @@ ItemInfo ScreenScene::item(data::ItemKind kind, int id) const {
         if (const data::ItemDef* def = db().item(id)) {
             info = {text(def->name), text(def->description), def->icon, def->price, true};
         }
-    } else if (const data::EquipmentDef* def = db().equipmentDef(id)) {
+    } else if (const data::EquipmentDef* def = db().equipmentDef(kind, id)) {
         info = {text(def->name), text(def->description), def->icon, def->price, true};
     }
     if (!info.exists) {
         info.name = "#" + std::to_string(id);
     }
     return info;
+}
+
+std::string ScreenScene::setNote(data::ItemRef item, const gameplay::ActorState* actor) const {
+    const data::SetDef* set = db().setOf(item);
+    if (set == nullptr) {
+        return {};
+    }
+    const int total = static_cast<int>(set->items.size());
+    const int worn = actor != nullptr ? party().setProgress(*actor, item).worn : 0;
+    const std::string pattern = actor != nullptr ? term("menu.setProgress", "Набор «{set}»: {worn}/{total}")
+                                                 : term("menu.setItems", "Набор «{set}»: вещей {total}");
+    std::string note = pattern;
+    const auto fill = [&note](std::string_view key, const std::string& value) {
+        const std::string marker = "{" + std::string(key) + "}";
+        for (std::size_t at = note.find(marker); at != std::string::npos; at = note.find(marker, at + value.size())) {
+            note.replace(at, marker.size(), value);
+        }
+    };
+    fill("set", text(set->name));
+    fill("worn", std::to_string(worn));
+    fill("total", std::to_string(total));
+    return note;
+}
+
+std::string ScreenScene::itemHelp(data::ItemRef item, const gameplay::ActorState* actor) const {
+    std::string help = this->item(item.kind, item.id).description;
+    if (const std::string note = setNote(item, actor); !note.empty()) {
+        help += help.empty() ? note : " · " + note;
+    }
+    return help;
 }
 
 std::string ScreenScene::actorName(int actorId) const {

@@ -208,17 +208,23 @@ struct ItemDef {
     int animation = 0;
 };
 
-// Снаряжение (equipment.json) — единая категория со слотами (4.5):
+// Снаряжение (4.5) — три вида, у каждого свой файл и свои ID (решение 2 плана M5d):
+// оружие (weapons.json), экипировка — броня, головные уборы, обувь… (armors.json), аксессуары —
+// кольца, ожерелья… (accessories.json):
 //
-//   { "format": "rccfrg.equipment", "version": 1,
-//     "equipment": [ { "id": 1, "name": "str:equip.wooden_sword", "description": "…", "icon": 8,
-//                      "price": 40, "slot": "weapon", "params": { "attack": 4, "agility": -1 },
-//                      "classes": [1, 2] } ] }
+//   { "format": "rccfrg.weapons", "version": 1,
+//     "weapons": [ { "id": 1, "name": "str:equip.wooden_sword", "description": "…", "icon": 8,
+//                    "price": 40, "slot": "weapon", "params": { "attack": 4, "agility": -1 },
+//                    "classes": [1, 2] } ] }
+//   { "format": "rccfrg.armors", "version": 1, "armors": [ … ] }
+//   { "format": "rccfrg.accessories", "version": 1, "accessories": [ … ] }
 //
-// "params" — прибавки к параметрам (могут быть отрицательными). "classes" — какие классы могут
-// носить; без поля — все. "traits" — особенности (стихия атаки, сопротивления…). "animation" — анимация
-// атаки этим оружием (animations.json; 0 — нет, тогда "battle.attackAnimation").
+// "slot" — слот из system.json того же вида. "params" — прибавки к параметрам (могут быть
+// отрицательными). "classes" — какие классы могут носить; без поля — все. "traits" — особенности
+// (стихия атаки, сопротивления…). "animation" — анимация атаки этим оружием (animations.json; 0 — нет,
+// тогда "battle.attackAnimation").
 struct EquipmentDef {
+    ItemKind kind = ItemKind::Weapon; // вид — по файлу
     int id = 0;
     std::string name;
     std::string description;
@@ -311,7 +317,8 @@ struct SkillDef {
     }
 };
 
-// Добыча врага: { "item": 1, "chance": 50 } или { "equipment": 2, "chance": 10 } — шанс в процентах.
+// Добыча врага: { "item": 1, "chance": 50 } или { "weapon": 2, "chance": 10 } ("armor", "accessory") —
+// шанс в процентах.
 struct EnemyDrop {
     ItemKind kind = ItemKind::Item;
     int id = 0;
@@ -563,9 +570,35 @@ struct BattleSystemDef {
 [[nodiscard]] std::vector<FormulaParam> defaultFormulaParams();
 
 
+// Слот снаряжения: { "id": "head", "name": "str:slot.head", "kind": "armor" }. "kind" — вид вещей
+// слота: "weapon", "armor" или "accessory"; без поля — по ID: "weapon" — оружие, "accessory" —
+// аксессуар, прочие — экипировка.
 struct EquipSlotDef {
     std::string id; // латинские буквы, цифры, «-» и «_»
     std::string name;
+    ItemKind kind = ItemKind::Armor;
+};
+
+// Вид слота по умолчанию (без поля "kind").
+[[nodiscard]] ItemKind defaultSlotKind(std::string_view slotId) noexcept;
+
+// Набор снаряжения (sets.json, решение 3 плана M5d):
+//
+//   { "format": "rccfrg.sets", "version": 1,
+//     "sets": [ { "id": 1, "name": "Набор кожаной брони", "description": "…",
+//                 "items": [ { "armor": 2 }, { "armor": 3 }, { "accessory": 1 } ],
+//                 "params": { "defense": 4 }, "traits": [ … ] } ] }
+//
+// Бонус (прибавки и особенности) действует, когда на персонаже надеты все вещи набора. В наборе —
+// экипировка и аксессуары (не оружие), от 2 вещей, без повторов; вещь — не больше чем в одном наборе.
+// Пустой набор ("items": []) — заготовка (новая запись редактора): проверку проходит, но не действует.
+struct SetDef {
+    int id = 0;
+    std::string name;
+    std::string description;
+    std::vector<ItemRef> items;
+    ParamArray params{};
+    std::vector<Trait> traits;
 };
 
 // Система (system.json):
@@ -605,6 +638,8 @@ struct SystemDef {
     std::vector<ElementDef> elements; // "elements": стихии урона
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
+    // Вид вещей слота; слота нет — вид по умолчанию по ID.
+    [[nodiscard]] ItemKind slotKind(std::string_view id) const noexcept;
     [[nodiscard]] const ElementDef* element(std::string_view id) const noexcept;
 };
 
@@ -629,7 +664,10 @@ struct Database {
     std::vector<ActorDef> actors;
     std::vector<ClassDef> classes;
     std::vector<ItemDef> items;
-    std::vector<EquipmentDef> equipment;
+    std::vector<EquipmentDef> weapons;
+    std::vector<EquipmentDef> armors;
+    std::vector<EquipmentDef> accessories;
+    std::vector<SetDef> sets;
     std::vector<SkillDef> skills;
     std::vector<EnemyDef> enemies;
     std::vector<TroopDef> troops;
@@ -641,7 +679,12 @@ struct Database {
     [[nodiscard]] const ActorDef* actor(int id) const noexcept;
     [[nodiscard]] const ClassDef* classDef(int id) const noexcept;
     [[nodiscard]] const ItemDef* item(int id) const noexcept;
-    [[nodiscard]] const EquipmentDef* equipmentDef(int id) const noexcept;
+    // Снаряжение вида kind (Item — всегда nullptr).
+    [[nodiscard]] const EquipmentDef* equipmentDef(ItemKind kind, int id) const noexcept;
+    [[nodiscard]] const std::vector<EquipmentDef>& equipmentList(ItemKind kind) const noexcept;
+    [[nodiscard]] const SetDef* set(int id) const noexcept;
+    // Набор, в который входит вещь; nullptr — ни в какой.
+    [[nodiscard]] const SetDef* setOf(ItemRef item) const noexcept;
     [[nodiscard]] const SkillDef* skill(int id) const noexcept;
     [[nodiscard]] const EnemyDef* enemy(int id) const noexcept;
     [[nodiscard]] const TroopDef* troop(int id) const noexcept;
@@ -655,8 +698,16 @@ struct Database {
                                                              std::string_view sourceName);
 [[nodiscard]] LoadResult<std::vector<ItemDef>> parseItems(std::span<const std::uint8_t> bytes,
                                                           std::string_view sourceName);
-[[nodiscard]] LoadResult<std::vector<EquipmentDef>> parseEquipment(std::span<const std::uint8_t> bytes,
+// Снаряжение вида kind (Weapon, Armor, Accessory) — файл и массив по виду.
+[[nodiscard]] LoadResult<std::vector<EquipmentDef>> parseEquipment(ItemKind kind, std::span<const std::uint8_t> bytes,
                                                                    std::string_view sourceName);
+[[nodiscard]] LoadResult<std::vector<EquipmentDef>> parseWeapons(std::span<const std::uint8_t> bytes,
+                                                                 std::string_view sourceName);
+[[nodiscard]] LoadResult<std::vector<EquipmentDef>> parseArmors(std::span<const std::uint8_t> bytes,
+                                                                std::string_view sourceName);
+[[nodiscard]] LoadResult<std::vector<EquipmentDef>> parseAccessories(std::span<const std::uint8_t> bytes,
+                                                                     std::string_view sourceName);
+[[nodiscard]] LoadResult<std::vector<SetDef>> parseSets(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 [[nodiscard]] LoadResult<std::vector<SkillDef>> parseSkills(std::span<const std::uint8_t> bytes,
                                                            std::string_view sourceName);
 // database — для имён переключателей в условиях действий (может быть nullptr).
@@ -677,7 +728,10 @@ struct DatabaseSources {
     std::string actors = "actors.json";
     std::string classes = "classes.json";
     std::string items = "items.json";
-    std::string equipment = "equipment.json";
+    std::string weapons = "weapons.json";
+    std::string armors = "armors.json";
+    std::string accessories = "accessories.json";
+    std::string sets = "sets.json";
     std::string system = "system.json";
     std::string skills = "skills.json";
     std::string enemies = "enemies.json";

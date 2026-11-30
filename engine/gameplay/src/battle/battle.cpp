@@ -1662,7 +1662,7 @@ std::string BattleManager::describe(const Event& event) const {
             if (const data::ItemDef* def = m_db.item(event.id)) {
                 item = text(def->name);
             }
-        } else if (const data::EquipmentDef* def = m_db.equipmentDef(event.id)) {
+        } else if (const data::EquipmentDef* def = m_db.equipmentDef(event.itemKind, event.id)) {
             item = text(def->name);
         }
         return fill(term("battle.drop", "Добыча: {item}"), "item", item);

@@ -164,13 +164,38 @@ int itemId(ItemKind kind, const Json& value, const std::string& path, const Data
     if (database == nullptr) {
         return id;
     }
-    if (kind == ItemKind::Item && database->item(id) == nullptr) {
-        fail(path, "предмета " + std::to_string(id) + " нет в data/database/items.json");
-    }
-    if (kind == ItemKind::Equipment && database->equipmentDef(id) == nullptr) {
-        fail(path, "снаряжения " + std::to_string(id) + " нет в data/database/equipment.json");
+    const bool exists = kind == ItemKind::Item ? database->item(id) != nullptr : database->equipmentDef(kind, id) != nullptr;
+    if (!exists) {
+        constexpr const char* kWhat[] = {"предмета ", "оружия ", "экипировки ", "аксессуара "};
+        fail(path, kWhat[static_cast<std::size_t>(kind)] + std::to_string(id) + " нет в data/database/" +
+                       std::string(itemKindFile(kind)));
     }
     return id;
+}
+
+// Вещь в объекте: ровно одно из полей "item", "weapon", "armor", "accessory" (ID в файле вида).
+// Старое поле "equipment" — ошибка с подсказкой (снаряжение разделено в M5d).
+ItemRef itemRefField(const Json& object, const std::string& path, const Database* database) {
+    if (optionalField(object, "equipment") != nullptr) {
+        fail(child(path, "equipment"), "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
+                                       "\"armor\" или \"accessory\" (файлы weapons.json, armors.json, accessories.json)");
+    }
+    std::optional<ItemRef> found;
+    for (std::size_t k = 0; k < kItemKindCount; ++k) {
+        const auto kind = static_cast<ItemKind>(k);
+        const std::string key(itemKindKey(kind));
+        if (const Json* value = optionalField(object, key)) {
+            if (found) {
+                fail(path, "нужно одно из полей \"item\", \"weapon\", \"armor\", \"accessory\", а их несколько");
+            }
+            found = ItemRef{kind, itemId(kind, *value, child(path, key), database)};
+        }
+    }
+    if (!found) {
+        fail(path, "нужно одно из полей: \"item\" (ID предмета), \"weapon\" (оружия), \"armor\" (экипировки) "
+                   "или \"accessory\" (аксессуара)");
+    }
+    return *found;
 }
 
 // "actor": ID персонажа или "party" (вся партия); без поля — fallback.
@@ -376,7 +401,7 @@ EventCommand parseIf(const Json& object, const std::string& path, [[maybe_unused
     command.condition = parseCondition(field(object, "cond", path), condPath, context.database);
     if (command.condition.empty()) {
         fail(condPath, "условие пустое: нужно хотя бы одно из \"switch\", \"variable\", \"selfSwitch\", "
-                       "\"item\", \"equipment\", \"gold\", \"actor\"");
+                       "\"item\", \"weapon\", \"armor\", \"accessory\", \"gold\", \"actor\"");
     }
     if (const Json* thenBranch = optionalField(object, "then")) {
         command.thenBranch = parseCommands(*thenBranch, child(path, "then"), context);
@@ -585,14 +610,9 @@ EventCommand parseChangeGold(const Json& object, const std::string& path, ParseC
 
 EventCommand parseChangeItems(const Json& object, const std::string& path, ParseContext& context) {
     ChangeItemsCommand command;
-    const Json* item = optionalField(object, "item");
-    const Json* equipment = optionalField(object, "equipment");
-    if ((item == nullptr) == (equipment == nullptr)) {
-        fail(path, "нужно одно из полей: \"item\" (ID предмета) или \"equipment\" (ID снаряжения)");
-    }
-    command.kind = item != nullptr ? ItemKind::Item : ItemKind::Equipment;
-    command.id = itemId(command.kind, item != nullptr ? *item : *equipment,
-                        child(path, item != nullptr ? "item" : "equipment"), context.database);
+    const ItemRef ref = itemRefField(object, path, context.database);
+    command.kind = ref.kind;
+    command.id = ref.id;
     command.delta = signedAmount(object, path, kMaxItemCount, 1);
     return {command};
 }
@@ -637,15 +657,10 @@ EventCommand parseShop(const Json& object, const std::string& path, ParseContext
     for (std::size_t i = 0; i < goods.size(); ++i) {
         const std::string goodPath = element(goodsPath, i);
         const Json& entry = requireObject(goods[i], goodPath);
-        const Json* item = optionalField(entry, "item");
-        const Json* equipment = optionalField(entry, "equipment");
-        if ((item == nullptr) == (equipment == nullptr)) {
-            fail(goodPath, "нужно одно из полей: \"item\" (ID предмета) или \"equipment\" (ID снаряжения)");
-        }
+        const ItemRef ref = itemRefField(entry, goodPath, context.database);
         ShopGood good;
-        good.kind = item != nullptr ? ItemKind::Item : ItemKind::Equipment;
-        good.id = itemId(good.kind, item != nullptr ? *item : *equipment,
-                         child(goodPath, item != nullptr ? "item" : "equipment"), context.database);
+        good.kind = ref.kind;
+        good.id = ref.id;
         good.price = intRange(entry, "price", goodPath, 0, kMaxGold, -1);
         command.goods.push_back(good);
     }
@@ -846,11 +861,16 @@ Condition parseCondition(const Json& object, const std::string& path, const Data
     if (const Json* value = optionalField(object, "selfSwitch")) {
         condition.selfSwitch = parseSelfSwitchCondition(*value, child(path, "selfSwitch"));
     }
-    if (const Json* value = optionalField(object, "item")) {
-        condition.item = parseItemCondition(ItemKind::Item, *value, child(path, "item"), database);
+    if (optionalField(object, "equipment") != nullptr) {
+        fail(child(path, "equipment"), "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
+                                       "\"armor\" или \"accessory\"");
     }
-    if (const Json* value = optionalField(object, "equipment")) {
-        condition.equipment = parseItemCondition(ItemKind::Equipment, *value, child(path, "equipment"), database);
+    for (std::size_t k = 0; k < kItemKindCount; ++k) {
+        const auto kind = static_cast<ItemKind>(k);
+        const std::string key(itemKindKey(kind));
+        if (const Json* value = optionalField(object, key)) {
+            condition.items[k] = parseItemCondition(kind, *value, child(path, key), database);
+        }
     }
     if (const Json* value = optionalField(object, "gold")) {
         const std::string goldPath = child(path, "gold");
@@ -912,6 +932,28 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
 }
 
 } // namespace detail
+
+namespace {
+constexpr std::string_view kItemKindKeys[] = {"item", "weapon", "armor", "accessory"};
+constexpr std::string_view kItemKindFiles[] = {"items.json", "weapons.json", "armors.json", "accessories.json"};
+} // namespace
+
+std::string_view itemKindKey(ItemKind kind) noexcept {
+    return kItemKindKeys[static_cast<std::size_t>(kind)];
+}
+
+std::optional<ItemKind> itemKindByKey(std::string_view key) noexcept {
+    for (std::size_t k = 0; k < kItemKindCount; ++k) {
+        if (kItemKindKeys[k] == key) {
+            return static_cast<ItemKind>(k);
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view itemKindFile(ItemKind kind) noexcept {
+    return kItemKindFiles[static_cast<std::size_t>(kind)];
+}
 
 LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes, std::string_view sourceName,
                                             const Database* database) {

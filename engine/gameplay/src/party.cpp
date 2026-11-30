@@ -53,7 +53,9 @@ bool Party::initializeActor(int actorId) {
     if (const data::ClassDef* classDef = m_db.classDef(def->classId)) {
         actor.exp = classDef->expForLevel(actor.level);
     }
-    actor.equipment = def->equipment;
+    for (const auto& [slot, id] : def->equipment) {
+        actor.equipment.emplace(slot, data::ItemRef{m_db.system.slotKind(slot), id});
+    }
     for (const int skill : def->skills) {
         learnSkill(actor, skill);
     }
@@ -423,9 +425,14 @@ TraitSet Party::traits(const ActorState& actor) const {
             set.add(classDef->traits);
         }
     }
-    for (const auto& [slot, equipmentId] : actor.equipment) {
-        if (const data::EquipmentDef* equipment = m_db.equipmentDef(equipmentId)) {
+    for (const auto& [slot, item] : actor.equipment) {
+        if (const data::EquipmentDef* equipment = m_db.equipmentDef(item.kind, item.id)) {
             set.add(equipment->traits);
+        }
+    }
+    for (const SetProgress& progress : sets(actor)) {
+        if (progress.complete()) {
+            set.add(progress.set->traits);
         }
     }
     addStateTraits(set, m_db, actor.stateIds());
@@ -440,9 +447,14 @@ int Party::param(const ActorState& actor, data::Param which) const {
             value = classDef->param(which, actor.level);
         }
     }
-    for (const auto& [slot, equipmentId] : actor.equipment) {
-        if (const data::EquipmentDef* equipment = m_db.equipmentDef(equipmentId)) {
+    for (const auto& [slot, item] : actor.equipment) {
+        if (const data::EquipmentDef* equipment = m_db.equipmentDef(item.kind, item.id)) {
             value = clampedSum(value, equipment->params[static_cast<std::size_t>(which)]);
+        }
+    }
+    for (const SetProgress& progress : sets(actor)) {
+        if (progress.complete()) {
+            value = clampedSum(value, progress.set->params[static_cast<std::size_t>(which)]);
         }
     }
     value = clampedSum(value, actor.growth[static_cast<std::size_t>(which)]);
@@ -463,7 +475,58 @@ data::ParamArray Party::params(const ActorState& actor) const {
 
 bool Party::canEquip(const ActorState& actor, const data::EquipmentDef& equipment) const {
     const data::ActorDef* def = m_db.actor(actor.id);
-    return def != nullptr && m_db.system.slot(equipment.slot) != nullptr && equipment.allowedFor(def->classId);
+    const data::EquipSlotDef* slot = m_db.system.slot(equipment.slot);
+    return def != nullptr && slot != nullptr && slot->kind == equipment.kind && equipment.allowedFor(def->classId);
+}
+
+std::vector<Party::SetProgress> Party::sets(const ActorState& actor) const {
+    std::vector<SetProgress> result;
+    for (const data::SetDef& set : m_db.sets) {
+        SetProgress progress{&set, 0, static_cast<int>(set.items.size())};
+        for (const data::ItemRef& item : set.items) {
+            for (const auto& [slot, worn] : actor.equipment) {
+                if (worn == item) {
+                    ++progress.worn;
+                    break;
+                }
+            }
+        }
+        if (progress.worn > 0) {
+            result.push_back(progress);
+        }
+    }
+    return result;
+}
+
+Party::SetProgress Party::setProgress(const ActorState& actor, data::ItemRef item) const {
+    const data::SetDef* set = m_db.setOf(item);
+    if (set == nullptr) {
+        return {};
+    }
+    for (const SetProgress& progress : sets(actor)) {
+        if (progress.set == set) {
+            return progress;
+        }
+    }
+    return {set, 0, static_cast<int>(set->items.size())};
+}
+
+void Party::restoreEquipmentKinds(const std::map<int, int>& legacy) {
+    for (const auto& [id, actor] : m_state.actors()) {
+        ActorState* state = m_state.actor(id);
+        for (auto& [slot, item] : state->equipment) {
+            item.kind = m_db.system.slotKind(slot);
+        }
+    }
+    for (const auto& [id, count] : legacy) {
+        for (const data::ItemKind kind : data::kEquipmentKinds) {
+            if (m_db.equipmentDef(kind, id) != nullptr) {
+                m_state.setItemCount(kind, id, m_state.itemCount(kind, id) + count);
+                break;
+            }
+        }
+    }
+    m_state.markChanged();
 }
 
 bool Party::equip(int actorId, std::string_view slot, int equipmentId) {
@@ -471,24 +534,25 @@ bool Party::equip(int actorId, std::string_view slot, int equipmentId) {
     if (actor == nullptr || !m_state.inParty(actorId) || m_db.system.slot(slot) == nullptr) {
         return false;
     }
+    const data::ItemKind kind = m_db.system.slotKind(slot);
     if (equipmentId != 0) {
-        const data::EquipmentDef* equipment = m_db.equipmentDef(equipmentId);
+        const data::EquipmentDef* equipment = m_db.equipmentDef(kind, equipmentId);
         if (equipment == nullptr || equipment->slot != slot || !canEquip(*actor, *equipment) ||
-            m_state.itemCount(data::ItemKind::Equipment, equipmentId) <= 0) {
+            m_state.itemCount(kind, equipmentId) <= 0) {
             return false;
         }
     }
     const auto current = actor->equipment.find(slot);
-    const int previous = current != actor->equipment.end() ? current->second : 0;
-    if (previous == equipmentId) {
+    const data::ItemRef previous = current != actor->equipment.end() ? current->second : data::ItemRef{kind, 0};
+    if (previous.id == equipmentId && previous.kind == kind) {
         return true;
     }
-    if (previous != 0) {
-        changeItems(data::ItemKind::Equipment, previous, 1);
+    if (previous.id != 0) {
+        changeItems(previous.kind, previous.id, 1);
     }
     if (equipmentId != 0) {
-        changeItems(data::ItemKind::Equipment, equipmentId, -1);
-        actor->equipment.insert_or_assign(std::string(slot), equipmentId);
+        changeItems(kind, equipmentId, -1);
+        actor->equipment.insert_or_assign(std::string(slot), data::ItemRef{kind, equipmentId});
     } else {
         actor->equipment.erase(std::string(slot));
     }
@@ -502,7 +566,7 @@ bool Party::equip(int actorId, std::string_view slot, int equipmentId) {
 data::ParamArray Party::paramsWith(const ActorState& actor, std::string_view slot, int equipmentId) const {
     ActorState copy = actor;
     if (equipmentId != 0) {
-        copy.equipment.insert_or_assign(std::string(slot), equipmentId);
+        copy.equipment.insert_or_assign(std::string(slot), data::ItemRef{m_db.system.slotKind(slot), equipmentId});
     } else {
         copy.equipment.erase(std::string(slot));
     }
@@ -708,7 +772,7 @@ int Party::buyPrice(const data::ShopGood& good) const {
         if (const data::ItemDef* item = m_db.item(good.id)) {
             price = item->price;
         }
-    } else if (const data::EquipmentDef* equipment = m_db.equipmentDef(good.id)) {
+    } else if (const data::EquipmentDef* equipment = m_db.equipmentDef(good.kind, good.id)) {
         price = equipment->price;
     }
     if (price < 0) {
@@ -723,7 +787,7 @@ int Party::sellPrice(data::ItemKind kind, int id) const {
         if (const data::ItemDef* item = m_db.item(id)) {
             price = item->price;
         }
-    } else if (const data::EquipmentDef* equipment = m_db.equipmentDef(id)) {
+    } else if (const data::EquipmentDef* equipment = m_db.equipmentDef(kind, id)) {
         price = equipment->price;
     }
     return std::max(0, price) / 2;

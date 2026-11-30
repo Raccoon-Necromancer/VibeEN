@@ -169,14 +169,17 @@ public:
         std::string help;
         if (m_inList && m_items.index() >= 0 && static_cast<std::size_t>(m_items.index()) < m_entries.size()) {
             const Entry& entry = m_entries[static_cast<std::size_t>(m_items.index())];
-            help = screen.item(entry.kind, entry.id).description;
+            help = screen.itemHelp({entry.kind, entry.id});
         }
         screen.drawHelp(painter, m_help, help);
 
         const Color text = screen.ui().color("text", colors::kText);
         m_category.draw(painter, screen, !m_inList, [&](int index, const RectF& rect) {
-            const std::string name = index == 0 ? screen.term("menu.category.items", "Предметы")
-                                                : screen.term("menu.category.equipment", "Снаряжение");
+            // Вкладки по видам вещей (решение 4 плана M5d).
+            const std::string name = index == 0   ? screen.term("menu.category.items", "Предметы")
+                                     : index == 1 ? screen.term("menu.category.weapons", "Оружие")
+                                     : index == 2 ? screen.term("menu.category.armors", "Экипировка")
+                                                  : screen.term("menu.category.accessories", "Аксессуары");
             painter.textIn(name, rect, kFont, text, render::TextAlign::Center);
         });
         m_items.draw(painter, screen, m_inList, [&](int index, const RectF& rect) {
@@ -206,8 +209,9 @@ private:
                 m_entries.push_back({data::ItemKind::Item, id, count, enabled});
             }
         } else {
-            for (const auto& [id, count] : state.equipmentItems()) {
-                m_entries.push_back({data::ItemKind::Equipment, id, count, false});
+            const auto kind = static_cast<data::ItemKind>(std::clamp(m_category.index(), 1, 3));
+            for (const auto& [id, count] : state.items(kind)) {
+                m_entries.push_back({kind, id, count, false});
             }
         }
     }
@@ -217,7 +221,7 @@ private:
         m_help = {kMargin, kMargin, width, screen.windowHeight(2, 30.0f)};
         const float categoryTop = m_help.y + m_help.height + kGap;
         const int category = std::max(0, m_category.index());
-        m_category.layout(screen, {kMargin, categoryTop, width, screen.windowHeight(1)}, 2, kRow, 2);
+        m_category.layout(screen, {kMargin, categoryTop, width, screen.windowHeight(1)}, 4, kRow, 4);
         m_category.setIndex(category);
         const float listTop = categoryTop + screen.windowHeight(1) + kGap;
         const int columns = screen.width() >= 900.0f ? 2 : 1;
@@ -565,14 +569,15 @@ public:
         const Color accent = screen.ui().color("accent", colors::kAccent);
 
         // Справка: описание выбранной вещи (в слоте или в списке).
+        const data::ItemKind kind = screen.db().system.slotKind(slotId(screen));
         int shownId = 0;
         if (m_inItems && m_items.index() >= 0 && static_cast<std::size_t>(m_items.index()) < m_candidates.size()) {
             shownId = m_candidates[static_cast<std::size_t>(m_items.index())];
         } else if (!m_inItems) {
             const auto it = actor->equipment.find(slotId(screen));
-            shownId = it != actor->equipment.end() ? it->second : 0;
+            shownId = it != actor->equipment.end() ? it->second.id : 0;
         }
-        screen.drawHelp(painter, m_help, shownId != 0 ? screen.item(data::ItemKind::Equipment, shownId).description : "");
+        screen.drawHelp(painter, m_help, shownId != 0 ? screen.itemHelp({kind, shownId}, actor) : "");
 
         // Параметры: сейчас и с выбранной вещью.
         const RectF params = painter.toPixels(m_params);
@@ -624,7 +629,7 @@ public:
                 const auto it = actor->equipment.find(slot.id);
                 const RectF item{rect.x + nameWidth, rect.y, rect.width - nameWidth, rect.height};
                 if (it != actor->equipment.end()) {
-                    screen.drawItemName(painter, screen.item(data::ItemKind::Equipment, it->second), item, true);
+                    screen.drawItemName(painter, screen.item(it->second.kind, it->second.id), item, true);
                 } else {
                     painter.textIn("—", {item.x + inset, item.y, item.width, item.height}, kFont, colors::kDisabled);
                 }
@@ -637,8 +642,8 @@ public:
                                    {rect.x + painter.px(8.0f), rect.y, rect.width, rect.height}, kFont, muted);
                     return;
                 }
-                screen.drawItemName(painter, screen.item(data::ItemKind::Equipment, id), rect, true);
-                const int count = screen.env().state.itemCount(data::ItemKind::Equipment, id);
+                screen.drawItemName(painter, screen.item(kind, id), rect, true);
+                const int count = screen.env().state.itemCount(kind, id);
                 painter.textIn("×" + std::to_string(count), {rect.x, rect.y, rect.width - painter.px(10.0f), rect.height},
                                kSmallFont, text, render::TextAlign::Right);
             });
@@ -661,8 +666,9 @@ private:
         }
         const gameplay::Party party = screen.party();
         const std::string slot = slotId(screen);
-        for (const auto& [id, count] : screen.env().state.equipmentItems()) {
-            const data::EquipmentDef* def = screen.db().equipmentDef(id);
+        const data::ItemKind kind = screen.db().system.slotKind(slot);
+        for (const auto& [id, count] : screen.env().state.items(kind)) {
+            const data::EquipmentDef* def = screen.db().equipmentDef(kind, id);
             if (def != nullptr && def->slot == slot && party.canEquip(*actor, *def)) {
                 m_candidates.push_back(id);
             }
@@ -766,9 +772,25 @@ public:
             const auto it = actor->equipment.find(slot.id);
             painter.textIn(screen.text(slot.name), line, kSmallFont, muted);
             const std::string name =
-                it != actor->equipment.end() ? screen.item(data::ItemKind::Equipment, it->second).name : "—";
+                it != actor->equipment.end() ? screen.item(it->second.kind, it->second.id).name : "—";
             painter.textIn(name, line, kSmallFont, text, render::TextAlign::Right);
             line.y += row;
+        }
+        // Наборы (решение 4 плана M5d): надетые вещи наборов; полный набор даёт бонус — выделен.
+        const std::vector<gameplay::Party::SetProgress> sets = party.sets(*actor);
+        if (!sets.empty() && line.y + row * 2.0f <= inner.y + inner.height) {
+            line.y += painter.px(8.0f);
+            painter.textIn(screen.term("menu.sets", "Наборы"), line, kSmallFont, accent);
+            line.y += row;
+            for (const gameplay::Party::SetProgress& progress : sets) {
+                if (line.y + row > inner.y + inner.height) {
+                    break;
+                }
+                painter.textIn(screen.text(progress.set->name), line, kSmallFont, progress.complete() ? colors::kUp : muted);
+                painter.textIn(std::to_string(progress.worn) + "/" + std::to_string(progress.total), line, kSmallFont,
+                               progress.complete() ? colors::kUp : text, render::TextAlign::Right);
+                line.y += row;
+            }
         }
 
         // Справа: параметры.

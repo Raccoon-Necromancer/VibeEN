@@ -602,10 +602,10 @@
                   "item": 2
                 },
                 {
-                  "equipment": 1
+                  "weapon": 1
                 },
                 {
-                  "equipment": 2
+                  "armor": 2
                 },
                 {
                   "item": 3
@@ -615,6 +615,9 @@
                 },
                 {
                   "item": 5
+                },
+                {
+                  "accessory": 1
                 }
               ]
             },

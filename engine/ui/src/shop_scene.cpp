@@ -211,7 +211,7 @@ public:
             static_cast<std::size_t>(m_list.index()) < m_entries.size()) {
             selected = &m_entries[static_cast<std::size_t>(m_list.index())];
         }
-        screen.drawHelp(painter, m_help, selected != nullptr ? screen.item(selected->kind, selected->id).description : "");
+        screen.drawHelp(painter, m_help, selected != nullptr ? screen.itemHelp({selected->kind, selected->id}) : "");
 
         m_commands.draw(painter, screen, m_mode == Mode::Commands, [&](int index, const RectF& rect) {
             const bool disabled = index == 1 && m_command.purchaseOnly;
@@ -243,16 +243,16 @@ public:
         painter.textIn(std::to_string(state.itemCount(selected->kind, selected->id)), line, kSmallFont, text,
                        render::TextAlign::Right);
         line.y += row;
-        if (selected->kind != data::ItemKind::Equipment) {
+        if (!data::isEquipment(selected->kind)) {
             return;
         }
-        if (const int equipped = state.equippedCount(selected->id); equipped > 0) {
+        if (const int equipped = state.equippedCount({selected->kind, selected->id}); equipped > 0) {
             painter.textIn(screen.term("shop.equipped", "Надето"), line, kSmallFont, muted);
             painter.textIn(std::to_string(equipped), line, kSmallFont, text, render::TextAlign::Right);
             line.y += row;
         }
         line.y += painter.px(6.0f);
-        const data::EquipmentDef* def = screen.db().equipmentDef(selected->id);
+        const data::EquipmentDef* def = screen.db().equipmentDef(selected->kind, selected->id);
         const gameplay::Party party = screen.party();
         for (const int actorId : state.party()) {
             const gameplay::ActorState* actor = state.actor(actorId);
@@ -348,9 +348,11 @@ private:
             const int price = party.sellPrice(data::ItemKind::Item, id);
             m_entries.push_back({data::ItemKind::Item, id, price, price > 0 ? count : 0});
         }
-        for (const auto& [id, count] : state.equipmentItems()) {
-            const int price = party.sellPrice(data::ItemKind::Equipment, id);
-            m_entries.push_back({data::ItemKind::Equipment, id, price, price > 0 ? count : 0});
+        for (const data::ItemKind kind : data::kEquipmentKinds) {
+            for (const auto& [id, count] : state.items(kind)) {
+                const int price = party.sellPrice(kind, id);
+                m_entries.push_back({kind, id, price, price > 0 ? count : 0});
+            }
         }
     }
 

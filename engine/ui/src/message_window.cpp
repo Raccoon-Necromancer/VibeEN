@@ -73,8 +73,9 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
             const data::ItemDef* item = db.item(id);
             return item != nullptr ? std::optional(game.text(item->name)) : std::nullopt;
         }
-        if (key == "equip") {
-            const data::EquipmentDef* equipment = db.equipmentDef(id);
+        // Снаряжение — по виду: {weapon:1}, {armor:2}, {accessory:3} (решение 2 плана M5d).
+        if (const std::optional<data::ItemKind> kind = data::itemKindByKey(key); kind && data::isEquipment(*kind)) {
+            const data::EquipmentDef* equipment = db.equipmentDef(*kind, id);
             return equipment != nullptr ? std::optional(game.text(equipment->name)) : std::nullopt;
         }
         return std::nullopt;

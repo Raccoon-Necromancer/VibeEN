@@ -1,0 +1,27 @@
+{
+  "format": "rccfrg.weapons",
+  "version": 1,
+  "weapons": [
+    {
+      "id": 1,
+      "name": "str:equip.wooden_sword",
+      "description": "str:equip.wooden_sword.desc",
+      "icon": 8,
+      "price": 40,
+      "slot": "weapon",
+      "params": {
+        "attack": 5
+      },
+      "classes": [
+        1
+      ],
+      "traits": [
+        {
+          "type": "attack-element",
+          "element": "physical"
+        }
+      ],
+      "animation": 1
+    }
+  ]
+}

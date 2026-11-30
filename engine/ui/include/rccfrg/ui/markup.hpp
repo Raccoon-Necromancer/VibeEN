@@ -19,7 +19,8 @@ namespace rccfrg::ui {
 //   [pause]                                             ждать нажатия «действия»
 //   {var:12}, {var:garden_answer}                       значение переменной (по ID или имени)
 //   {t:menu.items}                                      строка из таблицы строк
-//   {actor:1}, {item:3}, {equip:1}                      имя персонажа, название предмета, снаряжения
+//   {actor:1}, {item:3}                                 имя персонажа, название предмета
+//   {weapon:1}, {armor:2}, {accessory:3}                название оружия, экипировки, аксессуара
 //   {gold}, {currency}                                  золото партии, название валюты
 //   [[ и {{                                             сами символы «[» и «{»
 //
@@ -33,7 +34,8 @@ struct MarkupContext {
     // Имя переменной → ID (для {var:имя}).
     std::function<std::optional<int>(std::string_view name)> variableId;
     std::function<std::optional<std::string>(std::string_view key)> translate;
-    // Остальные вставки: {key:arg} или {key} (arg пустой) — actor, item, equip, gold, currency.
+    // Остальные вставки: {key:arg} или {key} (arg пустой) — actor, item, weapon, armor, accessory, gold,
+    // currency.
     // nullopt — вставка неизвестна или неверна (выводится как текст, с предупреждением).
     std::function<std::optional<std::string>(std::string_view key, std::string_view arg)> lookup;
 };

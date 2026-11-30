@@ -33,8 +33,9 @@ struct PluginInfo {
 //   events.on("frame", (frame) => { … frame.mapId, frame.playerX, frame.playerY … });
 //   events.on("mapEnter", (mapId) => log("карта", mapId));
 //   state.setVariable(5, state.getVariable(5) + 1);   // и getSwitch, setSwitch
-//   state.gold(); state.items(); state.equipment();     // золото, { ID: количество }
-//   state.party();                                      // [ { id, level, exp, hp, mp, equipment } ]
+//   state.gold(); state.items();                        // золото, { ID: количество }
+//   state.weapons(); state.armors(); state.accessories(); // снаряжение по видам, { ID: количество }
+//   state.party();                                      // [ { id, level, exp, hp, mp, equipment: { слот: ID } } ]
 //   storage.set("talks", 3); storage.get("talks");     // данные плагина, попадают в сохранение
 //
 // В коде команды "script" тот же API доступен как глобальный объект rccfrg.

@@ -35,9 +35,11 @@ constexpr std::string_view kItems = R"({ "format": "rccfrg.items", "version": 1,
   { "id": 2, "name": "str:item.bell", "consumable": false, "occasion": "menu", "scope": "none",
     "effects": [ { "type": "common-event", "id": 2 } ] } ] })";
 
-constexpr std::string_view kEquipment = R"({ "format": "rccfrg.equipment", "version": 1, "equipment": [
+constexpr std::string_view kWeapons = R"({ "format": "rccfrg.weapons", "version": 1, "weapons": [
   { "id": 1, "name": "str:equip.wooden_sword", "price": 40, "slot": "weapon",
-    "params": { "attack": 4, "agility": -1 }, "classes": [1] },
+    "params": { "attack": 4, "agility": -1 }, "classes": [1] } ] })";
+
+constexpr std::string_view kArmors = R"({ "format": "rccfrg.armors", "version": 1, "armors": [
   { "id": 2, "name": "str:equip.cap", "slot": "head", "params": { "defense": 1 } } ] })";
 
 constexpr std::string_view kSystem = R"({ "format": "rccfrg.system", "version": 1,
@@ -50,17 +52,20 @@ Database demoDatabase() {
     auto classes = parseClasses(bytes(kClasses), "classes.json");
     auto actors = parseActors(bytes(kActors), "actors.json");
     auto items = parseItems(bytes(kItems), "items.json");
-    auto equipment = parseEquipment(bytes(kEquipment), "equipment.json");
+    auto weapons = parseWeapons(bytes(kWeapons), "weapons.json");
+    auto armors = parseArmors(bytes(kArmors), "armors.json");
     auto system = parseSystem(bytes(kSystem), "system.json");
     REQUIRE_MESSAGE(classes.ok(), classes.error);
     REQUIRE_MESSAGE(actors.ok(), actors.error);
     REQUIRE_MESSAGE(items.ok(), items.error);
-    REQUIRE_MESSAGE(equipment.ok(), equipment.error);
+    REQUIRE_MESSAGE(weapons.ok(), weapons.error);
+    REQUIRE_MESSAGE(armors.ok(), armors.error);
     REQUIRE_MESSAGE(system.ok(), system.error);
     db.classes = *classes.value;
     db.actors = *actors.value;
     db.items = *items.value;
-    db.equipment = *equipment.value;
+    db.weapons = *weapons.value;
+    db.armors = *armors.value;
     db.system = *system.value;
     return db;
 }
@@ -96,12 +101,16 @@ TEST_CASE("Разделы базы данных разбираются") {
     CHECK(bell->icon == -1);
     CHECK(bell->effects.at(0).commonEvent == 2);
 
-    const EquipmentDef* sword = db.equipmentDef(1);
+    const EquipmentDef* sword = db.equipmentDef(ItemKind::Weapon, 1);
+    REQUIRE(sword != nullptr);
+    CHECK(sword->kind == ItemKind::Weapon);
+    CHECK(db.equipmentDef(ItemKind::Armor, 1) == nullptr); // у каждого вида свои ID
     CHECK(sword->params[static_cast<std::size_t>(Param::Attack)] == 4);
     CHECK(sword->params[static_cast<std::size_t>(Param::Agility)] == -1);
     CHECK(sword->allowedFor(1));
     CHECK_FALSE(sword->allowedFor(2));
-    CHECK(db.equipmentDef(2)->allowedFor(7)); // без "classes" — для всех
+    CHECK(db.equipmentDef(ItemKind::Armor, 2)->allowedFor(7)); // без "classes" — для всех
+    CHECK(db.equipmentDef(ItemKind::Armor, 2)->kind == ItemKind::Armor);
 
     CHECK(db.system.party == std::vector<int>{1});
     CHECK(db.system.gold == 15);
@@ -151,11 +160,11 @@ TEST_CASE("Ошибки разбора называют поле") {
         CHECK(contains(result.error, "classes[0].params.maxMp"));
     }
     SUBCASE("неизвестный параметр снаряжения") {
-        const auto result = parseEquipment(bytes(R"({ "format": "rccfrg.equipment", "version": 1, "equipment": [
+        const auto result = parseWeapons(bytes(R"({ "format": "rccfrg.weapons", "version": 1, "weapons": [
             { "id": 1, "name": "e", "slot": "weapon", "params": { "speed": 1 } } ] })"),
-                                           "equipment.json");
+                                         "weapons.json");
         REQUIRE_FALSE(result.ok());
-        CHECK(contains(result.error, "equipment[0].params.speed"));
+        CHECK(contains(result.error, "weapons[0].params.speed"));
     }
     SUBCASE("неизвестный эффект") {
         const auto result = parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
@@ -179,15 +188,22 @@ TEST_CASE("Проверка ссылок между разделами") {
         db.actors[1].classId = 5;
         CHECK(validateDatabase(db) == "actors.json: поле «actors[1].class»: класса 5 нет в classes.json");
     }
-    SUBCASE("снаряжение не в своём слоте") {
+    SUBCASE("в слоте экипировки — ID оружия (в файле экипировки такого нет)") {
         Database db = demoDatabase();
         db.actors[0].equipment = {{"head", 1}};
-        CHECK(contains(validateDatabase(db), "actors[0].equipment.head»: снаряжение 1 надевается в слот \"weapon\""));
+        CHECK(contains(validateDatabase(db),
+                       "actors[0].equipment.head»: экипировки 1 нет в armors.json (слот \"head\" — для экипировки)"));
     }
-    SUBCASE("снаряжения нет") {
+    SUBCASE("оружия нет") {
         Database db = demoDatabase();
         db.actors[0].equipment = {{"weapon", 9}};
-        CHECK(contains(validateDatabase(db), "снаряжения 9 нет в equipment.json"));
+        CHECK(contains(validateDatabase(db), "оружия 9 нет в weapons.json"));
+    }
+    SUBCASE("вещь в слоте другого вида") {
+        Database db = demoDatabase();
+        db.weapons[0].slot = "head";
+        db.actors[0].equipment.clear();
+        CHECK(contains(validateDatabase(db), "weapons.json: поле «weapons[0].slot»: слот \"head\" — для экипировки, а это оружие"));
     }
     SUBCASE("снаряжение не для класса") {
         Database db = demoDatabase();
@@ -200,7 +216,7 @@ TEST_CASE("Проверка ссылок между разделами") {
     SUBCASE("слот снаряжения не объявлен") {
         Database db = demoDatabase();
         db.system.equipSlots.pop_back();
-        CHECK(contains(validateDatabase(db), "equipment.json: поле «equipment[1].slot»: слота \"head\" нет"));
+        CHECK(contains(validateDatabase(db), "armors.json: поле «armors[0].slot»: слота \"head\" нет"));
     }
     SUBCASE("персонажа начальной партии нет") {
         Database db = demoDatabase();
@@ -256,7 +272,7 @@ constexpr std::string_view kEnemies = R"({ "format": "rccfrg.enemies", "version"
   { "id": 1, "name": "str:enemy.slime", "image": "assets/enemies/slime.png",
     "params": { "maxHp": 40, "maxMp": 0, "attack": 12, "defense": 6, "magicAttack": 5,
                 "magicDefense": 5, "agility": 8, "luck": 5 },
-    "exp": 12, "gold": 8, "drops": [ { "item": 1, "chance": 50 }, { "equipment": 2 } ],
+    "exp": 12, "gold": 8, "drops": [ { "item": 1, "chance": 50 }, { "armor": 2 } ],
     "actions": [ { "skill": 1, "weight": 5 }, { "skill": 3, "weight": 1 } ] } ] })";
 
 constexpr std::string_view kTroops = R"({ "format": "rccfrg.troops", "version": 1, "troops": [
@@ -314,7 +330,7 @@ TEST_CASE("Навыки, враги и группы врагов разбира�
     CHECK(slime->gold == 8);
     REQUIRE(slime->drops.size() == 2);
     CHECK(slime->drops[0].chance == 50);
-    CHECK(slime->drops[1].kind == ItemKind::Equipment);
+    CHECK(slime->drops[1].kind == ItemKind::Armor);
     CHECK(slime->drops[1].chance == 100);
     CHECK(slime->actions.at(1).weight == 1);
 
@@ -614,8 +630,8 @@ TEST_CASE("Ошибки разбора и ссылок M4b") {
         trait.type = TraitType::ElementRate;
         trait.element = "ice";
         trait.value = 50;
-        db.equipment[0].traits.push_back(trait);
-        CHECK(contains(validateDatabase(db), "equipment.json: поле «equipment[0].traits[0].element»: стихии \"ice\" нет"));
+        db.weapons[0].traits.push_back(trait);
+        CHECK(contains(validateDatabase(db), "weapons.json: поле «weapons[0].traits[0].element»: стихии \"ice\" нет"));
     }
     SUBCASE("эффект ссылается на неизвестное состояние") {
         Database db = base;
@@ -725,7 +741,7 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
         db.skills[0].animation = -1; // анимация атаки бойца
         db.skills[1].animation = 2;
         db.items[0].animation = 1;
-        db.equipment[0].animation = 1;
+        db.weapons[0].animation = 1;
         db.enemies[0].attackAnimation = 2;
         db.system.battle.attackAnimation = 1;
         CHECK(validateDatabase(db).empty());
@@ -760,4 +776,89 @@ TEST_CASE("Охват «выбывший союзник» у навыков и �
     CHECK(contains(parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
       { "id": 1, "name": "Роса", "scope": "dead" } ] })"), "items.json").error,
                    "\"dead-actor\""));
+}
+
+TEST_CASE("Виды слотов и наборы снаряжения (M5d)") {
+    SUBCASE("вид слота: по полю \"kind\" или по ID") {
+        const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "equipSlots": [
+            { "id": "weapon" }, { "id": "ring", "kind": "accessory" }, { "id": "feet" }, { "id": "accessory" },
+            { "id": "offhand", "kind": "weapon" } ] })"),
+                                        "system.json");
+        REQUIRE_MESSAGE(system.ok(), system.error);
+        CHECK(system.value->slotKind("weapon") == ItemKind::Weapon);
+        CHECK(system.value->slotKind("ring") == ItemKind::Accessory);
+        CHECK(system.value->slotKind("feet") == ItemKind::Armor);
+        CHECK(system.value->slotKind("accessory") == ItemKind::Accessory);
+        CHECK(system.value->slotKind("offhand") == ItemKind::Weapon);
+        const auto bad = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "equipSlots": [
+            { "id": "x", "kind": "item" } ] })"),
+                                     "system.json");
+        REQUIRE_FALSE(bad.ok());
+        CHECK(contains(bad.error, "equipSlots[0].kind"));
+    }
+    SUBCASE("старый ключ \"equipment\" в добыче — ошибка с подсказкой") {
+        const auto result = parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
+            { "id": 1, "name": "e", "params": { "maxHp": 1, "maxMp": 0, "attack": 1, "defense": 1, "magicAttack": 1,
+              "magicDefense": 1, "agility": 1, "luck": 1 }, "drops": [ { "equipment": 2 } ] } ] })"),
+                                         "enemies.json");
+        REQUIRE_FALSE(result.ok());
+        CHECK(contains(result.error, "enemies[0].drops[0].equipment»: снаряжение разделено"));
+    }
+
+    Database db = demoDatabase();
+    db.system.equipSlots.push_back({"body", "Тело", ItemKind::Armor});
+    db.system.equipSlots.push_back({"ring", "Кольцо", ItemKind::Accessory});
+    EquipmentDef vest;
+    vest.kind = ItemKind::Armor;
+    vest.id = 3;
+    vest.name = "vest";
+    vest.slot = "body";
+    db.armors.push_back(vest);
+    EquipmentDef ring;
+    ring.kind = ItemKind::Accessory;
+    ring.id = 1;
+    ring.name = "ring";
+    ring.slot = "ring";
+    db.accessories.push_back(ring);
+
+    const auto sets = parseSets(bytes(R"({ "format": "rccfrg.sets", "version": 1, "sets": [
+        { "id": 1, "name": "Набор кожаной брони", "items": [ { "armor": 2 }, { "armor": 3 }, { "accessory": 1 } ],
+          "params": { "defense": 4 }, "traits": [ { "type": "param-rate", "param": "maxHp", "percent": 110 } ] } ] })"),
+                                "sets.json");
+    REQUIRE_MESSAGE(sets.ok(), sets.error);
+    db.sets = *sets.value;
+    REQUIRE(db.sets.size() == 1);
+    CHECK(db.sets[0].items.size() == 3);
+    CHECK(db.sets[0].items[2] == ItemRef{ItemKind::Accessory, 1});
+    CHECK(db.sets[0].params[static_cast<std::size_t>(Param::Defense)] == 4);
+    CHECK(db.setOf({ItemKind::Armor, 3}) == &db.sets[0]);
+    CHECK(db.setOf({ItemKind::Weapon, 1}) == nullptr);
+    CHECK(validateDatabase(db).empty());
+
+    SUBCASE("оружие в наборе") {
+        db.sets[0].items[0] = {ItemKind::Weapon, 1};
+        CHECK(contains(validateDatabase(db), "sets.json: поле «sets[0].items[0].weapon»: оружие в набор не входит"));
+    }
+    SUBCASE("вещи нет") {
+        db.sets[0].items[1] = {ItemKind::Armor, 9};
+        CHECK(contains(validateDatabase(db), "sets[0].items[1].armor»: экипировки 9 нет в armors.json"));
+    }
+    SUBCASE("пустой набор — заготовка, проверку проходит") {
+        db.sets[0].items.clear();
+        CHECK(validateDatabase(db).empty());
+    }
+    SUBCASE("одна вещь") {
+        db.sets[0].items.resize(1);
+        CHECK(contains(validateDatabase(db), "sets[0].items»: в наборе нужно хотя бы две вещи"));
+    }
+    SUBCASE("повтор и вещь в двух наборах") {
+        db.sets[0].items[1] = {ItemKind::Armor, 2};
+        CHECK(contains(validateDatabase(db), "sets[0].items[1].armor»: вещь уже есть в этом наборе"));
+        db.sets[0].items[1] = {ItemKind::Armor, 3};
+        SetDef other = db.sets[0];
+        other.id = 2;
+        other.items = {{ItemKind::Armor, 3}, {ItemKind::Armor, 2}};
+        db.sets.push_back(other);
+        CHECK(contains(validateDatabase(db), "sets[1].items[0].armor»: вещь уже входит в набор 1"));
+    }
 }

@@ -23,14 +23,16 @@ GameSnapshot sampleSnapshot() {
     state.setSelfSwitch("house", 1, 'D', true);
     state.setGold(321);
     state.setItemCount(data::ItemKind::Item, 1, 2);
-    state.setItemCount(data::ItemKind::Equipment, 1, 1);
+    state.setItemCount(data::ItemKind::Weapon, 1, 1);
+    state.setItemCount(data::ItemKind::Armor, 4, 2);
+    state.setItemCount(data::ItemKind::Accessory, 1, 1);
     ActorState hero;
     hero.id = 1;
     hero.level = 3;
     hero.exp = 80;
     hero.hp = 77;
     hero.mp = 5;
-    hero.equipment = {{"body", 3}, {"weapon", 1}};
+    hero.equipment = {{"body", {data::ItemKind::Armor, 3}}, {"weapon", {data::ItemKind::Weapon, 1}}};
     hero.states = {{2, 3, 17}, {5, 0, 0}};
     hero.skills = {2, 4};
     hero.growth[static_cast<std::size_t>(data::Param::MaxHp)] = 10;
@@ -82,7 +84,10 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     CHECK(state.selfSwitches() == snapshot.state.selfSwitches());
     CHECK(state.gold() == 321);
     CHECK(state.items() == snapshot.state.items());
-    CHECK(state.equipmentItems() == snapshot.state.equipmentItems());
+    for (const data::ItemKind kind : data::kEquipmentKinds) {
+        CHECK(state.items(kind) == snapshot.state.items(kind));
+    }
+    CHECK(state.items(data::ItemKind::Armor).at(4) == 2);
     CHECK(state.party() == std::vector<int>{2, 1});
     CHECK(state.actors() == snapshot.state.actors());
     CHECK_FALSE(state.menuEnabled());
