@@ -29,7 +29,7 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, int width, 
     }
     layer.tiles.reserve(expected);
     for (std::size_t i = 0; i < tiles.size(); ++i) {
-        layer.tiles.push_back(asIntInRange(tiles[i], element(tilesPath, i), kNoTile, 1 << 16));
+        layer.tiles.push_back(asIntInRange(tiles[i], element(tilesPath, i), autotileCode(kMaxAutotileId), 1 << 16));
     }
     return layer;
 }
@@ -177,11 +177,18 @@ std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset) {
     for (const TileLayerDef& layer : map.layers) {
         for (std::size_t i = 0; i < layer.tiles.size(); ++i) {
             const int tile = layer.tiles[i];
-            if (tile >= tileset.tileCount()) {
-                const auto width = static_cast<std::size_t>(map.width);
+            const auto width = static_cast<std::size_t>(map.width);
+            const auto cell = [&] {
                 return "карта \"" + map.id + "\", слой \"" + layer.name + "\", клетка (" + std::to_string(i % width) +
-                       ", " + std::to_string(i / width) + "): тайла " + std::to_string(tile) + " нет в тайлсете \"" +
-                       tileset.id + "\" (в нём " + std::to_string(tileset.tileCount()) + " тайлов)";
+                       ", " + std::to_string(i / width) + "): ";
+            };
+            if (tile >= tileset.tileCount()) {
+                return cell() + "тайла " + std::to_string(tile) + " нет в тайлсете \"" + tileset.id + "\" (в нём " +
+                       std::to_string(tileset.tileCount()) + " тайлов)";
+            }
+            if (isAutotileCode(tile) && tileset.autotile(autotileIdOf(tile)) == nullptr) {
+                return cell() + "набора автотайлов " + std::to_string(autotileIdOf(tile)) + " (код " +
+                       std::to_string(tile) + ") нет в тайлсете \"" + tileset.id + "\"";
             }
         }
     }

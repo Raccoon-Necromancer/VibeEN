@@ -49,6 +49,38 @@ TileProps parseTileProps(const Json& object, const std::string& path) {
     return props;
 }
 
+AutotileDef parseAutotile(const Json& object, const std::string& path, const TilesetDef& tileset) {
+    requireObject(object, path);
+    AutotileDef autotile;
+    autotile.id = asIntInRange(field(object, "id", path), child(path, "id"), 1, kMaxAutotileId);
+    autotile.name = stringField(object, "name", path, {});
+    if (const Json* layout = optionalField(object, "layout")) {
+        if (asString(*layout, child(path, "layout")) != "quarters") {
+            fail(child(path, "layout"), "ожидалось \"quarters\" (четвертинки, блок 2×3 тайла)");
+        }
+    }
+    if (const Json* frames = optionalField(object, "frames")) {
+        autotile.frames = asIntInRange(*frames, child(path, "frames"), 1, 64);
+    }
+    if (const Json* frameTime = optionalField(object, "frameTime")) {
+        autotile.frameTime = asIntInRange(*frameTime, child(path, "frameTime"), 1, 6000);
+    }
+    const std::string tilePath = child(path, "tile");
+    autotile.tile = asIntInRange(field(object, "tile", path), tilePath, 0, tileset.tileCount() - 1);
+    const int column = autotile.tile % tileset.columns;
+    const int row = autotile.tile / tileset.columns;
+    if (row + kAutotileBlockRows > tileset.rows || column + kAutotileBlockColumns > tileset.columns) {
+        fail(tilePath, "блок набора (2×3 тайла от тайла " + std::to_string(autotile.tile) +
+                           ") выходит за пределы тайлсета (" + std::to_string(tileset.columns) + "×" +
+                           std::to_string(tileset.rows) + ")");
+    }
+    if (column + kAutotileBlockColumns * autotile.frames > tileset.columns) {
+        fail(child(path, "frames"), "кадры набора — блоки 2×3 правее — выходят за правый край тайлсета (" +
+                                        std::to_string(tileset.columns) + " столбцов)");
+    }
+    return autotile;
+}
+
 TilesetDef parseTileset(const Json& object, const std::string& path) {
     requireObject(object, path);
     TilesetDef tileset;
@@ -86,6 +118,23 @@ TilesetDef parseTileset(const Json& object, const std::string& path) {
             tileset.tiles.emplace(index, props);
         }
     }
+
+    if (const Json* autotiles = optionalField(object, "autotiles")) {
+        const std::string autotilesPath = child(path, "autotiles");
+        requireArray(*autotiles, autotilesPath);
+        if (!autotiles->empty() && tileset.tileSize % 2 != 0) {
+            fail(child(path, "tileSize"), "у тайлсета с автотайлами размер тайла должен быть чётным: клетка набора "
+                                          "собирается из четвертинок");
+        }
+        for (std::size_t i = 0; i < autotiles->size(); ++i) {
+            const std::string autotilePath = element(autotilesPath, i);
+            AutotileDef autotile = parseAutotile((*autotiles)[i], autotilePath, tileset);
+            if (tileset.autotile(autotile.id) != nullptr) {
+                fail(child(autotilePath, "id"), "набор с ID " + std::to_string(autotile.id) + " уже есть");
+            }
+            tileset.autotiles.push_back(std::move(autotile));
+        }
+    }
     return tileset;
 }
 
@@ -93,8 +142,21 @@ TilesetDef parseTileset(const Json& object, const std::string& path) {
 
 const TileProps& TilesetDef::props(int tile) const {
     static const TileProps kDefault{};
+    if (isAutotileCode(tile)) {
+        const AutotileDef* set = autotile(autotileIdOf(tile));
+        return set == nullptr ? kDefault : props(set->tile);
+    }
     const auto it = tiles.find(tile);
     return it == tiles.end() ? kDefault : it->second;
+}
+
+const AutotileDef* TilesetDef::autotile(int autotileId) const noexcept {
+    for (const AutotileDef& set : autotiles) {
+        if (set.id == autotileId) {
+            return &set;
+        }
+    }
+    return nullptr;
 }
 
 const TilesetDef* TilesetDatabase::find(std::string_view id) const noexcept {

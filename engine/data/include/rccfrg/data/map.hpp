@@ -19,7 +19,8 @@ inline constexpr int kNoTile = -1;
 
 struct TileLayerDef {
     std::string name;
-    // width × height индексов тайлов построчно сверху вниз; kNoTile — пусто.
+    // width × height значений построчно сверху вниз: номер тайла, kNoTile — пусто, -2 и меньше — код
+    // набора автотайлов (autotileCode в autotile.hpp: -2 — набор 1, -3 — набор 2…).
     std::vector<int> tiles;
 };
 
@@ -87,8 +88,8 @@ struct MapDef {
 [[nodiscard]] LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName,
                                           const Database* database = nullptr);
 
-// Проверить, что карта подходит к тайлсету: индексы тайлов слоёв и графики событий в его пределах.
-// Пустая строка — всё в порядке.
+// Проверить, что карта подходит к тайлсету: индексы тайлов слоёв и графики событий в его пределах,
+// наборы автотайлов слоёв в нём есть. Пустая строка — всё в порядке.
 [[nodiscard]] std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset);
 
 // Дерево карт (data/maps/index.json):

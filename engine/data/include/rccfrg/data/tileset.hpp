@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/autotile.hpp>
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/load_result.hpp>
 
@@ -42,12 +43,13 @@ struct TileProps {
 //                     "tiles": { "12": { "passage": "blocked" },
 //                                "20": { "passage": "above" },
 //                                "24": { "animation": { "frames": 3, "frameTime": 20 } },
-//                                "30": { "blockedSides": ["down"], "terrainTag": 2 } } } ] }
+//                                "30": { "blockedSides": ["down"], "terrainTag": 2 } },
+//                     "autotiles": [ { "id": 1, "name": "Вода", "tile": 32, "frames": 3, "frameTime": 20 } ] } ] }
 //
 // Тайл с индексом i лежит в столбце i % columns и строке i / columns изображения.
 // margin — поле по краю изображения, spacing — промежуток между тайлами (в пикселях). Поля
 // заполняют копией крайних пикселей тайла, чтобы соседние тайлы не «подтекали» при масштабировании.
-// Тайлы без записи в "tiles" проходимы.
+// Тайлы без записи в "tiles" проходимы. "autotiles" — наборы автотайлов (autotile.hpp, M5e).
 struct TilesetDef {
     std::string id;
     std::string name;
@@ -59,9 +61,13 @@ struct TilesetDef {
     int spacing = 0;
 
     [[nodiscard]] int tileCount() const noexcept { return columns * rows; }
+    // Свойства значения клетки слоя: тайла или набора автотайлов (код набора — свойства его тайла tile).
     [[nodiscard]] const TileProps& props(int tile) const;
+    // Набор с этим ID; nullptr — нет.
+    [[nodiscard]] const AutotileDef* autotile(int autotileId) const noexcept;
 
     std::unordered_map<int, TileProps> tiles;
+    std::vector<AutotileDef> autotiles;
 };
 
 struct TilesetDatabase {

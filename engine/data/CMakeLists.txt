@@ -3,6 +3,7 @@ rccfrg_add_module(data
     DEPENDS core
     SOURCES
         src/animation.cpp
+        src/autotile.cpp
         src/character_sheet.cpp
         src/database.cpp
         src/direction.cpp
@@ -20,6 +21,7 @@ rccfrg_add_module(data
     PRIVATE_LIBS
         rccfrg::zstd
     TESTS
+        tests/autotile_tests.cpp
         tests/data_tests.cpp
         tests/database_tests.cpp
         tests/json_writer_tests.cpp
