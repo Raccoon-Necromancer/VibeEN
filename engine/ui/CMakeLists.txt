@@ -14,6 +14,7 @@ rccfrg_add_module(ui
         src/ui_kit.cpp
         src/window_skin.cpp
     TESTS
+        tests/battle_layout_tests.cpp
         tests/list_tests.cpp
         tests/markup_tests.cpp
         tests/typewriter_tests.cpp)

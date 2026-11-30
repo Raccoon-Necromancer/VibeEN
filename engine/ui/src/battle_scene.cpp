@@ -65,6 +65,36 @@ float partyBandHeight(int rows) {
     return kPartyRow * static_cast<float>(std::max(1, rows)) + kBandPad * 2.0f;
 }
 
+// Полоса партии внизу экрана: прямоугольник и число колонок сетки бойцов.
+struct PartyBand {
+    render::RectF rect;
+    int columns = 1;
+};
+
+PartyBand partyBand(float screenWidth, float screenHeight, int members) {
+    // Бойцы партии — сеткой в две колонки (1 2 / 3 4): четверо занимают две строки. Если ячейка выходит
+    // уже kPartyCellMin, — одна колонка.
+    const float width = screenWidth - kMargin * 2.0f;
+    const int count = std::max(1, members);
+    const float cellWidth = (width - kBandPad * 2.0f - kPartyColumnGap) / static_cast<float>(kPartyColumns);
+    PartyBand band;
+    band.columns = count > 1 && cellWidth >= kPartyCellMin ? kPartyColumns : 1;
+    const int rows = (count + band.columns - 1) / band.columns;
+    const float height = partyBandHeight(rows);
+    band.rect = {kMargin, screenHeight - kMargin - height, width, height};
+    return band;
+}
+
+// Ячейка бойца партии с номером index: сетка columns колонок, по строкам.
+render::RectF partyCellIn(const render::RectF& band, int columns, int index) {
+    const int column = index % columns;
+    const int row = index / columns;
+    const float gaps = kPartyColumnGap * static_cast<float>(columns - 1);
+    const float width = (band.width - kBandPad * 2.0f - gaps) / static_cast<float>(columns);
+    return {band.x + kBandPad + (width + kPartyColumnGap) * static_cast<float>(column),
+            band.y + kBandPad + kPartyRow * static_cast<float>(row), width, kPartyRow};
+}
+
 enum class Command { Attack, Skill, Item, Guard, Escape, Count };
 
 enum class Mode {
@@ -897,15 +927,12 @@ private:
     void layout(const ScreenScene& screen) {
         const float width = screen.width() - kMargin * 2.0f;
         m_logRect = {kMargin, kMargin, width, kLogRow * static_cast<float>(kLogLines) + kBandPad * 2.0f};
-        // Снизу — полоса партии, над ней — полоса команд (одна строка кнопок). Бойцы партии — сеткой
-        // в две колонки (1 2 / 3 4): четверо занимают две строки. Если ячейка выходит уже
-        // kPartyCellMin, — одна колонка.
+        // Снизу — полоса партии (сетка бойцов — partyBand), над ней — полоса команд (одна строка кнопок).
         const int members = std::max(1, static_cast<int>(m_manager.party().size()));
-        const float cellWidth = (width - kBandPad * 2.0f - kPartyColumnGap) / static_cast<float>(kPartyColumns);
-        m_partyColumns = members > 1 && cellWidth >= kPartyCellMin ? kPartyColumns : 1;
+        const PartyBand band = partyBand(screen.width(), screen.height(), members);
+        m_partyColumns = band.columns;
         const int rows = (members + m_partyColumns - 1) / m_partyColumns;
-        const float partyHeight = partyBandHeight(rows);
-        m_partyRect = {kMargin, screen.height() - kMargin - partyHeight, width, partyHeight};
+        m_partyRect = band.rect;
         const float commandTop = m_partyRect.y - kGap / 2.0f - kCommandBar;
         const int command = m_commands.index();
         m_commands.setFramed(false);
@@ -948,14 +975,7 @@ private:
     }
 
     // Ячейка бойца партии с номером index: сетка m_partyColumns колонок, по строкам.
-    [[nodiscard]] RectF partyCell(int index) const {
-        const int column = index % m_partyColumns;
-        const int row = index / m_partyColumns;
-        const float gaps = kPartyColumnGap * static_cast<float>(m_partyColumns - 1);
-        const float width = (m_partyRect.width - kBandPad * 2.0f - gaps) / static_cast<float>(m_partyColumns);
-        return {m_partyRect.x + kBandPad + (width + kPartyColumnGap) * static_cast<float>(column),
-                m_partyRect.y + kBandPad + kPartyRow * static_cast<float>(row), width, kPartyRow};
-    }
+    [[nodiscard]] RectF partyCell(int index) const { return partyCellIn(m_partyRect, m_partyColumns, index); }
 
     // Соседняя цель. Враги — по порядку; союзники — по сетке партии: по горизонтали — предыдущая/следующая,
     // по вертикали — боец той же колонки в другой строке (если там нет цели — по порядку).
@@ -1056,37 +1076,22 @@ private:
         if (sheet == nullptr || sheet->width <= 0 || sheet->height <= 0) {
             return;
         }
-        const int cellWidth = def->cellWidth > 0 ? def->cellWidth : sheet->height;
-        const int cellHeight = def->cellHeight > 0 ? def->cellHeight : sheet->height;
-        const int columns = std::max(1, sheet->width / cellWidth);
-        // Лист нарисован под высоту экрана kReferenceHeight, как враги.
-        const float base = screen.height() / kReferenceHeight * static_cast<float>(def->scale) / 100.0f;
-        const auto drawAt = [&](float cx, float cy, float scale) {
+        const auto drawAt = [&](const EffectAnchor& anchor) {
             for (const data::AnimationCell& cell : m_effect.cells()) {
-                const int column = cell.cell % columns;
-                const int row = cell.cell / columns;
-                const float k = base * scale * static_cast<float>(cell.scale) / 100.0f;
-                const float w = static_cast<float>(cellWidth) * k;
-                const float h = static_cast<float>(cellHeight) * k;
-                const RectF target{cx + static_cast<float>(cell.x) * base * scale - w / 2.0f,
-                                   cy + static_cast<float>(cell.y) * base * scale - h / 2.0f, w, h};
+                const RectF target = battleEffectCellRect(*def, cell, sheet->width, sheet->height, screen.height(), anchor);
                 painter.renderer().drawSprite(
-                    *sheet,
-                    {static_cast<float>(column * cellWidth), static_cast<float>(row * cellHeight),
-                     static_cast<float>(cellWidth), static_cast<float>(cellHeight)},
-                    painter.toPixels(target),
+                    *sheet, effectCellSource(*def, cell.cell, sheet->width, sheet->height), painter.toPixels(target),
                     withOpacity({}, static_cast<float>(cell.opacity) / 255.0f * painter.opacity()));
             }
         };
         if (def->position == data::AnimationPosition::Screen || m_effectTargets.empty()) {
-            drawAt(m_field.x + m_field.width / 2.0f, m_field.y + m_field.height * 0.55f, 1.0f);
+            drawAt(battleEffectAnchor(EffectAnchorKind::Field, m_field));
             return;
         }
         for (const BattlerRef& target : m_effectTargets) {
-            const RectF rect = anchorRect(target);
             // На бойце партии — меньше: ячейка ниже и уже изображения врага.
-            const bool party = target.side == Side::Party;
-            drawAt(rect.x + rect.width / 2.0f, party ? rect.y : rect.y + rect.height / 2.0f, party ? 0.8f : 1.0f);
+            drawAt(battleEffectAnchor(target.side == Side::Party ? EffectAnchorKind::Party : EffectAnchorKind::Enemy,
+                                      anchorRect(target)));
         }
     }
 
@@ -1497,6 +1502,49 @@ render::RectF battleEnemyRect(const render::RectF& field, float screenHeight, do
     const float cx = field.x + field.width * static_cast<float>(x);
     const float by = field.y + field.height * static_cast<float>(y);
     return {std::round(cx - w / 2.0f), std::round(std::max(field.y, by - h)), std::round(w), std::round(h)};
+}
+
+render::RectF battlePartyCellRect(float width, float height, int members, int index) {
+    using namespace detail;
+    const PartyBand band = partyBand(width, height, members);
+    return partyCellIn(band.rect, band.columns, std::max(0, index));
+}
+
+EffectAnchor battleEffectAnchor(EffectAnchorKind kind, const render::RectF& rect) {
+    switch (kind) {
+    case EffectAnchorKind::Field:
+        return {rect.x + rect.width / 2.0f, rect.y + rect.height * 0.55f, 1.0f};
+    case EffectAnchorKind::Enemy:
+        return {rect.x + rect.width / 2.0f, rect.y + rect.height / 2.0f, 1.0f};
+    case EffectAnchorKind::Party:
+        return {rect.x + rect.width / 2.0f, rect.y, 0.8f};
+    }
+    return {};
+}
+
+render::RectF effectCellSource(const data::AnimationDef& animation, int cell, int sheetWidth, int sheetHeight) {
+    const int cellWidth = animation.cellWidth > 0 ? animation.cellWidth : sheetHeight;
+    const int cellHeight = animation.cellHeight > 0 ? animation.cellHeight : sheetHeight;
+    if (cellWidth <= 0 || cellHeight <= 0) {
+        return {};
+    }
+    const int columns = std::max(1, sheetWidth / cellWidth);
+    const int index = std::max(0, cell);
+    return {static_cast<float>(index % columns * cellWidth), static_cast<float>(index / columns * cellHeight),
+            static_cast<float>(cellWidth), static_cast<float>(cellHeight)};
+}
+
+render::RectF battleEffectCellRect(const data::AnimationDef& animation, const data::AnimationCell& cell, int sheetWidth,
+                                   int sheetHeight, float screenHeight, const EffectAnchor& anchor) {
+    using namespace detail;
+    const render::RectF source = effectCellSource(animation, cell.cell, sheetWidth, sheetHeight);
+    // Лист нарисован под высоту экрана kReferenceHeight, как враги.
+    const float base = screenHeight / kReferenceHeight * static_cast<float>(animation.scale) / 100.0f * anchor.scale;
+    const float k = base * static_cast<float>(cell.scale) / 100.0f;
+    const float w = source.width * k;
+    const float h = source.height * k;
+    return {anchor.x + static_cast<float>(cell.x) * base - w / 2.0f, anchor.y + static_cast<float>(cell.y) * base - h / 2.0f,
+            w, h};
 }
 
 std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env) {

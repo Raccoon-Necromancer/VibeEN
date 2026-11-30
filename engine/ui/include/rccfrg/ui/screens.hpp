@@ -85,6 +85,29 @@ struct ScreenEnv {
 // под 720 лп), но не выше поля.
 [[nodiscard]] render::RectF battleEnemyRect(const render::RectF& field, float screenHeight, double x, double y,
                                             int imageWidth, int imageHeight);
+// Ячейка бойца партии index (с 0) в полосе партии экрана width × height при members бойцах: сетка в
+// две колонки (одна — на узком экране или для одного бойца).
+[[nodiscard]] render::RectF battlePartyCellRect(float width, float height, int members, int index);
+
+// Анимация эффекта на экране боя (M6b: и в предпросмотре формы анимации редактора). Точка привязки и
+// множитель размера: по центру поля ("position": "screen"), на враге — середина изображения, на бойце
+// партии — середина верха ячейки, меньше (× 0,8).
+struct EffectAnchor {
+    float x = 0.0f;
+    float y = 0.0f;
+    float scale = 1.0f;
+};
+enum class EffectAnchorKind { Field, Enemy, Party };
+// rect — поле боя, изображение врага или ячейка бойца партии.
+[[nodiscard]] EffectAnchor battleEffectAnchor(EffectAnchorKind kind, const render::RectF& rect);
+// Клетка листа эффекта: размер (без "cellWidth"/"cellHeight" — квадрат по высоте листа) и место в листе.
+[[nodiscard]] render::RectF effectCellSource(const data::AnimationDef& animation, int cell, int sheetWidth,
+                                             int sheetHeight);
+// Где рисуется ячейка cell анимации на экране высотой screenHeight (лист нарисован под 720 лп, как враги):
+// сдвиг ячейки — в пикселях листа, масштаб — анимации × ячейки × множитель точки привязки.
+[[nodiscard]] render::RectF battleEffectCellRect(const data::AnimationDef& animation, const data::AnimationCell& cell,
+                                                 int sheetWidth, int sheetHeight, float screenHeight,
+                                                 const EffectAnchor& anchor);
 
 // Окно «Поражение» вне боя (вся партия «Без сил» на карте): последнее сохранение или титул.
 [[nodiscard]] std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env);
