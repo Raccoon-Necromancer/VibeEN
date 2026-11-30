@@ -330,6 +330,9 @@ private:
     [[nodiscard]] std::size_t nameUseCount(NameKind kind, const std::string& name);
     void renameName(NameKind kind, int id, const std::string& name);
     bool textAreaField(const char* label, const std::string& current, std::string& result);
+    bool doubleField(const char* label, double current, double& result);
+    bool intInput(const char* label, JsonDocument& object, std::string_view key, int min, int max, int fallback,
+                  std::span<const std::string_view> order, int step = 1);
     bool dbTextField(const char* label, JsonDocument& object, std::string_view key, bool multiline, bool optional,
                      std::span<const std::string_view> order);
     bool drawDbFields(std::span<const DbField> fields, std::span<const std::string_view> order, JsonDocument& object);
@@ -580,6 +583,7 @@ private:
     struct FieldBuffer {
         std::string text;
         int number = 0;
+        double real = 0.0;
         bool editing = false;
     };
     std::map<unsigned int, FieldBuffer> m_fields;

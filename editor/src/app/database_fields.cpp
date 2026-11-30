@@ -70,22 +70,36 @@ bool paramCombo(const char* label, std::string& param) {
     return valueCombo(label, "param.", keys, param);
 }
 
-// Целое поле с применением сразу (в списках — без буферов ввода).
-bool intInput(const char* label, JsonDocument& object, std::string_view key, int min, int max, int fallback,
-              std::span<const std::string_view> order) {
-    int value = intOr(object, key, fallback);
-    if (ImGui::InputInt(label, &value)) {
+bool removeButton() {
+    return ImGui::SmallButton("×");
+}
+
+} // namespace
+
+// Целое поле объекта: применяется по окончании ввода (Enter, уход фокуса, кнопки ±).
+bool EditorApp::intInput(const char* label, JsonDocument& object, std::string_view key, int min, int max,
+                         int fallback, std::span<const std::string_view> order, int step) {
+    int value = 0;
+    if (intField(label, intOr(object, key, fallback), value, step)) {
         setOrdered(object, key, std::clamp(value, min, max), order);
         return true;
     }
     return false;
 }
 
-bool removeButton() {
-    return ImGui::SmallButton("×");
+bool EditorApp::doubleField(const char* label, double current, double& result) {
+    FieldBuffer& field = m_fields[ImGui::GetID(label)];
+    if (!field.editing) {
+        field.real = current;
+    }
+    ImGui::InputDouble(label, &field.real, 0.0, 0.0, "%.2f");
+    field.editing = ImGui::IsItemActive();
+    if (ImGui::IsItemDeactivatedAfterEdit() && field.real != current) {
+        result = field.real;
+        return true;
+    }
+    return false;
 }
-
-} // namespace
 
 bool EditorApp::textAreaField(const char* label, const std::string& current, std::string& result) {
     FieldBuffer& field = m_fields[ImGui::GetID(label)];
@@ -426,11 +440,11 @@ bool EditorApp::drawExpCurve(JsonDocument& object, const std::string& key, std::
     int base = intOr(curve, "base", 30);
     double growth = numberOr(curve, "growth", 0.0);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
-    if (ImGui::InputInt(tr("db.curveBase"), &base)) {
+    if (intField(tr("db.curveBase"), base, base)) {
         setOrdered(curve, "base", std::clamp(base, 1, 999'999), kCurveOrder);
     }
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
-    if (ImGui::InputDouble(tr("db.curveGrowth"), &growth, 1.0, 10.0, "%.2f")) {
+    if (doubleField(tr("db.curveGrowth"), growth, growth)) {
         setOrdered(curve, "growth", numberValue(std::clamp(growth, -100000.0, 100000.0)), kCurveOrder);
     }
     // Сколько опыта всего к уровню (как ClassDef::expForLevel).
@@ -476,7 +490,7 @@ bool EditorApp::drawParamCurves(JsonDocument& object, const std::string& key, st
             ImGui::TableNextColumn();
             int base = intOr(curve, "base", 0);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-            if (ImGui::InputInt("##base", &base, 0)) {
+            if (intField("##base", base, base, 0)) {
                 setOrdered(curve, "base", std::clamp(base, -999'999, 999'999), kCurveOrder);
                 params[param] = curve;
                 m_paramCurve = static_cast<int>(i);
@@ -484,7 +498,7 @@ bool EditorApp::drawParamCurves(JsonDocument& object, const std::string& key, st
             ImGui::TableNextColumn();
             double growth = numberOr(curve, "growth", 0.0);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-            if (ImGui::InputDouble("##growth", &growth, 0.0, 0.0, "%.2f")) {
+            if (doubleField("##growth", growth, growth)) {
                 setOrdered(curve, "growth", numberValue(std::clamp(growth, -100000.0, 100000.0)), kCurveOrder);
                 params[param] = curve;
                 m_paramCurve = static_cast<int>(i);
@@ -536,7 +550,7 @@ bool EditorApp::drawParamBonuses(JsonDocument& object, const std::string& key, s
             ImGui::TableNextColumn();
             int value = intOr(params, param, 0);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-            if (ImGui::InputInt("##v", &value, 0)) {
+            if (intField("##v", value, value, 0)) {
                 value = std::clamp(value, -999'999, 999'999);
                 if (value == 0) {
                     params.erase(param);
@@ -607,7 +621,7 @@ bool EditorApp::drawEffects(JsonDocument& object, const std::string& key, std::s
         ImGui::PushItemWidth(ImGui::GetFontSize() * 10.0f);
         const auto optionalInt = [&](const char* label, const char* field, int min, int max, int fallback) {
             int value = intOr(effect, field, fallback);
-            if (ImGui::InputInt(label, &value)) {
+            if (intField(label, value, value)) {
                 value = std::clamp(value, min, max);
                 if (value == fallback) {
                     effect.erase(field);
