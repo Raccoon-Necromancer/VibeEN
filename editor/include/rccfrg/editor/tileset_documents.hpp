@@ -38,6 +38,9 @@ void setTileAnimation(JsonDocument& tileset, int tile, int frames, int frameTime
 
 // Наборы автотайлов записи тайлсета — как их видит редактор (без проверок: в данных может быть ошибка).
 [[nodiscard]] std::vector<data::AutotileDef> autotilesOf(const JsonDocument& tileset);
+// Размеры тайлсета (тайл, столбцы, строки, поля) и наборы из записи — для картинок в формах; свойства
+// тайлов не читаются.
+[[nodiscard]] data::TilesetDef tilesetOf(const JsonDocument& tileset);
 // Номер набора в "autotiles"; -1 — нет такого.
 [[nodiscard]] int autotileIndex(const JsonDocument& tileset, int id);
 // Новый набор с блоком от тайла tile: ID — на 1 больше наибольшего, раскладка — четвертинки. Возвращает ID.

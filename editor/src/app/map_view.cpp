@@ -4,6 +4,7 @@
 
 #include "editor_app.hpp"
 #include "terms.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/log.hpp>
@@ -249,8 +250,14 @@ void EditorApp::pick(int x, int y) {
     m_stamp = TileBlock::single(value);
     if (value >= 0 && m_map.tileset.columns > 0) {
         m_paletteSelection = CellRect{value % m_map.tileset.columns, value / m_map.tileset.columns, 1, 1};
+        if (m_paletteMode == PaletteMode::Autotiles) {
+            m_paletteMode = PaletteMode::Tiles;
+        }
     } else {
         m_paletteSelection.reset();
+        if (data::isAutotileCode(value) && m_paletteMode == PaletteMode::Tiles) {
+            m_paletteMode = PaletteMode::Autotiles; // набор взят пипеткой — палитра показывает наборы
+        }
     }
 }
 
@@ -521,7 +528,7 @@ void EditorApp::drawMapCanvas() {
         const auto [x, y] = *m_hoverCell;
         status += " · " + trf("map.status.cell", std::to_string(x), std::to_string(y));
         if (m_layer >= 0) {
-            status += " · " + trf("map.status.tile", std::to_string(def.tileAt(static_cast<std::size_t>(m_layer), x, y)));
+            status += " · " + cellValueLabel(m_map.tileset, def.tileAt(static_cast<std::size_t>(m_layer), x, y));
         }
         if (const int region = def.regionAt(x, y); region != 0) {
             status += " · " + trf("map.status.region", std::to_string(region));

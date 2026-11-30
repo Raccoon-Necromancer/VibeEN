@@ -135,6 +135,7 @@ void EditorApp::drawTilesetForm() {
     number(tr("dbfield.margin"), "margin", 0, 64, 0);
     number(tr("dbfield.spacing"), "spacing", 0, 64, 0);
     ImGui::PopItemWidth();
+    drawAutotileSection(tileset);
     ImGui::PopID();
     ImGui::Spacing();
     ImGui::TextWrapped("%s", tr("db.tilesetPropsHint"));

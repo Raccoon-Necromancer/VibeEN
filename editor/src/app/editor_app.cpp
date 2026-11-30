@@ -273,6 +273,7 @@ void EditorApp::frame() {
         drawJsonFileWindow();
         drawTestBattle();
         drawPlaytestQuestion();
+        drawReplaceTileWindow();
         drawMigrationModal();
     } else {
         drawWelcome();
@@ -371,6 +372,12 @@ void EditorApp::drawMenuBar() {
             if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, selection)) {
                 deleteSelection();
             }
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu(tr("menu.map"))) {
+        if (ImGui::MenuItem(tr("menu.map.replaceTile"), nullptr, false, m_map.def.has_value())) {
+            openReplaceTile();
         }
         ImGui::EndMenu();
     }

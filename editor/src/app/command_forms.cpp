@@ -5,6 +5,7 @@
 
 #include "editor_app.hpp"
 #include "terms.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 
@@ -802,9 +803,6 @@ void EditorApp::drawMiniMap(const std::string& mapId, int& x, int& y) {
     ImGui::InvisibleButton("cells", full);
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList& list = *ImGui::GetWindowDrawList();
-    const auto texture = ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(m_miniMap.texture)));
-    const auto tw = static_cast<float>(m_miniMap.texture.width);
-    const auto th = static_cast<float>(m_miniMap.texture.height);
     // Только видимые клетки.
     const ImVec2 clipMin = ImGui::GetWindowPos();
     const ImVec2 clipMax(clipMin.x + ImGui::GetWindowWidth(), clipMin.y + ImGui::GetWindowHeight());
@@ -817,14 +815,14 @@ void EditorApp::drawMiniMap(const std::string& mapId, int& x, int& y) {
         for (int cy = y0; cy <= y1; ++cy) {
             for (int cx = x0; cx <= x1; ++cx) {
                 const int tile = def.tileAt(layer, cx, cy);
-                if (tile < 0 || tile >= m_miniMap.tileset.tileCount()) {
+                if (tile == data::kNoTile || tile >= m_miniMap.tileset.tileCount()) {
                     continue;
                 }
-                const anim::FrameRect rect = anim::tileRect(m_miniMap.tileset, tile);
-                const ImVec2 a(origin.x + static_cast<float>(cx) * cell, origin.y + static_cast<float>(cy) * cell);
-                list.AddImage(texture, a, ImVec2(a.x + cell, a.y + cell),
-                              ImVec2(static_cast<float>(rect.x) / tw, static_cast<float>(rect.y) / th),
-                              ImVec2(static_cast<float>(rect.x + rect.width) / tw, static_cast<float>(rect.y + rect.height) / th));
+                // Тайл или клетка набора автотайлов по соседям (M5e).
+                drawCellValue(list, m_miniMap.texture, m_miniMap.tileset, tile,
+                              data::isAutotileCode(tile) ? data::autotileNeighbors(def, layer, cx, cy) : std::uint8_t{0},
+                              ImVec2(origin.x + static_cast<float>(cx) * cell, origin.y + static_cast<float>(cy) * cell),
+                              cell, m_time);
             }
         }
     }

@@ -192,6 +192,19 @@ std::vector<data::AutotileDef> autotilesOf(const JsonDocument& tileset) {
     return result;
 }
 
+data::TilesetDef tilesetOf(const JsonDocument& tileset) {
+    data::TilesetDef result;
+    result.id = stringOr(tileset, "id");
+    result.image = stringOr(tileset, "image");
+    result.tileSize = std::max(2, intOr(tileset, "tileSize", 48));
+    result.columns = std::max(0, intOr(tileset, "columns", 0));
+    result.rows = std::max(0, intOr(tileset, "rows", 0));
+    result.margin = std::max(0, intOr(tileset, "margin", 0));
+    result.spacing = std::max(0, intOr(tileset, "spacing", 0));
+    result.autotiles = autotilesOf(tileset);
+    return result;
+}
+
 int autotileIndex(const JsonDocument& tileset, int id) {
     const JsonDocument* list = fieldOf(tileset, "autotiles");
     if (list == nullptr || !list->is_array()) {

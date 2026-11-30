@@ -175,7 +175,7 @@ private:
     enum class DialogKind { OpenProject, NewProjectFolder, AddAsset };
     // Раздел «Тайлсеты» в панели «База данных» (номер вне DbSection).
     static constexpr int kTilesetsSection = 100;
-    enum class PaletteMode { Tiles, Properties };
+    enum class PaletteMode { Tiles, Autotiles, Properties };
     enum class TileBrush { Passage, Sides, Terrain, Select };
 
     // --- оболочка (editor_app.cpp)
@@ -374,6 +374,14 @@ private:
     // --- тайлсеты (tileset_panel.cpp)
     void drawTilesetList();
     void drawTilesetForm();
+    // --- автотайлы (autotile_panel.cpp, M5e)
+    void drawAutotilePalette();
+    // Раздел «Наборы автотайлов» формы тайлсета: правит рабочую копию записи; true — изменилась.
+    bool drawAutotileSection(JsonDocument& tileset);
+    void openReplaceTile();
+    void drawReplaceTileWindow();
+    // Кнопка со значением клетки (тайл, набор или пусто) и окно выбора; true — выбрали другое.
+    bool tileValuePicker(const char* id, int& value);
     // Правка записи тайлсета текущей карты (в мазке кисти — без отдельного шага истории).
     void editTileset(const std::function<void(JsonDocument& tileset)>& change);
     void drawTileProperties();
@@ -544,6 +552,16 @@ private:
     int m_brushTerrain = 1;
     int m_propTile = 0;
     Transaction m_tilesetStroke;
+    // Автотайлы: набор в форме тайлсета и окно «Заменить тайл…»
+    int m_dbAutotile = 0;
+    struct ReplaceTileState {
+        bool open = false;
+        int from = 0;
+        int to = -1;
+        bool allLayers = false;
+        std::string result;            // «Заменено клеток: N»
+        std::uint64_t resultRevision = 0; // правка карты, после которой показана надпись
+    } m_replaceTile;
     std::set<int> m_strokeTiles;
     // Строки проекта
     bool m_showStrings = true;

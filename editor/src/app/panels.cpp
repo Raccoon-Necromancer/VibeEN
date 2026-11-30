@@ -435,9 +435,11 @@ void EditorApp::drawTilePalette() {
         ImGui::End();
         return;
     }
-    // Режим: тайлы для кисти карты или свойства тайлсета (решение 9 плана M5c).
+    // Режим: тайлы или наборы автотайлов (M5e) для кисти карты, свойства тайлсета (решение 9 плана M5c).
     int mode = static_cast<int>(m_paletteMode);
     ImGui::RadioButton(tr("palette.modeTiles"), &mode, static_cast<int>(PaletteMode::Tiles));
+    ImGui::SameLine();
+    ImGui::RadioButton(tr("palette.modeAutotiles"), &mode, static_cast<int>(PaletteMode::Autotiles));
     ImGui::SameLine();
     ImGui::RadioButton(tr("palette.modeProperties"), &mode, static_cast<int>(PaletteMode::Properties));
     m_paletteMode = static_cast<PaletteMode>(mode);
@@ -486,6 +488,12 @@ void EditorApp::drawTilePalette() {
             }
             ImGui::PopID();
         }
+        ImGui::End();
+        return;
+    }
+
+    if (m_paletteMode == PaletteMode::Autotiles) {
+        drawAutotilePalette();
         ImGui::End();
         return;
     }

@@ -32,6 +32,7 @@ endif()
 
 add_executable(rccfrg_editor
     src/app/asset_widgets.cpp
+    src/app/autotile_panel.cpp
     src/app/check_panel.cpp
     src/app/command_editor.cpp
     src/app/command_forms.cpp
@@ -53,6 +54,7 @@ add_executable(rccfrg_editor
     src/app/strings_panel.cpp
     src/app/terms.cpp
     src/app/test_battle.cpp
+    src/app/tile_images.cpp
     src/app/tileset_panel.cpp)
 # Рядом с плеером: плейтест запускает rccfrg-player из той же папки.
 set_target_properties(rccfrg_editor PROPERTIES
