@@ -124,6 +124,11 @@ struct SummaryContext {
     std::function<std::string(std::string_view)> mapName; // ID карты → имя; пусто — ID
 };
 
+// Команда ничего не делает в бою — боевые события группы её пропускают (решение 3 плана M6b): перенос,
+// маршрут движения, магазин, меню, экран сохранения, бой, команда плагина, код JavaScript. Палитра
+// боевых событий её не предлагает, в списке она бледная.
+[[nodiscard]] bool skippedInBattle(std::string_view id) noexcept;
+
 // Строка команды в списке: «Название: подробности».
 [[nodiscard]] std::string commandSummary(const JsonDocument& command, const SummaryContext& context);
 // Вид вещи в объекте команды, товара или условия — по ключу поля ("item", "weapon", "armor",

@@ -58,9 +58,6 @@ TEST_CASE("навыки, состояния, враги — формы по оп
     CHECK(hasField(DbSection::Enemies, "params", DbFieldKind::EnemyParams));
     CHECK(hasField(DbSection::Enemies, "drops", DbFieldKind::Drops));
     CHECK(hasField(DbSection::Enemies, "actions", DbFieldKind::EnemyActions));
-    // Группы и анимации — формы в M6b.
-    CHECK_FALSE(sectionDesc(DbSection::Troops).hasForm());
-    CHECK_FALSE(sectionDesc(DbSection::Animations).hasForm());
 }
 
 TEST_CASE("бойцы проекта: Енот на 5-м уровне — как в тестовом бою, слайм — параметры врага") {

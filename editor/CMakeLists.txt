@@ -10,6 +10,7 @@ rccfrg_add_module(editor_core
     SOURCES
         src/core/command_list.cpp
         src/core/command_table.cpp
+        src/core/battle_documents.cpp
         src/core/database_documents.cpp
         src/core/event_documents.cpp
         src/core/formula_check.cpp
@@ -23,6 +24,7 @@ rccfrg_add_module(editor_core
         src/core/tileset_documents.cpp
     TESTS
         tests/autotile_editor_tests.cpp
+        tests/battle_editor_tests.cpp
         tests/database_editor_tests.cpp
         tests/editor_core_tests.cpp
         tests/event_editor_tests.cpp

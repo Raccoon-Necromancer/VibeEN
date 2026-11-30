@@ -247,10 +247,33 @@ constexpr DbField kStateFields[] = {
 };
 constexpr std::string_view kSlipOrder[] = {"hp", "mp"};
 
-// --- разделы без форм (до M6b): порядок ключей новой записи
+// --- группы врагов (M6b)
 constexpr std::string_view kTroopOrder[] = {"id", "name", "background", "music", "members", "pages"};
+constexpr DbField kTroopFields[] = {
+    field("id", K::Id, "id"),
+    optional("name", K::Text, "name"),
+    optional("background", K::BattleBack, "troopBackground"),
+    optional("music", K::Music, "troopMusic"),
+    field("members", K::TroopMembers, "troopMembers"),
+    optional("pages", K::TroopPages, "troopPages"),
+};
+constexpr std::string_view kTroopPageOrder[] = {"conditions", "span", "commands"};
+constexpr std::string_view kTroopConditionOrder[] = {"turn", "enemyHp", "actorHp", "switch"};
+// --- анимации (M6b)
 constexpr std::string_view kAnimationOrder[] = {"id",       "name",  "image",  "cellWidth", "cellHeight",
                                                 "frameSteps", "position", "scale", "hit",     "frames", "events"};
+constexpr DbField kAnimationFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    image("image", "animationSheet", "assets/animations", true),
+    optional("cellWidth", K::CellSize, "cellSize"),
+    number("frameSteps", "frameSteps", 1, 120, 4),
+    choice("position", "animationPosition", "target|screen"),
+    number("scale", "animationScale", 1, 1000, 100),
+    field("frames", K::AnimationFrames, "frames"),
+};
+constexpr std::string_view kAnimationEventOrder[] = {"frame", "type",  "file",  "volume",
+                                                     "pitch", "color", "steps", "power"};
 constexpr std::string_view kNamesOrder[] = {"format", "version", "variables", "switches"};
 
 constexpr DbSectionDesc kSections[] = {
@@ -263,9 +286,9 @@ constexpr DbSectionDesc kSections[] = {
     {S::Sets, "sets", "rccfrg.sets", "sets", kSetFields, kSetOrder},
     {S::Skills, "skills", "rccfrg.skills", "skills", kSkillFields, kSkillOrder},
     {S::Enemies, "enemies", "rccfrg.enemies", "enemies", kEnemyFields, kEnemyOrder},
-    {S::Troops, "troops", "rccfrg.troops", "troops", {}, kTroopOrder},
+    {S::Troops, "troops", "rccfrg.troops", "troops", kTroopFields, kTroopOrder},
     {S::States, "states", "rccfrg.states", "states", kStateFields, kStateOrder},
-    {S::Animations, "animations", "rccfrg.animations", "animations", {}, kAnimationOrder},
+    {S::Animations, "animations", "rccfrg.animations", "animations", kAnimationFields, kAnimationOrder},
     {S::System, "system", "rccfrg.system", {}, kSystemFields, kSystemOrder},
     {S::Names, "names", "rccfrg.names", {}, {}, kNamesOrder},
 };
@@ -340,6 +363,15 @@ std::span<const std::string_view> rangeKeyOrder() {
 }
 std::span<const std::string_view> slipKeyOrder() {
     return kSlipOrder;
+}
+std::span<const std::string_view> troopConditionKeyOrder() {
+    return kTroopConditionOrder;
+}
+std::span<const std::string_view> troopPageKeyOrder() {
+    return kTroopPageOrder;
+}
+std::span<const std::string_view> animationEventKeyOrder() {
+    return kAnimationEventOrder;
 }
 
 std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept {

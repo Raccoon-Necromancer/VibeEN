@@ -4,8 +4,8 @@
 // с ID (решение 3 плана M5c: ID стабильны, новая запись — следующий за наибольшим, удаление оставляет
 // «дыру»). Формы разделов строятся по описаниям полей (решение 2): ключ, вид поля, пределы, ссылка
 // на раздел; сложные поля (кривые, эффекты, особенности…) — свои виджеты редактора. Навыки,
-// состояния и враги — формами с M6a (решение 3 плана M6). Разделы без формы (группы, анимации — до
-// M6b) правятся как JSON записи с проверкой движком.
+// состояния и враги — формами с M6a, группы врагов и анимации — с M6b (решение 3 плана M6). Флажок
+// «JSON» у каждой формы показывает запись целиком с проверкой движком.
 //
 // Надписи — ключи терминов редактора: "db.section.<id>" — раздел, "dbfield.<label>" — поле,
 // "dbvalue.<label>.<значение>" — значение поля-выбора.
@@ -78,6 +78,12 @@ enum class DbFieldKind : std::uint8_t {
     EnemyParams,    // восемь параметров врага числами (все обязательны)
     Drops,          // добыча: вещь любого вида с шансом
     EnemyActions,   // действия врага: навык, вес, цель, условия — с шансом в положении боя
+    // --- группы врагов и анимации (M6b)
+    BattleBack,      // фон боя группы (assets/battlebacks) — без превью: его показывает расстановка
+    TroopMembers,    // враги группы — расстановка перетаскиванием по фону боя
+    TroopPages,      // страницы боевых событий — сводка, правка в панели «Событие»
+    CellSize,        // ячейка листа анимации { "cellWidth", "cellHeight" } (без полей — по высоте листа)
+    AnimationFrames, // таймлайн: кадры, ячейки, события кадров, кадр удара, предпросмотр
 };
 
 struct DbField {
@@ -124,6 +130,10 @@ struct DbSectionDesc {
 [[nodiscard]] std::span<const std::string_view> turnKeyOrder();
 [[nodiscard]] std::span<const std::string_view> rangeKeyOrder();
 [[nodiscard]] std::span<const std::string_view> slipKeyOrder();
+// Группы и анимации (M6b): условия страницы боевого события, страница, событие кадра анимации.
+[[nodiscard]] std::span<const std::string_view> troopConditionKeyOrder();
+[[nodiscard]] std::span<const std::string_view> troopPageKeyOrder();
+[[nodiscard]] std::span<const std::string_view> animationEventKeyOrder();
 [[nodiscard]] std::vector<std::string_view> dbChoiceValues(const DbField& field);
 // Вид снаряжения раздела (оружие, экипировка, аксессуары); nullopt — раздел не снаряжения.
 [[nodiscard]] std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept;

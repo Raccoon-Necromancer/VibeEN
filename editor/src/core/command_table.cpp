@@ -541,6 +541,13 @@ std::string itemConditionPart(const JsonDocument& value, data::ItemKind kind, co
 
 } // namespace
 
+bool skippedInBattle(std::string_view id) noexcept {
+    // BattleManager::EventHostImpl: переноса, маршрутов, экранов и плагинов в бою нет.
+    constexpr std::string_view kSkipped[] = {"transfer", "move-route", "shop", "open-menu",
+                                             "save-menu", "battle",     "plugin", "script"};
+    return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
+}
+
 data::ItemKind itemKindOf(const JsonDocument& object) {
     for (std::size_t k = 0; k < data::kItemKindCount; ++k) {
         const auto kind = static_cast<data::ItemKind>(k);
