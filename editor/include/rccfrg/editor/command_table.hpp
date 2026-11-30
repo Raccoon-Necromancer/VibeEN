@@ -11,6 +11,8 @@
 
 #include <rccfrg/editor/json_utils.hpp>
 
+#include <rccfrg/data/event.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -35,7 +37,7 @@ enum class FieldKind : std::uint8_t {
     SelfSwitch,      // локальный переключатель A–D
     Actor,           // персонаж БД
     ActorOrParty,    // персонаж или вся партия ("party")
-    ItemOrEquipment, // поле "item" (предмет) или "equipment" (снаряжение) — одно из двух
+    ItemOrEquipment, // вещь: одно из полей "item", "weapon", "armor", "accessory" (вид — ключ поля)
     BattlerTarget,   // "actor": ID | "party" или "enemy": номер | "all" — одно из двух
     Enemy,           // враг группы: номер с 0 или "all"
     Troop,           // группа врагов
@@ -124,6 +126,11 @@ struct SummaryContext {
 
 // Строка команды в списке: «Название: подробности».
 [[nodiscard]] std::string commandSummary(const JsonDocument& command, const SummaryContext& context);
+// Вид вещи в объекте команды, товара или условия — по ключу поля ("item", "weapon", "armor",
+// "accessory"); нет ни одного — предмет.
+[[nodiscard]] data::ItemKind itemKindOf(const JsonDocument& object);
+// «#3 Морковка» — вещь вида kind.
+[[nodiscard]] std::string itemLabel(data::ItemKind kind, int id, const SummaryContext& context);
 // Условие страницы или команды "if": части через «и».
 [[nodiscard]] std::string conditionSummary(const JsonDocument& condition, const SummaryContext& context);
 // Шаг маршрута движения.

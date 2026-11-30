@@ -87,7 +87,7 @@ constexpr std::string_view kGoldKeys[] = {"cmd", "op", "amount"};
 constexpr FieldDesc kGoldFields[] = {choice("op", "sign", "+|-"),
                                      number("amount", "amount", 0, data::kMaxGold)};
 
-constexpr std::string_view kItemsKeys[] = {"cmd", "item", "equipment", "op", "amount"};
+constexpr std::string_view kItemsKeys[] = {"cmd", "item", "weapon", "armor", "accessory", "op", "amount"};
 constexpr FieldDesc kItemsFields[] = {field("item", K::ItemOrEquipment, "item"),
                                       choice("op", "sign", "+|-"),
                                       number("amount", "amount", 0, data::kMaxItemCount)};
@@ -532,25 +532,43 @@ std::string recordLabel(FieldKind kind, int id, const SummaryContext& context) {
 
 namespace {
 
-std::string equipmentLabel(int id, const SummaryContext& context) {
+// "item": 3 | { "id": 3, "count": 2 } в условии (так же "weapon", "armor", "accessory").
+std::string itemConditionPart(const JsonDocument& value, data::ItemKind kind, const SummaryContext& context) {
+    const int id = value.is_object() ? intOr(value, "id", 0) : (value.is_number_integer() ? value.get<int>() : 0);
+    const int count = value.is_object() ? intOr(value, "count", 1) : 1;
+    return format(context, "cond." + std::string(data::itemKindKey(kind)), {itemLabel(kind, id, context), std::to_string(count)});
+}
+
+} // namespace
+
+data::ItemKind itemKindOf(const JsonDocument& object) {
+    for (std::size_t k = 0; k < data::kItemKindCount; ++k) {
+        const auto kind = static_cast<data::ItemKind>(k);
+        if (fieldOf(object, data::itemKindKey(kind)) != nullptr) {
+            return kind;
+        }
+    }
+    return data::ItemKind::Item;
+}
+
+std::string itemLabel(data::ItemKind kind, int id, const SummaryContext& context) {
     std::string label = "#" + std::to_string(id);
     if (context.game != nullptr) {
-        if (const data::EquipmentDef* equipment = context.game->database.equipmentDef(id)) {
-            label += " " + text(context, equipment->name);
+        const data::Database& db = context.game->database;
+        const std::string* name = nullptr;
+        if (kind == data::ItemKind::Item) {
+            if (const data::ItemDef* item = db.item(id)) {
+                name = &item->name;
+            }
+        } else if (const data::EquipmentDef* equipment = db.equipmentDef(kind, id)) {
+            name = &equipment->name;
+        }
+        if (name != nullptr) {
+            label += " " + text(context, *name);
         }
     }
     return label;
 }
-
-// "item": 3 | { "id": 3, "count": 2 } в условии.
-std::string itemConditionPart(const JsonDocument& value, bool equipment, const SummaryContext& context) {
-    const int id = value.is_object() ? intOr(value, "id", 0) : (value.is_number_integer() ? value.get<int>() : 0);
-    const int count = value.is_object() ? intOr(value, "count", 1) : 1;
-    const std::string name = equipment ? equipmentLabel(id, context) : recordLabel(K::ItemOrEquipment, id, context);
-    return format(context, equipment ? "cond.equipment" : "cond.item", {name, std::to_string(count)});
-}
-
-} // namespace
 
 std::string conditionSummary(const JsonDocument& condition, const SummaryContext& context) {
     std::vector<std::string> parts;
@@ -571,11 +589,11 @@ std::string conditionSummary(const JsonDocument& condition, const SummaryContext
         const bool on = value->is_object() ? boolOr(*value, "value", true) : true;
         parts.push_back(format(context, "cond.selfSwitch", {letter, onOff(on, context)}));
     }
-    if (const JsonDocument* value = fieldOf(condition, "item")) {
-        parts.push_back(itemConditionPart(*value, false, context));
-    }
-    if (const JsonDocument* value = fieldOf(condition, "equipment")) {
-        parts.push_back(itemConditionPart(*value, true, context));
+    for (std::size_t k = 0; k < data::kItemKindCount; ++k) {
+        const auto kind = static_cast<data::ItemKind>(k);
+        if (const JsonDocument* value = fieldOf(condition, data::itemKindKey(kind))) {
+            parts.push_back(itemConditionPart(*value, kind, context));
+        }
     }
     if (const JsonDocument* value = fieldOf(condition, "gold")) {
         const std::string op = value->is_object() ? stringOr(*value, "op", ">=") : ">=";
@@ -691,11 +709,8 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     } else if (id == "change-gold") {
         details = signed_(command);
     } else if (id == "change-items") {
-        if (const JsonDocument* equipment = fieldOf(command, "equipment")) {
-            details = equipmentLabel(equipment->is_number_integer() ? equipment->get<int>() : 0, context);
-        } else {
-            details = recordLabel(K::ItemOrEquipment, intOr(command, "item", 0), context);
-        }
+        const data::ItemKind kind = itemKindOf(command);
+        details = itemLabel(kind, intOr(command, data::itemKindKey(kind), 0), context);
         details += " " + signed_(command, 1);
     } else if (id == "change-party") {
         details = recordLabel(K::Actor, intOr(command, "actor", 0), context) + " — " +
@@ -707,8 +722,8 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     } else if (id == "shop") {
         if (const JsonDocument* goods = fieldOf(command, "goods"); goods != nullptr && goods->is_array()) {
             for (const JsonDocument& good : *goods) {
-                std::string label = fieldOf(good, "equipment") != nullptr ? equipmentLabel(intOr(good, "equipment", 0), context)
-                                                                         : recordLabel(K::ItemOrEquipment, intOr(good, "item", 0), context);
+                const data::ItemKind kind = itemKindOf(good);
+                std::string label = itemLabel(kind, intOr(good, data::itemKindKey(kind), 0), context);
                 details += (details.empty() ? "" : ", ") + label;
             }
         }

@@ -95,10 +95,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Панель «База данных», запись «Соты» (предмет 5): форма предмета — иконка, цена, эффект.
+          # Панель «База данных», набор «Лесной наряд» (M5d): вещи набора из «Экипировки» и
+          # «Аксессуаров», бонус к параметрам и особенность.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-db \
-            --size 1600x900 --frames 60 --database items:5 --screenshot editor-db-${{ matrix.preset }}.png 2>&1 | tee editor-db.log
+            --size 1600x900 --frames 60 --database sets:1 --screenshot editor-db-${{ matrix.preset }}.png 2>&1 | tee editor-db.log
           grep -q "Снимок кадра сохранён" editor-db.log
           if grep -q "\[vulkan\]" editor-db.log; then
             echo "::error::Слой проверки Vulkan сообщил об ошибках в редакторе"

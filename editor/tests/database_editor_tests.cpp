@@ -1,5 +1,6 @@
-// База данных в редакторе (M5c): новые записи разбираются движком, места использования записей,
-// переименование имён переменных и ключей строк со ссылками — проект после правок проходит проверку.
+// База данных в редакторе (M5c, M5d): новые записи разбираются движком, места использования записей
+// (и вещей по видам: оружие, экипировка, аксессуары, вещи наборов), переименование имён переменных и
+// ключей строк со ссылками — проект после правок проходит проверку.
 
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/references.hpp>
@@ -139,6 +140,49 @@ TEST_CASE("места использования предмета демо; уд
     REQUIRE(!issues.empty());
     // Первая — в карте (предмет в команде) или во врагах (добыча): обе с путём до поля.
     CHECK(!issues.front().field.empty());
+}
+
+TEST_CASE("оружие, экипировка, аксессуары и наборы (M5d): места использования и слоты новых записей") {
+    auto project = openDemo("rccfrg-db-equipment-kinds");
+    // Оружие 1 — в сундуке дома, в магазине белки; экипировка 2 — шляпа Енотёнка, товар и вещь набора.
+    const std::vector<DataSite> sword = recordUses(*project, DbSection::Weapons, 1);
+    CHECK(hasUse(sword, "data/maps/house.json", "/events/3/pages/0/commands/2/weapon"));
+    CHECK(hasUse(sword, "data/maps/meadow.json", "/events/5/pages/0/commands/1/goods/2/weapon"));
+    const std::vector<DataSite> hat = recordUses(*project, DbSection::Armors, 2);
+    CHECK(hasUse(hat, "data/database/actors.json", "/actors/1/equipment/head"));
+    CHECK(hasUse(hat, "data/database/sets.json", "/sets/0/items/0/armor"));
+    CHECK(hasUse(hat, "data/maps/meadow.json", "/events/5/pages/0/commands/1/goods/3/armor"));
+    // ID у видов свои: оружия 2 нет, экипировка 2 — не оружие.
+    CHECK(recordUses(*project, DbSection::Weapons, 2).empty());
+    const std::vector<DataSite> amulet = recordUses(*project, DbSection::Accessories, 1);
+    CHECK(hasUse(amulet, "data/database/sets.json", "/sets/0/items/2/accessory"));
+    CHECK(!refKindOf(DbSection::Sets));
+
+    // Новая запись раздела получает первый слот своего вида.
+    const RecordDefaults defaults = recordDefaults(project->game().database, "?");
+    CHECK(stringOr(newRecord(DbSection::Weapons, 2, defaults), "slot") == "weapon");
+    CHECK(stringOr(newRecord(DbSection::Armors, 4, defaults), "slot") == "shield");
+    CHECK(stringOr(newRecord(DbSection::Accessories, 2, defaults), "slot") == "accessory");
+    CHECK(sectionItemKind(DbSection::Armors) == data::ItemKind::Armor);
+    CHECK(!sectionItemKind(DbSection::Sets));
+    CHECK(itemKindSection(data::ItemKind::Accessory) == DbSection::Accessories);
+
+    // Удалили шляпу — проверка находит набор и персонажа с путём до поля.
+    History history;
+    Transaction remove(*project, "удалить", {sectionPath(DbSection::Armors)});
+    REQUIRE(removeRecord(*project->edit(sectionPath(DbSection::Armors)), DbSection::Armors, 2));
+    remove.commit(history);
+    const std::vector<gameplay::ProjectIssue> issues = check(*project);
+    REQUIRE(!issues.empty());
+    CHECK_MESSAGE(issues.front().message.find("экипировки 2 нет в") != std::string::npos, describe(issues));
+}
+
+TEST_CASE("пример формулы: расшифровка по таблице имён (M5d, решение 1б)") {
+    const FormulaWord words[] = {{"atk", "Атака"}, {"def", "Защита"}, {"level", ""}};
+    CHECK(explainFormula("user.atk * 4 - target.def * 2", words, "{0} бьющего", "{0} цели", "«{0}» — нет") ==
+          "Атака бьющего × 4 − Защита цели × 2");
+    CHECK(explainFormula("Math.max(user.level, 1) / 2", words, "{0} у", "{0} ц", "?") == "Math.max(level у, 1) ÷ 2");
+    CHECK(explainFormula("user.str + vars[3]", words, "{0} у", "{0} ц", "«{0}» — нет") == "«str» — нет у + vars[3]");
 }
 
 TEST_CASE("имена переменных: переименование меняет ссылки по имени, демо проходит проверку") {

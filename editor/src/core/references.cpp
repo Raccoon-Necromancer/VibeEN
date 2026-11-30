@@ -22,7 +22,11 @@ class Walker {
 public:
     using Visit = std::function<void(RefKind, Json&, const JsonPointer&)>;
 
-    explicit Walker(Visit visit) : m_visit(std::move(visit)) {}
+    Walker(Visit visit, SlotKindOf slotKind) : m_visit(std::move(visit)), m_slotKind(std::move(slotKind)) {
+        if (!m_slotKind) {
+            m_slotKind = [](std::string_view slot) { return data::defaultSlotKind(slot); };
+        }
+    }
 
     void file(std::string_view path, Json& document) {
         if (!document.is_object()) {
@@ -60,6 +64,14 @@ private:
         }
         if (value.is_number_integer() || value.is_string()) {
             m_visit(kind, value, pointer);
+        }
+    }
+
+    // Вещь в объекте: одно из полей "item", "weapon", "armor", "accessory".
+    void itemRefs(Json& object, const JsonPointer& at, bool allowObject = false) {
+        for (std::size_t k = 0; k < data::kItemKindCount; ++k) {
+            const auto kind = static_cast<data::ItemKind>(k);
+            ref(refKindOf(kind), object, at, data::itemKindKey(kind), allowObject);
         }
     }
 
@@ -128,8 +140,7 @@ private:
     void condition(Json& condition, const JsonPointer& at) {
         ref(RefKind::Switch, condition, at, "switch", true);
         ref(RefKind::Variable, condition, at, "variable", true);
-        ref(RefKind::Item, condition, at, "item", true);
-        ref(RefKind::Equipment, condition, at, "equipment", true);
+        itemRefs(condition, at, true);
         ref(RefKind::Actor, condition, at, "actor", true);
     }
 
@@ -171,8 +182,7 @@ private:
                     intRef(RefKind::Actor, command, at, "actor");
                     break;
                 case FieldKind::ItemOrEquipment:
-                    ref(RefKind::Item, command, at, "item");
-                    ref(RefKind::Equipment, command, at, "equipment");
+                    itemRefs(command, at);
                     break;
                 case FieldKind::Troop:
                     ref(RefKind::Troop, command, at, field.key);
@@ -194,10 +204,7 @@ private:
         if (id == "if") {
             child(command, at, "cond", [&](Json& condition, const JsonPointer& condAt) { this->condition(condition, condAt); });
         } else if (id == "shop") {
-            eachObject(command, at, "goods", [&](Json& good, const JsonPointer& goodAt) {
-                ref(RefKind::Item, good, goodAt, "item");
-                ref(RefKind::Equipment, good, goodAt, "equipment");
-            });
+            eachObject(command, at, "goods", [&](Json& good, const JsonPointer& goodAt) { itemRefs(good, goodAt); });
         }
         // Вложенные списки команд: then, else, commands, win, escape, lose и ветви выбора.
         for (auto it = command.begin(); it != command.end(); ++it) {
@@ -265,7 +272,7 @@ private:
                 child(record, at, "equipment", [&](Json& equipment, const JsonPointer& equipmentAt) {
                     for (auto it = equipment.begin(); it != equipment.end(); ++it) {
                         if (it->is_number_integer()) {
-                            m_visit(RefKind::Equipment, *it, equipmentAt / it.key());
+                            m_visit(refKindOf(m_slotKind(it.key())), *it, equipmentAt / it.key());
                         }
                     }
                 });
@@ -283,16 +290,15 @@ private:
                 effects(record, at);
                 ref(RefKind::Animation, record, at, "animation");
                 break;
-            case DbSection::Equipment:
+            case DbSection::Weapons:
+            case DbSection::Armors:
+            case DbSection::Accessories:
                 refArray(RefKind::Class, record, at, "classes");
                 traits(record, at);
                 ref(RefKind::Animation, record, at, "animation");
                 break;
             case DbSection::Enemies:
-                eachObject(record, at, "drops", [&](Json& drop, const JsonPointer& dropAt) {
-                    ref(RefKind::Item, drop, dropAt, "item");
-                    ref(RefKind::Equipment, drop, dropAt, "equipment");
-                });
+                eachObject(record, at, "drops", [&](Json& drop, const JsonPointer& dropAt) { itemRefs(drop, dropAt); });
                 eachObject(record, at, "actions", [&](Json& action, const JsonPointer& actionAt) {
                     ref(RefKind::Skill, action, actionAt, "skill");
                     child(action, actionAt, "condition", [&](Json& condition, const JsonPointer& condAt) {
@@ -320,6 +326,10 @@ private:
             case DbSection::States:
                 traits(record, at);
                 break;
+            case DbSection::Sets:
+                eachObject(record, at, "items", [&](Json& item, const JsonPointer& itemAt) { itemRefs(item, itemAt); });
+                traits(record, at);
+                break;
             default:
                 break;
             }
@@ -327,6 +337,7 @@ private:
     }
 
     Visit m_visit;
+    SlotKindOf m_slotKind;
 };
 
 bool sameRef(const JsonDocument& value, int id) {
@@ -385,8 +396,12 @@ std::optional<RefKind> refKindOf(DbSection section) {
         return RefKind::Class;
     case DbSection::Items:
         return RefKind::Item;
-    case DbSection::Equipment:
-        return RefKind::Equipment;
+    case DbSection::Weapons:
+        return RefKind::Weapon;
+    case DbSection::Armors:
+        return RefKind::Armor;
+    case DbSection::Accessories:
+        return RefKind::Accessory;
     case DbSection::Skills:
         return RefKind::Skill;
     case DbSection::Enemies:
@@ -397,6 +412,7 @@ std::optional<RefKind> refKindOf(DbSection section) {
         return RefKind::State;
     case DbSection::Animations:
         return RefKind::Animation;
+    case DbSection::Sets:
     case DbSection::System:
     case DbSection::Names:
         break;
@@ -404,28 +420,48 @@ std::optional<RefKind> refKindOf(DbSection section) {
     return std::nullopt;
 }
 
-void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit) {
-    Walker<JsonDocument>(visit).file(path, document);
+RefKind refKindOf(data::ItemKind kind) noexcept {
+    switch (kind) {
+    case data::ItemKind::Weapon:
+        return RefKind::Weapon;
+    case data::ItemKind::Armor:
+        return RefKind::Armor;
+    case data::ItemKind::Accessory:
+        return RefKind::Accessory;
+    case data::ItemKind::Item:
+        break;
+    }
+    return RefKind::Item;
 }
 
-void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit) {
-    Walker<const JsonDocument>(visit).file(path, document);
+void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit, const SlotKindOf& slotKind) {
+    Walker<JsonDocument>(visit, slotKind).file(path, document);
+}
+
+void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit,
+                const SlotKindOf& slotKind) {
+    Walker<const JsonDocument>(visit, slotKind).file(path, document);
 }
 
 namespace {
 
 std::vector<DataSite> refUses(EditorProject& project, RefKind kind, int id) {
     std::vector<DataSite> uses;
+    const data::SystemDef& system = project.game().database.system;
+    const SlotKindOf slotKind = [&system](std::string_view slot) { return system.slotKind(slot); };
     for (const std::string& path : project.jsonFiles()) {
         const JsonDocument* document = project.document(path);
         if (document == nullptr) {
             continue;
         }
-        forEachRef(path, *document, [&](RefKind found, const JsonDocument& value, const JsonPointer& at) {
-            if (found == kind && sameRef(value, id)) {
-                uses.push_back({path, at});
-            }
-        });
+        forEachRef(
+            path, *document,
+            [&](RefKind found, const JsonDocument& value, const JsonPointer& at) {
+                if (found == kind && sameRef(value, id)) {
+                    uses.push_back({path, at});
+                }
+            },
+            slotKind);
     }
     return uses;
 }

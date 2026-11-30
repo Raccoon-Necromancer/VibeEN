@@ -1,6 +1,7 @@
 // Поля форм базы данных (решение 2 плана M5c): простые — по описаниям (database_documents.hpp),
 // сложные — свои виджеты: кривые параметров с графиком по уровням, эффекты, особенности, навыки по
-// уровням, начальное снаряжение по слотам, слоты и стихии системы, имена характеристик в формулах.
+// уровням, начальное снаряжение по слотам, вещи набора, слоты и стихии системы, имена характеристик
+// в формулах (с примером формулы — решение 1б плана M5d).
 // Все виджеты правят рабочую копию объекта (object) и возвращают true, если она изменилась.
 
 #include "editor_app.hpp"
@@ -19,7 +20,9 @@ namespace {
 constexpr std::string_view kEffectOrder[] = {"type", "value", "percent", "id", "state", "param", "turns", "chance", "skill"};
 constexpr std::string_view kTraitOrder[] = {"type", "param", "element", "state", "percent", "value"};
 constexpr std::string_view kLearningOrder[] = {"level", "skill"};
-constexpr std::string_view kSlotOrder[] = {"id", "name"};
+constexpr std::string_view kSlotOrder[] = {"id", "name", "kind"};
+constexpr const char* kSlotKinds[] = {"weapon", "armor", "accessory"};
+constexpr const char* kSetItemKinds[] = {"armor", "accessory"};
 constexpr std::string_view kFormulaOrder[] = {"key", "stat", "name"};
 constexpr std::string_view kCurveOrder[] = {"base", "growth"};
 constexpr const char* kEffectTypes[] = {"recover-hp", "recover-mp", "common-event", "add-state", "remove-state",
@@ -72,6 +75,22 @@ bool paramCombo(const char* label, std::string& param) {
 
 bool removeButton() {
     return ImGui::SmallButton("×");
+}
+
+// Подсказка бледным текстом с переносом по ширине окна.
+void hintText(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
+// Вид слота: поле "kind" или по ID слота (data::defaultSlotKind).
+data::ItemKind slotKindOf(const JsonDocument& slot) {
+    const std::string kind = stringOr(slot, "kind");
+    if (const std::optional<data::ItemKind> parsed = data::itemKindByKey(kind); parsed && data::isEquipment(*parsed)) {
+        return *parsed;
+    }
+    return data::defaultSlotKind(stringOr(slot, "id"));
 }
 
 } // namespace
@@ -255,11 +274,15 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     }
     case DbFieldKind::Slot: {
         std::string slot = stringOr(object, key);
-        if (slotCombo(label, slot)) {
+        if (slotCombo(label, slot, sectionItemKind(static_cast<DbSection>(m_dbSection)))) {
             set(slot);
         }
         break;
     }
+    case DbFieldKind::SetItems:
+        ImGui::SeparatorText(label);
+        changed = drawSetItems(object, key, order);
+        break;
     case DbFieldKind::Curve:
         ImGui::SeparatorText(label);
         changed = drawExpCurve(object, key, order);
@@ -373,13 +396,16 @@ bool EditorApp::drawRefList(const char* label, JsonDocument& object, const std::
     return true;
 }
 
-bool EditorApp::slotCombo(const char* label, std::string& slot) {
+bool EditorApp::slotCombo(const char* label, std::string& slot, std::optional<data::ItemKind> kind) {
     bool changed = false;
     std::vector<std::pair<std::string, std::string>> slots; // ID → имя
     if (const JsonDocument* system = m_project->document(sectionPath(DbSection::System))) {
         if (const JsonDocument* list = fieldOf(*system, "equipSlots"); list != nullptr && list->is_array()) {
             for (const JsonDocument& entry : *list) {
                 const std::string id = stringOr(entry, "id");
+                if (kind && slotKindOf(entry) != *kind && id != slot) {
+                    continue;
+                }
                 slots.emplace_back(id, m_project->text(stringOr(entry, "name", id)));
             }
         }
@@ -826,8 +852,6 @@ bool EditorApp::drawStartEquipment(JsonDocument& object, const std::string& key,
     // Слоты системы и снаряжение каждого слота (из документов — как сейчас в редакторе).
     const JsonDocument* system = m_project->document(sectionPath(DbSection::System));
     const JsonDocument* slots = system != nullptr ? fieldOf(*system, "equipSlots") : nullptr;
-    const JsonDocument* equipmentDoc = m_project->document(sectionPath(DbSection::Equipment));
-    const JsonDocument* records = equipmentDoc != nullptr ? fieldOf(*equipmentDoc, "equipment") : nullptr;
     if (slots == nullptr || !slots->is_array() || slots->empty()) {
         ImGui::TextDisabled("%s", tr("db.noSlots"));
     }
@@ -840,9 +864,13 @@ bool EditorApp::drawStartEquipment(JsonDocument& object, const std::string& key,
         for (const JsonDocument& slotEntry : *slots) {
             const std::string slot = stringOr(slotEntry, "id");
             const std::string slotName = m_project->text(stringOr(slotEntry, "name", slot));
+            // Вещи слота — из раздела его вида (оружие, экипировка, аксессуары).
+            const DbSection section = itemKindSection(slotKindOf(slotEntry));
+            const JsonDocument* sectionDoc = m_project->document(sectionPath(section));
+            const JsonDocument* records = sectionDoc != nullptr ? fieldOf(*sectionDoc, sectionDesc(section).listKey) : nullptr;
             ImGui::PushID(slot.c_str());
             const int current = intOr(equipment, slot, 0);
-            const std::string currentLabel = current > 0 ? dbRecordName(DbSection::Equipment, current) : tr("db.none");
+            const std::string currentLabel = current > 0 ? dbRecordName(section, current) : tr("db.none");
             if (ImGui::BeginCombo(slotName.c_str(), currentLabel.c_str())) {
                 if (ImGui::Selectable(tr("db.none"), current <= 0) && current > 0) {
                     equipment.erase(slot);
@@ -907,6 +935,18 @@ bool EditorApp::drawIdNameList(JsonDocument& object, const std::string& key, std
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
         dbTextField("##name", entry, "name", false, true, kSlotOrder);
+        if (!elements) {
+            // Вид слота: какие вещи в него надеваются (решение 2б плана M5d).
+            ImGui::SameLine();
+            std::string kind(data::itemKindKey(slotKindOf(entry)));
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+            if (valueCombo("##kind", "db.slotKind.", kSlotKinds, kind)) {
+                setOrdered(entry, "kind", kind, kSlotOrder);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", tr("db.slotKindHint"));
+            }
+        }
         ImGui::SameLine();
         if (removeButton()) {
             remove = i;
@@ -924,7 +964,11 @@ bool EditorApp::drawIdNameList(JsonDocument& object, const std::string& key, std
                 break;
             }
         }
-        list.push_back(JsonDocument::object({{"id", id}, {"name", tr(elements ? "db.newElement" : "db.newSlot")}}));
+        JsonDocument entry = JsonDocument::object({{"id", id}, {"name", tr(elements ? "db.newElement" : "db.newSlot")}});
+        if (!elements) {
+            entry["kind"] = "armor";
+        }
+        list.push_back(std::move(entry));
     }
     if (list == before) {
         return false;
@@ -937,43 +981,36 @@ bool EditorApp::drawIdNameList(JsonDocument& object, const std::string& key, std
     return true;
 }
 
-bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
-    if (!object.contains(key)) {
-        ImGui::TextDisabled("%s", tr("db.formulaDefault"));
-        if (ImGui::SmallButton(tr("db.formulaCustomize"))) {
-            JsonDocument list = JsonDocument::array();
-            for (const data::FormulaParam& param : data::defaultFormulaParams()) {
-                list.push_back(JsonDocument::object({{"key", param.key}, {"stat", std::string(data::formulaStatKey(param.stat))}}));
-            }
-            setOrdered(object, key, std::move(list), order);
-            return true;
-        }
-        return false;
-    }
+bool EditorApp::drawSetItems(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
     JsonDocument list = object.value(key, JsonDocument::array());
     if (!list.is_array()) {
         list = JsonDocument::array();
     }
     const JsonDocument before = list;
-    ImGui::TextDisabled("%s", tr("db.formulaHint"));
+    hintText(tr("db.setItemsHint"));
     std::optional<std::size_t> remove;
     for (std::size_t i = 0; i < list.size(); ++i) {
         JsonDocument& entry = list[i];
+        if (!entry.is_object()) {
+            entry = JsonDocument::object({{"armor", 1}});
+        }
         ImGui::PushID(static_cast<int>(i));
-        std::string result;
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
-        if (textField("##key", stringOr(entry, "key"), result) && !result.empty()) {
-            setOrdered(entry, "key", result, kFormulaOrder);
+        const data::ItemKind kind = itemKindOf(entry);
+        std::string kindName(data::itemKindKey(kind));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+        if (valueCombo("##kind", "db.slotKind.", kSetItemKinds, kindName)) {
+            const DbSection section = itemKindSection(data::itemKindByKey(kindName).value_or(data::ItemKind::Armor));
+            const std::vector<std::pair<int, std::string>> records = dbRecords(section);
+            entry = JsonDocument::object({{kindName, records.empty() ? 1 : records.front().first}});
         }
         ImGui::SameLine();
-        std::string stat = stringOr(entry, "stat", "attack");
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-        if (valueCombo("##stat", "stat.", kFormulaStats, stat)) {
-            setOrdered(entry, "stat", stat, kFormulaOrder);
+        const data::ItemKind current = itemKindOf(entry);
+        const std::string currentKey(data::itemKindKey(current));
+        int id = intOr(entry, currentKey, 0);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (dbRecordCombo("##item", itemKindSection(current), id, false)) {
+            entry[currentKey] = id;
         }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-        dbTextField("##name", entry, "name", false, true, kFormulaOrder);
         ImGui::SameLine();
         if (removeButton()) {
             remove = i;
@@ -983,9 +1020,133 @@ bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key, 
     if (remove) {
         list.erase(*remove);
     }
+    if (ImGui::SmallButton(tr("db.addSetItem"))) {
+        // Первая вещь экипировки (затем аксессуаров), которой ещё нет в наборе.
+        bool added = false;
+        for (const char* kindName : kSetItemKinds) {
+            const data::ItemKind kind = data::itemKindByKey(kindName).value_or(data::ItemKind::Armor);
+            for (const auto& [id, text] : dbRecords(itemKindSection(kind))) {
+                const JsonDocument candidate = JsonDocument::object({{kindName, id}});
+                if (std::find(list.begin(), list.end(), candidate) == list.end()) {
+                    list.push_back(candidate);
+                    added = true;
+                    break;
+                }
+            }
+            if (added) {
+                break;
+            }
+        }
+    }
+    if (list == before) {
+        return false;
+    }
+    setOrdered(object, key, std::move(list), order);
+    return true;
+}
+
+// Имена характеристик в формулах (решение 1б плана M5d): таблица видна всегда — без "params" в файле
+// показывается таблица по умолчанию, первая правка записывает её в файл. Под таблицей — пример: формула
+// навыка «Атака» проекта с расшифровкой. Формулы при смене ключа не переписываются — сломанные
+// показывает «Проверка».
+bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+    JsonDocument list = object.value(key, JsonDocument::array());
+    if (!object.contains(key) || !list.is_array()) {
+        list = JsonDocument::array();
+        for (const data::FormulaParam& param : data::defaultFormulaParams()) {
+            JsonDocument entry = JsonDocument::object({{"key", param.key}, {"stat", std::string(data::formulaStatKey(param.stat))}});
+            if (!param.name.empty()) {
+                entry["name"] = param.name;
+            }
+            list.push_back(std::move(entry));
+        }
+    }
+    const JsonDocument before = list;
+    hintText(tr("db.formulaHint"));
+    if (!object.contains(key)) {
+        hintText(tr("db.formulaDefault"));
+    }
+    std::optional<std::size_t> remove;
+    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+    if (ImGui::BeginTable("formulaParams", 4, kFlags)) {
+        ImGui::TableSetupColumn(tr("db.formulaName"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 10.0f);
+        ImGui::TableSetupColumn(tr("db.formulaKey"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.0f);
+        ImGui::TableSetupColumn(tr("db.formulaStat"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 9.0f);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 1.5f);
+        ImGui::TableHeadersRow();
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            JsonDocument& entry = list[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            dbTextField("##name", entry, "name", false, true, kFormulaOrder);
+            ImGui::TableNextColumn();
+            std::string result;
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (textField("##key", stringOr(entry, "key"), result) && !result.empty()) {
+                setOrdered(entry, "key", result, kFormulaOrder);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", tr("db.formulaKeyHint"));
+            }
+            ImGui::TableNextColumn();
+            std::string stat = stringOr(entry, "stat", "attack");
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (valueCombo("##stat", "stat.", kFormulaStats, stat)) {
+                setOrdered(entry, "stat", stat, kFormulaOrder);
+            }
+            ImGui::TableNextColumn();
+            if (removeButton()) {
+                remove = i;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (remove) {
+        list.erase(*remove);
+    }
     if (ImGui::SmallButton(tr("db.addFormulaParam"))) {
         list.push_back(JsonDocument::object({{"key", "x" + std::to_string(list.size() + 1)}, {"stat", "attack"}}));
     }
+
+    // Пример: формула навыка «Атака» (battle.attackSkill) с расшифровкой по текущей таблице.
+    const int attackSkill = intOr(object, "attackSkill", 1);
+    const JsonDocument* skills = m_project->document(sectionPath(DbSection::Skills));
+    const JsonDocument* records = skills != nullptr ? fieldOf(*skills, "skills") : nullptr;
+    std::string skillName;
+    std::string formula;
+    if (records != nullptr && records->is_array()) {
+        for (const JsonDocument& record : *records) {
+            if (intOr(record, "id", 0) == attackSkill) {
+                skillName = m_project->text(stringOr(record, "name"));
+                if (const JsonDocument* damage = fieldOf(record, "damage")) {
+                    formula = stringOr(*damage, "formula");
+                }
+            }
+        }
+    }
+    ImGui::Spacing();
+    if (formula.empty()) {
+        hintText(tr("db.formulaNoExample"));
+    } else {
+        std::vector<FormulaWord> words;
+        for (const JsonDocument& entry : list) {
+            const std::string name = stringOr(entry, "name");
+            const std::string stat = stringOr(entry, "stat", "attack");
+            words.push_back({stringOr(entry, "key"), name.empty() ? std::string(tr(("stat." + stat).c_str())) : m_project->text(name)});
+        }
+        ImGui::TextUnformatted(trf("db.formulaExample", skillName).c_str());
+        ImGui::Indent(ImGui::GetFontSize() * 0.5f);
+        ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 1.0f), "%s", formula.c_str());
+        const std::string explained =
+            explainFormula(formula, words, tr("db.formulaUser"), tr("db.formulaTarget"), tr("db.formulaUnknown"));
+        ImGui::TextWrapped("= %s", explained.c_str());
+        ImGui::Unindent(ImGui::GetFontSize() * 0.5f);
+    }
+    hintText(tr("db.formulaSyntax"));
+
     if (list == before) {
         return false;
     }

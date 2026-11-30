@@ -20,7 +20,8 @@ namespace rccfrg::editor {
 
 namespace {
 
-constexpr std::string_view kConditionOrder[] = {"switch", "variable", "selfSwitch", "item", "equipment", "gold", "actor"};
+constexpr std::string_view kConditionOrder[] = {"switch", "variable", "selfSwitch", "item", "weapon",
+                                                "armor",  "accessory", "gold",     "actor"};
 constexpr const char* kCompareOps[] = {"==", "!=", "<", "<=", ">", ">="};
 constexpr const char* kRouteDirections[] = {"down", "left", "right", "up", "forward", "random", "toward-player",
                                             "away-from-player"};
@@ -77,6 +78,30 @@ float fieldWidth() {
     return ImGui::GetFontSize() * 14.0f;
 }
 
+// Первая запись вида kind (новая команда, товар, часть условия); нет записей — 1.
+int firstItemId(const data::Database& db, data::ItemKind kind) {
+    if (kind == data::ItemKind::Item) {
+        return db.items.empty() ? 1 : db.items.front().id;
+    }
+    const std::vector<data::EquipmentDef>& list = db.equipmentList(kind);
+    return list.empty() ? 1 : list.front().id;
+}
+
+// Вид вещи переключателем «Предмет · Оружие · Экипировка · Аксессуар». true — вид сменён.
+bool itemKindRadio(data::ItemKind& kind) {
+    int value = static_cast<int>(kind);
+    bool changed = false;
+    for (std::size_t k = 0; k < data::kItemKindCount; ++k) {
+        if (k > 0) {
+            ImGui::SameLine();
+        }
+        const std::string term = "form.goodKind." + std::string(data::itemKindKey(static_cast<data::ItemKind>(k)));
+        changed = ImGui::RadioButton(tr(term.c_str()), &value, static_cast<int>(k)) || changed;
+    }
+    kind = static_cast<data::ItemKind>(value);
+    return changed;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -96,11 +121,17 @@ std::string EditorApp::recordName(Record kind, int id) {
             name = item->name;
         }
         break;
-    case Record::Equipment:
-        if (const data::EquipmentDef* equipment = db.equipmentDef(id)) {
+    case Record::Weapon:
+    case Record::Armor:
+    case Record::Accessory: {
+        const data::ItemKind item = kind == Record::Weapon  ? data::ItemKind::Weapon
+                                    : kind == Record::Armor ? data::ItemKind::Armor
+                                                            : data::ItemKind::Accessory;
+        if (const data::EquipmentDef* equipment = db.equipmentDef(item, id)) {
             name = equipment->name;
         }
         break;
+    }
     case Record::Troop:
         if (const data::TroopDef* troop = db.troop(id)) {
             name = troop->name;
@@ -137,11 +168,17 @@ bool EditorApp::recordCombo(const char* label, Record kind, int& id) {
             ids.push_back(record.id);
         }
         break;
-    case Record::Equipment:
-        for (const data::EquipmentDef& record : db.equipment) {
+    case Record::Weapon:
+    case Record::Armor:
+    case Record::Accessory: {
+        const data::ItemKind item = kind == Record::Weapon  ? data::ItemKind::Weapon
+                                    : kind == Record::Armor ? data::ItemKind::Armor
+                                                            : data::ItemKind::Accessory;
+        for (const data::EquipmentDef& record : db.equipmentList(item)) {
             ids.push_back(record.id);
         }
         break;
+    }
     case Record::Troop:
         for (const data::TroopDef& record : db.troops) {
             ids.push_back(record.id);
@@ -502,22 +539,16 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         break;
     }
     case FieldKind::ItemOrEquipment: {
-        int kind = command.contains("equipment") ? 1 : 0;
-        const int before = kind;
-        ImGui::RadioButton(tr("form.item"), &kind, 0);
-        ImGui::SameLine();
-        ImGui::RadioButton(tr("form.equipment"), &kind, 1);
-        const char* current = kind == 1 ? "equipment" : "item";
-        if (kind != before) {
-            command.erase(before == 1 ? "equipment" : "item");
-            const data::Database& db = m_project->game().database;
-            const int first = kind == 1 ? (db.equipment.empty() ? 1 : db.equipment.front().id)
-                                        : (db.items.empty() ? 1 : db.items.front().id);
-            setField(command, current, first);
+        data::ItemKind kind = itemKindOf(command);
+        const data::ItemKind before = kind;
+        if (itemKindRadio(kind) && kind != before) {
+            command.erase(std::string(data::itemKindKey(before)));
+            setField(command, data::itemKindKey(kind), firstItemId(m_project->game().database, kind));
             changed = true;
         }
+        const std::string current(data::itemKindKey(kind));
         int id = intOr(command, current, 1);
-        if (recordCombo(label, kind == 1 ? Record::Equipment : Record::Item, id)) {
+        if (recordCombo(label, itemRecord(kind), id)) {
             setField(command, current, id);
             changed = true;
         }
@@ -1023,27 +1054,23 @@ void EditorApp::drawShopForm(JsonDocument& command) {
     for (std::size_t i = 0; i < goods.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         JsonDocument& good = goods[i];
-        const bool equipment = good.contains("equipment");
-        int kind = equipment ? 1 : 0;
+        data::ItemKind kind = itemKindOf(good);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
-        static constexpr const char* kKinds[] = {"item", "equipment"};
-        std::string kindName = kKinds[kind];
+        static constexpr const char* kKinds[] = {"item", "weapon", "armor", "accessory"};
+        std::string kindName(data::itemKindKey(kind));
         if (stringCombo("##kind", kKinds, kindName, "form.goodKind.")) {
-            const data::Database& db = m_project->game().database;
-            const int first = kindName == "equipment" ? (db.equipment.empty() ? 1 : db.equipment.front().id)
-                                                      : (db.items.empty() ? 1 : db.items.front().id);
-            JsonDocument replaced = JsonDocument::object({{kindName, first}});
+            kind = data::itemKindByKey(kindName).value_or(data::ItemKind::Item);
+            JsonDocument replaced = JsonDocument::object({{kindName, firstItemId(m_project->game().database, kind)}});
             if (good.contains("price")) {
                 replaced["price"] = good["price"];
             }
             good = std::move(replaced);
-            kind = kindName == "equipment" ? 1 : 0;
         }
         ImGui::SameLine();
-        const char* key = kKinds[kind];
+        const std::string key(data::itemKindKey(kind));
         int id = intOr(good, key, 1);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-        if (recordCombo("##record", kind == 1 ? Record::Equipment : Record::Item, id)) {
+        if (recordCombo("##record", itemRecord(kind), id)) {
             good[key] = id;
         }
         ImGui::SameLine();
@@ -1167,17 +1194,19 @@ bool EditorApp::drawConditionEditor(JsonDocument& condition, bool /*page*/) {
     }
     ImGui::PopID();
 
-    for (const bool equipment : {false, true}) {
-        ImGui::PushID(equipment ? "equipment" : "item");
-        const int first = equipment ? (db.equipment.empty() ? 1 : db.equipment.front().id)
-                                    : (db.items.empty() ? 1 : db.items.front().id);
-        if (JsonDocument* value = part(equipment ? "equipment" : "item",
-                                       equipment ? "cond.part.equipment" : "cond.part.item", first)) {
+    for (std::size_t k = 0; k < data::kItemKindCount; ++k) {
+        const auto kind = static_cast<data::ItemKind>(k);
+        const bool equipment = data::isEquipment(kind);
+        const std::string key(data::itemKindKey(kind));
+        const std::string term = "cond.part." + key;
+        ImGui::PushID(key.c_str());
+        const int first = firstItemId(db, kind);
+        if (JsonDocument* value = part(key.c_str(), term.c_str(), first)) {
             ImGui::Indent(indent);
             int id = value->is_object() ? intOr(*value, "id", first) : (value->is_number_integer() ? value->get<int>() : first);
             int count = value->is_object() ? intOr(*value, "count", 1) : 1;
             bool equipped = value->is_object() ? boolOr(*value, "includeEquipped", true) : true;
-            bool edited = recordCombo("##id", equipment ? Record::Equipment : Record::Item, id);
+            bool edited = recordCombo("##id", itemRecord(kind), id);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             int result = count;

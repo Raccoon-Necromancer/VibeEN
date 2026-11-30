@@ -27,7 +27,10 @@ enum class DbSection : std::uint8_t {
     Actors,
     Classes,
     Items,
-    Equipment,
+    Weapons,     // оружие (weapons.json)
+    Armors,      // экипировка (armors.json)
+    Accessories, // аксессуары (accessories.json)
+    Sets,        // наборы снаряжения (sets.json)
     Skills,
     Enemies,
     Troops,
@@ -51,7 +54,7 @@ enum class DbFieldKind : std::uint8_t {
     Sheet,          // лист персонажа (assets/characters/<имя>)
     Music,          // музыка (assets/audio/music)
     Sound,          // звук (assets/audio/sounds)
-    Slot,           // слот снаряжения из system.json
+    Slot,           // слот снаряжения из system.json — только слоты вида раздела
     Curve,          // кривая { "base", "growth" } (опыт класса)
     ParamCurves,    // кривые восьми параметров класса — с графиком по уровням
     Params,         // прибавки к восьми параметрам (снаряжение)
@@ -59,6 +62,7 @@ enum class DbFieldKind : std::uint8_t {
     Traits,         // особенности
     Learnings,      // навыки класса по уровням
     StartEquipment, // начальное снаряжение персонажа по слотам
+    SetItems,       // вещи набора: { "armor": N } | { "accessory": N }
     Party,          // начальная партия (system.json)
     EquipSlots,     // слоты снаряжения (system.json)
     Elements,       // стихии (system.json)
@@ -102,6 +106,10 @@ struct DbSectionDesc {
 // Ключи восьми параметров по порядку ("maxHp", …).
 [[nodiscard]] std::span<const std::string_view> paramKeys();
 [[nodiscard]] std::vector<std::string_view> dbChoiceValues(const DbField& field);
+// Вид снаряжения раздела (оружие, экипировка, аксессуары); nullopt — раздел не снаряжения.
+[[nodiscard]] std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept;
+// Раздел вида вещи: предметы, оружие, экипировка, аксессуары.
+[[nodiscard]] DbSection itemKindSection(data::ItemKind kind) noexcept;
 
 // --- записи раздела-списка
 
@@ -118,7 +126,9 @@ struct DbSectionDesc {
 struct RecordDefaults {
     std::string name = "?";  // имя новой записи (текстом прямо в данных — решение 3 плана M5)
     int classId = 1;         // персонаж — первый класс
-    std::string slot = "weapon"; // снаряжение — первый слот из system.json
+    std::string weaponSlot = "weapon";       // оружие — первый слот вида «оружие» из system.json
+    std::string armorSlot = "body";          // экипировка — первый слот вида «экипировка»
+    std::string accessorySlot = "accessory"; // аксессуар — первый слот вида «аксессуар»
     int enemy = 1;           // группа — первый враг
 };
 [[nodiscard]] RecordDefaults recordDefaults(const data::Database& database, std::string name);
@@ -133,6 +143,17 @@ bool removeRecord(JsonDocument& document, DbSection section, int id);
 
 // Поле записи на своё место по порядку ключей раздела (json_utils.hpp: setOrdered).
 void setRecordField(JsonDocument& record, DbSection section, std::string_view key, JsonDocument value);
+
+// Расшифровка формулы урона для примера под таблицей имён (решение 1б плана M5d):
+// «user.atk * 4 - target.def * 2» → «Атака бьющего × 4 − Защита цели × 2». words — ключ и название
+// характеристики; user и target — шаблоны с {0} («{0} бьющего», «{0} цели»), unknown — для ключа,
+// которого нет в таблице («{0} — нет в таблице»).
+struct FormulaWord {
+    std::string key;
+    std::string name;
+};
+[[nodiscard]] std::string explainFormula(std::string_view formula, std::span<const FormulaWord> words,
+                                         std::string_view user, std::string_view target, std::string_view unknown);
 
 // Строка списка записей: «#3 Морковка».
 [[nodiscard]] std::string recordLabel(const JsonDocument& record,

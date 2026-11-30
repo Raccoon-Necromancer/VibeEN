@@ -89,7 +89,7 @@ constexpr DbField kItemFields[] = {
     ref("animation", "animation", S::Animations, true),
 };
 
-// --- снаряжение
+// --- оружие, экипировка, аксессуары (поля одни; слот — только своего вида)
 constexpr std::string_view kEquipmentOrder[] = {"id",    "name",   "description", "icon",   "price",
                                                 "slot",  "params", "classes",     "traits", "animation"};
 constexpr DbField kEquipmentFields[] = {
@@ -103,6 +103,17 @@ constexpr DbField kEquipmentFields[] = {
     refList("classes", "classes", S::Classes),
     optional("traits", K::Traits, "traits"),
     ref("animation", "animation", S::Animations, true),
+};
+
+// --- наборы
+constexpr std::string_view kSetOrder[] = {"id", "name", "description", "items", "params", "traits"};
+constexpr DbField kSetFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    optional("description", K::Multiline, "description"),
+    field("items", K::SetItems, "setItems"),
+    optional("params", K::Params, "setParams"),
+    optional("traits", K::Traits, "setTraits"),
 };
 
 // --- система
@@ -185,7 +196,10 @@ constexpr DbSectionDesc kSections[] = {
     {S::Actors, "actors", "rccfrg.actors", "actors", kActorFields, kActorOrder},
     {S::Classes, "classes", "rccfrg.classes", "classes", kClassFields, kClassOrder},
     {S::Items, "items", "rccfrg.items", "items", kItemFields, kItemOrder},
-    {S::Equipment, "equipment", "rccfrg.equipment", "equipment", kEquipmentFields, kEquipmentOrder},
+    {S::Weapons, "weapons", "rccfrg.weapons", "weapons", kEquipmentFields, kEquipmentOrder},
+    {S::Armors, "armors", "rccfrg.armors", "armors", kEquipmentFields, kEquipmentOrder},
+    {S::Accessories, "accessories", "rccfrg.accessories", "accessories", kEquipmentFields, kEquipmentOrder},
+    {S::Sets, "sets", "rccfrg.sets", "sets", kSetFields, kSetOrder},
     {S::Skills, "skills", "rccfrg.skills", "skills", {}, kSkillOrder},
     {S::Enemies, "enemies", "rccfrg.enemies", "enemies", {}, kEnemyOrder},
     {S::Troops, "troops", "rccfrg.troops", "troops", {}, kTroopOrder},
@@ -243,6 +257,33 @@ std::optional<DbSection> sectionByPath(std::string_view path) {
 
 std::span<const std::string_view> paramKeys() {
     return kParamKeys;
+}
+
+std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept {
+    switch (section) {
+    case S::Weapons:
+        return data::ItemKind::Weapon;
+    case S::Armors:
+        return data::ItemKind::Armor;
+    case S::Accessories:
+        return data::ItemKind::Accessory;
+    default:
+        return std::nullopt;
+    }
+}
+
+DbSection itemKindSection(data::ItemKind kind) noexcept {
+    switch (kind) {
+    case data::ItemKind::Weapon:
+        return S::Weapons;
+    case data::ItemKind::Armor:
+        return S::Armors;
+    case data::ItemKind::Accessory:
+        return S::Accessories;
+    case data::ItemKind::Item:
+        break;
+    }
+    return S::Items;
 }
 
 std::vector<std::string_view> dbChoiceValues(const DbField& field) {
@@ -306,8 +347,16 @@ RecordDefaults recordDefaults(const data::Database& database, std::string name) 
     if (!database.classes.empty()) {
         defaults.classId = database.classes.front().id;
     }
-    if (!database.system.equipSlots.empty()) {
-        defaults.slot = database.system.equipSlots.front().id;
+    bool found[data::kItemKindCount] = {};
+    for (const data::EquipSlotDef& slot : database.system.equipSlots) {
+        std::string* target = slot.kind == data::ItemKind::Weapon  ? &defaults.weaponSlot
+                              : slot.kind == data::ItemKind::Armor ? &defaults.armorSlot
+                                                                   : &defaults.accessorySlot;
+        bool& seen = found[static_cast<std::size_t>(slot.kind)];
+        if (!seen) {
+            *target = slot.id;
+            seen = true;
+        }
     }
     if (!database.enemies.empty()) {
         defaults.enemy = database.enemies.front().id;
@@ -339,9 +388,20 @@ JsonDocument newRecord(DbSection section, int id, const RecordDefaults& defaults
     case S::Items:
         record["price"] = 0;
         break;
-    case S::Equipment:
+    case S::Weapons:
         record["price"] = 0;
-        record["slot"] = defaults.slot;
+        record["slot"] = defaults.weaponSlot;
+        break;
+    case S::Armors:
+        record["price"] = 0;
+        record["slot"] = defaults.armorSlot;
+        break;
+    case S::Accessories:
+        record["price"] = 0;
+        record["slot"] = defaults.accessorySlot;
+        break;
+    case S::Sets:
+        record["items"] = JsonDocument::array();
         break;
     case S::Skills:
         record["scope"] = "enemy";
@@ -409,6 +469,66 @@ void setRecordField(JsonDocument& record, DbSection section, std::string_view ke
     setOrdered(record, key, std::move(value), sectionDesc(section).keyOrder);
 }
 
+std::string explainFormula(std::string_view formula, std::span<const FormulaWord> words, std::string_view user,
+                           std::string_view target, std::string_view unknown) {
+    const auto fill = [](std::string_view pattern, std::string_view value) {
+        std::string result(pattern);
+        if (const std::size_t at = result.find("{0}"); at != std::string::npos) {
+            result.replace(at, 3, value);
+        }
+        return result;
+    };
+    const auto identChar = [](char c, bool first) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (!first && c >= '0' && c <= '9');
+    };
+    std::string result;
+    std::size_t i = 0;
+    while (i < formula.size()) {
+        const char c = formula[i];
+        if (identChar(c, true)) {
+            std::size_t end = i;
+            while (end < formula.size() && identChar(formula[end], false)) {
+                ++end;
+            }
+            const std::string_view word = formula.substr(i, end - i);
+            // user.<ключ> и target.<ключ> — характеристика того, кто действует, и цели.
+            if ((word == "user" || word == "target") && end + 1 < formula.size() && formula[end] == '.' &&
+                identChar(formula[end + 1], true)) {
+                std::size_t keyEnd = end + 1;
+                while (keyEnd < formula.size() && identChar(formula[keyEnd], false)) {
+                    ++keyEnd;
+                }
+                const std::string_view key = formula.substr(end + 1, keyEnd - end - 1);
+                const auto it = std::find_if(words.begin(), words.end(), [&](const FormulaWord& w) { return w.key == key; });
+                const std::string name = it != words.end() ? (it->name.empty() ? it->key : it->name)
+                                                           : fill(unknown, key);
+                result += fill(word == "user" ? user : target, name);
+                i = keyEnd;
+                continue;
+            }
+            result += word;
+            i = end;
+            continue;
+        }
+        switch (c) {
+        case '*':
+            result += "×";
+            break;
+        case '-':
+            result += "−";
+            break;
+        case '/':
+            result += "÷";
+            break;
+        default:
+            result += c;
+            break;
+        }
+        ++i;
+    }
+    return result;
+}
+
 std::string recordLabel(const JsonDocument& record, const std::function<std::string(std::string_view)>& text) {
     const std::string name = stringOr(record, "name");
     std::string label = "#" + std::to_string(intOr(record, "id", 0));
@@ -429,8 +549,14 @@ std::string checkSection(DbSection section, const JsonDocument& document, std::s
         return errorOf(data::parseClasses(bytes, path));
     case S::Items:
         return errorOf(data::parseItems(bytes, path));
-    case S::Equipment:
-        return errorOf(data::parseEquipment(bytes, path));
+    case S::Weapons:
+        return errorOf(data::parseWeapons(bytes, path));
+    case S::Armors:
+        return errorOf(data::parseArmors(bytes, path));
+    case S::Accessories:
+        return errorOf(data::parseAccessories(bytes, path));
+    case S::Sets:
+        return errorOf(data::parseSets(bytes, path));
     case S::Skills:
         return errorOf(data::parseSkills(bytes, path));
     case S::Enemies:

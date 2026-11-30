@@ -96,7 +96,21 @@ struct CommandForm {
 };
 
 // Записи базы данных в списках выбора.
-enum class Record { Actor, Item, Equipment, Troop, State, CommonEvent };
+enum class Record { Actor, Item, Weapon, Armor, Accessory, Troop, State, CommonEvent };
+// Записи вещей вида kind: предметы, оружие, экипировка, аксессуары.
+[[nodiscard]] constexpr Record itemRecord(data::ItemKind kind) noexcept {
+    switch (kind) {
+    case data::ItemKind::Weapon:
+        return Record::Weapon;
+    case data::ItemKind::Armor:
+        return Record::Armor;
+    case data::ItemKind::Accessory:
+        return Record::Accessory;
+    case data::ItemKind::Item:
+        break;
+    }
+    return Record::Item;
+}
 
 // Мини-карта в форме переноса: разобранная карта и её тайлсет.
 struct MiniMap {
@@ -339,7 +353,10 @@ private:
     bool drawDbField(const DbField& field, JsonDocument& object, std::span<const std::string_view> order);
     bool drawRefList(const char* label, JsonDocument& object, const std::string& key, DbSection section,
                      std::span<const std::string_view> order);
-    bool slotCombo(const char* label, std::string& slot);
+    // Слот снаряжения из system.json; kind — только слоты этого вида (оружие, экипировка, аксессуары).
+    bool slotCombo(const char* label, std::string& slot, std::optional<data::ItemKind> kind = std::nullopt);
+    // Вещи набора: экипировка и аксессуары.
+    bool drawSetItems(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool elementCombo(const char* label, std::string& element, bool attack);
     bool drawExpCurve(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool drawParamCurves(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);

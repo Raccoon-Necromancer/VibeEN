@@ -6,7 +6,7 @@
 //
 // Ссылки ищутся по устройству форматов: события карт (условия страниц, команды и их ветви, встречи),
 // общие события, разделы базы данных (класс персонажа, снаряжение, навыки, особенности, эффекты,
-// добыча и действия врагов, враги групп и команды боевых событий, система). Поля команд — по таблице
+// добыча и действия врагов, враги групп и команды боевых событий, вещи наборов, система). Поля команд — по таблице
 // команд (command_table.hpp).
 
 #include <rccfrg/editor/database_documents.hpp>
@@ -24,7 +24,9 @@ enum class RefKind : std::uint8_t {
     Actor,
     Class,
     Item,
-    Equipment,
+    Weapon,
+    Armor,
+    Accessory,
     Skill,
     Enemy,
     Troop,
@@ -36,15 +38,21 @@ enum class RefKind : std::uint8_t {
     Map,      // ID карты (строка)
 };
 
-// Вид ссылки на записи раздела; nullopt — у раздела нет ссылок по ID (система, имена).
+// Вид ссылки на записи раздела; nullopt — у раздела нет ссылок по ID (наборы, система, имена).
 [[nodiscard]] std::optional<RefKind> refKindOf(DbSection section);
+// Вид ссылки на вещь вида kind (предмет, оружие, экипировка, аксессуар).
+[[nodiscard]] RefKind refKindOf(data::ItemKind kind) noexcept;
 
 // Обойти ссылки документа файла path (путь от корня определяет формат). visit получает вид ссылки,
 // узел со значением (ID числом, имя строкой) и указатель на него в документе; значение можно менять.
 using RefVisitor = std::function<void(RefKind kind, JsonDocument& value, const JsonPointer& at)>;
 using ConstRefVisitor = std::function<void(RefKind kind, const JsonDocument& value, const JsonPointer& at)>;
-void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit);
-void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit);
+// Вид слота снаряжения по ID (начальное снаряжение персонажа: вид вещи — вид слота из system.json);
+// пусто — вид по ID слота (data::defaultSlotKind).
+using SlotKindOf = std::function<data::ItemKind(std::string_view slot)>;
+void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit, const SlotKindOf& slotKind = {});
+void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit,
+                const SlotKindOf& slotKind = {});
 
 // Место в данных: файл и указатель на узел.
 struct DataSite {
