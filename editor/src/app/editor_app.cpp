@@ -125,6 +125,22 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     if (!m_options.map.empty() && m_project) {
         selectMap(m_options.map);
     }
+    if (!m_options.database.empty() && m_project) {
+        // Проверки CI: раздел и запись базы данных открыты в панели.
+        const std::string& request = m_options.database;
+        const std::size_t colon = request.find(':');
+        const std::string sectionId = request.substr(0, colon);
+        const int id = colon == std::string::npos ? 0 : std::atoi(request.c_str() + colon + 1);
+        if (sectionId == "tilesets") {
+            m_dbSection = kTilesetsSection;
+            m_focusDatabase = 3;
+        }
+        for (const DbSectionDesc& desc : databaseSections()) {
+            if (desc.id == sectionId) {
+                openDatabase(desc.section, id);
+            }
+        }
+    }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
         // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
@@ -137,6 +153,7 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
 
 EditorApp::~EditorApp() {
     m_playtest.stop();
+    m_audio.reset();
     m_preview.reset();
     m_miniMap = {};
     m_map = {};
@@ -164,6 +181,9 @@ int EditorApp::run() {
         }
         m_playtest.poll();
         processDialogResults();
+        if (m_audio) {
+            m_audio->update();
+        }
         if ((SDL_GetWindowFlags(m_window.handle()) & SDL_WINDOW_MINIMIZED) != 0) {
             SDL_Delay(16);
             continue;
@@ -213,6 +233,7 @@ void EditorApp::handleEvent(const SDL_Event& event) {
 }
 
 void EditorApp::frame() {
+    checkAfterEdits();
     syncMap();
     handleShortcuts();
     drawMenuBar();
@@ -234,12 +255,24 @@ void EditorApp::frame() {
             drawCommonEvents();
         }
         drawMapWindow();
+        if (m_showDatabase) {
+            drawDatabasePanel();
+        }
+        if (m_showStrings) {
+            drawStringsPanel();
+        }
+        if (m_showCheck) {
+            drawCheckPanel();
+        }
         if (m_showEvent) {
             drawEventPanel();
         }
         drawPalette();
         drawCommandForm();
         drawRouteForm();
+        drawJsonFileWindow();
+        drawTestBattle();
+        drawPlaytestQuestion();
     } else {
         drawWelcome();
     }
@@ -344,6 +377,9 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.layers"), nullptr, &m_showLayers);
         ImGui::MenuItem(tr("panel.event"), nullptr, &m_showEvent);
         ImGui::MenuItem(tr("panel.common"), nullptr, &m_showCommon);
+        ImGui::MenuItem(tr("panel.database"), nullptr, &m_showDatabase);
+        ImGui::MenuItem(tr("panel.strings"), nullptr, &m_showStrings);
+        ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
@@ -358,6 +394,14 @@ void EditorApp::drawMenuBar() {
         }
         if (ImGui::MenuItem(tr("menu.game.playtestMap"), "Shift+F5", false, m_map.def.has_value())) {
             startPlaytest(m_map.id, std::nullopt);
+        }
+        if (ImGui::MenuItem(tr("menu.game.testBattle"), nullptr, false, m_project != nullptr)) {
+            openTestBattle(m_dbSection == static_cast<int>(DbSection::Troops) ? m_dbRecord : 0);
+        }
+        if (ImGui::MenuItem(tr("menu.game.check"), nullptr, false, m_project != nullptr)) {
+            m_project->refresh();
+            m_showCheck = true;
+            m_focusCheck = 3;
         }
         if (ImGui::MenuItem(tr("menu.game.stop"), nullptr, false, m_playtest.running())) {
             m_playtest.stop();
@@ -400,7 +444,11 @@ void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
     ImGui::DockBuilderDockWindow("###palette", right);
     ImGui::DockBuilderDockWindow("###event", right);
     ImGui::DockBuilderDockWindow("###console", bottom);
+    ImGui::DockBuilderDockWindow("###check", bottom);
+    // В середине — карта, база данных и строки вкладками (карта — первой).
     ImGui::DockBuilderDockWindow("###map", center);
+    ImGui::DockBuilderDockWindow("###database", center);
+    ImGui::DockBuilderDockWindow("###strings", center);
     ImGui::DockBuilderDockWindow("###welcome", center);
     ImGui::DockBuilderFinish(dockspace);
 }
@@ -615,7 +663,11 @@ void EditorApp::processDialogResults() {
         results.swap(m_dialogResults);
     }
     for (const auto& [kind, path] : results) {
-        requestPending(kind == DialogKind::OpenProject ? Pending::Open : Pending::New, path);
+        if (kind == DialogKind::AddAsset) {
+            addAsset(path);
+        } else {
+            requestPending(kind == DialogKind::OpenProject ? Pending::Open : Pending::New, path);
+        }
     }
 }
 
@@ -708,6 +760,28 @@ bool EditorApp::createProject(const std::string& folder) {
 
 void EditorApp::closeProject() {
     m_playtest.stop();
+    if (m_tilesetStroke.active()) {
+        m_tilesetStroke.cancel();
+    }
+    m_tilesetStroke = {};
+    if (m_audio) {
+        m_audio->stopMusic(0.0f);
+    }
+    m_dbJson = {};
+    m_dbRecord = 0;
+    m_dbTileset.clear();
+    m_dbFocusField.clear();
+    m_dbTextWrites.clear();
+    m_deleteRecord = {};
+    m_nameUses.clear();
+    m_jsonFile = {};
+    m_testBattle = {};
+    m_playtestAsk = false;
+    m_stringsSites.clear();
+    m_unusedStrings.clear();
+    m_unusedStringsEdit = 0;
+    m_assetRequest = {};
+    m_assetResult = {};
     m_form = {};
     m_routeForm = {};
     m_paletteOpen = false;
@@ -772,11 +846,25 @@ void EditorApp::redo() {
 }
 
 void EditorApp::startPlaytest(const std::string& mapId, std::optional<std::pair<int, int>> cell) {
+    requestPlaytest({m_project ? m_project->projectFile() : std::string(), mapId, cell, {}});
+}
+
+void EditorApp::requestPlaytest(PlaytestStart start) {
     if (!m_project || !save()) {
         return;
     }
+    // Сохранение проверило проект заново: с ошибками игра может не запуститься — сначала вопрос.
+    if (!m_project->issues().empty() && m_options.frames == 0) {
+        m_pendingPlaytest = std::move(start);
+        m_playtestAsk = true;
+        return;
+    }
+    launchPlayer(start);
+}
+
+void EditorApp::launchPlayer(const PlaytestStart& start) {
     m_showConsole = true;
-    m_playtest.start({m_project->projectFile(), mapId, cell});
+    m_playtest.start(start);
 }
 
 } // namespace rccfrg::editor

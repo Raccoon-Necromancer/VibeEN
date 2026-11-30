@@ -40,6 +40,7 @@ bool Playtest::start(const PlaytestStart& start) {
     if (start.cell) {
         args.insert(args.end(), {"--start-pos", std::to_string(start.cell->first) + "," + std::to_string(start.cell->second)});
     }
+    args.insert(args.end(), start.extraArgs.begin(), start.extraArgs.end());
     std::vector<const char*> argv;
     std::string commandLine;
     for (const std::string& arg : args) {

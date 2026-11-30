@@ -94,7 +94,9 @@ void EditorApp::syncMap() {
     }
     const std::string path = std::string(kMapsDir) + entry->file;
     if (m_map.id != m_currentMap || m_map.path != path || m_map.revision == 0 ||
-        m_project->revision(path) != m_map.revision) {
+        m_project->revision(path) != m_map.revision ||
+        m_project->revision("data/database/tilesets.json") != m_map.tilesetRevision ||
+        m_project->checkCount() != m_map.dataCheck) {
         if (m_stroke.active()) {
             endStroke();
         }
@@ -108,6 +110,8 @@ void EditorApp::reloadMap() {
     session.path = m_project->mapPath(m_currentMap);
     data::LoadResult<data::MapDef> parsed = m_project->parseMap(m_currentMap);
     session.revision = m_project->revision(session.path);
+    session.tilesetRevision = m_project->revision("data/database/tilesets.json");
+    session.dataCheck = m_project->checkCount();
     const bool sameMap = m_map.id == session.id;
     if (!parsed) {
         RCCFRG_LOG_WARN("editor", "%s", parsed.error.c_str());
@@ -116,6 +120,8 @@ void EditorApp::reloadMap() {
             // панели), правка тайлов недоступна до исправления или отмены.
             m_map.error = std::move(parsed.error);
             m_map.revision = session.revision;
+            m_map.tilesetRevision = session.tilesetRevision;
+            m_map.dataCheck = session.dataCheck;
             return;
         }
         session.error = std::move(parsed.error);
@@ -124,7 +130,7 @@ void EditorApp::reloadMap() {
     }
     session.def = std::move(*parsed.value);
     const data::MapDef& def = *session.def;
-    session.tileset = *m_project->game().tilesets.find(def.tileset);
+    session.tileset = *m_project->tilesets().find(def.tileset);
     data::LoadResult<render::Texture> texture = m_resources->texture(session.tileset.image);
     if (!texture) {
         session.error = texture.error;

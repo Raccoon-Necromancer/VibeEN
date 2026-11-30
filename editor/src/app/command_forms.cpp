@@ -273,33 +273,6 @@ bool EditorApp::mapCombo(const char* label, std::string& mapId) {
     return changed;
 }
 
-bool EditorApp::fileCombo(const char* label, const char* folder, std::string& file) {
-    bool changed = false;
-    if (ImGui::BeginCombo(label, file.empty() ? tr("form.noFile") : file.c_str())) {
-        if (ImGui::Selectable(tr("form.noFile"), file.empty()) && !file.empty()) {
-            file.clear();
-            changed = true;
-        }
-        std::vector<std::string> files;
-        std::error_code ec;
-        for (const auto& entry : std::filesystem::directory_iterator(m_project->paths().resolve(folder), ec)) {
-            const std::string name = entry.path().filename().string();
-            if (entry.is_regular_file() && (name.ends_with(".ogg") || name.ends_with(".wav") || name.ends_with(".mp3"))) {
-                files.push_back(std::string(folder) + "/" + name);
-            }
-        }
-        std::sort(files.begin(), files.end());
-        for (const std::string& candidate : files) {
-            if (ImGui::Selectable(candidate.c_str(), candidate == file) && candidate != file) {
-                file = candidate;
-                changed = true;
-            }
-        }
-        ImGui::EndCombo();
-    }
-    return changed;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Тексты
 

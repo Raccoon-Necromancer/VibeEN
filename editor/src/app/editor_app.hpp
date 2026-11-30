@@ -10,10 +10,13 @@
 #include "playtest.hpp"
 #include "settings.hpp"
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/editor/command_list.hpp>
 #include <rccfrg/editor/command_table.hpp>
+#include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/event_documents.hpp>
+#include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
@@ -25,10 +28,12 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,6 +50,8 @@ struct EditorOptions {
     std::string settingsDir; // папка настроек; пусто — папка данных пользователя
     std::string screenshot;  // снимок окна последнего кадра
     int event = 0;           // открыть событие текущей карты в панели «Событие»
+    std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
+    bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
     long frames = 0;         // закрыться после N кадров
     bool resave = false;     // открыть проект, записать все файлы JSON и закрыться
 };
@@ -114,6 +121,8 @@ struct MapSession {
     std::string id;
     std::string path;
     std::uint64_t revision = 0; // номер правки документа, по которому построено всё ниже
+    std::uint64_t tilesetRevision = 0; // номер правки файла тайлсетов (новая проходимость — сразу)
+    std::uint64_t dataCheck = 0;       // проверка проекта, с данными которой разобрана карта (ссылки на БД)
     std::optional<data::MapDef> def;
     std::string error; // карта не разбирается — текст ошибки
     data::TilesetDef tileset;
@@ -147,7 +156,11 @@ public:
 
 private:
     enum class Pending { None, Quit, Open, New, Close };
-    enum class DialogKind { OpenProject, NewProjectFolder };
+    enum class DialogKind { OpenProject, NewProjectFolder, AddAsset };
+    // Раздел «Тайлсеты» в панели «База данных» (номер вне DbSection).
+    static constexpr int kTilesetsSection = 100;
+    enum class PaletteMode { Tiles, Properties };
+    enum class TileBrush { Passage, Sides, Terrain, Select };
 
     // --- оболочка (editor_app.cpp)
     void handleEvent(const SDL_Event& event);
@@ -174,6 +187,9 @@ private:
     void undo();
     void redo();
     void startPlaytest(const std::string& mapId, std::optional<std::pair<int, int>> cell);
+    // Сохранить и запустить плеер; при ошибках в проекте — сначала вопрос (решение 4 плана M5c).
+    void requestPlaytest(PlaytestStart start);
+    void launchPlayer(const PlaytestStart& start);
     void showError(std::string message);
 
     // --- карта (map_view.cpp)
@@ -272,12 +288,93 @@ private:
     bool recordCombo(const char* label, Record kind, int& id);
     [[nodiscard]] std::string recordName(Record kind, int id);
     bool mapCombo(const char* label, std::string& mapId);
-    bool fileCombo(const char* label, const char* folder, std::string& file);
+    bool fileCombo(const char* label, const char* folder, std::string& file); // звук или музыка: «▶», «+»
     // Текст поля для показа в форме (ключ "str:" — текст из таблицы строк или из правок формы).
     [[nodiscard]] std::string formText(const JsonPointer& at, const std::string& value);
     void drawMiniMap(const std::string& mapId, int& x, int& y);
     void drawMessagePreview(const gameplay::MessageRequest& request);
     void refreshStringUses();
+
+    // --- ресурсы: картинки, звук, листы, иконки (asset_widgets.cpp)
+    [[nodiscard]] std::vector<std::string> assetFiles(const std::string& folder, bool audio);
+    void requestAddAsset(unsigned int widget, const std::string& folder, bool audio);
+    void addAsset(const std::string& source);
+    bool takeAddedAsset(unsigned int widget, std::string& file);
+    void playAudio(const std::string& file, bool music);
+    bool audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
+    bool imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
+    [[nodiscard]] const std::vector<std::string>& sheetNames();
+    void drawSheetFrame(const std::string& sheet, data::Direction direction, float side);
+    bool sheetCombo(const char* label, std::string& sheet, bool allowNone);
+    bool iconPicker(const char* label, int& icon);
+
+    // --- база данных (database_panel.cpp, database_fields.cpp)
+    [[nodiscard]] std::vector<std::pair<int, std::string>> dbRecords(DbSection section);
+    [[nodiscard]] std::string dbRecordName(DbSection section, int id);
+    bool dbRecordCombo(const char* label, DbSection section, int& id, bool allowNone);
+    void openDatabase(DbSection section, int id, std::string field = {});
+    void drawDatabasePanel();
+    void drawRecordList(DbSection section);
+    [[nodiscard]] bool recordHasIssue(const std::string& path, DbSection section, int id);
+    void createRecord(DbSection section, bool copy);
+    void drawDeleteRecordModal();
+    void drawObjectIssues(const std::string& path, const std::string& prefix);
+    // Записать рабочую копию value по указателю pointer документа path одним шагом истории (вместе с
+    // текстами "str:" из m_dbTextWrites).
+    void commitObject(const std::string& path, const JsonPointer& pointer, const JsonDocument& value,
+                      const std::string& label);
+    void drawRecordForm(DbSection section);
+    void drawSystemForm();
+    void drawRecordJson(DbSection section, const std::string& path, const JsonPointer& pointer);
+    void drawNamesTable();
+    [[nodiscard]] std::size_t nameUseCount(NameKind kind, const std::string& name);
+    void renameName(NameKind kind, int id, const std::string& name);
+    bool textAreaField(const char* label, const std::string& current, std::string& result);
+    bool dbTextField(const char* label, JsonDocument& object, std::string_view key, bool multiline, bool optional,
+                     std::span<const std::string_view> order);
+    bool drawDbFields(std::span<const DbField> fields, std::span<const std::string_view> order, JsonDocument& object);
+    bool drawDbField(const DbField& field, JsonDocument& object, std::span<const std::string_view> order);
+    bool drawRefList(const char* label, JsonDocument& object, const std::string& key, DbSection section,
+                     std::span<const std::string_view> order);
+    bool slotCombo(const char* label, std::string& slot);
+    bool elementCombo(const char* label, std::string& element, bool attack);
+    bool drawExpCurve(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawParamCurves(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawParamBonuses(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawEffects(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawTraits(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawLearnings(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawStartEquipment(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawIdNameList(JsonDocument& object, const std::string& key, std::span<const std::string_view> order,
+                        bool elements);
+    bool drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+
+    // --- тайлсеты (tileset_panel.cpp)
+    void drawTilesetList();
+    void drawTilesetForm();
+    // Правка записи тайлсета текущей карты (в мазке кисти — без отдельного шага истории).
+    void editTileset(const std::function<void(JsonDocument& tileset)>& change);
+    void drawTileProperties();
+
+    // --- строки проекта (strings_panel.cpp)
+    void openStrings(const std::string& key);
+    void drawStringsPanel();
+
+    // --- проверка проекта (check_panel.cpp)
+    void checkAfterEdits();
+    [[nodiscard]] std::string mapIdByFile(const std::string& file);
+    // Место в данных для людей: «Карта «Луг» · событие 3 «Пчеловод» · стр. 1 · команда «Предметы»».
+    [[nodiscard]] std::string siteLabel(const std::string& file, const JsonPointer& pointer);
+    void openSite(const std::string& file, const JsonPointer& pointer);
+    void openIssue(const gameplay::ProjectIssue& issue);
+    void drawCheckPanel();
+    void openJsonFile(const std::string& file);
+    void drawJsonFileWindow();
+    void drawPlaytestQuestion();
+
+    // --- тестовый бой (test_battle.cpp)
+    void openTestBattle(int troop);
+    void drawTestBattle();
 
     // --- панели (panels.cpp)
     void drawMapTree();
@@ -378,6 +475,87 @@ private:
     bool m_sheetsScanned = false;
     MiniMap m_miniMap;
     std::size_t m_selectionAnchor = 0;     // команда, от которой Shift расширяет выделение
+
+    // База данных
+    bool m_showDatabase = true;
+    int m_dbSection = 0; // DbSection или kTilesetsSection
+    int m_dbRecord = 0;
+    std::string m_dbTileset;
+    std::string m_dbSearch;
+    int m_focusDatabase = 0;
+    std::string m_dbFocusField; // поле из ошибки — подсветить
+    bool m_dbShowJson = false;
+    std::vector<std::pair<std::string, std::string>> m_dbTextWrites; // ключ "str:…" → текст (за кадр)
+    struct DbJsonEdit {
+        std::string key;
+        std::string text;
+        std::uint64_t revision = 0;
+        bool dirty = false;
+    } m_dbJson;
+    struct DeleteRecordAsk {
+        bool open = false;
+        DbSection section = DbSection::Actors;
+        int id = 0;
+        std::vector<DataSite> uses;
+    } m_deleteRecord;
+    int m_namesNewId = 1;
+    std::map<std::string, std::size_t> m_nameUses;
+    std::uint64_t m_nameUsesRevision = 0;
+    int m_paramCurve = 2;
+    // Ресурсы
+    struct AssetRequest {
+        unsigned int widget = 0;
+        std::string folder;
+    } m_assetRequest;
+    struct AssetResult {
+        unsigned int widget = 0;
+        std::string path;
+    } m_assetResult;
+    std::unique_ptr<audio::AudioSystem> m_audio; // поднимается по первому «▶»
+    // Палитра: режим «Свойства» тайлсета
+    PaletteMode m_paletteMode = PaletteMode::Tiles;
+    TileBrush m_tileBrush = TileBrush::Passage;
+    int m_brushPassage = 1;
+    int m_brushTerrain = 1;
+    int m_propTile = 0;
+    Transaction m_tilesetStroke;
+    std::set<int> m_strokeTiles;
+    // Строки проекта
+    bool m_showStrings = true;
+    int m_focusStrings = 0;
+    std::string m_stringsSearch;
+    std::string m_stringsSelected;
+    std::string m_stringsNewKey;
+    std::string m_stringsRenameFrom;
+    std::string m_stringsRenameTo;
+    std::string m_stringsSitesKey;
+    std::vector<DataSite> m_stringsSites;
+    std::vector<std::string> m_unusedStrings;
+    std::uint64_t m_unusedStringsEdit = 0;
+    std::set<std::string, std::less<>> m_pluginStrings; // ключи, которые упоминают плагины
+    // Проверка
+    bool m_showCheck = true;
+    int m_focusCheck = 0;
+    std::uint64_t m_lastEdit = 0;
+    std::uint64_t m_lastEditTime = 0;
+    struct JsonFileWindow {
+        bool open = false;
+        std::string path;
+        std::string text;
+        bool dirty = false;
+        bool parsedOnOpen = false;
+        bool focus = false;
+    } m_jsonFile;
+    bool m_playtestAsk = false;
+    PlaytestStart m_pendingPlaytest;
+    // Тестовый бой
+    struct TestBattleWindow {
+        bool open = false;
+        int troop = 0;
+        std::vector<std::pair<int, int>> party; // персонаж и уровень
+        int background = 0;                     // 0 — у группы (или система), 1 — карты, 2 — файл
+        std::string file;
+    } m_testBattle;
 
     // Панели
     bool m_showMaps = true;

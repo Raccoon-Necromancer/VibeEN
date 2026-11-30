@@ -124,6 +124,15 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
     if (m_commandCursor >= static_cast<int>(rows.size())) {
         m_commandCursor = static_cast<int>(rows.size()) - 1;
     }
+    // Выделение задано снаружи (переход из панели «Проверка»): курсор — на его строку, прокрутка к ней.
+    if (m_scrollToCursor && m_commandCursor < 0 && m_commandSelection.valid) {
+        const JsonPointer first = m_commandSelection.list / m_commandSelection.first;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (rows[i].kind == CommandRow::Kind::Command && rows[i].command == first) {
+                m_commandCursor = static_cast<int>(i);
+            }
+        }
+    }
     const CommandSelection& selection = m_commandSelection;
     const bool hasCommands = selection.valid && selection.first < listSize(*document, selection.list);
 

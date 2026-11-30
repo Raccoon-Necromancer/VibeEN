@@ -18,6 +18,7 @@ struct PlaytestStart {
     std::string projectFile;
     std::string mapId; // пусто — стартовая карта проекта
     std::optional<std::pair<int, int>> cell;
+    std::vector<std::string> extraArgs; // ещё флаги плеера (тестовый бой: --test-battle …)
 };
 
 class Playtest {

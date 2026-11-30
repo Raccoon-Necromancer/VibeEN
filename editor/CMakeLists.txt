@@ -29,10 +29,14 @@ if(TARGET rccfrg_editor_core_tests)
 endif()
 
 add_executable(rccfrg_editor
+    src/app/asset_widgets.cpp
+    src/app/check_panel.cpp
     src/app/command_editor.cpp
     src/app/command_forms.cpp
     src/app/common_events.cpp
     src/app/console.cpp
+    src/app/database_fields.cpp
+    src/app/database_panel.cpp
     src/app/editor_app.cpp
     src/app/event_panel.cpp
     src/app/imgui_backend.cpp
@@ -43,7 +47,10 @@ add_executable(rccfrg_editor
     src/app/panels.cpp
     src/app/playtest.cpp
     src/app/settings.cpp
-    src/app/terms.cpp)
+    src/app/strings_panel.cpp
+    src/app/terms.cpp
+    src/app/test_battle.cpp
+    src/app/tileset_panel.cpp)
 # Рядом с плеером: плейтест запускает rccfrg-player из той же папки.
 set_target_properties(rccfrg_editor PROPERTIES
     OUTPUT_NAME rccfrg-editor
@@ -51,7 +58,7 @@ set_target_properties(rccfrg_editor PROPERTIES
 target_include_directories(rccfrg_editor PRIVATE src/app)
 target_link_libraries(rccfrg_editor PRIVATE
     rccfrg::editor_core rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
-    rccfrg::input rccfrg::ui rccfrg::imgui)
+    rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 

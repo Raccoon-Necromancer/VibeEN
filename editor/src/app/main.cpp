@@ -6,6 +6,9 @@
 //   --new-project PATH  создать проект из шаблона в папке PATH и открыть его
 //   --map ID            открыть карту
 //   --event ID          открыть событие текущей карты в панели «Событие» (снимки проверок)
+//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets…) и запись ID
+//   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
+//                       ошибок нет, 1 — есть (окно не создаётся)
 //   --size WxH          размер окна (по умолчанию 1600x900)
 //   --frames N          закрыться после N кадров (автоматические проверки)
 //   --screenshot PATH   снимок окна последнего кадра в PNG (вместе с --frames)
@@ -16,8 +19,10 @@
 
 #include "editor_app.hpp"
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/editor/project.hpp>
 #include <rccfrg/render/renderer.hpp>
 
 #include <SDL3/SDL.h>
@@ -50,6 +55,10 @@ int main(int argc, char** argv) {
             options.map = argv[++i];
         } else if (arg == "--event" && hasValue) {
             options.event = std::atoi(argv[++i]);
+        } else if (arg == "--database" && hasValue) {
+            options.database = argv[++i];
+        } else if (arg == "--check") {
+            options.check = true;
         } else if (arg == "--size" && hasValue) {
             std::sscanf(argv[++i], "%dx%d", &width, &height);
         } else if (arg == "--frames" && hasValue) {
@@ -70,6 +79,25 @@ int main(int argc, char** argv) {
     }
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         validation = std::string_view(env) != "0";
+    }
+
+    // Проверка проекта из командной строки (CI): без окна и графики.
+    if (options.check) {
+        std::string project = options.project;
+        if (!project.ends_with(".rccfrg")) {
+            project += project.ends_with('/') || project.ends_with('\\') ? "game.rccfrg" : "/game.rccfrg";
+        }
+        auto opened = editor::EditorProject::open(project);
+        if (!opened) {
+            std::fprintf(stderr, "%s\n", opened.error.c_str());
+            return 1;
+        }
+        const auto& issues = (*opened.value)->issues();
+        for (const auto& issue : issues) {
+            std::printf("%s\n", issue.message.c_str());
+        }
+        std::printf("Проверка проекта: ошибок %zu\n", issues.size());
+        return issues.empty() ? 0 : 1;
     }
 
     core::Platform platform("Raccoon RPG Forge Editor");

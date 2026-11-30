@@ -435,6 +435,20 @@ void EditorApp::drawTilePalette() {
         ImGui::End();
         return;
     }
+    // Режим: тайлы для кисти карты или свойства тайлсета (решение 9 плана M5c).
+    int mode = static_cast<int>(m_paletteMode);
+    ImGui::RadioButton(tr("palette.modeTiles"), &mode, static_cast<int>(PaletteMode::Tiles));
+    ImGui::SameLine();
+    ImGui::RadioButton(tr("palette.modeProperties"), &mode, static_cast<int>(PaletteMode::Properties));
+    m_paletteMode = static_cast<PaletteMode>(mode);
+    if (m_paletteMode == PaletteMode::Properties) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", (m_project->text(m_map.tileset.name) + " (" + m_map.tileset.id + ")").c_str());
+        drawTileProperties();
+        ImGui::End();
+        return;
+    }
+
     if (m_layer == kEventsLayer) {
         ImGui::TextWrapped("%s", tr("palette.eventsHint"));
         ImGui::End();
