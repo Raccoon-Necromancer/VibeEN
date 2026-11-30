@@ -868,7 +868,12 @@ bool EditorApp::drawActionCondition(JsonDocument& action) {
     const std::span<const std::string_view> order = conditionKeyOrder();
     const auto field = [this](const char* label, int current, int& result) { return intField(label, current, result, 0); };
     const float numberWidth = ImGui::GetFontSize() * 3.5f;
-    const float column = ImGui::GetFontSize() * 11.0f;
+    // Поля условий — в одну колонку правее самой длинной подписи флажка.
+    float column = 0.0f;
+    for (const char* label : {"db.condTurn", "db.condHp", "db.condMp", "db.condState", "db.condPartyLevel", "db.condSwitch"}) {
+        column = std::max(column, ImGui::CalcTextSize(tr(label)).x);
+    }
+    column += ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
     // Ход: a, a + b, a + 2b…
     bool turnOn = condition.contains("turn");
     if (ImGui::Checkbox(tr("db.condTurn"), &turnOn)) {
