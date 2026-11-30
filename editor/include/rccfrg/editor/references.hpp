@@ -1,0 +1,84 @@
+#pragma once
+
+// Ссылки между файлами проекта (M5c): где используется запись базы данных (решение 3 плана M5c —
+// список мест перед удалением), переименование имён переменных и переключателей с обновлением
+// ссылок по имени (решение 7) и ключей строк "str:…" (строки проекта).
+//
+// Ссылки ищутся по устройству форматов: события карт (условия страниц, команды и их ветви, встречи),
+// общие события, разделы базы данных (класс персонажа, снаряжение, навыки, особенности, эффекты,
+// добыча и действия врагов, враги групп и команды боевых событий, система). Поля команд — по таблице
+// команд (command_table.hpp).
+
+#include <rccfrg/editor/database_documents.hpp>
+#include <rccfrg/editor/history.hpp>
+
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rccfrg::editor {
+
+enum class RefKind : std::uint8_t {
+    Actor,
+    Class,
+    Item,
+    Equipment,
+    Skill,
+    Enemy,
+    Troop,
+    State,
+    Animation,
+    CommonEvent,
+    Switch,   // ID или имя
+    Variable, // ID или имя
+    Map,      // ID карты (строка)
+};
+
+// Вид ссылки на записи раздела; nullopt — у раздела нет ссылок по ID (система, имена).
+[[nodiscard]] std::optional<RefKind> refKindOf(DbSection section);
+
+// Обойти ссылки документа файла path (путь от корня определяет формат). visit получает вид ссылки,
+// узел со значением (ID числом, имя строкой) и указатель на него в документе; значение можно менять.
+using RefVisitor = std::function<void(RefKind kind, JsonDocument& value, const JsonPointer& at)>;
+using ConstRefVisitor = std::function<void(RefKind kind, const JsonDocument& value, const JsonPointer& at)>;
+void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit);
+void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit);
+
+// Место в данных: файл и указатель на узел.
+struct DataSite {
+    std::string file;
+    JsonPointer pointer;
+};
+
+// Где используется запись раздела section с ID id (все файлы JSON проекта).
+[[nodiscard]] std::vector<DataSite> recordUses(EditorProject& project, DbSection section, int id);
+// Где используется общее событие id (команды "call-common", эффекты предметов и навыков).
+[[nodiscard]] std::vector<DataSite> commonEventUses(EditorProject& project, int id);
+
+// --- имена переменных и переключателей (data/database/names.json)
+inline constexpr std::string_view kNamesPath = "data/database/names.json";
+enum class NameKind : std::uint8_t { Variable, Switch };
+
+// Имя подходит: латинские буквы, цифры и «_», не с цифры.
+[[nodiscard]] bool validName(std::string_view name);
+// Ссылки по имени name (и {var:name} в текстах — для переменных).
+[[nodiscard]] std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::string_view name);
+// Задать имя номеру id (пусто — убрать имя). Ссылки по старому имени получают новое (пустое — номер),
+// {var:старое} в текстах — {var:новое}. Файлы добавляются в транзакцию edit. false — имя не подходит
+// или занято другим номером (текст — в error).
+bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, const std::string& name,
+             std::string& error);
+
+// --- ключи строк
+// Таблицы строк проекта (data/strings/*.json).
+[[nodiscard]] std::vector<std::string> stringTablePaths(EditorProject& project);
+// Где используется ключ key (без "str:"): значения "str:key" и {t:key} в текстах.
+[[nodiscard]] std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key);
+// Ключ строки: латинские буквы, цифры, «.», «-» и «_».
+[[nodiscard]] bool validStringKey(std::string_view key);
+// Переименовать ключ во всех таблицах строк и во всех ссылках. false — ключ не подходит или занят.
+bool renameStringKey(EditorProject& project, Transaction& edit, const std::string& from, const std::string& to,
+                     std::string& error);
+
+} // namespace rccfrg::editor

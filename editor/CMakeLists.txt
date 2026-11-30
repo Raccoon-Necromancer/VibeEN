@@ -10,13 +10,16 @@ rccfrg_add_module(editor_core
     SOURCES
         src/core/command_list.cpp
         src/core/command_table.cpp
+        src/core/database_documents.cpp
         src/core/event_documents.cpp
         src/core/history.cpp
         src/core/json_utils.cpp
         src/core/map_documents.cpp
         src/core/project.cpp
+        src/core/references.cpp
         src/core/tile_ops.cpp
     TESTS
+        tests/database_editor_tests.cpp
         tests/editor_core_tests.cpp
         tests/event_editor_tests.cpp)
 

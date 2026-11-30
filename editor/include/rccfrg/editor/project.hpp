@@ -9,6 +9,7 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/project_check.hpp>
 
 #include <cstdint>
 #include <map>
@@ -50,6 +51,9 @@ public:
     [[nodiscard]] std::optional<JsonDocument> snapshot(std::string_view path);
     // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним).
     [[nodiscard]] std::uint64_t revision(std::string_view path) const;
+    // Файлы проекта для проверки и загрузки данных (gameplay/project_check.hpp): документы в памяти —
+    // с несохранёнными правками, в стабильном виде; остальное — с диска.
+    [[nodiscard]] gameplay::ProjectFiles files();
     // Номер последней правки любого файла проекта (кэши по всему проекту сверяются с ним).
     [[nodiscard]] std::uint64_t changeCount() const noexcept { return m_nextRevision; }
     // Файлы JSON проекта — на диске и созданные в редакторе, без удалённых; пути от корня.

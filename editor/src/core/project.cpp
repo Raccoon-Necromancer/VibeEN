@@ -117,6 +117,23 @@ std::uint64_t EditorProject::revision(std::string_view path) const {
     return it == m_files.end() ? 0 : it->second.revision;
 }
 
+gameplay::ProjectFiles EditorProject::files() {
+    return [this](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
+        if (const auto it = m_files.find(path); it != m_files.end()) {
+            if (!it->second.document) {
+                return std::nullopt;
+            }
+            const std::string text = data::writeJson(*it->second.document, it->second.style);
+            return std::vector<std::uint8_t>(text.begin(), text.end());
+        }
+        const std::string full = paths().resolve(path);
+        if (!core::fileExists(full)) {
+            return std::nullopt;
+        }
+        return core::readFile(full);
+    };
+}
+
 bool EditorProject::dirty() const {
     for (const auto& [path, file] : m_files) {
         if (file.dirty) {

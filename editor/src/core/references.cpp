@@ -1,0 +1,668 @@
+#include <rccfrg/editor/references.hpp>
+
+#include <rccfrg/editor/command_table.hpp>
+
+#include <rccfrg/data/strings.hpp>
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <type_traits>
+
+namespace rccfrg::editor {
+
+namespace {
+
+// Обход ссылок для документа и константного документа: Json — JsonDocument или const JsonDocument.
+template <typename Json>
+class Walker {
+public:
+    using Visit = std::function<void(RefKind, Json&, const JsonPointer&)>;
+
+    explicit Walker(Visit visit) : m_visit(std::move(visit)) {}
+
+    void file(std::string_view path, Json& document) {
+        if (!document.is_object()) {
+            return;
+        }
+        if (path.starts_with("data/maps/")) {
+            if (path != "data/maps/index.json") {
+                map(document);
+            }
+        } else if (path.starts_with("data/common-events/")) {
+            if (path != "data/common-events/index.json") {
+                ref(RefKind::Switch, document, JsonPointer(), "switch");
+                commandList(document, JsonPointer(), "commands");
+            }
+        } else if (const std::optional<DbSection> section = sectionByPath(path)) {
+            database(*section, document);
+        }
+    }
+
+private:
+    // Поле key объекта object (по указателю at) — ссылка kind. Объект { "id": … } — ссылка в "id".
+    void ref(RefKind kind, Json& object, const JsonPointer& at, std::string_view key, bool allowObject = false) {
+        if (!object.is_object()) {
+            return;
+        }
+        const auto it = object.find(key);
+        if (it == object.end()) {
+            return;
+        }
+        const JsonPointer pointer = at / std::string(key);
+        Json& value = *it;
+        if (allowObject && value.is_object()) {
+            ref(kind, value, pointer, "id");
+            return;
+        }
+        if (value.is_number_integer() || value.is_string()) {
+            m_visit(kind, value, pointer);
+        }
+    }
+
+    // Каждый элемент массива object[key] — ссылка kind.
+    void refArray(RefKind kind, Json& object, const JsonPointer& at, std::string_view key) {
+        if (!object.is_object()) {
+            return;
+        }
+        const auto it = object.find(key);
+        if (it == object.end() || !it->is_array()) {
+            return;
+        }
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            Json& value = (*it)[i];
+            if (value.is_number_integer()) {
+                m_visit(kind, value, at / std::string(key) / i);
+            }
+        }
+    }
+
+    // Каждый элемент массива object[key] — объект: f(элемент, указатель).
+    template <typename F>
+    void eachObject(Json& object, const JsonPointer& at, std::string_view key, F&& f) {
+        if (!object.is_object()) {
+            return;
+        }
+        const auto it = object.find(key);
+        if (it == object.end() || !it->is_array()) {
+            return;
+        }
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            Json& entry = (*it)[i];
+            if (entry.is_object()) {
+                f(entry, at / std::string(key) / i);
+            }
+        }
+    }
+
+    template <typename F>
+    void child(Json& object, const JsonPointer& at, std::string_view key, F&& f) {
+        if (!object.is_object()) {
+            return;
+        }
+        const auto it = object.find(key);
+        if (it != object.end() && it->is_object()) {
+            f(*it, at / std::string(key));
+        }
+    }
+
+    // --- события
+
+    void map(Json& document) {
+        eachObject(document, JsonPointer(), "events", [&](Json& event, const JsonPointer& eventAt) {
+            eachObject(event, eventAt, "pages", [&](Json& page, const JsonPointer& pageAt) {
+                child(page, pageAt, "conditions", [&](Json& condition, const JsonPointer& at) { this->condition(condition, at); });
+                commandList(page, pageAt, "commands");
+            });
+        });
+        child(document, JsonPointer(), "encounters", [&](Json& encounters, const JsonPointer& at) {
+            eachObject(encounters, at, "troops",
+                       [&](Json& entry, const JsonPointer& entryAt) { ref(RefKind::Troop, entry, entryAt, "troop"); });
+        });
+    }
+
+    // Условие страницы или команды "if".
+    void condition(Json& condition, const JsonPointer& at) {
+        ref(RefKind::Switch, condition, at, "switch", true);
+        ref(RefKind::Variable, condition, at, "variable", true);
+        ref(RefKind::Item, condition, at, "item", true);
+        ref(RefKind::Equipment, condition, at, "equipment", true);
+        ref(RefKind::Actor, condition, at, "actor", true);
+    }
+
+    void commandList(Json& owner, const JsonPointer& at, std::string_view key) {
+        if (!owner.is_object()) {
+            return;
+        }
+        const auto it = owner.find(key);
+        if (it == owner.end() || !it->is_array()) {
+            return;
+        }
+        list(*it, at / std::string(key));
+    }
+
+    void list(Json& commands, const JsonPointer& at) {
+        for (std::size_t i = 0; i < commands.size(); ++i) {
+            if (commands[i].is_object()) {
+                command(commands[i], at / i);
+            }
+        }
+    }
+
+    void command(Json& command, const JsonPointer& at) {
+        const std::string id = stringOr(command, "cmd");
+        if (const CommandDesc* desc = findCommand(id)) {
+            for (const FieldDesc& field : desc->fields) {
+                switch (field.kind) {
+                case FieldKind::Switch:
+                    ref(RefKind::Switch, command, at, field.key);
+                    break;
+                case FieldKind::Variable:
+                    ref(RefKind::Variable, command, at, field.key);
+                    break;
+                case FieldKind::Actor:
+                case FieldKind::ActorOrParty:
+                    intRef(RefKind::Actor, command, at, field.key);
+                    break;
+                case FieldKind::BattlerTarget:
+                    intRef(RefKind::Actor, command, at, "actor");
+                    break;
+                case FieldKind::ItemOrEquipment:
+                    ref(RefKind::Item, command, at, "item");
+                    ref(RefKind::Equipment, command, at, "equipment");
+                    break;
+                case FieldKind::Troop:
+                    ref(RefKind::Troop, command, at, field.key);
+                    break;
+                case FieldKind::State:
+                    ref(RefKind::State, command, at, field.key);
+                    break;
+                case FieldKind::CommonEvent:
+                    ref(RefKind::CommonEvent, command, at, field.key);
+                    break;
+                case FieldKind::Map:
+                    ref(RefKind::Map, command, at, field.key);
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+        if (id == "if") {
+            child(command, at, "cond", [&](Json& condition, const JsonPointer& condAt) { this->condition(condition, condAt); });
+        } else if (id == "shop") {
+            eachObject(command, at, "goods", [&](Json& good, const JsonPointer& goodAt) {
+                ref(RefKind::Item, good, goodAt, "item");
+                ref(RefKind::Equipment, good, goodAt, "equipment");
+            });
+        }
+        // Вложенные списки команд: then, else, commands, win, escape, lose и ветви выбора.
+        for (auto it = command.begin(); it != command.end(); ++it) {
+            Json& value = *it;
+            if (!value.is_array()) {
+                continue;
+            }
+            const JsonPointer listAt = at / it.key();
+            if (it.key() == "branches") {
+                for (std::size_t b = 0; b < value.size(); ++b) {
+                    if (value[b].is_array()) {
+                        list(value[b], listAt / b);
+                    }
+                }
+            } else if (!value.empty() && value.front().is_object() && value.front().contains("cmd")) {
+                list(value, listAt);
+            }
+        }
+    }
+
+    // Числовая ссылка (строка у этих полей — "party" или "all", не ссылка).
+    void intRef(RefKind kind, Json& object, const JsonPointer& at, std::string_view key) {
+        const auto it = object.find(key);
+        if (it != object.end() && it->is_number_integer()) {
+            m_visit(kind, *it, at / std::string(key));
+        }
+    }
+
+    // --- база данных
+
+    void traits(Json& record, const JsonPointer& at) {
+        eachObject(record, at, "traits", [&](Json& trait, const JsonPointer& traitAt) {
+            ref(RefKind::State, trait, traitAt, "state");
+        });
+    }
+
+    void effects(Json& record, const JsonPointer& at) {
+        eachObject(record, at, "effects", [&](Json& effect, const JsonPointer& effectAt) {
+            if (stringOr(effect, "type") == "common-event") {
+                ref(RefKind::CommonEvent, effect, effectAt, "id");
+            }
+            ref(RefKind::State, effect, effectAt, "state");
+            ref(RefKind::Skill, effect, effectAt, "skill");
+        });
+    }
+
+    void database(DbSection section, Json& document) {
+        const DbSectionDesc& desc = sectionDesc(section);
+        if (section == DbSection::System) {
+            refArray(RefKind::Actor, document, JsonPointer(), "party");
+            child(document, JsonPointer(), "battle", [&](Json& battle, const JsonPointer& at) {
+                ref(RefKind::Skill, battle, at, "attackSkill");
+                ref(RefKind::State, battle, at, "knockoutState");
+                ref(RefKind::Animation, battle, at, "attackAnimation");
+            });
+            return;
+        }
+        if (!desc.isList()) {
+            return;
+        }
+        eachObject(document, JsonPointer(), desc.listKey, [&](Json& record, const JsonPointer& at) {
+            switch (section) {
+            case DbSection::Actors:
+                ref(RefKind::Class, record, at, "class");
+                child(record, at, "equipment", [&](Json& equipment, const JsonPointer& equipmentAt) {
+                    for (auto it = equipment.begin(); it != equipment.end(); ++it) {
+                        if (it->is_number_integer()) {
+                            m_visit(RefKind::Equipment, *it, equipmentAt / it.key());
+                        }
+                    }
+                });
+                refArray(RefKind::Skill, record, at, "skills");
+                traits(record, at);
+                break;
+            case DbSection::Classes:
+                eachObject(record, at, "learnings", [&](Json& learning, const JsonPointer& learningAt) {
+                    ref(RefKind::Skill, learning, learningAt, "skill");
+                });
+                traits(record, at);
+                break;
+            case DbSection::Items:
+            case DbSection::Skills:
+                effects(record, at);
+                ref(RefKind::Animation, record, at, "animation");
+                break;
+            case DbSection::Equipment:
+                refArray(RefKind::Class, record, at, "classes");
+                traits(record, at);
+                ref(RefKind::Animation, record, at, "animation");
+                break;
+            case DbSection::Enemies:
+                eachObject(record, at, "drops", [&](Json& drop, const JsonPointer& dropAt) {
+                    ref(RefKind::Item, drop, dropAt, "item");
+                    ref(RefKind::Equipment, drop, dropAt, "equipment");
+                });
+                eachObject(record, at, "actions", [&](Json& action, const JsonPointer& actionAt) {
+                    ref(RefKind::Skill, action, actionAt, "skill");
+                    child(action, actionAt, "condition", [&](Json& condition, const JsonPointer& condAt) {
+                        ref(RefKind::State, condition, condAt, "state");
+                        ref(RefKind::Switch, condition, condAt, "switch", true);
+                    });
+                });
+                traits(record, at);
+                ref(RefKind::Animation, record, at, "attackAnimation");
+                break;
+            case DbSection::Troops:
+                eachObject(record, at, "members", [&](Json& member, const JsonPointer& memberAt) {
+                    ref(RefKind::Enemy, member, memberAt, "enemy");
+                });
+                eachObject(record, at, "pages", [&](Json& page, const JsonPointer& pageAt) {
+                    child(page, pageAt, "conditions", [&](Json& condition, const JsonPointer& condAt) {
+                        ref(RefKind::Switch, condition, condAt, "switch", true);
+                        child(condition, condAt, "actorHp", [&](Json& actorHp, const JsonPointer& hpAt) {
+                            ref(RefKind::Actor, actorHp, hpAt, "actor");
+                        });
+                    });
+                    commandList(page, pageAt, "commands");
+                });
+                break;
+            case DbSection::States:
+                traits(record, at);
+                break;
+            default:
+                break;
+            }
+        });
+    }
+
+    Visit m_visit;
+};
+
+bool sameRef(const JsonDocument& value, int id) {
+    return value.is_number_integer() && value.get<int>() == id;
+}
+
+// Все строки документа: f(строка, указатель).
+template <typename F>
+void eachString(const JsonDocument& value, const JsonPointer& at, F&& f) {
+    if (value.is_string()) {
+        f(value.get<std::string>(), at);
+    } else if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            eachString(*it, at / it.key(), f);
+        }
+    } else if (value.is_array()) {
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            eachString(value[i], at / i, f);
+        }
+    }
+}
+
+// Заменить во всех строках документа from на to. true — что-то заменено.
+bool replaceInStrings(JsonDocument& value, const std::string& from, const std::string& to) {
+    bool changed = false;
+    if (value.is_string()) {
+        std::string text = value.get<std::string>();
+        std::size_t at = 0;
+        while ((at = text.find(from, at)) != std::string::npos) {
+            text.replace(at, from.size(), to);
+            at += to.size();
+            changed = true;
+        }
+        if (changed) {
+            value = text;
+        }
+    } else if (value.is_structured()) {
+        for (JsonDocument& child : value) {
+            changed = replaceInStrings(child, from, to) || changed;
+        }
+    }
+    return changed;
+}
+
+std::string_view namesKey(NameKind kind) {
+    return kind == NameKind::Variable ? "variables" : "switches";
+}
+
+} // namespace
+
+std::optional<RefKind> refKindOf(DbSection section) {
+    switch (section) {
+    case DbSection::Actors:
+        return RefKind::Actor;
+    case DbSection::Classes:
+        return RefKind::Class;
+    case DbSection::Items:
+        return RefKind::Item;
+    case DbSection::Equipment:
+        return RefKind::Equipment;
+    case DbSection::Skills:
+        return RefKind::Skill;
+    case DbSection::Enemies:
+        return RefKind::Enemy;
+    case DbSection::Troops:
+        return RefKind::Troop;
+    case DbSection::States:
+        return RefKind::State;
+    case DbSection::Animations:
+        return RefKind::Animation;
+    case DbSection::System:
+    case DbSection::Names:
+        break;
+    }
+    return std::nullopt;
+}
+
+void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit) {
+    Walker<JsonDocument>(visit).file(path, document);
+}
+
+void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit) {
+    Walker<const JsonDocument>(visit).file(path, document);
+}
+
+namespace {
+
+std::vector<DataSite> refUses(EditorProject& project, RefKind kind, int id) {
+    std::vector<DataSite> uses;
+    for (const std::string& path : project.jsonFiles()) {
+        const JsonDocument* document = project.document(path);
+        if (document == nullptr) {
+            continue;
+        }
+        forEachRef(path, *document, [&](RefKind found, const JsonDocument& value, const JsonPointer& at) {
+            if (found == kind && sameRef(value, id)) {
+                uses.push_back({path, at});
+            }
+        });
+    }
+    return uses;
+}
+
+} // namespace
+
+std::vector<DataSite> recordUses(EditorProject& project, DbSection section, int id) {
+    const std::optional<RefKind> kind = refKindOf(section);
+    return kind ? refUses(project, *kind, id) : std::vector<DataSite>{};
+}
+
+std::vector<DataSite> commonEventUses(EditorProject& project, int id) {
+    return refUses(project, RefKind::CommonEvent, id);
+}
+
+bool validName(std::string_view name) {
+    if (name.empty() || (name.front() >= '0' && name.front() <= '9')) {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    });
+}
+
+std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::string_view name) {
+    std::vector<DataSite> uses;
+    if (name.empty()) {
+        return uses;
+    }
+    const RefKind refKind = kind == NameKind::Variable ? RefKind::Variable : RefKind::Switch;
+    const std::string markup = "{var:" + std::string(name) + "}";
+    for (const std::string& path : project.jsonFiles()) {
+        const JsonDocument* document = project.document(path);
+        if (document == nullptr) {
+            continue;
+        }
+        forEachRef(path, *document, [&](RefKind found, const JsonDocument& value, const JsonPointer& at) {
+            if (found == refKind && value.is_string() && value.get<std::string>() == name) {
+                uses.push_back({path, at});
+            }
+        });
+        if (kind == NameKind::Variable) {
+            eachString(*document, JsonPointer(), [&](const std::string& text, const JsonPointer& at) {
+                if (text.find(markup) != std::string::npos) {
+                    uses.push_back({path, at});
+                }
+            });
+        }
+    }
+    return uses;
+}
+
+bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, const std::string& name,
+             std::string& error) {
+    if (!name.empty() && !validName(name)) {
+        error = "имя — латинские буквы, цифры и «_», не с цифры";
+        return false;
+    }
+    const std::string path(kNamesPath);
+    const JsonDocument* current = project.document(path);
+    std::string oldName;
+    if (current != nullptr) {
+        if (const JsonDocument* table = fieldOf(*current, namesKey(kind)); table != nullptr && table->is_object()) {
+            for (auto it = table->begin(); it != table->end(); ++it) {
+                if (!it->is_string()) {
+                    continue;
+                }
+                if (it.key() == std::to_string(id)) {
+                    oldName = it->get<std::string>();
+                } else if (!name.empty() && it->get<std::string>() == name) {
+                    error = "имя \"" + name + "\" уже занято номером " + it.key();
+                    return false;
+                }
+            }
+        }
+    }
+    if (oldName == name) {
+        return true;
+    }
+
+    // Ссылки по старому имени: какие файлы меняются (до правки — для истории).
+    std::set<std::string> files;
+    if (!oldName.empty()) {
+        for (const DataSite& use : nameUses(project, kind, oldName)) {
+            files.insert(use.file);
+        }
+    }
+    edit.touch(path);
+    for (const std::string& file : files) {
+        edit.touch(file);
+    }
+
+    // names.json: новый файл, если его ещё нет.
+    if (project.document(path) == nullptr) {
+        project.setDocument(path, newSectionDocument(DbSection::Names));
+    }
+    JsonDocument* names = project.edit(path);
+    if (names == nullptr || !names->is_object()) {
+        error = path + ": не JSON-объект";
+        return false;
+    }
+    JsonDocument& table = (*names)[std::string(namesKey(kind))];
+    if (!table.is_object()) {
+        table = JsonDocument::object();
+    }
+    if (name.empty()) {
+        table.erase(std::to_string(id));
+    } else if (table.contains(std::to_string(id))) {
+        table[std::to_string(id)] = name;
+    } else {
+        // По порядку номеров.
+        JsonDocument sorted = JsonDocument::object();
+        bool inserted = false;
+        for (auto it = table.begin(); it != table.end(); ++it) {
+            if (!inserted && std::atoi(it.key().c_str()) > id) {
+                sorted[std::to_string(id)] = name;
+                inserted = true;
+            }
+            sorted[it.key()] = *it;
+        }
+        if (!inserted) {
+            sorted[std::to_string(id)] = name;
+        }
+        table = std::move(sorted);
+    }
+
+    const RefKind refKind = kind == NameKind::Variable ? RefKind::Variable : RefKind::Switch;
+    const std::string oldMarkup = "{var:" + oldName + "}";
+    const std::string newMarkup = "{var:" + (name.empty() ? std::to_string(id) : name) + "}";
+    for (const std::string& file : files) {
+        JsonDocument* document = project.edit(file);
+        if (document == nullptr) {
+            continue;
+        }
+        forEachRef(file, *document, [&](RefKind found, JsonDocument& value, const JsonPointer&) {
+            if (found == refKind && value.is_string() && value.get<std::string>() == oldName) {
+                value = name.empty() ? JsonDocument(id) : JsonDocument(name);
+            }
+        });
+        if (kind == NameKind::Variable) {
+            replaceInStrings(*document, oldMarkup, newMarkup);
+        }
+    }
+    return true;
+}
+
+std::vector<std::string> stringTablePaths(EditorProject& project) {
+    std::vector<std::string> paths;
+    for (const std::string& path : project.jsonFiles()) {
+        if (path.starts_with("data/strings/") && path.ends_with(".json")) {
+            paths.push_back(path);
+        }
+    }
+    return paths;
+}
+
+std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key) {
+    std::vector<DataSite> uses;
+    const std::string value = std::string(data::kStringKeyPrefix) + std::string(key);
+    const std::string markup = "{t:" + std::string(key) + "}";
+    for (const std::string& path : project.jsonFiles()) {
+        const JsonDocument* document = project.document(path);
+        if (document == nullptr) {
+            continue;
+        }
+        const bool table = path.starts_with("data/strings/");
+        eachString(*document, JsonPointer(), [&](const std::string& text, const JsonPointer& at) {
+            if ((!table && text == value) || text.find(markup) != std::string::npos) {
+                uses.push_back({path, at});
+            }
+        });
+    }
+    return uses;
+}
+
+bool validStringKey(std::string_view key) {
+    return !key.empty() && std::all_of(key.begin(), key.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
+               c == '_';
+    });
+}
+
+bool renameStringKey(EditorProject& project, Transaction& edit, const std::string& from, const std::string& to,
+                     std::string& error) {
+    if (!validStringKey(to)) {
+        error = "ключ — латинские буквы, цифры, «.», «-» и «_»";
+        return false;
+    }
+    if (from == to) {
+        return true;
+    }
+    const std::vector<std::string> tables = stringTablePaths(project);
+    for (const std::string& path : tables) {
+        const JsonDocument* document = project.document(path);
+        const JsonDocument* strings = document != nullptr ? fieldOf(*document, "strings") : nullptr;
+        if (strings != nullptr && strings->is_object() && strings->contains(to)) {
+            error = "ключ \"" + to + "\" уже есть в " + path;
+            return false;
+        }
+    }
+    std::set<std::string> files(tables.begin(), tables.end());
+    for (const DataSite& use : stringKeyUses(project, from)) {
+        files.insert(use.file);
+    }
+    for (const std::string& file : files) {
+        edit.touch(file);
+    }
+    const std::string fromValue = std::string(data::kStringKeyPrefix) + from;
+    const std::string toValue = std::string(data::kStringKeyPrefix) + to;
+    for (const std::string& file : files) {
+        JsonDocument* document = project.edit(file);
+        if (document == nullptr) {
+            continue;
+        }
+        const bool table = file.starts_with("data/strings/");
+        if (table && document->contains("strings") && (*document)["strings"].is_object()) {
+            // Ключ — на том же месте в таблице.
+            JsonDocument& strings = (*document)["strings"];
+            JsonDocument rebuilt = JsonDocument::object();
+            for (auto it = strings.begin(); it != strings.end(); ++it) {
+                rebuilt[it.key() == from ? to : it.key()] = *it;
+            }
+            strings = std::move(rebuilt);
+        }
+        if (!table) {
+            // Значения "str:from" целиком.
+            std::function<void(JsonDocument&)> replaceValues = [&](JsonDocument& value) {
+                if (value.is_string() && value.get<std::string>() == fromValue) {
+                    value = toValue;
+                } else if (value.is_structured()) {
+                    for (JsonDocument& child : value) {
+                        replaceValues(child);
+                    }
+                }
+            };
+            replaceValues(*document);
+        }
+        replaceInStrings(*document, "{t:" + from + "}", "{t:" + to + "}");
+    }
+    return true;
+}
+
+} // namespace rccfrg::editor

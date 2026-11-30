@@ -1,0 +1,453 @@
+#include <rccfrg/editor/database_documents.hpp>
+
+#include <rccfrg/data/animation.hpp>
+#include <rccfrg/data/strings.hpp>
+
+#include <algorithm>
+
+namespace rccfrg::editor {
+
+namespace {
+
+using K = DbFieldKind;
+using S = DbSection;
+
+constexpr int kMaxPrice = 9'999'999;
+constexpr int kMaxParam = 999'999;
+
+constexpr DbField field(std::string_view key, DbFieldKind kind, std::string_view label) {
+    return {key, kind, label, 0, 0, 0, {}, S::Actors, {}, false, {}, {}};
+}
+constexpr DbField optional(std::string_view key, DbFieldKind kind, std::string_view label) {
+    return {key, kind, label, 0, 0, 0, {}, S::Actors, {}, true, {}, {}};
+}
+constexpr DbField number(std::string_view key, std::string_view label, int min, int max, int fallback) {
+    return {key, K::Int, label, min, max, fallback, {}, S::Actors, {}, false, {}, {}};
+}
+constexpr DbField flag(std::string_view key, std::string_view label, bool fallback) {
+    return {key, K::Bool, label, 0, 1, fallback ? 1 : 0, {}, S::Actors, {}, false, {}, {}};
+}
+constexpr DbField choice(std::string_view key, std::string_view label, std::string_view values) {
+    return {key, K::Choice, label, 0, 0, 0, values, S::Actors, {}, false, {}, {}};
+}
+constexpr DbField ref(std::string_view key, std::string_view label, DbSection section, bool none) {
+    return {key, K::Ref, label, 0, 0, 0, {}, section, {}, none, {}, {}};
+}
+constexpr DbField refList(std::string_view key, std::string_view label, DbSection section) {
+    return {key, K::RefList, label, 0, 0, 0, {}, section, {}, true, {}, {}};
+}
+constexpr DbField image(std::string_view key, std::string_view label, std::string_view folder, bool none) {
+    return {key, K::Image, label, 0, 0, 0, {}, S::Actors, folder, none, {}, {}};
+}
+constexpr DbField object(std::string_view key, std::string_view label, std::span<const DbField> children,
+                         std::span<const std::string_view> order) {
+    return {key, K::Object, label, 0, 0, 0, {}, S::Actors, {}, true, children, order};
+}
+
+constexpr std::string_view kParamKeys[] = {"maxHp",        "maxMp",        "attack",  "defense",
+                                           "magicAttack",  "magicDefense", "agility", "luck"};
+
+// --- персонажи
+constexpr std::string_view kActorOrder[] = {"id",       "name",      "class",  "level", "maxLevel",
+                                            "sheet",    "portrait",  "equipment", "skills", "traits"};
+constexpr DbField kActorFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    ref("class", "class", S::Classes, false),
+    number("level", "level", 1, data::kMaxLevel, 1),
+    number("maxLevel", "maxLevel", 1, data::kMaxLevel, data::kMaxLevel),
+    optional("sheet", K::Sheet, "sheet"),
+    image("portrait", "portrait", "assets/portraits", true),
+    optional("equipment", K::StartEquipment, "equipment"),
+    refList("skills", "skills", S::Skills),
+    optional("traits", K::Traits, "traits"),
+};
+
+// --- классы
+constexpr std::string_view kClassOrder[] = {"id", "name", "exp", "params", "learnings", "traits"};
+constexpr DbField kClassFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    field("exp", K::Curve, "exp"),
+    field("params", K::ParamCurves, "paramCurves"),
+    optional("learnings", K::Learnings, "learnings"),
+    optional("traits", K::Traits, "traits"),
+};
+
+// --- предметы
+constexpr std::string_view kItemOrder[] = {"id",         "name",     "description", "icon",  "price",
+                                           "consumable", "occasion", "scope",       "effects", "animation"};
+constexpr DbField kItemFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    optional("description", K::Multiline, "description"),
+    optional("icon", K::Icon, "icon"),
+    number("price", "price", 0, kMaxPrice, 0),
+    flag("consumable", "consumable", true),
+    choice("occasion", "occasion", "always|menu|battle|never"),
+    choice("scope", "scope", "actor|dead-actor|party|none"),
+    optional("effects", K::Effects, "effects"),
+    ref("animation", "animation", S::Animations, true),
+};
+
+// --- снаряжение
+constexpr std::string_view kEquipmentOrder[] = {"id",    "name",   "description", "icon",   "price",
+                                                "slot",  "params", "classes",     "traits", "animation"};
+constexpr DbField kEquipmentFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    optional("description", K::Multiline, "description"),
+    optional("icon", K::Icon, "icon"),
+    number("price", "price", 0, kMaxPrice, 0),
+    field("slot", K::Slot, "slot"),
+    optional("params", K::Params, "params"),
+    refList("classes", "classes", S::Classes),
+    optional("traits", K::Traits, "traits"),
+    ref("animation", "animation", S::Animations, true),
+};
+
+// --- система
+constexpr std::string_view kSystemSoundsOrder[] = {"buy", "use", "equip", "error"};
+constexpr DbField kSystemSounds[] = {
+    optional("buy", K::Sound, "soundBuy"),
+    optional("use", K::Sound, "soundUse"),
+    optional("equip", K::Sound, "soundEquip"),
+    optional("error", K::Sound, "soundError"),
+};
+constexpr std::string_view kIconsOrder[] = {"image", "size"};
+constexpr DbField kIcons[] = {
+    image("image", "iconSheet", "assets/system", false),
+    number("size", "iconSize", 8, 512, 64),
+};
+constexpr std::string_view kBattleSoundsOrder[] = {"start",         "enemyDamage", "enemyCollapse",
+                                                   "actorDamage",   "actorCollapse", "recovery",
+                                                   "miss",          "evade",       "escape"};
+constexpr DbField kBattleSounds[] = {
+    optional("start", K::Sound, "soundStart"),
+    optional("enemyDamage", K::Sound, "soundEnemyDamage"),
+    optional("enemyCollapse", K::Sound, "soundEnemyCollapse"),
+    optional("actorDamage", K::Sound, "soundActorDamage"),
+    optional("actorCollapse", K::Sound, "soundActorCollapse"),
+    optional("recovery", K::Sound, "soundRecovery"),
+    optional("miss", K::Sound, "soundMiss"),
+    optional("evade", K::Sound, "soundEvade"),
+    optional("escape", K::Sound, "soundEscape"),
+};
+constexpr std::string_view kBattleOrder[] = {"view",          "turnOrder",     "attackSkill", "criticalRate",
+                                             "background",    "knockoutState", "slipDeathOnMap", "params",
+                                             "attackAnimation", "music",       "victoryMusic", "defeatMusic",
+                                             "sounds"};
+constexpr DbField kBattle[] = {
+    choice("view", "battleView", "front"),
+    choice("turnOrder", "turnOrder", "d20"),
+    ref("attackSkill", "attackSkill", S::Skills, false),
+    number("criticalRate", "criticalRate", 0, 100, 5),
+    image("background", "battleBackground", "assets/battlebacks", true),
+    ref("knockoutState", "knockoutState", S::States, true),
+    flag("slipDeathOnMap", "slipDeathOnMap", false),
+    ref("attackAnimation", "attackAnimation", S::Animations, true),
+    optional("music", K::Music, "battleMusic"),
+    optional("victoryMusic", K::Music, "victoryMusic"),
+    optional("defeatMusic", K::Music, "defeatMusic"),
+    object("sounds", "battleSounds", kBattleSounds, kBattleSoundsOrder),
+    optional("params", K::FormulaParams, "formulaParams"),
+};
+constexpr std::string_view kSystemOrder[] = {"format",   "version", "party",     "gold",       "currency",
+                                             "equipSlots", "sounds", "icons",    "saveSlots",  "saveInMenu",
+                                             "battle",   "elements"};
+constexpr DbField kSystemFields[] = {
+    optional("party", K::Party, "party"),
+    number("gold", "gold", 0, data::kMaxGold, 0),
+    optional("currency", K::Text, "currency"),
+    optional("equipSlots", K::EquipSlots, "equipSlots"),
+    object("sounds", "systemSounds", kSystemSounds, kSystemSoundsOrder),
+    object("icons", "icons", kIcons, kIconsOrder),
+    number("saveSlots", "saveSlots", 1, 99, 8),
+    flag("saveInMenu", "saveInMenu", true),
+    object("battle", "battle", kBattle, kBattleOrder),
+    optional("elements", K::Elements, "elements"),
+};
+
+// --- разделы без форм: порядок ключей новой записи
+constexpr std::string_view kSkillOrder[] = {"id",          "name",    "description", "icon",   "mpCost",
+                                            "scope",       "hitType", "successRate", "occasion", "message",
+                                            "damage",      "effects", "animation"};
+constexpr std::string_view kEnemyOrder[] = {"id",  "name",  "image", "level", "params",  "exp",
+                                            "gold", "drops", "actions", "traits", "attackAnimation"};
+constexpr std::string_view kTroopOrder[] = {"id", "name", "background", "music", "members", "pages"};
+constexpr std::string_view kStateOrder[] = {"id",          "name",          "icon",          "priority",
+                                            "restriction", "removeAtBattleEnd", "turns",     "removeByDamage",
+                                            "removeBySteps", "slip",        "traits",        "messages"};
+constexpr std::string_view kAnimationOrder[] = {"id",       "name",  "image",  "cellWidth", "cellHeight",
+                                                "frameSteps", "position", "scale", "hit",     "frames", "events"};
+constexpr std::string_view kNamesOrder[] = {"format", "version", "variables", "switches"};
+
+constexpr DbSectionDesc kSections[] = {
+    {S::Actors, "actors", "rccfrg.actors", "actors", kActorFields, kActorOrder},
+    {S::Classes, "classes", "rccfrg.classes", "classes", kClassFields, kClassOrder},
+    {S::Items, "items", "rccfrg.items", "items", kItemFields, kItemOrder},
+    {S::Equipment, "equipment", "rccfrg.equipment", "equipment", kEquipmentFields, kEquipmentOrder},
+    {S::Skills, "skills", "rccfrg.skills", "skills", {}, kSkillOrder},
+    {S::Enemies, "enemies", "rccfrg.enemies", "enemies", {}, kEnemyOrder},
+    {S::Troops, "troops", "rccfrg.troops", "troops", {}, kTroopOrder},
+    {S::States, "states", "rccfrg.states", "states", {}, kStateOrder},
+    {S::Animations, "animations", "rccfrg.animations", "animations", {}, kAnimationOrder},
+    {S::System, "system", "rccfrg.system", {}, kSystemFields, kSystemOrder},
+    {S::Names, "names", "rccfrg.names", {}, {}, kNamesOrder},
+};
+
+std::span<const std::uint8_t> bytesOf(const std::string& text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+// Строки "str:…" записи — текстом (рекурсивно).
+void detach(JsonDocument& value, const std::function<std::string(std::string_view)>& text) {
+    if (value.is_string()) {
+        const std::string current = value.get<std::string>();
+        if (current.starts_with(data::kStringKeyPrefix)) {
+            value = text(current);
+        }
+    } else if (value.is_structured()) {
+        for (JsonDocument& child : value) {
+            detach(child, text);
+        }
+    }
+}
+
+template <typename T>
+std::string errorOf(const data::LoadResult<T>& result) {
+    return result.ok() ? std::string() : result.error;
+}
+
+} // namespace
+
+std::span<const DbSectionDesc> databaseSections() {
+    return kSections;
+}
+
+const DbSectionDesc& sectionDesc(DbSection section) {
+    return kSections[static_cast<std::size_t>(section)];
+}
+
+std::string sectionPath(DbSection section) {
+    return "data/database/" + std::string(sectionDesc(section).id) + ".json";
+}
+
+std::optional<DbSection> sectionByPath(std::string_view path) {
+    for (const DbSectionDesc& desc : kSections) {
+        if (path == sectionPath(desc.section)) {
+            return desc.section;
+        }
+    }
+    return std::nullopt;
+}
+
+std::span<const std::string_view> paramKeys() {
+    return kParamKeys;
+}
+
+std::vector<std::string_view> dbChoiceValues(const DbField& field) {
+    std::vector<std::string_view> values;
+    std::string_view rest = field.values;
+    while (!rest.empty()) {
+        const std::size_t bar = rest.find('|');
+        values.push_back(rest.substr(0, bar));
+        rest = bar == std::string_view::npos ? std::string_view() : rest.substr(bar + 1);
+    }
+    return values;
+}
+
+JsonDocument newSectionDocument(DbSection section) {
+    const DbSectionDesc& desc = sectionDesc(section);
+    JsonDocument document = JsonDocument::object();
+    document["format"] = desc.format;
+    document["version"] = 1;
+    if (desc.isList()) {
+        document[std::string(desc.listKey)] = JsonDocument::array();
+    }
+    return document;
+}
+
+int recordIndex(const JsonDocument& document, DbSection section, int id) {
+    const DbSectionDesc& desc = sectionDesc(section);
+    const JsonDocument* list = fieldOf(document, desc.listKey);
+    if (list == nullptr || !list->is_array()) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        if (intOr((*list)[i], "id", 0) == id) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+std::vector<int> recordIds(const JsonDocument& document, DbSection section) {
+    std::vector<int> ids;
+    const JsonDocument* list = fieldOf(document, sectionDesc(section).listKey);
+    if (list != nullptr && list->is_array()) {
+        for (const JsonDocument& record : *list) {
+            ids.push_back(intOr(record, "id", 0));
+        }
+    }
+    return ids;
+}
+
+int nextRecordId(const JsonDocument& document, DbSection section) {
+    int maxId = 0;
+    for (const int id : recordIds(document, section)) {
+        maxId = std::max(maxId, id);
+    }
+    return std::min(maxId + 1, data::kMaxRecordId);
+}
+
+RecordDefaults recordDefaults(const data::Database& database, std::string name) {
+    RecordDefaults defaults;
+    defaults.name = std::move(name);
+    if (!database.classes.empty()) {
+        defaults.classId = database.classes.front().id;
+    }
+    if (!database.system.equipSlots.empty()) {
+        defaults.slot = database.system.equipSlots.front().id;
+    }
+    if (!database.enemies.empty()) {
+        defaults.enemy = database.enemies.front().id;
+    }
+    return defaults;
+}
+
+JsonDocument newRecord(DbSection section, int id, const RecordDefaults& defaults) {
+    JsonDocument record = JsonDocument::object();
+    record["id"] = id;
+    record["name"] = defaults.name;
+    const auto curve = [](int base, double growth) { return JsonDocument::object({{"base", base}, {"growth", growth}}); };
+    switch (section) {
+    case S::Actors:
+        record["class"] = defaults.classId;
+        record["level"] = 1;
+        break;
+    case S::Classes: {
+        record["exp"] = curve(30, 20);
+        JsonDocument params = JsonDocument::object();
+        constexpr int kBase[] = {100, 20, 10, 10, 10, 10, 10, 10};
+        constexpr int kGrowth[] = {15, 3, 2, 2, 2, 2, 2, 1};
+        for (std::size_t i = 0; i < std::size(kParamKeys); ++i) {
+            params[std::string(kParamKeys[i])] = curve(kBase[i], kGrowth[i]);
+        }
+        record["params"] = std::move(params);
+        break;
+    }
+    case S::Items:
+        record["price"] = 0;
+        break;
+    case S::Equipment:
+        record["price"] = 0;
+        record["slot"] = defaults.slot;
+        break;
+    case S::Skills:
+        record["scope"] = "enemy";
+        break;
+    case S::Enemies: {
+        JsonDocument params = JsonDocument::object();
+        constexpr int kValues[] = {30, 0, 10, 5, 5, 5, 5, 5};
+        for (std::size_t i = 0; i < std::size(kParamKeys); ++i) {
+            params[std::string(kParamKeys[i])] = kValues[i];
+        }
+        record["params"] = std::move(params);
+        record["exp"] = 0;
+        record["gold"] = 0;
+        break;
+    }
+    case S::Troops:
+        record["members"] = JsonDocument::array({JsonDocument::object({{"enemy", defaults.enemy}})});
+        break;
+    case S::States:
+        break;
+    case S::Animations:
+        record["frames"] = JsonDocument::array({-1});
+        break;
+    case S::System:
+    case S::Names:
+        return newSectionDocument(section);
+    }
+    return record;
+}
+
+JsonDocument copyRecord(const JsonDocument& record, int id, const std::function<std::string(std::string_view)>& text) {
+    JsonDocument copy = record;
+    if (text) {
+        detach(copy, text);
+    }
+    if (copy.is_object()) {
+        copy["id"] = id;
+    }
+    return copy;
+}
+
+std::size_t appendRecord(JsonDocument& document, DbSection section, JsonDocument record) {
+    const DbSectionDesc& desc = sectionDesc(section);
+    if (!document.is_object()) {
+        document = newSectionDocument(section);
+    }
+    JsonDocument& list = document[std::string(desc.listKey)];
+    if (!list.is_array()) {
+        list = JsonDocument::array();
+    }
+    list.push_back(std::move(record));
+    return list.size() - 1;
+}
+
+bool removeRecord(JsonDocument& document, DbSection section, int id) {
+    const int index = recordIndex(document, section, id);
+    if (index < 0) {
+        return false;
+    }
+    document[std::string(sectionDesc(section).listKey)].erase(static_cast<std::size_t>(index));
+    return true;
+}
+
+void setRecordField(JsonDocument& record, DbSection section, std::string_view key, JsonDocument value) {
+    setOrdered(record, key, std::move(value), sectionDesc(section).keyOrder);
+}
+
+std::string recordLabel(const JsonDocument& record, const std::function<std::string(std::string_view)>& text) {
+    const std::string name = stringOr(record, "name");
+    std::string label = "#" + std::to_string(intOr(record, "id", 0));
+    if (!name.empty()) {
+        label += " " + (text ? text(name) : name);
+    }
+    return label;
+}
+
+std::string checkSection(DbSection section, const JsonDocument& document, std::string_view path,
+                         const data::Database* database) {
+    const std::string text = data::writeJson(document, data::JsonStyle::Expanded);
+    const std::span<const std::uint8_t> bytes = bytesOf(text);
+    switch (section) {
+    case S::Actors:
+        return errorOf(data::parseActors(bytes, path));
+    case S::Classes:
+        return errorOf(data::parseClasses(bytes, path));
+    case S::Items:
+        return errorOf(data::parseItems(bytes, path));
+    case S::Equipment:
+        return errorOf(data::parseEquipment(bytes, path));
+    case S::Skills:
+        return errorOf(data::parseSkills(bytes, path));
+    case S::Enemies:
+        return errorOf(data::parseEnemies(bytes, path, database));
+    case S::Troops:
+        return errorOf(data::parseTroops(bytes, path, database));
+    case S::States:
+        return errorOf(data::parseStates(bytes, path));
+    case S::Animations:
+        return errorOf(data::parseAnimations(bytes, path));
+    case S::System:
+        return errorOf(data::parseSystem(bytes, path));
+    case S::Names:
+        return errorOf(data::parseNames(bytes, path));
+    }
+    return {};
+}
+
+} // namespace rccfrg::editor
