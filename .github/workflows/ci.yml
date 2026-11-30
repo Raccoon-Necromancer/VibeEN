@@ -187,13 +187,25 @@ jobs:
             echo "::error::Ошибки при отрисовке карты с автотайлами"
             exit 1
           fi
-          # Редактор: раздел «Тайлсеты» — наборы «Вода» и «Дорожка» в форме тайлсета.
+      - name: Редактор — формы боя, ворона, «Атака» и «Яд» (M6a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Форма вороны: изображение на фоне боя в кадре 1280×720, параметры, добыча, действия с
+          # условиями и шансом в положении боя.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-tilesets \
-            --size 1600x900 --frames 60 --database tilesets --screenshot editor-tilesets-${{ matrix.preset }}.png 2>&1 | tee editor-tilesets.log
-          grep -q "Снимок кадра сохранён" editor-tilesets.log
-          if grep -q "\[vulkan\]" editor-tilesets.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-tilesets.log; then
-            echo "::error::Ошибки в форме тайлсета редактора"
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-enemy \
+            --size 1600x900 --frames 60 --database enemies:2 --screenshot editor-enemy-${{ matrix.preset }}.png 2>&1 | tee editor-enemy.log
+          grep -q "Снимок кадра сохранён" editor-enemy.log
+          # Навык «Атака» (урон с «Проверкой» на бойцах проекта) и состояние «Яд» открываются без
+          # ошибок; ни одна форма не меняет запись при показе (иначе — предупреждение редактора).
+          for record in skills:1 states:2; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-enemy \
+              --size 1600x900 --frames 30 --database $record 2>&1 | tee -a editor-enemy.log
+          done
+          if grep -q "\[vulkan\]" editor-enemy.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|formula)\]" editor-enemy.log; then
+            echo "::error::Ошибки в формах боя редактора"
             exit 1
           fi
       - name: Тестовый бой плеера (--test-battle, --test-party)
@@ -582,8 +594,8 @@ jobs:
             start.log
             autotiles-${{ matrix.preset }}.png
             autotiles.log
-            editor-tilesets-${{ matrix.preset }}.png
-            editor-tilesets.log
+            editor-enemy-${{ matrix.preset }}.png
+            editor-enemy.log
             dialog-${{ matrix.preset }}.png
             dialog.log
             house-${{ matrix.preset }}.png
