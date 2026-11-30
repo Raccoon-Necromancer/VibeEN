@@ -215,7 +215,13 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
     }
     ImGui::EndChild();
 
-    const int index = autotileIndex(tileset, m_dbAutotile);
+    // Номер выбранного набора в списке этого кадра (набор, созданный только что, появится в следующем).
+    int index = -1;
+    for (std::size_t i = 0; i < autotiles.size(); ++i) {
+        if (autotiles[i].id == m_dbAutotile) {
+            index = static_cast<int>(i);
+        }
+    }
     if (index >= 0) {
         const data::AutotileDef& autotile = autotiles[static_cast<std::size_t>(index)];
         const int id = autotile.id;
