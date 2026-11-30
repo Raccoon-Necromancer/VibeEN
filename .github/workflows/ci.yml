@@ -172,6 +172,30 @@ jobs:
           grep -q 'Старт с карты "house", клетка (5, 6)' start.log
           grep -q 'Карта "house"' start.log
           grep -q "Снимок кадра сохранён" start.log
+      - name: Автотайлы — пруд и дорожки луга (M5e)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра у пруда: берега, внешние и внутренние углы, перекрёсток дорожек и мост над
+          # живой водой — клетки наборов автотайлов собираются из четвертинок по соседям.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves-autotiles \
+            --start-map meadow --start-pos 26,13 --steps 60 --screenshot autotiles-${{ matrix.preset }}.png 2>&1 | tee autotiles.log
+          grep -q 'Старт с карты "meadow", клетка (26, 13)' autotiles.log
+          grep -q "Снимок кадра сохранён" autotiles.log
+          if grep -q "\[vulkan\]" autotiles.log || grep -E "^(WARNING|ERROR): \[(game|player|map|render)\]" autotiles.log; then
+            echo "::error::Ошибки при отрисовке карты с автотайлами"
+            exit 1
+          fi
+          # Редактор: раздел «Тайлсеты» — наборы «Вода» и «Дорожка» в форме тайлсета.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-tilesets \
+            --size 1600x900 --frames 60 --database tilesets --screenshot editor-tilesets-${{ matrix.preset }}.png 2>&1 | tee editor-tilesets.log
+          grep -q "Снимок кадра сохранён" editor-tilesets.log
+          if grep -q "\[vulkan\]" editor-tilesets.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-tilesets.log; then
+            echo "::error::Ошибки в форме тайлсета редактора"
+            exit 1
+          fi
       - name: Тестовый бой плеера (--test-battle, --test-party)
         shell: bash
         run: |
@@ -553,6 +577,10 @@ jobs:
             test-battle.log
             start-${{ matrix.preset }}.png
             start.log
+            autotiles-${{ matrix.preset }}.png
+            autotiles.log
+            editor-tilesets-${{ matrix.preset }}.png
+            editor-tilesets.log
             dialog-${{ matrix.preset }}.png
             dialog.log
             house-${{ matrix.preset }}.png

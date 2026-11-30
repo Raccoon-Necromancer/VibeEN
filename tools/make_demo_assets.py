@@ -13,8 +13,10 @@
 руками или редактором; номера тайлов в картах должны совпадать с раскладкой тайлсета ниже (TILES) и
 со свойствами в data/database/tilesets.json, номера иконок в базе данных — с листом иконок (ICON_*).
 
-Тайлсет field.png: 8 столбцов × 4 строки по 48 px, поле 1 px по краю (margin) и 2 px между
-тайлами (spacing), поля заполнены копией крайних пикселей.
+Тайлсет field.png: 8 столбцов × 7 строк по 48 px, поле 1 px по краю (margin) и 2 px между
+тайлами (spacing), поля заполнены копией крайних пикселей. Строки 4–6 — наборы автотайлов (M5e,
+раскладка «четвертинки»: блок 2×3 тайла — значок, внутренние углы, рамка 2×2): дорожка от тайла 32,
+вода от тайла 34 — три кадра анимации блоками правее (34, 36, 38).
 """
 
 import json
@@ -29,7 +31,7 @@ SAMPLE = ROOT / "samples" / "demo"
 
 TILE = 48
 COLUMNS = 8
-ROWS = 4
+ROWS = 7
 MARGIN = 1
 SPACING = 2
 
@@ -44,6 +46,10 @@ ROOF, HOUSE_WALL, DOOR, WINDOW_WALL, FLOOR, INNER_WALL = range(18, 24)
 DOORMAT, TABLE, BED, BOOKSHELF, RUG, PLANT = range(24, 30)
 TALL_GRASS = 30  # высокая трава у пруда: случайные встречи (регион 1)
 SIGNPOST = 31    # табличка на столбике: графика события «тайл» (M5b), не слой карты
+# Наборы автотайлов (M5e): левый верхний тайл блока 2×3; кадры воды — блоки правее.
+PATH_SET = 32
+WATER_SET = 34
+WATER_FRAMES = 3
 
 TRANSPARENT = (0, 0, 0, 0)
 
@@ -116,7 +122,9 @@ def water(frame):
 
 
 def bridge():
-    tile = Image.new("RGBA", (TILE, TILE), (58, 120, 196, 255))
+    # Мост лежит на слое decor поверх воды-автотайла (M5e): вне досок и перил — прозрачно, под ним
+    # видна живая вода.
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
     d = ImageDraw.Draw(tile)
     d.rectangle([0, 6, TILE - 1, TILE - 7], fill=(150, 104, 62, 255))
     for x in range(0, TILE, 8):  # доски поперёк
@@ -429,6 +437,111 @@ def signpost():
     return tile
 
 
+# --------------------------------------------------------------------------- автотайлы (M5e)
+#
+# Блок набора 2×3 тайла (96×144): строка 0 — значок (одиночная клетка) и внутренние углы, строки 1–2 —
+# рамка 2×2 (маленький «пруд»: внешние углы, края, середина). Движок собирает клетку из четырёх
+# четвертинок 24×24 по соседям (engine/data/src/autotile.cpp). Узор середины и травы берётся по
+# координатам внутри тайла (x % 48, y % 48), поэтому четвертинки стыкуются с соседними клетками.
+
+SET_BAND = 6     # ширина полосы «чужой» земли у края рамки
+SET_RADIUS = 10  # скругление внешних углов (вместе с полосой — в пределах угловой четвертинки)
+NOTCH_RADIUS = 3 # скругление выступа земли во внутреннем углу
+
+
+def rounded_inside(x, y, left, top, right, bottom, radius):
+    """Точка (центр пикселя) внутри прямоугольника [left, right) × [top, bottom) со скруглёнными углами."""
+    px, py = x + 0.5, y + 0.5
+    if px < left or py < top or px > right or py > bottom:
+        return False
+    cx = min(max(px, left + radius), right - radius)
+    cy = min(max(py, top + radius), bottom - radius)
+    return (px - cx) ** 2 + (py - cy) ** 2 <= radius * radius
+
+
+def frame_mask():
+    """Рамка 96×96: свой набор внутри скруглённого прямоугольника, по краю — полоса земли."""
+    size = TILE * 2
+    return [[rounded_inside(x, y, SET_BAND, SET_BAND, size - SET_BAND, size - SET_BAND, SET_RADIUS)
+             for x in range(size)] for y in range(size)]
+
+
+def inner_corners_mask():
+    """Тайл внутренних углов: свой набор везде, кроме выступов земли SET_BAND × SET_BAND в углах."""
+    def own(x, y):
+        # Расстояние до ближайшего угла тайла по каждой оси — выступ в любом углу одинаковый.
+        dx = x if x < TILE // 2 else TILE - 1 - x
+        dy = y if y < TILE // 2 else TILE - 1 - y
+        return not rounded_inside(dx, dy, -TILE, -TILE, SET_BAND, SET_BAND, NOTCH_RADIUS)
+    return [[own(x, y) for x in range(TILE)] for y in range(TILE)]
+
+
+def distance_to_other(mask, x, y, limit=3):
+    """Расстояние (по Чебышёву) от пикселя до ближайшего пикселя другого вида, не больше limit."""
+    h, w = len(mask), len(mask[0])
+    own = mask[y][x]
+    for r in range(1, limit + 1):
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if max(abs(dx), abs(dy)) != r:
+                    continue
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and mask[ny][nx] != own:
+                    return r
+    return limit + 1
+
+
+def paint_set(mask, inside, outside, inside_band, outside_band):
+    """Картинка по маске: узор inside / outside (тайлы 48×48 по x % 48, y % 48) и полосы у границы —
+    цвета inside_band[d - 1] и outside_band[d - 1] на расстоянии d от другого вида."""
+    h, w = len(mask), len(mask[0])
+    image = Image.new("RGBA", (w, h))
+    px = image.load()
+    inner, outer = inside.load(), outside.load()
+    for y in range(h):
+        for x in range(w):
+            d = distance_to_other(mask, x, y)
+            if mask[y][x]:
+                color = inside_band[d - 1] if d <= len(inside_band) else inner[x % TILE, y % TILE]
+            else:
+                color = outside_band[d - 1] if d <= len(outside_band) else outer[x % TILE, y % TILE]
+            px[x, y] = color
+    return image
+
+
+def set_block(inside, outside, inside_band, outside_band):
+    """Блок 2×3 тайла: значок (одиночная клетка из внешних углов рамки), внутренние углы, рамка 2×2."""
+    frame = paint_set(frame_mask(), inside, outside, inside_band, outside_band)
+    corners = paint_set(inner_corners_mask(), inside, outside, inside_band, outside_band)
+    half = TILE // 2
+    icon = Image.new("RGBA", (TILE, TILE))
+    for qx, qy, fx, fy in ((0, 0, 0, 0), (1, 0, 3, 0), (0, 1, 0, 3), (1, 1, 3, 3)):
+        icon.paste(frame.crop((fx * half, fy * half, fx * half + half, fy * half + half)), (qx * half, qy * half))
+    tiles = {(0, 0): icon, (1, 0): corners}
+    for row in range(2):
+        for column in range(2):
+            tiles[(column, row + 1)] = frame.crop((column * TILE, row * TILE, column * TILE + TILE, row * TILE + TILE))
+    return tiles
+
+
+WATER_FOAM = [(204, 232, 250, 255), (132, 186, 236, 255)]        # вода у берега: пена, светлая вода
+WATER_BANK = [(118, 92, 60, 255), (150, 120, 80, 255)]           # берег: сырая земля
+PATH_RIM = [(158, 120, 78, 255), (174, 136, 90, 255)]            # край дорожки темнее
+PATH_GRASS = [(70, 128, 58, 255)]                                # трава у дорожки — тень
+
+
+def make_set_tiles(tiles):
+    """Тайлы наборов: номер тайла → картинка. Узор середины — простые тайлы дорожки и воды, земля — трава."""
+    result = {}
+    blocks = [(PATH_SET, set_block(tiles[PATH], tiles[GRASS_A], PATH_RIM, PATH_GRASS))]
+    for frame in range(WATER_FRAMES):
+        blocks.append((WATER_SET + frame * 2, set_block(water(frame), tiles[GRASS_A], WATER_FOAM, WATER_BANK)))
+    for base, block in blocks:
+        for (column, row), image in block.items():
+            result[base + column + row * COLUMNS] = image
+    return result
+
+
 def make_tileset():
     rng = random.Random(20261128)
     tiles = {
@@ -465,6 +578,7 @@ def make_tileset():
         TALL_GRASS: tall_grass(random.Random(30)),  # своё зерно — остальные тайлы не меняются
         SIGNPOST: signpost(),
     }
+    tiles.update(make_set_tiles(tiles))
     step = TILE + SPACING
     image = Image.new("RGBA", (MARGIN * 2 + COLUMNS * step - SPACING, MARGIN * 2 + ROWS * step - SPACING), TRANSPARENT)
     for index, tile in tiles.items():
