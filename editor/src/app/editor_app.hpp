@@ -18,6 +18,7 @@
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -52,6 +53,7 @@ struct EditorOptions {
     int event = 0;           // открыть событие текущей карты в панели «Событие»
     std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
     bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
+    bool migrate = false;    // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
     long frames = 0;         // закрыться после N кадров
     bool resave = false;     // открыть проект, записать все файлы JSON и закрыться
 };
@@ -395,6 +397,9 @@ private:
     // --- тестовый бой (test_battle.cpp)
     void openTestBattle(int troop);
     void drawTestBattle();
+    // Перевод проекта в новый формат (снаряжение по видам, M5d).
+    void openMigration();
+    void drawMigrationModal();
 
     // --- панели (panels.cpp)
     void drawMapTree();
@@ -576,6 +581,11 @@ private:
         int background = 0;                     // 0 — у группы (или система), 1 — карты, 2 — файл
         std::string file;
     } m_testBattle;
+    // Перевод проекта в новый формат
+    struct MigrationWindow {
+        bool open = false;
+        std::vector<LegacySlot> slots;
+    } m_migration;
 
     // Панели
     bool m_showMaps = true;

@@ -1583,7 +1583,8 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
     sources.animations = paths.database("animations.json");
     if (core::fileExists(paths.database("equipment.json"))) {
         return Result::failure(paths.database("equipment.json") +
-                               ": снаряжение разделено на weapons.json, armors.json и accessories.json (M5d)");
+                               ": снаряжение разделено на weapons.json, armors.json и accessories.json (M5d) — "
+                               "откройте проект в редакторе, он переведёт его сам (или rccfrg-editor --migrate)");
     }
 
     // Раздел из файла, если файл есть. false — ошибка (в error).

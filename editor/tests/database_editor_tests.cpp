@@ -3,6 +3,7 @@
 // ключей строк со ссылками — проект после правок проходит проверку.
 
 #include <rccfrg/editor/database_documents.hpp>
+#include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
@@ -175,6 +176,111 @@ TEST_CASE("оружие, экипировка, аксессуары и набо�
     const std::vector<gameplay::ProjectIssue> issues = check(*project);
     REQUIRE(!issues.empty());
     CHECK_MESSAGE(issues.front().message.find("экипировки 2 нет в") != std::string::npos, describe(issues));
+}
+
+namespace {
+
+// Ключ from объекта → to (на том же месте), значение — value.
+void renameKey(JsonDocument& object, const std::string& from, const std::string& to, JsonDocument value) {
+    JsonDocument renamed = JsonDocument::object();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        if (it.key() == from) {
+            renamed[to] = value;
+        } else {
+            renamed[it.key()] = *it;
+        }
+    }
+    object = std::move(renamed);
+}
+
+// Демо в формате до M5d: снаряжение одним файлом (оберег — ID 4), ссылки "equipment", {equip:N},
+// слоты без вида, наборов нет.
+void makeLegacyEquipment(EditorProject& project) {
+    JsonDocument records = JsonDocument::array();
+    for (const DbSection section : {DbSection::Weapons, DbSection::Armors, DbSection::Accessories}) {
+        const JsonDocument* document = project.document(sectionPath(section));
+        REQUIRE(document != nullptr);
+        for (JsonDocument record : (*document)[std::string(sectionDesc(section).listKey)]) {
+            if (section == DbSection::Accessories) {
+                record["id"] = intOr(record, "id", 0) + 3;
+            }
+            records.push_back(std::move(record));
+        }
+        project.setDocument(sectionPath(section), std::nullopt);
+    }
+    project.setDocument(sectionPath(DbSection::Sets), std::nullopt);
+    project.setDocument(kLegacyEquipmentPath,
+                        JsonDocument::object({{"format", "rccfrg.equipment"}, {"version", 1}, {"equipment", records}}));
+    for (JsonDocument& slot : (*project.edit(sectionPath(DbSection::System)))["equipSlots"]) {
+        slot.erase("kind");
+    }
+    JsonDocument& goods = (*project.edit("data/maps/meadow.json"))["events"][5]["pages"][0]["commands"][1]["goods"];
+    renameKey(goods[2], "weapon", "equipment", 1);
+    renameKey(goods[3], "armor", "equipment", 2);
+    renameKey(goods[7], "accessory", "equipment", 4);
+    renameKey((*project.edit("data/maps/house.json"))["events"][3]["pages"][0]["commands"][2], "weapon", "equipment", 1);
+    for (JsonDocument& text : (*project.edit(project.stringsPath()))["strings"]) {
+        std::string value = text.get<std::string>();
+        if (const std::size_t at = value.find("{weapon:1}"); at != std::string::npos) {
+            text = value.replace(at, 10, "{equip:1}");
+        }
+    }
+}
+
+} // namespace
+
+TEST_CASE("перевод старого проекта: снаряжение одним файлом → три вида, ссылки и разметка (M5d)") {
+    CHECK(guessSlotKind("weapon2", "") == data::ItemKind::Weapon);
+    CHECK(guessSlotKind("left", "Оружие") == data::ItemKind::Weapon);
+    CHECK(guessSlotKind("ring1", "") == data::ItemKind::Accessory);
+    CHECK(guessSlotKind("slot3", "Кольцо") == data::ItemKind::Accessory);
+    CHECK(guessSlotKind("neck", "") == data::ItemKind::Accessory);
+    CHECK(guessSlotKind("hands", "Перчатки") == data::ItemKind::Armor);
+
+    auto project = openDemo("rccfrg-db-legacy-equipment");
+    makeLegacyEquipment(*project);
+    REQUIRE(hasLegacyEquipment(*project));
+    const std::vector<gameplay::ProjectIssue> before = check(*project);
+    CHECK(std::any_of(before.begin(), before.end(), [](const auto& issue) { return issue.file == kLegacyEquipmentPath; }));
+
+    // Виды слотов: по ID и имени (поля "kind" нет), число вещей в слоте.
+    const std::vector<LegacySlot> slots = legacySlots(*project);
+    REQUIRE(slots.size() == 5);
+    CHECK(slots[0].id == "weapon");
+    CHECK(slots[0].kind == data::ItemKind::Weapon);
+    CHECK(slots[0].items == 1);
+    CHECK(slots[1].kind == data::ItemKind::Armor);
+    CHECK(slots[4].kind == data::ItemKind::Accessory);
+    CHECK(slots[4].items == 1);
+
+    History history;
+    Transaction migrate(*project, "перевод", {});
+    const EquipmentSplit split = splitLegacyEquipment(*project, migrate, slots);
+    CHECK(migrate.commit(history));
+    CHECK(split.weapons == 1);
+    CHECK(split.armors == 2);
+    CHECK(split.accessories == 1);
+    CHECK(split.references == 4);
+    CHECK(split.markup == 2);
+    CHECK(split.plugins.empty());
+    CHECK(!hasLegacyEquipment(*project));
+    const std::vector<gameplay::ProjectIssue> after = check(*project);
+    CHECK_MESSAGE(after.empty(), describe(after));
+
+    // ID сохранены; ссылки — по виду вещи; у слотов — вид; разметка — по виду.
+    CHECK(recordIds(*project->document(sectionPath(DbSection::Accessories)), DbSection::Accessories) == std::vector<int>{4});
+    CHECK(recordIds(*project->document(sectionPath(DbSection::Armors)), DbSection::Armors) == std::vector<int>{2, 3});
+    const JsonDocument& goods = (*project->document("data/maps/meadow.json"))["events"][5]["pages"][0]["commands"][1]["goods"];
+    CHECK(intOr(goods[7], "accessory", 0) == 4);
+    CHECK(intOr(goods[2], "weapon", 0) == 1);
+    CHECK(goods[3].begin().key() == "armor");
+    CHECK(stringOr((*project->document(sectionPath(DbSection::System)))["equipSlots"][4], "kind") == "accessory");
+    CHECK(project->text("str:chest.sword").find("{weapon:1}") != std::string::npos);
+
+    // Отмена — одним шагом: снова старый формат.
+    history.undo(*project);
+    CHECK(hasLegacyEquipment(*project));
+    CHECK(project->document(sectionPath(DbSection::Weapons)) == nullptr);
 }
 
 TEST_CASE("пример формулы: расшифровка по таблице имён (M5d, решение 1б)") {

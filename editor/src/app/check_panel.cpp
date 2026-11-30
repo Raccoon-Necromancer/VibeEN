@@ -206,6 +206,11 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
 }
 
 void EditorApp::openIssue(const gameplay::ProjectIssue& issue) {
+    // Снаряжение в старом формате — окно перевода.
+    if (issue.file == kLegacyEquipmentPath) {
+        openMigration();
+        return;
+    }
     const std::optional<JsonPointer> pointer =
         issue.field.empty() ? std::optional<JsonPointer>(JsonPointer()) : pointerFromEnginePath(issue.field);
     // Файл не разбирается как JSON — только окно файла с текстом.

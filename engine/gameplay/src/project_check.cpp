@@ -149,7 +149,8 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
     if (files("data/database/equipment.json")) {
         issues.add("data/database/equipment.json",
                    "data/database/equipment.json: снаряжение разделено на weapons.json, armors.json и accessories.json "
-                   "(свои ID у каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\")");
+                   "(свои ID у каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\"); "
+                   "редактор переводит проект сам: «Проект → Перевести снаряжение по видам…» или rccfrg-editor --migrate");
     }
     databaseParsed &= section(files, issues, sources.skills, data::parseSkills, db.skills,
                               dbMember(previous, &data::Database::skills), false);

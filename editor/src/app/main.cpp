@@ -13,6 +13,8 @@
 //   --frames N          закрыться после N кадров (автоматические проверки)
 //   --screenshot PATH   снимок окна последнего кадра в PNG (вместе с --frames)
 //   --settings-dir PATH папка настроек и раскладки панелей (по умолчанию — папка данных пользователя)
+//   --migrate           перевести проект в новый формат (снаряжение до M5d — по видам; вид слота —
+//                       по ID и имени), сохранить, проверить и закрыться (окно не создаётся)
 //   --resave            открыть проект, записать все файлы JSON в стабильном виде и закрыться
 //                       (проверка «загрузить → сохранить → те же файлы»)
 //   --validation / --no-validation  слой проверки Vulkan (по умолчанию включён в отладочной сборке)
@@ -22,6 +24,8 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/render/renderer.hpp>
 
@@ -59,6 +63,8 @@ int main(int argc, char** argv) {
             options.database = argv[++i];
         } else if (arg == "--check") {
             options.check = true;
+        } else if (arg == "--migrate") {
+            options.migrate = true;
         } else if (arg == "--size" && hasValue) {
             std::sscanf(argv[++i], "%dx%d", &width, &height);
         } else if (arg == "--frames" && hasValue) {
@@ -81,8 +87,8 @@ int main(int argc, char** argv) {
         validation = std::string_view(env) != "0";
     }
 
-    // Проверка проекта из командной строки (CI): без окна и графики.
-    if (options.check) {
+    // Проверка и перевод проекта из командной строки (CI): без окна и графики.
+    if (options.check || options.migrate) {
         std::string project = options.project;
         if (!project.ends_with(".rccfrg")) {
             project += project.ends_with('/') || project.ends_with('\\') ? "game.rccfrg" : "/game.rccfrg";
@@ -92,7 +98,34 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "%s\n", opened.error.c_str());
             return 1;
         }
-        const auto& issues = (*opened.value)->issues();
+        editor::EditorProject& editorProject = **opened.value;
+        if (options.migrate) {
+            if (!editor::hasLegacyEquipment(editorProject)) {
+                std::printf("Перевод не нужен: снаряжение уже по видам\n");
+            } else {
+                const std::vector<editor::LegacySlot> slots = editor::legacySlots(editorProject);
+                for (const editor::LegacySlot& slot : slots) {
+                    std::printf("Слот %s (вещей %d) — %s\n", slot.id.c_str(), slot.items,
+                                std::string(data::itemKindKey(slot.kind)).c_str());
+                }
+                editor::History history;
+                editor::Transaction edit(editorProject, "Перевод снаряжения по видам", {});
+                const editor::EquipmentSplit split = editor::splitLegacyEquipment(editorProject, edit, slots);
+                edit.commit(history);
+                std::string error;
+                if (!editorProject.save(error)) {
+                    std::fprintf(stderr, "%s\n", error.c_str());
+                    return 1;
+                }
+                std::printf("Снаряжение переведено: оружие %d, экипировка %d, аксессуары %d; ссылок %d, вставок {equip:N} %d; "
+                            "файлов %zu\n",
+                            split.weapons, split.armors, split.accessories, split.references, split.markup, split.files.size());
+                for (const std::string& plugin : split.plugins) {
+                    std::printf("%s: плагин вызывает equipment() — теперь weapons(), armors(), accessories()\n", plugin.c_str());
+                }
+            }
+        }
+        const auto& issues = editorProject.issues();
         for (const auto& issue : issues) {
             std::printf("%s\n", issue.message.c_str());
         }

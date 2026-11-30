@@ -273,6 +273,7 @@ void EditorApp::frame() {
         drawJsonFileWindow();
         drawTestBattle();
         drawPlaytestQuestion();
+        drawMigrationModal();
     } else {
         drawWelcome();
     }
@@ -311,6 +312,9 @@ void EditorApp::drawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.project.save"), "Ctrl+S", false, m_project != nullptr)) {
             save();
+        }
+        if (m_project && hasLegacyEquipment(*m_project) && ImGui::MenuItem(tr("menu.project.migrate"))) {
+            openMigration();
         }
         if (ImGui::MenuItem(tr("menu.project.close"), nullptr, false, m_project != nullptr)) {
             requestPending(Pending::Close);
@@ -723,6 +727,10 @@ bool EditorApp::openProject(const std::string& path) {
     const data::MapIndex& index = mapIndex();
     const std::string& start = m_project->game().project.startMap;
     selectMap(index.find(start) != nullptr ? start : (index.maps.empty() ? std::string() : index.maps.front().id));
+    // Проект в старом формате снаряжения (до M5d) — предложить перевод.
+    if (!m_options.resave) {
+        openMigration();
+    }
     return true;
 }
 

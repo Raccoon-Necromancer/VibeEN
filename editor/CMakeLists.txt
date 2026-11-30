@@ -15,6 +15,7 @@ rccfrg_add_module(editor_core
         src/core/history.cpp
         src/core/json_utils.cpp
         src/core/map_documents.cpp
+        src/core/migrations.cpp
         src/core/project.cpp
         src/core/references.cpp
         src/core/tile_ops.cpp
@@ -44,6 +45,7 @@ add_executable(rccfrg_editor
     src/app/map_events.cpp
     src/app/map_view.cpp
     src/app/message_preview.cpp
+    src/app/migration.cpp
     src/app/panels.cpp
     src/app/playtest.cpp
     src/app/settings.cpp
