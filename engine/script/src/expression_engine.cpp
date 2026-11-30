@@ -4,9 +4,11 @@
 
 #include <quickjs.h>
 
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <string_view>
 
 namespace rccfrg::script {
 
@@ -25,6 +27,37 @@ constexpr char kVarsFactory[] = R"js((function (get) {
         set() { return false; }
     });
 }))js";
+
+// Место синтаксической ошибки из стека исключения («at <formula>:строка:столбец», столбец — байт с 1)
+// → смещение в формуле. Строка 1 обёртки — заголовок функции, формула начинается со строки 2.
+std::optional<std::size_t> formulaOffset(std::string_view stack, const std::string& source) {
+    constexpr std::string_view kTag = "<formula>:";
+    const std::size_t at = stack.find(kTag);
+    if (at == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const char* first = stack.data() + at + kTag.size();
+    const char* last = stack.data() + stack.size();
+    int line = 0;
+    int column = 0;
+    auto parsed = std::from_chars(first, last, line);
+    if (parsed.ec != std::errc() || parsed.ptr == last || *parsed.ptr != ':') {
+        return std::nullopt;
+    }
+    parsed = std::from_chars(parsed.ptr + 1, last, column);
+    if (parsed.ec != std::errc() || line < 2 || column < 1) {
+        return std::nullopt;
+    }
+    std::size_t start = 0;
+    for (int i = 2; i < line; ++i) {
+        const std::size_t newline = source.find('\n', start);
+        if (newline == std::string::npos) {
+            return source.size(); // строка после формулы — выражение оборвано
+        }
+        start = newline + 1;
+    }
+    return std::min(source.size(), start + static_cast<std::size_t>(column - 1));
+}
 
 } // namespace
 
@@ -76,10 +109,18 @@ struct ExpressionEngine::Impl {
         return result;
     }
 
-    // Текст ожидающего исключения (и сброс его).
-    std::string takeException() {
+    // Текст ожидающего исключения (и сброс его). source — формула: место синтаксической ошибки в ней
+    // пишется в offset.
+    std::string takeException(const std::string* source = nullptr, std::optional<std::size_t>* offset = nullptr) {
         JSValue exception = JS_GetException(context);
         std::string message = toString(exception);
+        if (source != nullptr && offset != nullptr && message.starts_with("SyntaxError") && JS_IsObject(exception)) {
+            JSValue stack = JS_GetPropertyStr(context, exception, "stack");
+            if (JS_IsString(stack)) {
+                *offset = formulaOffset(toString(stack), *source);
+            }
+            JS_FreeValue(context, stack);
+        }
         JS_FreeValue(context, exception);
         JS_ResetUncatchableError(context);
         if (message == "InternalError: interrupted") {
@@ -143,8 +184,8 @@ struct ExpressionEngine::Impl {
         return true;
     }
 
-    // Функция выражения или текст ошибки.
-    std::string compile(const std::string& source, JSValue* function) {
+    // Функция выражения или текст ошибки (место синтаксической ошибки — в offset).
+    std::string compile(const std::string& source, JSValue* function, std::optional<std::size_t>* offset = nullptr) {
         if (const auto it = compiled.find(source); it != compiled.end()) {
             *function = it->second;
             return {};
@@ -158,7 +199,7 @@ struct ExpressionEngine::Impl {
         JSValue result = JS_Eval(context, code.c_str(), code.size(), "<formula>", JS_EVAL_TYPE_GLOBAL);
         deadline = Clock::time_point::max();
         if (JS_IsException(result)) {
-            return takeException();
+            return takeException(&source, offset);
         }
         if (!JS_IsFunction(context, result)) {
             JS_FreeValue(context, result);
@@ -197,10 +238,21 @@ std::string ExpressionEngine::compile(const std::string& source) {
 }
 
 std::optional<double> ExpressionEngine::evaluate(const std::string& source, const gameplay::FormulaScope& scope) {
+    ExpressionError error;
+    std::optional<double> value = evaluateChecked(source, scope, error);
+    if (!value) {
+        RCCFRG_LOG_ERROR("formula", "«%s»: %s", source.c_str(), error.message.c_str());
+    }
+    return value;
+}
+
+std::optional<double> ExpressionEngine::evaluateChecked(const std::string& source, const gameplay::FormulaScope& scope,
+                                                        ExpressionError& error) {
     Impl& impl = *m_impl;
+    error = {};
     JSValue function = JS_UNDEFINED;
-    if (std::string error = impl.compile(source, &function); !error.empty()) {
-        RCCFRG_LOG_ERROR("formula", "«%s»: %s", source.c_str(), error.c_str());
+    if (std::string message = impl.compile(source, &function, &error.offset); !message.empty()) {
+        error.message = std::move(message);
         return std::nullopt;
     }
     impl.scope = &scope;
@@ -213,7 +265,7 @@ std::optional<double> ExpressionEngine::evaluate(const std::string& source, cons
     impl.deadline = Clock::time_point::max();
     impl.scope = nullptr;
     if (JS_IsException(result)) {
-        RCCFRG_LOG_ERROR("formula", "«%s»: %s", source.c_str(), impl.takeException().c_str());
+        error.message = impl.takeException();
         return std::nullopt;
     }
     double value = 0.0;
@@ -223,7 +275,7 @@ std::optional<double> ExpressionEngine::evaluate(const std::string& source, cons
     }
     JS_FreeValue(impl.context, result);
     if (!converted || !std::isfinite(value)) {
-        RCCFRG_LOG_ERROR("formula", "«%s»: результат — не конечное число", source.c_str());
+        error.message = "результат — не конечное число";
         return std::nullopt;
     }
     return value;

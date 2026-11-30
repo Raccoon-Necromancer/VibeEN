@@ -90,3 +90,39 @@ TEST_CASE("Формулы базы данных компилируются пр�
     db.skills[2].damage.formula = "user.mat * 2";
     CHECK(gameplay::compileDatabaseFormulas(engine, db).empty());
 }
+
+TEST_CASE("Проверка в редакторе: ошибка с местом в формуле, без лога") {
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    ExpressionError error;
+
+    CHECK(engine.evaluateChecked("user.atk * 4 - target.def * 2", scope, error) == doctest::Approx(32.0));
+    CHECK(error.message.empty());
+
+    // «*» после «+» — байт 10 формулы.
+    CHECK_FALSE(engine.evaluateChecked("user.atk +* 2", scope, error).has_value());
+    CHECK(error.message.find("SyntaxError") == 0);
+    REQUIRE(error.offset.has_value());
+    CHECK(*error.offset == 10);
+    // Кириллица в комментарии: место — в байтах.
+    const std::string withComment = "user.atk /* яя */ +* 2";
+    CHECK_FALSE(engine.evaluateChecked(withComment, scope, error).has_value());
+    REQUIRE(error.offset.has_value());
+    CHECK(withComment.substr(*error.offset, 1) == "*");
+    // Вторая строка формулы.
+    CHECK_FALSE(engine.evaluateChecked("1 +\n2 +* 3", scope, error).has_value());
+    REQUIRE(error.offset.has_value());
+    CHECK(*error.offset == 7);
+    // Оборванное выражение — ошибка в конце.
+    const std::string cut = "user.atk * 4 - ";
+    CHECK_FALSE(engine.evaluateChecked(cut, scope, error).has_value());
+    REQUIRE(error.offset.has_value());
+    CHECK(*error.offset == cut.size());
+    // Ошибки вычисления — без места.
+    CHECK_FALSE(engine.evaluateChecked("foo + 1", scope, error).has_value());
+    CHECK(error.message.find("foo") != std::string::npos);
+    CHECK_FALSE(error.offset.has_value());
+    CHECK_FALSE(engine.evaluateChecked("user.nothing * 2", scope, error).has_value());
+    CHECK(error.message == "результат — не конечное число");
+}

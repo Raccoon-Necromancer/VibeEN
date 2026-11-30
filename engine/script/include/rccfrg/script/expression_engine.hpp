@@ -4,10 +4,19 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace rccfrg::script {
+
+// Ошибка выражения с местом в нём — для проверки формулы в редакторе (решение 1 плана M6a).
+struct ExpressionError {
+    std::string message;
+    // Смещение в байтах от начала формулы, где движок нашёл ошибку (у синтаксических ошибок);
+    // == длине формулы — ошибка в конце (выражение оборвано). nullopt — место неизвестно.
+    std::optional<std::size_t> offset;
+};
 
 struct ExpressionLimits {
     std::size_t memoryBytes = 4u * 1024u * 1024u;
@@ -37,6 +46,10 @@ public:
     [[nodiscard]] std::string compile(const std::string& source) override;
     [[nodiscard]] std::optional<double> evaluate(const std::string& source,
                                                  const gameplay::FormulaScope& scope) override;
+    // То же вычисление, но без записи в лог: ошибка компиляции или вычисления (и результат — не
+    // конечное число) — в error, с местом в формуле, если движок его знает.
+    [[nodiscard]] std::optional<double> evaluateChecked(const std::string& source, const gameplay::FormulaScope& scope,
+                                                        ExpressionError& error);
 
     struct Impl;
 
