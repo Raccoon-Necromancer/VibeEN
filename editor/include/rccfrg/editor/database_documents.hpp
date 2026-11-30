@@ -3,8 +3,9 @@
 // База данных в редакторе (M5c). Разделы — файлы data/database/*.json, записи — объекты массива
 // с ID (решение 3 плана M5c: ID стабильны, новая запись — следующий за наибольшим, удаление оставляет
 // «дыру»). Формы разделов строятся по описаниям полей (решение 2): ключ, вид поля, пределы, ссылка
-// на раздел; сложные поля (кривые, эффекты, особенности…) — свои виджеты редактора. Разделы без
-// формы (навыки, враги, группы, состояния, анимации) правятся как JSON записи с проверкой движком.
+// на раздел; сложные поля (кривые, эффекты, особенности…) — свои виджеты редактора. Навыки,
+// состояния и враги — формами с M6a (решение 3 плана M6). Разделы без формы (группы, анимации — до
+// M6b) правятся как JSON записи с проверкой движком.
 //
 // Надписи — ключи терминов редактора: "db.section.<id>" — раздел, "dbfield.<label>" — поле,
 // "dbvalue.<label>.<значение>" — значение поля-выбора.
@@ -68,6 +69,15 @@ enum class DbFieldKind : std::uint8_t {
     Elements,       // стихии (system.json)
     FormulaParams,  // имена характеристик в формулах (system.json "battle.params")
     Object,         // вложенный объект с полями children
+    // --- навыки, состояния, враги (M6a)
+    Damage,         // урон навыка: тип, формула с проверкой на бойцах проекта, разброс, крит, стихия
+    SkillAnimation, // анимация навыка: нет (0), атака бойца (-1) или запись animations.json
+    StateTurns,     // ходы состояния { "min", "max" }; без поля — по ходам не снимается
+    Slip,           // урон или лечение «каждый ход» { "hp", "mp" } в % от максимума
+    EnemyImage,     // изображение врага (assets/enemies) — превью на фоне боя
+    EnemyParams,    // восемь параметров врага числами (все обязательны)
+    Drops,          // добыча: вещь любого вида с шансом
+    EnemyActions,   // действия врага: навык, вес, цель, условия — с шансом в положении боя
 };
 
 struct DbField {
@@ -105,6 +115,15 @@ struct DbSectionDesc {
 [[nodiscard]] std::optional<DbSection> sectionByPath(std::string_view path);
 // Ключи восьми параметров по порядку ("maxHp", …).
 [[nodiscard]] std::span<const std::string_view> paramKeys();
+// Порядок ключей вложенных объектов форм боя (M6a): урон навыка, добыча, действие врага, условие
+// действия, ход условия, диапазон HP/MP условия, ходы и «каждый ход» состояния.
+[[nodiscard]] std::span<const std::string_view> damageKeyOrder();
+[[nodiscard]] std::span<const std::string_view> dropKeyOrder();
+[[nodiscard]] std::span<const std::string_view> actionKeyOrder();
+[[nodiscard]] std::span<const std::string_view> conditionKeyOrder();
+[[nodiscard]] std::span<const std::string_view> turnKeyOrder();
+[[nodiscard]] std::span<const std::string_view> rangeKeyOrder();
+[[nodiscard]] std::span<const std::string_view> slipKeyOrder();
 [[nodiscard]] std::vector<std::string_view> dbChoiceValues(const DbField& field);
 // Вид снаряжения раздела (оружие, экипировка, аксессуары); nullopt — раздел не снаряжения.
 [[nodiscard]] std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept;

@@ -178,16 +178,77 @@ constexpr DbField kSystemFields[] = {
     optional("elements", K::Elements, "elements"),
 };
 
-// --- разделы без форм: порядок ключей новой записи
+// --- навыки (M6a)
 constexpr std::string_view kSkillOrder[] = {"id",          "name",    "description", "icon",   "mpCost",
                                             "scope",       "hitType", "successRate", "occasion", "message",
                                             "damage",      "effects", "animation"};
+constexpr DbField kSkillFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    optional("description", K::Multiline, "description"),
+    optional("icon", K::Icon, "icon"),
+    number("mpCost", "mpCost", 0, 999'999, 0),
+    choice("scope", "skillScope", "enemy|all-enemies|ally|all-allies|user|dead-ally|none"),
+    choice("hitType", "hitType", "certain|physical|magical"),
+    number("successRate", "successRate", 0, 100, 100),
+    choice("occasion", "occasion", "battle|always|menu|never"),
+    optional("message", K::Text, "skillMessage"),
+    optional("damage", K::Damage, "damage"),
+    optional("effects", K::Effects, "effects"),
+    optional("animation", K::SkillAnimation, "skillAnimation"),
+};
+constexpr std::string_view kDamageOrder[] = {"type", "formula", "variance", "critical", "element"};
+
+// --- враги (M6a)
 constexpr std::string_view kEnemyOrder[] = {"id",  "name",  "image", "level", "params",  "exp",
                                             "gold", "drops", "actions", "traits", "attackAnimation"};
-constexpr std::string_view kTroopOrder[] = {"id", "name", "background", "music", "members", "pages"};
+constexpr DbField kEnemyFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    optional("image", K::EnemyImage, "enemyImage"),
+    number("level", "level", 1, data::kMaxLevel, 1),
+    field("params", K::EnemyParams, "enemyParams"),
+    number("exp", "enemyExp", 0, 999'999, 0),
+    number("gold", "enemyGold", 0, data::kMaxGold, 0),
+    optional("drops", K::Drops, "drops"),
+    optional("actions", K::EnemyActions, "actions"),
+    optional("traits", K::Traits, "traits"),
+    ref("attackAnimation", "enemyAttackAnimation", S::Animations, true),
+};
+constexpr std::string_view kDropOrder[] = {"item", "weapon", "armor", "accessory", "chance"};
+constexpr std::string_view kActionOrder[] = {"skill", "weight", "condition", "target"};
+constexpr std::string_view kConditionOrder[] = {"turn", "hp", "mp", "state", "partyLevel", "switch"};
+constexpr std::string_view kTurnOrder[] = {"a", "b"};
+constexpr std::string_view kRangeOrder[] = {"min", "max"};
+
+// --- состояния (M6a)
 constexpr std::string_view kStateOrder[] = {"id",          "name",          "icon",          "priority",
                                             "restriction", "removeAtBattleEnd", "turns",     "removeByDamage",
                                             "removeBySteps", "slip",        "traits",        "messages"};
+constexpr std::string_view kStateMessagesOrder[] = {"inflicted", "persist", "removed"};
+constexpr DbField kStateMessages[] = {
+    optional("inflicted", K::Text, "messageInflicted"),
+    optional("persist", K::Text, "messagePersist"),
+    optional("removed", K::Text, "messageRemoved"),
+};
+constexpr DbField kStateFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    optional("icon", K::Icon, "icon"),
+    number("priority", "priority", 0, 100, 50),
+    choice("restriction", "restriction", "none|cannot-act|attack-enemy|attack-anyone|attack-ally"),
+    flag("removeAtBattleEnd", "removeAtBattleEnd", false),
+    optional("turns", K::StateTurns, "stateTurns"),
+    number("removeByDamage", "removeByDamage", 0, 100, 0),
+    number("removeBySteps", "removeBySteps", 0, 99'999, 0),
+    optional("slip", K::Slip, "slip"),
+    optional("traits", K::Traits, "traits"),
+    object("messages", "stateMessages", kStateMessages, kStateMessagesOrder),
+};
+constexpr std::string_view kSlipOrder[] = {"hp", "mp"};
+
+// --- разделы без форм (до M6b): порядок ключей новой записи
+constexpr std::string_view kTroopOrder[] = {"id", "name", "background", "music", "members", "pages"};
 constexpr std::string_view kAnimationOrder[] = {"id",       "name",  "image",  "cellWidth", "cellHeight",
                                                 "frameSteps", "position", "scale", "hit",     "frames", "events"};
 constexpr std::string_view kNamesOrder[] = {"format", "version", "variables", "switches"};
@@ -200,10 +261,10 @@ constexpr DbSectionDesc kSections[] = {
     {S::Armors, "armors", "rccfrg.armors", "armors", kEquipmentFields, kEquipmentOrder},
     {S::Accessories, "accessories", "rccfrg.accessories", "accessories", kEquipmentFields, kEquipmentOrder},
     {S::Sets, "sets", "rccfrg.sets", "sets", kSetFields, kSetOrder},
-    {S::Skills, "skills", "rccfrg.skills", "skills", {}, kSkillOrder},
-    {S::Enemies, "enemies", "rccfrg.enemies", "enemies", {}, kEnemyOrder},
+    {S::Skills, "skills", "rccfrg.skills", "skills", kSkillFields, kSkillOrder},
+    {S::Enemies, "enemies", "rccfrg.enemies", "enemies", kEnemyFields, kEnemyOrder},
     {S::Troops, "troops", "rccfrg.troops", "troops", {}, kTroopOrder},
-    {S::States, "states", "rccfrg.states", "states", {}, kStateOrder},
+    {S::States, "states", "rccfrg.states", "states", kStateFields, kStateOrder},
     {S::Animations, "animations", "rccfrg.animations", "animations", {}, kAnimationOrder},
     {S::System, "system", "rccfrg.system", {}, kSystemFields, kSystemOrder},
     {S::Names, "names", "rccfrg.names", {}, {}, kNamesOrder},
@@ -257,6 +318,28 @@ std::optional<DbSection> sectionByPath(std::string_view path) {
 
 std::span<const std::string_view> paramKeys() {
     return kParamKeys;
+}
+
+std::span<const std::string_view> damageKeyOrder() {
+    return kDamageOrder;
+}
+std::span<const std::string_view> dropKeyOrder() {
+    return kDropOrder;
+}
+std::span<const std::string_view> actionKeyOrder() {
+    return kActionOrder;
+}
+std::span<const std::string_view> conditionKeyOrder() {
+    return kConditionOrder;
+}
+std::span<const std::string_view> turnKeyOrder() {
+    return kTurnOrder;
+}
+std::span<const std::string_view> rangeKeyOrder() {
+    return kRangeOrder;
+}
+std::span<const std::string_view> slipKeyOrder() {
+    return kSlipOrder;
 }
 
 std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept {
