@@ -372,6 +372,173 @@
           "steps": 12
         }
       ]
+    },
+    {
+      "id": 12,
+      "name": "Оглушающий клевок",
+      "image": "assets/animations/impact.png",
+      "cellWidth": 192,
+      "frameSteps": 3,
+      "hit": 4,
+      "frames": [
+        [
+          {
+            "cell": 0,
+            "x": -50,
+            "y": -30
+          }
+        ],
+        [
+          {
+            "cell": 1,
+            "x": -50,
+            "y": -30,
+            "scale": 80
+          }
+        ],
+        [
+          {
+            "cell": 2,
+            "x": -50,
+            "y": -30,
+            "scale": 70,
+            "opacity": 200
+          },
+          {
+            "cell": 0,
+            "x": 45,
+            "y": 5
+          }
+        ],
+        [
+          {
+            "cell": 1,
+            "x": 45,
+            "y": 5,
+            "scale": 90
+          }
+        ],
+        [
+          {
+            "cell": 3,
+            "x": 45,
+            "y": 5,
+            "scale": 110
+          }
+        ],
+        [
+          {
+            "cell": 4,
+            "y": -10,
+            "scale": 130,
+            "opacity": 220
+          }
+        ],
+        [
+          {
+            "cell": 1,
+            "x": -45,
+            "y": -70,
+            "scale": 40
+          },
+          {
+            "cell": 1,
+            "y": -85,
+            "scale": 40
+          },
+          {
+            "cell": 1,
+            "x": 45,
+            "y": -70,
+            "scale": 40
+          }
+        ],
+        [
+          {
+            "cell": 1,
+            "x": -30,
+            "y": -80,
+            "scale": 35
+          },
+          {
+            "cell": 1,
+            "x": 20,
+            "y": -88,
+            "scale": 35
+          },
+          {
+            "cell": 1,
+            "x": 50,
+            "y": -62,
+            "scale": 35
+          }
+        ],
+        [
+          {
+            "cell": 1,
+            "x": -45,
+            "y": -70,
+            "scale": 30,
+            "opacity": 180
+          },
+          {
+            "cell": 1,
+            "y": -85,
+            "scale": 30,
+            "opacity": 180
+          },
+          {
+            "cell": 1,
+            "x": 45,
+            "y": -70,
+            "scale": 30,
+            "opacity": 180
+          }
+        ],
+        [
+          {
+            "cell": 5,
+            "y": -10,
+            "scale": 120,
+            "opacity": 140
+          }
+        ]
+      ],
+      "events": [
+        {
+          "frame": 0,
+          "type": "sound",
+          "file": "assets/audio/sounds/peck.ogg",
+          "volume": 80,
+          "pitch": 120
+        },
+        {
+          "frame": 2,
+          "type": "sound",
+          "file": "assets/audio/sounds/peck.ogg",
+          "volume": 90,
+          "pitch": 100
+        },
+        {
+          "frame": 4,
+          "type": "flash-target",
+          "color": "#ffe8a0c0",
+          "steps": 12
+        },
+        {
+          "frame": 4,
+          "type": "shake",
+          "power": 6,
+          "steps": 16
+        },
+        {
+          "frame": 6,
+          "type": "sound",
+          "file": "assets/audio/sounds/thump.ogg",
+          "volume": 70,
+          "pitch": 140
+        }
+      ]
     }
   ]
 }

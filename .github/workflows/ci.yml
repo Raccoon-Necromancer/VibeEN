@@ -187,24 +187,27 @@ jobs:
             echo "::error::Ошибки при отрисовке карты с автотайлами"
             exit 1
           fi
-      - name: Редактор — формы боя, ворона, «Атака» и «Яд» (M6a, Xvfb + слой проверки)
+      - name: Редактор — формы боя, группа и анимация (M6a, M6b, Xvfb + слой проверки)
         shell: bash
         run: |
           set -o pipefail
-          # Форма вороны: изображение на фоне боя в кадре 1280×720, параметры, добыча, действия с
-          # условиями и шансом в положении боя.
+          # Группа «Жук и два слайма» (M6b): враги на фоне боя тем же размером, что в бою, список врагов,
+          # сводка боевых событий. Анимация «Оглушающий клевок»: таймлайн, ячейки, события, предпросмотр.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-enemy \
-            --size 1600x900 --frames 60 --database enemies:2 --screenshot editor-enemy-${{ matrix.preset }}.png 2>&1 | tee editor-enemy.log
-          grep -q "Снимок кадра сохранён" editor-enemy.log
-          # Навык «Атака» (урон с «Проверкой» на бойцах проекта) и состояние «Яд» открываются без
-          # ошибок; ни одна форма не меняет запись при показе (иначе — предупреждение редактора).
-          for record in skills:1 states:2; do
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-battle \
+            --size 1600x900 --frames 60 --database troops:5 --screenshot editor-troop-${{ matrix.preset }}.png 2>&1 | tee editor-battle.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-battle \
+            --size 1600x900 --frames 60 --database animations:12 --screenshot editor-animation-${{ matrix.preset }}.png 2>&1 | tee -a editor-battle.log
+          test "$(grep -c "Снимок кадра сохранён" editor-battle.log)" -eq 2
+          # Навык «Атака» (урон с «Проверкой»), состояние «Яд», ворона (M6a) и боевые события вороны в панели
+          # «Событие» открываются без ошибок; ни одна форма не меняет запись при показе (иначе — предупреждение).
+          for record in skills:1 states:2 enemies:2 troops:2 animations:2; do
             xvfb-run -a -s "-screen 0 1920x1080x24" \
-              build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-enemy \
-              --size 1600x900 --frames 30 --database $record 2>&1 | tee -a editor-enemy.log
+              build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-battle \
+              --size 1600x900 --frames 30 --database $record 2>&1 | tee -a editor-battle.log
           done
-          if grep -q "\[vulkan\]" editor-enemy.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|formula)\]" editor-enemy.log; then
+          if grep -q "\[vulkan\]" editor-battle.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|formula)\]" editor-battle.log; then
             echo "::error::Ошибки в формах боя редактора"
             exit 1
           fi
@@ -219,6 +222,12 @@ jobs:
           grep -q "Тестовый бой: группа 3, партия 1:5, 2:4" test-battle.log
           grep -q "Экран боя (вид спереди)" test-battle.log
           grep -q "Снимок кадра сохранён" test-battle.log
+          # Группа «Жук и два слайма» (M6b): трое врагов, на первом ходу — реплика жука (боевое событие).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves-test5 \
+            --test-battle 5 --test-party 1:5,2:4 --steps 260 --screenshot test-battle-troop-${{ matrix.preset }}.png 2>&1 | tee -a test-battle.log
+          grep -q "Начало боя: группа 5, врагов 3" test-battle.log
+          grep -q "Боевое событие: группа 5, страница 0 (ход 1)" test-battle.log
           if grep -q "\[vulkan\]" test-battle.log || grep -E "^(WARNING|ERROR): \[(ui|player|game|battle|formula)\]" test-battle.log; then
             echo "::error::Ошибки в тестовом бою"
             exit 1
@@ -589,13 +598,15 @@ jobs:
             new-game.log
             new-project-${{ matrix.preset }}.png
             test-battle-${{ matrix.preset }}.png
+            test-battle-troop-${{ matrix.preset }}.png
             test-battle.log
             start-${{ matrix.preset }}.png
             start.log
             autotiles-${{ matrix.preset }}.png
             autotiles.log
-            editor-enemy-${{ matrix.preset }}.png
-            editor-enemy.log
+            editor-troop-${{ matrix.preset }}.png
+            editor-animation-${{ matrix.preset }}.png
+            editor-battle.log
             dialog-${{ matrix.preset }}.png
             dialog.log
             house-${{ matrix.preset }}.png

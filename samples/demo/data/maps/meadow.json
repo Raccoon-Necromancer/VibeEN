@@ -137,7 +137,7 @@
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
   ],
-  "encounters": {"steps": 12, "troops": [{"troop": 3, "weight": 6, "regions": [1]}, {"troop": 4, "weight": 3, "regions": [1]}]},
+  "encounters": {"steps": 12, "troops": [{"troop": 3, "weight": 6, "regions": [1]}, {"troop": 4, "weight": 3, "regions": [1]}, {"troop": 5, "weight": 2, "regions": [1]}]},
   "events": [
     {
       "id": 1,
