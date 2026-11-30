@@ -550,6 +550,9 @@ jobs:
           mkdir -p rccfrg-linux
           cp -r build/linux-release/player/rccfrg-player build/linux-release/player/rccfrg-editor \
             build/linux-release/player/assets build/linux-release/player/editor rccfrg-linux/
+          # Значки 16…512, ярлыки .desktop и install.sh — редактор и плеер в меню приложений (M6a).
+          cp -r packaging/linux/icons packaging/linux/rccfrg-editor.desktop packaging/linux/rccfrg-player.desktop \
+            packaging/linux/install.sh rccfrg-linux/
           tar -czf rccfrg-linux.tar.gz rccfrg-linux
       - uses: actions/upload-artifact@v4
         if: matrix.preset == 'linux-debug'

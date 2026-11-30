@@ -32,12 +32,25 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
 
 using namespace rccfrg;
+
+namespace {
+
+#if !defined(SDL_PLATFORM_WINDOWS)
+// Значок окна (решение 2 плана M6): PNG 256 из appicons/EditorIconLinux.png (tools/make_app_icons.py).
+// На Windows значок окна — из ресурса программы (res/editor.rc).
+constexpr std::uint8_t kWindowIconPng[] = {
+#include "editor_icon.png.inc"
+};
+#endif
+
+} // namespace
 
 int main(int argc, char** argv) {
     editor::EditorOptions options;
@@ -133,7 +146,7 @@ int main(int argc, char** argv) {
         return issues.empty() ? 0 : 1;
     }
 
-    core::Platform platform("Raccoon RPG Forge Editor");
+    core::Platform platform("Raccoon RPG Forge Editor", core::kEditorAppId);
     if (!platform.ok()) {
         core::showFatalError("Raccoon RPG Forge", std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
         return 1;
@@ -144,6 +157,11 @@ int main(int argc, char** argv) {
         return 1;
     }
     SDL_SetWindowResizable(window->handle(), true);
+#if !defined(SDL_PLATFORM_WINDOWS)
+    if (const std::optional<render::Image> icon = render::decodePng(kWindowIconPng)) {
+        (void)window->setIcon(icon->width, icon->height, icon->pixels);
+    }
+#endif
     render::RendererConfig config;
     config.validation = validation;
     config.viewport.fillWindow = true;

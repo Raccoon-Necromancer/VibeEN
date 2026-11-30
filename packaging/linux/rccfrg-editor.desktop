@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Raccoon RPG Forge Editor
+Name[ru]=Raccoon RPG Forge — редактор
+GenericName=RPG Editor
+GenericName[ru]=Редактор ролевых игр
+Comment=Maps, events and database of a 2D RPG project
+Comment[ru]=Карты, события и база данных проекта 2D-RPG
+Exec="@DIR@/rccfrg-editor"
+Path=@DIR@
+Icon=rccfrg-editor
+Terminal=false
+Categories=Development;IDE;Game;
+StartupNotify=true
+StartupWMClass=dev.raccoonforge.editor

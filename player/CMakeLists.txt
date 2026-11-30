@@ -23,6 +23,15 @@ else()
         COMMENT "Копирование демо-проекта")
 endif()
 
+# Значки (решение 2 плана M6): res/player_icon.png.inc — значок окна (Linux), res/player.rc — значок
+# .exe и окна на Windows. Делает их tools/make_app_icons.py из appicons/.
+target_include_directories(${PLAYER_TARGET} PRIVATE res)
+if(WIN32)
+    set(RCCFRG_PLAYER_ICON "${PROJECT_SOURCE_DIR}/appicons/PlayerIconWindows.ico")
+    configure_file(res/player.rc.in ${CMAKE_CURRENT_BINARY_DIR}/player.rc @ONLY)
+    target_sources(${PLAYER_TARGET} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/player.rc)
+endif()
+
 target_link_libraries(${PLAYER_TARGET} PRIVATE rccfrg::core rccfrg::render rccfrg::input rccfrg::scene rccfrg::audio rccfrg::gameplay rccfrg::ui rccfrg::script)
 target_compile_features(${PLAYER_TARGET} PRIVATE cxx_std_20)
 rccfrg_set_warnings(${PLAYER_TARGET})

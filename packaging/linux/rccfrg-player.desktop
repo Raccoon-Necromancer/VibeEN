@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Raccoon RPG Forge Player
+Name[ru]=Raccoon RPG Forge — плеер
+GenericName=RPG Player
+GenericName[ru]=Плеер ролевых игр
+Comment=Plays the demo game of Raccoon RPG Forge
+Comment[ru]=Запускает демо-игру Raccoon RPG Forge
+Exec="@DIR@/rccfrg-player"
+Path=@DIR@
+Icon=rccfrg-player
+Terminal=false
+Categories=Game;RolePlaying;
+StartupNotify=true
+StartupWMClass=dev.raccoonforge.player

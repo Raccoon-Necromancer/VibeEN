@@ -1,0 +1,22 @@
+# Значки приложений
+
+Исходники значков редактора и плеера (решение 2 [плана M6](../docs/milestones/M6.md)). Имя файла называет приложение и ОС; чтобы заменить значок, положите сюда файл **с тем же именем** и запустите
+
+```bash
+python3 tools/make_app_icons.py
+```
+
+Скрипту нужен Pillow (как и `tools/make_demo_assets.py`). Всё, что он делает, лежит в репозитории — сборке Pillow не нужен.
+
+| Файл | Что это | Куда идёт |
+|---|---|---|
+| `EditorIconWindows.ico` | редактор, Windows: `.ico` с размерами 16–256 | как есть — ресурс `rccfrg-editor.exe` (`editor/res/editor.rc.in`): значок в Проводнике, на панели задач, в Alt+Tab и у окна |
+| `PlayerIconWindows.ico` | плеер, Windows | как есть — ресурс `rccfrg-player.exe` (`player/res/player.rc.in`) |
+| `EditorIconLinux.png` | редактор, PNG около 834×834 с прозрачным фоном | `editor/res/editor_icon.png.inc` — значок окна (PNG 256, встроен в программу); `packaging/linux/icons/hicolor/<N>x<N>/apps/rccfrg-editor.png` — меню приложений Linux (16–512) |
+| `PlayerIconLinux.png` | плеер, PNG | `player/res/player_icon.png.inc` — значок окна; `packaging/linux/icons/…/rccfrg-player.png`; **значок APK** — `android/app/src/main/res/mipmap-*` (обычный 48–192 px, круглый, адаптивный: рисунок в безопасной зоне на фоне цвета его края — `values/ic_launcher_background.xml`) |
+
+Плейтест и тестовый бой редактора — окна плеера, у них значок плеера.
+
+## Linux: меню приложений
+
+В архиве CI `rccfrg-linux.tar.gz` рядом с программами лежат `icons/`, `rccfrg-editor.desktop`, `rccfrg-player.desktop` и `install.sh` (из `packaging/linux/`). `./install.sh` добавляет редактор и плеер в меню приложений текущего пользователя (`~/.local/share`), `./install.sh --uninstall` — убирает. Ярлык называется по идентификатору программы (`dev.raccoonforge.editor`, `dev.raccoonforge.player` — класс окна X11 и `app_id` Wayland): на Wayland GNOME значок окна берётся только из установленного ярлыка.

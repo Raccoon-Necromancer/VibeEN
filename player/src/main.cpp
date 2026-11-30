@@ -61,6 +61,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -315,6 +316,14 @@ render::Texture loadUiTexture(render::Renderer& renderer, const data::ProjectPat
     return renderer.createTexture(*image, render::TextureFilter::Linear);
 }
 
+#if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
+// Значок окна (решение 2 плана M6): PNG 256 из appicons/PlayerIconLinux.png (tools/make_app_icons.py).
+// На Windows значок окна — из ресурса программы (res/player.rc), на Android — значок APK.
+constexpr std::uint8_t kWindowIconPng[] = {
+#include "player_icon.png.inc"
+};
+#endif
+
 // Путь к файлу проекта: из --project или стандартный в ресурсах плеера.
 std::string projectFile(const Options& options) {
     if (options.project.empty()) {
@@ -346,6 +355,11 @@ int main(int argc, char** argv) {
         core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
         return 1;
     }
+#if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
+    if (const std::optional<render::Image> icon = render::decodePng(kWindowIconPng)) {
+        (void)window->setIcon(icon->width, icon->height, icon->pixels);
+    }
+#endif
 
     std::string error;
     auto renderer = render::Renderer::create(

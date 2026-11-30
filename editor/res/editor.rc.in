@@ -1,0 +1,3 @@
+// Ресурсы rccfrg-editor.exe (Windows): значок программы — в Проводнике, на панели задач и в Alt+Tab.
+// Первый значок ресурсов SDL ставит и окну. Путь подставляет CMake (configure_file).
+1 ICON "@RCCFRG_EDITOR_ICON@"

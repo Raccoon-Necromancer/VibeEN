@@ -6,8 +6,8 @@
 
 namespace rccfrg::core {
 
-Platform::Platform(const char* appName) {
-    SDL_SetAppMetadata(appName, versionString(), "dev.raccoonforge.player");
+Platform::Platform(const char* appName, const char* appId) {
+    SDL_SetAppMetadata(appName, versionString(), appId);
 
     // Android: кнопка «Назад» приходит в игру как клавиша, а не закрывает приложение.
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
@@ -121,6 +121,29 @@ double Window::estimatedDpi() const {
 
 void Window::setTitle(const std::string& title) {
     SDL_SetWindowTitle(m_window, title.c_str());
+}
+
+bool Window::setIcon(int width, int height, std::span<const std::uint8_t> rgba) {
+    if (width <= 0 || height <= 0 ||
+        rgba.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u) {
+        RCCFRG_LOG_WARN("core", "Значок окна: размер картинки не совпадает с её пикселями");
+        return false;
+    }
+    // SDL копирует пиксели в свою поверхность значка — буфер нужен только на время вызова.
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32,
+                                                 const_cast<std::uint8_t*>(rgba.data()), width * 4);
+    if (surface == nullptr) {
+        RCCFRG_LOG_WARN("core", "Значок окна: %s", SDL_GetError());
+        return false;
+    }
+    const bool ok = SDL_SetWindowIcon(m_window, surface);
+    SDL_DestroySurface(surface);
+    if (!ok) {
+        // Не ошибка: на Wayland без протокола значков (GNOME) значок окна берётся из установленного
+        // файла .desktop (packaging/linux/install.sh).
+        RCCFRG_LOG_INFO("core", "Значок окна не поставлен: %s", SDL_GetError());
+    }
+    return ok;
 }
 
 } // namespace rccfrg::core

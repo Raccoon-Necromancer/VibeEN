@@ -26,8 +26,12 @@
     <!-- Вибрация геймпада и телефона. -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Значок — плеер (appicons/PlayerIconLinux.png, tools/make_app_icons.py): адаптивный с API 26,
+         обычный и круглый — для лаунчеров без адаптивных значков. -->
     <application
         android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:appCategory="game"
         android:isGame="true"

@@ -60,7 +60,14 @@ add_executable(rccfrg_editor
 set_target_properties(rccfrg_editor PROPERTIES
     OUTPUT_NAME rccfrg-editor
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/player)
-target_include_directories(rccfrg_editor PRIVATE src/app)
+# Значки (решение 2 плана M6): res/editor_icon.png.inc — значок окна (Linux), res/editor.rc — значок
+# .exe и окна на Windows. Делает их tools/make_app_icons.py из appicons/.
+target_include_directories(rccfrg_editor PRIVATE src/app res)
+if(WIN32)
+    set(RCCFRG_EDITOR_ICON "${PROJECT_SOURCE_DIR}/appicons/EditorIconWindows.ico")
+    configure_file(res/editor.rc.in ${CMAKE_CURRENT_BINARY_DIR}/editor.rc @ONLY)
+    target_sources(rccfrg_editor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/editor.rc)
+endif()
 target_link_libraries(rccfrg_editor PRIVATE
     rccfrg::editor_core rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
     rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)

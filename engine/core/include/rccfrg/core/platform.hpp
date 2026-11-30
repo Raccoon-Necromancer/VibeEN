@@ -1,8 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 struct SDL_Window;
@@ -11,9 +13,15 @@ namespace rccfrg::core {
 
 // Инициализация платформы (SDL3): видео, события, геймпады. Один объект на всю программу,
 // живёт дольше окна и рендера. Если ok() == false, причина уже записана в лог.
+//
+// appId — идентификатор программы для ОС: класс окна X11 и app_id Wayland. По нему меню приложений
+// Linux находит файл .desktop со значком (packaging/linux, решение 2 плана M6).
+inline constexpr const char* kPlayerAppId = "dev.raccoonforge.player";
+inline constexpr const char* kEditorAppId = "dev.raccoonforge.editor";
+
 class Platform {
 public:
-    explicit Platform(const char* appName);
+    explicit Platform(const char* appName, const char* appId = kPlayerAppId);
     ~Platform();
 
     Platform(const Platform&) = delete;
@@ -86,6 +94,11 @@ public:
     [[nodiscard]] double estimatedDpi() const;
 
     void setTitle(const std::string& title);
+
+    // Значок окна (заголовок, панель задач, Alt+Tab): картинка width × height, по 4 байта RGBA на
+    // пиксель, строки сверху вниз. На Windows значок окна SDL сам берёт из ресурса программы (.ico
+    // со всеми размерами) — там вызывать не нужно. false — не получилось (причина в логе).
+    bool setIcon(int width, int height, std::span<const std::uint8_t> rgba);
 
 private:
     explicit Window(SDL_Window* window) : m_window(window) {}

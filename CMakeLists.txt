@@ -5,6 +5,11 @@ project(RaccoonRPGForge
     DESCRIPTION "2D-движок для ролевых игр"
     LANGUAGES C CXX)
 
+# Ресурсы Windows (.rc): значки rccfrg-player.exe и rccfrg-editor.exe (решение 2 плана M6).
+if(WIN32)
+    enable_language(RC)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
