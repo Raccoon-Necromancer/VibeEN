@@ -171,6 +171,95 @@ void setTileAnimation(JsonDocument& tileset, int tile, int frames, int frameTime
     cleanup(tileset, tile);
 }
 
+std::vector<data::AutotileDef> autotilesOf(const JsonDocument& tileset) {
+    std::vector<data::AutotileDef> result;
+    const JsonDocument* list = fieldOf(tileset, "autotiles");
+    if (list == nullptr || !list->is_array()) {
+        return result;
+    }
+    for (const JsonDocument& entry : *list) {
+        if (!entry.is_object()) {
+            continue;
+        }
+        data::AutotileDef autotile;
+        autotile.id = intOr(entry, "id", 0);
+        autotile.name = stringOr(entry, "name");
+        autotile.tile = intOr(entry, "tile", 0);
+        autotile.frames = std::max(1, intOr(entry, "frames", 1));
+        autotile.frameTime = std::max(1, intOr(entry, "frameTime", 20));
+        result.push_back(std::move(autotile));
+    }
+    return result;
+}
+
+int autotileIndex(const JsonDocument& tileset, int id) {
+    const JsonDocument* list = fieldOf(tileset, "autotiles");
+    if (list == nullptr || !list->is_array()) {
+        return -1;
+    }
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        if (intOr((*list)[i], "id", 0) == id) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int addAutotile(JsonDocument& tileset, const std::string& name, int tile) {
+    int id = 1;
+    for (const data::AutotileDef& autotile : autotilesOf(tileset)) {
+        id = std::max(id, autotile.id + 1);
+    }
+    JsonDocument entry = JsonDocument::object();
+    entry["id"] = id;
+    entry["name"] = name;
+    entry["tile"] = tile;
+    entry["layout"] = data::autotileLayoutName(data::AutotileLayout::Quarters);
+    if (!tileset.contains("autotiles") || !tileset["autotiles"].is_array()) {
+        setOrdered(tileset, "autotiles", JsonDocument::array(), kTilesetKeyOrder);
+    }
+    tileset["autotiles"].push_back(std::move(entry));
+    return id;
+}
+
+void removeAutotile(JsonDocument& tileset, int id) {
+    const int index = autotileIndex(tileset, id);
+    if (index < 0) {
+        return;
+    }
+    tileset["autotiles"].erase(static_cast<std::size_t>(index));
+    if (tileset["autotiles"].empty()) {
+        tileset.erase("autotiles");
+    }
+}
+
+void setAutotileName(JsonDocument& tileset, int id, const std::string& name) {
+    if (const int index = autotileIndex(tileset, id); index >= 0) {
+        setOrdered(tileset["autotiles"][static_cast<std::size_t>(index)], "name", name, kAutotileKeyOrder);
+    }
+}
+
+void setAutotileTile(JsonDocument& tileset, int id, int tile) {
+    if (const int index = autotileIndex(tileset, id); index >= 0) {
+        setOrdered(tileset["autotiles"][static_cast<std::size_t>(index)], "tile", tile, kAutotileKeyOrder);
+    }
+}
+
+void setAutotileFrames(JsonDocument& tileset, int id, int frames, int frameTime) {
+    const int index = autotileIndex(tileset, id);
+    if (index < 0) {
+        return;
+    }
+    JsonDocument& entry = tileset["autotiles"][static_cast<std::size_t>(index)];
+    if (frames <= 1) {
+        entry.erase("frames");
+        entry.erase("frameTime");
+        return;
+    }
+    setOrdered(entry, "frames", frames, kAutotileKeyOrder);
+    setOrdered(entry, "frameTime", std::max(1, frameTime), kAutotileKeyOrder);
+}
+
 std::string checkTilesets(const JsonDocument& document) {
     const std::string text = data::writeJson(document, data::JsonStyle::Compact);
     const data::LoadResult<data::TilesetDatabase> parsed = data::parseTilesets(

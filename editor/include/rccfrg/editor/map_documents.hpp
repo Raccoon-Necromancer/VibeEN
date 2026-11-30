@@ -5,7 +5,9 @@
 
 #include <rccfrg/editor/project.hpp>
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rccfrg::editor {
@@ -23,6 +25,20 @@ inline constexpr int kRegionsLayer = -1;
 [[nodiscard]] std::vector<int> mapCells(const JsonDocument& map, int layer);
 // Записать клетки из прямоугольника [x, x+w) × [y, y+h) в документ.
 void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, int x, int y, int w, int h);
+
+// Заменить значение клеток from на to (тайл, код набора автотайлов или пусто) на слое layer или, без
+// него, на всех слоях тайлов («Карта → Заменить тайл…», M5e). Возвращает число заменённых клеток.
+int replaceMapCells(JsonDocument& map, std::optional<int> layer, int from, int to);
+// Число клеток со значением value на слое layer или на всех слоях тайлов.
+[[nodiscard]] int countMapCells(const JsonDocument& map, std::optional<int> layer, int value);
+
+// Где используется набор автотайлов: карты проекта с тайлсетом tileset и число клеток набора на них.
+struct AutotileUse {
+    std::string map; // ID карты
+    std::string path; // файл от корня проекта
+    int cells = 0;
+};
+[[nodiscard]] std::vector<AutotileUse> autotileUses(EditorProject& project, std::string_view tileset, int autotileId);
 
 // Слои.
 void addMapLayer(JsonDocument& map, const std::string& name);

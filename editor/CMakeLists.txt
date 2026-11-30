@@ -21,6 +21,7 @@ rccfrg_add_module(editor_core
         src/core/tile_ops.cpp
         src/core/tileset_documents.cpp
     TESTS
+        tests/autotile_editor_tests.cpp
         tests/database_editor_tests.cpp
         tests/editor_core_tests.cpp
         tests/event_editor_tests.cpp)

@@ -1,5 +1,6 @@
 #include <rccfrg/editor/map_documents.hpp>
 
+#include <rccfrg/editor/json_utils.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 
 #include <algorithm>
@@ -8,11 +9,6 @@
 namespace rccfrg::editor {
 
 namespace {
-
-int intOr(const JsonDocument& object, const char* key, int fallback) {
-    const auto it = object.find(key);
-    return it != object.end() && it->is_number_integer() ? it->get<int>() : fallback;
-}
 
 JsonDocument numbers(const std::vector<int>& values) {
     JsonDocument array = JsonDocument::array();
@@ -160,6 +156,72 @@ std::string uniqueLayerName(const JsonDocument& map, const std::string& base) {
             return name;
         }
     }
+}
+
+int replaceMapCells(JsonDocument& map, std::optional<int> layer, int from, int to) {
+    if (!map.contains("layers") || !map["layers"].is_array() || from == to) {
+        return 0;
+    }
+    int count = 0;
+    JsonDocument& layers = map["layers"];
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (layer && static_cast<std::size_t>(*layer) != i) {
+            continue;
+        }
+        if (!layers[i].is_object() || !layers[i].contains("tiles") || !layers[i]["tiles"].is_array()) {
+            continue;
+        }
+        for (JsonDocument& cell : layers[i]["tiles"]) {
+            if (cell.is_number_integer() && cell.get<int>() == from) {
+                cell = to;
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+int countMapCells(const JsonDocument& map, std::optional<int> layer, int value) {
+    const JsonDocument* layers = fieldOf(map, "layers");
+    if (layers == nullptr || !layers->is_array()) {
+        return 0;
+    }
+    int count = 0;
+    for (std::size_t i = 0; i < layers->size(); ++i) {
+        if (layer && static_cast<std::size_t>(*layer) != i) {
+            continue;
+        }
+        const JsonDocument* tiles = fieldOf((*layers)[i], "tiles");
+        if (tiles == nullptr || !tiles->is_array()) {
+            continue;
+        }
+        for (const JsonDocument& cell : *tiles) {
+            if (cell.is_number_integer() && cell.get<int>() == value) {
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+std::vector<AutotileUse> autotileUses(EditorProject& project, std::string_view tileset, int autotileId) {
+    std::vector<AutotileUse> uses;
+    const JsonDocument* index = project.document(kMapIndexPath);
+    const JsonDocument* maps = index != nullptr ? fieldOf(*index, "maps") : nullptr;
+    if (maps == nullptr || !maps->is_array()) {
+        return uses;
+    }
+    for (const JsonDocument& entry : *maps) {
+        const std::string path = std::string(kMapsDir) + stringOr(entry, "file");
+        const JsonDocument* map = project.document(path);
+        if (map == nullptr || stringOr(*map, "tileset") != tileset) {
+            continue;
+        }
+        if (const int cells = countMapCells(*map, std::nullopt, data::autotileCode(autotileId)); cells > 0) {
+            uses.push_back(AutotileUse{stringOr(entry, "id"), path, cells});
+        }
+    }
+    return uses;
 }
 
 void addMapLayer(JsonDocument& map, const std::string& name) {
