@@ -88,6 +88,64 @@ bool PlayerFlow::startNewGame() {
     return enterMap({project.startMap, project.startX, project.startY, project.startDirection});
 }
 
+std::string PlayerFlow::startTestBattle(int troop, const std::vector<TestMember>& party, const std::string& background) {
+    const data::Database& db = m_deps.game.database;
+    const data::TroopDef* troopDef = db.troop(troop);
+    if (troopDef == nullptr) {
+        return "группы врагов " + std::to_string(troop) + " нет в data/database/troops.json";
+    }
+    if (m_env == nullptr) {
+        return "экранов нет (нет шрифта)";
+    }
+    m_deps.state = gameplay::GameState{};
+    gameplay::Party rules(m_deps.state, db);
+    rules.setupNewGame();
+    m_deps.scripts.loadData("{}");
+    if (!party.empty()) {
+        for (const int id : std::vector<int>(m_deps.state.party())) {
+            rules.remove(id);
+        }
+        for (const TestMember& member : party) {
+            const data::ActorDef* actor = db.actor(member.actor);
+            if (actor == nullptr) {
+                return "персонажа " + std::to_string(member.actor) + " нет в data/database/actors.json";
+            }
+            rules.add(member.actor, true);
+            const gameplay::ActorState* state = m_deps.state.actor(member.actor);
+            if (member.level > 0 && state != nullptr && member.level != state->level) {
+                rules.changeLevel(member.actor, member.level - state->level);
+            }
+            rules.recoverAll(member.actor);
+        }
+    }
+    std::string members;
+    for (const int id : m_deps.state.party()) {
+        const gameplay::ActorState* state = m_deps.state.actor(id);
+        members += (members.empty() ? "" : ", ") + std::to_string(id) + ":" + std::to_string(state != nullptr ? state->level : 0);
+    }
+    RCCFRG_LOG_INFO("player", "Тестовый бой: группа %d, партия %s", troop, members.c_str());
+
+    // Музыка боя — как при встрече на карте: у группы, иначе из system.json.
+    const std::string& music = !troopDef->music.empty() ? troopDef->music : db.system.battle.music;
+    if (m_deps.audio != nullptr && !music.empty()) {
+        m_deps.audio->playMusic(m_deps.game.paths.resolve(music), 1.0f, 0.2f);
+    }
+    data::BattleCommand command;
+    command.troop = troop;
+    command.canEscape = true;
+    command.canLose = true; // поражение — тоже исход: без окна «Поражение» и титула
+    bool& running = m_deps.running;
+    m_deps.scenes.goTo(ui::createBattleScene(
+        *m_env, std::move(command),
+        [&running](gameplay::BattleOutcome outcome) {
+            constexpr const char* kNames[] = {"победа", "побег", "поражение"};
+            RCCFRG_LOG_INFO("player", "Тестовый бой окончен: %s", kNames[static_cast<int>(outcome)]);
+            running = false;
+        },
+        background));
+    return {};
+}
+
 bool PlayerFlow::loadGame(int slot) {
     auto loaded = m_saves.read(slot);
     if (!loaded) {

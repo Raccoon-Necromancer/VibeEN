@@ -18,6 +18,12 @@
 
 namespace rccfrg::player {
 
+// Персонаж тестового боя (--test-party): ID и уровень (0 — начальный уровень из БД).
+struct TestMember {
+    int actor = 0;
+    int level = 0;
+};
+
 // Ход игры в плеере (ui::GameFlow): титул, новая игра, загрузка и сохранение в слоты,
 // автосохранение (переход между картами и уход в фон), настройки игрока.
 class PlayerFlow final : public ui::GameFlow {
@@ -40,6 +46,11 @@ public:
     void showTitle();
     // Новая игра; false — стартовая карта не загрузилась (причина в логе).
     bool startNewGame();
+    // Тестовый бой из редактора (решение 8 плана M5c): новая игра с этой партией (пусто — начальная
+    // из system.json; снаряжение — начальное, HP и MP полные) и сразу экран боя с группой troop.
+    // После боя плеер закрывается, исход — в логе. Ошибка — текст (группы или персонажа нет).
+    [[nodiscard]] std::string startTestBattle(int troop, const std::vector<TestMember>& party,
+                                              const std::string& background);
 
     // Масштаб UI: из настроек игрока или automatic («авто» — по плотности экрана или --ui-scale).
     [[nodiscard]] double uiScale(double automatic) const noexcept;

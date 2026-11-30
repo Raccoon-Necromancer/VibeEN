@@ -13,6 +13,7 @@ rccfrg_add_module(gameplay
         src/map_tiles.cpp
         src/map_world.cpp
         src/party.cpp
+        src/project_check.cpp
         src/save_game.cpp
         src/traits.cpp
     TESTS
@@ -21,6 +22,7 @@ rccfrg_add_module(gameplay
         tests/event_tests.cpp
         tests/map_world_tests.cpp
         tests/party_tests.cpp
+        tests/project_check_tests.cpp
         tests/save_tests.cpp)
 
 target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)

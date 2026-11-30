@@ -24,6 +24,11 @@
 //   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
 //   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте, на другой карте — её середина)
 //   --load-slot N       сразу загрузить слот N (0 — автосохранение)
+//   --test-battle ID    тестовый бой с группой врагов ID (из редактора): сразу экран боя, после боя —
+//                       выход с исходом в логе
+//   --test-party LIST   партия тестового боя: ID:уровень через запятую, например 1:5,2:4 (по умолчанию —
+//                       начальная партия из system.json)
+//   --test-background PATH  фон тестового боя (по умолчанию — у группы, иначе "battle.background")
 //   --save-dir PATH     папка сохранений и настроек (по умолчанию — папка данных пользователя)
 //   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
@@ -104,6 +109,9 @@ struct Options {
     std::string startMap;
     std::optional<std::pair<int, int>> startPos;
     int loadSlot = -1;
+    int testBattle = 0;
+    std::vector<player::TestMember> testParty;
+    std::string testBackground;
     std::string saveDir;
     bool audio = true;
     std::optional<data::FilterMode> filter; // пусто — как в проекте
@@ -154,6 +162,24 @@ std::vector<ScriptedInput> parsePresses(std::string_view list) {
         presses.push_back(press);
     }
     return presses;
+}
+
+// "1:5,2:4" — персонажи и уровни тестового боя.
+std::vector<player::TestMember> parseTestParty(std::string_view list) {
+    std::vector<player::TestMember> members;
+    while (!list.empty()) {
+        const std::size_t comma = list.find(',');
+        const std::string entry(list.substr(0, comma));
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+        player::TestMember member;
+        if (std::sscanf(entry.c_str(), "%d:%d", &member.actor, &member.level) == 2 ||
+            std::sscanf(entry.c_str(), "%d", &member.actor) == 1) {
+            members.push_back(member);
+        } else {
+            RCCFRG_LOG_WARN("player", "--test-party: персонаж пишется как ID:уровень, а не «%s»", entry.c_str());
+        }
+    }
+    return members;
 }
 
 Options parseOptions(int argc, char** argv) {
@@ -207,6 +233,12 @@ Options parseOptions(int argc, char** argv) {
             }
         } else if (arg == "--load-slot" && hasValue) {
             options.loadSlot = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
+        } else if (arg == "--test-battle" && hasValue) {
+            options.testBattle = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
+        } else if (arg == "--test-party" && hasValue) {
+            options.testParty = parseTestParty(argv[++i]);
+        } else if (arg == "--test-background" && hasValue) {
+            options.testBackground = argv[++i];
         } else if (arg == "--save-dir" && hasValue) {
             options.saveDir = argv[++i];
         } else if (arg == "--no-audio") {
@@ -534,9 +566,20 @@ int main(int argc, char** argv) {
         RCCFRG_LOG_WARN("player", "Без шрифта меню, магазина и титула нет");
     }
 
-    // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot).
+    // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot), или
+    // тестовый бой (--test-battle).
     bool started = true;
-    if (options.newGame) {
+    if (options.testBattle > 0) {
+        if (!screens) {
+            core::showFatalError("Raccoon RPG Forge", "Тестовый бой: без шрифта экрана боя нет.");
+            return 1;
+        }
+        if (std::string testError = flow.startTestBattle(options.testBattle, options.testParty, options.testBackground);
+            !testError.empty()) {
+            core::showFatalError("Raccoon RPG Forge", "Тестовый бой: " + testError);
+            return 1;
+        }
+    } else if (options.newGame) {
         started = flow.startNewGame();
     } else if (options.loadSlot >= 0) {
         if (!flow.loadGame(options.loadSlot)) {

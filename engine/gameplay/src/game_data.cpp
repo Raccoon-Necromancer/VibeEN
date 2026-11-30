@@ -1,5 +1,7 @@
 #include <rccfrg/gameplay/game_data.hpp>
 
+#include <rccfrg/gameplay/project_check.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
@@ -11,80 +13,18 @@ namespace rccfrg::gameplay {
 
 data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
     using Result = data::LoadResult<GameData>;
-    GameData game;
-
-    auto project = data::loadFile(projectFile, data::parseProject);
-    if (!project) {
-        return Result::failure(project.error);
+    // Те же разборщики и тот же порядок, что у проверки проекта в редакторе; игра отказывается
+    // загружаться с первой ошибкой.
+    ProjectData loaded = loadProjectData(projectFile, diskFiles(data::ProjectPaths::fromProjectFile(projectFile)));
+    if (!loaded.issues.empty()) {
+        return Result::failure(std::move(loaded.issues.front().message));
     }
-    game.project = std::move(*project.value);
-    game.paths = data::ProjectPaths::fromProjectFile(projectFile);
-
-    auto strings = data::loadFile(game.paths.strings(game.project.language), data::parseStrings);
-    if (!strings) {
-        return Result::failure(strings.error);
-    }
-    game.strings = std::move(*strings.value);
-
-    auto tilesets = data::loadFile(game.paths.tilesets(), data::parseTilesets);
-    if (!tilesets) {
-        return Result::failure(tilesets.error);
-    }
-    game.tilesets = std::move(*tilesets.value);
-
-    auto database = data::loadDatabase(game.paths);
-    if (!database) {
-        return Result::failure(database.error);
-    }
-    game.database = std::move(*database.value);
+    GameData& game = loaded.game;
     RCCFRG_LOG_INFO("game", "База данных: персонажей %zu, классов %zu, предметов %zu, снаряжения %zu",
                     game.database.actors.size(), game.database.classes.size(), game.database.items.size(),
                     game.database.equipment.size());
-
-    auto maps = data::loadFile(game.paths.mapIndex(), data::parseMapIndex);
-    if (!maps) {
-        return Result::failure(maps.error);
-    }
-    game.maps = std::move(*maps.value);
-
-    if (const std::string indexPath = game.paths.commonEventIndex(); core::fileExists(indexPath)) {
-        auto ids = data::loadFile(indexPath, data::parseCommonEventIndex);
-        if (!ids) {
-            return Result::failure(ids.error);
-        }
-        for (const int id : *ids.value) {
-            const std::string path = game.paths.commonEvent(id);
-            auto event = data::loadFile(path, [&game](std::span<const std::uint8_t> bytes, const std::string& source) {
-                return data::parseCommonEvent(bytes, source, &game.database);
-            });
-            if (!event) {
-                return Result::failure(event.error);
-            }
-            if (event.value->id != id) {
-                return Result::failure(path + ": поле «id»: " + std::to_string(event.value->id) +
-                                       ", а в списке общих событий — " + std::to_string(id));
-            }
-            game.commonEvents.emplace(id, std::move(*event.value));
-        }
+    if (!game.commonEvents.empty()) {
         RCCFRG_LOG_INFO("game", "Общих событий: %zu", game.commonEvents.size());
-    }
-
-    // Эффект предмета «вызвать общее событие» ссылается на существующее событие.
-    for (std::size_t i = 0; i < game.database.items.size(); ++i) {
-        const data::ItemDef& item = game.database.items[i];
-        for (std::size_t e = 0; e < item.effects.size(); ++e) {
-            const data::ItemEffect& effect = item.effects[e];
-            if (effect.type == data::EffectType::CommonEvent && !game.commonEvents.contains(effect.commonEvent)) {
-                return Result::failure(game.paths.database("items.json") + ": поле «items[" + std::to_string(i) +
-                                       "].effects[" + std::to_string(e) + "].id»: общего события " +
-                                       std::to_string(effect.commonEvent) + " нет в data/common-events");
-            }
-        }
-    }
-
-    if (game.maps.find(game.project.startMap) == nullptr) {
-        return Result::failure(projectFile + ": поле «start.map»: карты \"" + game.project.startMap +
-                               "\" нет в data/maps/index.json");
     }
     return Result::success(std::move(game));
 }
