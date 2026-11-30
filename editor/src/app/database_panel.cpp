@@ -358,6 +358,15 @@ void EditorApp::drawRecordForm(DbSection section) {
     if (section == DbSection::Enemies) {
         // Враг в бою — сразу из формы (решение 3 плана M6a).
         drawEnemyTestBattle(m_dbRecord);
+    } else if (section == DbSection::Troops) {
+        // Группа в бою — с расстановкой и боевыми событиями из формы (M6b).
+        if (ImGui::Button(tr("db.testBattle"))) {
+            openTestBattle(m_dbRecord);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("troop.openEvents"))) {
+            openTroopEvents(m_dbRecord, 0);
+        }
     }
     drawObjectIssues(path, enginePath(pointer));
     ImGui::Separator();

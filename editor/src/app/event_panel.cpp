@@ -66,6 +66,20 @@ bool EditorApp::eventTarget(std::string& path, JsonPointer& root) {
         m_event.page = std::clamp(m_event.page, 0, std::max(0, static_cast<int>(pages) - 1));
         return true;
     }
+    if (m_event.kind == EventTarget::Kind::Troop) {
+        // Боевые события группы (M6b): запись группы в troops.json.
+        path = sectionPath(DbSection::Troops);
+        const JsonDocument* document = m_project->document(path);
+        const int index = document != nullptr ? recordIndex(*document, DbSection::Troops, m_event.id) : -1;
+        if (index < 0) {
+            return false;
+        }
+        root = JsonPointer("/troops") / static_cast<std::size_t>(index);
+        const JsonDocument* pages = fieldOf((*document)["troops"][static_cast<std::size_t>(index)], "pages");
+        const std::size_t count = pages != nullptr && pages->is_array() ? pages->size() : 0;
+        m_event.page = std::clamp(m_event.page, 0, std::max(0, static_cast<int>(count) - 1));
+        return true;
+    }
     path = commonEventPath(m_event.id);
     root = JsonPointer();
     const JsonDocument* document = m_project->document(path);
@@ -75,6 +89,12 @@ bool EditorApp::eventTarget(std::string& path, JsonPointer& root) {
 std::string EditorApp::eventError() {
     if (m_event.kind == EventTarget::Kind::Map) {
         return m_map.error;
+    }
+    if (m_event.kind == EventTarget::Kind::Troop) {
+        const std::string path = sectionPath(DbSection::Troops);
+        const JsonDocument* document = m_project->document(path);
+        return document != nullptr ? checkSection(DbSection::Troops, *document, path, &m_project->game().database)
+                                   : std::string();
     }
     if (m_event.kind != EventTarget::Kind::Common) {
         return {};
@@ -117,10 +137,13 @@ void EditorApp::drawEventPanel() {
     }
     std::string path;
     JsonPointer root;
+    m_listBattle = false;
     const bool open = eventTarget(path, root);
     std::string title = tr("panel.event");
     if (open && m_event.kind == EventTarget::Kind::Map) {
         title = trf("panel.eventNamed", std::to_string(m_event.id));
+    } else if (open && m_event.kind == EventTarget::Kind::Troop) {
+        title = trf("panel.troopNamed", std::to_string(m_event.id));
     } else if (open) {
         title = trf("panel.commonNamed", std::to_string(m_event.id));
     }
@@ -154,6 +177,11 @@ void EditorApp::drawEventPanel() {
         ImGui::PopStyleColor();
     }
 
+    if (m_event.kind == EventTarget::Kind::Troop) {
+        drawTroopEvents(path, root, *event, mine ? errorPath : std::string());
+        ImGui::End();
+        return;
+    }
     if (m_event.kind == EventTarget::Kind::Common) {
         drawCommonEventHeader(*event);
         ImGui::Separator();

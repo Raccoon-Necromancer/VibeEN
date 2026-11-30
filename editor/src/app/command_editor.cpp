@@ -190,6 +190,10 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
             if (desc != nullptr && desc->id == "comment") {
                 color = IM_COL32(140, 200, 140, 255);
             }
+            // Боевые события: команда, которую бой пропускает, — бледная (решение 3 плана M6b).
+            if (m_listBattle && desc != nullptr && skippedInBattle(desc->id)) {
+                color = IM_COL32(120, 120, 125, 255);
+            }
         } else if (row.kind == CommandRow::Kind::Branch) {
             text = ": " + std::string(tr(row.term.c_str()));
             if (!row.label.empty()) {
@@ -230,6 +234,12 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
             }
         }
         ImGui::PopStyleColor();
+        if (m_listBattle && row.kind == CommandRow::Kind::Command && ImGui::IsItemHovered()) {
+            const JsonDocument* command = resolve(*document, row.command);
+            if (command != nullptr && skippedInBattle(stringOr(*command, "cmd"))) {
+                ImGui::SetTooltip("%s", tr("commands.skippedInBattle"));
+            }
+        }
         if (static_cast<int>(i) == m_commandCursor && m_scrollToCursor) {
             ImGui::SetScrollHereY();
             m_scrollToCursor = false;
@@ -423,6 +433,7 @@ void EditorApp::openPalette(const std::string& path) {
     m_form.index = m_commandSelection.valid ? m_commandSelection.first : listSize(*document, m_form.list);
     m_paletteOpen = true;
     m_palettePath = path;
+    m_paletteBattle = m_listBattle;
     m_paletteSearch.clear();
     m_paletteFocus = true;
 }
@@ -466,6 +477,10 @@ void EditorApp::drawPalette() {
         bool header = false;
         for (const CommandDesc& desc : commandTable()) {
             if (static_cast<std::size_t>(desc.group) != group) {
+                continue;
+            }
+            // Палитра боевых событий не предлагает команд, которые бой пропускает.
+            if (m_paletteBattle && skippedInBattle(desc.id)) {
                 continue;
             }
             const std::string key = "cmd." + std::string(desc.id);

@@ -367,6 +367,24 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         ImGui::SeparatorText(label);
         changed = drawEnemyActions(object, key, order);
         break;
+    case DbFieldKind::BattleBack:
+        changed = drawBattleBack(label, object, key, order);
+        break;
+    case DbFieldKind::TroopMembers:
+        ImGui::SeparatorText(label);
+        changed = drawTroopMembers(object, key, order);
+        break;
+    case DbFieldKind::TroopPages:
+        ImGui::SeparatorText(label);
+        changed = drawTroopPages(object, key, order);
+        break;
+    case DbFieldKind::CellSize:
+        changed = drawCellSize(label, object, order);
+        break;
+    case DbFieldKind::AnimationFrames:
+        ImGui::SeparatorText(label);
+        changed = drawAnimationFrames(object, order);
+        break;
     case DbFieldKind::Object: {
         ImGui::SeparatorText(label);
         JsonDocument child = object.value(key, JsonDocument::object());

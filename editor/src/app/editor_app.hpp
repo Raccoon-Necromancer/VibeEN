@@ -66,10 +66,10 @@ inline constexpr int kEventsLayer = -2;
 
 // Что открыто в панели «Событие»: событие карты или общее событие.
 struct EventTarget {
-    enum class Kind { None, Map, Common };
+    enum class Kind { None, Map, Common, Troop };
     Kind kind = Kind::None;
     std::string mapId; // для события карты
-    int id = 0;        // ID события карты или общего события
+    int id = 0;        // ID события карты, общего события или группы врагов (её боевые события, M6b)
     int page = 0;
 
     [[nodiscard]] bool empty() const noexcept { return kind == Kind::None; }
@@ -408,6 +408,25 @@ private:
     // Кнопка «Тестовый бой» формы врага: с первой группой, где он есть.
     void drawEnemyTestBattle(int enemyId);
 
+    // --- группы врагов (troop_panel.cpp, M6b)
+    bool drawBattleBack(const char* label, JsonDocument& object, const std::string& key,
+                        std::span<const std::string_view> order);
+    // Расстановка врагов по фону боя 1280×720 перетаскиванием и список врагов.
+    bool drawTroopMembers(JsonDocument& troop, const std::string& key, std::span<const std::string_view> order);
+    // Сводка страниц боевых событий; правка — в панели «Событие».
+    bool drawTroopPages(JsonDocument& troop, const std::string& key, std::span<const std::string_view> order);
+    [[nodiscard]] std::string troopConditionSummary(const JsonDocument& conditions, const JsonDocument& troop);
+    [[nodiscard]] std::string enemyImageOf(int enemy);
+    [[nodiscard]] std::string enemyNameOf(int enemy);
+    void openTroopEvents(int troop, int page);
+    void drawTroopEvents(const std::string& path, const JsonPointer& root, const JsonDocument& troop,
+                         const std::string& errorPath);
+    void drawTroopPageSettings(const std::string& path, const JsonDocument& troop, const JsonDocument& page,
+                               const JsonPointer& pagePointer);
+    // --- анимации (animation_panel.cpp, M6b)
+    bool drawCellSize(const char* label, JsonDocument& animation, std::span<const std::string_view> order);
+    bool drawAnimationFrames(JsonDocument& animation, std::span<const std::string_view> order);
+
     // --- тайлсеты (tileset_panel.cpp)
     void drawTilesetList();
     void drawTilesetForm();
@@ -534,6 +553,8 @@ private:
     bool m_commandDragging = false;
     bool m_paletteOpen = false;
     std::string m_palettePath;
+    bool m_listBattle = false;    // список команд — боевые события группы (M6b)
+    bool m_paletteBattle = false; // палитра открыта из боевых событий: без команд, которые бой пропускает
     std::string m_paletteSearch;
     bool m_paletteFocus = false;
     CommandForm m_form;
@@ -589,6 +610,19 @@ private:
     std::string m_formulaLive;
     std::map<std::string, std::pair<std::uint64_t, std::optional<Fighter>>> m_fighterCache; // по checkCount()
     EnemySituation m_enemySituation;
+    // Группы врагов (M6b): выбранный враг расстановки и перетаскивание.
+    struct TroopSelection {
+        int troop = 0;
+        int member = 0;
+    } m_troopSelection;
+    struct TroopDrag {
+        bool active = false;
+        int member = -1;
+        float grabX = 0.0f; // мышь относительно точки привязки врага (лп кадра)
+        float grabY = 0.0f;
+        double x = 0.0;     // место под мышью (доли поля)
+        double y = 0.0;
+    } m_troopDrag;
     // Ресурсы
     struct AssetRequest {
         unsigned int widget = 0;

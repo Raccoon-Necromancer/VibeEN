@@ -176,6 +176,16 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
         selectCommand(JsonPointer("/commands"));
         return;
     }
+    // Ошибка в странице боевого события группы — в панели «Событие» (решение 1 плана M6b).
+    if (sectionByPath(file) == DbSection::Troops && tokens.size() >= 4 && tokens[0] == "troops" && tokens[2] == "pages" &&
+        document != nullptr) {
+        if (const JsonDocument* troop = resolve(*document, JsonPointer("/troops/" + tokens[1]))) {
+            const int page = std::atoi(tokens[3].c_str());
+            openTroopEvents(intOr(*troop, "id", 0), page);
+            selectCommand(JsonPointer("/troops/" + tokens[1] + "/pages/" + std::to_string(page) + "/commands"));
+            return;
+        }
+    }
     if (const std::optional<DbSection> section = sectionByPath(file)) {
         const DbSectionDesc& desc = sectionDesc(*section);
         int id = 0;
