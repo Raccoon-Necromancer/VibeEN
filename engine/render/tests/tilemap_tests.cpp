@@ -5,6 +5,7 @@
 using rccfrg::render::buildChunkQuads;
 using rccfrg::render::CellRange;
 using rccfrg::render::RectF;
+using rccfrg::render::TileCell;
 using rccfrg::render::visibleCells;
 
 TEST_CASE("видимые клетки — вид внутри карты") {
@@ -52,11 +53,11 @@ TEST_CASE("чанки как клетки размером 16 тайлов") {
 TEST_CASE("прямоугольники чанка: пустые клетки пропускаются, крайний чанк обрезан") {
     // Карта 20×18, чанк 16: чанк (1, 1) — клетки 16..19 × 16..17.
     // Тайл есть только в клетках с чётной суммой координат.
-    const auto source = [](int x, int y) -> std::optional<RectF> {
+    const auto source = [](int x, int y) -> TileCell {
         if ((x + y) % 2 != 0) {
-            return std::nullopt;
+            return {};
         }
-        return RectF{static_cast<float>(x), static_cast<float>(y), 48.0f, 48.0f};
+        return TileCell::whole(RectF{static_cast<float>(x), static_cast<float>(y), 48.0f, 48.0f});
     };
     const auto quads = buildChunkQuads(1, 1, 16, 20, 18, 48.0f, source);
     CHECK(quads.size() == 4); // 4×2 клетки, половина пустая
@@ -69,6 +70,35 @@ TEST_CASE("прямоугольники чанка: пустые клетки п
     CHECK(quads.back().target.y == doctest::Approx(17.0f * 48.0f));
 
     // Полный внутренний чанк.
-    const auto full = buildChunkQuads(0, 0, 16, 20, 18, 48.0f, [](int, int) { return RectF{0.0f, 0.0f, 48.0f, 48.0f}; });
+    const auto full =
+        buildChunkQuads(0, 0, 16, 20, 18, 48.0f, [](int, int) { return TileCell::whole(RectF{0.0f, 0.0f, 48.0f, 48.0f}); });
     CHECK(full.size() == 256);
+}
+
+TEST_CASE("клетка из четвертинок — четыре прямоугольника по месту в клетке") {
+    const auto source = [](int x, int y) -> TileCell {
+        TileCell cell;
+        if (x == 1 && y == 2) {
+            for (int q = 0; q < 4; ++q) {
+                const float px = static_cast<float>(q % 2) * 0.5f;
+                const float py = static_cast<float>(q / 2) * 0.5f;
+                cell.add(RectF{100.0f + px * 48.0f, py * 48.0f, 24.0f, 24.0f}, RectF{px, py, 0.5f, 0.5f});
+            }
+        }
+        return cell;
+    };
+    const auto quads = buildChunkQuads(0, 0, 16, 4, 4, 48.0f, source);
+    REQUIRE(quads.size() == 4);
+    CHECK(quads[0].target.x == doctest::Approx(48.0f));
+    CHECK(quads[0].target.y == doctest::Approx(96.0f));
+    CHECK(quads[0].target.width == doctest::Approx(24.0f));
+    CHECK(quads[3].target.x == doctest::Approx(72.0f));
+    CHECK(quads[3].target.y == doctest::Approx(120.0f));
+    CHECK(quads[3].source.x == doctest::Approx(124.0f));
+
+    TileCell full;
+    for (int i = 0; i < 6; ++i) {
+        full.add(RectF{}, RectF{});
+    }
+    CHECK(full.count == 4); // больше четырёх частей не бывает
 }

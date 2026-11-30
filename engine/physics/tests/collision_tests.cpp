@@ -82,6 +82,26 @@ TEST_CASE("Пересчёт клетки после смены тайла") {
     CHECK(grid.terrainTag({2, 0}) == 7);
 }
 
+TEST_CASE("Клетка набора автотайлов: проходимость и тег — от тайла набора, мост поверх воды проходим") {
+    data::TilesetDef tileset = makeTileset();
+    tileset.columns = 4;
+    tileset.rows = 3;
+    tileset.autotiles.push_back({1, "Вода", 0, data::AutotileLayout::Quarters, 1, 20});
+    tileset.tiles[0].passage = data::Passage::Blocked; // тайл набора — вода непроходима
+    tileset.tiles[0].terrainTag = 3;
+    tileset.tiles[4] = {}; // мост
+    const int water = data::autotileCode(1);
+    data::MapDef map;
+    map.width = 3;
+    map.height = 1;
+    map.layers.push_back({"ground", {water, water, water}});
+    map.layers.push_back({"decor", {-1, 4, -1}});
+    const PassabilityGrid grid = PassabilityGrid::build(map, tileset);
+    CHECK(grid.blockedSides({0, 0}) == physics::kAllSides);
+    CHECK(grid.terrainTag({0, 0}) == 3);
+    CHECK(grid.blockedSides({1, 0}) == 0); // мост на верхнем слое
+}
+
 TEST_CASE("Тела: персонажи не проходят друг через друга") {
     CollisionWorld world(PassabilityGrid(5, 5));
     const auto hero = world.addBody({{1, 1}, true, false});

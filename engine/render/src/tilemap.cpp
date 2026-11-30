@@ -30,10 +30,13 @@ std::vector<SpriteQuad> buildChunkQuads(int chunkX, int chunkY, int chunkSize, i
     const int y1 = std::min(height, y0 + chunkSize);
     for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {
-            if (const std::optional<RectF> rect = source(x, y)) {
-                quads.push_back({*rect,
-                                 {static_cast<float>(x) * tileSize, static_cast<float>(y) * tileSize, tileSize,
-                                  tileSize},
+            const TileCell cell = source(x, y);
+            for (int i = 0; i < cell.count; ++i) {
+                const TilePiece& piece = cell.pieces[static_cast<std::size_t>(i)];
+                quads.push_back({piece.source,
+                                 {(static_cast<float>(x) + piece.place.x) * tileSize,
+                                  (static_cast<float>(y) + piece.place.y) * tileSize, piece.place.width * tileSize,
+                                  piece.place.height * tileSize},
                                  {}});
             }
         }

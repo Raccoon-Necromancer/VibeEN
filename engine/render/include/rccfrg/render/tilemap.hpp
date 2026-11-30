@@ -2,8 +2,8 @@
 
 #include <rccfrg/render/renderer.hpp>
 
+#include <array>
 #include <functional>
-#include <optional>
 #include <vector>
 
 namespace rccfrg::render {
@@ -22,8 +22,34 @@ struct CellRange {
 // Всё за краем сетки отсекается; view целиком вне сетки — пустой диапазон.
 [[nodiscard]] CellRange visibleCells(const RectF& view, float cellSize, int width, int height) noexcept;
 
-// Источник тайла в клетке (x, y): прямоугольник в пикселях текстуры или nullopt, если клетка пуста.
-using TileSource = std::function<std::optional<RectF>(int x, int y)>;
+// Часть клетки: прямоугольник в пикселях текстуры и место в клетке в долях её стороны (0–1).
+struct TilePiece {
+    RectF source;
+    RectF place{0.0f, 0.0f, 1.0f, 1.0f};
+};
+
+// Что нарисовать в клетке: до четырёх частей — тайл целиком или четыре четвертинки автотайла (M5e).
+// Пустая клетка — без частей.
+struct TileCell {
+    std::array<TilePiece, 4> pieces{};
+    int count = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return count == 0; }
+    // Клетка из одного тайла целиком.
+    [[nodiscard]] static TileCell whole(const RectF& source) noexcept {
+        TileCell cell;
+        cell.add(source, {0.0f, 0.0f, 1.0f, 1.0f});
+        return cell;
+    }
+    void add(const RectF& source, const RectF& place) noexcept {
+        if (count < static_cast<int>(pieces.size())) {
+            pieces[static_cast<std::size_t>(count++)] = {source, place};
+        }
+    }
+};
+
+// Источник клетки (x, y) слоя.
+using TileSource = std::function<TileCell(int x, int y)>;
 
 // Прямоугольники одного чанка chunkSize × chunkSize клеток (крайние чанки карты могут быть меньше).
 // Позиции — в логических пикселях мира: клетка (x, y) занимает (x·tileSize, y·tileSize).

@@ -25,4 +25,24 @@ FrameRect tileRect(const data::TilesetDef& tileset, int tile) noexcept {
             tileset.tileSize, tileset.tileSize};
 }
 
+int autotileFrame(const data::AutotileDef& autotile, std::uint64_t time) noexcept {
+    if (autotile.frames <= 1 || autotile.frameTime <= 0) {
+        return 0;
+    }
+    return static_cast<int>((time / static_cast<std::uint64_t>(autotile.frameTime)) %
+                            static_cast<std::uint64_t>(autotile.frames));
+}
+
+int autotileBlockTile(const data::TilesetDef& tileset, const data::AutotileDef& autotile, int frame, int column,
+                      int row) noexcept {
+    return autotile.tile + frame * data::kAutotileBlockColumns + column + row * tileset.columns;
+}
+
+FrameRect autotileQuarterRect(const data::TilesetDef& tileset, const data::AutotileDef& autotile, int frame,
+                              data::AutotileQuarter quarter) noexcept {
+    const FrameRect tile = tileRect(tileset, autotileBlockTile(tileset, autotile, frame, quarter.x / 2, quarter.y / 2));
+    const int half = tileset.tileSize / 2;
+    return {tile.x + (quarter.x % 2) * half, tile.y + (quarter.y % 2) * half, half, half};
+}
+
 } // namespace rccfrg::anim
