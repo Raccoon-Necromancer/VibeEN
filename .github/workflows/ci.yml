@@ -289,6 +289,20 @@ jobs:
             echo "::error::Ошибки в панели «Плагины»"
             exit 1
           fi
+      - name: Редактор — окно «Собрать игру…» (M6d, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Значок демо, версия, файлы игры, платформы (Windows и шаблона APK в сборке из исходников нет —
+          # они бледные с подсказкой), папка сборки. Открытие окна ничего не правит и сборку не начинает.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-build \
+            --size 1600x900 --frames 60 --build-game --screenshot editor-build-${{ matrix.preset }}.png 2>&1 | tee editor-build.log
+          grep -q "Снимок кадра сохранён" editor-build.log
+          if grep -q "\[vulkan\]" editor-build.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-build.log; then
+            echo "::error::Ошибки в окне «Собрать игру…»"
+            exit 1
+          fi
       - name: Тестовый бой плеера (--test-battle, --test-party)
         shell: bash
         run: |
@@ -698,6 +712,8 @@ jobs:
             editor-animation-${{ matrix.preset }}.png
             editor-plugins-${{ matrix.preset }}.png
             editor-plugins.log
+            editor-build-${{ matrix.preset }}.png
+            editor-build.log
             editor-battle.log
             dialog-${{ matrix.preset }}.png
             dialog.log

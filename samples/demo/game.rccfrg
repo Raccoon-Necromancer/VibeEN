@@ -19,5 +19,7 @@
   "plugins": [
     "chatter",
     { "id": "battle-reward", "params": { "bonusGold": 20 } }
-  ]
+  ],
+  "icon": "assets/system/icon.png",
+  "build": { "author": "Raccoon RPG Forge" }
 }

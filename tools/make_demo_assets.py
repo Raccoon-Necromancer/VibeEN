@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна,
-иконки предметов, портреты, враги, анимации эффектов и фон боя.
+иконки предметов, портреты, враги, анимации эффектов, фон боя и значок игры.
 
 Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
 поэтому её можно свободно менять и пересоздавать:
@@ -1140,6 +1140,42 @@ def make_portrait(palette, top, bottom):
     return img
 
 
+# --------------------------------------------------------------------------- значок игры
+
+GAME_ICON = 512
+
+
+def make_game_icon():
+    """Значок игры 512×512 (поле "icon" проекта, план M6d): голова Енота (кадр «вниз», увеличен ×9 без
+    сглаживания) на скруглённом квадрате — небо с солнцем, холм и луг. Из него сборщик делает значки
+    .exe, ярлыка Linux и APK."""
+    size = GAME_ICON
+    img = Image.new("RGBA", (size, size), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    horizon = round(size * 0.6)
+
+    def mix(a, b, t):
+        return tuple(round(x + (y - x) * t) for x, y in zip(a, b)) + (255,)
+
+    for y in range(size):
+        if y < horizon:
+            color = mix((96, 160, 232), (196, 226, 246), y / horizon)
+        else:
+            color = mix((98, 176, 74), (58, 126, 54), (y - horizon) / (size - horizon))
+        d.line([(0, y), (size - 1, y)], fill=color)
+    d.ellipse([round(size * 0.64), round(size * 0.08), round(size * 0.92), round(size * 0.36)], fill=(255, 224, 118, 255))
+    d.ellipse([round(-size * 0.25), horizon - round(size * 0.07), round(size * 0.75), horizon + round(size * 0.35)],
+              fill=(112, 186, 82, 255))
+    scale = 9
+    critter = draw_critter(RACCOON, 0, 0).crop((0, 2, FRAME_W, 2 + 48))
+    critter = critter.resize((FRAME_W * scale, 48 * scale), Image.NEAREST)
+    img.alpha_composite(critter, ((size - critter.width) // 2, size - critter.height + 8))
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=96, fill=255)
+    img.putalpha(Image.composite(img.getchannel("A"), Image.new("L", img.size, 0), mask))
+    return img
+
+
 # --------------------------------------------------------------------------- титул
 
 TITLE_W, TITLE_H = 1280, 720
@@ -1808,6 +1844,9 @@ def main():
     icons_path = system / "icons.png"
     make_icons().save(icons_path, optimize=True)
     outputs.append(icons_path)
+    game_icon_path = system / "icon.png"
+    make_game_icon().save(game_icon_path, optimize=True)
+    outputs.append(game_icon_path)
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)
