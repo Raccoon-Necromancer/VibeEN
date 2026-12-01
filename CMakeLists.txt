@@ -25,6 +25,9 @@ else()
 endif()
 option(RCCFRG_BUILD_EDITOR "Собирать редактор rccfrg-editor (Windows, Linux)" ${RCCFRG_EDITOR_DEFAULT})
 option(RCCFRG_WARNINGS_AS_ERRORS "Считать предупреждения компилятора ошибками" OFF)
+# Профайлер Tracy для разработчиков движка (решение 6 этапа M6): зоны профайлера движка — ещё и зоны Tracy.
+# Для авторов игр не нужен — свой профайлер (F3, панель «Профайлер» редактора) есть всегда.
+option(RCCFRG_TRACY "Зоны профайлера Tracy (для разработчиков движка)" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(RccfrgModule)

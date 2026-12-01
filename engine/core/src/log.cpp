@@ -4,6 +4,7 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <string>
 
 namespace rccfrg::core {
 
@@ -33,6 +34,11 @@ void log(LogLevel level, const char* channel, const char* format, ...) {
     va_end(args);
 
     SDL_LogMessage(SDL_LOG_CATEGORY_APPLICATION, toSdlPriority(level), "[%s] %s", channel, message);
+}
+
+void logText(LogLevel level, const char* channel, std::string_view text) {
+    const std::string message(text);
+    SDL_LogMessage(SDL_LOG_CATEGORY_APPLICATION, toSdlPriority(level), "[%s] %s", channel, message.c_str());
 }
 
 } // namespace rccfrg::core

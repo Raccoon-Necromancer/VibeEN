@@ -130,6 +130,8 @@ public:
     // Для заголовка окна: название карты и клетка героя.
     [[nodiscard]] std::string statusText() const;
     [[nodiscard]] const std::string& mapName() const noexcept { return m_mapName; }
+    // Сущностей мира карты (герой, события) — счётчик профайлера.
+    [[nodiscard]] std::uint32_t entityCount() const noexcept;
 
     // Снимок для сохранения: GameState, клетка героя, положения событий, музыка. Данные плагинов
     // добавляет плеер.
@@ -255,6 +257,8 @@ private:
     void drawMapBanner(render::Renderer& renderer);
     void drawSafeArea(render::Renderer& renderer);
     void drawDebugPanel(render::Renderer& renderer);
+    // График времени кадров за 2 с по фазам (профайлер) в прямоугольнике; ширина — вся, высота — по ней.
+    void drawProfileGraph(render::Renderer& renderer, float x, float y, float width, float height, double scale);
     void drawDebugButton(render::Renderer& renderer);
     void drawMenuButton(render::Renderer& renderer);
     void drawFlash(render::Renderer& renderer);

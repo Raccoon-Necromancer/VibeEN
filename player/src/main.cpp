@@ -34,6 +34,8 @@
 //   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
 //                       и вернуться — проверка пути Android на десктопе
+//   --profile           раз в секунду писать сводку профайлера служебной строкой "##profile {…}" (плейтест
+//                       из редактора — панель «Профайлер»; проверки CI)
 
 #include "game_flow.hpp"
 
@@ -43,6 +45,7 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -117,6 +120,7 @@ struct Options {
     std::string testBackground;
     std::string saveDir;
     bool audio = true;
+    bool profile = false; // сводка профайлера в лог ("##profile")
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
 
@@ -246,6 +250,8 @@ Options parseOptions(int argc, char** argv) {
             options.saveDir = argv[++i];
         } else if (arg == "--no-audio") {
             options.audio = false;
+        } else if (arg == "--profile") {
+            options.profile = true;
         } else if (arg == "--filter" && hasValue) {
             const std::string_view mode = argv[++i];
             if (mode == "pixel-art") {
@@ -264,6 +270,72 @@ Options parseOptions(int argc, char** argv) {
         options.validation = std::string_view(env) != "0";
     }
     return options;
+}
+
+// «3.2 МБ» — память для панели отладки.
+std::string megabytes(std::uint64_t bytes) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.1f МБ", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+
+// Строки профайлера для панели отладки (F3): время кадра и фазы, счётчики, самое медленное.
+std::string profileLines(const core::ProfileSummary& summary) {
+    if (summary.frames == 0) {
+        return {};
+    }
+    char line[512];
+    std::string text;
+    if (summary.counters.gpuMs >= 0.0) {
+        std::snprintf(line, sizeof(line), "Кадр %.2f мс (самый долгий %.2f) · GPU %.2f мс", summary.avgFrameMs,
+                      summary.maxFrameMs, summary.counters.gpuMs);
+    } else {
+        std::snprintf(line, sizeof(line), "Кадр %.2f мс (самый долгий %.2f) · GPU — нет меток времени",
+                      summary.avgFrameMs, summary.maxFrameMs);
+    }
+    text += line;
+    text += "\n";
+    for (std::size_t i = 0; i < core::kProfilePhaseCount; ++i) {
+        std::snprintf(line, sizeof(line), "%s%s %.2f", i == 0 ? "" : " · ",
+                      std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(i))).c_str(), summary.phaseMs[i]);
+        text += line;
+    }
+    std::snprintf(line, sizeof(line), " · прочее %.2f мс", summary.otherMs);
+    text += line;
+    const core::FrameCounters& c = summary.counters;
+    std::snprintf(line, sizeof(line), "\nОтрисовок %u · вершин %u · текстур %u (%s) · буферы %s · сущностей %u",
+                  c.drawCalls, c.vertices, c.textures, megabytes(c.textureBytes).c_str(),
+                  megabytes(c.bufferBytes).c_str(), c.entities);
+    text += line;
+    std::string slow;
+    for (std::size_t i = 0; i < summary.slow.size() && i < 3; ++i) {
+        const core::ProfileSlow& entry = summary.slow[i];
+        const core::ProfileSource& s = entry.source;
+        std::string who;
+        switch (s.kind) {
+        case core::ProfileSource::Kind::MapEvent:
+            who = "карта " + s.map + " · событие " + std::to_string(s.id);
+            if (s.page >= 0) {
+                who += " стр. " + std::to_string(s.page + 1);
+            }
+            break;
+        case core::ProfileSource::Kind::CommonEvent:
+            who = "общее событие " + std::to_string(s.id);
+            break;
+        case core::ProfileSource::Kind::TroopEvent:
+            who = "группа " + std::to_string(s.id) + " · стр. " + std::to_string(s.page + 1);
+            break;
+        case core::ProfileSource::Kind::Plugin:
+            who = "плагин " + s.plugin + " · " + s.what;
+            break;
+        }
+        std::snprintf(line, sizeof(line), "%s%s %.2f мс", slow.empty() ? "" : "; ", who.c_str(), entry.totalMs);
+        slow += line;
+    }
+    if (!slow.empty()) {
+        text += "\nМедленнее всего за секунду: " + slow;
+    }
+    return text;
 }
 
 const char* deviceName(input::Device device) {
@@ -687,8 +759,18 @@ int main(int argc, char** argv) {
     LifecycleWatch lifecycle{audio.get(), &flow};
     SDL_AddEventWatch(onAppLifecycle, &lifecycle);
 
+    // Профайлер (решение 1 плана M6e) считает всегда: его строки и график — в панели отладки (F3).
+    core::Profiler& profiler = core::profiler();
+    profiler.setEnabled(true);
+
     while (running) {
+        profiler.frameBoundary();
+        RCCFRG_PROFILE_FRAME();
+        if (std::optional<core::ProfileSummary> summary = profiler.takeSummary(); summary && options.profile) {
+            core::logText(core::LogLevel::Info, "player", "##profile " + core::profileSummaryJson(*summary));
+        }
         SDL_Event event;
+        std::optional<core::ProfileZone> inputZone(std::in_place, core::ProfilePhase::Input);
         while (SDL_PollEvent(&event)) {
             input.handleEvent(event);
             switch (event.type) {
@@ -717,6 +799,7 @@ int main(int argc, char** argv) {
                 break;
             }
         }
+        inputZone.reset();
         if (!running) {
             break;
         }
@@ -775,6 +858,7 @@ int main(int argc, char** argv) {
             continue;
         }
 
+        std::optional<core::ProfileZone> logicZone(std::in_place, core::ProfilePhase::Logic);
         for (int step = 0; step < tick.steps; ++step) {
             if (options.steps > 0 && logicSteps >= options.steps) {
                 break; // дальше не считаем: снимок — ровно после заданного шага
@@ -797,6 +881,7 @@ int main(int argc, char** argv) {
                 flow.prepareBackgroundSave();
             }
         }
+        logicZone.reset();
 
         if (!lastFrame && ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
                            (options.steps > 0 && logicSteps >= options.steps) ||
@@ -807,9 +892,29 @@ int main(int argc, char** argv) {
                 renderer->requestScreenshot(options.screenshot);
             }
         }
-        if (renderer->beginFrame({0.0f, 0.0f, 0.0f, 1.0f})) {
-            scenes.draw(*renderer, tick.alpha);
-            renderer->endFrame();
+        bool frameBegun = false;
+        {
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Wait, "Ожидание кадра");
+            frameBegun = renderer->beginFrame({0.0f, 0.0f, 0.0f, 1.0f});
+        }
+        if (frameBegun) {
+            {
+                RCCFRG_PROFILE_ZONE(core::ProfilePhase::Draw, "Кадр");
+                scenes.draw(*renderer, tick.alpha);
+            }
+            {
+                RCCFRG_PROFILE_ZONE(core::ProfilePhase::Submit, "Отправка");
+                renderer->endFrame();
+            }
+            const render::FrameStats stats = renderer->frameStats();
+            const auto* shownMap = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
+            profiler.setCounters({.drawCalls = stats.drawCalls,
+                                  .vertices = stats.vertices,
+                                  .textures = stats.textures,
+                                  .textureBytes = stats.textureBytes,
+                                  .bufferBytes = stats.bufferBytes,
+                                  .gpuMs = stats.gpuMs,
+                                  .entities = shownMap != nullptr ? shownMap->entityCount() : 0u});
             ++renderedFrames;
             ++fpsFrames;
             if (lastFrame) {
@@ -890,7 +995,8 @@ int main(int argc, char** argv) {
                 }
                 state += " · команд: " + std::to_string(scripts.commandIds().size());
             }
-            mapContext.debugText = std::string(debug) + "\n" + state;
+            const std::string profileText = profileLines(profiler.lastSummary());
+            mapContext.debugText = std::string(debug) + "\n" + (profileText.empty() ? "" : profileText + "\n") + state;
 
             char title[512];
             std::snprintf(title, sizeof(title), "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",

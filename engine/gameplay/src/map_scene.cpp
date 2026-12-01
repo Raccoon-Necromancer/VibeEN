@@ -3,6 +3,7 @@
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -201,6 +202,11 @@ bool MapScene::canSnapshot() const noexcept {
 
 void MapScene::stop() {
     m_covered = true;
+}
+
+std::uint32_t MapScene::entityCount() const noexcept {
+    const auto* entities = std::as_const(m_world->registry()).storage<scene::Entity>();
+    return entities != nullptr ? static_cast<std::uint32_t>(entities->free_list()) : 0u;
 }
 
 std::string MapScene::statusText() const {
@@ -534,6 +540,13 @@ void MapScene::drawDebugPanel(render::Renderer& renderer) {
     style.color = {0.95f, 0.97f, 1.0f, 1.0f};
     const render::TextSize size = m_context.text->measure(m_context.debugText, style.pixelSize);
     const float pad = px(10.0);
+    // Под строками — график кадров за 2 с по фазам (профайлер), если он считает.
+    const bool graph = !core::profiler().history().empty();
+    const float graphWidth = std::max(std::round(size.width), px(360.0));
+    const float graphHeight = graph ? px(72.0) : 0.0f;
+    const float legendHeight = graph ? std::round(static_cast<float>(style.pixelSize) * 1.4f) : 0.0f;
+    const float panelWidth = graph ? graphWidth : std::round(size.width);
+    const float panelHeight = std::round(size.height) + (graph ? pad + graphHeight + pad + legendHeight : 0.0f);
     // Левый верхний угол безопасной области — панель видна на любом экране; с кнопкой «≡» —
     // правее неё.
     float x = px((viewport.visibleWidth - kSafeWidth) / 2.0 + 16.0);
@@ -542,9 +555,70 @@ void MapScene::drawDebugPanel(render::Renderer& renderer) {
         x = std::max(x, button.x + button.width + px(12.0));
     }
     const float y = px((viewport.visibleHeight - kSafeHeight) / 2.0 + 16.0);
-    renderer.drawRect({x, y, std::round(size.width + pad * 2.0f), std::round(size.height + pad * 2.0f)},
-                      {0.05f, 0.06f, 0.09f, 0.75f});
+    renderer.drawRect({x, y, panelWidth + pad * 2.0f, panelHeight + pad * 2.0f}, {0.05f, 0.06f, 0.09f, 0.75f});
     m_context.text->draw(m_context.debugText, x + pad, y + pad, style);
+    if (!graph) {
+        return;
+    }
+    const float graphY = y + pad + std::round(size.height) + pad;
+    drawProfileGraph(renderer, x + pad, graphY, graphWidth, graphHeight, scale);
+    // Подписи фаз их цветами.
+    render::TextStyle legend = style;
+    float legendX = x + pad;
+    const float legendY = graphY + graphHeight + pad;
+    const float square = std::round(static_cast<float>(style.pixelSize) * 0.6f);
+    for (std::size_t i = 0; i <= core::kProfilePhaseCount; ++i) {
+        const bool other = i == core::kProfilePhaseCount;
+        const std::uint32_t rgb = other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(i));
+        const render::Color color = render::Color::rgba8(static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff),
+                                                         static_cast<int>(rgb & 0xff));
+        const std::string label(other ? std::string_view("прочее") : core::profilePhaseLabel(static_cast<core::ProfilePhase>(i)));
+        renderer.drawRect({legendX, legendY + std::round((legendHeight - square) / 2.0f), square, square}, color);
+        legendX += square + px(4.0);
+        legend.color = {0.85f, 0.88f, 0.92f, 1.0f};
+        m_context.text->draw(label, legendX, legendY, legend);
+        legendX += std::round(m_context.text->measure(label, legend.pixelSize).width) + px(10.0);
+    }
+}
+
+void MapScene::drawProfileGraph(render::Renderer& renderer, float x, float y, float width, float height, double scale) {
+    const auto& history = core::profiler().history();
+    // Высота графика — 33,3 мс (два кадра при 60 в секунду); линия — 16,7 мс. Дольше — столбик до верха, красный.
+    constexpr float kTopMs = 1000.0f / 30.0f;
+    renderer.drawRect({x, y, width, height}, {0.0f, 0.0f, 0.0f, 0.35f});
+    const float barWidth = width / static_cast<float>(core::Profiler::kHistoryFrames);
+    const float start = x + width - barWidth * static_cast<float>(history.size()); // новые кадры — справа
+    const auto colorOf = [](std::uint32_t rgb) {
+        return render::Color::rgba8(static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff),
+                                    static_cast<int>(rgb & 0xff));
+    };
+    std::size_t index = 0;
+    for (const core::FrameSample& sample : history) {
+        const float left = std::round(start + barWidth * static_cast<float>(index));
+        const float right = std::round(start + barWidth * static_cast<float>(index + 1));
+        ++index;
+        const float barW = std::max(1.0f, right - left - (barWidth >= 3.0f ? 1.0f : 0.0f));
+        float bottom = y + height;
+        float phases = 0.0f;
+        const auto stack = [&](float ms, render::Color color) {
+            const float h = std::min(bottom - y, ms / kTopMs * height);
+            if (h > 0.0f) {
+                renderer.drawRect({left, bottom - h, barW, h}, color);
+                bottom -= h;
+            }
+        };
+        for (std::size_t phase = 0; phase < core::kProfilePhaseCount; ++phase) {
+            stack(sample.phaseMs[phase], colorOf(core::profilePhaseColor(static_cast<core::ProfilePhase>(phase))));
+            phases += sample.phaseMs[phase];
+        }
+        stack(std::max(0.0f, sample.totalMs - phases), colorOf(core::kProfileOtherColor));
+        if (sample.totalMs > kTopMs) {
+            renderer.drawRect({left, y, barW, std::max(1.0f, std::round(static_cast<float>(2.0 * scale)))},
+                              {0.95f, 0.3f, 0.25f, 1.0f});
+        }
+    }
+    const float line = std::max(1.0f, std::round(static_cast<float>(scale)));
+    renderer.drawRect({x, std::round(y + height / 2.0f), width, line}, {1.0f, 1.0f, 1.0f, 0.45f});
 }
 
 namespace {

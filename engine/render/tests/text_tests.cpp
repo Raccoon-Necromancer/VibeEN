@@ -65,6 +65,7 @@ public:
     void onSurfaceRestored() override {}
     void requestScreenshot(const std::string&) override {}
     std::string deviceName() const override { return "fake"; }
+    FrameStats frameStats() const override { return {}; }
 
 private:
     std::uint32_t m_nextId = 0;

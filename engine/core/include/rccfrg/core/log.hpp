@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string_view>
+
 namespace rccfrg::core {
 
 enum class LogLevel { Debug, Info, Warning, Error };
@@ -13,6 +15,8 @@ enum class LogLevel { Debug, Info, Warning, Error };
 // Запись в лог в стиле printf. Канал — короткое имя модуля: "core", "render", "input"…
 // Вывод идёт через SDL: в консоль на десктопе и в logcat на Android.
 void log(LogLevel level, const char* channel, const char* format, ...) RCCFRG_PRINTF_LIKE(3, 4);
+// Готовый текст любой длины (log() обрезает сообщение до 2 КБ): сводка профайлера и т.п.
+void logText(LogLevel level, const char* channel, std::string_view text);
 
 } // namespace rccfrg::core
 

@@ -361,3 +361,31 @@ TEST_CASE("Номера сообщений не повторяются межд�
     CHECK(battle.serial() != freshMap.serial());
     CHECK(battle.serial() > battleSerial);
 }
+
+TEST_CASE("Профайлер: время события — в таблице медленного с картой, ID и страницей") {
+    core::Profiler& profiler = core::profiler();
+    profiler.setEnabled(true);
+    const auto origin = core::Profiler::Clock::now();
+    profiler.frameBoundary(origin);
+    Fixture f;
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "loop", "commands": [ { "cmd": "set-var", "id": 1, "op": "+=", "value": 1 },
+        { "cmd": "if", "cond": { "variable": { "id": 1, "op": ">=", "value": 500 } }, "then": [ { "cmd": "break" } ] } ] }
+    ] } ])");
+    f.start(event);
+    f.interpreter.setProfileSource({core::ProfileSource::Kind::MapEvent, "m", 7, 0, {}, {}});
+    f.interpreter.update();
+    CHECK(f.state.variable(1) == 500);
+    profiler.frameBoundary(origin + std::chrono::seconds(2));
+    const auto summary = profiler.takeSummary();
+    profiler.setEnabled(false);
+    REQUIRE(summary.has_value());
+    REQUIRE(summary->slow.size() == 1);
+    const core::ProfileSlow& slow = summary->slow.front();
+    CHECK(slow.source.map == "m");
+    CHECK(slow.source.id == 7);
+    CHECK(slow.source.page == 0);
+    CHECK(slow.calls == 1);
+    CHECK(slow.totalMs > 0.0);
+    CHECK(summary->phaseMs[static_cast<std::size_t>(core::ProfilePhase::Events)] > 0.0);
+}

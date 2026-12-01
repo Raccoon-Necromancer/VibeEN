@@ -162,6 +162,7 @@ struct TextureResource {
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
     int width = 0;
     int height = 0;
+    VkDeviceSize bytes = 0; // память GPU (для статистики кадра)
 };
 
 struct MeshResource {
@@ -174,6 +175,7 @@ struct MeshResource {
 struct WorldTargetResource {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation allocation = nullptr;
+    VkDeviceSize bytes = 0;
     VkImageView view = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
@@ -251,6 +253,7 @@ public:
     void onSurfaceRestored() override;
     void requestScreenshot(const std::string& path) override;
     std::string deviceName() const override { return m_properties.deviceName; }
+    FrameStats frameStats() const override;
 
 private:
     bool createInstance(std::string& error);
@@ -283,6 +286,12 @@ private:
     void bindSpriteBuffers();
     void bindDescriptor(VkDescriptorSet descriptor);
     void finishScreenshot();
+    void countDraw(std::uint32_t vertices) noexcept {
+        ++m_drawCalls;
+        m_drawVertices += vertices;
+    }
+    // Метки времени GPU кадра frame (после его fence): время кадра на GPU.
+    void readGpuTime(int frame);
 
     SDL_Window* m_window = nullptr;
     RendererConfig m_config;
@@ -293,6 +302,7 @@ private:
     VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties m_properties{};
     std::uint32_t m_queueFamily = 0;
+    std::uint32_t m_timestampBits = 0; // значащих бит меток времени очереди; 0 — меток нет
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_queue = VK_NULL_HANDLE;
     VmaAllocator m_allocator = nullptr;
@@ -349,6 +359,15 @@ private:
     std::uint32_t m_boundGeometry = 0;
 
     ScreenshotState m_screenshot;
+
+    // Статистика кадра (профайлер): счётчики текущего кадра, итог последнего, память, метки времени GPU.
+    std::uint32_t m_drawCalls = 0;
+    std::uint32_t m_drawVertices = 0;
+    FrameStats m_lastStats;
+    std::uint64_t m_textureBytes = 0;
+    std::uint64_t m_bufferBytes = 0;
+    VkQueryPool m_timestamps = VK_NULL_HANDLE; // по две метки на кадр в полёте
+    std::array<bool, kFramesInFlight> m_timestampsWritten{};
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -514,6 +533,7 @@ bool VulkanRenderer::pickPhysicalDevice(std::string& error) {
                 m_physicalDevice = device;
                 m_properties = props;
                 m_queueFamily = family;
+                m_timestampBits = props.limits.timestampPeriod > 0.0f ? families[family].timestampValidBits : 0;
             }
             break;
         }
@@ -705,6 +725,18 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
             return false;
         }
     }
+
+    // Метки времени GPU (профайлер): начало и конец кадра. Нет — время GPU не считается.
+    if (m_timestampBits > 0) {
+        VkQueryPoolCreateInfo queries{};
+        queries.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        queries.queryCount = kFramesInFlight * 2;
+        if (!check(vkCreateQueryPool(m_device, &queries, nullptr, &m_timestamps), "vkCreateQueryPool")) {
+            m_timestamps = VK_NULL_HANDLE;
+        }
+    }
+    RCCFRG_LOG_INFO("render", "Метки времени GPU: %s", m_timestamps != VK_NULL_HANDLE ? "есть" : "нет");
 
     Image white;
     white.width = 1;
@@ -1150,6 +1182,7 @@ void VulkanRenderer::destroyWorldTargets() {
         }
         if (target.image != VK_NULL_HANDLE) {
             vmaDestroyImage(m_allocator, target.image, target.allocation);
+            m_textureBytes -= std::min<std::uint64_t>(m_textureBytes, target.bytes);
         }
         target = {};
     }
@@ -1196,11 +1229,14 @@ bool VulkanRenderer::recreateWorldTargets() {
         info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         VmaAllocationCreateInfo allocation{};
         allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        if (!check(vmaCreateImage(m_allocator, &info, &allocation, &resource.image, &resource.allocation, nullptr),
+        VmaAllocationInfo details{};
+        if (!check(vmaCreateImage(m_allocator, &info, &allocation, &resource.image, &resource.allocation, &details),
                    "vmaCreateImage")) {
             destroyWorldTargets();
             return false;
         }
+        resource.bytes = details.size;
+        m_textureBytes += details.size;
 
         VkImageViewCreateInfo view{};
         view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -1375,6 +1411,7 @@ bool VulkanRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, V
     }
     out.mapped = details.pMappedData;
     out.size = size;
+    m_bufferBytes += size;
     return out.mapped != nullptr;
 }
 
@@ -1393,12 +1430,14 @@ bool VulkanRenderer::createDeviceBuffer(VkDeviceSize size, VkBufferUsageFlags us
     }
     out.mapped = nullptr;
     out.size = size;
+    m_bufferBytes += size;
     return true;
 }
 
 void VulkanRenderer::destroyBuffer(Buffer& buffer) {
     if (buffer.buffer != VK_NULL_HANDLE) {
         vmaDestroyBuffer(m_allocator, buffer.buffer, buffer.allocation);
+        m_bufferBytes -= std::min<std::uint64_t>(m_bufferBytes, buffer.size);
     }
     buffer = {};
 }
@@ -1474,11 +1513,13 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VmaAllocationCreateInfo allocation{};
     allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    if (!check(vmaCreateImage(m_allocator, &info, &allocation, &texture.image, &texture.allocation, nullptr),
+    VmaAllocationInfo details{};
+    if (!check(vmaCreateImage(m_allocator, &info, &allocation, &texture.image, &texture.allocation, &details),
                "vmaCreateImage")) {
         destroyBuffer(staging);
         return {};
     }
+    texture.bytes = details.size;
 
     const bool uploaded = immediateSubmit([&](VkCommandBuffer commands) {
         VkImageMemoryBarrier toTransfer{};
@@ -1550,6 +1591,7 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     } else {
         m_textures.push_back(texture);
     }
+    m_textureBytes += texture.bytes;
     return {static_cast<std::uint32_t>(slot + 1), image.width, image.height};
 }
 
@@ -1560,6 +1602,7 @@ void VulkanRenderer::destroyTexture(Texture& texture) {
             vkDeviceWaitIdle(m_device);
             vkDestroyImageView(m_device, resource.view, nullptr);
             vmaDestroyImage(m_allocator, resource.image, resource.allocation);
+            m_textureBytes -= std::min<std::uint64_t>(m_textureBytes, resource.bytes);
             const VkDescriptorSet descriptor = resource.descriptor; // пул без освобождения — набор переиспользуется
             resource = {};
             resource.descriptor = descriptor;
@@ -1737,6 +1780,7 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     if (m_screenshot.pending && m_screenshot.pendingFrame == m_frameIndex) {
         finishScreenshot();
     }
+    readGpuTime(m_frameIndex);
 
     const VkResult acquired =
         vkAcquireNextImageKHR(m_device, m_swapchain, UINT64_MAX, frame.imageAvailable, VK_NULL_HANDLE, &m_imageIndex);
@@ -1760,6 +1804,13 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(frame.commands, &begin);
+    if (m_timestamps != VK_NULL_HANDLE) {
+        const auto first = static_cast<std::uint32_t>(m_frameIndex * 2);
+        vkCmdResetQueryPool(frame.commands, m_timestamps, first, 2);
+        vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_timestamps, first);
+    }
+    m_drawCalls = 0;
+    m_drawVertices = 0;
 
     m_barColor = barColor;
     m_vertexCount = 0;
@@ -1914,6 +1965,7 @@ void VulkanRenderer::drawSpriteMesh(const SpriteMesh& mesh) {
     const VkDeviceSize offset = 0;
     vkCmdBindVertexBuffers(frame.commands, 0, 1, &resource.vertices.buffer, &offset);
     vkCmdDrawIndexed(frame.commands, resource.quads * 6, 1, 0, 0, 0);
+    countDraw(resource.quads * 4);
     vkCmdBindVertexBuffers(frame.commands, 0, 1, &frame.vertices.buffer, &offset);
 }
 
@@ -2019,6 +2071,7 @@ void VulkanRenderer::drawGeometry(const Texture& texture, const GeometryRange& g
     }
     vkCmdDrawIndexed(frame.commands, indexCount, 1, geometry.firstIndex + firstIndex,
                      static_cast<std::int32_t>(geometry.firstVertex), 0);
+    countDraw(indexCount);
 }
 
 void VulkanRenderer::setClip(const PixelRect& rect) {
@@ -2048,6 +2101,7 @@ void VulkanRenderer::flushBatch() {
     }
     vkCmdDrawIndexed(m_frames[static_cast<std::size_t>(m_frameIndex)].commands, vertices / 4 * 6, 1, 0,
                      static_cast<std::int32_t>(m_batchStart), 0);
+    countDraw(vertices);
     m_batchStart = m_vertexCount;
 }
 
@@ -2112,7 +2166,14 @@ void VulkanRenderer::endFrame() {
         }
     }
 
+    if (m_timestamps != VK_NULL_HANDLE) {
+        vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_timestamps,
+                            static_cast<std::uint32_t>(m_frameIndex * 2 + 1));
+        m_timestampsWritten[static_cast<std::size_t>(m_frameIndex)] = true;
+    }
     vkEndCommandBuffer(frame.commands);
+    m_lastStats.drawCalls = m_drawCalls;
+    m_lastStats.vertices = m_drawVertices;
     vmaFlushAllocation(m_allocator, frame.vertices.allocation, 0, sizeof(SpriteVertex) * m_vertexCount);
     for (const GeometryChunk& chunk : frame.geometry) {
         if (chunk.vertexCount > 0) {
@@ -2148,6 +2209,34 @@ void VulkanRenderer::endFrame() {
 
     m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
     m_inFrame = false;
+}
+
+FrameStats VulkanRenderer::frameStats() const {
+    FrameStats stats = m_lastStats;
+    stats.textures = static_cast<std::uint32_t>(std::count_if(
+        m_textures.begin(), m_textures.end(), [](const TextureResource& t) { return t.image != VK_NULL_HANDLE; }));
+    stats.textureBytes = m_textureBytes;
+    stats.bufferBytes = m_bufferBytes;
+    return stats;
+}
+
+void VulkanRenderer::readGpuTime(int frame) {
+    if (m_timestamps == VK_NULL_HANDLE || !m_timestampsWritten[static_cast<std::size_t>(frame)]) {
+        return;
+    }
+    m_timestampsWritten[static_cast<std::size_t>(frame)] = false;
+    std::array<std::uint64_t, 2> ticks{};
+    const VkResult result =
+        vkGetQueryPoolResults(m_device, m_timestamps, static_cast<std::uint32_t>(frame * 2), 2, sizeof(ticks),
+                              ticks.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT);
+    if (result != VK_SUCCESS) {
+        return; // кадр не дошёл до GPU (ошибка отправки) — время не меняется
+    }
+    const std::uint64_t mask = m_timestampBits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << m_timestampBits) - 1;
+    const std::uint64_t begin = ticks[0] & mask;
+    const std::uint64_t end = ticks[1] & mask;
+    const std::uint64_t elapsed = end >= begin ? end - begin : end + (mask - begin) + 1;
+    m_lastStats.gpuMs = static_cast<double>(elapsed) * static_cast<double>(m_properties.limits.timestampPeriod) / 1.0e6;
 }
 
 void VulkanRenderer::requestScreenshot(const std::string& path) {
@@ -2229,6 +2318,9 @@ VulkanRenderer::~VulkanRenderer() {
         }
         destroyBuffer(m_indexBuffer);
         destroyBuffer(m_screenshot.readback);
+        if (m_timestamps != VK_NULL_HANDLE) {
+            vkDestroyQueryPool(m_device, m_timestamps, nullptr);
+        }
         destroySwapchainResources();
         if (m_swapchain != VK_NULL_HANDLE) {
             vkDestroySwapchainKHR(m_device, m_swapchain, nullptr);

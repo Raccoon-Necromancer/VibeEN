@@ -1288,6 +1288,8 @@ bool BattleManager::checkPages() {
         m_pageRound[i] = m_round;
         RCCFRG_LOG_INFO("battle", "Боевое событие: группа %d, страница %zu (ход %d)", m_setup.troop, i, m_round);
         m_interpreter->start(page.commands, "", 0);
+        m_interpreter->setProfileSource(
+            {core::ProfileSource::Kind::TroopEvent, {}, m_setup.troop, static_cast<int>(i), {}, {}});
         m_interpreter->update(); // команды без ожидания выполняются сразу
         syncFromState();
         if (m_interpreter->running()) {

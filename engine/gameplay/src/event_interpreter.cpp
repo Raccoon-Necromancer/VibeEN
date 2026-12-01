@@ -68,6 +68,7 @@ EventInterpreter::EventInterpreter(GameState& state, MessageModel& messages, Eve
 
 void EventInterpreter::start(const data::CommandList& commands, std::string mapId, int eventId) {
     stop();
+    m_source = {core::ProfileSource::Kind::MapEvent, mapId, eventId, -1, {}, {}};
     m_mapId = std::move(mapId);
     m_eventId = eventId;
     m_stack.push_back({&commands, 0});
@@ -97,6 +98,21 @@ void EventInterpreter::pushBranch(const data::CommandList& list) {
 }
 
 void EventInterpreter::update() {
+    core::Profiler& profiler = core::profiler();
+    if (!profiler.enabled() || m_stack.empty()) {
+        step();
+        return;
+    }
+    const core::ProfileSource source = m_source; // событие может закончиться и запустить другое
+    const auto started = core::Profiler::Clock::now();
+    {
+        RCCFRG_PROFILE_ZONE(core::ProfilePhase::Events, "Событие");
+        step();
+    }
+    profiler.addSlow(source, std::chrono::duration<double, std::milli>(core::Profiler::Clock::now() - started).count());
+}
+
+void EventInterpreter::step() {
     if (m_waitMessage) {
         const std::optional<int> answer = m_messages.takeAnswer();
         if (!answer) {

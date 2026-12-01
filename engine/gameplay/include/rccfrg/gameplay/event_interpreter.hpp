@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/map.hpp>
@@ -84,6 +85,9 @@ public:
 
     // Начать список команд события eventId на карте mapId (для локальных переключателей).
     void start(const data::CommandList& commands, std::string mapId, int eventId);
+    // Чьё время считает профайлер (решение 1 плана M6e). start() ставит «событие eventId карты mapId»;
+    // страницу, общее или боевое событие задаёт тот, кто запустил.
+    void setProfileSource(core::ProfileSource source) { m_source = std::move(source); }
     // Остановить; открытое этим событием сообщение закрывается.
     void stop();
 
@@ -99,6 +103,8 @@ private:
         bool loop = false; // тело "loop": после конца — снова с начала
     };
 
+    // Шаг без замера времени (update() — с замером, когда профайлер включён).
+    void step();
     // false — команда начала ожидание, выполнение шага закончено.
     bool execute(const data::EventCommand& command);
     void breakLoop();
@@ -120,6 +126,7 @@ private:
     std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
     bool m_waitScreen = false;      // ждём, пока закроется магазин, меню или бой
     const data::BattleCommand* m_pendingBattle = nullptr; // бой, исхода которого ждём
+    core::ProfileSource m_source;
 };
 
 } // namespace rccfrg::gameplay

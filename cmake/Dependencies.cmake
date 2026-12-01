@@ -133,6 +133,20 @@ endif()
 
 FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs zstd)
 
+# --- Tracy: профайлер для разработчиков движка (BSD-3) — только с -DRCCFRG_TRACY=ON -------------------
+# Клиент Tracy (TracyClient) с TRACY_ENABLE; сервер (окно Tracy) ставится отдельно той же версии.
+# v0.15.0 (05.11.2026) — последний релиз старше двух недель на 01.12.2026.
+if(RCCFRG_TRACY)
+    FetchContent_Declare(tracy
+        GIT_REPOSITORY https://github.com/wolfpld/tracy.git
+        GIT_TAG v0.15.0
+        GIT_SHALLOW TRUE
+        SYSTEM)
+    set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+    set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE) # данные собираются, только пока подключено окно Tracy
+    FetchContent_MakeAvailable(tracy)
+endif()
+
 function(rccfrg_third_party_quiet target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /w)

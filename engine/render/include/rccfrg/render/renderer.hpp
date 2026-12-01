@@ -102,6 +102,16 @@ struct GeometryRange {
     [[nodiscard]] bool valid() const noexcept { return chunk != 0; }
 };
 
+// Статистика кадра для профайлера (решение 1 плана M6e).
+struct FrameStats {
+    std::uint32_t drawCalls = 0;    // вызовы рисования последнего кадра
+    std::uint32_t vertices = 0;     // вершин (индексов произвольной геометрии) последнего кадра
+    std::uint32_t textures = 0;     // текстур в памяти GPU сейчас
+    std::uint64_t textureBytes = 0; // их память и память промежуточных текстур мира
+    std::uint64_t bufferBytes = 0;  // память буферов (вершины, индексы, меши, снимок кадра)
+    double gpuMs = -1.0;            // время кадра на GPU по меткам времени; < 0 — устройство их не умеет
+};
+
 struct RendererConfig {
     // Слой проверки Vulkan (VK_LAYER_KHRONOS_validation), если он установлен в системе.
     bool validation = false;
@@ -191,6 +201,8 @@ public:
     virtual void requestScreenshot(const std::string& path) = 0;
 
     [[nodiscard]] virtual std::string deviceName() const = 0;
+    // Статистика последнего законченного кадра; GPU-время — последнего кадра, метки которого готовы.
+    [[nodiscard]] virtual FrameStats frameStats() const = 0;
 };
 
 } // namespace rccfrg::render

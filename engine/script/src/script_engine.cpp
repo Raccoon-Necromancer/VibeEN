@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/party.hpp>
@@ -184,8 +185,19 @@ struct ScriptEngine::Impl {
     JSValue call(const Handler& handler, int argc, JSValueConst* argv, const std::string& where) {
         const int previous = currentSlot;
         currentSlot = handler.slot;
-        arm();
-        JSValue result = finish(JS_Call(context, handler.function, JS_UNDEFINED, argc, argv), where);
+        const bool profiled = core::profiler().enabled();
+        const auto started = profiled ? Clock::now() : Clock::time_point{};
+        JSValue result = JS_UNDEFINED;
+        {
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Plugins, "Плагин");
+            arm();
+            result = finish(JS_Call(context, handler.function, JS_UNDEFINED, argc, argv), where);
+        }
+        if (profiled) {
+            // Время обработчика — в таблицу медленного профайлера (решение 1 плана M6e).
+            core::profiler().addSlow({core::ProfileSource::Kind::Plugin, {}, 0, -1, slotName(handler.slot), where},
+                                     std::chrono::duration<double, std::milli>(Clock::now() - started).count());
+        }
         currentSlot = previous;
         return result;
     }
@@ -1081,10 +1093,19 @@ void ScriptEngine::runScript(const std::string& code, const gameplay::PluginCall
     const std::string name = "script (карта " + callContext.mapId + ", событие " + std::to_string(callContext.eventId) + ")";
     const int previous = impl.currentSlot;
     impl.currentSlot = 0;
-    impl.arm();
-    JS_FreeValue(impl.context, impl.finish(JS_Eval(impl.context, code.c_str(), code.size(), name.c_str(),
-                                                   JS_EVAL_TYPE_GLOBAL),
-                                           name));
+    const bool profiled = core::profiler().enabled();
+    const auto started = profiled ? Clock::now() : Clock::time_point{};
+    {
+        RCCFRG_PROFILE_ZONE(core::ProfilePhase::Plugins, "Код script");
+        impl.arm();
+        JS_FreeValue(impl.context, impl.finish(JS_Eval(impl.context, code.c_str(), code.size(), name.c_str(),
+                                                       JS_EVAL_TYPE_GLOBAL),
+                                               name));
+    }
+    if (profiled) {
+        core::profiler().addSlow({core::ProfileSource::Kind::Plugin, {}, 0, -1, "script", name},
+                                 std::chrono::duration<double, std::milli>(Clock::now() - started).count());
+    }
     impl.currentSlot = previous;
 }
 

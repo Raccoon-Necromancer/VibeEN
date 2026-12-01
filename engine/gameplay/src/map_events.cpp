@@ -70,6 +70,7 @@ void MapScene::startEvent(std::size_t index, bool faceHero) {
     m_walk.reset();
     const data::MapEventDef& event = m_world->map().events[index];
     m_interpreter.start(page->commands, m_world->map().id, event.id);
+    m_interpreter.setProfileSource({core::ProfileSource::Kind::MapEvent, m_world->map().id, event.id, slot.page, {}, {}});
     m_runningEvent = index;
 }
 
@@ -98,6 +99,7 @@ void MapScene::startAutorun() {
         if (common.trigger == data::CommonTrigger::Autorun && m_context.state.switchValue(common.switchId) &&
             !common.commands.empty()) {
             m_interpreter.start(common.commands, m_world->map().id, 0);
+            m_interpreter.setProfileSource({core::ProfileSource::Kind::CommonEvent, {}, id, -1, {}, {}});
             return;
         }
     }
@@ -112,6 +114,8 @@ void MapScene::updateParallel() {
         }
         if (!slot.parallel->running()) {
             slot.parallel->start(activePageOf(i)->commands, map.id, map.events[i].id);
+            slot.parallel->setProfileSource(
+                {core::ProfileSource::Kind::MapEvent, map.id, map.events[i].id, slot.page, {}, {}});
         }
         slot.parallel->update();
     }
@@ -122,6 +126,7 @@ void MapScene::updateParallel() {
         }
         if (!runner.interpreter->running() && !runner.def->commands.empty()) {
             runner.interpreter->start(runner.def->commands, map.id, 0);
+            runner.interpreter->setProfileSource({core::ProfileSource::Kind::CommonEvent, {}, runner.def->id, -1, {}, {}});
         }
         runner.interpreter->update();
     }
@@ -495,6 +500,7 @@ void MapScene::startReservedCommon() {
         reserved.erase(reserved.begin());
         if (const data::CommonEventDef* common = commonEvent(id); common != nullptr && !common->commands.empty()) {
             m_interpreter.start(common->commands, m_world->map().id, 0);
+            m_interpreter.setProfileSource({core::ProfileSource::Kind::CommonEvent, {}, id, -1, {}, {}});
         } else {
             RCCFRG_LOG_WARN("event", "Общего события %d нет — эффект предмета пропущен", id);
         }

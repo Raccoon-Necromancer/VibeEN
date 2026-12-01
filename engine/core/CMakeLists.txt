@@ -6,6 +6,7 @@ rccfrg_add_module(core
         src/log.cpp
         src/pak.cpp
         src/platform.cpp
+        src/profiler.cpp
         src/random.cpp
         src/version.cpp
     LIBS
@@ -16,7 +17,14 @@ rccfrg_add_module(core
         tests/file_tests.cpp
         tests/fixed_step_clock_tests.cpp
         tests/pak_tests.cpp
+        tests/profiler_tests.cpp
         tests/random_tests.cpp
         tests/version_tests.cpp)
 
 target_compile_definitions(rccfrg_core PRIVATE RCCFRG_VERSION_STRING="${PROJECT_VERSION}")
+
+# Зоны профайлера — ещё и зоны Tracy (опция RCCFRG_TRACY, по умолчанию выключена).
+if(RCCFRG_TRACY)
+    target_link_libraries(rccfrg_core PUBLIC Tracy::TracyClient)
+    target_compile_definitions(rccfrg_core PUBLIC RCCFRG_TRACY=1)
+endif()
