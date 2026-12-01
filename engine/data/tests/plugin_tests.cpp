@@ -136,8 +136,9 @@ TEST_CASE("Манифест плагина: ошибки с местом") {
     CHECK(contains(error(R"("engine": ">=0.1")", R"("engine": "новый")"), "«engine»"));
     CHECK(contains(error(R"("record": "actor")", R"("record": "hero")"), "«params[4].record»"));
     CHECK(contains(error(R"("api": 2,)", R"("api": 2, "requires": ["chatter"],)"), "от себя"));
-    // Разрешения объявляются с уровня API 2: у плагина уровня 1 «есть» пусто — подсказка об уровне.
-    CHECK(contains(error(R"("api": 2,)", R"("api": 1,)"), "объявлять разрешения можно с уровня API 2"));
+    // Разрешение уровня новее плагина — с какого уровня оно есть.
+    CHECK(contains(error(R"("api": 2,)", R"("api": 1,)"),
+                   "разрешение \"state\" появилось в API 2, а у плагина \"api\": 1"));
     // Поле «kind» (заготовка плагинов редактора, отменена 01.12.2026) разбору не мешает.
     CHECK(error(R"("api": 2,)", R"("api": 2, "kind": "editor",)").empty());
 }

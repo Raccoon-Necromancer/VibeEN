@@ -505,7 +505,13 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                 const std::string path = element("permissions", i);
                 std::string key = asNonEmptyString((*permissions)[i], path);
                 const PluginPermissionInfo* info = findPluginPermission(key);
-                if (info == nullptr || info->since > plugin.api) {
+                if (info != nullptr && info->since > plugin.api) {
+                    // Разрешение есть, но с уровня новее плагина (уровню 1 переключатели, переменные и
+                    // хранилище даны без объявления — implicitPluginPermissions).
+                    fail(path, "разрешение \"" + key + "\" появилось в API " + std::to_string(info->since) +
+                                   ", а у плагина \"api\": " + std::to_string(plugin.api));
+                }
+                if (info == nullptr) {
                     std::string known;
                     for (const PluginPermissionInfo& candidate : kPermissions) {
                         if (candidate.since <= plugin.api) {
@@ -513,8 +519,7 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                         }
                     }
                     fail(path, "неизвестное разрешение \"" + key + "\"" +
-                                   (known.empty() ? std::string(" (объявлять разрешения можно с уровня API 2)")
-                                                  : " (есть " + known + ")"));
+                                   (known.empty() ? std::string() : " (есть " + known + ")"));
                 }
                 if (std::find(plugin.permissions.begin(), plugin.permissions.end(), key) != plugin.permissions.end()) {
                     fail(path, "разрешение \"" + key + "\" уже есть");
