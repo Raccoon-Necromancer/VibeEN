@@ -41,7 +41,13 @@ public:
         return true;
     }
     Texture whiteTexture() const override { return {1000, 1, 1}; }
-    void destroyTexture(Texture& texture) override { texture = {}; }
+    void destroyTexture(Texture& texture) override {
+        if (texture.valid()) {
+            ++destroyedTextures;
+        }
+        texture = {};
+    }
+    int destroyedTextures = 0;
     SpriteMesh createSpriteMesh(const Texture&, std::span<const SpriteQuad>) override { return {}; }
     void destroySpriteMesh(SpriteMesh& mesh) override { mesh = {}; }
     void setWorldScaling(WorldScaling) override {}
@@ -189,6 +195,17 @@ TEST_CASE("текст: глифы растеризуются один раз, п
     renderer.sprites.clear();
     text.draw("поляна", 0.0f, 0.0f, styleOf(24, TextAlign::Left, true));
     CHECK(renderer.sprites.size() == 12);
+}
+
+TEST_CASE("текст: атлас глифов освобождается вместе с TextRenderer") {
+    // Без деструктора окно сообщения редактора на каждый открытый проект занимало слот текстуры навсегда.
+    FakeRenderer renderer;
+    {
+        TextRenderer text(renderer, loadTestFont());
+        text.draw("Енот", 0.0f, 0.0f, styleOf(24));
+        CHECK(renderer.destroyedTextures == 0);
+    }
+    CHECK(renderer.destroyedTextures == 1);
 }
 
 TEST_CASE("текст: выравнивание и несколько строк") {

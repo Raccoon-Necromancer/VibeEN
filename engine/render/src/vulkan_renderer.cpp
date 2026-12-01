@@ -275,6 +275,8 @@ private:
     bool tryRestoreSurface();
     void handlePresentResult(VkResult result);
 
+    // Новые забор (сигнальный) и семафор захвата образа кадра — после неудачной отправки кадра.
+    void replaceFrameSync(FrameResources& frame);
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags hostAccess, Buffer& out);
     bool createDeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out);
     void destroyBuffer(Buffer& buffer);
@@ -1479,6 +1481,14 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
         RCCFRG_LOG_ERROR("render", "Некорректное изображение %dx%d", image.width, image.height);
         return {};
     }
+    // Больше предела GPU (на телефонах бывает 4096 или 8192) — недопустимый вызов Vulkan: драйвер мог бы
+    // вернуть ошибку, мусор или упасть. Понятная ошибка — лучше.
+    const std::uint32_t maxSide = m_properties.limits.maxImageDimension2D;
+    if (static_cast<std::uint32_t>(image.width) > maxSide || static_cast<std::uint32_t>(image.height) > maxSide) {
+        RCCFRG_LOG_ERROR("render", "Изображение %dx%d больше, чем позволяет GPU (%u по стороне)", image.width,
+                         image.height, maxSide);
+        return {};
+    }
     // Свободное место после destroyTexture: его набор дескрипторов используется снова.
     const auto freeSlot = std::find_if(m_textures.begin(), m_textures.end(),
                                        [](const TextureResource& t) { return t.image == VK_NULL_HANDLE; });
@@ -1597,6 +1607,21 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     }
     m_textureBytes += texture.bytes;
     return {static_cast<std::uint32_t>(slot + 1), image.width, image.height};
+}
+
+void VulkanRenderer::replaceFrameSync(FrameResources& frame) {
+    vkDeviceWaitIdle(m_device);
+    vkDestroySemaphore(m_device, frame.imageAvailable, nullptr);
+    vkDestroyFence(m_device, frame.inFlight, nullptr);
+    frame.imageAvailable = VK_NULL_HANDLE;
+    frame.inFlight = VK_NULL_HANDLE;
+    VkSemaphoreCreateInfo semaphore{};
+    semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    VkFenceCreateInfo fence{};
+    fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    (void)check(vkCreateSemaphore(m_device, &semaphore, nullptr, &frame.imageAvailable), "vkCreateSemaphore");
+    (void)check(vkCreateFence(m_device, &fence, nullptr, &frame.inFlight), "vkCreateFence");
 }
 
 void VulkanRenderer::destroyTexture(Texture& texture) {
@@ -1813,7 +1838,10 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     if (m_timestamps != VK_NULL_HANDLE) {
         const auto first = static_cast<std::uint32_t>(m_frameIndex * 2);
         vkCmdResetQueryPool(frame.commands, m_timestamps, first, 2);
-        vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_timestamps, first);
+        // Начало — на стадии вывода цвета: её держит ожидание образа свопчейна (семафор захвата). На
+        // TOP_OF_PIPE метка ставилась раньше, и при вертикальной синхронизации (Android) время GPU в
+        // профайлере включало ожидание образа — почти весь период кадра.
+        vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, m_timestamps, first);
     }
     m_drawCalls = 0;
     m_drawVertices = 0;
@@ -2197,6 +2225,10 @@ void VulkanRenderer::endFrame() {
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &m_renderFinished[m_imageIndex];
     if (!check(vkQueueSubmit(m_queue, 1, &submit, frame.inFlight), "vkQueueSubmit")) {
+        // Забор кадра сброшен ещё в beginFrame и теперь никем не будет сигнален, а семафор захвата
+        // образа сигнален и никем не ждётся: следующий beginFrame ждал бы забор вечно (игра зависла бы),
+        // а захват с таким семафором — недопустимый вызов. Оба — заново, забор — сигнальным.
+        replaceFrameSync(frame);
         m_inFrame = false;
         m_swapchainDirty = true;
         return;

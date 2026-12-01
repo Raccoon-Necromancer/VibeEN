@@ -67,10 +67,28 @@ bool writeFile(const std::string& path, std::span<const std::uint8_t> data) {
     return true;
 }
 
+namespace {
+
+// Записать файл и дождаться, пока данные дойдут до диска (SDL_FlushIO: fdatasync на POSIX,
+// FlushFileBuffers на Windows). Без этого переименование могло опередить данные: после
+// отключения питания на месте файла оставался бы пустой или обнулённый.
+bool writeFileDurable(const std::string& path, std::span<const std::uint8_t> data) {
+    SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "wb");
+    if (stream == nullptr) {
+        return false;
+    }
+    const bool written = SDL_WriteIO(stream, data.data(), data.size()) == data.size() && SDL_FlushIO(stream);
+    const bool closed = SDL_CloseIO(stream);
+    return written && closed;
+}
+
+} // namespace
+
 bool writeFileAtomic(const std::string& path, std::span<const std::uint8_t> data, bool keepBackup) {
     const std::string temporary = path + ".tmp";
-    if (!SDL_SaveFile(temporary.c_str(), data.data(), data.size())) {
+    if (!writeFileDurable(temporary, data)) {
         RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", temporary.c_str(), SDL_GetError());
+        SDL_RemovePath(temporary.c_str());
         return false;
     }
     SDL_PathInfo info{};

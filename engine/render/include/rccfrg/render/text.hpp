@@ -76,6 +76,11 @@ public:
     static constexpr int kAtlasSize = 1024;
 
     TextRenderer(Renderer& renderer, std::unique_ptr<Font> font);
+    // Атлас — текстура рендера: без деструктора каждый TextRenderer (окно сообщения в редакторе —
+    // на каждый открытый проект) навсегда занимал слот текстуры и 4 МБ памяти GPU.
+    ~TextRenderer();
+    TextRenderer(const TextRenderer&) = delete;
+    TextRenderer& operator=(const TextRenderer&) = delete;
 
     // Размер в физических пикселях для размера в логических при масштабе scale (Viewport::scale).
     [[nodiscard]] static int pixelSizeFor(float logicalSize, double scale) noexcept;

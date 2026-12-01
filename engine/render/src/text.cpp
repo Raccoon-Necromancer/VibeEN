@@ -196,6 +196,10 @@ TextRenderer::TextRenderer(Renderer& renderer, std::unique_ptr<Font> font)
     }
 }
 
+TextRenderer::~TextRenderer() {
+    m_renderer.destroyTexture(m_atlas);
+}
+
 int TextRenderer::pixelSizeFor(float logicalSize, double scale) noexcept {
     return std::max(1, static_cast<int>(std::lround(static_cast<double>(logicalSize) * scale)));
 }
