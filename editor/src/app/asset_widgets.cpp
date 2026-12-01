@@ -79,31 +79,16 @@ void EditorApp::addAsset(const std::string& source) {
     if (!m_project || m_assetRequest.folder.empty()) {
         return;
     }
-    const std::filesystem::path from(source);
-    const std::filesystem::path dir = std::filesystem::path(m_project->paths().resolve(m_assetRequest.folder));
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    // Такой же файл уже в проекте — берём его; другой с тем же именем — имя с номером.
-    std::string stem = from.stem().string();
-    const std::string extension = from.extension().string();
-    std::filesystem::path target = dir / (stem + extension);
-    for (int n = 2; std::filesystem::exists(target, ec); ++n) {
-        if (std::filesystem::equivalent(from, target, ec) ||
-            (std::filesystem::file_size(from, ec) == std::filesystem::file_size(target, ec) &&
-             core::readFile(from.string()) == core::readFile(target.string()))) {
-            break;
-        }
-        target = dir / (stem + "-" + std::to_string(n) + extension);
+    // Имя — латиницей строчными (решение 2 плана M6e); такой же файл уже в проекте — берём его, другой с тем
+    // же именем — имя с номером.
+    std::string error;
+    const std::string path = importAsset(*m_project, source, m_assetRequest.folder, error);
+    if (path.empty()) {
+        showError(trf("error.addAsset", source, error));
+        return;
     }
-    if (!std::filesystem::exists(target, ec)) {
-        std::filesystem::copy_file(from, target, ec);
-        if (ec) {
-            showError(trf("error.addAsset", source, ec.message()));
-            return;
-        }
-        RCCFRG_LOG_INFO("editor", "Файл добавлен в проект: %s", target.string().c_str());
-    }
-    m_assetResult = {m_assetRequest.widget, m_assetRequest.folder + "/" + target.filename().string()};
+    assetsChanged();
+    m_assetResult = {m_assetRequest.widget, path};
     m_assetRequest = {};
 }
 

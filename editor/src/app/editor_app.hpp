@@ -11,10 +11,12 @@
 #include "playtest.hpp"
 #include "settings.hpp"
 
+#include <rccfrg/anim/clip_player.hpp>
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/editor/assets.hpp>
 #include <rccfrg/editor/command_list.hpp>
 #include <rccfrg/editor/command_table.hpp>
 #include <rccfrg/editor/database_documents.hpp>
@@ -58,6 +60,7 @@ struct EditorOptions {
     std::string screenshot;  // снимок окна последнего кадра
     int event = 0;           // открыть событие текущей карты в панели «Событие»
     std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
+    std::string asset;       // открыть файл в панели «Ресурсы» (путь от корня проекта)
     std::string plugins;     // открыть панель «Плагины» ("*") и выбрать плагин (ID)
     bool buildGame = false;  // открыть окно «Собрать игру…» (снимки проверок)
     bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -180,7 +183,7 @@ public:
 
 private:
     enum class Pending { None, Quit, Open, New, Close };
-    enum class DialogKind { OpenProject, NewProjectFolder, AddAsset };
+    enum class DialogKind { OpenProject, NewProjectFolder, AddAsset, ImportAssets };
     // Раздел «Тайлсеты» в панели «База данных» (номер вне DbSection).
     static constexpr int kTilesetsSection = 100;
     enum class PaletteMode { Tiles, Autotiles, Properties };
@@ -188,6 +191,8 @@ private:
 
     // --- оболочка (editor_app.cpp)
     void handleEvent(const SDL_Event& event);
+    // До кадра ImGui: шрифты превью, перечитать изменённые файлы ресурсов (текстуры удаляются вне кадра).
+    void prepareFrame();
     void frame();
     void drawMenuBar();
     void drawDockspace();
@@ -360,6 +365,32 @@ private:
     void drawSheetFrame(const std::string& sheet, data::Direction direction, float side);
     bool sheetCombo(const char* label, std::string& sheet, bool allowNone);
     bool iconPicker(const char* label, int& icon);
+
+    // --- панель «Ресурсы» и метаданные листов персонажей (assets_panel.cpp, план M6e)
+    void drawAssetsPanel();
+    void drawAssetTree();
+    void drawAssetDetails(const std::string& path);
+    void drawAssetPreview(const std::string& path);
+    void drawAssetUses(const std::string& path);
+    void drawAssetLicense(const std::string& path);
+    void drawAssetActions(const std::string& path);
+    void drawRenameAssetModal();
+    void drawSheetMetaForm(const std::string& sheet);
+    // Клипы листа: правка рабочей копии meta; true — изменилась.
+    bool drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef& def, const render::Texture& texture);
+    // Опора перетаскиванием на кадре; true — изменилась (записано в meta).
+    bool drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDef& def, const render::Texture& texture);
+    // Проигрыватель клипов движка в четырёх направлениях на клетке тайлсета, в масштабе игры.
+    void drawSheetPreview(const data::CharacterSheetDef& def, const render::Texture& texture);
+    // Открыть файл в панели «Ресурсы».
+    void openAsset(const std::string& path);
+    void requestImportAssets();
+    void importAssets(const std::vector<std::string>& sources);
+    // Ссылки данных на файлы и неиспользуемые — по последней проверке проекта.
+    void updateAssetRefs();
+    // Файлы на диске изменились (импорт, переименование, сохранение метаданных): список заново, изменённые
+    // текстуры — перечитать (перед следующим кадром), карта — заново.
+    void assetsChanged();
 
     // --- база данных (database_panel.cpp, database_fields.cpp)
     [[nodiscard]] std::vector<std::pair<int, std::string>> dbRecords(DbSection section);
@@ -751,6 +782,55 @@ private:
         std::string path;
     } m_assetResult;
     std::unique_ptr<audio::AudioSystem> m_audio; // поднимается по первому «▶»
+    // Панель «Ресурсы» (M6e).
+    bool m_showAssets = true;
+    int m_focusAssets = 0;
+    struct AssetsState {
+        std::string search;
+        bool unusedOnly = false;
+        bool thirdPartyOnly = false;
+        std::string selected;          // файл (путь от корня)
+        std::string folder = "assets"; // папка для импорта (последняя выбранная)
+        std::vector<std::string> files;
+        bool scanned = false;
+        std::uint64_t refsCheck = ~std::uint64_t{0}; // проверка проекта, по которой собраны ссылки
+        std::vector<gameplay::AssetRef> refs;
+        std::set<std::string, std::less<>> unused;
+        std::string licenses;          // текст assets/LICENSES.md
+        bool licensesLoaded = false;
+        std::string licenseFor;        // файл, строку которого правят
+        std::optional<LicenseEntry> licenseEdit;
+        float zoom = 0.0f;             // масштаб превью картинки; 0 — вписать
+        std::map<std::string, ImFont*, std::less<>> fonts;
+        std::string fontRequest;       // шрифт для превью — загрузить до следующего кадра
+        std::map<std::string, double, std::less<>> durations; // длина звука, с
+        std::string textFor;
+        std::string text;              // превью текста или JSON
+        bool renameOpen = false;
+        bool renameFocus = false;
+        std::string renameFrom;
+        std::string renameText;
+        std::string renameError;
+        std::string message;           // итог последнего действия
+        bool refreshResources = false; // перечитать изменённые текстуры перед следующим кадром
+        int sheetTab = 0;              // кадров, в которые выбрать вкладку «Метаданные листа»
+    } m_assets;
+    // Форма метаданных листа персонажа (решение 3 плана M6e).
+    struct SheetFormState {
+        std::string sheet;
+        std::string clip = "walk";     // выбранный клип (правка и предпросмотр)
+        bool playing = true;
+        std::uint64_t lastTime = 0;    // шаг редактора, до которого проиграно
+        std::string json;              // рабочая копия, по которой разобрано def
+        std::optional<data::CharacterSheetDef> def;
+        std::string error;
+        anim::ClipPlayer player;
+        int columns = 4;               // «по столбцам и строкам»
+        int rows = 4;
+        bool dragging = false;         // опору тянут мышью
+        int dragX = 0;
+        int dragY = 0;
+    } m_sheetForm;
     // Палитра: режим «Свойства» тайлсета
     PaletteMode m_paletteMode = PaletteMode::Tiles;
     TileBrush m_tileBrush = TileBrush::Passage;

@@ -8,6 +8,7 @@
 //   --event ID          открыть событие текущей карты в панели «Событие» (снимки проверок)
 //   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets…) и запись ID
 //   --plugins [ID]      открыть панель «Плагины» (и выбрать плагин ID)
+//   --asset PATH        открыть файл в панели «Ресурсы» (путь от корня проекта; лист персонажа — с формой метаданных)
 //   --build-game        открыть окно «Собрать игру…» (снимки проверок; сборку не начинает)
 //   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
 //                       ошибок нет, 1 — есть (окно не создаётся)
@@ -80,6 +81,8 @@ int main(int argc, char** argv) {
             options.plugins = hasValue && argv[i + 1][0] != '-' ? argv[++i] : "*";
         } else if (arg == "--build-game") {
             options.buildGame = true;
+        } else if (arg == "--asset" && hasValue) {
+            options.asset = argv[++i];
         } else if (arg == "--check") {
             options.check = true;
         } else if (arg == "--migrate") {

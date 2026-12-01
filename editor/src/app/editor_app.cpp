@@ -152,6 +152,9 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     if (m_options.buildGame && m_project) {
         openBuildWindow(); // проверки CI: окно «Собрать игру…»
     }
+    if (!m_options.asset.empty() && m_project) {
+        openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
+    }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
         // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
@@ -201,6 +204,7 @@ int EditorApp::run() {
         }
         m_time = SDL_GetTicks() * 60 / 1000;
 
+        prepareFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         frame();
@@ -249,6 +253,33 @@ void EditorApp::handleEvent(const SDL_Event& event) {
     }
 }
 
+void EditorApp::prepareFrame() {
+    // Шрифт для превью в панели «Ресурсы»: атлас ImGui растёт по требованию (бэкенд обновляет текстуры).
+    if (!m_assets.fontRequest.empty() && m_project) {
+        const std::string path = std::exchange(m_assets.fontRequest, {});
+        const std::string full = m_project->paths().resolve(path);
+        ImFontConfig config;
+        config.FontDataOwnedByAtlas = true;
+        ImFont* font = core::fileExists(full) ? ImGui::GetIO().Fonts->AddFontFromFileTTF(full.c_str(), 24.0f, &config)
+                                              : nullptr;
+        m_assets.fonts[path] = font;
+    }
+    // Файлы ресурсов изменились на диске: изменённые текстуры удаляются до кадра (на них ещё не ссылается
+    // ни один список отрисовки), карта и мини-карта строятся заново (листы и тайлсет — новые).
+    if (m_assets.refreshResources && m_resources) {
+        m_assets.refreshResources = false;
+        m_map.tiles.clear();
+        m_map.events.clear();
+        m_map.tilesetTexture = {};
+        m_map.revision = 0;
+        m_miniMap = {};
+        const int refreshed = m_resources->refresh();
+        if (refreshed > 0) {
+            RCCFRG_LOG_INFO("editor", "Изображений перечитано: %d", refreshed);
+        }
+    }
+}
+
 void EditorApp::frame() {
     m_historySeries.clear(); // ключ серии — только для правки того же кадра
     checkAfterEdits();
@@ -278,6 +309,9 @@ void EditorApp::frame() {
         }
         if (m_showStrings) {
             drawStringsPanel();
+        }
+        if (m_showAssets) {
+            drawAssetsPanel();
         }
         if (m_showPlugins) {
             drawPluginsPanel();
@@ -416,6 +450,7 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.common"), nullptr, &m_showCommon);
         ImGui::MenuItem(tr("panel.database"), nullptr, &m_showDatabase);
         ImGui::MenuItem(tr("panel.strings"), nullptr, &m_showStrings);
+        ImGui::MenuItem(tr("panel.assets"), nullptr, &m_showAssets);
         ImGui::MenuItem(tr("panel.plugins"), nullptr, &m_showPlugins);
         ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
@@ -487,6 +522,7 @@ void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
     ImGui::DockBuilderDockWindow("###map", center);
     ImGui::DockBuilderDockWindow("###database", center);
     ImGui::DockBuilderDockWindow("###strings", center);
+    ImGui::DockBuilderDockWindow("###assets", center);
     ImGui::DockBuilderDockWindow("###plugins", center);
     ImGui::DockBuilderDockWindow("###welcome", center);
     ImGui::DockBuilderFinish(dockspace);
@@ -704,12 +740,18 @@ void EditorApp::processDialogResults() {
         const std::lock_guard lock(m_dialogMutex);
         results.swap(m_dialogResults);
     }
+    std::vector<std::string> imports;
     for (const auto& [kind, path] : results) {
         if (kind == DialogKind::AddAsset) {
             addAsset(path);
+        } else if (kind == DialogKind::ImportAssets) {
+            imports.push_back(path);
         } else {
             requestPending(kind == DialogKind::OpenProject ? Pending::Open : Pending::New, path);
         }
+    }
+    if (!imports.empty()) {
+        importAssets(imports);
     }
 }
 
@@ -862,6 +904,9 @@ bool EditorApp::save() {
         showError(trf("error.save", error));
         return false;
     }
+    // Метаданные листов и другие файлы ресурсов могли измениться на диске — превью и карта читают их заново.
+    m_assets.refreshResources = true;
+    m_sheetsScanned = false;
     return true;
 }
 
@@ -882,6 +927,7 @@ void EditorApp::undo() {
         return;
     }
     m_history.undo(*m_project);
+    assetsChanged(); // шаг мог перенести файлы (переименование, корзина)
 }
 
 void EditorApp::redo() {
@@ -889,6 +935,7 @@ void EditorApp::redo() {
         return;
     }
     m_history.redo(*m_project);
+    assetsChanged();
 }
 
 void EditorApp::startPlaytest(const std::string& mapId, std::optional<std::pair<int, int>> cell) {

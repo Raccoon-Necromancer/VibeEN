@@ -103,6 +103,7 @@ endforeach()
 add_executable(rccfrg_editor
     src/app/animation_panel.cpp
     src/app/asset_widgets.cpp
+    src/app/assets_panel.cpp
     src/app/autotile_panel.cpp
     src/app/battle_fields.cpp
     src/app/build_runner.cpp
@@ -127,6 +128,7 @@ add_executable(rccfrg_editor
     src/app/playtest.cpp
     src/app/plugins_panel.cpp
     src/app/settings.cpp
+    src/app/sheet_form.cpp
     src/app/strings_panel.cpp
     src/app/terms.cpp
     src/app/test_battle.cpp
