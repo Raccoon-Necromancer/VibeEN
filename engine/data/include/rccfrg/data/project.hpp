@@ -23,7 +23,10 @@ enum class FilterMode { PixelArt, Smooth };
 //     "font": "assets/fonts/Inter-Regular.ttf",
 //     "windowSkin": "assets/system/window.meta.json",
 //     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" },
-//     "plugins": ["chatter", { "id": "battle-reward", "enabled": true, "params": { "bonus": 20 } }] }
+//     "plugins": ["chatter", { "id": "battle-reward", "enabled": true, "params": { "bonus": 20 } }],
+//     "icon": "assets/system/icon.png",
+//     "build": { "version": "1.0.0", "author": "…", "appId": "dev.raccoonforge.game.meadow_demo",
+//                "versionCode": 1, "files": "used", "include": ["assets/extra/"] } }
 //
 // Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
 // "font" необязателен: без него текст интерфейса не рисуется.
@@ -31,6 +34,8 @@ enum class FilterMode { PixelArt, Smooth };
 // "sounds" необязателен: звуки окон сообщений и выбора.
 // "plugins" необязателен: плагины JavaScript в порядке загрузки (решение 4 плана M6) — строка ID
 // (включён, параметры по умолчанию) или объект { "id", "enabled", "params" }.
+// "icon" необязателен: значок игры (PNG, квадратный, лучше 512×512) — у окна, у .exe и APK собранной
+// игры; без него — значок плеера. "build" необязателен: настройки сборки игры (план M6d, BuildSettings).
 
 // Плагин в списке проекта. Манифест и описание параметров — plugins/<id>/plugin.json (plugin.hpp).
 struct ProjectPlugin {
@@ -38,6 +43,26 @@ struct ProjectPlugin {
     bool enabled = true;
     std::string paramsJson = "{}"; // значения параметров — объект JSON; "{}" — все по умолчанию
 };
+
+// Настройки сборки игры (решения 1 и 6 плана M6d).
+struct BuildSettings {
+    std::string version = "1.0.0"; // версия игры: 1–3 числа через точку ("versionName" APK, VERSIONINFO .exe)
+    std::string author;            // автор — в «Свойствах» .exe
+    // ID программы: пакет Android и ID окна и ярлыка на Linux ("dev.raccoonforge.game.meadow_demo").
+    // Пусто — defaultAppId(ID проекта).
+    std::string appId;
+    int versionCode = 1; // номер версии APK: у обновления должен быть больше
+    // "files": "used" — в архив только нужные файлы (по ссылкам данных), "all" — весь проект.
+    bool allFiles = false;
+    // Файлы и папки (с "/" на конце), которые идут в архив всегда (плагины берут их по имени в коде).
+    std::vector<std::string> include;
+};
+
+// ID программы по умолчанию: "dev.raccoonforge.game.<ID проекта>" («-» → «_»).
+[[nodiscard]] std::string defaultAppId(std::string_view projectId);
+// Подходит ли ID программы: две и больше частей через точку, часть — латинская буква, затем буквы,
+// цифры и «_» (так требует Android).
+[[nodiscard]] bool validAppId(std::string_view appId) noexcept;
 
 struct ProjectDef {
     // Стабильный ID проекта: латинские буквы, цифры, «-» и «_». По нему — папка сохранений и
@@ -77,6 +102,13 @@ struct ProjectDef {
 
     // Плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
     std::vector<ProjectPlugin> plugins;
+
+    // Значок игры (PNG от корня проекта); пусто — значок плеера.
+    std::string icon;
+    BuildSettings build;
+
+    // ID программы: build.appId или defaultAppId(id).
+    [[nodiscard]] std::string appId() const;
 
     // ID включённых плагинов по порядку загрузки.
     [[nodiscard]] std::vector<std::string> enabledPlugins() const;

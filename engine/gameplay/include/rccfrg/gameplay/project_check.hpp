@@ -65,7 +65,8 @@ void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<Proj
 void checkPlugins(GameData& game, const std::string& projectFile, const ProjectFiles& files,
                   std::vector<ProjectIssue>& issues);
 
-// Весь проект: loadProjectData, карты, плагины и формулы (если formulas задана).
+// Весь проект: loadProjectData, карты, плагины, ссылки на файлы ресурсов (asset_refs.hpp — по файлам на
+// диске в корне проекта) и формулы (если formulas задана).
 [[nodiscard]] ProjectData checkProject(const std::string& projectFile, const ProjectFiles& files,
                                        const FormulaCheck& formulas = {}, const GameData* previous = nullptr);
 

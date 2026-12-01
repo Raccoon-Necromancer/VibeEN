@@ -3,10 +3,12 @@
 
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
+#include <rccfrg/gameplay/asset_refs.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <map>
 #include <string>
 
@@ -251,4 +253,99 @@ TEST_CASE("loadGameData: демо загружается через провер
     const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(kProject);
     INFO(game.error);
     CHECK(game.ok());
+}
+
+TEST_CASE("ссылки на файлы (M6d): все поля демо с местом, проверка без ошибок") {
+    const DemoFiles files;
+    const gameplay::ProjectData data = gameplay::loadProjectData(kProject, files.source());
+    REQUIRE(data.issues.empty());
+    const std::vector<gameplay::AssetRef> refs = gameplay::collectAssetRefs(data.game, files.source());
+    const auto has = [&](const std::string& path, const std::string& file, const std::string& field) {
+        return std::any_of(refs.begin(), refs.end(), [&](const gameplay::AssetRef& ref) {
+            return ref.path == path && ref.file == file && ref.field == field;
+        });
+    };
+    CHECK(has("assets/fonts/Inter-Regular.ttf", "game.rccfrg", "font"));
+    CHECK(has("assets/characters/hero.png", "game.rccfrg", "player.sheet"));
+    CHECK(has("assets/characters/hero.meta.json", "game.rccfrg", "player.sheet"));
+    CHECK(has("assets/system/window.png", "assets/system/window.meta.json", "image"));
+    CHECK(has("assets/audio/music/house.ogg", "data/maps/house.json", "music"));
+    CHECK(has("assets/system/icons.png", "data/database/system.json", "icons.image"));
+    CHECK(has("assets/tilesets/field.png", "data/database/tilesets.json", "tilesets[0].image"));
+    // Звук события анимации и графика страницы события карты — с путём до поля.
+    CHECK(std::any_of(refs.begin(), refs.end(), [](const gameplay::AssetRef& ref) {
+        return ref.file == "data/database/animations.json" && ref.field.find(".events[") != std::string::npos &&
+               ref.kind == gameplay::AssetKind::Audio;
+    }));
+    CHECK(std::any_of(refs.begin(), refs.end(), [](const gameplay::AssetRef& ref) {
+        return ref.file == "data/maps/meadow.json" && ref.field.ends_with(".graphic.sheet");
+    }));
+    std::vector<gameplay::ProjectIssue> issues;
+    gameplay::checkAssetRefs(data.game, refs, issues);
+    CHECK_MESSAGE(issues.empty(), describe(issues));
+
+    CHECK(gameplay::validAssetPath("assets/system/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("/assets/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("assets\\icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("assets/../icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("./assets/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("C:/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("assets/"));
+}
+
+TEST_CASE("ссылки на файлы (M6d): нет файла, другой регистр, не тот вид, команда события") {
+    DemoFiles files;
+    files.edit("data/database/enemies.json", [](data::JsonDocument& db) {
+        db["enemies"][0]["image"] = "assets/enemies/nope.png";
+        db["enemies"][1]["image"] = "assets/Enemies/" + db["enemies"][1]["image"].get<std::string>().substr(15);
+        db["enemies"][2]["image"] = "assets/audio/sounds/ok.ogg";
+    });
+    files.edit("data/maps/house.json", [](data::JsonDocument& map) {
+        map["events"][0]["pages"][0]["commands"].push_back(
+            data::JsonDocument::parse(R"({ "cmd": "play-sound", "file": "assets/audio/sounds/missing.ogg" })"));
+    });
+    files.edit("game.rccfrg", [](data::JsonDocument& project) { project["icon"] = "assets\\system\\title.png"; });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 5);
+    const auto find = [&](const std::string& field) -> const gameplay::ProjectIssue* {
+        for (const gameplay::ProjectIssue& issue : data.issues) {
+            if (issue.field == field) {
+                return &issue;
+            }
+        }
+        return nullptr;
+    };
+    const gameplay::ProjectIssue* missing = find("enemies[0].image");
+    REQUIRE(missing != nullptr);
+    CHECK(missing->file == "data/database/enemies.json");
+    CHECK(missing->message.find("файла assets/enemies/nope.png нет") != std::string::npos);
+    const gameplay::ProjectIssue* wrongCase = find("enemies[1].image");
+    REQUIRE(wrongCase != nullptr);
+    CHECK(wrongCase->message.find("есть assets/enemies/") != std::string::npos);
+    CHECK(wrongCase->message.find("регистр букв") != std::string::npos);
+    const gameplay::ProjectIssue* wrongKind = find("enemies[2].image");
+    REQUIRE(wrongKind != nullptr);
+    CHECK(wrongKind->message.find("не картинка PNG") != std::string::npos);
+    const gameplay::ProjectIssue* icon = find("icon");
+    REQUIRE(icon != nullptr);
+    CHECK(icon->file == "game.rccfrg");
+    CHECK(icon->message.find("не от корня проекта") != std::string::npos);
+    bool command = false;
+    for (const gameplay::ProjectIssue& issue : data.issues) {
+        if (issue.file == "data/maps/house.json") {
+            command = issue.field.starts_with("events[0].pages[0].commands[") && issue.field.ends_with("].file");
+        }
+    }
+    CHECK(command);
+}
+
+TEST_CASE("ссылки на файлы (M6d): нет листа персонажа — одна ошибка на поле") {
+    DemoFiles files;
+    files.edit("data/database/actors.json", [](data::JsonDocument& db) { db["actors"][0]["sheet"] = "ghost"; });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 1); // нет ни .png, ни .meta.json — ошибка одна
+    CHECK(data.issues.front().field == "actors[0].sheet");
+    CHECK(data.issues.front().message.find("assets/characters/ghost.png") != std::string::npos);
 }

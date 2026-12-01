@@ -88,6 +88,44 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
                 project.plugins.push_back(std::move(plugin));
             }
         }
+        if (const Json* icon = optionalField(document, "icon")) {
+            project.icon = asString(*icon, "icon");
+        }
+        if (const Json* build = optionalField(document, "build")) {
+            requireObject(*build, "build");
+            BuildSettings& settings = project.build;
+            settings.version = stringField(*build, "version", "build", settings.version);
+            if (!parseVersion(settings.version)) {
+                fail("build.version", "версия — одно–три числа через точку, например \"1.0.0\"");
+            }
+            settings.author = stringField(*build, "author", "build", {});
+            settings.appId = stringField(*build, "appId", "build", {});
+            if (!settings.appId.empty() && !validAppId(settings.appId)) {
+                fail("build.appId", "ID программы — части через точку (не меньше двух), часть начинается с "
+                                    "латинской буквы, дальше буквы, цифры и «_», например \"com.example.game\"");
+            }
+            if (const Json* code = optionalField(*build, "versionCode")) {
+                settings.versionCode = asIntInRange(*code, "build.versionCode", 1, 2100000000);
+            }
+            const std::string files = stringField(*build, "files", "build", "used");
+            if (files == "all") {
+                settings.allFiles = true;
+            } else if (files != "used") {
+                fail("build.files", "ожидалось \"used\" (только нужные файлы) или \"all\" (весь проект)");
+            }
+            if (const Json* include = optionalField(*build, "include")) {
+                requireArray(*include, "build.include");
+                for (std::size_t i = 0; i < include->size(); ++i) {
+                    const std::string path = element("build.include", i);
+                    std::string entry = asNonEmptyString((*include)[i], path);
+                    if (entry.starts_with('/') || entry.find('\\') != std::string::npos ||
+                        entry.find("..") != std::string::npos || entry.find(':') != std::string::npos) {
+                        fail(path, "путь от корня проекта через «/» (папка — с «/» на конце)");
+                    }
+                    settings.include.push_back(std::move(entry));
+                }
+            }
+        }
         if (const Json* skin = optionalField(document, "windowSkin")) {
             project.windowSkin = asNonEmptyString(*skin, "windowSkin");
         }
@@ -106,6 +144,55 @@ std::vector<std::string> ProjectDef::enabledPlugins() const {
         }
     }
     return ids;
+}
+
+std::string defaultAppId(std::string_view projectId) {
+    std::string tail;
+    for (const char c : projectId) {
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+        const bool digit = c >= '0' && c <= '9';
+        tail += letter || digit ? static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) : '_';
+    }
+    if (tail.empty()) {
+        tail = "game";
+    } else if (!(tail[0] >= 'a' && tail[0] <= 'z')) {
+        tail.insert(tail.begin(), 'g');
+    }
+    return "dev.raccoonforge.game." + tail;
+}
+
+bool validAppId(std::string_view appId) noexcept {
+    if (appId.size() > 200) {
+        return false;
+    }
+    int parts = 0;
+    std::size_t start = 0;
+    while (start <= appId.size()) {
+        const std::size_t dot = appId.find('.', start);
+        const std::string_view part = appId.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+        if (part.empty()) {
+            return false;
+        }
+        const char first = part[0];
+        if (!((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z'))) {
+            return false;
+        }
+        for (const char c : part) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) {
+                return false;
+            }
+        }
+        ++parts;
+        if (dot == std::string_view::npos) {
+            break;
+        }
+        start = dot + 1;
+    }
+    return parts >= 2;
+}
+
+std::string ProjectDef::appId() const {
+    return build.appId.empty() ? defaultAppId(id) : build.appId;
 }
 
 ProjectPaths::ProjectPaths(std::string root) : m_root(std::move(root)) {

@@ -124,6 +124,42 @@ std::vector<std::string> listFiles(const std::string& directory) {
     return files;
 }
 
+std::vector<std::string> listDirectory(const std::string& directory) {
+    std::vector<std::string> names;
+    const auto collect = [](void* userdata, const char*, const char* name) -> SDL_EnumerationResult {
+        static_cast<std::vector<std::string>*>(userdata)->emplace_back(name);
+        return SDL_ENUM_CONTINUE;
+    };
+    if (!SDL_EnumerateDirectory(directory.c_str(), collect, &names)) {
+        names.clear();
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+std::optional<std::vector<std::uint8_t>> readFileHead(const std::string& path, std::size_t count) {
+    if (const std::optional<detail::MountedLookup> mounted = detail::lookupMounted(path)) {
+        if (mounted->entry == nullptr) {
+            return std::nullopt;
+        }
+        std::string error;
+        std::optional<std::vector<std::uint8_t>> bytes = mounted->archive->read(*mounted->entry, error);
+        if (bytes && bytes->size() > count) {
+            bytes->resize(count);
+        }
+        return bytes;
+    }
+    SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "rb");
+    if (stream == nullptr) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> bytes(count);
+    const std::size_t read = count == 0 ? 0 : SDL_ReadIO(stream, bytes.data(), count);
+    bytes.resize(read);
+    SDL_CloseIO(stream);
+    return bytes;
+}
+
 std::string userDataPath(const std::string& organization, const std::string& application) {
     char* path = SDL_GetPrefPath(organization.c_str(), application.c_str());
     if (path == nullptr) {

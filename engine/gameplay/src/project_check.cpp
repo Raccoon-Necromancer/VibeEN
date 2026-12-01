@@ -1,5 +1,7 @@
 #include <rccfrg/gameplay/project_check.hpp>
 
+#include <rccfrg/gameplay/asset_refs.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/version.hpp>
@@ -506,6 +508,7 @@ ProjectData checkProject(const std::string& projectFile, const ProjectFiles& fil
     ProjectData result = loadProjectData(projectFile, files, previous);
     checkMaps(result.game, files, result.issues);
     checkPlugins(result.game, projectFile, files, result.issues);
+    checkAssetRefs(result.game, collectAssetRefs(result.game, files, fileName(projectFile)), result.issues);
     if (formulas) {
         if (std::string error = formulas(result.game.database); !error.empty()) {
             Issues(result.issues).add(std::move(error));

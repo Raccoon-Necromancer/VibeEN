@@ -1,0 +1,53 @@
+#pragma once
+
+// Ссылки данных проекта на файлы ресурсов (решение 2 плана M6d): картинки, звук, шрифт, листы
+// персонажей, скин окон. Разборщики данных проверяют формат записей, но не файлы, на которые они
+// ссылаются: опечатка в пути была видна только в игре. Здесь — все ссылки с местом (файл данных и
+// путь до поля, как в сообщениях разборщиков) и их проверка — часть проверки проекта (checkProject).
+// Тот же список — основа отбора файлов в архив собранной игры (сборщик, «только нужные файлы»).
+
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/project_check.hpp>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rccfrg::gameplay {
+
+enum class AssetKind : std::uint8_t {
+    Image,          // PNG
+    Audio,          // Ogg Vorbis или WAV
+    Font,           // TTF или OTF
+    CharacterMeta,  // <лист>.meta.json — разбирается data::parseCharacterSheet
+    WindowSkinMeta, // метаданные скина окон — data::parseWindowSkin
+    Any             // любой файл (аргумент плагина с неизвестным расширением)
+};
+
+struct AssetRef {
+    std::string path;  // путь от корня проекта, как в данных
+    AssetKind kind = AssetKind::Any;
+    std::string file;  // файл данных со ссылкой (от корня проекта)
+    std::string field; // путь до поля ("enemies[2].image"); пусто — файл целиком
+};
+
+// Все ссылки на файлы из данных проекта: файл проекта (шрифт, скин окон и его картинка, титул, звуки,
+// лист героя, значок), система, персонажи, враги, группы, анимации, тайлсеты, карты (музыка, фон боя,
+// графика страниц событий), команды «Музыка», «Звук» и аргументы-файлы команд плагинов в картах,
+// общих событиях и боевых событиях, параметры-файлы включённых плагинов. Лист персонажа — две ссылки:
+// assets/characters/<лист>.png и .meta.json. Пустые пути (поле не задано) не попадают.
+// projectFileName — имя файла проекта (в ссылках из него).
+[[nodiscard]] std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles& files,
+                                                     std::string_view projectFileName = "game.rccfrg");
+
+// Путь подходит для ссылки: от корня проекта, через «/», без «..», «./», «\» и диска.
+[[nodiscard]] bool validAssetPath(std::string_view path) noexcept;
+
+// Проверить ссылки по файлам на диске (корень — game.paths.root()): путь правильный, файл есть с
+// точностью до регистра букв (иначе — подсказка с настоящим именем), вид по содержимому — PNG, Ogg
+// Vorbis или WAV, TTF или OTF; метаданные листов и скина разбираются. Одна ошибка на пару «файл
+// данных — путь ресурса» и на поле (у листа персонажа — одна, хотя файлов два).
+void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues);
+
+} // namespace rccfrg::gameplay

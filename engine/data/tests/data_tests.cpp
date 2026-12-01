@@ -87,6 +87,50 @@ TEST_CASE("Файл проекта: шрифт необязателен, но н
     CHECK(contains(parseProject(bytes(empty), "game.rccfrg").error, "«font»"));
 }
 
+TEST_CASE("Файл проекта: значок и настройки сборки (M6d)") {
+    const auto withBuild = [](std::string_view build) {
+        std::string text(kProject);
+        text.insert(text.rfind('}'), std::string(",\n  \"icon\": \"assets/system/icon.png\", \"build\": ") +
+                                         std::string(build));
+        return parseProject(bytes(text), "game.rccfrg");
+    };
+    {
+        const auto result = parseProject(bytes(kProject), "game.rccfrg");
+        REQUIRE(result.ok());
+        CHECK(result.value->icon.empty());
+        CHECK(result.value->build.version == "1.0.0");
+        CHECK(result.value->build.versionCode == 1);
+        CHECK_FALSE(result.value->build.allFiles);
+        CHECK(result.value->appId() == "dev.raccoonforge.game.game");
+    }
+    const auto full = withBuild(R"({ "version": "2.1", "author": "Енот", "appId": "com.example.meadow",
+                                     "versionCode": 7, "files": "all", "include": ["assets/extra/", "assets/a.png"] })");
+    REQUIRE_MESSAGE(full.ok(), full.error);
+    CHECK(full.value->icon == "assets/system/icon.png");
+    CHECK(full.value->build.version == "2.1");
+    CHECK(full.value->build.author == "Енот");
+    CHECK(full.value->appId() == "com.example.meadow");
+    CHECK(full.value->build.versionCode == 7);
+    CHECK(full.value->build.allFiles);
+    CHECK(full.value->build.include == std::vector<std::string>{"assets/extra/", "assets/a.png"});
+
+    CHECK(contains(withBuild(R"({ "version": "один" })").error, "«build.version»"));
+    CHECK(contains(withBuild(R"({ "appId": "meadow" })").error, "«build.appId»"));
+    CHECK(contains(withBuild(R"({ "appId": "com.1game" })").error, "«build.appId»"));
+    CHECK(contains(withBuild(R"({ "versionCode": 0 })").error, "«build.versionCode»"));
+    CHECK(contains(withBuild(R"({ "files": "some" })").error, "«build.files»"));
+    CHECK(contains(withBuild(R"({ "include": ["../secret"] })").error, "«build.include[0]»"));
+
+    CHECK(defaultAppId("meadow-demo") == "dev.raccoonforge.game.meadow_demo");
+    CHECK(defaultAppId("1st") == "dev.raccoonforge.game.g1st");
+    CHECK(defaultAppId("") == "dev.raccoonforge.game.game");
+    CHECK(validAppId("dev.raccoonforge.game.meadow_demo"));
+    CHECK_FALSE(validAppId("game"));
+    CHECK_FALSE(validAppId("com..game"));
+    CHECK_FALSE(validAppId("com.game-x"));
+    CHECK_FALSE(validAppId("com._game"));
+}
+
 TEST_CASE("Ошибки в файле проекта: имя файла и поле в сообщении") {
     SUBCASE("не JSON") {
         const auto result = parseProject(bytes("{ нет"), "game.rccfrg");

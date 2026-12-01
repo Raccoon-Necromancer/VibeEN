@@ -35,6 +35,12 @@ bool createDirectories(const std::string& path);
 // регистром букв (как на диске). Нет папки — пусто. Только диск (не архив и не ресурсы APK).
 [[nodiscard]] std::vector<std::string> listFiles(const std::string& directory);
 
+// Имена файлов и папок в папке (без вложенных), по алфавиту, с точным регистром букв. Только диск.
+[[nodiscard]] std::vector<std::string> listDirectory(const std::string& directory);
+
+// Первые count байт файла (меньше — если файл короче); nullopt — файла нет. Ничего не пишет в лог.
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> readFileHead(const std::string& path, std::size_t count);
+
 // Время последнего изменения файла в наносекундах от 1970 года; nullopt — файла нет.
 [[nodiscard]] std::optional<std::int64_t> fileModifiedTime(const std::string& path);
 

@@ -2,6 +2,7 @@ rccfrg_add_module(gameplay
     LAYER 3
     DEPENDS core render input audio data scene physics anim ai
     SOURCES
+        src/asset_refs.cpp
         src/battle/battle.cpp
         src/event_interpreter.cpp
         src/formula.cpp
