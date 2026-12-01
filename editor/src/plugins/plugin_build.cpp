@@ -138,6 +138,9 @@ PluginBuildCommand pluginBuildCommand(const WasiSdk& sdk, const std::filesystem:
                                                 "-ffile-prefix-map=" + pluginDir.generic_string() + "=.",
                                                 "-ffile-prefix-map=" + sdkDir.generic_string() + "=sdk",
                                                 "-Wl,-z,stack-size=1048576",
+                                                // Отладочная информация библиотек sysroot — две трети модуля;
+                                                // имена функций (трасса ловушек) остаются.
+                                                "-Wl,--strip-debug",
                                             });
     for (const std::string& source : command.sources) {
         command.args.push_back((pluginDir / source).generic_string());

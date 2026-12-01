@@ -205,6 +205,9 @@ void EditorApp::startEditorPlugins() {
     const std::optional<bool> trusted = editorPluginTrust();
     if (m_options.trustEditorPlugins || trusted.value_or(false)) {
         runEditorPlugins();
+    } else if (!trusted.has_value() && !enabledEditorPlugins().empty() && m_options.frames > 0) {
+        // Автоматический прогон (--frames): вопросов нет (как о сохранении) — плагины не запускаются.
+        RCCFRG_LOG_INFO("editor", "Плагины редактора не запущены: автоматический прогон без --trust-editor-plugins");
     } else if (!trusted.has_value() && !enabledEditorPlugins().empty()) {
         m_askPluginTrust = true;
     } else if (!trusted.has_value()) {

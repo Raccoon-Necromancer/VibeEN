@@ -171,7 +171,7 @@ TEST_CASE("Новый плагин редактора из шаблона (M6f):
 TEST_CASE("Демо: плагины версии 2, описание API у плагина из шаблона — как у движка") {
     const std::filesystem::path demo = RCCFRG_DEMO_DIR;
     const std::vector<std::string> folders = pluginFolders(demo);
-    CHECK(folders == std::vector<std::string>{"battle-reward", "chatter"});
+    CHECK(folders == std::vector<std::string>{"author-tools", "battle-reward", "chatter"});
     std::string error;
     const auto read = [&](const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);

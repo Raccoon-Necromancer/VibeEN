@@ -510,7 +510,7 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         ImGui::BulletText("%s — %.*s%s", key.c_str(), static_cast<int>(info.description.size()), info.description.data(),
                           declared ? "" : tr("plugins.implicitPermission"));
     }
-    hintText(tr("plugins.permissionsHint"));
+    hintText(tr(def->kind == data::PluginKind::Editor ? "plugins.permissionsEditorHint" : "plugins.permissionsHint"));
 
     // Зависимости.
     if (!def->dependencies.empty()) {
@@ -583,7 +583,7 @@ void EditorApp::drawNewPluginModal() {
         m_newPlugin.open = false;
         m_newPlugin.focus = true;
     }
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 30.0f, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0.0f), ImGuiCond_Always);
     const std::string title = std::string(tr("plugins.newTitle")) + "###newPlugin";
     if (!ImGui::BeginPopupModal(title.c_str(), nullptr)) {
         return;

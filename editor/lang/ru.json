@@ -1089,6 +1089,7 @@
     "plugins.openFolder": "Открыть папку плагина",
     "plugins.params": "Параметры",
     "plugins.permissions": "Разрешения",
+    "plugins.permissionsEditorHint": "Плагин редактора вызывает только функции своих разрешений: если модулю нужна функция без разрешения из \"permissions\" plugin.json, плагин не загружается (причина — в «Консоли» и выше).",
     "plugins.permissionsHint": "Плагин меняет только то, что разрешено в \"permissions\" plugin.json; вызов без разрешения — ошибка в «Консоли» плейтеста, игра идёт дальше.",
     "plugins.requires": "Зависимости",
     "plugins.restart": "Перезапустить",

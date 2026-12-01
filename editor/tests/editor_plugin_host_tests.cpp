@@ -171,8 +171,9 @@ TEST_CASE("Плагин редактора: правка одним шагом, 
 
     EditorPluginHost host(project, history);
     host.start();
-    REQUIRE(host.plugins().size() == 1);
-    const EditorPluginInfo& info = host.plugins()[0];
+    REQUIRE(host.plugins().size() == 2); // и «Помощник автора» демо
+    REQUIRE(host.plugin("tools") != nullptr);
+    const EditorPluginInfo& info = *host.plugin("tools");
     REQUIRE_MESSAGE(info.state == EditorPluginState::Running, info.error);
     CHECK(info.name == "Инструменты");
     CHECK(info.menu.size() == 3);
@@ -209,7 +210,7 @@ TEST_CASE("Плагин редактора: правка одним шагом, 
     project.setWarningSource([&] { return host.runChecks(); });
     project.refresh();
     CHECK(project.errorCount() == 0);
-    REQUIRE(project.warningCount() == 1);
+    REQUIRE(project.warningCount() == 2); // и «длинное сообщение» «Помощника автора»
     const gameplay::ProjectIssue& warning = project.issues().back();
     CHECK(warning.severity == gameplay::IssueSeverity::Warning);
     CHECK(warning.file == "data/database/items.json");
@@ -248,7 +249,7 @@ TEST_CASE("Плагин редактора: разрешения, не собр�
 
     EditorPluginHost host(project, history);
     host.start();
-    REQUIRE(host.plugins().size() == 4); // плагины игры демо — не здесь
+    REQUIRE(host.plugins().size() == 5); // «Помощник автора» демо и четыре этих; плагины игры — не здесь
     CHECK(host.plugin("tools")->state == EditorPluginState::Running);
     CHECK(host.plugin("noperm")->state == EditorPluginState::Error);
     CHECK_MESSAGE(host.plugin("noperm")->error.find("требует разрешения \"project.write\"") != std::string::npos,
@@ -334,4 +335,70 @@ TEST_CASE("Плагин редактора: пути для записи и ко
     CHECK_FALSE(pluginBuildCommand(sdk, RCCFRG_PLUGIN_SDK_DIR, dir, def).error.empty());
     std::filesystem::remove_all(dir);
     CHECK_FALSE(wasiSdkAt(dir).has_value());
+}
+
+TEST_CASE("Демо: «Помощник автора» — цены одним шагом, откат при цене меньше 0, длинные сообщения") {
+    const std::filesystem::path dir = copyDemo("rccfrg-editor-plugin-demo");
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE_MESSAGE(opened.ok(), opened.error);
+    EditorProject& project = **opened.value;
+    History history;
+    EditorPluginHost host(project, history);
+    host.start();
+    REQUIRE(host.plugins().size() == 1);
+    const EditorPluginInfo* tools = host.plugin("author-tools");
+    REQUIRE(tools != nullptr);
+    REQUIRE_MESSAGE(tools->state == EditorPluginState::Running, tools->error);
+    CHECK(tools->name == "Помощник автора");
+    REQUIRE(tools->menu.size() == 1);
+    CHECK(tools->menu[0].label == "Цены…");
+    REQUIRE(tools->checks.size() == 1);
+
+    // «Цены…» — форма: раздел, проценты, округление.
+    const auto ask = [&](int percent) {
+        REQUIRE(host.runMenuItem("author-tools", "prices"));
+        std::vector<EditorPluginForm> forms = host.takeForms();
+        REQUIRE(forms.size() == 1);
+        CHECK(forms[0].title == "Цены");
+        REQUIRE(forms[0].fields.size() == 3);
+        JsonDocument values = forms[0].values;
+        CHECK(values["section"] == "items");
+        values["percent"] = percent;
+        host.answerForm(forms[0].id, values);
+    };
+    const JsonDocument before = *project.document("data/database/items.json");
+    ask(10);
+    REQUIRE(history.size() == 1);
+    CHECK(history.undoLabel() == "Помощник автора: Цены: Предметы +10 %");
+    const JsonDocument& after = *project.document("data/database/items.json");
+    CHECK(after["items"][0]["price"] == 11); // морковка: 10 → 11
+    CHECK(after["items"][1]["price"] == 33); // пирог: 30 → 33
+    REQUIRE(host.status().has_value());
+    CHECK(host.status()->text.starts_with("Предметы +10 %"));
+    history.undo(project);
+    CHECK(*project.document("data/database/items.json") == before);
+
+    // −200 % — цены меньше 0: движок отклоняет правку целиком, в истории ничего нового.
+    ask(-200);
+    CHECK(history.size() == 0);
+    CHECK(*project.document("data/database/items.json") == before);
+    const std::string message = messages(host);
+    CHECK_MESSAGE(message.starts_with("Цены не изменены"), message);
+    CHECK_MESSAGE(message.find("price") != std::string::npos, message);
+
+    // «Длинные сообщения»: в демо одно — у указателя на поляне; 50 символов в строке — ни одного.
+    std::vector<gameplay::ProjectIssue> warnings = host.runChecks();
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].file == "data/maps/meadow.json");
+    CHECK(warnings[0].field == "events[10].pages[0].commands[0]");
+    CHECK(warnings[0].message.find("Помощник автора: длинное сообщение: 4 строки по 40 символов") != std::string::npos);
+    {
+        JsonDocument* document = project.edit(project.projectFileName());
+        std::vector<PluginEntry> entries = pluginEntries(*document);
+        entries.back().params = JsonDocument::parse(R"({"lineChars":50})");
+        writePluginEntries(*document, entries);
+    }
+    REQUIRE(host.poll(std::chrono::milliseconds(0)));
+    CHECK(host.runChecks().empty());
+    std::filesystem::remove_all(dir);
 }

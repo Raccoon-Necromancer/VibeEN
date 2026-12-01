@@ -1,0 +1,38 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 2,
+  "id": "author-tools",
+  "name": "Помощник автора",
+  "description": "Плагин редактора демо (C++, WebAssembly): цены раздела базы данных в процентах — одним шагом истории; проверка «Длинные сообщения» — сообщение, которое не помещается в окно.",
+  "pluginVersion": "1.0.0",
+  "author": "Raccoon RPG Forge",
+  "kind": "editor",
+  "api": 3,
+  "engine": ">=0.1",
+  "main": "author-tools.wasm",
+  "permissions": [
+    "project.read",
+    "project.write",
+    "ui"
+  ],
+  "params": [
+    {
+      "id": "lineChars",
+      "type": "int",
+      "default": 40,
+      "min": 10,
+      "max": 200,
+      "label": "Символов в строке",
+      "description": "Сколько символов помещается в строку окна сообщения (перенос — по словам)."
+    },
+    {
+      "id": "windowLines",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "label": "Строк в окне",
+      "description": "Сообщение длиннее стольких строк — предупреждение «Проверки»."
+    }
+  ]
+}

@@ -123,6 +123,11 @@ jobs:
           # Демо — без ошибок (код 0).
           build/${{ matrix.preset }}/player/rccfrg-editor --project samples/demo --check 2>&1 | tee check.log
           grep -q "Проверка проекта: ошибок 0" check.log
+          # Проверка плагина редактора «Помощник автора» (M6f) — предупреждение, не ошибка.
+          grep -q "Проверка проекта: ошибок 0, предупреждений 1" check.log
+          grep -q "Предупреждение: data/maps/meadow.json: поле «events\[10\].pages\[0\].commands\[0\]»: Помощник автора: длинное сообщение" check.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --project samples/demo --check --no-editor-plugins 2>&1 | tee check-noplugins.log
+          grep -qx "Проверка проекта: ошибок 0" check-noplugins.log
           # Копия с удалённым предметом 1: ошибка с путём до поля и код 1.
           rm -rf demo-broken && cp -r samples/demo demo-broken
           python3 - <<'PY'
@@ -287,6 +292,58 @@ jobs:
           grep -q "Снимок кадра сохранён" editor-plugins.log
           if grep -q "\[vulkan\]" editor-plugins.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-plugins.log; then
             echo "::error::Ошибки в панели «Плагины»"
+            exit 1
+          fi
+      - name: Плагин редактора — сборка из исходников wasi-sdk, те же байты (M6f)
+        if: matrix.preset == 'linux-debug'
+        shell: bash
+        run: |
+          set -o pipefail
+          # wasi-sdk-33 (30.04.2026) — последний релиз; модуль в репозитории собран им же.
+          curl -sSL -o wasi-sdk.tar.gz \
+            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-x86_64-linux.tar.gz
+          echo "0ba8b5bfaeb2adf3f29bab5841d76cf5318ab8e1642ea195f88baba1abd47bce  wasi-sdk.tar.gz" | sha256sum -c -
+          tar -xzf wasi-sdk.tar.gz
+          export WASI_SDK_PATH="$PWD/wasi-sdk-33.0-x86_64-linux"
+          rm -rf demo-plugin && cp -r samples/demo demo-plugin && rm demo-plugin/plugins/author-tools/author-tools.wasm
+          build/${{ matrix.preset }}/player/rccfrg-editor --project demo-plugin --build-plugin author-tools 2>&1 | tee build-plugin.log
+          grep -q "Плагин собран: plugins/author-tools/author-tools.wasm" build-plugin.log
+          cmp demo-plugin/plugins/author-tools/author-tools.wasm samples/demo/plugins/author-tools/author-tools.wasm || {
+            echo "::error::author-tools.wasm в репозитории не совпадает со сборкой из исходников (пересоберите: rccfrg-editor --build-plugin)"
+            exit 1
+          }
+          # Шаблон «Новый плагин…» → «Плагин редактора» собирается и загружается.
+          mkdir -p demo-plugin/plugins/template-check/src
+          python3 - <<'PY'
+          import pathlib
+          src = pathlib.Path("editor/editor-plugin-template")
+          dst = pathlib.Path("demo-plugin/plugins/template-check")
+          for name in ("plugin.json", "src/main.cpp"):
+              text = (src / name).read_text(encoding="utf-8")
+              for key, value in {"{{id}}": "template-check", "{{name}}": "Шаблон", "{{author}}": "CI", "{{api}}": "3"}.items():
+                  text = text.replace(key, value)
+              (dst / name).write_text(text, encoding="utf-8")
+          PY
+          build/${{ matrix.preset }}/player/rccfrg-editor --project demo-plugin --build-plugin template-check 2>&1 | tee -a build-plugin.log
+          test -f demo-plugin/plugins/template-check/template-check.wasm
+      - name: Редактор — плагин редактора, форма «Цены…» и «Проверка» с предупреждением (M6f, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # «Плагины → Помощник автора → Цены…» — форма плагина (раздел, проценты, округление); «Проверка» —
+          # жёлтое предупреждение «длинное сообщение». Ничего не правится.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-eplugin \
+            --size 1600x900 --frames 60 --trust-editor-plugins --plugin-action author-tools.prices \
+            --screenshot editor-plugin-form-${{ matrix.preset }}.png 2>&1 | tee editor-eplugin.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-eplugin \
+            --size 1600x900 --frames 60 --trust-editor-plugins --check-panel \
+            --screenshot editor-plugin-check-${{ matrix.preset }}.png 2>&1 | tee -a editor-eplugin.log
+          test "$(grep -c "Снимок кадра сохранён" editor-eplugin.log)" = 2
+          test "$(grep -c "Плагин редактора author-tools загружен: пунктов меню 1, проверок 1" editor-eplugin.log)" = 2
+          if grep -q "\[vulkan\]" editor-eplugin.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|plugin)\]" editor-eplugin.log; then
+            echo "::error::Ошибки плагина редактора"
             exit 1
           fi
       - name: Редактор — окно «Собрать игру…» (M6d, Xvfb + слой проверки)
@@ -864,6 +921,11 @@ jobs:
             editor-animation-${{ matrix.preset }}.png
             editor-plugins-${{ matrix.preset }}.png
             editor-plugins.log
+            check-noplugins.log
+            build-plugin.log
+            editor-plugin-form-${{ matrix.preset }}.png
+            editor-plugin-check-${{ matrix.preset }}.png
+            editor-eplugin.log
             editor-build-${{ matrix.preset }}.png
             editor-build.log
             editor-battle.log
@@ -946,6 +1008,7 @@ jobs:
           path: |
             build/windows-msvc/player/Release/rccfrg-player.exe
             build/windows-msvc/player/Release/rccfrg-editor.exe
+            build/windows-msvc/player/Release/wasmtime.dll
             build/windows-msvc/player/Release/rccfrg-build.exe
             build/windows-msvc/player/Release/assets/
             build/windows-msvc/player/Release/editor/
