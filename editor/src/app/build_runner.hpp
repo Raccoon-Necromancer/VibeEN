@@ -16,9 +16,7 @@ class Console;
 
 class BuildRunner {
 public:
-    // title — подпись команды в «Консоли» («Сборка игры», «Сборка плагина»).
-    explicit BuildRunner(Console& console, std::string title = "Сборка игры")
-        : m_console(console), m_title(std::move(title)) {}
+    explicit BuildRunner(Console& console) : m_console(console) {}
     ~BuildRunner();
     BuildRunner(const BuildRunner&) = delete;
     BuildRunner& operator=(const BuildRunner&) = delete;
@@ -42,7 +40,6 @@ private:
     void addLine(std::string line);
 
     Console& m_console;
-    std::string m_title;
     SDL_Process* m_process = nullptr;
     std::string m_pending;
     std::vector<std::string> m_lines;

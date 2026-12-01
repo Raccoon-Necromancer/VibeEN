@@ -32,10 +32,6 @@ struct EditorSettings {
     std::map<std::string, BuildPrefs> build; // по файлу проекта
     std::string jdk;        // папка JDK; пусто — искать самим
     std::string androidSdk; // папка Android SDK; пусто — искать самим
-    // Плагины редактора (план M6f): папка wasi-sdk (пусто — искать самим) и доверие к плагинам
-    // редактора проекта (решение 10) — по файлу проекта: true — запускать, false — не запускать.
-    std::string wasiSdk;
-    std::map<std::string, bool> editorPluginTrust;
 
     void addRecent(const std::string& projectFile);
     void removeRecent(const std::string& projectFile);

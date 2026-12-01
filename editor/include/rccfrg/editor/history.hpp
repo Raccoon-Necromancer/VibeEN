@@ -91,7 +91,6 @@ public:
 private:
     EditorProject* m_project = nullptr;
     EditStep m_step;
-    std::vector<bool> m_cleanBefore; // по m_step.before: файл не был изменён — после cancel снова чистый
 };
 
 } // namespace rccfrg::editor

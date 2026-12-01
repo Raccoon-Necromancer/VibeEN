@@ -23,9 +23,6 @@ namespace rccfrg::editor {
 
 namespace {
 
-constexpr ImVec4 kErrorColor(1.0f, 0.6f, 0.45f, 1.0f);
-constexpr ImVec4 kWarningColor(0.95f, 0.82f, 0.35f, 1.0f);
-
 // Ключи, под которыми в команде лежат вложенные списки команд.
 const std::set<std::string, std::less<>> kListKeys = {"commands", "then", "else", "win", "escape", "lose"};
 
@@ -258,15 +255,11 @@ void EditorApp::drawCheckPanel() {
     }
     ImGui::SameLine();
     const bool pending = m_project->editCount() != m_project->checkedEdit();
-    const std::size_t errors = m_project->errorCount();
-    const std::size_t warnings = m_project->warningCount();
     if (issues.empty()) {
         ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.65f, 1.0f), "%s", tr(pending ? "check.pending" : "check.ok"));
     } else {
-        // Предупреждения (проверки плагинов редактора, решение 9 плана M6f) — жёлтым, ничему не мешают.
-        const std::string count = warnings == 0 ? trf("check.count", std::to_string(errors))
-                                                : trf("check.countWarnings", std::to_string(errors), std::to_string(warnings));
-        ImGui::TextColored(errors != 0 ? kErrorColor : kWarningColor, "%s", count.c_str());
+        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.45f, 1.0f), "%s",
+                           trf("check.count", std::to_string(issues.size())).c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("%s", tr(pending ? "check.pending" : "check.hint"));
     }
@@ -300,13 +293,7 @@ void EditorApp::drawCheckPanel() {
             } else if (message.starts_with(issue.file + ": ")) {
                 message = message.substr(issue.file.size() + 2);
             }
-            if (issue.severity == gameplay::IssueSeverity::Warning) {
-                ImGui::PushStyleColor(ImGuiCol_Text, kWarningColor);
-                ImGui::TextWrapped("%s", message.c_str());
-                ImGui::PopStyleColor();
-            } else {
-                ImGui::TextWrapped("%s", message.c_str());
-            }
+            ImGui::TextWrapped("%s", message.c_str());
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -394,9 +381,9 @@ void EditorApp::drawPlaytestQuestion() {
         return;
     }
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 34.0f);
-    ImGui::TextUnformatted(trf("modal.playtestIssues.text", std::to_string(m_project->errorCount())).c_str());
+    ImGui::TextUnformatted(trf("modal.playtestIssues.text", std::to_string(m_project->issues().size())).c_str());
     if (!m_project->issues().empty()) {
-        ImGui::TextDisabled("%s", m_project->issues().front().message.c_str()); // ошибки — первыми
+        ImGui::TextDisabled("%s", m_project->issues().front().message.c_str());
     }
     ImGui::PopTextWrapPos();
     if (ImGui::Button(tr("modal.playtestIssues.run"))) {

@@ -117,31 +117,11 @@ TEST_CASE("Манифест плагина версии 2") {
     CHECK(old.value->allows("storage"));
     CHECK_FALSE(old.value->allows("inventory"));
 
-    // Плагин редактора (решение 10 плана M6c, решение 6 плана M6f): модуль WebAssembly, API 3+.
+    // Плагин редактора (решение 10): только формат.
     const auto editor = parsePlugin(
-        bytes(R"({ "format": "rccfrg.plugin", "version": 2, "id": "tool", "kind": "editor", "api": 3,
-                   "permissions": ["project.read", "project.write", "ui"] })"),
-        "plugin.json");
-    REQUIRE_MESSAGE(editor.ok(), editor.error);
+        bytes(R"({ "format": "rccfrg.plugin", "version": 2, "id": "tool", "kind": "editor" })"), "plugin.json");
+    REQUIRE(editor.ok());
     CHECK(editor.value->kind == PluginKind::Editor);
-    CHECK(editor.value->main == "tool.wasm");
-    CHECK(editor.value->allows("project.write"));
-    CHECK_FALSE(editor.value->allows("state"));
-    const auto editorError = [](std::string_view extra) {
-        return parsePlugin(bytes(R"({ "format": "rccfrg.plugin", "version": 2, "id": "tool", "kind": "editor", )" +
-                                 std::string(extra) + " }"),
-                           "plugin.json")
-            .error;
-    };
-    CHECK(contains(editorError(R"("api": 2)"), "плагины редактора — с API 3"));
-    CHECK(contains(editorError(R"("api": 3, "main": "main.js")"), "«main»"));
-    CHECK(contains(editorError(R"("api": 3, "permissions": ["state"])"), "«permissions[0]»"));
-    CHECK(contains(editorError(R"("api": 3, "commands": [])"), "только у плагинов игры"));
-    // Разрешения плагина редактора у плагина игры неизвестны.
-    CHECK_FALSE(parsePlugin(bytes(R"({ "format": "rccfrg.plugin", "version": 2, "id": "g", "api": 3,
-                                       "permissions": ["ui"] })"),
-                            "plugin.json")
-                    .ok());
 }
 
 TEST_CASE("Манифест плагина: ошибки с местом") {

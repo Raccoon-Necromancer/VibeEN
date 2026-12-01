@@ -11,13 +11,8 @@
 //   --asset PATH        открыть файл в панели «Ресурсы» (путь от корня проекта; лист персонажа — с формой метаданных)
 //   --profile-log PATH  панель «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
 //   --build-game        открыть окно «Собрать игру…» (снимки проверок; сборку не начинает)
-//   --check             проверить проект (как панель «Проверка»), вывести ошибки и предупреждения (проверки
-//                       плагинов редактора) и закрыться: код 0 — ошибок нет, 1 — есть (окно не создаётся)
-//   --check-panel       открыть панель «Проверка» (снимки проверок)
-//   --build-plugin ID   собрать плагин редактора ID (wasi-sdk: WASI_SDK_PATH или настройки) и закрыться
-//   --plugin-action P.I выполнить пункт I меню плагина редактора P (снимки проверок: форма плагина)
-//   --no-editor-plugins открыть проект без плагинов редактора
-//   --trust-editor-plugins  запустить плагины редактора проекта без вопроса о доверии (автоматические прогоны)
+//   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
+//                       ошибок нет, 1 — есть (окно не создаётся)
 //   --size WxH          размер окна (по умолчанию 1600x900)
 //   --frames N          закрыться после N кадров (автоматические проверки)
 //   --screenshot PATH   снимок окна последнего кадра в PNG (вместе с --frames)
@@ -33,11 +28,8 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
-#include <rccfrg/build/android_tools.hpp>
-#include <rccfrg/editor/editor_plugin_host.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
-#include <rccfrg/editor/plugin_build.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/render/renderer.hpp>
 
@@ -96,16 +88,6 @@ int main(int argc, char** argv) {
             options.profileLog = argv[++i];
         } else if (arg == "--check") {
             options.check = true;
-        } else if (arg == "--check-panel") {
-            options.checkPanel = true;
-        } else if (arg == "--build-plugin" && hasValue) {
-            options.buildPlugin = argv[++i];
-        } else if (arg == "--plugin-action" && hasValue) {
-            options.pluginAction = argv[++i];
-        } else if (arg == "--no-editor-plugins") {
-            options.noEditorPlugins = true;
-        } else if (arg == "--trust-editor-plugins") {
-            options.trustEditorPlugins = true;
         } else if (arg == "--migrate") {
             options.migrate = true;
         } else if (arg == "--size" && hasValue) {
@@ -128,11 +110,6 @@ int main(int argc, char** argv) {
     }
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         validation = std::string_view(env) != "0";
-    }
-
-    // Сборка плагина редактора (план M6f): wasi-sdk тем же путём, что кнопка «Собрать».
-    if (!options.buildPlugin.empty()) {
-        return editor::buildPluginCommandLine(options);
     }
 
     // Проверка и перевод проекта из командной строки (CI): без окна и графики.
@@ -173,29 +150,12 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        // Проверки плагинов редактора — предупреждения (решение 10 плана M6f: без окна плагин только
-        // проверяет — правок и интерфейса нет).
-        editor::History history;
-        std::unique_ptr<editor::EditorPluginHost> plugins;
-        if (!options.noEditorPlugins) {
-            plugins = std::make_unique<editor::EditorPluginHost>(editorProject, history);
-            plugins->start();
-            editorProject.setWarningSource([&plugins] { return plugins->runChecks(); });
-            editorProject.refresh();
+        const auto& issues = editorProject.issues();
+        for (const auto& issue : issues) {
+            std::printf("%s\n", issue.message.c_str());
         }
-        // Ошибки движка — код выхода 1; предупреждения (проверки плагинов редактора) не мешают.
-        for (const auto& issue : editorProject.issues()) {
-            std::printf("%s%s\n", issue.severity == gameplay::IssueSeverity::Warning ? "Предупреждение: " : "",
-                        issue.message.c_str());
-        }
-        const std::size_t errors = editorProject.errorCount();
-        const std::size_t warnings = editorProject.warningCount();
-        if (warnings == 0) {
-            std::printf("Проверка проекта: ошибок %zu\n", errors);
-        } else {
-            std::printf("Проверка проекта: ошибок %zu, предупреждений %zu\n", errors, warnings);
-        }
-        return errors == 0 ? 0 : 1;
+        std::printf("Проверка проекта: ошибок %zu\n", issues.size());
+        return issues.empty() ? 0 : 1;
     }
 
     core::Platform platform("Raccoon RPG Forge Editor", core::kEditorAppId);

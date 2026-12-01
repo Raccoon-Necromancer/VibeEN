@@ -27,15 +27,10 @@ using ProjectFiles = std::function<std::optional<std::vector<std::uint8_t>>(cons
 // Файлы проекта на диске (корень — paths.root()).
 [[nodiscard]] ProjectFiles diskFiles(const data::ProjectPaths& paths);
 
-// Важность (решение 9 плана M6f): ошибки находит движок — с ними плейтест спрашивает, а сборка не
-// идёт; предупреждения — проверки плагинов редактора, ничему не мешают.
-enum class IssueSeverity : std::uint8_t { Error, Warning };
-
 struct ProjectIssue {
     std::string file;    // путь от корня проекта
     std::string field;   // путь до поля в записи движка ("events[2].pages[0].commands[3]"); пусто — файл целиком
     std::string message; // сообщение разборщика целиком («файл: поле «…»: что не так»)
-    IssueSeverity severity = IssueSeverity::Error;
 };
 
 // Путь до поля из сообщения разборщика («файл: поле «events[2].x»: …» → "events[2].x"); нет — пусто.

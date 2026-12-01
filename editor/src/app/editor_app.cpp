@@ -149,10 +149,6 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
             m_pluginSelected = m_options.plugins;
         }
     }
-    if (m_options.checkPanel && m_project) {
-        m_showCheck = true; // проверки CI: панель «Проверка» (предупреждения плагинов редактора)
-        m_focusCheck = 3;
-    }
     if (m_options.buildGame && m_project) {
         openBuildWindow(); // проверки CI: окно «Собрать игру…»
     }
@@ -307,7 +303,6 @@ void EditorApp::prepareFrame() {
 
 void EditorApp::frame() {
     m_historySeries.clear(); // ключ серии — только для правки того же кадра
-    updateEditorPlugins();
     checkAfterEdits();
     syncMap();
     handleShortcuts();
@@ -361,7 +356,6 @@ void EditorApp::frame() {
         drawMigrationModal();
         drawNewPluginModal();
         drawBuildWindow();
-        drawEditorPluginWindows();
     } else {
         drawWelcome();
     }
@@ -522,14 +516,8 @@ void EditorApp::drawMenuBar() {
         }
         ImGui::EndMenu();
     }
-    drawPluginsMenu();
     if (m_playtest.running()) {
         ImGui::TextColored(ImVec4(0.55f, 0.9f, 0.65f, 1.0f), "%s", tr("status.playtestRunning"));
-    }
-    if (m_editorPlugins && m_editorPlugins->status()) {
-        // Строка состояния плагина редактора (ui_status).
-        const EditorPluginNotice& status = *m_editorPlugins->status();
-        ImGui::TextDisabled("%s: %s", status.pluginName.c_str(), status.text.c_str());
     }
     ImGui::EndMainMenuBar();
 }
@@ -861,7 +849,6 @@ bool EditorApp::openProject(const std::string& path) {
     // Проект в старом формате снаряжения (до M5d) — предложить перевод.
     if (!m_options.resave) {
         openMigration();
-        startEditorPlugins(); // плагины редактора (план M6f) — с вопросом о доверии
     }
     return true;
 }
@@ -900,7 +887,6 @@ bool EditorApp::createProject(const std::string& folder) {
 
 void EditorApp::closeProject() {
     m_playtest.stop();
-    stopEditorPlugins();
     if (m_tilesetStroke.active()) {
         m_tilesetStroke.cancel();
     }
@@ -1005,7 +991,7 @@ void EditorApp::requestPlaytest(PlaytestStart start) {
         return;
     }
     // Сохранение проверило проект заново: с ошибками игра может не запуститься — сначала вопрос.
-    if (m_project->errorCount() != 0 && m_options.frames == 0) {
+    if (!m_project->issues().empty() && m_options.frames == 0) {
         m_pendingPlaytest = std::move(start);
         m_playtestAsk = true;
         return;

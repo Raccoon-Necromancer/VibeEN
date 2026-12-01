@@ -12,7 +12,6 @@
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -42,20 +41,11 @@ public:
     // Данные игры из документов (с несохранёнными правками) на момент последней проверки: тайлсеты,
     // база данных, строки. Раздел с ошибкой — последний исправный (или пустой).
     [[nodiscard]] const gameplay::GameData& game() const noexcept { return m_game; }
-    // Ошибки проекта на момент последней проверки (решение 5 плана M5c): по одной на файл; за ними —
-    // предупреждения (решение 9 плана M6f: проверки плагинов редактора).
+    // Ошибки проекта на момент последней проверки (решение 5 плана M5c): по одной на файл.
     [[nodiscard]] const std::vector<gameplay::ProjectIssue>& issues() const noexcept { return m_issues; }
-    [[nodiscard]] std::size_t errorCount() const noexcept;
-    [[nodiscard]] std::size_t warningCount() const noexcept { return m_issues.size() - errorCount(); }
     // Проверить проект заново по документам: данные игры и ошибки. Редактор вызывает её после правок
     // (с задержкой), при сохранении и кнопкой.
     void refresh();
-    // Откуда refresh() берёт предупреждения (проверки плагинов редактора); пусто — ниоткуда.
-    using WarningSource = std::function<std::vector<gameplay::ProjectIssue>()>;
-    void setWarningSource(WarningSource source) { m_warningSource = std::move(source); }
-    // Ошибки движка по документам сейчас, без замены game() и issues() (правка плагина редактора
-    // сверяет ошибки до и после — решение 8 плана M6f).
-    [[nodiscard]] std::vector<gameplay::ProjectIssue> checkErrors();
     // Сколько раз проект проверялся: данные игры (game()) сменились — карты разбираются заново.
     [[nodiscard]] std::uint64_t checkCount() const noexcept { return m_checkCount; }
     // Номер правки, по которому сделана последняя проверка (сравнивать с editCount()).
@@ -87,10 +77,6 @@ public:
 
     [[nodiscard]] bool dirty() const;
     [[nodiscard]] std::vector<std::string> dirtyFiles() const;
-    // Изменён ли файл (не записан). markClean — снять отметку: содержимое вернули к записанному
-    // (отмена транзакции — Transaction::cancel).
-    [[nodiscard]] bool fileDirty(std::string_view path) const;
-    void markClean(std::string_view path);
     // Записать изменённые файлы, удалить удалённые; затем проверить проект заново (ошибки в данных
     // сохранению не мешают — они в issues()). false — файл не записался (текст в error), записанное
     // до ошибки остаётся записанным.
@@ -139,7 +125,6 @@ private:
     std::string m_projectFileName;
     gameplay::GameData m_game;
     std::vector<gameplay::ProjectIssue> m_issues;
-    WarningSource m_warningSource;
     data::TilesetDatabase m_tilesets;
     std::uint64_t m_tilesetsRevision = 0;
     std::uint64_t m_editCount = 0;

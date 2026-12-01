@@ -277,12 +277,8 @@ TEST_CASE("Отбор файлов демо: только нужные и вес
     CHECK_FALSE(contains(used.files, "README.md"));
     for (const std::string& file : used.files) {
         CHECK_FALSE(file.ends_with("rccfrg.d.ts"));
-        CHECK_FALSE(file.starts_with("plugins/author-tools/")); // плагин редактора (M6f) — не в игру
     }
     const build::GameFiles all = build::selectGameFiles(data.game, refs, "game.rccfrg", true, "build/");
-    for (const std::string& file : all.files) {
-        CHECK_FALSE(file.starts_with("plugins/author-tools/")); // и при «Весь проект»
-    }
     CHECK(all.files.size() > used.files.size());
     CHECK(contains(all.files, "assets/LICENSES.md"));
     CHECK(contains(all.files, "README.md"));
@@ -348,19 +344,12 @@ TEST_CASE("Сборка демо под Windows и Linux: архив загру�
         CHECK(pak->find("assets/system/icon.png") != nullptr);
         CHECK(pak->find("licenses/LICENSES.md") != nullptr);
         CHECK(pak->find("plugins/chatter/rccfrg.d.ts") == nullptr);
-        CHECK(pak->find("plugins/author-tools/plugin.json") == nullptr); // плагин редактора (M6f) — не в игру
-        CHECK(pak->find("plugins/author-tools/author-tools.wasm") == nullptr);
     } // на Windows открытый файл не удалить
     REQUIRE(core::mountArchive(archive, archive + "/", error));
     const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(archive + "/game.rccfrg");
     CHECK_MESSAGE(game.ok(), game.error);
     if (game) {
         CHECK(game.value->text(game.value->project.title) == "Енот на лугу");
-        // В списке плагинов игры плагина редактора нет — плеер не ищет его в архиве.
-        for (const data::ProjectPlugin& plugin : game.value->project.plugins) {
-            CHECK(plugin.id != "author-tools");
-        }
-        CHECK(game.value->project.plugins.size() == 2);
         CHECK(gameplay::loadMap(*game.value, game.value->project.startMap).ok());
     }
     core::unmountArchives();

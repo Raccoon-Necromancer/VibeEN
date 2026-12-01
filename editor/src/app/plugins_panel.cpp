@@ -3,8 +3,7 @@
 // уровень API, ошибки (манифест, совместимость, зависимости, порядок — «Исправить порядок»); справа —
 // описание, разрешения, зависимости, команды и форма параметров. «Новый плагин…» — папка из шаблона
 // редактора. Правки списка и параметров — в game.rccfrg, шагами истории. Плагины редактора (вид
-// "editor") — отдельной группой: их состояние, пункты и «Собрать» — editor_plugins_ui.cpp (M6f). Форма
-// команды плагина в событиях — по
+// "editor") — отдельной группой: запуск — в шаге M6f. Форма команды плагина в событиях — по
 // описанию аргументов в манифесте.
 
 #include "db_widgets.hpp"
@@ -15,7 +14,6 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/window_skin.hpp>
-#include <rccfrg/editor/plugin_build.hpp>
 #include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 
@@ -481,9 +479,6 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
     } else if (!entry.enabled) {
         hintText(tr("plugins.disabled"));
     }
-    if (def->kind == data::PluginKind::Editor) {
-        drawEditorPluginDetails(*def, entry); // состояние, пункты, «Собрать», «Перезапустить» (M6f)
-    }
     if (ImGui::Button(tr("plugins.openFolder"))) {
         const std::filesystem::path folder =
             std::filesystem::absolute(std::filesystem::path(m_project->paths().resolve("plugins/" + entry.id)));
@@ -510,7 +505,7 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         ImGui::BulletText("%s — %.*s%s", key.c_str(), static_cast<int>(info.description.size()), info.description.data(),
                           declared ? "" : tr("plugins.implicitPermission"));
     }
-    hintText(tr(def->kind == data::PluginKind::Editor ? "plugins.permissionsEditorHint" : "plugins.permissionsHint"));
+    hintText(tr("plugins.permissionsHint"));
 
     // Зависимости.
     if (!def->dependencies.empty()) {
@@ -583,7 +578,7 @@ void EditorApp::drawNewPluginModal() {
         m_newPlugin.open = false;
         m_newPlugin.focus = true;
     }
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 30.0f, 0.0f), ImGuiCond_Appearing);
     const std::string title = std::string(tr("plugins.newTitle")) + "###newPlugin";
     if (!ImGui::BeginPopupModal(title.c_str(), nullptr)) {
         return;
@@ -592,18 +587,10 @@ void EditorApp::drawNewPluginModal() {
         ImGui::SetKeyboardFocusHere();
         m_newPlugin.focus = false;
     }
-    // Вид: плагин игры (JavaScript) или плагин редактора (C++, WebAssembly — план M6f).
-    if (ImGui::RadioButton(tr("plugins.newGame"), !m_newPlugin.editorKind)) {
-        m_newPlugin.editorKind = false;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton(tr("plugins.newEditor"), m_newPlugin.editorKind)) {
-        m_newPlugin.editorKind = true;
-    }
     ImGui::InputText(tr("plugins.newId"), &m_newPlugin.id);
     ImGui::InputText(tr("plugins.newName"), &m_newPlugin.name);
     ImGui::InputText(tr("plugins.newAuthor"), &m_newPlugin.author);
-    hintText(tr(m_newPlugin.editorKind ? "plugins.newEditorHint" : "plugins.newHint"));
+    hintText(tr("plugins.newHint"));
     const std::string problem = newPluginIdProblem(m_newPlugin.id, m_pluginFolders);
     if (!problem.empty() && !m_newPlugin.id.empty()) {
         ImGui::TextColored(kErrorColor, "%s", problem.c_str());
@@ -630,12 +617,10 @@ void EditorApp::drawNewPluginModal() {
 bool EditorApp::createPlugin() {
     NewPluginDialog& dialog = m_newPlugin;
     const std::string name = dialog.name.empty() ? dialog.id : dialog.name;
-    const data::PluginKind kind = dialog.editorKind ? data::PluginKind::Editor : data::PluginKind::Game;
-    const std::filesystem::path templateDir =
-        std::filesystem::path(m_resourceDir) / (dialog.editorKind ? "editor-plugin-template" : "plugin-template");
+    const std::filesystem::path templateDir = std::filesystem::path(m_resourceDir) / "plugin-template";
     std::string error;
     const std::vector<NewPluginFile> files =
-        newPluginFiles(templateDir, templateDir / "rccfrg.d.ts", dialog.id, name, dialog.author, error, kind);
+        newPluginFiles(templateDir, templateDir / "rccfrg.d.ts", dialog.id, name, dialog.author, error);
     if (files.empty()) {
         dialog.error = error;
         return false;
@@ -658,21 +643,6 @@ bool EditorApp::createPlugin() {
     m_pluginSelected = dialog.id;
     m_pluginFoldersTime = -1.0;
     m_settings.pluginAuthor = dialog.author;
-    if (dialog.editorKind) {
-        // Плагин редактора создан в этом редакторе — его проекту можно доверять (решение 10 плана M6f);
-        // сразу собрать, если wasi-sdk есть (иначе — «Не собран» с подсказкой в панели).
-        RCCFRG_LOG_INFO("editor", "Новый плагин редактора «%s»: plugins/%s/ (plugin.json, src/main.cpp)", name.c_str(),
-                        dialog.id.c_str());
-        m_settings.editorPluginTrust[projectSettingsKey()] = true;
-        saveSettings(m_settingsDir, m_settings);
-        if (!m_editorPlugins || !m_editorPlugins->started()) {
-            setEditorPluginTrust(true);
-        }
-        if (findWasiSdk(m_settings.wasiSdk)) {
-            buildEditorPlugin(dialog.id);
-        }
-        return true;
-    }
     RCCFRG_LOG_INFO("editor", "Новый плагин «%s»: plugins/%s/ (plugin.json, main.js, rccfrg.d.ts, jsconfig.json)",
                     name.c_str(), dialog.id.c_str());
     return true;

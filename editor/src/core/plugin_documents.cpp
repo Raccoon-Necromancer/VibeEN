@@ -320,13 +320,10 @@ std::string newPluginIdProblem(std::string_view id, const std::vector<std::strin
 
 std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateDir, const std::filesystem::path& dtsPath,
                                           std::string_view id, std::string_view name, std::string_view author,
-                                          std::string& error, data::PluginKind kind) {
+                                          std::string& error) {
     std::vector<NewPluginFile> files;
     const std::string dir = "plugins/" + std::string(id) + "/";
-    const bool editor = kind == data::PluginKind::Editor;
-    const std::vector<const char*> names = editor ? std::vector<const char*>{"plugin.json", "src/main.cpp", ".gitignore"}
-                                                  : std::vector<const char*>{"plugin.json", "main.js", "jsconfig.json"};
-    for (const char* file : names) {
+    for (const char* file : {"plugin.json", "main.js", "jsconfig.json"}) {
         std::string text = readText(templateDir / file, error);
         if (!error.empty()) {
             return {};
@@ -334,7 +331,6 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
         replaceAll(text, "{{id}}", escaped(id));
         replaceAll(text, "{{name}}", escaped(name));
         replaceAll(text, "{{author}}", escaped(author));
-        replaceAll(text, "{{api}}", std::to_string(data::kPluginApiLevel));
         const std::string path = dir + file;
         if (std::string_view(file).ends_with(".json")) {
             // JSON — в том виде, в каком его записывает сохранение проекта.
@@ -348,9 +344,6 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
             text = data::writeJson(*document, data::jsonStyleForPath(path));
         }
         files.push_back({path, std::move(text)});
-    }
-    if (editor) {
-        return files;
     }
     std::string dts = readText(dtsPath, error);
     if (!error.empty()) {

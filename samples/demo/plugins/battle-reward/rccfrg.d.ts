@@ -5,8 +5,6 @@
 // Уровни API (docs/architecture/04-gameplay-scripting.md, «Уровни API плагинов»):
 //   1 — M2c–M6b: commands, events (frame, mapEnter), state, storage, log;
 //   2 — M6c: params, inventory, party, markup, события battleStart, battleEnd, damage, разрешения.
-//   3 — M6f: API 3 добавил плагины редактора на WebAssembly (editor/plugin-sdk); для плагинов игры
-//       API 3 — то же, что API 2.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 //

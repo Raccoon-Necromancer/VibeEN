@@ -10,7 +10,6 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/version.hpp>
-#include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
@@ -397,40 +396,8 @@ bool Builder::pack() {
         }
         return true;
     };
-    // Файл проекта — без плагинов редактора в списке (план M6f): их нет в архиве, и игре они не нужны.
-    {
-        const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(m_options.projectFile);
-        if (!bytes) {
-            m_error = "не удалось прочитать " + m_options.projectFile;
-            return false;
-        }
-        std::vector<std::uint8_t> project = *bytes;
-        std::string parseError;
-        if (std::optional<data::JsonDocument> document = data::parseJsonDocument(*bytes, parseError);
-            document && document->is_object() && document->contains("plugins") && (*document)["plugins"].is_array()) {
-            data::JsonDocument& list = (*document)["plugins"];
-            const std::size_t before = list.size();
-            data::JsonDocument kept = data::JsonDocument::array();
-            for (const data::JsonDocument& entry : list) {
-                const std::string id = entry.is_string()   ? entry.get<std::string>()
-                                       : entry.is_object() ? entry.value("id", std::string())
-                                                           : std::string();
-                const data::PluginDef* plugin = m_game.plugin(id);
-                if (plugin == nullptr || plugin->kind != data::PluginKind::Editor) {
-                    kept.push_back(entry);
-                }
-            }
-            if (kept.size() != before) {
-                list = std::move(kept);
-                const std::string text = data::writeJson(*document, data::jsonStyleForPath("game.rccfrg"));
-                project.assign(text.begin(), text.end());
-            }
-        }
-        m_archiveRawSize += project.size();
-        if (!writer.add("game.rccfrg", project)) {
-            m_error = writer.error();
-            return false;
-        }
+    if (!add("game.rccfrg", m_options.projectFile)) {
+        return false;
     }
     for (const std::string& file : m_files.files) {
         if (!add(file, m_root + file)) {
@@ -873,19 +840,9 @@ GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<game
     const std::string root = game.paths.root();
     const std::vector<std::string> all = core::listFiles(root.empty() ? "." : root);
     const std::set<std::string> existing(all.begin(), all.end());
-    // Плагины редактора (план M6f) в игру не идут — ни в «нужных файлах», ни во «всём проекте».
-    std::vector<std::string> editorPlugins;
-    for (const data::ProjectPlugin& entry : game.project.plugins) {
-        const data::PluginDef* plugin = game.plugin(entry.id);
-        if (plugin != nullptr && plugin->kind == data::PluginKind::Editor) {
-            editorPlugins.push_back("plugins/" + entry.id + "/");
-        }
-    }
     const auto skip = [&](const std::string& path) {
         return hiddenPath(path) || junkPath(path) || path == projectFileName ||
-               (!excludeDir.empty() && path.starts_with(excludeDir)) ||
-               std::any_of(editorPlugins.begin(), editorPlugins.end(),
-                           [&](const std::string& prefix) { return path.starts_with(prefix); });
+               (!excludeDir.empty() && path.starts_with(excludeDir));
     };
     std::set<std::string> referenced;
     for (const gameplay::AssetRef& ref : refs) {

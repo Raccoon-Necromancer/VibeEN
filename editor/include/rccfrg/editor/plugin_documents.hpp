@@ -78,15 +78,12 @@ struct NewPluginFile {
     std::string path;    // от корня проекта: "plugins/<id>/plugin.json"
     std::string content; // текст файла
 };
-// Файлы нового плагина из шаблона редактора templateDir с подстановкой {{id}}, {{name}}, {{author}} и
-// {{api}} (текущий уровень API). Плагин игры — plugin.json, main.js, jsconfig.json и описание API dtsPath
-// (rccfrg.d.ts); плагин редактора (M6f) — plugin.json, src/main.cpp, .gitignore (dtsPath не нужен: SDK —
-// рядом с редактором). JSON — в стабильном виде проекта (как при сохранении). Пусто и текст в error —
-// шаблон не читается.
+// Файлы нового плагина из шаблона редактора templateDir (plugin.json, main.js, jsconfig.json с
+// подстановкой {{id}}, {{name}}, {{author}}) и описания API dtsPath (rccfrg.d.ts). JSON — в стабильном
+// виде проекта (как при сохранении). Пусто и текст в error — шаблон не читается.
 [[nodiscard]] std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateDir,
                                                         const std::filesystem::path& dtsPath, std::string_view id,
                                                         std::string_view name, std::string_view author,
-                                                        std::string& error,
-                                                        data::PluginKind kind = data::PluginKind::Game);
+                                                        std::string& error);
 
 } // namespace rccfrg::editor

@@ -39,40 +39,7 @@ if(TARGET rccfrg_editor_core_tests)
     target_compile_definitions(rccfrg_editor_core_tests PRIVATE
         RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
         RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template"
-        RCCFRG_EDITOR_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/editor-plugin-template"
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts")
-endif()
-
-# Плагины редактора (план M6f, ADR-0005): среда WebAssembly (wasmtime), API плагинов, хост — отдельная
-# библиотека, чтобы wasmtime не попадал в консольный сборщик rccfrg-build.
-rccfrg_add_module(editor_plugins
-    LAYER 4
-    DEPENDS editor_core
-    SOURCES
-        src/plugins/editor_plugin_api.cpp
-        src/plugins/editor_plugin_host.cpp
-        src/plugins/plugin_build.cpp
-        src/plugins/wasm_runtime.cpp
-    PRIVATE_LIBS
-        rccfrg::wasmtime
-    TESTS
-        tests/editor_plugin_host_tests.cpp
-        tests/wasm_runtime_tests.cpp
-    TESTS_NO_SIGNALS)
-
-# wasmtime.dll (Windows) — рядом с программой и тестами.
-function(rccfrg_copy_wasmtime target)
-    if(WIN32)
-        add_custom_command(TARGET ${target} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:rccfrg_wasmtime> $<TARGET_FILE_DIR:${target}>
-            COMMENT "wasmtime.dll рядом с ${target}")
-    endif()
-endfunction()
-if(TARGET rccfrg_editor_plugins_tests)
-    rccfrg_copy_wasmtime(rccfrg_editor_plugins_tests)
-    target_compile_definitions(rccfrg_editor_plugins_tests PRIVATE
-        RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
-        RCCFRG_PLUGIN_SDK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-sdk")
 endif()
 
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
@@ -150,7 +117,6 @@ add_executable(rccfrg_editor
     src/app/database_fields.cpp
     src/app/database_panel.cpp
     src/app/editor_app.cpp
-    src/app/editor_plugins_ui.cpp
     src/app/event_panel.cpp
     src/app/imgui_backend.cpp
     src/app/key_focus.cpp
@@ -184,19 +150,17 @@ if(WIN32)
     target_sources(rccfrg_editor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/editor.rc)
 endif()
 target_link_libraries(rccfrg_editor PRIVATE
-    rccfrg::editor_core rccfrg::editor_plugins rccfrg::build rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
+    rccfrg::editor_core rccfrg::build rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
     rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 
 # Окно «Собрать игру…» запускает rccfrg-build из той же папки.
 add_dependencies(rccfrg_editor rccfrg_build_cli)
-rccfrg_copy_wasmtime(rccfrg_editor)
 
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
 # (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо), шаблон нового плагина
-# (plugin-template/ и описание API engine/script/rccfrg.d.ts; плагина редактора — editor-plugin-template/),
-# SDK плагинов редактора (plugin-sdk/ и nlohmann/json.hpp — план M6f), лицензии библиотек движка (licenses/) и
+# (plugin-template/ и описание API engine/script/rccfrg.d.ts), лицензии библиотек движка (licenses/) и
 # значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры других ОС и шаблон
 # APK (players/windows, players/linux, players/android) кладёт в пакет редактора CI.
 add_custom_command(TARGET rccfrg_editor POST_BUILD
@@ -207,15 +171,6 @@ add_custom_command(TARGET rccfrg_editor POST_BUILD
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template
     COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template/rccfrg.d.ts
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/editor-plugin-template
-        $<TARGET_FILE_DIR:rccfrg_editor>/editor/editor-plugin-template
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/plugin-sdk
-        $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-sdk
-    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-sdk/include/nlohmann
-    COMMAND ${CMAKE_COMMAND} -E copy
-        ${nlohmann_json_SOURCE_DIR}/single_include/nlohmann/json.hpp
-        ${nlohmann_json_SOURCE_DIR}/LICENSE.MIT
-        $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-sdk/include/nlohmann/
     COMMAND ${CMAKE_COMMAND} -E make_directory
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/fonts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/fonts
