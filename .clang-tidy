@@ -1,0 +1,40 @@
+# Проверки clang-tidy (решение 2 плана M7): ошибки и производительность, без стилистики.
+# Замечание исправляется, а если проверка ошиблась — подавляется в строке с причиной:
+#   // NOLINT(имя-проверки): почему здесь всё верно
+# Прогон по всему коду — run-clang-tidy -p build/<пресет> (так делает CI, задача «clang-tidy»).
+#
+# Выключены: easily-swappable-parameters (подсказка о стиле API, не ошибка),
+# narrowing-conversions (то же делают -Wconversion -Wsign-conversion), enum-size (экономия байтов
+# на перечислениях ничего не даёт), Padding (порядок полей подобран по смыслу),
+# DeprecatedOrUnsafeBufferHandling (требует memcpy_s и подобных функций Annex K).
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  performance-*,
+  -performance-enum-size,
+  clang-analyzer-*,
+  -clang-analyzer-optin.performance.Padding,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  misc-definitions-in-headers,
+  misc-misleading-bidirectional,
+  misc-misleading-identifier,
+  misc-new-delete-overloads,
+  misc-non-copyable-objects,
+  misc-redundant-expression,
+  misc-static-assert,
+  misc-throw-by-value-catch-by-reference,
+  misc-unconventional-assign-operator,
+  misc-uniqueptr-reset-release,
+  misc-unused-using-decls,
+  modernize-use-override,
+  readability-duplicate-include,
+  readability-inconsistent-declaration-parameter-name,
+  readability-misleading-indentation,
+  readability-redundant-smartptr-get,
+  readability-redundant-string-cstr,
+  readability-suspicious-call-argument
+WarningsAsErrors: '*'
+# Свои заголовки — в engine/, editor/, player/; сторонние (build/*/_deps) не проверяются.
+HeaderFilterRegex: '/(engine|editor|player)/'

@@ -29,6 +29,18 @@
       "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
     },
     {
+      "name": "linux-asan",
+      "displayName": "Linux · Debug с санитайзерами ASan + UBSan (Clang)",
+      "description": "Ошибки памяти, неопределённое поведение и утечки (LSan). -O1: при -O0 кадр стека QuickJS под ASan больше лимита стека формул.",
+      "inherits": "linux-clang-debug",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS": "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined",
+        "CMAKE_CXX_FLAGS": "-O1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
       "name": "windows-msvc",
       "displayName": "Windows · MSVC (Ninja Multi-Config)",
       "description": "Запускать из Developer PowerShell for VS 2022 или открыть папку в Visual Studio.",
@@ -54,6 +66,7 @@
     { "name": "linux-debug", "configurePreset": "linux-debug" },
     { "name": "linux-release", "configurePreset": "linux-release" },
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug" },
+    { "name": "linux-asan", "configurePreset": "linux-asan" },
     { "name": "windows-msvc-debug", "configurePreset": "windows-msvc", "configuration": "Debug" },
     { "name": "windows-msvc-release", "configurePreset": "windows-msvc", "configuration": "Release" },
     { "name": "android-arm64", "configurePreset": "android-arm64" }
@@ -62,6 +75,7 @@
     { "name": "linux-debug", "configurePreset": "linux-debug", "output": { "outputOnFailure": true } },
     { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug", "output": { "outputOnFailure": true } },
+    { "name": "linux-asan", "configurePreset": "linux-asan", "output": { "outputOnFailure": true } },
     {
       "name": "windows-msvc-debug",
       "configurePreset": "windows-msvc",
