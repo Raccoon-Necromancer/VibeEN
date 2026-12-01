@@ -24,7 +24,7 @@ declare module "rccfrg" {
          * Строка из обработчика показывается сообщением (можно ключ "str:…").
          * @since API 1
          */
-        register(id: string, handler: (args: Record<string, unknown>, context: CommandContext) => string | void): void;
+        register(id: string, handler: (args: Record<string, any>, context: CommandContext) => string | void): void;
     };
 
     export interface FrameInfo {

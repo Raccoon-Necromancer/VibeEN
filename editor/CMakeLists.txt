@@ -18,6 +18,7 @@ rccfrg_add_module(editor_core
         src/core/json_utils.cpp
         src/core/map_documents.cpp
         src/core/migrations.cpp
+        src/core/plugin_documents.cpp
         src/core/project.cpp
         src/core/references.cpp
         src/core/tile_ops.cpp
@@ -28,10 +29,14 @@ rccfrg_add_module(editor_core
         tests/database_editor_tests.cpp
         tests/editor_core_tests.cpp
         tests/event_editor_tests.cpp
-        tests/formula_check_tests.cpp)
+        tests/formula_check_tests.cpp
+        tests/plugin_editor_tests.cpp)
 
 if(TARGET rccfrg_editor_core_tests)
-    target_compile_definitions(rccfrg_editor_core_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+    target_compile_definitions(rccfrg_editor_core_tests PRIVATE
+        RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
+        RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template"
+        RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts")
 endif()
 
 add_executable(rccfrg_editor
@@ -83,11 +88,16 @@ target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
-# (Inter из демо-проекта) и шаблон нового проекта (template/ и графика демо).
+# (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо) и шаблон нового плагина
+# (plugin-template/ и описание API engine/script/rccfrg.d.ts).
 add_custom_command(TARGET rccfrg_editor POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:rccfrg_editor>/editor
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:rccfrg_editor>/editor/lang
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/template $<TARGET_FILE_DIR:rccfrg_editor>/editor/template
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/plugin-template
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template/rccfrg.d.ts
     COMMAND ${CMAKE_COMMAND} -E make_directory
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/fonts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/fonts

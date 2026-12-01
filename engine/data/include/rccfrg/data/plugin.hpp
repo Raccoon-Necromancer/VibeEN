@@ -36,6 +36,7 @@
 
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/project.hpp>
 
 #include <compare>
 #include <cstdint>
@@ -47,8 +48,6 @@
 #include <vector>
 
 namespace rccfrg::data {
-
-struct ProjectPlugin;
 
 // Уровень API плагинов: 1 — API M2c–M6b (команды, frame, mapEnter, state, storage, log);
 // 2 — M6c (манифест v2, params, разрешения, inventory, party, хуки боя, теги разметки).
