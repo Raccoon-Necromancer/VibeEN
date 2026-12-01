@@ -83,6 +83,9 @@ public:
     bool save(std::string& error);
     // Отметить изменёнными все файлы JSON проекта (проверка «загрузить → сохранить → те же файлы»).
     void markAllDirty();
+    // Забыть неизменённые в редакторе документы с путём от prefix ("plugins/"): следующее чтение — с
+    // диска. Манифесты плагинов правят во внешнем редакторе кода, пока открыт редактор игры (M6c).
+    void forgetClean(std::string_view prefix);
 
     // Дерево карт из data/maps/index.json (каким оно сейчас в редакторе).
     [[nodiscard]] data::MapIndex mapIndex();

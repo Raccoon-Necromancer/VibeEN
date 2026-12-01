@@ -40,7 +40,7 @@ MessagePreview::MessagePreview(render::Renderer& renderer, const gameplay::GameD
         }
     }
     const ui::WindowSkin* skin = m_skin ? &*m_skin : nullptr;
-    m_markup = ui::makeMarkupContext(m_game, m_state, skin);
+    m_markup = ui::makeMarkupContext(m_game, m_state, skin, &m_pluginTags);
     m_window = std::make_unique<ui::MessageWindow>(m_input, *m_text, skin, m_markup,
                                                    [this](std::string_view key) { return m_game.text(key); });
     m_window->setPreview(true);

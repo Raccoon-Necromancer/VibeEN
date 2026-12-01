@@ -141,6 +141,14 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
             }
         }
     }
+    if (!m_options.plugins.empty() && m_project) {
+        // Проверки CI: панель «Плагины», выбранный плагин.
+        m_showPlugins = true;
+        m_focusPlugins = 3;
+        if (m_options.plugins != "*") {
+            m_pluginSelected = m_options.plugins;
+        }
+    }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
         // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
@@ -268,6 +276,9 @@ void EditorApp::frame() {
         if (m_showStrings) {
             drawStringsPanel();
         }
+        if (m_showPlugins) {
+            drawPluginsPanel();
+        }
         if (m_showCheck) {
             drawCheckPanel();
         }
@@ -282,6 +293,7 @@ void EditorApp::frame() {
         drawPlaytestQuestion();
         drawReplaceTileWindow();
         drawMigrationModal();
+        drawNewPluginModal();
     } else {
         drawWelcome();
     }
@@ -397,6 +409,7 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.common"), nullptr, &m_showCommon);
         ImGui::MenuItem(tr("panel.database"), nullptr, &m_showDatabase);
         ImGui::MenuItem(tr("panel.strings"), nullptr, &m_showStrings);
+        ImGui::MenuItem(tr("panel.plugins"), nullptr, &m_showPlugins);
         ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
         ImGui::Separator();
@@ -467,6 +480,7 @@ void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
     ImGui::DockBuilderDockWindow("###map", center);
     ImGui::DockBuilderDockWindow("###database", center);
     ImGui::DockBuilderDockWindow("###strings", center);
+    ImGui::DockBuilderDockWindow("###plugins", center);
     ImGui::DockBuilderDockWindow("###welcome", center);
     ImGui::DockBuilderFinish(dockspace);
 }

@@ -21,6 +21,7 @@
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
+#include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -55,6 +56,7 @@ struct EditorOptions {
     std::string screenshot;  // снимок окна последнего кадра
     int event = 0;           // открыть событие текущей карты в панели «Событие»
     std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
+    std::string plugins;     // открыть панель «Плагины» ("*") и выбрать плагин (ID)
     bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
     bool migrate = false;    // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
     long frames = 0;         // закрыться после N кадров
@@ -101,7 +103,7 @@ struct CommandForm {
 };
 
 // Записи базы данных в списках выбора.
-enum class Record { Actor, Item, Weapon, Armor, Accessory, Troop, State, CommonEvent };
+enum class Record { Actor, Item, Weapon, Armor, Accessory, Troop, State, CommonEvent, Skill, Enemy };
 // Записи вещей вида kind: предметы, оружие, экипировка, аксессуары.
 [[nodiscard]] constexpr Record itemRecord(data::ItemKind kind) noexcept {
     switch (kind) {
@@ -265,6 +267,20 @@ private:
     // через m_project->setText — файл строк добавляется в шаг сам.
     template <typename Change>
     bool editDocument(const std::string& path, const std::string& label, Change&& change);
+    // --- плагины (plugins_panel.cpp, план M6c)
+    void drawPluginsPanel();
+    void drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t index, const data::PluginListProblem& problem);
+    // Параметр или аргумент команды плагина: true — значение изменилось.
+    bool drawPluginField(const data::PluginField& field, JsonDocument& value);
+    void drawPluginCommandForm(const data::PluginDef& plugin, const data::PluginCommandDef& command);
+    void drawNewPluginModal();
+    bool createPlugin();
+    void writePlugins(const std::vector<PluginEntry>& entries, const std::string& label);
+    // Манифест плагина папки plugins/<id>/ — с диска, заново при изменении файла (nullptr — нет или
+    // ошибка, текст — в error).
+    const data::PluginDef* pluginManifest(const std::string& id, std::string* error = nullptr);
+    // Команда события "plugin", описанная в манифесте плагина проекта; {nullptr, nullptr} — нет.
+    [[nodiscard]] std::pair<const data::PluginDef*, const data::PluginCommandDef*> pluginCommandOf(const JsonDocument& command);
     // --- фокус клавиатуры у кадра (key_focus.cpp, решение 8 плана M6c)
     // Сразу после InvisibleButton кадра: щелчок по нему даёт фокус, Esc, щелчок вне, ввод текста —
     // забирают. Пока фокус у кадра, стрелки, Tab и Esc принадлежат ему. true — фокус у кадра.
@@ -624,6 +640,27 @@ private:
     std::string m_formulaLive;
     std::map<std::string, std::pair<std::uint64_t, std::optional<Fighter>>> m_fighterCache; // по checkCount()
     EnemySituation m_enemySituation;
+    // Плагины (M6c).
+    bool m_showPlugins = true;
+    int m_focusPlugins = 0;
+    struct PluginManifestCache {
+        bool loaded = false;
+        long long stamp = -1; // время изменения файла
+        std::shared_ptr<const data::PluginDef> def;
+        std::string error;
+    };
+    std::map<std::string, PluginManifestCache, std::less<>> m_pluginManifests;
+    std::vector<std::string> m_pluginFolders;
+    double m_pluginFoldersTime = -1.0;
+    std::string m_pluginSelected;
+    struct NewPluginDialog {
+        bool open = false;
+        bool focus = false;
+        std::string id;
+        std::string name;
+        std::string author;
+        std::string error;
+    } m_newPlugin;
     // Фокус клавиатуры у кадра (решение 8 плана M6c, key_focus.cpp).
     struct KeyFrameFocus {
         ImGuiID id = 0;     // кадр с фокусом; 0 — ни у кого

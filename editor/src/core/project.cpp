@@ -242,6 +242,16 @@ std::vector<std::string> EditorProject::jsonFiles() {
     return {files.begin(), files.end()};
 }
 
+void EditorProject::forgetClean(std::string_view prefix) {
+    for (auto it = m_files.begin(); it != m_files.end();) {
+        if (!it->second.dirty && it->first.starts_with(prefix)) {
+            it = m_files.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 void EditorProject::markAllDirty() {
     for (const std::string& path : jsonFiles()) {
         if (edit(path) == nullptr) {

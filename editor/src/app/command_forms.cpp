@@ -143,6 +143,16 @@ std::string EditorApp::recordName(Record kind, int id) {
             name = state->name;
         }
         break;
+    case Record::Skill:
+        if (const data::SkillDef* skill = db.skill(id)) {
+            name = skill->name;
+        }
+        break;
+    case Record::Enemy:
+        if (const data::EnemyDef* enemy = db.enemy(id)) {
+            name = enemy->name;
+        }
+        break;
     case Record::CommonEvent: {
         // Общие события — как они сейчас в редакторе (могли появиться после открытия проекта).
         const std::string path = commonEventPath(id);
@@ -187,6 +197,16 @@ bool EditorApp::recordCombo(const char* label, Record kind, int& id) {
         break;
     case Record::State:
         for (const data::StateDef& record : db.states) {
+            ids.push_back(record.id);
+        }
+        break;
+    case Record::Skill:
+        for (const data::SkillDef& record : db.skills) {
+            ids.push_back(record.id);
+        }
+        break;
+    case Record::Enemy:
+        for (const data::EnemyDef& record : db.enemies) {
             ids.push_back(record.id);
         }
         break;

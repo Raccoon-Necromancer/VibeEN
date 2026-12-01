@@ -9,12 +9,13 @@
 namespace rccfrg::editor {
 
 struct EditorSettings {
-    static constexpr int kLayoutVersion = 3; // раскладка по умолчанию; новая версия — раскладка заново
+    static constexpr int kLayoutVersion = 4; // раскладка по умолчанию; новая версия — раскладка заново (4 — «Плагины», M6c)
     static constexpr std::size_t kMaxRecent = 10;
 
     std::string language = "ru";
     std::vector<std::string> recentProjects; // свежие — первыми
     int layoutVersion = 0;
+    std::string pluginAuthor; // автор нового плагина — последний введённый («Новый плагин…», M6c)
 
     void addRecent(const std::string& projectFile);
     void removeRecent(const std::string& projectFile);

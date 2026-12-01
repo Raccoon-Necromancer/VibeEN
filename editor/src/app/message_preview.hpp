@@ -42,6 +42,20 @@ public:
     [[nodiscard]] std::vector<std::string> markupWarnings(const std::string& text) const;
 
 private:
+    // Плагины в редакторе не запущены: тег {p:имя} показывается заглушкой «‹имя›» без предупреждения.
+    struct PluginTags final : gameplay::PluginHost {
+        std::optional<std::string> runCommand(const std::string&, const std::string&,
+                                              const gameplay::PluginCallContext&) override {
+            return std::nullopt;
+        }
+        void runScript(const std::string&, const gameplay::PluginCallContext&) override {}
+        void onFrame(const gameplay::FrameInfo&) override {}
+        void onMapEnter(const std::string&) override {}
+        std::optional<std::string> markupTag(std::string_view name, std::string_view) override {
+            return "‹" + std::string(name) + "›";
+        }
+    };
+
     static void callback(const ImDrawList* list, const ImDrawCmd* cmd);
     void render(const ImDrawCmd& cmd);
 
@@ -51,6 +65,7 @@ private:
     std::unique_ptr<render::TextRenderer> m_text;
     std::optional<ui::WindowSkin> m_skin;
     gameplay::GameState m_state;
+    PluginTags m_pluginTags;
     gameplay::MessageModel m_model;
     ui::MarkupContext m_markup;
     std::unique_ptr<ui::MessageWindow> m_window;

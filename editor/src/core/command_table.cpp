@@ -2,6 +2,8 @@
 
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/plugin.hpp>
+#include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 
 #include <algorithm>
@@ -648,6 +650,58 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     const std::string id = stringOr(command, "cmd");
     const CommandDesc* desc = findCommand(id);
     const std::string name = desc != nullptr ? term(context, "cmd." + id) : id;
+    // Команда плагина, описанная в манифесте (M6c): «Болтовня: Фраза · Тема: пруд».
+    if (id == "plugin" && context.game != nullptr) {
+        const std::string commandId = stringOr(command, "id");
+        const data::PluginDef* plugin = context.game->plugin(data::pluginOfCommand(commandId));
+        if (const data::PluginCommandDef* def = plugin != nullptr ? plugin->command(commandId) : nullptr) {
+            const PluginValueName names = [&context](const data::PluginField& field, const JsonDocument& value) {
+                const int number = value.is_number_integer() ? value.get<int>() : 0;
+                const data::Database& db = context.game->database;
+                switch (field.type) {
+                case data::PluginValueType::Switch:
+                    return switchLabel(value, context);
+                case data::PluginValueType::Variable:
+                    return variableLabel(value, context);
+                case data::PluginValueType::Text:
+                case data::PluginValueType::StringKey:
+                    return value.is_string() ? firstLine(text(context, value.get<std::string>())) : std::string();
+                case data::PluginValueType::Record:
+                    switch (field.record) {
+                    case data::PluginRecord::Actor:
+                        return recordLabel(K::Actor, number, context);
+                    case data::PluginRecord::Troop:
+                        return recordLabel(K::Troop, number, context);
+                    case data::PluginRecord::State:
+                        return recordLabel(K::State, number, context);
+                    case data::PluginRecord::CommonEvent:
+                        return recordLabel(K::CommonEvent, number, context);
+                    case data::PluginRecord::Item:
+                        return itemLabel(data::ItemKind::Item, number, context);
+                    case data::PluginRecord::Weapon:
+                        return itemLabel(data::ItemKind::Weapon, number, context);
+                    case data::PluginRecord::Armor:
+                        return itemLabel(data::ItemKind::Armor, number, context);
+                    case data::PluginRecord::Accessory:
+                        return itemLabel(data::ItemKind::Accessory, number, context);
+                    case data::PluginRecord::Skill: {
+                        const data::SkillDef* skill = db.skill(number);
+                        return "#" + std::to_string(number) + (skill != nullptr ? " " + text(context, skill->name) : "");
+                    }
+                    case data::PluginRecord::Enemy: {
+                        const data::EnemyDef* enemy = db.enemy(number);
+                        return "#" + std::to_string(number) + (enemy != nullptr ? " " + text(context, enemy->name) : "");
+                    }
+                    }
+                    break;
+                default:
+                    break;
+                }
+                return "#" + std::to_string(number);
+            };
+            return pluginCommandSummary(*plugin, *def, command.value("args", JsonDocument()), names);
+        }
+    }
     std::string details;
     if (id == "text") {
         const std::string speaker = stringOr(command, "speaker");

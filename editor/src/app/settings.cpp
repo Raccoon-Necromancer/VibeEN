@@ -38,6 +38,9 @@ EditorSettings loadSettings(const std::string& dir) {
     if (const auto it = document->find("layoutVersion"); it != document->end() && it->is_number_integer()) {
         settings.layoutVersion = it->get<int>();
     }
+    if (const auto it = document->find("pluginAuthor"); it != document->end() && it->is_string()) {
+        settings.pluginAuthor = it->get<std::string>();
+    }
     if (const auto it = document->find("recentProjects"); it != document->end() && it->is_array()) {
         for (const data::JsonDocument& item : *it) {
             if (item.is_string()) {
@@ -55,6 +58,9 @@ bool saveSettings(const std::string& dir, const EditorSettings& settings) {
     document["language"] = settings.language;
     document["layoutVersion"] = settings.layoutVersion;
     document["recentProjects"] = settings.recentProjects;
+    if (!settings.pluginAuthor.empty()) {
+        document["pluginAuthor"] = settings.pluginAuthor;
+    }
     const std::string text = data::writeJson(document, data::JsonStyle::Expanded);
     return core::createDirectories(dir) &&
            core::writeFileAtomic(dir + "settings.json",

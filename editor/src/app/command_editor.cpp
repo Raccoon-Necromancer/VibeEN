@@ -512,9 +512,56 @@ void EditorApp::drawPalette() {
             }
         }
     }
+    // Команды включённых плагинов — из их манифестов (решение 4 плана M6c); бой их пропускает.
+    const PluginCommandItem* chosenPlugin = nullptr;
+    const PluginCommandItem* firstPlugin = nullptr;
+    const gameplay::GameData& game = m_project->game();
+    const std::vector<PluginCommandItem> pluginItems =
+        m_paletteBattle ? std::vector<PluginCommandItem>{}
+                        : pluginPalette(game.project.plugins, [&game](std::string_view id) { return game.plugin(id); });
+    bool pluginHeader = false;
+    for (const PluginCommandItem& item : pluginItems) {
+        const std::string name = item.command->label + " (" + item.plugin->name + ")";
+        std::string haystack = name + " " + item.command->id;
+        std::transform(haystack.begin(), haystack.end(), haystack.begin(), [](char c) {
+            return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        });
+        if (!needle.empty() && haystack.find(needle) == std::string::npos) {
+            continue;
+        }
+        if (!pluginHeader) {
+            ImGui::SeparatorText(tr("cmdgroup.plugins"));
+            pluginHeader = true;
+        }
+        if (firstMatch.empty() && firstPlugin == nullptr) {
+            firstPlugin = &item;
+        }
+        ImGui::PushID(item.command->id.c_str());
+        if (ImGui::Selectable(name.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
+            chosenPlugin = &item;
+        }
+        ImGui::PopID();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", (item.command->description.empty() ? item.command->id
+                                                                         : item.command->description + "\n" + item.command->id)
+                                        .c_str());
+        }
+    }
     ImGui::EndChild();
     if (enter && !firstMatch.empty()) {
         chosen = firstMatch;
+    } else if (enter && firstPlugin != nullptr) {
+        chosenPlugin = firstPlugin;
+    }
+    if (chosenPlugin != nullptr) {
+        m_paletteOpen = false;
+        ImGui::CloseCurrentPopup();
+        JsonDocument command = newPluginCommand(*chosenPlugin->command);
+        if (!chosenPlugin->command->args.empty()) {
+            openCommandForm(m_palettePath, m_form.list, m_form.index, std::move(command), true);
+        } else {
+            insertCommand(m_palettePath, m_form.list, m_form.index, std::move(command));
+        }
     }
     if (!chosen.empty()) {
         m_paletteOpen = false;
@@ -587,7 +634,12 @@ void EditorApp::drawCommandForm() {
     const std::string id = stringOr(m_form.command, "cmd");
     const std::string nameKey = "cmd." + id;
     const CommandDesc* desc = findCommand(id);
-    const std::string title = std::string(desc != nullptr ? tr(nameKey.c_str()) : tr("form.json")) + "###commandForm";
+    // Команда плагина, описанная в манифесте, — своя форма по аргументам (решение 4 плана M6c).
+    const auto [plugin, pluginCommand] = pluginCommandOf(m_form.command);
+    const std::string title = (pluginCommand != nullptr ? plugin->name + ": " + pluginCommand->label
+                               : desc != nullptr      ? std::string(tr(nameKey.c_str()))
+                                                      : std::string(tr("form.json"))) +
+                              "###commandForm";
     ImGui::OpenPopup("###commandForm");
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 26.0f, 0.0f),
@@ -595,7 +647,9 @@ void EditorApp::drawCommandForm() {
     if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_None)) {
         return;
     }
-    if (desc != nullptr) {
+    if (pluginCommand != nullptr) {
+        drawPluginCommandForm(*plugin, *pluginCommand);
+    } else if (desc != nullptr) {
         const std::string hintKey = "cmdhint." + id;
         ImGui::TextDisabled("%s", tr(hintKey.c_str()));
         ImGui::Spacing();

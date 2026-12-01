@@ -7,6 +7,7 @@
 //   --map ID            открыть карту
 //   --event ID          открыть событие текущей карты в панели «Событие» (снимки проверок)
 //   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets…) и запись ID
+//   --plugins [ID]      открыть панель «Плагины» (и выбрать плагин ID)
 //   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
 //                       ошибок нет, 1 — есть (окно не создаётся)
 //   --size WxH          размер окна (по умолчанию 1600x900)
@@ -74,6 +75,8 @@ int main(int argc, char** argv) {
             options.event = std::atoi(argv[++i]);
         } else if (arg == "--database" && hasValue) {
             options.database = argv[++i];
+        } else if (arg == "--plugins") {
+            options.plugins = hasValue && argv[i + 1][0] != '-' ? argv[++i] : "*";
         } else if (arg == "--check") {
             options.check = true;
         } else if (arg == "--migrate") {

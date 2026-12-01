@@ -62,6 +62,7 @@ add_executable(rccfrg_editor
     src/app/migration.cpp
     src/app/panels.cpp
     src/app/playtest.cpp
+    src/app/plugins_panel.cpp
     src/app/settings.cpp
     src/app/strings_panel.cpp
     src/app/terms.cpp
