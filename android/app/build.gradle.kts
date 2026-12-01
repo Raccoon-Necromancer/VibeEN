@@ -38,18 +38,28 @@ android {
         }
     }
 
-    sourceSets {
-        getByName("main") {
-            // Демо-проект M1 (game.rccfrg, data/, assets/) лежит в корне ресурсов APK.
-            assets.srcDirs("../../samples/demo")
-        }
-    }
-
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
             // Временно: подпись отладочным ключом, пока не настроен ключ выпуска.
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // Шаблон APK для сборщика игры (решение 5 плана M6d): release без демо и без подписи. Сборщик
+        // (rccfrg-build, окно «Собрать игру…») кладёт в него архив игры assets/game.rccpak, меняет в манифесте
+        // ID пакета, название и версию, кладёт значки игры, выравнивает и подписывает.
+        create("template") {
+            initWith(getByName("release"))
+            signingConfig = null
+        }
+    }
+
+    sourceSets {
+        // Демо-проект (game.rccfrg, data/, assets/) — в корне ресурсов APK плеера; в шаблоне его нет.
+        getByName("debug") {
+            assets.srcDirs("../../samples/demo")
+        }
+        getByName("release") {
+            assets.srcDirs("../../samples/demo")
         }
     }
 

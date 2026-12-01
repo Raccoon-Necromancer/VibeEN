@@ -140,6 +140,63 @@ jobs:
           cat check-broken.log
           grep -q "data/database/enemies.json: поле «enemies\[0\].drops\[0\].item»: предмета 1 нет" check-broken.log
           grep -q "data/maps/meadow.json: поле «events\[" check-broken.log
+      - name: Проверка ссылок на файлы ресурсов (M6d)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо: враг ссылается на файл, которого нет, лист героя — в другом регистре букв.
+          rm -rf demo-assets && cp -r samples/demo demo-assets
+          mv demo-assets/assets/characters/hero.png demo-assets/assets/characters/Hero.png
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path("demo-assets/data/database/enemies.json")
+          enemies = json.loads(path.read_text(encoding="utf-8"))
+          enemies["enemies"][0]["image"] = "assets/enemies/nope.png"
+          path.write_text(json.dumps(enemies, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          if build/${{ matrix.preset }}/player/rccfrg-editor --project demo-assets --check > check-assets.log 2>&1; then
+            cat check-assets.log
+            echo "::error::--check не нашёл сломанные ссылки на файлы"
+            exit 1
+          fi
+          cat check-assets.log
+          grep -q "data/database/enemies.json: поле «enemies\[0\].image»: файла assets/enemies/nope.png нет" check-assets.log
+          grep -q "game.rccfrg: поле «player.sheet»: файла assets/characters/hero.png нет, есть assets/characters/Hero.png" check-assets.log
+          # Сборщик с такими ошибками игру не собирает.
+          if build/${{ matrix.preset }}/player/rccfrg-build --project demo-assets --platform linux --out demo-assets-build \
+              > build-broken.log 2>&1; then
+            cat build-broken.log
+            echo "::error::rccfrg-build собрал проект с ошибками"
+            exit 1
+          fi
+          grep -q "сборка не начата" build-broken.log
+      - name: Сборка демо rccfrg-build под Linux, игра из архива (M6d, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf demo-build
+          build/${{ matrix.preset }}/player/rccfrg-build --project samples/demo --platform linux --out demo-build 2>&1 \
+            | tee build-game.log
+          grep -q "^Готово:" build-game.log
+          test -x demo-build/meadow-demo-linux/meadow-demo
+          test -f demo-build/meadow-demo-linux/game.rccpak
+          test -f demo-build/meadow-demo-linux/licenses/engine/FreeType-FTL.txt
+          test -f demo-build/meadow-demo-linux/licenses/assets/fonts/OFL.txt
+          test -f demo-build/meadow-demo-linux/icons/hicolor/256x256/apps/dev.raccoonforge.game.meadow_demo.png
+          grep -q "Неиспользуемые файлы" demo-build/build-report.md
+          # Собранная игра — сценарий «Диалог с выбором»: файлы игры — из архива рядом с программой.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,down@660"
+          (cd demo-build/meadow-demo-linux && xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ./meadow-demo --validation --size 1920x1080 --new-game --save-dir ../../saves-built --press "$PRESS" \
+            --steps 680 --screenshot ../../built-game-${{ matrix.preset }}.png) 2>&1 | tee built-game.log
+          grep -q "Снимок кадра сохранён" built-game.log
+          grep -q "(архив)" built-game.log
+          if grep -q "\[vulkan\]" built-game.log || grep -E "^(WARNING|ERROR): \[(ui|event|player|core|game|plugin)\]" built-game.log; then
+            echo "::error::Ошибки в собранной игре"
+            exit 1
+          fi
       - name: Редактор — загрузить → сохранить → те же файлы
         shell: bash
         run: |
@@ -586,23 +643,27 @@ jobs:
             echo "::error::Предупреждения в сценарии «Сохранение и загрузка»"
             exit 1
           fi
-      - name: Сборка Release для артефакта (редактор и плеер)
+      - name: Сборка Release для артефакта (редактор, плеер, сборщик)
         if: matrix.preset == 'linux-debug'
         run: |
           cmake --preset linux-release -DRCCFRG_BUILD_TESTS=OFF
           cmake --build --preset linux-release --target rccfrg_player rccfrg_editor
           mkdir -p rccfrg-linux
           cp -r build/linux-release/player/rccfrg-player build/linux-release/player/rccfrg-editor \
-            build/linux-release/player/assets build/linux-release/player/editor rccfrg-linux/
+            build/linux-release/player/rccfrg-build build/linux-release/player/assets build/linux-release/player/editor \
+            rccfrg-linux/
           # Значки 16…512, ярлыки .desktop и install.sh — редактор и плеер в меню приложений (M6a).
           cp -r packaging/linux/icons packaging/linux/rccfrg-editor.desktop packaging/linux/rccfrg-player.desktop \
             packaging/linux/install.sh rccfrg-linux/
-          tar -czf rccfrg-linux.tar.gz rccfrg-linux
+          # tar сохраняет права «исполняемый»; пакет rccfrg-linux (с плеером Windows и шаблоном APK) собирает
+          # задача «Пакеты».
+          tar -cf linux-release.tar rccfrg-linux
       - uses: actions/upload-artifact@v4
         if: matrix.preset == 'linux-debug'
         with:
-          name: rccfrg-linux
-          path: rccfrg-linux.tar.gz
+          name: linux-release
+          path: linux-release.tar
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -616,6 +677,12 @@ jobs:
             editor-db.log
             check.log
             check-broken.log
+            check-assets.log
+            build-broken.log
+            build-game.log
+            built-game.log
+            built-game-${{ matrix.preset }}.png
+            demo-build/build-report.md
             resave.log
             new-project.log
             new-game.log
@@ -675,14 +742,43 @@ jobs:
         run: ctest --preset windows-msvc-debug
       - name: Build (Release)
         run: cmake --build --preset windows-msvc-release
+      - name: Сборка демо rccfrg-build под Windows (M6d)
+        shell: pwsh
+        run: |
+          build/windows-msvc/player/Release/rccfrg-build.exe --project samples/demo --platform windows --out demo-build
+          if ($LASTEXITCODE -ne 0) { Write-Error "rccfrg-build не собрал демо"; exit 1 }
+          $exe = "demo-build/meadow-demo-windows/meadow-demo.exe"
+          $info = (Get-Item $exe).VersionInfo
+          Write-Host "FileDescription: $($info.FileDescription); FileVersion: $($info.FileVersion); ProductName: $($info.ProductName)"
+          if ($info.FileDescription -ne "Енот на лугу" -or $info.FileVersion -ne "1.0.0.0") {
+            Write-Error "В собранном .exe нет названия и версии игры (VERSIONINFO)"
+            exit 1
+          }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe).Path)
+          if ($null -eq $icon) { Write-Error "У собранного .exe нет значка"; exit 1 }
+          $bitmap = $icon.ToBitmap()
+          $center = $bitmap.GetPixel([int]($bitmap.Width / 2), [int]($bitmap.Height / 2))
+          Write-Host "Значок .exe: $($bitmap.Width)x$($bitmap.Height), середина — $center"
+          foreach ($file in "game.rccpak", "licenses/LICENSES.md", "licenses/engine/README.md") {
+            if (-not (Test-Path "demo-build/meadow-demo-windows/$file")) { Write-Error "Нет $file"; exit 1 }
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: rccfrg-windows
+          name: windows-release
+          retention-days: 3
           path: |
             build/windows-msvc/player/Release/rccfrg-player.exe
             build/windows-msvc/player/Release/rccfrg-editor.exe
+            build/windows-msvc/player/Release/rccfrg-build.exe
             build/windows-msvc/player/Release/assets/
             build/windows-msvc/player/Release/editor/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meadow-demo-windows
+          path: |
+            demo-build/meadow-demo-windows/
+            demo-build/build-report.md
 
   android:
     name: Android · APK
@@ -710,6 +806,120 @@ jobs:
         with:
           name: rccfrg-player-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  android-template:
+    name: Android · шаблон APK для сборщика игры
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build template APK
+        working-directory: android
+        run: |
+          NDK_VERSION="$(basename "$ANDROID_NDK_LATEST_HOME")"
+          CMAKE_BIN="$(command -v cmake)"
+          CMAKE_VERSION="$(cmake --version | head -1 | awk '{print $3}')"
+          echo "cmake.dir=$(dirname "$(dirname "$CMAKE_BIN")")" > local.properties
+          ./gradlew --no-daemon assembleTemplate \
+            -Prccfrg.ndkVersion="$NDK_VERSION" -Prccfrg.cmakeVersion="$CMAKE_VERSION"
+          cp app/build/outputs/apk/template/app-template-unsigned.apk ../player-template.apk
+          unzip -l ../player-template.apk | grep -E "AndroidManifest|lib/|assets/" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-template
+          path: player-template.apk
+          retention-days: 3
+
+  package:
+    name: Пакеты — редактор с плеерами всех платформ, демо для Android
+    needs: [linux, windows, android-template]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-release
+          path: dl
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dl/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-template
+          path: dl
+      - name: Пакеты редактора — плееры всех платформ и шаблон APK (решение 4 (б) плана M6d)
+        run: |
+          tar -xf dl/linux-release.tar
+          mkdir -p rccfrg-linux/editor/players/windows rccfrg-linux/editor/players/android
+          cp dl/windows/rccfrg-player.exe rccfrg-linux/editor/players/windows/
+          cp dl/player-template.apk rccfrg-linux/editor/players/android/
+          tar -czf rccfrg-linux.tar.gz rccfrg-linux
+          mkdir -p rccfrg-windows
+          cp -r dl/windows/. rccfrg-windows/
+          mkdir -p rccfrg-windows/editor/players/linux rccfrg-windows/editor/players/android
+          cp rccfrg-linux/rccfrg-player rccfrg-windows/editor/players/linux/
+          cp dl/player-template.apk rccfrg-windows/editor/players/android/
+      - name: Демо для Android и Windows — сборщиком Linux
+        shell: bash
+        run: |
+          set -o pipefail
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          rccfrg-linux/rccfrg-build --project samples/demo --platform android --platform windows --out demo-build 2>&1 \
+            | tee build-android.log
+          grep -q "^Готово:" build-android.log
+          APK=demo-build/meadow-demo-1.0.0.apk
+          "$BT/aapt2" dump badging "$APK" | tee badging.txt
+          grep -q "package: name='dev.raccoonforge.game.meadow_demo' versionCode='1' versionName='1.0.0'" badging.txt
+          grep -q "application-label:'Енот на лугу'" badging.txt
+          if grep -q "x86_64" badging.txt; then
+            echo "::error::В APK библиотеки x86_64, а флажка не было"
+            exit 1
+          fi
+          "$BT/zipalign" -c -P 16 -v 4 "$APK" > zipalign.txt || { tail -20 zipalign.txt; echo "::error::APK не выровнен"; exit 1; }
+          "$BT/apksigner" verify --print-certs "$APK"
+          unzip -l "$APK" | grep -E "assets/game.rccpak|ic_launcher"
+          python3 -m pip install --quiet pefile
+          python3 - <<'PY'
+          import pefile
+          pe = pefile.PE("demo-build/meadow-demo-windows/meadow-demo.exe")
+          assert pe.OPTIONAL_HEADER.CheckSum == pe.generate_checksum(), "контрольная сумма PE"
+          strings = {}
+          for info in pe.FileInfo[0]:
+              if info.Key == b"StringFileInfo":
+                  for table in info.StringTable:
+                      strings.update({k.decode(): v.decode() for k, v in table.entries.items()})
+          print(strings)
+          assert strings["FileDescription"] == "Енот на лугу", strings
+          groups = [e for e in pe.DIRECTORY_ENTRY_RESOURCE.entries if e.id == 14]
+          assert groups, "нет значка"
+          print("Windows .exe, собранный на Linux: версия и значок на месте")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rccfrg-windows
+          path: rccfrg-windows/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rccfrg-linux
+          path: rccfrg-linux.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meadow-demo-android
+          path: |
+            demo-build/meadow-demo-1.0.0.apk
+            demo-build/build-report.md
+            badging.txt
 
   android-emulator:
     name: Android · запуск в эмуляторе (эксперимент)
