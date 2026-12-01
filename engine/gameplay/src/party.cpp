@@ -212,6 +212,7 @@ int Party::reconcile() {
             if (m_db.state(state.id) != nullptr) {
                 return false;
             }
+            // NOLINTNEXTLINE(clang-analyzer-core.NullDereference): ложное срабатывание анализатора в лямбде erase_if
             RCCFRG_LOG_WARN("party", "Перезагрузка: у персонажа %d состояния %d больше нет — снято", id, state.id);
             return true;
         });

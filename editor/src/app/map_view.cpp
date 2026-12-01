@@ -123,6 +123,10 @@ void EditorApp::reloadMap() {
             m_map.revision = session.revision;
             m_map.tilesetRevision = session.tilesetRevision;
             m_map.dataCheck = session.dataCheck;
+            // Слой — в пределах показанной карты (правка, сломавшая карту, могла добавить слой).
+            if (m_layer >= 0) {
+                m_layer = std::min(m_layer, static_cast<int>(m_map.def->layers.size()) - 1);
+            }
             return;
         }
         session.error = std::move(parsed.error);
@@ -192,7 +196,13 @@ std::vector<int> EditorApp::layerCells() const {
 }
 
 template <typename Op> void EditorApp::paint(Op&& op) {
-    if (!m_map.def || !m_stroke.active()) {
+    // Размер карты меняют поля «Свойств карты», когда теряют фокус, — тем же щелчком, что рисует по
+    // карте: разбор карты тогда старше документа. Рисовать старым разбором нельзя — он записал бы слой
+    // старого размера (или читал регионы за концом); сначала — разбор заново.
+    if (m_map.def && m_project->revision(m_map.path) != m_map.revision) {
+        syncMap();
+    }
+    if (!m_map.def || !m_stroke.active() || !m_map.error.empty()) {
         return;
     }
     data::MapDef& def = *m_map.def;

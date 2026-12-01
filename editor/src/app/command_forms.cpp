@@ -1316,7 +1316,7 @@ void EditorApp::drawRouteForm() {
     if (!m_routeForm.open) {
         return;
     }
-    ImGui::OpenPopup("###routeForm");
+    ImGui::OpenPopup("###routeForm", ImGuiPopupFlags_NoOpenOverExistingPopup); // см. drawPalette
     const std::string title = std::string(tr("route.title")) + "###routeForm";
     if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         return;

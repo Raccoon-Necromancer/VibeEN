@@ -361,6 +361,9 @@ void EditorApp::frame() {
     } else {
         drawWelcome();
     }
+    // Процесс сборки читается каждый кадр — и без открытого проекта: иначе его вывод не забирался бы,
+    // и сборщик мог встать на полном канале.
+    m_buildRunner.poll();
     if (m_showConsole) {
         m_console.draw(windowTitle("panel.console", "console").c_str(), &m_showConsole);
     }
@@ -927,6 +930,27 @@ void EditorApp::closeProject() {
     m_stringUses.clear();
     m_stringUsesRevision = 0;
     m_preview.reset();
+    // Состояние панелей — от закрытого проекта: «Ресурсы» хранят его файлы и текст LICENSES.md (запись
+    // строки лицензии в новом проекте затёрла бы его LICENSES.md чужим), окна переименования и удаления
+    // карты — её ID, кеши — бойцов, манифесты плагинов и поля ввода.
+    {
+        AssetsState fresh;
+        fresh.folder = m_assets.folder;
+        fresh.zoom = m_assets.zoom;
+        m_assets = std::move(fresh);
+    }
+    m_sheetForm = {};
+    m_renameId.clear();
+    m_deleteId.clear();
+    m_pluginManifests.clear();
+    m_fighterCache.clear();
+    m_fields.clear();
+    if (!m_buildRunner.running()) {
+        m_buildRunner.clear();
+    }
+    m_build.outDir.clear();
+    m_build.message.clear();
+    m_build.include.clear();
     m_map = {};
     m_currentMap.clear();
     m_history.clear();

@@ -441,7 +441,12 @@ bool EditorApp::drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef
         JsonDocument events =
             clip.contains("events") && clip["events"].is_object() ? clip["events"] : JsonDocument::object();
         bool eventsChanged = false;
-        for (std::size_t i = 0; i < frames.size(); ++i) {
+        // Число кадров — заново: «Шагов на кадр» и «Повтор» могли вставить новый ключ, вставка перестраивает
+        // объект клипа (setOrdered), и ссылка frames выше указывала бы на освобождённую память.
+        const JsonDocument* currentFrames = fieldOf(clip, "frames");
+        const std::size_t frameCount =
+            currentFrames != nullptr && currentFrames->is_array() ? currentFrames->size() : 0;
+        for (std::size_t i = 0; i < frameCount; ++i) {
             const std::string key = std::to_string(i);
             const std::string current =
                 events.contains(key) && events[key].is_string() ? events[key].get<std::string>() : "";

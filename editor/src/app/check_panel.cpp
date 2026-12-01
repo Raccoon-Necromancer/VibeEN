@@ -316,6 +316,7 @@ void EditorApp::openJsonFile(const std::string& file) {
     if (const JsonDocument* document = m_project->document(file)) {
         m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(file));
         m_jsonFile.parsedOnOpen = true;
+        m_jsonFile.revision = m_project->revision(file);
     } else if (const std::optional<std::vector<std::uint8_t>> bytes =
                    core::readFile(m_project->paths().resolve(file))) {
         m_jsonFile.text.assign(bytes->begin(), bytes->end());
@@ -345,6 +346,17 @@ void EditorApp::drawJsonFileWindow() {
             ImGui::PopStyleColor();
         }
     }
+    // Документ правили не здесь (отмена, окно сборки, панель «Плагины»): текст окна устарел. Без правок в
+    // окне — перечитать; с правками — «Применить» вернуло бы чужие изменения назад, поэтому выключено.
+    const bool stale = m_jsonFile.parsedOnOpen && m_project->revision(m_jsonFile.path) != m_jsonFile.revision;
+    if (stale && !m_jsonFile.dirty) {
+        if (const JsonDocument* document = m_project->document(m_jsonFile.path)) {
+            m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(m_jsonFile.path));
+        }
+        m_jsonFile.revision = m_project->revision(m_jsonFile.path);
+    } else if (stale) {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", tr("check.jsonStale"));
+    }
     const float height = std::max(ImGui::GetFontSize() * 8.0f,
                                   ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.5f);
     if (ImGui::InputTextMultiline("##json", &m_jsonFile.text, ImVec2(-1.0f, height),
@@ -357,7 +369,7 @@ void EditorApp::drawJsonFileWindow() {
     if (!parsed) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", error.c_str());
     }
-    ImGui::BeginDisabled(!m_jsonFile.dirty || !parsed);
+    ImGui::BeginDisabled(!m_jsonFile.dirty || !parsed || stale);
     if (ImGui::Button(tr("db.apply"))) {
         if (m_jsonFile.parsedOnOpen) {
             editDocument(m_jsonFile.path, trf("history.editFile", m_jsonFile.path),
@@ -368,8 +380,15 @@ void EditorApp::drawJsonFileWindow() {
             m_jsonFile.parsedOnOpen = true;
         }
         m_jsonFile.dirty = false;
+        m_jsonFile.revision = m_project->revision(m_jsonFile.path);
     }
     ImGui::EndDisabled();
+    if (stale) {
+        ImGui::SameLine();
+        if (ImGui::Button(tr("check.jsonReload"))) {
+            m_jsonFile.dirty = false; // следующий кадр перечитает документ
+        }
+    }
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("check.jsonHint"));
     ImGui::End();

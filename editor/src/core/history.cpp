@@ -38,13 +38,15 @@ bool runMoves(EditorProject& project, const EditStep& step, bool forward, std::s
     bool ok = true;
     if (forward) {
         for (const FileMove& move : step.moves) {
-            if (!(ok = run(move))) {
+            ok = run(move);
+            if (!ok) {
                 break;
             }
         }
     } else {
         for (auto it = step.moves.rbegin(); it != step.moves.rend(); ++it) {
-            if (!(ok = run(*it))) {
+            ok = run(*it);
+            if (!ok) {
                 break;
             }
         }

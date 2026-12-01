@@ -829,8 +829,11 @@ struct ScriptEngine::Impl {
         }
         Slot& slot = slots[static_cast<std::size_t>(index)];
         slot.id = id;
+        slot.level = data::kPluginApiLevel;
+        if (const data::PluginDef* def = manifest.get()) {
+            slot.level = def->api;
+        }
         slot.manifest = std::move(manifest);
-        slot.level = slot.manifest != nullptr ? slot.manifest->api : data::kPluginApiLevel;
         slot.paramsJson = paramsJson;
         JS_FreeValue(context, slot.api);
         slot.api = JS_UNDEFINED;

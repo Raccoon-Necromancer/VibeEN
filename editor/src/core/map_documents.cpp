@@ -114,6 +114,10 @@ std::vector<int> mapCells(const JsonDocument& map, int layer) {
 void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, int x, int y, int w, int h) {
     const int width = intOr(map, "width", 0);
     const int height = intOr(map, "height", 0);
+    if (width <= 0 || height <= 0 ||
+        cells.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
+        return; // клетки — от карты другого размера: записать их значило бы испортить слой
+    }
     JsonDocument* target = nullptr;
     if (layer == kRegionsLayer) {
         if (!map.contains("regions") || map["regions"].size() != cells.size()) {

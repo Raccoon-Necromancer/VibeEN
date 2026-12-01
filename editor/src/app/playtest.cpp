@@ -148,7 +148,19 @@ void Playtest::stop() {
     }
     SDL_KillProcess(m_process, false);
     int exitCode = 0;
-    SDL_WaitProcess(m_process, true, &exitCode);
+    // Мягкое завершение (SIGTERM — событие выхода у плеера) — до 2 с, вывод читается, чтобы плеер не
+    // встал на полном канале; не вышел (завис GPU, загрузка) — принудительно. Раньше редактор ждал без
+    // срока и зависал вместе с плеером — на «Стоп», F5, закрытии проекта и выходе.
+    const std::uint64_t deadline = SDL_GetTicks() + 2000;
+    while (!SDL_WaitProcess(m_process, false, &exitCode)) {
+        readOutput();
+        if (SDL_GetTicks() >= deadline) {
+            SDL_KillProcess(m_process, true);
+            SDL_WaitProcess(m_process, true, &exitCode);
+            break;
+        }
+        SDL_Delay(10);
+    }
     readOutput();
     SDL_DestroyProcess(m_process);
     m_process = nullptr;

@@ -780,12 +780,10 @@ std::string setLicense(std::string_view markdown, std::string_view path, License
     if (chosen != nullptr) {
         const std::size_t header = chosen->header;
         const bool cr = lines[header].cr;
-        std::size_t after = header;
+        std::size_t after = header + 1; // строка-разделитель «|---|»
         if (!chosen->rows.empty()) {
             after = chosen->rows.back();
-        } else if (header + 1 < lines.size() && !cellsOf(lines[header + 1].text).empty()) {
-            after = header + 1; // строка-разделитель «|---|»
-        } else {
+        } else if (header + 1 >= lines.size() || cellsOf(lines[header + 1].text).empty()) {
             // Заголовок без разделителя — последняя строка файла или перед пустой строкой: раньше строка
             // вставлялась за конец файла (выход за границы) или вне таблицы, где её не находил разбор.
             std::string separator = "|";
@@ -793,7 +791,6 @@ std::string setLicense(std::string_view markdown, std::string_view path, License
                 separator += "---|";
             }
             lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(header + 1), Line{std::move(separator), cr});
-            after = header + 1;
         }
         lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(after + 1), Line{rowOf(*chosen, entry, {}), cr});
         return joinLines(lines, finalNewline);

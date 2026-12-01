@@ -133,7 +133,6 @@ void EditorApp::startBuild() {
 }
 
 void EditorApp::drawBuildWindow() {
-    m_buildRunner.poll();
     if (!m_build.show || !m_project) {
         return;
     }

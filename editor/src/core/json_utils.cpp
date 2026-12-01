@@ -43,8 +43,10 @@ template <typename Json> Json* walk(Json& root, const JsonPointer& pointer) {
 } // namespace
 
 JsonDocument valueOr(const JsonDocument& object, std::string_view key, JsonDocument fallback) {
-    const JsonDocument* field = fieldOf(object, key);
-    return field != nullptr ? *field : std::move(fallback);
+    if (const JsonDocument* field = fieldOf(object, key)) {
+        return *field;
+    }
+    return fallback;
 }
 
 const JsonDocument* fieldOf(const JsonDocument& object, std::string_view key) {
@@ -99,16 +101,16 @@ void setOrdered(JsonDocument& object, std::string_view key, JsonDocument value,
         return;
     }
     JsonDocument rebuilt = JsonDocument::object();
-    bool inserted = false;
+    std::optional<JsonDocument> pending(std::move(value)); // вставляется один раз — перед первым ключом старше
     for (auto it = object.begin(); it != object.end(); ++it) {
-        if (!inserted && rankOf(it.key()) > rank && rankOf(it.key()) < order.size()) {
-            rebuilt[std::string(key)] = std::move(value);
-            inserted = true;
+        if (pending && rankOf(it.key()) > rank && rankOf(it.key()) < order.size()) {
+            rebuilt[std::string(key)] = std::move(*pending);
+            pending.reset();
         }
         rebuilt[it.key()] = std::move(it.value());
     }
-    if (!inserted) {
-        rebuilt[std::string(key)] = std::move(value);
+    if (pending) {
+        rebuilt[std::string(key)] = std::move(*pending);
     }
     object = std::move(rebuilt);
 }

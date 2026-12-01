@@ -660,9 +660,12 @@ void EditorApp::drawLayers() {
             editMap(tr("history.moveLayer"), [&](JsonDocument& document) { moveMapLayer(document, layer, -1); });
             m_layer = layer - 1;
         }
+        // def — разбор карты на начало кадра: слой, только что добавленный кнопкой выше, в нём появится
+        // со следующего кадра (раньше здесь было чтение за концом списка слоёв).
         std::string name;
         ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 5.0f);
-        if (textField(tr("layers.name"), def.layers[static_cast<std::size_t>(m_layer)].name, name) && !name.empty()) {
+        if (m_layer < static_cast<int>(def.layers.size()) &&
+            textField(tr("layers.name"), def.layers[static_cast<std::size_t>(m_layer)].name, name) && !name.empty()) {
             const int layer = m_layer;
             editMap(tr("history.renameLayer"), [&](JsonDocument& document) {
                 document["layers"][static_cast<std::size_t>(layer)]["name"] = name;

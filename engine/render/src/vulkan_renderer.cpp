@@ -2282,6 +2282,9 @@ void VulkanRenderer::requestScreenshot(const std::string& path) {
 
 void VulkanRenderer::finishScreenshot() {
     m_screenshot.pending = false;
+    if (m_screenshot.readback.allocation == nullptr) {
+        return;
+    }
     vmaInvalidateAllocation(m_allocator, m_screenshot.readback.allocation, 0, VK_WHOLE_SIZE);
 
     Image image;

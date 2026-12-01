@@ -676,7 +676,12 @@ void EditorApp::drawPluginCommandForm(const data::PluginDef& plugin, const data:
         }
     }
     ImGui::PopItemWidth();
-    if (std::string problem = data::checkPluginArgs(command, args); !problem.empty()) {
+    // args — заново: поле «Говорящий» могло вставить новый ключ, а вставка перестраивает объект команды
+    // (setOrdered), и ссылка выше указывала бы на освобождённую память.
+    const JsonDocument* currentArgs = fieldOf(m_form.command, "args");
+    if (std::string problem =
+            data::checkPluginArgs(command, currentArgs != nullptr ? *currentArgs : JsonDocument::object());
+        !problem.empty()) {
         ImGui::TextColored(kErrorColor, "%s", problem.c_str());
     }
 }

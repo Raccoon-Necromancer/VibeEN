@@ -882,6 +882,7 @@ private:
         bool dirty = false;
         bool parsedOnOpen = false;
         bool focus = false;
+        std::uint64_t revision = 0; // номер правки документа, с которого взят текст
     } m_jsonFile;
     bool m_playtestAsk = false;
     PlaytestStart m_pendingPlaytest;

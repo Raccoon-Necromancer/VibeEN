@@ -491,7 +491,11 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     }
     m_selectPage = false;
     const auto page = static_cast<std::size_t>(m_event.page);
+    // Правка страниц меняет документ: pagesValue и pages выше — от прежнего, и до следующего кадра страница
+    // не рисуется (раньше после удаления последней страницы читался освобождённый массив).
+    bool pagesEdited = false;
     if (ImGui::SmallButton(tr("page.new"))) {
+        pagesEdited = true;
         edit([&](JsonDocument& target) {
             JsonDocument& list = pagesOf(target);
             list.insert(list.begin() + static_cast<std::ptrdiff_t>(std::min(page + 1, list.size())), newTroopPage());
@@ -502,6 +506,7 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     ImGui::BeginDisabled(pages == 0);
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("page.copy"))) {
+        pagesEdited = true;
         const JsonDocument copy = (*pagesValue)[page];
         edit([&](JsonDocument& target) {
             JsonDocument& list = pagesOf(target);
@@ -512,6 +517,7 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     }
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("page.delete"))) {
+        pagesEdited = true;
         // У группы страниц может не остаться совсем — тогда боевых событий нет.
         edit([&](JsonDocument& target) {
             JsonDocument& list = pagesOf(target);
@@ -529,6 +535,7 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     ImGui::SameLine();
     ImGui::BeginDisabled(page == 0 || pages == 0);
     if (ImGui::ArrowButton("##pageLeft", ImGuiDir_Left)) {
+        pagesEdited = true;
         edit([&](JsonDocument& target) { movePage(target, page, -1); });
         m_event.page = static_cast<int>(page) - 1;
         m_selectPage = true;
@@ -537,11 +544,15 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     ImGui::SameLine();
     ImGui::BeginDisabled(page + 1 >= pages);
     if (ImGui::ArrowButton("##pageRight", ImGuiDir_Right)) {
+        pagesEdited = true;
         edit([&](JsonDocument& target) { movePage(target, page, 1); });
         m_event.page = static_cast<int>(page) + 1;
         m_selectPage = true;
     }
     ImGui::EndDisabled();
+    if (pagesEdited) {
+        return;
+    }
     if (pages == 0) {
         hintText(tr("troop.noPages"));
         return;

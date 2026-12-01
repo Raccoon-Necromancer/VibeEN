@@ -443,7 +443,9 @@ void EditorApp::openPalette(const std::string& path) {
 
 void EditorApp::drawPalette() {
     if (m_paletteOpen) {
-        ImGui::OpenPopup("###commandPalette");
+        // Открывается каждый кадр — поверх другого окна-вопроса не открывается: иначе закрывала бы его
+        // (вопрос о несохранённом при выходе, окно ошибки), и они сменяли бы друг друга каждый кадр.
+        ImGui::OpenPopup("###commandPalette", ImGuiPopupFlags_NoOpenOverExistingPopup);
     }
     const ImVec2 size(ImGui::GetFontSize() * 30.0f, ImGui::GetFontSize() * 32.0f);
     ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
@@ -643,7 +645,7 @@ void EditorApp::drawCommandForm() {
                                : desc != nullptr        ? std::string(tr(nameKey.c_str()))
                                                         : std::string(tr("form.json"))) +
                               "###commandForm";
-    ImGui::OpenPopup("###commandForm");
+    ImGui::OpenPopup("###commandForm", ImGuiPopupFlags_NoOpenOverExistingPopup); // см. drawPalette
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(
         ImVec2(ImGui::GetFontSize() * 26.0f, 0.0f),

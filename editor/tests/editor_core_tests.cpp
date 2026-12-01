@@ -138,7 +138,10 @@ TEST_CASE("история: серия правок с одним ключом �
     const auto paint = [&](int tile, const std::string& series) {
         Transaction edit(project, "Стрелка", {mapPath});
         edit.setSeries(series);
-        writeMapCells(*project.edit(mapPath), 1, std::vector<int>(1, tile), 0, 0, 1, 1);
+        // Клетки — весь слой (размер карты), меняется одна.
+        std::vector<int> cells = mapCells(*project.document(mapPath), 1);
+        cells.at(0) = tile;
+        writeMapCells(*project.edit(mapPath), 1, cells, 0, 0, 1, 1);
         return edit.commit(history);
     };
     CHECK(paint(20, "nudge/1"));
