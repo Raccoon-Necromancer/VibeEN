@@ -14,6 +14,10 @@
 #include <memory>
 #include <string>
 
+namespace rccfrg::data {
+struct PluginDef;
+}
+
 namespace rccfrg::gameplay {
 
 // Данные игры, которые загружаются один раз при старте: проект, строки, тайлсеты, база данных,
@@ -28,8 +32,16 @@ struct GameData {
     data::MapIndex maps;
     // Общие события (data/common-events), по ID. Списка нет — общих событий нет.
     std::map<int, data::CommonEventDef> commonEvents;
+    // Манифесты плагинов списка проекта (plugins/<id>/plugin.json, data/plugin.hpp), которые
+    // разобрались; по ID. Ошибки манифестов, зависимостей и параметров — checkPlugins (project_check.hpp).
+    std::map<std::string, std::shared_ptr<const data::PluginDef>, std::less<>> plugins;
 
     [[nodiscard]] std::string text(std::string_view keyOrText) const { return strings.text(keyOrText); }
+    // Манифест плагина; nullptr — нет в списке проекта или не разобрался.
+    [[nodiscard]] const data::PluginDef* plugin(std::string_view id) const {
+        const auto it = plugins.find(id);
+        return it == plugins.end() ? nullptr : it->second.get();
+    }
 };
 
 // projectFile — путь к файлу *.rccfrg.

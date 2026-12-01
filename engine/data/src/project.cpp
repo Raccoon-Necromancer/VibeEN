@@ -1,5 +1,7 @@
 #include <rccfrg/data/project.hpp>
 
+#include <rccfrg/data/plugin.hpp>
+
 #include <rccfrg/core/file.hpp>
 
 #include "json_reader.hpp"
@@ -11,35 +13,6 @@
 namespace rccfrg::data {
 
 using namespace detail;
-
-namespace {
-
-// ID плагина — имя папки: только латинские буквы, цифры, «-» и «_».
-bool validPluginId(std::string_view id) {
-    return !id.empty() && std::all_of(id.begin(), id.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
-    });
-}
-
-} // namespace
-
-LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
-    return guard<PluginDef>(sourceName, [&] {
-        const Json document = parseDocument(bytes, "rccfrg.plugin");
-        PluginDef plugin;
-        plugin.id = asNonEmptyString(field(document, "id", {}), "id");
-        if (!validPluginId(plugin.id)) {
-            fail("id", "ID плагина — латинские буквы, цифры, «-» и «_»");
-        }
-        plugin.name = stringField(document, "name", {}, plugin.id);
-        plugin.main = stringField(document, "main", {}, "main.js");
-        if (plugin.main.empty() || plugin.main.find("..") != std::string::npos || plugin.main.front() == '/') {
-            fail("main", "путь к модулю — внутри папки плагина");
-        }
-        plugin.description = stringField(document, "description", {}, {});
-        return plugin;
-    });
-}
 
 LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     return guard<ProjectDef>(sourceName, [&] {
@@ -87,17 +60,32 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             project.titleScreen.music = stringField(*title, "music", "titleScreen", {});
         }
         if (const Json* plugins = optionalField(document, "plugins")) {
+            // Строка — включённый плагин с параметрами по умолчанию; объект — { "id", "enabled", "params" }.
             requireArray(*plugins, "plugins");
             for (std::size_t i = 0; i < plugins->size(); ++i) {
                 const std::string path = element("plugins", i);
-                std::string id = asNonEmptyString((*plugins)[i], path);
-                if (!validPluginId(id)) {
+                const Json& entry = (*plugins)[i];
+                ProjectPlugin plugin;
+                if (entry.is_object()) {
+                    plugin.id = asNonEmptyString(field(entry, "id", path), child(path, "id"));
+                    plugin.enabled = boolField(entry, "enabled", path, true);
+                    if (const Json* params = optionalField(entry, "params")) {
+                        requireObject(*params, child(path, "params"));
+                        plugin.paramsJson = params->dump();
+                    }
+                } else if (entry.is_string()) {
+                    plugin.id = asNonEmptyString(entry, path);
+                } else {
+                    fail(path, "ожидался ID плагина или объект { \"id\", \"enabled\", \"params\" }");
+                }
+                if (!validPluginId(plugin.id)) {
                     fail(path, "ID плагина — латинские буквы, цифры, «-» и «_»");
                 }
-                if (std::find(project.plugins.begin(), project.plugins.end(), id) != project.plugins.end()) {
-                    fail(path, "плагин \"" + id + "\" уже есть");
+                if (std::any_of(project.plugins.begin(), project.plugins.end(),
+                                [&](const ProjectPlugin& other) { return other.id == plugin.id; })) {
+                    fail(path, "плагин \"" + plugin.id + "\" уже есть");
                 }
-                project.plugins.push_back(std::move(id));
+                project.plugins.push_back(std::move(plugin));
             }
         }
         if (const Json* skin = optionalField(document, "windowSkin")) {
@@ -108,6 +96,16 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
         }
         return project;
     });
+}
+
+std::vector<std::string> ProjectDef::enabledPlugins() const {
+    std::vector<std::string> ids;
+    for (const ProjectPlugin& plugin : plugins) {
+        if (plugin.enabled) {
+            ids.push_back(plugin.id);
+        }
+    }
+    return ids;
 }
 
 ProjectPaths::ProjectPaths(std::string root) : m_root(std::move(root)) {

@@ -2,6 +2,7 @@
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/map.hpp>
+#include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/strings.hpp>
 #include <rccfrg/data/tileset.hpp>
@@ -627,7 +628,7 @@ TEST_CASE("Плагины: поле проекта и plugin.json") {
     text.replace(text.find(font), font.size(), R"("font": "assets/fonts/main.ttf", "plugins": ["chatter", "steps_2"])");
     const auto project = parseProject(bytes(text), "game.rccfrg");
     REQUIRE_MESSAGE(project.ok(), project.error);
-    CHECK(project.value->plugins == std::vector<std::string>{"chatter", "steps_2"});
+    CHECK(project.value->enabledPlugins() == std::vector<std::string>{"chatter", "steps_2"});
 
     std::string bad = text;
     bad.replace(bad.find("steps_2"), 7, "../evil");

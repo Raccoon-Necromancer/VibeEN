@@ -11,6 +11,7 @@ rccfrg_add_module(data
         src/json_reader.cpp
         src/json_writer.cpp
         src/map.cpp
+        src/plugin.cpp
         src/project.cpp
         src/save_file.cpp
         src/strings.cpp
@@ -25,6 +26,7 @@ rccfrg_add_module(data
         tests/data_tests.cpp
         tests/database_tests.cpp
         tests/json_writer_tests.cpp
+        tests/plugin_tests.cpp
         tests/save_file_tests.cpp)
 
 # Тест «загрузить → записать → те же байты» проходит по всем файлам демо-проекта.

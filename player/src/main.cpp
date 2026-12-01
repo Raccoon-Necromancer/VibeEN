@@ -457,7 +457,7 @@ int main(int argc, char** argv) {
 
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState);
-    scripts.loadPlugins(gameData.paths, project.plugins);
+    scripts.loadPlugins(gameData.paths, project.enabledPlugins());
 
     // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
     std::vector<std::string> formulaKeys;

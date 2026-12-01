@@ -2,6 +2,7 @@
 // путём до поля, остальное разбирается; раздел с ошибкой берётся из прошлой загрузки.
 
 #include <rccfrg/data/json_writer.hpp>
+#include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <doctest/doctest.h>
@@ -115,6 +116,77 @@ TEST_CASE("проверка проекта: ошибка команды собы
     CHECK(issue.field.starts_with("events[0].pages[0].commands["));
     // Карта не мешает остальному: база данных и другие карты в порядке.
     CHECK(!data.game.database.items.empty());
+}
+
+TEST_CASE("проверка проекта: плагины — манифест, зависимости, параметры, аргументы команд (M6c)") {
+    DemoFiles files;
+    files.overrides["plugins/chatter/plugin.json"] = R"({ "format": "rccfrg.plugin", "version": 2, "id": "chatter",
+        "name": "Болтовня", "pluginVersion": "2.0.0", "api": 2,
+        "params": [ { "id": "stepsVariable", "type": "variable", "default": 5 },
+                    { "id": "hero", "type": "record", "record": "actor" } ],
+        "commands": [ { "id": "chatter.phrase", "label": "Фраза",
+                        "args": [ { "id": "topic", "type": "choice", "values": ["any", "pond"] } ] } ] })";
+    files.overrides["plugins/reward/plugin.json"] = R"({ "format": "rccfrg.plugin", "version": 2, "id": "reward",
+        "name": "Награда", "pluginVersion": "1.0.0", "requires": [ { "id": "chatter", "version": ">=2" } ] })";
+    files.overrides["plugins/reward/main.js"] = "";
+    const auto setPlugins = [&](const char* json) {
+        files.edit("game.rccfrg", [json](data::JsonDocument& project) { project["plugins"] = data::JsonDocument::parse(json); });
+    };
+
+    SUBCASE("всё в порядке") {
+        setPlugins(R"(["chatter", { "id": "reward", "enabled": true }])");
+        const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        INFO(describe(data.issues));
+        CHECK(data.issues.empty());
+        REQUIRE(data.game.plugin("chatter") != nullptr);
+        CHECK(data.game.plugin("chatter")->version == "2.0.0");
+    }
+    SUBCASE("зависимость выключена и загружается позже") {
+        setPlugins(R"([{ "id": "reward" }, { "id": "chatter", "enabled": false }])");
+        gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        INFO(describe(data.issues));
+        REQUIRE(!data.issues.empty());
+        CHECK(data.issues.front().field == "plugins[0]");
+        CHECK(data.issues.front().message.find("выключен") != std::string::npos);
+        setPlugins(R"([{ "id": "reward" }, "chatter"])");
+        data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(!data.issues.empty());
+        CHECK(data.issues.front().message.find("загружается позже") != std::string::npos);
+    }
+    SUBCASE("параметры: неверное значение и записи БД нет") {
+        setPlugins(R"([{ "id": "chatter", "params": { "stepsVariable": 0 } }])");
+        gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().field == "plugins[0].params");
+        setPlugins(R"([{ "id": "chatter", "params": { "hero": 99 } }])");
+        data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().message.find("записи 99 нет") != std::string::npos);
+    }
+    SUBCASE("команда плагина: аргумент и выключенный плагин — с местом команды") {
+        setPlugins(R"(["chatter"])");
+        files.edit("data/maps/meadow.json", [](data::JsonDocument& map) {
+            map["events"][0]["pages"][0]["commands"].push_back(
+                data::JsonDocument::parse(R"({ "cmd": "plugin", "id": "chatter.phrase", "args": { "topic": "moon" } })"));
+        });
+        gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        INFO(describe(data.issues));
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().file == "data/maps/meadow.json");
+        CHECK(data.issues.front().field.starts_with("events[0].pages[0].commands["));
+        CHECK(data.issues.front().message.find("moon") == std::string::npos);
+        CHECK(data.issues.front().message.find("одно из значений: any, pond") != std::string::npos);
+        setPlugins(R"([{ "id": "chatter", "enabled": false }])");
+        data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(!data.issues.empty());
+        CHECK(data.issues.front().message.find("выключен") != std::string::npos);
+    }
+    SUBCASE("плагина нет в папке plugins") {
+        setPlugins(R"(["chatter", "ghost"])");
+        const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().field == "plugins[1]");
+    }
 }
 
 TEST_CASE("проверка проекта: ссылки между разделами (validateDatabase) и ошибка JSON") {

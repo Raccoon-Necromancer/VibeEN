@@ -23,13 +23,22 @@ enum class FilterMode { PixelArt, Smooth };
 //     "font": "assets/fonts/Inter-Regular.ttf",
 //     "windowSkin": "assets/system/window.meta.json",
 //     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" },
-//     "plugins": ["chatter"] }
+//     "plugins": ["chatter", { "id": "battle-reward", "enabled": true, "params": { "bonus": 20 } }] }
 //
 // Строки, начинающиеся с "str:", — ключи таблицы строк (см. strings.hpp).
 // "font" необязателен: без него текст интерфейса не рисуется.
 // "windowSkin" необязателен: без него окна рисуются простыми прямоугольниками.
 // "sounds" необязателен: звуки окон сообщений и выбора.
-// "plugins" необязателен: включённые плагины JavaScript.
+// "plugins" необязателен: плагины JavaScript в порядке загрузки (решение 4 плана M6) — строка ID
+// (включён, параметры по умолчанию) или объект { "id", "enabled", "params" }.
+
+// Плагин в списке проекта. Манифест и описание параметров — plugins/<id>/plugin.json (plugin.hpp).
+struct ProjectPlugin {
+    std::string id;
+    bool enabled = true;
+    std::string paramsJson = "{}"; // значения параметров — объект JSON; "{}" — все по умолчанию
+};
+
 struct ProjectDef {
     // Стабильный ID проекта: латинские буквы, цифры, «-» и «_». По нему — папка сохранений и
     // настроек (SDL_GetPrefPath("RaccoonRPGForge", id)). Пусто — "game".
@@ -66,24 +75,12 @@ struct ProjectDef {
         std::string music;
     } titleScreen;
 
-    // Включённые плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
-    std::vector<std::string> plugins;
-};
+    // Плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
+    std::vector<ProjectPlugin> plugins;
 
-// Плагин (plugins/<id>/plugin.json):
-//
-//   { "format": "rccfrg.plugin", "version": 1, "id": "chatter", "name": "Болтовня",
-//     "main": "main.js", "description": "…" }
-//
-// "main" — ES-модуль относительно папки плагина (по умолчанию main.js).
-struct PluginDef {
-    std::string id;
-    std::string name;
-    std::string main = "main.js";
-    std::string description;
+    // ID включённых плагинов по порядку загрузки.
+    [[nodiscard]] std::vector<std::string> enabledPlugins() const;
 };
-
-[[nodiscard]] LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 
 // sourceName — имя файла для сообщений об ошибках.
 [[nodiscard]] LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName);

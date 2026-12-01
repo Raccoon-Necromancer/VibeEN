@@ -47,7 +47,8 @@ using FormulaCheck = std::function<std::string(const data::Database& database)>;
 
 // Загрузить данные проекта, не обрываясь на первой ошибке: файл проекта, строки, тайлсеты, разделы
 // базы данных (и ссылки между ними — validateDatabase), дерево карт, общие события, ссылки эффектов
-// предметов на общие события, стартовая карта. projectFile — путь к *.rccfrg (корень — его папка).
+// предметов на общие события, стартовая карта; манифесты плагинов, которые разбираются, — в
+// game.plugins (их ошибки — checkPlugins: игра с ними загружается, плагин с ошибкой пропускается). projectFile — путь к *.rccfrg (корень — его папка).
 // previous — данные прошлой загрузки: раздел с ошибкой берётся оттуда (последний исправный).
 [[nodiscard]] ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& files,
                                           const GameData* previous = nullptr);
@@ -55,7 +56,16 @@ using FormulaCheck = std::function<std::string(const data::Database& database)>;
 // Карты дерева: разбор с базой данных, ID как в дереве, тайлсет, тайлы, размер. Ошибки — в issues.
 void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<ProjectIssue>& issues);
 
-// Весь проект: loadProjectData, карты и формулы (если formulas задана).
+// Плагины (план M6c): манифесты из списка проекта (ошибка разбора — у файла манифеста), модуль "main",
+// совместимость с движком и зависимости включённых (порядок, версии — у «plugins[N]» файла проекта),
+// значения параметров («plugins[N].params»: тип, пределы, есть ли запись БД и файл), команды "plugin"
+// в картах, общих событиях и группах врагов — плагин есть и включён, аргументы — по описанию в
+// манифесте (у файла — первая такая ошибка, с местом команды). Манифесты — в game.plugins.
+// projectFile — путь к *.rccfrg (имя файла — в сообщениях о списке плагинов).
+void checkPlugins(GameData& game, const std::string& projectFile, const ProjectFiles& files,
+                  std::vector<ProjectIssue>& issues);
+
+// Весь проект: loadProjectData, карты, плагины и формулы (если formulas задана).
 [[nodiscard]] ProjectData checkProject(const std::string& projectFile, const ProjectFiles& files,
                                        const FormulaCheck& formulas = {}, const GameData* previous = nullptr);
 

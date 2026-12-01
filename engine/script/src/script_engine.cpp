@@ -1,5 +1,7 @@
 #include <rccfrg/script/script_engine.hpp>
 
+#include <rccfrg/data/plugin.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
