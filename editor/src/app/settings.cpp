@@ -41,6 +41,32 @@ EditorSettings loadSettings(const std::string& dir) {
     if (const auto it = document->find("pluginAuthor"); it != document->end() && it->is_string()) {
         settings.pluginAuthor = it->get<std::string>();
     }
+    const auto text = [](const data::JsonDocument& object, const char* key) {
+        const auto it = object.find(key);
+        return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+    };
+    settings.jdk = text(*document, "jdk");
+    settings.androidSdk = text(*document, "androidSdk");
+    if (const auto it = document->find("build"); it != document->end() && it->is_object()) {
+        for (const auto& [project, prefs] : it->items()) {
+            if (!prefs.is_object()) {
+                continue;
+            }
+            EditorSettings::BuildPrefs& target = settings.build[project];
+            target.outDir = text(prefs, "outDir");
+            target.keystore = text(prefs, "keystore");
+            target.keyAlias = text(prefs, "keyAlias");
+            target.androidX86 = prefs.value("androidX86", false);
+            target.ownKey = prefs.value("ownKey", false);
+            if (const auto platforms = prefs.find("platforms"); platforms != prefs.end() && platforms->is_array()) {
+                for (const data::JsonDocument& platform : *platforms) {
+                    if (platform.is_string()) {
+                        target.platforms.push_back(platform.get<std::string>());
+                    }
+                }
+            }
+        }
+    }
     if (const auto it = document->find("recentProjects"); it != document->end() && it->is_array()) {
         for (const data::JsonDocument& item : *it) {
             if (item.is_string()) {
@@ -60,6 +86,26 @@ bool saveSettings(const std::string& dir, const EditorSettings& settings) {
     document["recentProjects"] = settings.recentProjects;
     if (!settings.pluginAuthor.empty()) {
         document["pluginAuthor"] = settings.pluginAuthor;
+    }
+    if (!settings.jdk.empty()) {
+        document["jdk"] = settings.jdk;
+    }
+    if (!settings.androidSdk.empty()) {
+        document["androidSdk"] = settings.androidSdk;
+    }
+    if (!settings.build.empty()) {
+        data::JsonDocument build = data::JsonDocument::object();
+        for (const auto& [project, prefs] : settings.build) {
+            data::JsonDocument item = data::JsonDocument::object();
+            item["outDir"] = prefs.outDir;
+            item["platforms"] = prefs.platforms;
+            item["androidX86"] = prefs.androidX86;
+            item["ownKey"] = prefs.ownKey;
+            item["keystore"] = prefs.keystore;
+            item["keyAlias"] = prefs.keyAlias;
+            build[project] = std::move(item);
+        }
+        document["build"] = std::move(build);
     }
     const std::string text = data::writeJson(document, data::JsonStyle::Expanded);
     return core::createDirectories(dir) &&

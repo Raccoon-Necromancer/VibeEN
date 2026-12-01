@@ -231,9 +231,6 @@ struct ResName {
         }
         return a.isId ? a.id < b.id : a.name < b.name;
     }
-    friend bool operator==(const ResName& a, const ResName& b) {
-        return a.isId == b.isId && (a.isId ? a.id == b.id : a.name == b.name);
-    }
 };
 
 struct ResData {

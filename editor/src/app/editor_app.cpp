@@ -149,6 +149,9 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
             m_pluginSelected = m_options.plugins;
         }
     }
+    if (m_options.buildGame && m_project) {
+        openBuildWindow(); // проверки CI: окно «Собрать игру…»
+    }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
         // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
@@ -294,6 +297,7 @@ void EditorApp::frame() {
         drawReplaceTileWindow();
         drawMigrationModal();
         drawNewPluginModal();
+        drawBuildWindow();
     } else {
         drawWelcome();
     }
@@ -332,6 +336,9 @@ void EditorApp::drawMenuBar() {
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.project.save"), "Ctrl+S", false, m_project != nullptr)) {
             save();
+        }
+        if (ImGui::MenuItem(tr("menu.project.build"), "Ctrl+Shift+B", false, m_project != nullptr)) {
+            openBuildWindow();
         }
         if (m_project && hasLegacyEquipment(*m_project) && ImGui::MenuItem(tr("menu.project.migrate"))) {
             openMigration();
@@ -546,6 +553,9 @@ void EditorApp::handleShortcuts() {
     }
     if (ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) && m_project) {
         startPlaytest({}, std::nullopt);
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && m_project) {
+        openBuildWindow();
     }
     if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) && m_map.def) {
         startPlaytest(m_map.id, std::nullopt);

@@ -15,3 +15,6 @@ CMakeUserPresets.json
 /android/local.properties
 /android/app/.cxx/
 /android/.idea/
+
+# Сборки игры из редактора (rccfrg-build, «Собрать игру…»: по умолчанию — build/ в папке проекта)
+/samples/*/build/

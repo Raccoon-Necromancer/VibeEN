@@ -4,6 +4,7 @@
 // Реализация разнесена по файлам: editor_app.cpp — оболочка (меню, проекты, диалоги, раскладка),
 // panels.cpp — дерево карт, свойства, палитра тайлов, слои, map_view.cpp — окно карты и инструменты.
 
+#include "build_runner.hpp"
 #include "console.hpp"
 #include "imgui_backend.hpp"
 #include "message_preview.hpp"
@@ -12,6 +13,7 @@
 
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/editor/command_list.hpp>
 #include <rccfrg/editor/command_table.hpp>
@@ -57,6 +59,7 @@ struct EditorOptions {
     int event = 0;           // открыть событие текущей карты в панели «Событие»
     std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
     std::string plugins;     // открыть панель «Плагины» ("*") и выбрать плагин (ID)
+    bool buildGame = false;  // открыть окно «Собрать игру…» (снимки проверок)
     bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
     bool migrate = false;    // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
     long frames = 0;         // закрыться после N кадров
@@ -267,6 +270,12 @@ private:
     // через m_project->setText — файл строк добавляется в шаг сам.
     template <typename Change>
     bool editDocument(const std::string& path, const std::string& label, Change&& change);
+    // --- сборка игры (build_window.cpp, план M6d)
+    void openBuildWindow();
+    void drawBuildWindow();
+    void startBuild();
+    void drawCreateKeyModal();
+    [[nodiscard]] EditorSettings::BuildPrefs& buildPrefs();
     // --- плагины (plugins_panel.cpp, план M6c)
     void drawPluginsPanel();
     void drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t index, const data::PluginListProblem& problem);
@@ -519,6 +528,29 @@ private:
     std::unique_ptr<ImGuiRenderer> m_imguiRenderer;
     Console m_console;
     Playtest m_playtest{m_console};
+    BuildRunner m_buildRunner{m_console};
+    struct CreateKeyDialog {
+        bool open = false;
+        std::string path;
+        std::string alias;
+        std::string name;
+        std::string password;
+        std::string repeat;
+        std::string error;
+    };
+    struct BuildWindow {
+        bool show = false;
+        int focus = 0;
+        bool toolsScanned = false;
+        build::AndroidTools tools;
+        std::string password;    // пароль ключа подписи — только в памяти, не сохраняется
+        std::string keyPassword; // пароль самого ключа, если другой
+        std::string include;     // ввод строки «Всегда включать»
+        std::string outDir;      // папка последней сборки
+        std::string message;
+        bool scroll = false;
+        CreateKeyDialog createKey;
+    } m_build;
     std::string m_settingsDir;
     std::string m_iniPath;
     std::string m_resourceDir; // папка editor/ рядом с программой
