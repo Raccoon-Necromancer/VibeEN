@@ -15,7 +15,7 @@ namespace {
 std::string readText(const std::filesystem::path& path, std::string& error) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        error = path.generic_string() + ": не удалось прочитать файл";
+        error = core::utf8Path(path) + ": не удалось прочитать файл";
         return {};
     }
     std::ostringstream text;
@@ -114,7 +114,7 @@ std::vector<std::string> pluginFolders(const std::filesystem::path& projectRoot)
     const std::filesystem::path dir = projectRoot / "plugins";
     for (auto it = std::filesystem::directory_iterator(dir, ec); !ec && it != std::filesystem::directory_iterator();
          it.increment(ec)) {
-        const std::string id = it->path().filename().string();
+        const std::string id = core::utf8Path(it->path().filename());
         if (it->is_directory() && data::validPluginId(id) && std::filesystem::exists(it->path() / "plugin.json")) {
             folders.push_back(id);
         }
@@ -342,7 +342,7 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
             const std::optional<JsonDocument> document =
                 data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, parseError);
             if (!document) {
-                error = (templateDir / file).generic_string() + ": " + parseError;
+                error = core::utf8Path(templateDir / file) + ": " + parseError;
                 return {};
             }
             text = data::writeJson(*document, data::jsonStyleForPath(path));

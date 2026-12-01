@@ -41,16 +41,27 @@ ImVec2 fitSize(const render::Texture& texture, float side) {
 
 } // namespace
 
-std::vector<std::string> EditorApp::assetFiles(const std::string& folder, bool audio) {
+std::vector<std::string> EditorApp::assetFiles(const std::string& folder, bool audio, bool recursive) {
     std::vector<std::string> files;
-    std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator(m_project->paths().resolve(folder), ec)) {
-        const std::string name = entry.path().filename().string();
-        const std::span<const std::string_view> extensions = audio
-                                                                 ? std::span<const std::string_view>(kAudioExtensions)
-                                                                 : std::span<const std::string_view>(kImageExtensions);
+    const std::span<const std::string_view> extensions = audio ? std::span<const std::string_view>(kAudioExtensions)
+                                                               : std::span<const std::string_view>(kImageExtensions);
+    const std::filesystem::path root = core::fsPath(m_project->paths().resolve(folder));
+    const auto consider = [&](const std::filesystem::directory_entry& entry) {
+        const std::string name = core::utf8Path(entry.path().filename());
         if (entry.is_regular_file() && hasExtension(name, extensions)) {
-            files.push_back(folder + "/" + name);
+            files.push_back(folder + "/" + core::utf8Path(std::filesystem::relative(entry.path(), root)));
+        }
+    };
+    std::error_code ec;
+    if (recursive) {
+        for (auto it = std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec);
+             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+            consider(*it);
+        }
+    } else {
+        for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+            consider(entry);
         }
     }
     std::sort(files.begin(), files.end());
@@ -179,7 +190,7 @@ bool EditorApp::fileCombo(const char* label, const char* folder, std::string& fi
 }
 
 bool EditorApp::imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone,
-                           bool preview) {
+                           bool preview, bool recursive) {
     bool changed = false;
     ImGui::PushID(label);
     ImGui::BeginGroup();
@@ -191,7 +202,7 @@ bool EditorApp::imageCombo(const char* label, const std::string& folder, std::st
             file.clear();
             changed = true;
         }
-        for (const std::string& candidate : assetFiles(folder, false)) {
+        for (const std::string& candidate : assetFiles(folder, false, recursive)) {
             ImGui::PushID(candidate.c_str());
             const ImVec2 start = ImGui::GetCursorPos();
             if (ImGui::Selectable("##pick", candidate == file, ImGuiSelectableFlags_None, ImVec2(0.0f, thumb)) &&
@@ -251,8 +262,8 @@ const std::vector<std::string>& EditorApp::sheetNames() {
         m_sheetNames.clear();
         std::error_code ec;
         for (const auto& entry :
-             std::filesystem::directory_iterator(m_project->paths().resolve("assets/characters"), ec)) {
-            const std::string file = entry.path().filename().string();
+             std::filesystem::directory_iterator(core::fsPath(m_project->paths().resolve("assets/characters")), ec)) {
+            const std::string file = core::utf8Path(entry.path().filename());
             if (entry.is_regular_file() && file.ends_with(".meta.json")) {
                 m_sheetNames.push_back(file.substr(0, file.size() - std::string_view(".meta.json").size()));
             }

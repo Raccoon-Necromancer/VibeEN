@@ -96,8 +96,13 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             requireObject(*build, "build");
             BuildSettings& settings = project.build;
             settings.version = stringField(*build, "version", "build", settings.version);
-            if (!parseVersion(settings.version)) {
+            const std::optional<Version> parsed = parseVersion(settings.version);
+            if (!parsed) {
                 fail("build.version", "версия — одно–три числа через точку, например \"1.0.0\"");
+            }
+            // Windows хранит части версии программы в 16 битах: 20241201 показалось бы как 20081.
+            if (parsed->major > 65535 || parsed->minor > 65535 || parsed->patch > 65535) {
+                fail("build.version", "части версии — до 65535 (так их хранит Windows)");
             }
             settings.author = stringField(*build, "author", "build", {});
             settings.appId = stringField(*build, "appId", "build", {});

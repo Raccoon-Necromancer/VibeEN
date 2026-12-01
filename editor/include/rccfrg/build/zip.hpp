@@ -37,7 +37,8 @@ struct ZipEntry {
 [[nodiscard]] std::uint32_t zipAlignment(std::string_view name) noexcept;
 
 // Записать ZIP: локальные заголовки без дескрипторов данных, несжатые — выровнены (поле extra 0xD935,
-// как у zipalign), затем центральный каталог.
+// как у zipalign), затем центральный каталог. Пусто — не помещается в ZIP без zip64 (записей больше
+// 65535, файл или весь архив от 4 ГБ): раньше размеры молча обрезались до 32 бит, и APK был битым.
 [[nodiscard]] std::vector<std::uint8_t> writeZip(const std::vector<ZipEntry>& entries);
 
 // Выровнены ли данные всех несжатых файлов (проверка, как zipalign -c -p).

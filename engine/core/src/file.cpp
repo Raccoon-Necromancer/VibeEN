@@ -59,6 +59,39 @@ bool fileExists(const std::string& path) {
     return true;
 }
 
+std::filesystem::path fsPath(std::string_view utf8) {
+    return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
+std::string utf8Path(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return std::string(text.begin(), text.end());
+}
+
+bool openInSystem(const std::string& path) {
+    std::error_code ec;
+    const std::string absolute = utf8Path(std::filesystem::absolute(fsPath(path), ec));
+    std::string url = absolute.starts_with("/") ? "file://" : "file:///";
+    constexpr char kHex[] = "0123456789ABCDEF";
+    for (const char c : absolute) {
+        const auto byte = static_cast<unsigned char>(c);
+        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                           (byte >= '0' && byte <= '9') || std::string_view("-._~/:").find(c) != std::string_view::npos;
+        if (plain) {
+            url += c;
+        } else {
+            url += '%';
+            url += kHex[byte >> 4];
+            url += kHex[byte & 0x0F];
+        }
+    }
+    if (!SDL_OpenURL(url.c_str())) {
+        RCCFRG_LOG_WARN("core", "Не удалось открыть %s: %s", url.c_str(), SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
 bool writeFile(const std::string& path, std::span<const std::uint8_t> data) {
     if (!SDL_SaveFile(path.c_str(), data.data(), data.size())) {
         RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", path.c_str(), SDL_GetError());

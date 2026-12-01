@@ -389,12 +389,17 @@ void EditorApp::drawMenuBar() {
             requestOpenDialog();
         }
         if (ImGui::BeginMenu(tr("menu.project.recent"), !m_settings.recentProjects.empty())) {
+            // Открыть — после обхода: открытие меняет этот же список (addRecent, removeRecent).
+            std::string chosen;
             for (const std::string& recent : m_settings.recentProjects) {
                 if (ImGui::MenuItem(recent.c_str())) {
-                    requestPending(Pending::Open, recent);
+                    chosen = recent;
                 }
             }
             ImGui::EndMenu();
+            if (!chosen.empty()) {
+                requestPending(Pending::Open, chosen);
+            }
         }
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.project.save"), "Ctrl+S", false, m_project != nullptr)) {
@@ -589,12 +594,16 @@ void EditorApp::drawWelcome() {
     if (m_settings.recentProjects.empty()) {
         ImGui::TextDisabled("%s", tr("welcome.noRecent"));
     }
+    std::string chosen; // открыть — после обхода: открытие меняет этот же список
     for (const std::string& recent : m_settings.recentProjects) {
         if (ImGui::Selectable(recent.c_str())) {
-            requestPending(Pending::Open, recent);
+            chosen = recent;
         }
     }
     ImGui::End();
+    if (!chosen.empty()) {
+        requestPending(Pending::Open, chosen);
+    }
 }
 
 void EditorApp::updateTitle() {
@@ -847,7 +856,7 @@ bool EditorApp::openProject(const std::string& path) {
     m_resources = std::make_unique<gameplay::ResourceCache>(
         m_renderer, m_project->paths(), pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear);
     std::error_code ec;
-    const std::string absolute = std::filesystem::absolute(path, ec).lexically_normal().string();
+    const std::string absolute = core::utf8Path(std::filesystem::absolute(core::fsPath(path), ec).lexically_normal());
     m_settings.addRecent(ec ? path : absolute);
     saveSettings(m_settingsDir, m_settings);
     const data::MapIndex& index = mapIndex();
@@ -862,25 +871,25 @@ bool EditorApp::openProject(const std::string& path) {
 
 bool EditorApp::createProject(const std::string& folder) {
     std::error_code ec;
-    const std::filesystem::path target(folder);
+    const std::filesystem::path target = core::fsPath(folder);
     if (std::filesystem::exists(target / "game.rccfrg", ec)) {
         showError(trf("error.projectExists", folder));
         return false;
     }
-    const std::filesystem::path source = std::filesystem::path(m_resourceDir) / "template";
+    const std::filesystem::path source = core::fsPath(m_resourceDir) / "template";
     std::filesystem::copy(source, target,
                           std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, ec);
     if (ec) {
         showError(trf("error.createProject", folder, ec.message()));
         return false;
     }
-    const std::string projectFile = (target / "game.rccfrg").string();
+    const std::string projectFile = core::utf8Path(target / "game.rccfrg");
     if (!openProject(projectFile)) {
         return false;
     }
     // ID проекта — по имени папки (латиница, цифры, «-» и «_»): по нему — папка сохранений игры.
     std::string id;
-    for (const char c : target.filename().string()) {
+    for (const char c : core::utf8Path(target.filename())) {
         const bool latin =
             (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
         id += latin ? static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) : '-';
@@ -995,8 +1004,9 @@ void EditorApp::resaveAll() {
 }
 
 void EditorApp::undo() {
-    // Пока открыта форма, она правит копию: отмена под ней сделала бы её устаревшей.
-    if (m_stroke.active() || !m_project || m_form.open || m_routeForm.open) {
+    // Пока открыта форма, она правит копию: отмена под ней сделала бы её устаревшей. Посреди штриха
+    // (кисть карты или свойств тайлсета) — тоже: «до» штриха содержало бы отменённую правку.
+    if (m_stroke.active() || m_tilesetStroke.active() || !m_project || m_form.open || m_routeForm.open) {
         return;
     }
     m_history.undo(*m_project);
@@ -1007,7 +1017,7 @@ void EditorApp::undo() {
 }
 
 void EditorApp::redo() {
-    if (m_stroke.active() || !m_project || m_form.open || m_routeForm.open) {
+    if (m_stroke.active() || m_tilesetStroke.active() || !m_project || m_form.open || m_routeForm.open) {
         return;
     }
     m_history.redo(*m_project);

@@ -75,17 +75,6 @@ std::string fileNameOf(const std::string& path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-void openPath(const std::string& path) {
-    const std::filesystem::path absolute =
-        std::filesystem::absolute(std::filesystem::path(std::u8string(path.begin(), path.end())));
-    const std::u8string text = absolute.generic_u8string();
-    std::string url(text.begin(), text.end());
-    url = (url.starts_with("/") ? "file://" : "file:///") + url;
-    if (!SDL_OpenURL(url.c_str())) {
-        RCCFRG_LOG_WARN("editor", "Не удалось открыть %s: %s", url.c_str(), SDL_GetError());
-    }
-}
-
 // Узел дерева папок.
 struct FolderNode {
     std::map<std::string, FolderNode> folders;
@@ -214,7 +203,7 @@ void EditorApp::drawAssetsPanel() {
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("assets.openFolder"))) {
-        openPath(m_project->paths().resolve(m_assets.folder));
+        core::openInSystem(m_project->paths().resolve(m_assets.folder));
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("assets.rescan"))) {
@@ -411,7 +400,7 @@ void EditorApp::drawAssetActions(const std::string& path) {
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("assets.showInFolder"))) {
-        openPath(m_project->paths().resolve(parentFolder(path)));
+        core::openInSystem(m_project->paths().resolve(parentFolder(path)));
     }
     // Регистр букв: данные ссылаются на этот файл в другом регистре (на Windows игра найдёт, на Linux и
     // Android — нет). Переименовать файл так, как он записан в данных.

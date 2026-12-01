@@ -166,7 +166,9 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
         error = "это не программа Windows (нет заголовка MZ)";
         return std::nullopt;
     }
-    const std::uint32_t pe = u32(b, 0x3C);
+    // Смещения из файла — в 64 битах: pe + 24 в uint32 переполнялось при e_lfanew ≥ 0xFFFFFFE8, и memcmp
+    // читал за концом файла.
+    const std::uint64_t pe = u32(b, 0x3C);
     if (pe + 24 > b.size() || std::memcmp(b.data() + pe, "PE\0\0", 4) != 0) {
         error = "это не программа Windows (нет заголовка PE)";
         return std::nullopt;
@@ -187,6 +189,10 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
         return std::nullopt;
     }
     const bool plus = magic == 0x20b;
+    if (plus && optionalSize < 112) { // у PE32+ число каталогов — по смещению 108
+        error = "повреждён заголовок PE";
+        return std::nullopt;
+    }
     info.sectionAlignment = u32(b, info.optional + 32);
     info.fileAlignment = u32(b, info.optional + 36);
     info.sizeOfHeaders = u32(b, info.optional + 60);

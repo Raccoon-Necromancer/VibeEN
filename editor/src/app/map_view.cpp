@@ -164,6 +164,21 @@ void EditorApp::reloadMap() {
     }
     const int layers = static_cast<int>(def.layers.size());
     m_map = std::move(session);
+    // Кисть — от прежнего тайлсета (другая карта или правка тайлсета): тайл за пределами нового или
+    // набор, которого в нём нет, записался бы в карту, и она перестала бы разбираться до отмены.
+    const auto fits = [&](int cell) {
+        if (cell == data::kNoTile) {
+            return true;
+        }
+        if (data::isAutotileCode(cell)) {
+            return m_map.tileset.autotile(data::autotileIdOf(cell)) != nullptr;
+        }
+        return cell >= 0 && cell < m_map.tileset.tileCount();
+    };
+    if (!std::all_of(m_stamp.cells.begin(), m_stamp.cells.end(), fits)) {
+        m_stamp = TileBlock::single(0);
+        m_paletteSelection.reset();
+    }
     if (!sameMap) {
         m_fitPending = true;
         m_selection.reset();

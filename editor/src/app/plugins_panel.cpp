@@ -76,7 +76,7 @@ std::string colorText(const data::Rgba8& c) {
 
 const data::PluginDef* EditorApp::pluginManifest(const std::string& id, std::string* error) {
     const std::string path = manifestPath(id);
-    const std::filesystem::path full(m_project->paths().resolve(path));
+    const std::filesystem::path full = core::fsPath(m_project->paths().resolve(path));
     std::error_code ec;
     const auto time = std::filesystem::last_write_time(full, ec);
     const long long stamp = ec ? -1 : static_cast<long long>(time.time_since_epoch().count());
@@ -88,7 +88,7 @@ const data::PluginDef* EditorApp::pluginManifest(const std::string& id, std::str
         cache.stamp = stamp;
         if (ec) {
             cache.error = path + ": файла нет";
-        } else if (const auto bytes = core::readFile(full.string()); !bytes) {
+        } else if (const auto bytes = core::readFile(core::utf8Path(full)); !bytes) {
             cache.error = path + ": не удалось прочитать файл";
         } else if (auto parsed = data::parsePlugin(*bytes, path); !parsed) {
             cache.error = parsed.error;
@@ -278,7 +278,7 @@ void EditorApp::drawPluginsPanel() {
     const double now = ImGui::GetTime();
     if (m_pluginFoldersTime < 0.0 || now - m_pluginFoldersTime > 2.0) {
         const std::string root = m_project->paths().root();
-        m_pluginFolders = pluginFolders(root.empty() ? std::filesystem::path(".") : std::filesystem::path(root));
+        m_pluginFolders = pluginFolders(root.empty() ? std::filesystem::path(".") : core::fsPath(root));
         m_pluginFoldersTime = now;
     }
     const JsonDocument* project = m_project->document(m_project->projectFileName());
@@ -472,13 +472,7 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         hintText(tr("plugins.disabled"));
     }
     if (ImGui::Button(tr("plugins.openFolder"))) {
-        const std::filesystem::path folder =
-            std::filesystem::absolute(std::filesystem::path(m_project->paths().resolve("plugins/" + entry.id)));
-        std::string url = folder.generic_string();
-        url = (url.starts_with("/") ? "file://" : "file:///") + url;
-        if (!SDL_OpenURL(url.c_str())) {
-            RCCFRG_LOG_WARN("editor", "Не удалось открыть папку %s: %s", url.c_str(), SDL_GetError());
-        }
+        (void)core::openInSystem(m_project->paths().resolve("plugins/" + entry.id));
     }
 
     // Разрешения: объявленные и (у плагина уровня 1) — без объявления.
@@ -611,7 +605,7 @@ void EditorApp::drawNewPluginModal() {
 bool EditorApp::createPlugin() {
     NewPluginDialog& dialog = m_newPlugin;
     const std::string name = dialog.name.empty() ? dialog.id : dialog.name;
-    const std::filesystem::path templateDir = std::filesystem::path(m_resourceDir) / "plugin-template";
+    const std::filesystem::path templateDir = core::fsPath(m_resourceDir) / "plugin-template";
     std::string error;
     const std::vector<NewPluginFile> files =
         newPluginFiles(templateDir, templateDir / "rccfrg.d.ts", dialog.id, name, dialog.author, error);
@@ -620,13 +614,13 @@ bool EditorApp::createPlugin() {
         return false;
     }
     for (const NewPluginFile& file : files) {
-        const std::filesystem::path path(m_project->paths().resolve(file.path));
+        const std::filesystem::path path = core::fsPath(m_project->paths().resolve(file.path));
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
         std::ofstream out(path, std::ios::binary);
         out << file.content;
         if (!out) {
-            dialog.error = path.generic_string() + ": не удалось записать файл";
+            dialog.error = core::utf8Path(path) + ": не удалось записать файл";
             return false;
         }
     }

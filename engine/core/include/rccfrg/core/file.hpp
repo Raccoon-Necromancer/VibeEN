@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,6 +14,16 @@ namespace rccfrg::core {
 // смонтированного архива игры — из архива (pak.hpp). При ошибке возвращает std::nullopt и пишет
 // причину в лог.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> readFile(const std::string& path);
+
+// Путь std::filesystem из пути UTF-8 и обратно (с «/»). std::filesystem::path(std::string) и .string()
+// на Windows (MSVC) идут через кодовую страницу ANSI: путь с буквами вне неё портился (список файлов
+// пустой, «файла нет») или бросал исключение. Через u8string — UTF-8 на всех платформах.
+[[nodiscard]] std::filesystem::path fsPath(std::string_view utf8);
+[[nodiscard]] std::string utf8Path(const std::filesystem::path& path);
+
+// Открыть файл или папку (путь UTF-8) программой системы — ссылкой file:// с процентным кодированием:
+// «#» и «%» в пути (…/C#Games/…) иначе обрывали ссылку. false — система не открыла (причина — в лог).
+bool openInSystem(const std::string& path);
 
 // Есть ли файл (на Android — в том числе в ресурсах APK, под корнем архива — в архиве). Ничего не
 // пишет в лог.

@@ -626,6 +626,10 @@ bool Builder::buildAndroid() {
     const std::string unsigned_ = m_out + program + versionTag + "-unsigned.apk";
     const std::string signed_ = m_out + program + versionTag + ".apk";
     const std::vector<std::uint8_t> bytes = writeZip(apk);
+    if (bytes.empty()) {
+        m_error = "APK не помещается в ZIP без zip64: файлов больше 65535 или архив игры от 4 ГБ";
+        return false;
+    }
     if (!writeBytes(unsigned_, bytes, m_error)) {
         return false;
     }
@@ -914,8 +918,10 @@ GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<game
     }
     result.files.assign(chosen.begin(), chosen.end());
     for (const std::string& path : all) {
-        if (path.starts_with("assets/") && !skip(path) && !referenced.contains(path) && !path.ends_with(".md") &&
-            !looksLikeLicenseText(path)) {
+        // «Только нужные»: файл из «Всегда включать» в игру попал — в «не попавших» ему не место.
+        const bool packedByInclude = !allFiles && chosen.contains(path);
+        if (path.starts_with("assets/") && !skip(path) && !referenced.contains(path) && !packedByInclude &&
+            !path.ends_with(".md") && !looksLikeLicenseText(path)) {
             result.unused.push_back(path);
         }
     }

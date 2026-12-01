@@ -649,13 +649,14 @@ bool engineTermKey(std::string_view key) {
 std::set<std::string, std::less<>> pluginStringKeys(EditorProject& project) {
     std::set<std::string, std::less<>> keys;
     std::error_code ec;
-    const std::filesystem::path dir = std::filesystem::path(project.paths().resolve("plugins"));
-    for (auto it = std::filesystem::recursive_directory_iterator(dir, ec);
+    const std::filesystem::path dir = core::fsPath(project.paths().resolve("plugins"));
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             dir, std::filesystem::directory_options::skip_permission_denied, ec);
          !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file() || it->path().extension() != ".js") {
             continue;
         }
-        const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(it->path().string());
+        const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(core::utf8Path(it->path()));
         if (!bytes) {
             continue;
         }

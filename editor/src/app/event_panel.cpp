@@ -6,6 +6,7 @@
 #include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
 #include <imgui.h>
@@ -449,9 +450,9 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
         m_sheetsScanned = true;
         m_sheetNames.clear();
         std::error_code ec;
-        const std::filesystem::path dir(m_project->paths().resolve("assets/characters"));
+        const std::filesystem::path dir = core::fsPath(m_project->paths().resolve("assets/characters"));
         for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-            const std::string file = entry.path().filename().string();
+            const std::string file = core::utf8Path(entry.path().filename());
             if (file.ends_with(".meta.json")) {
                 m_sheetNames.push_back(file.substr(0, file.size() - std::string_view(".meta.json").size()));
             }

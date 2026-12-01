@@ -3,6 +3,7 @@
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/data/database.hpp>
 
 #include <algorithm>
@@ -128,13 +129,14 @@ private:
 std::vector<std::string> pluginsUsingEquipment(EditorProject& project) {
     std::vector<std::string> result;
     const std::filesystem::path root =
-        project.paths().root().empty() ? std::filesystem::path(".") : std::filesystem::path(project.paths().root());
+        project.paths().root().empty() ? std::filesystem::path(".") : core::fsPath(project.paths().root());
     const std::filesystem::path plugins = root / "plugins";
     std::error_code ec;
     if (!std::filesystem::is_directory(plugins, ec)) {
         return result;
     }
-    for (auto it = std::filesystem::recursive_directory_iterator(plugins, ec);
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             plugins, std::filesystem::directory_options::skip_permission_denied, ec);
          !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
         if (!it->is_regular_file() || it->path().extension() != ".js") {
             continue;
@@ -142,7 +144,7 @@ std::vector<std::string> pluginsUsingEquipment(EditorProject& project) {
         std::ifstream file(it->path(), std::ios::binary);
         const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         if (text.find("equipment(") != std::string::npos) {
-            result.push_back(std::filesystem::relative(it->path(), root).generic_string());
+            result.push_back(core::utf8Path(std::filesystem::relative(it->path(), root)));
         }
     }
     std::sort(result.begin(), result.end());

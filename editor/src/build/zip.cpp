@@ -134,6 +134,18 @@ std::uint32_t zipAlignment(std::string_view name) noexcept {
 }
 
 std::vector<std::uint8_t> writeZip(const std::vector<ZipEntry>& entries) {
+    // Пределы ZIP без zip64: число записей — 16 бит, размеры и смещения — 32 бита (с запасом на заголовки).
+    constexpr std::uint64_t kLimit = 0xFFFFFFFFu;
+    std::uint64_t total = 22;
+    for (const ZipEntry& entry : entries) {
+        if (entry.size > kLimit || entry.compressedSize > kLimit || entry.name.size() > 0xFFFFu) {
+            return {};
+        }
+        total += 30 + 46 + 2 * entry.name.size() + entry.data.size() + 16384 + 6;
+    }
+    if (entries.size() > 0xFFFFu || total > kLimit) {
+        return {};
+    }
     std::vector<std::uint8_t> out;
     std::vector<std::uint32_t> offsets;
     for (const ZipEntry& entry : entries) {

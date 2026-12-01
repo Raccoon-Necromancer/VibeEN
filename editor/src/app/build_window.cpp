@@ -34,14 +34,6 @@ std::string utf8(const std::filesystem::path& path) {
     return std::string(text.begin(), text.end());
 }
 
-void openPath(const std::string& path) {
-    std::string url = utf8(std::filesystem::absolute(std::filesystem::path(std::u8string(path.begin(), path.end()))));
-    url = (url.starts_with("/") ? "file://" : "file:///") + url;
-    if (!SDL_OpenURL(url.c_str())) {
-        RCCFRG_LOG_WARN("editor", "Не удалось открыть %s: %s", url.c_str(), SDL_GetError());
-    }
-}
-
 // Значение по умолчанию у поля "build" — убрать (проект остаётся коротким); пустой "build" — убрать.
 void setBuildField(JsonDocument& project, const char* key, const JsonDocument& value, const JsonDocument& fallback) {
     if (!project.contains("build") || !project["build"].is_object()) {
@@ -161,7 +153,7 @@ void EditorApp::drawBuildWindow() {
     ImGui::TextUnformatted(trf("build.titleLine", game.text(project.title), build::gameFileName(project)).c_str());
     helpMarker(tr("build.titleHint"));
     std::string icon = project.icon;
-    if (imageCombo(tr("build.icon"), "assets", icon, true)) {
+    if (imageCombo(tr("build.icon"), "assets", icon, true, true, /*recursive=*/true)) {
         editDocument(m_project->projectFileName(), label, [&](JsonDocument& document) {
             if (icon.empty()) {
                 document.erase("icon");
@@ -215,13 +207,23 @@ void EditorApp::drawBuildWindow() {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
         ImGui::InputTextWithHint("##include", "assets/extra/", &m_build.include);
         ImGui::SameLine();
-        ImGui::BeginDisabled(m_build.include.empty());
+        // Путь — как его примет движок (data::parseProject): «\» из проводника Windows — в «/», без «..»,
+        // «:» и «/» в начале. Иначе game.rccfrg переставал разбираться, строку не было видно, и сборка
+        // отказывала «в проекте ошибки».
+        std::string entry = m_build.include;
+        std::replace(entry.begin(), entry.end(), '\\', '/');
+        const bool validEntry = !entry.empty() && !entry.starts_with('/') && entry.find("..") == std::string::npos &&
+                                entry.find(':') == std::string::npos;
+        ImGui::BeginDisabled(!validEntry);
         if (ImGui::Button(tr("build.includeAdd"))) {
-            include.push_back(m_build.include);
+            include.push_back(entry);
             m_build.include.clear();
             editBuild("include", include, JsonDocument::array());
         }
         ImGui::EndDisabled();
+        if (!m_build.include.empty() && !validEntry) {
+            hintText(tr("build.includeInvalid"));
+        }
     }
 
     // Платформы.
@@ -353,12 +355,12 @@ void EditorApp::drawBuildWindow() {
     ImGui::SameLine();
     if (ImGui::Button(tr("build.openFolder"))) {
         (void)core::createDirectories(outDir);
-        openPath(outDir);
+        core::openInSystem(outDir);
     }
     if (m_buildRunner.finished() && m_buildRunner.exitCode() == 0) {
         ImGui::SameLine();
         if (ImGui::Button(tr("build.openReport"))) {
-            openPath(outDir + "/build-report.md");
+            core::openInSystem(outDir + "/build-report.md");
         }
     }
     if (!m_build.message.empty()) {
@@ -432,8 +434,19 @@ void EditorApp::drawCreateKeyModal() {
     ImGui::Separator();
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button(tr("build.create"), ImVec2(ImGui::GetFontSize() * 7.0f, 0.0f))) {
-        std::string name = dialog.name;
-        std::replace(name.begin(), name.end(), ',', ' ');
+        // Имя — значение CN в -dname keytool (X.500, RFC 2253): спецсимволы «, + = " \ ; < >», «#» в начале
+        // и пробелы по краям экранируются «\», иначе keytool не разбирает имя («Кошки + собаки»).
+        std::string name;
+        const std::string& source = dialog.name;
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const char c = source[i];
+            const bool special = std::string_view(",+=\"\\;<>").find(c) != std::string_view::npos;
+            const bool edge = (c == '#' && i == 0) || (c == ' ' && (i == 0 || i + 1 == source.size()));
+            if (special || edge) {
+                name += '\\';
+            }
+            name += c;
+        }
         const std::size_t slash = dialog.path.find_last_of("/\\");
         if (slash != std::string::npos) {
             (void)core::createDirectories(dialog.path.substr(0, slash));

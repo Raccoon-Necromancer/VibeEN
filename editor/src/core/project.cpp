@@ -250,16 +250,17 @@ bool EditorProject::save(std::string& error) {
 std::vector<std::string> EditorProject::jsonFiles() {
     std::set<std::string> files;
     const std::filesystem::path root =
-        paths().root().empty() ? std::filesystem::path(".") : std::filesystem::path(paths().root());
+        paths().root().empty() ? std::filesystem::path(".") : core::fsPath(paths().root());
     std::error_code ec;
-    for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+    for (auto it = std::filesystem::recursive_directory_iterator(
+             root, std::filesystem::directory_options::skip_permission_denied, ec);
          !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
         const std::filesystem::path& path = it->path();
-        const std::string extension = path.extension().string();
+        const std::string extension = core::utf8Path(path.extension());
         if (!it->is_regular_file() || (extension != ".json" && extension != ".rccfrg")) {
             continue;
         }
-        const std::string relative = std::filesystem::relative(path, root).generic_string();
+        const std::string relative = core::utf8Path(std::filesystem::relative(path, root));
         if (!relative.starts_with(".")) {
             files.insert(relative);
         }

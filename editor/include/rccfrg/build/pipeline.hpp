@@ -75,7 +75,7 @@ struct BuildResult {
 
 struct GameFiles {
     std::vector<std::string> files; // от корня проекта, без файла проекта (он идёт в архив как game.rccfrg)
-    std::vector<std::string> unused; // файлы assets/, на которые данные не ссылаются
+    std::vector<std::string> unused; // файлы assets/, на которые данные не ссылаются (и не из build.include)
     std::vector<std::string> missingIncludes; // строки "build.include", которых нет в проекте
 };
 

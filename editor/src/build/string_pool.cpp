@@ -82,6 +82,11 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
                                           std::string& error) {
     StringPool pool;
     pool.offset = at;
+    // Заголовок пула (28 байт) — до чтения его полей (чужой шаблон APK мог быть обрезан).
+    if (at > b.size() || b.size() - at < 28) {
+        error = "манифест повреждён (пул строк)";
+        return std::nullopt;
+    }
     pool.size = u32(b, at + 4);
     const std::uint32_t count = u32(b, at + 8);
     const std::uint32_t styles = u32(b, at + 12);
@@ -97,9 +102,11 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
         return std::nullopt;
     }
     const bool utf8 = (pool.flags & kUtf8Flag) != 0;
+    const std::size_t end = at + pool.size;
     for (std::uint32_t i = 0; i < count; ++i) {
         std::size_t p = at + stringsStart + u32(b, at + headerSize + std::size_t{4} * i);
-        if (p >= at + pool.size) {
+        // Длина строки — 2–4 байта: все они внутри пула (смещение на последний байт пула читало за концом).
+        if (p + 4 > end) {
             error = "манифест повреждён (строка за концом пула)";
             return std::nullopt;
         }

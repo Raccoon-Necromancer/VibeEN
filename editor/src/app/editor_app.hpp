@@ -353,7 +353,8 @@ private:
     void refreshStringUses();
 
     // --- ресурсы: картинки, звук, листы, иконки (asset_widgets.cpp)
-    [[nodiscard]] std::vector<std::string> assetFiles(const std::string& folder, bool audio);
+    // recursive — и из подпапок (значок игры: assets/system/icon.png).
+    [[nodiscard]] std::vector<std::string> assetFiles(const std::string& folder, bool audio, bool recursive = false);
     void requestAddAsset(unsigned int widget, const std::string& folder, bool audio);
     void addAsset(const std::string& source);
     bool takeAddedAsset(unsigned int widget, std::string& file);
@@ -361,7 +362,7 @@ private:
     bool audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
     // preview — картинка под списком (форма врага показывает свою — на фоне боя).
     bool imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone,
-                    bool preview = true);
+                    bool preview = true, bool recursive = false);
     [[nodiscard]] const std::vector<std::string>& sheetNames();
     void drawSheetFrame(const std::string& sheet, data::Direction direction, float side);
     bool sheetCombo(const char* label, std::string& sheet, bool allowNone);
