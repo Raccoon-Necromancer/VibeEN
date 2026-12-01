@@ -30,6 +30,9 @@ option(RCCFRG_WARNINGS_AS_ERRORS "Считать предупреждения к
 option(RCCFRG_TRACY "Зоны профайлера Tracy (для разработчиков движка)" OFF)
 # Цели фаззинга libFuzzer (решение 2 плана M7): только Clang, вместе с пресетом linux-asan.
 option(RCCFRG_FUZZ "Цели фаззинга читателей файлов (libFuzzer, только Clang)" OFF)
+if(RCCFRG_FUZZ AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "RCCFRG_FUZZ: libFuzzer есть только у Clang (пресет linux-asan)")
+endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(RccfrgModule)
@@ -59,8 +62,5 @@ if(RCCFRG_BUILD_EDITOR)
 endif()
 
 if(RCCFRG_FUZZ)
-    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        message(FATAL_ERROR "RCCFRG_FUZZ: libFuzzer есть только у Clang (пресет linux-asan)")
-    endif()
     add_subdirectory(tests/fuzz)
 endif()

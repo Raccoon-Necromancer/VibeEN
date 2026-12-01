@@ -180,6 +180,14 @@ add_library(rccfrg_stb STATIC ${PROJECT_SOURCE_DIR}/third_party/stb_impl.c)
 add_library(rccfrg::stb ALIAS rccfrg_stb)
 target_include_directories(rccfrg_stb SYSTEM PUBLIC ${stb_SOURCE_DIR})
 rccfrg_third_party_quiet(rccfrg_stb)
+# Под UBSan (пресет linux-asan): stb_image прибавляет 0 к ещё пустому буферу IDAT (NULL + 0) — формально
+# неопределённое поведение, на деле безвредное; нашёл фаззер rccfrg_fuzz_image. Чужой код не правим.
+if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_C_FLAGS MATCHES "-fsanitize=[^ ]*undefined")
+    target_compile_options(rccfrg_stb PRIVATE -fno-sanitize=pointer-overflow)
+endif()
+if(RCCFRG_FUZZ)
+    target_compile_options(rccfrg_stb PRIVATE -fsanitize=fuzzer-no-link) # покрытие для rccfrg_fuzz_image
+endif()
 
 # JSON. Неявные преобразования выключены: типы полей проверяются явно.
 add_library(rccfrg_json INTERFACE)

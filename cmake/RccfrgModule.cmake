@@ -51,6 +51,10 @@ function(rccfrg_add_module name)
         PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(${target} PUBLIC cxx_std_20)
     rccfrg_set_warnings(${target})
+    if(RCCFRG_FUZZ)
+        # Покрытие для libFuzzer: без него фаззер видит только файл цели и перебирает вслепую.
+        target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
 
     foreach(dep IN LISTS ARG_DEPENDS)
         if(NOT TARGET rccfrg_${dep})
