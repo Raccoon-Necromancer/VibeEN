@@ -284,12 +284,15 @@ TEST_CASE("Сборка демо под Windows и Linux: архив загру�
 
     // Архив: файлы игры и лицензии; загрузка игры движком из смонтированного архива.
     const std::string archive = out + "meadow-demo-linux/game.rccpak";
-    const auto pak = core::PakArchive::open(archive, error);
-    REQUIRE_MESSAGE(pak, error);
-    CHECK(pak->find("game.rccfrg") != nullptr);
-    CHECK(pak->find("assets/characters/hero.png") != nullptr);
-    CHECK(pak->find("licenses/LICENSES.md") != nullptr);
-    CHECK(pak->find("plugins/chatter/rccfrg.d.ts") == nullptr);
+    {
+        const auto pak = core::PakArchive::open(archive, error);
+        REQUIRE_MESSAGE(pak, error);
+        CHECK(pak->find("game.rccfrg") != nullptr);
+        CHECK(pak->find("assets/characters/hero.png") != nullptr);
+        CHECK(pak->find("assets/system/icon.png") != nullptr);
+        CHECK(pak->find("licenses/LICENSES.md") != nullptr);
+        CHECK(pak->find("plugins/chatter/rccfrg.d.ts") == nullptr);
+    } // на Windows открытый файл не удалить
     REQUIRE(core::mountArchive(archive, archive + "/", error));
     const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(archive + "/game.rccfrg");
     CHECK_MESSAGE(game.ok(), game.error);

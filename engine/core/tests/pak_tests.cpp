@@ -73,7 +73,7 @@ TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
     CHECK(writer.size() == std::filesystem::file_size(path));
 
     std::string error;
-    const std::unique_ptr<PakArchive> archive = PakArchive::open(path, error);
+    std::unique_ptr<PakArchive> archive = PakArchive::open(path, error);
     REQUIRE_MESSAGE(archive != nullptr, error);
     REQUIRE(archive->entries().size() == 4);
     const PakEntry* project = archive->find("game.rccfrg");
@@ -90,6 +90,7 @@ TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
     CHECK(*read == bytes(json));
     CHECK(*archive->read(*archive->find("data/noise.bin"), error) == noise);
     CHECK(archive->read(*archive->find("data/empty.json"), error)->empty());
+    archive.reset(); // на Windows открытый файл не удалить
     std::filesystem::remove_all(dir);
 }
 
