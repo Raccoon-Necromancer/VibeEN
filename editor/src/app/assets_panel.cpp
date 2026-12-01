@@ -27,7 +27,6 @@ namespace {
 
 const ImVec4 kErrorColor(1.0f, 0.51f, 0.45f, 1.0f);
 const ImVec4 kWarningColor(1.0f, 0.82f, 0.4f, 1.0f);
-const ImVec4 kOkColor(0.55f, 0.85f, 0.55f, 1.0f);
 
 std::string lowerText(std::string_view text) {
     std::string out(text);

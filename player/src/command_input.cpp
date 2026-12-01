@@ -1,8 +1,8 @@
 #include "command_input.hpp"
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
-#include <cstdio>
 #include <thread>
 #include <utility>
 
@@ -40,19 +40,21 @@ std::optional<PlayerCommand> parsePlayerCommand(std::string_view line) {
 
 CommandInput::CommandInput() : m_shared(std::make_shared<Shared>()) {
     std::thread([shared = m_shared] {
-        std::string line;
+        std::string pending;
         char buffer[4096];
-        while (std::fgets(buffer, sizeof(buffer), stdin) != nullptr) {
-            line += buffer;
-            if (!line.empty() && line.back() == '\n') {
+        // Чтение без stdio (core::readStandardInput): иначе выход из плеера ждал бы этот поток.
+        for (std::size_t read = core::readStandardInput(buffer, sizeof(buffer)); read > 0;
+             read = core::readStandardInput(buffer, sizeof(buffer))) {
+            pending.append(buffer, read);
+            for (std::size_t newline = pending.find('\n'); newline != std::string::npos; newline = pending.find('\n')) {
                 const std::lock_guard lock(shared->mutex);
-                shared->lines.push_back(std::move(line));
-                line.clear();
+                shared->lines.push_back(pending.substr(0, newline + 1));
+                pending.erase(0, newline + 1);
             }
         }
-        if (!line.empty()) {
+        if (!pending.empty()) {
             const std::lock_guard lock(shared->mutex);
-            shared->lines.push_back(std::move(line));
+            shared->lines.push_back(std::move(pending));
         }
     }).detach();
     RCCFRG_LOG_INFO("player", "Команды редактора — через ввод процесса");

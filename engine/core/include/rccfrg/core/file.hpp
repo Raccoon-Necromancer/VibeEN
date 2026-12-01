@@ -44,6 +44,11 @@ bool createDirectories(const std::string& path);
 // Время последнего изменения файла в наносекундах от 1970 года; nullopt — файла нет.
 [[nodiscard]] std::optional<std::int64_t> fileModifiedTime(const std::string& path);
 
+// Прочитать из стандартного ввода процесса до size байт (ждёт, пока они есть). 0 — ввод закрыт или ошибка.
+// Системным вызовом, без stdio: поток, который ждал бы в fgets, держал бы блокировку stdin, и выход из
+// программы (сброс потоков stdio) ждал бы её вечно. Для отдельного потока (команды редактора плейтесту).
+[[nodiscard]] std::size_t readStandardInput(char* buffer, std::size_t size);
+
 // Папка данных пользователя для игры (сохранения, настройки): %APPDATA%\<org>\<app> на Windows,
 // ~/.local/share/<org>/<app> на Linux, внутреннее хранилище приложения на Android. С '/' на конце;
 // пусто — не удалось.

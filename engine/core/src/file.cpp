@@ -4,6 +4,19 @@
 
 #include <SDL3/SDL.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <unistd.h>
+#endif
+
 #include <algorithm>
 
 namespace rccfrg::core {
@@ -180,6 +193,28 @@ std::string assetPath(std::string_view relative) {
     path += "assets/";
     path += relative;
     return path;
+#endif
+}
+
+std::size_t readStandardInput(char* buffer, std::size_t size) {
+#if defined(_WIN32)
+    DWORD read = 0;
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (input == nullptr || input == INVALID_HANDLE_VALUE ||
+        !ReadFile(input, buffer, static_cast<DWORD>(size), &read, nullptr)) {
+        return 0;
+    }
+    return read;
+#else
+    for (;;) {
+        const ssize_t read = ::read(STDIN_FILENO, buffer, size);
+        if (read >= 0) {
+            return static_cast<std::size_t>(read);
+        }
+        if (errno != EINTR) {
+            return 0;
+        }
+    }
 #endif
 }
 
