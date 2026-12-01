@@ -95,7 +95,8 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
     const ImVec2 size(width, kFrameHeight * scale);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##placement", size);
-    const bool hovered = ImGui::IsItemHovered();
+    // Щелчок по кадру даёт ему фокус клавиатуры: стрелки, Tab и Esc — его (решение 8 плана M6c).
+    const bool focused = frameKeyFocus();
     const bool activated = ImGui::IsItemActivated();
     const bool active = ImGui::IsItemActive();
     const bool released = ImGui::IsItemDeactivated();
@@ -184,21 +185,29 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
         moved = true;
         m_troopDrag = {};
     }
-    // Стрелки (мышь над кадром) двигают выбранного врага: на 0,01, с Shift — на 0,05.
-    if (hovered && !m_troopDrag.active && count > 0 && !ImGui::GetIO().WantTextInput) {
-        const double step = ImGui::GetIO().KeyShift ? 0.05 : 0.01;
+    // Кадр с фокусом: стрелки двигают выбранного врага на 0,01 (с Shift — на 0,05), Tab — следующий
+    // враг (Shift+Tab — предыдущий). Серия нажатий у одного врага — один шаг истории.
+    if (focused && !m_troopDrag.active && count > 0) {
+        const bool shift = ImGui::GetIO().KeyShift;
+        if (frameKeyPressed(ImGuiKey_Tab)) {
+            const int n = static_cast<int>(count);
+            m_troopSelection.member = (m_troopSelection.member + (shift ? n - 1 : 1)) % n;
+        }
+        const double step = shift ? 0.05 : 0.01;
         double dx = 0.0;
         double dy = 0.0;
-        dx -= ImGui::IsKeyPressed(ImGuiKey_LeftArrow) ? step : 0.0;
-        dx += ImGui::IsKeyPressed(ImGuiKey_RightArrow) ? step : 0.0;
-        dy -= ImGui::IsKeyPressed(ImGuiKey_UpArrow) ? step : 0.0;
-        dy += ImGui::IsKeyPressed(ImGuiKey_DownArrow) ? step : 0.0;
+        dx -= frameKeyPressed(ImGuiKey_LeftArrow) ? step : 0.0;
+        dx += frameKeyPressed(ImGuiKey_RightArrow) ? step : 0.0;
+        dy -= frameKeyPressed(ImGuiKey_UpArrow) ? step : 0.0;
+        dy += frameKeyPressed(ImGuiKey_DownArrow) ? step : 0.0;
         if (dx != 0.0 || dy != 0.0) {
             const auto index = static_cast<std::size_t>(m_troopSelection.member);
             movedMember = m_troopSelection.member;
             movedX = roundFraction(placed[index].x + dx);
             movedY = roundFraction(placed[index].y + dy);
             moved = true;
+            m_historySeries = "troop/" + std::to_string(troopId) + "/" + std::to_string(movedMember) + "/" +
+                              std::to_string(m_keyFocus.series);
         }
     }
     // Враги: изображения, номер и имя; выбранный — в рамке.
@@ -221,6 +230,9 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
     }
     draw.PopClipRect();
     draw.AddRect(origin, end, IM_COL32(255, 255, 255, 60));
+    if (focused) {
+        drawFocusRing(draw, origin, end);
+    }
     if (moved && movedMember >= 0 && static_cast<std::size_t>(movedMember) < count) {
         JsonDocument& member = members[static_cast<std::size_t>(movedMember)];
         setOrdered(member, "x", movedX, kMemberOrder);

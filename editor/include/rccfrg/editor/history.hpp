@@ -22,6 +22,9 @@ struct EditStep {
     std::string label;
     std::vector<FileState> before;
     std::vector<FileState> after;
+    // Ключ серии: шаг с тем же ключом, что у последнего в истории, сливается с ним (серия нажатий
+    // стрелок у кадра — один шаг, как мазок кисти; решение 8 плана M6c). Пусто — не сливается.
+    std::string series;
 };
 
 class History {
@@ -56,6 +59,8 @@ public:
     Transaction(EditorProject& project, std::string label, std::vector<std::string> paths);
 
     [[nodiscard]] bool active() const noexcept { return m_project != nullptr; }
+    // Серия правок (EditStep::series): шаги с одним ключом подряд сливаются в один.
+    void setSeries(std::string series) { m_step.series = std::move(series); }
     // Добавить файл, который тоже будет изменён (до первой его правки).
     void touch(const std::string& path);
     // true — шаг добавлен (файлы действительно изменились).

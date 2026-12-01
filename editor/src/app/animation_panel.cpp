@@ -151,6 +151,8 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
     const ImVec2 size(width, kFrameHeight * scale);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##preview", size);
+    // Щелчок по кадру даёт ему фокус клавиатуры: стрелки двигают ячейку (решение 8 плана M6c).
+    const bool focused = frameKeyFocus();
     const bool activated = ImGui::IsItemActivated();
     const bool active = ImGui::IsItemActive();
     const bool released = ImGui::IsItemDeactivated();
@@ -271,6 +273,34 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
                 p.dragX = std::clamp(static_cast<int>(std::lround((mx - p.grabX - anchor.x) / base)), -kMaxOffset, kMaxOffset);
                 p.dragY = std::clamp(static_cast<int>(std::lround((my - p.grabY - anchor.y) / base)), -kMaxOffset, kMaxOffset);
             }
+            // Кадр с фокусом: стрелки двигают выбранную ячейку выбранного кадра на 1 пиксель листа (с Shift —
+            // на 10), Tab — следующая ячейка кадра. Серия нажатий у одной ячейки — один шаг истории.
+            JsonDocument& framesJson = animation["frames"];
+            if (focused && editable && !p.dragging && framesJson.is_array() && p.frame >= 0 &&
+                static_cast<std::size_t>(p.frame) < framesJson.size()) {
+                JsonDocument cellsJson = frameCells(framesJson[static_cast<std::size_t>(p.frame)]);
+                const bool shift = ImGui::GetIO().KeyShift;
+                const int n = static_cast<int>(cellsJson.size());
+                if (n > 0 && frameKeyPressed(ImGuiKey_Tab)) {
+                    p.cell = (std::clamp(p.cell, 0, n - 1) + (shift ? n - 1 : 1)) % n;
+                }
+                const int step = shift ? 10 : 1;
+                int dx = 0;
+                int dy = 0;
+                dx -= frameKeyPressed(ImGuiKey_LeftArrow) ? step : 0;
+                dx += frameKeyPressed(ImGuiKey_RightArrow) ? step : 0;
+                dy -= frameKeyPressed(ImGuiKey_UpArrow) ? step : 0;
+                dy += frameKeyPressed(ImGuiKey_DownArrow) ? step : 0;
+                if ((dx != 0 || dy != 0) && p.cell >= 0 && p.cell < n) {
+                    JsonDocument& cell = cellsJson[static_cast<std::size_t>(p.cell)];
+                    setOrdered(cell, "x", std::clamp(intOr(cell, "x", 0) + dx, -kMaxOffset, kMaxOffset), kCellOrder);
+                    setOrdered(cell, "y", std::clamp(intOr(cell, "y", 0) + dy, -kMaxOffset, kMaxOffset), kCellOrder);
+                    framesJson[static_cast<std::size_t>(p.frame)] = compactFrame(cellsJson);
+                    changed = true;
+                    m_historySeries = "anim/" + std::to_string(p.animation) + "/" + std::to_string(p.frame) + "/" +
+                                      std::to_string(p.cell) + "/" + std::to_string(m_keyFocus.series);
+                }
+            }
             if (p.dragging && released) {
                 // Отпустили — сдвиг пишется в кадр одним шагом истории.
                 JsonDocument& frames = animation["frames"];
@@ -305,6 +335,9 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
     }
     draw.PopClipRect();
     draw.AddRect(origin, end, IM_COL32(255, 255, 255, 60));
+    if (focused) {
+        drawFocusRing(draw, origin, end);
+    }
     return changed;
 }
 

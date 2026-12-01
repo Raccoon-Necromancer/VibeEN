@@ -19,6 +19,27 @@ void apply(EditorProject& project, const std::vector<FileState>& states, std::ve
 } // namespace
 
 void History::push(EditStep step) {
+    if (!step.series.empty() && !m_undo.empty() && m_undo.back().series == step.series) {
+        // Продолжение серии: «до» — от первого шага серии, «после» — от этого.
+        EditStep& last = m_undo.back();
+        for (FileState& before : step.before) {
+            const auto same = [&](const FileState& s) { return s.path == before.path; };
+            if (std::none_of(last.before.begin(), last.before.end(), same)) {
+                last.before.push_back(std::move(before));
+            }
+        }
+        for (FileState& after : step.after) {
+            const auto same = [&](const FileState& s) { return s.path == after.path; };
+            const auto it = std::find_if(last.after.begin(), last.after.end(), same);
+            if (it != last.after.end()) {
+                *it = std::move(after);
+            } else {
+                last.after.push_back(std::move(after));
+            }
+        }
+        m_redo.clear();
+        return;
+    }
     m_undo.push_back(std::move(step));
     if (m_undo.size() > kMaxSteps) {
         m_undo.pop_front();

@@ -38,6 +38,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 union SDL_Event;
@@ -264,6 +265,13 @@ private:
     // через m_project->setText — файл строк добавляется в шаг сам.
     template <typename Change>
     bool editDocument(const std::string& path, const std::string& label, Change&& change);
+    // --- фокус клавиатуры у кадра (key_focus.cpp, решение 8 плана M6c)
+    // Сразу после InvisibleButton кадра: щелчок по нему даёт фокус, Esc, щелчок вне, ввод текста —
+    // забирают. Пока фокус у кадра, стрелки, Tab и Esc принадлежат ему. true — фокус у кадра.
+    bool frameKeyFocus();
+    // Нажатие (с повтором) клавиши кадра с фокусом.
+    [[nodiscard]] bool frameKeyPressed(ImGuiKey key) const;
+    static void drawFocusRing(ImDrawList& draw, ImVec2 min, ImVec2 max);
     // Ошибка разбора открытого: сообщение и путь поля (пусто — ошибки нет).
     [[nodiscard]] std::string eventError();
     [[nodiscard]] SummaryContext summaryContext();
@@ -616,6 +624,14 @@ private:
     std::string m_formulaLive;
     std::map<std::string, std::pair<std::uint64_t, std::optional<Fighter>>> m_fighterCache; // по checkCount()
     EnemySituation m_enemySituation;
+    // Фокус клавиатуры у кадра (решение 8 плана M6c, key_focus.cpp).
+    struct KeyFrameFocus {
+        ImGuiID id = 0;     // кадр с фокусом; 0 — ни у кого
+        int lastFrame = -1; // кадр ImGui, в котором он последний раз рисовался
+        int series = 0;     // номер серии нажатий: растёт при каждом получении фокуса
+    } m_keyFocus;
+    // Ключ серии для следующей правки (Transaction::setSeries): серия нажатий стрелок — один шаг истории.
+    std::string m_historySeries;
     // Группы врагов (M6b): выбранный враг расстановки и перетаскивание.
     struct TroopSelection {
         int troop = 0;
@@ -769,6 +785,7 @@ bool EditorApp::editDocument(const std::string& path, const std::string& label, 
         return false;
     }
     Transaction edit(*m_project, label, {path, m_project->stringsPath()});
+    edit.setSeries(std::exchange(m_historySeries, {}));
     JsonDocument* document = m_project->edit(path);
     if (document == nullptr) {
         edit.cancel();

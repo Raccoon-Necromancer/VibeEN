@@ -49,6 +49,7 @@ add_executable(rccfrg_editor
     src/app/editor_app.cpp
     src/app/event_panel.cpp
     src/app/imgui_backend.cpp
+    src/app/key_focus.cpp
     src/app/main.cpp
     src/app/map_events.cpp
     src/app/map_view.cpp

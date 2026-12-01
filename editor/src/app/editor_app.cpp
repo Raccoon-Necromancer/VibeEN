@@ -239,6 +239,7 @@ void EditorApp::handleEvent(const SDL_Event& event) {
 }
 
 void EditorApp::frame() {
+    m_historySeries.clear(); // ключ серии — только для правки того же кадра
     checkAfterEdits();
     syncMap();
     handleShortcuts();

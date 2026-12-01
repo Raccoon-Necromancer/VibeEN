@@ -127,6 +127,40 @@ TEST_CASE("шаблон: файлы в стабильном виде, проек
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("история: серия правок с одним ключом — один шаг (решение 8 плана M6c)") {
+    const std::filesystem::path dir = copyTemplate("rccfrg-editor-series-test");
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE(opened);
+    EditorProject& project = **opened.value;
+    History history;
+    const std::string mapPath = project.mapPath("map001");
+    const auto paint = [&](int tile, const std::string& series) {
+        Transaction edit(project, "Стрелка", {mapPath});
+        edit.setSeries(series);
+        writeMapCells(*project.edit(mapPath), 1, std::vector<int>(1, tile), 0, 0, 1, 1);
+        return edit.commit(history);
+    };
+    CHECK(paint(20, "nudge/1"));
+    CHECK(paint(21, "nudge/1"));
+    CHECK(paint(22, "nudge/1"));
+    CHECK(history.size() == 1);
+    // Другая серия (новый фокус кадра) — новый шаг.
+    CHECK(paint(23, "nudge/2"));
+    CHECK(history.size() == 2);
+    history.undo(project);
+    CHECK(mapCells(*project.document(mapPath), 1)[0] == 22);
+    // Отмена всей первой серии одним шагом.
+    history.undo(project);
+    CHECK(mapCells(*project.document(mapPath), 1)[0] == data::kNoTile);
+    history.redo(project);
+    CHECK(mapCells(*project.document(mapPath), 1)[0] == 22);
+    // После отмены серия не продолжается в отменённый шаг: последним в истории стал другой шаг.
+    CHECK(paint(24, "nudge/2"));
+    CHECK(history.size() == 2);
+    CHECK_FALSE(history.canRedo());
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("проект: правка, отмена и повтор, сохранение и удаление файла") {
     const std::filesystem::path dir = copyTemplate("rccfrg-editor-project-test");
     auto opened = EditorProject::open((dir / "game.rccfrg").string());
