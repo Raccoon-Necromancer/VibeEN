@@ -42,6 +42,32 @@ if(TARGET rccfrg_editor_core_tests)
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts")
 endif()
 
+# Плагины редактора (план M6f, ADR-0005): среда WebAssembly (wasmtime), API плагинов, хост — отдельная
+# библиотека, чтобы wasmtime не попадал в консольный сборщик rccfrg-build.
+rccfrg_add_module(editor_plugins
+    LAYER 4
+    DEPENDS editor_core
+    SOURCES
+        src/plugins/editor_plugin_api.cpp
+        src/plugins/wasm_runtime.cpp
+    PRIVATE_LIBS
+        rccfrg::wasmtime
+    TESTS
+        tests/wasm_runtime_tests.cpp
+    TESTS_NO_SIGNALS)
+
+# wasmtime.dll (Windows) — рядом с программой и тестами.
+function(rccfrg_copy_wasmtime target)
+    if(WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:rccfrg_wasmtime> $<TARGET_FILE_DIR:${target}>
+            COMMENT "wasmtime.dll рядом с ${target}")
+    endif()
+endfunction()
+if(TARGET rccfrg_editor_plugins_tests)
+    rccfrg_copy_wasmtime(rccfrg_editor_plugins_tests)
+endif()
+
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
 # сборщик rccfrg-build — рядом с редактором (окно «Собрать игру…» запускает его отдельным процессом).
 rccfrg_add_module(build

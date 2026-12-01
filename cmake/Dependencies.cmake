@@ -131,6 +131,28 @@ if(RCCFRG_BUILD_EDITOR)
     FetchContent_MakeAvailable(imgui)
 endif()
 
+# --- wasmtime: среда WebAssembly для плагинов редактора (Apache-2.0 WITH LLVM-exception) -----------------
+# Только редактор (Windows и Linux x86-64; плеер и Android её не содержат) — ADR-0005. Сборка wasmtime
+# требует Rust, поэтому берётся готовый архив C API релиза (заголовки и библиотеки), закреплённый
+# версией и SHA-256. Linux — статическая библиотека, Windows — wasmtime.dll рядом с программой
+# (импорт-библиотека не зависит от библиотеки времени выполнения MSVC — Debug и Release одинаково).
+# v50.0.3 (19.11.2026) и v51.0.0 (20.11.2026) моложе двух недель на 01.12.2026 — берём v50.0.2.
+if(RCCFRG_BUILD_EDITOR)
+    set(RCCFRG_WASMTIME_VERSION 50.0.2)
+    if(WIN32)
+        set(_rccfrg_wasmtime_asset x86_64-windows-c-api.zip)
+        set(_rccfrg_wasmtime_sha256 6fae50cdf9ff3c9796fba89612c5e7439b49a27ffdd53c93c5de085555a029c6)
+    else()
+        set(_rccfrg_wasmtime_asset x86_64-linux-c-api.tar.xz)
+        set(_rccfrg_wasmtime_sha256 6e41f86b5d3bc2bf4517d54795d6bea5b28a61ed30529000896a82c6d94618f3)
+    endif()
+    FetchContent_Declare(wasmtime
+        URL https://github.com/bytecodealliance/wasmtime/releases/download/v${RCCFRG_WASMTIME_VERSION}/wasmtime-v${RCCFRG_WASMTIME_VERSION}-${_rccfrg_wasmtime_asset}
+        URL_HASH SHA256=${_rccfrg_wasmtime_sha256}
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(wasmtime) # своего CMake в архиве нет — только распаковка
+endif()
+
 FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs zstd)
 
 # --- Tracy: профайлер для разработчиков движка (BSD-3) — только с -DRCCFRG_TRACY=ON -------------------
@@ -255,6 +277,26 @@ add_library(rccfrg::zstd ALIAS rccfrg_zstd)
 target_include_directories(rccfrg_zstd SYSTEM PUBLIC ${zstd_SOURCE_DIR}/lib)
 target_compile_definitions(rccfrg_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_MULTITHREAD=0)
 rccfrg_third_party_quiet(rccfrg_zstd)
+
+# wasmtime (C API): заголовки wasm.h, wasi.h, wasmtime.h; подключает только модуль editor_plugins.
+if(RCCFRG_BUILD_EDITOR)
+    if(WIN32)
+        add_library(rccfrg_wasmtime SHARED IMPORTED GLOBAL)
+        set_target_properties(rccfrg_wasmtime PROPERTIES
+            IMPORTED_LOCATION ${wasmtime_SOURCE_DIR}/lib/wasmtime.dll
+            IMPORTED_IMPLIB ${wasmtime_SOURCE_DIR}/lib/wasmtime.dll.lib)
+    else()
+        find_package(Threads REQUIRED)
+        add_library(rccfrg_wasmtime STATIC IMPORTED GLOBAL)
+        set_target_properties(rccfrg_wasmtime PROPERTIES
+            IMPORTED_LOCATION ${wasmtime_SOURCE_DIR}/lib/libwasmtime.a
+            INTERFACE_LINK_LIBRARIES "Threads::Threads;${CMAKE_DL_LIBS};m")
+    endif()
+    set_target_properties(rccfrg_wasmtime PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES ${wasmtime_SOURCE_DIR}/include
+        INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${wasmtime_SOURCE_DIR}/include)
+    add_library(rccfrg::wasmtime ALIAS rccfrg_wasmtime)
+endif()
 
 # Dear ImGui: ядро, ввод через SDL3 (imgui_impl_sdl3 рендер не трогает) и растеризация FreeType.
 # Отрисовка — свой бэкенд поверх модуля рендера (editor/src/imgui_backend.cpp, решение 1 плана M5).

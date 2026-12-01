@@ -6,7 +6,8 @@
 #     [DEPENDS <модули...>]        модули движка, от которых зависит этот (без префикса rccfrg_)
 #     [LIBS <цели...>]             сторонние библиотеки, видимые пользователям модуля (PUBLIC)
 #     [PRIVATE_LIBS <цели...>]     сторонние библиотеки только для реализации (PRIVATE)
-#     [TESTS <файлы...>])          исходники тестов на doctest
+#     [TESTS <файлы...>]           исходники тестов на doctest
+#     [TESTS_NO_SIGNALS])          тестам — main doctest без обработчиков сигналов (ловушки wasmtime)
 #
 # Создаёт статическую библиотеку rccfrg_<имя> с псевдонимом rccfrg::<имя>.
 # Публичные заголовки лежат в <модуль>/include/rccfrg/<имя>/, исходники — в <модуль>/src/.
@@ -32,7 +33,7 @@ function(rccfrg_set_warnings target)
 endfunction()
 
 function(rccfrg_add_module name)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "LAYER" "SOURCES;DEPENDS;LIBS;PRIVATE_LIBS;TESTS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "TESTS_NO_SIGNALS" "LAYER" "SOURCES;DEPENDS;LIBS;PRIVATE_LIBS;TESTS")
 
     if(NOT DEFINED ARG_LAYER)
         message(FATAL_ERROR "rccfrg_add_module(${name}): не указан LAYER")
@@ -75,7 +76,11 @@ function(rccfrg_add_module name)
 
     if(RCCFRG_BUILD_TESTS AND ARG_TESTS)
         add_executable(${target}_tests ${ARG_TESTS})
-        target_link_libraries(${target}_tests PRIVATE ${target} rccfrg::doctest_main)
+        if(ARG_TESTS_NO_SIGNALS)
+            target_link_libraries(${target}_tests PRIVATE ${target} rccfrg::doctest_main_nosignals)
+        else()
+            target_link_libraries(${target}_tests PRIVATE ${target} rccfrg::doctest_main)
+        endif()
         rccfrg_set_warnings(${target}_tests)
         # При кросс-сборке (Android) тесты только компилируются: запустить их на хосте нельзя.
         if(NOT CMAKE_CROSSCOMPILING)

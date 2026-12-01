@@ -25,3 +25,11 @@ add_library(rccfrg_doctest_main STATIC ${PROJECT_SOURCE_DIR}/tests/doctest_main.
 add_library(rccfrg::doctest_main ALIAS rccfrg_doctest_main)
 target_link_libraries(rccfrg_doctest_main PUBLIC rccfrg::doctest)
 target_compile_features(rccfrg_doctest_main PUBLIC cxx_std_20)
+
+# Тот же main без своих обработчиков сигналов и SEH: ловушки WebAssembly (wasmtime) приходят сигналами
+# (SIGILL, SIGSEGV), и обработчик doctest принял бы их за падение теста. Для тестов плагинов редактора.
+add_library(rccfrg_doctest_main_nosignals STATIC ${PROJECT_SOURCE_DIR}/tests/doctest_main.cpp)
+add_library(rccfrg::doctest_main_nosignals ALIAS rccfrg_doctest_main_nosignals)
+target_link_libraries(rccfrg_doctest_main_nosignals PUBLIC rccfrg::doctest)
+target_compile_definitions(rccfrg_doctest_main_nosignals PRIVATE DOCTEST_CONFIG_NO_POSIX_SIGNALS DOCTEST_CONFIG_NO_WINDOWS_SEH)
+target_compile_features(rccfrg_doctest_main_nosignals PUBLIC cxx_std_20)
