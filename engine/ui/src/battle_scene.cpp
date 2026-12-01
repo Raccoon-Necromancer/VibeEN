@@ -298,6 +298,7 @@ private:
     static gameplay::battle::BattleServices services(const ScreenEnv& env) {
         gameplay::battle::BattleServices result;
         result.commonEvents = &env.game.commonEvents;
+        result.plugins = env.plugins;
         audio::AudioSystem* audio = env.ui.audio;
         if (audio != nullptr) {
             result.playSound = [audio, &env](const data::PlaySoundCommand& command) {

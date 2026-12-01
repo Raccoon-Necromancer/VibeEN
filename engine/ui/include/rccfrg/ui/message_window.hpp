@@ -4,6 +4,7 @@
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/message.hpp>
+#include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/ui/markup.hpp>
@@ -37,9 +38,10 @@ struct MessageSounds {
     std::string cancel;
 };
 
-// Разметка с переменными и строками игры, цвета — из скина (или встроенные, если скина нет).
+// Разметка с переменными и строками игры, цвета — из скина (или встроенные, если скина нет); теги
+// плагинов {p:name} и {p:name:arg} (markup.register, M6c) — у plugins (nullptr — без них).
 [[nodiscard]] MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::GameState& state,
-                                              const WindowSkin* skin);
+                                              const WindowSkin* skin, gameplay::PluginHost* plugins = nullptr);
 
 // Окно сообщений и выбора вариантов (docs/architecture/11-ui.md, 11.4) — представление
 // gameplay::MessageModel. Окно — внизу безопасной области, якорь и отступы в лп; над ним слева —

@@ -48,6 +48,7 @@ struct ScreenEnv {
     GameFlow* flow = nullptr; // nullptr — без сохранений, настроек и титула
     gameplay::FormulaEngine* formulas = nullptr; // формулы урона в бою; nullptr — урон 0
     gameplay::MessageView* messages = nullptr;   // окно сообщений (боевые события); nullptr — без окна
+    gameplay::PluginHost* plugins = nullptr;     // хуки боя плагинов (M6c); nullptr — без плагинов
 };
 
 // Стандартные экраны (docs/architecture/11-ui.md, 11.5) — сцены поверх карты.

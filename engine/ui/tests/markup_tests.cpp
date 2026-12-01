@@ -1,4 +1,5 @@
 #include <rccfrg/ui/markup.hpp>
+#include <rccfrg/ui/message_window.hpp>
 
 #include <doctest/doctest.h>
 
@@ -159,4 +160,32 @@ TEST_CASE("Разметка: переменная по имени, персон�
     const MarkedText wrong = parseMarkup("{actor:9}{var:nope}{equip:x}", ctx);
     CHECK(wrong.text == "{actor:9}{var:nope}{equip:x}");
     CHECK(wrong.warnings.size() == 3);
+}
+
+TEST_CASE("Теги плагинов {p:имя} и {p:имя:аргумент} (M6c)") {
+    struct Tags : gameplay::PluginHost {
+        std::optional<std::string> runCommand(const std::string&, const std::string&,
+                                              const gameplay::PluginCallContext&) override {
+            return std::nullopt;
+        }
+        void runScript(const std::string&, const gameplay::PluginCallContext&) override {}
+        void onFrame(const gameplay::FrameInfo&) override {}
+        void onMapEnter(const std::string&) override {}
+        std::optional<std::string> markupTag(std::string_view name, std::string_view arg) override {
+            if (name == "weather") {
+                return arg.empty() ? std::string("ясно") : "завтра " + std::string(arg);
+            }
+            return std::nullopt;
+        }
+    } tags;
+    const gameplay::GameData game;
+    const gameplay::GameState state;
+    const MarkupContext ctx = makeMarkupContext(game, state, nullptr, &tags);
+    CHECK(parseMarkup("Погода: {p:weather}.", ctx).text == "Погода: ясно.");
+    CHECK(parseMarkup("{p:weather:дождь}", ctx).text == "завтра дождь");
+    const MarkedText unknown = parseMarkup("{p:moon}", ctx);
+    CHECK(unknown.text == "{p:moon}");
+    CHECK(!unknown.warnings.empty());
+    // Без плагинов тег показывается как текст.
+    CHECK(parseMarkup("{p:weather}", makeMarkupContext(game, state, nullptr)).text == "{p:weather}");
 }

@@ -1,7 +1,15 @@
 #include <rccfrg/script/script_engine.hpp>
 
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/data/plugin.hpp>
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/script/plugin_api.hpp>
+
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace rccfrg;
@@ -16,10 +24,21 @@ struct Fixture {
     explicit Fixture(ScriptLimits limits = {}) : engine(state, limits) {}
 
     bool load(const std::string& source) { return engine.loadModule("test", "test/main.js", source); }
+    // Плагин с манифестом (уровень API, разрешения, параметры).
+    bool loadPlugin(const data::PluginDef& def, const std::string& source, const std::string& params = "{}") {
+        return engine.loadModule(def.id, def.id + "/main.js", source, &def, params);
+    }
     std::optional<std::string> run(const std::string& id, const std::string& args = "null") {
         return engine.runCommand(id, args, {"meadow", 7});
     }
 };
+
+data::PluginDef manifest(std::string_view json) {
+    const auto parsed =
+        data::parsePlugin({reinterpret_cast<const std::uint8_t*>(json.data()), json.size()}, "plugin.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    return *parsed.value;
+}
 
 } // namespace
 
@@ -178,4 +197,200 @@ TEST_CASE("Хранилище плагина: по объекту на плаг�
     CHECK(f.run("test.count") == "1");
     f.engine.loadData("не JSON");
     CHECK(f.engine.saveData() == "{}");
+}
+
+// --- M6c: уровни API, разрешения, параметры, новые функции и хуки ------------------------------
+
+TEST_CASE("Таблица API: всё реализовано и описано в rccfrg.d.ts") {
+    CHECK(ScriptEngine::unimplementedApi().empty());
+    const auto bytes = core::readFile(RCCFRG_API_DTS);
+    REQUIRE(bytes);
+    const std::string dts(bytes->begin(), bytes->end());
+    for (const PluginApiEntry& entry : pluginApi()) {
+        const std::string name(entry.name);
+        std::string needle;
+        switch (entry.kind) {
+        case PluginApiKind::Function: {
+            const std::size_t dot = name.find('.');
+            needle = dot == std::string::npos ? "function " + name + "(" : name.substr(dot + 1) + "(";
+            break;
+        }
+        case PluginApiKind::Value:
+            needle = "const " + name + ":";
+            break;
+        case PluginApiKind::Event:
+            needle = "on(name: \"" + name + "\"";
+            break;
+        }
+        CHECK_MESSAGE(dts.find(needle) != std::string::npos, name);
+    }
+    CHECK(dts.find("API " + std::to_string(data::kPluginApiLevel)) != std::string::npos);
+    CHECK(pluginApiExports(1) == std::vector<std::string_view>{"commands", "events", "state", "storage", "log"});
+    const std::vector<std::string_view> level2 = pluginApiExports(2);
+    for (const std::string_view name : {"params", "inventory", "party", "markup"}) {
+        CHECK(std::find(level2.begin(), level2.end(), name) != level2.end());
+    }
+}
+
+TEST_CASE("Плагин уровня 2: свой модуль rccfrg — параметры и хранилище, разрешения") {
+    Fixture f;
+    const data::PluginDef alpha = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "alpha",
+        "permissions": ["state"],
+        "params": [ { "id": "bonus", "type": "int", "default": 10 }, { "id": "loud", "type": "bool" } ] })");
+    REQUIRE(f.loadPlugin(alpha, R"js(
+        import { commands, params, state, storage, inventory } from "rccfrg";
+        commands.register("alpha.params", () => `${params.bonus},${params.loud},${Object.isFrozen(params)}`);
+        commands.register("alpha.write", () => {
+            state.setVariable(1, params.bonus);
+            const stored = storage.set("k", 1);
+            inventory.changeGold(5);
+            return String(stored);
+        });
+    )js", R"({ "bonus": 25 })"));
+    CHECK(f.run("alpha.params") == "25,false,true");
+    CHECK(f.run("alpha.write") == "undefined");
+    CHECK(f.state.variable(1) == 25);   // state — объявлено
+    CHECK(f.engine.saveData() == "{}"); // storage — нет разрешения: ошибка в логе, undefined
+    CHECK(f.state.gold() == 0);         // inventory — тоже
+
+    const data::PluginDef beta = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "beta",
+        "permissions": ["storage"], "params": [ { "id": "bonus", "type": "int", "default": 3 } ] })");
+    REQUIRE(f.loadPlugin(beta, R"js(
+        import { commands, params, storage } from "rccfrg";
+        commands.register("beta.params", () => { storage.set("seen", true); return String(params.bonus); });
+    )js", R"({ "bonus": "много" })")); // неверное значение — по умолчанию
+    CHECK(f.run("beta.params") == "3");
+    CHECK(f.run("alpha.params") == "25,false,true");
+    CHECK(f.engine.saveData() == R"({"beta":{"seen":true}})");
+}
+
+TEST_CASE("Плагин уровня 1 (манифест версии 1): API 1, переключатели и хранилище без разрешений") {
+    Fixture f;
+    const data::PluginDef old = manifest(R"({ "format": "rccfrg.plugin", "version": 1, "id": "old" })");
+    CHECK_FALSE(f.loadPlugin(old, R"js(import { params } from "rccfrg";)js")); // params — с API 2
+    REQUIRE(f.loadPlugin(old, R"js(
+        import { commands, state, storage } from "rccfrg";
+        commands.register("old.go", () => { state.setVariable(4, 7); storage.set("x", 1); });
+    )js"));
+    (void)f.run("old.go");
+    CHECK(f.state.variable(4) == 7);
+    CHECK(f.engine.saveData() == R"({"old":{"x":1}})");
+    // События API 2 плагину уровня 1 неизвестны.
+    CHECK_FALSE(f.loadPlugin(old, R"js(import { events } from "rccfrg"; events.on("battleEnd", () => 0);)js"));
+}
+
+TEST_CASE("Команда плагина: аргументы, которых нет, — по умолчанию из манифеста") {
+    Fixture f;
+    const data::PluginDef def = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "chat",
+        "commands": [ { "id": "chat.say", "args": [
+            { "id": "topic", "type": "choice", "values": ["any", "pond"] },
+            { "id": "times", "type": "int", "default": 2 } ] } ] })");
+    REQUIRE(f.loadPlugin(def, R"js(
+        import { commands } from "rccfrg";
+        commands.register("chat.say", (args) => `${args.topic}×${args.times}`);
+    )js"));
+    CHECK(f.run("chat.say") == "any×2");
+    CHECK(f.run("chat.say", R"({ "topic": "pond" })") == "pond×2");
+}
+
+TEST_CASE("inventory и party — правила партии на базе данных демо") {
+    auto game = gameplay::loadGameData(std::string(RCCFRG_DEMO_DIR) + "/game.rccfrg");
+    REQUIRE_MESSAGE(game.ok(), game.error);
+    const data::Database& db = game.value->database;
+    gameplay::GameState state;
+    gameplay::Party(state, db).setupNewGame();
+    REQUIRE(!state.party().empty());
+    const int hero = state.party().front();
+    const int level = state.actor(hero)->level;
+    const int gold = state.gold();
+    ScriptEngine engine(state, {}, &db);
+    const data::PluginDef def = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "rules",
+        "permissions": ["inventory", "party"] })");
+    REQUIRE(engine.loadModule("rules", "rules/main.js", R"js(
+        import { commands, inventory, party, state } from "rccfrg";
+        commands.register("rules.go", (args) => {
+            inventory.changeGold(100);
+            inventory.change("item", 1, 2);
+            party.changeLevel(args.hero, 1);
+            party.changeHp(args.hero, -5);
+            party.changeMp(args.hero, -1000);
+            const poisoned = party.addState(args.hero, 2);
+            const member = state.party()[0];
+            return [poisoned, member.mp, member.states.includes(2)].join(",");
+        });
+        commands.register("rules.bad", () => inventory.change("cake", 1, 1));
+    )js", &def));
+    CHECK(engine.runCommand("rules.go", "{\"hero\": " + std::to_string(hero) + "}", {"meadow", 1}) == "true,0,true");
+    CHECK(state.gold() == gold + 100);
+    CHECK(state.itemCount(data::ItemKind::Item, 1) == 2);
+    CHECK(state.actor(hero)->level == level + 1);
+    CHECK_FALSE(engine.runCommand("rules.bad", "null", {"meadow", 1}).has_value()); // TypeError — в лог
+}
+
+TEST_CASE("Хуки боя: battleStart, battleEnd, damage по порядку загрузки; без разрешения battle — не подписаться") {
+    Fixture f;
+    const data::PluginDef a = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "a",
+        "permissions": ["battle", "state"] })");
+    REQUIRE(f.loadPlugin(a, R"js(
+        import { events, state } from "rccfrg";
+        events.on("battleStart", (b) => state.setVariable(3, b.troopId));
+        events.on("battleEnd", (b) => state.setVariable(2, b.outcome === "win" ? b.gold + 1000 * b.partyKnockouts : -1));
+        events.on("damage", (info) => info.value * 2);
+    )js"));
+    const data::PluginDef b = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "b",
+        "permissions": ["battle"] })");
+    REQUIRE(f.loadPlugin(b, R"js(
+        import { events } from "rccfrg";
+        events.on("damage", (info) => info.type === "hp-recover" ? undefined : info.value + 1);
+    )js"));
+    const data::PluginDef c = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "c" })");
+    REQUIRE(f.loadPlugin(c, R"js(
+        import { events } from "rccfrg";
+        events.on("damage", () => 0); // нет разрешения battle: ошибка в логе, не подписан
+    )js"));
+
+    gameplay::DamageInfo damage;
+    damage.user = {false, 0, 1, "Енот"};
+    damage.target = {true, 1, 2, "Слайм"};
+    damage.type = "hp-damage";
+    damage.value = 10;
+    CHECK(f.engine.modifyDamage(damage) == 21);
+    damage.type = "hp-recover";
+    CHECK(f.engine.modifyDamage(damage) == 20);
+
+    f.engine.onBattleStart({5, true, false});
+    CHECK(f.state.variable(3) == 5);
+    f.engine.onBattleEnd({5, "win", 4, 1, 30, 50});
+    CHECK(f.state.variable(2) == 1050);
+}
+
+TEST_CASE("Теги разметки {p:имя}") {
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { markup } from "rccfrg";
+        markup.register("weather", (arg) => arg ? `завтра ${arg}` : "ясно");
+        markup.register("count", () => 3);
+    )js"));
+    CHECK(f.engine.markupTag("weather", "") == "ясно");
+    CHECK(f.engine.markupTag("weather", "дождь") == "завтра дождь");
+    CHECK(f.engine.markupTag("count", "") == "3");
+    CHECK_FALSE(f.engine.markupTag("nope", "").has_value());
+}
+
+TEST_CASE("Относительный импорт: ./ и ../ от папки модуля") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "rccfrg-script-relative";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir / "lib");
+    std::filesystem::create_directories(dir / "sub");
+    std::ofstream(dir / "lib" / "helper.js") << "export const twice = (x) => x * 2;\n";
+    std::ofstream(dir / "sub" / "util.js") << "import { twice } from \"../lib/helper.js\";\nexport const four = (x) => twice(twice(x));\n";
+    Fixture f;
+    const std::string main = (dir / "sub" / "main.js").generic_string();
+    REQUIRE(f.engine.loadModule("rel", main, R"js(
+        import { four } from "./util.js";
+        import { commands } from "rccfrg";
+        commands.register("rel.t", () => String(four(10)));
+    )js"));
+    CHECK(f.run("rel.t") == "40");
+    std::filesystem::remove_all(dir);
 }

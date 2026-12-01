@@ -1,14 +1,18 @@
 #include <rccfrg/script/script_engine.hpp>
 
-#include <rccfrg/data/plugin.hpp>
-
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/version.hpp>
+#include <rccfrg/data/plugin.hpp>
+#include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/script/plugin_api.hpp>
 
 #include <nlohmann/json.hpp>
 #include <quickjs.h>
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -22,44 +26,73 @@ using Clock = std::chrono::steady_clock;
 
 constexpr int kMaxId = 9999;           // переключатели и переменные — как в данных
 constexpr int kMaxJobsPerCall = 10000; // обещания (Promise), выполняемые после одного вызова
+constexpr std::string_view kApiModulePrefix = "rccfrg@"; // модуль API плагина: "rccfrg@<id>"
+
+// События events.on по порядку (имена — строки Event таблицы API).
+enum class Hook : std::uint8_t { Frame, MapEnter, BattleStart, BattleEnd, Damage, Count };
+constexpr std::string_view kHookNames[] = {"frame", "mapEnter", "battleStart", "battleEnd", "damage"};
 
 struct Handler {
     JSValue function = JS_UNDEFINED;
-    std::string plugin;
+    int slot = 0; // чей обработчик
+};
+
+// Плагин (или код команды "script" — место 0).
+struct Slot {
+    std::string id;
+    std::shared_ptr<const data::PluginDef> manifest; // nullptr — без манифеста
+    int level = data::kPluginApiLevel;
+    std::string paramsJson = "{}";
+    JSValue api = JS_UNDEFINED; // объект модуля "rccfrg" этого плагина
+
+    // Без манифеста (код "script", модуль из строки) — всё разрешено.
+    [[nodiscard]] bool allows(std::string_view permission) const {
+        return manifest == nullptr || manifest->allows(permission);
+    }
 };
 
 } // namespace
 
 struct ScriptEngine::Impl {
+    using ApiFunction = JSValue (*)(Impl& self, JSContext* ctx, int argc, JSValueConst* argv);
+
     gameplay::GameState& state;
     ScriptLimits limits;
+    const data::Database* database = nullptr;
     JSRuntime* runtime = nullptr;
     JSContext* context = nullptr;
-    JSValue api = JS_UNDEFINED; // объект rccfrg: commands, events, state, log
 
+    std::vector<Slot> slots;
+    std::vector<ApiFunction> functions; // по строкам таблицы API (nullptr — не функция)
     std::map<std::string, Handler, std::less<>> commands;
-    std::vector<Handler> frameHandlers;
-    std::vector<Handler> mapEnterHandlers;
+    std::array<std::vector<Handler>, static_cast<std::size_t>(Hook::Count)> hooks;
+    std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
-    std::string currentPlugin; // чей код сейчас выполняется (для log и регистрации)
+    int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
+    int callerSlot = 0;   // чья функция API вызвана (для регистрации, storage, log)
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
     Clock::time_point deadline = Clock::time_point::max();
 
-    Impl(gameplay::GameState& gameState, ScriptLimits scriptLimits) : state(gameState), limits(scriptLimits) {}
+    Impl(gameplay::GameState& gameState, ScriptLimits scriptLimits, const data::Database* db)
+        : state(gameState), limits(scriptLimits), database(db) {}
 
     ~Impl() {
         if (context != nullptr) {
             for (auto& [id, handler] : commands) {
                 JS_FreeValue(context, handler.function);
             }
-            for (Handler& handler : frameHandlers) {
+            for (auto& list : hooks) {
+                for (Handler& handler : list) {
+                    JS_FreeValue(context, handler.function);
+                }
+            }
+            for (auto& [name, handler] : markupTags) {
                 JS_FreeValue(context, handler.function);
             }
-            for (Handler& handler : mapEnterHandlers) {
-                JS_FreeValue(context, handler.function);
+            for (Slot& slot : slots) {
+                JS_FreeValue(context, slot.api);
             }
-            JS_FreeValue(context, api);
             JS_FreeContext(context);
         }
         if (runtime != nullptr) {
@@ -68,6 +101,21 @@ struct ScriptEngine::Impl {
     }
 
     static Impl& from(JSContext* ctx) { return *static_cast<Impl*>(JS_GetContextOpaque(ctx)); }
+
+    [[nodiscard]] const std::string& slotName(int slot) const {
+        static const std::string kScript = "script";
+        return slot >= 0 && static_cast<std::size_t>(slot) < slots.size() ? slots[static_cast<std::size_t>(slot)].id
+                                                                            : kScript;
+    }
+
+    [[nodiscard]] int slotOf(std::string_view id) const {
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            if (slots[i].id == id) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    }
 
     // --- выполнение ---------------------------------------------------------------------
 
@@ -101,8 +149,7 @@ struct ScriptEngine::Impl {
             JS_FreeValue(context, stack);
         }
         JS_FreeValue(context, exception);
-        RCCFRG_LOG_ERROR("plugin", "[%s] %s: %s", currentPlugin.empty() ? "script" : currentPlugin.c_str(),
-                         where.c_str(), message.c_str());
+        RCCFRG_LOG_ERROR("plugin", "[%s] %s: %s", slotName(currentSlot).c_str(), where.c_str(), message.c_str());
     }
 
     void reportPending(const std::string& where) {
@@ -135,28 +182,71 @@ struct ScriptEngine::Impl {
     }
 
     JSValue call(const Handler& handler, int argc, JSValueConst* argv, const std::string& where) {
-        currentPlugin = handler.plugin;
+        const int previous = currentSlot;
+        currentSlot = handler.slot;
         arm();
         JSValue result = finish(JS_Call(context, handler.function, JS_UNDEFINED, argc, argv), where);
-        currentPlugin.clear();
+        currentSlot = previous;
         return result;
     }
 
-    // --- API rccfrg ----------------------------------------------------------------------
+    // Обработчики события: своя копия списка (обработчик может подписать новый).
+    std::vector<Handler> hookHandlers(Hook hook) const { return hooks[static_cast<std::size_t>(hook)]; }
 
-    static bool readId(JSContext* ctx, JSValueConst value, int& id) {
+    // --- API rccfrg: общий вход ----------------------------------------------------------
+
+    // Каждая функция API — JS_NewCFunctionData: magic — строка таблицы API, data[0] — место плагина.
+    // Разрешение проверяется здесь, по таблице (решение 2 плана M6c).
+    static JSValue dispatch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic,
+                            JSValueConst* data) {
+        Impl& self = from(ctx);
+        int slot = 0;
+        if (JS_ToInt32(ctx, &slot, data[0]) < 0 || slot < 0 || static_cast<std::size_t>(slot) >= self.slots.size()) {
+            return JS_ThrowInternalError(ctx, "неизвестный плагин");
+        }
+        const PluginApiEntry& entry = pluginApi()[static_cast<std::size_t>(magic)];
+        const Slot& owner = self.slots[static_cast<std::size_t>(slot)];
+        if (!entry.permission.empty() && !owner.allows(entry.permission)) {
+            RCCFRG_LOG_ERROR("plugin",
+                             "[%s] %.*s: нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
+                             owner.id.c_str(), static_cast<int>(entry.name.size()), entry.name.data(),
+                             static_cast<int>(entry.permission.size()), entry.permission.data());
+            return JS_UNDEFINED;
+        }
+        const int previous = self.callerSlot;
+        self.callerSlot = slot;
+        JSValue result = self.functions[static_cast<std::size_t>(magic)](self, ctx, argc, argv);
+        self.callerSlot = previous;
+        return result;
+    }
+
+    [[nodiscard]] Slot& caller() { return slots[static_cast<std::size_t>(callerSlot)]; }
+
+    static bool readId(JSContext* ctx, JSValueConst value, int& id, int min = 1) {
         if (JS_ToInt32(ctx, &id, value) < 0) {
             return false;
         }
-        if (id < 1 || id > kMaxId) {
-            JS_ThrowRangeError(ctx, "ID должен быть от 1 до %d, а не %d", kMaxId, id);
+        if (id < min || id > kMaxId) {
+            JS_ThrowRangeError(ctx, "ID должен быть от %d до %d, а не %d", min, kMaxId, id);
             return false;
         }
         return true;
     }
 
-    static JSValue registerCommand(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-        Impl& self = from(ctx);
+    static bool readInt(JSContext* ctx, JSValueConst value, int& result) {
+        double number = 0.0;
+        if (JS_ToFloat64(ctx, &number, value) < 0) {
+            return false;
+        }
+        constexpr double kMin = std::numeric_limits<int>::min();
+        constexpr double kMax = std::numeric_limits<int>::max();
+        result = static_cast<int>(number != number ? 0.0 : number < kMin ? kMin : number > kMax ? kMax : number);
+        return true;
+    }
+
+    // --- commands, events, markup ---
+
+    static JSValue registerCommand(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) {
             return JS_ThrowTypeError(ctx, "commands.register(id: string, handler: function)");
         }
@@ -167,41 +257,78 @@ struct ScriptEngine::Impl {
         auto [it, inserted] = self.commands.try_emplace(id);
         if (!inserted) {
             RCCFRG_LOG_WARN("plugin", "[%s] команда \"%s\" уже была (из плагина %s) и заменена",
-                            self.currentPlugin.c_str(), id.c_str(), it->second.plugin.c_str());
+                            self.caller().id.c_str(), id.c_str(), self.slotName(it->second.slot).c_str());
             JS_FreeValue(ctx, it->second.function);
         }
-        it->second = {JS_DupValue(ctx, argv[1]), self.currentPlugin};
+        it->second = {JS_DupValue(ctx, argv[1]), self.callerSlot};
         return JS_UNDEFINED;
     }
 
-    static JSValue onEvent(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-        Impl& self = from(ctx);
+    static JSValue onEvent(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) {
             return JS_ThrowTypeError(ctx, "events.on(name: string, handler: function)");
         }
+        const Slot& owner = self.caller();
         const std::string name = self.toString(argv[0]);
-        std::vector<Handler>* list = nullptr;
-        if (name == "frame") {
-            list = &self.frameHandlers;
-        } else if (name == "mapEnter") {
-            list = &self.mapEnterHandlers;
-        } else {
-            return JS_ThrowTypeError(ctx, "events.on: неизвестное событие \"%s\" (есть frame, mapEnter)",
-                                     name.c_str());
+        const PluginApiEntry* entry = findPluginApi(name, PluginApiKind::Event);
+        if (entry == nullptr || !entry->availableAt(owner.level)) {
+            std::string known;
+            for (const PluginApiEntry& candidate : pluginApi()) {
+                if (candidate.kind == PluginApiKind::Event && candidate.availableAt(owner.level)) {
+                    known += (known.empty() ? "" : ", ") + std::string(candidate.name);
+                }
+            }
+            return JS_ThrowTypeError(ctx, "events.on: неизвестное событие \"%s\" (на уровне API %d есть %s)", name.c_str(),
+                                     owner.level, known.c_str());
         }
-        list->push_back({JS_DupValue(ctx, argv[1]), self.currentPlugin});
+        if (!entry->permission.empty() && !owner.allows(entry->permission)) {
+            RCCFRG_LOG_ERROR("plugin", "[%s] events.on(\"%s\"): нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
+                             owner.id.c_str(), name.c_str(), static_cast<int>(entry->permission.size()),
+                             entry->permission.data());
+            return JS_UNDEFINED;
+        }
+        const auto hook = static_cast<std::size_t>(std::find(std::begin(kHookNames), std::end(kHookNames), name) -
+                                                   std::begin(kHookNames));
+        if (hook >= self.hooks.size()) {
+            return JS_ThrowInternalError(ctx, "events.on: событие \"%s\" не реализовано", name.c_str());
+        }
+        self.hooks[hook].push_back({JS_DupValue(ctx, argv[1]), self.callerSlot});
         return JS_UNDEFINED;
     }
 
-    static JSValue getSwitch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-        int id = 0;
-        if (argc < 1 || !readId(ctx, argv[0], id)) {
-            return JS_EXCEPTION;
+    static JSValue registerMarkup(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) {
+            return JS_ThrowTypeError(ctx, "markup.register(name: string, handler: (arg) => string)");
         }
-        return JS_NewBool(ctx, from(ctx).state.switchValue(id));
+        const std::string name = self.toString(argv[0]);
+        const bool valid = !name.empty() && std::all_of(name.begin(), name.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                   c == '.';
+        });
+        if (!valid) {
+            return JS_ThrowTypeError(ctx, "markup.register: имя тега — латинские буквы, цифры, «_», «-» и «.»");
+        }
+        auto [it, inserted] = self.markupTags.try_emplace(name);
+        if (!inserted) {
+            RCCFRG_LOG_WARN("plugin", "[%s] тег {p:%s} уже был (из плагина %s) и заменён", self.caller().id.c_str(),
+                            name.c_str(), self.slotName(it->second.slot).c_str());
+            JS_FreeValue(ctx, it->second.function);
+        }
+        it->second = {JS_DupValue(ctx, argv[1]), self.callerSlot};
+        return JS_UNDEFINED;
     }
 
-    static JSValue setSwitch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    // --- state ---
+
+    static JSValue getSwitch(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        if (argc < 1 || !readId(ctx, argv[0], id)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "state.getSwitch(id)") : JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.state.switchValue(id));
+    }
+
+    static JSValue setSwitch(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         int id = 0;
         if (argc < 2 || !readId(ctx, argv[0], id)) {
             return argc < 2 ? JS_ThrowTypeError(ctx, "state.setSwitch(id, value)") : JS_EXCEPTION;
@@ -210,39 +337,33 @@ struct ScriptEngine::Impl {
         if (value < 0) {
             return JS_EXCEPTION;
         }
-        from(ctx).state.setSwitch(id, value != 0);
+        self.state.setSwitch(id, value != 0);
         return JS_UNDEFINED;
     }
 
-    static JSValue getVariable(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    static JSValue getVariable(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         int id = 0;
         if (argc < 1 || !readId(ctx, argv[0], id)) {
-            return JS_EXCEPTION;
+            return argc < 1 ? JS_ThrowTypeError(ctx, "state.getVariable(id)") : JS_EXCEPTION;
         }
-        return JS_NewInt32(ctx, from(ctx).state.variable(id));
+        return JS_NewInt32(ctx, self.state.variable(id));
     }
 
-    static JSValue setVariable(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    static JSValue setVariable(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         int id = 0;
         if (argc < 2 || !readId(ctx, argv[0], id)) {
             return argc < 2 ? JS_ThrowTypeError(ctx, "state.setVariable(id, value)") : JS_EXCEPTION;
         }
         // Переменные целые: дробное округляется к нулю, слишком большое — ограничивается.
-        double number = 0.0;
-        if (JS_ToFloat64(ctx, &number, argv[1]) < 0) {
+        int value = 0;
+        if (!readInt(ctx, argv[1], value)) {
             return JS_EXCEPTION;
         }
-        constexpr double kMin = std::numeric_limits<int>::min();
-        constexpr double kMax = std::numeric_limits<int>::max();
-        const double clamped = number != number ? 0.0 : number < kMin ? kMin : number > kMax ? kMax : number;
-        from(ctx).state.setVariable(id, static_cast<int>(clamped));
+        self.state.setVariable(id, value);
         return JS_UNDEFINED;
     }
 
-    // Партия, инвентарь и золото — только чтение (полный API — в M6).
-    static JSValue gold(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return JS_NewInt32(ctx, from(ctx).state.gold());
-    }
+    static JSValue gold(Impl& self, JSContext* ctx, int, JSValueConst*) { return JS_NewInt32(ctx, self.state.gold()); }
 
     // { "1": 2, "3": 1 } — ID → количество.
     static JSValue countsObject(JSContext* ctx, const std::map<int, int>& counts) {
@@ -253,26 +374,26 @@ struct ScriptEngine::Impl {
         return object;
     }
 
-    static JSValue items(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return countsObject(ctx, from(ctx).state.items());
+    static JSValue items(Impl& self, JSContext* ctx, int, JSValueConst*) {
+        return countsObject(ctx, self.state.items());
     }
 
     // Снаряжение в инвентаре по видам (решение 2 плана M5d): { ID: количество }.
-    static JSValue weapons(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return countsObject(ctx, from(ctx).state.items(data::ItemKind::Weapon));
+    static JSValue weapons(Impl& self, JSContext* ctx, int, JSValueConst*) {
+        return countsObject(ctx, self.state.items(data::ItemKind::Weapon));
     }
 
-    static JSValue armors(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return countsObject(ctx, from(ctx).state.items(data::ItemKind::Armor));
+    static JSValue armors(Impl& self, JSContext* ctx, int, JSValueConst*) {
+        return countsObject(ctx, self.state.items(data::ItemKind::Armor));
     }
 
-    static JSValue accessories(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return countsObject(ctx, from(ctx).state.items(data::ItemKind::Accessory));
+    static JSValue accessories(Impl& self, JSContext* ctx, int, JSValueConst*) {
+        return countsObject(ctx, self.state.items(data::ItemKind::Accessory));
     }
 
-    // [ { id, level, exp, hp, mp, equipment: { слот: ID } } ] по порядку партии.
-    static JSValue party(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        const gameplay::GameState& state = from(ctx).state;
+    // [ { id, level, exp, hp, mp, states, equipment: { слот: ID } } ] по порядку партии.
+    static JSValue party(Impl& self, JSContext* ctx, int, JSValueConst*) {
+        const gameplay::GameState& state = self.state;
         JSValue list = JS_NewArray(ctx);
         std::uint32_t index = 0;
         for (const int id : state.party()) {
@@ -284,6 +405,12 @@ struct ScriptEngine::Impl {
                 JS_SetPropertyStr(ctx, member, "exp", JS_NewInt32(ctx, actor->exp));
                 JS_SetPropertyStr(ctx, member, "hp", JS_NewInt32(ctx, actor->hp));
                 JS_SetPropertyStr(ctx, member, "mp", JS_NewInt32(ctx, actor->mp));
+                JSValue states = JS_NewArray(ctx);
+                std::uint32_t s = 0;
+                for (const gameplay::StateInstance& instance : actor->states) {
+                    JS_SetPropertyUint32(ctx, states, s++, JS_NewInt32(ctx, instance.id));
+                }
+                JS_SetPropertyStr(ctx, member, "states", states);
                 JSValue slots = JS_NewObject(ctx);
                 for (const auto& [slot, equipmentId] : actor->equipment) {
                     JS_SetPropertyStr(ctx, slots, slot.c_str(), JS_NewInt32(ctx, equipmentId.id));
@@ -295,8 +422,9 @@ struct ScriptEngine::Impl {
         return list;
     }
 
-    static JSValue log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-        Impl& self = from(ctx);
+    // --- storage, log ---
+
+    static JSValue log(Impl& self, JSContext*, int argc, JSValueConst* argv) {
         std::string text;
         for (int i = 0; i < argc; ++i) {
             if (i > 0) {
@@ -304,21 +432,18 @@ struct ScriptEngine::Impl {
             }
             text += self.toString(argv[i]);
         }
-        RCCFRG_LOG_INFO("plugin", "[%s] %s", self.currentPlugin.empty() ? "script" : self.currentPlugin.c_str(),
-                        text.c_str());
+        RCCFRG_LOG_INFO("plugin", "[%s] %s", self.caller().id.c_str(), text.c_str());
         return JS_UNDEFINED;
     }
 
     // storage.get(key) — значение или undefined; storage.set(key, value) — запомнить (undefined —
     // забыть). Значение — то, что переживает JSON.stringify.
-    static JSValue storageGet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-        Impl& self = from(ctx);
+    static JSValue storageGet(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 1) {
             return JS_ThrowTypeError(ctx, "storage.get(key)");
         }
-        const std::string plugin = self.currentPlugin.empty() ? "script" : self.currentPlugin;
         const std::string key = self.toString(argv[0]);
-        const auto owner = self.storage.find(plugin);
+        const auto owner = self.storage.find(self.caller().id);
         if (owner == self.storage.end()) {
             return JS_UNDEFINED;
         }
@@ -329,12 +454,11 @@ struct ScriptEngine::Impl {
         return JS_ParseJSON(ctx, it->second.c_str(), it->second.size(), "storage");
     }
 
-    static JSValue storageSet(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-        Impl& self = from(ctx);
+    static JSValue storageSet(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 2) {
             return JS_ThrowTypeError(ctx, "storage.set(key, value)");
         }
-        const std::string plugin = self.currentPlugin.empty() ? "script" : self.currentPlugin;
+        const std::string& plugin = self.caller().id;
         const std::string key = self.toString(argv[0]);
         if (JS_IsUndefined(argv[1])) {
             self.storage[plugin].erase(key);
@@ -352,69 +476,335 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
-    void addFunction(JSValueConst object, const char* name, JSCFunction* function, int length) {
-        JS_SetPropertyStr(context, object, name, JS_NewCFunction(context, function, name, length));
+    // --- inventory, party (уровень 2) ---
+
+    // Правила партии: без базы данных — нельзя (ошибка в логе).
+    std::optional<gameplay::Party> rules(std::string_view function) {
+        if (database == nullptr) {
+            RCCFRG_LOG_ERROR("plugin", "[%s] %.*s: движок запущен без базы данных", caller().id.c_str(),
+                             static_cast<int>(function.size()), function.data());
+            return std::nullopt;
+        }
+        return gameplay::Party(state, *database);
     }
 
-    void createApi() {
-        api = JS_NewObject(context);
-        JSValue commandsObject = JS_NewObject(context);
-        addFunction(commandsObject, "register", registerCommand, 2);
-        JS_SetPropertyStr(context, api, "commands", commandsObject);
-
-        JSValue eventsObject = JS_NewObject(context);
-        addFunction(eventsObject, "on", onEvent, 2);
-        JS_SetPropertyStr(context, api, "events", eventsObject);
-
-        JSValue stateObject = JS_NewObject(context);
-        addFunction(stateObject, "getSwitch", getSwitch, 1);
-        addFunction(stateObject, "setSwitch", setSwitch, 2);
-        addFunction(stateObject, "getVariable", getVariable, 1);
-        addFunction(stateObject, "setVariable", setVariable, 2);
-        addFunction(stateObject, "gold", gold, 0);
-        addFunction(stateObject, "items", items, 0);
-        addFunction(stateObject, "weapons", weapons, 0);
-        addFunction(stateObject, "armors", armors, 0);
-        addFunction(stateObject, "accessories", accessories, 0);
-        addFunction(stateObject, "party", party, 0);
-        JS_SetPropertyStr(context, api, "state", stateObject);
-
-        JSValue storageObject = JS_NewObject(context);
-        addFunction(storageObject, "get", storageGet, 1);
-        addFunction(storageObject, "set", storageSet, 2);
-        JS_SetPropertyStr(context, api, "storage", storageObject);
-
-        addFunction(api, "log", log, 1);
-
-        // Для команды "script": тот же API глобальным объектом.
-        JSValue global = JS_GetGlobalObject(context);
-        JS_SetPropertyStr(context, global, "rccfrg", JS_DupValue(context, api));
-        JS_FreeValue(context, global);
+    static JSValue changeGold(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int delta = 0;
+        if (argc < 1 || !readInt(ctx, argv[0], delta)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "inventory.changeGold(delta)") : JS_EXCEPTION;
+        }
+        if (auto party = self.rules("inventory.changeGold")) {
+            party->changeGold(delta);
+        }
+        return JS_UNDEFINED;
     }
 
-    // --- модули --------------------------------------------------------------------------
+    static JSValue changeItems(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 3 || !JS_IsString(argv[0])) {
+            return JS_ThrowTypeError(ctx, "inventory.change(kind: \"item\" | \"weapon\" | \"armor\" | \"accessory\", id, delta)");
+        }
+        const std::optional<data::ItemKind> kind = data::itemKindByKey(self.toString(argv[0]));
+        if (!kind) {
+            return JS_ThrowTypeError(ctx, "inventory.change: вид — \"item\", \"weapon\", \"armor\" или \"accessory\"");
+        }
+        int id = 0;
+        int delta = 0;
+        if (!readId(ctx, argv[1], id) || !readInt(ctx, argv[2], delta)) {
+            return JS_EXCEPTION;
+        }
+        if (auto party = self.rules("inventory.change")) {
+            party->changeItems(*kind, id, delta);
+        }
+        return JS_UNDEFINED;
+    }
 
-    static constexpr const char* kExports[] = {"commands", "events", "state", "storage", "log"};
+    static JSValue partyAdd(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        if (argc < 1 || !readId(ctx, argv[0], id)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "party.add(actorId)") : JS_EXCEPTION;
+        }
+        auto party = self.rules("party.add");
+        return JS_NewBool(ctx, party && party->add(id));
+    }
+
+    static JSValue partyRemove(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        if (argc < 1 || !readId(ctx, argv[0], id)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "party.remove(actorId)") : JS_EXCEPTION;
+        }
+        auto party = self.rules("party.remove");
+        return JS_NewBool(ctx, party && party->remove(id));
+    }
+
+    // ID персонажа или 0 — вся партия.
+    static JSValue partyChangeHp(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        int delta = 0;
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, "party.changeHp(actorId, delta, canKnockOut?)");
+        }
+        if (!readId(ctx, argv[0], id, 0) || !readInt(ctx, argv[1], delta)) {
+            return JS_EXCEPTION;
+        }
+        const bool knockOut = argc > 2 && JS_ToBool(ctx, argv[2]) > 0;
+        if (auto party = self.rules("party.changeHp")) {
+            party->changeHp(id, delta, knockOut);
+        }
+        return JS_UNDEFINED;
+    }
+
+    static JSValue partyChangeMp(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        int delta = 0;
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, "party.changeMp(actorId, delta)");
+        }
+        if (!readId(ctx, argv[0], id, 0) || !readInt(ctx, argv[1], delta)) {
+            return JS_EXCEPTION;
+        }
+        auto party = self.rules("party.changeMp");
+        if (!party) {
+            return JS_UNDEFINED;
+        }
+        const std::vector<int> ids = id == data::kWholeParty ? self.state.party() : std::vector<int>{id};
+        for (const int actorId : ids) {
+            if (gameplay::ActorState* actor = self.state.actor(actorId); actor != nullptr) {
+                const long long sum = static_cast<long long>(actor->mp) + delta;
+                actor->mp = static_cast<int>(std::clamp<long long>(sum, 0, party->maxMp(*actor)));
+            }
+        }
+        self.state.markChanged();
+        return JS_UNDEFINED;
+    }
+
+    static JSValue partyState(Impl& self, JSContext* ctx, int argc, JSValueConst* argv, bool add) {
+        int id = 0;
+        int stateId = 0;
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, add ? "party.addState(actorId, stateId)" : "party.removeState(actorId, stateId)");
+        }
+        if (!readId(ctx, argv[0], id, 0) || !readId(ctx, argv[1], stateId)) {
+            return JS_EXCEPTION;
+        }
+        auto party = self.rules(add ? "party.addState" : "party.removeState");
+        return JS_NewBool(ctx, party && (add ? party->addState(id, stateId) : party->removeState(id, stateId)));
+    }
+
+    static JSValue partyAddState(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        return partyState(self, ctx, argc, argv, true);
+    }
+
+    static JSValue partyRemoveState(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        return partyState(self, ctx, argc, argv, false);
+    }
+
+    static JSValue partyChangeLevel(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        int delta = 0;
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, "party.changeLevel(actorId, delta)");
+        }
+        if (!readId(ctx, argv[0], id, 0) || !readInt(ctx, argv[1], delta)) {
+            return JS_EXCEPTION;
+        }
+        if (auto party = self.rules("party.changeLevel")) {
+            party->changeLevel(id, delta);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // Реализации строк таблицы API по имени.
+    static ApiFunction implementation(std::string_view name) {
+        static const std::map<std::string_view, ApiFunction> kFunctions = {
+            {"commands.register", registerCommand},
+            {"events.on", onEvent},
+            {"state.getSwitch", getSwitch},
+            {"state.setSwitch", setSwitch},
+            {"state.getVariable", getVariable},
+            {"state.setVariable", setVariable},
+            {"state.gold", gold},
+            {"state.items", items},
+            {"state.weapons", weapons},
+            {"state.armors", armors},
+            {"state.accessories", accessories},
+            {"state.party", party},
+            {"storage.get", storageGet},
+            {"storage.set", storageSet},
+            {"log", log},
+            {"inventory.changeGold", changeGold},
+            {"inventory.change", changeItems},
+            {"party.add", partyAdd},
+            {"party.remove", partyRemove},
+            {"party.changeHp", partyChangeHp},
+            {"party.changeMp", partyChangeMp},
+            {"party.addState", partyAddState},
+            {"party.removeState", partyRemoveState},
+            {"party.changeLevel", partyChangeLevel},
+            {"markup.register", registerMarkup},
+        };
+        const auto it = kFunctions.find(name);
+        return it == kFunctions.end() ? nullptr : it->second;
+    }
+
+    // --- модуль "rccfrg" плагина ----------------------------------------------------------
+
+    // Параметры плагина: из проекта по манифесту (неверное — по умолчанию, с предупреждением),
+    // замороженный объект.
+    JSValue paramsObject(const Slot& slot) {
+        std::string json = slot.paramsJson;
+        if (slot.manifest != nullptr) {
+            std::vector<std::string> errors;
+            const data::JsonDocument values = data::JsonDocument::parse(slot.paramsJson, nullptr, false);
+            json = data::resolvePluginParams(*slot.manifest, values, &errors).dump();
+            for (const std::string& error : errors) {
+                RCCFRG_LOG_WARN("plugin", "[%s] %s — взято значение по умолчанию", slot.id.c_str(), error.c_str());
+            }
+        }
+        JSValue params = JS_ParseJSON(context, json.c_str(), json.size(), "params");
+        if (JS_IsException(params) || !JS_IsObject(params)) {
+            JS_FreeValue(context, JS_GetException(context));
+            JS_FreeValue(context, params);
+            params = JS_NewObject(context);
+        }
+        JS_FreezeObject(context, params);
+        return params;
+    }
+
+    // Объект API места slot: функции своего уровня (таблица API), params.
+    JSValue buildApi(int slotIndex) {
+        const Slot& slot = slots[static_cast<std::size_t>(slotIndex)];
+        JSValue api = JS_NewObject(context);
+        JSValue slotValue = JS_NewInt32(context, slotIndex);
+        const std::span<const PluginApiEntry> table = pluginApi();
+        for (std::size_t i = 0; i < table.size(); ++i) {
+            const PluginApiEntry& entry = table[i];
+            if (entry.kind == PluginApiKind::Event || !entry.availableAt(slot.level)) {
+                continue;
+            }
+            if (entry.kind == PluginApiKind::Value) {
+                if (entry.name == "params") {
+                    JS_SetPropertyStr(context, api, "params", paramsObject(slot));
+                }
+                continue;
+            }
+            if (functions[i] == nullptr) {
+                continue;
+            }
+            const std::string name(entry.name);
+            JSValue function = JS_NewCFunctionData(context, dispatch, entry.arity, static_cast<int>(i), 1, &slotValue);
+            const std::size_t dot = name.find('.');
+            if (dot == std::string::npos) {
+                JS_SetPropertyStr(context, api, name.c_str(), function);
+                continue;
+            }
+            const std::string group = name.substr(0, dot);
+            JSValue object = JS_GetPropertyStr(context, api, group.c_str());
+            if (!JS_IsObject(object)) {
+                JS_FreeValue(context, object);
+                object = JS_NewObject(context);
+                JS_SetPropertyStr(context, api, group.c_str(), JS_DupValue(context, object));
+            }
+            JS_SetPropertyStr(context, object, name.substr(dot + 1).c_str(), function);
+            JS_FreeValue(context, object);
+        }
+        JS_FreeValue(context, slotValue);
+        return api;
+    }
+
+    // Место плагина: новое или то же (повторная загрузка модуля того же плагина).
+    int addSlot(const std::string& id, std::shared_ptr<const data::PluginDef> manifest, const std::string& paramsJson) {
+        int index = slotOf(id);
+        if (index < 0) {
+            slots.push_back({});
+            index = static_cast<int>(slots.size()) - 1;
+        }
+        Slot& slot = slots[static_cast<std::size_t>(index)];
+        slot.id = id;
+        slot.manifest = std::move(manifest);
+        slot.level = slot.manifest != nullptr ? slot.manifest->api : data::kPluginApiLevel;
+        slot.paramsJson = paramsJson;
+        JS_FreeValue(context, slot.api);
+        slot.api = JS_UNDEFINED;
+        slot.api = buildApi(index);
+        return index;
+    }
 
     static int initApiModule(JSContext* ctx, JSModuleDef* module) {
         Impl& self = from(ctx);
-        for (const char* name : kExports) {
-            if (JS_SetModuleExport(ctx, module, name, JS_GetPropertyStr(ctx, self.api, name)) < 0) {
+        const JSAtom atom = JS_GetModuleName(ctx, module);
+        const char* name = JS_AtomToCString(ctx, atom);
+        JS_FreeAtom(ctx, atom);
+        if (name == nullptr) {
+            return -1;
+        }
+        const int slot = self.slotOf(std::string_view(name).substr(kApiModulePrefix.size()));
+        JS_FreeCString(ctx, name);
+        if (slot < 0) {
+            return -1;
+        }
+        const Slot& owner = self.slots[static_cast<std::size_t>(slot)];
+        for (const std::string_view exportName : pluginApiExports(owner.level)) {
+            const std::string key(exportName);
+            if (JS_SetModuleExport(ctx, module, key.c_str(), JS_GetPropertyStr(ctx, owner.api, key.c_str())) < 0) {
                 return -1;
             }
         }
         return 0;
     }
 
-    // Импорт: "rccfrg" — API движка; относительные пути ("./util.js") — файлы рядом с модулем.
-    static JSModuleDef* loadModuleFile(JSContext* ctx, const char* name, void*) {
+    // Имя модуля: "rccfrg" — модуль API того плагина, чей код загружается ("rccfrg@<id>"); относительные
+    // пути ("./util.js") — от папки модуля, который импортирует.
+    static char* normalizeModule(JSContext* ctx, const char* base, const char* name, void*) {
+        Impl& self = from(ctx);
+        std::string result;
         if (std::strcmp(name, "rccfrg") == 0) {
-            JSModuleDef* module = JS_NewCModule(ctx, "rccfrg", initApiModule);
+            result = std::string(kApiModulePrefix) + self.slotName(self.currentSlot >= 0 ? self.currentSlot : 0);
+        } else if (name[0] != '.') {
+            result = name;
+        } else {
+            std::string dir = base;
+            const std::size_t slash = dir.find_last_of('/');
+            dir = slash == std::string::npos ? std::string() : dir.substr(0, slash + 1);
+            std::string_view rest = name;
+            while (true) {
+                if (rest.starts_with("./")) {
+                    rest.remove_prefix(2);
+                } else if (rest.starts_with("../")) {
+                    rest.remove_prefix(3);
+                    if (!dir.empty()) {
+                        dir.pop_back();
+                        const std::size_t up = dir.find_last_of('/');
+                        dir = up == std::string::npos ? std::string() : dir.substr(0, up + 1);
+                    }
+                } else {
+                    break;
+                }
+            }
+            result = dir + std::string(rest);
+        }
+        auto* copy = static_cast<char*>(js_malloc(ctx, result.size() + 1));
+        if (copy != nullptr) {
+            std::memcpy(copy, result.c_str(), result.size() + 1);
+        }
+        return copy;
+    }
+
+    // Импорт: "rccfrg@<id>" — API плагина; остальное — файлы рядом с модулем.
+    static JSModuleDef* loadModuleFile(JSContext* ctx, const char* name, void*) {
+        Impl& self = from(ctx);
+        const std::string_view moduleName = name;
+        if (moduleName.starts_with(kApiModulePrefix)) {
+            const int slot = self.slotOf(moduleName.substr(kApiModulePrefix.size()));
+            if (slot < 0) {
+                JS_ThrowReferenceError(ctx, "модуль \"rccfrg\": плагин не найден");
+                return nullptr;
+            }
+            JSModuleDef* module = JS_NewCModule(ctx, name, initApiModule);
             if (module == nullptr) {
                 return nullptr;
             }
-            for (const char* exportName : kExports) {
-                JS_AddModuleExport(ctx, module, exportName);
+            for (const std::string_view exportName : pluginApiExports(self.slots[static_cast<std::size_t>(slot)].level)) {
+                JS_AddModuleExport(ctx, module, std::string(exportName).c_str());
             }
             return module;
         }
@@ -444,6 +834,13 @@ struct ScriptEngine::Impl {
     }
 
     bool init() {
+        const std::span<const PluginApiEntry> table = pluginApi();
+        functions.resize(table.size(), nullptr);
+        for (std::size_t i = 0; i < table.size(); ++i) {
+            if (table[i].kind == PluginApiKind::Function) {
+                functions[i] = implementation(table[i].name);
+            }
+        }
         runtime = JS_NewRuntime();
         if (runtime == nullptr) {
             return false;
@@ -451,18 +848,23 @@ struct ScriptEngine::Impl {
         JS_SetMemoryLimit(runtime, limits.memoryBytes);
         JS_SetMaxStackSize(runtime, limits.stackBytes);
         JS_SetInterruptHandler(runtime, interrupt, this);
-        JS_SetModuleLoaderFunc(runtime, nullptr, loadModuleFile, this);
+        JS_SetModuleLoaderFunc(runtime, normalizeModule, loadModuleFile, this);
         context = JS_NewContext(runtime);
         if (context == nullptr) {
             return false;
         }
         JS_SetContextOpaque(context, this);
-        createApi();
+        // Место 0 — код команды "script" (автор игры): весь API глобальным объектом rccfrg.
+        addSlot("script", nullptr, "{}");
+        JSValue global = JS_GetGlobalObject(context);
+        JS_SetPropertyStr(context, global, "rccfrg", JS_DupValue(context, slots.front().api));
+        JS_FreeValue(context, global);
         return true;
     }
 
-    bool evalModule(const std::string& pluginId, const std::string& name, const std::string& source) {
-        currentPlugin = pluginId;
+    bool evalModule(int slot, const std::string& name, const std::string& source) {
+        const int previous = currentSlot;
+        currentSlot = slot;
         arm();
         // Модуль выполняется асинхронно: результат — обещание, его состояние проверяется после задач.
         JSValue result = JS_Eval(context, source.c_str(), source.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
@@ -479,13 +881,23 @@ struct ScriptEngine::Impl {
         }
         JS_FreeValue(context, result);
         disarm();
-        currentPlugin.clear();
+        currentSlot = previous;
         return ok;
+    }
+
+    // Объект бойца для хука «damage».
+    JSValue battlerObject(const gameplay::DamageBattler& battler) {
+        JSValue object = JS_NewObject(context);
+        JS_SetPropertyStr(context, object, "side", JS_NewString(context, battler.enemy ? "enemy" : "party"));
+        JS_SetPropertyStr(context, object, "index", JS_NewInt32(context, battler.index));
+        JS_SetPropertyStr(context, object, "id", JS_NewInt32(context, battler.id));
+        JS_SetPropertyStr(context, object, "name", JS_NewString(context, battler.name.c_str()));
+        return object;
     }
 };
 
-ScriptEngine::ScriptEngine(gameplay::GameState& state, ScriptLimits limits)
-    : m_impl(std::make_unique<Impl>(state, limits)) {
+ScriptEngine::ScriptEngine(gameplay::GameState& state, ScriptLimits limits, const data::Database* database)
+    : m_impl(std::make_unique<Impl>(state, limits, database)) {
     if (!m_impl->init()) {
         RCCFRG_LOG_ERROR("plugin", "Не удалось запустить движок JavaScript: плагины не работают");
     }
@@ -505,40 +917,103 @@ std::vector<std::string> ScriptEngine::commandIds() const {
     return ids;
 }
 
-bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& moduleName, const std::string& source) {
+std::vector<std::string> ScriptEngine::unimplementedApi() {
+    std::vector<std::string> missing;
+    for (const PluginApiEntry& entry : pluginApi()) {
+        const bool event = entry.kind == PluginApiKind::Event &&
+                           std::find(std::begin(kHookNames), std::end(kHookNames), entry.name) == std::end(kHookNames);
+        const bool function = entry.kind == PluginApiKind::Function && Impl::implementation(entry.name) == nullptr;
+        const bool value = entry.kind == PluginApiKind::Value && entry.name != "params";
+        if (event || function || value) {
+            missing.emplace_back(entry.name);
+        }
+    }
+    return missing;
+}
+
+bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& moduleName, const std::string& source,
+                              const data::PluginDef* manifest, const std::string& paramsJson) {
     if (m_impl->context == nullptr) {
         return false;
     }
-    return m_impl->evalModule(pluginId, moduleName, source);
+    std::shared_ptr<const data::PluginDef> def =
+        manifest != nullptr ? std::make_shared<const data::PluginDef>(*manifest) : nullptr;
+    const int slot = m_impl->addSlot(pluginId, std::move(def), paramsJson);
+    return m_impl->evalModule(slot, moduleName, source);
 }
 
-void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vector<std::string>& ids) {
-    for (const std::string& id : ids) {
-        PluginInfo info;
-        info.id = id;
-        info.name = id;
-        const std::string dir = paths.pluginDir(id);
+void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& list) {
+    // Манифесты всех плагинов списка — для проверки зависимостей.
+    std::map<std::string, std::shared_ptr<const data::PluginDef>, std::less<>> manifests;
+    std::map<std::string, std::string, std::less<>> manifestErrors;
+    for (const data::ProjectPlugin& entry : list) {
+        const std::string dir = paths.pluginDir(entry.id);
         auto def = data::loadFile(dir + "plugin.json", data::parsePlugin);
         if (!def) {
-            info.error = def.error;
-        } else if (def.value->id != id) {
-            info.error = dir + "plugin.json: поле «id»: \"" + def.value->id + "\", а в проекте — \"" + id + "\"";
+            manifestErrors[entry.id] = def.error;
+        } else if (def.value->id != entry.id) {
+            manifestErrors[entry.id] =
+                dir + "plugin.json: поле «id»: \"" + def.value->id + "\", а в проекте — \"" + entry.id + "\"";
         } else {
-            info.name = def.value->name;
-            const std::string mainPath = dir + def.value->main;
+            manifests[entry.id] = std::make_shared<const data::PluginDef>(std::move(*def.value));
+        }
+    }
+    const data::PluginManifests lookup = [&manifests](std::string_view id) -> const data::PluginDef* {
+        const auto it = manifests.find(id);
+        return it == manifests.end() ? nullptr : it->second.get();
+    };
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const data::ProjectPlugin& entry = list[i];
+        if (!entry.enabled) {
+            continue;
+        }
+        PluginInfo info;
+        info.id = entry.id;
+        info.name = entry.id;
+        const data::PluginDef* def = lookup(entry.id);
+        if (def != nullptr) {
+            info.name = def->name;
+            info.version = def->version;
+            info.api = def->api;
+        }
+        if (def != nullptr && def->kind == data::PluginKind::Editor) {
+            RCCFRG_LOG_INFO("plugin", "Плагин %s («%s») — плагин редактора: в игре не загружается", entry.id.c_str(),
+                            info.name.c_str());
+            continue;
+        }
+        if (def == nullptr) {
+            info.error = manifestErrors[entry.id];
+        } else if (const data::PluginListProblem problem =
+                       data::pluginListProblem(list, i, lookup, core::versionString());
+                   problem.kind != data::PluginProblem::None) {
+            info.error = problem.message;
+        } else {
+            for (const data::PluginDependency& dependency : def->dependencies) {
+                const auto loaded = std::find_if(m_impl->plugins.begin(), m_impl->plugins.end(),
+                                                 [&](const PluginInfo& other) { return other.id == dependency.id; });
+                if (loaded == m_impl->plugins.end() || !loaded->loaded) {
+                    info.error = "нужен плагин «" + dependency.id + "» — он не загрузился";
+                    break;
+                }
+            }
+        }
+        if (info.error.empty()) {
+            const std::string mainPath = paths.pluginDir(entry.id) + def->main;
             const auto source = core::readFile(mainPath);
             if (!source) {
                 info.error = mainPath + ": не удалось прочитать файл";
-            } else if (!loadModule(id, mainPath, std::string(source->begin(), source->end()))) {
+            } else if (!loadModule(entry.id, mainPath, std::string(source->begin(), source->end()), def,
+                                   entry.paramsJson)) {
                 info.error = mainPath + ": ошибка при загрузке (подробности — выше в логе)";
             } else {
                 info.loaded = true;
             }
         }
         if (info.loaded) {
-            RCCFRG_LOG_INFO("plugin", "Плагин %s («%s») загружен", id.c_str(), info.name.c_str());
+            RCCFRG_LOG_INFO("plugin", "Плагин %s («%s»%s%s, API %d) загружен", entry.id.c_str(), info.name.c_str(),
+                            info.version.empty() ? "" : " ", info.version.c_str(), info.api);
         } else {
-            RCCFRG_LOG_ERROR("plugin", "Плагин %s не загружен: %s", id.c_str(), info.error.c_str());
+            RCCFRG_LOG_ERROR("plugin", "Плагин %s не загружен: %s", entry.id.c_str(), info.error.c_str());
         }
         m_impl->plugins.push_back(std::move(info));
     }
@@ -558,12 +1033,34 @@ std::optional<std::string> ScriptEngine::runCommand(const std::string& id, const
         impl.reportPending("аргументы команды " + id);
         return std::nullopt;
     }
+    // Аргументы, которых нет в команде, — по умолчанию из манифеста (форма редактора их и не пишет).
+    const Slot& owner = impl.slots[static_cast<std::size_t>(it->second.slot)];
+    if (owner.manifest != nullptr) {
+        if (const data::PluginCommandDef* def = owner.manifest->command(id); def != nullptr) {
+            if (JS_IsNull(args) || JS_IsUndefined(args)) {
+                JS_FreeValue(ctx, args);
+                args = JS_NewObject(ctx);
+            }
+            if (JS_IsObject(args)) {
+                for (const data::PluginField& field : def->args) {
+                    const JSAtom atom = JS_NewAtom(ctx, field.id.c_str());
+                    const int has = JS_HasProperty(ctx, args, atom);
+                    JS_FreeAtom(ctx, atom);
+                    if (has == 0) {
+                        const std::string value = field.defaultValue.dump();
+                        JS_SetPropertyStr(ctx, args, field.id.c_str(),
+                                          JS_ParseJSON(ctx, value.c_str(), value.size(), "default"));
+                    }
+                }
+            }
+        }
+    }
     JSValue info = JS_NewObject(ctx);
     JS_SetPropertyStr(ctx, info, "mapId", JS_NewString(ctx, callContext.mapId.c_str()));
     JS_SetPropertyStr(ctx, info, "eventId", JS_NewInt32(ctx, callContext.eventId));
     JSValueConst argv[] = {args, info};
     // Своя ссылка на функцию: обработчик может перерегистрировать свою же команду.
-    const Handler handler{JS_DupValue(ctx, it->second.function), it->second.plugin};
+    const Handler handler{JS_DupValue(ctx, it->second.function), it->second.slot};
     JSValue result = impl.call(handler, 2, argv, "команда " + id);
     JS_FreeValue(ctx, handler.function);
     JS_FreeValue(ctx, args);
@@ -582,15 +1079,18 @@ void ScriptEngine::runScript(const std::string& code, const gameplay::PluginCall
         return;
     }
     const std::string name = "script (карта " + callContext.mapId + ", событие " + std::to_string(callContext.eventId) + ")";
+    const int previous = impl.currentSlot;
+    impl.currentSlot = 0;
     impl.arm();
     JS_FreeValue(impl.context, impl.finish(JS_Eval(impl.context, code.c_str(), code.size(), name.c_str(),
                                                    JS_EVAL_TYPE_GLOBAL),
                                            name));
+    impl.currentSlot = previous;
 }
 
 void ScriptEngine::onFrame(const gameplay::FrameInfo& frame) {
     Impl& impl = *m_impl;
-    if (impl.frameHandlers.empty()) {
+    if (impl.hooks[static_cast<std::size_t>(Hook::Frame)].empty()) {
         return;
     }
     JSContext* ctx = impl.context;
@@ -599,8 +1099,7 @@ void ScriptEngine::onFrame(const gameplay::FrameInfo& frame) {
     JS_SetPropertyStr(ctx, info, "mapId", JS_NewString(ctx, frame.mapId.c_str()));
     JS_SetPropertyStr(ctx, info, "playerX", JS_NewInt32(ctx, frame.playerX));
     JS_SetPropertyStr(ctx, info, "playerY", JS_NewInt32(ctx, frame.playerY));
-    const std::vector<Handler> handlers = impl.frameHandlers;
-    for (const Handler& handler : handlers) {
+    for (const Handler& handler : impl.hookHandlers(Hook::Frame)) {
         JSValueConst argv[] = {info};
         JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие frame"));
     }
@@ -610,13 +1109,93 @@ void ScriptEngine::onFrame(const gameplay::FrameInfo& frame) {
 void ScriptEngine::onMapEnter(const std::string& mapId) {
     Impl& impl = *m_impl;
     JSContext* ctx = impl.context;
-    const std::vector<Handler> handlers = impl.mapEnterHandlers;
-    for (const Handler& handler : handlers) {
+    for (const Handler& handler : impl.hookHandlers(Hook::MapEnter)) {
         JSValue name = JS_NewString(ctx, mapId.c_str());
         JSValueConst argv[] = {name};
         JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие mapEnter"));
         JS_FreeValue(ctx, name);
     }
+}
+
+void ScriptEngine::onBattleStart(const gameplay::BattleStartInfo& start) {
+    Impl& impl = *m_impl;
+    JSContext* ctx = impl.context;
+    for (const Handler& handler : impl.hookHandlers(Hook::BattleStart)) {
+        JSValue info = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, info, "troopId", JS_NewInt32(ctx, start.troopId));
+        JS_SetPropertyStr(ctx, info, "canEscape", JS_NewBool(ctx, start.canEscape));
+        JS_SetPropertyStr(ctx, info, "canLose", JS_NewBool(ctx, start.canLose));
+        JSValueConst argv[] = {info};
+        JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие battleStart"));
+        JS_FreeValue(ctx, info);
+    }
+}
+
+void ScriptEngine::onBattleEnd(const gameplay::BattleEndInfo& end) {
+    Impl& impl = *m_impl;
+    JSContext* ctx = impl.context;
+    for (const Handler& handler : impl.hookHandlers(Hook::BattleEnd)) {
+        JSValue info = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, info, "troopId", JS_NewInt32(ctx, end.troopId));
+        JS_SetPropertyStr(ctx, info, "outcome", JS_NewString(ctx, end.outcome.c_str()));
+        JS_SetPropertyStr(ctx, info, "turns", JS_NewInt32(ctx, end.turns));
+        JS_SetPropertyStr(ctx, info, "partyKnockouts", JS_NewInt32(ctx, end.partyKnockouts));
+        JS_SetPropertyStr(ctx, info, "exp", JS_NewInt32(ctx, end.exp));
+        JS_SetPropertyStr(ctx, info, "gold", JS_NewInt32(ctx, end.gold));
+        JSValueConst argv[] = {info};
+        JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие battleEnd"));
+        JS_FreeValue(ctx, info);
+    }
+}
+
+int ScriptEngine::modifyDamage(const gameplay::DamageInfo& damage) {
+    Impl& impl = *m_impl;
+    JSContext* ctx = impl.context;
+    int value = damage.value;
+    for (const Handler& handler : impl.hookHandlers(Hook::Damage)) {
+        JSValue info = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, info, "user", impl.battlerObject(damage.user));
+        JS_SetPropertyStr(ctx, info, "target", impl.battlerObject(damage.target));
+        JS_SetPropertyStr(ctx, info, "skill", JS_NewInt32(ctx, damage.skill));
+        JS_SetPropertyStr(ctx, info, "item", JS_NewInt32(ctx, damage.item));
+        JS_SetPropertyStr(ctx, info, "type", JS_NewString(ctx, damage.type.c_str()));
+        JS_SetPropertyStr(ctx, info, "critical", JS_NewBool(ctx, damage.critical));
+        JS_SetPropertyStr(ctx, info, "value", JS_NewInt32(ctx, value));
+        JSValueConst argv[] = {info};
+        JSValue result = impl.call(handler, 1, argv, "событие damage");
+        if (JS_IsNumber(result)) {
+            double number = 0.0;
+            if (JS_ToFloat64(ctx, &number, result) == 0 && std::isfinite(number)) {
+                value = static_cast<int>(
+                    std::clamp<long long>(std::llround(number), 0, std::numeric_limits<int>::max()));
+            }
+        } else if (!JS_IsUndefined(result)) {
+            RCCFRG_LOG_WARN("plugin", "[%s] событие damage: обработчик вернул не число — урон не изменён",
+                            impl.slotName(handler.slot).c_str());
+        }
+        JS_FreeValue(ctx, result);
+        JS_FreeValue(ctx, info);
+    }
+    return value;
+}
+
+std::optional<std::string> ScriptEngine::markupTag(std::string_view name, std::string_view arg) {
+    Impl& impl = *m_impl;
+    const auto it = impl.markupTags.find(name);
+    if (it == impl.markupTags.end() || impl.context == nullptr) {
+        return std::nullopt;
+    }
+    JSContext* ctx = impl.context;
+    const std::string argument(arg);
+    JSValue value = JS_NewString(ctx, argument.c_str());
+    JSValueConst argv[] = {value};
+    const Handler handler{JS_DupValue(ctx, it->second.function), it->second.slot};
+    JSValue result = impl.call(handler, 1, argv, "тег {p:" + std::string(name) + "}");
+    JS_FreeValue(ctx, handler.function);
+    JS_FreeValue(ctx, value);
+    std::string text = JS_IsUndefined(result) || JS_IsNull(result) ? std::string() : impl.toString(result);
+    JS_FreeValue(ctx, result);
+    return text;
 }
 
 std::string ScriptEngine::saveData() const {

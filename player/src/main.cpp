@@ -456,8 +456,8 @@ int main(int argc, char** argv) {
     const gameplay::GameData& gameData = *game.value;
 
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
-    script::ScriptEngine scripts(gameState);
-    scripts.loadPlugins(gameData.paths, project.enabledPlugins());
+    script::ScriptEngine scripts(gameState, {}, &gameData.database);
+    scripts.loadPlugins(gameData.paths, project.plugins);
 
     // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
     std::vector<std::string> formulaKeys;
@@ -552,7 +552,7 @@ int main(int argc, char** argv) {
     if (text) {
         const ui::WindowSkin* skin = windowSkin ? &*windowSkin : nullptr;
         messageWindow = std::make_unique<ui::MessageWindow>(
-            input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin),
+            input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin, &scripts),
             [&gameData](std::string_view key) { return gameData.text(key); });
         messageWindow->setMetrics(&uiMetrics);
         messageWindow->setBackButton(options.menuButton);
@@ -570,7 +570,8 @@ int main(int argc, char** argv) {
                                   .reservedCommonEvents = &mapContext.reservedCommonEvents,
                                   .flow = &flow,
                                   .formulas = &formulas,
-                                  .messages = messageWindow.get()};
+                                  .messages = messageWindow.get(),
+                                  .plugins = &scripts};
     std::unique_ptr<ui::Screens> screens;
     if (text) {
         screens = std::make_unique<ui::Screens>(screenEnv);

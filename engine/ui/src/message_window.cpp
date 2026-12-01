@@ -33,7 +33,7 @@ void logWarnings(const MarkedText& text, std::string_view source) {
 } // namespace
 
 MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::GameState& state,
-                                const WindowSkin* skin) {
+                                const WindowSkin* skin, gameplay::PluginHost* plugins) {
     MarkupContext context;
     context.namedColor = [skin](std::string_view name) -> std::optional<render::Color> {
         if (skin != nullptr) {
@@ -49,7 +49,16 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
     };
     context.variable = [&state](int id) -> std::optional<std::string> { return std::to_string(state.variable(id)); };
     context.variableId = [&game](std::string_view name) { return game.database.names.variableId(name); };
-    context.lookup = [&game, &state](std::string_view key, std::string_view arg) -> std::optional<std::string> {
+    context.lookup = [&game, &state, plugins](std::string_view key, std::string_view arg) -> std::optional<std::string> {
+        // Тег плагина: {p:weather} или {p:weather:завтра}.
+        if (key == "p") {
+            if (plugins == nullptr || arg.empty()) {
+                return std::nullopt;
+            }
+            const std::size_t colon = arg.find(':');
+            return plugins->markupTag(arg.substr(0, colon),
+                                      colon == std::string_view::npos ? std::string_view{} : arg.substr(colon + 1));
+        }
         if (arg.empty()) {
             if (key == "gold") {
                 return std::to_string(state.gold());

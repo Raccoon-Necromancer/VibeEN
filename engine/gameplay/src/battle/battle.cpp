@@ -285,6 +285,9 @@ void BattleManager::start() {
     emit(std::move(appear));
     rollInitiative();
     m_phase = Phase::Turn;
+    if (m_services.plugins != nullptr) {
+        m_services.plugins->onBattleStart({m_setup.troop, m_setup.canEscape, m_setup.canLose});
+    }
     if (checkEnd()) {
         return;
     }
@@ -881,6 +884,18 @@ void BattleManager::applyDamage(BattlerRef userRef, BattlerRef targetRef, const 
         amount /= 2; // защита — вдвое меньше урона
     }
     amount = std::max(0, amount);
+    // Плагины с разрешением battle могут изменить итог (хук «damage», решение 6 плана M6c).
+    if (m_services.plugins != nullptr) {
+        constexpr std::string_view kTypes[] = {"none", "hp-damage", "hp-recover", "mp-damage", "mp-recover"};
+        DamageInfo info;
+        info.user = damageBattler(userRef);
+        info.target = damageBattler(targetRef);
+        info.skill = skill.id;
+        info.type = std::string(kTypes[static_cast<std::size_t>(type)]);
+        info.critical = critical;
+        info.value = amount;
+        amount = std::max(0, m_services.plugins->modifyDamage(info));
+    }
     Event event = makeEvent(recover ? EventKind::Recover : EventKind::Damage);
     event.subject = userRef;
     event.target = targetRef;
@@ -1008,6 +1023,9 @@ void BattleManager::changeMp(Battler& target, int delta) {
 }
 
 void BattleManager::knockOut(Battler& target) {
+    if (target.ref.side == Side::Party) {
+        ++m_partyKnockouts;
+    }
     target.hp = 0;
     target.guarding = false;
     target.buffs = {};
@@ -1194,6 +1212,7 @@ void BattleManager::tryEscape() {
         m_current.reset();
         finishStates();
         RCCFRG_LOG_INFO("battle", "Конец боя: побег");
+        notifyEnd("escape");
         return;
     }
     ++m_escapeFailures;
@@ -1451,6 +1470,26 @@ void BattleManager::victory() {
     }
     RCCFRG_LOG_INFO("battle", "Конец боя: победа (опыт %d, золото %d, добыча %zu)", m_rewards.exp, m_rewards.gold,
                     m_rewards.drops.size());
+    notifyEnd("win");
+}
+
+void BattleManager::notifyEnd(std::string_view outcome) {
+    if (m_services.plugins == nullptr) {
+        return;
+    }
+    BattleEndInfo info;
+    info.troopId = m_setup.troop;
+    info.outcome = std::string(outcome);
+    info.turns = m_round;
+    info.partyKnockouts = m_partyKnockouts;
+    info.exp = m_rewards.exp;
+    info.gold = m_rewards.gold;
+    m_services.plugins->onBattleEnd(info);
+}
+
+DamageBattler BattleManager::damageBattler(BattlerRef ref) const {
+    const Battler& b = battler(ref);
+    return {ref.side == Side::Enemies, ref.index, ref.side == Side::Enemies ? b.enemyId : b.actorId, b.name};
 }
 
 void BattleManager::defeat() {
@@ -1477,6 +1516,7 @@ void BattleManager::defeat() {
         syncFromState();
     }
     RCCFRG_LOG_INFO("battle", "Конец боя: поражение%s", m_setup.canLose ? " (canLose — игра продолжается)" : "");
+    notifyEnd("lose");
 }
 
 // --- журнал --------------------------------------------------------------------------------

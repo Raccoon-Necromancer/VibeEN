@@ -6,6 +6,7 @@
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/message.hpp>
+#include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/gameplay/traits.hpp>
 
 #include <array>
@@ -155,11 +156,13 @@ struct BattleSetup {
     std::uint32_t seed = 1;
 };
 
-// Что нужно боевым событиям сверх БД: общие события, звук и музыка. Всё необязательно.
+// Что нужно боевым событиям сверх БД: общие события, звук и музыка; плагины — хуки боя (начало, конец,
+// урон; M6c). Всё необязательно.
 struct BattleServices {
     const std::map<int, data::CommonEventDef>* commonEvents = nullptr;
     std::function<void(const data::PlaySoundCommand&)> playSound;
     std::function<void(const data::PlayMusicCommand&)> playMusic;
+    PluginHost* plugins = nullptr;
 };
 
 // Награды победы.
@@ -318,6 +321,9 @@ private:
     bool checkEnd();
     void victory();
     void defeat();
+    // Хук плагинов «battleEnd» (outcome — "win", "escape", "lose").
+    void notifyEnd(std::string_view outcome);
+    [[nodiscard]] DamageBattler damageBattler(BattlerRef ref) const;
     void finishStates();
 
     void emit(Event event);
@@ -343,6 +349,7 @@ private:
     std::vector<BattlerRef> m_order;
     int m_turn = -1; // индекс в m_order того, кто ходит
     int m_round = 0;
+    int m_partyKnockouts = 0; // сколько раз персонажи партии выбывали (хук «battleEnd»)
     bool m_reorder = false; // кто-то получил «инициативу» — пересортировать в начале раунда
     std::optional<BattlerRef> m_current;
     int m_escapeFailures = 0;

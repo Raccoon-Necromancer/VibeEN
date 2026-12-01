@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/database.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
@@ -8,6 +9,10 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace rccfrg::data {
+struct PluginDef;
+}
 
 namespace rccfrg::script {
 
@@ -20,45 +25,58 @@ struct ScriptLimits {
 struct PluginInfo {
     std::string id;
     std::string name;
+    std::string version; // "pluginVersion" манифеста
+    int api = 1;         // уровень API плагина
     bool loaded = false;
     std::string error; // почему не загрузился
 };
 
 // Плагины на JavaScript (QuickJS-ng), docs/architecture/04-gameplay-scripting.md, 4.3.
 //
-// Плагин — папка plugins/<id>/ с plugin.json и ES-модулем (main.js):
+// Плагин — папка plugins/<id>/ с plugin.json (data/plugin.hpp) и ES-модулем (main.js):
 //
-//   import { commands, events, state, log } from "rccfrg";
+//   import { commands, events, state, params, inventory, party, markup, storage, log } from "rccfrg";
 //   commands.register("chatter.phrase", (args, context) => "str:chatter.hello");
 //   events.on("frame", (frame) => { … frame.mapId, frame.playerX, frame.playerY … });
 //   events.on("mapEnter", (mapId) => log("карта", mapId));
-//   state.setVariable(5, state.getVariable(5) + 1);   // и getSwitch, setSwitch
-//   state.gold(); state.items();                        // золото, { ID: количество }
-//   state.weapons(); state.armors(); state.accessories(); // снаряжение по видам, { ID: количество }
-//   state.party();                                      // [ { id, level, exp, hp, mp, equipment: { слот: ID } } ]
-//   storage.set("talks", 3); storage.get("talks");     // данные плагина, попадают в сохранение
+//   events.on("battleEnd", (battle) => { if (battle.outcome === "win") inventory.changeGold(params.bonus); });
+//   events.on("damage", (info) => info.value * 2); // разрешение battle
+//   markup.register("weather", () => "ясно");      // {p:weather} в сообщениях
+//   state.setVariable(5, state.getVariable(5) + 1); // разрешение state
+//   storage.set("talks", 3); storage.get("talks");  // данные плагина в сохранении (разрешение storage)
 //
-// В коде команды "script" тот же API доступен как глобальный объект rccfrg.
-// Все плагины живут в одном контексте JS. Исключение пишется в лог со стеком и не роняет игру;
-// у памяти и у каждого вызова есть предел (ScriptLimits): бесконечный цикл прерывается.
-// Вызывать — только из главного потока.
+// Всё API — таблица plugin_api.hpp с уровнями (решение 9 плана M6c): у каждого плагина свой модуль
+// "rccfrg" — API его уровня ("api" манифеста), его params и storage; функции без разрешения
+// манифеста пишут ошибку в лог и возвращают undefined. Код команды "script" — автора игры: тот же API
+// глобальным объектом rccfrg, всё разрешено. Все плагины живут в одном контексте JS. Исключение
+// пишется в лог со стеком и не роняет игру; у памяти и у каждого вызова есть предел (ScriptLimits):
+// бесконечный цикл прерывается. Вызывать — только из главного потока.
 class ScriptEngine final : public gameplay::PluginHost {
 public:
-    explicit ScriptEngine(gameplay::GameState& state, ScriptLimits limits = {});
+    // database — для party.* и inventory.* (без неё они ничего не делают, ошибка в логе).
+    explicit ScriptEngine(gameplay::GameState& state, ScriptLimits limits = {},
+                          const data::Database* database = nullptr);
     ~ScriptEngine() override;
 
     ScriptEngine(const ScriptEngine&) = delete;
     ScriptEngine& operator=(const ScriptEngine&) = delete;
 
-    // Загрузить плагины по списку из проекта. Плагин с ошибкой пропускается (причина — в логе
-    // и в plugins()), остальные загружаются.
-    void loadPlugins(const data::ProjectPaths& paths, const std::vector<std::string>& ids);
+    // Загрузить включённые плагины списка проекта по порядку. Плагин редактора (вид "editor") в игре не
+    // загружается. Плагин с ошибкой — манифест, совместимость с движком, зависимости (data::
+    // pluginListProblem), зависимость не загрузилась, ошибка JS — пропускается (причина — в логе и в
+    // plugins()), остальные загружаются. Неверные значения параметров — по умолчанию, с предупреждением.
+    void loadPlugins(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins);
     // Загрузить модуль плагина из строки. moduleName — имя для сообщений и относительных импортов.
+    // manifest — описание плагина (уровень API, разрешения, параметры); nullptr — без манифеста: всё
+    // API текущего уровня, всё разрешено (тесты, инструменты). paramsJson — значения параметров.
     // false — ошибка (в логе).
-    bool loadModule(const std::string& pluginId, const std::string& moduleName, const std::string& source);
+    bool loadModule(const std::string& pluginId, const std::string& moduleName, const std::string& source,
+                    const data::PluginDef* manifest = nullptr, const std::string& paramsJson = "{}");
 
     [[nodiscard]] const std::vector<PluginInfo>& plugins() const noexcept;
     [[nodiscard]] std::vector<std::string> commandIds() const;
+    // Строки таблицы API без реализации в движке (тест — пусто).
+    [[nodiscard]] static std::vector<std::string> unimplementedApi();
 
     // gameplay::PluginHost
     std::optional<std::string> runCommand(const std::string& id, const std::string& argsJson,
@@ -68,6 +86,10 @@ public:
     void onMapEnter(const std::string& mapId) override;
     [[nodiscard]] std::string saveData() const override;
     void loadData(const std::string& json) override;
+    void onBattleStart(const gameplay::BattleStartInfo& info) override;
+    void onBattleEnd(const gameplay::BattleEndInfo& info) override;
+    [[nodiscard]] int modifyDamage(const gameplay::DamageInfo& info) override;
+    [[nodiscard]] std::optional<std::string> markupTag(std::string_view name, std::string_view arg) override;
 
     struct Impl;
 

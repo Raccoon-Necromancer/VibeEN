@@ -244,6 +244,51 @@ TEST_CASE("Победа: урон по формуле, опыт каждому �
     CHECK(manager.describe(*use).find(" атакует!") != std::string::npos);
 }
 
+TEST_CASE("Хуки плагинов в бою (M6c): начало, урон, конец с наградами и потерями") {
+    // Плагин: урон врагам — вдвое меньше, конец боя запоминается.
+    struct Hooks : PluginHost {
+        int starts = 0;
+        int damages = 0;
+        std::optional<BattleEndInfo> end;
+        std::optional<std::string> runCommand(const std::string&, const std::string&, const PluginCallContext&) override {
+            return std::nullopt;
+        }
+        void runScript(const std::string&, const PluginCallContext&) override {}
+        void onFrame(const FrameInfo&) override {}
+        void onMapEnter(const std::string&) override {}
+        void onBattleStart(const BattleStartInfo& info) override {
+            ++starts;
+            CHECK(info.troopId == 2);
+        }
+        void onBattleEnd(const BattleEndInfo& info) override { end = info; }
+        int modifyDamage(const DamageInfo& info) override {
+            ++damages;
+            CHECK(!info.user.name.empty());
+            CHECK(info.type == "hp-damage");
+            return info.target.enemy ? info.value / 2 : info.value;
+        }
+    } hooks;
+    Fixture f;
+    BattleManager manager(f.state, f.db, &f.formulas, {2, true, false, 7}, {}, {}, {nullptr, {}, {}, &hooks});
+    manager.start();
+    CHECK(hooks.starts == 1);
+    std::vector<Event> all;
+    run(manager, [&](const BattleManager& m) { return attackFirst(m); });
+    for (Event& event : manager.takeEvents()) {
+        if (event.kind == EventKind::Damage && event.target->side == Side::Enemies) {
+            CHECK(event.value == 35); // 70 / 2 — так решил плагин
+        }
+    }
+    REQUIRE(manager.phase() == BattleManager::Phase::Victory);
+    CHECK(hooks.damages >= 2);
+    REQUIRE(hooks.end);
+    CHECK(hooks.end->outcome == "win");
+    CHECK(hooks.end->gold == 14);
+    CHECK(hooks.end->exp == 30);
+    CHECK(hooks.end->partyKnockouts == 0);
+    CHECK(hooks.end->turns >= 1);
+}
+
 TEST_CASE("Выбывший не получает опыта, выбывшая цель заменяется") {
     Fixture f;
     f.state.actor(2)->hp = 0; // Енотёнок без сил с начала боя
