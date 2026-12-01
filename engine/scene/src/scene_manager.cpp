@@ -30,6 +30,14 @@ void SceneManager::pop() {
     m_pendingScene.reset();
 }
 
+void SceneManager::replaceNow(std::unique_ptr<Scene> scene) {
+    m_pending = Operation::None;
+    m_pendingScene.reset();
+    m_phase = Phase::Idle;
+    m_phaseStep = 0;
+    replaceStack(std::move(scene));
+}
+
 void SceneManager::replaceStack(std::unique_ptr<Scene> scene) {
     while (!m_stack.empty()) {
         m_stack.back()->stop();

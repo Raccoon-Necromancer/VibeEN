@@ -954,6 +954,18 @@ bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& mo
     return m_impl->evalModule(slot, moduleName, source);
 }
 
+void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins) {
+    const std::string storage = saveData();
+    auto fresh = std::make_unique<Impl>(m_impl->state, m_impl->limits, m_impl->database);
+    m_impl.reset(); // старый контекст — до нового: среда выполнения QuickJS одна на поток
+    m_impl = std::move(fresh);
+    if (!m_impl->init()) {
+        RCCFRG_LOG_ERROR("plugin", "Не удалось запустить движок JavaScript: плагины не работают");
+    }
+    loadPlugins(paths, plugins);
+    loadData(storage);
+}
+
 void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& list) {
     // Манифесты всех плагинов списка — для проверки зависимостей.
     std::map<std::string, std::shared_ptr<const data::PluginDef>, std::less<>> manifests;

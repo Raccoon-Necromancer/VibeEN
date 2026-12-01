@@ -394,3 +394,32 @@ TEST_CASE("Относительный импорт: ./ и ../ от папки м
     CHECK(f.run("rel.t") == "40");
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("Перезапуск плагинов: код — заново с диска, хранилище — то же") {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "rccfrg-script-restart";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "plugins" / "counter");
+    const auto write = [&](const std::string& code) {
+        std::ofstream(root / "plugins" / "counter" / "plugin.json")
+            << R"({ "format": "rccfrg.plugin", "version": 2, "id": "counter", "name": "Счётчик", "main": "main.js",
+                    "pluginVersion": "1.0.0", "api": 2, "engine": ">=0.1", "permissions": ["storage"] })";
+        std::ofstream(root / "plugins" / "counter" / "main.js") << code;
+    };
+    write(R"js(import { commands, storage } from "rccfrg";
+        commands.register("counter.add", () => { storage.set("n", (storage.get("n") ?? 0) + 1); return "v1"; });)js");
+    const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile((root / "game.rccfrg").string());
+    const std::vector<data::ProjectPlugin> list{{"counter", true, "{}"}};
+    Fixture f;
+    f.engine.loadPlugins(paths, list);
+    CHECK(f.run("counter.add") == "v1");
+    CHECK(f.run("counter.add") == "v1");
+
+    write(R"js(import { commands, storage } from "rccfrg";
+        commands.register("counter.add", () => { storage.set("n", (storage.get("n") ?? 0) + 10); return "v2"; });)js");
+    f.engine.restart(paths, list);
+    REQUIRE(f.engine.plugins().size() == 1);
+    CHECK(f.engine.plugins().front().loaded);
+    CHECK(f.run("counter.add") == "v2");
+    CHECK(f.engine.saveData() == R"({"counter":{"n":12}})");
+    std::filesystem::remove_all(root);
+}

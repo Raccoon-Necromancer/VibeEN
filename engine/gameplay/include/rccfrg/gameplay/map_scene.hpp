@@ -138,6 +138,9 @@ public:
     [[nodiscard]] GameSnapshot snapshot() const;
     // Можно ли сейчас делать снимок: нет события (кроме параллельных) и перехода.
     [[nodiscard]] bool canSnapshot() const noexcept;
+    // На карте ничего не идёт: нет события (кроме параллельных), перехода, сообщения, встречи с врагом и
+    // открытого экрана — безопасный момент для горячей перезагрузки (решение 4 плана M6e).
+    [[nodiscard]] bool idle() const noexcept;
 
     [[nodiscard]] const MessageModel& messages() const noexcept { return m_messages; }
     // Идёт событие, которое останавливает героя (не параллельное).

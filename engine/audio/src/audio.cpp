@@ -73,6 +73,7 @@ public:
     void resume() override { m_paused = false; }
     bool paused() const override { return m_paused; }
     void update() override {}
+    void forgetFiles() override {}
 
 private:
     MusicState m_music;
@@ -271,6 +272,11 @@ private:
         }
         ma_sound_stop_with_fade_in_milliseconds(&m_music->sound, milliseconds(fadeSeconds));
         m_fading.push_back(std::move(m_music));
+    }
+
+    void forgetFiles() override {
+        m_files.clear();
+        m_missing.clear();
     }
 
     Bytes load(const std::string& path) {

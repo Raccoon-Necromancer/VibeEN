@@ -36,7 +36,10 @@
 //                       и вернуться — проверка пути Android на десктопе
 //   --profile           раз в секунду писать сводку профайлера служебной строкой "##profile {…}" (плейтест
 //                       из редактора — панель «Профайлер»; проверки CI)
+//   --stdin-commands    читать команды редактора из ввода процесса: "reload<TAB>файл…" — горячая
+//                       перезагрузка данных на карте вне события, боя и меню (плейтест, проверки CI)
 
+#include "command_input.hpp"
 #include "game_flow.hpp"
 
 #include <rccfrg/audio/audio.hpp>
@@ -54,6 +57,7 @@
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
+#include <rccfrg/scene/components.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
@@ -66,6 +70,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -121,6 +126,7 @@ struct Options {
     std::string saveDir;
     bool audio = true;
     bool profile = false; // сводка профайлера в лог ("##profile")
+    bool stdinCommands = false; // команды редактора через ввод процесса (горячая перезагрузка)
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
 
@@ -252,6 +258,8 @@ Options parseOptions(int argc, char** argv) {
             options.audio = false;
         } else if (arg == "--profile") {
             options.profile = true;
+        } else if (arg == "--stdin-commands") {
+            options.stdinCommands = true;
         } else if (arg == "--filter" && hasValue) {
             const std::string_view mode = argv[++i];
             if (mode == "pixel-art") {
@@ -270,6 +278,40 @@ Options parseOptions(int argc, char** argv) {
         options.validation = std::string_view(env) != "0";
     }
     return options;
+}
+
+// Формулы урона: движок выражений заменяется при горячей перезагрузке (таблица "battle.params" могла
+// измениться), а ссылку на эти формулы держат экраны боя.
+class ReloadableFormulas final : public gameplay::FormulaEngine {
+public:
+    explicit ReloadableFormulas(std::unique_ptr<script::ExpressionEngine> engine) : m_engine(std::move(engine)) {}
+    void reset(std::unique_ptr<script::ExpressionEngine> engine) { m_engine = std::move(engine); }
+    [[nodiscard]] std::string compile(const std::string& source) override { return m_engine->compile(source); }
+    [[nodiscard]] std::optional<double> evaluate(const std::string& source, const gameplay::FormulaScope& scope) override {
+        return m_engine->evaluate(source, scope);
+    }
+
+private:
+    std::unique_ptr<script::ExpressionEngine> m_engine;
+};
+
+// Движок формул базы данных со всеми формулами; пустой — ошибка (текст — в error).
+std::unique_ptr<script::ExpressionEngine> compileFormulas(const gameplay::GameData& game, std::string& error) {
+    std::vector<std::string> keys;
+    for (const data::FormulaParam& param : game.database.system.battle.params) {
+        keys.push_back(param.key);
+    }
+    auto engine = std::make_unique<script::ExpressionEngine>(std::move(keys));
+    error = gameplay::compileDatabaseFormulas(*engine, game.database, game.paths.database("skills.json"));
+    return error.empty() ? std::move(engine) : nullptr;
+}
+
+// «3 файла» — число с существительным в нужной форме.
+std::string countFiles(std::size_t count) {
+    const std::size_t tens = count % 100;
+    const std::size_t ones = count % 10;
+    const char* word = (tens >= 11 && tens <= 14) || ones == 0 || ones >= 5 ? "файлов" : ones == 1 ? "файл" : "файла";
+    return std::to_string(count) + " " + word;
 }
 
 // «3.2 МБ» — память для панели отладки.
@@ -593,17 +635,13 @@ int main(int argc, char** argv) {
     scripts.loadPlugins(gameData.paths, project.plugins);
 
     // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
-    std::vector<std::string> formulaKeys;
-    for (const data::FormulaParam& param : gameData.database.system.battle.params) {
-        formulaKeys.push_back(param.key);
-    }
-    script::ExpressionEngine formulas(std::move(formulaKeys));
-    if (const std::string formulaError =
-            gameplay::compileDatabaseFormulas(formulas, gameData.database, gameData.paths.database("skills.json"));
-        !formulaError.empty()) {
+    std::string formulaError;
+    std::unique_ptr<script::ExpressionEngine> compiledFormulas = compileFormulas(gameData, formulaError);
+    if (!compiledFormulas) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + formulaError);
         return 1;
     }
+    ReloadableFormulas formulas(std::move(compiledFormulas));
     // Масштаб интерфейса и вырез камеры — пересчитываются каждый кадр (поворот, смена окна).
     render::UiMetrics uiMetrics;
 
@@ -650,7 +688,7 @@ int main(int argc, char** argv) {
         return it->second.valid() ? &it->second : nullptr;
     };
 
-    const ui::UiContext uiContext{.input = input,
+    ui::UiContext uiContext{.input = input,
                                   .text = text.get(),
                                   .skin = windowSkin ? &*windowSkin : nullptr,
                                   .audio = audio.get(),
@@ -763,6 +801,86 @@ int main(int argc, char** argv) {
     core::Profiler& profiler = core::profiler();
     profiler.setEnabled(true);
 
+    // Горячая перезагрузка плейтеста (решение 4 плана M6e): команда приходит через ввод процесса и
+    // выполняется, когда на карте ничего не идёт (нет события, боя, меню, затемнения).
+    std::unique_ptr<player::CommandInput> commands;
+    if (options.stdinCommands) {
+        commands = std::make_unique<player::CommandInput>();
+    }
+    std::optional<std::vector<std::string>> pendingReload; // изменённые файлы (могут прийти несколькими командами)
+    bool reloadWaitLogged = false;
+    const auto reloadGame = [&](const std::vector<std::string>& files, const gameplay::MapScene& map) {
+        const gameplay::GameSnapshot at = map.snapshot();
+        // Новые данные проверяются целиком до замены: с ошибкой игра идёт со старыми.
+        data::LoadResult<gameplay::GameData> fresh = gameplay::loadGameData(gameFile);
+        std::string reloadError = fresh ? std::string() : fresh.error;
+        std::unique_ptr<script::ExpressionEngine> freshFormulas;
+        if (fresh) {
+            freshFormulas = compileFormulas(*fresh.value, reloadError);
+        }
+        if (!reloadError.empty()) {
+            RCCFRG_LOG_ERROR("player", "Перезагрузка не удалась — игра идёт со старыми данными: %s", reloadError.c_str());
+            return;
+        }
+        const std::string font = project.font;
+        // Старые сцены держат указатели в старые данные — их нет до замены.
+        scenes.replaceNow(nullptr);
+        mapContext.reservedCommonEvents.clear();
+        *game.value = std::move(*fresh.value); // тот же объект: ссылки на данные игры остаются верными
+        formulas.reset(std::move(freshFormulas));
+
+        // Картинки и звуки, изменённые на диске, перечитываются.
+        const int images = resources.refresh();
+        for (auto& [file, texture] : portraits) {
+            renderer->destroyTexture(texture);
+        }
+        portraits.clear();
+        if (icons && !system.icons.image.empty()) {
+            const render::Texture texture = loadUiTexture(*renderer, gameData.paths, system.icons.image);
+            if (texture.valid()) {
+                renderer->destroyTexture(icons->texture);
+                *icons = ui::IconSheet{texture, system.icons.size};
+            }
+        }
+        if (windowSkin && !project.windowSkin.empty()) {
+            if (auto skin = ui::loadWindowSkin(*renderer, gameData.paths, project.windowSkin)) {
+                renderer->destroyTexture(windowSkin->texture);
+                *windowSkin = std::move(*skin.value);
+            } else {
+                RCCFRG_LOG_WARN("player", "Перезагрузка: скин окна: %s — остаётся прежний", skin.error.c_str());
+            }
+        }
+        if (project.font != font) {
+            RCCFRG_LOG_WARN("player", "Перезагрузка: шрифт сменится после перезапуска игры");
+        }
+        audio->forgetFiles();
+        uiContext.sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                            soundPath(project.sounds.cancel), soundPath(system.sounds.error),
+                            soundPath(system.sounds.buy),     soundPath(system.sounds.use),
+                            soundPath(system.sounds.equip)};
+        if (messageWindow) {
+            messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                                   soundPath(project.sounds.cancel)});
+        }
+
+        // Плагины — новым контекстом, их хранилище остаётся. Партия — по новой базе данных.
+        scripts.restart(gameData.paths, project.plugins);
+        const int removed = gameplay::Party(gameState, gameData.database).reconcile();
+
+        if (!flow.reenterMap(at.mapId, at.x, at.y, at.direction)) {
+            flow.showTitle();
+            return;
+        }
+        const auto* entered = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
+        const scene::GridPosition* hero =
+            entered != nullptr ? entered->world().registry().try_get<scene::GridPosition>(entered->player()) : nullptr;
+        RCCFRG_LOG_INFO("player", "Перезагрузка: %s, карта %s заново, герой (%d, %d); изображений перечитано %d%s",
+                        files.empty() ? "данные проекта" : countFiles(files.size()).c_str(),
+                        entered != nullptr ? entered->world().map().id.c_str() : "?", hero != nullptr ? hero->x : -1,
+                        hero != nullptr ? hero->y : -1, images,
+                        removed > 0 ? (", из партии убрано: " + std::to_string(removed)).c_str() : "");
+    };
+
     while (running) {
         profiler.frameBoundary();
         RCCFRG_PROFILE_FRAME();
@@ -802,6 +920,30 @@ int main(int argc, char** argv) {
         inputZone.reset();
         if (!running) {
             break;
+        }
+
+        if (commands) {
+            for (const std::string& line : commands->take()) {
+                if (const std::optional<player::PlayerCommand> command = player::parsePlayerCommand(line)) {
+                    std::vector<std::string>& files = pendingReload ? *pendingReload : pendingReload.emplace();
+                    for (const std::string& file : command->files) {
+                        if (std::find(files.begin(), files.end(), file) == files.end()) {
+                            files.push_back(file);
+                        }
+                    }
+                }
+            }
+        }
+        if (pendingReload) {
+            if (const gameplay::MapScene* map = flow.idleMap()) {
+                const std::vector<std::string> files = std::move(*pendingReload);
+                pendingReload.reset();
+                reloadWaitLogged = false;
+                reloadGame(files, *map);
+            } else if (!reloadWaitLogged) {
+                reloadWaitLogged = true;
+                RCCFRG_LOG_INFO("player", "Перезагрузка — когда на карте закончатся событие, бой или меню");
+            }
         }
 
         if (options.simulateBackground && !simulatedBackground &&

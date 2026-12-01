@@ -61,6 +61,14 @@ public:
     void prepareBackgroundSave();
     void writeBackgroundSave();
 
+    // Горячая перезагрузка плейтеста (решение 4 плана M6e). Карта на экране, и на ней ничего не идёт:
+    // нет меню, боя, события, сообщения, затемнения — иначе nullptr (перезагрузка ждёт).
+    [[nodiscard]] gameplay::MapScene* idleMap() const;
+    // Войти на карту заново сразу, без затемнения (данные игры уже новые, старых сцен нет): в клетку
+    // героя, если карта есть и клетка в её пределах, иначе — в стартовую точку проекта. События — на
+    // своих местах из данных, музыка — карты. false — не загрузилась ни она, ни стартовая (причина в логе).
+    bool reenterMap(const std::string& mapId, int x, int y, data::Direction direction);
+
     // ui::GameFlow
     void newGame() override;
     bool loadGame(int slot) override;

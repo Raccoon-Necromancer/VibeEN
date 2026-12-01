@@ -67,17 +67,34 @@ ResourceCache::ResourceCache(render::Renderer& renderer, data::ProjectPaths path
 
 ResourceCache::~ResourceCache() {
     m_sheets.clear();
-    for (auto& [path, texture] : m_textures) {
-        m_renderer.destroyTexture(texture);
+    for (auto& [path, cached] : m_textures) {
+        m_renderer.destroyTexture(cached.texture);
     }
+}
+
+int ResourceCache::refresh() {
+    m_sheets.clear();
+    int removed = 0;
+    for (auto it = m_textures.begin(); it != m_textures.end();) {
+        if (core::fileModifiedTime(m_paths.resolve(it->first)) == it->second.modified && it->second.modified) {
+            ++it;
+            continue;
+        }
+        RCCFRG_LOG_INFO("game", "Изображение изменилось: %s — перечитывается", it->first.c_str());
+        m_renderer.destroyTexture(it->second.texture);
+        it = m_textures.erase(it);
+        ++removed;
+    }
+    return removed;
 }
 
 data::LoadResult<render::Texture> ResourceCache::texture(const std::string& relativePath) {
     using Result = data::LoadResult<render::Texture>;
     if (const auto it = m_textures.find(relativePath); it != m_textures.end()) {
-        return Result::success(it->second);
+        return Result::success(it->second.texture);
     }
     const std::string path = m_paths.resolve(relativePath);
+    const std::optional<std::int64_t> modified = core::fileModifiedTime(path);
     std::vector<std::uint8_t> bytes;
     std::string error;
     if (!data::readDataFile(path, bytes, error)) {
@@ -91,7 +108,7 @@ data::LoadResult<render::Texture> ResourceCache::texture(const std::string& rela
     if (!created.valid()) {
         return Result::failure(path + ": не удалось создать текстуру");
     }
-    m_textures.emplace(relativePath, created);
+    m_textures.emplace(relativePath, CachedTexture{created, modified});
     RCCFRG_LOG_DEBUG("game", "Текстура %s: %d×%d", relativePath.c_str(), created.width, created.height);
     return Result::success(created);
 }

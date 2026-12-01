@@ -51,6 +51,10 @@ public:
     void push(std::unique_ptr<Scene> scene);
     // Убрать верхнюю сцену.
     void pop();
+    // Заменить весь стек сразу, без затемнения и не дожидаясь границы шага (горячая перезагрузка
+    // плейтеста: данные игры меняются, старые сцены удаляются до этого). nullptr — убрать все сцены.
+    // Отложенные переключения отменяются.
+    void replaceNow(std::unique_ptr<Scene> scene);
 
     void update();
     void draw(render::Renderer& renderer, double alpha);

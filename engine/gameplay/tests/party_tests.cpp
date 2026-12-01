@@ -806,3 +806,32 @@ TEST_CASE("Сохранение до M5d: вид снаряжения — по �
     CHECK(state.items(data::ItemKind::Accessory).empty());
     CHECK(state.actor(1)->equipment.at("head") == data::ItemRef{data::ItemKind::Armor, 2});
 }
+
+TEST_CASE("Горячая перезагрузка: партия сверяется с новой базой данных") {
+    data::Database db = testDatabase();
+    GameState state;
+    Party(state, db).setupNewGame();
+    REQUIRE(Party(state, db).add(2, true));
+    state.setItemCount(data::ItemKind::Item, 1, 3);
+    state.setItemCount(data::ItemKind::Weapon, 1, 2);
+    state.actor(1)->skills = {7};
+    state.actor(1)->states.push_back({9, 0, 0});
+    state.actor(1)->hp = 1;
+
+    // В новой базе нет Енотёнка, меча, навыка 7 и состояния 9.
+    data::Database fresh = db;
+    fresh.actors.erase(fresh.actors.begin() + 1);
+    fresh.weapons.clear();
+    const int removed = Party(state, fresh).reconcile();
+    CHECK(removed == 5); // персонаж, меч в инвентаре, надетый меч, навык, состояние
+    CHECK(state.party() == std::vector<int>{1});
+    CHECK(state.itemCount(data::ItemKind::Item, 1) == 3);
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == 0);
+    const ActorState* hero = state.actor(1);
+    REQUIRE(hero != nullptr);
+    CHECK(hero->equipment.empty());
+    CHECK(hero->skills.empty());
+    CHECK(hero->states.empty());
+    CHECK(hero->hp == 1); // без меча наибольшее HP выросло, текущее не меняется
+    CHECK(Party(state, fresh).reconcile() == 0);
+}

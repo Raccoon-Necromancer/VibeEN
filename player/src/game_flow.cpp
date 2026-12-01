@@ -62,6 +62,33 @@ bool PlayerFlow::enterMap(const gameplay::MapScene::Start& start) {
     return true;
 }
 
+gameplay::MapScene* PlayerFlow::idleMap() const {
+    if (m_deps.scenes.depth() != 1 || m_deps.scenes.isTransitioning()) {
+        return nullptr;
+    }
+    gameplay::MapScene* map = currentMap();
+    return map != nullptr && map->idle() ? map : nullptr;
+}
+
+bool PlayerFlow::reenterMap(const std::string& mapId, int x, int y, data::Direction direction) {
+    gameplay::MapScene::Start start{mapId, x, y, direction};
+    const data::LoadResult<data::MapDef> map = gameplay::loadMap(m_deps.game, mapId);
+    if (!map || !map.value->contains(x, y)) {
+        const data::ProjectDef& project = m_deps.game.project;
+        RCCFRG_LOG_WARN("player", "Перезагрузка: %s — герой в стартовой точке проекта",
+                        map ? "клетка героя за краем карты" : map.error.c_str());
+        start = {project.startMap, project.startX, project.startY, project.startDirection};
+    }
+    m_deps.map.reservedCommonEvents.clear();
+    auto scene = gameplay::MapScene::create(m_deps.map, start);
+    if (!scene) {
+        RCCFRG_LOG_ERROR("player", "Перезагрузка: не удалось загрузить карту: %s", scene.error.c_str());
+        return false;
+    }
+    m_deps.scenes.replaceNow(std::move(*scene.value));
+    return true;
+}
+
 void PlayerFlow::showTitle() {
     {
         const std::lock_guard lock(m_backgroundMutex);

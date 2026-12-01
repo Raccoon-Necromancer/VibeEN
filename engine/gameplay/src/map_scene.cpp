@@ -200,6 +200,11 @@ bool MapScene::canSnapshot() const noexcept {
     return !m_interpreter.running() && !m_pendingTransfer && !m_transferring;
 }
 
+bool MapScene::idle() const noexcept {
+    return canSnapshot() && !m_messages.isOpen() && m_encounterStep < 0 && !m_encounterBattle && !m_screenOpen &&
+           !m_covered && m_context.reservedCommonEvents.empty();
+}
+
 void MapScene::stop() {
     m_covered = true;
 }

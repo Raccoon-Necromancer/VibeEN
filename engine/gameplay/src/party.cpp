@@ -153,6 +153,81 @@ void Party::restoreSkills() {
     }
 }
 
+int Party::reconcile() {
+    int removed = 0;
+    // Персонажи партии, которых больше нет в базе данных.
+    std::vector<int> party;
+    for (const int id : m_state.party()) {
+        if (m_db.actor(id) != nullptr) {
+            party.push_back(id);
+        } else {
+            RCCFRG_LOG_WARN("party", "Перезагрузка: персонажа %d больше нет — он вышел из партии", id);
+            ++removed;
+        }
+    }
+    if (party.size() != m_state.party().size()) {
+        m_state.setParty(std::move(party));
+    }
+    // Вещи инвентаря.
+    for (const data::ItemKind kind : {data::ItemKind::Item, data::ItemKind::Weapon, data::ItemKind::Armor,
+                                      data::ItemKind::Accessory}) {
+        const std::map<int, int> items = m_state.items(kind);
+        for (const auto& [id, count] : items) {
+            const bool exists = kind == data::ItemKind::Item ? m_db.item(id) != nullptr
+                                                              : m_db.equipmentDef(kind, id) != nullptr;
+            if (!exists) {
+                RCCFRG_LOG_WARN("party", "Перезагрузка: вещи %s %d больше нет — убрана из инвентаря (%d шт.)",
+                                std::string(data::itemKindKey(kind)).c_str(), id, count);
+                m_state.setItemCount(kind, id, 0);
+                ++removed;
+            }
+        }
+    }
+    // Надетое, навыки и состояния персонажей.
+    for (const auto& [id, unused] : m_state.actors()) {
+        ActorState* actor = m_state.actor(id);
+        if (actor == nullptr || m_db.actor(id) == nullptr) {
+            continue;
+        }
+        for (auto it = actor->equipment.begin(); it != actor->equipment.end();) {
+            if (m_db.equipmentDef(it->second.kind, it->second.id) == nullptr) {
+                RCCFRG_LOG_WARN("party", "Перезагрузка: у персонажа %d в слоте %s вещи %d больше нет — снята", id,
+                                it->first.c_str(), it->second.id);
+                it = actor->equipment.erase(it);
+                ++removed;
+            } else {
+                ++it;
+            }
+        }
+        const std::size_t skills = actor->skills.size();
+        std::erase_if(actor->skills, [&](int skill) {
+            if (m_db.skill(skill) != nullptr) {
+                return false;
+            }
+            RCCFRG_LOG_WARN("party", "Перезагрузка: у персонажа %d навыка %d больше нет — забыт", id, skill);
+            return true;
+        });
+        removed += static_cast<int>(skills - actor->skills.size());
+        const std::size_t states = actor->states.size();
+        std::erase_if(actor->states, [&](const StateInstance& state) {
+            if (m_db.state(state.id) != nullptr) {
+                return false;
+            }
+            RCCFRG_LOG_WARN("party", "Перезагрузка: у персонажа %d состояния %d больше нет — снято", id, state.id);
+            return true;
+        });
+        removed += static_cast<int>(states - actor->states.size());
+    }
+    restoreSkills();
+    for (const auto& [id, unused] : m_state.actors()) {
+        if (ActorState* actor = m_state.actor(id); actor != nullptr && m_db.actor(id) != nullptr) {
+            clampHpMp(*actor);
+        }
+    }
+    m_state.markChanged();
+    return removed;
+}
+
 void Party::learnClassSkills(ActorState& actor, const data::ClassDef& classDef) const {
     for (const data::Learning& learning : classDef.learnings) {
         if (learning.level <= actor.level && learnSkill(actor, learning.skill)) {

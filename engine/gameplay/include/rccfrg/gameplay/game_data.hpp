@@ -67,11 +67,22 @@ public:
     // Лист персонажа: assets/characters/<name>.png и <name>.meta.json.
     [[nodiscard]] data::LoadResult<const CharacterSheet*> characterSheet(const std::string& name);
 
+    // Горячая перезагрузка (решение 4 плана M6e): удалить текстуры, файлы которых изменились или пропали
+    // с тех пор, как их прочитали (следующее обращение читает их заново), и все листы персонажей
+    // (метаданные разбираются заново). Сцены, которые держат текстуры и листы, должны быть уже удалены.
+    // Сколько текстур удалено.
+    int refresh();
+
 private:
+    struct CachedTexture {
+        render::Texture texture;
+        std::optional<std::int64_t> modified; // время изменения файла при чтении
+    };
+
     render::Renderer& m_renderer;
     data::ProjectPaths m_paths;
     render::TextureFilter m_filter;
-    std::map<std::string, render::Texture, std::less<>> m_textures;
+    std::map<std::string, CachedTexture, std::less<>> m_textures;
     std::map<std::string, std::unique_ptr<CharacterSheet>, std::less<>> m_sheets;
 };
 
