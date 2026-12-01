@@ -25,10 +25,96 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install glslang
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+      - name: Install glslang, clang-format
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools clang-format-18
       - name: Сгенерированные шейдеры актуальны
         run: python3 tools/compile_shaders.py --check
+      - name: Формат кода (clang-format 18, решение 3 плана M7)
+        run: git ls-files '*.c' '*.cpp' '*.hpp' '*.h' | xargs clang-format-18 --dry-run -Werror
+
+  # Санитайзеры (решение 2 плана M7): ASan + UBSan на тестах (с LSan) и на всех Linux-сценариях задачи
+  # linux (tools/run_ci_steps.py), утечки плеера и редактора, фаззинг читателей файлов по 30 с на цель.
+  linux-asan:
+    name: Linux · ASan + UBSan, фаззинг
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-yaml
+          # Библиотеки санитайзеров — той же версии, что clang по умолчанию.
+          version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
+          sudo apt-get install -y "libclang-rt-$version-dev"
+      - name: Configure
+        run: cmake --preset linux-asan -DRCCFRG_WARNINGS_AS_ERRORS=ON -DRCCFRG_FUZZ=ON
+      - name: Build
+        run: cmake --build --preset linux-asan
+      - name: Test (ASan, UBSan, LSan)
+        run: ctest --preset linux-asan
+      - name: Сценарии задачи linux под санитайзерами
+        # Утечки сценариев не проверяются: в них участвуют X11 и драйвер Vulkan; утечки — следующий шаг.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: python3 tools/run_ci_steps.py --preset linux-asan
+      - name: Утечки плеера и редактора (LSan)
+        shell: bash
+        run: |
+          set -o pipefail
+          export LSAN_OPTIONS="suppressions=$PWD/tools/lsan.supp"
+          # Драйвер Vulkan держится загруженным до выхода (tools/lsan.supp) — только в наших программах.
+          lvp=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
+          bin=build/linux-asan/player
+          xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-player --validation --new-game \
+            --save-dir saves-lsan --steps 200 --size 1280x720 2>&1 | tail -n 20
+          xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-player --validation \
+            --test-battle 1 --save-dir saves-lsan --steps 400 --size 1280x720 2>&1 | tail -n 20
+          for args in "--event 10" "--database animations:1" "--plugins battle-reward" "--build-game"; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-editor --validation \
+              --project samples/demo --settings-dir editor-lsan --size 1600x900 --frames 60 $args 2>&1 | tail -n 20
+          done
+      - name: Фаззинг читателей файлов (по 30 с на цель)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p fuzz/data-seed fuzz/markup-seed fuzz/save-seed fuzz/image-seed fuzz/pak-seed fuzz/artifacts
+          build/linux-asan/tests/fuzz/rccfrg_fuzz_pak --make-seed=fuzz/pak-seed/seed.rccpak
+          n=0
+          for f in $(git ls-files 'samples/demo/*.json' 'samples/demo/*.rccfrg' 'editor/template/*'); do
+            n=$((n + 1)); cp "$f" "fuzz/data-seed/$n.json"; cp "$f" "fuzz/markup-seed/$n.txt"
+          done
+          for f in $(git ls-files 'samples/demo/*.png'); do n=$((n + 1)); cp "$f" "fuzz/image-seed/$n.png"; done
+          # Сохранения из сценариев выше; первый байт 0 — «файл сохранения целиком» (tests/fuzz/fuzz_save.cpp).
+          for f in $(find build/ci-steps-linux-asan -name '*.rccsave'); do
+            n=$((n + 1)); { printf '\0'; cat "$f"; } > "fuzz/save-seed/$n"
+          done
+          for target in data save pak markup image; do
+            seed=fuzz/$target-seed; mkdir -p "$seed" "fuzz/$target-corpus"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_$target -max_total_time=30 -timeout=10 -rss_limit_mb=4096 \
+              -artifact_prefix=fuzz/artifacts/$target- "fuzz/$target-corpus" "$seed" 2>&1 | tail -n 5
+          done
+      - name: Входы, на которых упал фаззер
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+
+  # clang-tidy по всему коду (решение 2 плана M7): проверки — .clang-tidy в корне.
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_SDL_DEPS clang-tidy-18
+      - name: Configure
+        run: cmake --preset linux-clang-debug -DRCCFRG_FUZZ=ON
+      - name: clang-tidy
+        run: run-clang-tidy-18 -p build/linux-clang-debug -j 4 -quiet "^$PWD/(engine|editor|player|tests)/"
 
   linux:
     name: Linux · ${{ matrix.preset }}
