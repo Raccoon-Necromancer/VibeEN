@@ -1,0 +1,33 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 2,
+  "id": "battle-reward",
+  "name": "Награда за бой",
+  "description": "Победа без потерь (никто в партии не выбыл) — золото сверх награды боя. Пример хука боя battleEnd, разрешений и зависимости от «Болтовни».",
+  "pluginVersion": "1.0.0",
+  "author": "Raccoon RPG Forge",
+  "api": 2,
+  "engine": ">=0.1",
+  "main": "main.js",
+  "requires": [
+    {
+      "id": "chatter",
+      "version": ">=2.0"
+    }
+  ],
+  "permissions": [
+    "battle",
+    "inventory"
+  ],
+  "params": [
+    {
+      "id": "bonusGold",
+      "type": "int",
+      "default": 10,
+      "min": 0,
+      "max": 9999,
+      "label": "Золото за победу без потерь",
+      "description": "Сколько золота добавить, если в бою никто из партии не выбыл."
+    }
+  ]
+}

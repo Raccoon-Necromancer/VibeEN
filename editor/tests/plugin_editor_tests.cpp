@@ -7,6 +7,9 @@
 
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 
@@ -140,4 +143,26 @@ TEST_CASE("Новый плагин из шаблона редактора: ма�
         {reinterpret_cast<const std::uint8_t*>(files[0].content.data()), files[0].content.size()}, parseError);
     REQUIRE(document);
     CHECK(data::writeJson(*document, data::jsonStyleForPath(files[0].path)) == files[0].content);
+}
+
+TEST_CASE("Демо: плагины версии 2, описание API у плагина из шаблона — как у движка") {
+    const std::filesystem::path demo = RCCFRG_DEMO_DIR;
+    const std::vector<std::string> folders = pluginFolders(demo);
+    CHECK(folders == std::vector<std::string>{"battle-reward", "chatter"});
+    std::string error;
+    const auto read = [&](const std::filesystem::path& path) {
+        std::ifstream file(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    };
+    const std::string dts = read(RCCFRG_API_DTS);
+    REQUIRE(!dts.empty());
+    for (const std::string& id : folders) {
+        const data::PluginDef def = manifest(read(demo / "plugins" / id / "plugin.json"));
+        CHECK(def.api == data::kPluginApiLevel);
+        const std::filesystem::path copy = demo / "plugins" / id / "rccfrg.d.ts";
+        if (std::filesystem::exists(copy)) {
+            // API менялся — обновите копию: cp engine/script/rccfrg.d.ts samples/demo/plugins/<id>/
+            CHECK_MESSAGE(read(copy) == dts, copy.generic_string());
+        }
+    }
 }

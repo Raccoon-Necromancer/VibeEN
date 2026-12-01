@@ -380,6 +380,9 @@
             {
               "cmd": "plugin",
               "id": "chatter.phrase",
+              "args": {
+                "topic": "pond"
+              },
               "speaker": "str:npc.traveler"
             }
           ]

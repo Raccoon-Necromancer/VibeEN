@@ -59,9 +59,16 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-player --validation --simulate-background --show-debug --save-dir saves \
             --seconds 4 --screenshot screenshot-${{ matrix.preset }}.png 2>&1 | tee player.log
           grep -q "Снимок кадра сохранён" player.log
-          # Плагин демо загрузился без ошибок.
-          if ! grep -q "Плагин chatter («Болтовня») загружен" player.log || grep -q "^ERROR: \[plugin\]" player.log; then
-            echo "::error::Плагин демо не загрузился"
+          # Плагины демо загрузились без ошибок (M6c: манифест версии 2, уровень API 2).
+          for line in "Плагин chatter («Болтовня» 2.0.0, API 2) загружен" \
+                      "Плагин battle-reward («Награда за бой» 1.0.0, API 2) загружен"; do
+            if ! grep -q "$line" player.log; then
+              echo "::error::Нет строки «$line»: плагин демо не загрузился"
+              exit 1
+            fi
+          done
+          if grep -q "^ERROR: \[plugin\]" player.log; then
+            echo "::error::Ошибки плагинов демо"
             exit 1
           fi
           # Звук замолкает до того, как главный поток «заблокирован» уходом в фон (как на Android).
@@ -209,6 +216,20 @@ jobs:
           done
           if grep -q "\[vulkan\]" editor-battle.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|formula)\]" editor-battle.log; then
             echo "::error::Ошибки в формах боя редактора"
+            exit 1
+          fi
+      - name: Редактор — панель «Плагины» (M6c, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # «Награда за бой»: версия, автор, уровень API, разрешения battle и inventory, зависимость от
+          # «Болтовни», форма параметра «Золото за победу без потерь». Открытие панели ничего не правит.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-plugins \
+            --size 1600x900 --frames 60 --plugins battle-reward --screenshot editor-plugins-${{ matrix.preset }}.png 2>&1 | tee editor-plugins.log
+          grep -q "Снимок кадра сохранён" editor-plugins.log
+          if grep -q "\[vulkan\]" editor-plugins.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-plugins.log; then
+            echo "::error::Ошибки в панели «Плагины»"
             exit 1
           fi
       - name: Тестовый бой плеера (--test-battle, --test-party)
@@ -492,7 +513,9 @@ jobs:
               exit 1
             fi
           done
-          for line in "\[battle\] Автобой: Енот" "\[battle\] Победа!" "\[battle\] Окно наград"; do
+          # Победа без потерь — плагин «Награда за бой» (хук battleEnd, M6c) добавляет золото сверх награды.
+          for line in "\[battle\] Автобой: Енот" "\[battle\] Победа!" "\[battle\] Окно наград" \
+                      "\[battle-reward\] победа без потерь над группой 1: +20 золота"; do
             if ! grep -q "$line" auto.log; then
               echo "::error::Нет строки «$line» в логе автобоя на скорости ×3"
               exit 1
@@ -606,6 +629,8 @@ jobs:
             autotiles.log
             editor-troop-${{ matrix.preset }}.png
             editor-animation-${{ matrix.preset }}.png
+            editor-plugins-${{ matrix.preset }}.png
+            editor-plugins.log
             editor-battle.log
             dialog-${{ matrix.preset }}.png
             dialog.log
