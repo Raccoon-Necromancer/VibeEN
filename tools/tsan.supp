@@ -1,0 +1,12 @@
+# Подавления ThreadSanitizer (M7a) для ручного запуска сборки с -fsanitize=thread:
+#   TSAN_OPTIONS="suppressions=$PWD/tools/tsan.supp" build/linux-tsan/player/rccfrg-player …
+# Только чужой код, в наших модулях гонки исправляются.
+
+# lavapipe (программный Vulkan) собран без TSan: его потоки синхронизируются невидимо для TSan,
+# отсюда ложные гонки на pthread_mutex_destroy / pthread_cond_destroy при завершении.
+race:libvulkan_lvp.so
+
+# stb_vorbis при открытии каждого файла заново заполняет таблицу CRC теми же значениями
+# («always init it, to avoid multithread race conditions»), пока поток звука её читает. Безвредно.
+race:crc32_init
+race:crc32_update

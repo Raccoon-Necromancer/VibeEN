@@ -4,8 +4,10 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace rccfrg::audio;
@@ -61,6 +63,28 @@ TEST_CASE("Разбор звука из памяти: WAV и мусор") {
 
     const std::vector<std::uint8_t> junk(100, 0x42);
     CHECK_FALSE(probeSound(junk).has_value());
+}
+
+TEST_CASE("Позиция музыки читается из главного потока, пока поток звука её двигает") {
+    // Без звуковой карты miniaudio играет в «нулевое» устройство — поток звука идёт так же. Позицию
+    // ведёт свой источник данных с атомарной переменной (M7a): раньше главный поток читал её прямо
+    // из декодера, который в это время менял поток звука (гонка, найдена TSan).
+    auto audio = AudioSystem::create({.device = true});
+    REQUIRE(audio != nullptr);
+    if (!audio->available()) {
+        MESSAGE("устройства звука нет — проверка пропущена");
+        return;
+    }
+    audio->setVolume(Bus::Master, 0.0f);
+    audio->resumeMusic({std::string(RCCFRG_TEST_AUDIO_DIR) + "/music/meadow.ogg", 1.0f, 1.5});
+    double seconds = audio->musicState().seconds;
+    CHECK(seconds >= 1.4);
+    for (int i = 0; i < 300 && seconds < 1.6; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        seconds = audio->musicState().seconds;
+    }
+    CHECK(seconds >= 1.6);
+    audio->stopMusic();
 }
 
 TEST_CASE("Звук без устройства вывода работает молча") {

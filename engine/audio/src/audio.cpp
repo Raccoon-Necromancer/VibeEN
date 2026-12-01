@@ -23,13 +23,63 @@ ma_uint64 milliseconds(float seconds) {
     return static_cast<ma_uint64>(std::max(0.0f, seconds) * 1000.0f);
 }
 
+// Декодер для miniaudio с позицией в атомарной переменной. Позицию музыки (musicState) спрашивает
+// главный поток, а сам декодер её меняет в потоке звука: чтение напрямую из декодера — гонка (TSan).
+struct VoiceSource {
+    ma_data_source_base base{}; // первым: miniaudio приводит адрес источника к ma_data_source_base
+    ma_decoder* decoder = nullptr;
+    std::atomic<ma_uint64> cursor{0};
+};
+
+VoiceSource& sourceOf(ma_data_source* data) {
+    return *static_cast<VoiceSource*>(data);
+}
+
+ma_result sourceRead(ma_data_source* data, void* out, ma_uint64 count, ma_uint64* read) {
+    VoiceSource& source = sourceOf(data);
+    const ma_result result = ma_decoder_read_pcm_frames(source.decoder, out, count, read);
+    ma_uint64 cursor = 0;
+    if (ma_decoder_get_cursor_in_pcm_frames(source.decoder, &cursor) == MA_SUCCESS) {
+        source.cursor.store(cursor, std::memory_order_relaxed);
+    }
+    return result;
+}
+
+ma_result sourceSeek(ma_data_source* data, ma_uint64 frame) {
+    VoiceSource& source = sourceOf(data);
+    const ma_result result = ma_decoder_seek_to_pcm_frame(source.decoder, frame);
+    if (result == MA_SUCCESS) {
+        source.cursor.store(frame, std::memory_order_relaxed);
+    }
+    return result;
+}
+
+ma_result sourceFormat(ma_data_source* data, ma_format* format, ma_uint32* channels, ma_uint32* sampleRate,
+                       ma_channel* channelMap, size_t channelMapCap) {
+    return ma_decoder_get_data_format(sourceOf(data).decoder, format, channels, sampleRate, channelMap, channelMapCap);
+}
+
+ma_result sourceCursor(ma_data_source* data, ma_uint64* cursor) {
+    *cursor = sourceOf(data).cursor.load(std::memory_order_relaxed);
+    return MA_SUCCESS;
+}
+
+ma_result sourceLength(ma_data_source* data, ma_uint64* length) {
+    return ma_decoder_get_length_in_pcm_frames(sourceOf(data).decoder, length);
+}
+
+const ma_data_source_vtable kVoiceSource = {sourceRead, sourceSeek, sourceFormat, sourceCursor, sourceLength,
+                                            nullptr,    0};
+
 // Звук, который сейчас играет: байты файла, декодер из памяти и сам звук miniaudio.
 // Адрес не должен меняться (miniaudio хранит указатели), поэтому живёт в unique_ptr.
 struct Voice {
     Bytes bytes;
     ma_decoder decoder{};
+    VoiceSource source;
     ma_sound sound{};
     bool decoderReady = false;
+    bool sourceReady = false;
     bool soundReady = false;
 
     Voice() = default;
@@ -38,6 +88,9 @@ struct Voice {
     ~Voice() {
         if (soundReady) {
             ma_sound_uninit(&sound);
+        }
+        if (sourceReady) {
+            ma_data_source_uninit(&source.base);
         }
         if (decoderReady) {
             ma_decoder_uninit(&decoder);
@@ -311,7 +364,14 @@ private:
             return nullptr;
         }
         voice->decoderReady = true;
-        if (ma_sound_init_from_data_source(&m_engine, &voice->decoder, MA_SOUND_FLAG_NO_SPATIALIZATION, group,
+        ma_data_source_config source = ma_data_source_config_init();
+        source.vtable = &kVoiceSource;
+        if (ma_data_source_init(&source, &voice->source.base) != MA_SUCCESS) {
+            return nullptr;
+        }
+        voice->source.decoder = &voice->decoder;
+        voice->sourceReady = true;
+        if (ma_sound_init_from_data_source(&m_engine, &voice->source, MA_SOUND_FLAG_NO_SPATIALIZATION, group,
                                            &voice->sound) != MA_SUCCESS) {
             RCCFRG_LOG_WARN("audio", "%s: не удалось начать звук", path.c_str());
             return nullptr;
