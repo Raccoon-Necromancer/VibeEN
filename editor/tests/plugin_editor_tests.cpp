@@ -145,6 +145,29 @@ TEST_CASE("Новый плагин из шаблона редактора: ма�
     CHECK(data::writeJson(*document, data::jsonStyleForPath(files[0].path)) == files[0].content);
 }
 
+TEST_CASE("Новый плагин редактора из шаблона (M6f): вид editor, модуль .wasm, разрешения, исходник C++") {
+    std::string error;
+    const std::vector<NewPluginFile> files = newPluginFiles(RCCFRG_EDITOR_PLUGIN_TEMPLATE_DIR, {}, "author-tools",
+                                                            "Помощник автора", "Енот", error, data::PluginKind::Editor);
+    INFO(error);
+    REQUIRE(files.size() == 3);
+    CHECK(files[0].path == "plugins/author-tools/plugin.json");
+    const data::PluginDef def = manifest(files[0].content);
+    CHECK(def.kind == data::PluginKind::Editor);
+    CHECK(def.api == data::kPluginApiLevel);
+    CHECK(def.main == "author-tools.wasm");
+    CHECK(def.allows("project.read"));
+    CHECK(def.allows("project.write"));
+    CHECK(def.allows("ui"));
+    CHECK(def.commands.empty());
+    REQUIRE(def.params.size() == 1);
+    CHECK(files[1].path == "plugins/author-tools/src/main.cpp");
+    CHECK(files[1].content.find("#include <rccfrg/editor_plugin.hpp>") != std::string::npos);
+    CHECK(files[1].content.find("RCCFRG_EDITOR_PLUGIN(start)") != std::string::npos);
+    CHECK(files[1].content.find("«Помощник автора»") != std::string::npos);
+    CHECK(files[2].path == "plugins/author-tools/.gitignore");
+}
+
 TEST_CASE("Демо: плагины версии 2, описание API у плагина из шаблона — как у движка") {
     const std::filesystem::path demo = RCCFRG_DEMO_DIR;
     const std::vector<std::string> folders = pluginFolders(demo);

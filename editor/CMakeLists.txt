@@ -39,6 +39,7 @@ if(TARGET rccfrg_editor_core_tests)
     target_compile_definitions(rccfrg_editor_core_tests PRIVATE
         RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
         RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template"
+        RCCFRG_EDITOR_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/editor-plugin-template"
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts")
 endif()
 
@@ -194,8 +195,8 @@ rccfrg_copy_wasmtime(rccfrg_editor)
 
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
 # (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо), шаблон нового плагина
-# (plugin-template/ и описание API engine/script/rccfrg.d.ts), SDK плагинов редактора (plugin-sdk/ и
-# nlohmann/json.hpp — план M6f), лицензии библиотек движка (licenses/) и
+# (plugin-template/ и описание API engine/script/rccfrg.d.ts; плагина редактора — editor-plugin-template/),
+# SDK плагинов редактора (plugin-sdk/ и nlohmann/json.hpp — план M6f), лицензии библиотек движка (licenses/) и
 # значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры других ОС и шаблон
 # APK (players/windows, players/linux, players/android) кладёт в пакет редактора CI.
 add_custom_command(TARGET rccfrg_editor POST_BUILD
@@ -206,6 +207,8 @@ add_custom_command(TARGET rccfrg_editor POST_BUILD
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template
     COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template/rccfrg.d.ts
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/editor-plugin-template
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/editor-plugin-template
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/plugin-sdk
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-sdk
     COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-sdk/include/nlohmann
