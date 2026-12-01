@@ -518,6 +518,11 @@ bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, c
         return false;
     }
     const std::string path(kNamesPath);
+    if (project.broken(path)) {
+        // Раньше вместо файла с ошибкой создавался новый — все имена пропадали при сохранении.
+        error = path + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        return false;
+    }
     const JsonDocument* current = project.document(path);
     std::string oldName;
     if (current != nullptr) {

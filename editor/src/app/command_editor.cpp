@@ -665,7 +665,7 @@ void EditorApp::drawCommandForm() {
             drawChoiceForm(m_form.command);
             break;
         case CustomForm::If: {
-            JsonDocument condition = m_form.command.value("cond", JsonDocument::object());
+            JsonDocument condition = valueOr(m_form.command, "cond", JsonDocument::object());
             ImGui::SeparatorText(tr("form.condition"));
             if (drawConditionEditor(condition, false)) {
                 setOrdered(m_form.command, "cond", condition, desc->keyOrder);

@@ -716,7 +716,7 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
 
     // События кадров.
     ImGui::SeparatorText(tr("anim.events"));
-    JsonDocument list = animation.value("events", JsonDocument::array());
+    JsonDocument list = valueOr(animation, "events", JsonDocument::array());
     if (!list.is_array()) {
         list = JsonDocument::array();
     }

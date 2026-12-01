@@ -529,8 +529,19 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         result.error = from + ": файла нет";
         return result;
     }
-    const bool caseOnly = equalIgnoringCase(from, to);
-    if (!caseOnly && core::fileExists(paths.resolve(to))) {
+    // Только регистр: цель «есть» и на Windows (тот же файл), а на Linux рядом может лежать другой файл
+    // с таким именем — его переименование затёрло бы.
+    const auto taken = [&](const std::string& source, const std::string& target) {
+        if (!core::fileExists(paths.resolve(target))) {
+            return false;
+        }
+        if (!equalIgnoringCase(source, target)) {
+            return true;
+        }
+        std::error_code ec;
+        return !std::filesystem::equivalent(fsPath(paths.resolve(source)), fsPath(paths.resolve(target)), ec);
+    };
+    if (taken(from, to)) {
         result.error = to + ": такой файл уже есть";
         return result;
     }
@@ -551,7 +562,7 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
             files.emplace_back(sheetMetaPath(oldSheet), sheetMetaPath(newSheet));
         }
         for (const auto& [source, target] : files) {
-            if (!equalIgnoringCase(source, target) && core::fileExists(paths.resolve(target))) {
+            if (taken(source, target)) {
                 result.error = target + ": такой файл уже есть";
                 return result;
             }
@@ -563,9 +574,11 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
     const std::vector<gameplay::AssetRef> uses = assetUses(projectAssetRefs(project), from);
 
     Transaction edit(project, label, {});
-    // Файлы: JSON — документом (шаг истории), остальное — на диске (файловая операция шага).
+    // Файлы: JSON — документом (шаг истории), остальное — на диске (файловая операция шага). JSON с
+    // ошибкой разбора — тоже файлом: документа у него нет, «до» шага было бы «файла нет», и шаг удалял
+    // бы файл насовсем (и отмена — тоже).
     for (const auto& [source, target] : files) {
-        if (assetTypeOf(source) == AssetType::Json) {
+        if (assetTypeOf(source) == AssetType::Json && project.document(source) != nullptr) {
             edit.touch(source);
             edit.touch(target);
             std::optional<JsonDocument> content = project.snapshot(source);
@@ -576,8 +589,10 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         std::vector<FileMove> moves;
         if (equalIgnoringCase(source, target)) {
             // Только регистр букв: через временное имя (на Windows и macOS имена без учёта регистра).
+            // LICENSES.md — на обоих переносах: строка файла идёт source → tmp → target (раньше второй
+            // перенос искал в LICENSES.md временное имя, и строка оставалась со старым регистром).
             const std::string temporary = source + ".rename.tmp";
-            moves = {{source, temporary, false}, {temporary, target, true}};
+            moves = {{source, temporary, true}, {temporary, target, true}};
         } else {
             moves = {{source, target, true}};
         }
@@ -763,8 +778,23 @@ std::string setLicense(std::string_view markdown, std::string_view path, License
         }
     }
     if (chosen != nullptr) {
-        const std::size_t after = chosen->rows.empty() ? chosen->header + 1 : chosen->rows.back();
-        const bool cr = lines[after].cr;
+        const std::size_t header = chosen->header;
+        const bool cr = lines[header].cr;
+        std::size_t after = header;
+        if (!chosen->rows.empty()) {
+            after = chosen->rows.back();
+        } else if (header + 1 < lines.size() && !cellsOf(lines[header + 1].text).empty()) {
+            after = header + 1; // строка-разделитель «|---|»
+        } else {
+            // Заголовок без разделителя — последняя строка файла или перед пустой строкой: раньше строка
+            // вставлялась за конец файла (выход за границы) или вне таблицы, где её не находил разбор.
+            std::string separator = "|";
+            for (std::size_t c = 0; c < chosen->columns.size(); ++c) {
+                separator += "---|";
+            }
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(header + 1), Line{std::move(separator), cr});
+            after = header + 1;
+        }
         lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(after + 1), Line{rowOf(*chosen, entry, {}), cr});
         return joinLines(lines, finalNewline);
     }

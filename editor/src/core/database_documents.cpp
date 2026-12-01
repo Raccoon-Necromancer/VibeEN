@@ -445,11 +445,21 @@ std::vector<int> recordIds(const JsonDocument& document, DbSection section) {
 }
 
 int nextRecordId(const JsonDocument& document, DbSection section) {
+    const std::vector<int> ids = recordIds(document, section);
     int maxId = 0;
-    for (const int id : recordIds(document, section)) {
+    for (const int id : ids) {
         maxId = std::max(maxId, id);
     }
-    return std::min(maxId + 1, data::kMaxRecordId);
+    if (maxId < data::kMaxRecordId) {
+        return maxId + 1;
+    }
+    // Запись 9999 уже есть: первый свободный номер (раньше — снова 9999, вторая запись с тем же ID).
+    for (int id = 1; id <= data::kMaxRecordId; ++id) {
+        if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+            return id;
+        }
+    }
+    return 0;
 }
 
 RecordDefaults recordDefaults(const data::Database& database, std::string name) {

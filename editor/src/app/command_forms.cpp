@@ -541,10 +541,12 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         break;
     }
     case FieldKind::ActorOrParty: {
+        // Значение — до списка: «Партия» перезаписывает поле строкой в том же кадре, и указатель на поле
+        // дал бы get<int>() от строки (исключение — редактор закрывался).
         const JsonDocument* value = fieldOf(command, key);
         const bool party = value == nullptr || value->is_string();
-        const std::string current =
-            party ? std::string(tr("value.party")) : recordName(Record::Actor, intOr(command, key, 0));
+        const int currentId = party ? 0 : intOr(command, key, 0);
+        const std::string current = party ? std::string(tr("value.party")) : recordName(Record::Actor, currentId);
         if (ImGui::BeginCombo(label, current.c_str())) {
             if (ImGui::Selectable(tr("value.party"), party) && !party) {
                 setField(command, key, "party");
@@ -552,8 +554,7 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             }
             for (const data::ActorDef& actor : m_project->game().database.actors) {
                 ImGui::PushID(actor.id);
-                if (ImGui::Selectable(recordName(Record::Actor, actor.id).c_str(),
-                                      !party && value->get<int>() == actor.id)) {
+                if (ImGui::Selectable(recordName(Record::Actor, actor.id).c_str(), !party && currentId == actor.id)) {
                     setField(command, key, actor.id);
                     changed = true;
                 }
@@ -705,7 +706,7 @@ void EditorApp::drawTextForm(JsonDocument& command) {
 
 void EditorApp::drawChoiceForm(JsonDocument& command) {
     refreshStringUses();
-    JsonDocument options = command.value("options", JsonDocument::array());
+    JsonDocument options = valueOr(command, "options", JsonDocument::array());
     const std::size_t count = options.is_array() ? options.size() : 0;
     std::optional<std::size_t> remove;
     ImGui::PushItemWidth(fieldWidth());
@@ -737,7 +738,7 @@ void EditorApp::drawChoiceForm(JsonDocument& command) {
                                                                    : std::string());
             }
         }
-        JsonDocument branches = command.value("branches", JsonDocument::array());
+        JsonDocument branches = valueOr(command, "branches", JsonDocument::array());
         if (branches.is_array() && *remove < branches.size()) {
             branches.erase(*remove);
             setField(command, "branches", branches);

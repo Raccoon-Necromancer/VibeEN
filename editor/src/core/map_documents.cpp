@@ -23,7 +23,7 @@ JsonDocument* findEntry(JsonDocument& index, const std::string& id) {
         return nullptr;
     }
     for (JsonDocument& entry : index["maps"]) {
-        if (entry.value("id", std::string()) == id) {
+        if (stringOr(entry, "id") == id) {
             return &entry;
         }
     }
@@ -143,7 +143,7 @@ std::string uniqueLayerName(const JsonDocument& map, const std::string& base) {
             return false;
         }
         for (const JsonDocument& layer : map["layers"]) {
-            if (layer.value("name", std::string()) == name) {
+            if (stringOr(layer, "name") == name) {
                 return true;
             }
         }
@@ -262,8 +262,7 @@ std::string uniqueMapId(const JsonDocument& index) {
         bool used = false;
         if (index.contains("maps")) {
             for (const JsonDocument& entry : index["maps"]) {
-                used = used || entry.value("id", std::string()) == id ||
-                       entry.value("file", std::string()) == std::string(id) + ".json";
+                used = used || stringOr(entry, "id") == id || stringOr(entry, "file") == std::string(id) + ".json";
             }
         }
         if (!used) {
@@ -290,14 +289,14 @@ std::string removeMapEntry(JsonDocument& index, const std::string& id) {
     const std::string parent = mapParent(index, id);
     std::string file;
     for (std::size_t i = 0; i < maps.size(); ++i) {
-        if (maps[i].value("id", std::string()) == id) {
-            file = maps[i].value("file", std::string());
+        if (stringOr(maps[i], "id") == id) {
+            file = stringOr(maps[i], "file");
             maps.erase(i);
             break;
         }
     }
     for (JsonDocument& entry : maps) {
-        if (entry.value("parent", std::string()) == id) {
+        if (stringOr(entry, "parent") == id) {
             if (parent.empty()) {
                 entry.erase("parent");
             } else {
@@ -313,8 +312,8 @@ std::string mapParent(const JsonDocument& index, const std::string& id) {
         return {};
     }
     for (const JsonDocument& entry : index["maps"]) {
-        if (entry.value("id", std::string()) == id) {
-            return entry.value("parent", std::string());
+        if (stringOr(entry, "id") == id) {
+            return stringOr(entry, "parent");
         }
     }
     return {};

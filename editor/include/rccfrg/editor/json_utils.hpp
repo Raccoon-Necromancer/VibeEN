@@ -22,6 +22,9 @@ using JsonPointer = JsonDocument::json_pointer;
 [[nodiscard]] int intOr(const JsonDocument& object, std::string_view key, int fallback);
 [[nodiscard]] bool boolOr(const JsonDocument& object, std::string_view key, bool fallback);
 [[nodiscard]] std::string stringOr(const JsonDocument& object, std::string_view key, std::string_view fallback = {});
+// Поле объекта (любого типа) или fallback. В отличие от JsonDocument::value() не бросает исключение, если
+// object — не объект (документ с ошибкой типа из окна JSON-файла ронял редактор).
+[[nodiscard]] JsonDocument valueOr(const JsonDocument& object, std::string_view key, JsonDocument fallback);
 // Поле объекта или nullptr.
 [[nodiscard]] const JsonDocument* fieldOf(const JsonDocument& object, std::string_view key);
 

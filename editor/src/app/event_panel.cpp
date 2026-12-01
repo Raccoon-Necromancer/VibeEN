@@ -365,7 +365,7 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
     };
 
     if (ImGui::CollapsingHeader(tr("page.conditions"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        JsonDocument conditions = page.value("conditions", JsonDocument::object());
+        JsonDocument conditions = valueOr(page, "conditions", JsonDocument::object());
         if (drawConditionEditor(conditions, true)) {
             edit([&](JsonDocument& target) {
                 if (conditions.empty()) {
@@ -425,7 +425,7 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
 
 void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pagePointer) {
     const std::string label = trf("history.pageProperty", std::to_string(m_event.id));
-    const JsonDocument graphic = page.value("graphic", JsonDocument::object());
+    const JsonDocument graphic = valueOr(page, "graphic", JsonDocument::object());
     const std::string sheet = stringOr(graphic, "sheet");
     const int tile = intOr(graphic, "tile", -1);
     const auto setGraphic = [&](JsonDocument value) {
@@ -560,7 +560,7 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
 
 void EditorApp::drawPageMovement(const JsonDocument& page, const JsonPointer& pagePointer) {
     const std::string label = trf("history.pageProperty", std::to_string(m_event.id));
-    const JsonDocument movement = page.value("movement", JsonDocument::object());
+    const JsonDocument movement = valueOr(page, "movement", JsonDocument::object());
     const auto setMovement = [&](JsonDocument value) {
         editDocument(m_map.path, label, [&](JsonDocument& map) {
             JsonDocument& target = *resolve(map, pagePointer);

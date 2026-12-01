@@ -1,5 +1,7 @@
 #include "settings.hpp"
 
+#include <rccfrg/editor/json_utils.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/data/json_writer.hpp>
 
@@ -59,8 +61,8 @@ EditorSettings loadSettings(const std::string& dir) {
             target.outDir = text(prefs, "outDir");
             target.keystore = text(prefs, "keystore");
             target.keyAlias = text(prefs, "keyAlias");
-            target.androidX86 = prefs.value("androidX86", false);
-            target.ownKey = prefs.value("ownKey", false);
+            target.androidX86 = boolOr(prefs, "androidX86", false);
+            target.ownKey = boolOr(prefs, "ownKey", false);
             if (const auto platforms = prefs.find("platforms"); platforms != prefs.end() && platforms->is_array()) {
                 for (const data::JsonDocument& platform : *platforms) {
                     if (platform.is_string()) {

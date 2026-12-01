@@ -234,3 +234,70 @@ TEST_CASE("Ресурсы: новые метаданные листа разби
     CHECK(sheetNameOf("assets/characters/sub/hero.png").empty());
     CHECK(sheetNameOf("assets/enemies/slime.png").empty());
 }
+
+TEST_CASE("Ресурсы (M7a): регистр букв правит LICENSES.md; JSON с ошибкой переносится файлом, а не удаляется") {
+    const auto dir = copyDemo("rccfrg-assets-m7a");
+    auto project = openProject(dir);
+    History history;
+    // Строка LICENSES.md идёт source → tmp → target: раньше второй перенос искал временное имя.
+    RenameResult result =
+        renameAsset(*project, history, "assets/audio/sounds/ok.ogg", "assets/audio/sounds/OK.ogg", "Регистр");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    std::string licenses = readText(dir / "assets/LICENSES.md");
+    CHECK(licenses.find("`audio/sounds/OK.ogg`") != std::string::npos);
+    CHECK(licenses.find(".rename.tmp") == std::string::npos);
+    history.undo(*project);
+    CHECK(readText(dir / "assets/LICENSES.md").find("`audio/sounds/ok.ogg`") != std::string::npos);
+
+    // JSON-ресурс с опечаткой: документа нет, но файл есть — переименование переносит его на диске.
+    {
+        std::ofstream broken(dir / "assets/system/broken.json", std::ios::binary);
+        broken << "{ \"format\": ";
+    }
+    result = renameAsset(*project, history, "assets/system/broken.json", "assets/system/fixed.json", "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    std::string error;
+    REQUIRE(project->saveFiles(project->dirtyFiles(), error));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/system/broken.json"));
+    CHECK(readText(dir / "assets/system/fixed.json") == "{ \"format\": ");
+    history.undo(*project);
+    REQUIRE(project->saveFiles(project->dirtyFiles(), error));
+    CHECK(readText(dir / "assets/system/broken.json") == "{ \"format\": ");
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("История (M7a): перенос не удался — шаг на месте, документы не тронуты; отмена транзакции") {
+    const auto dir = copyDemo("rccfrg-history-m7a");
+    auto project = openProject(dir);
+    History history;
+    RenameResult result = renameAsset(*project, history, "assets/audio/sounds/cursor.ogg",
+                                      "assets/audio/sounds/menu-cursor.ogg", "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    // Новый файл на старом месте (импорт — не шаг истории): отменить переименование нельзя.
+    std::filesystem::copy_file(dir / "assets/audio/sounds/use.ogg", dir / "assets/audio/sounds/cursor.ogg");
+    history.undo(*project);
+    CHECK_FALSE(history.lastError().empty());
+    CHECK(history.canUndo());
+    CHECK(stringAt(*project, "game.rccfrg", "/sounds/cursor") == "assets/audio/sounds/menu-cursor.ogg");
+    CHECK(std::filesystem::exists(dir / "assets/audio/sounds/menu-cursor.ogg"));
+
+    // Отменённая транзакция возвращает и сделанные переносы файлов.
+    Transaction edit(*project, "Перенос", {});
+    FileMove move{"assets/audio/sounds/use.ogg", "assets/audio/sounds/use-2.ogg", true};
+    std::string error;
+    REQUIRE(moveProjectFile(*project, move, error));
+    edit.addMove(move);
+    edit.cancel();
+    CHECK(std::filesystem::exists(dir / "assets/audio/sounds/use.ogg"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/sounds/use-2.ogg"));
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("LICENSES.md (M7a): таблица — только заголовок в конце файла") {
+    LicenseEntry entry;
+    entry.file = "audio/a.ogg";
+    entry.license = "CC0";
+    const std::string text = setLicense("# Сторонние\n\n| Файл | Лицензия |", "assets/audio/a.ogg", entry);
+    CHECK(text.find("| Файл | Лицензия |\n|---|---|\n| `audio/a.ogg` | CC0 |") != std::string::npos);
+    CHECK(findLicense(text, "assets/audio/a.ogg").has_value());
+}

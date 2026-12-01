@@ -108,6 +108,10 @@ const JsonDocument* EditorProject::document(std::string_view path, std::string* 
     return file->document ? &*file->document : nullptr;
 }
 
+bool EditorProject::broken(std::string_view path) {
+    return load(path, nullptr) == nullptr && core::fileExists(paths().resolve(path));
+}
+
 JsonDocument* EditorProject::edit(std::string_view path) {
     File* file = load(path, nullptr);
     if (file == nullptr || !file->document) {

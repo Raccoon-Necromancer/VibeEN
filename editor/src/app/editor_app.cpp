@@ -705,7 +705,7 @@ void EditorApp::drawModals() {
             const std::string path = m_project->mapPath(id);
             Transaction rename(*m_project, trf("history.renameMap", id), {path, m_project->stringsPath()});
             if (JsonDocument* map = m_project->edit(path)) {
-                const std::string current = map->value("name", id);
+                const std::string current = stringOr(*map, "name", id);
                 (*map)["name"] = m_project->setText(current, m_renameText);
             }
             rename.commit(m_history);
@@ -976,6 +976,9 @@ void EditorApp::undo() {
         return;
     }
     m_history.undo(*m_project);
+    if (!m_history.lastError().empty()) {
+        showError(m_history.lastError());
+    }
     assetsChanged(); // шаг мог перенести файлы (переименование, корзина)
 }
 
@@ -984,6 +987,9 @@ void EditorApp::redo() {
         return;
     }
     m_history.redo(*m_project);
+    if (!m_history.lastError().empty()) {
+        showError(m_history.lastError());
+    }
     assetsChanged();
 }
 

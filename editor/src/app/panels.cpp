@@ -70,7 +70,7 @@ std::string EditorApp::mapDisplayName(const std::string& id) {
     if (map == nullptr || !map->is_object()) {
         return id;
     }
-    return m_project->text(map->value("name", id));
+    return m_project->text(stringOr(*map, "name", id));
 }
 
 void EditorApp::selectMap(const std::string& id) {
@@ -269,7 +269,7 @@ void EditorApp::createMap(const std::string& parent) {
 
 void EditorApp::deleteMap(const std::string& id) {
     const JsonDocument* project = m_project->document(m_project->projectFileName());
-    if (project != nullptr && project->contains("start") && (*project)["start"].value("map", std::string()) == id) {
+    if (project != nullptr && project->contains("start") && stringOr((*project)["start"], "map") == id) {
         showError(tr("error.deleteStartMap"));
         return;
     }
@@ -302,7 +302,7 @@ void EditorApp::drawMapProperties() {
 
     ImGui::LabelText(tr("props.id"), "%s", m_map.id.c_str());
     std::string text;
-    const std::string nameValue = map->value("name", m_map.id);
+    const std::string nameValue = stringOr(*map, "name", m_map.id);
     if (textField(tr("props.name"), m_project->text(nameValue), text)) {
         Transaction rename(*m_project, trf("history.renameMap", m_map.id), {m_map.path, m_project->stringsPath()});
         if (JsonDocument* document = m_project->edit(m_map.path)) {
@@ -316,8 +316,8 @@ void EditorApp::drawMapProperties() {
 
     ImGui::SeparatorText(tr("props.size"));
     int value = 0;
-    const int width = map->value("width", 1);
-    const int height = map->value("height", 1);
+    const int width = intOr(*map, "width", 1);
+    const int height = intOr(*map, "height", 1);
     if (intField(tr("props.width"), width, value)) {
         value = std::clamp(value, 1, 500);
         editMap(tr("history.resizeMap"), [&](JsonDocument& document) { resizeMapDocument(document, value, height); });
@@ -328,7 +328,7 @@ void EditorApp::drawMapProperties() {
     }
 
     ImGui::SeparatorText(tr("props.look"));
-    const std::string tileset = map->value("tileset", std::string());
+    const std::string tileset = stringOr(*map, "tileset");
     if (ImGui::BeginCombo(tr("props.tileset"), tileset.c_str())) {
         for (const data::TilesetDef& def : game.tilesets.tilesets) {
             const std::string label = m_project->text(def.name) + " (" + def.id + ")";
@@ -356,7 +356,7 @@ void EditorApp::drawMapProperties() {
 
     ImGui::SeparatorText(tr("props.encounters"));
     const JsonDocument* encounters = map->contains("encounters") ? &(*map)["encounters"] : nullptr;
-    const int steps = encounters != nullptr ? encounters->value("steps", 30) : 30;
+    const int steps = encounters != nullptr ? intOr(*encounters, "steps", 30) : 30;
     if (intField(tr("props.encounterSteps"), steps, value)) {
         value = std::clamp(value, 1, 9999);
         editMap(tr("history.mapProperty"), [&](JsonDocument& document) {
@@ -372,7 +372,7 @@ void EditorApp::drawMapProperties() {
     for (std::size_t i = 0; i < troopCount; ++i) {
         const JsonDocument& troop = (*encounters)["troops"][i];
         ImGui::PushID(static_cast<int>(i));
-        const int troopId = troop.value("troop", 0);
+        const int troopId = intOr(troop, "troop", 0);
         const data::TroopDef* def = game.database.troop(troopId);
         const std::string troopName = def != nullptr ? m_project->text(def->name) : "#" + std::to_string(troopId);
         if (ImGui::BeginCombo(tr("props.troop"), troopName.c_str())) {
@@ -386,7 +386,7 @@ void EditorApp::drawMapProperties() {
             }
             ImGui::EndCombo();
         }
-        if (intField(tr("props.weight"), troop.value("weight", 10), value)) {
+        if (intField(tr("props.weight"), intOr(troop, "weight", 10), value)) {
             value = std::clamp(value, 1, 1000);
             editMap(tr("history.mapProperty"),
                     [&](JsonDocument& document) { document["encounters"]["troops"][i]["weight"] = value; });

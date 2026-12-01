@@ -56,6 +56,9 @@ public:
     // Документ файла path (от корня). Нет в памяти — читается с диска. nullptr — файла нет или
     // в нём ошибка JSON (текст — в error).
     [[nodiscard]] const JsonDocument* document(std::string_view path, std::string* error = nullptr);
+    // Файл есть на диске, но не читается или не разбирается как JSON: document() — nullptr, но это не
+    // «файла нет». Новый документ вместо него затёр бы файл при сохранении.
+    [[nodiscard]] bool broken(std::string_view path);
     // Документ для правки: отмечается изменённым, номер правки растёт. nullptr — как у document().
     [[nodiscard]] JsonDocument* edit(std::string_view path);
     // Новый файл или замена содержимого; nullopt — удалить файл (при сохранении).

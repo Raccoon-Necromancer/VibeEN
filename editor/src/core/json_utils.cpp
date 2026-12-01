@@ -42,6 +42,11 @@ template <typename Json> Json* walk(Json& root, const JsonPointer& pointer) {
 
 } // namespace
 
+JsonDocument valueOr(const JsonDocument& object, std::string_view key, JsonDocument fallback) {
+    const JsonDocument* field = fieldOf(object, key);
+    return field != nullptr ? *field : std::move(fallback);
+}
+
 const JsonDocument* fieldOf(const JsonDocument& object, std::string_view key) {
     if (!object.is_object()) {
         return nullptr;

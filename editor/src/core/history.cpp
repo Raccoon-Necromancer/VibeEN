@@ -22,27 +22,40 @@ void apply(EditorProject& project, const std::vector<FileState>& states, std::ve
     }
 }
 
-// Файловые операции шага (вперёд или обратно) и запись документов шага: данные на диске ссылаются
-// на файлы, которые на диске есть.
-void applyMoves(EditorProject& project, const EditStep& step, bool forward, const std::vector<std::string>& touched) {
-    if (step.moves.empty()) {
-        return;
-    }
-    std::string error;
+// Файловые операции шага (вперёд или обратно) — до документов: при ошибке сделанные откатываются,
+// документы не трогаются, шаг остаётся, где был. Раньше ошибка только писалась в лог, а документы
+// применялись и записывались — данные ссылались на файл, которого на месте нет.
+bool runMoves(EditorProject& project, const EditStep& step, bool forward, std::string& error) {
+    std::vector<FileMove> done;
     const auto run = [&](const FileMove& move) {
         const FileMove applied = forward ? move : FileMove{move.to, move.from, move.licenses};
         if (!moveProjectFile(project, applied, error)) {
-            RCCFRG_LOG_ERROR("editor", "%s", error.c_str());
+            return false;
         }
+        done.push_back(applied);
+        return true;
     };
+    bool ok = true;
     if (forward) {
-        std::for_each(step.moves.begin(), step.moves.end(), run);
+        for (const FileMove& move : step.moves) {
+            if (!(ok = run(move))) {
+                break;
+            }
+        }
     } else {
-        std::for_each(step.moves.rbegin(), step.moves.rend(), run);
+        for (auto it = step.moves.rbegin(); it != step.moves.rend(); ++it) {
+            if (!(ok = run(*it))) {
+                break;
+            }
+        }
     }
-    if (!project.saveFiles(touched, error)) {
-        RCCFRG_LOG_ERROR("editor", "%s", error.c_str());
+    if (!ok) {
+        std::string ignored;
+        for (auto it = done.rbegin(); it != done.rend(); ++it) {
+            (void)moveProjectFile(project, {it->to, it->from, it->licenses}, ignored);
+        }
     }
+    return ok;
 }
 
 std::string parentOf(const std::string& path) {
@@ -88,6 +101,7 @@ bool moveProjectFile(const EditorProject& project, const FileMove& move, std::st
                 !core::writeFileAtomic(licenses,
                                        {reinterpret_cast<const std::uint8_t*>(renamed.data()), renamed.size()})) {
                 error = licenses + ": не удалось записать";
+                std::filesystem::rename(fsPath(to), fsPath(from), ec); // перенос — обратно: всё как было
                 return false;
             }
         }
@@ -134,11 +148,16 @@ const std::string& History::redoLabel() const {
 
 const std::vector<std::string>& History::undo(EditorProject& project) {
     m_touched.clear();
+    m_error.clear();
     if (!m_undo.empty()) {
+        if (!runMoves(project, m_undo.back(), false, m_error)) {
+            RCCFRG_LOG_ERROR("editor", "Отменить «%s» нельзя: %s", m_undo.back().label.c_str(), m_error.c_str());
+            return m_touched;
+        }
         EditStep step = std::move(m_undo.back());
         m_undo.pop_back();
         apply(project, step.before, m_touched);
-        applyMoves(project, step, false, m_touched);
+        saveMoved(project, step);
         m_redo.push_back(std::move(step));
     }
     return m_touched;
@@ -146,14 +165,28 @@ const std::vector<std::string>& History::undo(EditorProject& project) {
 
 const std::vector<std::string>& History::redo(EditorProject& project) {
     m_touched.clear();
+    m_error.clear();
     if (!m_redo.empty()) {
+        if (!runMoves(project, m_redo.back(), true, m_error)) {
+            RCCFRG_LOG_ERROR("editor", "Повторить «%s» нельзя: %s", m_redo.back().label.c_str(), m_error.c_str());
+            return m_touched;
+        }
         EditStep step = std::move(m_redo.back());
         m_redo.pop_back();
         apply(project, step.after, m_touched);
-        applyMoves(project, step, true, m_touched);
+        saveMoved(project, step);
         m_undo.push_back(std::move(step));
     }
     return m_touched;
+}
+
+void History::saveMoved(EditorProject& project, const EditStep& step) {
+    // Шаг с файловыми операциями записывает свои документы сразу: данные на диске ссылаются на файлы,
+    // которые на диске есть.
+    std::string error;
+    if (!step.moves.empty() && !project.saveFiles(m_touched, error)) {
+        RCCFRG_LOG_ERROR("editor", "%s", error.c_str());
+    }
 }
 
 void History::clear() {
@@ -206,6 +239,14 @@ std::vector<std::string> Transaction::paths() const {
 
 void Transaction::cancel() {
     if (m_project != nullptr) {
+        // Сделанные файловые операции — обратно (раньше файл оставался, например, под именем
+        // *.rename.tmp, которое панель «Ресурсы» не показывает).
+        std::string error;
+        for (auto it = m_step.moves.rbegin(); it != m_step.moves.rend(); ++it) {
+            if (!moveProjectFile(*m_project, {it->to, it->from, it->licenses}, error)) {
+                RCCFRG_LOG_ERROR("editor", "%s", error.c_str());
+            }
+        }
         for (const FileState& before : m_step.before) {
             if (m_project->snapshot(before.path) != before.content) {
                 m_project->setDocument(before.path, before.content);

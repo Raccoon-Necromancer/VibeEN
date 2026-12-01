@@ -148,7 +148,8 @@ struct DbSectionDesc {
 [[nodiscard]] int recordIndex(const JsonDocument& document, DbSection section, int id);
 // ID записей по порядку файла.
 [[nodiscard]] std::vector<int> recordIds(const JsonDocument& document, DbSection section);
-// Следующий свободный ID: на 1 больше наибольшего (дыры после удаления не занимаются).
+// Следующий свободный ID: на 1 больше наибольшего (дыры после удаления не занимаются); наибольший уже
+// 9999 — первый свободный; 0 — заняты все.
 [[nodiscard]] int nextRecordId(const JsonDocument& document, DbSection section);
 
 // Что нужно новой записи, чтобы она разбиралась и проходила проверку ссылок.

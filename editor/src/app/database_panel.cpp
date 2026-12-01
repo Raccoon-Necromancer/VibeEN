@@ -230,9 +230,18 @@ bool EditorApp::recordHasIssue(const std::string& path, DbSection section, int i
 
 void EditorApp::createRecord(DbSection section, bool copy) {
     const std::string path = sectionPath(section);
+    if (m_project->broken(path)) {
+        // Новый раздел вместо файла с ошибкой затёр бы все записи при сохранении.
+        showError(trf("db.brokenSection", path));
+        return;
+    }
     const JsonDocument* current = m_project->document(path);
     JsonDocument document = current != nullptr && current->is_object() ? *current : newSectionDocument(section);
     const int id = nextRecordId(document, section);
+    if (id <= 0) {
+        showError(tr("db.noFreeId"));
+        return;
+    }
     JsonDocument record;
     if (copy) {
         const int index = recordIndex(document, section, m_dbRecord);

@@ -53,12 +53,17 @@ public:
     [[nodiscard]] const std::string& undoLabel() const;
     [[nodiscard]] const std::string& redoLabel() const;
     // Затронутые файлы последнего отменённого или повторённого шага — чтобы обновить их отображение.
+    // Файловая операция шага не удалась — шаг остаётся на месте, причина — в lastError().
     const std::vector<std::string>& undo(EditorProject& project);
     const std::vector<std::string>& redo(EditorProject& project);
+    [[nodiscard]] const std::string& lastError() const noexcept { return m_error; }
     void clear();
     [[nodiscard]] std::size_t size() const noexcept { return m_undo.size(); }
 
 private:
+    void saveMoved(EditorProject& project, const EditStep& step);
+
+    std::string m_error;
     std::deque<EditStep> m_undo;
     std::vector<EditStep> m_redo;
     std::vector<std::string> m_touched;

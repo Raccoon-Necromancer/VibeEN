@@ -448,3 +448,26 @@ TEST_CASE("проект с ошибками открывается: ошибки
     // Файла проекта нет — не открывается.
     CHECK(!EditorProject::open((dir / "nothing.rccfrg").string()).ok());
 }
+
+TEST_CASE("База данных (M7a): ID после 9999 — первый свободный; имена в names.json с ошибкой не затираются") {
+    const JsonDocument items = JsonDocument::parse(R"({ "format": "rccfrg.items", "version": 1,
+        "items": [ { "id": 1 }, { "id": 9999 } ] })");
+    CHECK(nextRecordId(items, DbSection::Items) == 2);
+
+    const std::filesystem::path dir = copyDemo("rccfrg-db-names-m7a");
+    {
+        std::ofstream broken(dir / "data/database/names.json", std::ios::binary);
+        broken << "{ \"format\": \"rccfrg.names\", ";
+    }
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE_MESSAGE(opened.ok(), opened.error);
+    EditorProject& project = **opened.value;
+    CHECK(project.broken("data/database/names.json"));
+    History history;
+    Transaction edit(project, "Имя", {});
+    std::string error;
+    CHECK_FALSE(setName(project, edit, NameKind::Variable, 3, "apples", error));
+    CHECK(error.find("names.json") != std::string::npos);
+    edit.cancel();
+    std::filesystem::remove_all(dir);
+}

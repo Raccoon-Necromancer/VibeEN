@@ -392,7 +392,7 @@ bool EditorApp::drawTroopPages(JsonDocument& troop, const std::string& key, std:
     } else {
         for (std::size_t i = 0; i < pages.size(); ++i) {
             const JsonDocument& page = pages[i];
-            const JsonDocument conditions = page.value("conditions", JsonDocument::object());
+            const JsonDocument conditions = valueOr(page, "conditions", JsonDocument::object());
             const std::string summary = troopConditionSummary(conditions, troop);
             const std::string span = tr(("value.span." + stringOr(page, "span", "battle")).c_str());
             const JsonDocument* commands = fieldOf(page, "commands");
@@ -578,7 +578,7 @@ void EditorApp::drawTroopPageSettings(const std::string& path, const JsonDocumen
         });
     };
     if (ImGui::CollapsingHeader(tr("page.conditions"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        JsonDocument conditions = page.value("conditions", JsonDocument::object());
+        JsonDocument conditions = valueOr(page, "conditions", JsonDocument::object());
         if (!conditions.is_object()) {
             conditions = JsonDocument::object();
         }

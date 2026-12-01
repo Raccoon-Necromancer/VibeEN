@@ -876,7 +876,7 @@ std::string EditorApp::actionConditionSummary(const JsonDocument& condition) {
 }
 
 bool EditorApp::drawActionCondition(JsonDocument& action) {
-    JsonDocument condition = action.value("condition", JsonDocument::object());
+    JsonDocument condition = valueOr(action, "condition", JsonDocument::object());
     if (!condition.is_object()) {
         condition = JsonDocument::object();
     }
@@ -1072,7 +1072,7 @@ bool EditorApp::drawEnemyActions(JsonDocument& enemy, const std::string& key, st
                 }
             }
             ImGui::TableNextColumn();
-            const JsonDocument condition = action.value("condition", JsonDocument::object());
+            const JsonDocument condition = valueOr(action, "condition", JsonDocument::object());
             const std::string summary = actionConditionSummary(condition);
             if (ImGui::Button((summary + "###condition").c_str(), ImVec2(-FLT_MIN, 0.0f))) {
                 ImGui::OpenPopup("condition");

@@ -693,7 +693,7 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
                 }
                 return "#" + std::to_string(number);
             };
-            return pluginCommandSummary(*plugin, *def, command.value("args", JsonDocument()), names);
+            return pluginCommandSummary(*plugin, *def, valueOr(command, "args", JsonDocument()), names);
         }
     }
     std::string details;
@@ -711,12 +711,12 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
             }
         }
     } else if (id == "if") {
-        details = conditionSummary(command.value("cond", JsonDocument::object()), context);
+        details = conditionSummary(valueOr(command, "cond", JsonDocument::object()), context);
     } else if (id == "set-switch") {
-        details = switchLabel(command.value("id", JsonDocument(0)), context) + " = " +
+        details = switchLabel(valueOr(command, "id", JsonDocument(0)), context) + " = " +
                   onOff(boolOr(command, "value", true), context);
     } else if (id == "set-var") {
-        details = variableLabel(command.value("id", JsonDocument(0)), context) + " " + stringOr(command, "op", "=") +
+        details = variableLabel(valueOr(command, "id", JsonDocument(0)), context) + " " + stringOr(command, "op", "=") +
                   " " + std::to_string(intOr(command, "value", 0));
     } else if (id == "self-switch") {
         details = stringOr(command, "id", "A") + " = " + onOff(boolOr(command, "value", true), context);
@@ -802,7 +802,7 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
                   " " + recordLabel(K::State, intOr(command, "state", 0), context);
     } else if (id == "enemy-escape") {
         details =
-            battlerTarget(JsonDocument::object({{"enemy", command.value("enemy", JsonDocument("all"))}}), context);
+            battlerTarget(JsonDocument::object({{"enemy", valueOr(command, "enemy", JsonDocument("all"))}}), context);
     } else if (desc == nullptr) {
         return data::writeJsonLine(command);
     }

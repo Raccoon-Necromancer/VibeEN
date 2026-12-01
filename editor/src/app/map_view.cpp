@@ -688,11 +688,10 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
         }
     }
     if (const JsonDocument* project = m_project->document(m_project->projectFileName());
-        project != nullptr && project->contains("start") &&
-        (*project)["start"].value("map", std::string()) == m_map.id) {
+        project != nullptr && project->contains("start") && stringOr((*project)["start"], "map") == m_map.id) {
         const JsonDocument& start = (*project)["start"];
-        const int x = start.value("x", 0);
-        const int y = start.value("y", 0);
+        const int x = intOr(start, "x", 0);
+        const int y = intOr(start, "y", 0);
         drawList.AddRect(screen(x, y), screen(x + 1, y + 1), IM_COL32(120, 255, 140, 255), 2.0f, 2.5f);
         drawList.AddText(ImVec2(screen(x, y).x + 3.0f, screen(x, y + 1).y - ImGui::GetFontSize() - 1.0f),
                          IM_COL32(150, 255, 170, 255), tr("map.start"));
