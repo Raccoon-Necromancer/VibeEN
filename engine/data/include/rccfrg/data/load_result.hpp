@@ -9,8 +9,7 @@ namespace rccfrg::data {
 
 // Результат загрузки данных: значение или текст ошибки на русском (с файлом и полем),
 // который можно показать пользователю как есть.
-template <typename T>
-struct LoadResult {
+template <typename T> struct LoadResult {
     std::optional<T> value;
     std::string error;
 

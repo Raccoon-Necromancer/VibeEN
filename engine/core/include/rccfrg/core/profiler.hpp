@@ -29,13 +29,13 @@
 namespace rccfrg::core {
 
 enum class ProfilePhase : std::uint8_t {
-    Input,   // события окна и ввод
-    Logic,   // логические шаги (без событий и плагинов)
-    Events,  // интерпретатор событий
+    Input, // события окна и ввод
+    Logic, // логические шаги (без событий и плагинов)
+    Events, // интерпретатор событий
     Plugins, // обработчики плагинов и код команды "script"
-    Draw,    // построение кадра (сцены рисуют)
-    Submit,  // отправка в Vulkan: конец кадра, отправка и показ
-    Wait,    // ожидание кадра: свободный буфер кадра и образ swapchain
+    Draw, // построение кадра (сцены рисуют)
+    Submit, // отправка в Vulkan: конец кадра, отправка и показ
+    Wait, // ожидание кадра: свободный буфер кадра и образ swapchain
 };
 inline constexpr std::size_t kProfilePhaseCount = 7;
 
@@ -50,11 +50,11 @@ inline constexpr std::uint32_t kProfileOtherColor = 0x9aa0a6;
 struct ProfileSource {
     enum class Kind : std::uint8_t { MapEvent, CommonEvent, TroopEvent, Plugin };
     Kind kind = Kind::MapEvent;
-    std::string map;    // карта события (MapEvent)
-    int id = 0;         // ID события карты, общего события или группы врагов
-    int page = -1;      // страница события (с 0); -1 — нет
+    std::string map; // карта события (MapEvent)
+    int id = 0; // ID события карты, общего события или группы врагов
+    int page = -1; // страница события (с 0); -1 — нет
     std::string plugin; // ID плагина ("script" — код команды "script")
-    std::string what;   // что вызвано: «команда chatter.phrase», «событие frame»
+    std::string what; // что вызвано: «команда chatter.phrase», «событие frame»
 
     friend auto operator<=>(const ProfileSource&, const ProfileSource&) = default;
 };
@@ -69,13 +69,13 @@ struct ProfileSlow {
 
 // Счётчики кадра от рендера и сцены (их передаёт плеер).
 struct FrameCounters {
-    std::uint32_t drawCalls = 0;    // вызовы рисования
-    std::uint32_t vertices = 0;     // вершин нарисовано
-    std::uint32_t textures = 0;     // текстур в памяти GPU
+    std::uint32_t drawCalls = 0; // вызовы рисования
+    std::uint32_t vertices = 0; // вершин нарисовано
+    std::uint32_t textures = 0; // текстур в памяти GPU
     std::uint64_t textureBytes = 0; // память текстур (и промежуточных целей)
-    std::uint64_t bufferBytes = 0;  // память буферов
-    double gpuMs = -1.0;            // время кадра на GPU; < 0 — устройство не умеет метки времени
-    std::uint32_t entities = 0;     // сущностей сцены
+    std::uint64_t bufferBytes = 0; // память буферов
+    double gpuMs = -1.0; // время кадра на GPU; < 0 — устройство не умеет метки времени
+    std::uint32_t entities = 0; // сущностей сцены
 };
 
 // Один кадр: всё время и фазы, мс.
@@ -91,15 +91,15 @@ struct ProfileSummary {
     double avgFrameMs = 0.0;
     double maxFrameMs = 0.0;
     std::array<double, kProfilePhaseCount> phaseMs{}; // среднее за кадр
-    double otherMs = 0.0;                             // среднее за кадр вне фаз (звук, сводка, сон)
-    FrameCounters counters;                           // последнего кадра секунды; gpuMs — среднее
-    std::vector<ProfileSlow> slow;                    // самые медленные — по убыванию времени за секунду
+    double otherMs = 0.0; // среднее за кадр вне фаз (звук, сводка, сон)
+    FrameCounters counters; // последнего кадра секунды; gpuMs — среднее
+    std::vector<ProfileSlow> slow; // самые медленные — по убыванию времени за секунду
 };
 
 class Profiler {
 public:
     static constexpr std::size_t kHistoryFrames = 120; // график панели отладки: 2 с при 60 кадрах
-    static constexpr std::size_t kMaxSlow = 8;          // строк медленного в сводке
+    static constexpr std::size_t kMaxSlow = 8; // строк медленного в сводке
 
     using Clock = std::chrono::steady_clock;
 
@@ -194,12 +194,12 @@ private:
 #define RCCFRG_PROFILE_CAT2(a, b) a##b
 #define RCCFRG_PROFILE_CAT(a, b) RCCFRG_PROFILE_CAT2(a, b)
 #if defined(RCCFRG_TRACY)
-#define RCCFRG_PROFILE_ZONE(phase, name)                                                                              \
+#define RCCFRG_PROFILE_ZONE(phase, name)                                                                               \
     ZoneScopedN(name);                                                                                                 \
     ::rccfrg::core::ProfileZone RCCFRG_PROFILE_CAT(rccfrgProfileZone, __LINE__)(phase)
 #define RCCFRG_PROFILE_FRAME() FrameMark
 #else
-#define RCCFRG_PROFILE_ZONE(phase, name)                                                                              \
+#define RCCFRG_PROFILE_ZONE(phase, name)                                                                               \
     ::rccfrg::core::ProfileZone RCCFRG_PROFILE_CAT(rccfrgProfileZone, __LINE__)(phase)
 #define RCCFRG_PROFILE_FRAME() ((void)0)
 #endif

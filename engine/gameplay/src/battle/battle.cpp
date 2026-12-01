@@ -13,10 +13,10 @@ namespace rccfrg::gameplay::battle {
 
 namespace {
 
-constexpr int kDie = 20;              // d20
-constexpr int kMaxTieRounds = 50;     // предохранитель розыгрыша «камень, ножницы, бумага»
+constexpr int kDie = 20; // d20
+constexpr int kMaxTieRounds = 50; // предохранитель розыгрыша «камень, ножницы, бумага»
 constexpr int kCriticalMultiplier = 2;
-constexpr double kBuffStep = 0.25;    // ступень усиления — ±25 % параметра
+constexpr double kBuffStep = 0.25; // ступень усиления — ±25 % параметра
 
 // Кто побеждает: камень бьёт ножницы, ножницы — бумагу, бумага — камень.
 bool beats(Hand a, Hand b) noexcept {
@@ -442,7 +442,8 @@ void BattleManager::step() {
             int priority = -1;
             for (const StateInstance& state : next.states) {
                 const data::StateDef* def = m_db.state(state.id);
-                if (def != nullptr && def->restriction == data::StateRestriction::CannotAct && def->priority > priority) {
+                if (def != nullptr && def->restriction == data::StateRestriction::CannotAct &&
+                    def->priority > priority) {
                     shown = state.id;
                     priority = def->priority;
                 }
@@ -647,7 +648,8 @@ void BattleManager::performRestricted(Battler& b, data::StateRestriction limit) 
     if (candidates.empty()) {
         return;
     }
-    const BattlerRef target = candidates[static_cast<std::size_t>(m_random.range(0, static_cast<int>(candidates.size()) - 1))];
+    const BattlerRef target =
+        candidates[static_cast<std::size_t>(m_random.range(0, static_cast<int>(candidates.size()) - 1))];
     const data::SkillDef* skill = m_db.skill(m_db.system.battle.attackSkill);
     if (skill == nullptr) {
         return;
@@ -914,7 +916,8 @@ void BattleManager::applyDamage(BattlerRef userRef, BattlerRef targetRef, const 
     mp ? changeMp(target, -amount) : changeHp(target, -amount);
 }
 
-void BattleManager::applyEffects(BattlerRef userRef, BattlerRef targetRef, const std::vector<data::ItemEffect>& effects) {
+void BattleManager::applyEffects(BattlerRef userRef, BattlerRef targetRef,
+                                 const std::vector<data::ItemEffect>& effects) {
     for (const data::ItemEffect& effect : effects) {
         Battler& target = mutableBattler(targetRef);
         // Выбывший (например, от урона этого же удара) — только «снять состояние» (поднять) и общее
@@ -1254,8 +1257,8 @@ bool BattleManager::pageMet(const data::TroopPage& page) const {
         }
     }
     if (c.actor) {
-        const auto it = std::find_if(m_party.begin(), m_party.end(),
-                                     [&c](const Battler& b) { return b.actorId == *c.actor; });
+        const auto it =
+            std::find_if(m_party.begin(), m_party.end(), [&c](const Battler& b) { return b.actorId == *c.actor; });
         if (it == m_party.end() || percentOf(it->hp, it->maxHp()) > c.actorHpMax) {
             return false;
         }
@@ -1543,10 +1546,10 @@ std::string BattleManager::names(const std::vector<BattlerRef>& refs) const {
 
 std::string BattleManager::paramName(data::Param param) const {
     constexpr std::pair<data::Param, std::string_view> kFallback[] = {
-        {data::Param::MaxHp, "Макс. HP"},       {data::Param::MaxMp, "Макс. MP"},
-        {data::Param::Attack, "Атака"},          {data::Param::Defense, "Защита"},
+        {data::Param::MaxHp, "Макс. HP"},         {data::Param::MaxMp, "Макс. MP"},
+        {data::Param::Attack, "Атака"},           {data::Param::Defense, "Защита"},
         {data::Param::MagicAttack, "Маг. атака"}, {data::Param::MagicDefense, "Маг. защита"},
-        {data::Param::Agility, "Ловкость"},      {data::Param::Luck, "Удача"},
+        {data::Param::Agility, "Ловкость"},       {data::Param::Luck, "Удача"},
     };
     for (const auto& [which, fallback] : kFallback) {
         if (which == param) {
@@ -1622,8 +1625,9 @@ std::string BattleManager::describe(const Event& event) const {
             return fill(line, "item", item != nullptr ? text(item->name) : "#" + std::to_string(event.id));
         }
         const data::SkillDef* skill = m_db.skill(event.id);
-        const std::string message = skill != nullptr && !skill->message.empty() ? text(skill->message)
-                                                                                 : term("battle.useSkill", "{user}: {skill}!");
+        const std::string message = skill != nullptr && !skill->message.empty()
+                                        ? text(skill->message)
+                                        : term("battle.useSkill", "{user}: {skill}!");
         line = fill(message, "user", user);
         return fill(line, "skill", skill != nullptr ? text(skill->name) : "#" + std::to_string(event.id));
     }
@@ -1668,7 +1672,7 @@ std::string BattleManager::describe(const Event& event) const {
         const std::string_view key = event.kind == EventKind::StateAdded     ? "battle.stateAdded"
                                      : event.kind == EventKind::StateRemoved ? "battle.stateRemoved"
                                                                              : "battle.statePersist";
-        const std::string_view fallback = event.kind == EventKind::StateAdded     ? "{target}: {state}!"
+        const std::string_view fallback = event.kind == EventKind::StateAdded ? "{target}: {state}!"
                                           : event.kind == EventKind::StateRemoved ? "{target}: «{state}» прошло."
                                                                                   : "{target} не может действовать.";
         return fill(fill(term(key, fallback), "target", nameOf(event.target)), "state", stateName(event.id));
@@ -1695,8 +1699,8 @@ std::string BattleManager::describe(const Event& event) const {
     case EventKind::Gold: {
         const std::string currency =
             m_db.system.currency.empty() ? term("term.currency", "G") : text(m_db.system.currency);
-        return fill(fill(term("battle.gold", "{currency}: +{value}"), "value", std::to_string(event.value)),
-                    "currency", currency);
+        return fill(fill(term("battle.gold", "{currency}: +{value}"), "value", std::to_string(event.value)), "currency",
+                    currency);
     }
     case EventKind::Drop: {
         std::string item = "#" + std::to_string(event.id);
@@ -1710,9 +1714,9 @@ std::string BattleManager::describe(const Event& event) const {
         return fill(term("battle.drop", "Добыча: {item}"), "item", item);
     }
     case EventKind::LevelUp:
-        return fill(fill(term("battle.levelUp", "{target}: уровень повышен — {value}!"), "target",
-                         nameOf(event.subject)),
-                    "value", std::to_string(event.value));
+        return fill(
+            fill(term("battle.levelUp", "{target}: уровень повышен — {value}!"), "target", nameOf(event.subject)),
+            "value", std::to_string(event.value));
     case EventKind::Learned: {
         const data::SkillDef* skill = m_db.skill(event.id);
         return fill(fill(term("battle.learned", "{target} изучает навык «{skill}»!"), "target", nameOf(event.subject)),

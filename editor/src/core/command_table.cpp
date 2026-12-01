@@ -45,7 +45,8 @@ constexpr FieldDesc kSetVarFields[] = {field("id", K::Variable, "variable"),
                                        number("value", "value", -99'999'999, 99'999'999)};
 
 constexpr std::string_view kSelfSwitchKeys[] = {"cmd", "id", "value"};
-constexpr FieldDesc kSelfSwitchFields[] = {field("id", K::SelfSwitch, "selfSwitch"), field("value", K::Bool, "switchValue")};
+constexpr FieldDesc kSelfSwitchFields[] = {field("id", K::SelfSwitch, "selfSwitch"),
+                                           field("value", K::Bool, "switchValue")};
 
 constexpr std::string_view kWaitKeys[] = {"cmd", "frames"};
 constexpr FieldDesc kWaitFields[] = {number("frames", "frames", 1, 60 * 60 * 10)};
@@ -54,10 +55,8 @@ constexpr std::string_view kCommentKeys[] = {"cmd", "text"};
 constexpr FieldDesc kCommentFields[] = {field("text", K::Multiline, "comment")};
 
 constexpr std::string_view kTransferKeys[] = {"cmd", "map", "x", "y", "direction", "fade"};
-constexpr FieldDesc kTransferFields[] = {field("map", K::Map, "map"),
-                                         number("x", "x", 0, 1023),
-                                         number("y", "y", 0, 1023),
-                                         optional("direction", K::Direction, "direction"),
+constexpr FieldDesc kTransferFields[] = {field("map", K::Map, "map"), number("x", "x", 0, 1023),
+                                         number("y", "y", 0, 1023), optional("direction", K::Direction, "direction"),
                                          field("fade", K::Bool, "fade")};
 
 constexpr std::string_view kMoveRouteKeys[] = {"cmd", "target", "route", "repeat", "skip", "wait"};
@@ -69,42 +68,35 @@ constexpr std::string_view kLoopKeys[] = {"cmd", "commands"};
 constexpr std::string_view kCmdOnly[] = {"cmd"};
 
 constexpr std::string_view kMusicKeys[] = {"cmd", "file", "volume", "fade"};
-constexpr FieldDesc kMusicFields[] = {optional("file", K::Music, "music"),
-                                      number("volume", "volume", 0, 100),
+constexpr FieldDesc kMusicFields[] = {optional("file", K::Music, "music"), number("volume", "volume", 0, 100),
                                       number("fade", "fadeFrames", 0, 60 * 60)};
 
 constexpr std::string_view kSoundKeys[] = {"cmd", "file", "volume", "pitch"};
-constexpr FieldDesc kSoundFields[] = {
-    field("file", K::Sound, "sound"), number("volume", "volume", 0, 100), number("pitch", "pitch", 50, 200)};
+constexpr FieldDesc kSoundFields[] = {field("file", K::Sound, "sound"), number("volume", "volume", 0, 100),
+                                      number("pitch", "pitch", 50, 200)};
 
 constexpr std::string_view kPluginKeys[] = {"cmd", "id", "args", "speaker"};
-constexpr FieldDesc kPluginFields[] = {field("id", K::Text, "pluginCommand"),
-                                       optional("args", K::Json, "pluginArgs"),
+constexpr FieldDesc kPluginFields[] = {field("id", K::Text, "pluginCommand"), optional("args", K::Json, "pluginArgs"),
                                        optional("speaker", K::Text, "speaker")};
 
 constexpr std::string_view kScriptKeys[] = {"cmd", "code"};
 constexpr FieldDesc kScriptFields[] = {field("code", K::Code, "code")};
 
 constexpr std::string_view kGoldKeys[] = {"cmd", "op", "amount"};
-constexpr FieldDesc kGoldFields[] = {choice("op", "sign", "+|-"),
-                                     number("amount", "amount", 0, data::kMaxGold)};
+constexpr FieldDesc kGoldFields[] = {choice("op", "sign", "+|-"), number("amount", "amount", 0, data::kMaxGold)};
 
 constexpr std::string_view kItemsKeys[] = {"cmd", "item", "weapon", "armor", "accessory", "op", "amount"};
-constexpr FieldDesc kItemsFields[] = {field("item", K::ItemOrEquipment, "item"),
-                                      choice("op", "sign", "+|-"),
+constexpr FieldDesc kItemsFields[] = {field("item", K::ItemOrEquipment, "item"), choice("op", "sign", "+|-"),
                                       number("amount", "amount", 0, data::kMaxItemCount)};
 
 constexpr std::string_view kPartyKeys[] = {"cmd", "actor", "op", "initialize"};
-constexpr FieldDesc kPartyFields[] = {field("actor", K::Actor, "actor"),
-                                      choice("op", "partyOp", "add|remove"),
+constexpr FieldDesc kPartyFields[] = {field("actor", K::Actor, "actor"), choice("op", "partyOp", "add|remove"),
                                       field("initialize", K::Bool, "initialize")};
 
 constexpr std::string_view kExpKeys[] = {"cmd", "actor", "op", "amount"};
-constexpr FieldDesc kExpFields[] = {field("actor", K::ActorOrParty, "actor"),
-                                    choice("op", "sign", "+|-"),
+constexpr FieldDesc kExpFields[] = {field("actor", K::ActorOrParty, "actor"), choice("op", "sign", "+|-"),
                                     number("amount", "amount", 0, 9'999'999)};
-constexpr FieldDesc kLevelFields[] = {field("actor", K::ActorOrParty, "actor"),
-                                      choice("op", "sign", "+|-"),
+constexpr FieldDesc kLevelFields[] = {field("actor", K::ActorOrParty, "actor"), choice("op", "sign", "+|-"),
                                       number("amount", "amount", 0, data::kMaxLevel)};
 
 constexpr std::string_view kRecoverKeys[] = {"cmd", "actor"};
@@ -117,18 +109,16 @@ constexpr std::string_view kAccessKeys[] = {"cmd", "enabled"};
 constexpr FieldDesc kAccessFields[] = {field("enabled", K::Bool, "enabled")};
 
 constexpr std::string_view kBattleKeys[] = {"cmd", "troop", "canEscape", "canLose", "win", "escape", "lose"};
-constexpr FieldDesc kBattleFields[] = {
-    field("troop", K::Troop, "troop"), field("canEscape", K::Bool, "canEscape"), field("canLose", K::Bool, "canLose")};
+constexpr FieldDesc kBattleFields[] = {field("troop", K::Troop, "troop"), field("canEscape", K::Bool, "canEscape"),
+                                       field("canLose", K::Bool, "canLose")};
 
 constexpr std::string_view kHpKeys[] = {"cmd", "actor", "enemy", "op", "amount", "canKnockOut"};
-constexpr FieldDesc kHpFields[] = {field("actor", K::BattlerTarget, "target"),
-                                   choice("op", "sign", "+|-"),
+constexpr FieldDesc kHpFields[] = {field("actor", K::BattlerTarget, "target"), choice("op", "sign", "+|-"),
                                    number("amount", "amount", 0, 999'999),
                                    field("canKnockOut", K::Bool, "canKnockOut")};
 
 constexpr std::string_view kStateKeys[] = {"cmd", "actor", "enemy", "op", "state"};
-constexpr FieldDesc kStateFields[] = {field("actor", K::BattlerTarget, "target"),
-                                      choice("op", "stateOp", "add|remove"),
+constexpr FieldDesc kStateFields[] = {field("actor", K::BattlerTarget, "target"), choice("op", "stateOp", "add|remove"),
                                       field("state", K::State, "state")};
 
 constexpr std::string_view kEscapeKeys[] = {"cmd", "enemy"};
@@ -538,14 +528,15 @@ namespace {
 std::string itemConditionPart(const JsonDocument& value, data::ItemKind kind, const SummaryContext& context) {
     const int id = value.is_object() ? intOr(value, "id", 0) : (value.is_number_integer() ? value.get<int>() : 0);
     const int count = value.is_object() ? intOr(value, "count", 1) : 1;
-    return format(context, "cond." + std::string(data::itemKindKey(kind)), {itemLabel(kind, id, context), std::to_string(count)});
+    return format(context, "cond." + std::string(data::itemKindKey(kind)),
+                  {itemLabel(kind, id, context), std::to_string(count)});
 }
 
 } // namespace
 
 bool skippedInBattle(std::string_view id) noexcept {
     // BattleManager::EventHostImpl: переноса, маршрутов, экранов и плагинов в бою нет.
-    constexpr std::string_view kSkipped[] = {"transfer", "move-route", "shop", "open-menu",
+    constexpr std::string_view kSkipped[] = {"transfer",  "move-route", "shop",   "open-menu",
                                              "save-menu", "battle",     "plugin", "script"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
@@ -588,13 +579,13 @@ std::string conditionSummary(const JsonDocument& condition, const SummaryContext
     }
     if (const JsonDocument* value = fieldOf(condition, "variable")) {
         const JsonDocument id = value->is_object() ? value->value("id", JsonDocument(0)) : JsonDocument(0);
-        parts.push_back(format(context, "cond.variable",
-                               {variableLabel(id, context), stringOr(*value, "op", ">="),
-                                std::to_string(intOr(*value, "value", 0))}));
+        parts.push_back(format(
+            context, "cond.variable",
+            {variableLabel(id, context), stringOr(*value, "op", ">="), std::to_string(intOr(*value, "value", 0))}));
     }
     if (const JsonDocument* value = fieldOf(condition, "selfSwitch")) {
-        const std::string letter = value->is_object() ? stringOr(*value, "id", "A")
-                                                      : (value->is_string() ? value->get<std::string>() : "A");
+        const std::string letter =
+            value->is_object() ? stringOr(*value, "id", "A") : (value->is_string() ? value->get<std::string>() : "A");
         const bool on = value->is_object() ? boolOr(*value, "value", true) : true;
         parts.push_back(format(context, "cond.selfSwitch", {letter, onOff(on, context)}));
     }
@@ -606,13 +597,16 @@ std::string conditionSummary(const JsonDocument& condition, const SummaryContext
     }
     if (const JsonDocument* value = fieldOf(condition, "gold")) {
         const std::string op = value->is_object() ? stringOr(*value, "op", ">=") : ">=";
-        const int amount = value->is_object() ? intOr(*value, "value", 0) : (value->is_number_integer() ? value->get<int>() : 0);
+        const int amount =
+            value->is_object() ? intOr(*value, "value", 0) : (value->is_number_integer() ? value->get<int>() : 0);
         parts.push_back(format(context, "cond.gold", {op, std::to_string(amount)}));
     }
     if (const JsonDocument* value = fieldOf(condition, "actor")) {
-        const int id = value->is_object() ? intOr(*value, "id", 0) : (value->is_number_integer() ? value->get<int>() : 0);
+        const int id =
+            value->is_object() ? intOr(*value, "id", 0) : (value->is_number_integer() ? value->get<int>() : 0);
         const bool inParty = value->is_object() ? boolOr(*value, "inParty", true) : true;
-        parts.push_back(format(context, inParty ? "cond.actorIn" : "cond.actorOut", {recordLabel(K::Actor, id, context)}));
+        parts.push_back(
+            format(context, inParty ? "cond.actorIn" : "cond.actorOut", {recordLabel(K::Actor, id, context)}));
     }
     if (parts.empty()) {
         return term(context, "cond.none");
@@ -686,11 +680,13 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
                         return itemLabel(data::ItemKind::Accessory, number, context);
                     case data::PluginRecord::Skill: {
                         const data::SkillDef* skill = db.skill(number);
-                        return "#" + std::to_string(number) + (skill != nullptr ? " " + text(context, skill->name) : "");
+                        return "#" + std::to_string(number) +
+                               (skill != nullptr ? " " + text(context, skill->name) : "");
                     }
                     case data::PluginRecord::Enemy: {
                         const data::EnemyDef* enemy = db.enemy(number);
-                        return "#" + std::to_string(number) + (enemy != nullptr ? " " + text(context, enemy->name) : "");
+                        return "#" + std::to_string(number) +
+                               (enemy != nullptr ? " " + text(context, enemy->name) : "");
                     }
                     }
                     break;
@@ -712,7 +708,8 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     } else if (id == "choice") {
         if (const JsonDocument* options = fieldOf(command, "options"); options != nullptr && options->is_array()) {
             for (const JsonDocument& option : *options) {
-                details += (details.empty() ? "" : " / ") + (option.is_string() ? text(context, option.get<std::string>()) : "?");
+                details += (details.empty() ? "" : " / ") +
+                           (option.is_string() ? text(context, option.get<std::string>()) : "?");
             }
         }
     } else if (id == "if") {
@@ -721,8 +718,8 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         details = switchLabel(command.value("id", JsonDocument(0)), context) + " = " +
                   onOff(boolOr(command, "value", true), context);
     } else if (id == "set-var") {
-        details = variableLabel(command.value("id", JsonDocument(0)), context) + " " + stringOr(command, "op", "=") + " " +
-                  std::to_string(intOr(command, "value", 0));
+        details = variableLabel(command.value("id", JsonDocument(0)), context) + " " + stringOr(command, "op", "=") +
+                  " " + std::to_string(intOr(command, "value", 0));
     } else if (id == "self-switch") {
         details = stringOr(command, "id", "A") + " = " + onOff(boolOr(command, "value", true), context);
     } else if (id == "wait") {
@@ -731,8 +728,8 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         details = firstLine(stringOr(command, "text"));
     } else if (id == "transfer") {
         const std::string map = stringOr(command, "map");
-        details = (context.mapName ? context.mapName(map) : map) + " (" + std::to_string(intOr(command, "x", 0)) + ", " +
-                  std::to_string(intOr(command, "y", 0)) + ")";
+        details = (context.mapName ? context.mapName(map) : map) + " (" + std::to_string(intOr(command, "x", 0)) +
+                  ", " + std::to_string(intOr(command, "y", 0)) + ")";
         if (const std::string direction = stringOr(command, "direction"); !direction.empty()) {
             details += ", " + directionName(direction, context);
         }
@@ -746,10 +743,12 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         } else if (target->is_string()) {
             details = term(context, "value.target.player");
         } else {
-            details = format(context, "value.target.event", {std::to_string(target->is_number_integer() ? target->get<int>() : 0)});
+            details = format(context, "value.target.event",
+                             {std::to_string(target->is_number_integer() ? target->get<int>() : 0)});
         }
         const JsonDocument* route = fieldOf(command, "route");
-        details += ": " + format(context, "summary.steps", {std::to_string(route != nullptr && route->is_array() ? route->size() : 0)});
+        details += ": " + format(context, "summary.steps",
+                                 {std::to_string(route != nullptr && route->is_array() ? route->size() : 0)});
         if (boolOr(command, "repeat", false)) {
             details += ", " + term(context, "summary.repeat");
         }
@@ -801,10 +800,11 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     } else if (id == "change-hp") {
         details = battlerTarget(command, context) + " " + signed_(command);
     } else if (id == "change-state") {
-        details = battlerTarget(command, context) + " " + (stringOr(command, "op", "add") == "remove" ? "−" : "+") + " " +
-                  recordLabel(K::State, intOr(command, "state", 0), context);
+        details = battlerTarget(command, context) + " " + (stringOr(command, "op", "add") == "remove" ? "−" : "+") +
+                  " " + recordLabel(K::State, intOr(command, "state", 0), context);
     } else if (id == "enemy-escape") {
-        details = battlerTarget(JsonDocument::object({{"enemy", command.value("enemy", JsonDocument("all"))}}), context);
+        details =
+            battlerTarget(JsonDocument::object({{"enemy", command.value("enemy", JsonDocument("all"))}}), context);
     } else if (desc == nullptr) {
         return data::writeJsonLine(command);
     }

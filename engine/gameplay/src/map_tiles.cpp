@@ -28,7 +28,8 @@ void MapTileGraphics::addQuarters(render::TileCell& cell, const data::AutotileDe
                                   std::uint8_t neighbors) const {
     const std::array<data::AutotileQuarter, 4> quarters = data::autotileQuarters(neighbors);
     for (int q = 0; q < 4; ++q) {
-        render::RectF rect = toRect(anim::autotileQuarterRect(m_tileset, autotile, frame, quarters[static_cast<std::size_t>(q)]));
+        render::RectF rect =
+            toRect(anim::autotileQuarterRect(m_tileset, autotile, frame, quarters[static_cast<std::size_t>(q)]));
         rect = {rect.x + kQuarterInset, rect.y + kQuarterInset, rect.width - 2.0f * kQuarterInset,
                 rect.height - 2.0f * kQuarterInset};
         cell.add(rect, {static_cast<float>(q % 2) * 0.5f, static_cast<float>(q / 2) * 0.5f, 0.5f, 0.5f});
@@ -98,8 +99,8 @@ void MapTileGraphics::rebuild(const data::MapDef& map, const render::CellRange& 
     const int firstY = std::max(0, cells.firstY - 1);
     const int lastX = std::min(m_width - 1, cells.lastX + 1);
     const int lastY = std::min(m_height - 1, cells.lastY + 1);
-    const render::CellRange chunkCells{firstX / chunk * chunk, firstY / chunk * chunk,
-                                       (lastX / chunk + 1) * chunk - 1, (lastY / chunk + 1) * chunk - 1};
+    const render::CellRange chunkCells{firstX / chunk * chunk, firstY / chunk * chunk, (lastX / chunk + 1) * chunk - 1,
+                                       (lastY / chunk + 1) * chunk - 1};
     for (std::size_t layer = 0; layer < m_layers.size(); ++layer) {
         for (int pass = 0; pass < 2; ++pass) {
             std::vector<AnimatedCell>& animated = m_layers[layer].animated[pass];

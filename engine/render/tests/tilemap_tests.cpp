@@ -70,8 +70,8 @@ TEST_CASE("прямоугольники чанка: пустые клетки п
     CHECK(quads.back().target.y == doctest::Approx(17.0f * 48.0f));
 
     // Полный внутренний чанк.
-    const auto full =
-        buildChunkQuads(0, 0, 16, 20, 18, 48.0f, [](int, int) { return TileCell::whole(RectF{0.0f, 0.0f, 48.0f, 48.0f}); });
+    const auto full = buildChunkQuads(0, 0, 16, 20, 18, 48.0f,
+                                      [](int, int) { return TileCell::whole(RectF{0.0f, 0.0f, 48.0f, 48.0f}); });
     CHECK(full.size() == 256);
 }
 

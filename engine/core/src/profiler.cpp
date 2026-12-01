@@ -7,10 +7,10 @@ namespace rccfrg::core {
 
 namespace {
 
-constexpr std::array<std::string_view, kProfilePhaseCount> kPhaseKeys = {"input",  "logic",  "events", "plugins",
-                                                                         "draw",   "submit", "wait"};
-constexpr std::array<std::string_view, kProfilePhaseCount> kPhaseLabels = {
-    "ввод", "логика", "события", "плагины", "кадр", "отправка", "ожидание"};
+constexpr std::array<std::string_view, kProfilePhaseCount> kPhaseKeys = {"input", "logic",  "events", "plugins",
+                                                                         "draw",  "submit", "wait"};
+constexpr std::array<std::string_view, kProfilePhaseCount> kPhaseLabels = {"ввод", "логика",   "события", "плагины",
+                                                                           "кадр", "отправка", "ожидание"};
 
 // Ожидание кадра — тёмное: при вертикальной синхронизации оно занимает почти весь кадр.
 constexpr std::array<std::uint32_t, kProfilePhaseCount> kPhaseColors = {0x8ab4f8, 0x81c995, 0xfdd663, 0xf28b82,
@@ -61,7 +61,8 @@ void appendString(std::string& out, std::string_view text) {
         default:
             if (static_cast<unsigned char>(c) < 0x20) {
                 char escaped[8];
-                std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+                std::snprintf(escaped, sizeof(escaped), "\\u%04x",
+                              static_cast<unsigned>(static_cast<unsigned char>(c)));
                 out += escaped;
             } else {
                 out += c;
@@ -275,8 +276,8 @@ std::string profileSummaryJson(const ProfileSummary& summary) {
     out += ",\"gpu\":";
     appendNumber(out, summary.counters.gpuMs);
     const FrameCounters& c = summary.counters;
-    out += ",\"counters\":{\"drawCalls\":" + std::to_string(c.drawCalls) + ",\"vertices\":" +
-           std::to_string(c.vertices) + ",\"textures\":" + std::to_string(c.textures) +
+    out += ",\"counters\":{\"drawCalls\":" + std::to_string(c.drawCalls) +
+           ",\"vertices\":" + std::to_string(c.vertices) + ",\"textures\":" + std::to_string(c.textures) +
            ",\"textureBytes\":" + std::to_string(c.textureBytes) + ",\"bufferBytes\":" + std::to_string(c.bufferBytes) +
            ",\"entities\":" + std::to_string(c.entities) + "}";
     out += ",\"slow\":[";

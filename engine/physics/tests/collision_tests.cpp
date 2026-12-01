@@ -32,12 +32,14 @@ data::MapDef makeMap() {
     map.id = "test";
     map.width = 4;
     map.height = 3;
-    map.layers.push_back({"ground", {0, 0, 1, 0,   //
-                                     0, 1, 0, 4,   //
-                                     -1, 0, 0, 0}});
-    map.layers.push_back({"decor", {-1, 2, -1, -1, //
-                                    -1, 2, -1, 3,  //
-                                    -1, -1, 0, -1}});
+    map.layers.push_back({"ground",
+                          {0, 0, 1, 0, //
+                           0, 1, 0, 4, //
+                           -1, 0, 0, 0}});
+    map.layers.push_back({"decor",
+                          {-1, 2, -1, -1, //
+                           -1, 2, -1, 3, //
+                           -1, -1, 0, -1}});
     return map;
 }
 
@@ -48,12 +50,12 @@ TEST_CASE("Проходимость: решает верхний тайл не �
     const PassabilityGrid grid = PassabilityGrid::build(makeMap(), tileset);
 
     CHECK(grid.blockedSides({0, 0}) == 0);
-    CHECK(grid.blockedSides({2, 0}) == physics::kAllSides);  // стена
-    CHECK(grid.blockedSides({1, 0}) == 0);                   // крона над травой — решает трава
-    CHECK(grid.blockedSides({1, 1}) == physics::kAllSides);  // крона над стеной — решает стена
-    CHECK(grid.blockedSides({0, 2}) == physics::kAllSides);  // пустота
+    CHECK(grid.blockedSides({2, 0}) == physics::kAllSides); // стена
+    CHECK(grid.blockedSides({1, 0}) == 0); // крона над травой — решает трава
+    CHECK(grid.blockedSides({1, 1}) == physics::kAllSides); // крона над стеной — решает стена
+    CHECK(grid.blockedSides({0, 2}) == physics::kAllSides); // пустота
     CHECK(grid.blockedSides({3, 1}) == data::sideBit(Direction::Down)); // забор поверх тега местности
-    CHECK(grid.terrainTag({3, 1}) == 0);                     // решает забор, у него тега нет
+    CHECK(grid.terrainTag({3, 1}) == 0); // решает забор, у него тега нет
     CHECK(grid.blockedSides({-1, 0}) == physics::kAllSides); // за краем
 }
 
@@ -62,8 +64,8 @@ TEST_CASE("Шаг между клетками") {
 
     CHECK(grid.canStep({0, 0}, Direction::Right));
     CHECK_FALSE(grid.canStep({1, 0}, Direction::Right)); // в стену
-    CHECK_FALSE(grid.canStep({0, 0}, Direction::Up));    // за край
-    CHECK_FALSE(grid.canStep({0, 1}, Direction::Down));  // в пустоту
+    CHECK_FALSE(grid.canStep({0, 0}, Direction::Up)); // за край
+    CHECK_FALSE(grid.canStep({0, 1}, Direction::Down)); // в пустоту
 
     // Забор по нижнему краю клетки (3, 1): вниз из неё нельзя, снизу в неё — тоже.
     CHECK_FALSE(grid.canStep({3, 1}, Direction::Down));
@@ -106,8 +108,8 @@ TEST_CASE("Тела: персонажи не проходят друг чере�
     CollisionWorld world(PassabilityGrid(5, 5));
     const auto hero = world.addBody({{1, 1}, true, false});
     const auto npc = world.addBody({{2, 1}, true, false});
-    const auto rug = world.addBody({{1, 2}, false, false});   // ниже персонажей
-    const auto ghost = world.addBody({{1, 0}, true, true});   // «сквозь»
+    const auto rug = world.addBody({{1, 2}, false, false}); // ниже персонажей
+    const auto ghost = world.addBody({{1, 0}, true, true}); // «сквозь»
 
     const physics::MoveCheck blocked = world.canMove(hero, Direction::Right);
     CHECK_FALSE(blocked.ok);
@@ -115,9 +117,9 @@ TEST_CASE("Тела: персонажи не проходят друг чере�
     CHECK(blocked.blocker == npc);
 
     CHECK(world.canMove(hero, Direction::Down).ok); // на коврик можно
-    CHECK(world.canMove(hero, Direction::Up).ok);   // через «сквозь» можно
+    CHECK(world.canMove(hero, Direction::Up).ok); // через «сквозь» можно
     CHECK(world.canMove(ghost, Direction::Down).ok); // «сквозь» проходит через героя
-    CHECK(world.canMove(rug, Direction::Up).ok);     // нетвёрдое тело не упирается в героя
+    CHECK(world.canMove(rug, Direction::Up).ok); // нетвёрдое тело не упирается в героя
 
     CHECK(world.canMove(hero, Direction::Left).ok);
     world.moveBody(npc, {0, 1});

@@ -142,11 +142,13 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "%s\n", error.c_str());
                     return 1;
                 }
-                std::printf("Снаряжение переведено: оружие %d, экипировка %d, аксессуары %d; ссылок %d, вставок {equip:N} %d; "
-                            "файлов %zu\n",
-                            split.weapons, split.armors, split.accessories, split.references, split.markup, split.files.size());
+                std::printf(
+                    "Снаряжение переведено: оружие %d, экипировка %d, аксессуары %d; ссылок %d, вставок {equip:N} %d; "
+                    "файлов %zu\n",
+                    split.weapons, split.armors, split.accessories, split.references, split.markup, split.files.size());
                 for (const std::string& plugin : split.plugins) {
-                    std::printf("%s: плагин вызывает equipment() — теперь weapons(), armors(), accessories()\n", plugin.c_str());
+                    std::printf("%s: плагин вызывает equipment() — теперь weapons(), armors(), accessories()\n",
+                                plugin.c_str());
                 }
             }
         }
@@ -160,7 +162,8 @@ int main(int argc, char** argv) {
 
     core::Platform platform("Raccoon RPG Forge Editor", core::kEditorAppId);
     if (!platform.ok()) {
-        core::showFatalError("Raccoon RPG Forge", std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
+        core::showFatalError("Raccoon RPG Forge",
+                             std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
         return 1;
     }
     auto window = core::Window::create({.title = "Raccoon RPG Forge", .width = width, .height = height});

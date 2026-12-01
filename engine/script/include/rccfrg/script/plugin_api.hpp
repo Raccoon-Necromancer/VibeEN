@@ -19,22 +19,20 @@ namespace rccfrg::script {
 
 enum class PluginApiKind : std::uint8_t {
     Function, // функция: "state.getSwitch", "log"
-    Value,    // значение: "params"
-    Event,    // событие events.on(name, …): "frame", "battleEnd"
+    Value, // значение: "params"
+    Event, // событие events.on(name, …): "frame", "battleEnd"
 };
 
 struct PluginApiEntry {
     std::string_view name; // путь в модуле ("inventory.changeGold") или имя события
     PluginApiKind kind = PluginApiKind::Function;
     std::string_view permission; // пусто — без разрешения (чтение состояния, лог, регистрация)
-    int since = 1;               // уровень API, с которого есть
-    int until = 0;               // уровень, с которого нет (0 — есть и сейчас)
-    int arity = 0;               // число аргументов (length функции)
-    std::string_view summary;    // одна строка: что делает (панель «Плагины»)
+    int since = 1; // уровень API, с которого есть
+    int until = 0; // уровень, с которого нет (0 — есть и сейчас)
+    int arity = 0; // число аргументов (length функции)
+    std::string_view summary; // одна строка: что делает (панель «Плагины»)
 
-    [[nodiscard]] bool availableAt(int level) const noexcept {
-        return level >= since && (until == 0 || level < until);
-    }
+    [[nodiscard]] bool availableAt(int level) const noexcept { return level >= since && (until == 0 || level < until); }
 };
 
 [[nodiscard]] std::span<const PluginApiEntry> pluginApi();

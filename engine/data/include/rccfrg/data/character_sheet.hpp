@@ -13,14 +13,14 @@
 namespace rccfrg::data {
 
 enum class LoopMode : std::uint8_t {
-    Once,    // остановиться на последнем кадре
-    Loop,    // 0 1 2 3 0 1 2 3 …
+    Once, // остановиться на последнем кадре
+    Loop, // 0 1 2 3 0 1 2 3 …
     PingPong // 0 1 2 3 2 1 0 1 …
 };
 
 struct ClipDef {
     std::vector<int> frames; // номера столбцов в листе
-    int frameTime = 1;       // логических шагов на кадр
+    int frameTime = 1; // логических шагов на кадр
     LoopMode loop = LoopMode::Loop;
     // Именованные события на кадрах (позиция в frames → имя), например звук шага.
     std::map<int, std::string> events;

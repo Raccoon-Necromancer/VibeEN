@@ -12,8 +12,7 @@ bool operator<(const DrawKey& a, const DrawKey& b) noexcept {
 }
 
 MapWorld::MapWorld(data::MapDef map, const data::TilesetDef& tileset)
-    : m_map(std::move(map)), m_tileset(tileset),
-      m_collision(physics::PassabilityGrid::build(m_map, m_tileset)) {}
+    : m_map(std::move(map)), m_tileset(tileset), m_collision(physics::PassabilityGrid::build(m_map, m_tileset)) {}
 
 scene::Entity MapWorld::spawnCharacter(const CharacterSpawn& spawn) {
     const scene::Entity entity = m_registry.create();
@@ -97,7 +96,8 @@ bool MapWorld::tryStep(scene::Entity entity, Direction direction, bool dash) {
 }
 
 bool MapWorld::tryStep(scene::Entity entity, Direction direction, int stepTicks) {
-    if (!m_registry.valid(entity) || !m_registry.all_of<scene::GridPosition, scene::Motion, StepMovement, Body>(entity)) {
+    if (!m_registry.valid(entity) ||
+        !m_registry.all_of<scene::GridPosition, scene::Motion, StepMovement, Body>(entity)) {
         return false;
     }
     auto& step = m_registry.get<StepMovement>(entity);
@@ -132,7 +132,8 @@ bool MapWorld::tryStep(scene::Entity entity, Direction direction, int stepTicks)
 bool MapWorld::tryStep(scene::Entity entity, const StepIntent& intent, bool dash) {
     if (intent.secondary && m_registry.valid(entity) && !isMoving(entity)) {
         if (const Body* body = m_registry.try_get<Body>(entity)) {
-            if (!m_collision.canMove(body->id, intent.primary).ok && m_collision.canMove(body->id, *intent.secondary).ok) {
+            if (!m_collision.canMove(body->id, intent.primary).ok &&
+                m_collision.canMove(body->id, *intent.secondary).ok) {
                 return tryStep(entity, *intent.secondary, dash);
             }
         }
@@ -160,7 +161,8 @@ void MapWorld::updateAnimations() {
 }
 
 void MapWorld::teleport(scene::Entity entity, int x, int y, std::optional<Direction> direction) {
-    if (!m_registry.valid(entity) || !m_registry.all_of<scene::GridPosition, scene::Motion, StepMovement, Body>(entity)) {
+    if (!m_registry.valid(entity) ||
+        !m_registry.all_of<scene::GridPosition, scene::Motion, StepMovement, Body>(entity)) {
         return;
     }
     auto& grid = m_registry.get<scene::GridPosition>(entity);

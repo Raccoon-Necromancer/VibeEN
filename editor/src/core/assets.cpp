@@ -75,10 +75,9 @@ bool hiddenOrJunk(std::string_view path) {
 }
 
 // Кириллица → латиница (строчные), по таблице для имён файлов.
-constexpr std::array<std::string_view, 32> kCyrillic = {"a", "b", "v",  "g",  "d",  "e",    "zh", "z",
-                                                        "i", "y", "k",  "l",  "m",  "n",    "o",  "p",
-                                                        "r", "s", "t",  "u",  "f",  "kh",   "ts", "ch",
-                                                        "sh", "shch", "", "y", "", "e", "yu", "ya"};
+constexpr std::array<std::string_view, 32> kCyrillic = {"a",  "b",  "v",  "g",    "d", "e", "zh", "z", "i",  "y", "k",
+                                                        "l",  "m",  "n",  "o",    "p", "r", "s",  "t", "u",  "f", "kh",
+                                                        "ts", "ch", "sh", "shch", "",  "y", "",   "e", "yu", "ya"};
 
 std::string_view transliterate(char32_t c) {
     if (c >= U'А' && c <= U'Я') {
@@ -263,7 +262,7 @@ std::string escapeCell(std::string_view text) {
 
 struct Line {
     std::string text; // без перевода строки
-    bool cr = false;  // строка кончалась \r\n
+    bool cr = false; // строка кончалась \r\n
 };
 
 std::vector<Line> splitLines(std::string_view markdown) {
@@ -271,7 +270,8 @@ std::vector<Line> splitLines(std::string_view markdown) {
     std::size_t start = 0;
     while (start < markdown.size()) {
         const std::size_t end = markdown.find('\n', start);
-        std::string_view line = markdown.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+        std::string_view line =
+            markdown.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
         Line out;
         if (!line.empty() && line.back() == '\r') {
             line.remove_suffix(1);
@@ -300,7 +300,7 @@ std::string joinLines(const std::vector<Line>& lines, bool finalNewline) {
 
 struct Table {
     std::vector<Column> columns;
-    std::size_t header = 0;        // строка заголовка
+    std::size_t header = 0; // строка заголовка
     std::vector<std::size_t> rows; // строки с путями
     bool hasLicense = false;
 };
@@ -379,7 +379,8 @@ std::optional<Found> findRow(const std::vector<Line>& lines, const std::vector<T
         for (const std::size_t line : tables[t].rows) {
             std::vector<std::string> cells = cellsOf(lines[line].text);
             std::vector<std::string> paths = pathsIn(cells.front());
-            if (std::any_of(paths.begin(), paths.end(), [&](const std::string& p) { return sameLicensePath(p, path); })) {
+            if (std::any_of(paths.begin(), paths.end(),
+                            [&](const std::string& p) { return sameLicensePath(p, path); })) {
                 return Found{t, line, std::move(cells), std::move(paths)};
             }
         }
@@ -464,7 +465,8 @@ std::string importFileName(std::string_view name) {
     }
     const std::size_t dot = name.rfind('.');
     std::string stem = sanitize(dot == std::string_view::npos || dot == 0 ? name : name.substr(0, dot), true);
-    const std::string extension = dot == std::string_view::npos || dot == 0 ? std::string() : sanitize(name.substr(dot + 1), false);
+    const std::string extension =
+        dot == std::string_view::npos || dot == 0 ? std::string() : sanitize(name.substr(dot + 1), false);
     if (stem.empty()) {
         stem = "file";
     }
@@ -518,7 +520,8 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         return result;
     }
     if (!validAssetFilePath(to)) {
-        result.error = "«" + to + "» — неподходящий путь: нужен файл в assets/, через «/», без пробелов по краям частей и «..»";
+        result.error =
+            "«" + to + "» — неподходящий путь: нужен файл в assets/, через «/», без пробелов по краям частей и «..»";
         return result;
     }
     const data::ProjectPaths& paths = project.paths();
@@ -543,7 +546,8 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         const std::string oldPng = std::string(kCharactersDir) + oldSheet + ".png";
         const std::string newPng = std::string(kCharactersDir) + newSheet + ".png";
         files = {{oldPng, newPng}};
-        if (core::fileExists(paths.resolve(sheetMetaPath(oldSheet))) || project.document(sheetMetaPath(oldSheet)) != nullptr) {
+        if (core::fileExists(paths.resolve(sheetMetaPath(oldSheet))) ||
+            project.document(sheetMetaPath(oldSheet)) != nullptr) {
             files.emplace_back(sheetMetaPath(oldSheet), sheetMetaPath(newSheet));
         }
         for (const auto& [source, target] : files) {
@@ -631,7 +635,8 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
 bool trashAsset(EditorProject& project, History& history, const std::string& path,
                 const std::vector<gameplay::AssetRef>& uses, const std::string& label, std::string& error) {
     if (!uses.empty()) {
-        error = path + ": файл используется (" + std::to_string(uses.size()) + ") — удалить можно только неиспользуемый";
+        error =
+            path + ": файл используется (" + std::to_string(uses.size()) + ") — удалить можно только неиспользуемый";
         return false;
     }
     const data::ProjectPaths& paths = project.paths();
@@ -732,7 +737,8 @@ std::string setLicense(std::string_view markdown, std::string_view path, License
             lines[found->line].text = row;
         } else {
             lines[found->line].text = withoutPath(*found, path);
-            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(found->line + 1), Line{row, lines[found->line].cr});
+            lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(found->line + 1),
+                         Line{row, lines[found->line].cr});
         }
         return joinLines(lines, finalNewline);
     }

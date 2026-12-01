@@ -11,7 +11,11 @@ AllowShortLoopsOnASingleLine: false
 BreakBeforeBraces: Attach
 NamespaceIndentation: None
 FixNamespaceComments: true
-IncludeBlocks: Regroup
+# Комментарии в конце строк не выравниваются в колонку: clang-format 18 считает длину русского
+# комментария в байтах, и выравнивание рвётся на куски; один пробел перед «//» — везде одинаково.
+AlignTrailingComments:
+  Kind: Never
+IncludeBlocks: Preserve
 IncludeCategories:
   - Regex: '^<rccfrg/'
     Priority: 1

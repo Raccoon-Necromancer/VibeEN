@@ -145,7 +145,8 @@ TEST_CASE("Манифест плагина: ошибки с местом") {
 
 TEST_CASE("Манифест плагина для API новее движка: разбирается только заголовок") {
     const std::string text = R"({ "format": "rccfrg.plugin", "version": 2, "id": "future", "name": "Будущее",
-        "api": )" + std::to_string(kPluginApiLevel + 1) + R"(, "pluginVersion": "1.0.0",
+        "api": )" + std::to_string(kPluginApiLevel + 1) +
+                             R"(, "pluginVersion": "1.0.0",
         "permissions": ["teleport"], "params": [ { "id": "x", "type": "vector" } ] })";
     const auto plugin = parsePlugin(bytes(text), "plugin.json");
     REQUIRE_MESSAGE(plugin.ok(), plugin.error);

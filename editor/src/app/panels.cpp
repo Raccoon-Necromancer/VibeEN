@@ -80,8 +80,7 @@ void EditorApp::selectMap(const std::string& id) {
     }
 }
 
-template <typename Change>
-bool EditorApp::editMap(const char* label, Change&& change) {
+template <typename Change> bool EditorApp::editMap(const char* label, Change&& change) {
     if (m_map.path.empty()) {
         return false;
     }
@@ -131,8 +130,8 @@ void EditorApp::drawMapTreeNode(const data::MapIndex& index, const data::MapInde
     for (const data::MapIndexEntry& other : index.maps) {
         hasChildren = hasChildren || other.parent == entry.id;
     }
-    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen |
-                               ImGuiTreeNodeFlags_SpanAvailWidth;
+    ImGuiTreeNodeFlags flags =
+        ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (!hasChildren) {
         flags |= ImGuiTreeNodeFlags_Leaf;
     }
@@ -217,7 +216,8 @@ void EditorApp::drawMapTree() {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kMapPayload)) {
             const std::string dragged(static_cast<const char*>(payload->Data));
             Transaction move(*m_project, trf("history.moveMap", dragged), {std::string(kMapIndexPath)});
-            if (JsonDocument* document = m_project->edit(kMapIndexPath); document != nullptr && setMapParent(*document, dragged, {})) {
+            if (JsonDocument* document = m_project->edit(kMapIndexPath);
+                document != nullptr && setMapParent(*document, dragged, {})) {
                 move.commit(m_history);
             } else {
                 move.cancel();
@@ -252,7 +252,8 @@ void EditorApp::createMap(const std::string& parent) {
     Transaction create(*m_project, trf("history.newMap", id), {std::string(kMapIndexPath), path});
     addMapEntry(*m_project->edit(kMapIndexPath), id, file, parent);
     const int number = static_cast<int>(mapIndex().maps.size());
-    m_project->setDocument(path, newMapDocument(id, trf("maps.defaultName", std::to_string(number)), 20, 15, tileset, 0));
+    m_project->setDocument(path,
+                           newMapDocument(id, trf("maps.defaultName", std::to_string(number)), 20, 15, tileset, 0));
     create.commit(m_history);
     selectMap(id);
 }
@@ -356,7 +357,8 @@ void EditorApp::drawMapProperties() {
             }
         });
     }
-    const std::size_t troopCount = encounters != nullptr && encounters->contains("troops") ? (*encounters)["troops"].size() : 0;
+    const std::size_t troopCount =
+        encounters != nullptr && encounters->contains("troops") ? (*encounters)["troops"].size() : 0;
     std::optional<std::size_t> removeTroop;
     for (std::size_t i = 0; i < troopCount; ++i) {
         const JsonDocument& troop = (*encounters)["troops"][i];
@@ -368,8 +370,9 @@ void EditorApp::drawMapProperties() {
             for (const data::TroopDef& candidate : game.database.troops) {
                 const std::string label = std::to_string(candidate.id) + ": " + m_project->text(candidate.name);
                 if (ImGui::Selectable(label.c_str(), candidate.id == troopId) && candidate.id != troopId) {
-                    editMap(tr("history.mapProperty"),
-                            [&](JsonDocument& document) { document["encounters"]["troops"][i]["troop"] = candidate.id; });
+                    editMap(tr("history.mapProperty"), [&](JsonDocument& document) {
+                        document["encounters"]["troops"][i]["troop"] = candidate.id;
+                    });
                 }
             }
             ImGui::EndCombo();
@@ -379,7 +382,8 @@ void EditorApp::drawMapProperties() {
             editMap(tr("history.mapProperty"),
                     [&](JsonDocument& document) { document["encounters"]["troops"][i]["weight"] = value; });
         }
-        if (textField(tr("props.troopRegions"), troop.contains("regions") ? joinNumbers(troop["regions"]) : std::string(), text)) {
+        if (textField(tr("props.troopRegions"),
+                      troop.contains("regions") ? joinNumbers(troop["regions"]) : std::string(), text)) {
             const std::vector<int> regions = parseNumbers(text);
             editMap(tr("history.mapProperty"), [&](JsonDocument& document) {
                 JsonDocument& target = document["encounters"]["troops"][i];
@@ -474,7 +478,8 @@ void EditorApp::drawTilePalette() {
                 float r = 0.0f;
                 float g = 0.0f;
                 float b = 0.0f;
-                ImGui::ColorConvertHSVtoRGB(std::fmod(static_cast<float>(region) * 0.618034f, 1.0f), 0.65f, 0.95f, r, g, b);
+                ImGui::ColorConvertHSVtoRGB(std::fmod(static_cast<float>(region) * 0.618034f, 1.0f), 0.65f, 0.95f, r, g,
+                                            b);
                 colorVec = ImVec4(r, g, b, 1.0f);
             }
             ImGui::PushStyleColor(ImGuiCol_Button, colorVec);
@@ -505,7 +510,8 @@ void EditorApp::drawTilePalette() {
         m_tool = m_tool == Tool::Eyedropper ? Tool::Pencil : m_tool;
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", trf("palette.stamp", std::to_string(m_stamp.width), std::to_string(m_stamp.height)).c_str());
+    ImGui::TextDisabled("%s",
+                        trf("palette.stamp", std::to_string(m_stamp.width), std::to_string(m_stamp.height)).c_str());
     ImGui::Separator();
 
     ImGui::BeginChild("tiles", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
@@ -560,8 +566,9 @@ void EditorApp::drawTilePalette() {
     if (m_paletteSelection) {
         const CellRect& area = *m_paletteSelection;
         const ImVec2 a(origin.x + static_cast<float>(area.x) * cell, origin.y + static_cast<float>(area.y) * cell);
-        drawList.AddRect(a, ImVec2(a.x + static_cast<float>(area.width) * cell, a.y + static_cast<float>(area.height) * cell),
-                         IM_COL32(255, 230, 90, 255), 0.0f, 2.0f);
+        drawList.AddRect(
+            a, ImVec2(a.x + static_cast<float>(area.width) * cell, a.y + static_cast<float>(area.height) * cell),
+            IM_COL32(255, 230, 90, 255), 0.0f, 2.0f);
     }
     if (hovered) {
         const int tile = row * tileset.columns + column;

@@ -203,7 +203,8 @@ TEST_CASE("Проверка ссылок между разделами") {
         Database db = demoDatabase();
         db.weapons[0].slot = "head";
         db.actors[0].equipment.clear();
-        CHECK(contains(validateDatabase(db), "weapons.json: поле «weapons[0].slot»: слот \"head\" — для экипировки, а это оружие"));
+        CHECK(contains(validateDatabase(db),
+                       "weapons.json: поле «weapons[0].slot»: слот \"head\" — для экипировки, а это оружие"));
     }
     SUBCASE("снаряжение не для класса") {
         Database db = demoDatabase();
@@ -397,8 +398,7 @@ TEST_CASE("Ошибки разбора и ссылок у навыков, вра
     CHECK(contains(skillError(R"({ "id": 1, "name": "a", "scope": "everyone" })"), "«skills[0].scope»"));
     CHECK(contains(skillError(R"({ "id": 1, "name": "a", "damage": { "type": "hp-damage" } })"),
                    "«skills[0].damage.formula»: обязательное"));
-    CHECK(contains(skillError(R"({ "id": 1, "name": "a", "damage": { "formula": "1" } })"),
-                   "«skills[0].damage.type»"));
+    CHECK(contains(skillError(R"({ "id": 1, "name": "a", "damage": { "formula": "1" } })"), "«skills[0].damage.type»"));
     CHECK(contains(skillError(R"({ "id": 1, "name": "a", "successRate": 120 })"), "«skills[0].successRate»"));
 
     const auto enemyError = [](std::string_view enemy) {
@@ -506,7 +506,7 @@ TEST_CASE("Состояния, особенности, эффекты, навы�
                     { "type": "state-rate", "state": 2, "percent": 50 }, { "type": "state-resist", "state": 3 },
                     { "type": "hit", "value": 5 }, { "type": "critical", "value": 10 },
                     { "type": "target-rate", "percent": 150 } ] } ] })"),
-                                        "classes.json");
+                                      "classes.json");
     REQUIRE_MESSAGE(classes.ok(), classes.error);
     const ClassDef& cls = classes.value->at(0);
     REQUIRE(cls.learnings.size() == 1);
@@ -603,18 +603,21 @@ TEST_CASE("Ошибки разбора и ссылок M4b") {
             .error;
     };
     CHECK(contains(stateError(R"({ "id": 1, "name": "s", "restriction": "dance" })"), "«states[0].restriction»"));
-    CHECK(contains(stateError(R"({ "id": 1, "name": "s", "turns": { "min": 4, "max": 2 } })"), "«states[0].turns.max»"));
+    CHECK(
+        contains(stateError(R"({ "id": 1, "name": "s", "turns": { "min": 4, "max": 2 } })"), "«states[0].turns.max»"));
     CHECK(contains(stateError(R"({ "id": 1, "name": "s", "traits": [ { "type": "speed" } ] })"),
                    "«states[0].traits[0].type»: ожидалось одно из"));
     CHECK(contains(stateError(R"({ "id": 1, "name": "s", "traits": [ { "type": "param-rate", "param": "attack" } ] })"),
                    "«states[0].traits[0].percent»: обязательное"));
     CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
-        "elements": [ { "id": "fire" }, { "id": "fire" } ] })"), "system.json").error,
+        "elements": [ { "id": "fire" }, { "id": "fire" } ] })"),
+                               "system.json")
+                       .error,
                    "«elements[1].id»: стихия \"fire\" уже есть"));
     CHECK(contains(parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
       { "id": 1, "name": "e", "params": { "maxHp": 10, "maxMp": 0, "attack": 1, "defense": 1, "magicAttack": 1,
         "magicDefense": 1, "agility": 1, "luck": 1 }, "actions": [ { "skill": 1, "condition": { "switch": "boss" } } ] } ] })"),
-                                    "enemies.json")
+                                "enemies.json")
                        .error,
                    "только с базой данных"));
 
@@ -699,10 +702,9 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
     CHECK((*animations.value)[1].hitFrame() == 0);
 
     const auto animationError = [](std::string_view animation) {
-        return parseAnimations(
-                   bytes(std::string(R"({ "format": "rccfrg.animations", "version": 1, "animations": [ )") +
-                         std::string(animation) + " ] }"),
-                   "animations.json")
+        return parseAnimations(bytes(std::string(R"({ "format": "rccfrg.animations", "version": 1, "animations": [ )") +
+                                     std::string(animation) + " ] }"),
+                               "animations.json")
             .error;
     };
     CHECK(contains(animationError(R"({ "id": 1, "frames": [] })"), "«animations[0].frames»: нужен хотя бы один кадр"));
@@ -712,8 +714,9 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
                    "«animations[0].events[0].type»"));
     CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "frame": 2, "type": "shake" } ] })"),
                    "«animations[0].events[0].frame»"));
-    CHECK(contains(animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "type": "flash-screen", "color": "red" } ] })"),
-                   "«animations[0].events[0].color»"));
+    CHECK(contains(
+        animationError(R"({ "id": 1, "frames": [ 0 ], "events": [ { "type": "flash-screen", "color": "red" } ] })"),
+        "«animations[0].events[0].color»"));
     CHECK(contains(animationError(R"({ "id": 1, "frames": [ [ { "x": 4 } ] ] })"),
                    "«animations[0].frames[0][0].cell»: обязательное"));
 
@@ -732,7 +735,9 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
     CHECK(system.value->battle.sounds.miss == "miss.ogg");
     CHECK(system.value->battle.sounds.start.empty());
     CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {
-        "sounds": { "boom": "a.ogg" } } })"), "system.json").error,
+        "sounds": { "boom": "a.ogg" } } })"),
+                               "system.json")
+                       .error,
                    "«battle.sounds.boom»: неизвестный звук боя"));
 
     Database db = battleDatabase();
@@ -764,17 +769,21 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
 
 TEST_CASE("Охват «выбывший союзник» у навыков и предметов") {
     const auto skills = parseSkills(bytes(R"({ "format": "rccfrg.skills", "version": 1, "skills": [
-      { "id": 1, "name": "Растормошить", "scope": "dead-ally" } ] })"), "skills.json");
+      { "id": 1, "name": "Растормошить", "scope": "dead-ally" } ] })"),
+                                    "skills.json");
     REQUIRE_MESSAGE(skills.ok(), skills.error);
     CHECK((*skills.value)[0].scope == SkillScope::DeadAlly);
     CHECK((*skills.value)[0].needsTarget());
     CHECK_FALSE((*skills.value)[0].targetsOpponents());
     const auto items = parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
-      { "id": 1, "name": "Роса", "scope": "dead-actor" } ] })"), "items.json");
+      { "id": 1, "name": "Роса", "scope": "dead-actor" } ] })"),
+                                  "items.json");
     REQUIRE_MESSAGE(items.ok(), items.error);
     CHECK((*items.value)[0].scope == ItemScope::DeadActor);
     CHECK(contains(parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
-      { "id": 1, "name": "Роса", "scope": "dead" } ] })"), "items.json").error,
+      { "id": 1, "name": "Роса", "scope": "dead" } ] })"),
+                              "items.json")
+                       .error,
                    "\"dead-actor\""));
 }
 

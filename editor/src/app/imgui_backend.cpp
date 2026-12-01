@@ -13,7 +13,8 @@ namespace rccfrg::editor {
 namespace {
 
 static_assert(sizeof(ImDrawVert) == sizeof(render::Vertex2D), "раскладка ImDrawVert должна совпадать с Vertex2D");
-static_assert(sizeof(ImDrawIdx) == sizeof(std::uint32_t), "ImDrawIdx должен быть 32-битным (CMake: ImDrawIdx=unsigned int)");
+static_assert(sizeof(ImDrawIdx) == sizeof(std::uint32_t),
+              "ImDrawIdx должен быть 32-битным (CMake: ImDrawIdx=unsigned int)");
 
 render::Renderer* g_current = nullptr;
 ImVec2 g_displayPos;
@@ -31,7 +32,8 @@ render::Image toRgba(ImTextureData& texture, int x, int y, int width, int height
     image.pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u);
     for (int row = 0; row < height; ++row) {
         const auto* source = static_cast<const std::uint8_t*>(texture.GetPixelsAt(x, y + row));
-        std::uint8_t* target = image.pixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(width) * 4u;
+        std::uint8_t* target =
+            image.pixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(width) * 4u;
         if (texture.Format == ImTextureFormat_RGBA32) {
             std::memcpy(target, source, static_cast<std::size_t>(width) * 4u);
         } else { // Alpha8: белый цвет и альфа
@@ -156,9 +158,11 @@ void ImGuiRenderer::render(ImDrawData* drawData) {
         if (list->VtxBuffer.Size == 0 || list->IdxBuffer.Size == 0) {
             continue;
         }
-        const render::GeometryRange geometry = m_renderer.uploadGeometry(
-            {reinterpret_cast<const render::Vertex2D*>(list->VtxBuffer.Data), static_cast<std::size_t>(list->VtxBuffer.Size)},
-            {reinterpret_cast<const std::uint32_t*>(list->IdxBuffer.Data), static_cast<std::size_t>(list->IdxBuffer.Size)});
+        const render::GeometryRange geometry =
+            m_renderer.uploadGeometry({reinterpret_cast<const render::Vertex2D*>(list->VtxBuffer.Data),
+                                       static_cast<std::size_t>(list->VtxBuffer.Size)},
+                                      {reinterpret_cast<const std::uint32_t*>(list->IdxBuffer.Data),
+                                       static_cast<std::size_t>(list->IdxBuffer.Size)});
         if (!geometry.valid()) {
             continue;
         }

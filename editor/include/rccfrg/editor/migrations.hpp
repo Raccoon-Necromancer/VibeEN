@@ -29,9 +29,9 @@ inline constexpr std::string_view kLegacyEquipmentPath = "data/database/equipmen
 // Слот снаряжения из system.json с видом, который ему предлагается.
 struct LegacySlot {
     std::string id;
-    std::string name;                       // как в данных ("str:…" или текст)
+    std::string name; // как в данных ("str:…" или текст)
     data::ItemKind kind = data::ItemKind::Armor;
-    int items = 0;                          // сколько вещей equipment.json в этом слоте
+    int items = 0; // сколько вещей equipment.json в этом слоте
 };
 // Слоты по порядку system.json. Вид — поле "kind", если оно уже есть, иначе догадка по ID и имени
 // слота (guessSlotKind).
@@ -42,12 +42,12 @@ struct LegacySlot {
 [[nodiscard]] data::ItemKind guessSlotKind(std::string_view id, std::string_view name);
 
 struct EquipmentSplit {
-    int weapons = 0;     // вещей перенесено в weapons.json
-    int armors = 0;      // в armors.json
+    int weapons = 0; // вещей перенесено в weapons.json
+    int armors = 0; // в armors.json
     int accessories = 0; // в accessories.json
-    int references = 0;  // ссылок "equipment" заменено (команды, условия, товары, добыча)
-    int markup = 0;      // вставок {equip:N} заменено
-    std::vector<std::string> files;   // изменённые файлы (в том числе новые и удалённый equipment.json)
+    int references = 0; // ссылок "equipment" заменено (команды, условия, товары, добыча)
+    int markup = 0; // вставок {equip:N} заменено
+    std::vector<std::string> files; // изменённые файлы (в том числе новые и удалённый equipment.json)
     std::vector<std::string> plugins; // плагины, которые упоминают equipment() — их автор правит сам
 };
 // Перевести снаряжение: виды слотов — slots (по ID; слот, которого нет в списке, — экипировка).

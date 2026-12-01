@@ -21,11 +21,16 @@ namespace {
 constexpr int kMaxGameId = 9999; // переключатели и переменные — как в данных
 
 constexpr PluginValueTypeInfo kValueTypes[] = {
-    {PluginValueType::Int, "int", 2},        {PluginValueType::Number, "number", 2},
-    {PluginValueType::Bool, "bool", 2},      {PluginValueType::Text, "text", 2},
-    {PluginValueType::StringKey, "string-key", 2}, {PluginValueType::Choice, "choice", 2},
-    {PluginValueType::Switch, "switch", 2},  {PluginValueType::Variable, "variable", 2},
-    {PluginValueType::Record, "record", 2},  {PluginValueType::File, "file", 2},
+    {PluginValueType::Int, "int", 2},
+    {PluginValueType::Number, "number", 2},
+    {PluginValueType::Bool, "bool", 2},
+    {PluginValueType::Text, "text", 2},
+    {PluginValueType::StringKey, "string-key", 2},
+    {PluginValueType::Choice, "choice", 2},
+    {PluginValueType::Switch, "switch", 2},
+    {PluginValueType::Variable, "variable", 2},
+    {PluginValueType::Record, "record", 2},
+    {PluginValueType::File, "file", 2},
     {PluginValueType::Color, "color", 2},
 };
 
@@ -105,8 +110,8 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
         fail(typePath, "неизвестный тип \"" + typeKey + "\" (есть " + known + ")");
     }
     if (type->since > api) {
-        fail(typePath, "тип \"" + typeKey + "\" появился в API " + std::to_string(type->since) + ", а у плагина \"api\": " +
-                           std::to_string(api));
+        fail(typePath, "тип \"" + typeKey + "\" появился в API " + std::to_string(type->since) +
+                           ", а у плагина \"api\": " + std::to_string(api));
     }
     field.type = type->type;
     field.label = stringField(object, "label", path, {});
@@ -273,8 +278,8 @@ std::optional<VersionRange> parseVersionRange(std::string_view text, std::string
         VersionRange::Term term;
         term.op = VersionRange::Op::Eq;
         constexpr std::pair<std::string_view, VersionRange::Op> kOps[] = {
-            {">=", VersionRange::Op::Ge}, {"<=", VersionRange::Op::Le}, {">", VersionRange::Op::Gt},
-            {"<", VersionRange::Op::Lt},  {"=", VersionRange::Op::Eq},  {"^", VersionRange::Op::Caret},
+            {">=", VersionRange::Op::Ge},  {"<=", VersionRange::Op::Le}, {">", VersionRange::Op::Gt},
+            {"<", VersionRange::Op::Lt},   {"=", VersionRange::Op::Eq},  {"^", VersionRange::Op::Caret},
             {"~", VersionRange::Op::Tilde}};
         for (const auto& [prefix, op] : kOps) {
             if (token.starts_with(prefix)) {
@@ -479,7 +484,8 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                     dependency.id = asNonEmptyString(field(entry, "id", path), child(path, "id"));
                     if (const Json* version = optionalField(entry, "version")) {
                         std::string error;
-                        std::optional<VersionRange> range = parseVersionRange(asString(*version, child(path, "version")), error);
+                        std::optional<VersionRange> range =
+                            parseVersionRange(asString(*version, child(path, "version")), error);
                         if (!range) {
                             fail(child(path, "version"), error);
                         }
@@ -635,7 +641,8 @@ std::string checkPluginValue(const PluginField& field, const JsonDocument& value
     case PluginValueType::Switch:
     case PluginValueType::Variable: {
         if (!value.is_number_integer() || value.get<long long>() < 1 || value.get<long long>() > kMaxGameId) {
-            return std::string(field.type == PluginValueType::Switch ? "ожидался ID переключателя" : "ожидался ID переменной") +
+            return std::string(field.type == PluginValueType::Switch ? "ожидался ID переключателя"
+                                                                     : "ожидался ID переменной") +
                    " от 1 до " + std::to_string(kMaxGameId);
         }
         return {};
@@ -689,7 +696,8 @@ std::string checkPluginArgs(const PluginCommandDef& command, const JsonDocument&
     return {};
 }
 
-JsonDocument resolvePluginParams(const PluginDef& plugin, const JsonDocument& values, std::vector<std::string>* errors) {
+JsonDocument resolvePluginParams(const PluginDef& plugin, const JsonDocument& values,
+                                 std::vector<std::string>* errors) {
     JsonDocument result = JsonDocument::object();
     const bool object = values.is_object();
     if (!object && !values.is_null() && errors != nullptr) {
@@ -742,8 +750,7 @@ PluginListProblem pluginListProblem(std::span<const ProjectPlugin> list, std::si
     const ProjectPlugin& entry = list[index];
     const PluginDef* plugin = manifests(entry.id);
     if (plugin == nullptr) {
-        return {PluginProblem::NoManifest,
-                "нет манифеста plugins/" + entry.id + "/plugin.json (или в нём ошибка)"};
+        return {PluginProblem::NoManifest, "нет манифеста plugins/" + entry.id + "/plugin.json (или в нём ошибка)"};
     }
     if (!entry.enabled) {
         return {};

@@ -27,7 +27,8 @@ using JsonPointer = JsonDocument::json_pointer;
 
 // Задать поле объекта. Нового поля ещё нет — оно встаёт по порядку order (известные ключи формата),
 // а не в конец: файлы остаются привычного вида. Ключа нет в order — в конец.
-void setOrdered(JsonDocument& object, std::string_view key, JsonDocument value, std::span<const std::string_view> order);
+void setOrdered(JsonDocument& object, std::string_view key, JsonDocument value,
+                std::span<const std::string_view> order);
 
 // Значение по указателю или nullptr (указатель не разрешается).
 [[nodiscard]] const JsonDocument* resolve(const JsonDocument& root, const JsonPointer& pointer);

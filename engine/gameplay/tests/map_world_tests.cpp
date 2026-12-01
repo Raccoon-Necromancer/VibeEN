@@ -204,10 +204,14 @@ TEST_CASE("Анимация: ходьба во время шага, ожидан
 
 TEST_CASE("Порядок отрисовки: по приоритету, затем по Y") {
     Fixture f; // герой в (1,2)
-    const scene::Entity front = f.world.spawnCharacter({4, 3, Direction::Down, &f.sheet, data::EventPriority::Same, false, 5});
-    const scene::Entity back = f.world.spawnCharacter({4, 0, Direction::Down, &f.sheet, data::EventPriority::Same, false, 6});
-    const scene::Entity rug = f.world.spawnCharacter({0, 3, Direction::Down, &f.sheet, data::EventPriority::Below, false, 7});
-    const scene::Entity bird = f.world.spawnCharacter({0, 0, Direction::Down, &f.sheet, data::EventPriority::Above, false, 8});
+    const scene::Entity front =
+        f.world.spawnCharacter({4, 3, Direction::Down, &f.sheet, data::EventPriority::Same, false, 5});
+    const scene::Entity back =
+        f.world.spawnCharacter({4, 0, Direction::Down, &f.sheet, data::EventPriority::Same, false, 6});
+    const scene::Entity rug =
+        f.world.spawnCharacter({0, 3, Direction::Down, &f.sheet, data::EventPriority::Below, false, 7});
+    const scene::Entity bird =
+        f.world.spawnCharacter({0, 0, Direction::Down, &f.sheet, data::EventPriority::Above, false, 8});
     const std::vector<scene::Entity> order = f.world.charactersInDrawOrder(0.0);
     CHECK(order == std::vector<scene::Entity>{rug, back, f.hero, front, bird});
 

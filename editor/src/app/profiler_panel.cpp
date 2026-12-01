@@ -18,7 +18,8 @@ namespace rccfrg::editor {
 namespace {
 
 ImU32 phaseColor(std::uint32_t rgb, int alpha = 255) {
-    return IM_COL32(static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff), static_cast<int>(rgb & 0xff), alpha);
+    return IM_COL32(static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff), static_cast<int>(rgb & 0xff),
+                    alpha);
 }
 
 std::string ms(double value) {
@@ -64,8 +65,10 @@ void EditorApp::drawProfilerPanel() {
         return;
     }
     const core::ProfileSummary& last = history.seconds().back();
-    const std::string gpu = last.counters.gpuMs >= 0.0 ? trf("profiler.gpu", ms(last.counters.gpuMs)) : tr("profiler.noGpu");
-    ImGui::Text("%s", trf("profiler.summary", std::to_string(last.frames), ms(last.avgFrameMs), ms(last.maxFrameMs)).c_str());
+    const std::string gpu =
+        last.counters.gpuMs >= 0.0 ? trf("profiler.gpu", ms(last.counters.gpuMs)) : tr("profiler.noGpu");
+    ImGui::Text("%s",
+                trf("profiler.summary", std::to_string(last.frames), ms(last.avgFrameMs), ms(last.maxFrameMs)).c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("· %s%s", gpu.c_str(), paused ? tr("profiler.pausedMark") : "");
 
@@ -122,19 +125,24 @@ void EditorApp::drawProfilerPanel() {
         stack(second.otherMs, phaseColor(core::kProfileOtherColor));
         const float peak = yOf(std::min(top, second.maxFrameMs));
         draw.AddLine(ImVec2(left, peak), ImVec2(right, peak),
-                     second.maxFrameMs > 1000.0 / 30.0 ? IM_COL32(255, 90, 80, 255) : IM_COL32(255, 255, 255, 200), 2.0f);
+                     second.maxFrameMs > 1000.0 / 30.0 ? IM_COL32(255, 90, 80, 255) : IM_COL32(255, 255, 255, 200),
+                     2.0f);
         if (hovered && ImGui::GetIO().MousePos.x >= left - 1.0f && ImGui::GetIO().MousePos.x <= right + 1.0f) {
             hoveredIndex = static_cast<int>(i);
-            draw.AddRect(ImVec2(left - 1.0f, graph.y), ImVec2(right + 1.0f, graph.y + height), IM_COL32(255, 255, 255, 120));
+            draw.AddRect(ImVec2(left - 1.0f, graph.y), ImVec2(right + 1.0f, graph.y + height),
+                         IM_COL32(255, 255, 255, 120));
         }
     }
     if (hoveredIndex >= 0) {
         const core::ProfileSummary& second = seconds[static_cast<std::size_t>(hoveredIndex)];
         ImGui::BeginTooltip();
         ImGui::Text("%s", trf("profiler.secondAt", ms(second.time).substr(0, ms(second.time).find('.'))).c_str());
-        ImGui::Text("%s", trf("profiler.summary", std::to_string(second.frames), ms(second.avgFrameMs), ms(second.maxFrameMs)).c_str());
+        ImGui::Text("%s",
+                    trf("profiler.summary", std::to_string(second.frames), ms(second.avgFrameMs), ms(second.maxFrameMs))
+                        .c_str());
         for (std::size_t phase = 0; phase < core::kProfilePhaseCount; ++phase) {
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(phaseColor(core::profilePhaseColor(static_cast<core::ProfilePhase>(phase)))),
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(
+                                   phaseColor(core::profilePhaseColor(static_cast<core::ProfilePhase>(phase)))),
                                "■");
             ImGui::SameLine();
             ImGui::Text("%s %s", std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))).c_str(),
@@ -148,10 +156,12 @@ void EditorApp::drawProfilerPanel() {
     // Подписи фаз (переносятся по ширине).
     for (std::size_t phase = 0; phase <= core::kProfilePhaseCount; ++phase) {
         const bool other = phase == core::kProfilePhaseCount;
-        const std::uint32_t rgb = other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(phase));
+        const std::uint32_t rgb =
+            other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(phase));
         if (phase > 0) {
-            const std::string next = other ? std::string(tr("profiler.other")) + " 00.00"
-                                           : std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))) + " 00.00";
+            const std::string next =
+                other ? std::string(tr("profiler.other")) + " 00.00"
+                      : std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))) + " 00.00";
             if (ImGui::GetItemRectMax().x + ImGui::CalcTextSize(next.c_str()).x + ImGui::GetFontSize() * 2.0f <
                 ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x) {
                 ImGui::SameLine();
@@ -160,20 +170,20 @@ void EditorApp::drawProfilerPanel() {
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(phaseColor(rgb)), "■");
         ImGui::SameLine(0.0f, 3.0f);
         const std::string label = other ? std::string(tr("profiler.other"))
-                                        : std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))) + " " +
-                                              ms(last.phaseMs[phase]);
+                                        : std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))) +
+                                              " " + ms(last.phaseMs[phase]);
         ImGui::TextUnformatted(other ? (label + " " + ms(last.otherMs)).c_str() : label.c_str());
     }
     ImGui::TextDisabled("%s", tr("profiler.msHint"));
 
     // --- счётчики последней секунды
     const core::FrameCounters& c = last.counters;
-    ImGui::TextUnformatted(trf("profiler.counters", std::to_string(c.drawCalls), std::to_string(c.vertices),
-                               std::to_string(c.textures))
-                               .c_str());
-    ImGui::TextUnformatted(trf("profiler.memory", megabytes(c.textureBytes), megabytes(c.bufferBytes),
-                               std::to_string(c.entities))
-                               .c_str());
+    ImGui::TextUnformatted(
+        trf("profiler.counters", std::to_string(c.drawCalls), std::to_string(c.vertices), std::to_string(c.textures))
+            .c_str());
+    ImGui::TextUnformatted(
+        trf("profiler.memory", megabytes(c.textureBytes), megabytes(c.bufferBytes), std::to_string(c.entities))
+            .c_str());
     if (columns) {
         ImGui::EndChild();
         ImGui::SameLine();
@@ -186,13 +196,15 @@ void EditorApp::drawProfilerPanel() {
     if (slowest.empty()) {
         ImGui::TextDisabled("%s", tr("profiler.noSlow"));
     }
-    if (!slowest.empty() && ImGui::BeginTable("slow", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY |
-                                         ImGuiTableFlags_SizingStretchProp)) {
+    if (!slowest.empty() && ImGui::BeginTable("slow", 5,
+                                              ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
+                                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn(tr("profiler.colWhat"), ImGuiTableColumnFlags_WidthStretch, 4.0f);
         ImGui::TableSetupColumn(tr("profiler.colTotal"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn(tr("profiler.colMax"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn(tr("profiler.colCalls"), ImGuiTableColumnFlags_WidthStretch, 0.8f);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(tr("profiler.open")).x + 16.0f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::CalcTextSize(tr("profiler.open")).x + 16.0f);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         for (std::size_t i = 0; i < slowest.size(); ++i) {
@@ -201,7 +213,8 @@ void EditorApp::drawProfilerPanel() {
             std::string what;
             switch (s.kind) {
             case core::ProfileSource::Kind::MapEvent:
-                what = trf("profiler.mapEvent", mapDisplayName(s.map), std::to_string(s.id), std::to_string(s.page + 1));
+                what =
+                    trf("profiler.mapEvent", mapDisplayName(s.map), std::to_string(s.id), std::to_string(s.page + 1));
                 break;
             case core::ProfileSource::Kind::CommonEvent: {
                 const auto it = m_project->game().commonEvents.find(s.id);

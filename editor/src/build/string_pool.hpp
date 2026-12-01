@@ -34,7 +34,7 @@ struct StringPool {
 // Разобрать блок пула строк в at. allowStyles — стили строк (разметка в строковых ресурсах) пропускаются;
 // иначе пул со стилями — ошибка (переписать его нельзя).
 [[nodiscard]] std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> bytes, std::size_t at,
-                                                       bool allowStyles, std::string& error);
+                                                        bool allowStyles, std::string& error);
 
 // Блок пула строк заново (без стилей, без флага «отсортирован»), в кодировке по flags.
 [[nodiscard]] std::vector<std::uint8_t> writeStringPool(const std::vector<std::string>& strings, std::uint32_t flags);

@@ -227,9 +227,8 @@ void EditorApp::drawMapEventHeader(const JsonDocument& event, int index) {
     ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
     std::string name;
     if (textField(tr("event.name"), stringOr(event, "name"), name)) {
-        editDocument(m_map.path, label, [&](JsonDocument& map) {
-            setOrdered(*resolve(map, pointer), "name", name, kEventKeyOrder);
-        });
+        editDocument(m_map.path, label,
+                     [&](JsonDocument& map) { setOrdered(*resolve(map, pointer), "name", name, kEventKeyOrder); });
     }
     ImGui::PopItemWidth();
     ImGui::SameLine();
@@ -286,7 +285,8 @@ void EditorApp::drawCommonEventHeader(const JsonDocument& event) {
         ImGui::SameLine();
         JsonDocument value = *sw;
         if (switchCombo("##switch", value)) {
-            editDocument(path, label, [&](JsonDocument& document) { setOrdered(document, "switch", value, kCommonKeyOrder); });
+            editDocument(path, label,
+                         [&](JsonDocument& document) { setOrdered(document, "switch", value, kCommonKeyOrder); });
         }
     }
     ImGui::PopItemWidth();
@@ -299,8 +299,9 @@ void EditorApp::drawPageTabs(const JsonDocument& event, const JsonPointer& event
     if (ImGui::BeginTabBar("pages", ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (std::size_t i = 0; i < pages; ++i) {
             const std::string name = std::to_string(i + 1) + "###page" + std::to_string(i);
-            const ImGuiTabItemFlags flags =
-                static_cast<int>(i) == m_event.page && m_selectPage ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+            const ImGuiTabItemFlags flags = static_cast<int>(i) == m_event.page && m_selectPage
+                                                ? ImGuiTabItemFlags_SetSelected
+                                                : ImGuiTabItemFlags_None;
             if (ImGui::BeginTabItem(name.c_str(), nullptr, flags)) {
                 if (m_event.page != static_cast<int>(i) && !m_selectPage) {
                     m_event.page = static_cast<int>(i);
@@ -464,7 +465,9 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
             JsonDocument value = JsonDocument::object();
             // По умолчанию — житель (если такой лист есть), иначе первый по алфавиту.
             const bool villager = std::find(m_sheetNames.begin(), m_sheetNames.end(), "villager") != m_sheetNames.end();
-            value["sheet"] = villager ? std::string("villager") : m_sheetNames.empty() ? std::string("hero") : m_sheetNames.front();
+            value["sheet"] = villager               ? std::string("villager")
+                             : m_sheetNames.empty() ? std::string("hero")
+                                                    : m_sheetNames.front();
             value["direction"] = "down";
             setGraphic(value);
         } else {
@@ -501,11 +504,13 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
             const anim::FrameRect frame = anim::characterFrame(character.def, dir, 0);
             const auto w = static_cast<float>(character.texture.width);
             const auto h = static_cast<float>(character.texture.height);
-            const float scale = std::max(1.0f, std::floor(64.0f / static_cast<float>(std::max(frame.width, frame.height)) + 0.5f));
-            ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(character.texture))),
-                         ImVec2(static_cast<float>(frame.width) * scale, static_cast<float>(frame.height) * scale),
-                         ImVec2(static_cast<float>(frame.x) / w, static_cast<float>(frame.y) / h),
-                         ImVec2(static_cast<float>(frame.x + frame.width) / w, static_cast<float>(frame.y + frame.height) / h));
+            const float scale =
+                std::max(1.0f, std::floor(64.0f / static_cast<float>(std::max(frame.width, frame.height)) + 0.5f));
+            ImGui::Image(
+                ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(character.texture))),
+                ImVec2(static_cast<float>(frame.width) * scale, static_cast<float>(frame.height) * scale),
+                ImVec2(static_cast<float>(frame.x) / w, static_cast<float>(frame.y) / h),
+                ImVec2(static_cast<float>(frame.x + frame.width) / w, static_cast<float>(frame.y + frame.height) / h));
         } else {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", loaded.error.c_str());
         }
@@ -574,7 +579,8 @@ void EditorApp::drawPageMovement(const JsonDocument& page, const JsonPointer& pa
         JsonDocument value = movement;
         setOrdered(value, "type", type, kMovementKeyOrder);
         if (type == "route" && !value.contains("route")) {
-            setOrdered(value, "route", JsonDocument::array({JsonDocument::object({{"move", "random"}})}), kMovementKeyOrder);
+            setOrdered(value, "route", JsonDocument::array({JsonDocument::object({{"move", "random"}})}),
+                       kMovementKeyOrder);
         } else if (type != "route") {
             value.erase("route");
             value.erase("repeat");

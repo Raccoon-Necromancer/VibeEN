@@ -62,8 +62,7 @@ const Json& requireArray(const Json& value, const std::string& path);
 [[nodiscard]] Direction directionField(const Json& object, std::string_view key, const std::string& path,
                                        Direction fallback);
 
-template <typename T, typename Body>
-[[nodiscard]] LoadResult<T> guard(std::string_view sourceName, Body body) {
+template <typename T, typename Body> [[nodiscard]] LoadResult<T> guard(std::string_view sourceName, Body body) {
     try {
         return LoadResult<T>::success(body());
     } catch (const DataError& error) {

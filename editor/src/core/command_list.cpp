@@ -208,8 +208,8 @@ void setChoiceOptions(JsonDocument& command, const std::vector<std::string>& opt
         list.push_back(option);
     }
     setOrdered(command, "options", std::move(list), kOrder);
-    JsonDocument branches = command.contains("branches") && command["branches"].is_array() ? command["branches"]
-                                                                                           : JsonDocument::array();
+    JsonDocument branches =
+        command.contains("branches") && command["branches"].is_array() ? command["branches"] : JsonDocument::array();
     while (branches.size() > options.size()) {
         branches.erase(branches.size() - 1);
     }

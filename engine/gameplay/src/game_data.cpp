@@ -20,8 +20,9 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
         return Result::failure(std::move(loaded.issues.front().message));
     }
     GameData& game = loaded.game;
-    RCCFRG_LOG_INFO("game", "База данных: персонажей %zu, классов %zu, предметов %zu, оружия %zu, экипировки %zu, "
-                            "аксессуаров %zu, наборов %zu",
+    RCCFRG_LOG_INFO("game",
+                    "База данных: персонажей %zu, классов %zu, предметов %zu, оружия %zu, экипировки %zu, "
+                    "аксессуаров %zu, наборов %zu",
                     game.database.actors.size(), game.database.classes.size(), game.database.items.size(),
                     game.database.weapons.size(), game.database.armors.size(), game.database.accessories.size(),
                     game.database.sets.size());

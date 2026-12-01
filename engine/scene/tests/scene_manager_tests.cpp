@@ -85,8 +85,7 @@ TEST_CASE("push и pop: нижняя сцена останавливается �
     scenes.pop();
     scenes.update();
     CHECK(scenes.depth() == 1);
-    CHECK(journal.events ==
-          std::vector<std::string>{"map.start", "map.stop", "menu.start", "menu.stop", "map.start"});
+    CHECK(journal.events == std::vector<std::string>{"map.start", "map.stop", "menu.start", "menu.stop", "map.start"});
 }
 
 TEST_CASE("обновляется только верхняя сцена") {

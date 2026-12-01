@@ -17,8 +17,7 @@ namespace rccfrg::editor {
 namespace {
 
 // Обход ссылок для документа и константного документа: Json — JsonDocument или const JsonDocument.
-template <typename Json>
-class Walker {
+template <typename Json> class Walker {
 public:
     using Visit = std::function<void(RefKind, Json&, const JsonPointer&)>;
 
@@ -93,8 +92,7 @@ private:
     }
 
     // Каждый элемент массива object[key] — объект: f(элемент, указатель).
-    template <typename F>
-    void eachObject(Json& object, const JsonPointer& at, std::string_view key, F&& f) {
+    template <typename F> void eachObject(Json& object, const JsonPointer& at, std::string_view key, F&& f) {
         if (!object.is_object()) {
             return;
         }
@@ -110,8 +108,7 @@ private:
         }
     }
 
-    template <typename F>
-    void child(Json& object, const JsonPointer& at, std::string_view key, F&& f) {
+    template <typename F> void child(Json& object, const JsonPointer& at, std::string_view key, F&& f) {
         if (!object.is_object()) {
             return;
         }
@@ -126,7 +123,8 @@ private:
     void map(Json& document) {
         eachObject(document, JsonPointer(), "events", [&](Json& event, const JsonPointer& eventAt) {
             eachObject(event, eventAt, "pages", [&](Json& page, const JsonPointer& pageAt) {
-                child(page, pageAt, "conditions", [&](Json& condition, const JsonPointer& at) { this->condition(condition, at); });
+                child(page, pageAt, "conditions",
+                      [&](Json& condition, const JsonPointer& at) { this->condition(condition, at); });
                 commandList(page, pageAt, "commands");
             });
         });
@@ -202,7 +200,8 @@ private:
             }
         }
         if (id == "if") {
-            child(command, at, "cond", [&](Json& condition, const JsonPointer& condAt) { this->condition(condition, condAt); });
+            child(command, at, "cond",
+                  [&](Json& condition, const JsonPointer& condAt) { this->condition(condition, condAt); });
         } else if (id == "shop") {
             eachObject(command, at, "goods", [&](Json& good, const JsonPointer& goodAt) { itemRefs(good, goodAt); });
         }
@@ -236,9 +235,8 @@ private:
     // --- база данных
 
     void traits(Json& record, const JsonPointer& at) {
-        eachObject(record, at, "traits", [&](Json& trait, const JsonPointer& traitAt) {
-            ref(RefKind::State, trait, traitAt, "state");
-        });
+        eachObject(record, at, "traits",
+                   [&](Json& trait, const JsonPointer& traitAt) { ref(RefKind::State, trait, traitAt, "state"); });
     }
 
     void effects(Json& record, const JsonPointer& at) {
@@ -345,8 +343,7 @@ bool sameRef(const JsonDocument& value, int id) {
 }
 
 // Все строки документа: f(строка, указатель).
-template <typename F>
-void eachString(const JsonDocument& value, const JsonPointer& at, F&& f) {
+template <typename F> void eachString(const JsonDocument& value, const JsonPointer& at, F&& f) {
     if (value.is_string()) {
         f(value.get<std::string>(), at);
     } else if (value.is_object()) {
@@ -638,8 +635,10 @@ std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key
 }
 
 bool engineTermKey(std::string_view key) {
-    constexpr std::string_view kSpaces[] = {"battle.", "menu.", "options.", "save.", "shop.", "term.", "title.", "param."};
-    return std::any_of(std::begin(kSpaces), std::end(kSpaces), [&](std::string_view space) { return key.starts_with(space); });
+    constexpr std::string_view kSpaces[] = {"battle.", "menu.", "options.", "save.",
+                                            "shop.",   "term.", "title.",   "param."};
+    return std::any_of(std::begin(kSpaces), std::end(kSpaces),
+                       [&](std::string_view space) { return key.starts_with(space); });
 }
 
 std::set<std::string, std::less<>> pluginStringKeys(EditorProject& project) {

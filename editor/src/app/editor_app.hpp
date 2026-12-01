@@ -22,11 +22,11 @@
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/formula_check.hpp>
-#include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/editor/project.hpp>
+#include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
@@ -53,21 +53,21 @@ struct ImDrawCmd;
 namespace rccfrg::editor {
 
 struct EditorOptions {
-    std::string project;     // файл *.rccfrg или папка с game.rccfrg; пусто — последний проект
-    std::string map;         // открыть карту
-    std::string newProject;  // создать проект из шаблона в этой папке и открыть его
+    std::string project; // файл *.rccfrg или папка с game.rccfrg; пусто — последний проект
+    std::string map; // открыть карту
+    std::string newProject; // создать проект из шаблона в этой папке и открыть его
     std::string settingsDir; // папка настроек; пусто — папка данных пользователя
-    std::string screenshot;  // снимок окна последнего кадра
-    int event = 0;           // открыть событие текущей карты в панели «Событие»
-    std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
-    std::string asset;       // открыть файл в панели «Ресурсы» (путь от корня проекта)
-    std::string profileLog;  // показать в панели «Профайлер» сводки из записанного лога плейтеста
-    std::string plugins;     // открыть панель «Плагины» ("*") и выбрать плагин (ID)
-    bool buildGame = false;  // открыть окно «Собрать игру…» (снимки проверок)
-    bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
-    bool migrate = false;    // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
-    long frames = 0;         // закрыться после N кадров
-    bool resave = false;     // открыть проект, записать все файлы JSON и закрыться
+    std::string screenshot; // снимок окна последнего кадра
+    int event = 0; // открыть событие текущей карты в панели «Событие»
+    std::string database; // открыть раздел БД "items" или запись "items:3" в панели «База данных»
+    std::string asset; // открыть файл в панели «Ресурсы» (путь от корня проекта)
+    std::string profileLog; // показать в панели «Профайлер» сводки из записанного лога плейтеста
+    std::string plugins; // открыть панель «Плагины» ("*") и выбрать плагин (ID)
+    bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
+    bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
+    bool migrate = false; // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
+    long frames = 0; // закрыться после N кадров
+    bool resave = false; // открыть проект, записать все файлы JSON и закрыться
 };
 
 enum class Tool { Pencil, Rectangle, Fill, Eyedropper, Select };
@@ -80,7 +80,7 @@ struct EventTarget {
     enum class Kind { None, Map, Common, Troop };
     Kind kind = Kind::None;
     std::string mapId; // для события карты
-    int id = 0;        // ID события карты, общего события или группы врагов (её боевые события, M6b)
+    int id = 0; // ID события карты, общего события или группы врагов (её боевые события, M6b)
     int page = 0;
 
     [[nodiscard]] bool empty() const noexcept { return kind == Kind::None; }
@@ -98,15 +98,15 @@ struct CommandSelection {
 struct CommandForm {
     bool open = false;
     bool insert = false;
-    std::string path;      // файл документа
+    std::string path; // файл документа
     JsonPointer list = JsonPointer(); // список команд
     std::size_t index = 0; // номер команды (при вставке — куда)
-    JsonDocument command;  // рабочая копия
+    JsonDocument command; // рабочая копия
     // Тексты полей с ключом "str:…": указатель поля в команде → текст для таблицы строк.
     std::map<std::string, std::string> texts;
     std::map<std::string, std::string> jsonTexts; // поля JSON: текст, пока его правят
-    int routeStep = -1;                           // выбранный шаг маршрута
-    std::string transferMap;                      // карта мини-карты переноса (кэш)
+    int routeStep = -1; // выбранный шаг маршрута
+    std::string transferMap; // карта мини-карты переноса (кэш)
 };
 
 // Записи базы данных в списках выбора.
@@ -140,7 +140,7 @@ struct RouteForm {
     bool open = false;
     std::string path;
     JsonPointer movement = JsonPointer(); // объект "movement" страницы
-    JsonDocument value;   // рабочая копия объекта
+    JsonDocument value; // рабочая копия объекта
     int step = -1;
 };
 
@@ -150,7 +150,7 @@ struct MapSession {
     std::string path;
     std::uint64_t revision = 0; // номер правки документа, по которому построено всё ниже
     std::uint64_t tilesetRevision = 0; // номер правки файла тайлсетов (новая проходимость — сразу)
-    std::uint64_t dataCheck = 0;       // проверка проекта, с данными которой разобрана карта (ссылки на БД)
+    std::uint64_t dataCheck = 0; // проверка проекта, с данными которой разобрана карта (ссылки на БД)
     std::optional<data::MapDef> def;
     std::string error; // карта не разбирается — текст ошибки
     data::TilesetDef tileset;
@@ -164,7 +164,7 @@ struct MapSession {
         int y = 0;
         std::string name;
         const gameplay::CharacterSheet* sheet = nullptr; // nullptr — без листа
-        int tile = -1;                                   // тайл вместо листа
+        int tile = -1; // тайл вместо листа
         data::Direction direction = data::Direction::Down;
     };
     std::vector<EventSprite> events;
@@ -240,8 +240,7 @@ private:
     [[nodiscard]] std::vector<int> layerCells() const;
     // Изменить клетки текущего слоя: op меняет копию и возвращает задетую область. Пишется в документ
     // и в графику; правка должна идти внутри транзакции m_stroke.
-    template <typename Op>
-    void paint(Op&& op);
+    template <typename Op> void paint(Op&& op);
     void beginStroke(const char* label);
     void endStroke();
     [[nodiscard]] TileBlock currentStamp() const;
@@ -274,8 +273,7 @@ private:
     bool eventTarget(std::string& path, JsonPointer& root);
     // Правка документа path одним шагом истории; change получает документ. Тексты "str:" меняются
     // через m_project->setText — файл строк добавляется в шаг сам.
-    template <typename Change>
-    bool editDocument(const std::string& path, const std::string& label, Change&& change);
+    template <typename Change> bool editDocument(const std::string& path, const std::string& label, Change&& change);
     // --- сборка игры (build_window.cpp, план M6d)
     void openBuildWindow();
     void drawBuildWindow();
@@ -284,7 +282,8 @@ private:
     [[nodiscard]] EditorSettings::BuildPrefs& buildPrefs();
     // --- плагины (plugins_panel.cpp, план M6c)
     void drawPluginsPanel();
-    void drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t index, const data::PluginListProblem& problem);
+    void drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t index,
+                           const data::PluginListProblem& problem);
     // Параметр или аргумент команды плагина: true — значение изменилось.
     bool drawPluginField(const data::PluginField& field, JsonDocument& value);
     void drawPluginCommandForm(const data::PluginDef& plugin, const data::PluginCommandDef& command);
@@ -295,7 +294,8 @@ private:
     // ошибка, текст — в error).
     const data::PluginDef* pluginManifest(const std::string& id, std::string* error = nullptr);
     // Команда события "plugin", описанная в манифесте плагина проекта; {nullptr, nullptr} — нет.
-    [[nodiscard]] std::pair<const data::PluginDef*, const data::PluginCommandDef*> pluginCommandOf(const JsonDocument& command);
+    [[nodiscard]] std::pair<const data::PluginDef*, const data::PluginCommandDef*>
+    pluginCommandOf(const JsonDocument& command);
     // --- фокус клавиатуры у кадра (key_focus.cpp, решение 8 плана M6c)
     // Сразу после InvisibleButton кадра: щелчок по нему даёт фокус, Esc, щелчок вне, ввод текста —
     // забирают. Пока фокус у кадра, стрелки, Tab и Esc принадлежат ему. true — фокус у кадра.
@@ -551,8 +551,7 @@ private:
     void deleteMap(const std::string& id);
     void selectMap(const std::string& id);
     // Правка документа текущей карты одним шагом истории.
-    template <typename Change>
-    bool editMap(const char* label, Change&& change);
+    template <typename Change> bool editMap(const char* label, Change&& change);
     // Поле ввода, правка которого применяется по окончании ввода (Enter, уход фокуса).
     bool textField(const char* label, const std::string& current, std::string& result);
     bool intField(const char* label, int current, int& result, int step = 1);
@@ -580,10 +579,10 @@ private:
         int focus = 0;
         bool toolsScanned = false;
         build::AndroidTools tools;
-        std::string password;    // пароль ключа подписи — только в памяти, не сохраняется
+        std::string password; // пароль ключа подписи — только в памяти, не сохраняется
         std::string keyPassword; // пароль самого ключа, если другой
-        std::string include;     // ввод строки «Всегда включать»
-        std::string outDir;      // папка последней сборки
+        std::string include; // ввод строки «Всегда включать»
+        std::string outDir; // папка последней сборки
         std::string message;
         bool scroll = false;
         CreateKeyDialog createKey;
@@ -647,12 +646,12 @@ private:
     std::string m_listPath;
     JsonPointer m_listRoot;
     CommandSelection m_commandSelection;
-    int m_commandCursor = -1;    // строка курсора (для клавиш)
+    int m_commandCursor = -1; // строка курсора (для клавиш)
     bool m_scrollToCursor = false;
     bool m_commandDragging = false;
     bool m_paletteOpen = false;
     std::string m_palettePath;
-    bool m_listBattle = false;    // список команд — боевые события группы (M6b)
+    bool m_listBattle = false; // список команд — боевые события группы (M6b)
     bool m_paletteBattle = false; // палитра открыта из боевых событий: без команд, которые бой пропускает
     std::string m_paletteSearch;
     bool m_paletteFocus = false;
@@ -664,7 +663,7 @@ private:
     std::vector<std::string> m_sheetNames; // листы персонажей проекта (assets/characters/*.meta.json)
     bool m_sheetsScanned = false;
     MiniMap m_miniMap;
-    std::size_t m_selectionAnchor = 0;     // команда, от которой Shift расширяет выделение
+    std::size_t m_selectionAnchor = 0; // команда, от которой Shift расширяет выделение
 
     // База данных
     bool m_showDatabase = true;
@@ -695,12 +694,12 @@ private:
     // Формы боя (M6a): «Проверка» формулы урона и положение боя для шансов действий врага.
     struct FormulaCheckState {
         bool userEnemy = false;
-        int userId = 0;    // 0 — первый из начальной партии
+        int userId = 0; // 0 — первый из начальной партии
         int userLevel = 0; // 0 — начальный уровень персонажа
         bool targetEnemy = true;
-        int targetId = 0;  // 0 — первый враг (или персонаж)
+        int targetId = 0; // 0 — первый враг (или персонаж)
         int targetLevel = 0;
-        std::map<std::string, int> userEdits;   // числа бойцов, поправленные руками: ключ формулы → значение
+        std::map<std::string, int> userEdits; // числа бойцов, поправленные руками: ключ формулы → значение
         std::map<std::string, int> targetEdits;
     } m_formulaCheck;
     std::unique_ptr<script::ExpressionEngine> m_formulaEngine;
@@ -732,9 +731,9 @@ private:
     } m_newPlugin;
     // Фокус клавиатуры у кадра (решение 8 плана M6c, key_focus.cpp).
     struct KeyFrameFocus {
-        ImGuiID id = 0;     // кадр с фокусом; 0 — ни у кого
+        ImGuiID id = 0; // кадр с фокусом; 0 — ни у кого
         int lastFrame = -1; // кадр ImGui, в котором он последний раз рисовался
-        int series = 0;     // номер серии нажатий: растёт при каждом получении фокуса
+        int series = 0; // номер серии нажатий: растёт при каждом получении фокуса
     } m_keyFocus;
     // Ключ серии для следующей правки (Transaction::setSeries): серия нажатий стрелок — один шаг истории.
     std::string m_historySeries;
@@ -748,35 +747,35 @@ private:
         int member = -1;
         float grabX = 0.0f; // мышь относительно точки привязки врага (лп кадра)
         float grabY = 0.0f;
-        double x = 0.0;     // место под мышью (доли поля)
+        double x = 0.0; // место под мышью (доли поля)
         double y = 0.0;
     } m_troopDrag;
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние
-        int frame = 0;     // выбранный кадр
-        int cell = 0;      // выбранная ячейка кадра
+        int frame = 0; // выбранный кадр
+        int cell = 0; // выбранная ячейка кадра
         bool playing = false;
         bool loop = false;
-        int step = 0;      // шагов проиграно
+        int step = 0; // шагов проиграно
         double clock = 0.0;
         bool targetEnemy = true;
-        int enemy = 0;     // враг-цель; 0 — первый враг БД
+        int enemy = 0; // враг-цель; 0 — первый враг БД
         bool dragging = false; // ячейку тянут мышью в предпросмотре
         int dragCell = -1;
         float grabX = 0.0f;
         float grabY = 0.0f;
-        int dragX = 0;     // сдвиг ячейки под мышью (пиксели листа)
+        int dragX = 0; // сдвиг ячейки под мышью (пиксели листа)
         int dragY = 0;
-        std::string json;  // рабочая копия, по которой разобрано def
+        std::string json; // рабочая копия, по которой разобрано def
         std::string parseError;
         std::optional<data::AnimationDef> def;
         anim::EffectPlayer player;
         anim::Flash targetFlash;
         anim::Flash screenFlash;
         anim::Shake shake;
-        int blink = 0;     // мигание врага от вспышки цели (как в бою)
-        int hitAge = -1;   // шагов после кадра удара (-1 — ещё не было)
+        int blink = 0; // мигание врага от вспышки цели (как в бою)
+        int hitAge = -1; // шагов после кадра удара (-1 — ещё не было)
     } m_animPreview;
     // Ресурсы
     struct AssetRequest {
@@ -798,45 +797,45 @@ private:
         std::string search;
         bool unusedOnly = false;
         bool thirdPartyOnly = false;
-        std::string selected;          // файл (путь от корня)
+        std::string selected; // файл (путь от корня)
         std::string folder = "assets"; // папка для импорта (последняя выбранная)
         std::vector<std::string> files;
         bool scanned = false;
         std::uint64_t refsCheck = ~std::uint64_t{0}; // проверка проекта, по которой собраны ссылки
         std::vector<gameplay::AssetRef> refs;
         std::set<std::string, std::less<>> unused;
-        std::string licenses;          // текст assets/LICENSES.md
+        std::string licenses; // текст assets/LICENSES.md
         bool licensesLoaded = false;
-        std::string licenseFor;        // файл, строку которого правят
+        std::string licenseFor; // файл, строку которого правят
         std::optional<LicenseEntry> licenseEdit;
-        float zoom = 0.0f;             // масштаб превью картинки; 0 — вписать
+        float zoom = 0.0f; // масштаб превью картинки; 0 — вписать
         std::map<std::string, ImFont*, std::less<>> fonts;
-        std::string fontRequest;       // шрифт для превью — загрузить до следующего кадра
+        std::string fontRequest; // шрифт для превью — загрузить до следующего кадра
         std::map<std::string, double, std::less<>> durations; // длина звука, с
         std::string textFor;
-        std::string text;              // превью текста или JSON
+        std::string text; // превью текста или JSON
         bool renameOpen = false;
         bool renameFocus = false;
         std::string renameFrom;
         std::string renameText;
         std::string renameError;
-        std::string message;           // итог последнего действия
+        std::string message; // итог последнего действия
         bool refreshResources = false; // перечитать изменённые текстуры перед следующим кадром
-        int sheetTab = 0;              // кадров, в которые выбрать вкладку «Метаданные листа»
+        int sheetTab = 0; // кадров, в которые выбрать вкладку «Метаданные листа»
     } m_assets;
     // Форма метаданных листа персонажа (решение 3 плана M6e).
     struct SheetFormState {
         std::string sheet;
-        std::string clip = "walk";     // выбранный клип (правка и предпросмотр)
+        std::string clip = "walk"; // выбранный клип (правка и предпросмотр)
         bool playing = true;
-        std::uint64_t lastTime = 0;    // шаг редактора, до которого проиграно
-        std::string json;              // рабочая копия, по которой разобрано def
+        std::uint64_t lastTime = 0; // шаг редактора, до которого проиграно
+        std::string json; // рабочая копия, по которой разобрано def
         std::optional<data::CharacterSheetDef> def;
         std::string error;
         anim::ClipPlayer player;
-        int columns = 4;               // «по столбцам и строкам»
+        int columns = 4; // «по столбцам и строкам»
         int rows = 4;
-        bool dragging = false;         // опору тянут мышью
+        bool dragging = false; // опору тянут мышью
         int dragX = 0;
         int dragY = 0;
     } m_sheetForm;
@@ -854,7 +853,7 @@ private:
         int from = 0;
         int to = -1;
         bool allLayers = false;
-        std::string result;            // «Заменено клеток: N»
+        std::string result; // «Заменено клеток: N»
         std::uint64_t resultRevision = 0; // правка карты, после которой показана надпись
     } m_replaceTile;
     std::set<int> m_strokeTiles;
@@ -891,7 +890,7 @@ private:
         bool open = false;
         int troop = 0;
         std::vector<std::pair<int, int>> party; // персонаж и уровень
-        int background = 0;                     // 0 — у группы (или система), 1 — карты, 2 — файл
+        int background = 0; // 0 — у группы (или система), 1 — карты, 2 — файл
         std::string file;
     } m_testBattle;
     // Перевод проекта в новый формат

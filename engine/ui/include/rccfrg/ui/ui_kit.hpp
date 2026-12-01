@@ -66,8 +66,8 @@ inline constexpr render::Color kAccent{1.0f, 0.84f, 0.37f, 1.0f};
 inline constexpr render::Color kMuted{0.79f, 0.76f, 0.71f, 1.0f};
 inline constexpr render::Color kDisabled{0.6f, 0.58f, 0.55f, 0.6f};
 inline constexpr render::Color kShadow{0.0f, 0.0f, 0.0f, 0.6f};
-inline constexpr render::Color kUp{0.55f, 0.92f, 0.55f, 1.0f};   // параметр растёт
-inline constexpr render::Color kDown{1.0f, 0.55f, 0.5f, 1.0f};   // параметр падает
+inline constexpr render::Color kUp{0.55f, 0.92f, 0.55f, 1.0f}; // параметр растёт
+inline constexpr render::Color kDown{1.0f, 0.55f, 0.5f, 1.0f}; // параметр падает
 inline constexpr render::Color kHpFrom{0.85f, 0.35f, 0.3f, 1.0f};
 inline constexpr render::Color kHpTo{1.0f, 0.7f, 0.35f, 1.0f};
 inline constexpr render::Color kMpFrom{0.3f, 0.5f, 0.95f, 1.0f};

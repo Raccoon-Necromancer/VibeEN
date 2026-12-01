@@ -40,8 +40,7 @@ struct DemoFiles {
     }
 
     // Документ файла демо, правка change и подмена.
-    template <typename Change>
-    void edit(const std::string& path, Change&& change) {
+    template <typename Change> void edit(const std::string& path, Change&& change) {
         const gameplay::ProjectFiles disk = gameplay::diskFiles(data::ProjectPaths::fromProjectFile(kProject));
         const std::optional<std::vector<std::uint8_t>> bytes = disk(path);
         REQUIRE(bytes);
@@ -81,9 +80,8 @@ TEST_CASE("проверка проекта: путь до поля из сооб
 
 TEST_CASE("проверка проекта: ошибка раздела БД — с путём, остальные разделы на месте") {
     DemoFiles files;
-    files.edit("data/database/items.json", [](data::JsonDocument& items) {
-        items["items"][1]["effects"][0]["type"] = "fly-away";
-    });
+    files.edit("data/database/items.json",
+               [](data::JsonDocument& items) { items["items"][1]["effects"][0]["type"] = "fly-away"; });
     const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
     INFO(describe(data.issues));
     REQUIRE(data.issues.size() >= 1);
@@ -132,7 +130,8 @@ TEST_CASE("проверка проекта: плагины — манифест,
         "name": "Награда", "pluginVersion": "1.0.0", "requires": [ { "id": "chatter", "version": ">=2" } ] })";
     files.overrides["plugins/reward/main.js"] = "";
     const auto setPlugins = [&](const char* json) {
-        files.edit("game.rccfrg", [json](data::JsonDocument& project) { project["plugins"] = data::JsonDocument::parse(json); });
+        files.edit("game.rccfrg",
+                   [json](data::JsonDocument& project) { project["plugins"] = data::JsonDocument::parse(json); });
     };
 
     SUBCASE("всё в порядке") {
@@ -168,8 +167,8 @@ TEST_CASE("проверка проекта: плагины — манифест,
     SUBCASE("команда плагина: аргумент и выключенный плагин — с местом команды") {
         setPlugins(R"(["chatter"])");
         files.edit("data/maps/meadow.json", [](data::JsonDocument& map) {
-            map["events"][0]["pages"][0]["commands"].push_back(
-                data::JsonDocument::parse(R"({ "cmd": "plugin", "id": "chatter.phrase", "args": { "topic": "moon" } })"));
+            map["events"][0]["pages"][0]["commands"].push_back(data::JsonDocument::parse(
+                R"({ "cmd": "plugin", "id": "chatter.phrase", "args": { "topic": "moon" } })"));
         });
         gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
         INFO(describe(data.issues));

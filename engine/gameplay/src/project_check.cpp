@@ -73,13 +73,11 @@ bool section(const ProjectFiles& files, Issues& issues, const std::string& path,
     return true;
 }
 
-template <typename T>
-const T* member(const GameData* previous, T GameData::*field) {
+template <typename T> const T* member(const GameData* previous, T GameData::*field) {
     return previous != nullptr ? &(previous->*field) : nullptr;
 }
 
-template <typename T>
-const T* dbMember(const GameData* previous, T data::Database::*field) {
+template <typename T> const T* dbMember(const GameData* previous, T data::Database::*field) {
     return previous != nullptr ? &(previous->database.*field) : nullptr;
 }
 
@@ -144,8 +142,7 @@ std::string checkPluginValueIn(const GameData& game, const ProjectFiles& files, 
     if (std::string error = data::checkPluginValue(field, value); !error.empty()) {
         return error;
     }
-    if (field.type == data::PluginValueType::Record &&
-        !recordExists(game, field.record, value.get<int>())) {
+    if (field.type == data::PluginValueType::Record && !recordExists(game, field.record, value.get<int>())) {
         return "записи " + std::to_string(value.get<int>()) + " нет в разделе «" +
                std::string(data::pluginRecordKey(field.record)) + "»";
     }
@@ -192,7 +189,8 @@ std::string pluginCommandProblem(const GameData& game, const ProjectFiles& files
     const std::string id = idIt->get<std::string>();
     const std::string owner = data::pluginOfCommand(id);
     const auto& list = game.project.plugins;
-    const auto entry = std::find_if(list.begin(), list.end(), [&](const data::ProjectPlugin& p) { return p.id == owner; });
+    const auto entry =
+        std::find_if(list.begin(), list.end(), [&](const data::ProjectPlugin& p) { return p.id == owner; });
     if (owner.empty() || entry == list.end()) {
         // Плагин манифеста версии 1 регистрирует команды с любыми ID: такую команду не проверить.
         const bool legacy = std::any_of(list.begin(), list.end(), [&](const data::ProjectPlugin& p) {
@@ -272,8 +270,8 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
     db.system.battle.params = data::defaultFormulaParams(); // system.json может не быть
     data::DatabaseSources sources;
     for (std::string* source : {&sources.actors, &sources.classes, &sources.items, &sources.weapons, &sources.armors,
-                                &sources.accessories, &sources.sets, &sources.system, &sources.skills,
-                                &sources.enemies, &sources.troops, &sources.states, &sources.animations}) {
+                                &sources.accessories, &sources.sets, &sources.system, &sources.skills, &sources.enemies,
+                                &sources.troops, &sources.states, &sources.animations}) {
         *source = "data/database/" + *source;
     }
     const auto withDatabase = [&db](auto parse) {
@@ -300,10 +298,11 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
                               dbMember(previous, &data::Database::sets), false);
     // Снаряжение до M5d — один файл: его разделили на три вида (решение 2 плана M5d).
     if (files("data/database/equipment.json")) {
-        issues.add("data/database/equipment.json",
-                   "data/database/equipment.json: снаряжение разделено на weapons.json, armors.json и accessories.json "
-                   "(свои ID у каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\"); "
-                   "редактор переводит проект сам: «Проект → Перевести снаряжение по видам…» или rccfrg-editor --migrate");
+        issues.add(
+            "data/database/equipment.json",
+            "data/database/equipment.json: снаряжение разделено на weapons.json, armors.json и accessories.json "
+            "(свои ID у каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\"); "
+            "редактор переводит проект сам: «Проект → Перевести снаряжение по видам…» или rccfrg-editor --migrate");
     }
     databaseParsed &= section(files, issues, sources.skills, data::parseSkills, db.skills,
                               dbMember(previous, &data::Database::skills), false);
@@ -330,7 +329,8 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
 
     const std::string commonIndex = "data/common-events/index.json";
     std::vector<int> commonIds;
-    section(files, issues, commonIndex, data::parseCommonEventIndex, commonIds, static_cast<const std::vector<int>*>(nullptr), false);
+    section(files, issues, commonIndex, data::parseCommonEventIndex, commonIds,
+            static_cast<const std::vector<int>*>(nullptr), false);
     for (const int id : commonIds) {
         const std::string path = "data/common-events/" + std::to_string(id) + ".json";
         const auto parse = [&db](std::span<const std::uint8_t> bytes, std::string_view source) {
@@ -438,7 +438,8 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
             if (!parsed) {
                 issues.add(path, std::move(parsed.error));
             } else {
-                issues.add(path, path + ": поле «id»: \"" + parsed.value->id + "\", а папка плагина — \"" + entry.id + "\"");
+                issues.add(path,
+                           path + ": поле «id»: \"" + parsed.value->id + "\", а папка плагина — \"" + entry.id + "\"");
             }
             continue;
         }
@@ -449,7 +450,8 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
             issues.add(path, path + ": поле «main»: файла plugins/" + entry.id + "/" + plugin->main + " нет");
             continue;
         }
-        if (const data::PluginListProblem problem = data::pluginListProblem(plugins, i, manifests, core::versionString());
+        if (const data::PluginListProblem problem =
+                data::pluginListProblem(plugins, i, manifests, core::versionString());
             problem.kind != data::PluginProblem::None) {
             issues.add(projectName, at + "плагин " + pluginName(game, entry.id) + ": " + problem.message);
             continue;

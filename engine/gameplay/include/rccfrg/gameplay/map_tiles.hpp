@@ -38,7 +38,7 @@ private:
     struct AnimatedCell {
         int x = 0;
         int y = 0;
-        int tile = 0;               // номер тайла или код набора автотайлов
+        int tile = 0; // номер тайла или код набора автотайлов
         std::uint8_t neighbors = 0; // соседи клетки набора (форма)
     };
     struct Layer {

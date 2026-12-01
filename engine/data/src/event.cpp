@@ -164,7 +164,8 @@ int itemId(ItemKind kind, const Json& value, const std::string& path, const Data
     if (database == nullptr) {
         return id;
     }
-    const bool exists = kind == ItemKind::Item ? database->item(id) != nullptr : database->equipmentDef(kind, id) != nullptr;
+    const bool exists =
+        kind == ItemKind::Item ? database->item(id) != nullptr : database->equipmentDef(kind, id) != nullptr;
     if (!exists) {
         constexpr const char* kWhat[] = {"предмета ", "оружия ", "экипировки ", "аксессуара "};
         fail(path, kWhat[static_cast<std::size_t>(kind)] + std::to_string(id) + " нет в data/database/" +
@@ -177,8 +178,9 @@ int itemId(ItemKind kind, const Json& value, const std::string& path, const Data
 // Старое поле "equipment" — ошибка с подсказкой (снаряжение разделено в M5d).
 ItemRef itemRefField(const Json& object, const std::string& path, const Database* database) {
     if (optionalField(object, "equipment") != nullptr) {
-        fail(child(path, "equipment"), "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
-                                       "\"armor\" или \"accessory\" (файлы weapons.json, armors.json, accessories.json)");
+        fail(child(path, "equipment"),
+             "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
+             "\"armor\" или \"accessory\" (файлы weapons.json, armors.json, accessories.json)");
     }
     std::optional<ItemRef> found;
     for (std::size_t k = 0; k < kItemKindCount; ++k) {
@@ -259,8 +261,7 @@ SwitchCondition parseSwitchCondition(const Json& value, const std::string& path,
 }
 
 // "item": 3 или { "id": 3, "count": 2, "includeEquipped": true }
-ItemCondition parseItemCondition(ItemKind kind, const Json& value, const std::string& path,
-                                 const Database* database) {
+ItemCondition parseItemCondition(ItemKind kind, const Json& value, const std::string& path, const Database* database) {
     ItemCondition condition;
     condition.kind = kind;
     if (value.is_object()) {
@@ -449,10 +450,14 @@ EventCommand parseComment(const Json& object, const std::string& path, [[maybe_u
 RouteDirection parseRouteDirection(const Json& value, const std::string& path) {
     const std::string name = asString(value, path);
     constexpr std::pair<std::string_view, RouteDirection> kNames[] = {
-        {"down", RouteDirection::Down},       {"left", RouteDirection::Left},
-        {"right", RouteDirection::Right},     {"up", RouteDirection::Up},
-        {"forward", RouteDirection::Forward}, {"random", RouteDirection::Random},
-        {"toward-player", RouteDirection::TowardPlayer}, {"away-from-player", RouteDirection::AwayFromPlayer},
+        {"down", RouteDirection::Down},
+        {"left", RouteDirection::Left},
+        {"right", RouteDirection::Right},
+        {"up", RouteDirection::Up},
+        {"forward", RouteDirection::Forward},
+        {"random", RouteDirection::Random},
+        {"toward-player", RouteDirection::TowardPlayer},
+        {"away-from-player", RouteDirection::AwayFromPlayer},
     };
     for (const auto& [key, direction] : kNames) {
         if (key == name) {
@@ -716,7 +721,8 @@ BattlerTarget battlerTarget(const Json& object, const std::string& path, const D
     const Json* actor = optionalField(object, "actor");
     const Json* enemy = optionalField(object, "enemy");
     if ((actor == nullptr) == (enemy == nullptr)) {
-        fail(path, "нужно одно из полей: \"actor\" (ID персонажа или \"party\") или \"enemy\" (номер врага с 0 или \"all\")");
+        fail(path,
+             "нужно одно из полей: \"actor\" (ID персонажа или \"party\") или \"enemy\" (номер врага с 0 или \"all\")");
     }
     BattlerTarget target;
     if (actor != nullptr) {
@@ -785,17 +791,38 @@ struct CommandEntry {
 };
 
 constexpr CommandEntry kCommands[] = {
-    {"text", parseText},          {"choice", parseChoice},           {"if", parseIf},
-    {"set-switch", parseSetSwitch}, {"set-var", parseSetVariable}, {"self-switch", parseSelfSwitch},
-    {"wait", parseWait},          {"comment", parseComment},        {"transfer", parseTransfer},
-    {"move-route", parseMoveRoute}, {"call-common", parseCallCommon}, {"loop", parseLoop},
-    {"break", parseBreak},        {"play-music", parsePlayMusic},   {"play-sound", parsePlaySound},
-    {"plugin", parsePlugin},      {"script", parseScript},           {"change-gold", parseChangeGold},
-    {"change-items", parseChangeItems}, {"change-party", parseChangeParty}, {"change-exp", parseChangeExp},
-    {"change-level", parseChangeLevel}, {"recover-all", parseRecoverAll}, {"shop", parseShop},
-    {"open-menu", parseOpenMenu},       {"menu-access", parseMenuAccess},  {"save-menu", parseSaveMenu},
-    {"save-access", parseSaveAccess},   {"battle", parseBattle},          {"change-hp", parseChangeHp},
-    {"change-state", parseChangeState}, {"enemy-escape", parseEnemyEscape},
+    {"text", parseText},
+    {"choice", parseChoice},
+    {"if", parseIf},
+    {"set-switch", parseSetSwitch},
+    {"set-var", parseSetVariable},
+    {"self-switch", parseSelfSwitch},
+    {"wait", parseWait},
+    {"comment", parseComment},
+    {"transfer", parseTransfer},
+    {"move-route", parseMoveRoute},
+    {"call-common", parseCallCommon},
+    {"loop", parseLoop},
+    {"break", parseBreak},
+    {"play-music", parsePlayMusic},
+    {"play-sound", parsePlaySound},
+    {"plugin", parsePlugin},
+    {"script", parseScript},
+    {"change-gold", parseChangeGold},
+    {"change-items", parseChangeItems},
+    {"change-party", parseChangeParty},
+    {"change-exp", parseChangeExp},
+    {"change-level", parseChangeLevel},
+    {"recover-all", parseRecoverAll},
+    {"shop", parseShop},
+    {"open-menu", parseOpenMenu},
+    {"menu-access", parseMenuAccess},
+    {"save-menu", parseSaveMenu},
+    {"save-access", parseSaveAccess},
+    {"battle", parseBattle},
+    {"change-hp", parseChangeHp},
+    {"change-state", parseChangeState},
+    {"enemy-escape", parseEnemyEscape},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

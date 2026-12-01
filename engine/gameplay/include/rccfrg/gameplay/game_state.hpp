@@ -34,9 +34,9 @@ struct ActorState {
     int hp = 0;
     int mp = 0;
     std::map<std::string, data::ItemRef, std::less<>> equipment; // слот → вещь (вид слота и ID; нет записи — пусто)
-    std::vector<StateInstance> states;  // по порядку наложения
-    std::vector<int> skills;            // изученные навыки (свои, класса по уровням, от эффектов)
-    data::ParamArray growth{};          // постоянный рост параметров (эффект "grow")
+    std::vector<StateInstance> states; // по порядку наложения
+    std::vector<int> skills; // изученные навыки (свои, класса по уровням, от эффектов)
+    data::ParamArray growth{}; // постоянный рост параметров (эффект "grow")
 
     [[nodiscard]] bool hasState(int stateId) const noexcept {
         for (const StateInstance& state : states) {
@@ -141,7 +141,6 @@ public:
     void setBattleCount(int count) noexcept { m_battleCount = count; }
 
 private:
-
     std::map<int, bool> m_switches;
     std::map<int, int> m_variables;
     std::set<SelfSwitchKey, std::less<>> m_selfSwitches; // включённые

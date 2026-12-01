@@ -31,8 +31,8 @@ struct AspectPreview {
     int height;
 };
 // Предпросмотр других пропорций экрана (ADR-0002): видимая область — как у плеера на таком экране.
-constexpr std::array<AspectPreview, 4> kAspects = {{{"16:9", 1920, 1080}, {"16:10", 1920, 1200},
-                                                    {"20:9", 2400, 1080}, {"4:3", 1600, 1200}}};
+constexpr std::array<AspectPreview, 4> kAspects = {
+    {{"16:9", 1920, 1080}, {"16:10", 1920, 1200}, {"20:9", 2400, 1080}, {"4:3", 1600, 1200}}};
 
 ImU32 regionColor(int region, int alpha) {
     float r = 0.0f;
@@ -191,8 +191,7 @@ std::vector<int> EditorApp::layerCells() const {
     return def.layers[static_cast<std::size_t>(m_layer)].tiles;
 }
 
-template <typename Op>
-void EditorApp::paint(Op&& op) {
+template <typename Op> void EditorApp::paint(Op&& op) {
     if (!m_map.def || !m_stroke.active()) {
         return;
     }
@@ -242,7 +241,8 @@ void EditorApp::pick(int x, int y) {
         return;
     }
     const std::vector<int> cells = layerCells();
-    const int value = cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(m_map.def->width) + static_cast<std::size_t>(x)];
+    const int value =
+        cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(m_map.def->width) + static_cast<std::size_t>(x)];
     if (m_layer == kRegionsLayer) {
         m_region = value;
         return;
@@ -371,7 +371,8 @@ void EditorApp::drawMapToolbar() {
     ImGui::SameLine();
     if (ImGui::Button("-")) {
         m_viewTouched = true;
-        const auto it = std::find_if(kZoomLevels.rbegin(), kZoomLevels.rend(), [&](float z) { return z < m_zoom - 1e-3f; });
+        const auto it =
+            std::find_if(kZoomLevels.rbegin(), kZoomLevels.rend(), [&](float z) { return z < m_zoom - 1e-3f; });
         if (it != kZoomLevels.rend()) {
             m_zoom = *it;
         }
@@ -381,7 +382,8 @@ void EditorApp::drawMapToolbar() {
     ImGui::SameLine();
     if (ImGui::Button("+")) {
         m_viewTouched = true;
-        const auto it = std::find_if(kZoomLevels.begin(), kZoomLevels.end(), [&](float z) { return z > m_zoom + 1e-3f; });
+        const auto it =
+            std::find_if(kZoomLevels.begin(), kZoomLevels.end(), [&](float z) { return z > m_zoom + 1e-3f; });
         if (it != kZoomLevels.end()) {
             m_zoom = *it;
         }
@@ -535,7 +537,8 @@ void EditorApp::drawMapCanvas() {
         }
     }
     if (m_selection) {
-        status += " · " + trf("map.status.selection", std::to_string(m_selection->width), std::to_string(m_selection->height));
+        status += " · " +
+                  trf("map.status.selection", std::to_string(m_selection->width), std::to_string(m_selection->height));
     }
     ImGui::TextDisabled("%s", status.c_str());
 
@@ -591,8 +594,10 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
     };
     const int firstX = std::max(0, static_cast<int>(std::floor(m_scroll.x / tile)));
     const int firstY = std::max(0, static_cast<int>(std::floor(m_scroll.y / tile)));
-    const int lastX = std::min(def.width - 1, static_cast<int>(std::floor((m_scroll.x + m_canvasSize.x / m_zoom) / tile)));
-    const int lastY = std::min(def.height - 1, static_cast<int>(std::floor((m_scroll.y + m_canvasSize.y / m_zoom) / tile)));
+    const int lastX =
+        std::min(def.width - 1, static_cast<int>(std::floor((m_scroll.x + m_canvasSize.x / m_zoom) / tile)));
+    const int lastY =
+        std::min(def.height - 1, static_cast<int>(std::floor((m_scroll.y + m_canvasSize.y / m_zoom) / tile)));
 
     if (m_showGrid && cell >= 6.0f) {
         const ImU32 color = IM_COL32(255, 255, 255, 36);
@@ -637,8 +642,10 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
                 const ImVec2 b = screen(x + 1, y + 1);
                 if (sides == physics::kAllSides) {
                     const float inset = cell * 0.3f;
-                    drawList.AddLine(ImVec2(a.x + inset, a.y + inset), ImVec2(b.x - inset, b.y - inset), red, thickness);
-                    drawList.AddLine(ImVec2(b.x - inset, a.y + inset), ImVec2(a.x + inset, b.y - inset), red, thickness);
+                    drawList.AddLine(ImVec2(a.x + inset, a.y + inset), ImVec2(b.x - inset, b.y - inset), red,
+                                     thickness);
+                    drawList.AddLine(ImVec2(b.x - inset, a.y + inset), ImVec2(a.x + inset, b.y - inset), red,
+                                     thickness);
                     continue;
                 }
                 const float t = thickness;
@@ -667,19 +674,22 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
             drawList.AddRectFilled(a, b, IM_COL32(90, 160, 255, eventLayer ? 110 : 70));
         }
         const bool selected = event.id == m_selectedEvent || (m_event.kind == EventTarget::Kind::Map &&
-                                                               m_event.mapId == m_map.id && m_event.id == event.id);
+                                                              m_event.mapId == m_map.id && m_event.id == event.id);
         drawList.AddRect(a, b, selected ? IM_COL32(255, 220, 80, 255) : IM_COL32(120, 190, 255, eventLayer ? 255 : 220),
                          2.0f, selected ? 3.0f : 1.5f);
         if (cell >= 22.0f) {
-            drawList.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(200, 230, 255, 255), std::to_string(event.id).c_str());
+            drawList.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(200, 230, 255, 255),
+                             std::to_string(event.id).c_str());
         }
-        if (m_draggingEvent && event.id == m_selectedEvent && m_hoverCell && def.contains(m_hoverCell->first, m_hoverCell->second)) {
+        if (m_draggingEvent && event.id == m_selectedEvent && m_hoverCell &&
+            def.contains(m_hoverCell->first, m_hoverCell->second)) {
             const auto [hx, hy] = *m_hoverCell;
             drawList.AddRect(screen(hx, hy), screen(hx + 1, hy + 1), IM_COL32(255, 220, 80, 200), 2.0f, 2.0f);
         }
     }
     if (const JsonDocument* project = m_project->document(m_project->projectFileName());
-        project != nullptr && project->contains("start") && (*project)["start"].value("map", std::string()) == m_map.id) {
+        project != nullptr && project->contains("start") &&
+        (*project)["start"].value("map", std::string()) == m_map.id) {
         const JsonDocument& start = (*project)["start"];
         const int x = start.value("x", 0);
         const int y = start.value("y", 0);
@@ -810,7 +820,8 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
 
     // Прокрутка: средняя кнопка или пробел + левая.
     const bool space = ImGui::IsKeyDown(ImGuiKey_Space) && !io.WantTextInput;
-    if (hovered && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (space && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
+    if (hovered &&
+        (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (space && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
         m_panning = true;
     }
     if (m_panning) {
@@ -828,10 +839,12 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
         m_viewTouched = true;
         const float before = m_zoom;
         if (io.MouseWheel > 0.0f) {
-            const auto it = std::find_if(kZoomLevels.begin(), kZoomLevels.end(), [&](float z) { return z > m_zoom + 1e-3f; });
+            const auto it =
+                std::find_if(kZoomLevels.begin(), kZoomLevels.end(), [&](float z) { return z > m_zoom + 1e-3f; });
             m_zoom = it != kZoomLevels.end() ? *it : m_zoom;
         } else {
-            const auto it = std::find_if(kZoomLevels.rbegin(), kZoomLevels.rend(), [&](float z) { return z < m_zoom - 1e-3f; });
+            const auto it =
+                std::find_if(kZoomLevels.rbegin(), kZoomLevels.rend(), [&](float z) { return z < m_zoom - 1e-3f; });
             m_zoom = it != kZoomLevels.rend() ? *it : m_zoom;
         }
         const float mouseX = io.MousePos.x - origin.x;
@@ -911,7 +924,8 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
             }
             m_lastCell = *cell;
         } else if (m_tool == Tool::Select && m_selecting) {
-            const CellRect area = CellRect::fromCorners(m_dragStart.first, m_dragStart.second, x, y).clipped(def.width, def.height);
+            const CellRect area =
+                CellRect::fromCorners(m_dragStart.first, m_dragStart.second, x, y).clipped(def.width, def.height);
             if (!area.empty()) {
                 m_selection = area;
             }
@@ -943,7 +957,8 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
                     return cleared.united(applyStamp(grid, block, from.x + dx, from.y + dy, false));
                 });
                 endStroke();
-                const CellRect moved = CellRect{from.x + dx, from.y + dy, from.width, from.height}.clipped(def.width, def.height);
+                const CellRect moved =
+                    CellRect{from.x + dx, from.y + dy, from.width, from.height}.clipped(def.width, def.height);
                 m_selection = moved.empty() ? std::nullopt : std::optional<CellRect>(moved);
             }
         }

@@ -134,7 +134,8 @@ private:
         const std::string commandId = id->get<std::string>();
         const std::string owner = data::pluginOfCommand(commandId);
         const auto& list = m_game.project.plugins;
-        const auto entry = std::find_if(list.begin(), list.end(), [&](const data::ProjectPlugin& p) { return p.id == owner; });
+        const auto entry =
+            std::find_if(list.begin(), list.end(), [&](const data::ProjectPlugin& p) { return p.id == owner; });
         const data::PluginDef* plugin = m_game.plugin(owner);
         if (entry == list.end() || !entry->enabled || plugin == nullptr) {
             return;
@@ -144,7 +145,8 @@ private:
             return;
         }
         const auto args = command.find("args");
-        pluginFiles(def->args, args != command.end() ? *args : data::JsonDocument::object(), file, childPath(path, "args"));
+        pluginFiles(def->args, args != command.end() ? *args : data::JsonDocument::object(), file,
+                    childPath(path, "args"));
     }
 
     const GameData& m_game;
@@ -245,7 +247,8 @@ bool validAssetPath(std::string_view path) noexcept {
     std::size_t start = 0;
     while (start <= path.size()) {
         const std::size_t slash = path.find('/', start);
-        const std::string_view part = path.substr(start, slash == std::string_view::npos ? std::string_view::npos : slash - start);
+        const std::string_view part =
+            path.substr(start, slash == std::string_view::npos ? std::string_view::npos : slash - start);
         if (part.empty() || part == "." || part == "..") {
             return false;
         }
@@ -257,7 +260,8 @@ bool validAssetPath(std::string_view path) noexcept {
     return true;
 }
 
-std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles& files, std::string_view projectFileName) {
+std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles& files,
+                                       std::string_view projectFileName) {
     std::vector<AssetRef> refs;
     Collector c(game, files, refs);
 
@@ -304,10 +308,14 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     c.add(battle.victoryMusic, AssetKind::Audio, system, "battle.victoryMusic");
     c.add(battle.defeatMusic, AssetKind::Audio, system, "battle.defeatMusic");
     const std::pair<const std::string*, const char*> battleSounds[] = {
-        {&battle.sounds.start, "start"},           {&battle.sounds.enemyDamage, "enemyDamage"},
-        {&battle.sounds.enemyCollapse, "enemyCollapse"}, {&battle.sounds.actorDamage, "actorDamage"},
-        {&battle.sounds.actorCollapse, "actorCollapse"}, {&battle.sounds.recovery, "recovery"},
-        {&battle.sounds.miss, "miss"},             {&battle.sounds.evade, "evade"},
+        {&battle.sounds.start, "start"},
+        {&battle.sounds.enemyDamage, "enemyDamage"},
+        {&battle.sounds.enemyCollapse, "enemyCollapse"},
+        {&battle.sounds.actorDamage, "actorDamage"},
+        {&battle.sounds.actorCollapse, "actorCollapse"},
+        {&battle.sounds.recovery, "recovery"},
+        {&battle.sounds.miss, "miss"},
+        {&battle.sounds.evade, "evade"},
         {&battle.sounds.escape, "escape"},
     };
     for (const auto& [value, key] : battleSounds) {
@@ -353,7 +361,8 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
         if (!document || !document->is_object()) {
             continue;
         }
-        for (const auto& [key, kind] : {std::pair{"music", AssetKind::Audio}, std::pair{"battleBackground", AssetKind::Image}}) {
+        for (const auto& [key, kind] :
+             {std::pair{"music", AssetKind::Audio}, std::pair{"battleBackground", AssetKind::Image}}) {
             const auto value = document->find(key);
             if (value != document->end() && value->is_string()) {
                 c.add(value->get<std::string>(), kind, path, key);
@@ -373,7 +382,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
 void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues) {
     DiskIndex disk(game.paths.root());
     std::set<std::pair<std::string, std::string>> reported; // файл данных — путь ресурса
-    std::set<std::pair<std::string, std::string>> fields;   // файл данных — поле с ошибкой
+    std::set<std::pair<std::string, std::string>> fields; // файл данных — поле с ошибкой
     for (const AssetRef& ref : refs) {
         if (reported.contains({ref.file, ref.path}) || (!ref.field.empty() && fields.contains({ref.file, ref.field}))) {
             continue;
@@ -419,7 +428,8 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
         ProjectIssue issue;
         issue.file = ref.file;
         issue.field = ref.field;
-        issue.message = ref.field.empty() ? ref.file + ": " + problem : ref.file + ": поле «" + ref.field + "»: " + problem;
+        issue.message =
+            ref.field.empty() ? ref.file + ": " + problem : ref.file + ": поле «" + ref.field + "»: " + problem;
         issues.push_back(std::move(issue));
     }
 }

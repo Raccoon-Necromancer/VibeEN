@@ -34,15 +34,15 @@ struct AnimationCell {
     int cell = 0;
     int x = 0;
     int y = 0;
-    int scale = 100;   // %
+    int scale = 100; // %
     int opacity = 255; // 0…255
 };
 
 enum class AnimationEventType : std::uint8_t {
-    Sound,       // "sound": file, volume (0…100), pitch (50…200, %)
+    Sound, // "sound": file, volume (0…100), pitch (50…200, %)
     FlashTarget, // "flash-target": цель заливается цветом color и гаснет за steps шагов
     FlashScreen, // "flash-screen": весь экран
-    Shake        // "shake": тряска экрана силой power (пиксели интерфейса) за steps шагов
+    Shake // "shake": тряска экрана силой power (пиксели интерфейса) за steps шагов
 };
 
 struct AnimationEvent {
@@ -58,7 +58,7 @@ struct AnimationEvent {
 
 enum class AnimationPosition : std::uint8_t {
     Target, // "target"
-    Screen  // "screen"
+    Screen // "screen"
 };
 
 struct AnimationDef {
@@ -86,6 +86,6 @@ struct AnimationDef {
 };
 
 [[nodiscard]] LoadResult<std::vector<AnimationDef>> parseAnimations(std::span<const std::uint8_t> bytes,
-                                                                   std::string_view sourceName);
+                                                                    std::string_view sourceName);
 
 } // namespace rccfrg::data

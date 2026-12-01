@@ -37,9 +37,9 @@ struct Vec2 {
 
 // Указатель: мышь или основной палец. Координаты — в физических пикселях окна.
 struct PointerState {
-    bool pressed = false;   // кнопка мыши или палец сейчас нажаты (или было короткое нажатие за этот шаг)
+    bool pressed = false; // кнопка мыши или палец сейчас нажаты (или было короткое нажатие за этот шаг)
     bool triggered = false; // нажатие началось в этом шаге
-    bool released = false;  // нажатие закончилось в этом шаге
+    bool released = false; // нажатие закончилось в этом шаге
     float x = 0.0f;
     float y = 0.0f;
     Device device = Device::Mouse;
@@ -49,7 +49,7 @@ struct PointerState {
 
 struct RepeatSettings {
     int firstDelaySteps = 24; // задержка перед автоповтором при удержании
-    int intervalSteps = 6;    // интервал автоповтора
+    int intervalSteps = 6; // интервал автоповтора
 };
 
 // Ввод с клавиатуры, мыши, касаний и геймпадов.

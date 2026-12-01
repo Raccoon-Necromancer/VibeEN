@@ -15,8 +15,8 @@ struct PathOptions {
 
 struct Path {
     std::vector<physics::Direction> steps; // от старта
-    physics::Cell end;                     // куда путь приводит
-    bool reachesGoal = false;              // в цель (или рядом с ней при stopNextToGoal)
+    physics::Cell end; // куда путь приводит
+    bool reachesGoal = false; // в цель (или рядом с ней при stopNextToGoal)
 };
 
 // Путь для тела body из клетки from в клетку goal по 4 направлениям (A*, манхэттенское расстояние).

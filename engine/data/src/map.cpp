@@ -102,8 +102,8 @@ int MapDef::tileAt(std::size_t layer, int x, int y) const noexcept {
     if (layer >= layers.size() || !contains(x, y)) {
         return kNoTile;
     }
-    return layers[layer].tiles[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
-                               static_cast<std::size_t>(x)];
+    return layers[layer]
+        .tiles[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)];
 }
 
 LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_view sourceName,
@@ -143,7 +143,8 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
             }
             map.regions.reserve(expected);
             for (std::size_t i = 0; i < regions->size(); ++i) {
-                map.regions.push_back(static_cast<std::uint8_t>(asIntInRange((*regions)[i], element("regions", i), 0, 255)));
+                map.regions.push_back(
+                    static_cast<std::uint8_t>(asIntInRange((*regions)[i], element("regions", i), 0, 255)));
             }
         }
         if (const Json* encounters = optionalField(document, "encounters")) {

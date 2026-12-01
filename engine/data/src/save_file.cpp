@@ -204,14 +204,15 @@ LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::str
 }
 
 std::string serializeSettings(const Settings& settings) {
-    Json document = {{"format", "rccfrg.settings"},
-                     {"version", 1},
-                     {"volume",
-                      {{"master", settings.masterVolume}, {"music", settings.musicVolume}, {"sound", settings.soundVolume}}},
-                     {"alwaysDash", settings.alwaysDash},
-                     {"showDebug", settings.showDebug},
-                     {"battleSpeed", settings.battleSpeed},
-                     {"autoBattle", settings.autoBattle}};
+    Json document = {
+        {"format", "rccfrg.settings"},
+        {"version", 1},
+        {"volume",
+         {{"master", settings.masterVolume}, {"music", settings.musicVolume}, {"sound", settings.soundVolume}}},
+        {"alwaysDash", settings.alwaysDash},
+        {"showDebug", settings.showDebug},
+        {"battleSpeed", settings.battleSpeed},
+        {"autoBattle", settings.autoBattle}};
     if (settings.uiScale > 0.0) {
         document["uiScale"] = std::round(settings.uiScale * 100.0) / 100.0;
     } else {

@@ -57,7 +57,8 @@ TEST_CASE("Ячейка эффекта: клетка листа, точка пр
     CHECK(moved.width == doctest::Approx(192.0f * 2.0f * 2.0f * 0.5f));
     CHECK(moved.x + moved.width / 2.0f == doctest::Approx(600.0f + 10.0f * 2.0f * 2.0f));
     // На бойце партии — середина верха ячейки, ×0,8.
-    const ui::EffectAnchor onParty = ui::battleEffectAnchor(ui::EffectAnchorKind::Party, {100.0f, 600.0f, 300.0f, 40.0f});
+    const ui::EffectAnchor onParty =
+        ui::battleEffectAnchor(ui::EffectAnchorKind::Party, {100.0f, 600.0f, 300.0f, 40.0f});
     CHECK(onParty.y == doctest::Approx(600.0f));
     CHECK(onParty.scale == doctest::Approx(0.8f));
 }

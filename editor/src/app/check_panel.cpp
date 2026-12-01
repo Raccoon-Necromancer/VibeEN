@@ -37,7 +37,8 @@ std::optional<std::pair<JsonPointer, std::size_t>> innermostCommand(const std::v
         if (kListKeys.contains(tokens[i]) && isNumber(tokens[i + 1])) {
             found = std::make_pair(pointerFromTokens(std::span(tokens).first(i + 1)),
                                    static_cast<std::size_t>(std::atoi(tokens[i + 1].c_str())));
-        } else if (tokens[i] == "branches" && i + 2 < tokens.size() && isNumber(tokens[i + 1]) && isNumber(tokens[i + 2])) {
+        } else if (tokens[i] == "branches" && i + 2 < tokens.size() && isNumber(tokens[i + 1]) &&
+                   isNumber(tokens[i + 2])) {
             found = std::make_pair(pointerFromTokens(std::span(tokens).first(i + 2)),
                                    static_cast<std::size_t>(std::atoi(tokens[i + 2].c_str())));
         }
@@ -125,7 +126,8 @@ std::string EditorApp::siteLabel(const std::string& file, const JsonPointer& poi
         std::string label = tr(sectionKey.c_str());
         if (desc.isList() && tokens.size() >= 2 && tokens[0] == desc.listKey && document != nullptr) {
             if (const JsonDocument* record = resolve(*document, pointerFromTokens(std::span(tokens).first(2)))) {
-                label += " · " + recordLabel(*record, [this](std::string_view value) { return m_project->text(value); });
+                label +=
+                    " · " + recordLabel(*record, [this](std::string_view value) { return m_project->text(value); });
             }
         }
         return label + command + " · " + enginePath(pointer);
@@ -177,8 +179,8 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
         return;
     }
     // Ошибка в странице боевого события группы — в панели «Событие» (решение 1 плана M6b).
-    if (sectionByPath(file) == DbSection::Troops && tokens.size() >= 4 && tokens[0] == "troops" && tokens[2] == "pages" &&
-        document != nullptr) {
+    if (sectionByPath(file) == DbSection::Troops && tokens.size() >= 4 && tokens[0] == "troops" &&
+        tokens[2] == "pages" && document != nullptr) {
         if (const JsonDocument* troop = resolve(*document, JsonPointer("/troops/" + tokens[1]))) {
             const int page = std::atoi(tokens[3].c_str());
             openTroopEvents(intOr(*troop, "id", 0), page);
@@ -244,8 +246,8 @@ void EditorApp::drawCheckPanel() {
         }
     }
     const std::vector<gameplay::ProjectIssue>& issues = m_project->issues();
-    const std::string title = issues.empty() ? std::string(tr("panel.check"))
-                                             : trf("panel.checkCount", std::to_string(issues.size()));
+    const std::string title =
+        issues.empty() ? std::string(tr("panel.check")) : trf("panel.checkCount", std::to_string(issues.size()));
     if (!ImGui::Begin((title + "###check").c_str(), &m_showCheck)) {
         ImGui::End();
         return;
@@ -314,7 +316,8 @@ void EditorApp::openJsonFile(const std::string& file) {
     if (const JsonDocument* document = m_project->document(file)) {
         m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(file));
         m_jsonFile.parsedOnOpen = true;
-    } else if (const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(m_project->paths().resolve(file))) {
+    } else if (const std::optional<std::vector<std::uint8_t>> bytes =
+                   core::readFile(m_project->paths().resolve(file))) {
         m_jsonFile.text.assign(bytes->begin(), bytes->end());
     }
     m_jsonFile.focus = true;
@@ -328,7 +331,8 @@ void EditorApp::drawJsonFileWindow() {
         ImGui::SetNextWindowFocus();
         m_jsonFile.focus = false;
     }
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 44.0f, ImGui::GetFontSize() * 30.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 44.0f, ImGui::GetFontSize() * 30.0f),
+                             ImGuiCond_FirstUseEver);
     const std::string title = trf("panel.jsonFile", m_jsonFile.path) + "###jsonFile";
     if (!ImGui::Begin(title.c_str(), &m_jsonFile.open)) {
         ImGui::End();
@@ -341,8 +345,10 @@ void EditorApp::drawJsonFileWindow() {
             ImGui::PopStyleColor();
         }
     }
-    const float height = std::max(ImGui::GetFontSize() * 8.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.5f);
-    if (ImGui::InputTextMultiline("##json", &m_jsonFile.text, ImVec2(-1.0f, height), ImGuiInputTextFlags_AllowTabInput)) {
+    const float height = std::max(ImGui::GetFontSize() * 8.0f,
+                                  ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.5f);
+    if (ImGui::InputTextMultiline("##json", &m_jsonFile.text, ImVec2(-1.0f, height),
+                                  ImGuiInputTextFlags_AllowTabInput)) {
         m_jsonFile.dirty = true;
     }
     std::string error;

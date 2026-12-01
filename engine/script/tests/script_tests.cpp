@@ -246,19 +246,21 @@ TEST_CASE("Плагин уровня 2: свой модуль rccfrg — пар�
             inventory.changeGold(5);
             return String(stored);
         });
-    )js", R"({ "bonus": 25 })"));
+    )js",
+                         R"({ "bonus": 25 })"));
     CHECK(f.run("alpha.params") == "25,false,true");
     CHECK(f.run("alpha.write") == "undefined");
-    CHECK(f.state.variable(1) == 25);   // state — объявлено
+    CHECK(f.state.variable(1) == 25); // state — объявлено
     CHECK(f.engine.saveData() == "{}"); // storage — нет разрешения: ошибка в логе, undefined
-    CHECK(f.state.gold() == 0);         // inventory — тоже
+    CHECK(f.state.gold() == 0); // inventory — тоже
 
     const data::PluginDef beta = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "beta",
         "permissions": ["storage"], "params": [ { "id": "bonus", "type": "int", "default": 3 } ] })");
     REQUIRE(f.loadPlugin(beta, R"js(
         import { commands, params, storage } from "rccfrg";
         commands.register("beta.params", () => { storage.set("seen", true); return String(params.bonus); });
-    )js", R"({ "bonus": "много" })")); // неверное значение — по умолчанию
+    )js",
+                         R"({ "bonus": "много" })")); // неверное значение — по умолчанию
     CHECK(f.run("beta.params") == "3");
     CHECK(f.run("alpha.params") == "25,false,true");
     CHECK(f.engine.saveData() == R"({"beta":{"seen":true}})");
@@ -319,7 +321,8 @@ TEST_CASE("inventory и party — правила партии на базе да
             return [poisoned, member.mp, member.states.includes(2)].join(",");
         });
         commands.register("rules.bad", () => inventory.change("cake", 1, 1));
-    )js", &def));
+    )js",
+                              &def));
     CHECK(engine.runCommand("rules.go", "{\"hero\": " + std::to_string(hero) + "}", {"meadow", 1}) == "true,0,true");
     CHECK(state.gold() == gold + 100);
     CHECK(state.itemCount(data::ItemKind::Item, 1) == 2);
@@ -383,7 +386,8 @@ TEST_CASE("Относительный импорт: ./ и ../ от папки м
     std::filesystem::create_directories(dir / "lib");
     std::filesystem::create_directories(dir / "sub");
     std::ofstream(dir / "lib" / "helper.js") << "export const twice = (x) => x * 2;\n";
-    std::ofstream(dir / "sub" / "util.js") << "import { twice } from \"../lib/helper.js\";\nexport const four = (x) => twice(twice(x));\n";
+    std::ofstream(dir / "sub" / "util.js")
+        << "import { twice } from \"../lib/helper.js\";\nexport const four = (x) => twice(twice(x));\n";
     Fixture f;
     const std::string main = (dir / "sub" / "main.js").generic_string();
     REQUIRE(f.engine.loadModule("rel", main, R"js(

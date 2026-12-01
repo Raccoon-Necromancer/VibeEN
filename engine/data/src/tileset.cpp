@@ -108,8 +108,8 @@ TilesetDef parseTileset(const Json& object, const std::string& path) {
                 fail(tilePath, "ключ должен быть номером тайла");
             }
             if (index >= tileset.tileCount()) {
-                fail(tilePath, "номер тайла больше, чем тайлов в тайлсете (" + std::to_string(tileset.tileCount()) +
-                                   ")");
+                fail(tilePath,
+                     "номер тайла больше, чем тайлов в тайлсете (" + std::to_string(tileset.tileCount()) + ")");
             }
             TileProps props = parseTileProps(value, tilePath);
             if (index + props.animation.frames > tileset.tileCount()) {

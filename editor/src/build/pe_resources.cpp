@@ -77,7 +77,8 @@ std::u16string utf16(std::string_view text) {
             n = 3;
         } else if ((c >> 3) == 0x1E && i + 3 < text.size()) {
             cp = ((c & 0x07u) << 18) | ((static_cast<unsigned char>(text[i + 1]) & 0x3Fu) << 12) |
-                 ((static_cast<unsigned char>(text[i + 2]) & 0x3Fu) << 6) | (static_cast<unsigned char>(text[i + 3]) & 0x3Fu);
+                 ((static_cast<unsigned char>(text[i + 2]) & 0x3Fu) << 6) |
+                 (static_cast<unsigned char>(text[i + 3]) & 0x3Fu);
             n = 4;
         }
         i += n;
@@ -148,7 +149,8 @@ struct Pe {
     [[nodiscard]] std::optional<std::size_t> offsetOf(std::uint32_t rva, std::uint32_t size) const {
         for (const Section& s : sections) {
             const std::uint32_t extent = std::max(s.virtualSize, s.rawSize);
-            if (rva >= s.virtualAddress && static_cast<std::uint64_t>(rva) + size <= static_cast<std::uint64_t>(s.virtualAddress) + extent) {
+            if (rva >= s.virtualAddress &&
+                static_cast<std::uint64_t>(rva) + size <= static_cast<std::uint64_t>(s.virtualAddress) + extent) {
                 if (static_cast<std::uint64_t>(rva - s.virtualAddress) + size > s.rawSize) {
                     return std::nullopt; // данные вне файла
                 }
@@ -190,8 +192,9 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     info.sizeOfHeaders = u32(b, info.optional + 60);
     info.directoryCount = u32(b, info.optional + (plus ? 108 : 92));
     info.dataDirectories = info.optional + (plus ? 112 : 96);
-    if (info.directoryCount <= kSecurityDirectory || info.dataDirectories + 8ull * info.directoryCount > info.optional + optionalSize ||
-        info.fileAlignment == 0 || info.sectionAlignment == 0) {
+    if (info.directoryCount <= kSecurityDirectory ||
+        info.dataDirectories + 8ull * info.directoryCount > info.optional + optionalSize || info.fileAlignment == 0 ||
+        info.sectionAlignment == 0) {
         error = "повреждён заголовок PE (каталоги данных)";
         return std::nullopt;
     }
@@ -252,9 +255,7 @@ public:
     TreeReader(std::span<const std::uint8_t> b, const Pe& pe, std::size_t root, std::uint32_t size)
         : m_b(b), m_pe(pe), m_root(root), m_size(size) {}
 
-    bool read(Types& types, std::string& error) {
-        return directory(0, 0, types, {}, {}, error);
-    }
+    bool read(Types& types, std::string& error) { return directory(0, 0, types, {}, {}, error); }
 
 private:
     bool inside(std::size_t offset, std::size_t length) const { return offset + length <= m_size; }
@@ -282,7 +283,8 @@ private:
         return true;
     }
 
-    bool directory(std::size_t at, int level, Types& types, const ResName& type, const ResName& name, std::string& error) {
+    bool directory(std::size_t at, int level, Types& types, const ResName& type, const ResName& name,
+                   std::string& error) {
         if (level > 2 || !inside(at, 16)) {
             error = "ресурсы повреждены (каталог)";
             return false;
@@ -300,7 +302,8 @@ private:
             }
             const std::uint32_t target = u32(m_b, entry + 4);
             if ((target & 0x80000000u) != 0) {
-                if (!directory(target & 0x7FFFFFFFu, level + 1, types, level == 0 ? key : type, level == 1 ? key : name, error)) {
+                if (!directory(target & 0x7FFFFFFFu, level + 1, types, level == 0 ? key : type, level == 1 ? key : name,
+                               error)) {
                     return false;
                 }
                 continue;
@@ -482,14 +485,14 @@ std::vector<std::uint8_t> makeVersionInfo(const VersionInfo& info) {
     std::vector<std::uint8_t> fixed;
     put32(fixed, 0xFEEF04BDu); // подпись
     put32(fixed, 0x00010000u); // версия структуры
-    put32(fixed, ms);          // FileVersion
+    put32(fixed, ms); // FileVersion
     put32(fixed, ls);
     put32(fixed, ms); // ProductVersion
     put32(fixed, ls);
     put32(fixed, 0x3F); // маска флагов
-    put32(fixed, 0);    // флаги
+    put32(fixed, 0); // флаги
     put32(fixed, 0x00040004u); // VOS_NT_WINDOWS32
-    put32(fixed, 1);           // VFT_APP
+    put32(fixed, 1); // VFT_APP
     put32(fixed, 0);
     put32(fixed, 0); // дата
     put32(fixed, 0);
@@ -620,8 +623,8 @@ std::uint32_t peChecksum(const std::vector<std::uint8_t>& b, std::size_t checksu
 
 } // namespace
 
-std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::uint8_t> exe, const ExeResourcesPatch& patch,
-                                                           std::string& error) {
+std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::uint8_t> exe,
+                                                           const ExeResourcesPatch& patch, std::string& error) {
     const std::optional<Pe> pe = parsePe(exe, error);
     if (!pe) {
         return std::nullopt;
@@ -635,8 +638,8 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
     // Язык новых ресурсов — как у прежнего значка (или версии), иначе английский (США).
     std::uint16_t language = kDefaultLanguage;
     for (const std::uint16_t type : {kRtGroupIcon, kRtVersion}) {
-        if (const auto it = types.find(idName(type)); it != types.end() && !it->second.empty() &&
-                                                      !it->second.begin()->second.empty()) {
+        if (const auto it = types.find(idName(type));
+            it != types.end() && !it->second.empty() && !it->second.begin()->second.empty()) {
             language = it->second.begin()->second.begin()->first;
             break;
         }
@@ -720,7 +723,8 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
         if (s.rawSize != 0) {
             firstRaw = std::min(firstRaw, s.rawPointer);
         }
-        imageEnd = std::max<std::uint64_t>(imageEnd, static_cast<std::uint64_t>(s.virtualAddress) + std::max(s.virtualSize, s.rawSize));
+        imageEnd = std::max<std::uint64_t>(imageEnd, static_cast<std::uint64_t>(s.virtualAddress) +
+                                                         std::max(s.virtualSize, s.rawSize));
     }
     if (newHeader + 40 > firstRaw) {
         error = "в заголовке программы нет места для нового раздела ресурсов";
@@ -741,7 +745,8 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
             std::copy(std::begin(renamed), std::end(renamed), out.begin() + static_cast<std::ptrdiff_t>(s.header));
         }
     }
-    std::fill(out.begin() + static_cast<std::ptrdiff_t>(newHeader), out.begin() + static_cast<std::ptrdiff_t>(newHeader + 40), 0);
+    std::fill(out.begin() + static_cast<std::ptrdiff_t>(newHeader),
+              out.begin() + static_cast<std::ptrdiff_t>(newHeader + 40), 0);
     const char name[8] = {'.', 'r', 's', 'r', 'c', 0, 0, 0};
     std::copy(std::begin(name), std::end(name), out.begin() + static_cast<std::ptrdiff_t>(newHeader));
     set32(out, newHeader + 8, static_cast<std::uint32_t>(resources.size()));
@@ -750,7 +755,8 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
     set32(out, newHeader + 20, rawPointer);
     set32(out, newHeader + 36, 0x40000040u); // инициализированные данные, чтение
     set16(out, pe->numberOfSections, static_cast<std::uint32_t>(pe->sections.size() + 1));
-    set32(out, pe->sizeOfImageOffset(), alignUp(static_cast<std::uint64_t>(rva) + resources.size(), pe->sectionAlignment));
+    set32(out, pe->sizeOfImageOffset(),
+          alignUp(static_cast<std::uint64_t>(rva) + resources.size(), pe->sectionAlignment));
     set32(out, pe->optional + 8, u32(out, pe->optional + 8) + rawSize); // SizeOfInitializedData
     set32(out, pe->directory(kResourceDirectory), rva);
     set32(out, pe->directory(kResourceDirectory) + 4, static_cast<std::uint32_t>(resources.size()));
@@ -785,8 +791,8 @@ std::optional<ExeResourcesInfo> readExeResources(std::span<const std::uint8_t> e
             }
         }
     }
-    if (const auto version = types->find(idName(kRtVersion)); version != types->end() && !version->second.empty() &&
-                                                            !version->second.begin()->second.empty()) {
+    if (const auto version = types->find(idName(kRtVersion));
+        version != types->end() && !version->second.empty() && !version->second.begin()->second.empty()) {
         const std::map<std::string, std::string> strings =
             readVersionStrings(version->second.begin()->second.begin()->second.bytes);
         const auto get = [&](const char* key) {

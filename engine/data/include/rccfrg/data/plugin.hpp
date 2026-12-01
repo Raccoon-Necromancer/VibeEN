@@ -106,7 +106,7 @@ enum class PluginValueType : std::uint8_t {
 struct PluginValueTypeInfo {
     PluginValueType type;
     std::string_view key; // как в манифесте: "int", "string-key"…
-    int since = 2;        // уровень API
+    int since = 2; // уровень API
 };
 [[nodiscard]] std::span<const PluginValueTypeInfo> pluginValueTypes();
 [[nodiscard]] std::string_view pluginValueTypeKey(PluginValueType type);
@@ -152,14 +152,14 @@ struct PluginChoice {
 struct PluginField {
     std::string id;
     PluginValueType type = PluginValueType::Int;
-    std::string label;       // подпись в форме; пусто — id
+    std::string label; // подпись в форме; пусто — id
     std::string description; // подсказка
     JsonDocument defaultValue;
     std::optional<double> min; // int, number
     std::optional<double> max;
-    std::vector<PluginChoice> values;          // choice
+    std::vector<PluginChoice> values; // choice
     PluginRecord record = PluginRecord::Actor; // record
-    std::string folder;                        // file: "assets/…"; пусто — любая папка проекта
+    std::string folder; // file: "assets/…"; пусто — любая папка проекта
 
     [[nodiscard]] const std::string& title() const noexcept { return label.empty() ? id : label; }
 };
@@ -186,8 +186,8 @@ struct PluginDef {
     std::string description;
     std::string version; // "pluginVersion"; пусто — не указана
     std::string author;
-    int api = 1;          // уровень API
-    VersionRange engine;  // any() — любая версия движка
+    int api = 1; // уровень API
+    VersionRange engine; // any() — любая версия движка
     std::vector<PluginDependency> dependencies;
     std::vector<std::string> permissions; // объявленные
     std::vector<PluginField> params;
@@ -228,12 +228,12 @@ struct PluginDef {
 // проекта и при загрузке в игре).
 enum class PluginProblem : std::uint8_t {
     None,
-    NoManifest,         // нет plugins/<id>/plugin.json или он не разбирается
-    Incompatible,       // уровень API или версия движка
-    MissingDependency,  // зависимости нет в списке
+    NoManifest, // нет plugins/<id>/plugin.json или он не разбирается
+    Incompatible, // уровень API или версия движка
+    MissingDependency, // зависимости нет в списке
     DisabledDependency, // зависимость выключена
-    DependencyVersion,  // не та версия зависимости
-    DependencyOrder,    // зависимость загружается позже — «Исправить порядок»
+    DependencyVersion, // не та версия зависимости
+    DependencyOrder, // зависимость загружается позже — «Исправить порядок»
 };
 struct PluginListProblem {
     PluginProblem kind = PluginProblem::None;

@@ -63,8 +63,8 @@ struct MapContext {
     MessageView* messageView = nullptr; // окно сообщений; без него сообщения пропускаются
     audio::AudioSystem* audio = nullptr;
     PluginHost* plugins = nullptr; // плагины JavaScript; nullptr — без плагинов
-    std::uint64_t frame = 0;       // логических шагов с начала игры (для событий плагинов)
-    ScreenFactory* screens = nullptr;           // nullptr — меню и магазина нет
+    std::uint64_t frame = 0; // логических шагов с начала игры (для событий плагинов)
+    ScreenFactory* screens = nullptr; // nullptr — меню и магазина нет
     const render::UiMetrics* uiMetrics = nullptr; // масштаб UI и вырез камеры (кнопки на экране)
     // Общие события, которые нужно выполнить на карте (эффект предмета из меню), по очереди.
     std::vector<int> reservedCommonEvents;
@@ -75,10 +75,10 @@ struct MapContext {
     // Автосохранение после перехода на другую карту (её первый start()); пусто — нет.
     std::function<void(const MapScene&)> autosave;
 
-    bool showDebug = false;   // рамка безопасной области и панель отладки
+    bool showDebug = false; // рамка безопасной области и панель отладки
     bool debugButton = false; // экранная кнопка «dbg» (отладочная сборка на телефоне, --debug-button)
-    bool menuButton = false;  // экранная кнопка меню «≡» (телефон, --menu-button)
-    std::string debugText;    // текст панели отладки (строки через '\n'), его собирает плеер
+    bool menuButton = false; // экранная кнопка меню «≡» (телефон, --menu-button)
+    std::string debugText; // текст панели отладки (строки через '\n'), его собирает плеер
 };
 
 // Экран карты: герой ходит по клеткам, камера следует за ним, события карты запускаются
@@ -215,7 +215,9 @@ private:
     bool openMenu() override;
     bool openSaveMenu() override;
     bool openBattle(const data::BattleCommand& command) override;
-    [[nodiscard]] std::optional<BattleOutcome> takeBattleOutcome() override { return std::exchange(m_battleOutcome, {}); }
+    [[nodiscard]] std::optional<BattleOutcome> takeBattleOutcome() override {
+        return std::exchange(m_battleOutcome, {});
+    }
     [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
     // Выполнить общее событие, зарезервированное меню (эффект предмета).
     void startReservedCommon();
@@ -291,8 +293,8 @@ private:
     std::optional<std::size_t> m_runningEvent; // событие карты в основном интерпретаторе
     std::optional<data::TransferCommand> m_pendingTransfer;
     bool m_transferring = false;
-    bool m_entered = false;    // start() уже был: следующий — возврат из меню или магазина
-    bool m_covered = false;    // сверху меню или магазин
+    bool m_entered = false; // start() уже был: следующий — возврат из меню или магазина
+    bool m_covered = false; // сверху меню или магазин
     bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu, battle)
     std::optional<BattleOutcome> m_battleOutcome; // исход последнего боя для интерпретатора
     bool m_autosaveOnEnter = false;
@@ -303,9 +305,9 @@ private:
     // Палец или кнопка мыши нажаты во время события: до отпускания указатель не ведёт героя.
     bool m_pointerBlocked = false;
     std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)
-    core::Random m_encounterRandom;   // шаги до встречи и выбор группы — повторяемо
-    int m_encounterCount = -1;        // шагов до случайной встречи (-1 — ещё не брошено)
-    int m_flash = 0;                  // вспышка экрана от урона «каждый ход» (шагов осталось)
+    core::Random m_encounterRandom; // шаги до встречи и выбор группы — повторяемо
+    int m_encounterCount = -1; // шагов до случайной встречи (-1 — ещё не брошено)
+    int m_flash = 0; // вспышка экрана от урона «каждый ход» (шагов осталось)
     static constexpr int kFlashSteps = 24;
     // Переход к бою: шаг перехода (-1 — нет), экран боя, который откроется после него, и музыка
     // карты до боя (продолжится с того же места).
@@ -313,7 +315,7 @@ private:
     int m_encounterStep = -1;
     std::optional<audio::MusicState> m_mapMusic;
     static constexpr int kEncounterFlashSteps = 18; // две вспышки
-    static constexpr int kEncounterSteps = 44;      // всего (около 0,7 с)
+    static constexpr int kEncounterSteps = 44; // всего (около 0,7 с)
 
     // Вид с последней отрисовки: нужен, чтобы перевести координаты указателя в мир.
     bool m_haveView = false;

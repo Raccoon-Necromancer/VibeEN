@@ -54,12 +54,15 @@ TEST_CASE("Expanded — как json.dumps(indent=2) в Python") {
 
 TEST_CASE("Compact — короткие объекты из значений в строку") {
     const std::string longText(110, 'a');
-    const JsonDocument document = parse(R"({"start": {"map": "m", "x": 1}, "list": ["a"], "clip": {"f": [0, 1], "e": {"0": "s"}},
-        "maps": [{"id": "a"}], "deep": {"a": {"b": {}}}, "long": {"k": ")" + longText + R"("}})");
+    const JsonDocument document =
+        parse(R"({"start": {"map": "m", "x": 1}, "list": ["a"], "clip": {"f": [0, 1], "e": {"0": "s"}},
+        "maps": [{"id": "a"}], "deep": {"a": {"b": {}}}, "long": {"k": ")" +
+              longText + R"("}})");
     CHECK(writeJson(document, JsonStyle::Compact) ==
           "{\n  \"start\": { \"map\": \"m\", \"x\": 1 },\n  \"list\": [\"a\"],\n"
           "  \"clip\": { \"f\": [0, 1], \"e\": { \"0\": \"s\" } },\n  \"maps\": [\n    { \"id\": \"a\" }\n  ],\n"
-          "  \"deep\": {\n    \"a\": { \"b\": {} }\n  },\n  \"long\": {\n    \"k\": \"" + longText + "\"\n  }\n}\n");
+          "  \"deep\": {\n    \"a\": { \"b\": {} }\n  },\n  \"long\": {\n    \"k\": \"" +
+              longText + "\"\n  }\n}\n");
 }
 
 TEST_CASE("карта — строка тайлов на строку файла, незнакомые поля не теряются") {

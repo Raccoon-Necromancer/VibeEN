@@ -18,7 +18,8 @@ namespace rccfrg::editor {
 
 namespace {
 
-constexpr std::string_view kEffectOrder[] = {"type", "value", "percent", "id", "state", "param", "turns", "chance", "skill"};
+constexpr std::string_view kEffectOrder[] = {"type",  "value", "percent", "id",   "state",
+                                             "param", "turns", "chance",  "skill"};
 constexpr std::string_view kTraitOrder[] = {"type", "param", "element", "state", "percent", "value"};
 constexpr std::string_view kLearningOrder[] = {"level", "skill"};
 constexpr std::string_view kSlotOrder[] = {"id", "name", "kind"};
@@ -26,7 +27,7 @@ constexpr const char* kSlotKinds[] = {"weapon", "armor", "accessory"};
 constexpr const char* kSetItemKinds[] = {"armor", "accessory"};
 constexpr std::string_view kFormulaOrder[] = {"key", "stat", "name"};
 constexpr std::string_view kCurveOrder[] = {"base", "growth"};
-constexpr const char* kEffectTypes[] = {"recover-hp", "recover-mp", "common-event", "add-state", "remove-state",
+constexpr const char* kEffectTypes[] = {"recover-hp", "recover-mp", "common-event", "add-state",  "remove-state",
                                         "buff",       "debuff",     "grow",         "learn-skill"};
 constexpr const char* kTraitTypes[] = {"param-rate", "element-rate", "attack-element", "state-rate", "state-resist",
                                        "hit",        "evasion",      "critical",       "initiative", "target-rate"};
@@ -113,8 +114,8 @@ void helpMarker(const char* text) {
 }
 
 // Целое поле объекта: применяется по окончании ввода (Enter, уход фокуса, кнопки ±).
-bool EditorApp::intInput(const char* label, JsonDocument& object, std::string_view key, int min, int max,
-                         int fallback, std::span<const std::string_view> order, int step) {
+bool EditorApp::intInput(const char* label, JsonDocument& object, std::string_view key, int min, int max, int fallback,
+                         std::span<const std::string_view> order, int step) {
     int value = 0;
     if (intField(label, intOr(object, key, fallback), value, step)) {
         setOrdered(object, key, std::clamp(value, min, max), order);
@@ -142,8 +143,9 @@ bool EditorApp::textAreaField(const char* label, const std::string& current, std
     if (!field.editing) {
         field.text = current;
     }
-    ImGui::InputTextMultiline(label, &field.text, ImVec2(ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 3.0f +
-                                                                                     ImGui::GetStyle().FramePadding.y * 2.0f));
+    ImGui::InputTextMultiline(
+        label, &field.text,
+        ImVec2(ImGui::CalcItemWidth(), ImGui::GetTextLineHeight() * 3.0f + ImGui::GetStyle().FramePadding.y * 2.0f));
     field.editing = ImGui::IsItemActive();
     if (ImGui::IsItemDeactivatedAfterEdit() && field.text != current) {
         result = field.text;
@@ -175,7 +177,8 @@ bool EditorApp::dbTextField(const char* label, JsonDocument& object, std::string
     return edited;
 }
 
-bool EditorApp::drawDbFields(std::span<const DbField> fields, std::span<const std::string_view> order, JsonDocument& object) {
+bool EditorApp::drawDbFields(std::span<const DbField> fields, std::span<const std::string_view> order,
+                             JsonDocument& object) {
     bool changed = false;
     for (const DbField& field : fields) {
         ImGui::PushID(field.key.data(), field.key.data() + field.key.size());
@@ -190,9 +193,9 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     const char* label = tr(labelKey.c_str());
     const std::string key(field.key);
     // Подсветка поля из ошибки (переход из панели «Проверка»).
-    const bool focused = !m_dbFocusField.empty() &&
-                         (m_dbFocusField.ends_with("." + key) || m_dbFocusField.find("." + key + "[") != std::string::npos ||
-                          m_dbFocusField.find("." + key + ".") != std::string::npos);
+    const bool focused = !m_dbFocusField.empty() && (m_dbFocusField.ends_with("." + key) ||
+                                                     m_dbFocusField.find("." + key + "[") != std::string::npos ||
+                                                     m_dbFocusField.find("." + key + ".") != std::string::npos);
     if (focused) {
         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(120, 50, 45, 255));
     }
@@ -251,7 +254,8 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     }
     case DbFieldKind::RefList:
     case DbFieldKind::Party:
-        changed = drawRefList(label, object, key, field.kind == DbFieldKind::Party ? DbSection::Actors : field.ref, order);
+        changed =
+            drawRefList(label, object, key, field.kind == DbFieldKind::Party ? DbSection::Actors : field.ref, order);
         break;
     case DbFieldKind::Icon: {
         int icon = intOr(object, key, -1);
@@ -548,8 +552,8 @@ bool EditorApp::drawExpCurve(JsonDocument& object, const std::string& key, std::
     // Сколько опыта всего к уровню (как ClassDef::expForLevel).
     data::ClassDef def;
     def.exp = {intOr(curve, "base", 30), numberOr(curve, "growth", 0.0)};
-    ImGui::TextDisabled("%s", trf("db.expTotals", std::to_string(def.expForLevel(2)), std::to_string(def.expForLevel(10)),
-                                  std::to_string(def.expForLevel(data::kMaxLevel)))
+    ImGui::TextDisabled("%s", trf("db.expTotals", std::to_string(def.expForLevel(2)),
+                                  std::to_string(def.expForLevel(10)), std::to_string(def.expForLevel(data::kMaxLevel)))
                                   .c_str());
     if (curve == before) {
         return false;
@@ -621,8 +625,9 @@ bool EditorApp::drawParamCurves(JsonDocument& object, const std::string& key, st
     const std::string name = "param." + param;
     const std::string overlay = std::string(tr(name.c_str())) + ": " + std::to_string(values.at(1)) + " → " +
                                 std::to_string(values.at(data::kMaxLevel));
-    ImGui::PlotLines("##plot", points.data(), static_cast<int>(points.size()), 0, overlay.c_str(), FLT_MAX, FLT_MAX,
-                     ImVec2(std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 36.0f), ImGui::GetFontSize() * 6.0f));
+    ImGui::PlotLines(
+        "##plot", points.data(), static_cast<int>(points.size()), 0, overlay.c_str(), FLT_MAX, FLT_MAX,
+        ImVec2(std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 36.0f), ImGui::GetFontSize() * 6.0f));
     if (params == before) {
         return false;
     }
@@ -630,7 +635,8 @@ bool EditorApp::drawParamCurves(JsonDocument& object, const std::string& key, st
     return true;
 }
 
-bool EditorApp::drawParamBonuses(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+bool EditorApp::drawParamBonuses(JsonDocument& object, const std::string& key,
+                                 std::span<const std::string_view> order) {
     JsonDocument params = object.value(key, JsonDocument::object());
     if (!params.is_object()) {
         params = JsonDocument::object();
@@ -804,8 +810,8 @@ bool EditorApp::drawTraits(JsonDocument& object, const std::string& key, std::sp
             } else if (type == "element-rate" || type == "attack-element") {
                 std::string element = "physical";
                 if (const JsonDocument* system = m_project->document(sectionPath(DbSection::System))) {
-                    if (const JsonDocument* elements = fieldOf(*system, "elements"); elements != nullptr &&
-                                                                                    elements->is_array() && !elements->empty()) {
+                    if (const JsonDocument* elements = fieldOf(*system, "elements");
+                        elements != nullptr && elements->is_array() && !elements->empty()) {
                         element = stringOr(elements->front(), "id", element);
                     }
                 }
@@ -914,7 +920,8 @@ bool EditorApp::drawLearnings(JsonDocument& object, const std::string& key, std:
     return true;
 }
 
-bool EditorApp::drawStartEquipment(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+bool EditorApp::drawStartEquipment(JsonDocument& object, const std::string& key,
+                                   std::span<const std::string_view> order) {
     JsonDocument equipment = object.value(key, JsonDocument::object());
     if (!equipment.is_object()) {
         equipment = JsonDocument::object();
@@ -939,7 +946,8 @@ bool EditorApp::drawStartEquipment(JsonDocument& object, const std::string& key,
             // Вещи слота — из раздела его вида (оружие, экипировка, аксессуары).
             const DbSection section = itemKindSection(slotKindOf(slotEntry));
             const JsonDocument* sectionDoc = m_project->document(sectionPath(section));
-            const JsonDocument* records = sectionDoc != nullptr ? fieldOf(*sectionDoc, sectionDesc(section).listKey) : nullptr;
+            const JsonDocument* records =
+                sectionDoc != nullptr ? fieldOf(*sectionDoc, sectionDesc(section).listKey) : nullptr;
             ImGui::PushID(slot.c_str());
             const int current = intOr(equipment, slot, 0);
             const std::string currentLabel = current > 0 ? dbRecordName(section, current) : tr("db.none");
@@ -954,7 +962,8 @@ bool EditorApp::drawStartEquipment(JsonDocument& object, const std::string& key,
                         }
                         const int id = intOr(record, "id", 0);
                         const bool fits = allowed(record);
-                        std::string text = recordLabel(record, [this](std::string_view value) { return m_project->text(value); });
+                        std::string text =
+                            recordLabel(record, [this](std::string_view value) { return m_project->text(value); });
                         if (!fits) {
                             text += " — " + std::string(tr("db.notForClass"));
                         }
@@ -1032,11 +1041,13 @@ bool EditorApp::drawIdNameList(JsonDocument& object, const std::string& key, std
         std::string id;
         for (int n = static_cast<int>(list.size()) + 1;; ++n) {
             id = (elements ? "element" : "slot") + std::to_string(n);
-            if (std::none_of(list.begin(), list.end(), [&](const JsonDocument& e) { return stringOr(e, "id") == id; })) {
+            if (std::none_of(list.begin(), list.end(),
+                             [&](const JsonDocument& e) { return stringOr(e, "id") == id; })) {
                 break;
             }
         }
-        JsonDocument entry = JsonDocument::object({{"id", id}, {"name", tr(elements ? "db.newElement" : "db.newSlot")}});
+        JsonDocument entry =
+            JsonDocument::object({{"id", id}, {"name", tr(elements ? "db.newElement" : "db.newSlot")}});
         if (!elements) {
             entry["kind"] = "armor";
         }
@@ -1121,12 +1132,14 @@ bool EditorApp::drawSetItems(JsonDocument& object, const std::string& key, std::
 // показывается таблица по умолчанию, первая правка записывает её в файл. Под таблицей — пример: формула
 // навыка «Атака» проекта с расшифровкой. Формулы при смене ключа не переписываются — сломанные
 // показывает «Проверка».
-bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key,
+                                  std::span<const std::string_view> order) {
     JsonDocument list = object.value(key, JsonDocument::array());
     if (!object.contains(key) || !list.is_array()) {
         list = JsonDocument::array();
         for (const data::FormulaParam& param : data::defaultFormulaParams()) {
-            JsonDocument entry = JsonDocument::object({{"key", param.key}, {"stat", std::string(data::formulaStatKey(param.stat))}});
+            JsonDocument entry =
+                JsonDocument::object({{"key", param.key}, {"stat", std::string(data::formulaStatKey(param.stat))}});
             if (!param.name.empty()) {
                 entry["name"] = param.name;
             }
@@ -1139,7 +1152,8 @@ bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key, 
         hintText(tr("db.formulaDefault"));
     }
     std::optional<std::size_t> remove;
-    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+    constexpr ImGuiTableFlags kFlags =
+        ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
     if (ImGui::BeginTable("formulaParams", 4, kFlags)) {
         ImGui::TableSetupColumn(tr("db.formulaName"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 10.0f);
         ImGui::TableSetupColumn(tr("db.formulaKey"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.0f);
@@ -1207,7 +1221,8 @@ bool EditorApp::drawFormulaParams(JsonDocument& object, const std::string& key, 
         for (const JsonDocument& entry : list) {
             const std::string name = stringOr(entry, "name");
             const std::string stat = stringOr(entry, "stat", "attack");
-            words.push_back({stringOr(entry, "key"), name.empty() ? std::string(tr(("stat." + stat).c_str())) : m_project->text(name)});
+            words.push_back({stringOr(entry, "key"),
+                             name.empty() ? std::string(tr(("stat." + stat).c_str())) : m_project->text(name)});
         }
         ImGui::TextUnformatted(trf("db.formulaExample", skillName).c_str());
         ImGui::Indent(ImGui::GetFontSize() * 0.5f);

@@ -85,9 +85,9 @@ std::unique_ptr<Font> Font::load(std::vector<std::uint8_t> bytes, std::string& e
         return nullptr;
     }
 
-    impl->blob = hb_blob_create(reinterpret_cast<const char*>(impl->bytes.data()),
-                                static_cast<unsigned int>(impl->bytes.size()), HB_MEMORY_MODE_READONLY, nullptr,
-                                nullptr);
+    impl->blob =
+        hb_blob_create(reinterpret_cast<const char*>(impl->bytes.data()), static_cast<unsigned int>(impl->bytes.size()),
+                       HB_MEMORY_MODE_READONLY, nullptr, nullptr);
     impl->hbFace = hb_face_create(impl->blob, 0);
     impl->hbFont = hb_font_create(impl->hbFace);
     impl->buffer = hb_buffer_create();

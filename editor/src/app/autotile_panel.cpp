@@ -132,16 +132,18 @@ void EditorApp::drawAutotilePalette() {
         drawList.AddText(ImVec2(textX, a.y + icon + 2.0f), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
         drawList.PopClipRect();
         if (autotile.id == selected) {
-            drawList.AddRect(ImVec2(iconPos.x - 2.0f, iconPos.y - 2.0f), ImVec2(iconPos.x + icon + 2.0f, iconPos.y + icon + 2.0f),
-                             IM_COL32(255, 230, 90, 255), 0.0f, 2.5f);
+            drawList.AddRect(ImVec2(iconPos.x - 2.0f, iconPos.y - 2.0f),
+                             ImVec2(iconPos.x + icon + 2.0f, iconPos.y + icon + 2.0f), IM_COL32(255, 230, 90, 255),
+                             0.0f, 2.5f);
         } else if (hovered) {
             drawList.AddRect(iconPos, ImVec2(iconPos.x + icon, iconPos.y + icon), IM_COL32(255, 255, 255, 160));
         }
         if (hovered) {
             const data::TileProps& props = tileset.props(data::autotileCode(autotile.id));
-            ImGui::SetTooltip("%s", trf("palette.autotileTooltip", cellValueLabel(tileset, data::autotileCode(autotile.id)),
-                                        tr(passageKey(props.passage)), std::to_string(props.terrainTag))
-                                        .c_str());
+            ImGui::SetTooltip("%s",
+                              trf("palette.autotileTooltip", cellValueLabel(tileset, data::autotileCode(autotile.id)),
+                                  tr(passageKey(props.passage)), std::to_string(props.terrainTag))
+                                  .c_str());
         }
         ImGui::PopID();
     }
@@ -164,11 +166,13 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
     }
 
     if (ImGui::Button(tr("autotile.new"))) {
-        m_dbAutotile = addAutotile(tileset, trf("autotile.newName", std::to_string(autotiles.size() + 1)), freeBlockTile(geometry));
+        m_dbAutotile = addAutotile(tileset, trf("autotile.newName", std::to_string(autotiles.size() + 1)),
+                                   freeBlockTile(geometry));
     }
     ImGui::SameLine();
-    const std::vector<AutotileUse> uses = m_dbAutotile != 0 ? autotileUses(*m_project, stringOr(tileset, "id"), m_dbAutotile)
-                                                            : std::vector<AutotileUse>{};
+    const std::vector<AutotileUse> uses = m_dbAutotile != 0
+                                              ? autotileUses(*m_project, stringOr(tileset, "id"), m_dbAutotile)
+                                              : std::vector<AutotileUse>{};
     ImGui::BeginDisabled(m_dbAutotile == 0 || !uses.empty());
     if (ImGui::Button(tr("autotile.delete"))) {
         removeAutotile(tileset, m_dbAutotile);
@@ -178,7 +182,8 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
     if (!uses.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         std::string maps;
         for (const AutotileUse& use : uses) {
-            maps += (maps.empty() ? "" : ", ") + trf("autotile.useOnMap", mapDisplayName(use.map), std::to_string(use.cells));
+            maps += (maps.empty() ? "" : ", ") +
+                    trf("autotile.useOnMap", mapDisplayName(use.map), std::to_string(use.cells));
         }
         ImGui::SetTooltip("%s", trf("autotile.used", maps).c_str());
     }
@@ -281,8 +286,9 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
         const auto blockRect = [&](int tile, int frames, ImU32 color, float thickness) {
             const ImVec2 a(origin.x + static_cast<float>(tile % geometry.columns) * cell,
                            origin.y + static_cast<float>(tile / geometry.columns) * cell);
-            drawList.AddRect(a, ImVec2(a.x + cell * static_cast<float>(data::kAutotileBlockColumns * frames),
-                                       a.y + cell * static_cast<float>(data::kAutotileBlockRows)),
+            drawList.AddRect(a,
+                             ImVec2(a.x + cell * static_cast<float>(data::kAutotileBlockColumns * frames),
+                                    a.y + cell * static_cast<float>(data::kAutotileBlockRows)),
                              color, 0.0f, thickness);
         };
         for (const data::AutotileDef& autotile : autotiles) {
@@ -305,7 +311,8 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
                 const bool fits = row + data::kAutotileBlockRows <= geometry.rows &&
                                   column + data::kAutotileBlockColumns * frames <= geometry.columns;
                 blockRect(tile, frames, fits ? IM_COL32(255, 255, 255, 200) : IM_COL32(255, 110, 100, 230), 1.5f);
-                ImGui::SetTooltip("%s", trf(fits ? "autotile.pickTooltip" : "autotile.pickTooBig", std::to_string(tile)).c_str());
+                ImGui::SetTooltip(
+                    "%s", trf(fits ? "autotile.pickTooltip" : "autotile.pickTooBig", std::to_string(tile)).c_str());
                 if (clicked) {
                     setAutotileTile(tileset, m_dbAutotile, tile);
                 }
@@ -329,14 +336,14 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
             const ImVec2 previewSize(previewCell * static_cast<float>(kPreviewWidth),
                                      previewCell * static_cast<float>(kPreviewHeight));
             ImGui::Dummy(previewSize);
-            drawList.AddRectFilled(at, ImVec2(at.x + previewSize.x, at.y + previewSize.y),
-                                   IM_COL32(40, 44, 40, 255));
+            drawList.AddRectFilled(at, ImVec2(at.x + previewSize.x, at.y + previewSize.y), IM_COL32(40, 44, 40, 255));
             // Подложка — тайл 0 тайлсета (обычно трава): набор лежит на ней, как на карте.
             for (int y = 0; y < kPreviewHeight; ++y) {
                 for (int x = 0; x < kPreviewWidth; ++x) {
-                    drawTile(drawList, texture, preview, 0,
-                             ImVec2(at.x + static_cast<float>(x) * previewCell, at.y + static_cast<float>(y) * previewCell),
-                             previewCell);
+                    drawTile(
+                        drawList, texture, preview, 0,
+                        ImVec2(at.x + static_cast<float>(x) * previewCell, at.y + static_cast<float>(y) * previewCell),
+                        previewCell);
                 }
             }
             drawCellGrid(drawList, texture, preview, cells, kPreviewWidth, kPreviewHeight, at, previewCell, m_time);
@@ -355,8 +362,10 @@ void EditorApp::openReplaceTile() {
     m_replaceTile.open = true;
     m_replaceTile.result.clear();
     const bool single = m_stamp.width == 1 && m_stamp.height == 1 && !m_stamp.cells.empty();
-    m_replaceTile.from = single && !data::isAutotileCode(m_stamp.cells[0]) && m_stamp.cells[0] >= 0 ? m_stamp.cells[0] : 0;
-    m_replaceTile.to = m_map.tileset.autotiles.empty() ? data::kNoTile : data::autotileCode(m_map.tileset.autotiles.front().id);
+    m_replaceTile.from =
+        single && !data::isAutotileCode(m_stamp.cells[0]) && m_stamp.cells[0] >= 0 ? m_stamp.cells[0] : 0;
+    m_replaceTile.to =
+        m_map.tileset.autotiles.empty() ? data::kNoTile : data::autotileCode(m_map.tileset.autotiles.front().id);
     m_replaceTile.allLayers = m_layer < 0;
     ImGui::SetWindowFocus("###replacetile");
 }
@@ -414,7 +423,8 @@ bool EditorApp::tileValuePicker(const char* id, int& value) {
         }
         ImGui::SeparatorText(tr("palette.modeTiles"));
         const ImVec2 origin = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("tiles", ImVec2(cell * static_cast<float>(tileset.columns), cell * static_cast<float>(tileset.rows)));
+        ImGui::InvisibleButton(
+            "tiles", ImVec2(cell * static_cast<float>(tileset.columns), cell * static_cast<float>(tileset.rows)));
         const bool hovered = ImGui::IsItemHovered();
         for (int tile = 0; tile < tileset.tileCount(); ++tile) {
             const ImVec2 at(origin.x + static_cast<float>(tile % tileset.columns) * cell,
@@ -497,7 +507,8 @@ void EditorApp::drawReplaceTileWindow() {
         int replaced = 0;
         const int from = m_replaceTile.from;
         const int to = m_replaceTile.to;
-        const std::string label = trf("history.replaceTile", cellValueLabel(m_map.tileset, from), cellValueLabel(m_map.tileset, to));
+        const std::string label =
+            trf("history.replaceTile", cellValueLabel(m_map.tileset, from), cellValueLabel(m_map.tileset, to));
         // Один шаг истории (как editMap в panels.cpp).
         Transaction edit(*m_project, label, {m_map.path});
         if (JsonDocument* map = m_project->edit(m_map.path)) {

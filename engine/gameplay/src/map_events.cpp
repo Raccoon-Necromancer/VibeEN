@@ -70,7 +70,8 @@ void MapScene::startEvent(std::size_t index, bool faceHero) {
     m_walk.reset();
     const data::MapEventDef& event = m_world->map().events[index];
     m_interpreter.start(page->commands, m_world->map().id, event.id);
-    m_interpreter.setProfileSource({core::ProfileSource::Kind::MapEvent, m_world->map().id, event.id, slot.page, {}, {}});
+    m_interpreter.setProfileSource(
+        {core::ProfileSource::Kind::MapEvent, m_world->map().id, event.id, slot.page, {}, {}});
     m_runningEvent = index;
 }
 
@@ -126,7 +127,8 @@ void MapScene::updateParallel() {
         }
         if (!runner.interpreter->running() && !runner.def->commands.empty()) {
             runner.interpreter->start(runner.def->commands, map.id, 0);
-            runner.interpreter->setProfileSource({core::ProfileSource::Kind::CommonEvent, {}, runner.def->id, -1, {}, {}});
+            runner.interpreter->setProfileSource(
+                {core::ProfileSource::Kind::CommonEvent, {}, runner.def->id, -1, {}, {}});
         }
         runner.interpreter->update();
     }
@@ -342,9 +344,8 @@ bool MapScene::openBattle(const data::BattleCommand& command) {
         return false;
     }
     m_battleOutcome.reset();
-    std::unique_ptr<scene::Scene> battle =
-        m_context.screens->createBattle(command, [this](BattleOutcome outcome) { m_battleOutcome = outcome; },
-                                        m_world->map().battleBackground);
+    std::unique_ptr<scene::Scene> battle = m_context.screens->createBattle(
+        command, [this](BattleOutcome outcome) { m_battleOutcome = outcome; }, m_world->map().battleBackground);
     if (!battle) {
         return false;
     }
@@ -455,8 +456,8 @@ bool MapScene::checkEncounter() {
     std::vector<const data::EncounterDef*> candidates;
     int total = 0;
     for (const data::EncounterDef& encounter : map.encounters) {
-        const bool here = encounter.regions.empty() ||
-                          std::find(encounter.regions.begin(), encounter.regions.end(), region) != encounter.regions.end();
+        const bool here = encounter.regions.empty() || std::find(encounter.regions.begin(), encounter.regions.end(),
+                                                                 region) != encounter.regions.end();
         if (here) {
             candidates.push_back(&encounter);
             total += encounter.weight;

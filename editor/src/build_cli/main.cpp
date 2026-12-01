@@ -118,7 +118,8 @@ int main(int argc, char** argv) {
     }
     if (showTools) {
         const build::AndroidTools tools = build::findAndroidTools(options.jdk, options.sdk);
-        print("JDK: " + (tools.java.empty() ? std::string("нет") : tools.java + " (Java " + std::to_string(tools.javaVersion) + ")"));
+        print("JDK: " + (tools.java.empty() ? std::string("нет")
+                                            : tools.java + " (Java " + std::to_string(tools.javaVersion) + ")"));
         print("keytool: " + (tools.keytool.empty() ? std::string("нет") : tools.keytool));
         print("Android SDK Build-Tools: " +
               (tools.apksignerJar.empty() ? std::string("нет") : tools.buildTools + " (" + tools.sdk + ")"));

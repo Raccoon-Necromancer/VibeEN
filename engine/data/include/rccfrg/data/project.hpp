@@ -47,7 +47,7 @@ struct ProjectPlugin {
 // Настройки сборки игры (решения 1 и 6 плана M6d).
 struct BuildSettings {
     std::string version = "1.0.0"; // версия игры: 1–3 числа через точку ("versionName" APK, VERSIONINFO .exe)
-    std::string author;            // автор — в «Свойствах» .exe
+    std::string author; // автор — в «Свойствах» .exe
     // ID программы: пакет Android и ID окна и ярлыка на Linux ("dev.raccoonforge.game.meadow_demo").
     // Пусто — defaultAppId(ID проекта).
     std::string appId;
@@ -90,7 +90,7 @@ struct ProjectDef {
     // Звуки интерфейса, пути от корня проекта; пустой — без звука.
     struct UiSounds {
         std::string cursor; // курсор выбора, листание сообщения
-        std::string ok;     // выбор варианта
+        std::string ok; // выбор варианта
         std::string cancel; // отмена
     } sounds;
 

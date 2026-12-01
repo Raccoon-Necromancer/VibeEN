@@ -14,13 +14,13 @@
 namespace rccfrg::build {
 
 struct LauncherIconFile {
-    std::string path;    // файл в APK ("res/8c.png")
+    std::string path; // файл в APK ("res/8c.png")
     std::string density; // "mdpi" … "xxxhdpi"
-    std::string kind;    // "legacy" (ic_launcher), "round", "foreground"
+    std::string kind; // "legacy" (ic_launcher), "round", "foreground"
 };
 
 // Файлы PNG значков приложения по плотностям. nullopt — таблица не разбирается (причина — в error).
 [[nodiscard]] std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const std::uint8_t> arsc,
-                                                                              std::string& error);
+                                                                             std::string& error);
 
 } // namespace rccfrg::build

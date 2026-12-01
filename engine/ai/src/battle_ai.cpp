@@ -43,7 +43,8 @@ int mostWounded(std::span<const BattlerView> side) {
         if (!side[i].alive) {
             continue;
         }
-        const double ratio = static_cast<double>(side[i].hp) / static_cast<double>(side[i].maxHp > 0 ? side[i].maxHp : 1);
+        const double ratio =
+            static_cast<double>(side[i].hp) / static_cast<double>(side[i].maxHp > 0 ? side[i].maxHp : 1);
         if (ratio < bestRatio) {
             bestRatio = ratio;
             best = static_cast<int>(i);
@@ -68,7 +69,8 @@ bool conditionMet(const data::EnemyActionCondition& condition, const BattlerView
             return false;
         }
     }
-    if (condition.state != 0 && std::find(self.states.begin(), self.states.end(), condition.state) == self.states.end()) {
+    if (condition.state != 0 &&
+        std::find(self.states.begin(), self.states.end(), condition.state) == self.states.end()) {
         return false;
     }
     if (condition.partyLevel > 0 && context.partyLevel < condition.partyLevel) {
@@ -115,8 +117,8 @@ EnemyDecision chooseEnemyAction(const data::EnemyDef& enemy, const data::Databas
         return decision;
     }
     if (skill->scope == data::SkillScope::Enemy) {
-        decision.target = targeting == data::EnemyTargeting::Weakest ? mostWounded(opponents)
-                                                                      : weightedAlive(opponents, random);
+        decision.target =
+            targeting == data::EnemyTargeting::Weakest ? mostWounded(opponents) : weightedAlive(opponents, random);
     } else if (skill->scope == data::SkillScope::Ally) {
         const bool recover = skill->damage.type == data::DamageType::HpRecover;
         decision.target = recover ? mostWounded(allies) : weightedAlive(allies, random);

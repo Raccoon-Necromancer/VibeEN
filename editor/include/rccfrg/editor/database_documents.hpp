@@ -28,86 +28,86 @@ enum class DbSection : std::uint8_t {
     Actors,
     Classes,
     Items,
-    Weapons,     // оружие (weapons.json)
-    Armors,      // экипировка (armors.json)
+    Weapons, // оружие (weapons.json)
+    Armors, // экипировка (armors.json)
     Accessories, // аксессуары (accessories.json)
-    Sets,        // наборы снаряжения (sets.json)
+    Sets, // наборы снаряжения (sets.json)
     Skills,
     Enemies,
     Troops,
     States,
     Animations,
     System, // один объект, не список
-    Names   // имена переменных и переключателей — своя таблица
+    Names // имена переменных и переключателей — своя таблица
 };
 
 enum class DbFieldKind : std::uint8_t {
-    Id,             // ID записи — только показ
-    Text,           // строка в одну строку; ключ "str:…" правится в таблице строк
-    Multiline,      // описание
-    Int,            // целое в пределах [min, max]
-    Bool,           // флажок
-    Choice,         // одно из values
-    Ref,            // ID записи раздела ref
-    RefList,        // список ID записей раздела ref
-    Icon,           // номер иконки листа иконок (system.json "icons"), -1 — без иконки
-    Image,          // картинка проекта из папки folder (превью)
-    Sheet,          // лист персонажа (assets/characters/<имя>)
-    Music,          // музыка (assets/audio/music)
-    Sound,          // звук (assets/audio/sounds)
-    Slot,           // слот снаряжения из system.json — только слоты вида раздела
-    Curve,          // кривая { "base", "growth" } (опыт класса)
-    ParamCurves,    // кривые восьми параметров класса — с графиком по уровням
-    Params,         // прибавки к восьми параметрам (снаряжение)
-    Effects,        // эффекты предмета
-    Traits,         // особенности
-    Learnings,      // навыки класса по уровням
+    Id, // ID записи — только показ
+    Text, // строка в одну строку; ключ "str:…" правится в таблице строк
+    Multiline, // описание
+    Int, // целое в пределах [min, max]
+    Bool, // флажок
+    Choice, // одно из values
+    Ref, // ID записи раздела ref
+    RefList, // список ID записей раздела ref
+    Icon, // номер иконки листа иконок (system.json "icons"), -1 — без иконки
+    Image, // картинка проекта из папки folder (превью)
+    Sheet, // лист персонажа (assets/characters/<имя>)
+    Music, // музыка (assets/audio/music)
+    Sound, // звук (assets/audio/sounds)
+    Slot, // слот снаряжения из system.json — только слоты вида раздела
+    Curve, // кривая { "base", "growth" } (опыт класса)
+    ParamCurves, // кривые восьми параметров класса — с графиком по уровням
+    Params, // прибавки к восьми параметрам (снаряжение)
+    Effects, // эффекты предмета
+    Traits, // особенности
+    Learnings, // навыки класса по уровням
     StartEquipment, // начальное снаряжение персонажа по слотам
-    SetItems,       // вещи набора: { "armor": N } | { "accessory": N }
-    Party,          // начальная партия (system.json)
-    EquipSlots,     // слоты снаряжения (system.json)
-    Elements,       // стихии (system.json)
-    FormulaParams,  // имена характеристик в формулах (system.json "battle.params")
-    Object,         // вложенный объект с полями children
+    SetItems, // вещи набора: { "armor": N } | { "accessory": N }
+    Party, // начальная партия (system.json)
+    EquipSlots, // слоты снаряжения (system.json)
+    Elements, // стихии (system.json)
+    FormulaParams, // имена характеристик в формулах (system.json "battle.params")
+    Object, // вложенный объект с полями children
     // --- навыки, состояния, враги (M6a)
-    Damage,         // урон навыка: тип, формула с проверкой на бойцах проекта, разброс, крит, стихия
+    Damage, // урон навыка: тип, формула с проверкой на бойцах проекта, разброс, крит, стихия
     SkillAnimation, // анимация навыка: нет (0), атака бойца (-1) или запись animations.json
-    StateTurns,     // ходы состояния { "min", "max" }; без поля — по ходам не снимается
-    Slip,           // урон или лечение «каждый ход» { "hp", "mp" } в % от максимума
-    EnemyImage,     // изображение врага (assets/enemies) — превью на фоне боя
-    EnemyParams,    // восемь параметров врага числами (все обязательны)
-    Drops,          // добыча: вещь любого вида с шансом
-    EnemyActions,   // действия врага: навык, вес, цель, условия — с шансом в положении боя
+    StateTurns, // ходы состояния { "min", "max" }; без поля — по ходам не снимается
+    Slip, // урон или лечение «каждый ход» { "hp", "mp" } в % от максимума
+    EnemyImage, // изображение врага (assets/enemies) — превью на фоне боя
+    EnemyParams, // восемь параметров врага числами (все обязательны)
+    Drops, // добыча: вещь любого вида с шансом
+    EnemyActions, // действия врага: навык, вес, цель, условия — с шансом в положении боя
     // --- группы врагов и анимации (M6b)
-    BattleBack,      // фон боя группы (assets/battlebacks) — без превью: его показывает расстановка
-    TroopMembers,    // враги группы — расстановка перетаскиванием по фону боя
-    TroopPages,      // страницы боевых событий — сводка, правка в панели «Событие»
-    CellSize,        // ячейка листа анимации { "cellWidth", "cellHeight" } (без полей — по высоте листа)
+    BattleBack, // фон боя группы (assets/battlebacks) — без превью: его показывает расстановка
+    TroopMembers, // враги группы — расстановка перетаскиванием по фону боя
+    TroopPages, // страницы боевых событий — сводка, правка в панели «Событие»
+    CellSize, // ячейка листа анимации { "cellWidth", "cellHeight" } (без полей — по высоте листа)
     AnimationFrames, // таймлайн: кадры, ячейки, события кадров, кадр удара, предпросмотр
 };
 
 struct DbField {
     std::string_view key;
     DbFieldKind kind = DbFieldKind::Text;
-    std::string_view label;      // термин "dbfield.<label>"
-    int min = 0;                 // Int
+    std::string_view label; // термин "dbfield.<label>"
+    int min = 0; // Int
     int max = 0;
-    int fallback = 0;            // значение, когда поля нет (Int, Bool, Ref)
-    std::string_view values;     // Choice: значения через '|'
+    int fallback = 0; // значение, когда поля нет (Int, Bool, Ref)
+    std::string_view values; // Choice: значения через '|'
     DbSection ref = DbSection::Actors; // Ref, RefList
-    std::string_view folder;     // Image
-    bool optional = false;       // пусто или «нет» — поле убирается из записи
-    std::span<const DbField> children;            // Object
+    std::string_view folder; // Image
+    bool optional = false; // пусто или «нет» — поле убирается из записи
+    std::span<const DbField> children; // Object
     std::span<const std::string_view> childOrder; // Object: ключи в привычном порядке
 };
 
 struct DbSectionDesc {
     DbSection section = DbSection::Actors;
-    std::string_view id;       // "actors": файл data/database/actors.json, термин "db.section.actors"
-    std::string_view format;   // "rccfrg.actors"
-    std::string_view listKey;  // "actors"; пусто — раздел из одного объекта (system, names)
-    std::span<const DbField> fields;              // пусто — правка JSON записи
-    std::span<const std::string_view> keyOrder;   // ключи записи (или документа) в привычном порядке
+    std::string_view id; // "actors": файл data/database/actors.json, термин "db.section.actors"
+    std::string_view format; // "rccfrg.actors"
+    std::string_view listKey; // "actors"; пусто — раздел из одного объекта (system, names)
+    std::span<const DbField> fields; // пусто — правка JSON записи
+    std::span<const std::string_view> keyOrder; // ключи записи (или документа) в привычном порядке
 
     [[nodiscard]] bool isList() const noexcept { return !listKey.empty(); }
     [[nodiscard]] bool hasForm() const noexcept { return !fields.empty(); }
@@ -153,12 +153,12 @@ struct DbSectionDesc {
 
 // Что нужно новой записи, чтобы она разбиралась и проходила проверку ссылок.
 struct RecordDefaults {
-    std::string name = "?";  // имя новой записи (текстом прямо в данных — решение 3 плана M5)
-    int classId = 1;         // персонаж — первый класс
-    std::string weaponSlot = "weapon";       // оружие — первый слот вида «оружие» из system.json
-    std::string armorSlot = "body";          // экипировка — первый слот вида «экипировка»
+    std::string name = "?"; // имя новой записи (текстом прямо в данных — решение 3 плана M5)
+    int classId = 1; // персонаж — первый класс
+    std::string weaponSlot = "weapon"; // оружие — первый слот вида «оружие» из system.json
+    std::string armorSlot = "body"; // экипировка — первый слот вида «экипировка»
     std::string accessorySlot = "accessory"; // аксессуар — первый слот вида «аксессуар»
-    int enemy = 1;           // группа — первый враг
+    int enemy = 1; // группа — первый враг
 };
 [[nodiscard]] RecordDefaults recordDefaults(const data::Database& database, std::string name);
 [[nodiscard]] JsonDocument newRecord(DbSection section, int id, const RecordDefaults& defaults);

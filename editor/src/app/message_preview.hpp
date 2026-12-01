@@ -37,7 +37,8 @@ public:
 
     // Нарисовать запрос request в прямоугольнике [min, max] (точки ImGui) списка list.
     // Тексты request — уже раскрытые (без ключей "str:"), с разметкой.
-    void draw(ImDrawList& list, float minX, float minY, float maxX, float maxY, const gameplay::MessageRequest& request);
+    void draw(ImDrawList& list, float minX, float minY, float maxX, float maxY,
+              const gameplay::MessageRequest& request);
     // Ошибки разметки текста (незакрытый тег, неизвестный цвет) — для подсказки в форме.
     [[nodiscard]] std::vector<std::string> markupWarnings(const std::string& text) const;
 

@@ -239,8 +239,8 @@ void MapScene::controlPlayer(bool finishedStep) {
         // Сначала тот, кто стоит перед героем, затем событие под ногами. Перед героем срабатывает и
         // «касание» (как в RPG Maker): на телефоне упереться в событие без стрелок нельзя.
         const physics::Cell front = physics::neighbor(here, grid.direction);
-        if (const auto index = findEvent(front, true, {data::EventTrigger::Action, data::EventTrigger::Touch,
-                                                       data::EventTrigger::EventTouch})) {
+        if (const auto index = findEvent(
+                front, true, {data::EventTrigger::Action, data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
             startEvent(*index, facesHero(*index));
             return;
         }
@@ -348,8 +348,8 @@ void MapScene::followWalkTarget() {
         return;
     }
     // Путь перегородили: упёрлись в жителя с «касанием» или ищем путь заново (один раз).
-    if (const auto index =
-            findEvent(physics::neighbor(here, direction), true, {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
+    if (const auto index = findEvent(physics::neighbor(here, direction), true,
+                                     {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
         m_walk.reset();
         startEvent(*index, false);
         return;

@@ -21,8 +21,7 @@ std::string text(const JsonDocument& object, const char* key) {
     return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
-template <typename T>
-T integer(const JsonDocument& object, const char* key) {
+template <typename T> T integer(const JsonDocument& object, const char* key) {
     const double value = number(object, key);
     return value > 0.0 ? static_cast<T>(value) : T{};
 }
@@ -102,7 +101,8 @@ std::vector<core::ProfileSlow> ProfileHistory::slowest() const {
     std::map<core::ProfileSource, core::ProfileSlow> merged;
     for (const core::ProfileSummary& second : m_seconds) {
         for (const core::ProfileSlow& slow : second.slow) {
-            core::ProfileSlow& target = merged.try_emplace(slow.source, core::ProfileSlow{slow.source, 0.0, 0.0, 0}).first->second;
+            core::ProfileSlow& target =
+                merged.try_emplace(slow.source, core::ProfileSlow{slow.source, 0.0, 0.0, 0}).first->second;
             target.totalMs += slow.totalMs;
             target.maxMs = std::max(target.maxMs, slow.maxMs);
             target.calls += slow.calls;

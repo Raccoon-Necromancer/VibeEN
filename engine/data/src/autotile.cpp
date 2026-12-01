@@ -15,9 +15,9 @@ constexpr AutotileQuarter frame(int x, int y) noexcept {
 // Четвертинка берётся из той же половины тайла, что и место в клетке: узор тайла (волны, камешки)
 // стыкуется с соседними клетками, как у целого тайла.
 constexpr AutotileQuarter quarter(bool right, bool bottom, bool vertical, bool horizontal, bool diagonal) noexcept {
-    const int side = right ? 3 : 0;   // столбец рамки у её края
-    const int inner = right ? 1 : 2;  // столбец рамки внутри: та же половина тайла, что и side
-    const int edge = bottom ? 3 : 0;  // строка рамки у её края
+    const int side = right ? 3 : 0; // столбец рамки у её края
+    const int inner = right ? 1 : 2; // столбец рамки внутри: та же половина тайла, что и side
+    const int edge = bottom ? 3 : 0; // строка рамки у её края
     const int middle = bottom ? 1 : 2;
     if (!vertical && !horizontal) {
         return frame(side, edge); // внешний угол
@@ -73,9 +73,9 @@ std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height
         int dx;
         int dy;
         std::uint8_t bit;
-    } kNeighbors[] = {{0, -1, kNeighborUp},    {1, -1, kNeighborUpRight}, {1, 0, kNeighborRight},
-                      {1, 1, kNeighborDownRight}, {0, 1, kNeighborDown}, {-1, 1, kNeighborDownLeft},
-                      {-1, 0, kNeighborLeft},  {-1, -1, kNeighborUpLeft}};
+    } kNeighbors[] = {{0, -1, kNeighborUp},       {1, -1, kNeighborUpRight}, {1, 0, kNeighborRight},
+                      {1, 1, kNeighborDownRight}, {0, 1, kNeighborDown},     {-1, 1, kNeighborDownLeft},
+                      {-1, 0, kNeighborLeft},     {-1, -1, kNeighborUpLeft}};
     for (const auto& neighbor : kNeighbors) {
         if (same(neighbor.dx, neighbor.dy)) {
             mask = static_cast<std::uint8_t>(mask | neighbor.bit);

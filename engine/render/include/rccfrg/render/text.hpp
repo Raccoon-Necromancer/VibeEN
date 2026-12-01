@@ -3,9 +3,9 @@
 #include <rccfrg/render/font.hpp>
 #include <rccfrg/render/renderer.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <cstddef>
 #include <optional>
 #include <string_view>
 #include <unordered_map>

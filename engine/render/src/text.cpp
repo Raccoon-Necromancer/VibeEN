@@ -71,8 +71,7 @@ PixelRect unite(const PixelRect& a, const PixelRect& b) noexcept {
 }
 
 // Строки текста по '\n'.
-template <typename Fn>
-void forEachLine(std::string_view text, Fn fn) {
+template <typename Fn> void forEachLine(std::string_view text, Fn fn) {
     std::size_t start = 0;
     while (true) {
         const std::size_t end = text.find('\n', start);
@@ -102,8 +101,8 @@ std::size_t utf8Length(unsigned char lead) noexcept {
 }
 
 // Перенос одного абзаца [begin, end) без '\n'.
-void wrapParagraph(Font& font, std::string_view text, std::size_t begin, std::size_t end, int pixelSize,
-                   float maxWidth, std::vector<TextLineRange>& lines) {
+void wrapParagraph(Font& font, std::string_view text, std::size_t begin, std::size_t end, int pixelSize, float maxWidth,
+                   std::vector<TextLineRange>& lines) {
     const auto width = [&](std::size_t from, std::size_t to) {
         return font.shape(text.substr(from, to - from), pixelSize).width;
     };
@@ -317,8 +316,7 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
                 if (atlasGlyph == nullptr || atlasGlyph->rect.width <= 0) {
                     continue;
                 }
-                placed.push_back({atlasGlyph->rect,
-                                  std::round(left + shaped.x) + static_cast<float>(atlasGlyph->left),
+                placed.push_back({atlasGlyph->rect, std::round(left + shaped.x) + static_cast<float>(atlasGlyph->left),
                                   std::round(baseline + shaped.y) - static_cast<float>(atlasGlyph->top)});
             }
             baseline += std::round(metrics.lineHeight);

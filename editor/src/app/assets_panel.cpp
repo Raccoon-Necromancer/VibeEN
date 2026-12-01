@@ -76,7 +76,8 @@ std::string fileNameOf(const std::string& path) {
 }
 
 void openPath(const std::string& path) {
-    const std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(std::u8string(path.begin(), path.end())));
+    const std::filesystem::path absolute =
+        std::filesystem::absolute(std::filesystem::path(std::u8string(path.begin(), path.end())));
     const std::u8string text = absolute.generic_u8string();
     std::string url(text.begin(), text.end());
     url = (url.starts_with("/") ? "file://" : "file:///") + url;
@@ -300,9 +301,10 @@ void EditorApp::drawAssetTree() {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             }
             ImGui::PushID(file.c_str());
-            ImGui::TreeNodeEx("##file", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
-                                            ImGuiTreeNodeFlags_SpanAvailWidth |
-                                            (m_assets.selected == file ? ImGuiTreeNodeFlags_Selected : 0),
+            ImGui::TreeNodeEx("##file",
+                              ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen |
+                                  ImGuiTreeNodeFlags_SpanAvailWidth |
+                                  (m_assets.selected == file ? ImGuiTreeNodeFlags_Selected : 0),
                               "%s", label.c_str());
             if (ImGui::IsItemClicked()) {
                 m_assets.selected = file;
@@ -414,8 +416,7 @@ void EditorApp::drawAssetActions(const std::string& path) {
     // Регистр букв: данные ссылаются на этот файл в другом регистре (на Windows игра найдёт, на Linux и
     // Android — нет). Переименовать файл так, как он записан в данных.
     for (const gameplay::AssetRef& ref : m_assets.refs) {
-        if (ref.path != path && ref.path.size() == path.size() &&
-            SDL_strcasecmp(ref.path.c_str(), path.c_str()) == 0) {
+        if (ref.path != path && ref.path.size() == path.size() && SDL_strcasecmp(ref.path.c_str(), path.c_str()) == 0) {
             ImGui::TextColored(kWarningColor, "%s", trf("assets.caseMismatch", ref.path).c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton(tr("assets.caseFix"))) {
@@ -513,9 +514,10 @@ void EditorApp::drawAssetPreview(const std::string& path) {
             for (float y = 0.0f; y < h * scale; y += cell) {
                 for (float x = 0.0f; x < w * scale; x += cell) {
                     const bool dark = (static_cast<int>(x / cell) + static_cast<int>(y / cell)) % 2 == 0;
-                    draw.AddRectFilled(ImVec2(origin.x + x, origin.y + y),
-                                       ImVec2(origin.x + std::min(x + cell, w * scale), origin.y + std::min(y + cell, h * scale)),
-                                       dark ? IM_COL32(60, 60, 66, 255) : IM_COL32(80, 80, 88, 255));
+                    draw.AddRectFilled(
+                        ImVec2(origin.x + x, origin.y + y),
+                        ImVec2(origin.x + std::min(x + cell, w * scale), origin.y + std::min(y + cell, h * scale)),
+                        dark ? IM_COL32(60, 60, 66, 255) : IM_COL32(80, 80, 88, 255));
                 }
             }
             ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))),

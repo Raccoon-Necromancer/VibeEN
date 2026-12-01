@@ -307,10 +307,10 @@ TEST_CASE("Маршрут с ожиданием, звук, музыка, общ�
     CHECK(f.host.log.size() == 2);
     f.host.routeSteps = 0;
     f.interpreter.update();
-    CHECK(f.host.log == std::vector<std::string>{"music m.ogg", "route -1 from 7 steps 2", "sound s.ogg",
-                                                 "transfer house 4,6"});
-    CHECK(f.state.switchValue(5));       // общее событие выполнено
-    CHECK(f.state.variable(1) == 0);     // после переноса событие закончилось
+    CHECK(f.host.log ==
+          std::vector<std::string>{"music m.ogg", "route -1 from 7 steps 2", "sound s.ogg", "transfer house 4,6"});
+    CHECK(f.state.switchValue(5)); // общее событие выполнено
+    CHECK(f.state.variable(1) == 0); // после переноса событие закончилось
     CHECK_FALSE(f.interpreter.running());
 }
 
@@ -338,7 +338,8 @@ TEST_CASE("Команды плагина и script идут через хост,
       { "cmd": "set-var", "id": 1, "value": 1 } ] } ])json");
     f.interpreter.start(event.pages[0].commands, "m", event.id);
     f.interpreter.update();
-    CHECK(f.host.log == std::vector<std::string>{"plugin quiet {\"n\":3} from 7", "script 1 + 1", "plugin say null from 7"});
+    CHECK(f.host.log ==
+          std::vector<std::string>{"plugin quiet {\"n\":3} from 7", "script 1 + 1", "plugin say null from 7"});
     REQUIRE(f.messages.isOpen());
     CHECK(f.messages.request().text == "Привет от плагина");
     CHECK(f.messages.request().speaker == "Путница");

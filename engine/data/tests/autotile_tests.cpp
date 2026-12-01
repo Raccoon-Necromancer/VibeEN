@@ -72,13 +72,16 @@ TEST_CASE("Автотайлы: наборы в тайлсете и свойст�
 
 TEST_CASE("Автотайлы: ошибки с путём до поля") {
     const auto error = [](const std::string& text) { return parseTilesets(bytes(text), "t").error; };
-    CHECK(contains(error(replaced(kTilesets, R"("id": 2)", R"("id": 1)")), "«tilesets[0].autotiles[1].id»: набор с ID 1 уже есть"));
+    CHECK(contains(error(replaced(kTilesets, R"("id": 2)", R"("id": 1)")),
+                   "«tilesets[0].autotiles[1].id»: набор с ID 1 уже есть"));
     // Блок 2×3 от тайла 54 (строка 6) не помещается по высоте.
-    CHECK(contains(error(replaced(kTilesets, R"("tile": 34)", R"("tile": 54)")), "«tilesets[0].autotiles[1].tile»: блок набора"));
+    CHECK(contains(error(replaced(kTilesets, R"("tile": 34)", R"("tile": 54)")),
+                   "«tilesets[0].autotiles[1].tile»: блок набора"));
     // Блок от столбца 7 не помещается по ширине.
     CHECK(contains(error(replaced(kTilesets, R"("tile": 32)", R"("tile": 39)")), "«tilesets[0].autotiles[0].tile»"));
     // Четыре кадра от столбца 2: 2 + 4·2 > 8.
-    CHECK(contains(error(replaced(kTilesets, R"("frames": 3)", R"("frames": 4)")), "«tilesets[0].autotiles[1].frames»"));
+    CHECK(
+        contains(error(replaced(kTilesets, R"("frames": 3)", R"("frames": 4)")), "«tilesets[0].autotiles[1].frames»"));
     CHECK(contains(error(replaced(kTilesets, R"("layout": "quarters")", R"("layout": "blob")")),
                    "«tilesets[0].autotiles[0].layout»"));
     CHECK(contains(error(replaced(kTilesets, R"("tileSize": 48)", R"("tileSize": 47)")),
@@ -117,8 +120,8 @@ TEST_CASE("Автотайлы: соседи клетки, за краем — с
     // (1, 0): слева чужой, справа свой, снизу свой, по диагонали вниз-влево свой, вниз-вправо чужой,
     // сверху — край карты.
     const std::uint8_t mask = autotileNeighbors(cells, 3, 2, 1, 0);
-    CHECK(mask == (kNeighborUp | kNeighborUpLeft | kNeighborUpRight | kNeighborRight | kNeighborDown |
-                   kNeighborDownLeft));
+    CHECK(mask ==
+          (kNeighborUp | kNeighborUpLeft | kNeighborUpRight | kNeighborRight | kNeighborDown | kNeighborDownLeft));
     // Одна клетка карты 1×1 — со всех сторон край: середина.
     const std::vector<int> single{-2};
     CHECK(autotileNeighbors(single, 1, 1, 0, 0) == 0xFF);
@@ -159,7 +162,8 @@ TEST_CASE("Автотайлы: форма по всем 256 сочетаниям
             const auto& quadrant = kQuadrants[q];
             const bool sides = (n & quadrant.vertical) != 0 && (n & quadrant.horizontal) != 0;
             const auto flipped = static_cast<std::uint8_t>(n ^ quadrant.diagonal);
-            const bool same = autotileQuarters(flipped)[static_cast<std::size_t>(q)] == quarters[static_cast<std::size_t>(q)];
+            const bool same =
+                autotileQuarters(flipped)[static_cast<std::size_t>(q)] == quarters[static_cast<std::size_t>(q)];
             CHECK(same == !sides);
         }
     }

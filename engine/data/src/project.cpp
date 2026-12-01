@@ -20,8 +20,8 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
         ProjectDef project;
         project.id = stringField(document, "id", {}, {});
         for (const char c : project.id) {
-            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
-                            c == '_';
+            const bool ok =
+                (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
             if (!ok) {
                 fail("id", "ID проекта — латинские буквы, цифры, «-» и «_» (по нему — папка сохранений)");
             }
@@ -169,7 +169,8 @@ bool validAppId(std::string_view appId) noexcept {
     std::size_t start = 0;
     while (start <= appId.size()) {
         const std::size_t dot = appId.find('.', start);
-        const std::string_view part = appId.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+        const std::string_view part =
+            appId.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
         if (part.empty()) {
             return false;
         }

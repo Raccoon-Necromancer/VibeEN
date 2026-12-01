@@ -119,7 +119,8 @@ TEST_CASE("расчёт «Атаки» Енота по слайму совпад
             if (battle.phase() == gameplay::battle::BattleManager::Phase::Input) {
                 const auto targets = battle.targets(*battle.current(), true);
                 REQUIRE_FALSE(targets.empty());
-                REQUIRE(battle.act(gameplay::battle::makeAction(gameplay::battle::ActionKind::Attack, 0, targets.front())));
+                REQUIRE(
+                    battle.act(gameplay::battle::makeAction(gameplay::battle::ActionKind::Attack, 0, targets.front())));
             } else {
                 battle.step();
             }
@@ -145,7 +146,8 @@ TEST_CASE("стихия цели: «Шипы» по жуку-вонючке — 
     REQUIRE(thorns != nullptr);
     REQUIRE(thorns->damage.element == "nature");
     script::ExpressionEngine engine(formulaKeys(db));
-    const DamageEstimate beetle = estimateDamage(engine, db, thorns->damage, *actorFighter(db, 2, 3), *enemyFighter(db, 3));
+    const DamageEstimate beetle =
+        estimateDamage(engine, db, thorns->damage, *actorFighter(db, 2, 3), *enemyFighter(db, 3));
     REQUIRE(beetle.ok());
     CHECK(beetle.elementRate == doctest::Approx(2.0));
     CHECK(beetle.base == static_cast<int>(std::lround(beetle.formula * 2.0)));

@@ -97,8 +97,8 @@ void EditorApp::selectRow(const CommandRow& row, bool extend) {
         m_selectionAnchor = row.index;
         return;
     }
-    const auto [list, index] = row.kind == CommandRow::Kind::Command ? std::make_pair(row.list, row.index)
-                                                                     : splitCommand(row.command);
+    const auto [list, index] =
+        row.kind == CommandRow::Kind::Command ? std::make_pair(row.list, row.index) : splitCommand(row.command);
     if (extend && selection.valid && selection.list == list) {
         selection.first = std::min(m_selectionAnchor, index);
         selection.last = std::max(m_selectionAnchor, index);
@@ -312,7 +312,8 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
         std::size_t index = 0;
         bool moved = false;
         editDocument(path, tr("history.moveCommands"), [&](JsonDocument& target) {
-            moved = moveCommands(target, from.list, from.first, count, drop->second.first, drop->second.second, &list, &index);
+            moved = moveCommands(target, from.list, from.first, count, drop->second.first, drop->second.second, &list,
+                                 &index);
         });
         if (moved) {
             m_commandSelection = {list, index, index + count - 1, true};
@@ -344,8 +345,10 @@ void EditorApp::commandListKeys(const std::string& path, const std::vector<Comma
     if (document == nullptr) {
         return;
     }
-    const bool commands = m_commandSelection.valid && m_commandSelection.first < listSize(*document, m_commandSelection.list);
-    if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) && m_commandSelection.valid) {
+    const bool commands =
+        m_commandSelection.valid && m_commandSelection.first < listSize(*document, m_commandSelection.list);
+    if ((ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)) &&
+        m_commandSelection.valid) {
         if (commands) {
             const JsonPointer pointer = m_commandSelection.list / m_commandSelection.first;
             if (const JsonDocument* command = resolve(*document, pointer)) {
@@ -467,9 +470,8 @@ void EditorApp::drawPalette() {
     const bool loop = document != nullptr && insideLoop(*document, m_form.list);
     // Поиск — по названию команды (без учёта регистра латиницы) и по её ID.
     std::string needle = m_paletteSearch;
-    std::transform(needle.begin(), needle.end(), needle.begin(), [](char c) {
-        return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    });
+    std::transform(needle.begin(), needle.end(), needle.begin(),
+                   [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
     std::string chosen;
     std::string firstMatch;
     ImGui::BeginChild("commands");
@@ -486,9 +488,8 @@ void EditorApp::drawPalette() {
             const std::string key = "cmd." + std::string(desc.id);
             std::string name = tr(key.c_str());
             std::string haystack = name + " " + std::string(desc.id);
-            std::transform(haystack.begin(), haystack.end(), haystack.begin(), [](char c) {
-                return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-            });
+            std::transform(haystack.begin(), haystack.end(), haystack.begin(),
+                           [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
             if (!needle.empty() && haystack.find(needle) == std::string::npos) {
                 continue;
             }
@@ -523,9 +524,8 @@ void EditorApp::drawPalette() {
     for (const PluginCommandItem& item : pluginItems) {
         const std::string name = item.command->label + " (" + item.plugin->name + ")";
         std::string haystack = name + " " + item.command->id;
-        std::transform(haystack.begin(), haystack.end(), haystack.begin(), [](char c) {
-            return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-        });
+        std::transform(haystack.begin(), haystack.end(), haystack.begin(),
+                       [](char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
         if (!needle.empty() && haystack.find(needle) == std::string::npos) {
             continue;
         }
@@ -542,9 +542,10 @@ void EditorApp::drawPalette() {
         }
         ImGui::PopID();
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", (item.command->description.empty() ? item.command->id
-                                                                         : item.command->description + "\n" + item.command->id)
-                                        .c_str());
+            ImGui::SetTooltip("%s",
+                              (item.command->description.empty() ? item.command->id
+                                                                 : item.command->description + "\n" + item.command->id)
+                                  .c_str());
         }
     }
     ImGui::EndChild();
@@ -592,7 +593,8 @@ void EditorApp::openCommandForm(std::string path, JsonPointer list, std::size_t 
     m_form.command = std::move(command);
 }
 
-void EditorApp::insertCommand(const std::string& path, const JsonPointer& list, std::size_t index, JsonDocument command) {
+void EditorApp::insertCommand(const std::string& path, const JsonPointer& list, std::size_t index,
+                              JsonDocument command) {
     const std::string id = stringOr(command, "cmd");
     const std::string key = "cmd." + id;
     editDocument(path, trf("history.addCommand", tr(key.c_str())), [&](JsonDocument& document) {
@@ -612,7 +614,8 @@ void EditorApp::applyCommandForm() {
         // Тексты по ключам "str:" — в таблицу строк (решение 3 плана M5): ключ в данных остаётся.
         for (const auto& [pointer, text] : form.texts) {
             const JsonDocument* value = resolve(form.command, JsonPointer(pointer));
-            if (value != nullptr && value->is_string() && value->get<std::string>().starts_with(data::kStringKeyPrefix) &&
+            if (value != nullptr && value->is_string() &&
+                value->get<std::string>().starts_with(data::kStringKeyPrefix) &&
                 m_project->text(value->get<std::string>()) != text) {
                 m_project->setText(value->get<std::string>(), text);
             }
@@ -637,13 +640,14 @@ void EditorApp::drawCommandForm() {
     // Команда плагина, описанная в манифесте, — своя форма по аргументам (решение 4 плана M6c).
     const auto [plugin, pluginCommand] = pluginCommandOf(m_form.command);
     const std::string title = (pluginCommand != nullptr ? plugin->name + ": " + pluginCommand->label
-                               : desc != nullptr      ? std::string(tr(nameKey.c_str()))
-                                                      : std::string(tr("form.json"))) +
+                               : desc != nullptr        ? std::string(tr(nameKey.c_str()))
+                                                        : std::string(tr("form.json"))) +
                               "###commandForm";
     ImGui::OpenPopup("###commandForm");
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0.0f), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(ImGui::GetFontSize() * 26.0f, 0.0f),
-                                        ImVec2(ImGui::GetIO().DisplaySize.x * 0.95f, ImGui::GetIO().DisplaySize.y * 0.92f));
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(ImGui::GetFontSize() * 26.0f, 0.0f),
+        ImVec2(ImGui::GetIO().DisplaySize.x * 0.95f, ImGui::GetIO().DisplaySize.y * 0.92f));
     if (!ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_None)) {
         return;
     }
@@ -701,11 +705,13 @@ void EditorApp::drawCommandForm() {
         }
         ImGui::InputTextMultiline("##json", &text, ImVec2(-1.0f, ImGui::GetFontSize() * 16.0f));
         std::string error;
-        if (auto parsed = data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error);
+        if (auto parsed =
+                data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error);
             parsed && parsed->is_object()) {
             m_form.command = std::move(*parsed);
         } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", error.empty() ? tr("form.jsonObject") : error.c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s",
+                               error.empty() ? tr("form.jsonObject") : error.c_str());
         }
     }
 

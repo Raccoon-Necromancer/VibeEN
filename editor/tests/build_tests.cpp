@@ -75,7 +75,7 @@ TEST_CASE("Значки: квадрат без полей, размеры, .ico,
     CHECK(square.height == 40);
     const render::Image small = build::resizeImage(square, 10, 10);
     CHECK(small.width == 10);
-    CHECK(small.pixels[(5 * 10 + 5) * 4] == 220);  // середина — красная
+    CHECK(small.pixels[(5 * 10 + 5) * 4] == 220); // середина — красная
     CHECK(small.pixels[(0 * 10 + 5) * 4 + 3] == 0); // верх — прозрачный (рисунок 40×20 посередине)
     const render::Image big = build::resizeImage(square, 80, 80);
     CHECK(big.pixels[(40 * 80 + 40) * 4 + 3] == 255);
@@ -235,16 +235,17 @@ TEST_CASE("Ресурсы PE: значок и версия заменяются,
 TEST_CASE("Лицензии: таблицы LICENSES.md демо, тексты, пути") {
     const auto bytes = readBytes(kDemo + "assets/LICENSES.md");
     const std::string text(bytes.begin(), bytes.end());
-    const build::LicenseList list = build::parseLicenses(text, "assets/", [](const std::string& path) {
-        return core::fileExists(kDemo + path);
-    });
+    const build::LicenseList list =
+        build::parseLicenses(text, "assets/", [](const std::string& path) { return core::fileExists(kDemo + path); });
     CHECK(list.missing.empty());
-    const auto font = std::find_if(list.files.begin(), list.files.end(),
-                                   [](const build::LicensedFile& f) { return f.path == "assets/fonts/Inter-Regular.ttf"; });
+    const auto font = std::find_if(list.files.begin(), list.files.end(), [](const build::LicensedFile& f) {
+        return f.path == "assets/fonts/Inter-Regular.ttf";
+    });
     REQUIRE(font != list.files.end());
     CHECK(font->license.find("SIL Open Font License") != std::string::npos);
-    const auto music = std::find_if(list.files.begin(), list.files.end(),
-                                    [](const build::LicensedFile& f) { return f.path == "assets/audio/music/meadow.ogg"; });
+    const auto music = std::find_if(list.files.begin(), list.files.end(), [](const build::LicensedFile& f) {
+        return f.path == "assets/audio/music/meadow.ogg";
+    });
     REQUIRE(music != list.files.end());
     CHECK(music->license == "CC0 1.0");
     CHECK(contains(list.texts, "assets/fonts/OFL.txt"));
@@ -256,14 +257,14 @@ TEST_CASE("Лицензии: таблицы LICENSES.md демо, тексты, 
     CHECK(build::looksLikeLicenseText("LICENSE"));
     CHECK_FALSE(build::looksLikeLicenseText("music/meadow.ogg"));
 
-    const build::LicenseList broken = build::parseLicenses("| Файл | Лицензия |\n|---|---|\n| `nope.png` | CC0 |\n", "assets/",
-                                                           [](const std::string&) { return false; });
+    const build::LicenseList broken = build::parseLicenses("| Файл | Лицензия |\n|---|---|\n| `nope.png` | CC0 |\n",
+                                                           "assets/", [](const std::string&) { return false; });
     CHECK(broken.missing == std::vector<std::string>{"nope.png"});
 }
 
 TEST_CASE("Отбор файлов демо: только нужные и весь проект") {
-    const gameplay::ProjectData data = gameplay::loadProjectData(kDemo + "game.rccfrg",
-                                                                 gameplay::diskFiles(data::ProjectPaths(kDemo)));
+    const gameplay::ProjectData data =
+        gameplay::loadProjectData(kDemo + "game.rccfrg", gameplay::diskFiles(data::ProjectPaths(kDemo)));
     REQUIRE(data.issues.empty());
     const auto refs = gameplay::collectAssetRefs(data.game, gameplay::diskFiles(data.game.paths));
     const build::GameFiles used = build::selectGameFiles(data.game, refs, "game.rccfrg", false, "build/");
@@ -272,7 +273,7 @@ TEST_CASE("Отбор файлов демо: только нужные и вес
     CHECK(contains(used.files, "data/maps/index.json"));
     CHECK(contains(used.files, "plugins/chatter/main.js"));
     CHECK(contains(used.files, "plugins/chatter/plugin.json"));
-    CHECK_FALSE(contains(used.files, "game.rccfrg"));      // идёт в архив отдельно
+    CHECK_FALSE(contains(used.files, "game.rccfrg")); // идёт в архив отдельно
     CHECK_FALSE(contains(used.files, "assets/LICENSES.md")); // лицензии — в licenses/
     CHECK_FALSE(contains(used.files, "README.md"));
     for (const std::string& file : used.files) {
@@ -287,7 +288,8 @@ TEST_CASE("Отбор файлов демо: только нужные и вес
 }
 
 TEST_CASE("Ярлык и скрипт установки Linux") {
-    const std::string desktop = build::linuxDesktopFile("Енот на лугу", "meadow-demo", "dev.raccoonforge.game.meadow_demo");
+    const std::string desktop =
+        build::linuxDesktopFile("Енот на лугу", "meadow-demo", "dev.raccoonforge.game.meadow_demo");
     CHECK(desktop.find("Exec=\"@DIR@/meadow-demo\"") != std::string::npos);
     CHECK(desktop.find("StartupWMClass=dev.raccoonforge.game.meadow_demo") != std::string::npos);
     const std::string script = build::linuxInstallScript("meadow-demo", "dev.raccoonforge.game.meadow_demo", "Енот");

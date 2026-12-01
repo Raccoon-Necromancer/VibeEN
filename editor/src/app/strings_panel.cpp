@@ -146,13 +146,16 @@ void EditorApp::drawStringsPanel() {
             std::string edited;
             ImGui::SetNextItemWidth(-1.0f);
             if (textField("##text", text, edited)) {
-                editDocument(path, trf("history.editString", key), [&](JsonDocument& target) { target["strings"][key] = edited; });
+                editDocument(path, trf("history.editString", key),
+                             [&](JsonDocument& target) { target["strings"][key] = edited; });
             }
             ImGui::TableNextColumn();
             const int count = uses(key);
             const bool code = engineTermKey(key) || m_pluginStrings.contains(key);
-            const std::string countText = (code && count == 0 ? std::string(tr(engineTermKey(key) ? "strings.engine" : "strings.plugin"))
-                                                               : std::to_string(count)) + "##uses";
+            const std::string countText =
+                (code && count == 0 ? std::string(tr(engineTermKey(key) ? "strings.engine" : "strings.plugin"))
+                                    : std::to_string(count)) +
+                "##uses";
             if (ImGui::SmallButton(countText.c_str())) {
                 m_stringsSitesKey = key;
                 m_stringsSites = stringKeyUses(*m_project, key);
@@ -192,7 +195,8 @@ void EditorApp::drawStringsPanel() {
         ImGui::EndTable();
     }
     if (!removeKey.empty() && stringKeyUses(*m_project, removeKey).empty()) {
-        editDocument(path, trf("history.removeString", removeKey), [&](JsonDocument& target) { target["strings"].erase(removeKey); });
+        editDocument(path, trf("history.removeString", removeKey),
+                     [&](JsonDocument& target) { target["strings"].erase(removeKey); });
     }
     if (!renameFrom.empty()) {
         m_stringsRenameFrom = renameFrom;

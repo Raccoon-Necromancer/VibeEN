@@ -28,8 +28,8 @@ using ProjectFiles = std::function<std::optional<std::vector<std::uint8_t>>(cons
 [[nodiscard]] ProjectFiles diskFiles(const data::ProjectPaths& paths);
 
 struct ProjectIssue {
-    std::string file;    // путь от корня проекта
-    std::string field;   // путь до поля в записи движка ("events[2].pages[0].commands[3]"); пусто — файл целиком
+    std::string file; // путь от корня проекта
+    std::string field; // путь до поля в записи движка ("events[2].pages[0].commands[3]"); пусто — файл целиком
     std::string message; // сообщение разборщика целиком («файл: поле «…»: что не так»)
 };
 
@@ -48,8 +48,9 @@ using FormulaCheck = std::function<std::string(const data::Database& database)>;
 // Загрузить данные проекта, не обрываясь на первой ошибке: файл проекта, строки, тайлсеты, разделы
 // базы данных (и ссылки между ними — validateDatabase), дерево карт, общие события, ссылки эффектов
 // предметов на общие события, стартовая карта; манифесты плагинов, которые разбираются, — в
-// game.plugins (их ошибки — checkPlugins: игра с ними загружается, плагин с ошибкой пропускается). projectFile — путь к *.rccfrg (корень — его папка).
-// previous — данные прошлой загрузки: раздел с ошибкой берётся оттуда (последний исправный).
+// game.plugins (их ошибки — checkPlugins: игра с ними загружается, плагин с ошибкой пропускается). projectFile — путь к
+// *.rccfrg (корень — его папка). previous — данные прошлой загрузки: раздел с ошибкой берётся оттуда (последний
+// исправный).
 [[nodiscard]] ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& files,
                                           const GameData* previous = nullptr);
 

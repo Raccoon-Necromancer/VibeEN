@@ -16,10 +16,10 @@
 namespace rccfrg::build {
 
 struct ManifestPatch {
-    std::string package;     // пусто — не менять
-    std::string label;       // пусто — не менять
+    std::string package; // пусто — не менять
+    std::string label; // пусто — не менять
     std::string versionName; // пусто — не менять
-    int versionCode = 0;     // 0 — не менять
+    int versionCode = 0; // 0 — не менять
 };
 
 // Что сейчас в манифесте (для проверок и тестов).

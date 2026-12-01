@@ -32,7 +32,8 @@ TEST_CASE("демо: правка документа карты — разбор
     REQUIRE(game);
 
     std::string error;
-    std::optional<data::JsonDocument> document = data::parseJsonDocument(bytesOf(readText(root / "data/maps/house.json")), error);
+    std::optional<data::JsonDocument> document =
+        data::parseJsonDocument(bytesOf(readText(root / "data/maps/house.json")), error);
     INFO(error);
     REQUIRE(document);
     (*document)["layers"][1]["tiles"][0] = 29;

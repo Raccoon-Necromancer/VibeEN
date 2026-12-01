@@ -25,10 +25,10 @@ struct MessageWindowSettings {
     float charactersPerStep = 0.75f; // 45 символов в секунду
     float fontSize = 26.0f;
     int minLines = 3;
-    float margin = 16.0f;   // от краёв безопасной области 1280×720
+    float margin = 16.0f; // от краёв безопасной области 1280×720
     float maxWidth = 1100.0f;
     float choiceItemHeight = 56.0f; // пункт выбора — удобная цель для пальца
-    int openSteps = 6;              // длительность появления и скрытия окна
+    int openSteps = 6; // длительность появления и скрытия окна
 };
 
 // Звуки окна: полные пути (как для core::readFile); пустой — без звука.

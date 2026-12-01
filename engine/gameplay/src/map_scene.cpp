@@ -82,7 +82,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     }
 
     std::string mapName = game.text(world->map().name);
-    auto scene = std::unique_ptr<MapScene>(new MapScene(context, std::move(world), *tilesetTexture.value, std::move(mapName)));
+    auto scene =
+        std::unique_ptr<MapScene>(new MapScene(context, std::move(world), *tilesetTexture.value, std::move(mapName)));
     scene->m_sheets = std::move(sheets);
 
     // События появляются без страницы, затем получают активную по состоянию игры.
@@ -117,9 +118,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         if (common.trigger == data::CommonTrigger::Parallel) {
             CommonRunner runner;
             runner.def = &common;
-            runner.interpreter = std::make_unique<EventInterpreter>(context.state, scene->m_messages,
-                                                                  static_cast<EventHost*>(scene.get()),
-                                                                  &game.database);
+            runner.interpreter = std::make_unique<EventInterpreter>(
+                context.state, scene->m_messages, static_cast<EventHost*>(scene.get()), &game.database);
             scene->m_commonParallel.push_back(std::move(runner));
         }
     }
@@ -421,8 +421,9 @@ void MapScene::drawFlash(render::Renderer& renderer) {
     // Урон «каждый ход» (яд): экран коротко вспыхивает красным.
     const render::Viewport& viewport = renderer.viewport();
     const float strength = static_cast<float>(m_flash) / static_cast<float>(kFlashSteps);
-    renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
-                      {0.85f, 0.15f, 0.25f, 0.4f * strength});
+    renderer.drawRect(
+        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+        {0.85f, 0.15f, 0.25f, 0.4f * strength});
 }
 
 void MapScene::drawWalkMarker(render::Renderer& renderer) {
@@ -574,10 +575,12 @@ void MapScene::drawDebugPanel(render::Renderer& renderer) {
     const float square = std::round(static_cast<float>(style.pixelSize) * 0.6f);
     for (std::size_t i = 0; i <= core::kProfilePhaseCount; ++i) {
         const bool other = i == core::kProfilePhaseCount;
-        const std::uint32_t rgb = other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(i));
-        const render::Color color = render::Color::rgba8(static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff),
-                                                         static_cast<int>(rgb & 0xff));
-        const std::string label(other ? std::string_view("прочее") : core::profilePhaseLabel(static_cast<core::ProfilePhase>(i)));
+        const std::uint32_t rgb =
+            other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(i));
+        const render::Color color = render::Color::rgba8(
+            static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff), static_cast<int>(rgb & 0xff));
+        const std::string label(other ? std::string_view("прочее")
+                                      : core::profilePhaseLabel(static_cast<core::ProfilePhase>(i)));
         renderer.drawRect({legendX, legendY + std::round((legendHeight - square) / 2.0f), square, square}, color);
         legendX += square + px(4.0);
         legend.color = {0.85f, 0.88f, 0.92f, 1.0f};
@@ -634,7 +637,8 @@ constexpr float kButtonHeight = 44.0f;
 constexpr float kButtonMargin = 12.0f;
 
 render::UiArea uiArea(const render::Viewport& viewport, const render::UiMetrics* metrics) {
-    return render::computeUiArea(viewport, metrics != nullptr ? *metrics : render::UiMetrics{}, kSafeWidth, kSafeHeight);
+    return render::computeUiArea(viewport, metrics != nullptr ? *metrics : render::UiMetrics{}, kSafeWidth,
+                                 kSafeHeight);
 }
 
 void drawButtonFrame(render::Renderer& renderer, const RectF& rect, bool on, float unit) {

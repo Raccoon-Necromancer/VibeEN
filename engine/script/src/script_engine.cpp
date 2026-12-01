@@ -25,7 +25,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr int kMaxId = 9999;           // переключатели и переменные — как в данных
+constexpr int kMaxId = 9999; // переключатели и переменные — как в данных
 constexpr int kMaxJobsPerCall = 10000; // обещания (Promise), выполняемые после одного вызова
 constexpr std::string_view kApiModulePrefix = "rccfrg@"; // модуль API плагина: "rccfrg@<id>"
 
@@ -70,7 +70,7 @@ struct ScriptEngine::Impl {
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
-    int callerSlot = 0;   // чья функция API вызвана (для регистрации, storage, log)
+    int callerSlot = 0; // чья функция API вызвана (для регистрации, storage, log)
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
     Clock::time_point deadline = Clock::time_point::max();
@@ -106,7 +106,7 @@ struct ScriptEngine::Impl {
     [[nodiscard]] const std::string& slotName(int slot) const {
         static const std::string kScript = "script";
         return slot >= 0 && static_cast<std::size_t>(slot) < slots.size() ? slots[static_cast<std::size_t>(slot)].id
-                                                                            : kScript;
+                                                                          : kScript;
     }
 
     [[nodiscard]] int slotOf(std::string_view id) const {
@@ -209,8 +209,7 @@ struct ScriptEngine::Impl {
 
     // Каждая функция API — JS_NewCFunctionData: magic — строка таблицы API, data[0] — место плагина.
     // Разрешение проверяется здесь, по таблице (решение 2 плана M6c).
-    static JSValue dispatch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic,
-                            JSValueConst* data) {
+    static JSValue dispatch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
         Impl& self = from(ctx);
         int slot = 0;
         if (JS_ToInt32(ctx, &slot, data[0]) < 0 || slot < 0 || static_cast<std::size_t>(slot) >= self.slots.size()) {
@@ -219,8 +218,7 @@ struct ScriptEngine::Impl {
         const PluginApiEntry& entry = pluginApi()[static_cast<std::size_t>(magic)];
         const Slot& owner = self.slots[static_cast<std::size_t>(slot)];
         if (!entry.permission.empty() && !owner.allows(entry.permission)) {
-            RCCFRG_LOG_ERROR("plugin",
-                             "[%s] %.*s: нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
+            RCCFRG_LOG_ERROR("plugin", "[%s] %.*s: нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
                              owner.id.c_str(), static_cast<int>(entry.name.size()), entry.name.data(),
                              static_cast<int>(entry.permission.size()), entry.permission.data());
             return JS_UNDEFINED;
@@ -290,13 +288,13 @@ struct ScriptEngine::Impl {
                     known += (known.empty() ? "" : ", ") + std::string(candidate.name);
                 }
             }
-            return JS_ThrowTypeError(ctx, "events.on: неизвестное событие \"%s\" (на уровне API %d есть %s)", name.c_str(),
-                                     owner.level, known.c_str());
+            return JS_ThrowTypeError(ctx, "events.on: неизвестное событие \"%s\" (на уровне API %d есть %s)",
+                                     name.c_str(), owner.level, known.c_str());
         }
         if (!entry->permission.empty() && !owner.allows(entry->permission)) {
-            RCCFRG_LOG_ERROR("plugin", "[%s] events.on(\"%s\"): нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
-                             owner.id.c_str(), name.c_str(), static_cast<int>(entry->permission.size()),
-                             entry->permission.data());
+            RCCFRG_LOG_ERROR(
+                "plugin", "[%s] events.on(\"%s\"): нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
+                owner.id.c_str(), name.c_str(), static_cast<int>(entry->permission.size()), entry->permission.data());
             return JS_UNDEFINED;
         }
         const auto hook = static_cast<std::size_t>(std::find(std::begin(kHookNames), std::end(kHookNames), name) -
@@ -513,7 +511,8 @@ struct ScriptEngine::Impl {
 
     static JSValue changeItems(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 3 || !JS_IsString(argv[0])) {
-            return JS_ThrowTypeError(ctx, "inventory.change(kind: \"item\" | \"weapon\" | \"armor\" | \"accessory\", id, delta)");
+            return JS_ThrowTypeError(
+                ctx, "inventory.change(kind: \"item\" | \"weapon\" | \"armor\" | \"accessory\", id, delta)");
         }
         const std::optional<data::ItemKind> kind = data::itemKindByKey(self.toString(argv[0]));
         if (!kind) {
@@ -593,7 +592,8 @@ struct ScriptEngine::Impl {
         int id = 0;
         int stateId = 0;
         if (argc < 2) {
-            return JS_ThrowTypeError(ctx, add ? "party.addState(actorId, stateId)" : "party.removeState(actorId, stateId)");
+            return JS_ThrowTypeError(ctx,
+                                     add ? "party.addState(actorId, stateId)" : "party.removeState(actorId, stateId)");
         }
         if (!readId(ctx, argv[0], id, 0) || !readId(ctx, argv[1], stateId)) {
             return JS_EXCEPTION;
@@ -815,7 +815,8 @@ struct ScriptEngine::Impl {
             if (module == nullptr) {
                 return nullptr;
             }
-            for (const std::string_view exportName : pluginApiExports(self.slots[static_cast<std::size_t>(slot)].level)) {
+            for (const std::string_view exportName :
+                 pluginApiExports(self.slots[static_cast<std::size_t>(slot)].level)) {
                 JS_AddModuleExport(ctx, module, std::string(exportName).c_str());
             }
             return module;
@@ -831,8 +832,8 @@ struct ScriptEngine::Impl {
             return nullptr;
         }
         const std::string source(bytes->begin(), bytes->end());
-        JSValue compiled = JS_Eval(ctx, source.c_str(), source.size(), name,
-                                   JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        JSValue compiled =
+            JS_Eval(ctx, source.c_str(), source.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(compiled)) {
             return nullptr;
         }
@@ -1097,7 +1098,8 @@ void ScriptEngine::runScript(const std::string& code, const gameplay::PluginCall
     if (impl.context == nullptr) {
         return;
     }
-    const std::string name = "script (карта " + callContext.mapId + ", событие " + std::to_string(callContext.eventId) + ")";
+    const std::string name =
+        "script (карта " + callContext.mapId + ", событие " + std::to_string(callContext.eventId) + ")";
     const int previous = impl.currentSlot;
     impl.currentSlot = 0;
     const bool profiled = core::profiler().enabled();
@@ -1105,9 +1107,9 @@ void ScriptEngine::runScript(const std::string& code, const gameplay::PluginCall
     {
         RCCFRG_PROFILE_ZONE(core::ProfilePhase::Plugins, "Код script");
         impl.arm();
-        JS_FreeValue(impl.context, impl.finish(JS_Eval(impl.context, code.c_str(), code.size(), name.c_str(),
-                                                       JS_EVAL_TYPE_GLOBAL),
-                                               name));
+        JS_FreeValue(
+            impl.context,
+            impl.finish(JS_Eval(impl.context, code.c_str(), code.size(), name.c_str(), JS_EVAL_TYPE_GLOBAL), name));
     }
     if (profiled) {
         core::profiler().addSlow({core::ProfileSource::Kind::Plugin, {}, 0, -1, "script", name},
@@ -1194,8 +1196,8 @@ int ScriptEngine::modifyDamage(const gameplay::DamageInfo& damage) {
         if (JS_IsNumber(result)) {
             double number = 0.0;
             if (JS_ToFloat64(ctx, &number, result) == 0 && std::isfinite(number)) {
-                value = static_cast<int>(
-                    std::clamp<long long>(std::llround(number), 0, std::numeric_limits<int>::max()));
+                value =
+                    static_cast<int>(std::clamp<long long>(std::llround(number), 0, std::numeric_limits<int>::max()));
             }
         } else if (!JS_IsUndefined(result)) {
             RCCFRG_LOG_WARN("plugin", "[%s] событие damage: обработчик вернул не число — урон не изменён",

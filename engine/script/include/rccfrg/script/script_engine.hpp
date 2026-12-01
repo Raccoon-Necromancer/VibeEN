@@ -18,7 +18,7 @@ namespace rccfrg::script {
 
 struct ScriptLimits {
     std::size_t memoryBytes = 32u * 1024u * 1024u; // память всех плагинов вместе
-    std::size_t stackBytes = 256u * 1024u;         // глубина вызовов JS
+    std::size_t stackBytes = 256u * 1024u; // глубина вызовов JS
     int callMilliseconds = 100; // один вызов обработчика, загрузка модуля или код "script"
 };
 
@@ -26,7 +26,7 @@ struct PluginInfo {
     std::string id;
     std::string name;
     std::string version; // "pluginVersion" манифеста
-    int api = 1;         // уровень API плагина
+    int api = 1; // уровень API плагина
     bool loaded = false;
     std::string error; // почему не загрузился
 };

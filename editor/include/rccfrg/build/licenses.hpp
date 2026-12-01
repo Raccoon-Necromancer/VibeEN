@@ -14,14 +14,14 @@
 namespace rccfrg::build {
 
 struct LicensedFile {
-    std::string path;    // от корня проекта ("assets/fonts/Inter-Regular.ttf")
+    std::string path; // от корня проекта ("assets/fonts/Inter-Regular.ttf")
     std::string license; // текст ячейки «Лицензия»
 };
 
 struct LicenseList {
     std::vector<LicensedFile> files;
-    std::vector<std::string> texts;    // тексты лицензий, на которые ссылается LICENSES.md (от корня проекта)
-    std::vector<std::string> missing;  // пути из LICENSES.md, которых нет в проекте (как написаны)
+    std::vector<std::string> texts; // тексты лицензий, на которые ссылается LICENSES.md (от корня проекта)
+    std::vector<std::string> missing; // пути из LICENSES.md, которых нет в проекте (как написаны)
 };
 
 // Разобрать LICENSES.md. exists — есть ли файл (путь от корня проекта).
@@ -52,7 +52,8 @@ LicenseList parseLicenses(std::string_view markdown, std::string_view assetsDir,
     };
     while (start < markdown.size()) {
         const std::size_t end = markdown.find('\n', start);
-        std::string_view line = markdown.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+        std::string_view line =
+            markdown.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
         start = end == std::string_view::npos ? markdown.size() : end + 1;
         if (!line.empty() && line.back() == '\r') {
             line.remove_suffix(1);
@@ -72,10 +73,9 @@ LicenseList parseLicenses(std::string_view markdown, std::string_view assetsDir,
                     }
                 }
             } else {
-                const std::size_t column =
-                    licenseColumn >= 0 && static_cast<std::size_t>(licenseColumn) < cells.size()
-                        ? static_cast<std::size_t>(licenseColumn)
-                        : cells.size() - 1;
+                const std::size_t column = licenseColumn >= 0 && static_cast<std::size_t>(licenseColumn) < cells.size()
+                                               ? static_cast<std::size_t>(licenseColumn)
+                                               : cells.size() - 1;
                 for (const std::string& path : backtickedPaths(cells.front())) {
                     const std::string resolved = resolve(path);
                     if (resolved.empty()) {

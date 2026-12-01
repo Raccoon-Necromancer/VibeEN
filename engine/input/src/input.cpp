@@ -12,7 +12,7 @@ namespace rccfrg::input {
 
 namespace {
 
-constexpr float kStickDeadZone = 0.2f;     // радиальная мёртвая зона стика
+constexpr float kStickDeadZone = 0.2f; // радиальная мёртвая зона стика
 constexpr float kStickDigitalLimit = 0.5f; // отклонение стика, которое считается нажатием направления
 
 std::size_t index(Action action) noexcept {
@@ -146,7 +146,8 @@ void Input::onGamepadAdded(SDL_JoystickID id) {
 }
 
 void Input::onGamepadRemoved(SDL_JoystickID id) {
-    const auto it = std::find_if(m_gamepads.begin(), m_gamepads.end(), [id](const Gamepad& pad) { return pad.id == id; });
+    const auto it =
+        std::find_if(m_gamepads.begin(), m_gamepads.end(), [id](const Gamepad& pad) { return pad.id == id; });
     if (it == m_gamepads.end()) {
         return;
     }

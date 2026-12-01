@@ -174,8 +174,8 @@ CellRect clearRect(GridRef grid, const CellRect& area, int value) {
 
 std::vector<int> resizeCells(const std::vector<int>& cells, int width, int height, int newWidth, int newHeight,
                              int fill) {
-    std::vector<int> result(static_cast<std::size_t>(std::max(newWidth, 0)) * static_cast<std::size_t>(std::max(newHeight, 0)),
-                            fill);
+    std::vector<int> result(
+        static_cast<std::size_t>(std::max(newWidth, 0)) * static_cast<std::size_t>(std::max(newHeight, 0)), fill);
     for (int y = 0; y < std::min(height, newHeight); ++y) {
         for (int x = 0; x < std::min(width, newWidth); ++x) {
             result[indexOf(x, y, newWidth)] = cells[indexOf(x, y, width)];

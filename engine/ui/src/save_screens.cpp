@@ -149,24 +149,24 @@ public:
             painter.textIn(name, {top.x, top.y, nameWidth, top.height}, kFont, enabled ? accent : colors::kDisabled);
             const std::optional<gameplay::SaveHeader>& header = m_headers[static_cast<std::size_t>(slot)];
             if (!header) {
-                painter.textIn(screen.term("save.empty", "— пусто —"), {top.x + nameWidth, top.y, top.width, top.height},
-                               kSmallFont, colors::kDisabled);
+                painter.textIn(screen.term("save.empty", "— пусто —"),
+                               {top.x + nameWidth, top.y, top.width, top.height}, kSmallFont, colors::kDisabled);
                 return;
             }
             painter.textIn(header->mapName, {top.x + nameWidth, top.y, top.width - nameWidth, top.height}, kFont,
                            enabled ? text : colors::kDisabled);
             painter.textIn(gameplay::formatPlayTime(header->playFrames), top, kSmallFont, muted,
                            render::TextAlign::Right);
-            painter.textIn(formatSavedAt(header->savedAt), {bottom.x + nameWidth, bottom.y, bottom.width, bottom.height},
-                           kSmallFont, muted);
+            painter.textIn(formatSavedAt(header->savedAt),
+                           {bottom.x + nameWidth, bottom.y, bottom.width, bottom.height}, kSmallFont, muted);
             // Партия: маленькие портреты справа снизу.
             const float size = std::min(bottom.height, painter.px(40.0f));
             float x = bottom.x + bottom.width - size;
             for (auto it = header->party.rbegin(); it != header->party.rend(); ++it) {
                 const data::ActorDef* actor = screen.db().actor(*it);
-                const render::Texture* portrait =
-                    actor != nullptr && !actor->portrait.empty() && screen.env().image ? screen.env().image(actor->portrait)
-                                                                                       : nullptr;
+                const render::Texture* portrait = actor != nullptr && !actor->portrait.empty() && screen.env().image
+                                                      ? screen.env().image(actor->portrait)
+                                                      : nullptr;
                 if (portrait != nullptr) {
                     painter.image(*portrait, {x, std::round(bottom.y + (bottom.height - size) / 2.0f), size, size});
                     x -= size + painter.px(6.0f);
@@ -222,10 +222,9 @@ private:
         }
         if (exists) {
             screen.playOk();
-            screen.pushPage(makeConfirmPage(
-                screen.term("save.overwrite", "Перезаписать") + " " + screen.term("save.slot", "Слот") + " " +
-                    std::to_string(slot) + "?",
-                [this, slot](ScreenScene& s) { write(s, slot); }));
+            screen.pushPage(makeConfirmPage(screen.term("save.overwrite", "Перезаписать") + " " +
+                                                screen.term("save.slot", "Слот") + " " + std::to_string(slot) + "?",
+                                            [this, slot](ScreenScene& s) { write(s, slot); }));
             return;
         }
         write(screen, slot);
@@ -356,7 +355,8 @@ private:
         case BattleSpeed:
             return screen.term("options.battleSpeedHelp", "Журнал, анимации и цифры урона в бою — быстрее.");
         case AutoBattle:
-            return screen.term("options.autoBattleHelp", "Партия в бою действует сама: атакует, лечит, применяет навыки.");
+            return screen.term("options.autoBattleHelp",
+                               "Партия в бою действует сама: атакует, лечит, применяет навыки.");
         case UiScale:
             return screen.term("options.uiScaleHelp", "Размер окон и текста. «Авто» — по плотности экрана.");
         default:
@@ -626,7 +626,8 @@ protected:
             return;
         }
         // Изображение заполняет область вывода целиком, лишнее по краям обрезается.
-        const float scale = std::max(width / static_cast<float>(image->width), height / static_cast<float>(image->height));
+        const float scale =
+            std::max(width / static_cast<float>(image->width), height / static_cast<float>(image->height));
         const float sourceWidth = width / scale;
         const float sourceHeight = height / scale;
         renderer.drawSprite(*image,

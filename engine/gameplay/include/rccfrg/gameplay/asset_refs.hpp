@@ -17,18 +17,18 @@
 namespace rccfrg::gameplay {
 
 enum class AssetKind : std::uint8_t {
-    Image,          // PNG
-    Audio,          // Ogg Vorbis или WAV
-    Font,           // TTF или OTF
-    CharacterMeta,  // <лист>.meta.json — разбирается data::parseCharacterSheet
+    Image, // PNG
+    Audio, // Ogg Vorbis или WAV
+    Font, // TTF или OTF
+    CharacterMeta, // <лист>.meta.json — разбирается data::parseCharacterSheet
     WindowSkinMeta, // метаданные скина окон — data::parseWindowSkin
-    Any             // любой файл (аргумент плагина с неизвестным расширением)
+    Any // любой файл (аргумент плагина с неизвестным расширением)
 };
 
 struct AssetRef {
-    std::string path;  // путь от корня проекта, как в данных
+    std::string path; // путь от корня проекта, как в данных
     AssetKind kind = AssetKind::Any;
-    std::string file;  // файл данных со ссылкой (от корня проекта)
+    std::string file; // файл данных со ссылкой (от корня проекта)
     std::string field; // путь до поля ("enemies[2].image"); пусто — файл целиком
 };
 

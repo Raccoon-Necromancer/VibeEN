@@ -40,9 +40,8 @@ void EditorApp::drawTilesetList() {
         const std::string id = uniqueTilesetId(*document);
         const JsonDocument* sample = list != nullptr && list->is_array() && !list->empty() ? &list->front() : nullptr;
         JsonDocument tileset = newTileset(id, tr("db.newName.tilesets"), sample);
-        editDocument(std::string(kTilesetsPath), trf("history.newTileset", id), [&](JsonDocument& target) {
-            target["tilesets"].push_back(std::move(tileset));
-        });
+        editDocument(std::string(kTilesetsPath), trf("history.newTileset", id),
+                     [&](JsonDocument& target) { target["tilesets"].push_back(std::move(tileset)); });
         m_dbTileset = id;
         return;
     }
@@ -51,7 +50,8 @@ void EditorApp::drawTilesetList() {
     std::vector<std::string> usedBy;
     for (const data::MapIndexEntry& entry : mapIndex().maps) {
         const std::string path = std::string(kMapsDir) + entry.file;
-        if (const JsonDocument* map = m_project->document(path); map != nullptr && stringOr(*map, "tileset") == m_dbTileset) {
+        if (const JsonDocument* map = m_project->document(path);
+            map != nullptr && stringOr(*map, "tileset") == m_dbTileset) {
             usedBy.push_back(entry.id);
         }
     }
@@ -244,15 +244,17 @@ void EditorApp::drawTileProperties() {
         const data::TileProps props = tileProps(record, tile);
         const ImVec2 center((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
         const float r = cell * 0.16f;
-        drawList.AddRectFilled(ImVec2(center.x - r * 1.4f, center.y - r * 1.4f), ImVec2(center.x + r * 1.4f, center.y + r * 1.4f),
-                               IM_COL32(0, 0, 0, 110), r * 0.4f);
+        drawList.AddRectFilled(ImVec2(center.x - r * 1.4f, center.y - r * 1.4f),
+                               ImVec2(center.x + r * 1.4f, center.y + r * 1.4f), IM_COL32(0, 0, 0, 110), r * 0.4f);
         switch (props.passage) {
         case data::Passage::Passable:
             drawList.AddCircle(center, r, IM_COL32(120, 235, 140, 255), 0, 2.5f);
             break;
         case data::Passage::Blocked:
-            drawList.AddLine(ImVec2(center.x - r, center.y - r), ImVec2(center.x + r, center.y + r), IM_COL32(255, 110, 100, 255), 3.0f);
-            drawList.AddLine(ImVec2(center.x - r, center.y + r), ImVec2(center.x + r, center.y - r), IM_COL32(255, 110, 100, 255), 3.0f);
+            drawList.AddLine(ImVec2(center.x - r, center.y - r), ImVec2(center.x + r, center.y + r),
+                             IM_COL32(255, 110, 100, 255), 3.0f);
+            drawList.AddLine(ImVec2(center.x - r, center.y + r), ImVec2(center.x + r, center.y - r),
+                             IM_COL32(255, 110, 100, 255), 3.0f);
             break;
         case data::Passage::Above:
             drawList.AddTriangleFilled(ImVec2(center.x, center.y - r * 1.2f), ImVec2(center.x - r, center.y + r * 0.8f),
@@ -302,12 +304,13 @@ void EditorApp::drawTileProperties() {
             const float fx = (mouse.x - origin.x) / cell - static_cast<float>(column);
             const float fy = (mouse.y - origin.y) / cell - static_cast<float>(row);
             const float distances[] = {1.0f - fy, fx, 1.0f - fx, fy}; // down, left, right, up
-            const auto side = static_cast<data::Direction>(std::min_element(std::begin(distances), std::end(distances)) -
-                                                           std::begin(distances));
+            const auto side = static_cast<data::Direction>(
+                std::min_element(std::begin(distances), std::end(distances)) - std::begin(distances));
             const bool blocked = (tileProps(record, tile).blockedSides & data::sideBit(side)) == 0;
             editTileset([&](JsonDocument& target) { setTileSide(target, tile, side, blocked); });
         } else {
-            m_tilesetStroke = Transaction(*m_project, trf("history.tileProps", tileset.id), {std::string(kTilesetsPath)});
+            m_tilesetStroke =
+                Transaction(*m_project, trf("history.tileProps", tileset.id), {std::string(kTilesetsPath)});
         }
     }
     if (m_tilesetStroke.active()) {
@@ -376,7 +379,8 @@ void EditorApp::drawTileProperties() {
         ImGui::BeginDisabled(props.animation.frames <= 1);
         if (intField(tr("palette.animFrameTime"), props.animation.frameTime, value)) {
             const int frames = props.animation.frames;
-            editTileset([&](JsonDocument& target) { setTileAnimation(target, selected, frames, std::clamp(value, 1, 600)); });
+            editTileset(
+                [&](JsonDocument& target) { setTileAnimation(target, selected, frames, std::clamp(value, 1, 600)); });
         }
         ImGui::EndDisabled();
         ImGui::PopItemWidth();

@@ -32,8 +32,9 @@ const ImVec4 kErrorColor(1.0f, 0.51f, 0.45f, 1.0f);
 std::pair<double, double> memberPlace(const JsonDocument& member, std::size_t index, std::size_t count) {
     const JsonDocument* x = fieldOf(member, "x");
     const JsonDocument* y = fieldOf(member, "y");
-    const double fx = x != nullptr && x->is_number() ? x->get<double>()
-                                                     : (static_cast<double>(index) + 0.5) / static_cast<double>(std::max<std::size_t>(1, count));
+    const double fx = x != nullptr && x->is_number()
+                          ? x->get<double>()
+                          : (static_cast<double>(index) + 0.5) / static_cast<double>(std::max<std::size_t>(1, count));
     const double fy = y != nullptr && y->is_number() ? y->get<double>() : kDefaultY;
     return {fx, fy};
 }
@@ -116,14 +117,15 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
                 const float cover = std::max(kFrameWidth / w, kFrameHeight / h);
                 const float u = (1.0f - kFrameWidth / cover / w) / 2.0f;
                 const float v = (1.0f - kFrameHeight / cover / h) / 2.0f;
-                draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))), origin, end,
-                              ImVec2(u, v), ImVec2(1.0f - u, 1.0f - v));
+                draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))), origin,
+                              end, ImVec2(u, v), ImVec2(1.0f - u, 1.0f - v));
             }
         }
     }
     const render::RectF field = ui::battleFieldRect(kFrameWidth, kFrameHeight, 1);
     const auto toScreen = [&](float x, float y) { return ImVec2(origin.x + x * scale, origin.y + y * scale); };
-    draw.AddRect(toScreen(field.x, field.y), toScreen(field.x + field.width, field.y + field.height), IM_COL32(255, 255, 255, 40));
+    draw.AddRect(toScreen(field.x, field.y), toScreen(field.x + field.width, field.y + field.height),
+                 IM_COL32(255, 255, 255, 40));
 
     // Места врагов (перетаскиваемый — по месту под мышью) и их прямоугольники в кадре.
     struct Placed {
@@ -221,11 +223,13 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
             draw.AddRectFilled(a, b, IM_COL32(80, 80, 90, 160));
         }
         const bool selected = static_cast<int>(i) == m_troopSelection.member;
-        draw.AddRect(a, b, selected ? IM_COL32(255, 210, 90, 255) : IM_COL32(255, 255, 255, 50), 0.0f, selected ? 2.0f : 1.0f);
+        draw.AddRect(a, b, selected ? IM_COL32(255, 210, 90, 255) : IM_COL32(255, 255, 255, 50), 0.0f,
+                     selected ? 2.0f : 1.0f);
         const std::string tag = std::to_string(i + 1) + " " + enemyNameOf(intOr(members[i], "enemy", 0));
         const ImVec2 text = ImGui::CalcTextSize(tag.c_str());
         const ImVec2 at((a.x + b.x - text.x) / 2.0f, std::max(origin.y, b.y + 2.0f));
-        draw.AddRectFilled(ImVec2(at.x - 3.0f, at.y), ImVec2(at.x + text.x + 3.0f, at.y + text.y), IM_COL32(0, 0, 0, 150));
+        draw.AddRectFilled(ImVec2(at.x - 3.0f, at.y), ImVec2(at.x + text.x + 3.0f, at.y + text.y),
+                           IM_COL32(0, 0, 0, 150));
         draw.AddText(at, selected ? IM_COL32(255, 220, 120, 255) : IM_COL32(235, 235, 235, 255), tag.c_str());
     }
     draw.PopClipRect();
@@ -359,7 +363,8 @@ std::string EditorApp::troopConditionSummary(const JsonDocument& conditions, con
         const int enemy = intOr(*hp, "enemy", 0);
         std::string name = std::to_string(enemy + 1);
         if (const JsonDocument* members = fieldOf(troop, "members");
-            members != nullptr && members->is_array() && enemy >= 0 && static_cast<std::size_t>(enemy) < members->size()) {
+            members != nullptr && members->is_array() && enemy >= 0 &&
+            static_cast<std::size_t>(enemy) < members->size()) {
             name += " " + enemyNameOf(intOr((*members)[static_cast<std::size_t>(enemy)], "enemy", 0));
         }
         parts.push_back(trf("troop.sumEnemyHp", name, std::to_string(intOr(*hp, "max", 100))));
@@ -440,7 +445,8 @@ void EditorApp::openTroopEvents(int troop, int page) {
 
 void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root, const JsonDocument& troop,
                                 const std::string& errorPath) {
-    const std::string troopLabel = recordLabel(troop, [this](std::string_view value) { return m_project->text(value); });
+    const std::string troopLabel =
+        recordLabel(troop, [this](std::string_view value) { return m_project->text(value); });
     ImGui::TextUnformatted(trf("troop.eventsTitle", troopLabel).c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("troop.toForm"))) {
@@ -469,8 +475,9 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     if (ImGui::BeginTabBar("troopPages", ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (std::size_t i = 0; i < pages; ++i) {
             const std::string name = std::to_string(i + 1) + "###page" + std::to_string(i);
-            const ImGuiTabItemFlags flags =
-                static_cast<int>(i) == m_event.page && m_selectPage ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+            const ImGuiTabItemFlags flags = static_cast<int>(i) == m_event.page && m_selectPage
+                                                ? ImGuiTabItemFlags_SetSelected
+                                                : ImGuiTabItemFlags_None;
             if (ImGui::BeginTabItem(name.c_str(), nullptr, flags)) {
                 if (m_event.page != static_cast<int>(i) && !m_selectPage) {
                     m_event.page = static_cast<int>(i);
@@ -561,7 +568,8 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
 
 void EditorApp::drawTroopPageSettings(const std::string& path, const JsonDocument& troop, const JsonDocument& page,
                                       const JsonPointer& pagePointer) {
-    const std::string label = trf("history.troopEvents", recordLabel(troop, [this](std::string_view v) { return m_project->text(v); }));
+    const std::string label =
+        trf("history.troopEvents", recordLabel(troop, [this](std::string_view v) { return m_project->text(v); }));
     const auto edit = [&](auto&& change) {
         editDocument(path, label, [&](JsonDocument& document) {
             if (JsonDocument* target = resolve(document, pagePointer)) {
@@ -624,14 +632,16 @@ void EditorApp::drawTroopPageSettings(const std::string& path, const JsonDocumen
             }
         }
         if (enemyOn && conditions.contains("enemyHp")) {
-            JsonDocument hp = conditions["enemyHp"].is_object() ? conditions["enemyHp"] : JsonDocument::object({{"enemy", 0}});
+            JsonDocument hp =
+                conditions["enemyHp"].is_object() ? conditions["enemyHp"] : JsonDocument::object({{"enemy", 0}});
             ImGui::Indent();
             const int enemy = intOr(hp, "enemy", 0);
             const JsonDocument* members = fieldOf(troop, "members");
             const std::size_t count = members != nullptr && members->is_array() ? members->size() : 0;
             const auto memberLabel = [&](int index) {
                 return index >= 0 && static_cast<std::size_t>(index) < count
-                           ? std::to_string(index + 1) + " " + enemyNameOf(intOr((*members)[static_cast<std::size_t>(index)], "enemy", 0))
+                           ? std::to_string(index + 1) + " " +
+                                 enemyNameOf(intOr((*members)[static_cast<std::size_t>(index)], "enemy", 0))
                            : std::to_string(index + 1) + " ?";
             };
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
@@ -662,13 +672,15 @@ void EditorApp::drawTroopPageSettings(const std::string& path, const JsonDocumen
             if (actorOn) {
                 const std::vector<std::pair<int, std::string>> actors = dbRecords(DbSection::Actors);
                 setOrdered(conditions, "actorHp",
-                           JsonDocument::object({{"actor", actors.empty() ? 1 : actors.front().first}, {"max", 50}}), order);
+                           JsonDocument::object({{"actor", actors.empty() ? 1 : actors.front().first}, {"max", 50}}),
+                           order);
             } else {
                 conditions.erase("actorHp");
             }
         }
         if (actorOn && conditions.contains("actorHp")) {
-            JsonDocument hp = conditions["actorHp"].is_object() ? conditions["actorHp"] : JsonDocument::object({{"actor", 1}});
+            JsonDocument hp =
+                conditions["actorHp"].is_object() ? conditions["actorHp"] : JsonDocument::object({{"actor", 1}});
             ImGui::Indent();
             int actor = intOr(hp, "actor", 1);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);

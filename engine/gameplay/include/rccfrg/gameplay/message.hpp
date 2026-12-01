@@ -16,7 +16,7 @@ namespace rccfrg::gameplay {
 // в интерфейсе.
 struct MessageRequest {
     std::string speaker; // пусто — без имени
-    std::string text;    // пусто — только выбор
+    std::string text; // пусто — только выбор
     std::vector<std::string> choices;
     int cancelChoice = -1; // какой вариант выбирает отмена; -1 — отменить нельзя
 

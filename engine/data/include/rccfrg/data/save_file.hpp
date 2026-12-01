@@ -24,7 +24,7 @@ inline constexpr std::uint32_t kSaveContainerVersion = 1;
 
 struct SaveData {
     std::string header; // JSON
-    std::string body;   // JSON; пусто, если тело не читали
+    std::string body; // JSON; пусто, если тело не читали
 };
 
 // Пустой результат — JSON на входе не разбирается или сжатие не удалось (в лог).

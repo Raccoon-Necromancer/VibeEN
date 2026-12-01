@@ -27,7 +27,8 @@ std::string lowerAscii(std::string_view text) {
 }
 
 bool containsAny(std::string_view text, std::initializer_list<std::string_view> parts) {
-    return std::any_of(parts.begin(), parts.end(), [&](std::string_view part) { return text.find(part) != std::string_view::npos; });
+    return std::any_of(parts.begin(), parts.end(),
+                       [&](std::string_view part) { return text.find(part) != std::string_view::npos; });
 }
 
 // Ссылка "equipment" в объекте: число или { "id": N, … } (условие). Начальное снаряжение персонажа
@@ -107,7 +108,8 @@ public:
                 continue;
             }
             const std::string digits = text.substr(at + kOpen.size(), end - at - kOpen.size());
-            const std::string replacement = "{" + std::string(data::itemKindKey(kindOf(std::stoi(digits)))) + ":" + digits + "}";
+            const std::string replacement =
+                "{" + std::string(data::itemKindKey(kindOf(std::stoi(digits)))) + ":" + digits + "}";
             text.replace(at, end + 1 - at, replacement);
             at += replacement.size();
             ++count;
@@ -276,8 +278,9 @@ EquipmentSplit splitLegacyEquipment(EditorProject& project, Transaction& edit, s
             result.markup += rewriter.markup(record);
             appendRecord(document, section, std::move(record));
         }
-        (kind == data::ItemKind::Weapon ? result.weapons : kind == data::ItemKind::Armor ? result.armors : result.accessories) =
-            static_cast<int>(list.size());
+        (kind == data::ItemKind::Weapon  ? result.weapons
+         : kind == data::ItemKind::Armor ? result.armors
+                                         : result.accessories) = static_cast<int>(list.size());
         change(path, std::move(document));
     }
     change(std::string(kLegacyEquipmentPath), std::nullopt);

@@ -275,8 +275,8 @@ void setAutotileFrames(JsonDocument& tileset, int id, int frames, int frameTime)
 
 std::string checkTilesets(const JsonDocument& document) {
     const std::string text = data::writeJson(document, data::JsonStyle::Compact);
-    const data::LoadResult<data::TilesetDatabase> parsed = data::parseTilesets(
-        {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, kTilesetsPath);
+    const data::LoadResult<data::TilesetDatabase> parsed =
+        data::parseTilesets({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, kTilesetsPath);
     return parsed.ok() ? std::string() : parsed.error;
 }
 

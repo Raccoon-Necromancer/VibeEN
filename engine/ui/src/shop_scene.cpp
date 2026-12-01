@@ -98,9 +98,8 @@ public:
                        render::TextAlign::Center);
 
         const RectF totalRow = painter.toPixels(m_totalRow);
-        painter.textIn(screen.term("shop.total", "Итого"), {totalRow.x + padX / 2.0f, totalRow.y, totalRow.width,
-                                                             totalRow.height},
-                       kSmallFont, muted);
+        painter.textIn(screen.term("shop.total", "Итого"),
+                       {totalRow.x + padX / 2.0f, totalRow.y, totalRow.width, totalRow.height}, kSmallFont, muted);
         const std::string unit = screen.currency();
         const float unitWidth = painter.textWidth(unit, kFont);
         painter.textIn(unit, totalRow, kFont, accent, render::TextAlign::Right);
@@ -220,13 +219,17 @@ public:
         });
         screen.drawGold(painter, m_gold);
 
-        m_list.draw(painter, screen, m_mode != Mode::Commands, [&](int index, const RectF& rect) {
-            const ShopEntry& entry = m_entries[static_cast<std::size_t>(index)];
-            const bool enabled = entry.max > 0;
-            screen.drawItemName(painter, screen.item(entry.kind, entry.id), rect, enabled);
-            painter.textIn(std::to_string(entry.price), {rect.x, rect.y, rect.width - painter.px(10.0f), rect.height},
-                           kFont, enabled ? text : colors::kDisabled, render::TextAlign::Right);
-        }, m_mode != Mode::Commands);
+        m_list.draw(
+            painter, screen, m_mode != Mode::Commands,
+            [&](int index, const RectF& rect) {
+                const ShopEntry& entry = m_entries[static_cast<std::size_t>(index)];
+                const bool enabled = entry.max > 0;
+                screen.drawItemName(painter, screen.item(entry.kind, entry.id), rect, enabled);
+                painter.textIn(std::to_string(entry.price),
+                               {rect.x, rect.y, rect.width - painter.px(10.0f), rect.height}, kFont,
+                               enabled ? text : colors::kDisabled, render::TextAlign::Right);
+            },
+            m_mode != Mode::Commands);
 
         // Справа: сколько есть и кому подойдёт вещь.
         const RectF info = painter.toPixels(m_info);
@@ -278,13 +281,15 @@ public:
                     continue;
                 }
                 any = true;
-                changes = screen.paramName(static_cast<data::Param>(i)) + (diff > 0 ? " +" : " ") + std::to_string(diff);
+                changes =
+                    screen.paramName(static_cast<data::Param>(i)) + (diff > 0 ? " +" : " ") + std::to_string(diff);
                 const float width = painter.textWidth(changes, kSmallFont - 2.0f);
                 if (x + width > line.x + line.width) {
                     line.y += row;
                     x = line.x;
                 }
-                painter.text(changes, x, line.y + painter.px(6.0f), kSmallFont - 2.0f, diff > 0 ? colors::kUp : colors::kDown);
+                painter.text(changes, x, line.y + painter.px(6.0f), kSmallFont - 2.0f,
+                             diff > 0 ? colors::kUp : colors::kDown);
                 x += width + painter.px(14.0f);
             }
             if (!any) {

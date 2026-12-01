@@ -22,10 +22,10 @@ namespace rccfrg::gameplay {
 using FormulaValues = std::vector<double>;
 
 struct FormulaScope {
-    const FormulaValues* user = nullptr;   // кто применяет навык
+    const FormulaValues* user = nullptr; // кто применяет навык
     const FormulaValues* target = nullptr; // на кого (nullptr — нет цели: target — пустой объект)
-    const GameState* state = nullptr;      // vars[N] — переменные игры (nullptr — все 0)
-    std::function<double()> random;        // Math.random (зерно боя); пусто — 0.5
+    const GameState* state = nullptr; // vars[N] — переменные игры (nullptr — все 0)
+    std::function<double()> random; // Math.random (зерно боя); пусто — 0.5
 };
 
 class FormulaEngine {

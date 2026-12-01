@@ -19,9 +19,9 @@
 namespace rccfrg::ui::detail {
 
 // Размеры в лп интерфейса.
-inline constexpr float kMargin = 16.0f;  // от краёв области интерфейса
-inline constexpr float kGap = 10.0f;     // между окнами
-inline constexpr float kRow = 52.0f;     // строка списка — удобная цель для пальца
+inline constexpr float kMargin = 16.0f; // от краёв области интерфейса
+inline constexpr float kGap = 10.0f; // между окнами
+inline constexpr float kRow = 52.0f; // строка списка — удобная цель для пальца
 inline constexpr float kFont = 24.0f;
 inline constexpr float kSmallFont = 20.0f;
 inline constexpr float kTitleFont = 28.0f;
@@ -168,8 +168,8 @@ public:
     // Портрет, имя, класс, уровень, HP и MP в прямоугольнике (пиксели). compact — без портрета.
     void drawActor(const UiPainter& painter, int actorId, const render::RectF& rect, bool compact = false) const;
     // Иконки состояний (номера в листе иконок) в ряд слева направо от (x, y) — пиксели; не больше max.
-    void drawStateIcons(const UiPainter& painter, const std::vector<int>& icons, float x, float y,
-                        float sizeLogical, int max = 4) const;
+    void drawStateIcons(const UiPainter& painter, const std::vector<int>& icons, float x, float y, float sizeLogical,
+                        int max = 4) const;
     // Иконки состояний персонажа по приоритету (без иконки — пропускаются).
     [[nodiscard]] std::vector<int> stateIcons(const gameplay::ActorState& actor) const;
     // Иконка и название в строке списка; enabled — обычным цветом, иначе приглушённо.
@@ -193,9 +193,9 @@ private:
     ScreenEnv m_env;
     std::vector<std::unique_ptr<Page>> m_pages;
     std::vector<const Page*> m_removed; // убрать после шага (страница могла убрать саму себя)
-    bool m_popped = false;              // экран уже снят со стека сцен
-    render::UiArea m_area;      // область для окон (с кнопкой «←» — правее неё)
-    render::UiArea m_fullArea;  // вся область интерфейса
+    bool m_popped = false; // экран уже снят со стека сцен
+    render::UiArea m_area; // область для окон (с кнопкой «←» — правее неё)
+    render::UiArea m_fullArea; // вся область интерфейса
     float m_outputX = 0.0f;
     float m_outputY = 0.0f;
     bool m_drawn = false;

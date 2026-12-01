@@ -31,16 +31,16 @@ struct BattleStartInfo {
 struct BattleEndInfo {
     int troopId = 0;
     std::string outcome; // "win", "escape", "lose"
-    int turns = 0;          // раундов
+    int turns = 0; // раундов
     int partyKnockouts = 0; // сколько раз персонажи партии выбывали
-    int exp = 0;            // награды победы
+    int exp = 0; // награды победы
     int gold = 0;
 };
 
 struct DamageBattler {
     bool enemy = false;
     int index = 0; // номер в партии или в группе
-    int id = 0;    // персонаж или враг БД
+    int id = 0; // персонаж или враг БД
     std::string name;
 };
 
@@ -48,8 +48,8 @@ struct DamageBattler {
 struct DamageInfo {
     DamageBattler user;
     DamageBattler target;
-    int skill = 0;    // навык (у предмета — 0)
-    int item = 0;     // предмет (у навыка — 0)
+    int skill = 0; // навык (у предмета — 0)
+    int item = 0; // предмет (у навыка — 0)
     std::string type; // "hp-damage", "hp-recover", "mp-damage", "mp-recover"
     bool critical = false;
     int value = 0;

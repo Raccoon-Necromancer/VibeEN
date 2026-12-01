@@ -5,9 +5,9 @@
 #include <rccfrg/gameplay/game_state.hpp>
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -35,8 +35,8 @@ struct GameSnapshot {
     int y = 0;
     Direction direction = Direction::Down;
     std::vector<SavedEvent> events; // события текущей карты
-    std::string music;              // путь от корня проекта; пусто — тишина
-    std::string pluginData = "{}";  // JSON: ID плагина → его объект (rccfrg.storage)
+    std::string music; // путь от корня проекта; пусто — тишина
+    std::string pluginData = "{}"; // JSON: ID плагина → его объект (rccfrg.storage)
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -44,11 +44,11 @@ struct GameSnapshot {
 
 // Заголовок слота: то, что показывает список сохранений, не распаковывая тело.
 struct SaveHeader {
-    std::string mapName;           // название карты, как его видел игрок
-    std::uint64_t playFrames = 0;  // игровое время в шагах (60 в секунду)
-    std::vector<int> party;        // ID персонажей по порядку
-    std::vector<int> levels;       // их уровни
-    std::int64_t savedAt = 0;      // время записи, секунды с 1970 года (UTC)
+    std::string mapName; // название карты, как его видел игрок
+    std::uint64_t playFrames = 0; // игровое время в шагах (60 в секунду)
+    std::vector<int> party; // ID персонажей по порядку
+    std::vector<int> levels; // их уровни
+    std::int64_t savedAt = 0; // время записи, секунды с 1970 года (UTC)
 };
 
 // Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры». Версия 2 (M5d) —

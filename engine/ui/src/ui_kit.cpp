@@ -91,7 +91,8 @@ void UiPainter::icon(int index, float x, float y, float sizeLogical) const {
     }
     const auto size = static_cast<float>(icons->size);
     const float target = px(sizeLogical);
-    m_renderer.drawSprite(icons->texture, {static_cast<float>(column) * size, static_cast<float>(row) * size, size, size},
+    m_renderer.drawSprite(icons->texture,
+                          {static_cast<float>(column) * size, static_cast<float>(row) * size, size, size},
                           {std::round(x), std::round(y), target, target}, withOpacity({}, m_opacity));
 }
 

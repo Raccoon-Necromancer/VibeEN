@@ -34,7 +34,8 @@ enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, Other };
 // Ссылки данных проекта на файлы (документы — с несохранёнными правками, данные — последней проверки).
 [[nodiscard]] std::vector<gameplay::AssetRef> projectAssetRefs(EditorProject& project);
 // Ссылки на файл path среди refs. Лист персонажа — по любой из двух ссылок (png и .meta.json).
-[[nodiscard]] std::vector<gameplay::AssetRef> assetUses(const std::vector<gameplay::AssetRef>& refs, std::string_view path);
+[[nodiscard]] std::vector<gameplay::AssetRef> assetUses(const std::vector<gameplay::AssetRef>& refs,
+                                                        std::string_view path);
 
 // --- импорт
 // Имя файла при импорте: строчные латинские буквы, цифры, «-», «_» и «.»; кириллица — латиницей
@@ -54,7 +55,7 @@ enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, Other };
 struct RenameResult {
     bool ok = false;
     std::string error;
-    int rewritten = 0;                      // ссылок переписано
+    int rewritten = 0; // ссылок переписано
     std::vector<gameplay::AssetRef> missed; // ссылки, которые переписать не вышло (значение по умолчанию плагина)
 };
 // Переименовать (переместить) файл ресурса from → to (пути от корня) одним шагом истории label: ссылки
@@ -74,10 +75,10 @@ struct RenameResult {
 // --- лицензии (assets/LICENSES.md: таблицы Markdown, путь в первом столбце в `обратных кавычках`, от
 // папки assets/ или от корня проекта; столбцы — по заголовку таблицы)
 struct LicenseEntry {
-    std::string file;    // путь в таблице, как написан (обычно от assets/)
-    std::string title;   // «Название»
-    std::string author;  // «Автор»
-    std::string source;  // «Источник»
+    std::string file; // путь в таблице, как написан (обычно от assets/)
+    std::string title; // «Название»
+    std::string author; // «Автор»
+    std::string source; // «Источник»
     std::string license; // «Лицензия»
     std::string changes; // «Что изменено»
 };
@@ -109,6 +110,6 @@ bool writeLicenses(const EditorProject& project, std::string_view markdown, std:
 [[nodiscard]] JsonDocument newCharacterMeta(int imageWidth, int imageHeight, int columns = 4, int rows = 4);
 // Разобрать метаданные разборщиком движка (как в игре). Ошибка — в тексте результата.
 [[nodiscard]] data::LoadResult<data::CharacterSheetDef> parseCharacterMeta(const JsonDocument& meta,
-                                                                          std::string_view source);
+                                                                           std::string_view source);
 
 } // namespace rccfrg::editor

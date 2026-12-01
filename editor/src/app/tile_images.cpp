@@ -18,9 +18,10 @@ void drawRect(ImDrawList& list, const render::Texture& texture, const anim::Fram
     }
     const auto w = static_cast<float>(texture.width);
     const auto h = static_cast<float>(texture.height);
-    list.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), a, b,
-                  ImVec2(static_cast<float>(source.x) / w, static_cast<float>(source.y) / h),
-                  ImVec2(static_cast<float>(source.x + source.width) / w, static_cast<float>(source.y + source.height) / h));
+    list.AddImage(
+        ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), a, b,
+        ImVec2(static_cast<float>(source.x) / w, static_cast<float>(source.y) / h),
+        ImVec2(static_cast<float>(source.x + source.width) / w, static_cast<float>(source.y + source.height) / h));
 }
 
 } // namespace
@@ -63,13 +64,14 @@ void drawCellGrid(ImDrawList& list, const render::Texture& texture, const data::
                   std::span<const int> cells, int width, int height, ImVec2 origin, float cell, std::uint64_t time) {
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            const int value = cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)];
+            const int value =
+                cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)];
             if (value == data::kNoTile) {
                 continue;
             }
             drawCellValue(list, texture, tileset, value, data::autotileNeighbors(cells, width, height, x, y),
-                          ImVec2(origin.x + static_cast<float>(x) * cell, origin.y + static_cast<float>(y) * cell), cell,
-                          time);
+                          ImVec2(origin.x + static_cast<float>(x) * cell, origin.y + static_cast<float>(y) * cell),
+                          cell, time);
         }
     }
 }

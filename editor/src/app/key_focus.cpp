@@ -53,8 +53,8 @@ bool EditorApp::frameKeyPressed(ImGuiKey key) const {
 
 void EditorApp::drawFocusRing(ImDrawList& draw, ImVec2 min, ImVec2 max) {
     // Внутри кадра: снаружи рамку срезает край прокручиваемой формы.
-    draw.AddRect(ImVec2(min.x + 1.5f, min.y + 1.5f), ImVec2(max.x - 1.5f, max.y - 1.5f), IM_COL32(40, 120, 255, 255), 0.0f,
-                 3.0f);
+    draw.AddRect(ImVec2(min.x + 1.5f, min.y + 1.5f), ImVec2(max.x - 1.5f, max.y - 1.5f), IM_COL32(40, 120, 255, 255),
+                 0.0f, 3.0f);
 }
 
 } // namespace rccfrg::editor

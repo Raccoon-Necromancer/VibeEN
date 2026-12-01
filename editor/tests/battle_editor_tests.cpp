@@ -35,7 +35,8 @@ JsonDocument readDemo(std::string_view file) {
 
 // Группа: слайм, слайм, жук; страница — «HP врага 1», команды с номерами врагов (одна — во вложенной ветви).
 JsonDocument testTroop() {
-    return parse(R"({ "id": 9, "name": "Трое", "members": [ { "enemy": 1, "x": 0.2 }, { "enemy": 1 }, { "enemy": 3, "x": 0.8 } ],
+    return parse(
+        R"({ "id": 9, "name": "Трое", "members": [ { "enemy": 1, "x": 0.2 }, { "enemy": 1 }, { "enemy": 3, "x": 0.8 } ],
       "pages": [ { "conditions": { "enemyHp": { "enemy": 1, "max": 50 } }, "commands": [
         { "cmd": "change-hp", "enemy": 2, "op": "-", "amount": 5 },
         { "cmd": "if", "cond": { "switch": { "id": 1, "value": true } }, "then": [ { "cmd": "enemy-escape", "enemy": 0 } ] },

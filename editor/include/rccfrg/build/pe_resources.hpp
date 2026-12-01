@@ -16,10 +16,10 @@
 namespace rccfrg::build {
 
 struct VersionInfo {
-    std::string version;     // "1.2.3" — FileVersion и ProductVersion (четвёртое число — 0)
-    std::string title;       // FileDescription и ProductName
-    std::string author;      // CompanyName и LegalCopyright («© автор»); пусто — без них
-    std::string fileName;    // OriginalFilename ("meadow-demo.exe")
+    std::string version; // "1.2.3" — FileVersion и ProductVersion (четвёртое число — 0)
+    std::string title; // FileDescription и ProductName
+    std::string author; // CompanyName и LegalCopyright («© автор»); пусто — без них
+    std::string fileName; // OriginalFilename ("meadow-demo.exe")
     std::string internalName;
 };
 
@@ -29,9 +29,8 @@ struct ExeResourcesPatch {
 };
 
 // Новые байты программы. nullopt — не PE или устроен не так, как ожидалось (причина — в error).
-[[nodiscard]] std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::uint8_t> exe,
-                                                                         const ExeResourcesPatch& patch,
-                                                                         std::string& error);
+[[nodiscard]] std::optional<std::vector<std::uint8_t>>
+patchExeResources(std::span<const std::uint8_t> exe, const ExeResourcesPatch& patch, std::string& error);
 
 // Что в ресурсах программы (для проверок и тестов).
 struct ExeResourcesInfo {
@@ -40,7 +39,7 @@ struct ExeResourcesInfo {
     std::string fileDescription;
     std::string fileVersion;
     std::string companyName;
-    bool manifest = false;      // RT_MANIFEST есть
+    bool manifest = false; // RT_MANIFEST есть
 };
 
 [[nodiscard]] std::optional<ExeResourcesInfo> readExeResources(std::span<const std::uint8_t> exe, std::string& error);

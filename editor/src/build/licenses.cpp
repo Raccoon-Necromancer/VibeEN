@@ -72,7 +72,8 @@ std::vector<std::string> backtickedPaths(std::string_view line) {
 bool looksLikeLicenseText(std::string_view path) {
     const std::size_t slash = path.rfind('/');
     std::string name(slash == std::string_view::npos ? path : path.substr(slash + 1));
-    std::transform(name.begin(), name.end(), name.begin(), [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
+    std::transform(name.begin(), name.end(), name.begin(),
+                   [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
     return name.starts_with("LICENSE") || name.starts_with("LICENCE") || name.starts_with("COPYING") ||
            name.starts_with("OFL") || name.starts_with("NOTICE") || name.ends_with("-LICENSE.TXT") ||
            name.ends_with("_LICENSE.TXT");

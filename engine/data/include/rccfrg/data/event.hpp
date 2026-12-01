@@ -146,7 +146,7 @@ using CommandList = std::vector<EventCommand>;
 // { "cmd": "text", "speaker": "str:npc.gardener", "text": "str:gardener.hello" }
 struct TextCommand {
     std::string speaker; // пусто — без имени
-    std::string text;    // с разметкой (docs/architecture/11-ui.md, 11.4)
+    std::string text; // с разметкой (docs/architecture/11-ui.md, 11.4)
 };
 
 // { "cmd": "choice", "options": [...], "cancel": 1, "branches": [[...], [...]] }
@@ -213,7 +213,7 @@ enum class RouteDirection : std::uint8_t { Down, Left, Right, Up, Forward, Rando
 struct RouteStep {
     RouteStepKind kind = RouteStepKind::Move;
     RouteDirection direction = RouteDirection::Down; // для Move и Turn
-    int value = 0;                                   // шаги для Wait, 1…6 для Speed, 0/1 для Through
+    int value = 0; // шаги для Wait, 1…6 для Speed, 0/1 для Through
 };
 
 // Маршрут: "repeat" — по кругу; "skip" — шаг, которому мешают, пропускается (иначе персонаж ждёт).
@@ -411,25 +411,25 @@ struct EventCommand {
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
                  BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
-                 ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand,
-                 BattleCommand, ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand>
+                 ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
+                 ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand>
         body;
 };
 
 // Когда запускается страница события.
 enum class EventTrigger : std::uint8_t {
-    Action,     // кнопка действия рядом и лицом к событию (или тап по нему)
-    Touch,      // игрок наступил на событие или упёрся в него
+    Action, // кнопка действия рядом и лицом к событию (или тап по нему)
+    Touch, // игрок наступил на событие или упёрся в него
     EventTouch, // событие коснулось героя (шагнуло в него) или герой упёрся в событие
-    Autorun,    // запускается само и останавливает игру, пока идёт; повторяется, пока страница активна
-    Parallel    // идёт параллельно с игрой, по кругу, пока страница активна
+    Autorun, // запускается само и останавливает игру, пока идёт; повторяется, пока страница активна
+    Parallel // идёт параллельно с игрой, по кругу, пока страница активна
 };
 
 // Как событие расположено относительно персонажей.
 enum class EventPriority : std::uint8_t {
     Below, // ниже персонажей, не мешает ходить (люк, надпись на полу)
-    Same,  // на уровне персонажей, сталкивается с ними
-    Above  // выше персонажей, не мешает ходить
+    Same, // на уровне персонажей, сталкивается с ними
+    Above // выше персонажей, не мешает ходить
 };
 
 enum class MovementType : std::uint8_t { Fixed, Random, TowardPlayer, AwayFromPlayer, Route };
@@ -496,9 +496,8 @@ struct EventPage {
 
 // database — для имён переменных и проверки ссылок на персонажей и предметы; без неё имена
 // не раскрываются (ошибка), а ссылки не проверяются.
-[[nodiscard]] LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes,
-                                                         std::string_view sourceName,
-                                                         const Database* database = nullptr);
+[[nodiscard]] LoadResult<CommonEventDef>
+parseCommonEvent(std::span<const std::uint8_t> bytes, std::string_view sourceName, const Database* database = nullptr);
 // Список ID общих событий из data/common-events/index.json.
 [[nodiscard]] LoadResult<std::vector<int>> parseCommonEventIndex(std::span<const std::uint8_t> bytes,
                                                                  std::string_view sourceName);

@@ -7,7 +7,7 @@ using namespace rccfrg::render;
 TEST_CASE("Камера держит цель по центру и не выходит за край мира") {
     // Мир 1920×1440, видимая область 1280×720.
     CHECK(cameraAxis(960.0f, 1280.0f, 1920.0f) == doctest::Approx(320.0f));
-    CHECK(cameraAxis(100.0f, 1280.0f, 1920.0f) == doctest::Approx(0.0f));   // у левого края
+    CHECK(cameraAxis(100.0f, 1280.0f, 1920.0f) == doctest::Approx(0.0f)); // у левого края
     CHECK(cameraAxis(1900.0f, 1280.0f, 1920.0f) == doctest::Approx(640.0f)); // у правого края
 }
 
@@ -18,7 +18,7 @@ TEST_CASE("Мир меньше видимой области — по центр
 
 TEST_CASE("Привязка к сетке физических пикселей") {
     CHECK(snapToPixels(10.3f, 1.0) == doctest::Approx(10.0f));
-    CHECK(snapToPixels(10.3f, 1.5) == doctest::Approx(10.0f));               // 15,45 пикс. → 15 → 10 лп
+    CHECK(snapToPixels(10.3f, 1.5) == doctest::Approx(10.0f)); // 15,45 пикс. → 15 → 10 лп
     CHECK(snapToPixels(10.4f, 1.5) == doctest::Approx(10.0f + 2.0f / 3.0f)); // 15,6 пикс. → 16
     CHECK(snapToPixels(10.25f, 2.0) == doctest::Approx(10.5f));
     CHECK(snapToPixels(7.0f, 0.0) == doctest::Approx(7.0f));

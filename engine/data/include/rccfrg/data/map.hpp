@@ -95,10 +95,11 @@ struct MapDef {
 // Дерево карт (data/maps/index.json):
 //
 //   { "format": "rccfrg.map-index", "version": 1,
-//     "maps": [ { "id": "meadow", "file": "meadow.json" }, { "id": "house", "file": "house.json", "parent": "meadow" } ] }
+//     "maps": [ { "id": "meadow", "file": "meadow.json" }, { "id": "house", "file": "house.json", "parent": "meadow" }
+//     ] }
 struct MapIndexEntry {
     std::string id;
-    std::string file;   // относительно data/maps/
+    std::string file; // относительно data/maps/
     std::string parent; // пусто — корень дерева
 };
 

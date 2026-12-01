@@ -130,8 +130,8 @@ bool Window::setIcon(int width, int height, std::span<const std::uint8_t> rgba) 
         return false;
     }
     // SDL копирует пиксели в свою поверхность значка — буфер нужен только на время вызова.
-    SDL_Surface* surface = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32,
-                                                 const_cast<std::uint8_t*>(rgba.data()), width * 4);
+    SDL_Surface* surface =
+        SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_RGBA32, const_cast<std::uint8_t*>(rgba.data()), width * 4);
     if (surface == nullptr) {
         RCCFRG_LOG_WARN("core", "Значок окна: %s", SDL_GetError());
         return false;

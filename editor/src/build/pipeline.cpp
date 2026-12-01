@@ -83,7 +83,8 @@ bool writeBytes(const std::string& path, std::span<const std::uint8_t> bytes, st
 }
 
 bool writeText(const std::string& path, const std::string& text, std::string& error) {
-    return writeBytes(path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error);
+    return writeBytes(
+        path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), error);
 }
 
 void makeExecutable(const std::string& path) {
@@ -114,11 +115,13 @@ struct LicenseFiles {
 LicenseFiles collectLicenses(const std::string& root, const BuildResources& resources) {
     LicenseFiles result;
     const std::string list = root + "assets/LICENSES.md";
-    if (const std::optional<std::vector<std::uint8_t>> bytes = core::fileExists(list) ? core::readFile(list) : std::nullopt) {
+    if (const std::optional<std::vector<std::uint8_t>> bytes =
+            core::fileExists(list) ? core::readFile(list) : std::nullopt) {
         result.hasProjectList = true;
         result.files.emplace_back("LICENSES.md", list);
-        result.project = parseLicenses(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), "assets/",
-                                       [&](const std::string& path) { return core::fileExists(root + path); });
+        result.project =
+            parseLicenses(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()), "assets/",
+                          [&](const std::string& path) { return core::fileExists(root + path); });
         for (const std::string& text : result.project.texts) {
             result.files.emplace_back(text, root + text);
         }
@@ -159,11 +162,13 @@ std::optional<render::Image> loadIcon(const std::string& path, std::string& erro
 // Распаковать deflate без заголовка zlib (файл ZIP, метод 8) — декодером stb_image.
 std::optional<std::vector<std::uint8_t>> inflateRaw(const std::vector<std::uint8_t>& data, std::uint64_t size) {
     int length = 0;
-    char* out = stbi_zlib_decode_noheader_malloc(reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), &length);
+    char* out = stbi_zlib_decode_noheader_malloc(reinterpret_cast<const char*>(data.data()),
+                                                 static_cast<int>(data.size()), &length);
     if (out == nullptr) {
         return std::nullopt;
     }
-    std::vector<std::uint8_t> result(reinterpret_cast<std::uint8_t*>(out), reinterpret_cast<std::uint8_t*>(out) + length);
+    std::vector<std::uint8_t> result(reinterpret_cast<std::uint8_t*>(out),
+                                     reinterpret_cast<std::uint8_t*>(out) + length);
     stbi_image_free(out);
     if (result.size() != size) {
         return std::nullopt;
@@ -175,8 +180,8 @@ bool isSignatureFile(std::string_view name) {
     if (!name.starts_with("META-INF/")) {
         return false;
     }
-    return name == "META-INF/MANIFEST.MF" || name.ends_with(".SF") || name.ends_with(".RSA") || name.ends_with(".DSA") ||
-           name.ends_with(".EC");
+    return name == "META-INF/MANIFEST.MF" || name.ends_with(".SF") || name.ends_with(".RSA") ||
+           name.ends_with(".DSA") || name.ends_with(".EC");
 }
 
 // "res/mipmap-hdpi-v4/ic_launcher_round.png" → плотность и вид значка.
@@ -294,8 +299,9 @@ bool Builder::prepareTools() {
     };
     const BuildResources& r = m_options.resources;
     if (has(Platform::Windows) && !core::fileExists(r.windowsPlayer)) {
-        m_error = "нет плеера Windows (" + r.windowsPlayer +
-                  "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/windows)";
+        m_error =
+            "нет плеера Windows (" + r.windowsPlayer +
+            "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/windows)";
         return false;
     }
     if (has(Platform::Linux) && !core::fileExists(r.linuxPlayer)) {
@@ -305,8 +311,9 @@ bool Builder::prepareTools() {
     }
     if (has(Platform::Android)) {
         if (!core::fileExists(r.androidTemplate)) {
-            m_error = "нет шаблона APK (" + r.androidTemplate +
-                      "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/android)";
+            m_error =
+                "нет шаблона APK (" + r.androidTemplate +
+                "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/android)";
             return false;
         }
         m_tools = findAndroidTools(m_options.jdk, m_options.sdk);
@@ -342,8 +349,9 @@ bool Builder::pack() {
     m_refs = gameplay::collectAssetRefs(m_game, gameplay::diskFiles(m_game.paths), m_projectName);
     m_allFiles = m_options.allFiles.value_or(m_game.project.build.allFiles);
     m_files = selectGameFiles(m_game, m_refs, m_projectName, m_allFiles, m_excludeDir);
-    say(std::string("  ") + (m_allFiles ? "весь проект" : "только нужные файлы") + ": " + std::to_string(m_files.files.size() + 1) +
-        " файлов; неиспользуемых в assets/ — " + std::to_string(m_files.unused.size()));
+    say(std::string("  ") + (m_allFiles ? "весь проект" : "только нужные файлы") + ": " +
+        std::to_string(m_files.files.size() + 1) + " файлов; неиспользуемых в assets/ — " +
+        std::to_string(m_files.unused.size()));
     for (const std::string& include : m_files.missingIncludes) {
         m_warnings.push_back("«build.include»: " + include + " — нет в проекте");
     }
@@ -372,7 +380,8 @@ bool Builder::pack() {
             return false;
         }
         if (m_icon->width < 256) {
-            m_warnings.push_back("значок " + m_game.project.icon + " меньше 256×256 — на больших значках он будет размытым");
+            m_warnings.push_back("значок " + m_game.project.icon +
+                                 " меньше 256×256 — на больших значках он будет размытым");
         }
     }
 
@@ -449,14 +458,14 @@ bool Builder::buildWindows() {
         return false;
     }
     const std::optional<std::vector<std::uint8_t>> archive = core::readFile(m_staging);
-    if (!archive || !writeBytes(dir + program + ".exe", *exe, m_error) || !writeBytes(dir + kArchiveName, *archive, m_error) ||
-        !copyLicenses(m_licenses, dir, m_error)) {
+    if (!archive || !writeBytes(dir + program + ".exe", *exe, m_error) ||
+        !writeBytes(dir + kArchiveName, *archive, m_error) || !copyLicenses(m_licenses, dir, m_error)) {
         return false;
     }
     say("  " + dir + program + ".exe" + (m_icon ? "" : " (значок плеера: у проекта нет \"icon\")"));
     m_result.outputs.push_back(dir);
-    m_platformLines.push_back("Windows — `" + program + "-windows/" + program + ".exe` (" + sizeText(exe->size()) + "), рядом `" +
-                              kArchiveName + "` и `licenses/`");
+    m_platformLines.push_back("Windows — `" + program + "-windows/" + program + ".exe` (" + sizeText(exe->size()) +
+                              "), рядом `" + kArchiveName + "` и `licenses/`");
     return true;
 }
 
@@ -486,7 +495,8 @@ bool Builder::buildLinux() {
     }
     if (icon) {
         for (const int size : kLinuxIconSizes) {
-            const std::string path = dir + "icons/hicolor/" + std::to_string(size) + "x" + std::to_string(size) + "/apps/" + appId + ".png";
+            const std::string path =
+                dir + "icons/hicolor/" + std::to_string(size) + "x" + std::to_string(size) + "/apps/" + appId + ".png";
             if (!writeBytes(path, render::encodePng(resizeImage(*icon, size, size)), m_error)) {
                 return false;
             }
@@ -591,7 +601,9 @@ bool Builder::buildAndroid() {
         }
         if (m_icon && !density.empty() && icons.contains(density)) {
             const AndroidIconSet& set = icons.at(density);
-            const std::vector<std::uint8_t>& png = kind == "legacy" ? set.legacy : kind == "round" ? set.round : set.foreground;
+            const std::vector<std::uint8_t>& png = kind == "legacy"  ? set.legacy
+                                                   : kind == "round" ? set.round
+                                                                     : set.foreground;
             apk.push_back(storedEntry(entry.name, png));
             ++replacedIcons;
             continue;
@@ -628,12 +640,14 @@ bool Builder::buildAndroid() {
         }
         alias = kDebugKeyAlias;
         env.emplace_back("RCCFRG_KS_PASS", kDebugKeyPassword);
-        m_keyDescription = "отладочный ключ (" + keystore + ") — APK ставится на свой телефон, Google Play его не примет";
+        m_keyDescription =
+            "отладочный ключ (" + keystore + ") — APK ставится на свой телефон, Google Play его не примет";
     } else {
         m_keyDescription = "ключ " + keystore + " («" + alias + "»)";
     }
-    std::vector<std::string> sign = {m_tools.java, "-jar", m_tools.apksignerJar, "sign", "--ks", keystore, "--ks-key-alias",
-                                     alias, "--ks-pass", "env:RCCFRG_KS_PASS"};
+    std::vector<std::string> sign = {
+        m_tools.java, "-jar",      m_tools.apksignerJar, "sign", "--ks", keystore, "--ks-key-alias",
+        alias,        "--ks-pass", "env:RCCFRG_KS_PASS"};
     if (!m_options.key.keystore.empty() && SDL_getenv("RCCFRG_KEY_PASS") != nullptr) {
         sign.insert(sign.end(), {"--key-pass", "env:RCCFRG_KEY_PASS"});
     }
@@ -651,12 +665,14 @@ bool Builder::buildAndroid() {
         return false;
     }
     (void)core::removeFile(signed_ + ".idsig"); // v4-подпись для установки по adb — не нужна
-    const std::optional<std::int64_t> size = std::optional<std::int64_t>(static_cast<std::int64_t>(fs::file_size(fsPath(signed_))));
+    const std::optional<std::int64_t> size =
+        std::optional<std::int64_t>(static_cast<std::int64_t>(fs::file_size(fsPath(signed_))));
     say("  " + signed_);
     m_result.outputs.push_back(signed_);
-    m_platformLines.push_back("Android — `" + program + versionTag + ".apk` (" + sizeText(static_cast<std::uint64_t>(*size)) +
-                              ", пакет `" + project.appId() + "`, versionCode " + std::to_string(project.build.versionCode) +
-                              (m_options.androidX86 ? ", arm64-v8a и x86_64" : ", arm64-v8a") + "), подпись: " + m_keyDescription);
+    m_platformLines.push_back(
+        "Android — `" + program + versionTag + ".apk` (" + sizeText(static_cast<std::uint64_t>(*size)) + ", пакет `" +
+        project.appId() + "`, versionCode " + std::to_string(project.build.versionCode) +
+        (m_options.androidX86 ? ", arm64-v8a и x86_64" : ", arm64-v8a") + "), подпись: " + m_keyDescription);
     return true;
 }
 
@@ -667,8 +683,8 @@ void Builder::writeReport() {
     char date[32] = {};
     std::strftime(date, sizeof(date), "%d.%m.%Y %H:%M", std::localtime(&now));
     md << "# Сборка «" << m_game.text(project.title) << "» " << project.build.version << "\n\n";
-    md << date << ", Raccoon RPG Forge " << core::versionString() << ". Файлы игры: "
-       << (m_allFiles ? "весь проект" : "только нужные") << ".\n\n";
+    md << date << ", Raccoon RPG Forge " << core::versionString()
+       << ". Файлы игры: " << (m_allFiles ? "весь проект" : "только нужные") << ".\n\n";
     md << "## Платформы\n\n";
     for (const std::string& line : m_platformLines) {
         md << "- " << line << "\n";
@@ -692,12 +708,14 @@ void Builder::writeReport() {
     if (!any) {
         md << "Сторонних файлов (по `assets/LICENSES.md`) в игре нет.\n";
     }
-    md << "\nТексты лицензий — в папке `licenses/` рядом с игрой (в APK — внутри архива): `LICENSES.md` проекта, тексты, "
+    md << "\nТексты лицензий — в папке `licenses/` рядом с игрой (в APK — внутри архива): `LICENSES.md` проекта, "
+          "тексты, "
           "на которые он ссылается, и лицензии библиотек движка (`licenses/engine/`).\n\n";
     md << "## Работа автора игры\n\nФайлы `assets/`, которых нет в `LICENSES.md`, — считаются работой автора игры:\n\n";
     int own = 0;
     for (const std::string& file : m_files.files) {
-        if (file.starts_with("assets/") && !listed.contains(file) && !looksLikeLicenseText(file) && !file.ends_with(".md")) {
+        if (file.starts_with("assets/") && !listed.contains(file) && !looksLikeLicenseText(file) &&
+            !file.ends_with(".md")) {
             md << "- `" << file << "`\n";
             ++own;
         }
@@ -715,9 +733,10 @@ void Builder::writeReport() {
     if (m_files.unused.empty()) {
         md << "Нет: данные ссылаются на все файлы `assets/`.\n";
     } else {
-        md << (m_allFiles ? "В игре, хотя данные на них не ссылаются (файлы игры — «весь проект»):\n\n"
-                          : "Не попали в игру — данные на них не ссылаются (если файл берёт плагин по имени, добавьте его в "
-                            "«Всегда включать»):\n\n");
+        md << (m_allFiles
+                   ? "В игре, хотя данные на них не ссылаются (файлы игры — «весь проект»):\n\n"
+                   : "Не попали в игру — данные на них не ссылаются (если файл берёт плагин по имени, добавьте его в "
+                     "«Всегда включать»):\n\n");
         for (const std::string& file : m_files.unused) {
             md << "- `" << file << "`\n";
         }
@@ -906,19 +925,28 @@ std::string linuxDesktopFile(const std::string& title, const std::string& progra
     return "[Desktop Entry]\n"
            "Type=Application\n"
            "Version=1.5\n"
-           "Name=" + title + "\n"
-           "Exec=\"@DIR@/" + program + "\"\n"
+           "Name=" +
+           title +
+           "\n"
+           "Exec=\"@DIR@/" +
+           program +
+           "\"\n"
            "Path=@DIR@\n"
-           "Icon=" + appId + "\n"
+           "Icon=" +
+           appId +
+           "\n"
            "Terminal=false\n"
            "Categories=Game;RolePlaying;\n"
            "StartupNotify=true\n"
-           "StartupWMClass=" + appId + "\n";
+           "StartupWMClass=" +
+           appId + "\n";
 }
 
 std::string linuxInstallScript(const std::string& program, const std::string& appId, const std::string& title) {
     return "#!/bin/sh\n"
-           "# Добавить игру «" + title + "» в меню приложений текущего пользователя: значки — в\n"
+           "# Добавить игру «" +
+           title +
+           "» в меню приложений текущего пользователя: значки — в\n"
            "# ~/.local/share/icons/hicolor, ярлык — в ~/.local/share/applications. Ярлык ведёт на программу в\n"
            "# этой папке: если папку перенести, запустите скрипт снова. Собрано Raccoon RPG Forge.\n"
            "#\n"
@@ -930,7 +958,9 @@ std::string linuxInstallScript(const std::string& program, const std::string& ap
            "DATA=${XDG_DATA_HOME:-$HOME/.local/share}\n"
            "APPS=\"$DATA/applications\"\n"
            "ICONS=\"$DATA/icons/hicolor\"\n"
-           "APP=" + appId + "\n"
+           "APP=" +
+           appId +
+           "\n"
            "\n"
            "refresh() {\n"
            "    if command -v update-desktop-database >/dev/null 2>&1; then\n"
@@ -950,7 +980,9 @@ std::string linuxInstallScript(const std::string& program, const std::string& ap
            "fi\n"
            "\n"
            "# Собранная на Windows игра теряет при копировании признак «исполняемый» — ставим его.\n"
-           "chmod +x \"$DIR/" + program + "\"\n"
+           "chmod +x \"$DIR/" +
+           program +
+           "\"\n"
            "ESCAPED=$(printf '%s' \"$DIR\" | sed 's/[\\\\&|]/\\\\&/g')\n"
            "mkdir -p \"$APPS\"\n"
            "for icon in \"$DIR\"/icons/hicolor/*/apps/\"$APP.png\"; do\n"
@@ -959,7 +991,9 @@ std::string linuxInstallScript(const std::string& program, const std::string& ap
            "    mkdir -p \"$ICONS/$size/apps\"\n"
            "    cp \"$icon\" \"$ICONS/$size/apps/$APP.png\"\n"
            "done\n"
-           "sed \"s|@DIR@|$ESCAPED|g\" \"$DIR/" + program + ".desktop\" > \"$APPS/$APP.desktop\"\n"
+           "sed \"s|@DIR@|$ESCAPED|g\" \"$DIR/" +
+           program +
+           ".desktop\" > \"$APPS/$APP.desktop\"\n"
            "chmod 644 \"$APPS/$APP.desktop\"\n"
            "refresh\n"
            "echo \"Игра добавлена в меню приложений (ярлык — $APPS/$APP.desktop).\"\n";

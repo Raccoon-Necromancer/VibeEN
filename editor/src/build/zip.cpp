@@ -150,7 +150,7 @@ std::vector<std::uint8_t> writeZip(const std::vector<ZipEntry>& entries) {
         }
         put32(out, kLocalHeader);
         put16(out, entry.method == 0 ? 10 : 20); // версия для распаковки
-        put16(out, 0x0800);                      // флаги: имя в UTF-8
+        put16(out, 0x0800); // флаги: имя в UTF-8
         put16(out, entry.method);
         put16(out, entry.time);
         put16(out, entry.date);

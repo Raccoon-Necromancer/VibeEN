@@ -21,11 +21,11 @@ namespace rccfrg::editor {
 
 namespace {
 
-constexpr std::string_view kConditionOrder[] = {"switch", "variable", "selfSwitch", "item", "weapon",
-                                                "armor",  "accessory", "gold",     "actor"};
+constexpr std::string_view kConditionOrder[] = {"switch", "variable",  "selfSwitch", "item", "weapon",
+                                                "armor",  "accessory", "gold",       "actor"};
 constexpr const char* kCompareOps[] = {"==", "!=", "<", "<=", ">", ">="};
-constexpr const char* kRouteDirections[] = {"down", "left", "right", "up", "forward", "random", "toward-player",
-                                            "away-from-player"};
+constexpr const char* kRouteDirections[] = {"down",    "left",   "right",         "up",
+                                            "forward", "random", "toward-player", "away-from-player"};
 constexpr std::string_view kRouteOrder[] = {"type", "speed", "frequency", "target", "route", "repeat", "skip", "wait"};
 
 // Поле команды на своё место по порядку ключей команды.
@@ -376,7 +376,8 @@ bool EditorApp::drawTextField(const char* label, JsonDocument& object, std::stri
         ImGui::TextDisabled("%s", trf("form.stringKey", value).c_str());
         if (count > 1) {
             ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "%s", trf("form.stringShared", std::to_string(count)).c_str());
+            ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "%s",
+                               trf("form.stringShared", std::to_string(count)).c_str());
             ImGui::SameLine();
             const std::string button = std::string(tr("form.detach")) + "##" + id;
             if (ImGui::SmallButton(button.c_str())) {
@@ -449,7 +450,8 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
     case FieldKind::Text:
     case FieldKind::Multiline:
     case FieldKind::Markup:
-        changed = drawTextField(label, command, key, at, field.kind != FieldKind::Text, field.kind == FieldKind::Markup);
+        changed =
+            drawTextField(label, command, key, at, field.kind != FieldKind::Text, field.kind == FieldKind::Markup);
         if (changed && field.removeWhenEmpty && stringOr(command, key).empty()) {
             command.erase(key);
         }
@@ -541,7 +543,8 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
     case FieldKind::ActorOrParty: {
         const JsonDocument* value = fieldOf(command, key);
         const bool party = value == nullptr || value->is_string();
-        const std::string current = party ? std::string(tr("value.party")) : recordName(Record::Actor, intOr(command, key, 0));
+        const std::string current =
+            party ? std::string(tr("value.party")) : recordName(Record::Actor, intOr(command, key, 0));
         if (ImGui::BeginCombo(label, current.c_str())) {
             if (ImGui::Selectable(tr("value.party"), party) && !party) {
                 setField(command, key, "party");
@@ -549,7 +552,8 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             }
             for (const data::ActorDef& actor : m_project->game().database.actors) {
                 ImGui::PushID(actor.id);
-                if (ImGui::Selectable(recordName(Record::Actor, actor.id).c_str(), !party && value->get<int>() == actor.id)) {
+                if (ImGui::Selectable(recordName(Record::Actor, actor.id).c_str(),
+                                      !party && value->get<int>() == actor.id)) {
                     setField(command, key, actor.id);
                     changed = true;
                 }
@@ -587,7 +591,8 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             changed = true;
         }
         if (kind == 0) {
-            changed = drawField({"actor", FieldKind::ActorOrParty, field.label, 0, 0, {}, false}, command, at) || changed;
+            changed =
+                drawField({"actor", FieldKind::ActorOrParty, field.label, 0, 0, {}, false}, command, at) || changed;
         } else {
             changed = drawField({"enemy", FieldKind::Enemy, "enemy", 0, 0, {}, false}, command, at) || changed;
         }
@@ -604,7 +609,8 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
                 changed = true;
             }
             for (int i = 0; i < 8; ++i) {
-                if (ImGui::Selectable(trf("value.enemyNumber", std::to_string(i + 1)).c_str(), i == number) && i != number) {
+                if (ImGui::Selectable(trf("value.enemyNumber", std::to_string(i + 1)).c_str(), i == number) &&
+                    i != number) {
                     setField(command, key, i);
                     changed = true;
                 }
@@ -727,7 +733,8 @@ void EditorApp::drawChoiceForm(JsonDocument& command) {
         std::vector<std::string> values;
         for (std::size_t i = 0; i < count; ++i) {
             if (i != *remove) {
-                values.push_back(command["options"][i].is_string() ? command["options"][i].get<std::string>() : std::string());
+                values.push_back(command["options"][i].is_string() ? command["options"][i].get<std::string>()
+                                                                   : std::string());
             }
         }
         JsonDocument branches = command.value("branches", JsonDocument::array());
@@ -784,7 +791,8 @@ void EditorApp::drawChoiceForm(JsonDocument& command) {
     gameplay::MessageRequest request;
     for (std::size_t i = 0; i < command["options"].size(); ++i) {
         const JsonDocument& option = command["options"][i];
-        request.choices.push_back(formText(JsonPointer("/options") / i, option.is_string() ? option.get<std::string>() : ""));
+        request.choices.push_back(
+            formText(JsonPointer("/options") / i, option.is_string() ? option.get<std::string>() : ""));
     }
     request.cancelChoice = intOr(command, "cancel", -1);
     drawMessagePreview(request);
@@ -839,10 +847,11 @@ void EditorApp::drawMiniMap(const std::string& mapId, int& x, int& y) {
                     continue;
                 }
                 // Тайл или клетка набора автотайлов по соседям (M5e).
-                drawCellValue(list, m_miniMap.texture, m_miniMap.tileset, tile,
-                              data::isAutotileCode(tile) ? data::autotileNeighbors(def, layer, cx, cy) : std::uint8_t{0},
-                              ImVec2(origin.x + static_cast<float>(cx) * cell, origin.y + static_cast<float>(cy) * cell),
-                              cell, m_time);
+                drawCellValue(
+                    list, m_miniMap.texture, m_miniMap.tileset, tile,
+                    data::isAutotileCode(tile) ? data::autotileNeighbors(def, layer, cx, cy) : std::uint8_t{0},
+                    ImVec2(origin.x + static_cast<float>(cx) * cell, origin.y + static_cast<float>(cy) * cell), cell,
+                    m_time);
             }
         }
     }
@@ -925,7 +934,8 @@ bool EditorApp::drawRouteEditor(JsonDocument& owner, int& selected, bool command
         changed = true;
     };
     const SummaryContext context = summaryContext();
-    ImGui::BeginChild("steps", ImVec2(ImGui::GetFontSize() * 15.0f, ImGui::GetFontSize() * 16.0f), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("steps", ImVec2(ImGui::GetFontSize() * 15.0f, ImGui::GetFontSize() * 16.0f),
+                      ImGuiChildFlags_Borders);
     for (std::size_t i = 0; i < route.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         const std::string text = std::to_string(i + 1) + ". " + routeStepSummary(route[i], context);
@@ -1169,8 +1179,8 @@ bool EditorApp::drawConditionEditor(JsonDocument& condition, bool /*page*/) {
     ImGui::PopID();
 
     ImGui::PushID("variable");
-    if (JsonDocument* value = part("variable", "cond.part.variable",
-                                   JsonDocument::object({{"id", 1}, {"op", ">="}, {"value", 1}}))) {
+    if (JsonDocument* value =
+            part("variable", "cond.part.variable", JsonDocument::object({{"id", 1}, {"op", ">="}, {"value", 1}}))) {
         ImGui::Indent(indent);
         JsonDocument id = value->is_object() ? value->value("id", JsonDocument(1)) : JsonDocument(1);
         std::string op = stringOr(*value, "op", ">=");
@@ -1197,7 +1207,8 @@ bool EditorApp::drawConditionEditor(JsonDocument& condition, bool /*page*/) {
     if (JsonDocument* value = part("selfSwitch", "cond.part.selfSwitch", "A")) {
         ImGui::Indent(indent);
         static constexpr const char* kLetters[] = {"A", "B", "C", "D"};
-        std::string letter = value->is_object() ? stringOr(*value, "id", "A") : (value->is_string() ? value->get<std::string>() : "A");
+        std::string letter =
+            value->is_object() ? stringOr(*value, "id", "A") : (value->is_string() ? value->get<std::string>() : "A");
         bool on = value->is_object() ? boolOr(*value, "value", true) : true;
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
         bool edited = stringCombo("##letter", kLetters, letter, nullptr);
@@ -1221,7 +1232,8 @@ bool EditorApp::drawConditionEditor(JsonDocument& condition, bool /*page*/) {
         const int first = firstItemId(db, kind);
         if (JsonDocument* value = part(key.c_str(), term.c_str(), first)) {
             ImGui::Indent(indent);
-            int id = value->is_object() ? intOr(*value, "id", first) : (value->is_number_integer() ? value->get<int>() : first);
+            int id = value->is_object() ? intOr(*value, "id", first)
+                                        : (value->is_number_integer() ? value->get<int>() : first);
             int count = value->is_object() ? intOr(*value, "count", 1) : 1;
             bool equipped = value->is_object() ? boolOr(*value, "includeEquipped", true) : true;
             bool edited = recordCombo("##id", itemRecord(kind), id);
@@ -1256,7 +1268,8 @@ bool EditorApp::drawConditionEditor(JsonDocument& condition, bool /*page*/) {
     if (JsonDocument* value = part("gold", "cond.part.gold", 100)) {
         ImGui::Indent(indent);
         std::string op = value->is_object() ? stringOr(*value, "op", ">=") : ">=";
-        int amount = value->is_object() ? intOr(*value, "value", 0) : (value->is_number_integer() ? value->get<int>() : 0);
+        int amount =
+            value->is_object() ? intOr(*value, "value", 0) : (value->is_number_integer() ? value->get<int>() : 0);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
         bool edited = stringCombo("##op", kCompareOps, op, nullptr);
         ImGui::SameLine();

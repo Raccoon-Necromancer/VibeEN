@@ -17,15 +17,18 @@ struct Density {
     const char* name;
     double scale;
 };
-constexpr std::array<Density, 5> kDensities = {
-    Density{"mdpi", 1.0}, Density{"hdpi", 1.5}, Density{"xhdpi", 2.0}, Density{"xxhdpi", 3.0}, Density{"xxxhdpi", 4.0}};
+constexpr std::array<Density, 5> kDensities = {Density{"mdpi", 1.0}, Density{"hdpi", 1.5}, Density{"xhdpi", 2.0},
+                                               Density{"xxhdpi", 3.0}, Density{"xxxhdpi", 4.0}};
 
 std::uint8_t alphaAt(const render::Image& image, int x, int y) {
-    return image.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4 + 3];
+    return image.pixels
+        [(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4 + 3];
 }
 
 const std::uint8_t* pixelAt(const render::Image& image, int x, int y) {
-    return &image.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4];
+    return &image.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) +
+                          static_cast<std::size_t>(x)) *
+                         4];
 }
 
 render::Image blank(int width, int height, std::uint32_t rgba) {
@@ -52,7 +55,9 @@ void composite(render::Image& dst, const render::Image& src, int x0, int y0) {
                 continue;
             }
             const std::uint8_t* s = pixelAt(src, x, y);
-            std::uint8_t* d = &dst.pixels[(static_cast<std::size_t>(dy) * static_cast<std::size_t>(dst.width) + static_cast<std::size_t>(dx)) * 4];
+            std::uint8_t* d = &dst.pixels[(static_cast<std::size_t>(dy) * static_cast<std::size_t>(dst.width) +
+                                           static_cast<std::size_t>(dx)) *
+                                          4];
             const double sa = s[3] / 255.0;
             const double da = d[3] / 255.0;
             const double outA = sa + da * (1.0 - sa);
@@ -97,7 +102,9 @@ render::Image squareIcon(const render::Image& image) {
     const int oy = (side - h) / 2;
     for (int y = 0; y < h; ++y) {
         std::copy_n(pixelAt(image, left, top + y), static_cast<std::size_t>(w) * 4,
-                    &square.pixels[(static_cast<std::size_t>(oy + y) * static_cast<std::size_t>(side) + static_cast<std::size_t>(ox)) * 4]);
+                    &square.pixels[(static_cast<std::size_t>(oy + y) * static_cast<std::size_t>(side) +
+                                    static_cast<std::size_t>(ox)) *
+                                   4]);
     }
     return square;
 }
@@ -119,9 +126,11 @@ render::Image resizeImage(const render::Image& image, int width, int height) {
                 const double x1 = (x + 1) * sx;
                 const double y0 = y * sy;
                 const double y1 = (y + 1) * sy;
-                for (int iy = static_cast<int>(y0); iy < std::min(image.height, static_cast<int>(std::ceil(y1))); ++iy) {
+                for (int iy = static_cast<int>(y0); iy < std::min(image.height, static_cast<int>(std::ceil(y1)));
+                     ++iy) {
                     const double wy = std::min(y1, iy + 1.0) - std::max(y0, static_cast<double>(iy));
-                    for (int ix = static_cast<int>(x0); ix < std::min(image.width, static_cast<int>(std::ceil(x1))); ++ix) {
+                    for (int ix = static_cast<int>(x0); ix < std::min(image.width, static_cast<int>(std::ceil(x1)));
+                         ++ix) {
                         const double wx = std::min(x1, ix + 1.0) - std::max(x0, static_cast<double>(ix));
                         const double w = wx * wy;
                         const std::uint8_t* p = pixelAt(image, ix, iy);
@@ -154,7 +163,9 @@ render::Image resizeImage(const render::Image& image, int width, int height) {
                     weight += w;
                 }
             }
-            std::uint8_t* d = &out.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4];
+            std::uint8_t* d = &out.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                                           static_cast<std::size_t>(x)) *
+                                          4];
             const double alpha = weight > 0.0 ? sum[3] / weight : 0.0;
             for (int c = 0; c < 3; ++c) {
                 const double value = sum[3] > 0.0 ? sum[static_cast<std::size_t>(c)] / sum[3] : 0.0;
@@ -262,7 +273,7 @@ std::vector<std::uint8_t> makeIco(const render::Image& square, const std::vector
         out.push_back(side);
         out.push_back(0); // цветов в палитре
         out.push_back(0);
-        put16(1);  // плоскости
+        put16(1); // плоскости
         put16(32); // бит на пиксель
         put32(static_cast<std::uint32_t>(images[i].size()));
         put32(offset);
@@ -309,7 +320,10 @@ std::vector<AndroidIconSet> makeAndroidIcons(const render::Image& square) {
                         inside += px * px + py * py <= radius * radius ? 1 : 0;
                     }
                 }
-                std::uint8_t& a = round.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(legacy) + static_cast<std::size_t>(x)) * 4 + 3];
+                std::uint8_t& a = round.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(legacy) +
+                                                static_cast<std::size_t>(x)) *
+                                                   4 +
+                                               3];
                 a = static_cast<std::uint8_t>(a * inside / 16);
             }
         }

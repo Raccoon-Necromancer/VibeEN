@@ -65,7 +65,8 @@ EditorSettings::BuildPrefs& EditorApp::buildPrefs() {
     std::error_code ec;
     const std::string& file = m_project->projectFile();
     const std::string absolute =
-        utf8(std::filesystem::absolute(std::filesystem::path(std::u8string(file.begin(), file.end())), ec).lexically_normal());
+        utf8(std::filesystem::absolute(std::filesystem::path(std::u8string(file.begin(), file.end())), ec)
+                 .lexically_normal());
     EditorSettings::BuildPrefs& prefs = m_settings.build[ec ? file : absolute];
     if (prefs.platforms.empty()) {
         prefs.platforms.emplace_back(build::platformKey(build::hostPlatform()));
@@ -136,7 +137,8 @@ void EditorApp::drawBuildWindow() {
     if (!m_build.show || !m_project) {
         return;
     }
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, ImGui::GetFontSize() * 44.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, ImGui::GetFontSize() * 44.0f),
+                             ImGuiCond_FirstUseEver);
     if (m_build.focus > 0) {
         ImGui::SetNextWindowFocus();
         --m_build.focus;
@@ -326,8 +328,9 @@ void EditorApp::drawBuildWindow() {
     ImGui::SeparatorText(tr("build.output"));
     ImGui::InputTextWithHint(tr("build.outDir"), m_project->paths().resolve("build").c_str(), &prefs.outDir);
     ImGui::EndDisabled();
-    const bool keyMissing = std::find(prefs.platforms.begin(), prefs.platforms.end(), "android") != prefs.platforms.end() &&
-                            prefs.ownKey && (prefs.keystore.empty() || prefs.keyAlias.empty() || m_build.password.empty());
+    const bool keyMissing =
+        std::find(prefs.platforms.begin(), prefs.platforms.end(), "android") != prefs.platforms.end() && prefs.ownKey &&
+        (prefs.keystore.empty() || prefs.keyAlias.empty() || m_build.password.empty());
     if (busy) {
         if (ImGui::Button(tr("build.stop"), ImVec2(ImGui::GetFontSize() * 9.0f, 0.0f))) {
             m_buildRunner.stop();
@@ -345,8 +348,9 @@ void EditorApp::drawBuildWindow() {
             ImGui::TextColored(kWarningColor, "%s", tr("build.keyMissing"));
         }
     }
-    const std::string outDir = m_build.outDir.empty() ? (prefs.outDir.empty() ? m_project->paths().resolve("build") : prefs.outDir)
-                                                       : m_build.outDir;
+    const std::string outDir = m_build.outDir.empty()
+                                   ? (prefs.outDir.empty() ? m_project->paths().resolve("build") : prefs.outDir)
+                                   : m_build.outDir;
     ImGui::SameLine();
     if (ImGui::Button(tr("build.openFolder"))) {
         (void)core::createDirectories(outDir);
@@ -435,7 +439,8 @@ void EditorApp::drawCreateKeyModal() {
         if (slash != std::string::npos) {
             (void)core::createDirectories(dialog.path.substr(0, slash));
         }
-        if (build::createKeystore(m_build.tools, dialog.path, dialog.alias, "CN=" + name, dialog.password, dialog.error)) {
+        if (build::createKeystore(m_build.tools, dialog.path, dialog.alias, "CN=" + name, dialog.password,
+                                  dialog.error)) {
             EditorSettings::BuildPrefs& prefs = buildPrefs();
             prefs.ownKey = true;
             prefs.keystore = dialog.path;

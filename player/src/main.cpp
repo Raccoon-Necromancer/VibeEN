@@ -50,6 +50,7 @@
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
@@ -59,7 +60,6 @@
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/scene/components.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
-#include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
 #include <rccfrg/script/script_engine.hpp>
 #include <rccfrg/ui/message_window.hpp>
@@ -132,10 +132,12 @@ struct Options {
 
 std::optional<input::Action> actionByName(std::string_view name) {
     constexpr std::pair<std::string_view, input::Action> kNames[] = {
-        {"up", input::Action::Up},         {"down", input::Action::Down},     {"left", input::Action::Left},
-        {"right", input::Action::Right},   {"ok", input::Action::Ok},         {"cancel", input::Action::Cancel},
-        {"menu", input::Action::Menu},     {"dash", input::Action::Dash},     {"pageup", input::Action::PageUp},
-        {"pagedown", input::Action::PageDown}, {"debug", input::Action::Debug},
+        {"up", input::Action::Up},         {"down", input::Action::Down},
+        {"left", input::Action::Left},     {"right", input::Action::Right},
+        {"ok", input::Action::Ok},         {"cancel", input::Action::Cancel},
+        {"menu", input::Action::Menu},     {"dash", input::Action::Dash},
+        {"pageup", input::Action::PageUp}, {"pagedown", input::Action::PageDown},
+        {"debug", input::Action::Debug},
     };
     for (const auto& [key, action] : kNames) {
         if (key == name) {
@@ -287,7 +289,8 @@ public:
     explicit ReloadableFormulas(std::unique_ptr<script::ExpressionEngine> engine) : m_engine(std::move(engine)) {}
     void reset(std::unique_ptr<script::ExpressionEngine> engine) { m_engine = std::move(engine); }
     [[nodiscard]] std::string compile(const std::string& source) override { return m_engine->compile(source); }
-    [[nodiscard]] std::optional<double> evaluate(const std::string& source, const gameplay::FormulaScope& scope) override {
+    [[nodiscard]] std::optional<double> evaluate(const std::string& source,
+                                                 const gameplay::FormulaScope& scope) override {
         return m_engine->evaluate(source, scope);
     }
 
@@ -339,7 +342,8 @@ std::string profileLines(const core::ProfileSummary& summary) {
     text += "\n";
     for (std::size_t i = 0; i < core::kProfilePhaseCount; ++i) {
         std::snprintf(line, sizeof(line), "%s%s %.2f", i == 0 ? "" : " · ",
-                      std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(i))).c_str(), summary.phaseMs[i]);
+                      std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(i))).c_str(),
+                      summary.phaseMs[i]);
         text += line;
     }
     std::snprintf(line, sizeof(line), " · прочее %.2f мс", summary.otherMs);
@@ -446,7 +450,7 @@ constexpr std::uint8_t kWindowIconPng[] = {
 struct GameLocation {
     std::string projectFile;
     bool archive = false; // игра из архива .rccpak (собранная)
-    std::string error;    // архив не открылся
+    std::string error; // архив не открылся
 };
 
 GameLocation mountGame(const std::string& archive) {
@@ -512,12 +516,14 @@ int main(int argc, char** argv) {
 
     core::Platform platform(gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle.c_str(), appId.c_str());
     if (!platform.ok()) {
-        core::showFatalError("Raccoon RPG Forge", std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
+        core::showFatalError("Raccoon RPG Forge",
+                             std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
         return 1;
     }
 
-    auto window = core::Window::create(
-        {.title = gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle, .width = options.width, .height = options.height});
+    auto window = core::Window::create({.title = gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle,
+                                        .width = options.width,
+                                        .height = options.height});
     if (!window) {
         core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
         return 1;
@@ -689,16 +695,16 @@ int main(int argc, char** argv) {
     };
 
     ui::UiContext uiContext{.input = input,
-                                  .text = text.get(),
-                                  .skin = windowSkin ? &*windowSkin : nullptr,
-                                  .audio = audio.get(),
-                                  .metrics = &uiMetrics,
-                                  .icons = icons ? &*icons : nullptr,
-                                  .sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
-                                             soundPath(project.sounds.cancel), soundPath(system.sounds.error),
-                                             soundPath(system.sounds.buy), soundPath(system.sounds.use),
-                                             soundPath(system.sounds.equip)},
-                                  .touchButtons = options.menuButton};
+                            .text = text.get(),
+                            .skin = windowSkin ? &*windowSkin : nullptr,
+                            .audio = audio.get(),
+                            .metrics = &uiMetrics,
+                            .icons = icons ? &*icons : nullptr,
+                            .sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                       soundPath(project.sounds.cancel), soundPath(system.sounds.error),
+                                       soundPath(system.sounds.buy), soundPath(system.sounds.use),
+                                       soundPath(system.sounds.equip)},
+                            .touchButtons = options.menuButton};
     // Ход игры: титул, сохранения, настройки. Папка — из --save-dir или папка данных пользователя
     // по ID проекта (решение M3: SDL_GetPrefPath).
     scene::SceneManager scenes;
@@ -819,7 +825,8 @@ int main(int argc, char** argv) {
             freshFormulas = compileFormulas(*fresh.value, reloadError);
         }
         if (!reloadError.empty()) {
-            RCCFRG_LOG_ERROR("player", "Перезагрузка не удалась — игра идёт со старыми данными: %s", reloadError.c_str());
+            RCCFRG_LOG_ERROR("player", "Перезагрузка не удалась — игра идёт со старыми данными: %s",
+                             reloadError.c_str());
             return;
         }
         const std::string font = project.font;
@@ -980,8 +987,8 @@ int main(int argc, char** argv) {
         if (options.uiScale > 0.0) {
             automaticScale = options.uiScale;
         } else if (core::Platform::isMobile()) {
-            automaticScale = render::defaultUiScale(render::computeViewport(size.width, size.height).scale,
-                                                    window->estimatedDpi());
+            automaticScale =
+                render::defaultUiScale(render::computeViewport(size.width, size.height).scale, window->estimatedDpi());
         }
         // Настройка игрока важнее; флаг --ui-scale — важнее всего (проверки).
         uiMetrics.scale = options.uiScale > 0.0 ? options.uiScale : flow.uiScale(automaticScale);
@@ -1025,10 +1032,10 @@ int main(int argc, char** argv) {
         }
         logicZone.reset();
 
-        if (!lastFrame && ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
-                           (options.steps > 0 && logicSteps >= options.steps) ||
-                           (options.seconds > 0.0 &&
-                            std::chrono::duration<double>(now - startTime).count() >= options.seconds))) {
+        if (!lastFrame &&
+            ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
+             (options.steps > 0 && logicSteps >= options.steps) ||
+             (options.seconds > 0.0 && std::chrono::duration<double>(now - startTime).count() >= options.seconds))) {
             lastFrame = true;
             if (!options.screenshot.empty()) {
                 renderer->requestScreenshot(options.screenshot);
@@ -1141,7 +1148,8 @@ int main(int argc, char** argv) {
             mapContext.debugText = std::string(debug) + "\n" + (profileText.empty() ? "" : profileText + "\n") + state;
 
             char title[512];
-            std::snprintf(title, sizeof(title), "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
+            std::snprintf(title, sizeof(title),
+                          "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
                           gameTitle.c_str(), currentMap->statusText().c_str(), core::versionString(), vp.output.width,
                           vp.output.height, vp.scale, vp.visibleWidth, vp.visibleHeight, fpsFrames,
                           deviceName(input.lastDevice()));

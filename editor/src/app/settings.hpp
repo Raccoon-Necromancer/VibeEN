@@ -18,19 +18,19 @@ struct EditorSettings {
     std::vector<std::string> recentProjects; // свежие — первыми
     int layoutVersion = 0;
     std::string pluginAuthor; // автор нового плагина — последний введённый («Новый плагин…», M6c)
-    bool autoReload = true;   // после сохранения — обновить запущенный плейтест (решение 4 плана M6e)
+    bool autoReload = true; // после сохранения — обновить запущенный плейтест (решение 4 плана M6e)
 
     // Сборка игры (решение 6 плана M6d): что относится к компьютеру, а не к игре — у каждого проекта.
     struct BuildPrefs {
-        std::string outDir;                 // пусто — build/ в папке проекта
+        std::string outDir; // пусто — build/ в папке проекта
         std::vector<std::string> platforms; // "windows", "linux", "android"
         bool androidX86 = false;
-        bool ownKey = false;  // свой ключ подписи APK; иначе — отладочный
+        bool ownKey = false; // свой ключ подписи APK; иначе — отладочный
         std::string keystore; // файл ключа
         std::string keyAlias;
     };
     std::map<std::string, BuildPrefs> build; // по файлу проекта
-    std::string jdk;        // папка JDK; пусто — искать самим
+    std::string jdk; // папка JDK; пусто — искать самим
     std::string androidSdk; // папка Android SDK; пусто — искать самим
 
     void addRecent(const std::string& projectFile);

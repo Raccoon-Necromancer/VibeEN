@@ -8,8 +8,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::gameplay {
@@ -66,7 +66,7 @@ public:
     // Шаг героя по карте: состояния со снятием по шагам считают шаги, раз в 20 шагов — урон или
     // лечение «каждый ход» (яд; решение 2 M4b — без slipDeathOnMap не ниже 1 HP).
     struct MapStep {
-        bool slip = false;                 // кто-то получил урон «каждый ход» — вспышка экрана
+        bool slip = false; // кто-то получил урон «каждый ход» — вспышка экрана
         std::vector<std::pair<int, int>> removed; // (персонаж, состояние), снятые по шагам
     };
     static constexpr std::uint64_t kSlipSteps = 20;
@@ -116,7 +116,7 @@ public:
     // --- наборы (решение 3 плана M5d) ---
     struct SetProgress {
         const data::SetDef* set = nullptr;
-        int worn = 0;  // сколько вещей набора надето
+        int worn = 0; // сколько вещей набора надето
         int total = 0; // сколько вещей в наборе
         [[nodiscard]] bool complete() const noexcept { return total > 0 && worn == total; }
     };
@@ -175,8 +175,7 @@ public:
 
 private:
     // Применить f к персонажу actorId или ко всем в партии.
-    template <typename F>
-    void forEach(int actorId, F f);
+    template <typename F> void forEach(int actorId, F f);
     void setLevelFromExp(ActorState& actor, const data::ActorDef& def, const data::ClassDef& classDef);
     void learnClassSkills(ActorState& actor, const data::ClassDef& classDef) const;
     void clampHpMp(ActorState& actor) const;

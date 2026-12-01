@@ -14,8 +14,8 @@ namespace {
 constexpr std::size_t kCompactLineLimit = 120;
 
 // Поля заголовка карты в порядке записи (как в tools/make_demo_assets.py, write_map).
-constexpr std::array<std::string_view, 9> kMapHeader = {"format", "version", "id",      "name",            "width",
-                                                       "height", "tileset", "music", "battleBackground"};
+constexpr std::array<std::string_view, 9> kMapHeader = {
+    "format", "version", "id", "name", "width", "height", "tileset", "music", "battleBackground"};
 
 bool isContainer(const JsonDocument& value) {
     return value.is_object() || value.is_array();
@@ -325,9 +325,7 @@ JsonStyle jsonStyleForPath(std::string_view relativePath) {
             c = '/';
         }
     }
-    const auto endsWith = [&path](std::string_view tail) {
-        return path == tail.substr(1) || path.ends_with(tail);
-    };
+    const auto endsWith = [&path](std::string_view tail) { return path == tail.substr(1) || path.ends_with(tail); };
     // Файлы, которые пишут вручную: проект, дерево карт, тайлсеты, листы персонажей.
     if (path.ends_with(".rccfrg") || endsWith("/data/maps/index.json") || endsWith("/data/database/tilesets.json") ||
         ((path.starts_with("assets/characters/") || path.find("/assets/characters/") != std::string::npos) &&

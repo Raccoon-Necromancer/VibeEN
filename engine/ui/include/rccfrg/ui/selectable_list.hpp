@@ -15,10 +15,10 @@ enum class ListEvent { None, Ok, Cancel, PageUp, PageDown };
 
 struct ListResult {
     ListEvent event = ListEvent::None;
-    bool moved = false;   // курсор сдвинулся (для звука курсора)
+    bool moved = false; // курсор сдвинулся (для звука курсора)
     bool scrolled = false;
-    bool touch = false;   // Ok пришёл от тапа или щелчка мыши, а не от кнопки
-    bool tapped = false;  // в этом шаге тап по пункту (с Ok или только выделение)
+    bool touch = false; // Ok пришёл от тапа или щелчка мыши, а не от кнопки
+    bool tapped = false; // в этом шаге тап по пункту (с Ok или только выделение)
 };
 
 // Где на экране пункты: область пунктов в координатах прохода UI (физические пиксели от угла

@@ -22,8 +22,7 @@ std::int64_t nowSeconds() {
 } // namespace
 
 PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
-    : m_deps(deps), m_directory(std::move(saveDirectory)),
-      m_saves(m_directory, deps.game.database.system.saveSlots) {
+    : m_deps(deps), m_directory(std::move(saveDirectory)), m_saves(m_directory, deps.game.database.system.saveSlots) {
     if (!m_directory.empty() && !m_directory.ends_with('/') && !m_directory.ends_with('\\')) {
         m_directory += '/';
     }
@@ -115,7 +114,8 @@ bool PlayerFlow::startNewGame() {
     return enterMap({project.startMap, project.startX, project.startY, project.startDirection});
 }
 
-std::string PlayerFlow::startTestBattle(int troop, const std::vector<TestMember>& party, const std::string& background) {
+std::string PlayerFlow::startTestBattle(int troop, const std::vector<TestMember>& party,
+                                        const std::string& background) {
     const data::Database& db = m_deps.game.database;
     const data::TroopDef* troopDef = db.troop(troop);
     if (troopDef == nullptr) {
@@ -148,7 +148,8 @@ std::string PlayerFlow::startTestBattle(int troop, const std::vector<TestMember>
     std::string members;
     for (const int id : m_deps.state.party()) {
         const gameplay::ActorState* state = m_deps.state.actor(id);
-        members += (members.empty() ? "" : ", ") + std::to_string(id) + ":" + std::to_string(state != nullptr ? state->level : 0);
+        members += (members.empty() ? "" : ", ") + std::to_string(id) + ":" +
+                   std::to_string(state != nullptr ? state->level : 0);
     }
     RCCFRG_LOG_INFO("player", "Тестовый бой: группа %d, партия %s", troop, members.c_str());
 

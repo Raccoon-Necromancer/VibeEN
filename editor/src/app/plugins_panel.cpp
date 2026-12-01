@@ -109,7 +109,8 @@ const data::PluginDef* EditorApp::pluginManifest(const std::string& id, std::str
     return cache.def.get();
 }
 
-std::pair<const data::PluginDef*, const data::PluginCommandDef*> EditorApp::pluginCommandOf(const JsonDocument& command) {
+std::pair<const data::PluginDef*, const data::PluginCommandDef*>
+EditorApp::pluginCommandOf(const JsonDocument& command) {
     if (stringOr(command, "cmd") != "plugin") {
         return {nullptr, nullptr};
     }
@@ -173,7 +174,9 @@ bool EditorApp::drawPluginField(const data::PluginField& field, JsonDocument& va
     }
     case data::PluginValueType::Choice: {
         const std::string current = value.is_string() ? value.get<std::string>() : std::string();
-        const auto name = [](const data::PluginChoice& choice) { return choice.label.empty() ? choice.value : choice.label; };
+        const auto name = [](const data::PluginChoice& choice) {
+            return choice.label.empty() ? choice.value : choice.label;
+        };
         std::string shown = current;
         for (const data::PluginChoice& choice : field.values) {
             if (choice.value == current) {
@@ -199,8 +202,8 @@ bool EditorApp::drawPluginField(const data::PluginField& field, JsonDocument& va
         if (isSwitch ? switchCombo(label.c_str(), edited) : variableCombo(label.c_str(), edited)) {
             const data::NameTable& names = m_project->game().database.names;
             if (edited.is_string()) {
-                const std::optional<int> id = isSwitch ? names.switchId(edited.get<std::string>())
-                                                       : names.variableId(edited.get<std::string>());
+                const std::optional<int> id =
+                    isSwitch ? names.switchId(edited.get<std::string>()) : names.variableId(edited.get<std::string>());
                 edited = id.value_or(1);
             }
             value = std::move(edited);
@@ -238,7 +241,9 @@ bool EditorApp::drawPluginField(const data::PluginField& field, JsonDocument& va
         float rgba[4] = {static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
                          static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f};
         if (ImGui::ColorEdit4(label.c_str(), rgba, ImGuiColorEditFlags_AlphaBar)) {
-            const auto channel = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+            const auto channel = [](float v) {
+                return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+            };
             value = colorText({channel(rgba[0]), channel(rgba[1]), channel(rgba[2]), channel(rgba[3])});
             changed = true;
         }
@@ -327,7 +332,8 @@ void EditorApp::drawPluginsPanel() {
         }
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", trf("plugins.engineApi", std::to_string(data::kPluginApiLevel), core::versionString()).c_str());
+    ImGui::TextDisabled("%s",
+                        trf("plugins.engineApi", std::to_string(data::kPluginApiLevel), core::versionString()).c_str());
 
     // Слева — список, справа — выбранный плагин.
     if (!ImGui::BeginTable("layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
@@ -454,7 +460,9 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         ImGui::TextWrapped("%s", problem.message.c_str());
         ImGui::PopStyleColor();
         if (problem.kind == data::PluginProblem::DependencyOrder && ImGui::Button(tr("plugins.fixOrder"))) {
-            const data::PluginManifests manifests = [this](std::string_view id) { return pluginManifest(std::string(id)); };
+            const data::PluginManifests manifests = [this](std::string_view id) {
+                return pluginManifest(std::string(id));
+            };
             if (fixPluginOrder(entries, manifests)) {
                 writePlugins(entries, tr("history.pluginsOrder"));
                 return;
@@ -481,13 +489,14 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
     }
     for (const data::PluginPermissionInfo& info : data::pluginPermissions()) {
         const std::string key(info.key);
-        const bool declared = std::find(def->permissions.begin(), def->permissions.end(), key) != def->permissions.end();
+        const bool declared =
+            std::find(def->permissions.begin(), def->permissions.end(), key) != def->permissions.end();
         const bool free = std::find(implicit.begin(), implicit.end(), key) != implicit.end();
         if (!declared && !free) {
             continue;
         }
-        ImGui::BulletText("%s — %.*s%s", key.c_str(), static_cast<int>(info.description.size()), info.description.data(),
-                          declared ? "" : tr("plugins.implicitPermission"));
+        ImGui::BulletText("%s — %.*s%s", key.c_str(), static_cast<int>(info.description.size()),
+                          info.description.data(), declared ? "" : tr("plugins.implicitPermission"));
     }
     hintText(tr("plugins.permissionsHint"));
 
@@ -500,7 +509,8 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
             const data::PluginDef* other = found != entries.end() ? pluginManifest(dependency.id) : nullptr;
             const std::string name = other != nullptr ? other->name + " (" + dependency.id + ")" : dependency.id;
             const bool ok = other != nullptr && found->enabled && found->listed;
-            ImGui::BulletText("%s%s", name.c_str(), dependency.version.any() ? "" : (" " + dependency.version.text).c_str());
+            ImGui::BulletText("%s%s", name.c_str(),
+                              dependency.version.any() ? "" : (" " + dependency.version.text).c_str());
             ImGui::SameLine();
             ImGui::TextColored(ok ? kOkColor : kErrorColor, "%s", tr(ok ? "plugins.depOk" : "plugins.depMissing"));
         }

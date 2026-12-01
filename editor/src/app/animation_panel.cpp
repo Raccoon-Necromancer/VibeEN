@@ -162,7 +162,8 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
     draw.PushClipRect(origin, end, true);
     draw.AddRectFilled(origin, end, IM_COL32(10, 13, 20, 255));
     if (!db.system.battle.background.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(db.system.battle.background); texture) {
+        if (const data::LoadResult<render::Texture> texture = m_resources->texture(db.system.battle.background);
+            texture) {
             const auto w = static_cast<float>(texture.value->width);
             const auto h = static_cast<float>(texture.value->height);
             if (w > 0.0f && h > 0.0f) {
@@ -223,7 +224,8 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
             const ui::EffectAnchor anchor =
                 p.def->position == data::AnimationPosition::Screen
                     ? ui::battleEffectAnchor(ui::EffectAnchorKind::Field, field)
-                    : ui::battleEffectAnchor(p.targetEnemy ? ui::EffectAnchorKind::Enemy : ui::EffectAnchorKind::Party, targetRect);
+                    : ui::battleEffectAnchor(p.targetEnemy ? ui::EffectAnchorKind::Enemy : ui::EffectAnchorKind::Party,
+                                             targetRect);
             const float base = kFrameHeight / 720.0f * static_cast<float>(p.def->scale) / 100.0f * anchor.scale;
             std::vector<data::AnimationCell> cells = p.player.cells();
             // Перетаскиваемая ячейка — по месту под мышью.
@@ -237,9 +239,10 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
             std::vector<render::RectF> rects;
             for (std::size_t i = 0; i < cells.size(); ++i) {
                 const data::AnimationCell& cell = cells[i];
-                const render::RectF rect = ui::battleEffectCellRect(*p.def, cell, sheet.value->width, sheet.value->height,
-                                                                    kFrameHeight, anchor);
-                const render::RectF src = ui::effectCellSource(*p.def, cell.cell, sheet.value->width, sheet.value->height);
+                const render::RectF rect = ui::battleEffectCellRect(*p.def, cell, sheet.value->width,
+                                                                    sheet.value->height, kFrameHeight, anchor);
+                const render::RectF src =
+                    ui::effectCellSource(*p.def, cell.cell, sheet.value->width, sheet.value->height);
                 rects.push_back(rect);
                 draw.AddImage(textureRef(*sheet.value), toScreen(rect.x, rect.y),
                               toScreen(rect.x + rect.width, rect.y + rect.height), ImVec2(src.x / sw, src.y / sh),
@@ -270,8 +273,10 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
                 }
             }
             if (p.dragging && active && base > 0.0f) {
-                p.dragX = std::clamp(static_cast<int>(std::lround((mx - p.grabX - anchor.x) / base)), -kMaxOffset, kMaxOffset);
-                p.dragY = std::clamp(static_cast<int>(std::lround((my - p.grabY - anchor.y) / base)), -kMaxOffset, kMaxOffset);
+                p.dragX = std::clamp(static_cast<int>(std::lround((mx - p.grabX - anchor.x) / base)), -kMaxOffset,
+                                     kMaxOffset);
+                p.dragY = std::clamp(static_cast<int>(std::lround((my - p.grabY - anchor.y) / base)), -kMaxOffset,
+                                     kMaxOffset);
             }
             // Кадр с фокусом: стрелки двигают выбранную ячейку выбранного кадра на 1 пиксель листа (с Shift —
             // на 10), Tab — следующая ячейка кадра. Серия нажатий у одной ячейки — один шаг истории.
@@ -405,7 +410,9 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-    int enemy = p.enemy > 0 ? p.enemy : (m_project->game().database.enemies.empty() ? 0 : m_project->game().database.enemies.front().id);
+    int enemy = p.enemy > 0
+                    ? p.enemy
+                    : (m_project->game().database.enemies.empty() ? 0 : m_project->game().database.enemies.front().id);
     if (dbRecordCombo("##targetEnemy", DbSection::Enemies, enemy, false)) {
         p.enemy = enemy;
         p.targetEnemy = true;
@@ -507,7 +514,10 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
         }
         const bool selected = i == p.frame;
         const bool playing = p.player.frame() == i;
-        draw.AddRect(at, b, selected ? IM_COL32(255, 210, 90, 255) : playing ? IM_COL32(120, 200, 255, 255) : IM_COL32(80, 80, 90, 255),
+        draw.AddRect(at, b,
+                     selected  ? IM_COL32(255, 210, 90, 255)
+                     : playing ? IM_COL32(120, 200, 255, 255)
+                               : IM_COL32(80, 80, 90, 255),
                      0.0f, selected ? 2.0f : 1.0f);
         draw.AddText(ImVec2(at.x + 3.0f, at.y + 1.0f), IM_COL32(220, 220, 220, 200), std::to_string(i + 1).c_str());
         // Под кадром: удар и события.
@@ -541,7 +551,8 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
         ImGui::PopID();
     }
     ImGui::EndChild();
-    if (move && moveAnimationFrame(animation, static_cast<std::size_t>(move->first), static_cast<std::size_t>(move->second))) {
+    if (move &&
+        moveAnimationFrame(animation, static_cast<std::size_t>(move->first), static_cast<std::size_t>(move->second))) {
         p.frame = move->second;
     }
 
@@ -599,7 +610,8 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
     for (std::size_t i = 0; i < cells.size(); ++i) {
         JsonDocument& cell = cells[i];
         ImGui::PushID(static_cast<int>(i));
-        if (ImGui::RadioButton(trf("anim.cellN", std::to_string(intOr(cell, "cell", 0))).c_str(), p.cell == static_cast<int>(i))) {
+        if (ImGui::RadioButton(trf("anim.cellN", std::to_string(intOr(cell, "cell", 0))).c_str(),
+                               p.cell == static_cast<int>(i))) {
             p.cell = static_cast<int>(i);
         }
         ImGui::SameLine();
@@ -648,9 +660,11 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
         const int cellHeight = p.def->cellHeight > 0 ? p.def->cellHeight : sheet->height;
         const int columns = std::max(1, sheet->width / std::max(1, cellWidth));
         const int rows = std::max(1, sheet->height / std::max(1, cellHeight));
-        const float sheetScale = std::min(1.0f, std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 34.0f) /
-                                                     static_cast<float>(sheet->width));
-        const ImVec2 sheetSize(static_cast<float>(sheet->width) * sheetScale, static_cast<float>(sheet->height) * sheetScale);
+        const float sheetScale =
+            std::min(1.0f, std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 34.0f) /
+                               static_cast<float>(sheet->width));
+        const ImVec2 sheetSize(static_cast<float>(sheet->width) * sheetScale,
+                               static_cast<float>(sheet->height) * sheetScale);
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##sheet", sheetSize);
         ImDrawList& draw = *ImGui::GetWindowDrawList();
@@ -671,9 +685,13 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
                         chosen = chosen || static_cast<int>(i) == p.cell;
                     }
                 }
-                draw.AddRect(a, b, chosen ? IM_COL32(255, 210, 90, 255) : used ? IM_COL32(120, 200, 255, 220) : IM_COL32(255, 255, 255, 40),
+                draw.AddRect(a, b,
+                             chosen ? IM_COL32(255, 210, 90, 255)
+                             : used ? IM_COL32(120, 200, 255, 220)
+                                    : IM_COL32(255, 255, 255, 40),
                              0.0f, chosen ? 2.0f : 1.0f);
-                draw.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(220, 220, 220, 160), std::to_string(index).c_str());
+                draw.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(220, 220, 220, 160),
+                             std::to_string(index).c_str());
             }
         }
         if (clicked) {
@@ -772,13 +790,18 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
                 setOrdered(event, "steps", std::clamp(steps, 1, 600), eventOrder);
             }
         } else {
-            const data::Rgba8 color = data::parseHexColor(stringOr(event, "color", "#ffffffa0")).value_or(data::Rgba8{255, 255, 255, 160});
+            const data::Rgba8 color =
+                data::parseHexColor(stringOr(event, "color", "#ffffffa0")).value_or(data::Rgba8{255, 255, 255, 160});
             float rgba[4] = {static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
                              static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f};
-            if (ImGui::ColorEdit4(tr("anim.color"), rgba, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar |
-                                                              ImGuiColorEditFlags_AlphaPreviewHalf)) {
-                const auto channel = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
-                setOrdered(event, "color", colorText({channel(rgba[0]), channel(rgba[1]), channel(rgba[2]), channel(rgba[3])}),
+            if (ImGui::ColorEdit4(tr("anim.color"), rgba,
+                                  ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar |
+                                      ImGuiColorEditFlags_AlphaPreviewHalf)) {
+                const auto channel = [](float v) {
+                    return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+                };
+                setOrdered(event, "color",
+                           colorText({channel(rgba[0]), channel(rgba[1]), channel(rgba[2]), channel(rgba[3])}),
                            eventOrder);
             }
             ImGui::SameLine();

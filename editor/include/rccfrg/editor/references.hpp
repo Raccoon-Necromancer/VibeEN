@@ -33,9 +33,9 @@ enum class RefKind : std::uint8_t {
     State,
     Animation,
     CommonEvent,
-    Switch,   // ID или имя
+    Switch, // ID или имя
     Variable, // ID или имя
-    Map,      // ID карты (строка)
+    Map, // ID карты (строка)
 };
 
 // Вид ссылки на записи раздела; nullopt — у раздела нет ссылок по ID (наборы, система, имена).
@@ -50,7 +50,8 @@ using ConstRefVisitor = std::function<void(RefKind kind, const JsonDocument& val
 // Вид слота снаряжения по ID (начальное снаряжение персонажа: вид вещи — вид слота из system.json);
 // пусто — вид по ID слота (data::defaultSlotKind).
 using SlotKindOf = std::function<data::ItemKind(std::string_view slot)>;
-void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit, const SlotKindOf& slotKind = {});
+void forEachRef(std::string_view path, JsonDocument& document, const RefVisitor& visit,
+                const SlotKindOf& slotKind = {});
 void forEachRef(std::string_view path, const JsonDocument& document, const ConstRefVisitor& visit,
                 const SlotKindOf& slotKind = {});
 

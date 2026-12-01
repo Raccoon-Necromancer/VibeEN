@@ -15,8 +15,8 @@ namespace rccfrg::data {
 
 enum class Passage : std::uint8_t {
     Passable, // можно стоять и ходить
-    Blocked,  // стена
-    Above     // рисуется поверх персонажей и на проходимость не влияет (крона дерева, верх арки)
+    Blocked, // стена
+    Above // рисуется поверх персонажей и на проходимость не влияет (крона дерева, верх арки)
 };
 
 struct TileAnimation {

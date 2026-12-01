@@ -124,7 +124,7 @@ private:
     const data::ChoiceCommand* m_pendingChoice = nullptr; // выбор, ответа на который ждём
     int m_waitFrames = 0;
     std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
-    bool m_waitScreen = false;      // ждём, пока закроется магазин, меню или бой
+    bool m_waitScreen = false; // ждём, пока закроется магазин, меню или бой
     const data::BattleCommand* m_pendingBattle = nullptr; // бой, исхода которого ждём
     core::ProfileSource m_source;
 };

@@ -40,14 +40,14 @@ struct Fighter {
 
 struct DamageEstimate {
     script::ExpressionError error; // message пусто — формула вычислилась
-    bool recover = false;          // лечение (крита нет)
-    double formula = 0.0;          // значение формулы
-    double elementRate = 1.0;      // множитель стихии цели
-    int base = 0;                  // формула × стихия, округлено
-    int min = 0;                   // с разбросом (урон не меньше 0)
+    bool recover = false; // лечение (крита нет)
+    double formula = 0.0; // значение формулы
+    double elementRate = 1.0; // множитель стихии цели
+    int base = 0; // формула × стихия, округлено
+    int min = 0; // с разбросом (урон не меньше 0)
     int max = 0;
-    bool critical = false;         // у навыка может быть крит
-    int criticalChance = 0;        // шанс крита, % ("battle.criticalRate" + особенности бьющего)
+    bool critical = false; // у навыка может быть крит
+    int criticalChance = 0; // шанс крита, % ("battle.criticalRate" + особенности бьющего)
     int criticalMin = 0;
     int criticalMax = 0;
 
@@ -80,9 +80,9 @@ struct EnemySituation {
 
 struct ActionChance {
     bool conditionMet = false; // условия выполнены
-    bool enoughMp = true;      // MP хватает на навык (у врага — maxMp × mpPercent)
+    bool enoughMp = true; // MP хватает на навык (у врага — maxMp × mpPercent)
     bool missingSkill = false; // навыка нет в БД
-    double chance = 0.0;       // 0…1: вес / сумма весов доступных действий
+    double chance = 0.0; // 0…1: вес / сумма весов доступных действий
     [[nodiscard]] bool usable() const noexcept { return conditionMet && enoughMp && !missingSkill; }
 };
 

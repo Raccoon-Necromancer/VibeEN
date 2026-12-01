@@ -20,8 +20,7 @@ std::span<const std::uint8_t> bytes(std::string_view text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
 
-template <typename T>
-T value(data::LoadResult<T> result) {
+template <typename T> T value(data::LoadResult<T> result) {
     REQUIRE_MESSAGE(result.ok(), result.error);
     return std::move(*result.value);
 }
@@ -77,7 +76,7 @@ data::Database testDatabase() {
       { "id": 3, "name": "Вихрь", "mpCost": 50, "scope": "all-enemies",
         "damage": { "type": "hp-damage", "formula": "fixed10", "variance": 0 } },
       { "id": 4, "name": "Удар громилы", "damage": { "type": "hp-damage", "formula": "attack", "variance": 0 } } ] })"),
-                                       "skills.json"));
+                                        "skills.json"));
     db.enemies = value(data::parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
       { "id": 1, "name": "Слайм", "params": { "maxHp": 30, "maxMp": 0, "attack": 5, "defense": 5,
         "magicAttack": 1, "magicDefense": 1, "agility": 5, "luck": 1 },
@@ -87,7 +86,7 @@ data::Database testDatabase() {
         "actions": [ { "skill": 4 } ] },
       { "id": 3, "name": "Мешок", "params": { "maxHp": 500, "maxMp": 0, "attack": 0, "defense": 0,
         "magicAttack": 0, "magicDefense": 0, "agility": 1, "luck": 0 } } ] })"),
-                                         "enemies.json"));
+                                          "enemies.json"));
     db.troops = value(data::parseTroops(bytes(R"({ "format": "rccfrg.troops", "version": 1, "troops": [
       { "id": 1, "members": [ { "enemy": 1 } ] },
       { "id": 2, "members": [ { "enemy": 1 }, { "enemy": 1 } ] },
@@ -95,9 +94,9 @@ data::Database testDatabase() {
       { "id": 4, "members": [ { "enemy": 3 } ] },
       { "id": 5, "members": [ { "enemy": 1 }, { "enemy": 1 }, { "enemy": 1 }, { "enemy": 1 }, { "enemy": 1 },
                               { "enemy": 1 }, { "enemy": 1 }, { "enemy": 1 } ] } ] })"),
-                                       "troops.json"));
-    db.system = value(data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1, 2] })"),
-                                        "system.json"));
+                                        "troops.json"));
+    db.system = value(
+        data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1, 2] })"), "system.json"));
     REQUIRE(data::validateDatabase(db).empty());
     return db;
 }
@@ -238,7 +237,8 @@ TEST_CASE("Победа: урон по формуле, опыт каждому �
     CHECK(f.state.actor(2)->level == 3);
     CHECK(std::count_if(all.begin(), all.end(), [](const Event& e) { return e.kind == EventKind::LevelUp; }) == 2);
     // Журнал читается.
-    const auto victory = std::find_if(all.begin(), all.end(), [](const Event& e) { return e.kind == EventKind::Victory; });
+    const auto victory =
+        std::find_if(all.begin(), all.end(), [](const Event& e) { return e.kind == EventKind::Victory; });
     CHECK(manager.describe(*victory) == "Победа!");
     const auto use = std::find_if(all.begin(), all.end(), [](const Event& e) { return e.kind == EventKind::Use; });
     CHECK(manager.describe(*use).find(" атакует!") != std::string::npos);
@@ -250,7 +250,8 @@ TEST_CASE("Хуки плагинов в бою (M6c): начало, урон, к
         int starts = 0;
         int damages = 0;
         std::optional<BattleEndInfo> end;
-        std::optional<std::string> runCommand(const std::string&, const std::string&, const PluginCallContext&) override {
+        std::optional<std::string> runCommand(const std::string&, const std::string&,
+                                              const PluginCallContext&) override {
             return std::nullopt;
         }
         void runScript(const std::string&, const PluginCallContext&) override {}
@@ -295,9 +296,7 @@ TEST_CASE("Выбывший не получает опыта, выбывшая �
     BattleManager manager = f.make(2, 3);
     manager.start();
     // Сначала добить слайма A, потом бить его же — удар уйдёт в слайма B.
-    run(manager, [](const BattleManager&) {
-        return makeAction(ActionKind::Attack, 0, BattlerRef{Side::Enemies, 0});
-    });
+    run(manager, [](const BattleManager&) { return makeAction(ActionKind::Attack, 0, BattlerRef{Side::Enemies, 0}); });
     REQUIRE(manager.phase() == BattleManager::Phase::Victory);
     CHECK(f.state.actor(1)->level == 3);
     CHECK(f.state.actor(2)->level == 1);
@@ -488,7 +487,7 @@ struct StatesFixture {
         auto items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
           { "id": 3, "name": "Живая роса", "scope": "dead-actor",
             "effects": [ { "type": "remove-state", "state": 1 }, { "type": "recover-hp", "percent": 50 } ] } ] })"),
-                                             "items.json"));
+                                            "items.json"));
         base.items.insert(base.items.end(), items.begin(), items.end());
         auto enemies = value(data::parseEnemies(bytes(R"({ "format": "rccfrg.enemies", "version": 1, "enemies": [
           { "id": 4, "name": "Жук", "params": { "maxHp": 500, "maxMp": 0, "attack": 0, "defense": 0, "magicAttack": 0,
@@ -497,7 +496,7 @@ struct StatesFixture {
           { "id": 5, "name": "Тень", "params": { "maxHp": 500, "maxMp": 0, "attack": 0, "defense": 0, "magicAttack": 0,
             "magicDefense": 0, "agility": 1, "luck": 0 }, "exp": 7,
             "traits": [ { "type": "evasion", "value": 100 } ] } ] })"),
-                                                 "enemies.json"));
+                                                "enemies.json"));
         base.enemies.insert(base.enemies.end(), enemies.begin(), enemies.end());
         auto troops = value(data::parseTroops(bytes(R"({ "format": "rccfrg.troops", "version": 1, "troops": [
           { "id": 10, "members": [ { "enemy": 4 } ] },
@@ -506,7 +505,7 @@ struct StatesFixture {
             { "conditions": { "turn": { "a": 0 } }, "commands": [ { "cmd": "text", "text": "Жжж!" } ] },
             { "conditions": { "enemyHp": { "enemy": 1, "max": 99 } }, "span": "moment",
               "commands": [ { "cmd": "enemy-escape", "enemy": 1 } ] } ] } ] })"),
-                                               "troops.json", &base));
+                                              "troops.json", &base));
         base.troops.insert(base.troops.end(), troops.begin(), troops.end());
         REQUIRE(data::validateDatabase(base).empty());
         return base;
@@ -546,7 +545,8 @@ bool untilHero(BattleManager& manager) {
 }
 
 int count(const std::vector<Event>& events, EventKind kind) {
-    return static_cast<int>(std::count_if(events.begin(), events.end(), [kind](const Event& e) { return e.kind == kind; }));
+    return static_cast<int>(
+        std::count_if(events.begin(), events.end(), [kind](const Event& e) { return e.kind == kind; }));
 }
 
 } // namespace
@@ -738,9 +738,10 @@ TEST_CASE("Боевые события группы: сообщение в на�
     CHECK(manager.battler({Side::Enemies, 1}).escaped);
     CHECK_FALSE(manager.battler({Side::Enemies, 1}).alive());
     // Добить жука — победа, опыт только за жука.
-    run(manager, [](const BattleManager& m) {
-        return makeAction(ActionKind::Skill, 7, m.targets(*m.current(), true).front());
-    }, 2000);
+    run(
+        manager,
+        [](const BattleManager& m) { return makeAction(ActionKind::Skill, 7, m.targets(*m.current(), true).front()); },
+        2000);
     REQUIRE(manager.phase() == BattleManager::Phase::Victory);
     CHECK(manager.rewards().exp == 40);
 }

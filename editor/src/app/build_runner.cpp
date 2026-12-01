@@ -27,7 +27,8 @@ void BuildRunner::clear() {
     m_exitCode = 0;
 }
 
-bool BuildRunner::start(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& env) {
+bool BuildRunner::start(const std::vector<std::string>& args,
+                        const std::vector<std::pair<std::string, std::string>>& env) {
     stop();
     clear();
     std::vector<const char*> argv;
@@ -69,9 +70,10 @@ void BuildRunner::addLine(std::string line) {
     // Строки лога движка ("[game] …") — только в консоль: в окне сборки — ход сборки.
     const bool engineLog = line.starts_with("[") && line.find("] ") != std::string::npos &&
                            !(line.size() > 1 && line[1] >= '0' && line[1] <= '9');
-    const ConsoleLevel level = line.starts_with("Ошибка") || line.starts_with("ERROR")       ? ConsoleLevel::Error
-                               : line.starts_with("Предупреждение") || line.starts_with("WARNING") ? ConsoleLevel::Warning
-                                                                                                   : ConsoleLevel::Info;
+    const ConsoleLevel level = line.starts_with("Ошибка") || line.starts_with("ERROR") ? ConsoleLevel::Error
+                               : line.starts_with("Предупреждение") || line.starts_with("WARNING")
+                                   ? ConsoleLevel::Warning
+                                   : ConsoleLevel::Info;
     m_console.add(level, line);
     if (!engineLog && !line.starts_with("WARNING:") && !line.starts_with("INFO:")) {
         m_lines.push_back(std::move(line));

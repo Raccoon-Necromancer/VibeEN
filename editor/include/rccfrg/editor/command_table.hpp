@@ -26,44 +26,44 @@ struct GameData;
 namespace rccfrg::editor {
 
 enum class FieldKind : std::uint8_t {
-    Text,            // строка в одну строку; ключ "str:…" правится в таблице строк
-    Multiline,       // текст в несколько строк (заметка)
-    Markup,          // текст сообщения с разметкой (несколько строк)
-    Int,             // целое в пределах [min, max]
-    Bool,            // флажок
-    Choice,          // одно из значений values (строки)
-    Switch,          // переключатель: ID или имя из names.json
-    Variable,        // переменная: ID или имя
-    SelfSwitch,      // локальный переключатель A–D
-    Actor,           // персонаж БД
-    ActorOrParty,    // персонаж или вся партия ("party")
+    Text, // строка в одну строку; ключ "str:…" правится в таблице строк
+    Multiline, // текст в несколько строк (заметка)
+    Markup, // текст сообщения с разметкой (несколько строк)
+    Int, // целое в пределах [min, max]
+    Bool, // флажок
+    Choice, // одно из значений values (строки)
+    Switch, // переключатель: ID или имя из names.json
+    Variable, // переменная: ID или имя
+    SelfSwitch, // локальный переключатель A–D
+    Actor, // персонаж БД
+    ActorOrParty, // персонаж или вся партия ("party")
     ItemOrEquipment, // вещь: одно из полей "item", "weapon", "armor", "accessory" (вид — ключ поля)
-    BattlerTarget,   // "actor": ID | "party" или "enemy": номер | "all" — одно из двух
-    Enemy,           // враг группы: номер с 0 или "all"
-    Troop,           // группа врагов
-    State,           // состояние
-    CommonEvent,     // общее событие
-    Map,             // карта проекта
-    Direction,       // направление: down, left, right, up; пусто — поле убирается
-    Music,           // файл музыки (пусто — тишина)
-    Sound,           // файл звука
-    Code,            // код JavaScript
-    Json,            // любой JSON (аргументы плагина)
+    BattlerTarget, // "actor": ID | "party" или "enemy": номер | "all" — одно из двух
+    Enemy, // враг группы: номер с 0 или "all"
+    Troop, // группа врагов
+    State, // состояние
+    CommonEvent, // общее событие
+    Map, // карта проекта
+    Direction, // направление: down, left, right, up; пусто — поле убирается
+    Music, // файл музыки (пусто — тишина)
+    Sound, // файл звука
+    Code, // код JavaScript
+    Json, // любой JSON (аргументы плагина)
 };
 
 struct FieldDesc {
     std::string_view key;
     FieldKind kind = FieldKind::Text;
-    std::string_view label;     // термин "field.<label>"
-    int min = 0;                // для Int
+    std::string_view label; // термин "field.<label>"
+    int min = 0; // для Int
     int max = 0;
-    std::string_view values;    // для Choice: значения через '|'
+    std::string_view values; // для Choice: значения через '|'
     bool removeWhenEmpty = false; // пустое значение — поле убирается из данных (необязательное поле)
 };
 
 enum class CommandGroup : std::uint8_t { Message, Flow, Variables, Party, Map, Screens, Battle, Audio, Advanced };
-inline constexpr std::string_view kCommandGroupNames[] = {"message", "flow",  "variables", "party",   "map",
-                                                          "screens", "battle", "audio",    "advanced"};
+inline constexpr std::string_view kCommandGroupNames[] = {"message", "flow",   "variables", "party",   "map",
+                                                          "screens", "battle", "audio",     "advanced"};
 
 // Свои формы у сложных команд; у остальных форма строится по полям.
 enum class CustomForm : std::uint8_t { None, Text, Choice, If, Transfer, MoveRoute, Shop };
@@ -120,7 +120,7 @@ struct CommandDefaults {
 struct SummaryContext {
     std::function<std::string(std::string_view)> term; // ключ термина → надпись
     std::function<std::string(std::string_view)> text; // поле текста ("str:…" или сам текст) → текст
-    const gameplay::GameData* game = nullptr;           // имена записей БД и переменных; nullptr — номера
+    const gameplay::GameData* game = nullptr; // имена записей БД и переменных; nullptr — номера
     std::function<std::string(std::string_view)> mapName; // ID карты → имя; пусто — ID
 };
 

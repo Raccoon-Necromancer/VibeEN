@@ -17,8 +17,7 @@ std::span<const std::uint8_t> bytes(std::string_view text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
 
-template <typename T>
-T value(data::LoadResult<T> result) {
+template <typename T> T value(data::LoadResult<T> result) {
     REQUIRE_MESSAGE(result.ok(), result.error);
     return std::move(*result.value);
 }
@@ -66,7 +65,7 @@ TEST_CASE("Новая игра: начальная партия, золото, �
     CHECK(hero->exp == 0);
     CHECK(hero->equipment.at("weapon").id == 1);
     CHECK(party.param(*hero, data::Param::Attack) == 14); // 10 + меч 4
-    CHECK(party.maxHp(*hero) == 1);                         // 100 − 500, но не меньше 1
+    CHECK(party.maxHp(*hero) == 1); // 100 − 500, но не меньше 1
     CHECK(hero->hp == 1);
     CHECK(hero->mp == 20);
     CHECK(state.actor(2) == nullptr);
@@ -494,7 +493,7 @@ data::Database stateDatabase() {
     resist.type = data::TraitType::StateResist;
     resist.state = 3;
     db.weapons[0].traits = {resist}; // меч героя защищает от сна
-    db.weapons[0].params = {};       // без «макс. HP −500» из базы партии
+    db.weapons[0].params = {}; // без «макс. HP −500» из базы партии
     db.items = value(data::parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
       { "id": 1, "name": "carrot", "effects": [ { "type": "recover-hp", "value": 50 } ] },
       { "id": 2, "name": "dew", "scope": "dead-actor",
@@ -660,7 +659,7 @@ TEST_CASE("Навыки в меню: лечение по формуле, под�
         "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } },
       { "id": 5, "name": "Боевая", "mpCost": 1, "scope": "ally",
         "damage": { "type": "hp-recover", "formula": "heal", "variance": 0 } } ] })"),
-                                    "skills.json"));
+                                        "skills.json"));
     db.classes[0].learnings.clear();
     db.actors[0].skills = {1, 2, 3, 4, 5};
     REQUIRE(data::validateDatabase(db).empty());
@@ -675,8 +674,8 @@ TEST_CASE("Навыки в меню: лечение по формуле, под�
 
     CHECK_FALSE(Party::usableInMenu(*db.skill(1))); // только в бою, на врага
     CHECK(Party::usableInMenu(*db.skill(2)));
-    CHECK_FALSE(Party::usableInMenu(*db.skill(5)));  // "occasion": "battle"
-    CHECK_FALSE(party.canUseSkill(2, 2));            // Енотёнок навыка не знает
+    CHECK_FALSE(Party::usableInMenu(*db.skill(5))); // "occasion": "battle"
+    CHECK_FALSE(party.canUseSkill(2, 2)); // Енотёнок навыка не знает
 
     // Все здоровы — лечить некого, MP не тратятся.
     const int mp = hero.mp;

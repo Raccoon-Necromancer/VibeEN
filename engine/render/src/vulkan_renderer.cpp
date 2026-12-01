@@ -344,7 +344,7 @@ private:
 
     Viewport m_viewport;
     WorldScaling m_worldScaling = WorldScaling::PixelArt;
-    WorldTarget m_worldTarget;        // пусто — мир рисуется сразу в swapchain
+    WorldTarget m_worldTarget; // пусто — мир рисуется сразу в swapchain
     std::array<WorldTargetResource, kFramesInFlight> m_worldTargets{};
     bool m_worldTargetsDirty = true;
 
@@ -510,7 +510,8 @@ bool VulkanRenderer::pickPhysicalDevice(std::string& error) {
         for (std::uint32_t family = 0; family < familyCount; ++family) {
             VkBool32 present = VK_FALSE;
             vkGetPhysicalDeviceSurfaceSupportKHR(device, family, m_surface, &present);
-            if ((families[family].queueFlags & static_cast<VkQueueFlags>(VK_QUEUE_GRAPHICS_BIT)) == 0 || present != VK_TRUE) {
+            if ((families[family].queueFlags & static_cast<VkQueueFlags>(VK_QUEUE_GRAPHICS_BIT)) == 0 ||
+                present != VK_TRUE) {
                 continue;
             }
             int score = 0;
@@ -1046,10 +1047,12 @@ bool VulkanRenderer::recreateSwapchain() {
     }
 
     const VkSurfaceTransformFlagBitsKHR preTransform =
-        (caps.supportedTransforms & static_cast<VkSurfaceTransformFlagsKHR>(VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) != 0 ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
-                                                                                : caps.currentTransform;
+        (caps.supportedTransforms & static_cast<VkSurfaceTransformFlagsKHR>(VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) != 0
+            ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+            : caps.currentTransform;
 
-    m_canCopyFromSwapchain = (caps.supportedUsageFlags & static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) != 0;
+    m_canCopyFromSwapchain =
+        (caps.supportedUsageFlags & static_cast<VkImageUsageFlags>(VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) != 0;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (m_canCopyFromSwapchain) {
         usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -1145,11 +1148,12 @@ bool VulkanRenderer::recreateSwapchain() {
         m_renderFinished.push_back(finished);
     }
 
-    m_viewport = computeViewport(static_cast<int>(m_extent.width), static_cast<int>(m_extent.height),
-                                 m_config.viewport);
+    m_viewport =
+        computeViewport(static_cast<int>(m_extent.width), static_cast<int>(m_extent.height), m_config.viewport);
     m_swapchainDirty = false;
     m_worldTargetsDirty = true;
-    RCCFRG_LOG_INFO("render", "Swapchain %ux%u, %u образов, формат %d, поворот экрана 0x%x, видимая область %.0fx%.0f лп",
+    RCCFRG_LOG_INFO("render",
+                    "Swapchain %ux%u, %u образов, формат %d, поворот экрана 0x%x, видимая область %.0fx%.0f лп",
                     m_extent.width, m_extent.height, count, static_cast<int>(m_swapchainFormat),
                     static_cast<unsigned>(caps.currentTransform), m_viewport.visibleWidth, m_viewport.visibleHeight);
     return true;
@@ -1205,8 +1209,7 @@ bool VulkanRenderer::recreateWorldTargets() {
         return true;
     }
 
-    const WorldTarget target =
-        pixelArtTarget(m_viewport, static_cast<int>(m_properties.limits.maxImageDimension2D));
+    const WorldTarget target = pixelArtTarget(m_viewport, static_cast<int>(m_properties.limits.maxImageDimension2D));
     if (target.isEmpty()) {
         RCCFRG_LOG_WARN("render", "Промежуточная текстура мира не помещается в пределы GPU, мир рисуется напрямую");
         return true;
@@ -1257,7 +1260,8 @@ bool VulkanRenderer::recreateWorldTargets() {
         framebuffer.width = info.extent.width;
         framebuffer.height = info.extent.height;
         framebuffer.layers = 1;
-        if (!check(vkCreateFramebuffer(m_device, &framebuffer, nullptr, &resource.framebuffer), "vkCreateFramebuffer")) {
+        if (!check(vkCreateFramebuffer(m_device, &framebuffer, nullptr, &resource.framebuffer),
+                   "vkCreateFramebuffer")) {
             destroyWorldTargets();
             return false;
         }
@@ -1482,8 +1486,8 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
         RCCFRG_LOG_ERROR("render", "Превышен лимит текстур (%u)", kMaxTextures);
         return {};
     }
-    const std::size_t slot = freeSlot == m_textures.end() ? m_textures.size()
-                                                         : static_cast<std::size_t>(freeSlot - m_textures.begin());
+    const std::size_t slot =
+        freeSlot == m_textures.end() ? m_textures.size() : static_cast<std::size_t>(freeSlot - m_textures.begin());
 
     Buffer staging;
     if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
@@ -1532,8 +1536,8 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
         toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toTransfer.image = texture.image;
         toTransfer.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
-                             nullptr, 0, nullptr, 1, &toTransfer);
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &toTransfer);
 
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -1620,8 +1624,8 @@ bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const I
     }
     const TextureResource& resource = m_textures[texture.id - 1];
     const std::size_t bytes = static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height) * 4u;
-    if (resource.image == VK_NULL_HANDLE || region.width <= 0 || region.height <= 0 || region.pixels.size() != bytes || x < 0 || y < 0 ||
-        x + region.width > resource.width || y + region.height > resource.height) {
+    if (resource.image == VK_NULL_HANDLE || region.width <= 0 || region.height <= 0 || region.pixels.size() != bytes ||
+        x < 0 || y < 0 || x + region.width > resource.width || y + region.height > resource.height) {
         RCCFRG_LOG_ERROR("render", "Некорректная область %dx%d в (%d, %d) для текстуры %dx%d", region.width,
                          region.height, x, y, resource.width, resource.height);
         return false;
@@ -1653,7 +1657,8 @@ bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const I
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageOffset = {x, y, 0};
         copy.imageExtent = {static_cast<std::uint32_t>(region.width), static_cast<std::uint32_t>(region.height), 1};
-        vkCmdCopyBufferToImage(commands, staging.buffer, resource.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        vkCmdCopyBufferToImage(commands, staging.buffer, resource.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                               &copy);
 
         VkImageMemoryBarrier toShader = toTransfer;
         toShader.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1676,7 +1681,8 @@ SpriteMesh VulkanRenderer::createSpriteMesh(const Texture& texture, std::span<co
         return {};
     }
     if (quads.size() > kMaxSprites) {
-        RCCFRG_LOG_ERROR("render", "Меш из %zu прямоугольников: больше %u не поддерживается", quads.size(), kMaxSprites);
+        RCCFRG_LOG_ERROR("render", "Меш из %zu прямоугольников: больше %u не поддерживается", quads.size(),
+                         kMaxSprites);
         return {};
     }
 
@@ -1832,20 +1838,17 @@ bool VulkanRenderer::beginFrame(Color barColor) {
         pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         pass.renderPass = m_worldPass;
         pass.framebuffer = target.framebuffer;
-        pass.renderArea = {{0, 0},
-                           {static_cast<std::uint32_t>(m_worldTarget.width),
-                            static_cast<std::uint32_t>(m_worldTarget.height)}};
+        pass.renderArea = {
+            {0, 0},
+            {static_cast<std::uint32_t>(m_worldTarget.width), static_cast<std::uint32_t>(m_worldTarget.height)}};
         pass.clearValueCount = 1;
         pass.pClearValues = &clear;
         vkCmdBeginRenderPass(frame.commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
 
         // Видимая область занимает в текстуре visible × prescale пикселей (дробная часть — край).
-        const VkViewport worldViewport{0.0f,
-                                       0.0f,
-                                       static_cast<float>(m_worldTarget.usedWidth),
-                                       static_cast<float>(m_worldTarget.usedHeight),
-                                       0.0f,
-                                       1.0f};
+        const VkViewport worldViewport{
+            0.0f, 0.0f, static_cast<float>(m_worldTarget.usedWidth), static_cast<float>(m_worldTarget.usedHeight),
+            0.0f, 1.0f};
         vkCmdSetViewport(frame.commands, 0, 1, &worldViewport);
         vkCmdSetScissor(frame.commands, 0, 1, &pass.renderArea);
         vkCmdBindPipeline(frame.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_worldPipeline);
@@ -1909,8 +1912,8 @@ void VulkanRenderer::drawSprite(const Texture& texture, const RectF& source, con
              static_cast<float>(texture.height), source, target, tint);
 }
 
-void VulkanRenderer::pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight,
-                              const RectF& source, const RectF& target, Color tint) {
+void VulkanRenderer::pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight, const RectF& source,
+                              const RectF& target, Color tint) {
     if (m_vertexCount + 4 > kMaxVertices) {
         if (!m_overflowWarned) {
             RCCFRG_LOG_WARN("render", "Больше %u спрайтов за кадр — лишние не рисуются", kMaxSprites);
@@ -1982,9 +1985,10 @@ void VulkanRenderer::beginUi() {
         // Сведение мира: использованная часть промежуточной текстуры → вся область вывода.
         setView(physical);
         const WorldTargetResource& target = m_worldTargets[static_cast<std::size_t>(m_frameIndex)];
-        pushQuad(target.descriptor, static_cast<float>(m_worldTarget.width), static_cast<float>(m_worldTarget.height),
-                 {0.0f, 0.0f, static_cast<float>(m_worldTarget.usedWidth), static_cast<float>(m_worldTarget.usedHeight)},
-                 physical, {});
+        pushQuad(
+            target.descriptor, static_cast<float>(m_worldTarget.width), static_cast<float>(m_worldTarget.height),
+            {0.0f, 0.0f, static_cast<float>(m_worldTarget.usedWidth), static_cast<float>(m_worldTarget.usedHeight)},
+            physical, {});
     }
     m_phase = Phase::Ui;
     setView(physical);
@@ -2005,7 +2009,8 @@ void VulkanRenderer::bindSpriteBuffers() {
     m_boundGeometry = 0;
 }
 
-GeometryRange VulkanRenderer::uploadGeometry(std::span<const Vertex2D> vertices, std::span<const std::uint32_t> indices) {
+GeometryRange VulkanRenderer::uploadGeometry(std::span<const Vertex2D> vertices,
+                                             std::span<const std::uint32_t> indices) {
     if (!m_inFrame || vertices.empty() || indices.empty() || vertices.size() > UINT32_MAX / 2 ||
         indices.size() > UINT32_MAX / 2) {
         return {};
@@ -2118,10 +2123,9 @@ void VulkanRenderer::endFrame() {
     if (m_screenshot.requested) {
         m_screenshot.requested = false;
         const VkDeviceSize bytes = static_cast<VkDeviceSize>(m_extent.width) * m_extent.height * 4u;
-        const bool supportedFormat = m_swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ||
-                                     m_swapchainFormat == VK_FORMAT_R8G8B8A8_UNORM ||
-                                     m_swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB ||
-                                     m_swapchainFormat == VK_FORMAT_R8G8B8A8_SRGB;
+        const bool supportedFormat =
+            m_swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM || m_swapchainFormat == VK_FORMAT_R8G8B8A8_UNORM ||
+            m_swapchainFormat == VK_FORMAT_B8G8R8A8_SRGB || m_swapchainFormat == VK_FORMAT_R8G8B8A8_SRGB;
         if (!m_canCopyFromSwapchain || !supportedFormat) {
             RCCFRG_LOG_WARN("render", "Снимок кадра не поддерживается этой поверхностью");
         } else {
@@ -2255,8 +2259,7 @@ void VulkanRenderer::finishScreenshot() {
     const auto* source = static_cast<const std::uint8_t*>(m_screenshot.readback.mapped);
     image.pixels.assign(source, source + bytes);
 
-    const bool bgra =
-        m_screenshot.format == VK_FORMAT_B8G8R8A8_UNORM || m_screenshot.format == VK_FORMAT_B8G8R8A8_SRGB;
+    const bool bgra = m_screenshot.format == VK_FORMAT_B8G8R8A8_UNORM || m_screenshot.format == VK_FORMAT_B8G8R8A8_SRGB;
     for (std::size_t i = 0; i < bytes; i += 4) {
         if (bgra) {
             std::swap(image.pixels[i], image.pixels[i + 2]);

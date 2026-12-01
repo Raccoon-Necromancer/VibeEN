@@ -247,8 +247,7 @@ TEST_CASE("Перенос по словам") {
     SUBCASE("перенос по пробелу, пробелы на месте переноса отброшены") {
         CHECK(wrapped(*font, "слово   слово слово", twoWords + 1.0f) ==
               std::vector<std::string>{"слово", "слово слово"});
-        CHECK(wrapped(*font, "слово слово слово", word + 1.0f) ==
-              std::vector<std::string>{"слово", "слово", "слово"});
+        CHECK(wrapped(*font, "слово слово слово", word + 1.0f) == std::vector<std::string>{"слово", "слово", "слово"});
     }
     SUBCASE("переводы строки и пустые строки сохраняются") {
         CHECK(wrapped(*font, "слово\n\nслово", 1000.0f) == std::vector<std::string>{"слово", "", "слово"});

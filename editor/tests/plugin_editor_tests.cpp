@@ -73,14 +73,17 @@ TEST_CASE("«Исправить порядок»: зависимости — в�
     std::map<std::string, data::PluginDef, std::less<>> manifests;
     manifests["chatter"] = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "chatter" })");
     manifests["solo"] = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "solo" })");
-    manifests["reward"] = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "reward", "requires": ["chatter"] })");
-    manifests["extra"] = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "extra", "requires": ["reward"] })");
+    manifests["reward"] =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "reward", "requires": ["chatter"] })");
+    manifests["extra"] =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "extra", "requires": ["reward"] })");
     const data::PluginManifests lookup = [&](std::string_view id) -> const data::PluginDef* {
         const auto it = manifests.find(id);
         return it == manifests.end() ? nullptr : &it->second;
     };
     std::vector<PluginEntry> entries{{"extra"}, {"solo"}, {"reward"}, {"chatter"}};
-    CHECK(data::pluginListProblem(projectPlugins(entries), 2, lookup, "0.1.0").kind == data::PluginProblem::DependencyOrder);
+    CHECK(data::pluginListProblem(projectPlugins(entries), 2, lookup, "0.1.0").kind ==
+          data::PluginProblem::DependencyOrder);
     CHECK(fixPluginOrder(entries, lookup));
     CHECK(ids(entries) == std::vector<std::string>{"solo", "chatter", "reward", "extra"});
     for (std::size_t i = 0; i < entries.size(); ++i) {

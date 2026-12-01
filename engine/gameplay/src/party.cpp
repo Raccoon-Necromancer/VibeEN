@@ -24,8 +24,8 @@ void logParty(const GameState& state) {
 
 int clampedSum(int value, int delta) noexcept {
     const std::int64_t sum = static_cast<std::int64_t>(value) + delta;
-    return static_cast<int>(std::clamp<std::int64_t>(sum, std::numeric_limits<int>::min(),
-                                                     std::numeric_limits<int>::max()));
+    return static_cast<int>(
+        std::clamp<std::int64_t>(sum, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 }
 
 } // namespace
@@ -104,8 +104,7 @@ void Party::changeItems(data::ItemKind kind, int id, int delta) {
     m_state.setItemCount(kind, id, clampedSum(m_state.itemCount(kind, id), delta));
 }
 
-template <typename F>
-void Party::forEach(int actorId, F f) {
+template <typename F> void Party::forEach(int actorId, F f) {
     const auto apply = [&](int id) {
         ActorState* actor = m_state.actor(id);
         const data::ActorDef* def = m_db.actor(id);
@@ -169,12 +168,12 @@ int Party::reconcile() {
         m_state.setParty(std::move(party));
     }
     // Вещи инвентаря.
-    for (const data::ItemKind kind : {data::ItemKind::Item, data::ItemKind::Weapon, data::ItemKind::Armor,
-                                      data::ItemKind::Accessory}) {
+    for (const data::ItemKind kind :
+         {data::ItemKind::Item, data::ItemKind::Weapon, data::ItemKind::Armor, data::ItemKind::Accessory}) {
         const std::map<int, int> items = m_state.items(kind);
         for (const auto& [id, count] : items) {
-            const bool exists = kind == data::ItemKind::Item ? m_db.item(id) != nullptr
-                                                              : m_db.equipmentDef(kind, id) != nullptr;
+            const bool exists =
+                kind == data::ItemKind::Item ? m_db.item(id) != nullptr : m_db.equipmentDef(kind, id) != nullptr;
             if (!exists) {
                 RCCFRG_LOG_WARN("party", "Перезагрузка: вещи %s %d больше нет — убрана из инвентаря (%d шт.)",
                                 std::string(data::itemKindKey(kind)).c_str(), id, count);
@@ -231,8 +230,7 @@ int Party::reconcile() {
 void Party::learnClassSkills(ActorState& actor, const data::ClassDef& classDef) const {
     for (const data::Learning& learning : classDef.learnings) {
         if (learning.level <= actor.level && learnSkill(actor, learning.skill)) {
-            RCCFRG_LOG_INFO("party", "Персонаж %d изучил навык %d (уровень %d)", actor.id, learning.skill,
-                            actor.level);
+            RCCFRG_LOG_INFO("party", "Персонаж %d изучил навык %d (уровень %d)", actor.id, learning.skill, actor.level);
         }
     }
 }
@@ -752,9 +750,8 @@ bool Party::skillHasEffect(int userId, const data::SkillDef& skill, int targetId
                            [&](const data::ItemEffect& effect) { return effectApplies(actor, effect); });
     };
     if (skill.scope == data::SkillScope::None) {
-        return std::any_of(skill.effects.begin(), skill.effects.end(), [](const data::ItemEffect& effect) {
-            return effect.type == data::EffectType::CommonEvent;
-        });
+        return std::any_of(skill.effects.begin(), skill.effects.end(),
+                           [](const data::ItemEffect& effect) { return effect.type == data::EffectType::CommonEvent; });
     }
     if (skill.scope == data::SkillScope::User) {
         targetId = userId;
@@ -819,8 +816,8 @@ bool Party::useSkill(int userId, int skillId, int targetId, FormulaEngine* formu
                     value = formulas->evaluate(skill->damage.formula, scope).value_or(0.0);
                 }
                 const int spread = static_cast<int>(std::lround(std::abs(value) * skill->damage.variance / 100.0));
-                const int amount =
-                    std::max(0, static_cast<int>(std::lround(value)) + (spread > 0 ? random.range(-spread, spread) : 0));
+                const int amount = std::max(0, static_cast<int>(std::lround(value)) +
+                                                   (spread > 0 ? random.range(-spread, spread) : 0));
                 if (recoverHp) {
                     actor.hp = std::min(maxHp(actor), clampedSum(actor.hp, amount));
                 } else {

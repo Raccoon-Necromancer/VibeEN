@@ -133,7 +133,7 @@ private:
     void unlink(BodyId body, Cell cell);
 
     PassabilityGrid m_grid;
-    std::vector<Body> m_bodies;                               // индекс = id - 1
+    std::vector<Body> m_bodies; // индекс = id - 1
     std::unordered_map<int, std::vector<BodyId>> m_occupancy; // клетка → тела
 };
 

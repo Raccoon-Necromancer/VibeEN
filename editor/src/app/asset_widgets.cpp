@@ -46,8 +46,9 @@ std::vector<std::string> EditorApp::assetFiles(const std::string& folder, bool a
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(m_project->paths().resolve(folder), ec)) {
         const std::string name = entry.path().filename().string();
-        const std::span<const std::string_view> extensions = audio ? std::span<const std::string_view>(kAudioExtensions)
-                                                                   : std::span<const std::string_view>(kImageExtensions);
+        const std::span<const std::string_view> extensions = audio
+                                                                 ? std::span<const std::string_view>(kAudioExtensions)
+                                                                 : std::span<const std::string_view>(kImageExtensions);
         if (entry.is_regular_file() && hasExtension(name, extensions)) {
             files.push_back(folder + "/" + name);
         }
@@ -142,7 +143,8 @@ bool EditorApp::audioCombo(const char* label, const std::string& folder, std::st
         ImGui::EndCombo();
     }
     ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 0.5f);
-    const bool playing = music && m_audio && !file.empty() && m_audio->currentMusic() == m_project->paths().resolve(file);
+    const bool playing =
+        music && m_audio && !file.empty() && m_audio->currentMusic() == m_project->paths().resolve(file);
     ImGui::BeginDisabled(file.empty());
     if (ImGui::Button(playing ? "■" : "▶", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
         playAudio(file, music);
@@ -270,7 +272,8 @@ void EditorApp::drawSheetFrame(const std::string& sheet, data::Direction directi
     const anim::FrameRect frame = anim::characterFrame(character.def, direction, 0);
     const auto w = static_cast<float>(character.texture.width);
     const auto h = static_cast<float>(character.texture.height);
-    const float scale = std::max(1.0f, std::floor(side / static_cast<float>(std::max(frame.width, frame.height)) + 0.5f));
+    const float scale =
+        std::max(1.0f, std::floor(side / static_cast<float>(std::max(frame.width, frame.height)) + 0.5f));
     ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(character.texture))),
                  ImVec2(static_cast<float>(frame.width) * scale, static_cast<float>(frame.height) * scale),
                  ImVec2(static_cast<float>(frame.x) / w, static_cast<float>(frame.y) / h),
@@ -308,14 +311,16 @@ bool EditorApp::iconPicker(const char* label, int& icon) {
             size = intOr(*icons, "size", 64);
         }
     }
-    data::LoadResult<render::Texture> texture = image.empty() ? data::LoadResult<render::Texture>::failure(tr("asset.noIconSheet"))
-                                                               : m_resources->texture(image);
+    data::LoadResult<render::Texture> texture =
+        image.empty() ? data::LoadResult<render::Texture>::failure(tr("asset.noIconSheet"))
+                      : m_resources->texture(image);
     bool changed = false;
     ImGui::PushID(label);
     const float side = ImGui::GetFontSize() * 2.0f;
     const auto drawIcon = [&](int index, const char* id, float extent) {
         if (!texture || index < 0 || size <= 0) {
-            return ImGui::Button(index < 0 ? tr("asset.noIcon") : std::to_string(index).c_str(), ImVec2(extent, extent));
+            return ImGui::Button(index < 0 ? tr("asset.noIcon") : std::to_string(index).c_str(),
+                                 ImVec2(extent, extent));
         }
         const int columns = std::max(1, texture.value->width / size);
         const auto w = static_cast<float>(texture.value->width);

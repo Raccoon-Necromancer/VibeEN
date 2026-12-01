@@ -34,7 +34,7 @@ private:
 
     const data::ClipDef* m_clip = nullptr;
     int m_position = 0;
-    int m_step = 1;        // направление в режиме «маятник»
+    int m_step = 1; // направление в режиме «маятник»
     std::int64_t m_time = 0; // время текущего кадра в сотых долях шага
     bool m_finished = false;
     const std::string* m_event = nullptr;

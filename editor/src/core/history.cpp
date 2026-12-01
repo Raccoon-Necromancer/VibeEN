@@ -70,7 +70,9 @@ bool moveProjectFile(const EditorProject& project, const FileMove& move, std::st
         return false;
     }
     std::error_code ec;
-    const auto fsPath = [](const std::string& utf8) { return std::filesystem::path(std::u8string(utf8.begin(), utf8.end())); };
+    const auto fsPath = [](const std::string& utf8) {
+        return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+    };
     std::filesystem::rename(fsPath(from), fsPath(to), ec);
     if (ec) {
         error = move.from + " → " + move.to + ": " + ec.message();
@@ -83,7 +85,8 @@ bool moveProjectFile(const EditorProject& project, const FileMove& move, std::st
             const std::string text(bytes->begin(), bytes->end());
             const std::string renamed = renameInLicenses(text, move.from, move.to);
             if (renamed != text &&
-                !core::writeFileAtomic(licenses, {reinterpret_cast<const std::uint8_t*>(renamed.data()), renamed.size()})) {
+                !core::writeFileAtomic(licenses,
+                                       {reinterpret_cast<const std::uint8_t*>(renamed.data()), renamed.size()})) {
                 error = licenses + ": не удалось записать";
                 return false;
             }

@@ -81,12 +81,13 @@ TEST_CASE("Ресурсы: переименование листа — файл�
     const auto dir = copyDemo("rccfrg-assets-rename");
     auto project = openProject(dir);
     History history;
-    const std::vector<gameplay::AssetRef> before = assetUses(projectAssetRefs(*project), "assets/characters/squirrel.png");
+    const std::vector<gameplay::AssetRef> before =
+        assetUses(projectAssetRefs(*project), "assets/characters/squirrel.png");
     REQUIRE_FALSE(before.empty());
     const std::string pointer = pointerFromEnginePath(before.front().field)->to_string();
 
-    const RenameResult result =
-        renameAsset(*project, history, "assets/characters/squirrel.png", "assets/characters/belka.png", "Переименовать");
+    const RenameResult result = renameAsset(*project, history, "assets/characters/squirrel.png",
+                                            "assets/characters/belka.png", "Переименовать");
     REQUIRE_MESSAGE(result.ok, result.error);
     CHECK(result.rewritten == static_cast<int>(before.size()));
     CHECK(result.missed.empty());
@@ -165,12 +166,13 @@ TEST_CASE("Ресурсы: в корзину — только неиспольз
 }
 
 TEST_CASE("Ресурсы: строки LICENSES.md — найти, заменить, добавить в таблицу той же папки, убрать") {
-    const std::string markdown = "# Ресурсы\n\n## Звук\n\n"
-                                 "| Файл | Название | Автор | Источник | Лицензия | Что изменено |\n"
-                                 "|---|---|---|---|---|---|\n"
-                                 "| `audio/a.ogg` | A | Ann | https://a | CC0 1.0 | моно |\n\n"
-                                 "## Шрифт\n\n| Файл | Название | Автор | Источник | Лицензия |\n|---|---|---|---|---|\n"
-                                 "| `fonts/f.ttf` | F | Fo | https://f | OFL 1.1 (текст — `fonts/OFL.txt`) |\n";
+    const std::string markdown =
+        "# Ресурсы\n\n## Звук\n\n"
+        "| Файл | Название | Автор | Источник | Лицензия | Что изменено |\n"
+        "|---|---|---|---|---|---|\n"
+        "| `audio/a.ogg` | A | Ann | https://a | CC0 1.0 | моно |\n\n"
+        "## Шрифт\n\n| Файл | Название | Автор | Источник | Лицензия |\n|---|---|---|---|---|\n"
+        "| `fonts/f.ttf` | F | Fo | https://f | OFL 1.1 (текст — `fonts/OFL.txt`) |\n";
     const std::optional<LicenseEntry> a = findLicense(markdown, "assets/audio/a.ogg");
     REQUIRE(a.has_value());
     CHECK(a->file == "audio/a.ogg");

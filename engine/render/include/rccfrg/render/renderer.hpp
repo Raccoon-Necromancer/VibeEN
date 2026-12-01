@@ -45,7 +45,7 @@ struct Image {
 
 enum class TextureFilter {
     Nearest, // пиксель-арт
-    Linear   // рисованная графика
+    Linear // рисованная графика
 };
 
 struct Texture {
@@ -104,12 +104,12 @@ struct GeometryRange {
 
 // Статистика кадра для профайлера (решение 1 плана M6e).
 struct FrameStats {
-    std::uint32_t drawCalls = 0;    // вызовы рисования последнего кадра
-    std::uint32_t vertices = 0;     // вершин (индексов произвольной геометрии) последнего кадра
-    std::uint32_t textures = 0;     // текстур в памяти GPU сейчас
+    std::uint32_t drawCalls = 0; // вызовы рисования последнего кадра
+    std::uint32_t vertices = 0; // вершин (индексов произвольной геометрии) последнего кадра
+    std::uint32_t textures = 0; // текстур в памяти GPU сейчас
     std::uint64_t textureBytes = 0; // их память и память промежуточных текстур мира
-    std::uint64_t bufferBytes = 0;  // память буферов (вершины, индексы, меши, снимок кадра)
-    double gpuMs = -1.0;            // время кадра на GPU по меткам времени; < 0 — устройство их не умеет
+    std::uint64_t bufferBytes = 0; // память буферов (вершины, индексы, меши, снимок кадра)
+    double gpuMs = -1.0; // время кадра на GPU по меткам времени; < 0 — устройство их не умеет
 };
 
 struct RendererConfig {
@@ -169,7 +169,9 @@ public:
     virtual void setView(const RectF& logicalRect) = 0;
     // source — в пикселях текстуры, target — в координатах вида.
     virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {}) = 0;
-    void drawRect(const RectF& target, Color color) { drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color); }
+    void drawRect(const RectF& target, Color color) {
+        drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color);
+    }
     virtual void drawSpriteMesh(const SpriteMesh& mesh) = 0;
 
     // Треугольники с индексами (интерфейс Dear ImGui в редакторе): вершины и индексы копируются
@@ -194,7 +196,7 @@ public:
 
     // События окна и жизненного цикла.
     virtual void onWindowResized() = 0;
-    virtual void onSurfaceLost() = 0;     // Android: приложение уходит в фон, поверхность окна исчезает
+    virtual void onSurfaceLost() = 0; // Android: приложение уходит в фон, поверхность окна исчезает
     virtual void onSurfaceRestored() = 0; // Android: приложение вернулось
 
     // Сохранить следующий кадр в PNG (для отладки и автоматических проверок).

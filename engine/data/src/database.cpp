@@ -130,11 +130,16 @@ Curve parseCurve(const Json& value, const std::string& path) {
 }
 
 constexpr std::pair<std::string_view, TraitType> kTraitTypes[] = {
-    {"param-rate", TraitType::ParamRate},       {"element-rate", TraitType::ElementRate},
-    {"attack-element", TraitType::AttackElement}, {"state-rate", TraitType::StateRate},
-    {"state-resist", TraitType::StateResist},   {"hit", TraitType::Hit},
-    {"evasion", TraitType::Evasion},            {"critical", TraitType::Critical},
-    {"initiative", TraitType::Initiative},      {"target-rate", TraitType::TargetRate},
+    {"param-rate", TraitType::ParamRate},
+    {"element-rate", TraitType::ElementRate},
+    {"attack-element", TraitType::AttackElement},
+    {"state-rate", TraitType::StateRate},
+    {"state-resist", TraitType::StateResist},
+    {"hit", TraitType::Hit},
+    {"evasion", TraitType::Evasion},
+    {"critical", TraitType::Critical},
+    {"initiative", TraitType::Initiative},
+    {"target-rate", TraitType::TargetRate},
 };
 
 Param paramField(const Json& object, const std::string& path) {
@@ -270,7 +275,8 @@ ClassDef parseClass(const Json& object, const std::string& path) {
         (void)value;
     }
     for (const auto& [key, param] : kParamKeys) {
-        def.params[static_cast<std::size_t>(param)] = parseCurve(field(params, key, paramsPath), child(paramsPath, key));
+        def.params[static_cast<std::size_t>(param)] =
+            parseCurve(field(params, key, paramsPath), child(paramsPath, key));
     }
     if (const Json* learnings = optionalField(object, "learnings")) {
         const std::string learningsPath = child(path, "learnings");
@@ -490,18 +496,22 @@ EquipmentDef parseEquipmentRecord(ItemKind kind, const Json& object, const std::
     return def;
 }
 
-constexpr std::pair<std::string_view, ItemOccasion> kOccasions[] = {
-    {"always", ItemOccasion::Always}, {"menu", ItemOccasion::Menu}, {"battle", ItemOccasion::Battle},
-    {"never", ItemOccasion::Never}};
+constexpr std::pair<std::string_view, ItemOccasion> kOccasions[] = {{"always", ItemOccasion::Always},
+                                                                    {"menu", ItemOccasion::Menu},
+                                                                    {"battle", ItemOccasion::Battle},
+                                                                    {"never", ItemOccasion::Never}};
 
 constexpr std::pair<std::string_view, SkillScope> kSkillScopes[] = {
-    {"enemy", SkillScope::Enemy}, {"all-enemies", SkillScope::AllEnemies}, {"ally", SkillScope::Ally},
-    {"all-allies", SkillScope::AllAllies}, {"user", SkillScope::User}, {"none", SkillScope::None},
+    {"enemy", SkillScope::Enemy},       {"all-enemies", SkillScope::AllEnemies},
+    {"ally", SkillScope::Ally},         {"all-allies", SkillScope::AllAllies},
+    {"user", SkillScope::User},         {"none", SkillScope::None},
     {"dead-ally", SkillScope::DeadAlly}};
 
-constexpr std::pair<std::string_view, DamageType> kDamageTypes[] = {
-    {"none", DamageType::None},           {"hp-damage", DamageType::HpDamage}, {"hp-recover", DamageType::HpRecover},
-    {"mp-damage", DamageType::MpDamage}, {"mp-recover", DamageType::MpRecover}};
+constexpr std::pair<std::string_view, DamageType> kDamageTypes[] = {{"none", DamageType::None},
+                                                                    {"hp-damage", DamageType::HpDamage},
+                                                                    {"hp-recover", DamageType::HpRecover},
+                                                                    {"mp-damage", DamageType::MpDamage},
+                                                                    {"mp-recover", DamageType::MpRecover}};
 
 constexpr std::pair<std::string_view, HitType> kHitTypes[] = {
     {"certain", HitType::Certain}, {"physical", HitType::Physical}, {"magical", HitType::Magical}};
@@ -537,7 +547,7 @@ SkillDef parseSkill(const Json& object, const std::string& path) {
         def.damage.type = enumField(*damage, "type", damagePath, kDamageTypes, DamageType::None);
         if (def.damage.type == DamageType::None) {
             fail(child(damagePath, "type"), "у урона нужен тип: \"hp-damage\", \"hp-recover\", \"mp-damage\" или "
-                                             "\"mp-recover\"");
+                                            "\"mp-recover\"");
         }
         def.damage.formula = asNonEmptyString(field(*damage, "formula", damagePath), child(damagePath, "formula"));
         def.damage.variance = intRange(*damage, "variance", damagePath, 0, 100, 20);
@@ -633,8 +643,8 @@ EnemyDef parseEnemy(const Json& object, const std::string& path, const Database*
             if (const Json* condition = optionalField(entry, "condition")) {
                 action.condition = parseActionCondition(*condition, child(actionPath, "condition"), database);
             }
-            constexpr std::pair<std::string_view, EnemyTargeting> kTargeting[] = {
-                {"random", EnemyTargeting::Random}, {"weakest", EnemyTargeting::Weakest}};
+            constexpr std::pair<std::string_view, EnemyTargeting> kTargeting[] = {{"random", EnemyTargeting::Random},
+                                                                                  {"weakest", EnemyTargeting::Weakest}};
             action.targeting = enumField(entry, "target", actionPath, kTargeting, EnemyTargeting::Random);
             def.actions.push_back(action);
         }
@@ -709,8 +719,8 @@ TroopDef parseTroop(const Json& object, const std::string& path, const Database*
         TroopMember member;
         member.enemy = asIntInRange(field(entry, "enemy", memberPath), child(memberPath, "enemy"), 1, kMaxRecordId);
         // Без "x" враги стоят поровну по ширине.
-        member.x = fractionField(entry, "x", memberPath,
-                                 (static_cast<double>(i) + 0.5) / static_cast<double>(members.size()));
+        member.x =
+            fractionField(entry, "x", memberPath, (static_cast<double>(i) + 0.5) / static_cast<double>(members.size()));
         member.y = fractionField(entry, "y", memberPath, 0.85);
         def.members.push_back(member);
     }
@@ -784,12 +794,15 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
         const std::string soundsPath = child(path, "sounds");
         requireObject(*sounds, soundsPath);
         BattleSounds& out = battle.sounds;
-        const std::pair<std::string_view, std::string*> kSounds[] = {
-            {"start", &out.start},           {"enemyDamage", &out.enemyDamage},
-            {"enemyCollapse", &out.enemyCollapse}, {"actorDamage", &out.actorDamage},
-            {"actorCollapse", &out.actorCollapse}, {"recovery", &out.recovery},
-            {"miss", &out.miss},             {"evade", &out.evade},
-            {"escape", &out.escape}};
+        const std::pair<std::string_view, std::string*> kSounds[] = {{"start", &out.start},
+                                                                     {"enemyDamage", &out.enemyDamage},
+                                                                     {"enemyCollapse", &out.enemyCollapse},
+                                                                     {"actorDamage", &out.actorDamage},
+                                                                     {"actorCollapse", &out.actorCollapse},
+                                                                     {"recovery", &out.recovery},
+                                                                     {"miss", &out.miss},
+                                                                     {"evade", &out.evade},
+                                                                     {"escape", &out.escape}};
         for (const auto& [key, value] : sounds->items()) {
             const auto known = std::find_if(std::begin(kSounds), std::end(kSounds),
                                             [&key](const auto& entry) { return entry.first == key; });
@@ -857,8 +870,7 @@ std::map<int, std::string> parseNameMap(const Json& document, std::string_view k
     return names;
 }
 
-template <typename T>
-const T* findRecord(const std::vector<T>& records, int id) noexcept {
+template <typename T> const T* findRecord(const std::vector<T>& records, int id) noexcept {
     for (const T& record : records) {
         if (record.id == id) {
             return &record;
@@ -1032,8 +1044,8 @@ std::string validateAnimations(const Database& db, const DatabaseSources& source
         return issue(source, path, "анимации " + std::to_string(id) + " нет в " + sources.animations);
     };
     for (std::size_t i = 0; i < db.skills.size(); ++i) {
-        if (std::string problem = missing(db.skills[i].animation, sources.skills,
-                                          child(element("skills", i), "animation"), true);
+        if (std::string problem =
+                missing(db.skills[i].animation, sources.skills, child(element("skills", i), "animation"), true);
             !problem.empty()) {
             return problem;
         }
@@ -1089,11 +1101,12 @@ std::string validateBattle(const Database& db, const DatabaseSources& sources) {
         }
         for (std::size_t k = 0; k < enemy.drops.size(); ++k) {
             const EnemyDrop& drop = enemy.drops[k];
-            const bool exists =
-                drop.kind == ItemKind::Item ? db.item(drop.id) != nullptr : db.equipmentDef(drop.kind, drop.id) != nullptr;
+            const bool exists = drop.kind == ItemKind::Item ? db.item(drop.id) != nullptr
+                                                            : db.equipmentDef(drop.kind, drop.id) != nullptr;
             if (!exists) {
-                return issue(sources.enemies, child(element(child(path, "drops"), k), std::string(itemKindKey(drop.kind))),
-                             kindWhat(drop.kind) + std::to_string(drop.id) + " нет в " + kindSource(sources, drop.kind));
+                return issue(
+                    sources.enemies, child(element(child(path, "drops"), k), std::string(itemKindKey(drop.kind))),
+                    kindWhat(drop.kind) + std::to_string(drop.id) + " нет в " + kindSource(sources, drop.kind));
             }
         }
     }
@@ -1318,10 +1331,9 @@ LoadResult<std::vector<EquipmentDef>> parseEquipment(ItemKind kind, std::span<co
     constexpr std::string_view kFormats[] = {"", "rccfrg.weapons", "rccfrg.armors", "rccfrg.accessories"};
     constexpr std::string_view kLists[] = {"", "weapons", "armors", "accessories"};
     const auto index = static_cast<std::size_t>(kind);
-    return parseRecords<EquipmentDef>(bytes, sourceName, kFormats[index], kLists[index],
-                                      [kind](const Json& object, const std::string& path) {
-                                          return parseEquipmentRecord(kind, object, path);
-                                      });
+    return parseRecords<EquipmentDef>(
+        bytes, sourceName, kFormats[index], kLists[index],
+        [kind](const Json& object, const std::string& path) { return parseEquipmentRecord(kind, object, path); });
 }
 
 LoadResult<std::vector<EquipmentDef>> parseWeapons(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
@@ -1347,18 +1359,16 @@ LoadResult<std::vector<SkillDef>> parseSkills(std::span<const std::uint8_t> byte
 
 LoadResult<std::vector<EnemyDef>> parseEnemies(std::span<const std::uint8_t> bytes, std::string_view sourceName,
                                                const Database* database) {
-    return parseRecords<EnemyDef>(bytes, sourceName, "rccfrg.enemies", "enemies",
-                                  [database](const Json& object, const std::string& path) {
-                                      return parseEnemy(object, path, database);
-                                  });
+    return parseRecords<EnemyDef>(
+        bytes, sourceName, "rccfrg.enemies", "enemies",
+        [database](const Json& object, const std::string& path) { return parseEnemy(object, path, database); });
 }
 
 LoadResult<std::vector<TroopDef>> parseTroops(std::span<const std::uint8_t> bytes, std::string_view sourceName,
-                                             const Database* database) {
-    return parseRecords<TroopDef>(bytes, sourceName, "rccfrg.troops", "troops",
-                                  [database](const Json& object, const std::string& path) {
-                                      return parseTroop(object, path, database);
-                                  });
+                                              const Database* database) {
+    return parseRecords<TroopDef>(
+        bytes, sourceName, "rccfrg.troops", "troops",
+        [database](const Json& object, const std::string& path) { return parseTroop(object, path, database); });
 }
 
 LoadResult<std::vector<StateDef>> parseStates(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
@@ -1482,8 +1492,8 @@ std::string validateDatabase(const Database& db, const DatabaseSources& sources)
             }
             if (equipment->slot != slot) {
                 return issue(sources.actors, slotPath,
-                             "снаряжение " + std::to_string(equipmentId) + " надевается в слот \"" +
-                                 equipment->slot + "\", а не \"" + slot + "\"");
+                             "снаряжение " + std::to_string(equipmentId) + " надевается в слот \"" + equipment->slot +
+                                 "\", а не \"" + slot + "\"");
             }
             if (!equipment->allowedFor(actor.classId)) {
                 return issue(sources.actors, slotPath,
@@ -1532,7 +1542,8 @@ std::string validateDatabase(const Database& db, const DatabaseSources& sources)
             }
             if (db.equipmentDef(item.kind, item.id) == nullptr) {
                 return issue(sources.sets, itemPath,
-                             kindWhat(item.kind) + std::to_string(item.id) + " нет в " + kindSource(sources, item.kind));
+                             kindWhat(item.kind) + std::to_string(item.id) + " нет в " +
+                                 kindSource(sources, item.kind));
             }
             for (std::size_t j = 0; j < k; ++j) {
                 if (set.items[j] == item) {
@@ -1610,13 +1621,10 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
     };
     if (!section(paths.database("names.json"), parseNames, db.names) ||
         !section(sources.classes, parseClasses, db.classes) || !section(sources.actors, parseActors, db.actors) ||
-        !section(sources.items, parseItems, db.items) ||
-        !section(sources.weapons, parseWeapons, db.weapons) ||
+        !section(sources.items, parseItems, db.items) || !section(sources.weapons, parseWeapons, db.weapons) ||
         !section(sources.armors, parseArmors, db.armors) ||
-        !section(sources.accessories, parseAccessories, db.accessories) ||
-        !section(sources.sets, parseSets, db.sets) ||
-        !section(sources.skills, parseSkills, db.skills) ||
-        !section(sources.states, parseStates, db.states) ||
+        !section(sources.accessories, parseAccessories, db.accessories) || !section(sources.sets, parseSets, db.sets) ||
+        !section(sources.skills, parseSkills, db.skills) || !section(sources.states, parseStates, db.states) ||
         !section(sources.animations, parseAnimations, db.animations) ||
         !section(sources.system, parseSystem, db.system) ||
         !section(sources.enemies, withDatabase(parseEnemies), db.enemies) ||

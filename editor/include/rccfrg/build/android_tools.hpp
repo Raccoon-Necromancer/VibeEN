@@ -12,11 +12,11 @@ namespace rccfrg::build {
 inline constexpr int kMinJavaVersion = 17;
 
 struct AndroidTools {
-    std::string java;         // путь к java(.exe); пусто — подходящей нет
-    int javaVersion = 0;      // старшее число версии (17, 21…)
-    std::string keytool;      // рядом с java
-    std::string sdk;          // папка Android SDK
-    std::string buildTools;   // версия Build-Tools ("35.0.0")
+    std::string java; // путь к java(.exe); пусто — подходящей нет
+    int javaVersion = 0; // старшее число версии (17, 21…)
+    std::string keytool; // рядом с java
+    std::string sdk; // папка Android SDK
+    std::string buildTools; // версия Build-Tools ("35.0.0")
     std::string apksignerJar; // build-tools/<версия>/lib/apksigner.jar
     std::vector<std::string> notes; // что не так и что поставить (пусто — всё есть)
 

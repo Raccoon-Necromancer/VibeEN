@@ -221,7 +221,8 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
     for (std::size_t i = first; i < m_pages.size(); ++i) {
         if (i > first) {
             // Окно поверх страницы: страница под ним приглушается, чтобы окно читалось.
-            renderer.drawRect({m_area.x, m_area.y, m_area.width, m_area.height}, {0.02f, 0.03f, 0.06f, 0.45f * opacity});
+            renderer.drawRect({m_area.x, m_area.y, m_area.width, m_area.height},
+                              {0.02f, 0.03f, 0.06f, 0.45f * opacity});
         }
         m_pages[i]->draw(painter, *this);
     }
@@ -230,8 +231,9 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
 void ScreenScene::drawBackground(render::Renderer& renderer, float opacity) {
     // Карта под экраном темнеет.
     const render::Viewport& viewport = renderer.viewport();
-    renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
-                      {0.02f, 0.03f, 0.06f, 0.5f * opacity});
+    renderer.drawRect(
+        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+        {0.02f, 0.03f, 0.06f, 0.5f * opacity});
 }
 
 void ScreenScene::pushPage(std::unique_ptr<Page> page) {
@@ -373,8 +375,9 @@ std::string ScreenScene::actorName(int actorId) const {
 
 void ScreenScene::drawBacking(const UiPainter& painter, const RectF& rect) const {
     const float inset = 4.0f;
-    painter.fill(painter.toPixels({rect.x + inset, rect.y + inset, rect.width - inset * 2.0f, rect.height - inset * 2.0f}),
-                 {0.06f, 0.07f, 0.13f, 0.94f});
+    painter.fill(
+        painter.toPixels({rect.x + inset, rect.y + inset, rect.width - inset * 2.0f, rect.height - inset * 2.0f}),
+        {0.06f, 0.07f, 0.13f, 0.94f});
 }
 
 float ScreenScene::windowHeight(int rows, float rowHeight) const {
@@ -401,8 +404,7 @@ void ScreenScene::drawHelp(const UiPainter& painter, const RectF& rect, const st
     }
 }
 
-std::vector<std::string> ScreenScene::wrapText(const std::string& source, float widthPixels,
-                                               float sizeLogical) const {
+std::vector<std::string> ScreenScene::wrapText(const std::string& source, float widthPixels, float sizeLogical) const {
     std::vector<std::string> lines;
     if (ui().text == nullptr || source.empty()) {
         return lines;
@@ -422,9 +424,9 @@ void ScreenScene::drawGold(const UiPainter& painter, const RectF& rect) const {
     const std::string unit = currency();
     const float unitWidth = painter.textWidth(unit, kFont);
     painter.textIn(unit, inner, kFont, ui().color("accent", colors::kAccent), render::TextAlign::Right);
-    painter.textIn(std::to_string(m_env.state.gold()), {inner.x, inner.y, inner.width - unitWidth - painter.px(10.0f),
-                                                        inner.height},
-                   kFont, ui().color("text", colors::kText), render::TextAlign::Right);
+    painter.textIn(std::to_string(m_env.state.gold()),
+                   {inner.x, inner.y, inner.width - unitWidth - painter.px(10.0f), inner.height}, kFont,
+                   ui().color("text", colors::kText), render::TextAlign::Right);
 }
 
 void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& rect, bool compact) const {
@@ -438,8 +440,7 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
     float x = rect.x + inset;
     if (!compact) {
         const float size = std::min(rect.height - inset * 2.0f, painter.px(96.0f));
-        const render::Texture* portrait =
-            !def->portrait.empty() && m_env.image ? m_env.image(def->portrait) : nullptr;
+        const render::Texture* portrait = !def->portrait.empty() && m_env.image ? m_env.image(def->portrait) : nullptr;
         const RectF box{x, std::round(rect.y + (rect.height - size) / 2.0f), size, size};
         if (portrait != nullptr) {
             painter.image(*portrait, box);
@@ -453,7 +454,9 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
     // Строки: имя и класс, уровень, HP, MP; в компактном виде уровень — в строке имени.
     const int lines = compact ? 3 : 4;
     const float line = (rect.height - inset * 2.0f) / static_cast<float>(lines);
-    const auto row = [&](int index) { return RectF{x, rect.y + inset + line * static_cast<float>(index), width, line}; };
+    const auto row = [&](int index) {
+        return RectF{x, rect.y + inset + line * static_cast<float>(index), width, line};
+    };
 
     const Color text = ui().color("text", colors::kText);
     const Color muted = ui().color("muted", colors::kMuted);
@@ -473,8 +476,8 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
             const int shown = std::min(4, static_cast<int>(icons.size()));
             const RectF r = row(1);
             const float iconsWidth = painter.px(size + 2.0f) * static_cast<float>(shown);
-            drawStateIcons(painter, icons, r.x + r.width - iconsWidth, std::round(r.y + (r.height - painter.px(size)) / 2.0f),
-                           size, 4);
+            drawStateIcons(painter, icons, r.x + r.width - iconsWidth,
+                           std::round(r.y + (r.height - painter.px(size)) / 2.0f), size, 4);
         }
     }
     const int hpRow = compact ? 1 : 2;

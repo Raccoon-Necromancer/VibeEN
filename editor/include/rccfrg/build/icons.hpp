@@ -35,8 +35,8 @@ inline const std::vector<int> kLinuxIconSizes = {16, 24, 32, 48, 64, 128, 256, 5
 // Значки APK одной плотности.
 struct AndroidIconSet {
     std::string density; // "mdpi" … "xxxhdpi"
-    std::vector<std::uint8_t> legacy;     // ic_launcher.png, 48 dp
-    std::vector<std::uint8_t> round;      // ic_launcher_round.png, 48 dp в круге
+    std::vector<std::uint8_t> legacy; // ic_launcher.png, 48 dp
+    std::vector<std::uint8_t> round; // ic_launcher_round.png, 48 dp в круге
     std::vector<std::uint8_t> foreground; // ic_launcher_foreground.png, слой 108 dp — непрозрачный: рисунок в
                                           // безопасной зоне на фоне цвета края (фон шаблона не виден)
 };

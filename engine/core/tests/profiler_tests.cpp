@@ -3,8 +3,8 @@
 #include <doctest/doctest.h>
 
 using rccfrg::core::FrameCounters;
-using rccfrg::core::Profiler;
 using rccfrg::core::ProfilePhase;
+using rccfrg::core::Profiler;
 using rccfrg::core::ProfileSource;
 using Clock = Profiler::Clock;
 using std::chrono::milliseconds;
@@ -36,8 +36,13 @@ TEST_CASE("Профайлер: фазы без вложенных, сводка 
         if (frame % 2 == 0) {
             profiler.addSlow({ProfileSource::Kind::Plugin, {}, 0, -1, "chatter", "событие frame"}, 0.5);
         }
-        profiler.setCounters({.drawCalls = 12, .vertices = 400, .textures = 9, .textureBytes = 1024,
-                              .bufferBytes = 2048, .gpuMs = 0.75, .entities = 7});
+        profiler.setCounters({.drawCalls = 12,
+                              .vertices = 400,
+                              .textures = 9,
+                              .textureBytes = 1024,
+                              .bufferBytes = 2048,
+                              .gpuMs = 0.75,
+                              .entities = 7});
         CHECK_FALSE(profiler.takeSummary().has_value());
         t += milliseconds(20);
     }
@@ -84,8 +89,13 @@ TEST_CASE("Профайлер: выключенный ничего не копи
     summary.avgFrameMs = 16.7;
     summary.maxFrameMs = 20.25;
     summary.phaseMs[index(ProfilePhase::Wait)] = 12.5;
-    summary.counters = FrameCounters{.drawCalls = 3, .vertices = 12, .textures = 2, .textureBytes = 64,
-                                     .bufferBytes = 128, .gpuMs = -1.0, .entities = 5};
+    summary.counters = FrameCounters{.drawCalls = 3,
+                                     .vertices = 12,
+                                     .textures = 2,
+                                     .textureBytes = 64,
+                                     .bufferBytes = 128,
+                                     .gpuMs = -1.0,
+                                     .entities = 5};
     summary.slow.push_back({{ProfileSource::Kind::CommonEvent, {}, 3, -1, {}, {}}, 1.5, 1.5, 1});
     summary.slow.push_back({{ProfileSource::Kind::Plugin, {}, 0, -1, "chat\"ter", "команда a.b"}, 0.25, 0.125, 2});
     const std::string json = rccfrg::core::profileSummaryJson(summary);

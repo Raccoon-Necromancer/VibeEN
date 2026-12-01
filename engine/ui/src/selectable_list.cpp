@@ -130,9 +130,8 @@ ListResult SelectableList::update(const input::Input& in, const ListGeometry& ge
         return result;
     }
     // Скрытый курсор: первая клавиша направления или «действие» только показывает его.
-    if (m_cursorHidden && (in.isTriggered(Action::Up) || in.isTriggered(Action::Down) ||
-                           in.isTriggered(Action::Left) || in.isTriggered(Action::Right) ||
-                           in.isTriggered(Action::Ok))) {
+    if (m_cursorHidden && (in.isTriggered(Action::Up) || in.isTriggered(Action::Down) || in.isTriggered(Action::Left) ||
+                           in.isTriggered(Action::Right) || in.isTriggered(Action::Ok))) {
         m_cursorHidden = false;
         ensureVisible();
         result.moved = true;

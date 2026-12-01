@@ -49,7 +49,8 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
     };
     context.variable = [&state](int id) -> std::optional<std::string> { return std::to_string(state.variable(id)); };
     context.variableId = [&game](std::string_view name) { return game.database.names.variableId(name); };
-    context.lookup = [&game, &state, plugins](std::string_view key, std::string_view arg) -> std::optional<std::string> {
+    context.lookup = [&game, &state, plugins](std::string_view key,
+                                              std::string_view arg) -> std::optional<std::string> {
         // Тег плагина: {p:weather} или {p:weather:завтра}.
         if (key == "p") {
             if (plugins == nullptr || arg.empty()) {
@@ -99,8 +100,8 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
 MessageWindow::MessageWindow(input::Input& input, render::TextRenderer& text, const WindowSkin* skin,
                              MarkupContext markup, std::function<std::string(std::string_view)> resolveText,
                              MessageWindowSettings settings)
-    : m_input(input), m_textRenderer(text), m_skin(skin), m_markup(std::move(markup)), m_resolve(std::move(resolveText)),
-      m_settings(settings) {}
+    : m_input(input), m_textRenderer(text), m_skin(skin), m_markup(std::move(markup)),
+      m_resolve(std::move(resolveText)), m_settings(settings) {}
 
 render::Color MessageWindow::skinColor(std::string_view name, render::Color fallback) const {
     if (m_skin == nullptr) {
@@ -431,8 +432,8 @@ void MessageWindow::drawChoices(render::Renderer& renderer, float opacity) {
                                   : isCancel ? skinColor("muted", kDefaultText)
                                              : skinColor("text", kDefaultText),
                                   opacity);
-        m_textRenderer.draw(m_choices[i], item.x + l.padX - inset, std::round(itemY + (l.itemHeight - textHeight) / 2.0f),
-                            style);
+        m_textRenderer.draw(m_choices[i], item.x + l.padX - inset,
+                            std::round(itemY + (l.itemHeight - textHeight) / 2.0f), style);
     }
 }
 

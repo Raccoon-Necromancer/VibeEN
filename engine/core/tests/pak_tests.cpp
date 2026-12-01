@@ -81,8 +81,8 @@ TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
     CHECK(project->method == PakMethod::Zstd); // JSON сжимается
     CHECK(project->packedSize < project->size);
     CHECK(archive->find("assets/system/icon.png")->method == PakMethod::Store); // PNG — как есть
-    CHECK(archive->find("data/noise.bin")->method == PakMethod::Store);       // не сжимается — как есть
-    CHECK(archive->find("Game.rccfrg") == nullptr);                           // регистр букв различается
+    CHECK(archive->find("data/noise.bin")->method == PakMethod::Store); // не сжимается — как есть
+    CHECK(archive->find("Game.rccfrg") == nullptr); // регистр букв различается
     CHECK(archive->find("data") == nullptr);
 
     const auto read = archive->read(*project, error);

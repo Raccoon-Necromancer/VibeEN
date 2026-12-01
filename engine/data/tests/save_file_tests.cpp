@@ -101,10 +101,13 @@ TEST_CASE("Настройки: разбор, запись, ошибки") {
     REQUIRE(autoBack.ok());
     CHECK(autoBack.value->uiScale == doctest::Approx(0.0));
 
-    CHECK(contains(parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1, "uiScale": 3 })"), "s.json").error,
-                   "«uiScale»"));
+    CHECK(
+        contains(parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1, "uiScale": 3 })"), "s.json").error,
+                 "«uiScale»"));
     CHECK(contains(parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1,
-      "volume": { "music": 150 } })"), "s.json").error,
+      "volume": { "music": 150 } })"),
+                                 "s.json")
+                       .error,
                    "«volume.music»"));
 }
 

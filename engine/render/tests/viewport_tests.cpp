@@ -4,13 +4,13 @@
 
 #include <doctest/doctest.h>
 
-using rccfrg::render::computeViewport;
-using rccfrg::render::Viewport;
 using rccfrg::render::computeUiArea;
+using rccfrg::render::computeViewport;
 using rccfrg::render::defaultUiScale;
 using rccfrg::render::PixelRect;
 using rccfrg::render::UiArea;
 using rccfrg::render::UiMetrics;
+using rccfrg::render::Viewport;
 using rccfrg::render::ViewportSettings;
 
 namespace {

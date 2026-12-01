@@ -221,7 +221,8 @@ std::vector<std::string> unknownFormulaNames(std::string_view formula, std::span
                 ++keyEnd;
             }
             const std::string key(formula.substr(end + 1, keyEnd - end - 1));
-            const bool known = std::any_of(params.begin(), params.end(), [&](const data::FormulaParam& p) { return p.key == key; });
+            const bool known =
+                std::any_of(params.begin(), params.end(), [&](const data::FormulaParam& p) { return p.key == key; });
             const std::string name = std::string(word) + "." + key;
             if (!known && std::find(unknown.begin(), unknown.end(), name) == unknown.end()) {
                 unknown.push_back(name);

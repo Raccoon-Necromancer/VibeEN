@@ -28,9 +28,9 @@ namespace rccfrg::editor {
 struct CommandRow {
     enum class Kind : std::uint8_t {
         Command, // команда
-        Branch,  // начало ветви («Иначе», «Вариант «Да»», «Победа»)
-        End,     // конец блока («Конец условия»)
-        Insert,  // пустая строка в конце списка: вставка в конец
+        Branch, // начало ветви («Иначе», «Вариант «Да»», «Победа»)
+        End, // конец блока («Конец условия»)
+        Insert, // пустая строка в конце списка: вставка в конец
     };
     Kind kind = Kind::Command;
     int indent = 0;

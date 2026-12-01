@@ -56,14 +56,14 @@ struct Battler {
     int level = 1;
     int hp = 0;
     int mp = 0;
-    data::ParamArray params{};             // итоговые: с особенностями и усилениями
-    std::vector<StateInstance> states;     // у бойца партии — копия ActorState::states
-    std::array<int, data::kParamCount> buffs{};     // ступень −2…+2
+    data::ParamArray params{}; // итоговые: с особенностями и усилениями
+    std::vector<StateInstance> states; // у бойца партии — копия ActorState::states
+    std::array<int, data::kParamCount> buffs{}; // ступень −2…+2
     std::array<int, data::kParamCount> buffTurns{}; // ходов до конца усиления
-    int initiative = 0;      // бросок d20
+    int initiative = 0; // бросок d20
     int initiativeBonus = 0; // особенности «инициатива» (накапливается, решение 3 M4b)
-    bool guarding = false;   // защищается до своего следующего хода
-    bool escaped = false;    // враг сбежал (команда "enemy-escape")
+    bool guarding = false; // защищается до своего следующего хода
+    bool escaped = false; // враг сбежал (команда "enemy-escape")
 
     [[nodiscard]] bool alive() const noexcept { return hp > 0 && !escaped; }
     [[nodiscard]] int param(data::Param which) const noexcept { return params[static_cast<std::size_t>(which)]; }
@@ -105,31 +105,31 @@ enum class Hand : std::uint8_t { Rock, Scissors, Paper };
 
 // Запись журнала боя. Текст строит BattleManager::describe() по терминам проекта.
 enum class EventKind : std::uint8_t {
-    Appear,       // battlers — враги
-    Initiative,   // battlers, values — броски d20; values2 — модификаторы
-    TieRound,     // battlers и values (Hand) — розыгрыш; value 1 — решено, 0 — ничья, ещё раз
-    Order,        // battlers — очередь ходов
-    Use,          // subject применяет: action (Attack, Skill, Item), id
-    Guard,        // subject защищается
-    Damage,       // target теряет value HP (mp — MP); critical
-    Recover,      // target восстанавливает value HP (mp — MP)
-    Miss,         // по target не попали
-    Evade,        // target увернулся
-    NoEffect,     // на target не подействовало
-    Defeated,     // target выбывает
-    StateAdded,   // target получил состояние id
+    Appear, // battlers — враги
+    Initiative, // battlers, values — броски d20; values2 — модификаторы
+    TieRound, // battlers и values (Hand) — розыгрыш; value 1 — решено, 0 — ничья, ещё раз
+    Order, // battlers — очередь ходов
+    Use, // subject применяет: action (Attack, Skill, Item), id
+    Guard, // subject защищается
+    Damage, // target теряет value HP (mp — MP); critical
+    Recover, // target восстанавливает value HP (mp — MP)
+    Miss, // по target не попали
+    Evade, // target увернулся
+    NoEffect, // на target не подействовало
+    Defeated, // target выбывает
+    StateAdded, // target получил состояние id
     StateRemoved, // с target снято состояние id
     StatePersist, // target под состоянием id пропускает ход
-    Buff,         // у target параметр id (data::Param) на value ступеней выше (ниже — отрицательное)
-    BuffEnded,    // у target параметр id вернулся к обычному
-    EnemyEscape,  // враг target сбежал
+    Buff, // у target параметр id (data::Param) на value ступеней выше (ниже — отрицательное)
+    BuffEnded, // у target параметр id вернулся к обычному
+    EnemyEscape, // враг target сбежал
     EscapeFail,
     Escaped,
     Victory,
     Defeat,
-    Exp,     // value — опыт каждому живому
-    Gold,    // value
-    Drop,    // itemKind, id
+    Exp, // value — опыт каждому живому
+    Gold, // value
+    Drop, // itemKind, id
     LevelUp, // subject — персонаж партии, value — новый уровень
     Learned, // subject изучил навык id
 };
@@ -181,10 +181,10 @@ class BattleManager {
 public:
     enum class Phase : std::uint8_t {
         NotStarted,
-        Turn,    // можно делать step(): ходит следующий в очереди
-        Input,   // ждём команду бойцу партии current()
+        Turn, // можно делать step(): ходит следующий в очереди
+        Input, // ждём команду бойцу партии current()
         Victory, // награды начислены
-        Defeat,  // при canLose партия уже с 1 HP
+        Defeat, // при canLose партия уже с 1 HP
         Escaped,
     };
 
@@ -358,8 +358,8 @@ private:
     MessageModel m_messages;
     std::unique_ptr<EventHostImpl> m_host;
     std::unique_ptr<EventInterpreter> m_interpreter;
-    std::set<std::size_t> m_pagesDone;          // страницы "battle", уже выполненные
-    std::map<std::size_t, int> m_pageRound;     // страницы "turn": в каком раунде выполнялись
+    std::set<std::size_t> m_pagesDone; // страницы "battle", уже выполненные
+    std::map<std::size_t, int> m_pageRound; // страницы "turn": в каком раунде выполнялись
 
     std::vector<Event> m_events;
     Rewards m_rewards;

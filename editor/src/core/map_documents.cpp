@@ -60,7 +60,8 @@ int resizeMapDocument(JsonDocument& map, int width, int height) {
     if (map.contains("layers")) {
         for (std::size_t layer = 0; layer < map["layers"].size(); ++layer) {
             const std::vector<int> cells = mapCells(map, static_cast<int>(layer));
-            map["layers"][layer]["tiles"] = numbers(resizeCells(cells, oldWidth, oldHeight, width, height, data::kNoTile));
+            map["layers"][layer]["tiles"] =
+                numbers(resizeCells(cells, oldWidth, oldHeight, width, height, data::kNoTile));
         }
     }
     if (map.contains("regions")) {
@@ -129,7 +130,8 @@ void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, 
     }
     for (int cy = std::max(0, y); cy < std::min(height, y + h); ++cy) {
         for (int cx = std::max(0, x); cx < std::min(width, x + w); ++cx) {
-            const std::size_t i = static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx);
+            const std::size_t i =
+                static_cast<std::size_t>(cy) * static_cast<std::size_t>(width) + static_cast<std::size_t>(cx);
             (*target)[i] = cells[i];
         }
     }
@@ -260,7 +262,8 @@ std::string uniqueMapId(const JsonDocument& index) {
         bool used = false;
         if (index.contains("maps")) {
             for (const JsonDocument& entry : index["maps"]) {
-                used = used || entry.value("id", std::string()) == id || entry.value("file", std::string()) == std::string(id) + ".json";
+                used = used || entry.value("id", std::string()) == id ||
+                       entry.value("file", std::string()) == std::string(id) + ".json";
             }
         }
         if (!used) {

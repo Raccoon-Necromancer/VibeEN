@@ -31,11 +31,11 @@ enum class Platform : std::uint8_t { Windows, Linux, Android };
 
 // Ресурсы сборщика рядом с программой: плееры, шаблон APK, лицензии движка, значок плеера.
 struct BuildResources {
-    std::string windowsPlayer;   // rccfrg-player.exe
-    std::string linuxPlayer;     // rccfrg-player (Linux)
+    std::string windowsPlayer; // rccfrg-player.exe
+    std::string linuxPlayer; // rccfrg-player (Linux)
     std::string androidTemplate; // player-template.apk
-    std::string engineLicenses;  // папка с лицензиями библиотек движка
-    std::string playerIcon;      // PNG значка плеера (для Linux-игры без "icon")
+    std::string engineLicenses; // папка с лицензиями библиотек движка
+    std::string playerIcon; // PNG значка плеера (для Linux-игры без "icon")
 };
 
 // Пути по умолчанию: плеер своей ОС — рядом с программой (переменная RCCFRG_PLAYER важнее), чужой и
@@ -51,7 +51,7 @@ struct SigningKey {
 
 struct BuildOptions {
     std::string projectFile; // *.rccfrg
-    std::string outDir;      // папка сборки; пусто — build/ в папке проекта
+    std::string outDir; // папка сборки; пусто — build/ в папке проекта
     std::vector<Platform> platforms;
     std::optional<bool> allFiles; // пусто — как в проекте ("build.files")
     BuildResources resources;
@@ -74,7 +74,7 @@ struct BuildResult {
 // --- части конвейера (открыты для тестов) ------------------------------------------------------------
 
 struct GameFiles {
-    std::vector<std::string> files;  // от корня проекта, без файла проекта (он идёт в архив как game.rccfrg)
+    std::vector<std::string> files; // от корня проекта, без файла проекта (он идёт в архив как game.rccfrg)
     std::vector<std::string> unused; // файлы assets/, на которые данные не ссылаются
     std::vector<std::string> missingIncludes; // строки "build.include", которых нет в проекте
 };
@@ -89,7 +89,9 @@ struct GameFiles {
 [[nodiscard]] std::string gameFileName(const data::ProjectDef& project);
 
 // Ярлык и скрипт установки Linux-игры.
-[[nodiscard]] std::string linuxDesktopFile(const std::string& title, const std::string& program, const std::string& appId);
-[[nodiscard]] std::string linuxInstallScript(const std::string& program, const std::string& appId, const std::string& title);
+[[nodiscard]] std::string linuxDesktopFile(const std::string& title, const std::string& program,
+                                           const std::string& appId);
+[[nodiscard]] std::string linuxInstallScript(const std::string& program, const std::string& appId,
+                                             const std::string& title);
 
 } // namespace rccfrg::build

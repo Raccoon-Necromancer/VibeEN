@@ -38,22 +38,22 @@ using gameplay::battle::Side;
 using render::Color;
 using render::RectF;
 
-constexpr int kLineFrames = 42;    // сколько шагов запись журнала стоит до следующей
-constexpr int kBlinkFrames = 24;   // мигание врага от удара
-constexpr int kFadeFrames = 36;    // враг исчезает
-constexpr int kIntroSteps = 24;    // экран боя проявляется из чёрного
-constexpr int kHopSteps = 14;      // враг подпрыгивает перед действием
-constexpr int kPopupSteps = 56;    // цифра урона видна
+constexpr int kLineFrames = 42; // сколько шагов запись журнала стоит до следующей
+constexpr int kBlinkFrames = 24; // мигание врага от удара
+constexpr int kFadeFrames = 36; // враг исчезает
+constexpr int kIntroSteps = 24; // экран боя проявляется из чёрного
+constexpr int kHopSteps = 14; // враг подпрыгивает перед действием
+constexpr int kPopupSteps = 56; // цифра урона видна
 constexpr float kPopupFont = 30.0f;
-constexpr int kFlashFrames = 20;   // строка партии вспыхивает от урона
+constexpr int kFlashFrames = 20; // строка партии вспыхивает от урона
 // Раскладка (лп интерфейса): журнал и партия — полупрозрачные полосы без рамки окна, команды —
 // полоса кнопок, видна только в ход бойца. Поле боя — всё, что между ними.
-constexpr int kLogLines = 2;         // строк журнала на экране
+constexpr int kLogLines = 2; // строк журнала на экране
 constexpr float kLogRow = 28.0f;
 constexpr float kLogFont = 21.0f;
-constexpr float kBandPad = 8.0f;     // отступ внутри полос
-constexpr float kPartyRow = 40.0f;   // строка бойца в полосе партии
-constexpr int kPartyColumns = 2;     // бойцы партии — сеткой: 1 2 / 3 4
+constexpr float kBandPad = 8.0f; // отступ внутри полос
+constexpr float kPartyRow = 40.0f; // строка бойца в полосе партии
+constexpr int kPartyColumns = 2; // бойцы партии — сеткой: 1 2 / 3 4
 constexpr float kPartyColumnGap = 16.0f;
 constexpr float kPartyCellMin = 360.0f; // уже — одна колонка (крупный масштаб на узком экране)
 constexpr float kCommandBar = 50.0f; // высота полосы команд
@@ -98,13 +98,13 @@ render::RectF partyCellIn(const render::RectF& band, int columns, int index) {
 enum class Command { Attack, Skill, Item, Guard, Escape, Count };
 
 enum class Mode {
-    Playing,     // идут записи журнала, ходят враги
-    Commands,    // команда бойцу партии
-    Skills,      // список навыков
-    Items,       // список предметов
+    Playing, // идут записи журнала, ходят враги
+    Commands, // команда бойцу партии
+    Skills, // список навыков
+    Items, // список предметов
     TargetEnemy, // цель среди врагов
-    TargetAlly,  // цель среди партии
-    Rewards      // окно наград
+    TargetAlly, // цель среди партии
+    Rewards // окно наград
 };
 
 // Отложенная команда: что выбрано до выбора цели.
@@ -214,15 +214,16 @@ class BattlePage final : public Page {
 public:
     BattlePage(const ScreenEnv& env, data::BattleCommand command, std::function<void(BattleOutcome)> onFinish)
         : m_command(std::move(command)), m_onFinish(std::move(onFinish)), m_state(env.state),
-          m_manager(env.state, env.game.database, env.formulas,
-                    {m_command.troop, m_command.canEscape, m_command.canLose, seedFor(env)},
-                    [&env](std::string_view key) { return env.game.text(key); },
-                    [&env](std::string_view key, std::string_view fallback) {
-                        return env.game.strings.has(key)
-                                   ? env.game.text(std::string(data::kStringKeyPrefix) + std::string(key))
-                                   : std::string(fallback);
-                    },
-                    services(env)) {
+          m_manager(
+              env.state, env.game.database, env.formulas,
+              {m_command.troop, m_command.canEscape, m_command.canLose, seedFor(env)},
+              [&env](std::string_view key) { return env.game.text(key); },
+              [&env](std::string_view key, std::string_view fallback) {
+                  return env.game.strings.has(key)
+                             ? env.game.text(std::string(data::kStringKeyPrefix) + std::string(key))
+                             : std::string(fallback);
+              },
+              services(env)) {
         m_skills.list().setTapToConfirm(true); // первый тап — описание, второй — применить
         m_items.list().setTapToConfirm(true);
         m_manager.start();
@@ -359,8 +360,9 @@ private:
             }
             if (target) {
                 // Крит — крупнее и жёлтым, MP — синим.
-                const Color color = event.mp ? Color{0.55f, 0.7f, 1.0f, 1.0f}
-                                             : (event.critical ? Color{1.0f, 0.85f, 0.3f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f});
+                const Color color =
+                    event.mp ? Color{0.55f, 0.7f, 1.0f, 1.0f}
+                             : (event.critical ? Color{1.0f, 0.85f, 0.3f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f});
                 popup(*target, event.mp ? value + " MP" : (event.critical ? value + "!" : value), color,
                       event.critical ? kPopupFont * 1.3f : kPopupFont);
             }
@@ -699,8 +701,8 @@ private:
                 finish(screen, BattleOutcome::Defeat);
             } else {
                 // Окно поверх боя; без хода игры (проверки без окна) — просто конец боя.
-                screen.pushPage(std::make_unique<DefeatPage>(
-                    [this](ScreenScene& owner) { finish(owner, BattleOutcome::Defeat); }));
+                screen.pushPage(
+                    std::make_unique<DefeatPage>([this](ScreenScene& owner) { finish(owner, BattleOutcome::Defeat); }));
                 m_finishedDefeat = true;
             }
             break;
@@ -883,7 +885,8 @@ private:
         const input::Input& in = screen.input();
         // Тап по врагу или строке партии — сразу эта цель.
         for (std::size_t i = 0; i < targets.size(); ++i) {
-            const RectF rect = enemies ? m_enemyRects[static_cast<std::size_t>(targets[i].index)] : partyCell(targets[i].index);
+            const RectF rect =
+                enemies ? m_enemyRects[static_cast<std::size_t>(targets[i].index)] : partyCell(targets[i].index);
             if (screen.tapped(rect)) {
                 m_target = static_cast<int>(i);
                 screen.playOk();
@@ -966,8 +969,8 @@ private:
         m_enemyRects.assign(m_manager.enemies().size(), RectF{});
         for (std::size_t i = 0; i < m_manager.enemies().size(); ++i) {
             const Battler& enemy = m_manager.enemies()[i];
-            const data::TroopMember member = troop != nullptr && i < troop->members.size() ? troop->members[i]
-                                                                                          : data::TroopMember{};
+            const data::TroopMember member =
+                troop != nullptr && i < troop->members.size() ? troop->members[i] : data::TroopMember{};
             const render::Texture* image = enemyImage(screen, enemy);
             m_enemyRects[i] = image != nullptr ? battleEnemyRect(m_field, screen.height(), member.x, member.y,
                                                                  image->width, image->height)
@@ -1079,7 +1082,8 @@ private:
         }
         const auto drawAt = [&](const EffectAnchor& anchor) {
             for (const data::AnimationCell& cell : m_effect.cells()) {
-                const RectF target = battleEffectCellRect(*def, cell, sheet->width, sheet->height, screen.height(), anchor);
+                const RectF target =
+                    battleEffectCellRect(*def, cell, sheet->width, sheet->height, screen.height(), anchor);
                 painter.renderer().drawSprite(
                     *sheet, effectCellSource(*def, cell.cell, sheet->width, sheet->height), painter.toPixels(target),
                     withOpacity({}, static_cast<float>(cell.opacity) / 255.0f * painter.opacity()));
@@ -1101,13 +1105,13 @@ private:
             const RectF rect = anchorRect(popup.target);
             const bool enemy = popup.target.side == Side::Enemies;
             // Цифра подскакивает, медленно всплывает и гаснет; у бойца партии — над ячейкой.
-            const float bounce = popup.age < 10 ? 16.0f * std::sin(static_cast<float>(popup.age) / 10.0f * 3.14159265f) : 0.0f;
+            const float bounce =
+                popup.age < 10 ? 16.0f * std::sin(static_cast<float>(popup.age) / 10.0f * 3.14159265f) : 0.0f;
             const float top = enemy ? rect.y + rect.height * 0.3f : rect.y - popup.size - 6.0f;
             const float y = top - bounce - 0.25f * static_cast<float>(popup.age) -
                             (popup.size + 2.0f) * static_cast<float>(popup.row);
-            const float fade = popup.age > kPopupSteps - 14
-                                   ? static_cast<float>(kPopupSteps - popup.age) / 14.0f
-                                   : 1.0f;
+            const float fade =
+                popup.age > kPopupSteps - 14 ? static_cast<float>(kPopupSteps - popup.age) / 14.0f : 1.0f;
             const RectF at = painter.toPixels({rect.x + rect.width / 2.0f, y, 0.0f, 0.0f});
             const float shadow = std::max(1.0f, painter.px(2.0f));
             painter.text(popup.text, at.x + shadow, at.y + shadow, popup.size, {0.0f, 0.0f, 0.0f, 0.75f * fade},
@@ -1134,9 +1138,11 @@ private:
     // Метка цели — поверх окон, чтобы имя не пряталось под журналом.
     void drawTargetMarker(const UiPainter& painter, ScreenScene& screen) {
         const bool targeting = m_mode == Mode::TargetEnemy;
-        const std::vector<BattlerRef> targets = targeting ? m_manager.targets(actor(), true) : std::vector<BattlerRef>{};
+        const std::vector<BattlerRef> targets =
+            targeting ? m_manager.targets(actor(), true) : std::vector<BattlerRef>{};
         if (targeting && !targets.empty()) {
-            const BattlerRef target = targets[static_cast<std::size_t>(std::clamp(m_target, 0, static_cast<int>(targets.size()) - 1))];
+            const BattlerRef target =
+                targets[static_cast<std::size_t>(std::clamp(m_target, 0, static_cast<int>(targets.size()) - 1))];
             // Над целью — покачивающаяся стрелка и имя.
             const RectF logical = m_enemyRects[static_cast<std::size_t>(target.index)];
             const float bob = 6.0f * screen.pulse();
@@ -1280,8 +1286,9 @@ private:
                 const float iconsX = nameRect.x + nameWidthPx + painter.px(6.0f);
                 const float room = row.x + nameWidth - iconsX;
                 const int fits = std::max(0, static_cast<int>(room / painter.px(size + 2.0f)));
-                screen.drawStateIcons(painter, icons, iconsX, std::round(row.y + (row.height - painter.px(size)) / 2.0f),
-                                      size, std::min(fits, 3));
+                screen.drawStateIcons(painter, icons, iconsX,
+                                      std::round(row.y + (row.height - painter.px(size)) / 2.0f), size,
+                                      std::min(fits, 3));
             }
             const float gap = painter.px(14.0f);
             const float gaugesX = row.x + nameWidth;
@@ -1320,8 +1327,8 @@ private:
                 screen.drawItemName(painter, info, rect, usable);
                 if (skill->mpCost > 0) {
                     const RectF cost{rect.x, rect.y, rect.width - painter.px(10.0f), rect.height};
-                    painter.textIn(std::to_string(skill->mpCost) + " MP", cost, kSmallFont, usable ? muted : colors::kDisabled,
-                                   render::TextAlign::Right);
+                    painter.textIn(std::to_string(skill->mpCost) + " MP", cost, kSmallFont,
+                                   usable ? muted : colors::kDisabled, render::TextAlign::Right);
                 }
             });
             return;
@@ -1371,13 +1378,13 @@ private:
     bool m_finishedDefeat = false; // окно «Поражение» уже открыто
     std::uint64_t m_ticks = 0;
 
-    std::deque<Event> m_pending;        // записи журнала, которые ещё не показаны
-    std::vector<std::string> m_log;     // показанные записи
+    std::deque<Event> m_pending; // записи журнала, которые ещё не показаны
+    std::vector<std::string> m_log; // показанные записи
     std::vector<std::string> m_rewards; // строки окна наград
     int m_wait = 0;
     std::map<int, int> m_blink; // враг → шагов мигания
-    std::map<int, int> m_fade;  // враг → шагов исчезновения
-    std::vector<int> m_gone;    // выбывшие враги (в порядке выбывания)
+    std::map<int, int> m_fade; // враг → шагов исчезновения
+    std::vector<int> m_gone; // выбывшие враги (в порядке выбывания)
 
     // Подача действия (M4c).
     enum class Stage { Idle, Hop, Effect };
@@ -1390,17 +1397,17 @@ private:
         int row = 0; // столбик цифр у одной цели
     };
     Stage m_stage = Stage::Idle;
-    std::size_t m_results = 0;                // сколько записей после «применяет» — результаты
-    std::vector<BattlerRef> m_effectTargets;  // цели анимации
+    std::size_t m_results = 0; // сколько записей после «применяет» — результаты
+    std::vector<BattlerRef> m_effectTargets; // цели анимации
     const data::AnimationDef* m_actionAnimation = nullptr;
     anim::EffectPlayer m_effect;
-    int m_hop = 0;      // враг m_hopIndex подпрыгивает перед действием (шагов осталось)
+    int m_hop = 0; // враг m_hopIndex подпрыгивает перед действием (шагов осталось)
     int m_hopIndex = -1;
     int m_intro = kIntroSteps;
     std::vector<Popup> m_popups;
     std::map<int, anim::Flash> m_cellFlash; // ячейка бойца партии → вспышка (урон, лечение, эффект)
     anim::Flash m_screenFlash;
-    anim::Shake m_shake;      // тряска поля боя (событие анимации)
+    anim::Shake m_shake; // тряска поля боя (событие анимации)
     anim::Shake m_partyShake; // тряска полосы партии от урона
 
     RectF m_logRect;
@@ -1472,8 +1479,9 @@ public:
 protected:
     void drawBackground(render::Renderer& renderer, float /*opacity*/) override {
         const render::Viewport& viewport = renderer.viewport();
-        renderer.drawRect({0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
-                          {0.05f, 0.03f, 0.05f, 1.0f});
+        renderer.drawRect(
+            {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+            {0.05f, 0.03f, 0.05f, 1.0f});
     }
 };
 
@@ -1496,7 +1504,8 @@ render::RectF battleEnemyRect(const render::RectF& field, float screenHeight, do
     float w = 120.0f; // без изображения — место под рамку
     float h = 100.0f;
     if (imageWidth > 0 && imageHeight > 0) {
-        const float scale = std::min(screenHeight / kReferenceHeight, field.height * 0.95f / static_cast<float>(imageHeight));
+        const float scale =
+            std::min(screenHeight / kReferenceHeight, field.height * 0.95f / static_cast<float>(imageHeight));
         w = static_cast<float>(imageWidth) * scale;
         h = static_cast<float>(imageHeight) * scale;
     }
@@ -1544,8 +1553,8 @@ render::RectF battleEffectCellRect(const data::AnimationDef& animation, const da
     const float k = base * static_cast<float>(cell.scale) / 100.0f;
     const float w = source.width * k;
     const float h = source.height * k;
-    return {anchor.x + static_cast<float>(cell.x) * base - w / 2.0f, anchor.y + static_cast<float>(cell.y) * base - h / 2.0f,
-            w, h};
+    return {anchor.x + static_cast<float>(cell.x) * base - w / 2.0f,
+            anchor.y + static_cast<float>(cell.y) * base - h / 2.0f, w, h};
 }
 
 std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env) {
@@ -1559,7 +1568,8 @@ std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::Batt
     case data::BattleView::Front:
         break; // другие виды — следующие варианты (решение 1 плана M4)
     }
-    return std::make_unique<detail::BattleScene>(env, std::move(command), std::move(onFinish), std::move(mapBackground));
+    return std::make_unique<detail::BattleScene>(env, std::move(command), std::move(onFinish),
+                                                 std::move(mapBackground));
 }
 
 } // namespace rccfrg::ui

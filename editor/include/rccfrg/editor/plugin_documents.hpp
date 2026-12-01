@@ -75,7 +75,7 @@ using PluginValueName = std::function<std::string(const data::PluginField& field
 // ID нового плагина: латинские буквы, цифры, «-» и «_», не занят папкой. Пусто — подходит.
 [[nodiscard]] std::string newPluginIdProblem(std::string_view id, const std::vector<std::string>& folders);
 struct NewPluginFile {
-    std::string path;    // от корня проекта: "plugins/<id>/plugin.json"
+    std::string path; // от корня проекта: "plugins/<id>/plugin.json"
     std::string content; // текст файла
 };
 // Файлы нового плагина из шаблона редактора templateDir (plugin.json, main.js, jsconfig.json с

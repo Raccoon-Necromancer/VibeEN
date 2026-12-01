@@ -48,7 +48,8 @@ std::vector<std::pair<int, std::string>> EditorApp::dbRecords(DbSection section)
         return records;
     }
     for (const JsonDocument& record : *list) {
-        records.emplace_back(intOr(record, "id", 0), recordLabel(record, [this](std::string_view value) { return m_project->text(value); }));
+        records.emplace_back(intOr(record, "id", 0),
+                             recordLabel(record, [this](std::string_view value) { return m_project->text(value); }));
     }
     return records;
 }
@@ -65,7 +66,8 @@ std::string EditorApp::dbRecordName(DbSection section, int id) {
 bool EditorApp::dbRecordCombo(const char* label, DbSection section, int& id, bool allowNone) {
     const std::vector<std::pair<int, std::string>> records = dbRecords(section);
     const bool none = allowNone && id <= 0;
-    const bool missing = !none && std::none_of(records.begin(), records.end(), [&](const auto& r) { return r.first == id; });
+    const bool missing =
+        !none && std::none_of(records.begin(), records.end(), [&](const auto& r) { return r.first == id; });
     const std::string current = none ? std::string(tr("db.none")) : dbRecordName(section, id);
     bool changed = false;
     if (missing) {
@@ -174,7 +176,8 @@ void EditorApp::drawRecordList(DbSection section) {
     }
     ImGui::SameLine();
     const std::vector<std::pair<int, std::string>> records = dbRecords(section);
-    const bool selected = std::any_of(records.begin(), records.end(), [&](const auto& r) { return r.first == m_dbRecord; });
+    const bool selected =
+        std::any_of(records.begin(), records.end(), [&](const auto& r) { return r.first == m_dbRecord; });
     ImGui::BeginDisabled(!selected);
     if (ImGui::Button(tr("db.copy"))) {
         createRecord(section, true);
@@ -219,9 +222,10 @@ bool EditorApp::recordHasIssue(const std::string& path, DbSection section, int i
         return false;
     }
     const std::string prefix = std::string(sectionDesc(section).listKey) + "[" + std::to_string(index) + "]";
-    return std::any_of(m_project->issues().begin(), m_project->issues().end(), [&](const gameplay::ProjectIssue& issue) {
-        return issue.file == path && (issue.field == prefix || issue.field.starts_with(prefix + "."));
-    });
+    return std::any_of(
+        m_project->issues().begin(), m_project->issues().end(), [&](const gameplay::ProjectIssue& issue) {
+            return issue.file == path && (issue.field == prefix || issue.field.starts_with(prefix + "."));
+        });
 }
 
 void EditorApp::createRecord(DbSection section, bool copy) {
@@ -269,8 +273,9 @@ void EditorApp::drawDeleteRecordModal() {
     } else {
         ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f), "%s",
                            trf("modal.deleteRecord.used", std::to_string(m_deleteRecord.uses.size())).c_str());
-        ImGui::BeginChild("uses", ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() *
-                                                    std::min(10.0f, static_cast<float>(m_deleteRecord.uses.size()) + 0.5f)),
+        ImGui::BeginChild("uses",
+                          ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() *
+                                           std::min(10.0f, static_cast<float>(m_deleteRecord.uses.size()) + 0.5f)),
                           ImGuiChildFlags_Borders);
         for (std::size_t i = 0; i < m_deleteRecord.uses.size(); ++i) {
             const DataSite& use = m_deleteRecord.uses[i];
@@ -289,8 +294,8 @@ void EditorApp::drawDeleteRecordModal() {
     if (ImGui::Button(tr("modal.delete"))) {
         const std::string path = sectionPath(section);
         Transaction remove(*m_project, trf("history.deleteRecord", dbRecordName(section, m_deleteRecord.id)), {path});
-        if (JsonDocument* document = m_project->edit(path); document == nullptr ||
-                                                             !removeRecord(*document, section, m_deleteRecord.id)) {
+        if (JsonDocument* document = m_project->edit(path);
+            document == nullptr || !removeRecord(*document, section, m_deleteRecord.id)) {
             remove.cancel();
         } else {
             remove.commit(m_history);
@@ -439,7 +444,8 @@ void EditorApp::drawRecordJson(DbSection section, const std::string& path, const
         ImGui::TextWrapped("%s", tr("db.jsonHint"));
         ImGui::PopStyleColor();
     }
-    const float height = std::max(ImGui::GetFontSize() * 10.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFontSize() * 6.0f);
+    const float height =
+        std::max(ImGui::GetFontSize() * 10.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFontSize() * 6.0f);
     if (ImGui::InputTextMultiline("##json", &m_dbJson.text, ImVec2(-1.0f, height), ImGuiInputTextFlags_AllowTabInput)) {
         m_dbJson.dirty = true;
     }
@@ -503,7 +509,8 @@ void EditorApp::drawNamesTable() {
             if (const JsonDocument* names = m_project->document(kNamesPath)) {
                 if (const JsonDocument* table = fieldOf(*names, tableKey); table != nullptr && table->is_object()) {
                     for (auto it = table->begin(); it != table->end(); ++it) {
-                        rows.emplace_back(std::atoi(it.key().c_str()), it->is_string() ? it->get<std::string>() : std::string());
+                        rows.emplace_back(std::atoi(it.key().c_str()),
+                                          it->is_string() ? it->get<std::string>() : std::string());
                     }
                 }
             }
@@ -516,16 +523,19 @@ void EditorApp::drawNamesTable() {
             m_namesNewId = std::clamp(m_namesNewId, 1, data::kMaxRecordId);
             ImGui::SameLine();
             if (ImGui::Button(tr("names.add"))) {
-                const int id = std::any_of(rows.begin(), rows.end(), [&](const auto& r) { return r.first == m_namesNewId; })
-                                   ? nextId
-                                   : m_namesNewId;
+                const int id =
+                    std::any_of(rows.begin(), rows.end(), [&](const auto& r) { return r.first == m_namesNewId; })
+                        ? nextId
+                        : m_namesNewId;
                 renameName(kind, id, (kind == NameKind::Variable ? "var" : "switch") + std::to_string(id));
                 m_namesNewId = id + 1;
             }
-            if (ImGui::BeginTable("table", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY)) {
+            if (ImGui::BeginTable("table", 4,
+                                  ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY)) {
                 ImGui::TableSetupColumn(tr("names.id"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);
                 ImGui::TableSetupColumn(tr("names.name"), ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn(tr("names.uses"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 8.0f);
+                ImGui::TableSetupColumn(tr("names.uses"), ImGuiTableColumnFlags_WidthFixed,
+                                        ImGui::GetFontSize() * 8.0f);
                 ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5.0f);
                 ImGui::TableHeadersRow();
                 for (const auto& [id, name] : rows) {

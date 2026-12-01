@@ -113,8 +113,8 @@ TEST_CASE("шаблон: файлы в стабильном виде, проек
         CAPTURE(relative);
         const std::string original = readText(entry.path());
         std::string error;
-        const auto document = data::parseJsonDocument(
-            {reinterpret_cast<const std::uint8_t*>(original.data()), original.size()}, error);
+        const auto document =
+            data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(original.data()), original.size()}, error);
         REQUIRE(document);
         CHECK(data::writeJson(*document, data::jsonStyleForPath(relative)) == original);
     }
@@ -226,10 +226,16 @@ TEST_CASE("Профайлер плейтеста: строка ##profile раз�
     summary.maxFrameMs = 33.5;
     summary.phaseMs[static_cast<std::size_t>(core::ProfilePhase::Events)] = 1.25;
     summary.otherMs = 0.5;
-    summary.counters = {.drawCalls = 40, .vertices = 9000, .textures = 12, .textureBytes = 4096, .bufferBytes = 8192,
-                        .gpuMs = 2.5, .entities = 15};
+    summary.counters = {.drawCalls = 40,
+                        .vertices = 9000,
+                        .textures = 12,
+                        .textureBytes = 4096,
+                        .bufferBytes = 8192,
+                        .gpuMs = 2.5,
+                        .entities = 15};
     summary.slow.push_back({{core::ProfileSource::Kind::MapEvent, "meadow", 5, 1, {}, {}}, 3.5, 3.5, 1});
-    summary.slow.push_back({{core::ProfileSource::Kind::Plugin, {}, 0, -1, "chatter", "событие frame"}, 0.75, 0.125, 59});
+    summary.slow.push_back(
+        {{core::ProfileSource::Kind::Plugin, {}, 0, -1, "chatter", "событие frame"}, 0.75, 0.125, 59});
     const std::string line = "INFO: [player] ##profile " + core::profileSummaryJson(summary);
     REQUIRE(isProfileLine(line));
     CHECK_FALSE(isProfileLine("INFO: [player] Перезагрузка: 1 файл"));

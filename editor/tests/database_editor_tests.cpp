@@ -51,9 +51,8 @@ std::string describe(const std::vector<gameplay::ProjectIssue>& issues) {
 }
 
 bool hasUse(const std::vector<DataSite>& uses, std::string_view file, std::string_view pointer) {
-    return std::any_of(uses.begin(), uses.end(), [&](const DataSite& use) {
-        return use.file == file && use.pointer.to_string() == pointer;
-    });
+    return std::any_of(uses.begin(), uses.end(),
+                       [&](const DataSite& use) { return use.file == file && use.pointer.to_string() == pointer; });
 }
 
 std::string readText(const std::filesystem::path& path) {
@@ -113,8 +112,7 @@ TEST_CASE("копия записи: новый ID, тексты ключей —
     REQUIRE(items != nullptr);
     const JsonDocument& carrot = (*items)["items"][0];
     REQUIRE(stringOr(carrot, "name").starts_with("str:"));
-    const JsonDocument copy =
-        copyRecord(carrot, 9, [&](std::string_view value) { return project->text(value); });
+    const JsonDocument copy = copyRecord(carrot, 9, [&](std::string_view value) { return project->text(value); });
     CHECK(intOr(copy, "id", 0) == 9);
     CHECK(stringOr(copy, "name") == project->text(stringOr(carrot, "name")));
     CHECK(!stringOr(copy, "description").starts_with("str:"));
@@ -126,7 +124,8 @@ TEST_CASE("места использования предмета демо; уд
     const std::vector<DataSite> uses = recordUses(*project, DbSection::Items, 1);
     INFO(uses.size());
     CHECK(hasUse(uses, "data/database/enemies.json", "/enemies/0/drops/0/item"));
-    CHECK(std::count_if(uses.begin(), uses.end(), [](const DataSite& use) { return use.file == "data/maps/meadow.json"; }) >= 2);
+    CHECK(std::count_if(uses.begin(), uses.end(),
+                        [](const DataSite& use) { return use.file == "data/maps/meadow.json"; }) >= 2);
     // Предмета 99 нет — мест нет.
     CHECK(recordUses(*project, DbSection::Items, 99).empty());
     // Класс 1 — у персонажа и снаряжения.
@@ -218,7 +217,8 @@ void makeLegacyEquipment(EditorProject& project) {
     renameKey(goods[2], "weapon", "equipment", 1);
     renameKey(goods[3], "armor", "equipment", 2);
     renameKey(goods[7], "accessory", "equipment", 4);
-    renameKey((*project.edit("data/maps/house.json"))["events"][3]["pages"][0]["commands"][2], "weapon", "equipment", 1);
+    renameKey((*project.edit("data/maps/house.json"))["events"][3]["pages"][0]["commands"][2], "weapon", "equipment",
+              1);
     for (JsonDocument& text : (*project.edit(project.stringsPath()))["strings"]) {
         std::string value = text.get<std::string>();
         if (const std::size_t at = value.find("{weapon:1}"); at != std::string::npos) {
@@ -241,7 +241,8 @@ TEST_CASE("перевод старого проекта: снаряжение о
     makeLegacyEquipment(*project);
     REQUIRE(hasLegacyEquipment(*project));
     const std::vector<gameplay::ProjectIssue> before = check(*project);
-    CHECK(std::any_of(before.begin(), before.end(), [](const auto& issue) { return issue.file == kLegacyEquipmentPath; }));
+    CHECK(std::any_of(before.begin(), before.end(),
+                      [](const auto& issue) { return issue.file == kLegacyEquipmentPath; }));
 
     // Виды слотов: по ID и имени (поля "kind" нет), число вещей в слоте.
     const std::vector<LegacySlot> slots = legacySlots(*project);
@@ -268,9 +269,11 @@ TEST_CASE("перевод старого проекта: снаряжение о
     CHECK_MESSAGE(after.empty(), describe(after));
 
     // ID сохранены; ссылки — по виду вещи; у слотов — вид; разметка — по виду.
-    CHECK(recordIds(*project->document(sectionPath(DbSection::Accessories)), DbSection::Accessories) == std::vector<int>{4});
+    CHECK(recordIds(*project->document(sectionPath(DbSection::Accessories)), DbSection::Accessories) ==
+          std::vector<int>{4});
     CHECK(recordIds(*project->document(sectionPath(DbSection::Armors)), DbSection::Armors) == std::vector<int>{2, 3});
-    const JsonDocument& goods = (*project->document("data/maps/meadow.json"))["events"][5]["pages"][0]["commands"][1]["goods"];
+    const JsonDocument& goods =
+        (*project->document("data/maps/meadow.json"))["events"][5]["pages"][0]["commands"][1]["goods"];
     CHECK(intOr(goods[7], "accessory", 0) == 4);
     CHECK(intOr(goods[2], "weapon", 0) == 1);
     CHECK(goods[3].begin().key() == "armor");
@@ -391,7 +394,8 @@ TEST_CASE("тайлсет: свойства тайлов правятся, фа�
     setTileAnimation(tileset, 3, 2, 15);
     CHECK(checkTilesets(document).empty());
     CHECK(tileProps(tileset, 0).passage == data::Passage::Blocked);
-    CHECK(tileProps(tileset, 1).blockedSides == (data::sideBit(data::Direction::Left) | data::sideBit(data::Direction::Up)));
+    CHECK(tileProps(tileset, 1).blockedSides ==
+          (data::sideBit(data::Direction::Left) | data::sideBit(data::Direction::Up)));
     CHECK(tileProps(tileset, 2).terrainTag == 3);
     CHECK(tileProps(tileset, 3).animation.frames == 2);
     // Ключи тайлов — по возрастанию номера, стороны — в порядке up, down, left, right.
@@ -433,8 +437,9 @@ TEST_CASE("проект с ошибками открывается: ошибки
     const std::filesystem::path demoClasses = std::filesystem::path(RCCFRG_DEMO_DIR) / "data/database/classes.json";
     std::string error;
     const std::string text = readText(demoClasses);
-    project.setDocument("data/database/classes.json",
-                        data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error));
+    project.setDocument(
+        "data/database/classes.json",
+        data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error));
     CHECK(project.editCount() != project.checkedEdit());
     project.refresh();
     CHECK(project.issues().empty());

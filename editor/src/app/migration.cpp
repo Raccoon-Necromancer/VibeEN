@@ -33,11 +33,15 @@ void EditorApp::drawMigrationModal() {
     ImGui::Spacing();
     ImGui::TextUnformatted(tr("modal.migrate.slots"));
     ImGui::PopTextWrapPos();
-    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+    constexpr ImGuiTableFlags kFlags =
+        ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
     if (ImGui::BeginTable("slots", 3, kFlags)) {
-        ImGui::TableSetupColumn(tr("modal.migrate.slot"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 14.0f);
-        ImGui::TableSetupColumn(tr("modal.migrate.items"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);
-        ImGui::TableSetupColumn(tr("modal.migrate.kind"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 9.0f);
+        ImGui::TableSetupColumn(tr("modal.migrate.slot"), ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::GetFontSize() * 14.0f);
+        ImGui::TableSetupColumn(tr("modal.migrate.items"), ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::GetFontSize() * 4.0f);
+        ImGui::TableSetupColumn(tr("modal.migrate.kind"), ImGuiTableColumnFlags_WidthFixed,
+                                ImGui::GetFontSize() * 9.0f);
         ImGui::TableHeadersRow();
         for (std::size_t i = 0; i < m_migration.slots.size(); ++i) {
             LegacySlot& slot = m_migration.slots[i];
@@ -76,7 +80,8 @@ void EditorApp::drawMigrationModal() {
         RCCFRG_LOG_INFO("editor",
                         "Снаряжение переведено по видам: оружие %d, экипировка %d, аксессуары %d; ссылок %d, "
                         "вставок {equip:N} %d; файлов изменено %zu",
-                        split.weapons, split.armors, split.accessories, split.references, split.markup, split.files.size());
+                        split.weapons, split.armors, split.accessories, split.references, split.markup,
+                        split.files.size());
         for (const std::string& plugin : split.plugins) {
             RCCFRG_LOG_WARN("editor", "%s: плагин вызывает equipment() — теперь weapons(), armors(), accessories()",
                             plugin.c_str());

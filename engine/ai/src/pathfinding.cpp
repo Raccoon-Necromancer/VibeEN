@@ -21,7 +21,7 @@ int distance(Cell a, Cell b) noexcept {
 
 struct Node {
     Cell cell;
-    int cost = 0;  // шагов от старта
+    int cost = 0; // шагов от старта
     int score = 0; // cost + оценка до цели
     std::uint32_t order = 0; // для устойчивого порядка при равных оценках
 };
@@ -55,9 +55,7 @@ Path findPath(const physics::CollisionWorld& world, physics::BodyId body, Cell f
     visits[key(from)] = {0, from, Direction::Down, true};
     open.push({from, 0, distance(from, goal), order++});
 
-    const auto done = [&](Cell cell) {
-        return options.stopNextToGoal ? distance(cell, goal) <= 1 : cell == goal;
-    };
+    const auto done = [&](Cell cell) { return options.stopNextToGoal ? distance(cell, goal) <= 1 : cell == goal; };
 
     Cell best = from;
     int bestDistance = distance(from, goal);

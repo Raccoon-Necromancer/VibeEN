@@ -90,7 +90,8 @@ std::vector<FormulaWord> EditorApp::formulaWords() {
         for (const JsonDocument& entry : *params) {
             const std::string name = stringOr(entry, "name");
             const std::string stat = stringOr(entry, "stat", "attack");
-            words.push_back({stringOr(entry, "key"), name.empty() ? std::string(tr(("stat." + stat).c_str())) : m_project->text(name)});
+            words.push_back({stringOr(entry, "key"),
+                             name.empty() ? std::string(tr(("stat." + stat).c_str())) : m_project->text(name)});
         }
         return words;
     }
@@ -183,8 +184,8 @@ bool EditorApp::drawDamage(JsonDocument& skill, const std::string& key, std::spa
     // Формула: правка — по Enter или уходу фокуса, проверка — по тексту, пока его правят.
     const std::string formula = stringOr(damage, "formula");
     std::string result;
-    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 6.0f,
-                                     ImGui::GetFontSize() * 30.0f));
+    ImGui::SetNextItemWidth(
+        std::min(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 6.0f, ImGui::GetFontSize() * 30.0f));
     if (formulaField(tr("db.formula"), formula, result, m_formulaLive)) {
         setOrdered(damage, "formula", result, damageKeyOrder());
     }
@@ -227,9 +228,9 @@ bool EditorApp::drawDamage(JsonDocument& skill, const std::string& key, std::spa
     if (!live.empty()) {
         const std::vector<FormulaWord> words = formulaWords();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("= %s", explainFormula(live, words, tr("db.formulaUser"), tr("db.formulaTarget"),
-                                                  tr("db.formulaUnknown"))
-                                       .c_str());
+        ImGui::TextWrapped(
+            "= %s",
+            explainFormula(live, words, tr("db.formulaUser"), tr("db.formulaTarget"), tr("db.formulaUnknown")).c_str());
         ImGui::PopStyleColor();
     }
 
@@ -281,12 +282,14 @@ bool EditorApp::drawDamage(JsonDocument& skill, const std::string& key, std::spa
     return true;
 }
 
-std::optional<Fighter> EditorApp::checkFighter(bool enemy, int recordId, int level, const std::map<std::string, int>& edits) {
+std::optional<Fighter> EditorApp::checkFighter(bool enemy, int recordId, int level,
+                                               const std::map<std::string, int>& edits) {
     const data::Database& db = m_project->game().database;
     int id = recordId;
     if (id <= 0) {
         id = enemy ? (db.enemies.empty() ? 0 : db.enemies.front().id)
-                   : (!db.system.party.empty() ? db.system.party.front() : (db.actors.empty() ? 0 : db.actors.front().id));
+                   : (!db.system.party.empty() ? db.system.party.front()
+                                               : (db.actors.empty() ? 0 : db.actors.front().id));
     }
     // Боец считается заново только при смене выбора или данных проекта (персонаж собирается правилами
     // партии — они пишут в лог).
@@ -303,7 +306,8 @@ std::optional<Fighter> EditorApp::checkFighter(bool enemy, int recordId, int lev
         if (m_fighterCache.size() > 64) {
             m_fighterCache.clear();
         }
-        cached = m_fighterCache.insert_or_assign(cacheKey, std::make_pair(m_project->checkCount(), std::move(computed))).first;
+        cached = m_fighterCache.insert_or_assign(cacheKey, std::make_pair(m_project->checkCount(), std::move(computed)))
+                     .first;
     }
     std::optional<Fighter> fighter = cached->second.second;
     if (!fighter) {
@@ -357,7 +361,8 @@ bool EditorApp::fighterPicker(const char* id, const char* label, bool& enemy, in
     int shown = recordId;
     if (shown <= 0) {
         shown = enemy ? (db.enemies.empty() ? 0 : db.enemies.front().id)
-                      : (!db.system.party.empty() ? db.system.party.front() : (db.actors.empty() ? 0 : db.actors.front().id));
+                      : (!db.system.party.empty() ? db.system.party.front()
+                                                  : (db.actors.empty() ? 0 : db.actors.front().id));
     }
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
     if (dbRecordCombo("##record", enemy ? DbSection::Enemies : DbSection::Actors, shown, false)) {
@@ -410,9 +415,12 @@ void EditorApp::drawFormulaCheck(const data::SkillDamage& damage, const DamageEs
         };
         constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
         if (ImGui::BeginTable("numbers", 3, kFlags)) {
-            ImGui::TableSetupColumn(tr("db.formulaName"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 10.0f);
-            ImGui::TableSetupColumn(m_project->text(user->name).c_str(), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 7.0f);
-            ImGui::TableSetupColumn(m_project->text(target->name).c_str(), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 7.0f);
+            ImGui::TableSetupColumn(tr("db.formulaName"), ImGuiTableColumnFlags_WidthFixed,
+                                    ImGui::GetFontSize() * 10.0f);
+            ImGui::TableSetupColumn(m_project->text(user->name).c_str(), ImGuiTableColumnFlags_WidthFixed,
+                                    ImGui::GetFontSize() * 7.0f);
+            ImGui::TableSetupColumn(m_project->text(target->name).c_str(), ImGuiTableColumnFlags_WidthFixed,
+                                    ImGui::GetFontSize() * 7.0f);
             ImGui::TableHeadersRow();
             const std::vector<FormulaWord> words = formulaWords();
             for (const data::FormulaParam& param : db.system.battle.params) {
@@ -420,7 +428,8 @@ void EditorApp::drawFormulaCheck(const data::SkillDamage& damage, const DamageEs
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                const auto word = std::find_if(words.begin(), words.end(), [&](const FormulaWord& w) { return w.key == param.key; });
+                const auto word =
+                    std::find_if(words.begin(), words.end(), [&](const FormulaWord& w) { return w.key == param.key; });
                 ImGui::TextUnformatted((word != words.end() ? word->name : param.key).c_str());
                 ImGui::SameLine();
                 ImGui::TextDisabled("%s", param.key.c_str());
@@ -467,13 +476,18 @@ void EditorApp::drawFormulaCheck(const data::SkillDamage& damage, const DamageEs
     }
     ImGui::TextUnformatted(formulaLine.c_str());
     const bool mp = damage.type == data::DamageType::MpDamage || damage.type == data::DamageType::MpRecover;
-    const std::string resultKey = std::string(estimate.recover ? "db.checkRecover" : "db.checkDamage") + (mp ? "Mp" : "Hp");
-    const std::string range = estimate.min == estimate.max ? std::to_string(estimate.min)
-                                                           : std::to_string(estimate.min) + "–" + std::to_string(estimate.max);
-    ImGui::TextColored(kValueColor, "%s", trf(resultKey.c_str(), range, std::to_string(estimate.base), std::to_string(damage.variance)).c_str());
+    const std::string resultKey =
+        std::string(estimate.recover ? "db.checkRecover" : "db.checkDamage") + (mp ? "Mp" : "Hp");
+    const std::string range = estimate.min == estimate.max
+                                  ? std::to_string(estimate.min)
+                                  : std::to_string(estimate.min) + "–" + std::to_string(estimate.max);
+    ImGui::TextColored(
+        kValueColor, "%s",
+        trf(resultKey.c_str(), range, std::to_string(estimate.base), std::to_string(damage.variance)).c_str());
     if (estimate.critical) {
         const std::string critical = std::to_string(estimate.criticalMin) + "–" + std::to_string(estimate.criticalMax);
-        ImGui::TextColored(kValueColor, "%s", trf("db.checkCritical", critical, std::to_string(estimate.criticalChance)).c_str());
+        ImGui::TextColored(kValueColor, "%s",
+                           trf("db.checkCritical", critical, std::to_string(estimate.criticalChance)).c_str());
     }
     // Сколько ударов нужно, чтобы цель упала (урон HP).
     if (damage.type == data::DamageType::HpDamage && target->hp > 0) {
@@ -482,7 +496,7 @@ void EditorApp::drawFormulaCheck(const data::SkillDamage& damage, const DamageEs
         } else {
             const int most = estimate.min > 0 ? (target->hp + estimate.min - 1) / estimate.min : 0;
             const int least = (target->hp + estimate.max - 1) / estimate.max;
-            const std::string hits = most == 0 ? std::to_string(least) + "+"
+            const std::string hits = most == 0       ? std::to_string(least) + "+"
                                      : most == least ? std::to_string(least)
                                                      : std::to_string(least) + "–" + std::to_string(most);
             hintText(trf("db.checkHits", m_project->text(target->name), std::to_string(target->hp), hits).c_str());
@@ -497,8 +511,9 @@ void EditorApp::drawFormulaCheck(const data::SkillDamage& damage, const DamageEs
 bool EditorApp::drawSkillAnimation(const char* label, JsonDocument& object, const std::string& key,
                                    std::span<const std::string_view> order) {
     const int id = intOr(object, key, 0);
-    const std::string current = id == 0 ? std::string(tr("db.none")) : id < 0 ? std::string(tr("db.userAnimation"))
-                                                                              : dbRecordName(DbSection::Animations, id);
+    const std::string current = id == 0  ? std::string(tr("db.none"))
+                                : id < 0 ? std::string(tr("db.userAnimation"))
+                                         : dbRecordName(DbSection::Animations, id);
     int chosen = id;
     if (ImGui::BeginCombo(label, current.c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable(tr("db.none"), id == 0)) {
@@ -671,8 +686,8 @@ void EditorApp::drawBattlePreview(const std::string& image) {
                 const float cover = std::max(kFrameWidth / w, kFrameHeight / h);
                 const float u = (1.0f - kFrameWidth / cover / w) / 2.0f;
                 const float v = (1.0f - kFrameHeight / cover / h) / 2.0f;
-                draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))), origin, end,
-                              ImVec2(u, v), ImVec2(1.0f - u, 1.0f - v));
+                draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))), origin,
+                              end, ImVec2(u, v), ImVec2(1.0f - u, 1.0f - v));
             }
         }
     }
@@ -689,8 +704,9 @@ void EditorApp::drawBattlePreview(const std::string& image) {
             draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))),
                           ImVec2(origin.x + rect.x * scale, origin.y + rect.y * scale),
                           ImVec2(origin.x + (rect.x + rect.width) * scale, origin.y + (rect.y + rect.height) * scale));
-            sizeText = trf("db.previewSize", std::to_string(texture.value->width) + "×" + std::to_string(texture.value->height),
-                           std::to_string(static_cast<int>(rect.width)) + "×" + std::to_string(static_cast<int>(rect.height)));
+            sizeText = trf(
+                "db.previewSize", std::to_string(texture.value->width) + "×" + std::to_string(texture.value->height),
+                std::to_string(static_cast<int>(rect.width)) + "×" + std::to_string(static_cast<int>(rect.height)));
         } else {
             sizeText = texture.error;
         }
@@ -866,11 +882,14 @@ bool EditorApp::drawActionCondition(JsonDocument& action) {
     }
     const JsonDocument before = condition;
     const std::span<const std::string_view> order = conditionKeyOrder();
-    const auto field = [this](const char* label, int current, int& result) { return intField(label, current, result, 0); };
+    const auto field = [this](const char* label, int current, int& result) {
+        return intField(label, current, result, 0);
+    };
     const float numberWidth = ImGui::GetFontSize() * 3.5f;
     // Поля условий — в одну колонку правее самой длинной подписи флажка.
     float column = 0.0f;
-    for (const char* label : {"db.condTurn", "db.condHp", "db.condMp", "db.condState", "db.condPartyLevel", "db.condSwitch"}) {
+    for (const char* label :
+         {"db.condTurn", "db.condHp", "db.condMp", "db.condState", "db.condPartyLevel", "db.condSwitch"}) {
         column = std::max(column, ImGui::CalcTextSize(tr(label)).x);
     }
     column += ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
@@ -1009,7 +1028,8 @@ bool EditorApp::drawEnemyActions(JsonDocument& enemy, const std::string& key, st
         parsed ? std::optional<ActionChances>(enemyActionChances(*parsed, db, m_enemySituation)) : std::nullopt;
 
     std::optional<std::size_t> remove;
-    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
+    constexpr ImGuiTableFlags kFlags =
+        ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV;
     if (!list.empty() && ImGui::BeginTable("actions", 6, kFlags)) {
         // Навык и условия растягиваются по ширине панели, числа — узкие.
         ImGui::TableSetupColumn(tr("db.actionSkill"), ImGuiTableColumnFlags_WidthStretch, 1.1f);
@@ -1077,7 +1097,7 @@ bool EditorApp::drawEnemyActions(JsonDocument& enemy, const std::string& key, st
                     ImGui::TextDisabled("—");
                 }
                 if (ImGui::IsItemHovered()) {
-                    const char* why = chance.missingSkill  ? "db.chanceNoSkill"
+                    const char* why = chance.missingSkill    ? "db.chanceNoSkill"
                                       : !chance.conditionMet ? "db.chanceCondition"
                                       : !chance.enoughMp     ? "db.chanceMp"
                                                              : "db.chanceUsable";
@@ -1158,7 +1178,8 @@ void EditorApp::drawEnemyTestBattle(int enemyId) {
                 for (const JsonDocument& member : *members) {
                     if (intOr(member, "enemy", 0) == enemyId) {
                         troop = intOr(record, "id", 0);
-                        troopName = recordLabel(record, [this](std::string_view value) { return m_project->text(value); });
+                        troopName =
+                            recordLabel(record, [this](std::string_view value) { return m_project->text(value); });
                         break;
                     }
                 }

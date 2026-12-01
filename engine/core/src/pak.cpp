@@ -57,8 +57,7 @@ class Reader {
 public:
     explicit Reader(std::span<const std::uint8_t> bytes) : m_bytes(bytes) {}
 
-    template <typename T>
-    bool get(T& value) {
+    template <typename T> bool get(T& value) {
         if (m_bytes.size() - m_pos < sizeof(T)) {
             return false;
         }
@@ -197,7 +196,8 @@ bool PakWriter::add(std::string_view path, std::span<const std::uint8_t> bytes, 
             entry.method = PakMethod::Zstd;
         }
     }
-    const std::span<const std::uint8_t> data = entry.method == PakMethod::Zstd ? std::span<const std::uint8_t>(packed) : bytes;
+    const std::span<const std::uint8_t> data =
+        entry.method == PakMethod::Zstd ? std::span<const std::uint8_t>(packed) : bytes;
     entry.packedSize = data.size();
     if (!write(data)) {
         return false;
@@ -231,7 +231,8 @@ bool PakWriter::finish() {
     putU32(header, 0); // флаги
     putU64(header, tocOffset);
     putU64(header, toc.size());
-    if (SDL_SeekIO(m_stream, 0, SDL_IO_SEEK_SET) < 0 || SDL_WriteIO(m_stream, header.data(), header.size()) != header.size()) {
+    if (SDL_SeekIO(m_stream, 0, SDL_IO_SEEK_SET) < 0 ||
+        SDL_WriteIO(m_stream, header.data(), header.size()) != header.size()) {
         return fail(std::string("не удалось записать заголовок: ") + SDL_GetError());
     }
     const bool closed = SDL_CloseIO(m_stream);

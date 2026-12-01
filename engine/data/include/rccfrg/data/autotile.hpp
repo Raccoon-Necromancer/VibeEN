@@ -83,8 +83,7 @@ struct AutotileQuarter {
 
 // Маска соседей клетки (x, y) сетки width × height (значения построчно): свои — клетки с тем же
 // значением, что в (x, y), и клетки за краем.
-[[nodiscard]] std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height, int x,
-                                             int y) noexcept;
+[[nodiscard]] std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height, int x, int y) noexcept;
 // То же для слоя layer карты.
 [[nodiscard]] std::uint8_t autotileNeighbors(const MapDef& map, std::size_t layer, int x, int y) noexcept;
 

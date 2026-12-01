@@ -81,7 +81,8 @@ void EditorApp::createCommonEvent() {
 
 void EditorApp::deleteCommonEvent(int id) {
     const std::string path = commonEventPath(id);
-    Transaction remove(*m_project, trf("history.deleteCommon", std::to_string(id)), {std::string(kCommonIndexPath), path});
+    Transaction remove(*m_project, trf("history.deleteCommon", std::to_string(id)),
+                       {std::string(kCommonIndexPath), path});
     if (JsonDocument* index = m_project->edit(kCommonIndexPath)) {
         removeCommonEventId(*index, id);
     }

@@ -80,7 +80,8 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     core::createDirectories(m_settingsDir);
     m_settings = loadSettings(m_settingsDir);
     if (!loadTerms(m_resourceDir + "lang/", m_settings.language) && !loadTerms(m_resourceDir + "lang/", "ru")) {
-        RCCFRG_LOG_ERROR("editor", "Нет таблицы терминов в %slang/ — надписи показываются ключами", m_resourceDir.c_str());
+        RCCFRG_LOG_ERROR("editor", "Нет таблицы терминов в %slang/ — надписи показываются ключами",
+                         m_resourceDir.c_str());
     }
 
     IMGUI_CHECKVERSION();
@@ -93,7 +94,8 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         m_resetLayout = true;
     }
 
-    const float scale = SDL_GetWindowDisplayScale(window.handle()) > 0.0f ? SDL_GetWindowDisplayScale(window.handle()) : 1.0f;
+    const float scale =
+        SDL_GetWindowDisplayScale(window.handle()) > 0.0f ? SDL_GetWindowDisplayScale(window.handle()) : 1.0f;
     applyStyle(scale);
     ImGui::GetStyle().FontSizeBase = 16.0f;
     const std::string fontPath = m_resourceDir + "fonts/Inter-Regular.ttf";
@@ -281,8 +283,8 @@ void EditorApp::prepareFrame() {
         const std::string full = m_project->paths().resolve(path);
         ImFontConfig config;
         config.FontDataOwnedByAtlas = true;
-        ImFont* font = core::fileExists(full) ? ImGui::GetIO().Fonts->AddFontFromFileTTF(full.c_str(), 24.0f, &config)
-                                              : nullptr;
+        ImFont* font =
+            core::fileExists(full) ? ImGui::GetIO().Fonts->AddFontFromFileTTF(full.c_str(), 24.0f, &config) : nullptr;
         m_assets.fonts[path] = font;
     }
     // Файлы ресурсов изменились на диске: изменённые текстуры удаляются до кадра (на них ещё не ссылается
@@ -411,10 +413,10 @@ void EditorApp::drawMenuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(tr("menu.edit"))) {
-        const std::string undoText = m_history.canUndo() ? trf("menu.edit.undoWhat", m_history.undoLabel())
-                                                         : std::string(tr("menu.edit.undo"));
-        const std::string redoText = m_history.canRedo() ? trf("menu.edit.redoWhat", m_history.redoLabel())
-                                                         : std::string(tr("menu.edit.redo"));
+        const std::string undoText =
+            m_history.canUndo() ? trf("menu.edit.undoWhat", m_history.undoLabel()) : std::string(tr("menu.edit.undo"));
+        const std::string redoText =
+            m_history.canRedo() ? trf("menu.edit.redoWhat", m_history.redoLabel()) : std::string(tr("menu.edit.redo"));
         if (ImGui::MenuItem(undoText.c_str(), "Ctrl+Z", false, m_history.canUndo())) {
             undo();
         }
@@ -620,7 +622,8 @@ void EditorApp::handleShortcuts() {
         undo();
     }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat) ||
-        ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat)) {
+        ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z,
+                        ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat)) {
         redo();
     }
     if (ImGui::Shortcut(ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) && m_project) {
@@ -681,7 +684,8 @@ void EditorApp::drawModals() {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
         ImGui::TextUnformatted(m_errorText.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button(tr("modal.ok")) || ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        if (ImGui::Button(tr("modal.ok")) || ImGui::IsKeyPressed(ImGuiKey_Enter) ||
+            ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             m_errorText.clear();
             ImGui::CloseCurrentPopup();
         }
@@ -874,7 +878,8 @@ bool EditorApp::createProject(const std::string& folder) {
     // ID проекта — по имени папки (латиница, цифры, «-» и «_»): по нему — папка сохранений игры.
     std::string id;
     for (const char c : target.filename().string()) {
-        const bool latin = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        const bool latin =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
         id += latin ? static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) : '-';
     }
     if (JsonDocument* project = m_project->edit(m_project->projectFileName()); project != nullptr && !id.empty()) {

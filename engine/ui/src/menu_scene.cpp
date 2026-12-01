@@ -26,8 +26,9 @@ int clampIndex(int index, std::size_t size) {
 // Персонаж партии по позиции (0, если позиции нет).
 int partyActor(const ScreenScene& screen, int position) {
     const std::vector<int>& party = screen.env().state.party();
-    return position >= 0 && static_cast<std::size_t>(position) < party.size() ? party[static_cast<std::size_t>(position)]
-                                                                               : 0;
+    return position >= 0 && static_cast<std::size_t>(position) < party.size()
+               ? party[static_cast<std::size_t>(position)]
+               : 0;
 }
 
 // PageUp/PageDown (и стрелки ←/→ на страницах без колонок) — к другому персонажу.
@@ -88,7 +89,8 @@ public:
             const int actorId = partyActor(screen, index);
             // Тому, кому предмет ничего не даст (HP и MP полные), — тускло.
             const bool useful = item != nullptr && party.hasEffect(*item, actorId);
-            const UiPainter dim(painter.renderer(), screen.ui(), painter.area(), painter.opacity() * (useful ? 1.0f : 0.45f));
+            const UiPainter dim(painter.renderer(), screen.ui(), painter.area(),
+                                painter.opacity() * (useful ? 1.0f : 0.45f));
             screen.drawActor(dim, actorId, rect, true);
         });
     }
@@ -182,13 +184,16 @@ public:
                                                   : screen.term("menu.category.accessories", "Аксессуары");
             painter.textIn(name, rect, kFont, text, render::TextAlign::Center);
         });
-        m_items.draw(painter, screen, m_inList, [&](int index, const RectF& rect) {
-            const Entry& entry = m_entries[static_cast<std::size_t>(index)];
-            screen.drawItemName(painter, screen.item(entry.kind, entry.id), rect, entry.enabled);
-            const float inset = painter.px(10.0f);
-            painter.textIn("×" + std::to_string(entry.count), {rect.x, rect.y, rect.width - inset, rect.height},
-                           kSmallFont, entry.enabled ? text : colors::kDisabled, render::TextAlign::Right);
-        }, m_inList);
+        m_items.draw(
+            painter, screen, m_inList,
+            [&](int index, const RectF& rect) {
+                const Entry& entry = m_entries[static_cast<std::size_t>(index)];
+                screen.drawItemName(painter, screen.item(entry.kind, entry.id), rect, entry.enabled);
+                const float inset = painter.px(10.0f);
+                painter.textIn("×" + std::to_string(entry.count), {rect.x, rect.y, rect.width - inset, rect.height},
+                               kSmallFont, entry.enabled ? text : colors::kDisabled, render::TextAlign::Right);
+            },
+            m_inList);
     }
 
 private:
@@ -329,7 +334,8 @@ public:
             const int actorId = partyActor(screen, index);
             // Тому, кому навык ничего не даст, — тускло.
             const bool useful = skill != nullptr && party.skillHasEffect(m_userId, *skill, actorId);
-            const UiPainter dim(painter.renderer(), screen.ui(), painter.area(), painter.opacity() * (useful ? 1.0f : 0.45f));
+            const UiPainter dim(painter.renderer(), screen.ui(), painter.area(),
+                                painter.opacity() * (useful ? 1.0f : 0.45f));
             screen.drawActor(dim, actorId, rect, true);
         });
     }
@@ -519,8 +525,9 @@ public:
             if (result.event == ListEvent::PageDown || result.event == ListEvent::PageUp ||
                 (screen.input().isRepeated(input::Action::Right) && !result.moved) ||
                 (screen.input().isRepeated(input::Action::Left) && !result.moved)) {
-                const bool forward = result.event == ListEvent::PageDown ||
-                                     (result.event == ListEvent::None && screen.input().isRepeated(input::Action::Right));
+                const bool forward =
+                    result.event == ListEvent::PageDown ||
+                    (result.event == ListEvent::None && screen.input().isRepeated(input::Action::Right));
                 const int next = cyclePosition(screen, m_position, forward ? 1 : -1);
                 if (next != m_position) {
                     m_position = next;
@@ -611,10 +618,11 @@ public:
             painter.textIn(std::to_string(now[i]), current, kSmallFont, text, render::TextAlign::Right);
             if (m_inItems) {
                 const Color color = after[i] > now[i] ? colors::kUp : after[i] < now[i] ? colors::kDown : text;
-                painter.textIn("→", {current.x + valueWidth, line.y, valueWidth * 0.5f, line.height}, kSmallFont,
-                               muted, render::TextAlign::Center);
-                painter.textIn(std::to_string(after[i]), {line.x + line.width - valueWidth, line.y, valueWidth, line.height},
-                               kSmallFont, color, render::TextAlign::Right);
+                painter.textIn("→", {current.x + valueWidth, line.y, valueWidth * 0.5f, line.height}, kSmallFont, muted,
+                               render::TextAlign::Center);
+                painter.textIn(std::to_string(after[i]),
+                               {line.x + line.width - valueWidth, line.y, valueWidth, line.height}, kSmallFont, color,
+                               render::TextAlign::Right);
             }
         }
 
@@ -644,8 +652,9 @@ public:
                 }
                 screen.drawItemName(painter, screen.item(kind, id), rect, true);
                 const int count = screen.env().state.itemCount(kind, id);
-                painter.textIn("×" + std::to_string(count), {rect.x, rect.y, rect.width - painter.px(10.0f), rect.height},
-                               kSmallFont, text, render::TextAlign::Right);
+                painter.textIn("×" + std::to_string(count),
+                               {rect.x, rect.y, rect.width - painter.px(10.0f), rect.height}, kSmallFont, text,
+                               render::TextAlign::Right);
             });
         }
     }
@@ -741,8 +750,8 @@ public:
         const Color muted = screen.ui().color("muted", colors::kMuted);
         const Color accent = screen.ui().color("accent", colors::kAccent);
 
-        const RectF frame = painter.toPixels({kMargin, kMargin, screen.width() - kMargin * 2.0f,
-                                              screen.height() - kMargin * 2.0f});
+        const RectF frame =
+            painter.toPixels({kMargin, kMargin, screen.width() - kMargin * 2.0f, screen.height() - kMargin * 2.0f});
         painter.frame(frame);
         const float padX = painter.px(screen.ui().paddingX());
         const float padY = painter.px(screen.ui().paddingY());
@@ -786,7 +795,8 @@ public:
                 if (line.y + row > inner.y + inner.height) {
                     break;
                 }
-                painter.textIn(screen.text(progress.set->name), line, kSmallFont, progress.complete() ? colors::kUp : muted);
+                painter.textIn(screen.text(progress.set->name), line, kSmallFont,
+                               progress.complete() ? colors::kUp : muted);
                 painter.textIn(std::to_string(progress.worn) + "/" + std::to_string(progress.total), line, kSmallFont,
                                progress.complete() ? colors::kUp : text, render::TextAlign::Right);
                 line.y += row;
@@ -882,9 +892,7 @@ public:
         }
     }
 
-    void resume(ScreenScene& screen) override {
-        layout(screen);
-    }
+    void resume(ScreenScene& screen) override { layout(screen); }
 
     void draw(const UiPainter& painter, ScreenScene& screen) override {
         layout(screen);
@@ -895,12 +903,15 @@ public:
             painter.textIn(commandName(screen, command), {rect.x + painter.px(12.0f), rect.y, rect.width, rect.height},
                            kFont, disabled ? colors::kDisabled : text);
         });
-        m_party.draw(painter, screen, m_inParty, [&](int index, const RectF& rect) {
-            if (index == m_formationFirst) {
-                painter.fill(rect, withOpacity(screen.ui().color("accent", colors::kAccent), 0.22f));
-            }
-            screen.drawActor(painter, partyActor(screen, index), rect);
-        }, m_inParty);
+        m_party.draw(
+            painter, screen, m_inParty,
+            [&](int index, const RectF& rect) {
+                if (index == m_formationFirst) {
+                    painter.fill(rect, withOpacity(screen.ui().color("accent", colors::kAccent), 0.22f));
+                }
+                screen.drawActor(painter, partyActor(screen, index), rect);
+            },
+            m_inParty);
         screen.drawGold(painter, m_gold);
     }
 
@@ -968,13 +979,12 @@ private:
             return;
         case Command::ToTitle:
             screen.playOk();
-            screen.pushPage(makeConfirmPage(
-                screen.term("menu.toTitleAsk", "Выйти на титул? Несохранённое пропадёт."),
-                [](ScreenScene& s) {
-                    if (s.env().flow != nullptr) {
-                        s.env().flow->toTitle();
-                    }
-                }));
+            screen.pushPage(makeConfirmPage(screen.term("menu.toTitleAsk", "Выйти на титул? Несохранённое пропадёт."),
+                                            [](ScreenScene& s) {
+                                                if (s.env().flow != nullptr) {
+                                                    s.env().flow->toTitle();
+                                                }
+                                            }));
             return;
         }
     }
@@ -998,8 +1008,7 @@ private:
         const int command = std::max(0, m_commands.index());
         const float goldHeight = screen.windowHeight(1, 44.0f);
         const auto count = static_cast<int>(m_list.size());
-        const float height =
-            std::min(screen.windowHeight(count), screen.height() - kMargin * 2.0f - goldHeight - kGap);
+        const float height = std::min(screen.windowHeight(count), screen.height() - kMargin * 2.0f - goldHeight - kGap);
         m_commands.layout(screen, {kMargin, kMargin, width, height}, count);
         m_commands.setIndex(command);
         m_gold = {kMargin, screen.height() - kMargin - goldHeight, width, goldHeight};
@@ -1025,9 +1034,7 @@ private:
 
 class MenuScene final : public ScreenScene {
 public:
-    explicit MenuScene(const ScreenEnv& env) : ScreenScene(env) {
-        pushPage(std::make_unique<MainPage>());
-    }
+    explicit MenuScene(const ScreenEnv& env) : ScreenScene(env) { pushPage(std::make_unique<MainPage>()); }
 };
 
 } // namespace

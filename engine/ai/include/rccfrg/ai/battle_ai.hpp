@@ -19,19 +19,19 @@ struct BattlerView {
     int mp = 0;
     int maxMp = 0;
     bool alive = true;
-    std::vector<int> states;  // ID состояний
-    double targetRate = 1.0;  // вес «быть целью» (особенность "target-rate")
+    std::vector<int> states; // ID состояний
+    double targetRate = 1.0; // вес «быть целью» (особенность "target-rate")
 };
 
 // Что ещё нужно для условий действий.
 struct AiContext {
-    int turn = 1;                       // номер хода боя (раунда), с 1
-    int partyLevel = 1;                 // наибольший уровень в партии
-    std::function<bool(int)> switchOn;  // переключатель включён; пусто — все выключены
+    int turn = 1; // номер хода боя (раунда), с 1
+    int partyLevel = 1; // наибольший уровень в партии
+    std::function<bool(int)> switchOn; // переключатель включён; пусто — все выключены
 };
 
 struct EnemyDecision {
-    int skill = 0;   // ID навыка (0 — врагу нечего делать)
+    int skill = 0; // ID навыка (0 — врагу нечего делать)
     int target = -1; // индекс цели в стороне, на которую действует навык; -1 — без выбора цели
 };
 
@@ -50,7 +50,7 @@ struct EnemyDecision {
 
 // Решение бойца партии в автобое (решение 3 M4c).
 struct ActorDecision {
-    int skill = 0;   // ID навыка (0 — нечего делать)
+    int skill = 0; // ID навыка (0 — нечего делать)
     int target = -1; // индекс цели в стороне навыка; -1 — без выбора цели
 };
 

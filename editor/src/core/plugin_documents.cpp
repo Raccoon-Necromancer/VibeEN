@@ -174,11 +174,11 @@ bool fixPluginOrder(std::vector<PluginEntry>& entries, const data::PluginManifes
         if (plugin == nullptr) {
             return true;
         }
-        return std::none_of(plugin->dependencies.begin(), plugin->dependencies.end(), [&](const data::PluginDependency& d) {
-            return std::any_of(remaining.begin(), remaining.end(), [&](const PluginEntry& other) {
-                return other.id == d.id && &other != &entry;
+        return std::none_of(
+            plugin->dependencies.begin(), plugin->dependencies.end(), [&](const data::PluginDependency& d) {
+                return std::any_of(remaining.begin(), remaining.end(),
+                                   [&](const PluginEntry& other) { return other.id == d.id && &other != &entry; });
             });
-        });
     };
     bool changed = false;
     while (!remaining.empty()) {
@@ -250,7 +250,8 @@ JsonDocument newPluginCommand(const data::PluginCommandDef& command) {
     return result;
 }
 
-std::string pluginValueText(const data::PluginField& field, const JsonDocument& value, const PluginValueName& recordName) {
+std::string pluginValueText(const data::PluginField& field, const JsonDocument& value,
+                            const PluginValueName& recordName) {
     switch (field.type) {
     case data::PluginValueType::Int:
     case data::PluginValueType::Number:
@@ -318,9 +319,9 @@ std::string newPluginIdProblem(std::string_view id, const std::vector<std::strin
     return {};
 }
 
-std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateDir, const std::filesystem::path& dtsPath,
-                                          std::string_view id, std::string_view name, std::string_view author,
-                                          std::string& error) {
+std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateDir,
+                                          const std::filesystem::path& dtsPath, std::string_view id,
+                                          std::string_view name, std::string_view author, std::string& error) {
     std::vector<NewPluginFile> files;
     const std::string dir = "plugins/" + std::string(id) + "/";
     for (const char* file : {"plugin.json", "main.js", "jsconfig.json"}) {
@@ -335,8 +336,8 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
         if (std::string_view(file).ends_with(".json")) {
             // JSON — в том виде, в каком его записывает сохранение проекта.
             std::string parseError;
-            const std::optional<JsonDocument> document = data::parseJsonDocument(
-                {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, parseError);
+            const std::optional<JsonDocument> document =
+                data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, parseError);
             if (!document) {
                 error = (templateDir / file).generic_string() + ": " + parseError;
                 return {};

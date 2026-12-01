@@ -146,10 +146,12 @@ AndroidTools findAndroidTools(const std::string& jdk, const std::string& sdk) {
     }
     if (tools.java.empty()) {
         tools.notes.push_back(
-            bestOld > 0 ? "Java " + std::to_string(bestOld) + " слишком старая: нужен JDK " + std::to_string(kMinJavaVersion) +
-                              " или новее (Temurin — adoptium.net, или Android Studio — в ней JDK уже есть)"
-                        : "нет JDK " + std::to_string(kMinJavaVersion) + "+: поставьте Temurin (adoptium.net) или Android "
-                          "Studio — в ней JDK уже есть; либо укажите папку JDK в окне сборки или переменной JAVA_HOME");
+            bestOld > 0
+                ? "Java " + std::to_string(bestOld) + " слишком старая: нужен JDK " + std::to_string(kMinJavaVersion) +
+                      " или новее (Temurin — adoptium.net, или Android Studio — в ней JDK уже есть)"
+                : "нет JDK " + std::to_string(kMinJavaVersion) +
+                      "+: поставьте Temurin (adoptium.net) или Android "
+                      "Studio — в ней JDK уже есть; либо укажите папку JDK в окне сборки или переменной JAVA_HOME");
     } else {
         const std::string dir = tools.java.substr(0, tools.java.find_last_of("/\\") + 1);
         tools.keytool = dir + "keytool" + kExe;
@@ -186,7 +188,8 @@ AndroidTools findAndroidTools(const std::string& jdk, const std::string& sdk) {
     return tools;
 }
 
-ProcessResult runProcess(const std::vector<std::string>& args, const std::vector<std::pair<std::string, std::string>>& variables) {
+ProcessResult runProcess(const std::vector<std::string>& args,
+                         const std::vector<std::pair<std::string, std::string>>& variables) {
     ProcessResult result;
     std::vector<const char*> argv;
     for (const std::string& arg : args) {
@@ -253,11 +256,28 @@ bool createKeystore(const AndroidTools& tools, const std::string& path, const st
         error = path + ": файл уже есть — новый ключ его не заменяет";
         return false;
     }
-    const ProcessResult run = runProcess(
-        {tools.keytool, "-genkeypair", "-noprompt", "-keystore", path, "-storetype", "PKCS12", "-alias", alias, "-keyalg",
-         "RSA", "-keysize", "2048", "-validity", "10950", "-dname", distinguishedName, "-storepass:env",
-         "RCCFRG_KS_PASS", "-keypass:env", "RCCFRG_KS_PASS"},
-        {{"RCCFRG_KS_PASS", password}});
+    const ProcessResult run = runProcess({tools.keytool,
+                                          "-genkeypair",
+                                          "-noprompt",
+                                          "-keystore",
+                                          path,
+                                          "-storetype",
+                                          "PKCS12",
+                                          "-alias",
+                                          alias,
+                                          "-keyalg",
+                                          "RSA",
+                                          "-keysize",
+                                          "2048",
+                                          "-validity",
+                                          "10950",
+                                          "-dname",
+                                          distinguishedName,
+                                          "-storepass:env",
+                                          "RCCFRG_KS_PASS",
+                                          "-keypass:env",
+                                          "RCCFRG_KS_PASS"},
+                                         {{"RCCFRG_KS_PASS", password}});
     if (!run.started || run.exitCode != 0 || !isFile(path)) {
         error = "keytool не создал ключ: " + run.output;
         return false;

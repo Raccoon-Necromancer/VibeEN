@@ -124,7 +124,8 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
             frame["height"] = std::clamp(value, 1, imageHeight);
             changed = true;
         }
-        ImGui::TextDisabled("%s", trf("sheet.imageSize", std::to_string(imageWidth), std::to_string(imageHeight)).c_str());
+        ImGui::TextDisabled("%s",
+                            trf("sheet.imageSize", std::to_string(imageWidth), std::to_string(imageHeight)).c_str());
         // По столбцам и строкам.
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
         ImGui::InputInt(tr("sheet.columns"), &m_sheetForm.columns);
@@ -214,7 +215,8 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
     }
 }
 
-bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDef& def, const render::Texture& texture) {
+bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDef& def,
+                                const render::Texture& texture) {
     bool changed = false;
     JsonDocument& anchor = objectField(meta, "anchor", characterMetaOrder());
     const int anchorX = intOr(anchor, "x", def.frameWidth / 2);
@@ -235,7 +237,8 @@ bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDe
 
     // Кадр 0 первой строки, крупно; рамка — клетка карты, опора — середина её нижнего края.
     const float tile = m_map.def ? m_map.tileSize() : 48.0f;
-    const float scale = std::max(2.0f, std::floor(ImGui::GetFontSize() * 10.0f / static_cast<float>(std::max(def.frameHeight, 1))));
+    const float scale =
+        std::max(2.0f, std::floor(ImGui::GetFontSize() * 10.0f / static_cast<float>(std::max(def.frameHeight, 1))));
     const int shownX = m_sheetForm.dragging ? m_sheetForm.dragX : anchorX;
     const int shownY = m_sheetForm.dragging ? m_sheetForm.dragY : anchorY;
     const float frameW = static_cast<float>(def.frameWidth) * scale;
@@ -244,17 +247,19 @@ bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDe
     ImGui::InvisibleButton("anchor", ImVec2(frameW, frameH));
     ImDrawList& draw = *ImGui::GetWindowDrawList();
     draw.AddRectFilled(origin, ImVec2(origin.x + frameW, origin.y + frameH), IM_COL32(45, 48, 56, 255));
-    const anim::FrameRect frame = anim::characterFrame(def, def.directions.empty() ? data::Direction::Down : def.directions.front(), 0);
+    const anim::FrameRect frame =
+        anim::characterFrame(def, def.directions.empty() ? data::Direction::Down : def.directions.front(), 0);
     const auto tw = static_cast<float>(texture.width);
     const auto th = static_cast<float>(texture.height);
-    draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), origin,
-                  ImVec2(origin.x + frameW, origin.y + frameH),
-                  ImVec2(static_cast<float>(frame.x) / tw, static_cast<float>(frame.y) / th),
-                  ImVec2(static_cast<float>(frame.x + frame.width) / tw, static_cast<float>(frame.y + frame.height) / th));
+    draw.AddImage(
+        ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), origin,
+        ImVec2(origin.x + frameW, origin.y + frameH),
+        ImVec2(static_cast<float>(frame.x) / tw, static_cast<float>(frame.y) / th),
+        ImVec2(static_cast<float>(frame.x + frame.width) / tw, static_cast<float>(frame.y + frame.height) / th));
     draw.AddRect(origin, ImVec2(origin.x + frameW, origin.y + frameH), IM_COL32(255, 255, 255, 60));
     const ImVec2 point(origin.x + static_cast<float>(shownX) * scale, origin.y + static_cast<float>(shownY) * scale);
-    draw.AddRect(ImVec2(point.x - tile / 2.0f * scale, point.y - tile * scale), ImVec2(point.x + tile / 2.0f * scale, point.y),
-                 IM_COL32(120, 200, 255, 200), 0.0f, 2.0f);
+    draw.AddRect(ImVec2(point.x - tile / 2.0f * scale, point.y - tile * scale),
+                 ImVec2(point.x + tile / 2.0f * scale, point.y), IM_COL32(120, 200, 255, 200), 0.0f, 2.0f);
     draw.AddLine(ImVec2(point.x - 8.0f, point.y), ImVec2(point.x + 8.0f, point.y), IM_COL32(255, 80, 80, 255), 2.0f);
     draw.AddLine(ImVec2(point.x, point.y - 8.0f), ImVec2(point.x, point.y + 8.0f), IM_COL32(255, 80, 80, 255), 2.0f);
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
@@ -359,14 +364,15 @@ bool EditorApp::drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef
     const int columns = std::max(1, texture.width / std::max(1, def.frameWidth));
     const float thumb = ImGui::GetFontSize() * 2.6f;
     const float thumbScale = thumb / static_cast<float>(std::max(def.frameWidth, def.frameHeight));
-    const ImVec2 thumbSize(static_cast<float>(def.frameWidth) * thumbScale, static_cast<float>(def.frameHeight) * thumbScale);
+    const ImVec2 thumbSize(static_cast<float>(def.frameWidth) * thumbScale,
+                           static_cast<float>(def.frameHeight) * thumbScale);
     const data::Direction row0 = def.directions.empty() ? data::Direction::Down : def.directions.front();
     const auto frameButton = [&](const char* id, int column) {
         const anim::FrameRect rect = anim::characterFrame(def, row0, column);
-        return ImGui::ImageButton(id, ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), thumbSize,
-                                  ImVec2(static_cast<float>(rect.x) / tw, static_cast<float>(rect.y) / th),
-                                  ImVec2(static_cast<float>(rect.x + rect.width) / tw,
-                                         static_cast<float>(rect.y + rect.height) / th));
+        return ImGui::ImageButton(
+            id, ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), thumbSize,
+            ImVec2(static_cast<float>(rect.x) / tw, static_cast<float>(rect.y) / th),
+            ImVec2(static_cast<float>(rect.x + rect.width) / tw, static_cast<float>(rect.y + rect.height) / th));
     };
     ImGui::TextDisabled("%s", tr("sheet.sheetColumns"));
     for (int column = 0; column < columns; ++column) {
@@ -421,7 +427,10 @@ bool EditorApp::drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef
     int loop = loopIndex(clip);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
     if (ImGui::Combo("##loop", &loop, loops, 3)) {
-        setOrdered(clip, "loop", loop == 0 ? JsonDocument(true) : loop == 1 ? JsonDocument("pingpong") : JsonDocument(false),
+        setOrdered(clip, "loop",
+                   loop == 0   ? JsonDocument(true)
+                   : loop == 1 ? JsonDocument("pingpong")
+                               : JsonDocument(false),
                    clipOrder);
         changed = true;
     }
@@ -429,11 +438,13 @@ bool EditorApp::drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef
     // События кадров: позиция в списке кадров → имя ("footstep" — звук шага).
     if (ImGui::TreeNode(tr("sheet.events"))) {
         ImGui::TextDisabled("%s", tr("sheet.eventsHint"));
-        JsonDocument events = clip.contains("events") && clip["events"].is_object() ? clip["events"] : JsonDocument::object();
+        JsonDocument events =
+            clip.contains("events") && clip["events"].is_object() ? clip["events"] : JsonDocument::object();
         bool eventsChanged = false;
         for (std::size_t i = 0; i < frames.size(); ++i) {
             const std::string key = std::to_string(i);
-            const std::string current = events.contains(key) && events[key].is_string() ? events[key].get<std::string>() : "";
+            const std::string current =
+                events.contains(key) && events[key].is_string() ? events[key].get<std::string>() : "";
             std::string text;
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
             if (textField(trf("sheet.eventAt", key).c_str(), current, text)) {
@@ -477,7 +488,8 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
         m_sheetForm.player.play(clip, true);
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", trf("sheet.previewInfo", m_sheetForm.clip, std::to_string(m_sheetForm.player.position())).c_str());
+    ImGui::TextDisabled(
+        "%s", trf("sheet.previewInfo", m_sheetForm.clip, std::to_string(m_sheetForm.player.position())).c_str());
     // Проигрыватель движка: шаги логики — по часам редактора (60 в секунду).
     const std::uint64_t steps = std::min<std::uint64_t>(m_time - std::min(m_time, m_sheetForm.lastTime), 10);
     m_sheetForm.lastTime = m_time;
@@ -504,8 +516,10 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
             const auto gw = static_cast<float>(m_map.tilesetTexture.width);
             const auto gh = static_cast<float>(m_map.tilesetTexture.height);
             draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(m_map.tilesetTexture))), cell,
-                          ImVec2(cell.x + tile, cell.y + tile), ImVec2(static_cast<float>(ground.x) / gw, static_cast<float>(ground.y) / gh),
-                          ImVec2(static_cast<float>(ground.x + ground.width) / gw, static_cast<float>(ground.y + ground.height) / gh));
+                          ImVec2(cell.x + tile, cell.y + tile),
+                          ImVec2(static_cast<float>(ground.x) / gw, static_cast<float>(ground.y) / gh),
+                          ImVec2(static_cast<float>(ground.x + ground.width) / gw,
+                                 static_cast<float>(ground.y + ground.height) / gh));
         } else {
             draw.AddRectFilled(cell, ImVec2(cell.x + tile, cell.y + tile), IM_COL32(70, 110, 70, 255));
         }
@@ -513,11 +527,14 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
         const anim::FrameRect frame = anim::characterFrame(def, kDirections[i], m_sheetForm.player.frame());
         const float left = cell.x + tile / 2.0f - static_cast<float>(def.anchorX) * kGameScale;
         const float top = cell.y + tile - static_cast<float>(def.anchorY) * kGameScale;
-        draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), ImVec2(left, top),
-                      ImVec2(left + static_cast<float>(frame.width) * kGameScale, top + static_cast<float>(frame.height) * kGameScale),
-                      ImVec2(static_cast<float>(frame.x) / tw, static_cast<float>(frame.y) / th),
-                      ImVec2(static_cast<float>(frame.x + frame.width) / tw, static_cast<float>(frame.y + frame.height) / th));
-        draw.AddText(ImVec2(cell.x, cell.y + tile + 2.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled), tr(kDirectionTerms[i]));
+        draw.AddImage(
+            ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), ImVec2(left, top),
+            ImVec2(left + static_cast<float>(frame.width) * kGameScale,
+                   top + static_cast<float>(frame.height) * kGameScale),
+            ImVec2(static_cast<float>(frame.x) / tw, static_cast<float>(frame.y) / th),
+            ImVec2(static_cast<float>(frame.x + frame.width) / tw, static_cast<float>(frame.y + frame.height) / th));
+        draw.AddText(ImVec2(cell.x, cell.y + tile + 2.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                     tr(kDirectionTerms[i]));
     }
 }
 

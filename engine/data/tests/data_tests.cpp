@@ -90,8 +90,8 @@ TEST_CASE("Файл проекта: шрифт необязателен, но н
 TEST_CASE("Файл проекта: значок и настройки сборки (M6d)") {
     const auto withBuild = [](std::string_view build) {
         std::string text(kProject);
-        text.insert(text.rfind('}'), std::string(",\n  \"icon\": \"assets/system/icon.png\", \"build\": ") +
-                                         std::string(build));
+        text.insert(text.rfind('}'),
+                    std::string(",\n  \"icon\": \"assets/system/icon.png\", \"build\": ") + std::string(build));
         return parseProject(bytes(text), "game.rccfrg");
     };
     {
@@ -366,7 +366,8 @@ TEST_CASE("Карта версии 2: ошибки в командах с пут
     }
     SUBCASE("неверный тип внутри ветви") {
         const std::string error = errorFor(R"("value": 1 },
-                        { "cmd": "if")", R"("value": "один" },
+                        { "cmd": "if")",
+                                           R"("value": "один" },
                         { "cmd": "if")");
         CHECK(contains(error, "«events[0].pages[0].commands[2].branches[0][0].value»: ожидалось целое число"));
     }
@@ -401,7 +402,8 @@ TEST_CASE("Карта версии 2: ошибки в командах с пут
 
 TEST_CASE("Графика страницы — тайл тайлсета карты") {
     const auto result = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [
-        { "graphic": { "tile": 2 } }, { "graphic": { "sheet": "villager" } }, {} ] })")), "m");
+        { "graphic": { "tile": 2 } }, { "graphic": { "sheet": "villager" } }, {} ] })")),
+                                 "m");
     REQUIRE_MESSAGE(result.ok(), result.error);
     const MapEventDef& event = result.value->events[0];
     CHECK(event.pages[0].graphic.tile == 2);
@@ -416,15 +418,18 @@ TEST_CASE("Графика страницы — тайл тайлсета кар�
     CHECK(validateMapTiles(*result.value, field).empty());
 
     // Тайла нет в тайлсете — ошибка называет событие и страницу.
-    const auto big = parseMap(bytes(mapV2(R"({ "id": 3, "x": 0, "y": 0, "pages": [ {}, { "graphic": { "tile": 99 } } ] })")), "m");
+    const auto big =
+        parseMap(bytes(mapV2(R"({ "id": 3, "x": 0, "y": 0, "pages": [ {}, { "graphic": { "tile": 99 } } ] })")), "m");
     REQUIRE(big.ok());
     CHECK(contains(validateMapTiles(*big.value, field), "событие 3, страница 2: тайла 99 нет"));
 
     // Лист и тайл сразу — ошибка разбора.
     const auto both = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [
-        { "graphic": { "sheet": "villager", "tile": 1 } } ] })")), "m");
+        { "graphic": { "sheet": "villager", "tile": 1 } } ] })")),
+                               "m");
     CHECK(contains(both.error, "«events[0].pages[0].graphic»: графика страницы — лист персонажа"));
-    const auto negative = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [ { "graphic": { "tile": -1 } } ] })")), "m");
+    const auto negative =
+        parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [ { "graphic": { "tile": -1 } } ] })")), "m");
     CHECK(contains(negative.error, "«events[0].pages[0].graphic.tile»"));
 }
 
@@ -454,7 +459,8 @@ TEST_CASE("Дерево карт") {
     CHECK(result.value->find("house")->parent == "meadow");
 
     const auto broken = parseMapIndex(
-        bytes(R"({"format": "rccfrg.map-index", "version": 1, "maps": [{"id": "a", "file": "a.json", "parent": "b"}]})"),
+        bytes(
+            R"({"format": "rccfrg.map-index", "version": 1, "maps": [{"id": "a", "file": "a.json", "parent": "b"}]})"),
         "index.json");
     CHECK(contains(broken.error, "«maps[0].parent»"));
 }
@@ -609,12 +615,14 @@ TEST_CASE("Команды M2b: ошибки") {
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "break" } ] })"),
                    "«events[0].pages[0].commands[0]»: \"break\" вне цикла"));
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "loop", "commands": [] } ] })"), "пустой цикл"));
-    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "route": [ { "move": "left", "wait": 3 } ] } ] })"),
-                   "«events[0].pages[0].commands[0].route[0]»: шаг маршрута — объект с одним полем"));
+    CHECK(
+        contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "route": [ { "move": "left", "wait": 3 } ] } ] })"),
+                 "«events[0].pages[0].commands[0].route[0]»: шаг маршрута — объект с одним полем"));
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "route": [ { "move": "north" } ] } ] })"),
                    "«events[0].pages[0].commands[0].route[0].move»"));
-    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "move-route", "target": "hero", "route": [ { "wait": 1 } ] } ] })"),
-                   "«events[0].pages[0].commands[0].target»"));
+    CHECK(contains(
+        errorOf(R"({ "commands": [ { "cmd": "move-route", "target": "hero", "route": [ { "wait": 1 } ] } ] })"),
+        "«events[0].pages[0].commands[0].target»"));
     CHECK(contains(errorOf(R"({ "movement": { "type": "route", "route": [ { "turn": "left" } ] } })"),
                    "нужен хотя бы один шаг"));
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-sound", "file": "a.ogg", "volume": 150 } ] })"),
@@ -833,8 +841,7 @@ TEST_CASE("Магазин и меню") {
     CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "item": 9 } ] } ])"),
                    "commands[0].goods[0].item»: предмета 9 нет"));
     CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "price": 5 } ] } ])"), "нужно одно из полей"));
-    CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "item": 3, "price": -2 } ] } ])"),
-                   "goods[0].price»"));
+    CHECK(contains(errorOf(R"([ { "cmd": "shop", "goods": [ { "item": 3, "price": -2 } ] } ])"), "goods[0].price»"));
     CHECK(contains(errorOf(R"([ { "cmd": "menu-access" } ])"), "commands[0].enabled»: обязательное"));
 }
 
@@ -847,8 +854,10 @@ TEST_CASE("Команды партии: ошибки ссылок и имён") 
     };
     CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 9 } ])"),
                    "«events[0].pages[0].commands[0].item»: предмета 9 нет"));
-    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "weapon": 4 } ])"), "оружия 4 нет в data/database/weapons.json"));
-    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "armor": 1 } ])"), "экипировки 1 нет в data/database/armors.json"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "weapon": 4 } ])"),
+                   "оружия 4 нет в data/database/weapons.json"));
+    CHECK(contains(errorOf(R"([ { "cmd": "change-items", "armor": 1 } ])"),
+                   "экипировки 1 нет в data/database/armors.json"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-items" } ])"), "нужно одно из полей"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-items", "item": 3, "weapon": 1 } ])"), "их несколько"));
     // Снаряжение до M5d — одним полем "equipment": ошибка с подсказкой.
@@ -856,14 +865,14 @@ TEST_CASE("Команды партии: ошибки ссылок и имён") 
                    "commands[0].equipment»: снаряжение разделено на три вида"));
     CHECK(contains(errorOf(R"([ { "cmd": "if", "cond": { "equipment": 1 } } ])"), "снаряжение разделено"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-party", "actor": 7 } ])"), "«events[0].pages[0].commands[0].actor»: "
-                                                                             "персонажа 7 нет"));
+                                                                            "персонажа 7 нет"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-party", "actor": 1, "op": "kick" } ])"), "\"add\" или \"remove\""));
     CHECK(contains(errorOf(R"([ { "cmd": "change-gold", "op": "*", "amount": 1 } ])"), "\"+\" или \"-\""));
     CHECK(contains(errorOf(R"([ { "cmd": "change-gold" } ])"), "commands[0].amount»: обязательное"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-exp", "amount": 1 } ])"), "commands[0].actor»"));
     CHECK(contains(errorOf(R"([ { "cmd": "change-exp", "actor": "all", "amount": 1 } ])"), "\"party\""));
-    CHECK(contains(errorOf(R"([ { "cmd": "set-var", "id": "nope", "value": 1 } ])"),
-                   "переменной с именем \"nope\" нет"));
+    CHECK(
+        contains(errorOf(R"([ { "cmd": "set-var", "id": "nope", "value": 1 } ])"), "переменной с именем \"nope\" нет"));
     CHECK(contains(errorOf(R"([ { "cmd": "if", "cond": { "switch": "garden_answer" } } ])"),
                    "переключателя с именем \"garden_answer\" нет"));
     CHECK(contains(errorOf(R"([ { "cmd": "if", "cond": { "actor": 5 } } ])"), "cond.actor»: персонажа 5 нет"));

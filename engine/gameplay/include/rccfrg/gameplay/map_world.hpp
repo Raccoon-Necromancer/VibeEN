@@ -18,7 +18,7 @@ using data::Direction;
 
 // Сколько логических шагов занимает переход на соседнюю клетку (не зависит от размера тайла).
 inline constexpr int kWalkStepTicks = 12; // 5 клеток в секунду
-inline constexpr int kDashStepTicks = 6;  // бег вдвое быстрее
+inline constexpr int kDashStepTicks = 6; // бег вдвое быстрее
 
 // Лист персонажа вместе с текстурой (текстуры нет в тестах без рендера).
 struct CharacterSheet {

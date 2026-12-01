@@ -66,9 +66,9 @@ struct TextStop {
 };
 
 struct MarkedText {
-    std::string text;               // текст без разметки, UTF-8
-    std::vector<ColorSpan> colors;  // по возрастанию, не пересекаются; вне них — цвет по умолчанию
-    std::vector<TextStop> stops;    // по возрастанию offset
+    std::string text; // текст без разметки, UTF-8
+    std::vector<ColorSpan> colors; // по возрастанию, не пересекаются; вне них — цвет по умолчанию
+    std::vector<TextStop> stops; // по возрастанию offset
     std::vector<TextRange> instant; // по возрастанию, не пересекаются
     std::vector<std::string> warnings;
 

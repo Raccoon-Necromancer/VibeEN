@@ -3,8 +3,8 @@
 #include <rccfrg/data/json_writer.hpp>
 
 #include <algorithm>
-#include <cstdio>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 
 namespace rccfrg::editor {
@@ -36,8 +36,7 @@ int remapped(int index, const std::vector<int>& newIndex) {
 }
 
 // Обход ссылок на врагов в страницах группы: f(значение "enemy") для условий «HP врага» и команд.
-template <typename Json, typename F>
-void eachEnemyRef(Json& value, bool commands, F&& f) {
+template <typename Json, typename F> void eachEnemyRef(Json& value, bool commands, F&& f) {
     if (value.is_array()) {
         for (auto& item : value) {
             eachEnemyRef(item, commands, f);

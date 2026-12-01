@@ -31,14 +31,14 @@ inline constexpr int kMaxGold = 99'999'999;
 
 // Базовые параметры (4.5). Имена в JSON — в скобках.
 enum class Param : std::uint8_t {
-    MaxHp,        // "maxHp"
-    MaxMp,        // "maxMp"
-    Attack,       // "attack"
-    Defense,      // "defense"
-    MagicAttack,  // "magicAttack"
+    MaxHp, // "maxHp"
+    MaxMp, // "maxMp"
+    Attack, // "attack"
+    Defense, // "defense"
+    MagicAttack, // "magicAttack"
     MagicDefense, // "magicDefense"
-    Agility,      // "agility"
-    Luck,         // "luck"
+    Agility, // "agility"
+    Luck, // "luck"
     Count
 };
 
@@ -75,9 +75,9 @@ enum class TraitType : std::uint8_t {
 struct Trait {
     TraitType type = TraitType::ParamRate;
     Param param = Param::MaxHp; // ParamRate
-    std::string element;        // ElementRate, AttackElement
-    int state = 0;              // StateRate, StateResist
-    int value = 0;              // проценты у *Rate, пункты у Hit, Evasion, Critical, Initiative
+    std::string element; // ElementRate, AttackElement
+    int state = 0; // StateRate, StateResist
+    int value = 0; // проценты у *Rate, пункты у Hit, Evasion, Critical, Initiative
 };
 
 // Кривая «база + рост × (уровень − 1)», с округлением: на 1-м уровне — база.
@@ -112,7 +112,7 @@ struct ClassDef {
     Curve exp;
     std::array<Curve, kParamCount> params{};
     std::vector<Learning> learnings; // "learnings"
-    std::vector<Trait> traits;       // "traits"
+    std::vector<Trait> traits; // "traits"
 
     // Сколько опыта нужно набрать всего, чтобы оказаться на уровне level (на 1-м — 0).
     [[nodiscard]] int expForLevel(int level) const noexcept;
@@ -234,7 +234,7 @@ struct EquipmentDef {
     ParamArray params{};
     std::vector<int> classes;
     std::vector<Trait> traits; // "traits"
-    int animation = 0;         // "animation"
+    int animation = 0; // "animation"
 
     [[nodiscard]] bool allowedFor(int classId) const noexcept;
 };
@@ -243,22 +243,22 @@ struct EquipmentDef {
 
 // На кого действует навык.
 enum class SkillScope : std::uint8_t {
-    Enemy,      // "enemy" — один противник (для врага — один из партии)
+    Enemy, // "enemy" — один противник (для врага — один из партии)
     AllEnemies, // "all-enemies"
-    Ally,       // "ally" — один живой союзник
-    AllAllies,  // "all-allies"
-    User,       // "user" — сам
-    None,       // "none" — ни на кого (только сообщение)
-    DeadAlly    // "dead-ally" — один союзник «Без сил» (подъём: на живых не действует)
+    Ally, // "ally" — один живой союзник
+    AllAllies, // "all-allies"
+    User, // "user" — сам
+    None, // "none" — ни на кого (только сообщение)
+    DeadAlly // "dead-ally" — один союзник «Без сил» (подъём: на живых не действует)
 };
 
 // Что делает формула навыка.
 enum class DamageType : std::uint8_t {
-    None,      // "none" — без формулы
-    HpDamage,  // "hp-damage"
+    None, // "none" — без формулы
+    HpDamage, // "hp-damage"
     HpRecover, // "hp-recover"
-    MpDamage,  // "mp-damage"
-    MpRecover  // "mp-recover"
+    MpDamage, // "mp-damage"
+    MpRecover // "mp-recover"
 };
 
 // Как проверяется попадание: "certain" — всегда, "physical" — меткость и уклонение (M4b — особенности),
@@ -447,11 +447,11 @@ struct TroopDef {
 
 // Ограничение состояния: что боец может делать.
 enum class StateRestriction : std::uint8_t {
-    None,         // "none"
-    CannotAct,    // "cannot-act" — пропускает ход (сон, оглушение)
-    AttackEnemy,  // "attack-enemy" — сам атакует случайного противника
+    None, // "none"
+    CannotAct, // "cannot-act" — пропускает ход (сон, оглушение)
+    AttackEnemy, // "attack-enemy" — сам атакует случайного противника
     AttackAnyone, // "attack-anyone" — атакует кого попало
-    AttackAlly    // "attack-ally" — атакует своих
+    AttackAlly // "attack-ally" — атакует своих
 };
 
 // Состояние (states.json):
@@ -504,7 +504,14 @@ enum class TurnOrder : std::uint8_t {
 
 // Характеристика бойца, привязанная к имени в формулах.
 enum class FormulaStat : std::uint8_t {
-    MaxHp, MaxMp, Attack, Defense, MagicAttack, MagicDefense, Agility, Luck, // как Param
+    MaxHp,
+    MaxMp,
+    Attack,
+    Defense,
+    MagicAttack,
+    MagicDefense,
+    Agility,
+    Luck, // как Param
     Hp,
     Mp,
     Level
@@ -535,15 +542,15 @@ struct FormulaParam {
 //   "sounds": { "start": "…", "enemyDamage": "…", "enemyCollapse": "…", "actorDamage": "…",
 //               "actorCollapse": "…", "recovery": "…", "miss": "…", "evade": "…", "escape": "…" }
 struct BattleSounds {
-    std::string start;         // встреча с врагом (начало перехода)
-    std::string enemyDamage;   // враг получил урон
+    std::string start; // встреча с врагом (начало перехода)
+    std::string enemyDamage; // враг получил урон
     std::string enemyCollapse; // враг повержен
-    std::string actorDamage;   // боец партии получил урон
+    std::string actorDamage; // боец партии получил урон
     std::string actorCollapse; // боец партии без сил
-    std::string recovery;      // лечение
-    std::string miss;          // промах
-    std::string evade;         // уклонение
-    std::string escape;        // побег партии
+    std::string recovery; // лечение
+    std::string miss; // промах
+    std::string evade; // уклонение
+    std::string escape; // побег партии
 };
 
 struct BattleSystemDef {
@@ -568,7 +575,6 @@ struct BattleSystemDef {
 [[nodiscard]] std::optional<FormulaStat> formulaStatByKey(std::string_view key) noexcept;
 // Таблица имён по умолчанию (см. BattleSystemDef).
 [[nodiscard]] std::vector<FormulaParam> defaultFormulaParams();
-
 
 // Слот снаряжения: { "id": "head", "name": "str:slot.head", "kind": "armor" }. "kind" — вид вещей
 // слота: "weapon", "armor" или "accessory"; без поля — по ID: "weapon" — оружие, "accessory" —
@@ -707,19 +713,18 @@ struct Database {
                                                                 std::string_view sourceName);
 [[nodiscard]] LoadResult<std::vector<EquipmentDef>> parseAccessories(std::span<const std::uint8_t> bytes,
                                                                      std::string_view sourceName);
-[[nodiscard]] LoadResult<std::vector<SetDef>> parseSets(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+[[nodiscard]] LoadResult<std::vector<SetDef>> parseSets(std::span<const std::uint8_t> bytes,
+                                                        std::string_view sourceName);
 [[nodiscard]] LoadResult<std::vector<SkillDef>> parseSkills(std::span<const std::uint8_t> bytes,
-                                                           std::string_view sourceName);
+                                                            std::string_view sourceName);
 // database — для имён переключателей в условиях действий (может быть nullptr).
-[[nodiscard]] LoadResult<std::vector<EnemyDef>> parseEnemies(std::span<const std::uint8_t> bytes,
-                                                            std::string_view sourceName,
-                                                            const Database* database = nullptr);
+[[nodiscard]] LoadResult<std::vector<EnemyDef>>
+parseEnemies(std::span<const std::uint8_t> bytes, std::string_view sourceName, const Database* database = nullptr);
 // database — для имён переменных и проверки ссылок в командах боевых событий (может быть nullptr).
-[[nodiscard]] LoadResult<std::vector<TroopDef>> parseTroops(std::span<const std::uint8_t> bytes,
-                                                           std::string_view sourceName,
-                                                           const Database* database = nullptr);
+[[nodiscard]] LoadResult<std::vector<TroopDef>>
+parseTroops(std::span<const std::uint8_t> bytes, std::string_view sourceName, const Database* database = nullptr);
 [[nodiscard]] LoadResult<std::vector<StateDef>> parseStates(std::span<const std::uint8_t> bytes,
-                                                           std::string_view sourceName);
+                                                            std::string_view sourceName);
 [[nodiscard]] LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 [[nodiscard]] LoadResult<NameTable> parseNames(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 

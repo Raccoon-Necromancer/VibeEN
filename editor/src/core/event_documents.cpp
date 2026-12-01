@@ -248,8 +248,8 @@ std::string clipboardText(ClipboardKind kind, const JsonDocument& items) {
 
 std::optional<ClipboardContent> parseClipboard(std::string_view text) {
     std::string error;
-    std::optional<JsonDocument> document = data::parseJsonDocument(
-        {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error);
+    std::optional<JsonDocument> document =
+        data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, error);
     if (!document || stringOr(*document, "format") != "rccfrg.clipboard") {
         return std::nullopt;
     }

@@ -18,8 +18,7 @@ std::optional<std::size_t> parseIndex(std::string_view token) {
     return value;
 }
 
-template <typename Json>
-Json* walk(Json& root, const JsonPointer& pointer) {
+template <typename Json> Json* walk(Json& root, const JsonPointer& pointer) {
     Json* node = &root;
     for (const std::string& token : pointerTokens(pointer)) {
         if (node->is_object()) {
@@ -198,7 +197,8 @@ std::optional<JsonPointer> pointerFromEnginePath(std::string_view path) {
             continue;
         }
         const std::size_t end = path.find_first_of(".[", pos);
-        const std::string_view key = path.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
+        const std::string_view key =
+            path.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
         pointer /= std::string(key);
         pos = end == std::string_view::npos ? path.size() : end;
     }

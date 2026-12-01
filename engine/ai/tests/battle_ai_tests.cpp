@@ -38,7 +38,8 @@ TEST_CASE("ИИ врага: навык по весам, цель — живой 
     data::EnemyDef enemy;
     enemy.actions = {action(1, 3), action(2, 1)};
     const std::array<ai::BattlerView, 1> allies{{{30, 30, 10, 10, true, {}, 1.0}}};
-    const std::array<ai::BattlerView, 3> party{{{0, 50, 0, 0, false, {}, 1.0}, {20, 50, 0, 0, true, {}, 1.0}, {40, 50, 0, 0, true, {}, 1.0}}};
+    const std::array<ai::BattlerView, 3> party{
+        {{0, 50, 0, 0, false, {}, 1.0}, {20, 50, 0, 0, true, {}, 1.0}, {40, 50, 0, 0, true, {}, 1.0}}};
     core::Random random(7);
     std::map<int, int> skills;
     for (int i = 0; i < 400; ++i) {
@@ -62,7 +63,8 @@ TEST_CASE("ИИ врага: лечение — самому раненому с�
     const data::Database db = database();
     data::EnemyDef enemy;
     enemy.actions = {action(3, 1)};
-    const std::array<ai::BattlerView, 3> allies{{{30, 30, 0, 0, true, {}, 1.0}, {5, 40, 0, 0, true, {}, 1.0}, {0, 40, 0, 0, false, {}, 1.0}}};
+    const std::array<ai::BattlerView, 3> allies{
+        {{30, 30, 0, 0, true, {}, 1.0}, {5, 40, 0, 0, true, {}, 1.0}, {0, 40, 0, 0, false, {}, 1.0}}};
     const std::array<ai::BattlerView, 1> party{{{10, 10, 0, 0, true, {}, 1.0}}};
     core::Random random(1);
     const ai::EnemyDecision decision = ai::chooseEnemyAction(enemy, db, allies, 0, party, kContext, random);
@@ -78,8 +80,8 @@ TEST_CASE("ИИ врага: условия действий, слабейшая 
     data::EnemyAction desperate = action(3, 100);
     desperate.condition.hpMax = 50;
     enemy.actions = {action(1, 1), late, desperate};
-    const std::array<ai::BattlerView, 3> party{{{50, 50, 0, 0, true, {}, 1.0}, {10, 50, 0, 0, true, {}, 1.0},
-                                                {40, 50, 0, 0, true, {}, 4.0}}};
+    const std::array<ai::BattlerView, 3> party{
+        {{50, 50, 0, 0, true, {}, 1.0}, {10, 50, 0, 0, true, {}, 1.0}, {40, 50, 0, 0, true, {}, 4.0}}};
     core::Random random(3);
     ai::AiContext context;
     std::map<int, int> skills;

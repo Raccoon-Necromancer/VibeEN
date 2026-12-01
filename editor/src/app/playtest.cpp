@@ -39,7 +39,8 @@ bool Playtest::start(const PlaytestStart& start) {
         args.insert(args.end(), {"--start-map", start.mapId});
     }
     if (start.cell) {
-        args.insert(args.end(), {"--start-pos", std::to_string(start.cell->first) + "," + std::to_string(start.cell->second)});
+        args.insert(args.end(),
+                    {"--start-pos", std::to_string(start.cell->first) + "," + std::to_string(start.cell->second)});
     }
     args.insert(args.end(), start.extraArgs.begin(), start.extraArgs.end());
     std::vector<const char*> argv;

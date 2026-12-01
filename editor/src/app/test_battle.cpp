@@ -62,7 +62,8 @@ void EditorApp::drawTestBattle() {
     ImGui::BeginDisabled(m_testBattle.party.size() >= 4);
     if (ImGui::SmallButton(tr("testBattle.addActor"))) {
         for (const auto& [id, label] : dbRecords(DbSection::Actors)) {
-            if (std::none_of(m_testBattle.party.begin(), m_testBattle.party.end(), [&](const auto& m) { return m.first == id; })) {
+            if (std::none_of(m_testBattle.party.begin(), m_testBattle.party.end(),
+                             [&](const auto& m) { return m.first == id; })) {
                 m_testBattle.party.emplace_back(id, 1);
                 break;
             }
@@ -91,8 +92,11 @@ void EditorApp::drawTestBattle() {
         for (const auto& [actor, level] : m_testBattle.party) {
             party += (party.empty() ? "" : ",") + std::to_string(actor) + ":" + std::to_string(level);
         }
-        PlaytestStart start{m_project->projectFile(), {}, std::nullopt, {"--test-battle", std::to_string(m_testBattle.troop), "--test-party", party}};
-        const std::string background = m_testBattle.background == 1 ? mapBackground
+        PlaytestStart start{m_project->projectFile(),
+                            {},
+                            std::nullopt,
+                            {"--test-battle", std::to_string(m_testBattle.troop), "--test-party", party}};
+        const std::string background = m_testBattle.background == 1   ? mapBackground
                                        : m_testBattle.background == 2 ? m_testBattle.file
                                                                       : std::string();
         if (!background.empty()) {

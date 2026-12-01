@@ -140,7 +140,7 @@ int AnimationDef::durationSteps() const noexcept {
 }
 
 LoadResult<std::vector<AnimationDef>> parseAnimations(std::span<const std::uint8_t> bytes,
-                                                     std::string_view sourceName) {
+                                                      std::string_view sourceName) {
     return guard<std::vector<AnimationDef>>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.animations");
         const Json& list = requireArray(field(document, "animations", {}), "animations");

@@ -159,8 +159,9 @@ GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
             legacy[keyToInt(key)] = intOf(value, "equipment");
         }
     } else {
-        constexpr std::pair<data::ItemKind, const char*> kLists[] = {
-            {data::ItemKind::Weapon, "weapons"}, {data::ItemKind::Armor, "armors"}, {data::ItemKind::Accessory, "accessories"}};
+        constexpr std::pair<data::ItemKind, const char*> kLists[] = {{data::ItemKind::Weapon, "weapons"},
+                                                                     {data::ItemKind::Armor, "armors"},
+                                                                     {data::ItemKind::Accessory, "accessories"}};
         for (const auto& [kind, key] : kLists) {
             for (const auto& [id, value] : need(object, key).items()) {
                 state.setItemCount(kind, keyToInt(id), intOf(value, key));
@@ -183,7 +184,8 @@ GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
                 actor.equipment.emplace(slot, data::ItemRef{*kind, intOf(value.begin().value(), "actors.equipment")});
             } else {
                 // Версия 1: только ID — вид уточнит Party::restoreEquipmentKinds по виду слота.
-                actor.equipment.emplace(slot, data::ItemRef{data::defaultSlotKind(slot), intOf(value, "actors.equipment")});
+                actor.equipment.emplace(slot,
+                                        data::ItemRef{data::defaultSlotKind(slot), intOf(value, "actors.equipment")});
             }
         }
         // Состояния, навыки и рост — с M4b; в старых сохранениях их нет (навыки восстановит

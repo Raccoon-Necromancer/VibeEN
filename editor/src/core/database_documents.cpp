@@ -43,12 +43,12 @@ constexpr DbField object(std::string_view key, std::string_view label, std::span
     return {key, K::Object, label, 0, 0, 0, {}, S::Actors, {}, true, children, order};
 }
 
-constexpr std::string_view kParamKeys[] = {"maxHp",        "maxMp",        "attack",  "defense",
-                                           "magicAttack",  "magicDefense", "agility", "luck"};
+constexpr std::string_view kParamKeys[] = {"maxHp",       "maxMp",        "attack",  "defense",
+                                           "magicAttack", "magicDefense", "agility", "luck"};
 
 // --- персонажи
-constexpr std::string_view kActorOrder[] = {"id",       "name",      "class",  "level", "maxLevel",
-                                            "sheet",    "portrait",  "equipment", "skills", "traits"};
+constexpr std::string_view kActorOrder[] = {"id",    "name",     "class",     "level",  "maxLevel",
+                                            "sheet", "portrait", "equipment", "skills", "traits"};
 constexpr DbField kActorFields[] = {
     field("id", K::Id, "id"),
     field("name", K::Text, "name"),
@@ -74,7 +74,7 @@ constexpr DbField kClassFields[] = {
 };
 
 // --- предметы
-constexpr std::string_view kItemOrder[] = {"id",         "name",     "description", "icon",  "price",
+constexpr std::string_view kItemOrder[] = {"id",         "name",     "description", "icon",    "price",
                                            "consumable", "occasion", "scope",       "effects", "animation"};
 constexpr DbField kItemFields[] = {
     field("id", K::Id, "id"),
@@ -90,8 +90,8 @@ constexpr DbField kItemFields[] = {
 };
 
 // --- оружие, экипировка, аксессуары (поля одни; слот — только своего вида)
-constexpr std::string_view kEquipmentOrder[] = {"id",    "name",   "description", "icon",   "price",
-                                                "slot",  "params", "classes",     "traits", "animation"};
+constexpr std::string_view kEquipmentOrder[] = {"id",   "name",   "description", "icon",   "price",
+                                                "slot", "params", "classes",     "traits", "animation"};
 constexpr DbField kEquipmentFields[] = {
     field("id", K::Id, "id"),
     field("name", K::Text, "name"),
@@ -129,9 +129,8 @@ constexpr DbField kIcons[] = {
     image("image", "iconSheet", "assets/system", false),
     number("size", "iconSize", 8, 512, 64),
 };
-constexpr std::string_view kBattleSoundsOrder[] = {"start",         "enemyDamage", "enemyCollapse",
-                                                   "actorDamage",   "actorCollapse", "recovery",
-                                                   "miss",          "evade",       "escape"};
+constexpr std::string_view kBattleSoundsOrder[] = {
+    "start", "enemyDamage", "enemyCollapse", "actorDamage", "actorCollapse", "recovery", "miss", "evade", "escape"};
 constexpr DbField kBattleSounds[] = {
     optional("start", K::Sound, "soundStart"),
     optional("enemyDamage", K::Sound, "soundEnemyDamage"),
@@ -143,10 +142,9 @@ constexpr DbField kBattleSounds[] = {
     optional("evade", K::Sound, "soundEvade"),
     optional("escape", K::Sound, "soundEscape"),
 };
-constexpr std::string_view kBattleOrder[] = {"view",          "turnOrder",     "attackSkill", "criticalRate",
-                                             "background",    "knockoutState", "slipDeathOnMap", "params",
-                                             "attackAnimation", "music",       "victoryMusic", "defeatMusic",
-                                             "sounds"};
+constexpr std::string_view kBattleOrder[] = {
+    "view",   "turnOrder",       "attackSkill", "criticalRate", "background",  "knockoutState", "slipDeathOnMap",
+    "params", "attackAnimation", "music",       "victoryMusic", "defeatMusic", "sounds"};
 constexpr DbField kBattle[] = {
     choice("view", "battleView", "front"),
     choice("turnOrder", "turnOrder", "d20"),
@@ -162,9 +160,8 @@ constexpr DbField kBattle[] = {
     object("sounds", "battleSounds", kBattleSounds, kBattleSoundsOrder),
     optional("params", K::FormulaParams, "formulaParams"),
 };
-constexpr std::string_view kSystemOrder[] = {"format",   "version", "party",     "gold",       "currency",
-                                             "equipSlots", "sounds", "icons",    "saveSlots",  "saveInMenu",
-                                             "battle",   "elements"};
+constexpr std::string_view kSystemOrder[] = {"format", "version", "party",     "gold",       "currency", "equipSlots",
+                                             "sounds", "icons",   "saveSlots", "saveInMenu", "battle",   "elements"};
 constexpr DbField kSystemFields[] = {
     optional("party", K::Party, "party"),
     number("gold", "gold", 0, data::kMaxGold, 0),
@@ -179,9 +176,9 @@ constexpr DbField kSystemFields[] = {
 };
 
 // --- навыки (M6a)
-constexpr std::string_view kSkillOrder[] = {"id",          "name",    "description", "icon",   "mpCost",
-                                            "scope",       "hitType", "successRate", "occasion", "message",
-                                            "damage",      "effects", "animation"};
+constexpr std::string_view kSkillOrder[] = {"id",     "name",    "description", "icon",     "mpCost",
+                                            "scope",  "hitType", "successRate", "occasion", "message",
+                                            "damage", "effects", "animation"};
 constexpr DbField kSkillFields[] = {
     field("id", K::Id, "id"),
     field("name", K::Text, "name"),
@@ -200,7 +197,7 @@ constexpr DbField kSkillFields[] = {
 constexpr std::string_view kDamageOrder[] = {"type", "formula", "variance", "critical", "element"};
 
 // --- враги (M6a)
-constexpr std::string_view kEnemyOrder[] = {"id",  "name",  "image", "level", "params",  "exp",
+constexpr std::string_view kEnemyOrder[] = {"id",   "name",  "image",   "level",  "params",         "exp",
                                             "gold", "drops", "actions", "traits", "attackAnimation"};
 constexpr DbField kEnemyFields[] = {
     field("id", K::Id, "id"),
@@ -222,9 +219,9 @@ constexpr std::string_view kTurnOrder[] = {"a", "b"};
 constexpr std::string_view kRangeOrder[] = {"min", "max"};
 
 // --- состояния (M6a)
-constexpr std::string_view kStateOrder[] = {"id",          "name",          "icon",          "priority",
-                                            "restriction", "removeAtBattleEnd", "turns",     "removeByDamage",
-                                            "removeBySteps", "slip",        "traits",        "messages"};
+constexpr std::string_view kStateOrder[] = {
+    "id",    "name",           "icon",          "priority", "restriction", "removeAtBattleEnd",
+    "turns", "removeByDamage", "removeBySteps", "slip",     "traits",      "messages"};
 constexpr std::string_view kStateMessagesOrder[] = {"inflicted", "persist", "removed"};
 constexpr DbField kStateMessages[] = {
     optional("inflicted", K::Text, "messageInflicted"),
@@ -260,8 +257,8 @@ constexpr DbField kTroopFields[] = {
 constexpr std::string_view kTroopPageOrder[] = {"conditions", "span", "commands"};
 constexpr std::string_view kTroopConditionOrder[] = {"turn", "enemyHp", "actorHp", "switch"};
 // --- анимации (M6b)
-constexpr std::string_view kAnimationOrder[] = {"id",       "name",  "image",  "cellWidth", "cellHeight",
-                                                "frameSteps", "position", "scale", "hit",     "frames", "events"};
+constexpr std::string_view kAnimationOrder[] = {"id",       "name",  "image", "cellWidth", "cellHeight", "frameSteps",
+                                                "position", "scale", "hit",   "frames",    "events"};
 constexpr DbField kAnimationFields[] = {
     field("id", K::Id, "id"),
     field("name", K::Text, "name"),
@@ -311,8 +308,7 @@ void detach(JsonDocument& value, const std::function<std::string(std::string_vie
     }
 }
 
-template <typename T>
-std::string errorOf(const data::LoadResult<T>& result) {
+template <typename T> std::string errorOf(const data::LoadResult<T>& result) {
     return result.ok() ? std::string() : result.error;
 }
 
@@ -483,7 +479,9 @@ JsonDocument newRecord(DbSection section, int id, const RecordDefaults& defaults
     JsonDocument record = JsonDocument::object();
     record["id"] = id;
     record["name"] = defaults.name;
-    const auto curve = [](int base, double growth) { return JsonDocument::object({{"base", base}, {"growth", growth}}); };
+    const auto curve = [](int base, double growth) {
+        return JsonDocument::object({{"base", base}, {"growth", growth}});
+    };
     switch (section) {
     case S::Actors:
         record["class"] = defaults.classId;
@@ -614,9 +612,10 @@ std::string explainFormula(std::string_view formula, std::span<const FormulaWord
                     ++keyEnd;
                 }
                 const std::string_view key = formula.substr(end + 1, keyEnd - end - 1);
-                const auto it = std::find_if(words.begin(), words.end(), [&](const FormulaWord& w) { return w.key == key; });
-                const std::string name = it != words.end() ? (it->name.empty() ? it->key : it->name)
-                                                           : fill(unknown, key);
+                const auto it =
+                    std::find_if(words.begin(), words.end(), [&](const FormulaWord& w) { return w.key == key; });
+                const std::string name =
+                    it != words.end() ? (it->name.empty() ? it->key : it->name) : fill(unknown, key);
                 result += fill(word == "user" ? user : target, name);
                 i = keyEnd;
                 continue;

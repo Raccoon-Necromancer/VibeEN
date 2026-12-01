@@ -79,8 +79,10 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                 error = "таблица ресурсов повреждена (пакет)";
                 return std::nullopt;
             }
-            const std::optional<detail::StringPool> types = detail::parseStringPool(b, at + u32(b, at + 268), true, error);
-            const std::optional<detail::StringPool> keys = detail::parseStringPool(b, at + u32(b, at + 276), true, error);
+            const std::optional<detail::StringPool> types =
+                detail::parseStringPool(b, at + u32(b, at + 268), true, error);
+            const std::optional<detail::StringPool> keys =
+                detail::parseStringPool(b, at + u32(b, at + 276), true, error);
             if (!types || !keys) {
                 return std::nullopt;
             }
@@ -143,7 +145,8 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                             } else {
                                 continue;
                             }
-                            if (key >= keys->strings.size() || dataType != kTypeString || data >= values->strings.size()) {
+                            if (key >= keys->strings.size() || dataType != kTypeString ||
+                                data >= values->strings.size()) {
                                 continue;
                             }
                             const std::string kind = iconKind(keys->strings[key]);

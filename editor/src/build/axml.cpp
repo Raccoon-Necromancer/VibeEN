@@ -33,7 +33,6 @@ void set32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
     set16(b, at + 2, v >> 16);
 }
 
-
 struct Attribute {
     std::size_t offset = 0; // начало атрибута в файле
     std::string ns;
@@ -230,7 +229,8 @@ std::optional<std::vector<std::uint8_t>> patchManifest(std::span<const std::uint
     const std::vector<std::uint8_t> pool = detail::writeStringPool(strings, parsed->pool.flags);
     std::vector<std::uint8_t> out(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(parsed->pool.offset));
     out.insert(out.end(), pool.begin(), pool.end());
-    out.insert(out.end(), bytes.begin() + static_cast<std::ptrdiff_t>(parsed->pool.offset + parsed->pool.size), bytes.end());
+    out.insert(out.end(), bytes.begin() + static_cast<std::ptrdiff_t>(parsed->pool.offset + parsed->pool.size),
+               bytes.end());
     set32(out, 4, static_cast<std::uint32_t>(out.size()));
     return out;
 }
