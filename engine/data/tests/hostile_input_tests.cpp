@@ -66,7 +66,9 @@ TEST_CASE("Слишком глубокая вложенность JSON и CBOR �
     CHECK(parseJsonDocument(bytes(nested("[", "]", 100)), error));
 
     // Сохранение с телом из вложенных массивов: CBOR проверяется до from_cbor (он тоже рекурсивный).
-    const std::vector<std::uint8_t> file = encodeSaveFile(R"({"version": 2})", nested("[", "]", 5000));
+    // Глубина — чуть больше предела (256): to_cbor при записи тоже рекурсивный, а стек отладочной
+    // сборки MSVC (1 МБ) 5000 уровней не вмещает.
+    const std::vector<std::uint8_t> file = encodeSaveFile(R"({"version": 2})", nested("[", "]", 300));
     REQUIRE_FALSE(file.empty());
     const auto save = decodeSaveFile(file, "slot01.rccsave");
     REQUIRE_FALSE(save.ok());

@@ -2,8 +2,10 @@
 
 #include <charconv>
 
+#include <cstdint>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace rccfrg::data::detail {
 
@@ -30,40 +32,83 @@ std::string element(const std::string& path, std::size_t index) {
 
 namespace {
 
-// SAX-обработчик, который только считает вложенность и останавливает разбор на пределе.
-struct DepthLimit {
-    std::size_t limit = 0;
-    std::size_t depth = 0;
-
-    bool enter() { return ++depth <= limit; }
-    bool leave() {
-        --depth;
+// Аргумент заголовка элемента CBOR: info < 24 — само число, 24…27 — 1, 2, 4 или 8 байт следом.
+bool cborArgument(std::span<const std::uint8_t> bytes, std::size_t& pos, std::uint8_t info, std::uint64_t& value) {
+    if (info < 24) {
+        value = info;
         return true;
     }
-    bool null() { return true; }
-    bool boolean(bool) { return true; }
-    bool number_integer(Json::number_integer_t) { return true; }
-    bool number_unsigned(Json::number_unsigned_t) { return true; }
-    bool number_float(Json::number_float_t, const Json::string_t&) { return true; }
-    bool string(Json::string_t&) { return true; }
-    bool binary(Json::binary_t&) { return true; }
-    bool start_object(std::size_t) { return enter(); }
-    bool key(Json::string_t&) { return true; }
-    bool end_object() { return leave(); }
-    bool start_array(std::size_t) { return enter(); }
-    bool end_array() { return leave(); }
-    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) { return false; }
-};
+    if (info > 27) {
+        return false;
+    }
+    const std::size_t size = std::size_t{1} << (info - 24);
+    if (size > bytes.size() - pos) {
+        return false;
+    }
+    value = 0;
+    for (std::size_t i = 0; i < size; ++i) {
+        value = (value << 8) | bytes[pos++];
+    }
+    return true;
+}
 
 } // namespace
 
 bool cborDeeperThan(std::span<const std::uint8_t> bytes, std::size_t limit) {
-    DepthLimit handler{limit};
-    try {
-        return !Json::sax_parse(bytes.begin(), bytes.end(), &handler, Json::input_format_t::cbor);
-    } catch (const Json::exception&) {
-        return true;
+    // Обход без рекурсии: SAX-разбор CBOR в nlohmann рекурсивный, и даже до предела в 256 уровней его
+    // кадры в отладочной сборке MSVC (стек 1 МБ) не помещались. Проверяется только строение:
+    // остальные ошибки найдёт from_cbor.
+    struct Level {
+        std::uint64_t left = 0; // сколько элементов ещё впереди (у словаря — ключи и значения)
+        bool indefinite = false; // длина не задана: до 0xFF
+    };
+    std::vector<Level> levels{{1, false}}; // корень — один элемент
+    std::size_t pos = 0;
+    while (!levels.empty()) {
+        if (!levels.back().indefinite && levels.back().left == 0) {
+            levels.pop_back();
+            continue;
+        }
+        if (pos >= bytes.size()) {
+            return true; // оборван
+        }
+        const std::uint8_t head = bytes[pos++];
+        if (head == 0xFF) {
+            if (!levels.back().indefinite) {
+                return true;
+            }
+            levels.pop_back();
+            continue;
+        }
+        const int major = head >> 5;
+        const auto info = static_cast<std::uint8_t>(head & 0x1F);
+        const bool indefinite = info == 31;
+        std::uint64_t argument = 0;
+        if (indefinite ? major < 2 || major > 5 : !cborArgument(bytes, pos, info, argument)) {
+            return true;
+        }
+        if (major == 6) {
+            continue; // метка относится к следующему элементу
+        }
+        if (!levels.back().indefinite) {
+            --levels.back().left;
+        }
+        if (indefinite || major == 4 || major == 5) {
+            if (levels.size() > limit) {
+                return true;
+            }
+            if (major == 5 && argument > std::numeric_limits<std::uint64_t>::max() / 2) {
+                return true;
+            }
+            levels.push_back({major == 5 ? argument * 2 : argument, indefinite});
+        } else if (major == 2 || major == 3) {
+            if (argument > bytes.size() - pos) {
+                return true;
+            }
+            pos += static_cast<std::size_t>(argument);
+        }
     }
+    return pos != bytes.size();
 }
 
 std::optional<int> numberKey(std::string_view key) {
