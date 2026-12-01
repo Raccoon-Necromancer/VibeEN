@@ -4,9 +4,14 @@
 #include <rccfrg/editor/editor_plugin_api.hpp>
 #include <rccfrg/editor/wasm_runtime.hpp>
 
+#include <rccfrg/data/plugin.hpp>
+
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <thread>
@@ -224,4 +229,34 @@ TEST_CASE("Таблица API плагинов редактора: уровен�
     CHECK(wasm::funcTypeText(findEditorPluginApi("menu_add")->type()) == "(i32,i32,i32,i32,i32)->()");
     CHECK(findEditorPluginApi("nothing") == nullptr);
     CHECK(editorPluginExports().size() == 3);
+}
+
+TEST_CASE("Таблица API плагинов редактора совпадает с editor_plugin_abi.h SDK") {
+    std::ifstream file(std::string(RCCFRG_PLUGIN_SDK_DIR) + "/include/rccfrg/editor_plugin_abi.h", std::ios::binary);
+    const std::string header((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    REQUIRE_FALSE(header.empty());
+    CHECK(header.find("#define RCCFRG_API_LEVEL " + std::to_string(data::kPluginApiLevel)) != std::string::npos);
+    // Каждая функция таблицы объявлена: RCCFRG_IMPORT(name) … rccfrg_name(аргументы).
+    std::size_t declared = 0;
+    for (std::size_t at = header.find("RCCFRG_IMPORT("); at != std::string::npos; at = header.find("RCCFRG_IMPORT(", at + 1)) {
+        const std::size_t open = at + std::string_view("RCCFRG_IMPORT(").size();
+        const std::string name = header.substr(open, header.find(')', open) - open);
+        if (name == "name") {
+            continue; // определение макроса
+        }
+        ++declared;
+        const EditorPluginApiEntry* entry = findEditorPluginApi(name);
+        REQUIRE_MESSAGE(entry != nullptr, "в таблице нет " << name);
+        // Число аргументов — запятые в скобках объявления.
+        const std::size_t call = header.find("rccfrg_" + name + "(", open);
+        REQUIRE_MESSAGE(call != std::string::npos, name);
+        const std::size_t argsStart = call + name.size() + 8;
+        const std::string args = header.substr(argsStart, header.find(')', argsStart) - argsStart);
+        const std::size_t count = args == "void" ? 0 : static_cast<std::size_t>(std::count(args.begin(), args.end(), ',')) + 1;
+        CHECK_MESSAGE(count == entry->params, name);
+        const std::size_t lineStart = header.rfind('\n', call);
+        const std::string before = header.substr(lineStart + 1, call - lineStart - 1);
+        CHECK_MESSAGE((before.find("int32_t") != std::string::npos) == entry->result, name);
+    }
+    CHECK(declared == editorPluginApi().size());
 }
