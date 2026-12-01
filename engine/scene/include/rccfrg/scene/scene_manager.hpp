@@ -64,6 +64,8 @@ public:
     [[nodiscard]] Scene* bottom() const noexcept { return m_stack.empty() ? nullptr : m_stack.front().get(); }
     [[nodiscard]] std::size_t depth() const noexcept { return m_stack.size(); }
     [[nodiscard]] bool isTransitioning() const noexcept { return m_phase != Phase::Idle; }
+    // Запрошена смена сцен (goTo, push, pop), которая применится в update.
+    [[nodiscard]] bool hasPending() const noexcept { return m_pending != Operation::None; }
     // Непрозрачность затемнения, 0 — нет, 1 — полностью чёрный экран.
     [[nodiscard]] float fadeAmount() const noexcept;
 

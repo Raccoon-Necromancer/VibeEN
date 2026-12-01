@@ -310,6 +310,9 @@ std::string newPluginIdProblem(std::string_view id, const std::vector<std::strin
     if (id.empty()) {
         return "введите ID";
     }
+    if (id == "script") {
+        return "ID «script» занят: так называется код команды «Скрипт»";
+    }
     if (!data::validPluginId(id)) {
         return "ID — латинские буквы, цифры, «-» и «_» (это имя папки и начало ID команд)";
     }

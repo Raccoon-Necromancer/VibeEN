@@ -10,6 +10,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 using namespace rccfrg;
@@ -95,7 +96,7 @@ TEST_CASE("Исключения в плагине пишутся в лог и н
 TEST_CASE("Бесконечный цикл прерывается по времени, нехватка памяти — тоже ошибка") {
     ScriptLimits limits;
     limits.callMilliseconds = 30;
-    limits.memoryBytes = 8u * 1024u * 1024u;
+    limits.memoryBytes = std::size_t{8} * 1024 * 1024;
     Fixture f(limits);
     REQUIRE(f.load(R"js(
         import { commands } from "rccfrg";
@@ -426,4 +427,94 @@ TEST_CASE("Перезапуск плагинов: код — заново с д�
     CHECK(f.run("counter.add") == "v2");
     CHECK(f.engine.saveData() == R"({"counter":{"n":12}})");
     std::filesystem::remove_all(root);
+}
+
+TEST_CASE("Изоляция плагинов (M7a): ни чужого rccfrg, ни глобального API кода script, ни чужих папок") {
+    Fixture f;
+    const data::PluginDef quiet = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "quiet" })");
+    // Полный API кода script лежал глобальным объектом rccfrg — плагин без разрешений менял золото.
+    REQUIRE(f.loadPlugin(quiet, R"js(
+        import { commands } from "rccfrg";
+        commands.register("quiet.global", () => typeof globalThis.rccfrg);
+    )js"));
+    CHECK(f.run("quiet.global") == "undefined");
+    // Модуль API другого плагина (или кода script) напрямую — не загрузить.
+    const data::PluginDef thief = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "thief" })");
+    CHECK_FALSE(f.loadPlugin(thief, R"js(
+        import { inventory } from "rccfrg@script";
+        inventory.changeGold(9999);
+    )js"));
+    CHECK(f.state.gold() == 0);
+    // Файлы — только из своей папки.
+    const data::PluginDef climber = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "climber" })");
+    CHECK_FALSE(f.loadPlugin(climber, R"js(import "../quiet/main.js";)js"));
+    // ID "script" занят кодом команды script.
+    constexpr std::string_view kReserved = R"({ "format": "rccfrg.plugin", "version": 2, "id": "script" })";
+    const auto reserved =
+        data::parsePlugin({reinterpret_cast<const std::uint8_t*>(kReserved.data()), kReserved.size()}, "plugin.json");
+    CHECK_FALSE(reserved.ok());
+    // Код script получает rccfrg параметром, и let/const в нём живут один запуск (раньше второй запуск
+    // падал «redeclaration of 'n'»).
+    f.engine.runScript("let n = rccfrg.state.getVariable(6); rccfrg.state.setVariable(6, n + 1);", {"meadow", 1});
+    f.engine.runScript("let n = rccfrg.state.getVariable(6); rccfrg.state.setVariable(6, n + 1);", {"meadow", 1});
+    CHECK(f.state.variable(6) == 2);
+}
+
+TEST_CASE("API плагинов (M7a): ID — только число, хранилище — только то, что сохранится") {
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands, state, storage } from "rccfrg";
+        commands.register("test.wrapId", () => { state.setVariable(2 ** 32 + 5, 1); });
+        commands.register("test.undefinedId", () => { state.setVariable(undefined, 1); });
+        commands.register("test.keep", () => { storage.set("ok", { score: 7 }); });
+        commands.register("test.surrogateValue", () => { storage.set("cut", "😀".slice(0, 1)); });
+        commands.register("test.surrogateKey", () => { storage.set("😀".slice(0, 1), 1); });
+    )js"));
+    CHECK_FALSE(f.run("test.wrapId").has_value()); // RangeError — в лог; переменная 5 не тронута
+    CHECK_FALSE(f.run("test.undefinedId").has_value());
+    CHECK(f.state.variable(5) == 0);
+    CHECK(f.state.variable(0) == 0);
+    // Одиночный суррогат UTF-16 ронял запись сохранения (ключ) или стирал данные всех плагинов (значение).
+    f.run("test.keep");
+    f.run("test.surrogateValue");
+    f.run("test.surrogateKey");
+    CHECK(f.engine.saveData() == R"({"test":{"ok":{"score":7}}})");
+}
+
+TEST_CASE("Плагин, упавший при загрузке, не оставляет хуков; toString не обходит лимит времени") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    Fixture f(limits);
+    CHECK_FALSE(f.load(R"js(
+        import { events, state } from "rccfrg";
+        events.on("frame", () => state.setVariable(4, 1));
+        throw new Error("сломался после регистрации");
+    )js"));
+    f.engine.onFrame({1, "meadow", 0, 0});
+    CHECK(f.state.variable(4) == 0);
+
+    // Бесконечный toString в аргументе log: прерывание по времени глоталось, и цикл шёл вечно.
+    Fixture g(limits);
+    REQUIRE(g.load(R"js(
+        import { commands, log } from "rccfrg";
+        commands.register("test.hang", () => {
+            const o = { toString() { for (;;) {} } };
+            for (;;) { log(o); }
+        });
+    )js"));
+    CHECK_FALSE(g.run("test.hang").has_value()); // вернулся: InternalError: interrupted — в лог
+}
+
+TEST_CASE("Хук damage: огромное число — наибольший урон, а не 0") {
+    Fixture f;
+    const data::PluginDef big = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "big",
+        "permissions": ["battle"] })");
+    REQUIRE(f.loadPlugin(big, R"js(
+        import { events } from "rccfrg";
+        events.on("damage", () => Number.MAX_VALUE);
+    )js"));
+    gameplay::DamageInfo damage;
+    damage.type = "hp-damage";
+    damage.value = 10;
+    CHECK(f.engine.modifyDamage(damage) == std::numeric_limits<int>::max());
 }

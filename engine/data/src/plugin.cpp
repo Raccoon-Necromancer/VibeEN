@@ -433,7 +433,9 @@ bool PluginDef::allows(std::string_view permission) const {
 }
 
 bool validPluginId(std::string_view id) noexcept {
-    return !id.empty() && std::all_of(id.begin(), id.end(), [](char c) {
+    // "script" занят: так в движке называется код команды script (место 0 с полным API) — плагин с этим
+    // ID получил бы его место, а код script — разрешения плагина.
+    return !id.empty() && id != "script" && std::all_of(id.begin(), id.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
     });
 }
@@ -449,6 +451,9 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
         PluginDef plugin;
         plugin.manifestVersion = intField(document, "version", {});
         plugin.id = asNonEmptyString(field(document, "id", {}), "id");
+        if (plugin.id == "script") {
+            fail("id", "ID «script» занят: так называется код команды script");
+        }
         if (!validPluginId(plugin.id)) {
             fail("id", "ID плагина — латинские буквы, цифры, «-» и «_»");
         }

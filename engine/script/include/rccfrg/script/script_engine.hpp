@@ -17,8 +17,8 @@ struct PluginDef;
 namespace rccfrg::script {
 
 struct ScriptLimits {
-    std::size_t memoryBytes = 32u * 1024u * 1024u; // память всех плагинов вместе
-    std::size_t stackBytes = 256u * 1024u; // глубина вызовов JS
+    std::size_t memoryBytes = std::size_t{32} * 1024 * 1024; // память всех плагинов вместе
+    std::size_t stackBytes = std::size_t{256} * 1024; // глубина вызовов JS
     int callMilliseconds = 100; // один вызов обработчика, загрузка модуля или код "script"
 };
 
@@ -65,7 +65,7 @@ public:
     // движком, зависимости (data::pluginListProblem), зависимость не загрузилась, ошибка JS — пропускается
     // (причина — в логе и в plugins()), остальные загружаются. Неверные значения параметров — по умолчанию,
     // с предупреждением.
-    void loadPlugins(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins);
+    void loadPlugins(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& list);
     // Горячая перезагрузка (решение 4 плана M6e): новый контекст JS и заново — плагины списка (с диска);
     // хранилище плагинов (rccfrg.storage) остаётся как было. Обработчики и команды старого контекста
     // пропадают — звать вне событий и вызовов плагинов.
@@ -90,9 +90,9 @@ public:
     void onMapEnter(const std::string& mapId) override;
     [[nodiscard]] std::string saveData() const override;
     void loadData(const std::string& json) override;
-    void onBattleStart(const gameplay::BattleStartInfo& info) override;
-    void onBattleEnd(const gameplay::BattleEndInfo& info) override;
-    [[nodiscard]] int modifyDamage(const gameplay::DamageInfo& info) override;
+    void onBattleStart(const gameplay::BattleStartInfo& start) override;
+    void onBattleEnd(const gameplay::BattleEndInfo& end) override;
+    [[nodiscard]] int modifyDamage(const gameplay::DamageInfo& damage) override;
     [[nodiscard]] std::optional<std::string> markupTag(std::string_view name, std::string_view arg) override;
 
     struct Impl;

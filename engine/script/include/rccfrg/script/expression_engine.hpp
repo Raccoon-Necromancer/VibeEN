@@ -19,8 +19,8 @@ struct ExpressionError {
 };
 
 struct ExpressionLimits {
-    std::size_t memoryBytes = 4u * 1024u * 1024u;
-    std::size_t stackBytes = 128u * 1024u;
+    std::size_t memoryBytes = std::size_t{4} * 1024 * 1024;
+    std::size_t stackBytes = std::size_t{128} * 1024;
     int callMilliseconds = 20; // одно вычисление или компиляция
 };
 

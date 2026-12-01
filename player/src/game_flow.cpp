@@ -46,9 +46,11 @@ std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) cons
 }
 
 bool PlayerFlow::enterMap(const gameplay::MapScene::Start& start) {
+    auto reserved = std::move(m_deps.map.reservedCommonEvents);
     m_deps.map.reservedCommonEvents.clear();
     auto map = gameplay::MapScene::create(m_deps.map, start);
     if (!map) {
+        m_deps.map.reservedCommonEvents = std::move(reserved); // карта не загрузилась — игра идёт, как шла
         RCCFRG_LOG_ERROR("player", "Не удалось загрузить карту: %s", map.error.c_str());
         return false;
     }
@@ -62,7 +64,9 @@ bool PlayerFlow::enterMap(const gameplay::MapScene::Start& start) {
 }
 
 gameplay::MapScene* PlayerFlow::idleMap() const {
-    if (m_deps.scenes.depth() != 1 || m_deps.scenes.isTransitioning()) {
+    // Отложенная смена сцены (бой из случайной встречи — push в этом кадре) — карта уже не «свободна»:
+    // replaceNow при горячей перезагрузке молча отменил бы её.
+    if (m_deps.scenes.depth() != 1 || m_deps.scenes.isTransitioning() || m_deps.scenes.hasPending()) {
         return nullptr;
     }
     gameplay::MapScene* map = currentMap();
@@ -186,11 +190,15 @@ bool PlayerFlow::loadGame(int slot) {
     gameplay::Party restored(m_deps.state, m_deps.game.database);
     restored.restoreSkills();
     restored.restoreEquipmentKinds(snapshot.legacyEquipment); // сохранения до M5d — снаряжение одним видом
+    // Данные плагинов — как и состояние: загрузка не удалась (карту сохранения удалили) — прежние, иначе
+    // текущая игра шла бы дальше с хранилищем плагинов из другого сохранения.
+    const std::string previousPlugins = m_deps.scripts.saveData();
     m_deps.scripts.loadData(snapshot.pluginData);
     gameplay::MapScene::Start start{snapshot.mapId, snapshot.x, snapshot.y, snapshot.direction};
     start.restore = &snapshot;
     if (!enterMap(start)) {
         m_deps.state = previous;
+        m_deps.scripts.loadData(previousPlugins);
         return false;
     }
     RCCFRG_LOG_INFO("save", "Загружено: слот %d (карта \"%s\", время %s)", slot, snapshot.mapId.c_str(),

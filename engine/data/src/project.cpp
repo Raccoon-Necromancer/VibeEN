@@ -79,7 +79,8 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
                     fail(path, "ожидался ID плагина или объект { \"id\", \"enabled\", \"params\" }");
                 }
                 if (!validPluginId(plugin.id)) {
-                    fail(path, "ID плагина — латинские буквы, цифры, «-» и «_»");
+                    fail(path, plugin.id == "script" ? "ID «script» занят: так называется код команды script"
+                                                     : "ID плагина — латинские буквы, цифры, «-» и «_»");
                 }
                 if (std::any_of(project.plugins.begin(), project.plugins.end(),
                                 [&](const ProjectPlugin& other) { return other.id == plugin.id; })) {
