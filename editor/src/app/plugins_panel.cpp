@@ -294,6 +294,10 @@ void EditorApp::drawPluginsPanel() {
             }
             return {};
         }
+        // Список правили в этом кадре (флажок, перетаскивание) — проблемы покажет следующий кадр.
+        if (index >= list.size() || list[index].id != entries[index].id) {
+            return {};
+        }
         data::PluginListProblem problem = data::pluginListProblem(list, index, manifests, core::versionString());
         if (problem.kind == data::PluginProblem::NoManifest) {
             std::string error;
