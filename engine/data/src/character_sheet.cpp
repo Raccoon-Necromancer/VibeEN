@@ -46,10 +46,9 @@ ClipDef parseClip(const Json& object, const std::string& path, int maxFrame) {
         requireObject(*events, eventsPath);
         for (const auto& [key, value] : events->items()) {
             const std::string eventPath = child(eventsPath, key);
-            int index = -1;
-            const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), index);
-            if (error != std::errc{} || end != key.data() + key.size() || index < 0 ||
-                static_cast<std::size_t>(index) >= clip.frames.size()) {
+            const std::optional<int> number = numberKey(key);
+            const int index = number.value_or(-1);
+            if (index < 0 || static_cast<std::size_t>(index) >= clip.frames.size()) {
                 fail(eventPath,
                      "ключ должен быть позицией кадра в клипе (0…" + std::to_string(clip.frames.size() - 1) + ")");
             }

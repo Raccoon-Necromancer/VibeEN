@@ -75,6 +75,20 @@ TEST_CASE("Версии и диапазоны версий") {
     CHECK(range("").any());
     CHECK_FALSE(parseVersionRange(">=one", error));
     CHECK(contains(error, ">=one"));
+
+    // Одни нули (M7a): растёт последняя написанная часть, как в npm — ^0 и ~0 — до 1, ^0.0 — до 0.1.
+    CHECK(range("^0").contains({0, 1, 0}));
+    CHECK_FALSE(range("^0").contains({1, 0, 0}));
+    CHECK(range("~0").contains({0, 9, 9}));
+    CHECK_FALSE(range("~0").contains({1, 0, 0}));
+    CHECK(range("^0.0").contains({0, 0, 7}));
+    CHECK_FALSE(range("^0.0").contains({0, 1, 0}));
+    CHECK(range("^0.0.3").contains({0, 0, 3}));
+    CHECK_FALSE(range("^0.0.3").contains({0, 0, 4}));
+    // Части версии — до 999999: «следующая версия» не переполняет int.
+    CHECK(parseVersion("999999.0.1"));
+    CHECK_FALSE(parseVersion("2147483647"));
+    CHECK_FALSE(parseVersionRange("^1.2147483647", error));
 }
 
 TEST_CASE("Манифест плагина версии 2") {
@@ -163,6 +177,8 @@ TEST_CASE("Значения параметров и аргументов ком�
     CHECK(checkPluginValue(*p.param("chance"), 100).empty());
     CHECK_FALSE(checkPluginValue(*p.param("chance"), 101).empty());
     CHECK_FALSE(checkPluginValue(*p.param("chance"), 1.5).empty());
+    // Целое без знака больше LLONG_MAX — не «-1» после приведения, а число вне пределов (M7a).
+    CHECK_FALSE(checkPluginValue(*p.param("chance"), JsonDocument::parse("18446744073709551615")).empty());
     CHECK(checkPluginValue(*p.param("speed"), 2.5).empty());
     CHECK_FALSE(checkPluginValue(*p.param("speed"), 0.25).empty());
     CHECK(checkPluginValue(*p.param("stepsVariable"), 9999).empty());

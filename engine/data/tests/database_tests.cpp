@@ -583,6 +583,17 @@ TEST_CASE("Состояния, особенности, эффекты, навы�
     CHECK(pages[1].conditions.switchId == 2);
     CHECK(TroopPageConditions{}.empty());
 
+    // Команда battle в боевой странице (M7a): группы врагов при загрузке читаются последними, и
+    // ссылка на группу проверялась по ещё пустому списку — проект не открывался. В бою команда
+    // пропускается, поэтому её группа здесь не проверяется.
+    Database loading = db;
+    loading.troops.clear();
+    const auto withBattle = parseTroops(bytes(R"({ "format": "rccfrg.troops", "version": 1, "troops": [
+      { "id": 1, "members": [ { "enemy": 1 } ],
+        "pages": [ { "commands": [ { "cmd": "battle", "troop": 1 } ] } ] } ] })"),
+                                        "troops.json", &loading);
+    CHECK_MESSAGE(withBattle.ok(), withBattle.error);
+
     // Стихии и «Без сил» в system.json.
     const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
         "elements": [ { "id": "physical", "name": "str:element.physical" }, { "id": "nature" } ],

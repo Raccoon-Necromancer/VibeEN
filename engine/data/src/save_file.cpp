@@ -143,6 +143,9 @@ LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::st
     }
 
     SaveData data;
+    if (detail::cborDeeperThan(header, detail::kMaxJsonDepth)) {
+        return fail("заголовок повреждён");
+    }
     try {
         data.header = Json::from_cbor(header).dump();
     } catch (const Json::exception&) {
@@ -158,6 +161,9 @@ LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::st
     const std::size_t unpacked = ZSTD_decompress(body.data(), body.size(), packed.data(), packed.size());
     if (ZSTD_isError(unpacked) != 0 || unpacked != bodySize) {
         return fail("тело не распаковывается (zstd)");
+    }
+    if (detail::cborDeeperThan(body, detail::kMaxJsonDepth)) {
+        return fail("тело повреждено (CBOR)");
     }
     try {
         data.body = Json::from_cbor(body).dump();

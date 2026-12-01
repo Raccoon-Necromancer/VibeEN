@@ -357,6 +357,8 @@ EventGraphic parseGraphic(const Json& object, const std::string& path) {
 struct ParseContext {
     int loopDepth = 0;
     const Database* database = nullptr;
+    // false — группы врагов ещё не прочитаны (идёт разбор самих групп: команды их боевых страниц).
+    bool troopsKnown = true;
 };
 
 CommandList parseCommands(const Json& array, const std::string& path, ParseContext& context);
@@ -693,7 +695,7 @@ EventCommand parseBattle(const Json& object, const std::string& path, ParseConte
     BattleCommand command;
     const std::string troopPath = child(path, "troop");
     command.troop = asIntInRange(field(object, "troop", path), troopPath, 1, 9999);
-    if (context.database != nullptr && context.database->troop(command.troop) == nullptr) {
+    if (context.database != nullptr && context.troopsKnown && context.database->troop(command.troop) == nullptr) {
         fail(troopPath, "группы врагов " + std::to_string(command.troop) + " нет в data/database/troops.json");
     }
     command.canEscape = boolField(object, "canEscape", path, true);
@@ -926,9 +928,11 @@ Condition parseCondition(const Json& object, const std::string& path, const Data
     return condition;
 }
 
-CommandList parseCommandList(const Json& array, const std::string& path, const Database* database) {
+CommandList parseCommandList(const Json& array, const std::string& path, const Database* database,
+                             bool troopsKnown) {
     ParseContext context;
     context.database = database;
+    context.troopsKnown = troopsKnown;
     return parseCommands(array, path, context);
 }
 

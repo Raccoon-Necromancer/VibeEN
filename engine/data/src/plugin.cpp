@@ -225,6 +225,12 @@ std::string pluginLabel(const PluginDef* plugin, const std::string& id) {
 
 // --- версии -----------------------------------------------------------------------------------
 
+namespace {
+
+constexpr int kMaxVersionPart = 999999;
+
+} // namespace
+
 std::optional<Version> parseVersion(std::string_view text) {
     Version version;
     int* parts[] = {&version.major, &version.minor, &version.patch};
@@ -239,7 +245,8 @@ std::optional<Version> parseVersion(std::string_view text) {
             return std::nullopt;
         }
         const auto [next, error] = std::from_chars(at, end, *parts[part]);
-        if (error != std::errc{} || next == at || *parts[part] < 0) {
+        // Части — до kMaxVersionPart: «следующая версия» (^, ~) прибавляет 1 и не должна переполнить int.
+        if (error != std::errc{} || next == at || *parts[part] < 0 || *parts[part] > kMaxVersionPart) {
             return std::nullopt;
         }
         ++part;
@@ -294,8 +301,9 @@ std::optional<VersionRange> parseVersionRange(std::string_view text, std::string
             return std::nullopt;
         }
         term.version = *version;
+        term.parts = 1 + static_cast<int>(std::count(token.begin(), token.end(), '.'));
         // ~1 — те же старшие цифры, сколько их написано: ~1 → 1.x, ~1.2 → 1.2.x.
-        if (term.op == VersionRange::Op::Tilde && token.find('.') == std::string_view::npos) {
+        if (term.op == VersionRange::Op::Tilde && term.parts == 1) {
             term.op = VersionRange::Op::Caret;
         }
         range.terms.push_back(term);
@@ -324,10 +332,12 @@ bool VersionRange::contains(const Version& version) const {
             ok = version <= v;
             break;
         case Op::Caret: {
-            // Та же первая ненулевая цифра, не ниже: ^1.2 — от 1.2.0 до 2; ^0.1 — от 0.1.0 до 0.2.
-            Version upper = v.major > 0   ? Version{v.major + 1, 0, 0}
-                            : v.minor > 0 ? Version{0, v.minor + 1, 0}
-                                          : Version{0, 0, v.patch + 1};
+            // Та же первая ненулевая цифра, не ниже (как в npm): ^1.2 — от 1.2.0 до 2; ^0.1 — от 0.1.0
+            // до 0.2; ^0.0.3 — до 0.0.4. Написаны одни нули — растёт последняя написанная часть: ^0 — до 1,
+            // ^0.0 — до 0.1.
+            const Version upper = v.major > 0 || term.parts == 1   ? Version{v.major + 1, 0, 0}
+                                  : v.minor > 0 || term.parts == 2 ? Version{0, v.minor + 1, 0}
+                                                                   : Version{0, 0, v.patch + 1};
             ok = version >= v && version < upper;
             break;
         }
@@ -597,12 +607,13 @@ std::string checkPluginValue(const PluginField& field, const JsonDocument& value
         if (!value.is_number_integer()) {
             return "ожидалось целое число" + rangeText(field);
         }
-        const auto number = value.get<long long>();
+        // Как double: целое без знака больше LLONG_MAX get<long long>() превратил бы в отрицательное.
+        const double number = value.get<double>();
         const double min = field.min.value_or(std::numeric_limits<int>::min());
         const double max = field.max.value_or(std::numeric_limits<int>::max());
-        if (static_cast<double>(number) < min || static_cast<double>(number) > max) {
+        if (number < min || number > max) {
             return "ожидалось целое" + (rangeText(field).empty() ? std::string(" в пределах int") : rangeText(field)) +
-                   ", а не " + std::to_string(number);
+                   ", а не " + value.dump();
         }
         return {};
     }

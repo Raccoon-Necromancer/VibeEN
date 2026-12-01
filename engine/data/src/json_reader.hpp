@@ -9,9 +9,12 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // GCC 13+ ложно предупреждает о «висячей ссылке», когда функция, возвращающая ссылку на часть
 // документа, получает временную строку пути. Ссылки здесь всегда указывают внутрь документа.
@@ -32,6 +35,42 @@ struct DataError {
 // Путь к полю для сообщений: "layers[2].tiles".
 [[nodiscard]] std::string child(const std::string& path, std::string_view key);
 [[nodiscard]] std::string element(const std::string& path, std::size_t index);
+
+// Предел вложенности документов JSON и CBOR. Самые глубокие файлы демо — карты (события →
+// страницы → команды с ветвями) — 12 уровней; предел — с большим запасом. Дальше разборщики команд,
+// запись документов и dump() рекурсивны: повреждённый или нарочно собранный документ в тысячи
+// уровней переполнил бы стек.
+inline constexpr std::size_t kMaxJsonDepth = 256;
+
+// true — вложенность документа больше limit (обход без рекурсии).
+template <class Document>
+[[nodiscard]] bool deeperThan(const Document& document, std::size_t limit) {
+    std::vector<std::pair<const Document*, std::size_t>> pending{{&document, 1}};
+    while (!pending.empty()) {
+        const auto [value, depth] = pending.back();
+        pending.pop_back();
+        if (!value->is_structured()) {
+            continue;
+        }
+        if (depth > limit) {
+            return true;
+        }
+        for (const Document& item : *value) {
+            if (item.is_structured()) {
+                pending.emplace_back(&item, depth + 1);
+            }
+        }
+    }
+    return false;
+}
+
+// То же для CBOR — до from_cbor: разбор CBOR в nlohmann рекурсивный, глубокий файл уронил бы его сам.
+// Повреждённый CBOR — тоже true.
+[[nodiscard]] bool cborDeeperThan(std::span<const std::uint8_t> bytes, std::size_t limit);
+
+// Ключ объекта — номер без нулей впереди и знака: "12", "0". nullopt — не номер или "012", "+1", "-0":
+// иначе "1" и "01" стали бы одним номером, и одно из значений молча пропало бы.
+[[nodiscard]] std::optional<int> numberKey(std::string_view key);
 
 // Разобрать документ, проверить, что это объект с "format" == format и "version" от 1 до maxVersion.
 [[nodiscard]] Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format,

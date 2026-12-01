@@ -76,6 +76,7 @@ struct VersionRange {
     struct Term {
         Op op = Op::Ge;
         Version version;
+        int parts = 3; // сколько частей версии написано: "^1" — 1, "^1.2" — 2 (от этого зависит «^» и «~»)
     };
     std::vector<Term> terms;
     std::string text; // как в файле

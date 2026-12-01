@@ -1,5 +1,7 @@
 #include "json_reader.hpp"
 
+#include <charconv>
+
 #include <limits>
 
 namespace rccfrg::data::detail {
@@ -25,6 +27,53 @@ std::string element(const std::string& path, std::size_t index) {
     return path + "[" + std::to_string(index) + "]";
 }
 
+namespace {
+
+// SAX-обработчик, который только считает вложенность и останавливает разбор на пределе.
+struct DepthLimit {
+    std::size_t limit = 0;
+    std::size_t depth = 0;
+
+    bool enter() { return ++depth <= limit; }
+    bool leave() {
+        --depth;
+        return true;
+    }
+    bool null() { return true; }
+    bool boolean(bool) { return true; }
+    bool number_integer(Json::number_integer_t) { return true; }
+    bool number_unsigned(Json::number_unsigned_t) { return true; }
+    bool number_float(Json::number_float_t, const Json::string_t&) { return true; }
+    bool string(Json::string_t&) { return true; }
+    bool binary(Json::binary_t&) { return true; }
+    bool start_object(std::size_t) { return enter(); }
+    bool key(Json::string_t&) { return true; }
+    bool end_object() { return leave(); }
+    bool start_array(std::size_t) { return enter(); }
+    bool end_array() { return leave(); }
+    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) { return false; }
+};
+
+} // namespace
+
+bool cborDeeperThan(std::span<const std::uint8_t> bytes, std::size_t limit) {
+    DepthLimit handler{limit};
+    try {
+        return !Json::sax_parse(bytes.begin(), bytes.end(), &handler, Json::input_format_t::cbor);
+    } catch (const Json::exception&) {
+        return true;
+    }
+}
+
+std::optional<int> numberKey(std::string_view key) {
+    int value = 0;
+    const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), value);
+    if (error != std::errc{} || end != key.data() + key.size() || std::to_string(value) != key) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format, int maxVersion) {
     Json document = Json::parse(bytes.begin(), bytes.end(), nullptr, /*allow_exceptions=*/false,
                                 /*ignore_comments=*/false);
@@ -35,8 +84,16 @@ Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format,
             (void)ignored;
         } catch (const Json::parse_error& error) {
             fail({}, std::string("не удалось разобрать JSON (байт ") + std::to_string(error.byte) + ")");
+        } catch (const Json::out_of_range&) {
+            // Число вне диапазона double (1e999, целое из сотен цифр) — out_of_range, а не parse_error.
+            fail({}, "не удалось разобрать JSON: число вне допустимого диапазона");
+        } catch (const Json::exception&) {
+            // Прочие ошибки nlohmann не должны уронить загрузку: файл просто не разобран.
         }
         fail({}, "не удалось разобрать JSON");
+    }
+    if (deeperThan(document, kMaxJsonDepth)) {
+        fail({}, "вложенность JSON больше " + std::to_string(kMaxJsonDepth) + " уровней");
     }
     if (!document.is_object()) {
         fail({}, "ожидался объект JSON");

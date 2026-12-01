@@ -1,0 +1,130 @@
+// Повреждённые и необычные данные (M7a): ошибка с местом, а не падение, зависание или тихая потеря.
+
+#include <rccfrg/data/database.hpp>
+#include <rccfrg/data/json_writer.hpp>
+#include <rccfrg/data/map.hpp>
+#include <rccfrg/data/save_file.hpp>
+#include <rccfrg/data/tileset.hpp>
+
+#include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace rccfrg::data;
+
+namespace {
+
+std::span<const std::uint8_t> bytes(std::string_view text) {
+    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+bool contains(const std::string& text, std::string_view part) {
+    return text.find(part) != std::string::npos;
+}
+
+std::string nested(std::string_view open, std::string_view close, int depth) {
+    std::string text;
+    for (int i = 0; i < depth; ++i) {
+        text += open;
+    }
+    for (int i = 0; i < depth; ++i) {
+        text += close;
+    }
+    return text;
+}
+
+} // namespace
+
+TEST_CASE("Число вне диапазона double — ошибка разбора, а не падение") {
+    // nlohmann бросает на 1e999 out_of_range, а не parse_error — раньше его никто не ловил.
+    const auto system = parseSystem(bytes(R"({"format": "rccfrg.system", "version": 1, "party": [1], "gold": 1e999})"),
+                                    "system.json");
+    REQUIRE_FALSE(system.ok());
+    CHECK(contains(system.error, "число вне допустимого диапазона"));
+    const auto names = parseNames(bytes(R"({"format": "rccfrg.names", "version": 1, "x": 1)" + std::string(400, '9') +
+                                        "}"),
+                                  "names.json");
+    CHECK_FALSE(names.ok());
+}
+
+TEST_CASE("Слишком глубокая вложенность JSON и CBOR — ошибка, а не переполнение стека") {
+    // Команды событий, запись документов и dump() рекурсивны: документ в тысячи уровней отсекается сразу.
+    const std::string deepCommands = R"({"format": "rccfrg.common-event", "version": 1, "id": 1, "name": "x",
+        "commands": [)" + nested(R"({"cmd": "loop", "commands": [)", "]}", 5000) + "]}";
+    const auto common = parseCommonEvent(bytes(deepCommands), "1.json");
+    REQUIRE_FALSE(common.ok());
+    CHECK(contains(common.error, "вложенность JSON больше"));
+
+    std::string error;
+    CHECK_FALSE(parseJsonDocument(bytes(nested("[", "]", 5000)), error));
+    CHECK(contains(error, "вложенность JSON больше"));
+    CHECK(parseJsonDocument(bytes(nested("[", "]", 100)), error));
+
+    // Сохранение с телом из вложенных массивов: CBOR проверяется до from_cbor (он тоже рекурсивный).
+    const std::vector<std::uint8_t> file = encodeSaveFile(R"({"version": 2})", nested("[", "]", 5000));
+    REQUIRE_FALSE(file.empty());
+    const auto save = decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE_FALSE(save.ok());
+    CHECK(contains(save.error, "тело повреждено"));
+    CHECK(decodeSaveFile(encodeSaveFile(R"({"version": 2})", nested("[", "]", 100)), "slot01.rccsave").ok());
+}
+
+TEST_CASE("Ключи-номера пишутся без нулей впереди: «1» и «01» не сливаются молча") {
+    const auto names = parseNames(bytes(R"({"format": "rccfrg.names", "version": 1,
+        "variables": {"1": "apples", "01": "pears"}})"),
+                                  "names.json");
+    REQUIRE_FALSE(names.ok());
+    CHECK(contains(names.error, "«variables.01»"));
+    const auto tilesets = parseTilesets(bytes(R"({"format": "rccfrg.tilesets", "version": 1, "tilesets": [
+        {"id": "field", "image": "assets/tilesets/field.png", "tileSize": 48, "columns": 8, "rows": 8,
+         "tiles": {"12": {"passage": "blocked"}, "012": {"passage": "above"}}}]})"),
+                                        "tilesets.json");
+    REQUIRE_FALSE(tilesets.ok());
+    CHECK(contains(tilesets.error, "без нулей впереди"));
+}
+
+TEST_CASE("Дерево карт без циклов: карта не может быть сама себе родителем") {
+    const auto self = parseMapIndex(bytes(R"({"format": "rccfrg.map-index", "version": 1, "maps": [
+        {"id": "a", "file": "a.json", "parent": "a"}]})"),
+                                    "index.json");
+    REQUIRE_FALSE(self.ok());
+    CHECK(contains(self.error, "цикл родителей"));
+    const auto loop = parseMapIndex(bytes(R"({"format": "rccfrg.map-index", "version": 1, "maps": [
+        {"id": "root", "file": "root.json"}, {"id": "a", "file": "a.json", "parent": "b"},
+        {"id": "b", "file": "b.json", "parent": "a"}]})"),
+                                    "index.json");
+    CHECK_FALSE(loop.ok());
+    const auto tree = parseMapIndex(bytes(R"({"format": "rccfrg.map-index", "version": 1, "maps": [
+        {"id": "root", "file": "root.json"}, {"id": "a", "file": "a.json", "parent": "root"},
+        {"id": "b", "file": "b.json", "parent": "a"}]})"),
+                                    "index.json");
+    CHECK_MESSAGE(tree.ok(), tree.error);
+}
+
+TEST_CASE("Кривая опыта не убывает: отрицательный рост — только пока шаг не меньше 1") {
+    const auto classes = [](std::string_view exp) {
+        return parseClasses(bytes(std::string(R"({"format": "rccfrg.classes", "version": 1, "classes": [
+            {"id": 1, "name": "Енот", "exp": )") +
+                                  std::string(exp) + R"(, "params": {"maxHp": {"base": 100}, "maxMp": {"base": 10},
+            "attack": {"base": 10}, "defense": {"base": 10}, "magicAttack": {"base": 10},
+            "magicDefense": {"base": 10}, "agility": {"base": 10}, "luck": {"base": 10}}}]})"),
+                            "classes.json");
+    };
+    // 100 − 50·(k − 1): опыт до 6-го уровня уже меньше, чем до 5-го, — партия теряла бы уровни.
+    const auto falling = classes(R"({"base": 100, "growth": -50})");
+    REQUIRE_FALSE(falling.ok());
+    CHECK(contains(falling.error, "«classes[0].exp.growth»"));
+    CHECK_FALSE(classes(R"({"base": 30, "growth": -1})").ok());
+    // 200 − 2·97 = 6 ≥ 1: опыт растёт до 99-го уровня, пусть всё медленнее.
+    const auto slower = classes(R"({"base": 200, "growth": -2})");
+    REQUIRE_MESSAGE(slower.ok(), slower.error);
+    const ClassDef& def = slower.value->front();
+    for (int level = 2; level <= kMaxLevel; ++level) {
+        CHECK(def.expForLevel(level) > def.expForLevel(level - 1));
+    }
+}

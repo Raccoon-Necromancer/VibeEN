@@ -238,6 +238,18 @@ LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::str
                 fail(child(element("maps", i), "parent"), "карты \"" + parent + "\" нет в списке");
             }
         }
+        // Цепочка родителей каждой карты доходит до корня: карта в цикле (сама себе родитель или
+        // «a → b → a») не попала бы в дерево карт редактора — его обход начинается с корней.
+        for (std::size_t i = 0; i < index.maps.size(); ++i) {
+            const MapIndexEntry* entry = &index.maps[i];
+            for (std::size_t steps = 0; !entry->parent.empty(); ++steps) {
+                if (steps >= index.maps.size()) {
+                    fail(child(element("maps", i), "parent"),
+                         "карта \"" + index.maps[i].id + "\" вложена сама в себя (цикл родителей)");
+                }
+                entry = index.find(entry->parent);
+            }
+        }
         return index;
     });
 }

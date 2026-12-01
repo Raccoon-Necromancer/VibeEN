@@ -1,5 +1,7 @@
 #include <rccfrg/data/json_writer.hpp>
 
+#include "json_reader.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -311,7 +313,12 @@ std::string writeMapDocument(const JsonDocument& document) {
 
 std::optional<JsonDocument> parseJsonDocument(std::span<const std::uint8_t> bytes, std::string& error) {
     try {
-        return JsonDocument::parse(bytes.begin(), bytes.end());
+        JsonDocument document = JsonDocument::parse(bytes.begin(), bytes.end());
+        if (detail::deeperThan(document, detail::kMaxJsonDepth)) {
+            error = "вложенность JSON больше " + std::to_string(detail::kMaxJsonDepth) + " уровней";
+            return std::nullopt;
+        }
+        return document;
     } catch (const nlohmann::json::exception& e) {
         error = e.what();
         return std::nullopt;

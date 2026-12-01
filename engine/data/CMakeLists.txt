@@ -25,6 +25,7 @@ rccfrg_add_module(data
         tests/autotile_tests.cpp
         tests/data_tests.cpp
         tests/database_tests.cpp
+        tests/hostile_input_tests.cpp
         tests/json_writer_tests.cpp
         tests/plugin_tests.cpp
         tests/save_file_tests.cpp)

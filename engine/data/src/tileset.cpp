@@ -102,11 +102,11 @@ TilesetDef parseTileset(const Json& object, const std::string& path) {
         requireObject(*tiles, tilesPath);
         for (const auto& [key, value] : tiles->items()) {
             const std::string tilePath = child(tilesPath, key);
-            int index = -1;
-            const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), index);
-            if (error != std::errc{} || end != key.data() + key.size() || index < 0) {
-                fail(tilePath, "ключ должен быть номером тайла");
+            const std::optional<int> number = numberKey(key);
+            if (!number || *number < 0) {
+                fail(tilePath, "ключ должен быть номером тайла без нулей впереди");
             }
+            const int index = *number;
             if (index >= tileset.tileCount()) {
                 fail(tilePath,
                      "номер тайла больше, чем тайлов в тайлсете (" + std::to_string(tileset.tileCount()) + ")");

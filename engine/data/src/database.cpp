@@ -265,6 +265,14 @@ ClassDef parseClass(const Json& object, const std::string& path) {
     if (def.exp.base < 1) {
         fail(child(child(path, "exp"), "base"), "опыта до 2-го уровня нужно хотя бы 1");
     }
+    // Опыт до следующего уровня — base + growth × (k − 1); при отрицательном росте он убывает, и на
+    // каком-то уровне шаг стал бы меньше 1: суммарный опыт перестал бы расти, а партия — терять
+    // уровни при получении опыта. Проверяется последний шаг — до kMaxLevel.
+    if (def.exp.growth < 0.0 && def.exp.base + def.exp.growth * (kMaxLevel - 2) < 1.0) {
+        fail(child(child(path, "exp"), "growth"), "при таком росте опыт до " + std::to_string(kMaxLevel) +
+                                                      "-го уровня перестаёт расти: шаг base + growth × " +
+                                                      std::to_string(kMaxLevel - 2) + " должен быть не меньше 1");
+    }
     const std::string paramsPath = child(path, "params");
     const Json& params = requireObject(field(object, "params", path), paramsPath);
     for (const auto& [key, value] : params.items()) {
@@ -697,7 +705,7 @@ TroopPage parseTroopPage(const Json& object, const std::string& path, const Data
         {"battle", TroopSpan::Battle}, {"turn", TroopSpan::Turn}, {"moment", TroopSpan::Moment}};
     page.span = enumField(object, "span", path, kSpans, TroopSpan::Battle);
     if (const Json* commands = optionalField(object, "commands")) {
-        page.commands = parseCommandList(*commands, child(path, "commands"), database);
+        page.commands = parseCommandList(*commands, child(path, "commands"), database, /*troopsKnown=*/false);
     }
     return page;
 }
@@ -851,11 +859,11 @@ std::map<int, std::string> parseNameMap(const Json& document, std::string_view k
     requireObject(*object, path);
     for (const auto& [idText, value] : object->items()) {
         const std::string entryPath = child(path, idText);
-        int id = 0;
-        const auto [end, error] = std::from_chars(idText.data(), idText.data() + idText.size(), id);
-        if (error != std::errc{} || end != idText.data() + idText.size() || id < 1 || id > kMaxRecordId) {
-            fail(entryPath, "ключ — номер от 1 до " + std::to_string(kMaxRecordId));
+        const std::optional<int> number = numberKey(idText);
+        if (!number || *number < 1 || *number > kMaxRecordId) {
+            fail(entryPath, "ключ — номер от 1 до " + std::to_string(kMaxRecordId) + " без нулей впереди");
         }
+        const int id = *number;
         std::string name = asNonEmptyString(value, entryPath);
         if (!validName(name)) {
             fail(entryPath, "имя — латинские буквы, цифры и «_», не с цифры");
