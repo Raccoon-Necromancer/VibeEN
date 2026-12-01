@@ -61,6 +61,7 @@ struct EditorOptions {
     int event = 0;           // открыть событие текущей карты в панели «Событие»
     std::string database;    // открыть раздел БД "items" или запись "items:3" в панели «База данных»
     std::string asset;       // открыть файл в панели «Ресурсы» (путь от корня проекта)
+    std::string profileLog;  // показать в панели «Профайлер» сводки из записанного лога плейтеста
     std::string plugins;     // открыть панель «Плагины» ("*") и выбрать плагин (ID)
     bool buildGame = false;  // открыть окно «Собрать игру…» (снимки проверок)
     bool check = false;      // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -365,6 +366,11 @@ private:
     void drawSheetFrame(const std::string& sheet, data::Direction direction, float side);
     bool sheetCombo(const char* label, std::string& sheet, bool allowNone);
     bool iconPicker(const char* label, int& icon);
+
+    // --- панель «Профайлер» и горячая перезагрузка плейтеста (profiler_panel.cpp, план M6e)
+    void drawProfilerPanel();
+    // «Игра → Обновить запущенную игру» (F6): сохранить изменённое и отправить плееру команду перезагрузки.
+    void reloadPlaytest();
 
     // --- панель «Ресурсы» и метаданные листов персонажей (assets_panel.cpp, план M6e)
     void drawAssetsPanel();
@@ -782,6 +788,9 @@ private:
         std::string path;
     } m_assetResult;
     std::unique_ptr<audio::AudioSystem> m_audio; // поднимается по первому «▶»
+    // Панель «Профайлер» (M6e).
+    bool m_showProfiler = true;
+    int m_focusProfiler = 0;
     // Панель «Ресурсы» (M6e).
     bool m_showAssets = true;
     int m_focusAssets = 0;

@@ -1,7 +1,11 @@
 #pragma once
 
 // Плейтест (решение 6 плана M5): редактор сохраняет проект и запускает плеер отдельным процессом —
-// падение игры не роняет редактор. Вывод плеера построчно идёт в консоль редактора.
+// падение игры не роняет редактор. Вывод плеера построчно идёт в консоль редактора, сводки профайлера
+// ("##profile", раз в секунду) — в историю для панели «Профайлер» (решение 1 плана M6e). Через ввод
+// процесса редактор шлёт команду горячей перезагрузки (решение 4 плана M6e).
+
+#include <rccfrg/editor/profile_log.hpp>
 
 #include <optional>
 #include <string>
@@ -39,12 +43,25 @@ public:
     // Каждый кадр: прочитать вывод, заметить завершение.
     void poll();
 
+    // Горячая перезагрузка: команда "reload" с сохранёнными файлами (пусто — данные целиком). false — игра
+    // не идёт или ввод процесса закрыт.
+    bool sendReload(const std::vector<std::string>& files);
+
+    // Сводки профайлера запущенной (или последней) игры; пауза — новые не добавляются.
+    [[nodiscard]] ProfileHistory& profile() noexcept { return m_profile; }
+    void setProfilePaused(bool paused) noexcept { m_profilePaused = paused; }
+    [[nodiscard]] bool profilePaused() const noexcept { return m_profilePaused; }
+    // Строка вывода плеера: сводка профайлера — в историю, остальное — в консоль.
+    void addLine(const std::string& line);
+
 private:
     void readOutput();
 
     Console& m_console;
     SDL_Process* m_process = nullptr;
     std::string m_pending; // начало строки без перевода строки
+    ProfileHistory m_profile;
+    bool m_profilePaused = false;
 };
 
 } // namespace rccfrg::editor

@@ -1,5 +1,6 @@
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/map_documents.hpp>
+#include <rccfrg/editor/profile_log.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 
@@ -215,4 +216,45 @@ TEST_CASE("проект: правка, отмена и повтор, сохра�
     // Строки: имя "str:" правится в таблице, обычный текст — прямо в данных.
     CHECK(project.setText("Карта 1", "Луг") == "Луг");
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Профайлер плейтеста: строка ##profile разбирается, история — 30 с, медленное сложено") {
+    core::ProfileSummary summary;
+    summary.time = 7.0;
+    summary.frames = 59;
+    summary.avgFrameMs = 16.9;
+    summary.maxFrameMs = 33.5;
+    summary.phaseMs[static_cast<std::size_t>(core::ProfilePhase::Events)] = 1.25;
+    summary.otherMs = 0.5;
+    summary.counters = {.drawCalls = 40, .vertices = 9000, .textures = 12, .textureBytes = 4096, .bufferBytes = 8192,
+                        .gpuMs = 2.5, .entities = 15};
+    summary.slow.push_back({{core::ProfileSource::Kind::MapEvent, "meadow", 5, 1, {}, {}}, 3.5, 3.5, 1});
+    summary.slow.push_back({{core::ProfileSource::Kind::Plugin, {}, 0, -1, "chatter", "событие frame"}, 0.75, 0.125, 59});
+    const std::string line = "INFO: [player] ##profile " + core::profileSummaryJson(summary);
+    REQUIRE(isProfileLine(line));
+    CHECK_FALSE(isProfileLine("INFO: [player] Перезагрузка: 1 файл"));
+    const std::optional<core::ProfileSummary> parsed = parseProfileLine(line);
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->frames == 59);
+    CHECK(parsed->avgFrameMs == doctest::Approx(16.9));
+    CHECK(parsed->phaseMs[static_cast<std::size_t>(core::ProfilePhase::Events)] == doctest::Approx(1.25));
+    CHECK(parsed->counters.vertices == 9000);
+    CHECK(parsed->counters.gpuMs == doctest::Approx(2.5));
+    REQUIRE(parsed->slow.size() == 2);
+    CHECK(parsed->slow[0].source == summary.slow[0].source);
+    CHECK(parsed->slow[1].source == summary.slow[1].source);
+    CHECK(parsed->slow[1].calls == 59);
+    CHECK_FALSE(parseProfileLine("##profile {не JSON").has_value());
+
+    ProfileHistory history;
+    for (int i = 0; i < 40; ++i) {
+        history.add(*parsed);
+    }
+    CHECK(history.seconds().size() == ProfileHistory::kSeconds);
+    const std::vector<core::ProfileSlow> slow = history.slowest();
+    REQUIRE(slow.size() == 2);
+    CHECK(slow[0].source.map == "meadow");
+    CHECK(slow[0].totalMs == doctest::Approx(3.5 * 30));
+    CHECK(slow[0].calls == 30);
+    CHECK(slow[1].maxMs == doctest::Approx(0.125));
 }

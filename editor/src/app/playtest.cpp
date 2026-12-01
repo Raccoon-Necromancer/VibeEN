@@ -33,7 +33,8 @@ bool Playtest::start(const PlaytestStart& start) {
         m_console.add(ConsoleLevel::Error, trf("playtest.noPlayer", player));
         return false;
     }
-    std::vector<std::string> args{player, "--project", start.projectFile};
+    // Сводки профайлера и команды редактора через ввод процесса (решения 1 и 4 плана M6e).
+    std::vector<std::string> args{player, "--project", start.projectFile, "--profile", "--stdin-commands"};
     if (!start.mapId.empty()) {
         args.insert(args.end(), {"--start-map", start.mapId});
     }
@@ -51,7 +52,7 @@ bool Playtest::start(const PlaytestStart& start) {
 
     const SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
     m_process = SDL_CreateProcessWithProperties(props);
@@ -61,6 +62,40 @@ bool Playtest::start(const PlaytestStart& start) {
         return false;
     }
     m_console.add(ConsoleLevel::Info, trf("playtest.started", commandLine));
+    m_profile.clear();
+    return true;
+}
+
+void Playtest::addLine(const std::string& line) {
+    if (isProfileLine(line)) {
+        if (!m_profilePaused) {
+            if (std::optional<core::ProfileSummary> summary = parseProfileLine(line)) {
+                m_profile.add(std::move(*summary));
+            }
+        }
+        return;
+    }
+    m_console.addPlayerLine(line);
+}
+
+bool Playtest::sendReload(const std::vector<std::string>& files) {
+    if (m_process == nullptr) {
+        return false;
+    }
+    SDL_IOStream* input = SDL_GetProcessInput(m_process);
+    if (input == nullptr) {
+        return false;
+    }
+    std::string line = "reload";
+    for (const std::string& file : files) {
+        line += "\t" + file;
+    }
+    line += "\n";
+    if (SDL_WriteIO(input, line.data(), line.size()) != line.size() || !SDL_FlushIO(input)) {
+        m_console.add(ConsoleLevel::Warning, trf("playtest.reloadFailed", SDL_GetError()));
+        return false;
+    }
+    m_console.add(ConsoleLevel::Info, trf("playtest.reloadSent", std::to_string(files.size())));
     return true;
 }
 
@@ -83,7 +118,7 @@ void Playtest::readOutput() {
             line.pop_back();
         }
         m_pending.erase(0, newline + 1);
-        m_console.addPlayerLine(line);
+        addLine(line);
     }
 }
 
@@ -96,7 +131,7 @@ void Playtest::poll() {
     if (SDL_WaitProcess(m_process, false, &exitCode)) {
         readOutput();
         if (!m_pending.empty()) {
-            m_console.addPlayerLine(m_pending);
+            addLine(m_pending);
             m_pending.clear();
         }
         m_console.add(exitCode == 0 ? ConsoleLevel::Info : ConsoleLevel::Error,

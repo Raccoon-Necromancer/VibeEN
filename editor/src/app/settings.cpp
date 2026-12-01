@@ -41,6 +41,9 @@ EditorSettings loadSettings(const std::string& dir) {
     if (const auto it = document->find("pluginAuthor"); it != document->end() && it->is_string()) {
         settings.pluginAuthor = it->get<std::string>();
     }
+    if (const auto it = document->find("autoReload"); it != document->end() && it->is_boolean()) {
+        settings.autoReload = it->get<bool>();
+    }
     const auto text = [](const data::JsonDocument& object, const char* key) {
         const auto it = object.find(key);
         return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
@@ -86,6 +89,9 @@ bool saveSettings(const std::string& dir, const EditorSettings& settings) {
     document["recentProjects"] = settings.recentProjects;
     if (!settings.pluginAuthor.empty()) {
         document["pluginAuthor"] = settings.pluginAuthor;
+    }
+    if (!settings.autoReload) {
+        document["autoReload"] = false;
     }
     if (!settings.jdk.empty()) {
         document["jdk"] = settings.jdk;

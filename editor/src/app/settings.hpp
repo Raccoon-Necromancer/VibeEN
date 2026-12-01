@@ -18,6 +18,7 @@ struct EditorSettings {
     std::vector<std::string> recentProjects; // свежие — первыми
     int layoutVersion = 0;
     std::string pluginAuthor; // автор нового плагина — последний введённый («Новый плагин…», M6c)
+    bool autoReload = true;   // после сохранения — обновить запущенный плейтест (решение 4 плана M6e)
 
     // Сборка игры (решение 6 плана M6d): что относится к компьютеру, а не к игре — у каждого проекта.
     struct BuildPrefs {

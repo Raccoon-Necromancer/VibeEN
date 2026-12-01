@@ -20,6 +20,7 @@ rccfrg_add_module(editor_core
         src/core/map_documents.cpp
         src/core/migrations.cpp
         src/core/plugin_documents.cpp
+        src/core/profile_log.cpp
         src/core/project.cpp
         src/core/references.cpp
         src/core/tile_ops.cpp
@@ -127,6 +128,7 @@ add_executable(rccfrg_editor
     src/app/panels.cpp
     src/app/playtest.cpp
     src/app/plugins_panel.cpp
+    src/app/profiler_panel.cpp
     src/app/settings.cpp
     src/app/sheet_form.cpp
     src/app/strings_panel.cpp

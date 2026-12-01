@@ -9,6 +9,7 @@
 //   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets…) и запись ID
 //   --plugins [ID]      открыть панель «Плагины» (и выбрать плагин ID)
 //   --asset PATH        открыть файл в панели «Ресурсы» (путь от корня проекта; лист персонажа — с формой метаданных)
+//   --profile-log PATH  панель «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
 //   --build-game        открыть окно «Собрать игру…» (снимки проверок; сборку не начинает)
 //   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
 //                       ошибок нет, 1 — есть (окно не создаётся)
@@ -83,6 +84,8 @@ int main(int argc, char** argv) {
             options.buildGame = true;
         } else if (arg == "--asset" && hasValue) {
             options.asset = argv[++i];
+        } else if (arg == "--profile-log" && hasValue) {
+            options.profileLog = argv[++i];
         } else if (arg == "--check") {
             options.check = true;
         } else if (arg == "--migrate") {

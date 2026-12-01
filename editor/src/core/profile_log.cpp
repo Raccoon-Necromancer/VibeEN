@@ -1,0 +1,121 @@
+#include <rccfrg/editor/profile_log.hpp>
+
+#include <rccfrg/data/json_writer.hpp>
+
+#include <algorithm>
+#include <map>
+
+namespace rccfrg::editor {
+
+namespace {
+
+using data::JsonDocument;
+
+double number(const JsonDocument& object, const char* key, double fallback = 0.0) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_number() ? it->get<double>() : fallback;
+}
+
+std::string text(const JsonDocument& object, const char* key) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+template <typename T>
+T integer(const JsonDocument& object, const char* key) {
+    const double value = number(object, key);
+    return value > 0.0 ? static_cast<T>(value) : T{};
+}
+
+} // namespace
+
+bool isProfileLine(std::string_view line) noexcept {
+    return line.find(kProfileMarker) != std::string_view::npos;
+}
+
+std::optional<core::ProfileSummary> parseProfileLine(std::string_view line) {
+    const std::size_t at = line.find(kProfileMarker);
+    if (at == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::string_view json = line.substr(at + kProfileMarker.size());
+    const JsonDocument document = JsonDocument::parse(json, nullptr, false);
+    if (!document.is_object()) {
+        return std::nullopt;
+    }
+    core::ProfileSummary summary;
+    summary.time = number(document, "t");
+    summary.frames = integer<int>(document, "frames");
+    if (const auto frame = document.find("frame"); frame != document.end() && frame->is_object()) {
+        summary.avgFrameMs = number(*frame, "avg");
+        summary.maxFrameMs = number(*frame, "max");
+    }
+    if (const auto phases = document.find("phases"); phases != document.end() && phases->is_object()) {
+        for (std::size_t i = 0; i < core::kProfilePhaseCount; ++i) {
+            const std::string key(core::profilePhaseKey(static_cast<core::ProfilePhase>(i)));
+            summary.phaseMs[i] = number(*phases, key.c_str());
+        }
+    }
+    summary.otherMs = number(document, "other");
+    summary.counters.gpuMs = number(document, "gpu", -1.0);
+    if (const auto counters = document.find("counters"); counters != document.end() && counters->is_object()) {
+        summary.counters.drawCalls = integer<std::uint32_t>(*counters, "drawCalls");
+        summary.counters.vertices = integer<std::uint32_t>(*counters, "vertices");
+        summary.counters.textures = integer<std::uint32_t>(*counters, "textures");
+        summary.counters.textureBytes = integer<std::uint64_t>(*counters, "textureBytes");
+        summary.counters.bufferBytes = integer<std::uint64_t>(*counters, "bufferBytes");
+        summary.counters.entities = integer<std::uint32_t>(*counters, "entities");
+    }
+    if (const auto slow = document.find("slow"); slow != document.end() && slow->is_array()) {
+        for (const JsonDocument& entry : *slow) {
+            if (!entry.is_object()) {
+                continue;
+            }
+            core::ProfileSlow item;
+            const std::string kind = text(entry, "kind");
+            item.source.kind = kind == "plugin"   ? core::ProfileSource::Kind::Plugin
+                               : kind == "common" ? core::ProfileSource::Kind::CommonEvent
+                               : kind == "troop"  ? core::ProfileSource::Kind::TroopEvent
+                                                  : core::ProfileSource::Kind::MapEvent;
+            item.source.map = text(entry, "map");
+            item.source.id = static_cast<int>(number(entry, "id"));
+            item.source.page = entry.contains("page") ? static_cast<int>(number(entry, "page", -1.0)) : -1;
+            item.source.plugin = text(entry, "plugin");
+            item.source.what = text(entry, "what");
+            item.totalMs = number(entry, "total");
+            item.maxMs = number(entry, "max");
+            item.calls = integer<int>(entry, "calls");
+            summary.slow.push_back(std::move(item));
+        }
+    }
+    return summary;
+}
+
+void ProfileHistory::add(core::ProfileSummary summary) {
+    m_seconds.push_back(std::move(summary));
+    while (m_seconds.size() > kSeconds) {
+        m_seconds.pop_front();
+    }
+}
+
+std::vector<core::ProfileSlow> ProfileHistory::slowest() const {
+    std::map<core::ProfileSource, core::ProfileSlow> merged;
+    for (const core::ProfileSummary& second : m_seconds) {
+        for (const core::ProfileSlow& slow : second.slow) {
+            core::ProfileSlow& target = merged.try_emplace(slow.source, core::ProfileSlow{slow.source, 0.0, 0.0, 0}).first->second;
+            target.totalMs += slow.totalMs;
+            target.maxMs = std::max(target.maxMs, slow.maxMs);
+            target.calls += slow.calls;
+        }
+    }
+    std::vector<core::ProfileSlow> list;
+    for (auto& [source, slow] : merged) {
+        list.push_back(std::move(slow));
+    }
+    std::sort(list.begin(), list.end(), [](const core::ProfileSlow& a, const core::ProfileSlow& b) {
+        return a.totalMs != b.totalMs ? a.totalMs > b.totalMs : a.source < b.source;
+    });
+    return list;
+}
+
+} // namespace rccfrg::editor

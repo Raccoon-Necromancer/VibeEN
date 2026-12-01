@@ -155,6 +155,27 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
+    if (!m_options.profileLog.empty()) {
+        // Проверки CI: сводки профайлера из записанного лога плейтеста.
+        if (const auto bytes = core::readFile(m_options.profileLog)) {
+            const std::string text(bytes->begin(), bytes->end());
+            std::size_t start = 0;
+            while (start < text.size()) {
+                const std::size_t end = text.find('\n', start);
+                const std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+                start = end == std::string::npos ? text.size() : end + 1;
+                if (std::optional<core::ProfileSummary> summary = parseProfileLine(line)) {
+                    m_playtest.profile().add(std::move(*summary));
+                }
+            }
+            RCCFRG_LOG_INFO("editor", "Профайлер: сводок из %s — %zu", m_options.profileLog.c_str(),
+                            m_playtest.profile().seconds().size());
+        } else {
+            RCCFRG_LOG_WARN("editor", "Не удалось прочитать %s", m_options.profileLog.c_str());
+        }
+        m_showProfiler = true;
+        m_focusProfiler = 3;
+    }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
         // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
@@ -313,6 +334,9 @@ void EditorApp::frame() {
         if (m_showAssets) {
             drawAssetsPanel();
         }
+        if (m_showProfiler) {
+            drawProfilerPanel();
+        }
         if (m_showPlugins) {
             drawPluginsPanel();
         }
@@ -451,6 +475,7 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.database"), nullptr, &m_showDatabase);
         ImGui::MenuItem(tr("panel.strings"), nullptr, &m_showStrings);
         ImGui::MenuItem(tr("panel.assets"), nullptr, &m_showAssets);
+        ImGui::MenuItem(tr("panel.profiler"), nullptr, &m_showProfiler);
         ImGui::MenuItem(tr("panel.plugins"), nullptr, &m_showPlugins);
         ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
@@ -478,6 +503,16 @@ void EditorApp::drawMenuBar() {
         }
         if (ImGui::MenuItem(tr("menu.game.stop"), nullptr, false, m_playtest.running())) {
             m_playtest.stop();
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem(tr("menu.game.reload"), "F6", false, m_playtest.running())) {
+            reloadPlaytest();
+        }
+        if (ImGui::MenuItem(tr("menu.game.autoReload"), nullptr, &m_settings.autoReload)) {
+            saveSettings(m_settingsDir, m_settings);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("menu.game.autoReloadHint"));
         }
         ImGui::EndMenu();
     }
@@ -518,6 +553,7 @@ void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
     ImGui::DockBuilderDockWindow("###event", right);
     ImGui::DockBuilderDockWindow("###console", bottom);
     ImGui::DockBuilderDockWindow("###check", bottom);
+    ImGui::DockBuilderDockWindow("###profiler", bottom);
     // В середине — карта, база данных и строки вкладками (карта — первой).
     ImGui::DockBuilderDockWindow("###map", center);
     ImGui::DockBuilderDockWindow("###database", center);
@@ -595,6 +631,9 @@ void EditorApp::handleShortcuts() {
     }
     if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F5, ImGuiInputFlags_RouteGlobal) && m_map.def) {
         startPlaytest(m_map.id, std::nullopt);
+    }
+    if (ImGui::Shortcut(ImGuiKey_F6, ImGuiInputFlags_RouteGlobal) && m_playtest.running()) {
+        reloadPlaytest();
     }
 }
 
@@ -899,10 +938,15 @@ bool EditorApp::save() {
     if (m_stroke.active()) {
         endStroke();
     }
+    const std::vector<std::string> saved = m_project->dirtyFiles();
     std::string error;
     if (!m_project->save(error)) {
         showError(trf("error.save", error));
         return false;
+    }
+    // Запущенный плейтест подхватывает сохранённое (решение 4 плана M6e; флажок — в меню «Игра»).
+    if (m_playtest.running() && m_settings.autoReload && !saved.empty()) {
+        m_playtest.sendReload(saved);
     }
     // Метаданные листов и другие файлы ресурсов могли измениться на диске — превью и карта читают их заново.
     m_assets.refreshResources = true;
