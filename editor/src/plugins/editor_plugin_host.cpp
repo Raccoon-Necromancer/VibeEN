@@ -93,6 +93,7 @@ struct EditorPluginHost::Plugin {
     std::string reply;  // ответ последней функции с данными (reply_read)
     std::string result; // результат обработчика (result_set)
     bool inCheck = false;
+    bool userAction = false; // идёт обработчик пункта меню или формы — только тогда можно править
     std::optional<Transaction> edit;
     std::vector<gameplay::ProjectIssue> editBefore;
     std::filesystem::file_time_type manifestStamp{};
@@ -350,6 +351,10 @@ struct HostApi {
         Plugin& plugin = pluginOf(call);
         if (plugin.inCheck) {
             replyError(call, "в проверке проект не правят");
+            return;
+        }
+        if (!plugin.userAction) {
+            replyError(call, "править можно только по действию пользователя — из пункта меню или ответа формы");
             return;
         }
         if (plugin.edit) {
@@ -874,7 +879,10 @@ bool EditorPluginHost::runMenuItem(std::string_view pluginId, std::string_view i
         return false;
     }
     const std::int32_t handler = action->handler;
-    if (!invoke(*plugin, handler, "{}")) {
+    plugin->userAction = true;
+    const bool ok = invoke(*plugin, handler, "{}");
+    plugin->userAction = false;
+    if (!ok) {
         if (error != nullptr) {
             *error = plugin->info.error;
         }
@@ -898,7 +906,9 @@ void EditorPluginHost::answerForm(std::uint64_t id, const std::optional<JsonDocu
     if (plugin == nullptr || plugin->generation != pending.generation) {
         return; // плагин перезапущен — форма прежнего запуска
     }
+    plugin->userAction = true;
     invoke(*plugin, pending.handler, values ? dump(*values) : std::string("null"));
+    plugin->userAction = false;
 }
 
 std::vector<EditorPluginNotice> EditorPluginHost::takeMessages() {

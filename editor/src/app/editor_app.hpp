@@ -20,6 +20,7 @@
 #include <rccfrg/editor/command_list.hpp>
 #include <rccfrg/editor/command_table.hpp>
 #include <rccfrg/editor/database_documents.hpp>
+#include <rccfrg/editor/editor_plugin_host.hpp>
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/formula_check.hpp>
 #include <rccfrg/editor/references.hpp>
@@ -68,7 +69,16 @@ struct EditorOptions {
     bool migrate = false;    // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
     long frames = 0;         // закрыться после N кадров
     bool resave = false;     // открыть проект, записать все файлы JSON и закрыться
+    // Плагины редактора (план M6f).
+    bool checkPanel = false;         // открыть панель «Проверка» (снимки проверок)
+    std::string buildPlugin;         // собрать плагин редактора и закрыться
+    std::string pluginAction;        // выполнить пункт меню плагина редактора "плагин.пункт"
+    bool noEditorPlugins = false;    // открыть проект без плагинов редактора
+    bool trustEditorPlugins = false; // запустить их без вопроса о доверии (автоматические прогоны)
 };
+
+// --build-plugin: собрать плагин редактора wasi-sdk и вывести результат (код 0 — собран).
+[[nodiscard]] int buildPluginCommandLine(const EditorOptions& options);
 
 enum class Tool { Pencil, Rectangle, Fill, Eyedropper, Select };
 
@@ -289,6 +299,23 @@ private:
     bool drawPluginField(const data::PluginField& field, JsonDocument& value);
     void drawPluginCommandForm(const data::PluginDef& plugin, const data::PluginCommandDef& command);
     void drawNewPluginModal();
+    // Плагины редактора (план M6f, editor_plugins_ui.cpp).
+    void startEditorPlugins();
+    void stopEditorPlugins();
+    void runEditorPlugins(); // запустить (доверие получено)
+    void updateEditorPlugins();
+    void drawPluginsMenu();
+    void drawEditorPluginWindows();
+    void drawEditorPluginTrust();
+    void drawEditorPluginForm();
+    void drawEditorPluginMessage();
+    void drawEditorPluginDetails(const data::PluginDef& def, const PluginEntry& entry);
+    void buildEditorPlugin(const std::string& id);
+    void setEditorPluginTrust(bool trusted);
+    [[nodiscard]] std::optional<bool> editorPluginTrust() const;
+    [[nodiscard]] std::string projectSettingsKey() const;
+    [[nodiscard]] std::vector<const data::PluginDef*> enabledEditorPlugins();
+    [[nodiscard]] JsonDocument editorSelection() const;
     bool createPlugin();
     void writePlugins(const std::vector<PluginEntry>& entries, const std::string& label);
     // Манифест плагина папки plugins/<id>/ — с диска, заново при изменении файла (nullptr — нет или
@@ -725,11 +752,21 @@ private:
     struct NewPluginDialog {
         bool open = false;
         bool focus = false;
+        bool editorKind = false; // «Плагин редактора» (M6f), иначе — плагин игры
         std::string id;
         std::string name;
         std::string author;
         std::string error;
     } m_newPlugin;
+    // Плагины редактора (план M6f).
+    std::unique_ptr<EditorPluginHost> m_editorPlugins;
+    bool m_askPluginTrust = false;
+    std::vector<EditorPluginForm> m_pluginForms;       // очередь окон-форм: рисуется первая
+    std::vector<EditorPluginNotice> m_pluginMessages;  // очередь сообщений
+    std::uint64_t m_pluginFormShown = 0;               // форма, для которой открыто окно
+    BuildRunner m_pluginBuild{m_console, "Сборка плагина"};
+    std::string m_pluginBuildId;
+    bool m_pluginActionDone = false;
     // Фокус клавиатуры у кадра (решение 8 плана M6c, key_focus.cpp).
     struct KeyFrameFocus {
         ImGuiID id = 0;     // кадр с фокусом; 0 — ни у кого

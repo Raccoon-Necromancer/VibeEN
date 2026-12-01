@@ -149,6 +149,7 @@ add_executable(rccfrg_editor
     src/app/database_fields.cpp
     src/app/database_panel.cpp
     src/app/editor_app.cpp
+    src/app/editor_plugins_ui.cpp
     src/app/event_panel.cpp
     src/app/imgui_backend.cpp
     src/app/key_focus.cpp
@@ -182,13 +183,14 @@ if(WIN32)
     target_sources(rccfrg_editor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/editor.rc)
 endif()
 target_link_libraries(rccfrg_editor PRIVATE
-    rccfrg::editor_core rccfrg::build rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
+    rccfrg::editor_core rccfrg::editor_plugins rccfrg::build rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
     rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 
 # Окно «Собрать игру…» запускает rccfrg-build из той же папки.
 add_dependencies(rccfrg_editor rccfrg_build_cli)
+rccfrg_copy_wasmtime(rccfrg_editor)
 
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
 # (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо), шаблон нового плагина

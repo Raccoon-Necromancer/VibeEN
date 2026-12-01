@@ -50,6 +50,14 @@ EditorSettings loadSettings(const std::string& dir) {
     };
     settings.jdk = text(*document, "jdk");
     settings.androidSdk = text(*document, "androidSdk");
+    settings.wasiSdk = text(*document, "wasiSdk");
+    if (const auto it = document->find("editorPluginTrust"); it != document->end() && it->is_object()) {
+        for (const auto& [project, trusted] : it->items()) {
+            if (trusted.is_boolean()) {
+                settings.editorPluginTrust[project] = trusted.get<bool>();
+            }
+        }
+    }
     if (const auto it = document->find("build"); it != document->end() && it->is_object()) {
         for (const auto& [project, prefs] : it->items()) {
             if (!prefs.is_object()) {
@@ -98,6 +106,16 @@ bool saveSettings(const std::string& dir, const EditorSettings& settings) {
     }
     if (!settings.androidSdk.empty()) {
         document["androidSdk"] = settings.androidSdk;
+    }
+    if (!settings.wasiSdk.empty()) {
+        document["wasiSdk"] = settings.wasiSdk;
+    }
+    if (!settings.editorPluginTrust.empty()) {
+        data::JsonDocument trust = data::JsonDocument::object();
+        for (const auto& [project, trusted] : settings.editorPluginTrust) {
+            trust[project] = trusted;
+        }
+        document["editorPluginTrust"] = std::move(trust);
     }
     if (!settings.build.empty()) {
         data::JsonDocument build = data::JsonDocument::object();

@@ -3,7 +3,8 @@
 // уровень API, ошибки (манифест, совместимость, зависимости, порядок — «Исправить порядок»); справа —
 // описание, разрешения, зависимости, команды и форма параметров. «Новый плагин…» — папка из шаблона
 // редактора. Правки списка и параметров — в game.rccfrg, шагами истории. Плагины редактора (вид
-// "editor") — отдельной группой: запуск — в шаге M6f. Форма команды плагина в событиях — по
+// "editor") — отдельной группой: их состояние, пункты и «Собрать» — editor_plugins_ui.cpp (M6f). Форма
+// команды плагина в событиях — по
 // описанию аргументов в манифесте.
 
 #include "db_widgets.hpp"
@@ -478,6 +479,9 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         }
     } else if (!entry.enabled) {
         hintText(tr("plugins.disabled"));
+    }
+    if (def->kind == data::PluginKind::Editor) {
+        drawEditorPluginDetails(*def, entry); // состояние, пункты, «Собрать», «Перезапустить» (M6f)
     }
     if (ImGui::Button(tr("plugins.openFolder"))) {
         const std::filesystem::path folder =

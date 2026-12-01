@@ -58,7 +58,7 @@ bool BuildRunner::start(const std::vector<std::string>& args, const std::vector<
     for (const std::string& arg : args) {
         commandLine += (commandLine.empty() ? "" : " ") + arg;
     }
-    m_console.add(ConsoleLevel::Info, "Сборка игры: " + commandLine);
+    m_console.add(ConsoleLevel::Info, m_title + ": " + commandLine);
     return true;
 }
 
@@ -69,9 +69,13 @@ void BuildRunner::addLine(std::string line) {
     // Строки лога движка ("[game] …") — только в консоль: в окне сборки — ход сборки.
     const bool engineLog = line.starts_with("[") && line.find("] ") != std::string::npos &&
                            !(line.size() > 1 && line[1] >= '0' && line[1] <= '9');
-    const ConsoleLevel level = line.starts_with("Ошибка") || line.starts_with("ERROR")       ? ConsoleLevel::Error
-                               : line.starts_with("Предупреждение") || line.starts_with("WARNING") ? ConsoleLevel::Warning
-                                                                                                   : ConsoleLevel::Info;
+    // Строки компилятора (сборка плагина редактора): «файл:строка:столбец: error: …».
+    const bool compilerError = line.find(": error:") != std::string::npos || line.find(": fatal error:") != std::string::npos;
+    const bool compilerWarning = line.find(": warning:") != std::string::npos;
+    const ConsoleLevel level = line.starts_with("Ошибка") || line.starts_with("ERROR") || compilerError ? ConsoleLevel::Error
+                               : line.starts_with("Предупреждение") || line.starts_with("WARNING") || compilerWarning
+                                   ? ConsoleLevel::Warning
+                                   : ConsoleLevel::Info;
     m_console.add(level, line);
     if (!engineLog && !line.starts_with("WARNING:") && !line.starts_with("INFO:")) {
         m_lines.push_back(std::move(line));
