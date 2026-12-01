@@ -18,3 +18,6 @@ CMakeUserPresets.json
 
 # Сборки игры из редактора (rccfrg-build, «Собрать игру…»: по умолчанию — build/ в папке проекта)
 /samples/*/build/
+
+# Python
+__pycache__/
