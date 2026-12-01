@@ -1,8 +1,9 @@
-// Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Загружает проект игры
-// (по умолчанию assets/game.rccfrg — демо-проект samples/demo) и показывает стартовую карту.
+// Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Загружает проект игры — собранную игру
+// game.rccpak рядом с программой (на Android — в ресурсах APK), иначе assets/game.rccfrg (демо-проект
+// samples/demo) — и показывает титул.
 //
 // Параметры командной строки (десктоп):
-//   --project PATH      файл проекта *.rccfrg или папка с game.rccfrg
+//   --project PATH      файл проекта *.rccfrg, архив игры *.rccpak или папка с game.rccfrg (game.rccpak)
 //   --size WxH          размер окна (по умолчанию 1280x720)
 //   --frames N          закрыться после N отрисованных кадров (для автоматических проверок)
 //   --seconds S         закрыться через S секунд
@@ -40,6 +41,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/fixed_step_clock.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -324,19 +326,52 @@ constexpr std::uint8_t kWindowIconPng[] = {
 };
 #endif
 
-// Путь к файлу проекта: из --project или стандартный в ресурсах плеера.
-std::string projectFile(const Options& options) {
-    if (options.project.empty()) {
-        return core::assetPath("game.rccfrg");
+// Где игра (решение 4 плана M6d): --project — файл *.rccfrg, архив *.rccpak или папка (с game.rccfrg
+// или game.rccpak); без него — game.rccpak рядом с программой (на Android — в ресурсах APK), иначе
+// assets/game.rccfrg (копия демо у плеера разработчика).
+struct GameLocation {
+    std::string projectFile;
+    bool archive = false; // игра из архива .rccpak (собранная)
+    std::string error;    // архив не открылся
+};
+
+GameLocation mountGame(const std::string& archive) {
+    GameLocation location;
+    location.archive = true;
+    location.projectFile = archive + "/game.rccfrg";
+    if (!core::mountArchive(archive, archive + "/", location.error)) {
+        return location;
     }
-    std::string path = options.project;
-    if (path.ends_with(".rccfrg")) {
-        return path;
+    return location;
+}
+
+GameLocation locateGame(const Options& options) {
+    if (!options.project.empty()) {
+        std::string path = options.project;
+        if (path.ends_with(".rccpak")) {
+            return mountGame(path);
+        }
+        if (path.ends_with(".rccfrg")) {
+            return {path, false, {}};
+        }
+        if (!path.ends_with('/') && !path.ends_with('\\')) {
+            path += '/';
+        }
+        if (!core::fileExists(path + "game.rccfrg") && core::fileExists(path + "game.rccpak")) {
+            return mountGame(path + "game.rccpak");
+        }
+        return {path + "game.rccfrg", false, {}};
     }
-    if (!path.ends_with('/') && !path.ends_with('\\')) {
-        path += '/';
+#if defined(SDL_PLATFORM_ANDROID)
+    const std::string archive = "game.rccpak";
+#else
+    const char* base = SDL_GetBasePath();
+    const std::string archive = std::string(base != nullptr ? base : "") + "game.rccpak";
+#endif
+    if (core::fileExists(archive)) {
+        return mountGame(archive);
     }
-    return path + "game.rccfrg";
+    return {core::assetPath("game.rccfrg"), false, {}};
 }
 
 } // namespace
@@ -344,19 +379,51 @@ std::string projectFile(const Options& options) {
 int main(int argc, char** argv) {
     const Options options = parseOptions(argc, argv);
 
-    core::Platform platform("Raccoon RPG Forge Player");
+    // Игра загружается до окна: название окна, ID программы и значок — из проекта.
+    const GameLocation location = locateGame(options);
+    if (!location.error.empty()) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось открыть архив игры.\n\n" + location.error);
+        return 1;
+    }
+    const std::string& gameFile = location.projectFile;
+    data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(gameFile);
+    if (!game) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
+        return 1;
+    }
+    const std::string gameTitle = game.value->text(game.value->project.title);
+    // ID программы игры (класс окна X11 и app_id Wayland — по нему меню Linux находит ярлык со значком) —
+    // только у собранной игры; плеер разработчика и плейтест остаются плеером.
+    const std::string appId = location.archive ? game.value->project.appId() : core::kPlayerAppId;
+
+    core::Platform platform(gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle.c_str(), appId.c_str());
     if (!platform.ok()) {
         core::showFatalError("Raccoon RPG Forge", std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
         return 1;
     }
 
-    auto window = core::Window::create({.title = "Raccoon RPG Forge", .width = options.width, .height = options.height});
+    auto window = core::Window::create(
+        {.title = gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle, .width = options.width, .height = options.height});
     if (!window) {
         core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
         return 1;
     }
 #if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
-    if (const std::optional<render::Image> icon = render::decodePng(kWindowIconPng)) {
+    // Значок окна: "icon" проекта, без него — значок плеера. На Windows значок окна — из ресурса
+    // программы (у собранной игры его заменил сборщик), на Android — значок APK.
+    std::optional<render::Image> icon;
+    if (const std::string& iconFile = game.value->project.icon; !iconFile.empty()) {
+        if (const auto bytes = core::readFile(game.value->paths.resolve(iconFile))) {
+            icon = render::decodePng(*bytes);
+        }
+        if (!icon) {
+            RCCFRG_LOG_WARN("player", "Значок игры %s не прочитался — у окна значок плеера", iconFile.c_str());
+        }
+    }
+    if (!icon) {
+        icon = render::decodePng(kWindowIconPng);
+    }
+    if (icon) {
         (void)window->setIcon(icon->width, icon->height, icon->pixels);
     }
 #endif
@@ -369,13 +436,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const std::string gameFile = projectFile(options);
-    data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(gameFile);
-    if (!game) {
-        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
-        return 1;
-    }
-    const std::string gameTitle = game.value->text(game.value->project.title);
     // Плейтест из редактора: новая игра с выбранной карты и клетки.
     if (!options.startMap.empty() || options.startPos) {
         data::ProjectDef& start = game.value->project;
@@ -402,7 +462,8 @@ int main(int argc, char** argv) {
         RCCFRG_LOG_INFO("player", "Старт с карты \"%s\", клетка (%d, %d)", start.startMap.c_str(), start.startX,
                         start.startY);
     }
-    RCCFRG_LOG_INFO("player", "Игра «%s»: %s", gameTitle.c_str(), gameFile.c_str());
+    RCCFRG_LOG_INFO("player", "Игра «%s»: %s%s", gameTitle.c_str(), gameFile.c_str(),
+                    location.archive ? " (архив)" : "");
 
     input::Input input;
     input::applyDefaultKeyBindings(input);
