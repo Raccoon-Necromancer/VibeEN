@@ -1,6 +1,7 @@
 // Сборка игры (план M6d): значки, ZIP с выравниванием, ресурсы PE, лицензии, отбор файлов и конвейер
 // целиком на демо — архив собранной игры загружается движком.
 
+#include <rccfrg/build/arsc.hpp>
 #include <rccfrg/build/axml.hpp>
 #include <rccfrg/build/icons.hpp>
 #include <rccfrg/build/licenses.hpp>
@@ -133,6 +134,57 @@ TEST_CASE("ZIP: туда и обратно, выравнивание несжа�
     CHECK(build::zipAlignment("lib/x86_64/libSDL3.so") == 16384);
     CHECK(build::zipAlignment("resources.arsc") == 4);
     CHECK_FALSE(build::readZip(std::vector<std::uint8_t>{1, 2, 3}, error));
+}
+
+TEST_CASE("Манифест APK шаблона: пакет, название, версия") {
+    // Образец — AndroidManifest.xml из шаблона APK CI (assembleTemplate, aapt2).
+    const std::vector<std::uint8_t> axml = readBytes(kData + "template-AndroidManifest.axml");
+    std::string error;
+    const auto before = build::readManifest(axml, error);
+    REQUIRE_MESSAGE(before, error);
+    CHECK(before->package == "dev.raccoonforge.player");
+    CHECK(before->versionCode == 1);
+    CHECK(before->versionName == "0.1.0");
+    REQUIRE(before->labels.size() == 2); // <application> и <activity>: ссылка на @string/app_name
+    CHECK(before->labels[0].starts_with("@0x7f"));
+
+    build::ManifestPatch patch;
+    patch.package = "dev.raccoonforge.game.meadow_demo";
+    patch.label = "Енот на лугу";
+    patch.versionName = "1.2.3";
+    patch.versionCode = 7;
+    const auto patched = build::patchManifest(axml, patch, error);
+    REQUIRE_MESSAGE(patched, error);
+    const auto after = build::readManifest(*patched, error);
+    REQUIRE_MESSAGE(after, error);
+    CHECK(after->package == "dev.raccoonforge.game.meadow_demo");
+    CHECK(after->versionCode == 7);
+    CHECK(after->versionName == "1.2.3");
+    CHECK(after->labels == std::vector<std::string>{"Енот на лугу", "Енот на лугу"});
+    // Второй раз — по уже правленому.
+    patch.label = "Другая";
+    const auto twice = build::patchManifest(*patched, patch, error);
+    REQUIRE_MESSAGE(twice, error);
+    CHECK(build::readManifest(*twice, error)->labels.front() == "Другая");
+    CHECK_FALSE(build::readManifest(std::vector<std::uint8_t>{1, 2, 3, 4}, error));
+}
+
+TEST_CASE("Таблица ресурсов шаблона: файлы значков по плотностям") {
+    // Образец — resources.arsc из шаблона APK CI: пути ресурсов укорочены (res/8c.png).
+    const std::vector<std::uint8_t> arsc = readBytes(kData + "template-resources.arsc");
+    std::string error;
+    const auto files = build::launcherIconFiles(arsc, error);
+    REQUIRE_MESSAGE(files, error);
+    CHECK(files->size() == 15); // 5 плотностей × обычный, круглый, слой адаптивного
+    for (const char* density : {"mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"}) {
+        for (const char* kind : {"legacy", "round", "foreground"}) {
+            const std::string what = std::string(density) + " " + kind;
+            INFO(what);
+            CHECK(std::any_of(files->begin(), files->end(), [&](const build::LauncherIconFile& f) {
+                return f.density == density && f.kind == kind && f.path.starts_with("res/") && f.path.ends_with(".png");
+            }));
+        }
+    }
 }
 
 TEST_CASE("Ресурсы PE: значок и версия заменяются, прочее — как было") {

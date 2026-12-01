@@ -1,6 +1,7 @@
 #include <rccfrg/build/pipeline.hpp>
 
 #include <rccfrg/build/android_tools.hpp>
+#include <rccfrg/build/arsc.hpp>
 #include <rccfrg/build/axml.hpp>
 #include <rccfrg/build/icons.hpp>
 #include <rccfrg/build/licenses.hpp>
@@ -531,6 +532,20 @@ bool Builder::buildAndroid() {
         m_error = "не удалось прочитать " + m_staging;
         return false;
     }
+    // Файлы значков — по таблице ресурсов (release укорачивает пути: res/8c.png), иначе по имени.
+    std::map<std::string, std::pair<std::string, std::string>> iconFiles; // путь → плотность, вид
+    for (const ZipEntry& entry : *entries) {
+        if (entry.name == "resources.arsc" && entry.method == 0) {
+            std::string arscError;
+            if (const auto files = launcherIconFiles(entry.data, arscError)) {
+                for (const LauncherIconFile& file : *files) {
+                    iconFiles[file.path] = {file.density, file.kind};
+                }
+            } else {
+                m_warnings.push_back("Android: таблица ресурсов шаблона не разобралась (" + arscError + ")");
+            }
+        }
+    }
     std::vector<ZipEntry> apk;
     bool manifest = false;
     int replacedIcons = 0;
@@ -568,7 +583,13 @@ bool Builder::buildAndroid() {
         }
         std::string density;
         std::string kind;
-        if (m_icon && launcherIcon(entry.name, density, kind) && icons.contains(density)) {
+        if (const auto file = iconFiles.find(entry.name); file != iconFiles.end()) {
+            density = file->second.first;
+            kind = file->second.second;
+        } else if (!launcherIcon(entry.name, density, kind)) {
+            density.clear();
+        }
+        if (m_icon && !density.empty() && icons.contains(density)) {
             const AndroidIconSet& set = icons.at(density);
             const std::vector<std::uint8_t>& png = kind == "legacy" ? set.legacy : kind == "round" ? set.round : set.foreground;
             apk.push_back(storedEntry(entry.name, png));
@@ -582,7 +603,7 @@ bool Builder::buildAndroid() {
         return false;
     }
     if (m_icon && replacedIcons == 0) {
-        m_warnings.push_back("Android: в шаблоне APK не нашлось значков res/mipmap-*/ic_launcher*.png — у APK значок плеера");
+        m_warnings.push_back("Android: в шаблоне APK не нашлось значков mipmap/ic_launcher*.png — у APK значок плеера");
     }
     apk.push_back(storedEntry(std::string("assets/") + kArchiveName, *archive));
     // Манифест — первым (так у aapt2).

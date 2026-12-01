@@ -50,10 +50,12 @@ bool isDirectory(const std::string& path) {
 
 // Старшее число версии Java из вывода java -version: "17.0.12" → 17, "1.8.0_392" → 8.
 int javaMajor(const std::string& output) {
-    const std::size_t quote = output.find('"');
-    if (quote == std::string::npos) {
+    // «openjdk version "17.0.12" …» — перед ней могут быть другие строки (Picked up JAVA_TOOL_OPTIONS …).
+    const std::size_t marker = output.find("version \"");
+    if (marker == std::string::npos) {
         return 0;
     }
+    const std::size_t quote = marker + 8;
     const int first = std::atoi(output.c_str() + quote + 1);
     if (first == 1) {
         const std::size_t dot = output.find('.', quote);

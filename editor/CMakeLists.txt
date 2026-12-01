@@ -46,11 +46,13 @@ rccfrg_add_module(build
     DEPENDS core data render gameplay script
     SOURCES
         src/build/android_tools.cpp
+        src/build/arsc.cpp
         src/build/axml.cpp
         src/build/icons.cpp
         src/build/licenses.cpp
         src/build/pe_resources.cpp
         src/build/pipeline.cpp
+        src/build/string_pool.cpp
         src/build/zip.cpp
     PRIVATE_LIBS
         rccfrg::stb # распаковка deflate (манифест шаблона APK)
