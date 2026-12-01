@@ -657,6 +657,158 @@ jobs:
             echo "::error::Предупреждения в сценарии «Сохранение и загрузка»"
             exit 1
           fi
+      - name: "Профайлер — сводки ##profile в логе плеера, панель отладки с графиком (M6e)"
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра с панелью отладки (F3): строки профайлера и график кадров по фазам за 2 с; раз в
+          # секунду — служебная строка ##profile (её разбирает панель «Профайлер» редактора).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --new-game \
+            --save-dir saves-profile --show-debug --profile --press "right@30,right@60,up@90" --seconds 7 \
+            --screenshot profile-${{ matrix.preset }}.png 2>&1 | tee profile.log
+          grep -q "Снимок кадра сохранён" profile.log
+          python3 - <<'PY'
+          import json, sys
+          summaries = [json.loads(line.split("##profile ", 1)[1]) for line in open("profile.log", encoding="utf-8")
+                       if "##profile " in line]
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+          if len(summaries) < 3:
+              fail(f"Сводок ##profile {len(summaries)}, нужно не меньше 3")
+          phases = ["input", "logic", "events", "plugins", "draw", "submit", "wait"]
+          for s in summaries:
+              avg, peak = s["frame"]["avg"], s["frame"]["max"]
+              if s["frames"] <= 0 or avg <= 0 or peak + 0.01 < avg:
+                  fail(f"Время кадра без смысла: {s}")
+              if sorted(s["phases"]) != sorted(phases) or min(s["phases"].values()) < 0:
+                  fail(f"Фазы кадра: {s['phases']}")
+              total = sum(s["phases"].values()) + s["other"]
+              if abs(total - avg) > 0.02 + avg * 0.01:
+                  fail(f"Фазы ({total:.3f} мс) не сходятся со временем кадра ({avg:.3f} мс)")
+              c = s["counters"]
+              if min(c["drawCalls"], c["vertices"], c["textures"], c["textureBytes"], c["bufferBytes"], c["entities"]) <= 0:
+                  fail(f"Счётчики кадра: {c}")
+              for entry in s["slow"]:
+                  if entry["kind"] not in ("event", "common", "troop", "plugin") or entry["calls"] <= 0 or entry["total"] < 0:
+                      fail(f"Строка медленного: {entry}")
+          # Обработчик «кадр» плагина chatter работает каждый шаг — он в таблице медленного.
+          if not any(e["kind"] == "plugin" and e["plugin"] == "chatter" for s in summaries for e in s["slow"]):
+              fail("Плагина chatter нет в таблице медленного")
+          print(f"Сводок ##profile: {len(summaries)}, последняя: {summaries[-1]['frames']} кадров, "
+                f"{summaries[-1]['frame']['avg']} мс в среднем")
+          PY
+          if grep -q "\[vulkan\]" profile.log || grep -E "^(WARNING|ERROR): \[(game|player|map|render|plugin)\]" profile.log; then
+            echo "::error::Ошибки в сценарии профайлера"
+            exit 1
+          fi
+      - name: Редактор — панели «Ресурсы» (лист героя, метаданные) и «Профайлер» (лог плейтеста) (M6e)
+        shell: bash
+        run: |
+          set -o pipefail
+          # «Ресурсы»: лист героя, вкладка «Метаданные листа» — предпросмотр клипов в четырёх направлениях,
+          # кадр, опора, направления, клипы. «Профайлер»: сводки из записанного лога предыдущего шага.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-assets \
+            --size 1920x1080 --frames 60 --asset assets/characters/hero.meta.json \
+            --screenshot editor-assets-${{ matrix.preset }}.png 2>&1 | tee editor-assets.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-profiler \
+            --size 1920x1080 --frames 60 --profile-log profile.log \
+            --screenshot editor-profiler-${{ matrix.preset }}.png 2>&1 | tee editor-profiler.log
+          grep -q "Снимок кадра сохранён" editor-assets.log
+          grep -q "Снимок кадра сохранён" editor-profiler.log
+          grep -q "Профайлер: сводок из profile.log" editor-profiler.log
+          for log in editor-assets.log editor-profiler.log; do
+            if grep -q "\[vulkan\]" $log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" $log; then
+              echo "::error::Ошибки или предупреждения в $log"
+              exit 1
+            fi
+          done
+      - name: Горячая перезагрузка — тайл карты, ошибка в данных, герой на месте (M6e)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Плеер читает команды редактора из ввода процесса (здесь — из именованного канала). Герой делает два
+          # шага вправо; в копии демо на карте появляется квадрат дорожки 3×3, команда reload — карта заново,
+          # герой в той же клетке. Потом items.json ломается: перезагрузка отказывается, игра идёт дальше.
+          rm -rf demo-reload saves-reload reload.fifo && cp -r samples/demo demo-reload && mkfifo reload.fifo
+          exec 3<>reload.fifo
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --project demo-reload \
+            --new-game --save-dir saves-reload --stdin-commands --press "right@30,right@60" --seconds 18 \
+            --screenshot reload-${{ matrix.preset }}.png <&3 > reload.log 2>&1 &
+          player=$!
+          sleep 6
+          python3 - <<'PY'
+          import json
+          path = "demo-reload/data/maps/meadow.json"
+          data = json.load(open(path, encoding="utf-8"))
+          width = data["width"]
+          for y in range(19, 22):
+              for x in range(22, 25):
+                  data["layers"][0]["tiles"][y * width + x] = -3  # набор «дорожка»
+          json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+          printf 'reload\tdata/maps/meadow.json\n' >&3
+          for i in $(seq 1 40); do grep -q "Перезагрузка: 1 файл" reload.log && break; sleep 0.5; done
+          printf '}}' >> demo-reload/data/database/items.json
+          printf 'reload\tdata/database/items.json\n' >&3
+          wait $player
+          exec 3>&-
+          cat reload.log
+          grep -q "Перезагрузка: 1 файл, карта meadow заново, герой (22, 18)" reload.log
+          grep -q "Перезагрузка не удалась — игра идёт со старыми данными: data/database/items.json" reload.log
+          grep -q "Снимок кадра сохранён" reload.log
+          # На снимке — новый тайл: середина квадрата дорожки (клетка 23, 20) — цвета дорожки, не травы.
+          python3 - reload-${{ matrix.preset }}.png <<'PY'
+          import struct, sys, zlib
+          data = open(sys.argv[1], "rb").read()
+          chunks, pos = {}, 8
+          while pos < len(data):
+              length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+              chunks.setdefault(kind, b"")
+              chunks[kind] += data[pos + 8:pos + 8 + length]
+              pos += 12 + length
+          width, height, depth, color = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
+          channels = {2: 3, 6: 4}[color]
+          raw, stride = zlib.decompress(chunks[b"IDAT"]), width * channels
+          rows, previous = [], bytearray(stride)
+          for y in range(height):
+              kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+              for i in range(stride):
+                  left = line[i - channels] if i >= channels else 0
+                  up, corner = previous[i], previous[i - channels] if i >= channels else 0
+                  if kind == 1: line[i] = (line[i] + left) & 255
+                  elif kind == 2: line[i] = (line[i] + up) & 255
+                  elif kind == 3: line[i] = (line[i] + (left + up) // 2) & 255
+                  elif kind == 4:
+                      p = left + up - corner
+                      pa, pb, pc = abs(p - left), abs(p - up), abs(p - corner)
+                      line[i] = (line[i] + (left if pa <= pb and pa <= pc else up if pb <= pc else corner)) & 255
+              rows.append(line)
+              previous = line
+          r = g = b = 0
+          for y in range(679, 688):
+              for x in range(1028, 1037):
+                  r += rows[y][x * channels]; g += rows[y][x * channels + 1]; b += rows[y][x * channels + 2]
+          r, g, b = r // 81, g // 81, b // 81
+          print(f"Середина квадрата дорожки: RGB {r}, {g}, {b}")
+          if not (r > g and r - b > 50):
+              print("::error::На снимке после перезагрузки нет нового тайла дорожки")
+              sys.exit(1)
+          PY
+          if grep -q "\[vulkan\]" reload.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+      - name: Плеер собирается с Tracy (-DRCCFRG_TRACY=ON, M6e)
+        if: matrix.preset == 'linux-debug'
+        run: |
+          cmake -S . -B build/tracy -G Ninja -DCMAKE_BUILD_TYPE=Debug -DRCCFRG_TRACY=ON -DRCCFRG_BUILD_EDITOR=OFF \
+            -DRCCFRG_BUILD_TESTS=OFF -DRCCFRG_WARNINGS_AS_ERRORS=ON
+          cmake --build build/tracy --target rccfrg_player
       - name: Сборка Release для артефакта (редактор, плеер, сборщик)
         if: matrix.preset == 'linux-debug'
         run: |
@@ -741,6 +893,14 @@ jobs:
             effect-${{ matrix.preset }}.png
             effect.log
             auto.log
+            profile-${{ matrix.preset }}.png
+            profile.log
+            editor-assets-${{ matrix.preset }}.png
+            editor-assets.log
+            editor-profiler-${{ matrix.preset }}.png
+            editor-profiler.log
+            reload-${{ matrix.preset }}.png
+            reload.log
           if-no-files-found: ignore
 
   windows:
