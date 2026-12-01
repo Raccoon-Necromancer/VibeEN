@@ -1,5 +1,6 @@
 #include <rccfrg/build/axml.hpp>
 
+#include <cstdio>
 #include <cstring>
 #include <string_view>
 

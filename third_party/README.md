@@ -2,7 +2,7 @@
 
 Исходники библиотек скачиваются при конфигурации CMake (`cmake/Dependencies.cmake`, `cmake/Doctest.cmake`) и в репозиторий не попадают. Здесь лежат только единицы трансляции с реализациями header-only библиотек.
 
-FTL требует упомянуть FreeType в документации к распространяемой программе: «Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.» Это нужно будет включить в экран «О программе» и в файлы собранной игры (M6).
+FTL требует упомянуть FreeType в документации к распространяемой программе: «Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.» С M6d эта фраза и тексты лицензий библиотек, которые входят в плеер, лежат в папке `licenses/engine/` собранной игры: список — [`packaging/licenses/README.md`](../packaging/licenses/README.md), тексты CMake берёт из исходников библиотек (`editor/CMakeLists.txt`). Новая библиотека в плеере — строка и там. В экран «О программе» фразу ещё предстоит включить.
 
 | Библиотека | Версия | Лицензия | Где используется |
 |---|---|---|---|

@@ -28,8 +28,14 @@ const ImVec4 kOkColor(0.55f, 0.85f, 0.55f, 1.0f);
 
 constexpr build::Platform kPlatforms[] = {build::Platform::Windows, build::Platform::Linux, build::Platform::Android};
 
+// Путь в UTF-8 (generic_string() на Windows — в кодировке ANSI и портит кириллицу).
+std::string utf8(const std::filesystem::path& path) {
+    const std::u8string text = path.generic_u8string();
+    return std::string(text.begin(), text.end());
+}
+
 void openPath(const std::string& path) {
-    std::string url = std::filesystem::absolute(std::filesystem::path(std::u8string(path.begin(), path.end()))).generic_string();
+    std::string url = utf8(std::filesystem::absolute(std::filesystem::path(std::u8string(path.begin(), path.end()))));
     url = (url.starts_with("/") ? "file://" : "file:///") + url;
     if (!SDL_OpenURL(url.c_str())) {
         RCCFRG_LOG_WARN("editor", "Не удалось открыть %s: %s", url.c_str(), SDL_GetError());
@@ -58,9 +64,8 @@ EditorSettings::BuildPrefs& EditorApp::buildPrefs() {
     // Ключ — полный путь к файлу проекта (как в «Недавних проектах»).
     std::error_code ec;
     const std::string& file = m_project->projectFile();
-    const std::string absolute = std::filesystem::absolute(std::filesystem::path(std::u8string(file.begin(), file.end())), ec)
-                                     .lexically_normal()
-                                     .generic_string();
+    const std::string absolute =
+        utf8(std::filesystem::absolute(std::filesystem::path(std::u8string(file.begin(), file.end())), ec).lexically_normal());
     EditorSettings::BuildPrefs& prefs = m_settings.build[ec ? file : absolute];
     if (prefs.platforms.empty()) {
         prefs.platforms.emplace_back(build::platformKey(build::hostPlatform()));

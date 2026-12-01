@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <string_view>
+#include <type_traits>
 
 namespace rccfrg::build {
 
@@ -372,7 +373,11 @@ std::vector<std::uint8_t> writeTree(const Types& types, std::uint32_t rva) {
         for (const auto& [key, value] : map) {
             (void)value;
             if constexpr (std::is_same_v<std::decay_t<decltype(key)>, ResName>) {
-                key.isId ? ++ids : ++named;
+                if (key.isId) {
+                    ++ids;
+                } else {
+                    ++named;
+                }
             } else {
                 ++ids;
             }
