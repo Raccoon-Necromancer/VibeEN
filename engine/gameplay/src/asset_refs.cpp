@@ -283,7 +283,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     for (std::size_t i = 0; i < project.plugins.size(); ++i) {
         const data::ProjectPlugin& entry = project.plugins[i];
         const data::PluginDef* plugin = game.plugin(entry.id);
-        if (!entry.enabled || plugin == nullptr || plugin->kind != data::PluginKind::Game) {
+        if (!entry.enabled || plugin == nullptr) {
             continue;
         }
         const data::JsonDocument values = data::JsonDocument::parse(entry.paramsJson, nullptr, false);

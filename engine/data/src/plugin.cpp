@@ -33,11 +33,11 @@ constexpr std::string_view kRecordKeys[] = {"actor", "item",  "weapon", "armor",
                                             "skill", "state", "enemy",  "troop", "common-event"};
 
 constexpr PluginPermissionInfo kPermissions[] = {
-    {"state", PluginKind::Game, 2, "переключатели и переменные"},
-    {"inventory", PluginKind::Game, 2, "золото и вещи"},
-    {"party", PluginKind::Game, 2, "состав партии, уровень, HP и MP, состояния"},
-    {"storage", PluginKind::Game, 2, "свои данные в сохранении"},
-    {"battle", PluginKind::Game, 2, "хуки боя и изменение урона"},
+    {"state", 2, "переключатели и переменные"},
+    {"inventory", 2, "золото и вещи"},
+    {"party", 2, "состав партии, уровень, HP и MP, состояния"},
+    {"storage", 2, "свои данные в сохранении"},
+    {"battle", 2, "хуки боя и изменение урона"},
 };
 
 // Поле объекта (в parseField имя field занято самим полем плагина).
@@ -364,9 +364,9 @@ std::span<const PluginPermissionInfo> pluginPermissions() {
     return kPermissions;
 }
 
-const PluginPermissionInfo* findPluginPermission(std::string_view key, PluginKind kind) {
+const PluginPermissionInfo* findPluginPermission(std::string_view key) {
     for (const PluginPermissionInfo& info : kPermissions) {
-        if (info.key == key && info.kind == kind) {
+        if (info.key == key) {
             return &info;
         }
     }
@@ -456,14 +456,6 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
         if (plugin.api < 1) {
             fail("api", "уровень API плагинов — целое не меньше 1");
         }
-        const std::string kind = stringField(document, "kind", {}, "game");
-        if (kind == "game") {
-            plugin.kind = PluginKind::Game;
-        } else if (kind == "editor") {
-            plugin.kind = PluginKind::Editor;
-        } else {
-            fail("kind", "ожидалось \"game\" (плагин игры) или \"editor\" (плагин редактора)");
-        }
         if (const Json* engine = optionalField(document, "engine")) {
             std::string error;
             std::optional<VersionRange> range = parseVersionRange(asString(*engine, "engine"), error);
@@ -512,16 +504,16 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
             for (std::size_t i = 0; i < permissions->size(); ++i) {
                 const std::string path = element("permissions", i);
                 std::string key = asNonEmptyString((*permissions)[i], path);
-                const PluginPermissionInfo* info = findPluginPermission(key, plugin.kind);
+                const PluginPermissionInfo* info = findPluginPermission(key);
                 if (info == nullptr || info->since > plugin.api) {
                     std::string known;
                     for (const PluginPermissionInfo& candidate : kPermissions) {
-                        if (candidate.kind == plugin.kind && candidate.since <= plugin.api) {
+                        if (candidate.since <= plugin.api) {
                             known += (known.empty() ? "" : ", ") + std::string(candidate.key);
                         }
                     }
                     fail(path, "неизвестное разрешение \"" + key + "\"" +
-                                   (known.empty() ? std::string(" (у плагинов редактора разрешений пока нет)")
+                                   (known.empty() ? std::string(" (объявлять разрешения можно с уровня API 2)")
                                                   : " (есть " + known + ")"));
                 }
                 if (std::find(plugin.permissions.begin(), plugin.permissions.end(), key) != plugin.permissions.end()) {

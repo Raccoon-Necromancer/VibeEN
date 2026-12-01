@@ -5,14 +5,13 @@
 // Версия 1 (M2c): { "format": "rccfrg.plugin", "version": 1, "id": "chatter", "name": "Болтовня",
 //                   "main": "main.js", "description": "…" }
 //
-// Версия 2 (M6c, решения 1, 9 и 10 плана M6c):
+// Версия 2 (M6c, решения 1 и 9 плана M6c):
 //
 //   { "format": "rccfrg.plugin", "version": 2,
 //     "id": "chatter", "name": "Болтовня", "description": "…", "main": "main.js",
 //     "pluginVersion": "2.0.0", "author": "…",
 //     "api": 2,                    // уровень API плагинов, под который плагин написан
 //     "engine": ">=0.1",           // подходящие версии движка (необязательно)
-//     "kind": "game",              // "game" — плагин игры, "editor" — плагин редактора (шаг M6f)
 //     "requires": [ { "id": "core-utils", "version": ">=1.0" } ],
 //     "permissions": ["state", "inventory"],
 //     "params": [ { "id": "stepsVariable", "type": "variable", "default": 5, "label": "Переменная шагов" } ],
@@ -90,8 +89,6 @@ struct VersionRange {
 
 // --- таблицы формата -------------------------------------------------------------------------
 
-enum class PluginKind : std::uint8_t { Game, Editor };
-
 enum class PluginValueType : std::uint8_t {
     Int,
     Number,
@@ -133,14 +130,13 @@ enum class PluginRecord : std::uint8_t {
 // Разрешение — что плагин может менять (решение 2 плана M6c). Чтение состояния и лог — всегда.
 struct PluginPermissionInfo {
     std::string_view key; // "state", "inventory"…
-    PluginKind kind = PluginKind::Game;
     int since = 2;
     std::string_view description; // для панели «Плагины»
 };
 // state — переключатели и переменные; inventory — золото и вещи; party — состав, уровень, HP и MP,
 // состояния; storage — свои данные в сохранении; battle — хуки боя и изменение урона.
 [[nodiscard]] std::span<const PluginPermissionInfo> pluginPermissions();
-[[nodiscard]] const PluginPermissionInfo* findPluginPermission(std::string_view key, PluginKind kind);
+[[nodiscard]] const PluginPermissionInfo* findPluginPermission(std::string_view key);
 // Разрешения, которые у плагина уровня level есть без объявления: API 1 давал без разрешений
 // переключатели, переменные и хранилище — плагины уровня 1 работают как прежде.
 [[nodiscard]] std::vector<std::string> implicitPluginPermissions(int level);
@@ -190,7 +186,6 @@ struct PluginDef {
     std::string description;
     std::string version; // "pluginVersion"; пусто — не указана
     std::string author;
-    PluginKind kind = PluginKind::Game;
     int api = 1;          // уровень API
     VersionRange engine;  // any() — любая версия движка
     std::vector<PluginDependency> dependencies;

@@ -867,7 +867,7 @@ GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<game
         chosen.insert(referenced.begin(), referenced.end());
         for (const data::ProjectPlugin& entry : game.project.plugins) {
             const data::PluginDef* plugin = game.plugin(entry.id);
-            if (!entry.enabled || plugin == nullptr || plugin->kind != data::PluginKind::Game) {
+            if (!entry.enabled || plugin == nullptr) {
                 continue;
             }
             const std::string prefix = "plugins/" + entry.id + "/";

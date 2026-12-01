@@ -1000,11 +1000,6 @@ void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vecto
             info.version = def->version;
             info.api = def->api;
         }
-        if (def != nullptr && def->kind == data::PluginKind::Editor) {
-            RCCFRG_LOG_INFO("plugin", "Плагин %s («%s») — плагин редактора: в игре не загружается", entry.id.c_str(),
-                            info.name.c_str());
-            continue;
-        }
         if (def == nullptr) {
             info.error = manifestErrors[entry.id];
         } else if (const data::PluginListProblem problem =

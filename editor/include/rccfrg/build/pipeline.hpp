@@ -81,7 +81,7 @@ struct GameFiles {
 
 // Отбор файлов игры (решение 1): allFiles — весь проект (кроме скрытых, *.bak, *.tmp и папки
 // excludeDir — сборки, от корня проекта с "/" на конце); иначе — data/, файлы по ссылкам refs,
-// папки включённых плагинов игры (без rccfrg.d.ts и jsconfig.json) и build.include.
+// папки включённых плагинов (без rccfrg.d.ts и jsconfig.json) и build.include.
 [[nodiscard]] GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<gameplay::AssetRef>& refs,
                                         std::string_view projectFileName, bool allFiles, std::string_view excludeDir);
 

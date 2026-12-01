@@ -1,10 +1,9 @@
-// Плагины (план M6c, решения 4, 5, 9, 10): панель «Плагины» — плагины папки plugins/ (включённые —
+// Плагины (план M6c, решения 4, 5, 9): панель «Плагины» — плагины папки plugins/ (включённые —
 // по порядку загрузки, затем выключенные), флажок включения, порядок перетаскиванием, версия, автор,
 // уровень API, ошибки (манифест, совместимость, зависимости, порядок — «Исправить порядок»); справа —
 // описание, разрешения, зависимости, команды и форма параметров. «Новый плагин…» — папка из шаблона
-// редактора. Правки списка и параметров — в game.rccfrg, шагами истории. Плагины редактора (вид
-// "editor") — отдельной группой: запуск — в шаге M6f. Форма команды плагина в событиях — по
-// описанию аргументов в манифесте.
+// редактора. Правки списка и параметров — в game.rccfrg, шагами истории. Форма команды плагина в
+// событиях — по описанию аргументов в манифесте.
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
@@ -344,71 +343,59 @@ void EditorApp::drawPluginsPanel() {
     if (entries.empty()) {
         hintText(tr("plugins.empty"));
     }
-    bool editorHeader = false;
-    for (int pass = 0; pass < 2; ++pass) {
-        for (std::size_t i = 0; i < entries.size(); ++i) {
-            PluginEntry& entry = entries[i];
-            const data::PluginDef* def = pluginManifest(entry.id);
-            const bool editorKind = def != nullptr && def->kind == data::PluginKind::Editor;
-            if (editorKind != (pass == 1)) {
-                continue;
-            }
-            if (editorKind && !editorHeader) {
-                ImGui::SeparatorText(tr("plugins.editorGroup"));
-                hintText(tr("plugins.editorGroupHint"));
-                editorHeader = true;
-            }
-            ImGui::PushID(entry.id.c_str());
-            bool enabled = entry.enabled;
-            if (ImGui::Checkbox("##on", &enabled)) {
-                setPluginEnabled(entries, i, enabled);
-                writePlugins(entries, trf(enabled ? "history.pluginOn" : "history.pluginOff",
-                                          def != nullptr ? def->name : entry.id));
-                ImGui::PopID();
-                break; // список изменился — дорисуем в следующем кадре
-            }
-            ImGui::SameLine();
-            std::string label = def != nullptr ? def->name : entry.id;
-            if (def != nullptr && !def->version.empty()) {
-                label += "  " + def->version;
-            }
-            const data::PluginListProblem problem = problemOf(i);
-            if (!entry.enabled) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            } else if (problem.kind != data::PluginProblem::None) {
-                ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
-            }
-            if (ImGui::Selectable(label.c_str(), m_pluginSelected == entry.id)) {
-                m_pluginSelected = entry.id;
-            }
-            if (!entry.enabled || problem.kind != data::PluginProblem::None) {
-                ImGui::PopStyleColor();
-            }
-            if (ImGui::IsItemHovered() && problem.kind != data::PluginProblem::None) {
-                ImGui::SetTooltip("%s", problem.message.c_str());
-            }
-            // Порядок загрузки — перетаскиванием (плагины игры).
-            if (!editorKind && ImGui::BeginDragDropSource()) {
-                const int from = static_cast<int>(i);
-                ImGui::SetDragDropPayload(kDragPayload, &from, sizeof(from));
-                ImGui::TextUnformatted(label.c_str());
-                ImGui::EndDragDropSource();
-            }
-            bool moved = false;
-            if (!editorKind && ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kDragPayload)) {
-                    int from = 0;
-                    std::memcpy(&from, payload->Data, sizeof(from));
-                    movePluginEntry(entries, static_cast<std::size_t>(from), i);
-                    writePlugins(entries, tr("history.pluginsOrder"));
-                    moved = true;
-                }
-                ImGui::EndDragDropTarget();
-            }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        PluginEntry& entry = entries[i];
+        const data::PluginDef* def = pluginManifest(entry.id);
+        ImGui::PushID(entry.id.c_str());
+        bool enabled = entry.enabled;
+        if (ImGui::Checkbox("##on", &enabled)) {
+            setPluginEnabled(entries, i, enabled);
+            writePlugins(entries, trf(enabled ? "history.pluginOn" : "history.pluginOff",
+                                      def != nullptr ? def->name : entry.id));
             ImGui::PopID();
-            if (moved) {
-                break;
+            break; // список изменился — дорисуем в следующем кадре
+        }
+        ImGui::SameLine();
+        std::string label = def != nullptr ? def->name : entry.id;
+        if (def != nullptr && !def->version.empty()) {
+            label += "  " + def->version;
+        }
+        const data::PluginListProblem problem = problemOf(i);
+        if (!entry.enabled) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        } else if (problem.kind != data::PluginProblem::None) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+        }
+        if (ImGui::Selectable(label.c_str(), m_pluginSelected == entry.id)) {
+            m_pluginSelected = entry.id;
+        }
+        if (!entry.enabled || problem.kind != data::PluginProblem::None) {
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::IsItemHovered() && problem.kind != data::PluginProblem::None) {
+            ImGui::SetTooltip("%s", problem.message.c_str());
+        }
+        // Порядок загрузки — перетаскиванием.
+        if (ImGui::BeginDragDropSource()) {
+            const int from = static_cast<int>(i);
+            ImGui::SetDragDropPayload(kDragPayload, &from, sizeof(from));
+            ImGui::TextUnformatted(label.c_str());
+            ImGui::EndDragDropSource();
+        }
+        bool moved = false;
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kDragPayload)) {
+                int from = 0;
+                std::memcpy(&from, payload->Data, sizeof(from));
+                movePluginEntry(entries, static_cast<std::size_t>(from), i);
+                writePlugins(entries, tr("history.pluginsOrder"));
+                moved = true;
             }
+            ImGui::EndDragDropTarget();
+        }
+        ImGui::PopID();
+        if (moved) {
+            break;
         }
     }
     hintText(tr("plugins.listHint"));
@@ -444,7 +431,7 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         ImGui::PopStyleColor();
         return;
     }
-    // Версия, автор, уровень API, движок, вид.
+    // Версия, автор, уровень API, движок.
     std::string facts = trf("plugins.version", def->version.empty() ? std::string("—") : def->version);
     if (!def->author.empty()) {
         facts += " · " + trf("plugins.author", def->author);
@@ -456,9 +443,6 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
     ImGui::TextUnformatted(facts.c_str());
     if (def->manifestVersion < 2) {
         hintText(tr("plugins.manifestV1"));
-    }
-    if (def->kind == data::PluginKind::Editor) {
-        ImGui::TextColored(ImVec4(0.6f, 0.75f, 1.0f, 1.0f), "%s", tr("plugins.editorKind"));
     }
     if (!def->description.empty()) {
         ImGui::Spacing();

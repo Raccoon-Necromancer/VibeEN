@@ -1,5 +1,5 @@
 // Манифест плагина версии 2, версии и диапазоны, значения параметров и аргументов, список плагинов
-// проекта (план M6c, решения 1, 4, 9, 10).
+// проекта (план M6c, решения 1, 4, 9).
 
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/project.hpp>
@@ -85,7 +85,6 @@ TEST_CASE("Манифест плагина версии 2") {
     CHECK(p.version == "2.0.0");
     CHECK(p.author == "Енот");
     CHECK(p.api == 2);
-    CHECK(p.kind == PluginKind::Game);
     CHECK(p.engine.text == ">=0.1");
     CHECK(p.permissions == std::vector<std::string>{"state"});
     CHECK(p.allows("state"));
@@ -116,12 +115,6 @@ TEST_CASE("Манифест плагина версии 2") {
     CHECK(old.value->allows("state"));
     CHECK(old.value->allows("storage"));
     CHECK_FALSE(old.value->allows("inventory"));
-
-    // Плагин редактора (решение 10): только формат.
-    const auto editor = parsePlugin(
-        bytes(R"({ "format": "rccfrg.plugin", "version": 2, "id": "tool", "kind": "editor" })"), "plugin.json");
-    REQUIRE(editor.ok());
-    CHECK(editor.value->kind == PluginKind::Editor);
 }
 
 TEST_CASE("Манифест плагина: ошибки с местом") {
@@ -143,7 +136,10 @@ TEST_CASE("Манифест плагина: ошибки с местом") {
     CHECK(contains(error(R"("engine": ">=0.1")", R"("engine": "новый")"), "«engine»"));
     CHECK(contains(error(R"("record": "actor")", R"("record": "hero")"), "«params[4].record»"));
     CHECK(contains(error(R"("api": 2,)", R"("api": 2, "requires": ["chatter"],)"), "от себя"));
-    CHECK(contains(error(R"("api": 2,)", R"("api": 2, "kind": "tool",)"), "«kind»"));
+    // Разрешения объявляются с уровня API 2: у плагина уровня 1 «есть» пусто — подсказка об уровне.
+    CHECK(contains(error(R"("api": 2,)", R"("api": 1,)"), "объявлять разрешения можно с уровня API 2"));
+    // Поле «kind» (заготовка плагинов редактора, отменена 01.12.2026) разбору не мешает.
+    CHECK(error(R"("api": 2,)", R"("api": 2, "kind": "editor",)").empty());
 }
 
 TEST_CASE("Манифест плагина для API новее движка: разбирается только заголовок") {

@@ -226,7 +226,7 @@ std::vector<PluginCommandItem> pluginPalette(const std::vector<data::ProjectPlug
     std::vector<PluginCommandItem> items;
     for (const data::ProjectPlugin& entry : plugins) {
         const data::PluginDef* plugin = entry.enabled ? manifests(entry.id) : nullptr;
-        if (plugin == nullptr || plugin->kind != data::PluginKind::Game) {
+        if (plugin == nullptr) {
             continue;
         }
         for (const data::PluginCommandDef& command : plugin->commands) {

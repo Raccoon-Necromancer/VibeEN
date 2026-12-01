@@ -445,7 +445,7 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
         if (!entry.enabled) {
             continue;
         }
-        if (plugin->kind == data::PluginKind::Game && !plugin->tooNew() && !files("plugins/" + entry.id + "/" + plugin->main)) {
+        if (!plugin->tooNew() && !files("plugins/" + entry.id + "/" + plugin->main)) {
             issues.add(path, path + ": поле «main»: файла plugins/" + entry.id + "/" + plugin->main + " нет");
             continue;
         }
