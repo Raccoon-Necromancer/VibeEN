@@ -251,6 +251,7 @@ double safeZoneFraction(const render::Image& image) {
 
 std::vector<std::uint8_t> makeIco(const render::Image& square, const std::vector<int>& sizes) {
     std::vector<std::vector<std::uint8_t>> images;
+    images.reserve(sizes.size());
     for (const int size : sizes) {
         images.push_back(png(resizeImage(square, size, size)));
     }

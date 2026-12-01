@@ -231,6 +231,7 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         std::string value = stringOr(object, key, values.empty() ? std::string_view() : values.front());
         std::vector<std::string> owned(values.begin(), values.end());
         std::vector<const char*> pointers;
+        pointers.reserve(owned.size());
         for (const std::string& candidate : owned) {
             pointers.push_back(candidate.c_str());
         }

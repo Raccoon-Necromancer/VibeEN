@@ -45,7 +45,7 @@ GameSnapshot sampleSnapshot() {
     state.setParty({2, 1});
     state.setMenuEnabled(false);
     state.setSaveEnabled(false);
-    state.setPlayFrames(60 * 3725);
+    state.setPlayFrames(std::uint64_t{60} * 3725);
     state.setSteps(4242);
 
     snapshot.mapId = "house";

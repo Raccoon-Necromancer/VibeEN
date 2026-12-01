@@ -27,6 +27,7 @@ data::PluginDef manifest(std::string_view json) {
 
 std::vector<std::string> ids(const std::vector<PluginEntry>& entries) {
     std::vector<std::string> result;
+    result.reserve(entries.size());
     for (const PluginEntry& entry : entries) {
         result.push_back(entry.id + (entry.listed ? "" : "?") + (entry.enabled ? "" : "-"));
     }
@@ -152,7 +153,6 @@ TEST_CASE("Демо: плагины версии 2, описание API у пл
     const std::filesystem::path demo = RCCFRG_DEMO_DIR;
     const std::vector<std::string> folders = pluginFolders(demo);
     CHECK(folders == std::vector<std::string>{"battle-reward", "chatter"});
-    std::string error;
     const auto read = [&](const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());

@@ -31,7 +31,7 @@ int assign(int current, AssignOp op, int operand) noexcept {
     // Считаем в 64 битах и зажимаем в диапазон int: переполнение не должно давать мусор.
     const auto a = static_cast<std::int64_t>(current);
     const auto b = static_cast<std::int64_t>(operand);
-    std::int64_t result = a;
+    std::int64_t result = 0;
     switch (op) {
     case AssignOp::Set:
         result = b;
@@ -928,8 +928,7 @@ Condition parseCondition(const Json& object, const std::string& path, const Data
     return condition;
 }
 
-CommandList parseCommandList(const Json& array, const std::string& path, const Database* database,
-                             bool troopsKnown) {
+CommandList parseCommandList(const Json& array, const std::string& path, const Database* database, bool troopsKnown) {
     ParseContext context;
     context.database = database;
     context.troopsKnown = troopsKnown;

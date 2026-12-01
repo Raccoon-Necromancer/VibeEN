@@ -301,6 +301,7 @@ private:
 // Движок формул базы данных со всеми формулами; пустой — ошибка (текст — в error).
 std::unique_ptr<script::ExpressionEngine> compileFormulas(const gameplay::GameData& game, std::string& error) {
     std::vector<std::string> keys;
+    keys.reserve(game.database.system.battle.params.size());
     for (const data::FormulaParam& param : game.database.system.battle.params) {
         keys.push_back(param.key);
     }

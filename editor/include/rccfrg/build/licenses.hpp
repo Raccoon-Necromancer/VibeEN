@@ -44,7 +44,7 @@ LicenseList parseLicenses(std::string_view markdown, std::string_view assetsDir,
     int licenseColumn = -1;
     std::size_t start = 0;
     const auto resolve = [&](const std::string& path) -> std::string {
-        const std::string inAssets = std::string(assetsDir) + path;
+        std::string inAssets = std::string(assetsDir) + path;
         if (exists(inAssets)) {
             return inAssets;
         }

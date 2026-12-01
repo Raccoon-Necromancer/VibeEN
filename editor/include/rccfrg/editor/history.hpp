@@ -72,7 +72,7 @@ private:
 class Transaction {
 public:
     Transaction() = default;
-    Transaction(EditorProject& project, std::string label, std::vector<std::string> paths);
+    Transaction(EditorProject& project, std::string label, const std::vector<std::string>& paths);
 
     [[nodiscard]] bool active() const noexcept { return m_project != nullptr; }
     // Серия правок (EditStep::series): шаги с одним ключом подряд сливаются в один.

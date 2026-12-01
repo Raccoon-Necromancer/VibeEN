@@ -109,6 +109,7 @@ std::vector<core::ProfileSlow> ProfileHistory::slowest() const {
         }
     }
     std::vector<core::ProfileSlow> list;
+    list.reserve(merged.size());
     for (auto& [source, slow] : merged) {
         list.push_back(std::move(slow));
     }

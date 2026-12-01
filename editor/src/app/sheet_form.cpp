@@ -86,7 +86,7 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         }
         m_sheetForm.json = document->dump();
         const auto parsed = parseCharacterMeta(*document, metaPath);
-        m_sheetForm.def = parsed ? std::optional<data::CharacterSheetDef>(*parsed.value) : std::nullopt;
+        m_sheetForm.def = parsed.value;
         m_sheetForm.error = parsed ? std::string() : parsed.error;
         m_sheetForm.player.stop();
     }

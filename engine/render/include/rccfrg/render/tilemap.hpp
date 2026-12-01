@@ -85,6 +85,10 @@ public:
     [[nodiscard]] int meshCount() const noexcept;
 
 private:
+    [[nodiscard]] std::size_t chunkIndex(int cx, int cy) const noexcept {
+        return static_cast<std::size_t>(cy) * static_cast<std::size_t>(m_chunksX) + static_cast<std::size_t>(cx);
+    }
+
     Renderer* m_renderer = nullptr;
     Texture m_texture;
     int m_width = 0;

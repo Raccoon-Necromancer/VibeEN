@@ -4,6 +4,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <cmath>
+
 namespace rccfrg::core {
 
 Platform::Platform(const char* appName, const char* appId) {
@@ -106,7 +108,9 @@ std::optional<PixelBounds> Window::safeArea() const {
     }
     // Безопасная область — в координатах окна, а рисуем в пикселях.
     const float density = pixelDensity();
-    const auto pixels = [density](int value) { return static_cast<int>(static_cast<float>(value) * density + 0.5f); };
+    const auto pixels = [density](int value) {
+        return static_cast<int>(std::lround(static_cast<double>(value) * static_cast<double>(density)));
+    };
     return PixelBounds{pixels(rect.x), pixels(rect.y), pixels(rect.w), pixels(rect.h)};
 }
 

@@ -41,9 +41,10 @@ public:
     // Экран боя (команда "battle"); onFinish получает исход, когда экран закрывается сам (после
     // поражения с переходом на титул или загрузку — не вызывается). mapBackground — фон боя карты
     // ("battleBackground"; фон группы важнее). nullptr — боя нет.
-    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createBattle(const data::BattleCommand& /*command*/,
-                                                                     std::function<void(BattleOutcome)> /*onFinish*/,
-                                                                     const std::string& /*mapBackground*/) {
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createBattle(
+        const data::BattleCommand& /*command*/,
+        // NOLINTNEXTLINE(performance-unnecessary-value-param): параметр-приёмник, реализации забирают его std::move
+        std::function<void(BattleOutcome)> /*onFinish*/, const std::string& /*mapBackground*/) {
         return nullptr;
     }
     // Окно «Поражение» вне боя: вся партия «Без сил» на карте (яд при slipDeathOnMap). nullptr — нет.

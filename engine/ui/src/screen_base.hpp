@@ -162,7 +162,7 @@ public:
     // Окно справки: текст с переносом по словам (до lines строк).
     void drawHelp(const UiPainter& painter, const render::RectF& rect, const std::string& text, int lines = 2) const;
     // Текст с переносом по словам: строки шириной не больше widthPixels шрифтом sizeLogical лп.
-    [[nodiscard]] std::vector<std::string> wrapText(const std::string& text, float widthPixels,
+    [[nodiscard]] std::vector<std::string> wrapText(const std::string& source, float widthPixels,
                                                     float sizeLogical) const;
     // Окно золота: «123 Жёлуди».
     void drawGold(const UiPainter& painter, const render::RectF& rect) const;

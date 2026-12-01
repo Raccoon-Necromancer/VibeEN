@@ -43,8 +43,7 @@ struct DataError {
 inline constexpr std::size_t kMaxJsonDepth = 256;
 
 // true — вложенность документа больше limit (обход без рекурсии).
-template <class Document>
-[[nodiscard]] bool deeperThan(const Document& document, std::size_t limit) {
+template <class Document> [[nodiscard]] bool deeperThan(const Document& document, std::size_t limit) {
     std::vector<std::pair<const Document*, std::size_t>> pending{{&document, 1}};
     while (!pending.empty()) {
         const auto [value, depth] = pending.back();

@@ -272,6 +272,7 @@ bool Builder::check() {
     step("Проверка проекта");
     const gameplay::FormulaCheck formulas = [](const data::Database& database) {
         std::vector<std::string> keys;
+        keys.reserve(database.system.battle.params.size());
         for (const data::FormulaParam& param : database.system.battle.params) {
             keys.push_back(param.key);
         }

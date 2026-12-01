@@ -42,20 +42,20 @@ std::string nested(std::string_view open, std::string_view close, int depth) {
 
 TEST_CASE("Число вне диапазона double — ошибка разбора, а не падение") {
     // nlohmann бросает на 1e999 out_of_range, а не parse_error — раньше его никто не ловил.
-    const auto system = parseSystem(bytes(R"({"format": "rccfrg.system", "version": 1, "party": [1], "gold": 1e999})"),
-                                    "system.json");
+    const auto system =
+        parseSystem(bytes(R"({"format": "rccfrg.system", "version": 1, "party": [1], "gold": 1e999})"), "system.json");
     REQUIRE_FALSE(system.ok());
     CHECK(contains(system.error, "число вне допустимого диапазона"));
-    const auto names = parseNames(bytes(R"({"format": "rccfrg.names", "version": 1, "x": 1)" + std::string(400, '9') +
-                                        "}"),
-                                  "names.json");
+    const auto names = parseNames(
+        bytes(R"({"format": "rccfrg.names", "version": 1, "x": 1)" + std::string(400, '9') + "}"), "names.json");
     CHECK_FALSE(names.ok());
 }
 
 TEST_CASE("Слишком глубокая вложенность JSON и CBOR — ошибка, а не переполнение стека") {
     // Команды событий, запись документов и dump() рекурсивны: документ в тысячи уровней отсекается сразу.
     const std::string deepCommands = R"({"format": "rccfrg.common-event", "version": 1, "id": 1, "name": "x",
-        "commands": [)" + nested(R"({"cmd": "loop", "commands": [)", "]}", 5000) + "]}";
+        "commands": [)" + nested(R"({"cmd": "loop", "commands": [)", "]}", 5000) +
+                                     "]}";
     const auto common = parseCommonEvent(bytes(deepCommands), "1.json");
     REQUIRE_FALSE(common.ok());
     CHECK(contains(common.error, "вложенность JSON больше"));

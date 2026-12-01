@@ -180,7 +180,7 @@ TEST_CASE("оружие, экипировка, аксессуары и набо�
 namespace {
 
 // Ключ from объекта → to (на том же месте), значение — value.
-void renameKey(JsonDocument& object, const std::string& from, const std::string& to, JsonDocument value) {
+void renameKey(JsonDocument& object, const std::string& from, const std::string& to, const JsonDocument& value) {
     JsonDocument renamed = JsonDocument::object();
     for (auto it = object.begin(); it != object.end(); ++it) {
         if (it.key() == from) {

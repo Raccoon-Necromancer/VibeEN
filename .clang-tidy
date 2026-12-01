@@ -6,14 +6,22 @@
 # Выключены: easily-swappable-parameters (подсказка о стиле API, не ошибка),
 # narrowing-conversions (то же делают -Wconversion -Wsign-conversion), enum-size (экономия байтов
 # на перечислениях ничего не даёт), Padding (порядок полей подобран по смыслу),
-# DeprecatedOrUnsafeBufferHandling (требует memcpy_s и подобных функций Annex K).
+# DeprecatedOrUnsafeBufferHandling (требует memcpy_s и подобных функций Annex K),
+# unchecked-optional-access (не видит связи LoadResult::ok() с value и REQUIRE из doctest: из 474
+# замечаний первого прогона M7a настоящих не было; доступ к пустому optional ловят тесты и ASan),
+# integer-division (номер тайла на число колонок, четвертинки автотайлов — целочисленное деление
+# здесь нарочно: все 10 срабатываний), inefficient-string-concatenation (сообщения об ошибках и
+# пути — не горячий код, а «+=» вместо «+» читается хуже).
 Checks: >
   -*,
   bugprone-*,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions,
+  -bugprone-unchecked-optional-access,
+  -bugprone-integer-division,
   performance-*,
   -performance-enum-size,
+  -performance-inefficient-string-concatenation,
   clang-analyzer-*,
   -clang-analyzer-optin.performance.Padding,
   -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,

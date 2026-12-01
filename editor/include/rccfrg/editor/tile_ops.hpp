@@ -68,7 +68,7 @@ CellRect floodFill(GridRef grid, const TileBlock& stamp, int x, int y);
 CellRect clearRect(GridRef grid, const CellRect& area, int value = data::kNoTile);
 
 // Слой нового размера: левый верхний угол на месте, новые клетки — fill.
-[[nodiscard]] std::vector<int> resizeCells(const std::vector<int>& cells, int width, int height, int newWidth,
+[[nodiscard]] std::vector<int> resizeCells(const std::vector<int>& cells, int oldWidth, int oldHeight, int newWidth,
                                            int newHeight, int fill);
 
 } // namespace rccfrg::editor

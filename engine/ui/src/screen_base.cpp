@@ -517,6 +517,7 @@ std::vector<int> ScreenScene::stateIcons(const gameplay::ActorState& actor) cons
     std::stable_sort(states.begin(), states.end(),
                      [](const data::StateDef* a, const data::StateDef* b) { return a->priority > b->priority; });
     std::vector<int> icons;
+    icons.reserve(states.size());
     for (const data::StateDef* def : states) {
         icons.push_back(def->icon);
     }

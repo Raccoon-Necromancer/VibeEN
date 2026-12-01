@@ -52,7 +52,8 @@ std::string iconKind(std::string_view key) {
 
 } // namespace
 
-std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const std::uint8_t> b, std::string& error) {
+std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const std::uint8_t> arsc, std::string& error) {
+    const std::span<const std::uint8_t> b = arsc;
     if (b.size() < 12 || u16(b, 0) != kTableChunk || u32(b, 4) > b.size()) {
         error = "это не таблица ресурсов Android (resources.arsc)";
         return std::nullopt;
@@ -106,15 +107,16 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                         for (std::uint32_t i = 0; i < count; ++i) {
                             std::size_t offset = 0;
                             if ((flags & kFlagSparse) != 0) {
-                                offset = static_cast<std::size_t>(u16(b, chunk + headerSize + 4u * i + 2)) * 4u;
+                                offset =
+                                    static_cast<std::size_t>(u16(b, chunk + headerSize + std::size_t{4} * i + 2)) * 4u;
                             } else if ((flags & kFlagOffset16) != 0) {
-                                const std::uint16_t raw = u16(b, chunk + headerSize + 2u * i);
+                                const std::uint16_t raw = u16(b, chunk + headerSize + std::size_t{2} * i);
                                 if (raw == 0xFFFF) {
                                     continue;
                                 }
                                 offset = static_cast<std::size_t>(raw) * 4u;
                             } else {
-                                const std::uint32_t raw = u32(b, chunk + headerSize + 4u * i);
+                                const std::uint32_t raw = u32(b, chunk + headerSize + std::size_t{4} * i);
                                 if (raw == 0xFFFFFFFFu) {
                                     continue;
                                 }

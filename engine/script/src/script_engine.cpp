@@ -912,7 +912,8 @@ struct ScriptEngine::Impl {
         Impl& self = from(ctx);
         const std::string_view moduleName = name;
         if (moduleName.starts_with(kDeniedModulePrefix)) {
-            JS_ThrowReferenceError(ctx, "модуль \"%s\" недоступен: плагин импортирует свой \"rccfrg\" и файлы своей папки",
+            JS_ThrowReferenceError(ctx,
+                                   "модуль \"%s\" недоступен: плагин импортирует свой \"rccfrg\" и файлы своей папки",
                                    name + kDeniedModulePrefix.size());
             return nullptr;
         }
@@ -1191,7 +1192,7 @@ std::optional<std::string> ScriptEngine::runCommand(const std::string& id, const
                     if (has == 0) {
                         const std::string value = field.defaultValue.dump();
                         setField(ctx, args, field.id.c_str(),
-                                          JS_ParseJSON(ctx, value.c_str(), value.size(), "default"));
+                                 JS_ParseJSON(ctx, value.c_str(), value.size(), "default"));
                     }
                 }
             }
@@ -1363,8 +1364,8 @@ std::optional<std::string> ScriptEngine::markupTag(std::string_view name, std::s
     if (JS_IsString(result) || JS_IsNumber(result) || JS_IsBool(result)) {
         text = impl.toString(result);
     } else if (!JS_IsUndefined(result) && !JS_IsNull(result)) {
-        RCCFRG_LOG_ERROR("plugin", "[%s] тег {p:%.*s}: обработчик вернул не строку", impl.slotName(handler.slot).c_str(),
-                         static_cast<int>(name.size()), name.data());
+        RCCFRG_LOG_ERROR("plugin", "[%s] тег {p:%.*s}: обработчик вернул не строку",
+                         impl.slotName(handler.slot).c_str(), static_cast<int>(name.size()), name.data());
     }
     JS_FreeValue(ctx, result);
     return text;

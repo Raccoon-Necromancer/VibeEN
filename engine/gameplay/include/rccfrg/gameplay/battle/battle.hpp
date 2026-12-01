@@ -80,6 +80,7 @@ struct Battler {
     }
     [[nodiscard]] std::vector<int> stateIds() const {
         std::vector<int> ids;
+        ids.reserve(states.size());
         for (const StateInstance& state : states) {
             ids.push_back(state.id);
         }
@@ -283,7 +284,7 @@ private:
     void newRound();
     [[nodiscard]] data::StateRestriction restriction(const Battler& battler) const;
     void performEnemy(Battler& enemy);
-    void performRestricted(Battler& battler, data::StateRestriction restriction);
+    void performRestricted(Battler& battler, data::StateRestriction limit);
     void perform(BattlerRef user, const Action& action);
     void useSkill(BattlerRef user, const data::SkillDef& skill, std::optional<BattlerRef> target);
     void useItem(BattlerRef user, const data::ItemDef& item, std::optional<BattlerRef> target);

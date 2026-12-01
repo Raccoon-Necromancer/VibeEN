@@ -55,7 +55,7 @@ const char* typeIcon(AssetType type) {
 
 std::string sizeText(std::uint64_t bytes) {
     char text[32];
-    if (bytes >= 1024u * 1024u) {
+    if (bytes >= std::uint64_t{1024} * 1024) {
         std::snprintf(text, sizeof(text), "%.1f МБ", static_cast<double>(bytes) / (1024.0 * 1024.0));
     } else if (bytes >= 1024u) {
         std::snprintf(text, sizeof(text), "%.1f КБ", static_cast<double>(bytes) / 1024.0);
@@ -511,9 +511,13 @@ void EditorApp::drawAssetPreview(const std::string& path) {
             ImDrawList& draw = *ImGui::GetWindowDrawList();
             // Шахматка под прозрачным.
             const float cell = 8.0f;
-            for (float y = 0.0f; y < h * scale; y += cell) {
-                for (float x = 0.0f; x < w * scale; x += cell) {
-                    const bool dark = (static_cast<int>(x / cell) + static_cast<int>(y / cell)) % 2 == 0;
+            const int rows = static_cast<int>(std::ceil(h * scale / cell));
+            const int columns = static_cast<int>(std::ceil(w * scale / cell));
+            for (int row = 0; row < rows; ++row) {
+                for (int column = 0; column < columns; ++column) {
+                    const float x = static_cast<float>(column) * cell;
+                    const float y = static_cast<float>(row) * cell;
+                    const bool dark = (row + column) % 2 == 0;
                     draw.AddRectFilled(
                         ImVec2(origin.x + x, origin.y + y),
                         ImVec2(origin.x + std::min(x + cell, w * scale), origin.y + std::min(y + cell, h * scale)),
@@ -613,7 +617,7 @@ void EditorApp::drawAssetPreview(const std::string& path) {
             m_assets.textFor = path;
             m_assets.text.clear();
             if (const auto bytes = core::readFile(full)) {
-                const std::size_t limit = std::min<std::size_t>(bytes->size(), 64 * 1024);
+                const std::size_t limit = std::min<std::size_t>(bytes->size(), std::size_t{64} * 1024);
                 m_assets.text.assign(bytes->begin(), bytes->begin() + static_cast<std::ptrdiff_t>(limit));
                 if (limit < bytes->size()) {
                     m_assets.text += "\n…";

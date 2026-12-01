@@ -1014,7 +1014,7 @@ bool EditorApp::drawRouteEditor(JsonDocument& owner, int& selected, bool command
     }
     ImGui::SameLine();
     if (ImGui::ArrowButton("##down", ImGuiDir_Down) && has && selected + 1 < static_cast<int>(route.size())) {
-        std::swap(route[static_cast<std::size_t>(selected)], route[static_cast<std::size_t>(selected + 1)]);
+        std::swap(route[static_cast<std::size_t>(selected)], route[static_cast<std::size_t>(selected) + 1]);
         ++selected;
         changed = true;
     }

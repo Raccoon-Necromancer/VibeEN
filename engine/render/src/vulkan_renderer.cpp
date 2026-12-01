@@ -688,7 +688,7 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
     auto* indices = static_cast<std::uint16_t*>(m_indexBuffer.mapped);
     for (std::uint32_t quad = 0; quad < kMaxSprites; ++quad) {
         const auto base = static_cast<std::uint16_t>(quad * 4);
-        std::uint16_t* out = indices + quad * 6;
+        std::uint16_t* out = indices + std::size_t{6} * quad;
         out[0] = base;
         out[1] = static_cast<std::uint16_t>(base + 1);
         out[2] = static_cast<std::uint16_t>(base + 2);
@@ -2289,6 +2289,10 @@ void VulkanRenderer::finishScreenshot() {
     image.height = static_cast<int>(m_screenshot.extent.height);
     const std::size_t bytes = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4u;
     const auto* source = static_cast<const std::uint8_t*>(m_screenshot.readback.mapped);
+    if (source == nullptr) {
+        RCCFRG_LOG_ERROR("render", "Снимок кадра: буфер чтения не отображён в память");
+        return;
+    }
     image.pixels.assign(source, source + bytes);
 
     const bool bgra = m_screenshot.format == VK_FORMAT_B8G8R8A8_UNORM || m_screenshot.format == VK_FORMAT_B8G8R8A8_SRGB;

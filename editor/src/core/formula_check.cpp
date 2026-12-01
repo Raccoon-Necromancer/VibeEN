@@ -141,6 +141,7 @@ std::optional<Fighter> enemyFighter(const data::Database& database, int enemyId)
 
 std::vector<std::string> formulaKeys(const data::Database& database) {
     std::vector<std::string> keys;
+    keys.reserve(database.system.battle.params.size());
     for (const data::FormulaParam& param : database.system.battle.params) {
         keys.push_back(param.key);
     }

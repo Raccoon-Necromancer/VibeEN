@@ -181,7 +181,7 @@ private:
             return;
         }
         const gameplay::SaveStore& saves = screen.env().flow->saves();
-        m_headers.assign(static_cast<std::size_t>(saves.slots() + 1), std::nullopt);
+        m_headers.assign(static_cast<std::size_t>(saves.slots()) + 1, std::nullopt);
         for (int slot = 0; slot <= saves.slots(); ++slot) {
             m_headers[static_cast<std::size_t>(slot)] = saves.header(slot);
         }

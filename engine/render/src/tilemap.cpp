@@ -95,7 +95,7 @@ void ChunkedTileLayer::build(Renderer& renderer, const Texture& texture, int wid
         for (int cx = 0; cx < m_chunksX; ++cx) {
             const std::vector<SpriteQuad> quads = buildChunkQuads(cx, cy, chunkSize, width, height, tileSize, source);
             if (!quads.empty()) {
-                m_meshes[static_cast<std::size_t>(cy * m_chunksX + cx)] = renderer.createSpriteMesh(texture, quads);
+                m_meshes[chunkIndex(cx, cy)] = renderer.createSpriteMesh(texture, quads);
             }
         }
     }
@@ -111,7 +111,7 @@ void ChunkedTileLayer::rebuild(const CellRange& cells, const TileSource& source)
     const int lastY = std::min(m_height - 1, cells.lastY) / m_chunkSize;
     for (int cy = firstY; cy <= lastY; ++cy) {
         for (int cx = firstX; cx <= lastX; ++cx) {
-            SpriteMesh& mesh = m_meshes[static_cast<std::size_t>(cy * m_chunksX + cx)];
+            SpriteMesh& mesh = m_meshes[chunkIndex(cx, cy)];
             if (mesh.valid()) {
                 m_renderer->destroySpriteMesh(mesh);
             }
@@ -145,7 +145,7 @@ void ChunkedTileLayer::draw(Renderer& renderer, const RectF& view) const {
     const CellRange chunks = visibleCells(view, m_chunkPixels, m_chunksX, m_chunksY);
     for (int cy = chunks.firstY; cy <= chunks.lastY; ++cy) {
         for (int cx = chunks.firstX; cx <= chunks.lastX; ++cx) {
-            const SpriteMesh& mesh = m_meshes[static_cast<std::size_t>(cy * m_chunksX + cx)];
+            const SpriteMesh& mesh = m_meshes[chunkIndex(cx, cy)];
             if (mesh.valid()) {
                 renderer.drawSpriteMesh(mesh);
             }

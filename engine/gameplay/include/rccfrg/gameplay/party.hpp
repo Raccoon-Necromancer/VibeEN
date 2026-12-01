@@ -94,7 +94,7 @@ public:
 
     // Итоговый параметр: (кривая класса на текущем уровне + снаряжение + бонусы наборов + рост) ×
     // множители особенностей. Макс. HP не меньше 1, остальные — не меньше 0.
-    [[nodiscard]] int param(const ActorState& actor, data::Param param) const;
+    [[nodiscard]] int param(const ActorState& actor, data::Param which) const;
     [[nodiscard]] data::ParamArray params(const ActorState& actor) const;
     [[nodiscard]] int maxHp(const ActorState& actor) const { return param(actor, data::Param::MaxHp); }
     [[nodiscard]] int maxMp(const ActorState& actor) const { return param(actor, data::Param::MaxMp); }

@@ -476,6 +476,7 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
 
     // Команды "plugin": карты, общие события, страницы групп врагов — первая ошибка в файле.
     std::vector<std::string> paths;
+    paths.reserve(game.maps.maps.size());
     for (const data::MapIndexEntry& entry : game.maps.maps) {
         paths.push_back("data/maps/" + entry.file);
     }

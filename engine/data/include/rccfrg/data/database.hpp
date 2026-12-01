@@ -117,7 +117,7 @@ struct ClassDef {
     // Сколько опыта нужно набрать всего, чтобы оказаться на уровне level (на 1-м — 0).
     [[nodiscard]] int expForLevel(int level) const noexcept;
     // Параметр на уровне level без снаряжения.
-    [[nodiscard]] int param(Param param, int level) const noexcept;
+    [[nodiscard]] int param(Param which, int level) const noexcept;
 };
 
 // Персонаж (actors.json):
@@ -749,7 +749,7 @@ struct DatabaseSources {
 // и классу), слоты снаряжения, начальная партия, уровни, навыки персонажей и врагов, добыча,
 // враги в группах, навык атаки, анимации. Пустая строка — всё в порядке; иначе
 // «файл: поле «путь»: что не так».
-[[nodiscard]] std::string validateDatabase(const Database& database, const DatabaseSources& sources = {});
+[[nodiscard]] std::string validateDatabase(const Database& db, const DatabaseSources& sources = {});
 
 // Загрузить разделы из data/database/ (отсутствующий файл — пустой раздел) и проверить ссылки.
 [[nodiscard]] LoadResult<Database> loadDatabase(const ProjectPaths& paths);

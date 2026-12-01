@@ -75,8 +75,8 @@ TEST_CASE("Значки: квадрат без полей, размеры, .ico,
     CHECK(square.height == 40);
     const render::Image small = build::resizeImage(square, 10, 10);
     CHECK(small.width == 10);
-    CHECK(small.pixels[(5 * 10 + 5) * 4] == 220); // середина — красная
-    CHECK(small.pixels[(0 * 10 + 5) * 4 + 3] == 0); // верх — прозрачный (рисунок 40×20 посередине)
+    CHECK(small.pixels[(std::size_t{5} * 10 + 5) * 4] == 220); // середина — красная
+    CHECK(small.pixels[(std::size_t{0} * 10 + 5) * 4 + 3] == 0); // верх — прозрачный (рисунок 40×20 посередине)
     const render::Image big = build::resizeImage(square, 80, 80);
     CHECK(big.pixels[(40 * 80 + 40) * 4 + 3] == 255);
 
@@ -295,7 +295,7 @@ TEST_CASE("Ярлык и скрипт установки Linux") {
     const std::string script = build::linuxInstallScript("meadow-demo", "dev.raccoonforge.game.meadow_demo", "Енот");
     CHECK(script.starts_with("#!/bin/sh\n"));
     CHECK(script.find("chmod +x \"$DIR/meadow-demo\"") != std::string::npos);
-    CHECK(script.find("\r") == std::string::npos);
+    CHECK(script.find('\r') == std::string::npos);
 }
 
 TEST_CASE("Сборка демо под Windows и Linux: архив загружается движком") {

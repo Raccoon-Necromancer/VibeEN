@@ -36,7 +36,7 @@ struct ProcessResult {
 // Запустить программу и дождаться её; env — переменные окружения в добавок к своим (пароли ключа —
 // так, а не в командной строке).
 [[nodiscard]] ProcessResult runProcess(const std::vector<std::string>& args,
-                                       const std::vector<std::pair<std::string, std::string>>& env = {});
+                                       const std::vector<std::pair<std::string, std::string>>& variables = {});
 
 // Отладочный ключ подписи: папка данных редактора/debug.keystore (пароль "android", псевдоним
 // "androiddebugkey"); нет — создаётся keytool. Пусто — не удалось (причина — в error).

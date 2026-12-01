@@ -161,10 +161,10 @@ void History::clear() {
     m_redo.clear();
 }
 
-Transaction::Transaction(EditorProject& project, std::string label, std::vector<std::string> paths)
+Transaction::Transaction(EditorProject& project, std::string label, const std::vector<std::string>& paths)
     : m_project(&project) {
     m_step.label = std::move(label);
-    for (std::string& path : paths) {
+    for (const std::string& path : paths) {
         touch(path);
     }
 }
@@ -197,6 +197,7 @@ bool Transaction::commit(History& history) {
 
 std::vector<std::string> Transaction::paths() const {
     std::vector<std::string> paths;
+    paths.reserve(m_step.before.size());
     for (const FileState& state : m_step.before) {
         paths.push_back(state.path);
     }

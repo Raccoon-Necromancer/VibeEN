@@ -364,7 +364,7 @@ void EditorApp::drawJsonFileWindow() {
                          [&](JsonDocument& document) { document = *parsed; });
         } else {
             // Файл не разбирался как JSON: истории нет (отмена удалила бы файл при сохранении).
-            m_project->setDocument(m_jsonFile.path, std::move(*parsed));
+            m_project->setDocument(m_jsonFile.path, std::move(parsed));
             m_jsonFile.parsedOnOpen = true;
         }
         m_jsonFile.dirty = false;

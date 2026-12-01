@@ -11,6 +11,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <sstream>
 
@@ -26,9 +27,17 @@ std::vector<int> parseNumbers(const std::string& text) {
     std::string token;
     std::istringstream stream(text);
     while (std::getline(stream, token, ',')) {
-        try {
-            numbers.push_back(std::stoi(token));
-        } catch (...) {
+        // Не число — пропустить: поле правят руками, недописанное «1, 2,» не должно мешать.
+        const std::size_t first = token.find_first_not_of(' ');
+        const std::size_t last = token.find_last_not_of(' ');
+        if (first == std::string::npos) {
+            continue;
+        }
+        int value = 0;
+        const char* begin = token.data() + first;
+        const char* end = token.data() + last + 1;
+        if (const auto [at, error] = std::from_chars(begin, end, value); error == std::errc{} && at == end) {
+            numbers.push_back(value);
         }
     }
     return numbers;

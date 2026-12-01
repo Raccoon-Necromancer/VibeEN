@@ -160,6 +160,7 @@ std::vector<int> BattleManager::stateIcons(BattlerRef ref) const {
     std::stable_sort(states.begin(), states.end(),
                      [](const data::StateDef* a, const data::StateDef* b) { return a->priority > b->priority; });
     std::vector<int> icons;
+    icons.reserve(states.size());
     for (const data::StateDef* def : states) {
         icons.push_back(def->icon);
     }
@@ -302,6 +303,7 @@ void BattleManager::start() {
 
 void BattleManager::rollInitiative() {
     std::vector<BattlerRef> all;
+    all.reserve(m_party.size());
     for (const Battler& member : m_party) {
         all.push_back(member.ref);
     }
@@ -574,6 +576,7 @@ void BattleManager::performEnemy(Battler& enemy) {
     }
     const auto view = [this](const std::vector<Battler>& battlers) {
         std::vector<ai::BattlerView> views;
+        views.reserve(battlers.size());
         for (const Battler& b : battlers) {
             views.push_back({b.hp, b.maxHp(), b.mp, b.maxMp(), b.alive(), b.stateIds(), traits(b.ref).targetRate()});
         }
@@ -611,6 +614,7 @@ Action BattleManager::autoAction(BattlerRef ref) {
     }
     const auto view = [this](const std::vector<Battler>& battlers) {
         std::vector<ai::BattlerView> views;
+        views.reserve(battlers.size());
         for (const Battler& b : battlers) {
             views.push_back({b.hp, b.maxHp(), b.mp, b.maxMp(), b.alive(), b.stateIds(), traits(b.ref).targetRate()});
         }
@@ -1160,8 +1164,11 @@ void BattleManager::endTurn(BattlerRef ref) {
     // Ходы состояний.
     std::vector<int> expired;
     for (StateInstance& state : b.states) {
-        if (state.turns > 0 && --state.turns == 0) {
-            expired.push_back(state.id);
+        if (state.turns > 0) {
+            --state.turns;
+            if (state.turns == 0) {
+                expired.push_back(state.id);
+            }
         }
     }
     for (const int id : expired) {
@@ -1169,7 +1176,11 @@ void BattleManager::endTurn(BattlerRef ref) {
     }
     // Ходы усилений.
     for (std::size_t i = 0; i < data::kParamCount; ++i) {
-        if (b.buffs[i] != 0 && b.buffTurns[i] > 0 && --b.buffTurns[i] == 0) {
+        if (b.buffs[i] == 0 || b.buffTurns[i] <= 0) {
+            continue;
+        }
+        --b.buffTurns[i];
+        if (b.buffTurns[i] == 0) {
             b.buffs[i] = 0;
             refreshParams(b);
             writeBack(b);

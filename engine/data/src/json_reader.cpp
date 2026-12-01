@@ -3,6 +3,7 @@
 #include <charconv>
 
 #include <limits>
+#include <utility>
 
 namespace rccfrg::data::detail {
 
@@ -87,8 +88,9 @@ Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format,
         } catch (const Json::out_of_range&) {
             // Число вне диапазона double (1e999, целое из сотен цифр) — out_of_range, а не parse_error.
             fail({}, "не удалось разобрать JSON: число вне допустимого диапазона");
-        } catch (const Json::exception&) {
+        } catch (const Json::exception& error) {
             // Прочие ошибки nlohmann не должны уронить загрузку: файл просто не разобран.
+            fail({}, std::string("не удалось разобрать JSON: ") + error.what());
         }
         fail({}, "не удалось разобрать JSON");
     }
@@ -208,7 +210,7 @@ std::string stringField(const Json& object, std::string_view key, const std::str
 
 std::string stringField(const Json& object, std::string_view key, const std::string& path, std::string fallback) {
     const Json* value = optionalField(object, key);
-    return value == nullptr ? fallback : asString(*value, child(path, key));
+    return value == nullptr ? std::move(fallback) : asString(*value, child(path, key));
 }
 
 bool boolField(const Json& object, std::string_view key, const std::string& path, bool fallback) {

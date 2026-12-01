@@ -48,6 +48,7 @@ struct ActorState {
     }
     [[nodiscard]] std::vector<int> stateIds() const {
         std::vector<int> ids;
+        ids.reserve(states.size());
         for (const StateInstance& state : states) {
             ids.push_back(state.id);
         }

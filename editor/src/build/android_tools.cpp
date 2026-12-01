@@ -192,12 +192,13 @@ ProcessResult runProcess(const std::vector<std::string>& args,
                          const std::vector<std::pair<std::string, std::string>>& variables) {
     ProcessResult result;
     std::vector<const char*> argv;
+    argv.reserve(args.size());
     for (const std::string& arg : args) {
         argv.push_back(arg.c_str());
     }
     argv.push_back(nullptr);
     const SDL_PropertiesID props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, argv.data());
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, static_cast<void*>(argv.data()));
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
@@ -236,7 +237,7 @@ std::string debugKeystore(const AndroidTools& tools, std::string& error) {
         error = "нет папки данных редактора для отладочного ключа";
         return {};
     }
-    const std::string path = dir + "debug.keystore";
+    std::string path = dir + "debug.keystore";
     if (isFile(path)) {
         return path;
     }

@@ -55,7 +55,7 @@ using FormulaCheck = std::function<std::string(const data::Database& database)>;
                                           const GameData* previous = nullptr);
 
 // Карты дерева: разбор с базой данных, ID как в дереве, тайлсет, тайлы, размер. Ошибки — в issues.
-void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<ProjectIssue>& issues);
+void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<ProjectIssue>& list);
 
 // Плагины (план M6c): манифесты из списка проекта (ошибка разбора — у файла манифеста), модуль "main",
 // совместимость с движком и зависимости включённых (порядок, версии — у «plugins[N]» файла проекта),
@@ -64,7 +64,7 @@ void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<Proj
 // манифесте (у файла — первая такая ошибка, с местом команды). Манифесты — в game.plugins.
 // projectFile — путь к *.rccfrg (имя файла — в сообщениях о списке плагинов).
 void checkPlugins(GameData& game, const std::string& projectFile, const ProjectFiles& files,
-                  std::vector<ProjectIssue>& issues);
+                  std::vector<ProjectIssue>& list);
 
 // Весь проект: loadProjectData, карты, плагины, ссылки на файлы ресурсов (asset_refs.hpp — по файлам на
 // диске в корне проекта) и формулы (если formulas задана).

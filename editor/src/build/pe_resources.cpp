@@ -205,7 +205,7 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     }
     for (std::uint16_t i = 0; i < sectionCount; ++i) {
         Section s;
-        s.header = info.sectionTable + 40u * i;
+        s.header = info.sectionTable + std::size_t{40} * i;
         s.name.assign(reinterpret_cast<const char*>(b.data() + s.header), 8);
         s.name.resize(std::strlen(s.name.c_str()));
         s.virtualSize = u32(b, s.header + 8);
@@ -271,14 +271,14 @@ private:
             return false;
         }
         const std::uint16_t length = u16(m_b, m_root + at);
-        if (!inside(at + 2, 2u * length)) {
+        if (!inside(at + 2, std::size_t{2} * length)) {
             error = "ресурсы повреждены (имя)";
             return false;
         }
         name.isId = false;
         name.name.clear();
         for (std::uint16_t i = 0; i < length; ++i) {
-            name.name.push_back(static_cast<char16_t>(u16(m_b, m_root + at + 2 + 2u * i)));
+            name.name.push_back(static_cast<char16_t>(u16(m_b, m_root + at + 2 + std::size_t{2} * i)));
         }
         return true;
     }

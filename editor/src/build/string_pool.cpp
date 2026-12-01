@@ -98,7 +98,7 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
     }
     const bool utf8 = (pool.flags & kUtf8Flag) != 0;
     for (std::uint32_t i = 0; i < count; ++i) {
-        std::size_t p = at + stringsStart + u32(b, at + headerSize + 4u * i);
+        std::size_t p = at + stringsStart + u32(b, at + headerSize + std::size_t{4} * i);
         if (p >= at + pool.size) {
             error = "манифест повреждён (строка за концом пула)";
             return std::nullopt;

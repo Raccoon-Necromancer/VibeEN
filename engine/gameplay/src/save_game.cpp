@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <string_view>
 
@@ -54,15 +55,12 @@ std::string stringOf(const Json& value, const char* what) {
 }
 
 int keyToInt(const std::string& key) {
-    try {
-        std::size_t used = 0;
-        const int id = std::stoi(key, &used);
-        if (used == key.size()) {
-            return id;
-        }
-    } catch (const std::exception&) {
+    int id = 0;
+    const char* end = key.data() + key.size();
+    if (const auto [at, error] = std::from_chars(key.data(), end, id); error != std::errc{} || at != end) {
+        broken("ключ «" + key + "» — не число");
     }
-    broken("ключ «" + key + "» — не число");
+    return id;
 }
 
 Direction directionOf(const Json& value) {
@@ -417,7 +415,7 @@ std::optional<SaveHeader> SaveStore::header(int slot) const {
         }
         auto header = decodeSaveHeader(*bytes, candidate);
         if (header) {
-            return std::move(*header.value);
+            return std::move(header.value);
         }
         RCCFRG_LOG_WARN("save", "%s", header.error.c_str());
     }

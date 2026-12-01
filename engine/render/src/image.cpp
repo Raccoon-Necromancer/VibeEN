@@ -42,8 +42,8 @@ std::vector<std::uint8_t> encodePng(const Image& image) {
         const auto* bytes = static_cast<const std::uint8_t*>(data);
         out->insert(out->end(), bytes, bytes + size);
     };
-    if (stbi_write_png_to_func(append, &result, image.width, image.height, 4, image.pixels.data(), image.width * 4) ==
-        0) {
+    const int stride = image.width * 4;
+    if (stbi_write_png_to_func(append, &result, image.width, image.height, 4, image.pixels.data(), stride) == 0) {
         result.clear();
     }
     return result;

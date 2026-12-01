@@ -328,7 +328,7 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
     const auto label = [&](std::string_view key) { return defaults.term ? defaults.term(key) : std::string(key); };
     JsonDocument c = JsonDocument::object();
     c["cmd"] = std::string(id);
-    if (id == "text") {
+    if (id == "text" || id == "comment") {
         c["text"] = "";
     } else if (id == "choice") {
         c["options"] = JsonDocument::array({label("default.yes"), label("default.no")});
@@ -349,8 +349,6 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
         c["value"] = true;
     } else if (id == "wait") {
         c["frames"] = 30;
-    } else if (id == "comment") {
-        c["text"] = "";
     } else if (id == "transfer") {
         c["map"] = defaults.map;
         c["x"] = 0;
@@ -442,7 +440,7 @@ std::string formatTerm(std::string_view pattern, std::span<const std::string> ar
 
 std::string switchLabel(const JsonDocument& id, const SummaryContext& context) {
     if (id.is_string()) {
-        const std::string name = id.get<std::string>();
+        std::string name = id.get<std::string>();
         if (context.game != nullptr) {
             if (const std::optional<int> number = context.game->database.names.switchId(name)) {
                 return "#" + std::to_string(*number) + " " + name;
@@ -463,7 +461,7 @@ std::string switchLabel(const JsonDocument& id, const SummaryContext& context) {
 
 std::string variableLabel(const JsonDocument& id, const SummaryContext& context) {
     if (id.is_string()) {
-        const std::string name = id.get<std::string>();
+        std::string name = id.get<std::string>();
         if (context.game != nullptr) {
             if (const std::optional<int> number = context.game->database.names.variableId(name)) {
                 return "#" + std::to_string(*number) + " " + name;

@@ -36,18 +36,14 @@ public:
         layout(screen);
         const input::Input& in = screen.input();
         int delta = 0;
-        if (in.isRepeated(input::Action::Right)) {
+        if (in.isRepeated(input::Action::Right) || screen.tapped(m_plus)) {
             delta = 1;
-        } else if (in.isRepeated(input::Action::Left)) {
+        } else if (in.isRepeated(input::Action::Left) || screen.tapped(m_minus)) {
             delta = -1;
         } else if (in.isRepeated(input::Action::Up)) {
             delta = 10;
         } else if (in.isRepeated(input::Action::Down)) {
             delta = -10;
-        } else if (screen.tapped(m_plus)) {
-            delta = 1;
-        } else if (screen.tapped(m_minus)) {
-            delta = -1;
         }
         if (delta != 0) {
             const int next = std::clamp(m_count + delta, 1, std::max(1, m_entry.max));
