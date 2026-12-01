@@ -7,7 +7,7 @@
   "description": "Случайные фразы для жителей (команда «Фраза» с темой), счётчик шагов героя и тег {p:steps} — «123 шага» с правильным окончанием.",
   "pluginVersion": "2.0.0",
   "author": "Raccoon RPG Forge",
-  "api": 2,
+  "api": 3,
   "engine": ">=0.1",
   "permissions": [
     "state"

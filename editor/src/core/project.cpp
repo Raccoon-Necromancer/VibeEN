@@ -8,6 +8,7 @@
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <set>
 #include <system_error>
@@ -44,27 +45,48 @@ data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::
     }
     project->refresh();
     RCCFRG_LOG_INFO("editor", "Проект открыт: %s", projectFile.c_str());
-    if (!project->m_issues.empty()) {
-        RCCFRG_LOG_INFO("editor", "Ошибок в данных: %zu (панель «Проверка»)", project->m_issues.size());
+    if (project->errorCount() != 0) {
+        RCCFRG_LOG_INFO("editor", "Ошибок в данных: %zu (панель «Проверка»)", project->errorCount());
     }
     return Result::success(std::move(project));
 }
 
+namespace {
+
+// Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры.
+std::string checkFormulas(const data::Database& database) {
+    std::vector<std::string> keys;
+    for (const data::FormulaParam& param : database.system.battle.params) {
+        keys.push_back(param.key);
+    }
+    script::ExpressionEngine engine(std::move(keys));
+    return gameplay::compileDatabaseFormulas(engine, database, "data/database/skills.json");
+}
+
+} // namespace
+
+std::size_t EditorProject::errorCount() const noexcept {
+    return static_cast<std::size_t>(std::count_if(m_issues.begin(), m_issues.end(), [](const gameplay::ProjectIssue& issue) {
+        return issue.severity == gameplay::IssueSeverity::Error;
+    }));
+}
+
 void EditorProject::refresh() {
-    // Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры.
-    const gameplay::FormulaCheck formulas = [](const data::Database& database) {
-        std::vector<std::string> keys;
-        for (const data::FormulaParam& param : database.system.battle.params) {
-            keys.push_back(param.key);
-        }
-        script::ExpressionEngine engine(std::move(keys));
-        return gameplay::compileDatabaseFormulas(engine, database, "data/database/skills.json");
-    };
-    gameplay::ProjectData data = gameplay::checkProject(m_projectFile, files(), formulas, &m_game);
+    gameplay::ProjectData data = gameplay::checkProject(m_projectFile, files(), checkFormulas, &m_game);
     m_game = std::move(data.game);
     m_issues = std::move(data.issues);
     m_checkedEdit = m_editCount;
     ++m_checkCount;
+    if (m_warningSource) {
+        for (gameplay::ProjectIssue& warning : m_warningSource()) {
+            warning.severity = gameplay::IssueSeverity::Warning;
+            m_issues.push_back(std::move(warning));
+        }
+    }
+}
+
+std::vector<gameplay::ProjectIssue> EditorProject::checkErrors() {
+    return gameplay::checkProject(m_projectFile, files(), checkFormulas, &m_game).issues;
 }
 
 EditorProject::File* EditorProject::load(std::string_view path, std::string* error) {

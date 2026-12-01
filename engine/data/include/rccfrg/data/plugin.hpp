@@ -50,8 +50,11 @@
 namespace rccfrg::data {
 
 // Уровень API плагинов: 1 — API M2c–M6b (команды, frame, mapEnter, state, storage, log);
-// 2 — M6c (манифест v2, params, разрешения, inventory, party, хуки боя, теги разметки).
-inline constexpr int kPluginApiLevel = 2;
+// 2 — M6c (манифест v2, params, разрешения, inventory, party, хуки боя, теги разметки);
+// 3 — M6f: плагины редактора на WebAssembly (ADR-0005), API плагинов игры не изменился.
+inline constexpr int kPluginApiLevel = 3;
+// С какого уровня есть плагины редактора (WebAssembly; решение 6 плана M6f).
+inline constexpr int kEditorPluginApiLevel = 3;
 // Самый старый уровень, который движок ещё поддерживает.
 inline constexpr int kOldestPluginApiLevel = 1;
 
@@ -138,7 +141,9 @@ struct PluginPermissionInfo {
     std::string_view description; // для панели «Плагины»
 };
 // state — переключатели и переменные; inventory — золото и вещи; party — состав, уровень, HP и MP,
-// состояния; storage — свои данные в сохранении; battle — хуки боя и изменение урона.
+// состояния; storage — свои данные в сохранении; battle — хуки боя и изменение урона. Плагины
+// редактора (M6f): project.read — чтение проекта и проверки, project.write — правка данных, ui — меню,
+// формы и сообщения.
 [[nodiscard]] std::span<const PluginPermissionInfo> pluginPermissions();
 [[nodiscard]] const PluginPermissionInfo* findPluginPermission(std::string_view key, PluginKind kind);
 // Разрешения, которые у плагина уровня level есть без объявления: API 1 давал без разрешений
@@ -186,7 +191,7 @@ struct PluginDef {
     int manifestVersion = 1;
     std::string id;
     std::string name;
-    std::string main = "main.js";
+    std::string main = "main.js"; // у плагина редактора по умолчанию — "<id>.wasm"
     std::string description;
     std::string version; // "pluginVersion"; пусто — не указана
     std::string author;

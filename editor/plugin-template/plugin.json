@@ -6,7 +6,7 @@
   "description": "Новый плагин: пример параметра и команды события.",
   "pluginVersion": "0.1.0",
   "author": "{{author}}",
-  "api": 2,
+  "api": {{api}},
   "engine": ">=0.1",
   "main": "main.js",
   "permissions": ["state"],

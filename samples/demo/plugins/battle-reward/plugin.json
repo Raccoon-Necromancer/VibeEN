@@ -6,7 +6,7 @@
   "description": "Победа без потерь (никто в партии не выбыл) — золото сверх награды боя. Пример хука боя battleEnd, разрешений и зависимости от «Болтовни».",
   "pluginVersion": "1.0.0",
   "author": "Raccoon RPG Forge",
-  "api": 2,
+  "api": 3,
   "engine": ">=0.1",
   "main": "main.js",
   "requires": [

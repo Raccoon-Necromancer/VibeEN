@@ -331,6 +331,7 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
         replaceAll(text, "{{id}}", escaped(id));
         replaceAll(text, "{{name}}", escaped(name));
         replaceAll(text, "{{author}}", escaped(author));
+        replaceAll(text, "{{api}}", std::to_string(data::kPluginApiLevel));
         const std::string path = dir + file;
         if (std::string_view(file).ends_with(".json")) {
             // JSON — в том виде, в каком его записывает сохранение проекта.

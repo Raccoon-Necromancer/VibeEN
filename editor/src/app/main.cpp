@@ -150,12 +150,19 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        const auto& issues = editorProject.issues();
-        for (const auto& issue : issues) {
-            std::printf("%s\n", issue.message.c_str());
+        // Ошибки движка — код выхода 1; предупреждения (проверки плагинов редактора) не мешают.
+        for (const auto& issue : editorProject.issues()) {
+            std::printf("%s%s\n", issue.severity == gameplay::IssueSeverity::Warning ? "Предупреждение: " : "",
+                        issue.message.c_str());
         }
-        std::printf("Проверка проекта: ошибок %zu\n", issues.size());
-        return issues.empty() ? 0 : 1;
+        const std::size_t errors = editorProject.errorCount();
+        const std::size_t warnings = editorProject.warningCount();
+        if (warnings == 0) {
+            std::printf("Проверка проекта: ошибок %zu\n", errors);
+        } else {
+            std::printf("Проверка проекта: ошибок %zu, предупреждений %zu\n", errors, warnings);
+        }
+        return errors == 0 ? 0 : 1;
     }
 
     core::Platform platform("Raccoon RPG Forge Editor", core::kEditorAppId);

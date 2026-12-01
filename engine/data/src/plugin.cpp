@@ -38,6 +38,9 @@ constexpr PluginPermissionInfo kPermissions[] = {
     {"party", PluginKind::Game, 2, "состав партии, уровень, HP и MP, состояния"},
     {"storage", PluginKind::Game, 2, "свои данные в сохранении"},
     {"battle", PluginKind::Game, 2, "хуки боя и изменение урона"},
+    {"project.read", PluginKind::Editor, 3, "чтение проекта, выбора и свои проверки"},
+    {"project.write", PluginKind::Editor, 3, "правка данных проекта (шагом истории, с проверкой движком)"},
+    {"ui", PluginKind::Editor, 3, "пункты меню «Плагины», формы и сообщения"},
 };
 
 // Поле объекта (в parseField имя field занято самим полем плагина).
@@ -464,6 +467,18 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
         } else {
             fail("kind", "ожидалось \"game\" (плагин игры) или \"editor\" (плагин редактора)");
         }
+        if (plugin.kind == PluginKind::Editor) {
+            // Плагин редактора — модуль WebAssembly (решение 6 плана M6f).
+            if (plugin.api < kEditorPluginApiLevel) {
+                fail("api", "плагины редактора — с API " + std::to_string(kEditorPluginApiLevel) +
+                                " (модуль WebAssembly)");
+            }
+            if (optionalField(document, "main") == nullptr) {
+                plugin.main = plugin.id + ".wasm";
+            } else if (!plugin.main.ends_with(".wasm")) {
+                fail("main", "у плагина редактора — модуль WebAssembly (*.wasm)");
+            }
+        }
         if (const Json* engine = optionalField(document, "engine")) {
             std::string error;
             std::optional<VersionRange> range = parseVersionRange(asString(*engine, "engine"), error);
@@ -520,9 +535,7 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                             known += (known.empty() ? "" : ", ") + std::string(candidate.key);
                         }
                     }
-                    fail(path, "неизвестное разрешение \"" + key + "\"" +
-                                   (known.empty() ? std::string(" (у плагинов редактора разрешений пока нет)")
-                                                  : " (есть " + known + ")"));
+                    fail(path, "неизвестное разрешение \"" + key + "\" (есть " + known + ")");
                 }
                 if (std::find(plugin.permissions.begin(), plugin.permissions.end(), key) != plugin.permissions.end()) {
                     fail(path, "разрешение \"" + key + "\" уже есть");
@@ -532,6 +545,9 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
         }
         plugin.params = parseFields(document, "params", {}, plugin.api);
         if (const Json* commands = optionalField(document, "commands")) {
+            if (plugin.kind == PluginKind::Editor) {
+                fail("commands", "команды событий — только у плагинов игры");
+            }
             requireArray(*commands, "commands");
             for (std::size_t i = 0; i < commands->size(); ++i) {
                 const std::string path = element("commands", i);

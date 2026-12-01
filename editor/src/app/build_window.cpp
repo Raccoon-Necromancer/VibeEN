@@ -87,10 +87,10 @@ void EditorApp::startBuild() {
         return;
     }
     // Сохранение проверило проект заново: с ошибками сборщик откажется — показываем их сразу.
-    if (!m_project->issues().empty()) {
+    if (m_project->errorCount() != 0) {
         m_showCheck = true;
         m_buildRunner.clear();
-        m_build.message = trf("build.hasIssues", std::to_string(m_project->issues().size()));
+        m_build.message = trf("build.hasIssues", std::to_string(m_project->errorCount()));
         return;
     }
     const EditorSettings::BuildPrefs& prefs = buildPrefs();

@@ -991,7 +991,7 @@ void EditorApp::requestPlaytest(PlaytestStart start) {
         return;
     }
     // Сохранение проверило проект заново: с ошибками игра может не запуститься — сначала вопрос.
-    if (!m_project->issues().empty() && m_options.frames == 0) {
+    if (m_project->errorCount() != 0 && m_options.frames == 0) {
         m_pendingPlaytest = std::move(start);
         m_playtestAsk = true;
         return;
