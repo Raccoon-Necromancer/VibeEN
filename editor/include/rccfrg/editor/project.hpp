@@ -87,6 +87,10 @@ public:
 
     [[nodiscard]] bool dirty() const;
     [[nodiscard]] std::vector<std::string> dirtyFiles() const;
+    // Изменён ли файл (не записан). markClean — снять отметку: содержимое вернули к записанному
+    // (отмена транзакции — Transaction::cancel).
+    [[nodiscard]] bool fileDirty(std::string_view path) const;
+    void markClean(std::string_view path);
     // Записать изменённые файлы, удалить удалённые; затем проверить проект заново (ошибки в данных
     // сохранению не мешают — они в issues()). false — файл не записался (текст в error), записанное
     // до ошибки остаётся записанным.

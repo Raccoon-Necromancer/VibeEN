@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -379,9 +380,11 @@ TEST_CASE("Демо: «Помощник автора» — цены одним �
     CHECK(*project.document("data/database/items.json") == before);
 
     // −200 % — цены меньше 0: движок отклоняет правку целиком, в истории ничего нового.
+    project.markClean("data/database/items.json"); // как после сохранения
     ask(-200);
     CHECK(history.size() == 0);
     CHECK(*project.document("data/database/items.json") == before);
+    CHECK_FALSE(project.fileDirty("data/database/items.json")); // отменённая правка не оставляет «изменений»
     const std::string message = messages(host);
     CHECK_MESSAGE(message.starts_with("Цены не изменены"), message);
     CHECK_MESSAGE(message.find("price") != std::string::npos, message);

@@ -172,6 +172,7 @@ void Transaction::touch(const std::string& path) {
         return;
     }
     m_step.before.push_back({path, m_project->snapshot(path)});
+    m_cleanBefore.push_back(!m_project->fileDirty(path));
 }
 
 bool Transaction::commit(History& history) {
@@ -189,6 +190,7 @@ bool Transaction::commit(History& history) {
     }
     m_project = nullptr;
     m_step = {};
+    m_cleanBefore.clear();
     return changed;
 }
 
@@ -202,14 +204,19 @@ std::vector<std::string> Transaction::paths() const {
 
 void Transaction::cancel() {
     if (m_project != nullptr) {
-        for (const FileState& before : m_step.before) {
+        for (std::size_t i = 0; i < m_step.before.size(); ++i) {
+            const FileState& before = m_step.before[i];
             if (m_project->snapshot(before.path) != before.content) {
                 m_project->setDocument(before.path, before.content);
+            }
+            if (i < m_cleanBefore.size() && m_cleanBefore[i]) {
+                m_project->markClean(before.path); // как было до правки — несохранённого нет
             }
         }
     }
     m_project = nullptr;
     m_step = {};
+    m_cleanBefore.clear();
 }
 
 } // namespace rccfrg::editor

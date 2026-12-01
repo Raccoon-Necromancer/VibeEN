@@ -185,6 +185,17 @@ gameplay::ProjectFiles EditorProject::files() {
     };
 }
 
+bool EditorProject::fileDirty(std::string_view path) const {
+    const auto it = m_files.find(path);
+    return it != m_files.end() && it->second.dirty;
+}
+
+void EditorProject::markClean(std::string_view path) {
+    if (const auto it = m_files.find(path); it != m_files.end()) {
+        it->second.dirty = false;
+    }
+}
+
 bool EditorProject::dirty() const {
     for (const auto& [path, file] : m_files) {
         if (file.dirty) {
