@@ -1,6 +1,7 @@
 #include <rccfrg/data/save_file.hpp>
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/pak.hpp>
 
 #include "json_reader.hpp"
 
@@ -62,27 +63,10 @@ private:
     std::size_t m_pos = 0;
 };
 
-std::array<std::uint32_t, 256> makeCrcTable() {
-    std::array<std::uint32_t, 256> table{};
-    for (std::uint32_t i = 0; i < 256; ++i) {
-        std::uint32_t c = i;
-        for (int k = 0; k < 8; ++k) {
-            c = (c & 1u) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-        }
-        table[i] = c;
-    }
-    return table;
-}
-
 } // namespace
 
 std::uint32_t crc32(std::span<const std::uint8_t> bytes) noexcept {
-    static const std::array<std::uint32_t, 256> table = makeCrcTable();
-    std::uint32_t crc = 0xFFFFFFFFu;
-    for (const std::uint8_t byte : bytes) {
-        crc = table[(crc ^ byte) & 0xFFu] ^ (crc >> 8);
-    }
-    return crc ^ 0xFFFFFFFFu;
+    return core::crc32(bytes);
 }
 
 std::vector<std::uint8_t> encodeSaveFile(std::string_view headerJson, std::string_view bodyJson) {

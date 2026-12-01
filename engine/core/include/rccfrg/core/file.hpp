@@ -9,11 +9,13 @@
 
 namespace rccfrg::core {
 
-// Прочитать файл целиком. Относительные пути на Android читаются из ресурсов APK.
-// При ошибке возвращает std::nullopt и пишет причину в лог.
+// Прочитать файл целиком. Относительные пути на Android читаются из ресурсов APK, пути под корнем
+// смонтированного архива игры — из архива (pak.hpp). При ошибке возвращает std::nullopt и пишет
+// причину в лог.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> readFile(const std::string& path);
 
-// Есть ли файл (на Android — в том числе в ресурсах APK). Ничего не пишет в лог.
+// Есть ли файл (на Android — в том числе в ресурсах APK, под корнем архива — в архиве). Ничего не
+// пишет в лог.
 [[nodiscard]] bool fileExists(const std::string& path);
 
 // Записать файл целиком (с заменой).
@@ -28,6 +30,10 @@ bool removeFile(const std::string& path);
 
 // Создать папку вместе с родительскими (есть — не ошибка).
 bool createDirectories(const std::string& path);
+
+// Все файлы папки и вложенных папок (не папки): пути от directory через "/", по алфавиту, с точным
+// регистром букв (как на диске). Нет папки — пусто. Только диск (не архив и не ресурсы APK).
+[[nodiscard]] std::vector<std::string> listFiles(const std::string& directory);
 
 // Время последнего изменения файла в наносекундах от 1970 года; nullopt — файла нет.
 [[nodiscard]] std::optional<std::int64_t> fileModifiedTime(const std::string& path);

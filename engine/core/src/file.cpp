@@ -1,11 +1,26 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/pak.hpp>
 
 #include <SDL3/SDL.h>
+
+#include <algorithm>
 
 namespace rccfrg::core {
 
 std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
+    if (const std::optional<detail::MountedLookup> mounted = detail::lookupMounted(path)) {
+        if (mounted->entry == nullptr) {
+            RCCFRG_LOG_ERROR("core", "Не удалось прочитать '%s': такого файла нет в архиве игры", path.c_str());
+            return std::nullopt;
+        }
+        std::string error;
+        std::optional<std::vector<std::uint8_t>> bytes = mounted->archive->read(*mounted->entry, error);
+        if (!bytes) {
+            RCCFRG_LOG_ERROR("core", "%s", error.c_str());
+        }
+        return bytes;
+    }
     std::size_t size = 0;
     void* data = SDL_LoadFile(path.c_str(), &size);
     if (data == nullptr) {
@@ -19,6 +34,9 @@ std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
 }
 
 bool fileExists(const std::string& path) {
+    if (const std::optional<detail::MountedLookup> mounted = detail::lookupMounted(path)) {
+        return mounted->entry != nullptr;
+    }
     // SDL_IOFromFile читает и ресурсы APK на Android, поэтому проверка одна для всех платформ.
     SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "rb");
     if (stream == nullptr) {
@@ -80,6 +98,30 @@ std::optional<std::int64_t> fileModifiedTime(const std::string& path) {
         return std::nullopt;
     }
     return static_cast<std::int64_t>(info.modify_time);
+}
+
+std::vector<std::string> listFiles(const std::string& directory) {
+    std::vector<std::string> files;
+    int count = 0;
+    char** entries = SDL_GlobDirectory(directory.c_str(), nullptr, 0, &count);
+    if (entries == nullptr) {
+        return files;
+    }
+    std::string base = directory;
+    if (!base.empty() && base.back() != '/' && base.back() != '\\') {
+        base += '/';
+    }
+    for (int i = 0; i < count; ++i) {
+        std::string relative = entries[i];
+        std::replace(relative.begin(), relative.end(), '\\', '/');
+        SDL_PathInfo info{};
+        if (SDL_GetPathInfo((base + relative).c_str(), &info) && info.type == SDL_PATHTYPE_FILE) {
+            files.push_back(std::move(relative));
+        }
+    }
+    SDL_free(static_cast<void*>(entries));
+    std::sort(files.begin(), files.end());
+    return files;
 }
 
 std::string userDataPath(const std::string& organization, const std::string& application) {
