@@ -168,6 +168,7 @@ private:
         std::optional<Direction> prelockDirection; // направление до разговора
         std::unique_ptr<EventInterpreter> parallel; // для страницы с триггером parallel
         std::optional<RouteRunner> route;
+        bool pageRouteDone = false; // маршрут страницы без повтора пройден — заново не начинается
         int stepTicks = kWalkStepTicks;
         int idle = 0; // шагов до следующего самостоятельного движения
     };
@@ -284,12 +285,14 @@ private:
     scene::Entity m_player = scene::kNoEntity;
     std::string m_mapName;
 
+    // Сообщения — раньше всех интерпретаторов: члены разрушаются в обратном порядке, а интерпретатор,
+    // ждавший ответа, при разрушении отменяет своё сообщение (иначе — запись в уже разрушенную модель).
+    MessageModel m_messages;
     // События: слоты по порядку map().events, листы персонажей всех страниц (загружены заранее).
     std::vector<EventSlot> m_events;
     std::vector<CommonRunner> m_commonParallel;
     std::map<std::string, const CharacterSheet*, std::less<>> m_sheets;
     std::uint64_t m_seenRevision = 0;
-    MessageModel m_messages;
     EventInterpreter m_interpreter;
     std::optional<std::size_t> m_runningEvent; // событие карты в основном интерпретаторе
     std::optional<data::TransferCommand> m_pendingTransfer;
@@ -297,6 +300,9 @@ private:
     bool m_entered = false; // start() уже был: следующий — возврат из меню или магазина
     bool m_covered = false; // сверху меню или магазин
     bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu, battle)
+    // Бой поверх карты (команда battle или случайная встреча) — с переходом до конца: HP, состояния и
+    // предметы в GameState — боевые, снимок для сохранения делать нельзя.
+    bool m_battleRunning = false;
     std::optional<BattleOutcome> m_battleOutcome; // исход последнего боя для интерпретатора
     bool m_autosaveOnEnter = false;
     std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке

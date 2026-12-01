@@ -142,6 +142,7 @@ MapScene::MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render:
 
 void MapScene::start() {
     m_covered = false;
+    m_battleRunning = m_encounterBattle != nullptr || m_encounterStep >= 0; // вернулись — бой закончен
     if (m_entered) {
         // Возврат из меню или магазина: событие, которое его открыло, идёт дальше; тап, закрывший
         // экран, не ведёт героя.
@@ -197,7 +198,9 @@ GameSnapshot MapScene::snapshot() const {
 }
 
 bool MapScene::canSnapshot() const noexcept {
-    return !m_interpreter.running() && !m_pendingTransfer && !m_transferring;
+    // Бой поверх карты: фоновое автосохранение (уход в фон на телефоне) записало бы боевые HP, состояния
+    // и потраченные предметы, как будто бой уже был.
+    return !m_interpreter.running() && !m_pendingTransfer && !m_transferring && !m_battleRunning;
 }
 
 bool MapScene::idle() const noexcept {
@@ -228,12 +231,13 @@ void MapScene::update() {
         return;
     }
     // Событие, которое шло в начале шага, забирает ввод на весь шаг: кнопка, закрывшая последнее
-    // сообщение, не должна тут же начать разговор заново.
-    const bool busy = m_interpreter.running() || m_playerRoute.has_value();
+    // сообщение, не должна тут же начать разговор заново. Окно сообщения параллельного события — тоже:
+    // иначе ↑/↓ двигали и курсор выбора, и героя, а «действие» отвечало и сразу начинало разговор.
+    const bool busy = m_interpreter.running() || m_playerRoute.has_value() || m_messages.busy();
     if (m_context.input.isTriggered(input::Action::Debug)) {
         m_context.showDebug = !m_context.showDebug;
     }
-    if (!busy && !m_messages.busy()) {
+    if (!busy) {
         if (m_haveView && buttonTapped(debugButtonRect(m_lastViewport)) && m_context.debugButton) {
             m_context.showDebug = !m_context.showDebug;
             m_pointerBlocked = true; // тап по кнопке не ведёт героя

@@ -374,7 +374,8 @@ bool Party::addState(ActorState& actor, int stateId) const {
     }
     for (StateInstance& state : actor.states) {
         if (state.id == stateId) {
-            state.turns = 0; // наложено снова — ходы бросаются заново
+            state.turns = 0; // наложено снова — ходы бросаются заново, шаги до снятия — тоже с нуля
+            state.steps = 0;
             return true;
         }
     }
@@ -620,6 +621,13 @@ bool Party::equip(int actorId, std::string_view slot, int equipmentId) {
     if (previous.id == equipmentId && previous.kind == kind) {
         return true;
     }
+    // Снятая вещь возвращается в сумку; там уже kMaxItemCount таких — она пропала бы (количество
+    // зажимается), а равно ли снять — решает игрок: ничего не меняем.
+    if (previous.id != 0 && m_state.itemCount(previous.kind, previous.id) >= data::kMaxItemCount) {
+        RCCFRG_LOG_WARN("party", "Снаряжение: в сумке уже %d шт. вещи %d — снять нельзя", data::kMaxItemCount,
+                        previous.id);
+        return false;
+    }
     if (previous.id != 0) {
         changeItems(previous.kind, previous.id, 1);
     }
@@ -815,8 +823,12 @@ bool Party::useSkill(int userId, int skillId, int targetId, FormulaEngine* formu
                     const FormulaScope scope{&userValues, &targetValues, &m_state, [&random] { return random.unit(); }};
                     value = formulas->evaluate(skill->damage.formula, scope).value_or(0.0);
                 }
-                const int spread = static_cast<int>(std::lround(std::abs(value) * skill->damage.variance / 100.0));
-                const int amount = std::max(0, static_cast<int>(std::lround(value)) +
+                // Как в бою (roundToInt): значение зажато в ±10⁹ до округления — lround от 3e9 переполнял int,
+                // и лечение в меню давало 0 при потраченных MP, а в бою тот же навык лечил полностью.
+                constexpr double kLimit = 1'000'000'000.0;
+                const double clamped = std::clamp(value, -kLimit, kLimit);
+                const int spread = static_cast<int>(std::lround(std::abs(clamped) * skill->damage.variance / 100.0));
+                const int amount = std::max(0, static_cast<int>(std::lround(clamped)) +
                                                    (spread > 0 ? random.range(-spread, spread) : 0));
                 if (recoverHp) {
                     actor.hp = std::min(maxHp(actor), clampedSum(actor.hp, amount));

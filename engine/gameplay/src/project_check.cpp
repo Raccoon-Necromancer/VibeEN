@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <span>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
 namespace rccfrg::gameplay {
 
@@ -229,6 +231,45 @@ std::string pluginCommandProblem(const GameData& game, const ProjectFiles& files
     return {};
 }
 
+// Обойти команды списка и вложенных веток (выбор, условие, цикл, ветви боя).
+template <class Visit> void forEachCommand(const data::CommandList& list, const Visit& visit) {
+    for (const data::EventCommand& command : list) {
+        visit(command);
+        std::visit(
+            [&](const auto& cmd) {
+                using T = std::decay_t<decltype(cmd)>;
+                if constexpr (std::is_same_v<T, data::ChoiceCommand>) {
+                    for (const data::CommandList& branch : cmd.branches) {
+                        forEachCommand(branch, visit);
+                    }
+                } else if constexpr (std::is_same_v<T, data::IfCommand>) {
+                    forEachCommand(cmd.thenBranch, visit);
+                    forEachCommand(cmd.elseBranch, visit);
+                } else if constexpr (std::is_same_v<T, data::LoopCommand>) {
+                    forEachCommand(cmd.body, visit);
+                } else if constexpr (std::is_same_v<T, data::BattleCommand>) {
+                    forEachCommand(cmd.win, visit);
+                    forEachCommand(cmd.escape, visit);
+                    forEachCommand(cmd.lose, visit);
+                }
+            },
+            command.body);
+    }
+}
+
+// Команды call-common ссылаются на существующие общие события (в игре такая команда только пишет
+// предупреждение в лог и пропускается — проверка показывает её раньше).
+void checkCommonCalls(const data::CommandList& list, const GameData& game, const std::string& file,
+                      const std::string& where, Issues& issues) {
+    forEachCommand(list, [&](const data::EventCommand& command) {
+        if (const auto* call = std::get_if<data::CallCommonCommand>(&command.body);
+            call != nullptr && !game.commonEvents.contains(call->id)) {
+            issues.add(file, file + ": " + where + ": команда call-common — общего события " +
+                                 std::to_string(call->id) + " нет в data/common-events");
+        }
+    });
+}
+
 } // namespace
 
 ProjectFiles diskFiles(const data::ProjectPaths& paths) {
@@ -371,6 +412,29 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
         }
     }
 
+    // То же у навыков; команды call-common общих событий и боевых страниц групп.
+    for (std::size_t i = 0; i < db.skills.size(); ++i) {
+        const data::SkillDef& skill = db.skills[i];
+        for (std::size_t e = 0; e < skill.effects.size(); ++e) {
+            const data::ItemEffect& effect = skill.effects[e];
+            if (effect.type == data::EffectType::CommonEvent && !game.commonEvents.contains(effect.commonEvent)) {
+                issues.add(sources.skills, sources.skills + ": поле «skills[" + std::to_string(i) + "].effects[" +
+                                               std::to_string(e) + "].id»: общего события " +
+                                               std::to_string(effect.commonEvent) + " нет в data/common-events");
+                break;
+            }
+        }
+    }
+    for (const auto& [id, event] : game.commonEvents) {
+        checkCommonCalls(event.commands, game, "data/common-events/" + std::to_string(id) + ".json", "команды", issues);
+    }
+    for (const data::TroopDef& troop : db.troops) {
+        for (std::size_t p = 0; p < troop.pages.size(); ++p) {
+            checkCommonCalls(troop.pages[p].commands, game, sources.troops,
+                             "группа " + std::to_string(troop.id) + ", страница " + std::to_string(p + 1), issues);
+        }
+    }
+
     loadPluginManifests(game, files);
 
     if (indexParsed && game.maps.find(game.project.startMap) == nullptr) {
@@ -410,6 +474,12 @@ void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<Proj
         }
         if (map.value->width * tileset->tileSize > (1 << 16) || map.value->height * tileset->tileSize > (1 << 16)) {
             issues.add(path, path + ": карта слишком большая");
+        }
+        for (const data::MapEventDef& event : map.value->events) {
+            for (std::size_t p = 0; p < event.pages.size(); ++p) {
+                checkCommonCalls(event.pages[p].commands, game, path,
+                                 "событие " + std::to_string(event.id) + ", страница " + std::to_string(p + 1), issues);
+            }
         }
     }
 }

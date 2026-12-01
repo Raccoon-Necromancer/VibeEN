@@ -118,6 +118,23 @@ TEST_CASE("проверка проекта: ошибка команды собы
     CHECK(!data.game.database.items.empty());
 }
 
+TEST_CASE("проверка проекта: ссылки на общие события — у навыков и в командах call-common (M7a)") {
+    DemoFiles files;
+    files.edit("data/maps/meadow.json", [](data::JsonDocument& map) {
+        map["events"][0]["pages"][0]["commands"].push_back(
+            data::JsonDocument::parse(R"({ "cmd": "if", "cond": { "switch": 1 },
+                "then": [ { "cmd": "call-common", "id": 77 } ] })"));
+    });
+    files.edit("data/database/skills.json", [](data::JsonDocument& skills) {
+        skills["skills"][0]["effects"] = data::JsonDocument::parse(R"([ { "type": "common-event", "id": 78 } ])");
+    });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    const std::string text = describe(data.issues);
+    INFO(text);
+    CHECK(text.find("call-common — общего события 77 нет") != std::string::npos);
+    CHECK(text.find("skills[0].effects[0].id»: общего события 78 нет") != std::string::npos);
+}
+
 TEST_CASE("проверка проекта: плагины — манифест, зависимости, параметры, аргументы команд (M6c)") {
     DemoFiles files;
     files.overrides["plugins/chatter/plugin.json"] = R"({ "format": "rccfrg.plugin", "version": 2, "id": "chatter",

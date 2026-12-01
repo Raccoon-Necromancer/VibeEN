@@ -170,7 +170,7 @@ void MapScene::updateMovement(bool eventBusy) {
         if (page == nullptr) {
             continue;
         }
-        if (!slot.route && page->movement.type == data::MovementType::Route) {
+        if (!slot.route && !slot.pageRouteDone && page->movement.type == data::MovementType::Route) {
             RouteRunner runner;
             runner.route = page->movement.route;
             runner.stepTicks = slot.stepTicks;
@@ -185,6 +185,8 @@ void MapScene::updateMovement(bool eventBusy) {
         if (slot.route) {
             if (slot.route->forced || !paused) {
                 if (runRoute(slot.entity, *slot.route)) {
+                    // "repeat": false — маршрут страницы пройден один раз; раньше он тут же начинался снова.
+                    slot.pageRouteDone = !slot.route->forced;
                     slot.route.reset();
                 }
             }

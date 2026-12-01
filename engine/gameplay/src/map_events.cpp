@@ -156,6 +156,7 @@ void MapScene::applyPage(std::size_t index, int page) {
 
     // Параллельная страница идёт своим интерпретатором; со сменой страницы он останавливается.
     slot.parallel.reset();
+    slot.pageRouteDone = false;
     if (slot.route && !slot.route->forced) {
         slot.route.reset();
     }
@@ -357,6 +358,7 @@ bool MapScene::openBattle(const data::BattleCommand& command) {
 
 void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
     m_walk.reset();
+    m_battleRunning = true;
     m_encounterBattle = std::move(battle);
     m_encounterStep = 0;
     const data::BattleSystemDef& system = m_context.game.database.system.battle;

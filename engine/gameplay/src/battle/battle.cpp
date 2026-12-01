@@ -213,6 +213,7 @@ void BattleManager::syncFromState() {
             b.hp = actor->hp;
             b.mp = actor->mp;
             b.states = actor->states;
+            b.level = actor->level; // change-level и change-exp в боевом событии — уровень в формулах и у ИИ
             refreshParams(b);
         }
     }
@@ -237,11 +238,20 @@ void BattleManager::start() {
         b.hp = actor->hp;
         b.mp = actor->mp;
         b.states = actor->states;
-        // Ходы состояний, наложенных вне боя, бросаются сейчас.
+        // Ходы состояний, наложенных вне боя, бросаются сейчас — и сразу в состояние персонажа: боевые
+        // события группы после каждого шага берут состояния оттуда (syncFromState), и ходы, брошенные
+        // только у бойца, затирались нулями — яд не проходил по ходам весь бой.
+        bool rolled = false;
         for (StateInstance& state : b.states) {
             const data::StateDef* stateDef = m_db.state(state.id);
             if (stateDef != nullptr && stateDef->minTurns > 0 && state.turns <= 0) {
                 state.turns = m_random.range(stateDef->minTurns, stateDef->maxTurns);
+                rolled = true;
+            }
+        }
+        if (rolled) {
+            if (ActorState* stored = m_state.actor(actorId)) {
+                stored->states = b.states;
             }
         }
         refreshParams(b);
@@ -1067,7 +1077,8 @@ bool BattleManager::addState(Battler& target, int stateId) {
     bool fresh = true;
     for (StateInstance& state : target.states) {
         if (state.id == stateId) {
-            state.turns = turns; // наложено снова — ходы заново
+            state.turns = turns; // наложено снова — ходы заново, шаги до снятия — тоже
+            state.steps = 0;
             fresh = false;
         }
     }

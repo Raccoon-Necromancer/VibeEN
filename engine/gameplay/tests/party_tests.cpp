@@ -297,6 +297,13 @@ TEST_CASE("Снаряжение: надеть, снять, проверка кл
     // Не в партии — нельзя.
     party.remove(2);
     CHECK_FALSE(party.equip(2, "head", 0));
+
+    // В сумке уже 99 мечей: снятый меч некуда положить — раньше он пропадал (M7a), теперь снять нельзя.
+    party.changeItems(data::ItemKind::Weapon, 1, data::kMaxItemCount);
+    REQUIRE(state.itemCount(data::ItemKind::Weapon, 1) == data::kMaxItemCount);
+    CHECK_FALSE(party.equip(1, "weapon", 0));
+    CHECK(hero.equipment.at("weapon").id == 1);
+    CHECK(state.itemCount(data::ItemKind::Weapon, 1) == data::kMaxItemCount);
 }
 
 TEST_CASE("Порядок партии") {

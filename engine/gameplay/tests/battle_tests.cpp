@@ -325,6 +325,22 @@ TEST_CASE("Поражение: без canLose партия без сил, с can
     }
 }
 
+TEST_CASE("Ходы состояния, наложенного до боя, бросаются в начале и не затираются (M7a)") {
+    Fixture f;
+    f.db.states = value(data::parseStates(bytes(R"({ "format": "rccfrg.states", "version": 1, "states": [
+      { "id": 2, "name": "Яд", "slip": { "hp": -10 }, "turns": { "min": 4, "max": 6 } } ] })"),
+                                          "states.json"));
+    const data::StateDef* poison = f.db.state(2);
+    REQUIRE(poison != nullptr);
+    f.state.actor(1)->states.push_back({poison->id, 0, 0});
+    BattleManager manager = f.make(1, 7);
+    manager.start();
+    // Боевые события группы берут состояния из GameState (syncFromState): ходы должны быть и там.
+    const auto& states = f.state.actor(1)->states;
+    REQUIRE(states.size() == 1);
+    CHECK(states.front().turns >= poison->minTurns);
+}
+
 TEST_CASE("Бой с пустой партией (все убраны событием) — сразу поражение, без падения") {
     // M7a: экран боя раскладывал список навыков «текущего» бойца, а battler() бросал out_of_range.
     Fixture f;
