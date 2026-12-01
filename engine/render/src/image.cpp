@@ -16,8 +16,16 @@ std::optional<Image> decodePng(std::span<const std::uint8_t> data) {
     int width = 0;
     int height = 0;
     int channels = 0;
-    stbi_uc* pixels =
-        stbi_load_from_memory(data.data(), static_cast<int>(data.size()), &width, &height, &channels, STBI_rgb_alpha);
+    const int length = static_cast<int>(data.size());
+    if (stbi_info_from_memory(data.data(), length, &width, &height, &channels) == 0) {
+        RCCFRG_LOG_ERROR("render", "Не удалось декодировать PNG: %s", stbi_failure_reason());
+        return std::nullopt;
+    }
+    if (width > kMaxImageSide || height > kMaxImageSide) {
+        RCCFRG_LOG_ERROR("render", "PNG %d×%d: сторона больше %d пикселей", width, height, kMaxImageSide);
+        return std::nullopt;
+    }
+    stbi_uc* pixels = stbi_load_from_memory(data.data(), length, &width, &height, &channels, STBI_rgb_alpha);
     if (pixels == nullptr) {
         RCCFRG_LOG_ERROR("render", "Не удалось декодировать PNG: %s", stbi_failure_reason());
         return std::nullopt;

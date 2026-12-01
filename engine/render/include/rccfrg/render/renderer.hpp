@@ -39,6 +39,12 @@ struct Image {
     std::vector<std::uint8_t> pixels;
 };
 
+// Наибольшая сторона картинки: больше не примет и GPU (maxImageDimension2D — обычно 16384), а заголовок
+// PNG в сотню байт может обещать 30000×30000 — 3,6 ГБ памяти ещё до разбора данных.
+inline constexpr int kMaxImageSide = 16384;
+
+// Пустой результат — не PNG, повреждён или сторона больше kMaxImageSide (размер — по заголовку,
+// до выделения памяти).
 [[nodiscard]] std::optional<Image> decodePng(std::span<const std::uint8_t> data);
 // Пустой результат — ошибка кодирования.
 [[nodiscard]] std::vector<std::uint8_t> encodePng(const Image& image);
