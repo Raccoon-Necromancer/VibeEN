@@ -299,9 +299,11 @@ TEST_CASE("Список: прокрутку свайпом не отменяет
     input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 200.0f, 110.0f));
     input.beginStep();
     list.update(input, geometry());
-    // Экран раскладывает окно каждый кадр.
+    // Экран раскладывает окно каждый кадр — и возвращает курсор через restoreIndex (M7a: setIndex
+    // прокручивал к курсору, и свайп отменялся каждый кадр).
     list.setVisibleRows(5);
     list.setCount(12);
+    list.restoreIndex(list.index());
     CHECK(list.topRow() == 3);
     CHECK(list.index() == 0); // курсор остался на месте, он просто не виден
 
@@ -312,4 +314,43 @@ TEST_CASE("Список: прокрутку свайпом не отменяет
     CHECK(list.scrollBy(-10));
     CHECK(list.topRow() == 0);
     CHECK(list.index() == 4);
+}
+
+TEST_CASE("Список: новый список (setIndex экрана) начинает двойной тап заново") {
+    // M7a: выделение первым тапом пережило смену списка — в бою навык №2, выбранный одним
+    // персонажем, у следующего применялся с первого тапа, без описания.
+    Input input;
+    input.setWindowMetrics(1000, 1000, 1.0f);
+    SelectableList list;
+    list.setVisibleRows(5);
+    list.setCount(8);
+    list.setTapToConfirm(true);
+    input.injectTap(200.0f, 145.0f); // пункт 2 — выделить
+    input.beginStep();
+    list.update(input, geometry());
+    input.injectTap(200.0f, 145.0f); // и подтвердить
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::Ok);
+
+    list.setIndex(0); // ход другого персонажа: список навыков открыт заново
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::None); // только выделение
+    CHECK(list.index() == 2);
+    // Раскладка экрана (restoreIndex) выделение не сбрасывает: второй тап — Ok.
+    list.restoreIndex(list.index());
+    input.injectTap(200.0f, 145.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::Ok);
+}
+
+TEST_CASE("Список: меньше видимых строк (окно уменьшили) — курсор остаётся на виду") {
+    SelectableList list;
+    list.setVisibleRows(8);
+    list.setCount(12);
+    list.setIndex(7);
+    CHECK(list.topRow() == 0);
+    list.setVisibleRows(4);
+    CHECK(list.topRow() == 4);
+    CHECK(list.index() == 7);
 }

@@ -168,8 +168,14 @@ public:
             }
             return;
         }
-        // Тап по командам из списка — сменить режим.
+        // Тап по командам из списка — сменить режим. Жест принадлежит командам от нажатия до
+        // отпускания: Ok список отдаёт на отпускании, а настоящее касание длится несколько шагов.
         if (screen.tapped(m_commands.rect())) {
+            m_commandsTouch = true;
+        }
+        if (m_commandsTouch) {
+            const input::PointerState& pointer = screen.input().pointer();
+            m_commandsTouch = pointer.pressed && !pointer.released;
             const ListResult result = m_commands.update(screen, true);
             if (result.event == ListEvent::Ok) {
                 choose(screen, m_commands.index());
@@ -377,13 +383,14 @@ private:
         m_list.layout(screen, {kMargin, listTop, listWidth, screen.height() - listTop - kMargin},
                       static_cast<int>(m_entries.size()));
         if (index >= 0) {
-            m_list.setIndex(index);
+            m_list.restoreIndex(index);
         }
         m_info = {kMargin + listWidth + kGap, listTop, width - listWidth - kGap, screen.height() - listTop - kMargin};
     }
 
     data::ShopCommand m_command;
     Mode m_mode = Mode::Commands;
+    bool m_commandsTouch = false; // касание началось на командах, пока открыт список
     RectF m_help;
     RectF m_gold;
     RectF m_info;

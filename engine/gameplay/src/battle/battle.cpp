@@ -518,7 +518,9 @@ bool BattleManager::act(const Action& action) {
 }
 
 std::vector<int> BattleManager::skills(BattlerRef ref) const {
-    if (ref.side != Side::Party) {
+    // Пустая партия (все убраны событием перед боем) — бой сразу проигран, но экран боя ещё
+    // раскладывает список навыков «текущего» бойца: такого бойца нет.
+    if (ref.side != Side::Party || ref.index < 0 || static_cast<std::size_t>(ref.index) >= m_party.size()) {
         return {};
     }
     if (const ActorState* actor = m_state.actor(battler(ref).actorId)) {

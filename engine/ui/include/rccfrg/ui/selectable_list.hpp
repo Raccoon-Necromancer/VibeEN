@@ -41,7 +41,8 @@ struct ListGeometry {
 class SelectableList {
 public:
     // Число пунктов, колонки, видимые строки. Прокрутку они только зажимают в допустимые
-    // пределы и не возвращают к курсору — иначе свайп отменялся бы каждый кадр.
+    // пределы и не возвращают к курсору — иначе свайп отменялся бы каждый кадр. Исключение —
+    // смена числа видимых строк (изменился размер окна): курсор остаётся на виду.
     void setCount(int count);
     void setColumns(int columns);
     void setVisibleRows(int rows);
@@ -63,6 +64,10 @@ public:
     // -1 — список пуст.
     [[nodiscard]] int index() const noexcept { return m_index; }
     void setIndex(int index);
+    // Вернуть курсор после раскладки (пункт тот же, число пунктов могло измениться) — без прокрутки
+    // к нему: экран раскладывается каждый кадр, и setIndex возвращал бы к курсору список, который
+    // только что прокрутили свайпом.
+    void restoreIndex(int index);
     [[nodiscard]] int topRow() const noexcept { return m_top; }
     void setTopRow(int row);
     [[nodiscard]] int maxTopRow() const noexcept;

@@ -196,7 +196,7 @@ private:
         m_slots.layout(screen, {kMargin, top, width, screen.height() - top - kMargin},
                        static_cast<int>(m_headers.size()), 96.0f);
         if (index >= 0) {
-            m_slots.setIndex(index);
+            m_slots.restoreIndex(index);
         } else if (m_save) {
             m_slots.setIndex(1); // сохранять — не в автосохранение
         }
@@ -468,7 +468,7 @@ private:
         const int index = std::max(0, m_rows.index());
         m_rows.layout(screen, {x, top, width, std::min(screen.windowHeight(kRows), screen.height() - top - kMargin)},
                       kRows);
-        m_rows.setIndex(index);
+        m_rows.restoreIndex(index);
     }
 
     RectF m_help;

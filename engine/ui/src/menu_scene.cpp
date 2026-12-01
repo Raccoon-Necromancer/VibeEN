@@ -138,8 +138,15 @@ public:
             }
             return;
         }
-        // Тап по категории в списке — сменить категорию.
+        // Тап по категории в списке — сменить категорию. Жест принадлежит полосе от нажатия до
+        // отпускания: Ok список отдаёт на отпускании, а настоящее касание длится несколько шагов
+        // (раньше полоса видела только шаг нажатия, и сменить категорию пальцем было нельзя).
         if (screen.tapped(m_category.rect())) {
+            m_categoryTouch = true;
+        }
+        if (m_categoryTouch) {
+            const input::PointerState& pointer = screen.input().pointer();
+            m_categoryTouch = pointer.pressed && !pointer.released;
             const ListResult result = m_category.update(screen, true);
             if (result.event == ListEvent::Ok) {
                 rebuild(screen);
@@ -272,6 +279,7 @@ private:
     ListWindow m_items;
     std::vector<Entry> m_entries;
     bool m_inList = false;
+    bool m_categoryTouch = false; // касание началось на полосе категорий, пока открыт список
 };
 
 // --- навыки ---
@@ -494,7 +502,7 @@ private:
         const int index = m_skills.index();
         m_skills.layout(screen, {kMargin, listTop, width, screen.height() - listTop - kMargin},
                         static_cast<int>(m_ids.size()), kRow, columns);
-        m_skills.setIndex(std::clamp(index, 0, std::max(0, static_cast<int>(m_ids.size()) - 1)));
+        m_skills.restoreIndex(index);
     }
 
     int m_position;
@@ -695,12 +703,12 @@ private:
         const int slot = m_slots.index();
         m_slots.layout(screen, right, static_cast<int>(screen.db().system.equipSlots.size()), kRow);
         if (slot >= 0) {
-            m_slots.setIndex(slot);
+            m_slots.restoreIndex(slot);
         }
         const int item = m_items.index();
         m_items.layout(screen, right, static_cast<int>(m_candidates.size()), kRow);
         if (item >= 0) {
-            m_items.setIndex(item);
+            m_items.restoreIndex(item);
         }
     }
 
@@ -1019,7 +1027,7 @@ private:
             std::clamp(std::floor((status.height - screen.ui().paddingY() * 2.0f) / 4.0f), 112.0f, 140.0f);
         m_party.layout(screen, status, static_cast<int>(screen.env().state.party().size()), rowHeight);
         if (position >= 0) {
-            m_party.setIndex(position);
+            m_party.restoreIndex(position);
         }
     }
 

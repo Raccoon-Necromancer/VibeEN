@@ -325,6 +325,18 @@ TEST_CASE("Поражение: без canLose партия без сил, с can
     }
 }
 
+TEST_CASE("Бой с пустой партией (все убраны событием) — сразу поражение, без падения") {
+    // M7a: экран боя раскладывал список навыков «текущего» бойца, а battler() бросал out_of_range.
+    Fixture f;
+    f.state.setParty({});
+    BattleManager manager = f.make(1, 3);
+    manager.start();
+    CHECK(manager.skills(BattlerRef{}).empty());
+    CHECK_FALSE(manager.current().has_value());
+    run(manager, [](const BattleManager&) { return makeAction(ActionKind::Guard); });
+    CHECK(manager.phase() == BattleManager::Phase::Defeat);
+}
+
 TEST_CASE("Защита вдвое уменьшает урон до своего следующего хода") {
     Fixture f;
     f.db.classes[0].params[static_cast<std::size_t>(data::Param::MaxHp)].base = 2000;

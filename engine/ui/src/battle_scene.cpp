@@ -396,6 +396,15 @@ private:
                 playFile(screen, system.sounds.actorCollapse);
             }
             break;
+        case EventKind::EnemyEscape:
+            // Враг сбежал (команда события) — исчезает так же, как выбывший, иначе он оставался на поле
+            // со значками состояний до конца боя.
+            if (target && target->side == Side::Enemies) {
+                m_fade[target->index] = kFadeFrames;
+                m_gone.push_back(target->index);
+                playFile(screen, system.sounds.escape);
+            }
+            break;
         case EventKind::Escaped:
             playFile(screen, system.sounds.escape);
             break;
@@ -460,7 +469,12 @@ private:
             return;
         }
         if (m_manager.eventRunning()) {
-            // Боевое событие группы: окно сообщений поверх боя; бой ждёт.
+            // Боевое событие группы: окно сообщений поверх боя; бой ждёт. Событие идёт шагом в кадр:
+            // окно сообщений читает ввод, и при ускорении боя одно нажатие иначе отвечало бы на
+            // несколько окон подряд, а выбор отвечался бы сам, ни разу не показавшись.
+            if (!acceptInput) {
+                return;
+            }
             if (gameplay::MessageView* view = screen.env().messages) {
                 view->update(m_manager.messages());
             } else if (m_manager.messages().isOpen()) {
@@ -958,11 +972,11 @@ private:
         const int skillCount = static_cast<int>(m_manager.skills(actor()).size());
         const int skillIndex = m_skills.index();
         m_skills.layout(screen, listRect(skillCount), skillCount, kRow, 2);
-        m_skills.setIndex(std::max(0, skillIndex));
+        m_skills.restoreIndex(std::max(0, skillIndex));
         const int itemCount = static_cast<int>(m_manager.battleItems().size());
         const int itemIndex = m_items.index();
         m_items.layout(screen, listRect(itemCount), itemCount, kRow, 2);
-        m_items.setIndex(std::max(0, itemIndex));
+        m_items.restoreIndex(std::max(0, itemIndex));
 
         // Враги: середина по "x", низ по "y" поля; размер — от высоты экрана, но в поле.
         const data::TroopDef* troop = m_manager.troop();
@@ -1020,6 +1034,10 @@ private:
             const Battler& enemy = m_manager.enemies()[i];
             const int index = static_cast<int>(i);
             float opacity = 1.0f;
+            if (enemy.alive()) {
+                // Ожил (навык врага на выбывшего союзника, снятие «Без сил» командой) — снова на поле.
+                m_gone.erase(std::remove(m_gone.begin(), m_gone.end(), index), m_gone.end());
+            }
             const bool gone = std::find(m_gone.begin(), m_gone.end(), index) != m_gone.end();
             if (gone) {
                 opacity = static_cast<float>(m_fade[index]) / static_cast<float>(kFadeFrames);

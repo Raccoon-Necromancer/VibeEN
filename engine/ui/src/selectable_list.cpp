@@ -25,8 +25,13 @@ void SelectableList::setColumns(int columns) {
 }
 
 void SelectableList::setVisibleRows(int rows) {
-    m_visibleRows = std::max(1, rows);
+    const int visible = std::max(1, rows);
+    const bool changed = visible != m_visibleRows;
+    m_visibleRows = visible;
     m_top = std::clamp(m_top, 0, maxTopRow());
+    if (changed) {
+        ensureVisible();
+    }
 }
 
 bool SelectableList::scrollBy(int rows) {
@@ -45,12 +50,20 @@ bool SelectableList::scrollBy(int rows) {
 }
 
 void SelectableList::setIndex(int index) {
+    // Экран сам ставит курсор — открыл список заново или сменил его содержимое (другой персонаж,
+    // категория, режим магазина): выделение первым тапом — от прежнего списка, двойной тап
+    // начинается заново. Иначе первый же тап по тому же номеру сразу подтверждал бы чужой пункт.
+    m_tapSelected = -1;
     if (m_count == 0) {
         m_index = -1;
         return;
     }
     m_index = std::clamp(index, 0, m_count - 1);
     ensureVisible();
+}
+
+void SelectableList::restoreIndex(int index) {
+    m_index = m_count == 0 ? -1 : std::clamp(index, 0, m_count - 1);
 }
 
 void SelectableList::setTopRow(int row) {

@@ -59,6 +59,7 @@ public:
     [[nodiscard]] render::RectF content(const ScreenScene& screen) const;
     [[nodiscard]] int index() const noexcept { return m_list.index(); }
     void setIndex(int index) { m_list.setIndex(index); }
+    void restoreIndex(int index) { m_list.restoreIndex(index); }
     [[nodiscard]] int count() const noexcept { return m_list.count(); }
     [[nodiscard]] SelectableList& list() noexcept { return m_list; }
 
