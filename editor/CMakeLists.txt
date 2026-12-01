@@ -39,6 +39,63 @@ if(TARGET rccfrg_editor_core_tests)
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts")
 endif()
 
+# Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
+# сборщик rccfrg-build — рядом с редактором (окно «Собрать игру…» запускает его отдельным процессом).
+rccfrg_add_module(build
+    LAYER 4
+    DEPENDS core data render gameplay script
+    SOURCES
+        src/build/android_tools.cpp
+        src/build/axml.cpp
+        src/build/icons.cpp
+        src/build/licenses.cpp
+        src/build/pe_resources.cpp
+        src/build/pipeline.cpp
+        src/build/zip.cpp
+    PRIVATE_LIBS
+        rccfrg::stb # распаковка deflate (манифест шаблона APK)
+    TESTS
+        tests/build_tests.cpp)
+
+if(TARGET rccfrg_build_tests)
+    target_compile_definitions(rccfrg_build_tests PRIVATE
+        RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
+        RCCFRG_BUILD_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+endif()
+
+add_executable(rccfrg_build_cli src/build_cli/main.cpp)
+set_target_properties(rccfrg_build_cli PROPERTIES
+    OUTPUT_NAME rccfrg-build
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/player)
+target_link_libraries(rccfrg_build_cli PRIVATE rccfrg::build)
+target_compile_features(rccfrg_build_cli PRIVATE cxx_std_20)
+rccfrg_set_warnings(rccfrg_build_cli)
+
+# Лицензии библиотек, которые входят в плеер: тексты — из исходников библиотек (FetchContent), рядом —
+# packaging/licenses/README.md. Сборщик кладёт их в licenses/engine/ собранной игры (решение 3 плана M6d).
+set(RCCFRG_ENGINE_LICENSES
+    "SDL3-LICENSE.txt|${sdl3_SOURCE_DIR}/LICENSE.txt"
+    "Vulkan-Headers-LICENSE.md|${vulkan_headers_SOURCE_DIR}/LICENSE.md"
+    "volk-LICENSE.md|${volk_SOURCE_DIR}/LICENSE.md"
+    "VulkanMemoryAllocator-LICENSE.txt|${vma_SOURCE_DIR}/LICENSE.txt"
+    "stb-LICENSE.txt|${stb_SOURCE_DIR}/LICENSE"
+    "FreeType-LICENSE.txt|${freetype_SOURCE_DIR}/LICENSE.TXT"
+    "FreeType-FTL.txt|${freetype_SOURCE_DIR}/docs/FTL.TXT"
+    "HarfBuzz-COPYING.txt|${harfbuzz_SOURCE_DIR}/COPYING"
+    "miniaudio-LICENSE.txt|${miniaudio_SOURCE_DIR}/LICENSE"
+    "QuickJS-ng-LICENSE.txt|${quickjs_SOURCE_DIR}/LICENSE"
+    "zstd-LICENSE.txt|${zstd_SOURCE_DIR}/LICENSE"
+    "nlohmann-json-LICENSE.txt|${nlohmann_json_SOURCE_DIR}/LICENSE.MIT"
+    "EnTT-LICENSE.txt|${entt_SOURCE_DIR}/LICENSE")
+set(RCCFRG_LICENSE_COMMANDS)
+foreach(entry IN LISTS RCCFRG_ENGINE_LICENSES)
+    string(REPLACE "|" ";" pair "${entry}")
+    list(GET pair 0 license_name)
+    list(GET pair 1 license_source)
+    list(APPEND RCCFRG_LICENSE_COMMANDS
+        COMMAND ${CMAKE_COMMAND} -E copy ${license_source} $<TARGET_FILE_DIR:rccfrg_editor>/editor/licenses/${license_name})
+endforeach()
+
 add_executable(rccfrg_editor
     src/app/animation_panel.cpp
     src/app/asset_widgets.cpp
@@ -83,14 +140,19 @@ if(WIN32)
     target_sources(rccfrg_editor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/editor.rc)
 endif()
 target_link_libraries(rccfrg_editor PRIVATE
-    rccfrg::editor_core rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
+    rccfrg::editor_core rccfrg::build rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
     rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 
+# Окно «Собрать игру…» запускает rccfrg-build из той же папки.
+add_dependencies(rccfrg_editor rccfrg_build_cli)
+
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
-# (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо) и шаблон нового плагина
-# (plugin-template/ и описание API engine/script/rccfrg.d.ts).
+# (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо), шаблон нового плагина
+# (plugin-template/ и описание API engine/script/rccfrg.d.ts), лицензии библиотек движка (licenses/) и
+# значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры других ОС и шаблон
+# APK (players/windows, players/linux, players/android) кладёт в пакет редактора CI.
 add_custom_command(TARGET rccfrg_editor POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:rccfrg_editor>/editor
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:rccfrg_editor>/editor/lang
@@ -118,4 +180,13 @@ add_custom_command(TARGET rccfrg_editor POST_BUILD
         ${PROJECT_SOURCE_DIR}/samples/demo/assets/characters/hero.png
         ${PROJECT_SOURCE_DIR}/samples/demo/assets/characters/hero.meta.json
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/characters/
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/licenses
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/players
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/packaging/licenses/README.md
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/licenses/README.md
+    ${RCCFRG_LICENSE_COMMANDS}
+    COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/packaging/linux/icons/hicolor/512x512/apps/rccfrg-player.png
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/players/player-icon.png
     COMMENT "Ресурсы редактора и шаблон проекта")

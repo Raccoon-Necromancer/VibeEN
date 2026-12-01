@@ -1,0 +1,307 @@
+// Сборка игры (план M6d): значки, ZIP с выравниванием, ресурсы PE, лицензии, отбор файлов и конвейер
+// целиком на демо — архив собранной игры загружается движком.
+
+#include <rccfrg/build/axml.hpp>
+#include <rccfrg/build/icons.hpp>
+#include <rccfrg/build/licenses.hpp>
+#include <rccfrg/build/pe_resources.hpp>
+#include <rccfrg/build/pipeline.hpp>
+#include <rccfrg/build/zip.hpp>
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/pak.hpp>
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/project_check.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using namespace rccfrg;
+
+namespace {
+
+const std::string kDemo = std::string(RCCFRG_DEMO_DIR) + "/";
+const std::string kData = std::string(RCCFRG_BUILD_TEST_DATA) + "/";
+
+std::vector<std::uint8_t> readBytes(const std::string& path) {
+    const auto bytes = core::readFile(path);
+    REQUIRE_MESSAGE(bytes.has_value(), path);
+    return *bytes;
+}
+
+render::Image solid(int width, int height, std::uint32_t rgba) {
+    render::Image image;
+    image.width = width;
+    image.height = height;
+    for (int i = 0; i < width * height; ++i) {
+        image.pixels.push_back(static_cast<std::uint8_t>(rgba >> 24));
+        image.pixels.push_back(static_cast<std::uint8_t>(rgba >> 16));
+        image.pixels.push_back(static_cast<std::uint8_t>(rgba >> 8));
+        image.pixels.push_back(static_cast<std::uint8_t>(rgba));
+    }
+    return image;
+}
+
+std::filesystem::path tempDir(const char* name) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+bool contains(const std::vector<std::string>& list, const std::string& value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+}
+
+} // namespace
+
+TEST_CASE("Значки: квадрат без полей, размеры, .ico, значки APK") {
+    // Красный квадрат 40×20 посреди прозрачной картинки 100×60.
+    render::Image image = solid(100, 60, 0);
+    for (int y = 20; y < 40; ++y) {
+        for (int x = 30; x < 70; ++x) {
+            std::uint8_t* p = &image.pixels[static_cast<std::size_t>(y * 100 + x) * 4];
+            p[0] = 220;
+            p[3] = 255;
+        }
+    }
+    const render::Image square = build::squareIcon(image);
+    CHECK(square.width == 40);
+    CHECK(square.height == 40);
+    const render::Image small = build::resizeImage(square, 10, 10);
+    CHECK(small.width == 10);
+    CHECK(small.pixels[(5 * 10 + 5) * 4] == 220);  // середина — красная
+    CHECK(small.pixels[(0 * 10 + 5) * 4 + 3] == 0); // верх — прозрачный (рисунок 40×20 посередине)
+    const render::Image big = build::resizeImage(square, 80, 80);
+    CHECK(big.pixels[(40 * 80 + 40) * 4 + 3] == 255);
+
+    const std::vector<std::uint8_t> ico = build::makeIco(solid(64, 64, 0x3366CCFFu), {16, 32, 256});
+    REQUIRE(ico.size() > 6 + 3 * 16);
+    CHECK(ico[2] == 1);
+    CHECK(ico[4] == 3);
+    CHECK(ico[6] == 16);
+    CHECK(ico[6 + 32] == 0); // 256 пишется нулём
+
+    const render::Image disk = solid(512, 512, 0x2E7D32FFu);
+    CHECK(build::edgeColor(disk) == 0x2E7D32u);
+    const std::vector<build::AndroidIconSet> android = build::makeAndroidIcons(disk);
+    REQUIRE(android.size() == 5);
+    CHECK(android.front().density == "mdpi");
+    const auto mdpi = render::decodePng(android.front().legacy);
+    REQUIRE(mdpi);
+    CHECK(mdpi->width == 48);
+    const auto foreground = render::decodePng(android.back().foreground);
+    REQUIRE(foreground);
+    CHECK(foreground->width == 432); // 108 dp × 4
+    CHECK(foreground->pixels[3] == 255); // слой непрозрачный — фон шаблона не виден
+    const auto round = render::decodePng(android.back().round);
+    REQUIRE(round);
+    CHECK(round->width == 192);
+    CHECK(round->pixels[3] == 0); // угол круглого — прозрачный
+    CHECK(round->pixels[(96 * 192 + 96) * 4 + 3] == 255);
+}
+
+TEST_CASE("ZIP: туда и обратно, выравнивание несжатых файлов") {
+    std::vector<build::ZipEntry> entries;
+    entries.push_back(build::storedEntry("AndroidManifest.xml", {1, 2, 3}));
+    entries.push_back(build::storedEntry("lib/arm64-v8a/libmain.so", std::vector<std::uint8_t>(5000, 7)));
+    entries.push_back(build::storedEntry("assets/game.rccpak", {9, 9, 9, 9, 9}));
+    build::ZipEntry deflated;
+    deflated.name = "classes.dex";
+    deflated.method = 8;
+    deflated.data = {0x4b, 0x04, 0x00}; // как лежит — сжатым
+    deflated.compressedSize = 3;
+    deflated.size = 1;
+    deflated.crc = 0x12345678u;
+    entries.push_back(deflated);
+    const std::vector<std::uint8_t> zip = build::writeZip(entries);
+    std::string error;
+    CHECK_MESSAGE(build::zipAligned(zip, error), error);
+    const auto read = build::readZip(zip, error);
+    REQUIRE_MESSAGE(read, error);
+    REQUIRE(read->size() == 4);
+    CHECK((*read)[1].name == "lib/arm64-v8a/libmain.so");
+    CHECK((*read)[1].data == std::vector<std::uint8_t>(5000, 7));
+    CHECK((*read)[1].crc == core::crc32((*read)[1].data));
+    CHECK((*read)[3].method == 8);
+    CHECK((*read)[3].data == deflated.data);
+    CHECK((*read)[3].crc == 0x12345678u);
+    CHECK(build::zipAlignment("lib/x86_64/libSDL3.so") == 16384);
+    CHECK(build::zipAlignment("resources.arsc") == 4);
+    CHECK_FALSE(build::readZip(std::vector<std::uint8_t>{1, 2, 3}, error));
+}
+
+TEST_CASE("Ресурсы PE: значок и версия заменяются, прочее — как было") {
+    const std::vector<std::uint8_t> exe = readBytes(kData + "tiny.exe");
+    std::string error;
+    const auto before = build::readExeResources(exe, error);
+    REQUIRE_MESSAGE(before, error);
+    CHECK(before->iconGroups == 1);
+    CHECK(before->iconSizes == std::vector<int>{16, 32});
+    CHECK(before->fileDescription == "Tiny");
+    CHECK(before->manifest);
+
+    build::ExeResourcesPatch patch;
+    patch.ico = build::makeIco(solid(300, 300, 0x2E7D32FFu), build::kIcoSizes);
+    build::VersionInfo version;
+    version.version = "1.2.3";
+    version.title = "Енот на лугу";
+    version.author = "Енот";
+    version.fileName = "meadow-demo.exe";
+    version.internalName = "meadow-demo";
+    patch.version = version;
+    const auto patched = build::patchExeResources(exe, patch, error);
+    REQUIRE_MESSAGE(patched, error);
+    const auto after = build::readExeResources(*patched, error);
+    REQUIRE_MESSAGE(after, error);
+    CHECK(after->iconGroups == 1);
+    CHECK(after->iconSizes == build::kIcoSizes);
+    CHECK(after->fileDescription == "Енот на лугу");
+    CHECK(after->fileVersion == "1.2.3.0");
+    CHECK(after->companyName == "Енот");
+    CHECK(after->manifest);
+    // Код программы не тронут: начало файла до таблицы разделов — то же (кроме счётчиков в заголовке).
+    CHECK(std::equal(exe.begin() + 0x400, exe.begin() + 0x600, patched->begin() + 0x400));
+
+    // Повторная правка уже правленой программы.
+    patch.ico = build::makeIco(solid(64, 64, 0xFF0000FFu), {16, 48});
+    patch.version->title = "Второй раз";
+    const auto twice = build::patchExeResources(*patched, patch, error);
+    REQUIRE_MESSAGE(twice, error);
+    const auto again = build::readExeResources(*twice, error);
+    REQUIRE_MESSAGE(again, error);
+    CHECK(again->iconSizes == std::vector<int>{16, 48});
+    CHECK(again->fileDescription == "Второй раз");
+
+    CHECK_FALSE(build::patchExeResources(std::vector<std::uint8_t>{'M', 'Z'}, patch, error));
+}
+
+TEST_CASE("Лицензии: таблицы LICENSES.md демо, тексты, пути") {
+    const auto bytes = readBytes(kDemo + "assets/LICENSES.md");
+    const std::string text(bytes.begin(), bytes.end());
+    const build::LicenseList list = build::parseLicenses(text, "assets/", [](const std::string& path) {
+        return core::fileExists(kDemo + path);
+    });
+    CHECK(list.missing.empty());
+    const auto font = std::find_if(list.files.begin(), list.files.end(),
+                                   [](const build::LicensedFile& f) { return f.path == "assets/fonts/Inter-Regular.ttf"; });
+    REQUIRE(font != list.files.end());
+    CHECK(font->license.find("SIL Open Font License") != std::string::npos);
+    const auto music = std::find_if(list.files.begin(), list.files.end(),
+                                    [](const build::LicensedFile& f) { return f.path == "assets/audio/music/meadow.ogg"; });
+    REQUIRE(music != list.files.end());
+    CHECK(music->license == "CC0 1.0");
+    CHECK(contains(list.texts, "assets/fonts/OFL.txt"));
+
+    CHECK(build::tableCells("| `a.png` | b | c |") == std::vector<std::string>{"`a.png`", "b", "c"});
+    CHECK(build::tableCells("текст").empty());
+    CHECK(build::backtickedPaths("см. `fonts/OFL.txt` и `не путь`") == std::vector<std::string>{"fonts/OFL.txt"});
+    CHECK(build::looksLikeLicenseText("fonts/OFL.txt"));
+    CHECK(build::looksLikeLicenseText("LICENSE"));
+    CHECK_FALSE(build::looksLikeLicenseText("music/meadow.ogg"));
+
+    const build::LicenseList broken = build::parseLicenses("| Файл | Лицензия |\n|---|---|\n| `nope.png` | CC0 |\n", "assets/",
+                                                           [](const std::string&) { return false; });
+    CHECK(broken.missing == std::vector<std::string>{"nope.png"});
+}
+
+TEST_CASE("Отбор файлов демо: только нужные и весь проект") {
+    const gameplay::ProjectData data = gameplay::loadProjectData(kDemo + "game.rccfrg",
+                                                                 gameplay::diskFiles(data::ProjectPaths(kDemo)));
+    REQUIRE(data.issues.empty());
+    const auto refs = gameplay::collectAssetRefs(data.game, gameplay::diskFiles(data.game.paths));
+    const build::GameFiles used = build::selectGameFiles(data.game, refs, "game.rccfrg", false, "build/");
+    CHECK(contains(used.files, "assets/characters/hero.png"));
+    CHECK(contains(used.files, "assets/characters/hero.meta.json"));
+    CHECK(contains(used.files, "data/maps/index.json"));
+    CHECK(contains(used.files, "plugins/chatter/main.js"));
+    CHECK(contains(used.files, "plugins/chatter/plugin.json"));
+    CHECK_FALSE(contains(used.files, "game.rccfrg"));      // идёт в архив отдельно
+    CHECK_FALSE(contains(used.files, "assets/LICENSES.md")); // лицензии — в licenses/
+    CHECK_FALSE(contains(used.files, "README.md"));
+    for (const std::string& file : used.files) {
+        CHECK_FALSE(file.ends_with("rccfrg.d.ts"));
+    }
+    const build::GameFiles all = build::selectGameFiles(data.game, refs, "game.rccfrg", true, "build/");
+    CHECK(all.files.size() > used.files.size());
+    CHECK(contains(all.files, "assets/LICENSES.md"));
+    CHECK(contains(all.files, "README.md"));
+    CHECK(used.unused == all.unused);
+    CHECK(build::gameFileName(data.game.project) == "meadow-demo");
+}
+
+TEST_CASE("Ярлык и скрипт установки Linux") {
+    const std::string desktop = build::linuxDesktopFile("Енот на лугу", "meadow-demo", "dev.raccoonforge.game.meadow_demo");
+    CHECK(desktop.find("Exec=\"@DIR@/meadow-demo\"") != std::string::npos);
+    CHECK(desktop.find("StartupWMClass=dev.raccoonforge.game.meadow_demo") != std::string::npos);
+    const std::string script = build::linuxInstallScript("meadow-demo", "dev.raccoonforge.game.meadow_demo", "Енот");
+    CHECK(script.starts_with("#!/bin/sh\n"));
+    CHECK(script.find("chmod +x \"$DIR/meadow-demo\"") != std::string::npos);
+    CHECK(script.find("\r") == std::string::npos);
+}
+
+TEST_CASE("Сборка демо под Windows и Linux: архив загружается движком") {
+    const std::filesystem::path dir = tempDir("rccfrg_build_tests");
+    // Плеер Linux — любой файл (сборщик его только копирует), Windows — образец tiny.exe.
+    const std::string fakePlayer = (dir / "rccfrg-player").string();
+    {
+        std::ofstream out(fakePlayer, std::ios::binary);
+        out << "ELF";
+    }
+    build::BuildOptions options;
+    options.projectFile = kDemo + "game.rccfrg";
+    options.outDir = (dir / "out").string();
+    options.platforms = {build::Platform::Windows, build::Platform::Linux};
+    options.resources.windowsPlayer = kData + "tiny.exe";
+    options.resources.linuxPlayer = fakePlayer;
+    std::vector<std::string> log;
+    const build::BuildResult result = build::buildGame(options, [&](const std::string& line) { log.push_back(line); });
+    std::string all;
+    for (const std::string& line : log) {
+        all += line + "\n";
+    }
+    INFO(all);
+    REQUIRE(result.ok);
+    const std::string out = (dir / "out").string() + "/";
+    CHECK(core::fileExists(out + "meadow-demo-windows/meadow-demo.exe"));
+    CHECK(core::fileExists(out + "meadow-demo-windows/game.rccpak"));
+    CHECK(core::fileExists(out + "meadow-demo-windows/licenses/LICENSES.md"));
+    CHECK(core::fileExists(out + "meadow-demo-windows/licenses/assets/fonts/OFL.txt"));
+    CHECK(core::fileExists(out + "meadow-demo-linux/meadow-demo"));
+    CHECK(core::fileExists(out + "meadow-demo-linux/install.sh"));
+    CHECK(core::fileExists(out + "meadow-demo-linux/meadow-demo.desktop"));
+    CHECK(core::fileExists(out + "build-report.md"));
+    CHECK_FALSE(core::fileExists(out + ".game.rccpak"));
+
+    std::string error;
+    const auto exe = build::readExeResources(readBytes(out + "meadow-demo-windows/meadow-demo.exe"), error);
+    REQUIRE_MESSAGE(exe, error);
+    CHECK(exe->fileDescription == "Енот на лугу");
+
+    // Архив: файлы игры и лицензии; загрузка игры движком из смонтированного архива.
+    const std::string archive = out + "meadow-demo-linux/game.rccpak";
+    const auto pak = core::PakArchive::open(archive, error);
+    REQUIRE_MESSAGE(pak, error);
+    CHECK(pak->find("game.rccfrg") != nullptr);
+    CHECK(pak->find("assets/characters/hero.png") != nullptr);
+    CHECK(pak->find("licenses/LICENSES.md") != nullptr);
+    CHECK(pak->find("plugins/chatter/rccfrg.d.ts") == nullptr);
+    REQUIRE(core::mountArchive(archive, archive + "/", error));
+    const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(archive + "/game.rccfrg");
+    CHECK_MESSAGE(game.ok(), game.error);
+    if (game) {
+        CHECK(game.value->text(game.value->project.title) == "Енот на лугу");
+        CHECK(gameplay::loadMap(*game.value, game.value->project.startMap).ok());
+    }
+    core::unmountArchives();
+
+    // Папка сборки внутри проекта не попадает в «весь проект»; сама папка проекта — нельзя.
+    options.outDir = kDemo;
+    log.clear();
+    CHECK_FALSE(build::buildGame(options, [&](const std::string& line) { log.push_back(line); }).ok);
+    std::filesystem::remove_all(dir);
+}
