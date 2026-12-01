@@ -1,0 +1,234 @@
+// Ресурсы проекта в редакторе (план M6e, решения 2 и 3): имя при импорте, где используется,
+// переименование со ссылками и отменой, корзина, строки LICENSES.md, метаданные листов.
+
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/editor/assets.hpp>
+#include <rccfrg/editor/json_utils.hpp>
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace rccfrg;
+using namespace rccfrg::editor;
+
+namespace {
+
+// Копия демо во временной папке (переименование пишет на диск).
+std::filesystem::path copyDemo(const char* name) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::copy(std::filesystem::path(RCCFRG_DEMO_DIR), dir, std::filesystem::copy_options::recursive);
+    return dir;
+}
+
+std::unique_ptr<EditorProject> openProject(const std::filesystem::path& dir) {
+    auto project = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE_MESSAGE(project.ok(), project.error);
+    return std::move(*project.value);
+}
+
+std::string readText(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+std::string stringAt(EditorProject& project, const std::string& file, const char* pointer) {
+    const JsonDocument* document = project.document(file);
+    REQUIRE(document != nullptr);
+    const JsonDocument* value = resolve(*document, JsonPointer(pointer));
+    REQUIRE(value != nullptr);
+    return value->get<std::string>();
+}
+
+} // namespace
+
+TEST_CASE("Ресурсы: имя при импорте — латиница строчными, без пробелов") {
+    CHECK(importFileName("Музыка Луга (финал).OGG") == "muzyka-luga-final.ogg");
+    CHECK(importFileName("C:\\\\Загрузки\\\\Щука_и_Ёж 2.png") == "shchuka_i_yozh-2.png");
+    CHECK(importFileName("hero.meta.json") == "hero.meta.json");
+    CHECK(importFileName("   .png") == "file.png");
+    CHECK(importFileName("Объём!!!") == "obyom");
+    CHECK(importFileName("Дверь—скрип.WAV") == "dver-skrip.wav");
+}
+
+TEST_CASE("Ресурсы: список assets/, вид файла, где используется") {
+    const auto dir = copyDemo("rccfrg-assets-list");
+    auto project = openProject(dir);
+    const std::vector<std::string> assets = listAssets(*project);
+    CHECK(std::find(assets.begin(), assets.end(), "assets/enemies/slime.png") != assets.end());
+    CHECK(std::find(assets.begin(), assets.end(), "assets/LICENSES.md") != assets.end());
+    CHECK(assetTypeOf("assets/audio/music/meadow.ogg") == AssetType::Audio);
+    CHECK(assetTypeOf("assets/fonts/Inter-Regular.TTF") == AssetType::Font);
+    CHECK(assetTypeOf("assets/characters/hero.meta.json") == AssetType::Json);
+
+    const std::vector<gameplay::AssetRef> refs = projectAssetRefs(*project);
+    const std::vector<gameplay::AssetRef> slime = assetUses(refs, "assets/enemies/slime.png");
+    REQUIRE_FALSE(slime.empty());
+    CHECK(slime.front().file == "data/database/enemies.json");
+    // Лист персонажа — по любой из двух ссылок, одно место — один раз.
+    const std::vector<gameplay::AssetRef> squirrel = assetUses(refs, "assets/characters/squirrel.meta.json");
+    REQUIRE(squirrel.size() == assetUses(refs, "assets/characters/squirrel.png").size());
+    REQUIRE_FALSE(squirrel.empty());
+    CHECK(squirrel.front().file == "data/maps/meadow.json");
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Ресурсы: переименование листа — файлы и ссылки одним шагом, отмена и повтор") {
+    const auto dir = copyDemo("rccfrg-assets-rename");
+    auto project = openProject(dir);
+    History history;
+    const std::vector<gameplay::AssetRef> before = assetUses(projectAssetRefs(*project), "assets/characters/squirrel.png");
+    REQUIRE_FALSE(before.empty());
+    const std::string pointer = pointerFromEnginePath(before.front().field)->to_string();
+
+    const RenameResult result =
+        renameAsset(*project, history, "assets/characters/squirrel.png", "assets/characters/belka.png", "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(result.rewritten == static_cast<int>(before.size()));
+    CHECK(result.missed.empty());
+    CHECK(std::filesystem::exists(dir / "assets/characters/belka.png"));
+    CHECK(std::filesystem::exists(dir / "assets/characters/belka.meta.json"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/characters/squirrel.png"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/characters/squirrel.meta.json"));
+    CHECK(stringAt(*project, "data/maps/meadow.json", pointer.c_str()) == "belka");
+    // Данные на диске уже ссылаются на новое имя.
+    CHECK(readText(dir / "data/maps/meadow.json").find("\"belka\"") != std::string::npos);
+    CHECK_FALSE(project->dirty());
+    CHECK(history.size() == 1);
+
+    history.undo(*project);
+    CHECK(std::filesystem::exists(dir / "assets/characters/squirrel.png"));
+    CHECK(std::filesystem::exists(dir / "assets/characters/squirrel.meta.json"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/characters/belka.png"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/characters/belka.meta.json"));
+    CHECK(stringAt(*project, "data/maps/meadow.json", pointer.c_str()) == "squirrel");
+    CHECK(readText(dir / "data/maps/meadow.json").find("\"belka\"") == std::string::npos);
+
+    history.redo(*project);
+    CHECK(std::filesystem::exists(dir / "assets/characters/belka.png"));
+    CHECK(stringAt(*project, "data/maps/meadow.json", pointer.c_str()) == "belka");
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Ресурсы: переименование звука переписывает LICENSES.md; регистр букв; занятое имя") {
+    const auto dir = copyDemo("rccfrg-assets-sound");
+    auto project = openProject(dir);
+    History history;
+    RenameResult result = renameAsset(*project, history, "assets/audio/sounds/cursor.ogg",
+                                      "assets/audio/sounds/menu-cursor.ogg", "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(result.rewritten >= 1);
+    CHECK(stringAt(*project, "game.rccfrg", "/sounds/cursor") == "assets/audio/sounds/menu-cursor.ogg");
+    const std::string licenses = readText(dir / "assets/LICENSES.md");
+    CHECK(licenses.find("`audio/sounds/menu-cursor.ogg`") != std::string::npos);
+    CHECK(licenses.find("`audio/sounds/cursor.ogg`") == std::string::npos);
+    history.undo(*project);
+    CHECK(readText(dir / "assets/LICENSES.md").find("`audio/sounds/cursor.ogg`") != std::string::npos);
+    CHECK(stringAt(*project, "game.rccfrg", "/sounds/cursor") == "assets/audio/sounds/cursor.ogg");
+
+    // Только регистр букв.
+    result = renameAsset(*project, history, "assets/audio/sounds/ok.ogg", "assets/audio/sounds/OK.ogg", "Регистр");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(std::filesystem::exists(dir / "assets/audio/sounds/OK.ogg"));
+    CHECK(stringAt(*project, "game.rccfrg", "/sounds/ok") == "assets/audio/sounds/OK.ogg");
+    // Имя занято, путь не в assets/.
+    CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "assets/audio/sounds/use.ogg", "x").ok);
+    CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "data/buy.ogg", "x").ok);
+    CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "assets/../buy.ogg", "x").ok);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Ресурсы: в корзину — только неиспользуемый, отмена возвращает") {
+    const auto dir = copyDemo("rccfrg-assets-trash");
+    auto project = openProject(dir);
+    History history;
+    { std::ofstream(dir / "assets/enemies/old.png") << "x"; }
+    const std::vector<gameplay::AssetRef> refs = projectAssetRefs(*project);
+    std::string error;
+    CHECK_FALSE(trashAsset(*project, history, "assets/enemies/slime.png", assetUses(refs, "assets/enemies/slime.png"),
+                           "Удалить", error));
+    CHECK_FALSE(error.empty());
+    REQUIRE(trashAsset(*project, history, "assets/enemies/old.png", assetUses(refs, "assets/enemies/old.png"),
+                       "Удалить", error));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/enemies/old.png"));
+    CHECK(std::filesystem::exists(dir / ".trash/assets/enemies/old.png"));
+    const std::vector<std::string> assets = listAssets(*project);
+    CHECK(std::find(assets.begin(), assets.end(), "assets/enemies/old.png") == assets.end());
+    history.undo(*project);
+    CHECK(std::filesystem::exists(dir / "assets/enemies/old.png"));
+    CHECK_FALSE(std::filesystem::exists(dir / ".trash/assets/enemies/old.png"));
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Ресурсы: строки LICENSES.md — найти, заменить, добавить в таблицу той же папки, убрать") {
+    const std::string markdown = "# Ресурсы\n\n## Звук\n\n"
+                                 "| Файл | Название | Автор | Источник | Лицензия | Что изменено |\n"
+                                 "|---|---|---|---|---|---|\n"
+                                 "| `audio/a.ogg` | A | Ann | https://a | CC0 1.0 | моно |\n\n"
+                                 "## Шрифт\n\n| Файл | Название | Автор | Источник | Лицензия |\n|---|---|---|---|---|\n"
+                                 "| `fonts/f.ttf` | F | Fo | https://f | OFL 1.1 (текст — `fonts/OFL.txt`) |\n";
+    const std::optional<LicenseEntry> a = findLicense(markdown, "assets/audio/a.ogg");
+    REQUIRE(a.has_value());
+    CHECK(a->file == "audio/a.ogg");
+    CHECK(a->title == "A");
+    CHECK(a->author == "Ann");
+    CHECK(a->license == "CC0 1.0");
+    CHECK(a->changes == "моно");
+    CHECK_FALSE(findLicense(markdown, "assets/audio/b.ogg").has_value());
+
+    // Новый звук — в таблицу звуков, сразу после её последней строки.
+    LicenseEntry b{"", "B | бис", "Bob", "https://b", "CC-BY 4.0", ""};
+    const std::string added = setLicense(markdown, "assets/audio/b.ogg", b);
+    CHECK(added.find("| `audio/a.ogg` | A | Ann | https://a | CC0 1.0 | моно |\n| `audio/b.ogg` | B \\| бис | Bob | "
+                     "https://b | CC-BY 4.0 |  |\n") != std::string::npos);
+    const std::optional<LicenseEntry> found = findLicense(added, "assets/audio/b.ogg");
+    REQUIRE(found.has_value());
+    CHECK(found->author == "Bob");
+
+    // Замена строки: столбцы — по заголовку своей таблицы (у шрифтов нет «Что изменено»).
+    LicenseEntry font = *findLicense(added, "assets/fonts/f.ttf");
+    font.author = "Fonter";
+    font.changes = "не пишется";
+    const std::string replaced = setLicense(added, "assets/fonts/f.ttf", font);
+    CHECK(replaced.find("| `fonts/f.ttf` | F | Fonter | https://f | OFL 1.1 (текст — `fonts/OFL.txt`) |\n") !=
+          std::string::npos);
+
+    // Убрать; переименовать.
+    const std::string removed = removeLicense(replaced, "assets/audio/a.ogg");
+    CHECK_FALSE(findLicense(removed, "assets/audio/a.ogg").has_value());
+    CHECK(findLicense(removed, "assets/audio/b.ogg").has_value());
+    const std::string renamed = renameInLicenses(removed, "assets/audio/b.ogg", "assets/audio/bis.ogg");
+    CHECK(findLicense(renamed, "assets/audio/bis.ogg").has_value());
+
+    // Пустой файл — с заголовком и разделом «Сторонние файлы».
+    const std::string fresh = setLicense("", "assets/music/x.ogg", {"", "X", "Xa", "https://x", "CC0 1.0", ""});
+    CHECK(fresh.starts_with("# Сторонние ресурсы"));
+    CHECK(fresh.find("## Сторонние файлы") != std::string::npos);
+    CHECK(findLicense(fresh, "assets/music/x.ogg")->license == "CC0 1.0");
+}
+
+TEST_CASE("Ресурсы: новые метаданные листа разбирает движок") {
+    const JsonDocument meta = newCharacterMeta(192, 256);
+    const auto parsed = parseCharacterMeta(meta, "test.meta.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    CHECK(parsed.value->frameWidth == 48);
+    CHECK(parsed.value->frameHeight == 64);
+    CHECK(parsed.value->anchorX == 24);
+    CHECK(parsed.value->anchorY == 60);
+    CHECK(parsed.value->directions.size() == 4);
+    REQUIRE(parsed.value->clip("walk") != nullptr);
+    CHECK(parsed.value->clip("walk")->frames.size() == 4);
+    // Картинка не делится на столбцы — кадр во всю ширину, только idle.
+    const auto single = parseCharacterMeta(newCharacterMeta(50, 64, 4, 1), "single.meta.json");
+    REQUIRE_MESSAGE(single.ok(), single.error);
+    CHECK(single.value->frameWidth == 50);
+    CHECK(single.value->clip("walk") == nullptr);
+    CHECK(sheetNameOf("assets/characters/hero.png") == "hero");
+    CHECK(sheetNameOf("assets/characters/hero.meta.json") == "hero");
+    CHECK(sheetNameOf("assets/characters/sub/hero.png").empty());
+    CHECK(sheetNameOf("assets/enemies/slime.png").empty());
+}

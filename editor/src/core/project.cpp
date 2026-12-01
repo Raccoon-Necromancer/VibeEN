@@ -182,6 +182,34 @@ std::vector<std::string> EditorProject::dirtyFiles() const {
     return result;
 }
 
+bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string& error) {
+    for (const std::string& path : paths) {
+        const auto it = m_files.find(path);
+        if (it == m_files.end() || !it->second.dirty) {
+            continue;
+        }
+        File& file = it->second;
+        const std::string fullPath = this->paths().resolve(path);
+        if (file.document) {
+            const std::string text = data::writeJson(*file.document, file.style);
+            const std::string dir = parentDir(fullPath);
+            if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(text))) {
+                error = fullPath + ": не удалось записать файл";
+                return false;
+            }
+            file.onDisk = true;
+        } else if (file.onDisk) {
+            if (!core::removeFile(fullPath)) {
+                error = fullPath + ": не удалось удалить файл";
+                return false;
+            }
+            file.onDisk = false;
+        }
+        file.dirty = false;
+    }
+    return true;
+}
+
 bool EditorProject::save(std::string& error) {
     int written = 0;
     int removed = 0;

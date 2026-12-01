@@ -1,0 +1,114 @@
+#pragma once
+
+// Ресурсы проекта в редакторе (решения 2 и 3 плана M6e): файлы папки assets/, где используется файл
+// (ссылки данных — gameplay/asset_refs.hpp), имя файла при импорте, переименование с переписыванием
+// ссылок одним шагом истории, удаление неиспользуемого в скрытую папку .trash/, строки лицензий
+// assets/LICENSES.md, метаданные листов персонажей (<лист>.meta.json).
+
+#include <rccfrg/data/character_sheet.hpp>
+#include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/project.hpp>
+#include <rccfrg/gameplay/asset_refs.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rccfrg::editor {
+
+inline constexpr std::string_view kAssetsDir = "assets/";
+inline constexpr std::string_view kLicensesPath = "assets/LICENSES.md";
+inline constexpr std::string_view kTrashDir = ".trash/";
+inline constexpr std::string_view kCharactersDir = "assets/characters/";
+
+enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, Other };
+// Вид файла по расширению (без учёта регистра).
+[[nodiscard]] AssetType assetTypeOf(std::string_view path) noexcept;
+
+// Файлы папки assets/ проекта — пути от корня через «/», по алфавиту; без скрытых (имя с точки) и *.bak, *.tmp.
+[[nodiscard]] std::vector<std::string> listAssets(const EditorProject& project);
+
+// Ссылки данных проекта на файлы (документы — с несохранёнными правками, данные — последней проверки).
+[[nodiscard]] std::vector<gameplay::AssetRef> projectAssetRefs(EditorProject& project);
+// Ссылки на файл path среди refs. Лист персонажа — по любой из двух ссылок (png и .meta.json).
+[[nodiscard]] std::vector<gameplay::AssetRef> assetUses(const std::vector<gameplay::AssetRef>& refs, std::string_view path);
+
+// --- импорт
+// Имя файла при импорте: строчные латинские буквы, цифры, «-», «_» и «.»; кириллица — латиницей
+// (ж → zh, щ → shch, ё → yo …), пробелы и прочие знаки — «-» (повторы схлопываются, по краям — нет).
+// Расширение — строчными. Пустое имя — "file".
+[[nodiscard]] std::string importFileName(std::string_view name);
+// Скопировать файл source (путь на диске, UTF-8) в папку folder проекта (от корня, "assets/audio/sounds")
+// под именем importFileName. Такой же файл там уже есть — его путь; другой с тем же именем — имя с номером
+// ("-2"). Путь от корня; пусто — ошибка (текст в error).
+[[nodiscard]] std::string importAsset(const EditorProject& project, const std::string& source,
+                                      const std::string& folder, std::string& error);
+
+// --- переименование и удаление
+// Путь подходит для файла ресурса: в assets/, от корня, через «/», без «..» и пустых частей.
+[[nodiscard]] bool validAssetFilePath(std::string_view path) noexcept;
+
+struct RenameResult {
+    bool ok = false;
+    std::string error;
+    int rewritten = 0;                      // ссылок переписано
+    std::vector<gameplay::AssetRef> missed; // ссылки, которые переписать не вышло (значение по умолчанию плагина)
+};
+// Переименовать (переместить) файл ресурса from → to (пути от корня) одним шагом истории label: ссылки
+// данных переписываются (лист персонажа — по имени листа, вместе с .meta.json), путь в LICENSES.md — тоже;
+// файл переносится на диске сразу, затронутые документы сразу записываются (иначе данные на диске
+// ссылались бы на файл, которого уже нет). Отмена (Ctrl+Z) возвращает и файл, и ссылки. Так же
+// исправляется регистр букв в имени (from и to отличаются только регистром).
+[[nodiscard]] RenameResult renameAsset(EditorProject& project, History& history, const std::string& from,
+                                       const std::string& to, const std::string& label);
+
+// Удалить файл в .trash/ проекта (тот же путь внутри) одним шагом истории — только неиспользуемый:
+// uses — его ссылки (assetUses); есть — false и error. Лист персонажа — вместе с .meta.json.
+[[nodiscard]] bool trashAsset(EditorProject& project, History& history, const std::string& path,
+                              const std::vector<gameplay::AssetRef>& uses, const std::string& label,
+                              std::string& error);
+
+// --- лицензии (assets/LICENSES.md: таблицы Markdown, путь в первом столбце в `обратных кавычках`, от
+// папки assets/ или от корня проекта; столбцы — по заголовку таблицы)
+struct LicenseEntry {
+    std::string file;    // путь в таблице, как написан (обычно от assets/)
+    std::string title;   // «Название»
+    std::string author;  // «Автор»
+    std::string source;  // «Источник»
+    std::string license; // «Лицензия»
+    std::string changes; // «Что изменено»
+};
+// Строка файла path (от корня проекта); nullopt — файла в таблицах нет (работа автора игры).
+[[nodiscard]] std::optional<LicenseEntry> findLicense(std::string_view markdown, std::string_view path);
+// Записать строку файла path: заменить его строку или добавить в таблицу, где уже есть файлы той же
+// папки (иначе — в последнюю таблицу со столбцом «Лицензия», иначе — новым разделом «Сторонние файлы»).
+// Пустой markdown — новый файл с заголовком.
+[[nodiscard]] std::string setLicense(std::string_view markdown, std::string_view path, LicenseEntry entry);
+// Убрать строку файла path (файл — снова работа автора игры).
+[[nodiscard]] std::string removeLicense(std::string_view markdown, std::string_view path);
+// Путь from → to (от корня проекта) в строках таблиц.
+[[nodiscard]] std::string renameInLicenses(std::string_view markdown, std::string_view from, std::string_view to);
+// Прочитать и записать assets/LICENSES.md проекта (на диске, вне истории правок).
+[[nodiscard]] std::string readLicenses(const EditorProject& project);
+bool writeLicenses(const EditorProject& project, std::string_view markdown, std::string& error);
+
+// --- метаданные листов персонажей (решение 3 плана M6e)
+// Имя листа по пути картинки или метаданных ("assets/characters/hero.png" → "hero"); пусто — не лист.
+[[nodiscard]] std::string sheetNameOf(std::string_view path);
+// Путь метаданных листа ("hero" → "assets/characters/hero.meta.json").
+[[nodiscard]] std::string sheetMetaPath(std::string_view sheet);
+// Порядок ключей метаданных и клипа (setOrdered).
+[[nodiscard]] std::span<const std::string_view> characterMetaOrder();
+[[nodiscard]] std::span<const std::string_view> characterClipOrder();
+// Новые метаданные для листа imageWidth × imageHeight: columns столбцов кадров и rows строк направлений
+// (down, left, right, up — сколько строк), опора — середина нижнего края кадра (на 4 точки выше), клипы
+// idle (кадр 0) и walk (все столбцы, 8 шагов на кадр, по кругу).
+[[nodiscard]] JsonDocument newCharacterMeta(int imageWidth, int imageHeight, int columns = 4, int rows = 4);
+// Разобрать метаданные разборщиком движка (как в игре). Ошибка — в тексте результата.
+[[nodiscard]] data::LoadResult<data::CharacterSheetDef> parseCharacterMeta(const JsonDocument& meta,
+                                                                          std::string_view source);
+
+} // namespace rccfrg::editor

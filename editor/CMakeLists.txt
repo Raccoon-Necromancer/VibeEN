@@ -8,6 +8,7 @@ rccfrg_add_module(editor_core
     LAYER 4
     DEPENDS core data ai gameplay script
     SOURCES
+        src/core/assets.cpp
         src/core/command_list.cpp
         src/core/command_table.cpp
         src/core/battle_documents.cpp
@@ -24,6 +25,7 @@ rccfrg_add_module(editor_core
         src/core/tile_ops.cpp
         src/core/tileset_documents.cpp
     TESTS
+        tests/assets_editor_tests.cpp
         tests/autotile_editor_tests.cpp
         tests/battle_editor_tests.cpp
         tests/database_editor_tests.cpp

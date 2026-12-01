@@ -18,6 +18,15 @@ struct FileState {
     std::optional<JsonDocument> content; // nullopt — файла нет
 };
 
+// Файловая операция шага (решение 2 плана M6e): файл ресурса (не документ JSON) перенесён с from на to
+// — на диске сразу; отмена переносит обратно. licenses — переписать путь и в assets/LICENSES.md
+// (переименование; удаление в .trash/ строку не трогает).
+struct FileMove {
+    std::string from;
+    std::string to;
+    bool licenses = false;
+};
+
 struct EditStep {
     std::string label;
     std::vector<FileState> before;
@@ -25,7 +34,14 @@ struct EditStep {
     // Ключ серии: шаг с тем же ключом, что у последнего в истории, сливается с ним (серия нажатий
     // стрелок у кадра — один шаг, как мазок кисти; решение 8 плана M6c). Пусто — не сливается.
     std::string series;
+    // Файловые операции (по порядку). Шаг с ними после отмены и повтора сразу записывает свои документы
+    // на диск: ссылки в данных на диске всегда совпадают с файлами.
+    std::vector<FileMove> moves;
 };
+
+// Перенести файл проекта (пути от корня) на диске: папки создаются, licenses — путь переписывается и в
+// assets/LICENSES.md. false — не вышло (текст в error).
+bool moveProjectFile(const EditorProject& project, const FileMove& move, std::string& error);
 
 class History {
 public:
@@ -63,6 +79,10 @@ public:
     void setSeries(std::string series) { m_step.series = std::move(series); }
     // Добавить файл, который тоже будет изменён (до первой его правки).
     void touch(const std::string& path);
+    // Файл уже перенесён на диске (moveProjectFile) — операция шага.
+    void addMove(FileMove move) { m_step.moves.push_back(std::move(move)); }
+    // Документы шага (их пути) — для записи на диск.
+    [[nodiscard]] std::vector<std::string> paths() const;
     // true — шаг добавлен (файлы действительно изменились).
     bool commit(History& history);
     // Вернуть файлы как были и ничего не добавлять в историю.
