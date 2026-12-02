@@ -37,6 +37,16 @@ inline constexpr std::string_view kPageKeyOrder[] = {"conditions", "graphic",   
 // Добавить событие (копию из буфера или новое): ID — следующий свободный, клетка — (x, y).
 // Возвращает новый ID.
 int addEvent(JsonDocument& map, JsonDocument event, int x, int y);
+struct PastedEvents {
+    int first = 0; // ID первого нового события; 0 — ничего не вставлено
+    int droppedTiles = 0; // страниц, у которых снята графика-тайл
+};
+// Вставить события буфера обмена (items — массив событий) вокруг клетки (x, y) так же, как они стояли
+// относительно первого; клетки — в пределах карты width × height. Графика-тайл, которого нет в тайлсете
+// карты (tileCount тайлов; событие скопировано с карты с другим тайлсетом), снимается: иначе карта перестала
+// бы разбираться до отмены.
+PastedEvents pasteEvents(JsonDocument& map, const JsonDocument& items, int x, int y, int width, int height,
+                         int tileCount);
 bool moveEvent(JsonDocument& map, int id, int x, int y);
 bool removeEvent(JsonDocument& map, int id);
 

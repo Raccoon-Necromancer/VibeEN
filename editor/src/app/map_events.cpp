@@ -77,19 +77,15 @@ void EditorApp::pasteMapEvents(int x, int y) {
         return;
     }
     const data::MapDef& def = *m_map.def;
-    // События встают вокруг клетки (x, y) так же, как стояли относительно первого из них.
-    const int baseX = intOr(content->items[0], "x", 0);
-    const int baseY = intOr(content->items[0], "y", 0);
-    int first = 0;
+    PastedEvents pasted;
     editDocument(m_map.path, tr("history.pasteEvent"), [&](JsonDocument& map) {
-        for (const JsonDocument& item : content->items) {
-            const int cellX = std::clamp(x + intOr(item, "x", baseX) - baseX, 0, def.width - 1);
-            const int cellY = std::clamp(y + intOr(item, "y", baseY) - baseY, 0, def.height - 1);
-            const int id = addEvent(map, item, cellX, cellY);
-            first = first == 0 ? id : first;
-        }
+        pasted = pasteEvents(map, content->items, x, y, def.width, def.height, m_map.tileset.tileCount());
     });
-    m_selectedEvent = first;
+    if (pasted.droppedTiles > 0) {
+        RCCFRG_LOG_WARN("editor", "Вставка событий: графика-тайл снята на страницах (%d) — тайла нет в тайлсете \"%s\"",
+                        pasted.droppedTiles, m_map.tileset.id.c_str());
+    }
+    m_selectedEvent = pasted.first;
 }
 
 void EditorApp::deleteMapEvent(int id) {

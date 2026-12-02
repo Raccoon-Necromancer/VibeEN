@@ -5,6 +5,7 @@
 #include <rccfrg/data/strings.hpp>
 
 #include <algorithm>
+#include <cstdint>
 
 namespace rccfrg::editor {
 
@@ -110,6 +111,38 @@ int addEvent(JsonDocument& map, JsonDocument event, int x, int y) {
     }
     events->push_back(std::move(event));
     return id;
+}
+
+PastedEvents pasteEvents(JsonDocument& map, const JsonDocument& items, int x, int y, int width, int height,
+                         int tileCount) {
+    PastedEvents result;
+    if (!items.is_array() || items.empty() || width <= 0 || height <= 0) {
+        return result;
+    }
+    // События встают вокруг клетки (x, y) так же, как стояли относительно первого из них.
+    const int baseX = intOr(items[0], "x", 0);
+    const int baseY = intOr(items[0], "y", 0);
+    for (const JsonDocument& item : items) {
+        JsonDocument event = item;
+        if (event.is_object() && event.contains("pages") && event["pages"].is_array()) {
+            for (JsonDocument& page : event["pages"]) {
+                if (!page.is_object() || !page.contains("graphic") || !page["graphic"].is_object()) {
+                    continue;
+                }
+                JsonDocument& graphic = page["graphic"];
+                if (graphic.contains("tile") && graphic["tile"].is_number_integer() &&
+                    graphic["tile"].get<std::int64_t>() >= tileCount) {
+                    graphic.erase("tile");
+                    ++result.droppedTiles;
+                }
+            }
+        }
+        const int cellX = std::clamp(x + intOr(item, "x", baseX) - baseX, 0, width - 1);
+        const int cellY = std::clamp(y + intOr(item, "y", baseY) - baseY, 0, height - 1);
+        const int id = addEvent(map, std::move(event), cellX, cellY);
+        result.first = result.first == 0 ? id : result.first;
+    }
+    return result;
 }
 
 bool moveEvent(JsonDocument& map, int id, int x, int y) {

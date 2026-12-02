@@ -253,6 +253,31 @@ TEST_CASE("события: новый ID, копия получает новый
     CHECK(parse(map, nullptr).ok());
 }
 
+TEST_CASE("вставка событий (M7a): тайла графики нет в тайлсете карты — графика снимается, карта разбирается") {
+    // Событие с графикой-тайлом 400 — с карты с большим тайлсетом (в демо-тайлсете "field" 56 тайлов).
+    const JsonDocument items = JsonDocument::parse(R"([
+      { "id": 7, "name": "Сундук", "x": 5, "y": 5, "pages": [ { "graphic": { "tile": 400 } }, { "graphic": { "tile": 21 } } ] },
+      { "id": 8, "name": "Куст", "x": 6, "y": 5, "pages": [ { "graphic": { "sheet": "squirrel", "direction": "left" } } ] } ])");
+    JsonDocument map = mapWith(JsonDocument::array());
+    const data::TilesetDef& field = *demo().tilesets.find("field");
+    const PastedEvents pasted = pasteEvents(map, items, 3, 1, 4, 4, field.tileCount());
+    CHECK(pasted.first == 2);
+    CHECK(pasted.droppedTiles == 1);
+    CHECK(map["events"][1]["x"] == 3);
+    CHECK(map["events"][1]["y"] == 1);
+    CHECK(map["events"][2]["x"] == 3); // правее края карты — у края
+    CHECK(eventAt(map, 3, 1) == 3);
+    const data::LoadResult<data::MapDef> parsed = parse(map, nullptr);
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    // Раньше тайл 400 вставлялся как есть, и карта переставала разбираться до отмены.
+    CHECK_MESSAGE(data::validateMapTiles(*parsed.value, field).empty(), data::validateMapTiles(*parsed.value, field));
+    const JsonDocument& pages = map["events"][1]["pages"];
+    CHECK_FALSE(pages[0]["graphic"].contains("tile"));
+    CHECK(pages[1]["graphic"]["tile"] == 21); // тайл из тайлсета остаётся
+    CHECK(map["events"][2]["pages"][0]["graphic"]["sheet"] == "squirrel");
+    CHECK(pasteEvents(map, JsonDocument::array(), 0, 0, 4, 4, field.tileCount()).first == 0);
+}
+
 TEST_CASE("страницы: вставка, перестановка, последняя не удаляется") {
     JsonDocument event = newEvent(1, "", 0, 0);
     JsonDocument second = newEventPage();
