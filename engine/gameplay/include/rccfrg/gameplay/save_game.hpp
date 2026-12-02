@@ -21,6 +21,8 @@ struct SavedEvent {
     int x = 0;
     int y = 0;
     Direction direction = Direction::Down;
+    // Маршрут страницы без повтора ("repeat": false) пройден: после загрузки он не начинается заново.
+    bool routeDone = false;
 
     friend bool operator==(const SavedEvent&, const SavedEvent&) = default;
 };
@@ -52,8 +54,9 @@ struct SaveHeader {
 };
 
 // Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры». Версия 2 (M5d) —
-// снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных).
-inline constexpr int kSnapshotVersion = 2;
+// снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных). Версия 3 (M7a) — у
+// событий "routeDone" (SavedEvent::routeDone); в версиях 1 и 2 его нет — маршрут не пройден.
+inline constexpr int kSnapshotVersion = 3;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);
 

@@ -102,12 +102,21 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
-        // Загрузка: события стоят там, где были при сохранении.
+        // Загрузка: события стоят там, где были при сохранении; пройденный маршрут страницы без повтора
+        // заново не начинается (если у активной страницы по-прежнему такой маршрут).
         for (const SavedEvent& saved : start.restore->events) {
-            const scene::Entity entity = scene->eventEntity(saved.id);
-            if (entity != scene::kNoEntity && sceneWorld.map().contains(saved.x, saved.y)) {
+            const auto index = scene->eventIndex(saved.id);
+            if (!index) {
+                continue;
+            }
+            const scene::Entity entity = scene->m_events[*index].entity;
+            if (sceneWorld.map().contains(saved.x, saved.y)) {
                 sceneWorld.teleport(entity, saved.x, saved.y, saved.direction);
             }
+            const data::EventPage* page = scene->activePageOf(*index);
+            scene->m_events[*index].pageRouteDone = saved.routeDone && page != nullptr &&
+                                                    page->movement.type == data::MovementType::Route &&
+                                                    !page->movement.route.repeat;
         }
         scene->m_restoredMusic = start.restore->music;
     }
@@ -191,7 +200,7 @@ GameSnapshot MapScene::snapshot() const {
         const auto& grid = registry.get<scene::GridPosition>(m_events[i].entity);
         // Направление до разговора, а не «лицом к герою».
         const Direction direction = m_events[i].prelockDirection.value_or(grid.direction);
-        snapshot.events.push_back({map.events[i].id, grid.x, grid.y, direction});
+        snapshot.events.push_back({map.events[i].id, grid.x, grid.y, direction, m_events[i].pageRouteDone});
     }
     snapshot.music = m_context.music;
     return snapshot;

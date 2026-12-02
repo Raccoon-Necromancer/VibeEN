@@ -1,0 +1,269 @@
+// Сцена карты без окна и GPU: демо-проект во временной папке, карта «lab» из теста, рендерер-заглушка,
+// ввод — синтетические события SDL, окно сообщений — заглушка, которая держит сообщение открытым, пока
+// тест не разрешит ответить.
+
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/map_scene.hpp>
+#include <rccfrg/gameplay/save_game.hpp>
+#include <rccfrg/input/input.hpp>
+#include <rccfrg/render/renderer.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <span>
+#include <string>
+#include <string_view>
+
+using namespace rccfrg;
+using namespace rccfrg::gameplay;
+
+namespace {
+
+// Рендерер без GPU: текстуры — только номера.
+class FakeRenderer final : public render::Renderer {
+public:
+    render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
+        return {++m_nextId, image.width, image.height};
+    }
+    bool updateTexture(const render::Texture& /*texture*/, int /*x*/, int /*y*/,
+                       const render::Image& /*region*/) override {
+        return true;
+    }
+    render::Texture whiteTexture() const override { return {1000, 1, 1}; }
+    void destroyTexture(render::Texture& texture) override { texture = {}; }
+    render::SpriteMesh createSpriteMesh(const render::Texture& /*texture*/,
+                                        std::span<const render::SpriteQuad> /*quads*/) override {
+        return {};
+    }
+    void destroySpriteMesh(render::SpriteMesh& mesh) override { mesh = {}; }
+    void setWorldScaling(render::WorldScaling /*scaling*/) override {}
+    render::WorldScaling worldScaling() const override { return render::WorldScaling::PixelArt; }
+    double worldSnapScale() const override { return 1.0; }
+    bool beginFrame(render::Color /*barColor*/) override { return true; }
+    const render::Viewport& viewport() const override { return m_viewport; }
+    void setView(const render::RectF& /*logicalRect*/) override {}
+    void drawSprite(const render::Texture& /*texture*/, const render::RectF& /*source*/,
+                    const render::RectF& /*target*/, render::Color /*tint*/) override {}
+    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/) override {}
+    render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> /*vertices*/,
+                                         std::span<const std::uint32_t> /*indices*/) override {
+        return {};
+    }
+    void drawGeometry(const render::Texture& /*texture*/, const render::GeometryRange& /*geometry*/,
+                      std::uint32_t /*firstIndex*/, std::uint32_t /*indexCount*/) override {}
+    void setClip(const render::PixelRect& /*rect*/) override {}
+    void resetClip() override {}
+    void beginUi() override {}
+    void endFrame() override {}
+    void onWindowResized() override {}
+    void onSurfaceLost() override {}
+    void onSurfaceRestored() override {}
+    void requestScreenshot(const std::string& /*path*/) override {}
+    std::string deviceName() const override { return "fake"; }
+    render::FrameStats frameStats() const override { return {}; }
+
+private:
+    std::uint32_t m_nextId = 0;
+    render::Viewport m_viewport = render::computeViewport(1280, 720);
+};
+
+// Окно сообщений: сообщение открыто, пока тест не выставит answer.
+class HeldMessages final : public MessageView {
+public:
+    bool answer = false;
+    int shown = 0; // сколько сообщений было открыто
+
+    void update(MessageModel& model) override {
+        if (!model.isOpen()) {
+            return;
+        }
+        if (model.serial() != m_seen) {
+            m_seen = model.serial();
+            ++shown;
+        }
+        if (answer) {
+            model.answer(model.request().hasChoices() ? 0 : -1);
+        }
+    }
+    void draw(render::Renderer& /*renderer*/, const MessageModel& /*model*/, double /*alpha*/) override {}
+
+private:
+    std::uint64_t m_seen = 0;
+};
+
+// Карта 9×5 из пола дома демо (тайл 22 проходим); события — из теста.
+std::string labMap(std::string_view events) {
+    std::string tiles;
+    for (int i = 0; i < 9 * 5; ++i) {
+        tiles += i == 0 ? "22" : ", 22";
+    }
+    return R"({ "format": "rccfrg.map", "version": 2, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5,
+  "tileset": "field", "layers": [ { "name": "ground", "tiles": [ )" +
+           tiles + R"( ] } ], "events": )" + std::string(events) + " }";
+}
+
+struct Cell {
+    int x = 0;
+    int y = 0;
+    friend bool operator==(const Cell&, const Cell&) = default;
+};
+
+[[maybe_unused]] std::ostream& operator<<(std::ostream& out, const Cell& cell) {
+    return out << '(' << cell.x << ", " << cell.y << ')';
+}
+
+// Демо-проект с картой «lab» и всё, что нужно сцене карты.
+class Lab {
+public:
+    Lab(const char* name, std::string_view events) : m_dir(std::filesystem::temp_directory_path() / name) {
+        std::filesystem::remove_all(m_dir);
+        std::filesystem::copy(RCCFRG_DEMO_DIR, m_dir, std::filesystem::copy_options::recursive);
+        std::ofstream(m_dir / "data/maps/lab.json", std::ios::binary) << labMap(events);
+        auto loaded = loadGameData((m_dir / "game.rccfrg").string());
+        REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+        m_game.emplace(std::move(*loaded.value));
+        m_game->maps.maps.push_back({"lab", "lab.json", ""});
+        m_resources = std::make_unique<ResourceCache>(m_renderer, m_game->paths, render::TextureFilter::Nearest);
+        input::applyDefaultKeyBindings(input);
+        m_context = std::make_unique<MapContext>(MapContext{.game = *m_game,
+                                                            .resources = *m_resources,
+                                                            .input = input,
+                                                            .state = state,
+                                                            .text = nullptr,
+                                                            .messageView = &messages,
+                                                            .audio = nullptr,
+                                                            .plugins = nullptr,
+                                                            .frame = 0,
+                                                            .screens = nullptr,
+                                                            .uiMetrics = nullptr,
+                                                            .reservedCommonEvents = {},
+                                                            .music = {},
+                                                            .alwaysDash = false,
+                                                            .autosave = {},
+                                                            .showDebug = false,
+                                                            .debugButton = false,
+                                                            .menuButton = false,
+                                                            .debugText = {}});
+    }
+
+    ~Lab() {
+        m_scene.reset();
+        m_context.reset();
+        m_resources.reset();
+        std::error_code error;
+        std::filesystem::remove_all(m_dir, error);
+    }
+
+    Lab(const Lab&) = delete;
+    Lab& operator=(const Lab&) = delete;
+
+    // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
+    MapScene& open(int x, int y, const GameSnapshot* restore = nullptr) {
+        m_scene.reset();
+        if (restore != nullptr) {
+            state = restore->state;
+        }
+        MapScene::Start start{"lab", x, y, Direction::Right};
+        start.restore = restore;
+        auto created = MapScene::create(*m_context, start);
+        REQUIRE_MESSAGE(created.ok(), created.error);
+        m_scene = std::move(*created.value);
+        m_scene->start();
+        return *m_scene;
+    }
+
+    void run(int steps) {
+        for (int i = 0; i < steps; ++i) {
+            input.beginStep();
+            m_scene->update();
+        }
+    }
+
+    void key(SDL_Scancode scancode, bool down) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.scancode = scancode;
+        event.key.down = down;
+        input.handleEvent(event);
+    }
+
+    [[nodiscard]] Cell cellOf(scene::Entity entity) const {
+        const auto& grid = m_scene->world().registry().get<scene::GridPosition>(entity);
+        return {grid.x, grid.y};
+    }
+    [[nodiscard]] Cell eventCell(int eventId) const { return cellOf(m_scene->eventEntity(eventId)); }
+    [[nodiscard]] Cell heroCell() const { return cellOf(m_scene->player()); }
+
+    input::Input input;
+    GameState state;
+    HeldMessages messages;
+
+private:
+    std::filesystem::path m_dir;
+    FakeRenderer m_renderer;
+    std::optional<GameData> m_game;
+    std::unique_ptr<ResourceCache> m_resources;
+    std::unique_ptr<MapContext> m_context;
+    std::unique_ptr<MapScene> m_scene;
+};
+
+// Ходок (1) идёт маршрутом страницы без повтора на две клетки вправо. Толчок (2) — параллельное
+// событие: через секунду маршрут из команды для Ходока (повернуться вниз), потом своя страница «A».
+constexpr std::string_view kRouteEvents = R"([
+  { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
+      "graphic": { "sheet": "villager", "direction": "right" },
+      "movement": { "type": "route", "speed": 4, "repeat": false,
+                    "route": [ { "move": "right" }, { "move": "right" } ] } } ] },
+  { "id": 2, "name": "Толчок", "x": 8, "y": 4, "pages": [
+      { "trigger": "parallel", "priority": "below", "commands": [
+          { "cmd": "wait", "frames": 60 },
+          { "cmd": "move-route", "target": 1, "route": [ { "turn": "down" } ] },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] }
+])";
+
+} // namespace
+
+TEST_CASE("Маршрут страницы без повтора не начинается заново после маршрута из команды и после загрузки (M7a)") {
+    Lab lab("rccfrg-map-scene-route", kRouteEvents);
+    MapScene& scene = lab.open(7, 3);
+    lab.run(50);
+    CHECK(lab.eventCell(1) == Cell{3, 1}); // маршрут страницы пройден
+    REQUIRE(scene.eventPage(2) == 0);
+
+    // Маршрут из команды кончился — маршрут страницы не начинается снова (Ходок шёл бы до (5, 1)).
+    lab.run(150);
+    REQUIRE(scene.eventPage(2) == 1);
+    CHECK(scene.world().registry().get<scene::GridPosition>(scene.eventEntity(1)).direction == Direction::Down);
+    CHECK(lab.eventCell(1) == Cell{3, 1});
+
+    // Сохранение и загрузка: пройденный маршрут остаётся пройденным.
+    const Cell saved = lab.eventCell(1);
+    const GameSnapshot snapshot = scene.snapshot();
+    const auto loaded = decodeSave(encodeSave(makeSaveHeader(snapshot, "Лаборатория", 1), snapshot), "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    lab.open(7, 3, &loaded.value->snapshot);
+    CHECK(lab.eventCell(1) == saved);
+    lab.run(100);
+    CHECK(lab.eventCell(1) == saved);
+}
+
+TEST_CASE("Маршрут страницы без повтора, не пройденный к сохранению, после загрузки идёт") {
+    Lab lab("rccfrg-map-scene-route-unfinished", kRouteEvents);
+    MapScene& scene = lab.open(7, 3);
+    lab.run(5); // Ходок ещё в первом шаге
+    const Cell saved = lab.eventCell(1);
+    const GameSnapshot snapshot = scene.snapshot();
+    const auto loaded = decodeSave(encodeSave(makeSaveHeader(snapshot, "Лаборатория", 1), snapshot), "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    lab.open(7, 3, &loaded.value->snapshot);
+    lab.run(50);
+    CHECK(lab.eventCell(1).y == 1);
+    CHECK(lab.eventCell(1).x > saved.x);
+}

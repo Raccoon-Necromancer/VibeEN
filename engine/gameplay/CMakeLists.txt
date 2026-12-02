@@ -21,6 +21,7 @@ rccfrg_add_module(gameplay
         tests/battle_tests.cpp
         tests/demo_project_tests.cpp
         tests/event_tests.cpp
+        tests/map_scene_tests.cpp
         tests/map_world_tests.cpp
         tests/party_tests.cpp
         tests/project_check_tests.cpp

@@ -3,6 +3,7 @@
 #include <rccfrg/gameplay/save_game.hpp>
 
 #include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <ostream>
@@ -54,7 +55,7 @@ GameSnapshot sampleSnapshot() {
     snapshot.x = 5;
     snapshot.y = 7;
     snapshot.direction = Direction::Up;
-    snapshot.events = {{1, 4, 3, Direction::Left}, {2, 8, 6, Direction::Down}};
+    snapshot.events = {{1, 4, 3, Direction::Left, true}, {2, 8, 6, Direction::Down}};
     snapshot.music = "assets/audio/music/house.ogg";
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
@@ -128,6 +129,37 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     const auto onlyHeader = decodeSaveHeader(bytes, "slot01.rccsave");
     REQUIRE(onlyHeader.ok());
     CHECK(onlyHeader.value->levels == std::vector<int>{1, 3});
+}
+
+TEST_CASE("Снимок версии 2 без «routeDone» у событий загружается: маршрут страницы не пройден (M7a)") {
+    using Json = nlohmann::json;
+    const GameSnapshot snapshot = sampleSnapshot();
+    const auto file = encodeSave(makeSaveHeader(snapshot, "Дом", 1), snapshot);
+    const auto container = data::decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(container.ok(), container.error);
+    Json header = Json::parse(container.value->header);
+    Json body = Json::parse(container.value->body);
+    CHECK(header["version"] == kSnapshotVersion);
+    CHECK(body["events"][0]["routeDone"] == true);
+    CHECK(body["events"][1]["routeDone"] == false);
+
+    header["version"] = 2;
+    body["version"] = 2;
+    for (Json& event : body["events"]) {
+        event.erase("routeDone");
+    }
+    const auto old = decodeSave(data::encodeSaveFile(header.dump(), body.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(old.ok(), old.error);
+    const std::vector<SavedEvent> expected = {{1, 4, 3, Direction::Left, false}, {2, 8, 6, Direction::Down, false}};
+    CHECK(old.value->snapshot.events == expected);
+
+    // Не true и не false — снимок повреждён.
+    header["version"] = kSnapshotVersion;
+    body["version"] = kSnapshotVersion;
+    body["events"][0]["routeDone"] = 1;
+    const auto broken = decodeSave(data::encodeSaveFile(header.dump(), body.dump()), "slot01.rccsave");
+    CHECK_FALSE(broken.ok());
+    CHECK(broken.error.find("events.routeDone") != std::string::npos);
 }
 
 TEST_CASE("Слоты: запись, резервная копия при порче, самое новое") {

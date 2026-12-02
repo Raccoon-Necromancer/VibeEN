@@ -40,6 +40,13 @@ int intOf(const Json& value, const char* what) {
     return value.get<int>();
 }
 
+bool boolOf(const Json& value, const char* what) {
+    if (!value.is_boolean()) {
+        broken(std::string("поле «") + what + "» — не true или false");
+    }
+    return value.get<bool>();
+}
+
 std::uint64_t u64Of(const Json& value, const char* what) {
     if (!value.is_number_unsigned() && !(value.is_number_integer() && value.get<std::int64_t>() >= 0)) {
         broken(std::string("поле «") + what + "» — не неотрицательное число");
@@ -272,8 +279,11 @@ SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std
 std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapshot& snapshot) {
     Json events = Json::array();
     for (const SavedEvent& event : snapshot.events) {
-        events.push_back(
-            {{"id", event.id}, {"x", event.x}, {"y", event.y}, {"direction", data::directionName(event.direction)}});
+        events.push_back({{"id", event.id},
+                          {"x", event.x},
+                          {"y", event.y},
+                          {"direction", data::directionName(event.direction)},
+                          {"routeDone", event.routeDone}});
     }
     Json plugins;
     try {
@@ -314,8 +324,15 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         snapshot.y = intOf(need(body, "y"), "y");
         snapshot.direction = directionOf(need(body, "direction"));
         for (const Json& event : need(body, "events")) {
-            snapshot.events.push_back({intOf(need(event, "id"), "events.id"), intOf(need(event, "x"), "events.x"),
-                                       intOf(need(event, "y"), "events.y"), directionOf(need(event, "direction"))});
+            SavedEvent& saved = snapshot.events.emplace_back();
+            saved.id = intOf(need(event, "id"), "events.id");
+            saved.x = intOf(need(event, "x"), "events.x");
+            saved.y = intOf(need(event, "y"), "events.y");
+            saved.direction = directionOf(need(event, "direction"));
+            // С версии 3 (M7a); в старых сохранениях маршрут страницы не пройден.
+            if (const auto routeDone = event.find("routeDone"); routeDone != event.end()) {
+                saved.routeDone = boolOf(*routeDone, "events.routeDone");
+            }
         }
         snapshot.music = stringOf(need(body, "music"), "music");
         snapshot.pluginData = need(body, "plugins").dump();

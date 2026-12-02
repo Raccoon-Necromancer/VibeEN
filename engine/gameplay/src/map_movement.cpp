@@ -186,7 +186,11 @@ void MapScene::updateMovement(bool eventBusy) {
             if (slot.route->forced || !paused) {
                 if (runRoute(slot.entity, *slot.route)) {
                     // "repeat": false — маршрут страницы пройден один раз; раньше он тут же начинался снова.
-                    slot.pageRouteDone = !slot.route->forced;
+                    // Конец маршрута из команды отметку не снимает: иначе пройденный маршрут страницы
+                    // начинался заново после любого "move-route" для этого события.
+                    if (!slot.route->forced) {
+                        slot.pageRouteDone = true;
+                    }
                     slot.route.reset();
                 }
             }
