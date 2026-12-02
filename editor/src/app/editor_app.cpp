@@ -294,7 +294,7 @@ void EditorApp::prepareFrame() {
         m_map.tiles.clear();
         m_map.events.clear();
         m_map.tilesetTexture = {};
-        m_map.revision = 0;
+        m_map.stale = true;
         m_miniMap = {};
         const int refreshed = m_resources->refresh();
         if (refreshed > 0) {

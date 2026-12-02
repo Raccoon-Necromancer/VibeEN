@@ -27,6 +27,16 @@ using data::JsonDocument;
 inline constexpr std::string_view kMapIndexPath = "data/maps/index.json";
 inline constexpr std::string_view kMapsDir = "data/maps/";
 
+// Отметка файла (EditorProject::stamp): равные отметки — файл тот же, читать и разбирать его заново не нужно.
+struct FileStamp {
+    std::uint64_t revision = 0; // EditorProject::revision()
+    // Файла нет в памяти: время изменения (нс от 1970 года) и размер на диске; nullopt — файл в памяти (его
+    // меняют только правки в редакторе) или его нет на диске.
+    std::optional<std::int64_t> modified;
+    std::uintmax_t size = 0;
+    friend bool operator==(const FileStamp&, const FileStamp&) = default;
+};
+
 class EditorProject {
 public:
     // projectFile — путь к файлу *.rccfrg. Проект открывается и с ошибками в данных (решение 4 плана
@@ -84,6 +94,12 @@ public:
     // меняет его под обоими путями и у файла без документа в памяти — с ошибкой JSON (раньше у такого
     // файла номер оставался 0, и окно «JSON файла» не видело, что файл ушёл или вернулся).
     [[nodiscard]] std::uint64_t revision(std::string_view path) const;
+    // Отметка файла для кэшей разбора (окно карты): номер правки, а у файла, которого в памяти нет, — ещё время
+    // изменения и размер на диске. Такой файл не разбирается как JSON (или не читается): документа у него нет,
+    // он читается с диска при каждом обращении, и номер правки у него не растёт. По одному номеру кэш не видел
+    // исправления такого файла вне редактора — и окно карты разбирало карту с ошибкой заново каждый кадр (с
+    // предупреждением в консоли каждый раз). Файл отметка не читает.
+    [[nodiscard]] FileStamp stamp(std::string_view path) const;
     // Текст файла для правки целиком (окно «JSON файла»): документ — в стабильном виде (parsed — true), файл,
     // который не разбирается как JSON, — его байты (parsed — false). nullopt — файла нет.
     [[nodiscard]] std::optional<std::string> jsonText(std::string_view path, bool& parsed);

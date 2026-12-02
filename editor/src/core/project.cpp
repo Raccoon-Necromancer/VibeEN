@@ -216,6 +216,19 @@ std::uint64_t EditorProject::revision(std::string_view path) const {
     return moved == m_moveRevisions.end() ? 0 : moved->second;
 }
 
+FileStamp EditorProject::stamp(std::string_view path) const {
+    FileStamp stamp;
+    stamp.revision = revision(path);
+    if (!m_files.contains(path)) {
+        const std::string fullPath = paths().resolve(path);
+        stamp.modified = core::fileModifiedTime(fullPath);
+        std::error_code ec;
+        const std::uintmax_t size = std::filesystem::file_size(core::fsPath(fullPath), ec);
+        stamp.size = ec ? 0 : size;
+    }
+    return stamp;
+}
+
 std::optional<std::string> EditorProject::jsonText(std::string_view path, bool& parsed) {
     parsed = false;
     if (const JsonDocument* document = this->document(path)) {

@@ -347,3 +347,39 @@ TEST_CASE("Недавние проекты (M7a): записи в одном в�
     CHECK(windows == List{"C:/Games/B/game.rccfrg", "C:/Games/A/game.rccfrg"});
 #endif
 }
+
+TEST_CASE("Окно карты (M7a): отметка карты с ошибкой JSON — та же, пока файл не изменился") {
+    const std::filesystem::path dir = copyTemplate("rccfrg-editor-stamp-m7a");
+    const std::string mapPath = "data/maps/map001.json";
+    const std::string mapText = readText(dir / mapPath);
+    const auto writeMap = [&](const std::string& text) {
+        std::ofstream file(dir / mapPath, std::ios::binary | std::ios::trunc);
+        file << text;
+    };
+    writeMap(R"({ "format": "rccfrg.map", )");
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE(opened);
+    EditorProject& project = **opened.value;
+
+    // Окно карты разбирает карту и запоминает отметку файла: пока она та же, карта не разбирается заново.
+    CHECK_FALSE(project.parseMap("map001"));
+    const FileStamp broken = project.stamp(mapPath);
+    CHECK_FALSE(project.parseMap("map001"));
+    CHECK(project.stamp(mapPath) == broken);
+    // Исправление вне редактора меняет отметку (у файла с ошибкой номер правки не растёт — раньше окно не
+    // видело исправления по номеру и потому разбирало такую карту заново дважды за кадр, с предупреждением в
+    // консоли каждый раз).
+    writeMap(mapText);
+    const FileStamp fixed = project.stamp(mapPath);
+    CHECK(fixed != broken);
+    REQUIRE(project.parseMap("map001"));
+    // Документ в памяти: отметка — по номеру правки, диск больше не спрашивается; правка меняет её.
+    const FileStamp loaded = project.stamp(mapPath);
+    CHECK(loaded.revision != 0);
+    CHECK_FALSE(loaded.modified.has_value());
+    writeMap(R"({ "format": "rccfrg.map", )");
+    CHECK(project.stamp(mapPath) == loaded);
+    REQUIRE(project.edit(mapPath) != nullptr);
+    CHECK(project.stamp(mapPath) != loaded);
+    std::filesystem::remove_all(dir);
+}
