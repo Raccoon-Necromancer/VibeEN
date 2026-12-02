@@ -21,8 +21,15 @@ namespace rccfrg::core {
 [[nodiscard]] std::filesystem::path fsPath(std::string_view utf8);
 [[nodiscard]] std::string utf8Path(const std::filesystem::path& path);
 
-// Открыть файл или папку (путь UTF-8) программой системы — ссылкой file:// с процентным кодированием:
-// «#» и «%» в пути (…/C#Games/…) иначе обрывали ссылку. false — система не открыла (причина — в лог).
+// Ссылка file:// на абсолютный путь UTF-8 с «/» (C:/… на Windows). Процентами кодируются байты ASCII
+// вне [A-Za-z0-9-._~/:]: «#», «%», «?» и пробел в пути (…/C#Games/…) иначе обрывали или портили ссылку.
+// Буквы не ASCII (байты UTF-8 от 0x80) — тоже процентами, кроме windowsShell: оболочка Windows читает
+// %XX в ссылке file:// как байт кодовой страницы ANSI, а не UTF-8, и папка C:/Users/Иван/… не открылась
+// бы. Ей — сами буквы: SDL_OpenURL передаёт ссылку ShellExecuteW в UTF-16.
+[[nodiscard]] std::string fileUrl(std::string_view absolutePath, bool windowsShell);
+
+// Открыть файл или папку (путь UTF-8) программой системы — ссылкой fileUrl. false — система не открыла
+// (причина — в лог).
 bool openInSystem(const std::string& path);
 
 // Есть ли файл (на Android — в том числе в ресурсах APK, под корнем архива — в архиве). Ничего не

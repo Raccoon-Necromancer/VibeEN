@@ -68,15 +68,14 @@ std::string utf8Path(const std::filesystem::path& path) {
     return std::string(text.begin(), text.end());
 }
 
-bool openInSystem(const std::string& path) {
-    std::error_code ec;
-    const std::string absolute = utf8Path(std::filesystem::absolute(fsPath(path), ec));
-    std::string url = absolute.starts_with("/") ? "file://" : "file:///";
+std::string fileUrl(std::string_view absolutePath, bool windowsShell) {
+    std::string url = absolutePath.starts_with("/") ? "file://" : "file:///";
     constexpr char kHex[] = "0123456789ABCDEF";
-    for (const char c : absolute) {
+    for (const char c : absolutePath) {
         const auto byte = static_cast<unsigned char>(c);
-        const bool plain = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-                           (byte >= '0' && byte <= '9') || std::string_view("-._~/:").find(c) != std::string_view::npos;
+        const bool plain =
+            (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') ||
+            std::string_view("-._~/:").find(c) != std::string_view::npos || (windowsShell && byte >= 0x80);
         if (plain) {
             url += c;
         } else {
@@ -85,6 +84,17 @@ bool openInSystem(const std::string& path) {
             url += kHex[byte & 0x0F];
         }
     }
+    return url;
+}
+
+bool openInSystem(const std::string& path) {
+    std::error_code ec;
+    const std::string absolute = utf8Path(std::filesystem::absolute(fsPath(path), ec));
+#if defined(_WIN32)
+    const std::string url = fileUrl(absolute, true);
+#else
+    const std::string url = fileUrl(absolute, false);
+#endif
     if (!SDL_OpenURL(url.c_str())) {
         RCCFRG_LOG_WARN("core", "Не удалось открыть %s: %s", url.c_str(), SDL_GetError());
         return false;
