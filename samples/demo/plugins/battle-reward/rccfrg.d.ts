@@ -7,8 +7,11 @@
 //   2 — M6c: params, inventory, party, markup, события battleStart, battleEnd, damage, разрешения.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
-// ID (переключатели, переменные, вещи, персонажи, состояния) — целое число; строка из одних цифр
-// ("6": аргумент тега разметки, ключ из Object.keys(state.items())) тоже подходит. Другое — RangeError.
+// ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
+// кроме add и remove, — и 0: вся партия) или строка только из цифр 0–9 с таким значением ("6", "06": аргумент
+// тега разметки, ключ из Object.keys(state.items())). Другое — RangeError, хотя в M6 (API 2) число из него
+// делал JS_ToInt32: дробное число, NaN, строка с пробелом, знаком, точкой или показателем (" 6", "+6", "6.0",
+// "6e0"), new String("6"), true, 6n, объект с valueOf.
 // Группы API (state, inventory…) — объекты без прототипа: then, toJSON, toString, hasOwnProperty из
 // Object.prototype у них нет; String(state) — TypeError. У функций API из Function.prototype — только
 // call, apply, bind и toString. Так геттер, который другой плагин поставил в Object.prototype или

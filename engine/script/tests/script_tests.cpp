@@ -17,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,6 +43,13 @@ struct Fixture {
         return engine.runCommand(id, args, {"meadow", 7});
     }
 };
+
+// Папка теста во временной папке — с числом, своим у каждого запуска тестов: тесты нескольких сборок на одной
+// машине (рабочие копии, CI) идут одновременно, и с общим именем папки один удалял бы файлы другого.
+std::filesystem::path tempFolder(const std::string& name) {
+    static const std::string suffix = std::to_string(std::random_device{}());
+    return std::filesystem::temp_directory_path() / (name + "-" + suffix);
+}
 
 data::PluginDef manifest(std::string_view json) {
     const auto parsed =
@@ -437,7 +445,7 @@ TEST_CASE("Теги разметки {p:имя}") {
 }
 
 TEST_CASE("Относительный импорт: ./ и ../ от папки модуля") {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "rccfrg-script-relative";
+    const std::filesystem::path dir = tempFolder("rccfrg-script-relative");
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir / "lib");
     std::filesystem::create_directories(dir / "sub");
@@ -456,7 +464,7 @@ TEST_CASE("Относительный импорт: ./ и ../ от папки м
 }
 
 TEST_CASE("Перезапуск плагинов: код — заново с диска, хранилище — то же") {
-    const std::filesystem::path root = std::filesystem::temp_directory_path() / "rccfrg-script-restart";
+    const std::filesystem::path root = tempFolder("rccfrg-script-restart");
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "plugins" / "counter");
     const auto write = [&](const std::string& code) {
@@ -575,8 +583,8 @@ TEST_CASE("Изоляция плагинов: из кода eval и new Function
 
 TEST_CASE("Изоляция плагинов: абсолютный путь, «..» внутри пути и символьные ссылки не выводят из своей папки") {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / "rccfrg-script-folders";
-    const fs::path outside = fs::temp_directory_path() / "rccfrg-script-folders-outside";
+    const fs::path root = tempFolder("rccfrg-script-folders");
+    const fs::path outside = tempFolder("rccfrg-script-folders-outside");
     fs::remove_all(root);
     fs::remove_all(outside);
     const auto write = [](const fs::path& file, std::string text, const std::string& base = {}) {
@@ -605,8 +613,10 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
     )js");
     write(plugins / "evil" / "main.js", R"js(import { commands } from "rccfrg";
         const outcome = {};
+        // Отказ — «недоступен» (импорт не положен), а не «не найден» (такого файла нет).
         const attempt = (how, specifier) => import(specifier).then(
-            (module) => { outcome[how] = String(module.secret); }, () => { outcome[how] = "denied"; });
+            (module) => { outcome[how] = String(module.secret); },
+            (e) => { outcome[how] = e.message.includes("недоступен") ? "denied" : e.message; });
         attempt("absolute-other", "@BASE@/plugins/chatter/../evil/steal.js");
         attempt("absolute-own", "@BASE@/plugins/evil/own.js");
         attempt("bare", "own.js");
@@ -615,6 +625,8 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
         attempt("link", "./link/secret.js");
         attempt("own", "./sub/../own.js");
         attempt("sub", "./sub/./util.js");
+        attempt("self", "./");
+        attempt("selfDotdot", "./sub/..");
         attempt("alias", "./alias.js");
         commands.register("evil.outcome", (args) => outcome[args.how] ?? "pending");
     )js",
@@ -664,6 +676,9 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
     CHECK(f.state.variable(7) == 0);
     CHECK(outcome("own") == "own");
     CHECK(outcome("sub") == "sub");
+    // Сама папка плагина — не файл в ней.
+    CHECK(outcome("self") == "denied");
+    CHECK(outcome("selfDotdot") == "denied");
     if (links) {
         CHECK(outcome("link") == "denied");
         CHECK(outcome("alias") == "own");
@@ -728,7 +743,7 @@ TEST_CASE("Папка плагина — как её пишет проект: «
     };
 
     // Папка на диске: путь проекта с «.» и «..» (--project ./samples/demo) — "./util.js" отсюда же.
-    const fs::path root = fs::temp_directory_path() / "rccfrg-script-spelling";
+    const fs::path root = tempFolder("rccfrg-script-spelling");
     fs::remove_all(root);
     fs::create_directories(root / "x");
     for (const auto& [path, text] : files) {
@@ -1031,7 +1046,7 @@ TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceL
         commands.register("test.capture", () => spin(() => { Error.captureStackTrace(proxy); throw 1; }));
         commands.register("test.captureBare", () => spin(() => Error.captureStackTrace(proxy)));
         // Стек — с того, кто вызвал captureStackTrace (с функцией-фильтром — с того, кто вызвал её), как у
-        // встроенного.
+        // встроенного. Фильтра на стеке нет — первая строка сама обёртка (у встроенного — тот, кто вызвал).
         function where(filter) {
             const target = {};
             Error.captureStackTrace(target, filter);
@@ -1054,6 +1069,7 @@ TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceL
             trapped,
             where(),
             caller(),
+            where(function notOnStack() {}),
         ].join(","));
         // Прерывание забирают и обещания (исполнитель new Promise, Promise.all — следующий тест). После лимита
         // функция API не выполняется: прерван вызов её самой, и цикл с вызовом API кончается.
@@ -1067,7 +1083,8 @@ TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceL
         CHECK_FALSE_MESSAGE(f.run(id).has_value(), id); // InternalError: interrupted — в лог
     }
     // Прокси — TypeError: ловушка не вызывается ни разу.
-    CHECK(f.run("test.values") == "TypeError,TypeError,TypeError,undefined,10,string,TypeError,0,where,caller");
+    CHECK(f.run("test.values") ==
+          "TypeError,TypeError,TypeError,undefined,10,string,TypeError,0,where,caller,captureStackTrace");
     // Исполнитель прерван на первом же круге; второй вызов API — уже после лимита.
     CHECK(f.state.variable(1) == 1);
 }
@@ -1476,6 +1493,11 @@ TEST_CASE("ID строкой из цифр — как в M6: аргумент т
         };
         commands.register("test.variable", (args) => outcome(() => state.getVariable(args.id)));
         commands.register("test.party", (args) => outcome(() => party.changeHp(args.id, 1)));
+        // Не число и не строка — RangeError, как описано в rccfrg.d.ts (в M6 JS_ToInt32 давал из них 6 и 1).
+        commands.register("test.types", () =>
+            [new String("6"), true, 6n, { valueOf() { return 6; } }, [6], 6.5, NaN, Infinity, -0]
+                .map((id) => outcome(() => state.getVariable(id)).split(":")[0])
+                .join(","));
     )js"));
     // Аргумент тега {p:имя:арг} — всегда строка, ключи объекта — тоже: в M6 (уровень API 2) это работало.
     CHECK(f.engine.markupTag("var", "6") == "42");
@@ -1493,6 +1515,8 @@ TEST_CASE("ID строкой из цифр — как в M6: аргумент т
     CHECK(f.run("test.variable", R"({"id":"10000"})") ==
           R"(RangeError: ID должен быть целым от 1 до 9999, а не "10000" (строка))");
     // 0 в API партии — «вся партия»: строка "0" — да; пустая строка и пробел — нет (ToNumber дал бы 0).
+    CHECK(f.run("test.types") == "RangeError,RangeError,RangeError,RangeError,RangeError,RangeError,RangeError,"
+                                 "RangeError,RangeError");
     CHECK(f.run("test.party", R"({"id":"0"})") == "ok");
     CHECK(f.run("test.party", R"({"id":""})").value_or("").starts_with("RangeError"));
     CHECK(f.run("test.party", R"({"id":" "})").value_or("").starts_with("RangeError"));

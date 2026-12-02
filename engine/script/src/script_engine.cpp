@@ -1389,7 +1389,9 @@ struct ScriptEngine::Impl {
     // свойства, а у прокси это ловушка defineProperty — код плагина. Исключение из неё — и прерывание по
     // времени — QuickJS оставлял в среде, а captureStackTrace возвращал undefined: цикл с ним шёл вечно и без
     // try/catch, а исключение получал следующий вызов API. Без функции-фильтра стек начинается за этой
-    // обёрткой — с того, кто вызвал captureStackTrace, как у встроенного.
+    // обёрткой — с того, кто вызвал captureStackTrace, как у встроенного; с фильтром на стеке — с того, кто
+    // вызвал фильтр. Фильтра на стеке нет — встроенный начинает стек с вызывающего, а здесь первая строка —
+    // сама обёртка, «at captureStackTrace (native)»: где кончается обёртка, не зная фильтра, не узнать.
     static JSValue captureStackTrace(JSContext* ctx, JSValueConst thisValue, int argc, JSValueConst* argv) {
         Impl& self = from(ctx);
         if (argc > 0 && JS_IsProxy(argv[0])) {
