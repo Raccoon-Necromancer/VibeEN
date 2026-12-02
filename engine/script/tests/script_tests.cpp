@@ -2346,6 +2346,76 @@ TEST_CASE("Данные плагина в сохранении: целые кл�
     checkStorageParse(f, kCopies, "целые ключи с одной корзиной");
 }
 
+TEST_CASE("Метка или область, которой не хватило памяти, — ошибка компиляции, а не запись перед массивом") {
+    // Разбор QuickJS-ng нехватку памяти почти не проверяет и идёт дальше. Метка (new_label), которой не хватило
+    // памяти на рост массива меток, — номер -1, и параметр с деструктуризацией, шаг for и for…in, default в switch
+    // писали перед массивом меток; область (push_scope) не открывалась, а закрывалась — разбор читал и писал перед
+    // массивом областей (heap-buffer-overflow под ASan, без санитайзеров — порча кучи и abort). Функция с
+    // недописанным байт-кодом (while) или без места в пуле констант для вложенной функции компилировалась дальше,
+    // класс дописывал номер конструктора за концом байт-кода, а байт-код, в который после нехватки памяти писались
+    // следующие команды (with), освобождался по чужим байтам. Теперь нехватка памяти кончает разбор на следующем
+    // токене, и всё это — ошибка компиляции (правки 26–29 в cmake/PatchQuickJS.cmake). Память плагинов занята почти
+    // вся, и eval функции с тысячами меток, областей или констант повторяется, понемногу освобождая память:
+    // нехватка приходится на рост каждого массива по очереди. Каждая неудача — ошибка своего вызова, потом функция
+    // компилируется, а движок работает дальше и освобождается без утечки.
+    Fixture f(slowLimits()); // сотни компиляций в сборке с санитайзерами — не быстро
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const body = (text, count) => "(function () {" + text.repeat(count) + "})";
+        const sources = {
+            destructuring: "(function (" + "[],".repeat(20000) + ") {})",
+            for: body("for (;x;x);", 6000),
+            forIn: body("for (var k in o);", 6000),
+            switch: body("switch (x) { case 1: default: }", 6000),
+            blocks: body("{ let a; }if (x) { let b; }", 4000),
+            while: body("while (x);", 8000),
+            classes: body("(class { #a; m() { return this.#a; } });", 1500),
+            with: body("with (o) { x = y; }", 4000),
+            // вложенная функция — 8093-я константа: пул констант растёт на ней
+            constants: body(Array.from({ length: 8092 }, (_, i) => i + ".5;").join("") + "(function () {});", 1),
+        };
+        const hold = [];
+        let current = "";
+        commands.register("test.select", (args) => {
+            hold.length = 0;
+            current = args.kind;
+            return current;
+        });
+        commands.register("test.fill", () => {
+            for (;;) {
+                hold.push(new Array(1000).fill(1.5));
+            }
+        });
+        // Без Math: его объект QuickJS создаёт при первом обращении, и без памяти свойство остаётся undefined.
+        commands.register("test.compile", () => {
+            hold.pop();
+            (0, eval)(sources[current]);
+            return "ok";
+        });
+        commands.register("test.after", () => {
+            hold.length = 0;
+            const f = (0, eval)("(function ([a], { b }) { for (;;) { switch (a) { default: return b; } } })");
+            return f([1], { b: 2 }) + " " + hold.length;
+        });
+    )js"));
+    const LogCapture log(false); // сотни ошибок «out of memory» — не в консоль
+    for (const std::string kind :
+         {"destructuring", "for", "forIn", "switch", "blocks", "while", "classes", "with", "constants"}) {
+        CAPTURE(kind);
+        REQUIRE(f.run("test.select", "{\"kind\":\"" + kind + "\"}") == kind);
+        CHECK_FALSE(f.run("test.fill").has_value()); // память плагинов кончилась
+        std::optional<std::string> compiled;
+        int failures = 0;
+        while (!compiled && failures < 5000) {
+            compiled = f.run("test.compile");
+            failures += compiled ? 0 : 1;
+        }
+        CHECK(compiled == "ok");
+        CHECK(failures > 0);
+    }
+    CHECK(f.run("test.after") == "2 0");
+}
+
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {
     ScriptLimits limits;
     limits.callMilliseconds = 100;

@@ -1,5 +1,6 @@
-# Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp) и перенос
-# исправлений из master QuickJS-ng, которых нет в выпуске (правки 5–25).
+# Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp), перенос
+# исправлений из master QuickJS-ng, которых нет в выпуске (правки 5–25), и исправления, которых нет и в master
+# (правки 26–29).
 #
 # Исходники в _deps не меняются: их папку делят сборки и рабочие копии (FETCHCONTENT_SOURCE_DIR_QUICKJS), а
 # архив исходников — тот же, что у QuickJS-ng. Исправленный quickjs.c пишется в папку сборки (только если
@@ -1828,6 +1829,383 @@ static inline JSShapeProperty *find_own_property1(JSObject *p, JSAtom atom)
     h1 = hash_atom(atom, sh->prop_hash_mask);
 ]=] [=[
     h1 = hash_atom(atom, sh->prop_hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
+]=])
+
+    # 26. Метка, байт-код или место в пуле констант, которым не хватило памяти при разборе, — ошибка компиляции, а
+    # не запись за границей массива. Своя правка: в master QuickJS-ng (a36054a, 01.12.2026) этого исправления нет.
+    # Разбор QuickJS-ng нехватку памяти почти не проверяет: исключение о ней — в среде, у байт-кода — отметка
+    # ошибки, а разбор идёт дальше. Массивы меток, байт-кода и констант функции растут в полтора раза — у функции с
+    # десятками тысяч меток это сотни килобайт, — и памяти не хватает на них, когда на остальное ещё хватает:
+    # - new_label() возвращает -1. Его понимают emit_label (пропускает) и emit_goto (заводит новую метку), а четыре
+    #   места — нет: параметр или цель присваивания с деструктуризацией (js_parse_destructuring_element) уменьшал
+    #   счётчик ссылок метки -1, перенос кода шага в for и for…in/of сдвигал метки начиная с -1, default в switch
+    #   ставил адрес метке -1 — запись перед началом массива меток (heap-buffer-overflow под ASan, без санитайзеров
+    #   — порча кучи: munmap_chunk(): invalid pointer, abort);
+    # - конструктор класса, отметка закрытых членов класса (brand) и default в switch дописывают в байт-код по
+    #   месту, запомненному до записи, а записи могло не быть — запись за концом байт-кода;
+    # - функция с отметкой ошибки у байт-кода компилировалась дальше: команда без операндов (resolve_variables читал
+    #   за концом байт-кода), переход на метку без адреса (её завёл emit_goto вместо -1);
+    # - вложенной функции не досталось места в пуле констант (cpool_add) — номер -1: assert в js_create_function, а
+    #   без assert — запись перед массивом констант.
+    # Формуле хватает её 4 МБ (eval функции с 40 000 параметров []), плагину — того же eval, когда память плагинов
+    # почти кончилась (тесты «Метка или область, которой не хватило памяти…» в engine/script/tests/script_tests.cpp
+    # и expression_tests.cpp). Теперь эти места кончают разбор ошибкой, а js_create_function не компилирует функцию
+    # с отметкой ошибки у байт-кода (как resolve_variables и resolve_labels — свой байт-код) и без места в пуле
+    # констант. Когда в выпуске QuickJS-ng эти места изменятся, настройка остановится: правку тогда нужно сверить
+    # с исправлением выпуска.
+    rccfrg_quickjs_replace(text "метка без памяти (деструктуризация)" [=[
+    label_parse = new_label(s);
+    label_assign = new_label(s);
+]=] [=[
+    label_parse = new_label(s);
+    label_assign = new_label(s);
+    /* rccfrg: метке не хватило памяти — ошибка в среде (cmake/PatchQuickJS.cmake, правка 26). */
+    if (label_parse < 0 || label_assign < 0)
+        return -1;
+]=])
+    rccfrg_quickjs_replace(text "метка без памяти (for…in/of)" [=[
+    block_scope_level = fd->scope_level;
+    label_cont = new_label(s);
+    label_body = new_label(s);
+    label_break = new_label(s);
+    label_next = new_label(s);
+]=] [=[
+    block_scope_level = fd->scope_level;
+    label_cont = new_label(s);
+    label_body = new_label(s);
+    label_break = new_label(s);
+    label_next = new_label(s);
+    /* rccfrg: метке не хватило памяти — ошибка в среде (cmake/PatchQuickJS.cmake, правка 26). */
+    if (label_cont < 0 || label_body < 0 || label_break < 0 || label_next < 0)
+        return -1;
+]=])
+    rccfrg_quickjs_replace(text "метка без памяти (for)" [=[
+            label_test = new_label(s);
+            label_cont = new_label(s);
+            label_body = new_label(s);
+            label_break = new_label(s);
+]=] [=[
+            label_test = new_label(s);
+            label_cont = new_label(s);
+            label_body = new_label(s);
+            label_break = new_label(s);
+            /* rccfrg: метке не хватило памяти — ошибка в среде (cmake/PatchQuickJS.cmake, правка 26). */
+            if (label_test < 0 || label_cont < 0 || label_body < 0 || label_break < 0)
+                goto fail;
+]=])
+    rccfrg_quickjs_replace(text "метка без памяти (default в switch)" [=[
+            if (default_label_pos >= 0) {
+                /* Ugly patch for the `default` label, shameful and risky */
+]=] [=[
+            if (default_label_pos >= 0) {
+                /* rccfrg: метке или байт-коду не хватило памяти — ошибка в среде (cmake/PatchQuickJS.cmake,
+                   правка 26). */
+                if (label_case < 0 || dbuf_error(&s->cur_func->byte_code))
+                    goto fail;
+                /* Ugly patch for the `default` label, shameful and risky */
+]=])
+    rccfrg_quickjs_replace(text "байт-код без памяти (конструктор класса)" [=[
+    /* patch the constant pool index for the constructor */
+    put_u32(fd->byte_code.buf + ctor_cpool_offset, ctor_fd->parent_cpool_idx);
+]=] [=[
+    /* rccfrg: байт-коду не хватило памяти — места для номера в нём может не быть (cmake/PatchQuickJS.cmake,
+       правка 26). */
+    if (dbuf_error(&fd->byte_code))
+        goto fail;
+    /* patch the constant pool index for the constructor */
+    put_u32(fd->byte_code.buf + ctor_cpool_offset, ctor_fd->parent_cpool_idx);
+]=])
+    rccfrg_quickjs_replace(text "байт-код без памяти (brand класса)" [=[
+            /* patch the start of the function to enable the
+               OP_add_brand_instance code */
+            cf->fields_init_fd->byte_code.buf[cf->brand_push_pos] = OP_push_true;
+]=] [=[
+            /* rccfrg: байт-коду не хватило памяти — команды на этом месте может не быть
+               (cmake/PatchQuickJS.cmake, правка 26). */
+            if (dbuf_error(&cf->fields_init_fd->byte_code))
+                goto fail;
+            /* patch the start of the function to enable the
+               OP_add_brand_instance code */
+            cf->fields_init_fd->byte_code.buf[cf->brand_push_pos] = OP_push_true;
+]=])
+    rccfrg_quickjs_replace(text "метка без памяти (байт-код с отметкой ошибки)" [=[
+    int closure_var_offset, vardefs_offset;
+
+    /* recompute scope linkage */
+]=] [=[
+    int closure_var_offset, vardefs_offset;
+
+    /* rccfrg: байт-коду или метке не хватило памяти при разборе — в байт-коде обрезанная команда или переход на
+       метку без адреса (cmake/PatchQuickJS.cmake, правка 26). */
+    if (dbuf_error(&fd->byte_code)) {
+        JS_ThrowOutOfMemory(ctx);
+        goto fail;
+    }
+
+    /* recompute scope linkage */
+]=])
+    rccfrg_quickjs_replace(text "константа без памяти (вложенная функция)" [=[
+        /* save it in the constant pool */
+        assert(cpool_idx >= 0);
+        fd->cpool[cpool_idx] = func_obj;
+]=] [=[
+        /* save it in the constant pool */
+        /* rccfrg: месту в пуле констант не хватило памяти при разборе (cmake/PatchQuickJS.cmake, правка 26). */
+        if (cpool_idx < 0) {
+            JS_FreeValue(ctx, func_obj);
+            JS_ThrowOutOfMemory(ctx);
+            goto fail;
+        }
+        fd->cpool[cpool_idx] = func_obj;
+]=])
+
+    # 27. Область, которой не хватило памяти, — ошибка разбора, а не закрытие чужой области. Своя правка: в master
+    # QuickJS-ng (a36054a, 01.12.2026) этого исправления нет. push_scope() при нехватке памяти — массив областей
+    # функции растёт в полтора раза — возвращает -1 (исключение — в среде) и области не открывает, а одиннадцать
+    # мест разбора тела функции — блок, if, for, for…in/of, switch, catch (переменная и блок), with, класс (две
+    # области) и его статический блок — результат не проверяли и потом закрывали область, которой не открыли:
+    # текущей становилась внешняя, а за последней — -1. Дальше разбор читал и писал области перед началом массива
+    # (heap-buffer-overflow под ASan в pop_scope и в for, SEGV в has_with_scope). Хватает функции с тысячами
+    # блоков, когда память кончается на росте массива областей: формуле — в её 4 МБ, плагину — когда память
+    # плагинов почти кончилась (тесты «Метка или область, которой не хватило памяти…» в
+    # engine/script/tests/script_tests.cpp и expression_tests.cpp). Теперь эти места кончают разбор ошибкой.
+    # Области в начале функции (параметры, тело, конструктор по умолчанию, код eval) помещаются в def_scope_array
+    # описания функции и памяти не просят. Когда в выпуске QuickJS-ng эти места изменятся, настройка
+    # остановится: правку тогда нужно сверить с исправлением выпуска.
+    rccfrg_quickjs_replace(text "область без памяти (класс)" [=[
+    push_scope(s);
+
+    if (s->token.val == TOK_EXTENDS) {
+]=] [=[
+    if (push_scope(s) < 0) /* rccfrg: правка 27 */
+        goto fail;
+
+    if (s->token.val == TOK_EXTENDS) {
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (закрытые поля класса)" [=[
+    /* this scope contains the private fields */
+    push_scope(s);
+]=] [=[
+    /* this scope contains the private fields */
+    if (push_scope(s) < 0) /* rccfrg: правка 27 */
+        goto fail;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (статический блок класса)" [=[
+                // stack is now: fclosure
+                push_scope(s);
+]=] [=[
+                // stack is now: fclosure
+                if (push_scope(s) < 0) /* rccfrg: правка 27 */
+                    goto fail;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (блок)" [=[
+        push_scope(s);
+        scope_level = fd->scope_level;
+]=] [=[
+        if (push_scope(s) < 0) /* rccfrg: правка 27 */
+            return -1;
+        scope_level = fd->scope_level;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (for…in/of)" [=[
+       semantics in `for (i of o) a.push(function(){return i})` */
+    push_scope(s);
+]=] [=[
+       semantics in `for (i of o) a.push(function(){return i})` */
+    if (push_scope(s) < 0) /* rccfrg: правка 27 */
+        return -1;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (if)" [=[
+            /* create a new scope for `let f;if(1) function f(){}` */
+            push_scope(s);
+]=] [=[
+            /* create a new scope for `let f;if(1) function f(){}` */
+            if (push_scope(s) < 0) /* rccfrg: правка 27 */
+                goto fail;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (for)" [=[
+               test and increment expressions */
+            push_scope(s);
+]=] [=[
+               test and increment expressions */
+            if (push_scope(s) < 0) /* rccfrg: правка 27 */
+                goto fail;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (switch)" [=[
+            push_scope(s);
+            label_break = new_label(s);
+]=] [=[
+            if (push_scope(s) < 0) /* rccfrg: правка 27 */
+                goto fail;
+            label_break = new_label(s);
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (переменная catch)" [=[
+                push_scope(s);  /* catch variable */
+]=] [=[
+                if (push_scope(s) < 0)  /* catch variable; rccfrg: правка 27 */
+                    goto fail;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (блок catch)" [=[
+                push_scope(s);  /* catch block */
+]=] [=[
+                if (push_scope(s) < 0)  /* catch block; rccfrg: правка 27 */
+                    goto fail;
+]=])
+    rccfrg_quickjs_replace(text "область без памяти (with)" [=[
+            push_scope(s);
+            with_idx = define_var(s, s->cur_func, JS_ATOM__with_,
+]=] [=[
+            if (push_scope(s) < 0) /* rccfrg: правка 27 */
+                goto fail;
+            with_idx = define_var(s, s->cur_func, JS_ATOM__with_,
+]=])
+
+    # 28. Байт-код, которому не хватило памяти, — без записей после ошибки. Своя правка: в master QuickJS-ng
+    # (a36054a, 01.12.2026) этого исправления нет. DynBuf (байт-код при разборе и в resolve_variables и
+    # resolve_labels) при нехватке памяти ставит отметку ошибки и запись не делает, а следующую запись, которой
+    # хватает уже выделенного места, делает: команда, у которой не записался операнд, получала чужие байты. Разбор
+    # после нехватки памяти идёт дальше (правка 29 останавливает его лишь на следующем токене), и такой байт-код
+    # потом читали — освобождение описания функции (free_bytecode_atoms освобождал атомы по чужим байтам: SEGV в
+    # __JS_FreeAtom), resolve_variables и resolve_labels. Теперь после ошибки DynBuf в quickjs.c не пишет ничего:
+    # в нём — записи до нехватки памяти, и последняя команда может быть только обрезанной, а это free_bytecode_atoms
+    # проверяет. И resolve_labels, когда его байт-коду не хватило памяти, не дописывает смещения переходов вперёд
+    # (место смещения считалось от конца байт-кода, и смещение ложилось на атом команды перед ним — освобождение
+    # чужого атома) и не сокращает переходы (их адреса могли остаться за концом байт-кода: memmove с отрицательной
+    # длиной); ошибку вернёт проверка в его конце. Тесты — те же, что у правок 26 и 27 (with — у этой правки).
+    # Когда в выпуске QuickJS-ng эти места изменятся, настройка остановится: правку тогда нужно сверить с
+    # исправлением выпуска.
+    rccfrg_quickjs_replace(text "DynBuf: после ошибки — ни байта" [=[
+#include "libregexp.h"
+#include "dtoa.h"
+]=] [=[
+#include "libregexp.h"
+#include "dtoa.h"
+
+/* rccfrg: в DynBuf после ошибки (нехватки памяти) — ни байта; иначе следующая запись, которой хватает места,
+   ложится на место той, которой не хватило (cmake/PatchQuickJS.cmake, правка 28). */
+static inline int rccfrg_dbuf_claim(DynBuf *s, size_t len)
+{
+    return s->error ? -1 : dbuf_claim(s, len);
+}
+static inline int rccfrg_dbuf_put(DynBuf *s, const void *data, size_t len)
+{
+    return s->error ? -1 : dbuf_put(s, data, len);
+}
+static inline int rccfrg_dbuf_putc(DynBuf *s, uint8_t val)
+{
+    return s->error ? -1 : dbuf_putc(s, val);
+}
+static inline int rccfrg_dbuf_put_u16(DynBuf *s, uint16_t val)
+{
+    return s->error ? -1 : dbuf_put_u16(s, val);
+}
+static inline int rccfrg_dbuf_put_u32(DynBuf *s, uint32_t val)
+{
+    return s->error ? -1 : dbuf_put_u32(s, val);
+}
+#define dbuf_claim rccfrg_dbuf_claim
+#define dbuf_put rccfrg_dbuf_put
+#define dbuf_putc rccfrg_dbuf_putc
+#define dbuf_put_u16 rccfrg_dbuf_put_u16
+#define dbuf_put_u32 rccfrg_dbuf_put_u32
+]=])
+    rccfrg_quickjs_replace(text "DynBuf: после ошибки — адреса переходов вперёд не дописываются" [=[
+                    re_next = re->next;
+                    switch (re->size) {
+]=] [=[
+                    re_next = re->next;
+                    /* rccfrg: байт-коду не хватило памяти — адреса для смещения могло и не быть: оно легло бы
+                       на команды перед ним (cmake/PatchQuickJS.cmake, правка 28). */
+                    if (dbuf_error(&bc_out))
+                        re->size = 0;
+                    switch (re->size) {
+]=])
+    rccfrg_quickjs_replace(text "DynBuf: после ошибки — переходы не сокращаются" [=[
+    /* more jump optimizations */
+    patch_offsets = 0;
+]=] [=[
+    /* rccfrg: байт-коду не хватило памяти — адреса переходов могли остаться за его концом; ошибку вернёт проверка
+       ниже (cmake/PatchQuickJS.cmake, правка 28). */
+    if (dbuf_error(&bc_out))
+        s->jump_count = 0;
+    /* more jump optimizations */
+    patch_offsets = 0;
+]=])
+
+    # 29. Нехватка памяти при разборе останавливает разбор. Своя правка: в master QuickJS-ng (a36054a, 01.12.2026)
+    # этого нет. Разбор QuickJS-ng ответ функций, которые просят память, почти не проверяет: исключение о нехватке
+    # памяти — в среде, а разбор идёт дальше с тем, что не создалось, — меткой и местом в пуле констант -1,
+    # неоткрытой областью, недописанным байт-кодом (правки 26–28 — места, где это ломало память в пробах), и
+    # функция, разобранная до конца, компилировалась. Вызовов, чей отказ разбор не проверяет (emit_*, new_label,
+    # cpool_add, add_var…), в нём сотни, и правки 26–28 закрывают лишь найденные места. Теперь рантайм считает
+    # нехватки памяти (JS_ThrowOutOfMemory), разбор запоминает счёт в начале, а next_token, когда счёт изменился,
+    # кончает разбор ошибкой (исключение о нехватке памяти — в среде): после нехватки памяти разбор идёт лишь до
+    # следующего токена. А функция, при разборе которой памяти не хватило, не компилируется, даже если разбор дошёл
+    # до конца. Это второй слой: без правок 26 и 27 тесты «Метка или область, которой не хватило памяти…» с этой
+    # правкой проходят, а без неё падают и без правки 27, и без мест правки 26, до которых тесты достают
+    # (деструктуризация, default в switch, конструктор класса, отметка ошибки у байт-кода). Когда в выпуске
+    # QuickJS-ng эти места изменятся, настройка остановится: правку тогда нужно сверить с исправлением выпуска.
+    rccfrg_quickjs_replace(text "нехватка памяти при разборе (счёт в рантайме)" [=[
+    /* true if inside an out of memory error, to avoid recursing */
+    bool in_out_of_memory;
+]=] [=[
+    /* true if inside an out of memory error, to avoid recursing */
+    bool in_out_of_memory;
+    /* rccfrg: сколько раз не хватило памяти (JS_ThrowOutOfMemory) — разбор останавливается на следующем токене
+       (cmake/PatchQuickJS.cmake, правка 29) */
+    uint32_t rccfrg_out_of_memory_count;
+]=])
+    rccfrg_quickjs_replace(text "нехватка памяти при разборе (счёт)" [=[
+JSValue JS_ThrowOutOfMemory(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+]=] [=[
+JSValue JS_ThrowOutOfMemory(JSContext *ctx)
+{
+    JSRuntime *rt = ctx->rt;
+    rt->rccfrg_out_of_memory_count++; /* rccfrg: правка 29 */
+]=])
+    rccfrg_quickjs_replace(text "нехватка памяти при разборе (счёт в начале разбора)" [=[
+    bool allow_html_comments;
+} JSParseState;
+]=] [=[
+    bool allow_html_comments;
+    /* rccfrg: счёт нехваток памяти рантайма в начале разбора (cmake/PatchQuickJS.cmake, правка 29) */
+    uint32_t rccfrg_out_of_memory_count;
+} JSParseState;
+
+/* rccfrg: при разборе не хватило памяти — разбор кончается ошибкой (cmake/PatchQuickJS.cmake, правка 29). */
+static inline bool rccfrg_parse_out_of_memory(const JSParseState *s)
+{
+    return s->ctx->rt->rccfrg_out_of_memory_count != s->rccfrg_out_of_memory_count;
+}
+]=])
+    rccfrg_quickjs_replace(text "нехватка памяти при разборе (начало разбора)" [=[
+    s->eol = s->buf_ptr;
+    s->token.val = ' ';
+]=] [=[
+    s->eol = s->buf_ptr;
+    s->rccfrg_out_of_memory_count = ctx->rt->rccfrg_out_of_memory_count; /* rccfrg: правка 29 */
+    s->token.val = ' ';
+]=])
+    rccfrg_quickjs_replace(text "нехватка памяти при разборе (следующий токен)" [=[
+    bool ident_has_escape;
+    JSAtom atom;
+
+    if (js_check_stack_overflow(s->ctx->rt, 1000)) {
+]=] [=[
+    bool ident_has_escape;
+    JSAtom atom;
+
+    if (rccfrg_parse_out_of_memory(s)) /* rccfrg: правка 29 */
+        return -1;
+    if (js_check_stack_overflow(s->ctx->rt, 1000)) {
+]=])
+    rccfrg_quickjs_replace(text "нехватка памяти при разборе (конец разбора)" [=[
+    err = js_parse_program(s);
+    if (err) {
+]=] [=[
+    err = js_parse_program(s);
+    if (err || rccfrg_parse_out_of_memory(s)) { /* rccfrg: правка 29 */
 ]=])
 
     file(WRITE "${output}.new" "${text}")

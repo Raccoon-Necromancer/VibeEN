@@ -310,3 +310,54 @@ TEST_CASE("Формула: Error.stackTraceLimit — объект, потом ч
                               scope) == doctest::Approx(1.0));
     }
 }
+
+TEST_CASE("Формула: метка или область, которой не хватило памяти, — ошибка компиляции, а не запись перед массивом") {
+    // Те же места разбора, что в тесте плагинов «Метка или область, которой не хватило памяти…» (правки 26–29 в
+    // cmake/PatchQuickJS.cmake): формуле хватает её 4 МБ. Формула занимает vars[1] кусков по 16 КБ и компилирует
+    // функцию с тысячами меток, областей или констант; с каждым куском меньше памяти занято, и нехватка приходится
+    // на рост каждого массива по очереди. Каждая неудача — ошибка вычисления, а движок работает дальше и
+    // освобождается без утечки.
+    ExpressionLimits limits;
+    limits.callMilliseconds = 60000; // сотни компиляций в сборке с санитайзерами — не быстро
+    ExpressionEngine engine(keys(), limits);
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    gameplay::GameState state;
+    const gameplay::FormulaScope scope{&user, &user, &state, {}};
+    const std::vector<std::string> sources = {
+        R"js("(function (" + "[],".repeat(10000) + ") {})")js",
+        R"js("(function () {" + "for (;x;x);".repeat(3000) + "})")js",
+        R"js("(function () {" + "for (var k in o);".repeat(3000) + "})")js",
+        R"js("(function () {" + "switch (x) { case 1: default: }".repeat(3000) + "})")js",
+        R"js("(function () {" + "{ let a; }if (x) { let b; }".repeat(2000) + "})")js",
+        R"js("(function () {" + "while (x);".repeat(4000) + "})")js",
+        R"js("(function () {" + "(class { #a; m() { return this.#a; } });".repeat(600) + "})")js",
+        R"js("(function () {" + "with (o) { x = y; }".repeat(2000) + "})")js",
+        // вложенная функция — 8093-я константа: пул констант растёт на ней
+        R"js("(function () {" + [...Array(8092).keys()].join(".5;") + ".5;(function () {}); })")js",
+    };
+    for (const std::string& source : sources) {
+        CAPTURE(source);
+        const std::string formula = "(() => {\n"
+                                    "    const hold = [];\n"
+                                    "    for (let i = 0, n = vars[1]; i < n; i++) {\n"
+                                    "        hold.push(new Array(1000).fill(1.5));\n"
+                                    "    }\n"
+                                    "    (0, eval)(" +
+                                    source +
+                                    ");\n"
+                                    "    return 1;\n"
+                                    "})()";
+        // 256 кусков — вся память формул; от неё — к меньшему, пока функция не скомпилируется.
+        bool compiled = false;
+        int failed = 0;
+        for (int chunks = 255; chunks >= 0 && !compiled; --chunks) {
+            state.setVariable(1, chunks);
+            ExpressionError error;
+            compiled = engine.evaluateChecked(formula, scope, error).has_value();
+            failed += compiled ? 0 : 1;
+        }
+        CHECK(compiled);
+        CHECK(failed > 0);
+    }
+    CHECK(engine.evaluate("user.atk + 1", scope) == doctest::Approx(11.0));
+}
