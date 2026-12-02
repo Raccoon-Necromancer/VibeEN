@@ -69,6 +69,7 @@ if(RCCFRG_BUILD_EDITOR)
     add_subdirectory(editor)
 endif()
 
-if(RCCFRG_FUZZ)
+# Цели фаззинга — с RCCFRG_FUZZ; тест их входов — в каждой сборке с тестами.
+if(RCCFRG_FUZZ OR RCCFRG_BUILD_TESTS)
     add_subdirectory(tests/fuzz)
 endif()

@@ -84,9 +84,12 @@ jobs:
             n=$((n + 1)); cp "$f" "fuzz/data-seed/$n.json"; cp "$f" "fuzz/markup-seed/$n.txt"
           done
           for f in $(git ls-files 'samples/demo/*.png'); do n=$((n + 1)); cp "$f" "fuzz/image-seed/$n.png"; done
-          # Сохранения из сценариев выше; первый байт 0 — «файл сохранения целиком» (tests/fuzz/fuzz_save.cpp).
+          # Сохранения из сценариев выше (tests/fuzz/fuzz_save.cpp): первый байт 0 — «файл сохранения целиком»,
+          # байт 1 — тело снимка из того же сохранения (ветка разбора снимка; файл целиком фаззер почти
+          # всегда ломает на CRC или zstd).
           for f in $(find build/ci-steps-linux-asan -name '*.rccsave'); do
             n=$((n + 1)); { printf '\0'; cat "$f"; } > "fuzz/save-seed/$n"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_save --make-seed="fuzz/save-seed/$n-snapshot" "$f"
           done
           for target in data save pak markup image; do
             seed=fuzz/$target-seed; mkdir -p "$seed" "fuzz/$target-corpus"
