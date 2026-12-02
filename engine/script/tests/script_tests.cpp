@@ -1448,14 +1448,68 @@ TEST_CASE("Лимит времени: бесконечный цикл в код�
     )js"));
     CHECK(f.run("importer.go") == "начат");
     CHECK(log.errors("[importer] команда importer.go: InternalError: interrupted") == 1);
-    // Обещание прерванного модуля остаётся без вердикта: import() не завершается — ни then, ни catch (так и описано
-    // в rccfrg.d.ts). Повторного import() того же модуля здесь нет: обработчики, которые он ставит обещанию модуля,
-    // держат сам модуль, и QuickJS-ng 0.18 при освобождении среды обращается к уже освобождённому модулю (ловит
-    // сборка с санитайзерами).
+    // Обещание прерванного модуля остаётся без вердикта: import() не завершается — ни then, ни catch, и повторный
+    // import() того же модуля тоже, а ошибка в логе одна (так и описано в rccfrg.d.ts). Обработчики, которые
+    // повторный import() ставит обещанию модуля, держат сам модуль: освобождение среды в конце теста проверяет
+    // правку 5 в cmake/PatchQuickJS.cmake (без неё сборка с санитайзерами ловит обращение к освобождённой памяти).
+    CHECK(f.run("importer.go") == "начат");
+    CHECK(f.run("importer.go") == "начат");
     CHECK(f.run("importer.outcome") == "ждёт");
     CHECK(log.errors("[importer]") == 1);
     CHECK(f.run("next.var") == "0");
     CHECK(log.errors("[next]") == 0);
+}
+
+TEST_CASE("Модуль, который ещё ждёт (await верхнего уровня), — горячая перезагрузка и выход из игры без обращения к "
+          "освобождённой памяти") {
+    // Обработчики, которые QuickJS ставит обещанию модуля (import(), выполнение модуля с await верхнего уровня),
+    // держат сам модуль и живут, пока обещание без вердикта. При освобождении среды — перезапуск плагинов при
+    // горячей перезагрузке и выход из игры — QuickJS-ng 0.18 освобождал модули раньше них, и обработчик обращался к
+    // освобождённой памяти (ловит сборка с санитайзерами). Хватало одного import() модуля, чей await верхнего
+    // уровня ещё ждёт, или главного модуля плагина, который ждёт события игры, — обещания, достижимого из кода
+    // плагина. Теперь описание модуля освобождается с последней ссылкой (правка 5 в cmake/PatchQuickJS.cmake).
+    // Случаи — по отдельности: вместе они друг друга маскировали бы (обращается ли обработчик к освобождённой
+    // памяти, зависит от того, в каком порядке сборщик мусора освобождает объекты).
+    const auto check = [](const std::string& main, const std::string& answer) {
+        const TempFolder temp("rccfrg-script-pending-module");
+        const std::filesystem::path& root = temp.path();
+        const std::filesystem::path dir = root / "plugins" / "waiter";
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir / "plugin.json")
+            << R"({ "format": "rccfrg.plugin", "version": 2, "id": "waiter", "name": "Ждёт", "main": "main.js",
+                    "pluginVersion": "1.0.0", "api": 2, "engine": ">=0.1" })";
+        std::ofstream(dir / "pending.js") << "await new Promise(() => {});\nexport const x = 1;\n";
+        std::ofstream(dir / "main.js") << main;
+        const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile((root / "game.rccfrg").string());
+        const std::vector<data::ProjectPlugin> list{{"waiter", true, "{}"}};
+        const LogCapture log;
+        Fixture f;
+        f.engine.loadPlugins(paths, list);
+        REQUIRE(f.engine.plugins().size() == 1);
+        CHECK(f.engine.plugins().front().loaded);
+        CHECK(f.run("waiter.go") == answer);
+        CHECK(f.run("waiter.go") == answer);
+        f.engine.restart(paths, list); // горячая перезагрузка
+        REQUIRE(f.engine.plugins().size() == 1);
+        CHECK(f.engine.plugins().front().loaded);
+        CHECK(f.run("waiter.go") == answer);
+        CHECK(log.errors("[waiter]") == 0);
+        // Выход из игры — деструктор Fixture.
+    };
+    // import() модуля, чей await верхнего уровня ждёт: import() не завершается.
+    check(R"js(import { commands } from "rccfrg";
+        let outcome = "ждёт";
+        commands.register("waiter.go", () => {
+            import("./pending.js").then(() => { outcome = "загружен"; }, (e) => { outcome = "отклонён: " + e; });
+            return outcome;
+        });)js",
+          "ждёт");
+    // Главный модуль ждёт события игры.
+    check(R"js(import { commands } from "rccfrg";
+        let release = null;
+        commands.register("waiter.go", () => typeof release);
+        await new Promise((resolve) => { release = resolve; });)js",
+          "function");
 }
 
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {

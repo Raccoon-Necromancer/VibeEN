@@ -1,4 +1,5 @@
-# Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp).
+# Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp) и перенос
+# исправления из master QuickJS-ng, которого нет в выпуске (правка 5).
 #
 # Исходники в _deps не меняются: их папку делят сборки и рабочие копии (FETCHCONTENT_SOURCE_DIR_QUICKJS), а
 # архив исходников — тот же, что у QuickJS-ng. Исправленный quickjs.c пишется в папку сборки (только если
@@ -133,6 +134,80 @@ size_t rccfrg_JS_DropPendingJobs(JSRuntime *rt)
         count++;
     }
     return count;
+}
+]=])
+
+    # 5. Описание модуля освобождается с последней ссылкой на него — перенос исправления из master QuickJS-ng
+    # (коммит c40c431 «Fix use-after-free of a module with a pending top-level await», 15.11.2026; в выпуске 0.18.0
+    # его нет). Значение модуля (JS_TAG_MODULE) держит ссылку на описание, а js_free_module_def освобождал описание,
+    # сколько бы ссылок ни осталось. Такие значения держат обработчики, которые QuickJS ставит обещаниям модуля:
+    # import() (JS_LoadModuleInternal) и выполнение модуля с await верхнего уровня (js_execute_async_module). Пока
+    # обещание без вердикта — await верхнего уровня ещё ждёт или выполнение модуля прервал лимит, — обработчики
+    # живы, а при освобождении среды (выход из игры, перезапуск плагинов при горячей перезагрузке) контекст и его
+    # список модулей уходят раньше них: обработчик уменьшал счётчик ссылок в освобождённой памяти
+    # (heap-use-after-free в JS_FreeRuntime под ASan). Хватало одного import() модуля, чей await верхнего уровня
+    # ещё ждёт, повторного import() модуля, прерванного лимитом, или главного модуля плагина, который ждёт
+    # обещание, достижимое из кода (событие игры, которого ещё не было). Теперь js_free_module_def освобождает
+    # содержимое описания, убирает его из списка и снимает ссылку списка, а память уходит с последней ссылкой
+    # (js_free_value_rt). JS_ReadModule брал на одно значение две ссылки — описание утекало бы, — теперь одну
+    # (модули из байт-кода движок не читает; правка — как в QuickJS-ng). В выпуске с этим исправлением
+    # заменяемого текста нет — настройка остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "модуль: последняя ссылка (значение)" [=[
+    case JS_TAG_MODULE:
+        abort(); /* never freed here */
+        break;
+]=] [=[
+    case JS_TAG_MODULE:
+        /* rccfrg: последняя ссылка — только после js_free_module_def: свою держит список модулей контекста
+           (cmake/PatchQuickJS.cmake, правка 5). */
+        {
+            JSModuleDef *m = JS_VALUE_GET_PTR(v);
+            if (m->link.next != NULL)
+                abort();
+            js_free_rt(rt, m);
+        }
+        break;
+]=])
+    rccfrg_quickjs_replace(text "модуль: последняя ссылка (описание)" [=[
+    list_del(&m->link);
+    js_free(ctx, m);
+}
+]=] [=[
+    list_del(&m->link);
+    /* rccfrg: значение модуля может пережить описание — снять ссылку списка, память уходит с последней
+       ссылкой, а до неё в описании ничего висящего (cmake/PatchQuickJS.cmake, правка 5). */
+    memset(m, 0, sizeof(*m));
+    if (--JS_REF_COUNT(m) == 0)
+        js_free(ctx, m);
+}
+]=])
+    rccfrg_quickjs_replace(text "модуль: последняя ссылка (чтение)" [=[
+    obj = js_dup(JS_MKPTR(JS_TAG_MODULE, m));
+    if (bc_get_leb128_int(s, &m->req_module_entries_count))
+        goto fail;
+    obj = JS_NewModuleValue(ctx, m);
+]=] [=[
+    /* rccfrg: на одно значение — одна ссылка (cmake/PatchQuickJS.cmake, правка 5). */
+    obj = JS_NewModuleValue(ctx, m);
+    if (bc_get_leb128_int(s, &m->req_module_entries_count))
+        goto fail;
+]=])
+    rccfrg_quickjs_replace(text "модуль: последняя ссылка (ошибка чтения)" [=[
+    return obj;
+ fail:
+    if (m) {
+        js_free_module_def(ctx, m);
+    }
+    return JS_EXCEPTION;
+}
+]=] [=[
+    return obj;
+ fail:
+    if (m) {
+        js_free_module_def(ctx, m);
+        JS_FreeValue(ctx, obj); /* rccfrg: правка 5 */
+    }
+    return JS_EXCEPTION;
 }
 ]=])
 
