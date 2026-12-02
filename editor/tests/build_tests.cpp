@@ -319,6 +319,32 @@ TEST_CASE("Таблица ресурсов: повреждённые загол�
         CHECK_FALSE(build::launcherIconFiles(b, error));
         CHECK(error == "таблица ресурсов повреждена (блок типа)");
     }
+    // Граница таблицы смещений: 16-битная таблица (по 2 байта на запись) ровно до конца блока — не ошибка
+    // (записей нет: все 0xFFFF, начало записей — конец блока), значки остальных блоков находятся; на одну
+    // запись больше — ошибка.
+    {
+        const std::uint32_t chunkSize = get32(arsc, last + 4);
+        REQUIRE((chunkSize - typeHeader) % 2 == 0);
+        const std::uint32_t fits = static_cast<std::uint32_t>((chunkSize - typeHeader) / 2);
+        for (const std::uint32_t count : {fits, fits + 1}) {
+            INFO("записей: " << count << ", помещается: " << fits);
+            std::vector<std::uint8_t> b = arsc;
+            b[last + 8] = 2;
+            b[last + 9] = 0x02;
+            set32(b, last + 12, count);
+            set32(b, last + 16, chunkSize);
+            set16(b, last + 34, 160);
+            std::fill(b.begin() + offset(last + typeHeader), b.end(), std::uint8_t{0xFF});
+            const auto files = build::launcherIconFiles(b, error);
+            if (count == fits) {
+                REQUIRE_MESSAGE(files, error);
+                CHECK(files->size() == 15);
+            } else {
+                CHECK_FALSE(files);
+                CHECK(error == "таблица ресурсов повреждена (блок типа)");
+            }
+        }
+    }
     // Заголовок блока типа короче 20 байт (до конфигурации): id, флаги, число и начало записей (байты 8–19)
     // — уже не заголовок, а в блоке в 12 байт в конце файла — и за концом файла.
     {
@@ -416,6 +442,14 @@ TEST_CASE("Манифест: повреждённые заголовок эле�
         INFO("заголовок элемента 0xFFF0");
         std::vector<std::uint8_t> b = axml;
         set16(b, *element + 2, 0xFFF0);
+        fails(b, "манифест повреждён (элемент)");
+    }
+    // Заголовок элемента короче заголовка блока (8 байт): поля элемента ложились на сам заголовок блока (тип,
+    // размер, номер строки), и имя и число атрибутов брались из чужих полей.
+    for (const std::uint16_t header : {std::uint16_t{0}, std::uint16_t{4}, std::uint16_t{7}}) {
+        INFO("заголовок элемента " << header);
+        std::vector<std::uint8_t> b = axml;
+        set16(b, *element + 2, header);
         fails(b, "манифест повреждён (элемент)");
     }
     // Последний блок файла (24 байта) объявлен элементом: поля элемента (20 байт после заголовка в 16)
@@ -556,13 +590,16 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
         CHECK(get32(*patched, security) == 0);
         CHECK_MESSAGE(build::readExeResources(*patched, error), error);
     }
-    // Файл кончается внутри места под заголовок нового раздела (за таблицей разделов): разделы пустые,
-    // ресурсов и подписи нет, выравнивание 1 — после дерева ресурсов (16 байт) заголовок нового раздела
-    // (40 байт) писался за концом буфера.
-    {
+    // Файл кончается сразу за таблицей разделов или внутри места под заголовок нового раздела: разделы
+    // пустые, ресурсов и подписи нет, выравнивание 1 — после дерева ресурсов (16 байт) заголовок нового
+    // раздела (40 байт) писался за концом буфера. Граница: место (40 байт) есть целиком — правится.
+    for (const std::size_t room : {std::size_t{0}, std::size_t{10}, std::size_t{39}, std::size_t{40}}) {
+        INFO("за таблицей разделов байт: " << room);
         const std::size_t sections = get16(exe, pe + 6);
         const std::size_t sectionTable = pe + 24 + get16(exe, pe + 20);
-        std::vector<std::uint8_t> b(exe.begin(), exe.begin() + offset(sectionTable + 40 * sections + 10));
+        std::vector<std::uint8_t> b(exe.begin(), exe.begin() + offset(sectionTable + 40 * sections + room));
+        // SizeOfHeaders: по заголовкам место есть — его нет только по размеру файла.
+        REQUIRE(get32(b, pe + 24 + 60) >= sectionTable + 40 * sections + 40);
         for (std::size_t i = 0; i < sections; ++i) {
             set32(b, sectionTable + 40 * i + 16, 0); // SizeOfRawData
             set32(b, sectionTable + 40 * i + 20, 0); // PointerToRawData
@@ -574,8 +611,17 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
         }
         std::string error;
         CHECK_MESSAGE(build::readExeResources(b, error), error);
-        CHECK_FALSE(build::patchExeResources(b, patch, error));
-        CHECK(error == "в заголовке программы нет места для нового раздела ресурсов");
+        const auto patched = build::patchExeResources(b, patch, error);
+        if (room < 40) {
+            CHECK_FALSE(patched);
+            CHECK(error == "в заголовке программы нет места для нового раздела ресурсов");
+        } else {
+            REQUIRE_MESSAGE(patched, error);
+            const std::size_t added = sectionTable + 40 * sections;
+            CHECK(get16(*patched, pe + 6) == sections + 1);
+            CHECK(std::string(patched->begin() + offset(added), patched->begin() + offset(added + 5)) == ".rsrc");
+            CHECK_MESSAGE(build::readExeResources(*patched, error), error);
+        }
     }
     // Выравнивание из файла: FileAlignment 0xFFFFFE00 раздувал программу в 4,6 КБ до 4 и 8 ГБ нулей
     // (bad_alloc, rccfrg-build падал). Выравнивания — степени двойки, FileAlignment — до 64 КБ,
