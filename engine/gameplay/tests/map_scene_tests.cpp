@@ -302,11 +302,14 @@ private:
     std::unique_ptr<MapScene> m_scene;
 };
 
+// Маршрут страницы по умолчанию у routeEvents и walkerAfterPages: без повтора на две клетки вправо.
+constexpr std::string_view kRightTwice = R"("repeat": false,
+                    "route": [ { "move": "right" }, { "move": "right" } ])";
+
 // Ходок (1) идёт маршрутом страницы route (по умолчанию — без повтора на две клетки вправо, из (1, 1) в
 // (3, 1); шаг — 12 кадров: первый — кадры 1…12, последний — 13…24). Толчок (2) — параллельное событие: через
 // pushWait кадров маршрут из команды для Ходока (повернуться вниз), потом своя страница «A».
-std::string routeEvents(int pushWait, std::string_view route = R"("repeat": false,
-                    "route": [ { "move": "right" }, { "move": "right" } ])") {
+std::string routeEvents(int pushWait, std::string_view route = kRightTwice) {
     return R"([
   { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
       "graphic": { "sheet": "villager", "direction": "right" },
@@ -373,8 +376,7 @@ constexpr std::string_view kTwoPageWalker = R"([
 
 // Ходок (1): перед страницей с маршрутом route (по умолчанию — без повтора на две клетки вправо) — before страниц без
 // маршрута. Активна последняя страница, с маршрутом; её номер — before.
-std::string walkerAfterPages(int before, std::string_view route = R"("repeat": false,
-                    "route": [ { "move": "right" }, { "move": "right" } ])") {
+std::string walkerAfterPages(int before, std::string_view route = kRightTwice) {
     std::string pages;
     for (int i = 0; i < before; ++i) {
         pages += R"({ "graphic": { "sheet": "villager", "direction": "down" } }, )";

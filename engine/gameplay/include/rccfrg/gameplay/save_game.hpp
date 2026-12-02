@@ -91,8 +91,8 @@ struct SaveHeader {
 // снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных). Версия 3 (M7a) — у
 // событий "routeDone", "routeStep", "routeWait", "page"; у страницы с маршрутом — "routeHash", а скорость и «сквозь»
 // из шагов маршрута, если они не как у страницы, — "routeStepTicks" и "routeThrough"; "through" — «сквозь» из
-// маршрута команды, если оно не как у страницы, у любой страницы (SavedEvent). В версиях 1 и 2 их нет — маршрут не
-// пройден и идёт сначала.
+// маршрута команды, если оно не как у страницы, у любой активной страницы (SavedEvent). В версиях 1 и 2 их нет —
+// маршрут не пройден и идёт сначала.
 inline constexpr int kSnapshotVersion = 3;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);
