@@ -209,8 +209,20 @@ std::optional<JsonDocument> EditorProject::snapshot(std::string_view path) {
 }
 
 std::uint64_t EditorProject::revision(std::string_view path) const {
-    const auto it = m_files.find(path);
-    return it == m_files.end() ? 0 : it->second.revision;
+    if (const auto it = m_files.find(path); it != m_files.end()) {
+        return it->second.revision;
+    }
+    const auto moved = m_moveRevisions.find(path);
+    return moved == m_moveRevisions.end() ? 0 : moved->second;
+}
+
+std::optional<std::string> EditorProject::jsonText(std::string_view path, bool& parsed) {
+    parsed = false;
+    if (const JsonDocument* document = this->document(path)) {
+        parsed = true;
+        return data::writeJson(*document, data::jsonStyleForPath(path));
+    }
+    return brokenBytes(path);
 }
 
 gameplay::ProjectFiles EditorProject::files() {
@@ -358,47 +370,56 @@ void EditorProject::forgetClean(std::string_view prefix) {
 bool EditorProject::moveFile(std::string_view from, std::string_view to, std::string& error) {
     const std::string fromPath = paths().resolve(from);
     const std::string toPath = paths().resolve(to);
-    if (!core::fileExists(fromPath)) {
+    const auto unsaved = [](const File& file) { return file.dirty && (file.document || file.bytes); };
+    // Файла на диске нет, но он есть в памяти — несохранённые документ или байты (отмена шага после
+    // сохранения, которое удалило файл): переносится только запись в памяти.
+    const auto source = m_files.find(from);
+    const bool onDisk = core::fileExists(fromPath);
+    if (!onDisk && (source == m_files.end() || !unsaved(source->second))) {
         error = std::string(from) + ": файла нет — перенести в " + std::string(to) + " нельзя";
         return false;
     }
     const auto target = m_files.find(to);
-    if (core::fileExists(toPath) ||
-        (target != m_files.end() && target->second.dirty && (target->second.document || target->second.bytes))) {
+    if (core::fileExists(toPath) || (target != m_files.end() && unsaved(target->second))) {
         error = std::string(to) + ": файл уже есть";
         return false;
     }
-    const std::string dir = parentDir(toPath);
-    if (!dir.empty() && !core::createDirectories(dir)) {
-        error = dir + ": не удалось создать папку";
-        return false;
-    }
-    std::error_code ec;
-    std::filesystem::rename(core::fsPath(fromPath), core::fsPath(toPath), ec);
-    if (ec) {
-        error = std::string(from) + " → " + std::string(to) + ": " + ec.message();
-        return false;
+    if (onDisk) {
+        const std::string dir = parentDir(toPath);
+        if (!dir.empty() && !core::createDirectories(dir)) {
+            error = dir + ": не удалось создать папку";
+            return false;
+        }
+        std::error_code ec;
+        std::filesystem::rename(core::fsPath(fromPath), core::fsPath(toPath), ec);
+        if (ec) {
+            error = std::string(from) + " → " + std::string(to) + ": " + ec.message();
+            return false;
+        }
     }
     // Несохранённые правки (и удаление) относятся к файлу, а не к пути: документ — под новый путь.
     // Неизменённые забываются с обеих сторон: под старым путём файла больше нет, а под новым могло быть
     // запомнено «файла нет».
     std::optional<File> moved;
-    if (const auto it = m_files.find(from); it != m_files.end()) {
-        if (it->second.dirty) {
-            moved = std::move(it->second);
+    if (source != m_files.end()) {
+        if (source->second.dirty) {
+            moved = std::move(source->second);
         }
-        m_files.erase(it);
+        m_files.erase(source);
     }
     if (const auto it = m_files.find(to); it != m_files.end()) {
         m_files.erase(it);
     }
+    // Номер правки меняется под обоими путями и без записи в памяти (файл с ошибкой JSON): окно «JSON
+    // файла» видит, что файл ушёл или пришёл.
+    const std::uint64_t moveRevision = m_nextRevision++;
+    m_moveRevisions.insert_or_assign(std::string(from), moveRevision);
+    m_moveRevisions.insert_or_assign(std::string(to), moveRevision);
     if (moved) {
         moved->style = data::jsonStyleForPath(to);
-        moved->onDisk = true;
+        moved->onDisk = onDisk;
         moved->revision = m_nextRevision++;
         m_files.emplace(std::string(to), std::move(*moved));
-    } else {
-        ++m_nextRevision;
     }
     ++m_editCount;
     return true;

@@ -605,11 +605,20 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
     const std::vector<gameplay::AssetRef> uses = assetUses(projectAssetRefs(project), from);
 
     Transaction edit(project, label, {});
+    // Шаг записывается на диск сразу (ниже) — его отмена и повтор тоже.
+    edit.setSaved();
     // Файлы: JSON — документом (шаг истории), остальное — на диске (файловая операция шага). JSON с
     // ошибкой разбора — тоже файлом: документа у него нет, «до» шага было бы «файла нет», и шаг удалял
     // бы файл насовсем (и отмена — тоже). Только он: JSON, удалённый в редакторе (отменённое создание),
     // документа тоже не имеет, но переносить его на диске нельзя — он появился бы под новым именем.
     for (const auto& [source, target] : files) {
+        // Запомненное в памяти неизменённым могло устареть: «файла нет» у метаданных листа, которые потом
+        // добавили «Добавить файл» (память он не трогает), уводило их в путь документа — снимок «файла нет»
+        // ничего не менял на диске, и метаданные оставались под старым именем. Решает файл на диске;
+        // несохранённое (и удаление в памяти) остаётся.
+        if (assetTypeOf(source) == AssetType::Json) {
+            project.forgetClean(source);
+        }
         if (assetTypeOf(source) == AssetType::Json && !project.broken(source)) {
             edit.touch(source);
             edit.touch(target);

@@ -148,7 +148,7 @@ const std::vector<std::string>& History::undo(EditorProject& project) {
         EditStep step = std::move(m_undo.back());
         m_undo.pop_back();
         apply(project, step.before, m_touched);
-        saveMoved(project, step);
+        saveStep(project, step);
         m_redo.push_back(std::move(step));
     }
     return m_touched;
@@ -165,17 +165,17 @@ const std::vector<std::string>& History::redo(EditorProject& project) {
         EditStep step = std::move(m_redo.back());
         m_redo.pop_back();
         apply(project, step.after, m_touched);
-        saveMoved(project, step);
+        saveStep(project, step);
         m_undo.push_back(std::move(step));
     }
     return m_touched;
 }
 
-void History::saveMoved(EditorProject& project, const EditStep& step) {
-    // Шаг с файловыми операциями записывает свои документы сразу: данные на диске ссылаются на файлы,
-    // которые на диске есть.
+void History::saveStep(EditorProject& project, const EditStep& step) {
+    // Шаг с файловыми операциями (и записанный на диск сразу) записывает свои документы сразу: данные на
+    // диске ссылаются на файлы, которые на диске есть.
     std::string error;
-    if (!step.moves.empty() && !project.saveFiles(m_touched, error)) {
+    if ((step.saved || !step.moves.empty()) && !project.saveFiles(m_touched, error)) {
         RCCFRG_LOG_ERROR("editor", "%s", error.c_str());
     }
 }

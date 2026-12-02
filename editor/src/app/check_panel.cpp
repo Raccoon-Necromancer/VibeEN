@@ -312,11 +312,9 @@ void EditorApp::openJsonFile(const std::string& file) {
     m_jsonFile = {};
     m_jsonFile.open = true;
     m_jsonFile.path = file;
-    if (const JsonDocument* document = m_project->document(file)) {
-        m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(file));
-        m_jsonFile.parsedOnOpen = true;
-    } else if (std::optional<std::string> bytes = m_project->brokenBytes(file)) {
-        m_jsonFile.text = std::move(*bytes);
+    if (std::optional<std::string> text = m_project->jsonText(file, m_jsonFile.parsedOnOpen)) {
+        m_jsonFile.text = std::move(*text);
+        m_jsonFile.fromFile = true;
     }
     m_jsonFile.revision = m_project->revision(file);
     m_jsonFile.focus = true;
@@ -361,19 +359,27 @@ void EditorApp::drawJsonFileWindow() {
     }
     // Документ правили не здесь (отмена, окно сборки, панель «Плагины»): текст окна устарел. Без правок в
     // окне — перечитать; с правками — «Применить» вернуло бы чужие изменения назад, поэтому выключено.
+    // Перенос файла (отмена или повтор переименования) меняет номер правки и у файла с ошибкой JSON.
     const bool stale = m_project->revision(m_jsonFile.path) != m_jsonFile.revision;
     if (stale && !m_jsonFile.dirty) {
-        if (const JsonDocument* document = m_project->document(m_jsonFile.path)) {
-            m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(m_jsonFile.path));
-            m_jsonFile.parsedOnOpen = true;
-        } else if (std::optional<std::string> bytes = m_project->brokenBytes(m_jsonFile.path)) {
-            // Отмена вернула файлу байты, которые не разбираются как JSON.
-            m_jsonFile.text = std::move(*bytes);
-            m_jsonFile.parsedOnOpen = false;
+        // Текст — документа или байты, которые не разбираются как JSON (их могла вернуть отмена).
+        bool parsed = false;
+        if (std::optional<std::string> text = m_project->jsonText(m_jsonFile.path, parsed)) {
+            m_jsonFile.text = std::move(*text);
+            m_jsonFile.parsedOnOpen = parsed;
+            m_jsonFile.fromFile = true;
+            m_jsonFile.gone = false;
+        } else {
+            // Файл ушёл: «Применить» создало бы новый файл под этим именем, а исправляемый (и тот, на
+            // который ссылаются данные) остался бы с ошибкой под другим.
+            m_jsonFile.gone = m_jsonFile.fromFile;
         }
         m_jsonFile.revision = m_project->revision(m_jsonFile.path);
     } else if (stale) {
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", tr("check.jsonStale"));
+    }
+    if (m_jsonFile.gone) {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", trf("check.jsonGone", m_jsonFile.path).c_str());
     }
     const float height = std::max(ImGui::GetFontSize() * 8.0f,
                                   ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.5f);
@@ -387,7 +393,7 @@ void EditorApp::drawJsonFileWindow() {
     if (!parsed) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", error.c_str());
     }
-    ImGui::BeginDisabled(!m_jsonFile.dirty || !parsed || stale);
+    ImGui::BeginDisabled(!m_jsonFile.dirty || !parsed || stale || m_jsonFile.gone);
     if (ImGui::Button(tr("db.apply"))) {
         if (m_jsonFile.parsedOnOpen) {
             editDocument(m_jsonFile.path, trf("history.editFile", m_jsonFile.path),

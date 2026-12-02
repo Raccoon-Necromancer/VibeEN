@@ -80,8 +80,13 @@ public:
     bool createDocument(std::string_view path, JsonDocument document, std::string& error);
     // Копия содержимого для истории правок; nullopt — файла нет (или он не JSON — brokenBytes()).
     [[nodiscard]] std::optional<JsonDocument> snapshot(std::string_view path);
-    // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним).
+    // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним). Перенос файла (moveFile)
+    // меняет его под обоими путями и у файла без документа в памяти — с ошибкой JSON (раньше у такого
+    // файла номер оставался 0, и окно «JSON файла» не видело, что файл ушёл или вернулся).
     [[nodiscard]] std::uint64_t revision(std::string_view path) const;
+    // Текст файла для правки целиком (окно «JSON файла»): документ — в стабильном виде (parsed — true), файл,
+    // который не разбирается как JSON, — его байты (parsed — false). nullopt — файла нет.
+    [[nodiscard]] std::optional<std::string> jsonText(std::string_view path, bool& parsed);
     // Файлы проекта для проверки и загрузки данных (gameplay/project_check.hpp): документы в памяти —
     // с несохранёнными правками, в стабильном виде; остальное — с диска.
     [[nodiscard]] gameplay::ProjectFiles files();
@@ -109,7 +114,9 @@ public:
     void forgetClean(std::string_view prefix);
     // Перенести файл проекта на диске (пути от корня; папки создаются). Документ с несохранёнными
     // правками идёт за файлом, неизменённые забываются — следующее чтение с диска (раньше документ
-    // оставался под старым путём, а под новым — запомненное «файла нет»). false — не вышло (текст в
+    // оставался под старым путём, а под новым — запомненное «файла нет»). Файл, который есть только в
+    // памяти (несохранённые документ или байты: отмена после сохранения, которое его удалило), переносится
+    // в памяти — раньше отмена переименования на нём застревала: «файла нет». false — не вышло (текст в
     // error): файла нет или место занято — файлом на диске или несохранённым содержимым.
     bool moveFile(std::string_view from, std::string_view to, std::string& error);
 
@@ -155,6 +162,8 @@ private:
     std::uint64_t m_checkedEdit = 0;
     std::uint64_t m_checkCount = 0;
     std::map<std::string, File, std::less<>> m_files;
+    // Номер правки путей, которые менял перенос файла (moveFile), — для revision() пути без записи в m_files.
+    std::map<std::string, std::uint64_t, std::less<>> m_moveRevisions;
     std::uint64_t m_nextRevision = 1;
 };
 

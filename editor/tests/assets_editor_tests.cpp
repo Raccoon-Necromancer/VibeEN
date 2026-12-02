@@ -382,16 +382,15 @@ TEST_CASE("Ресурсы (M7a): JSON, удалённый в памяти, — �
     const auto dir = copyDemo("rccfrg-assets-pending-m7a");
     auto project = openProject(dir);
     History history;
-    const std::string first = "assets/system/first.json";
     const std::string second = "assets/system/second.json";
     const std::string third = "assets/system/third.json";
-    {
-        std::ofstream file(dir / first, std::ios::binary);
-        file << R"({ "format": "first" })";
-    }
-    RenameResult result = renameAsset(*project, history, first, second, "Переименовать");
-    REQUIRE_MESSAGE(result.ok, result.error);
-    // Отмена без сохранения: second.json в редакторе удалён, а на диске ещё есть.
+    // Создать (как «Создать метаданные» листа), сохранить и отменить без сохранения: second.json в
+    // редакторе удалён, а на диске ещё есть.
+    std::string error;
+    Transaction create(*project, "Создать", {second});
+    REQUIRE(project->createDocument(second, JsonDocument::parse(R"({ "format": "second" })"), error));
+    REQUIRE(create.commit(history));
+    REQUIRE(project->save(error));
     history.undo(*project);
     REQUIRE(std::filesystem::exists(dir / second));
     REQUIRE(project->document(second) == nullptr);
@@ -399,15 +398,13 @@ TEST_CASE("Ресурсы (M7a): JSON, удалённый в памяти, — �
 
     // Переименование идёт по документам, как у любого JSON: файла нет ни под каким именем — ни в
     // редакторе, ни на диске (раньше файл переносился на диске и появлялся под новым именем).
-    result = renameAsset(*project, history, second, third, "Переименовать");
+    const RenameResult result = renameAsset(*project, history, second, third, "Переименовать");
     REQUIRE_MESSAGE(result.ok, result.error);
     CHECK(project->document(third) == nullptr);
     CHECK_FALSE(std::filesystem::exists(dir / third));
-    std::string error;
     REQUIRE(project->save(error));
     CHECK_FALSE(std::filesystem::exists(dir / second));
     CHECK_FALSE(std::filesystem::exists(dir / third));
-    CHECK(readText(dir / first).find("\"first\"") != std::string::npos);
     std::filesystem::remove_all(dir);
 }
 
@@ -505,4 +502,165 @@ TEST_CASE("Файлы JSON проекта (M7a): ссылка (symlink) на ф�
     }
     std::filesystem::remove_all(dir);
     std::filesystem::remove_all(shared);
+}
+
+namespace {
+
+void writeText(const std::filesystem::path& path, const std::string& text) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+}
+
+} // namespace
+
+TEST_CASE("История (M7a): отмена переноса JSON с ошибкой после его переименования документом — без ошибки") {
+    const auto dir = copyDemo("rccfrg-history-rename-twice-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string first = "assets/system/first.json";
+    const std::string second = "assets/system/second.json";
+    const std::string third = "assets/system/third.json";
+    writeText(dir / first, "{ \"format\": ");
+    RenameResult result = renameAsset(*project, history, first, second, "Переименовать файлом");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    // Исправлено вне редактора: следующее переименование идёт документом (и сразу пишется на диск).
+    const std::string fixedText = R"({ "format": "ok" })";
+    writeText(dir / second, fixedText);
+    result = renameAsset(*project, history, second, third, "Переименовать документом");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK_FALSE(std::filesystem::exists(dir / second));
+    CHECK(std::filesystem::exists(dir / third));
+
+    // Отмена переименования документом — тоже сразу на диске, как само переименование: отмена переноса
+    // находит файл и переносит его обратно. Раньше second.json возвращался только в память, отмена переноса
+    // отвечала «second.json: файла нет — перенести в first.json нельзя», и шаг застревал в истории.
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK(std::filesystem::exists(dir / second));
+    CHECK_FALSE(std::filesystem::exists(dir / third));
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK_FALSE(history.canUndo());
+    CHECK(readText(dir / first).find("\"ok\"") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(dir / second));
+    CHECK_FALSE(std::filesystem::exists(dir / third));
+    CHECK_FALSE(project->dirty());
+    REQUIRE(project->document(first) != nullptr);
+
+    // Повтор — так же.
+    history.redo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK(std::filesystem::exists(dir / second));
+    history.redo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK_FALSE(std::filesystem::exists(dir / second));
+    CHECK(readText(dir / third).find("\"ok\"") != std::string::npos);
+    CHECK_FALSE(project->dirty());
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("История (M7a): отмена переноса файла, который есть только в памяти, переносит его в памяти") {
+    const auto dir = copyDemo("rccfrg-history-memory-move-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string first = "assets/system/first.json";
+    const std::string second = "assets/system/second.json";
+    const std::string brokenText = "{ \"format\": ";
+    writeText(dir / first, brokenText);
+    const RenameResult result = renameAsset(*project, history, first, second, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    // Исправить и удалить (шагами), сохранить — second.json на диске больше нет.
+    Transaction fix(*project, "Исправить", {second});
+    project->setDocument(second, JsonDocument::parse(R"({ "format": "ok" })"));
+    REQUIRE(fix.commit(history));
+    Transaction remove(*project, "Удалить", {second});
+    project->setDocument(second, std::nullopt);
+    REQUIRE(remove.commit(history));
+    std::string error;
+    REQUIRE(project->save(error));
+    REQUIRE_FALSE(std::filesystem::exists(dir / second));
+    // Отмена удаления и исправления: файл с ошибкой — только в памяти, его байты ждут сохранения.
+    history.undo(*project);
+    history.undo(*project);
+    REQUIRE(project->broken(second));
+    REQUIRE_FALSE(std::filesystem::exists(dir / second));
+
+    // Отмена переименования переносит его в памяти (раньше — «файла нет», и шаг застревал в истории).
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK(project->broken(first));
+    CHECK_FALSE(project->exists(second));
+    history.redo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK(project->broken(second));
+    CHECK_FALSE(project->exists(first));
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    REQUIRE(project->save(error));
+    CHECK(readText(dir / first) == brokenText);
+    CHECK_FALSE(std::filesystem::exists(dir / second));
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Ресурсы (M7a): метаданные, добавленные после запомненного «файла нет», идут за листом") {
+    const auto dir = copyDemo("rccfrg-assets-stale-meta-m7a");
+    auto project = openProject(dir);
+    History history;
+    std::filesystem::copy_file(dir / "assets/characters/hero.png", dir / "assets/characters/nometa.png");
+    const std::string metaPath = sheetMetaPath("nometa");
+    // Форма листа без метаданных спрашивает их документ каждый кадр: в памяти запомнено «файла нет».
+    REQUIRE(project->document(metaPath) == nullptr);
+    // «Добавить файл» кладёт метаданные на диск, память не трогает.
+    const std::filesystem::path outside = std::filesystem::temp_directory_path() / "rccfrg-stale-meta-import";
+    std::filesystem::remove_all(outside);
+    std::filesystem::create_directories(outside);
+    std::filesystem::copy_file(dir / "assets/characters/hero.meta.json", outside / "nometa.meta.json");
+    std::string error;
+    REQUIRE(importAsset(*project, (outside / "nometa.meta.json").string(), "assets/characters", error) == metaPath);
+    CHECK_FALSE(project->broken(metaPath));
+
+    // Раньше «файла нет» в памяти уводило метаданные в путь документа: снимок — «файла нет», на диске ничего
+    // не менялось, и лист оставался без метаданных, а nometa.meta.json — сиротой.
+    const RenameResult result =
+        renameAsset(*project, history, "assets/characters/nometa.png", "assets/characters/knight.png", "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::exists(dir / sheetMetaPath("knight")));
+    CHECK_FALSE(std::filesystem::exists(dir / metaPath));
+    CHECK(project->document(sheetMetaPath("knight")) != nullptr);
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::exists(dir / metaPath));
+    CHECK_FALSE(std::filesystem::exists(dir / sheetMetaPath("knight")));
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(outside);
+}
+
+TEST_CASE("Окно «JSON файла» (M7a): перенос файла с ошибкой JSON меняет номер правки обоих путей") {
+    const auto dir = copyDemo("rccfrg-json-window-move-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string first = "assets/system/first.json";
+    const std::string second = "assets/system/second.json";
+    const std::string brokenText = "{ \"format\": ";
+    writeText(dir / first, brokenText);
+    // Окно открыто на файле с ошибкой: документа в памяти нет, номер правки — как у пути без файла.
+    const std::uint64_t firstOpened = project->revision(first);
+    const std::uint64_t secondOpened = project->revision(second);
+    const RenameResult result = renameAsset(*project, history, first, second, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    // Раньше номера не менялись (0 до и после): окно не видело, что файл ушёл, и «Применить» создавало
+    // новый файл под этим именем, а файл с ошибкой оставался под другим.
+    CHECK(project->revision(first) != firstOpened);
+    const std::uint64_t secondRenamed = project->revision(second);
+    CHECK(secondRenamed != secondOpened);
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK(project->revision(second) != secondRenamed);
+    const std::uint64_t secondUndone = project->revision(second);
+    history.redo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK(project->revision(second) != secondUndone);
+    std::filesystem::remove_all(dir);
 }

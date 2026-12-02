@@ -894,6 +894,8 @@ private:
         bool parsedOnOpen = false;
         bool focus = false;
         std::uint64_t revision = 0; // номер правки документа, с которого взят текст
+        bool fromFile = false; // текст взят из файла (окно открыто не на месте, где файла нет)
+        bool gone = false; // файла, из которого взят текст, больше нет: его перенесли (отмена, повтор) или удалили
     } m_jsonFile;
     bool m_playtestAsk = false;
     PlaytestStart m_pendingPlaytest;

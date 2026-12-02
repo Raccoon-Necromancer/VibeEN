@@ -40,6 +40,11 @@ struct EditStep {
     // Файловые операции (по порядку). Шаг с ними после отмены и повтора сразу записывает свои документы
     // на диск: ссылки в данных на диске всегда совпадают с файлами.
     std::vector<FileMove> moves;
+    // Шаг сразу записан на диск (переименование ресурса — и то, где JSON идёт документом, без файловых
+    // операций): отмена и повтор тоже сразу записывают его документы, как у шага с файловыми операциями.
+    // Раньше отмена такого переименования возвращала файл только в память, и следующая отмена — переноса
+    // файла — не находила его на диске: шаг застревал в истории.
+    bool saved = false;
 };
 
 // Перенести файл проекта (пути от корня) на диске — EditorProject::moveFile (документ в памяти идёт за
@@ -64,7 +69,7 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return m_undo.size(); }
 
 private:
-    void saveMoved(EditorProject& project, const EditStep& step);
+    void saveStep(EditorProject& project, const EditStep& step);
 
     std::string m_error;
     std::deque<EditStep> m_undo;
@@ -89,6 +94,8 @@ public:
     void touch(const std::string& path);
     // Файл уже перенесён на диске (moveProjectFile) — операция шага.
     void addMove(FileMove move) { m_step.moves.push_back(std::move(move)); }
+    // Документы шага записываются на диск сразу после commit() (EditStep::saved).
+    void setSaved() { m_step.saved = true; }
     // Документы шага (их пути) — для записи на диск.
     [[nodiscard]] std::vector<std::string> paths() const;
     // true — шаг добавлен (файлы действительно изменились).
