@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -2138,6 +2139,211 @@ TEST_CASE("Длинная подстрока — ключ свойства и о
         });
     )js"));
     CHECK(f.run("test.slice") == "2000,true,1,1,1,1,true,1,true,5,1,5,true,2000,1");
+}
+
+namespace {
+
+// Символ BMP → UTF-8.
+void appendUtf8(std::string& out, char32_t c) {
+    if (c < 0x80) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800) {
+        out += static_cast<char>(0xC0 | (c >> 6));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+// Данные плагинов в сохранении: у плагина "test" — значения values (имя → JSON).
+std::string saveStorage(const std::vector<std::pair<std::string, std::string>>& values) {
+    std::string json = R"({"test":{)";
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        json += (i > 0 ? ",\"" : "\"") + values[i].first + "\":" + values[i].second;
+    }
+    return json + "}}";
+}
+
+// Разбор значений хранилища (storage.get) "flood" и "plain" плагина "test" в вызове плагина: в каждом — expected
+// ключей объекта или элементов массива, и "flood" разбирается не дольше трёх "plain" (+ 100 мс). Время — лучшее из
+// трёх; "flood" повторяется, только если не уложился, — квадратичный разбор шёл бы секунды каждый раз.
+void checkStorageParse(Fixture& f, std::size_t expected, std::string_view what) {
+    const auto timed = [&](const std::string& key) {
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(f.run("test.size", "\"" + key + "\"") == std::to_string(expected));
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    double plain = std::numeric_limits<double>::max();
+    for (int i = 0; i < 3; ++i) {
+        plain = std::min(plain, timed("plain"));
+    }
+    const double limit = 3 * plain + 100;
+    double flood = timed("flood");
+    for (int i = 0; i < 2 && flood >= limit; ++i) {
+        flood = std::min(flood, timed("flood"));
+    }
+    CHECK_MESSAGE(flood < limit, what, ": ", flood, " мс, обычные: ", plain, " мс");
+}
+
+// Плагин, который читает хранилище, — без лимита времени в 100 мс: разбор без правок шёл бы секунды, и время
+// нужно целиком.
+ScriptLimits slowLimits() {
+    ScriptLimits limits;
+    limits.callMilliseconds = 120000;
+    return limits;
+}
+
+constexpr char kStorageSizeModule[] = R"js(
+    import { commands, storage } from "rccfrg";
+    commands.register("test.size", (key) => {
+        const value = storage.get(key);
+        return String(Array.isArray(value) ? value.length : Object.keys(value).length);
+    });
+)js";
+
+} // namespace
+
+TEST_CASE("Данные плагина в сохранении: ключи с одним хешем строки — разбор без квадратичного времени") {
+    // Хеш строки в QuickJS-ng 0.18 — h = h * 263 + c, линейный и без ключа: строки из трёх блоков по два символа
+    // U+7F00 + d, U+8000 - 263·d — все с одним хешем, и таблица атомов становилась списком. Разбор JSON объекта с
+    // такими ключами шёл квадратично и без проверки времени (её нет в JSON.parse): storage.get из подделанного
+    // сохранения на 65 536 ключей (1,5 МБ) — 14 с на одном вызове, а сохранение бывает до 64 МБ. Теперь хеш строк
+    // — с ключом рантайма из энтропии ОС (правки 22 и 23 в cmake/PatchQuickJS.cmake): такие ключи разбираются не
+    // дольше обычных.
+    constexpr std::size_t kKeys = 16384;
+    std::vector<int> steps; // d: U+8000 - 263·d — не суррогат
+    for (int d = -120; d <= 120; ++d) {
+        const int low = 0x8000 - 263 * d;
+        if (low < 0xD800 || low > 0xDFFF) {
+            steps.push_back(d);
+        }
+    }
+    const auto key = [](int i, auto&& symbol) {
+        std::string text;
+        for (int block = 0; block < 3; ++block) {
+            symbol(text, i, block);
+        }
+        return "\"" + text + "\":0";
+    };
+    std::string flood = "{";
+    std::string plain = "{";
+    for (int i = 0; i < static_cast<int>(kKeys); ++i) {
+        const char* comma = i > 0 ? "," : "";
+        flood += comma + key(i, [&](std::string& text, int n, int block) {
+                     const int d =
+                         block == 0 ? steps[0] : steps[static_cast<std::size_t>(block == 1 ? n / 128 : n % 128)];
+                     appendUtf8(text, static_cast<char32_t>(0x7F00 + d));
+                     appendUtf8(text, static_cast<char32_t>(0x8000 - 263 * d));
+                 });
+        // те же символы, ключи разные — и хеши разные
+        plain += comma + key(i, [&](std::string& text, int n, int block) {
+                     const int d = steps[static_cast<std::size_t>(block == 0 ? 0 : block == 1 ? n / 128 : n % 128)];
+                     appendUtf8(text, static_cast<char32_t>(0x7F00 + d));
+                     appendUtf8(text, static_cast<char32_t>(0x7F00 + (n * 7 + block * 31) % 240));
+                 });
+    }
+    flood += "}";
+    plain += "}";
+    Fixture f(slowLimits());
+    REQUIRE(f.load(kStorageSizeModule));
+    f.engine.loadData(saveStorage({{"flood", flood}, {"plain", plain}}));
+    checkStorageParse(f, kKeys, "ключи с одним хешем строки");
+}
+
+TEST_CASE("Хеш строк с ключом: равные строки — 8- и 16-битные, ключи свойств, Map и Set — один ключ") {
+    // Хеш строки с ключом (правка 23 в cmake/PatchQuickJS.cmake) должен оставаться одним для равных строк, как бы
+    // они ни хранились: 16-битная строка без символов больше 255 (длинный срез строки с «€») хешируется как
+    // 8-битная. Ключи Map и Set из строк и BigInt — тоже через него.
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.equal", () => {
+            const narrow = "aé".repeat(1000);
+            const wide = ("€" + narrow).slice(1); // срез 16-битной строки — 16-битный
+            const short = ("€" + "aé").slice(1);
+            const o = { [narrow]: 1, "aé": 2 };
+            const m = new Map([[narrow, 3], [10n ** 30n, 4], ["aé", 5]]);
+            const s = new Set([narrow]);
+            return [wide === narrow, o[wide], o[short], m.get(wide), m.get(10n ** 30n), m.get(short), s.has(wide),
+                Object.keys({ [wide]: 0 })[0] === narrow].join();
+        });
+    )js"));
+    CHECK(f.run("test.equal") == "true,1,2,3,4,5,true,true");
+}
+
+TEST_CASE("Данные плагина в сохранении: объекты с одним хешем формы — разбор без квадратичного времени") {
+    // Хеш формы объекта в QuickJS-ng 0.18 — хеш прототипа и шаг hash32(hash32(h + atom) + flags) на свойство —
+    // линейный: объекты {[i]: 0, [k & 0x7FFFFFFF]: 0} с k = 0xDEADBEEF - i·0x61C88647² (k ≥ 2³¹) все попадают в
+    // одну корзину таблицы форм. Разбор JSON массива таких объектов шёл квадратично и без проверки времени:
+    // storage.get 40 000 объектов из сохранения (1 МБ) — 10 с на одном вызове. Теперь шаг хеша — с секретными
+    // множителями (правки 22 и 24 в cmake/PatchQuickJS.cmake). Ключи — в порядке, в каком их пишет сохранение
+    // (по строкам), — i раньше k.
+    constexpr std::size_t kObjects = 30000;
+    constexpr std::uint32_t kStep = 0x61C88647u * 0x61C88647u;
+    std::string flood = "[";
+    std::string plain = "[";
+    std::size_t count = 0;
+    for (std::uint32_t i = 0; count < kObjects; ++i) {
+        const std::uint32_t k = 0xDEADBEEFu - i * kStep;
+        const std::string first = std::to_string(i);
+        const std::string second = std::to_string(k & 0x7FFFFFFFu);
+        if (k < 0x80000000u || first >= second) {
+            continue;
+        }
+        const char* comma = count > 0 ? "," : "";
+        flood += comma + ("{\"" + first + "\":0,\"" + second + "\":0}");
+        // столько же разных форм без общего хеша
+        const std::string other = std::to_string((i * 2654435761u + 12345u) & 0x7FFFFFFFu);
+        plain += comma + ("{\"" + first + "\":0,\"" + other + "\":0}");
+        ++count;
+    }
+    flood += "]";
+    plain += "]";
+    Fixture f(slowLimits());
+    REQUIRE(f.load(kStorageSizeModule));
+    f.engine.loadData(saveStorage({{"flood", flood}, {"plain", plain}}));
+    checkStorageParse(f, kObjects, "объекты с одним хешем формы");
+}
+
+TEST_CASE("Данные плагина в сохранении: целые ключи с одной корзиной таблицы свойств — разбор без квадратичного "
+          "времени") {
+    // Корзина свойства в таблице его формы в QuickJS-ng 0.18 — старшие биты atom·0x61C8864680B583EB, а целое число
+    // меньше 2³¹ — сам себе атом (i | 2³¹): целые, которые попадают в одну корзину, вычисляются заранее. Каждое
+    // свойство, которое добавляет разбор JSON, сначала ищется в этой корзине: объект с такими ключами разбирался
+    // квадратично и без проверки времени, а массив таких объектов умножал время — storage.get восьми копий из
+    // сохранения (3,8 МБ) — 11 с на одном вызове. Теперь атом в хеше — с зерном рантайма (правки 22 и 25 в
+    // cmake/PatchQuickJS.cmake). Здесь — 8192 целых с одними старшими 14 битами: одна корзина в таблице до 16 384
+    // корзин (у объекта с 8192 свойствами — не больше).
+    constexpr std::size_t kKeys = 8192;
+    constexpr std::size_t kCopies = 12;
+    constexpr std::uint64_t kMultiplier = 0x61C8864680B583EBull;
+    const auto bucket = [&](std::uint32_t i) { return (std::uint64_t{i | 0x80000000u} * kMultiplier) >> 50; };
+    std::string flood = "{";
+    std::string plain = "{";
+    std::size_t found = 0;
+    for (std::uint32_t i = 0; found < kKeys; ++i) {
+        if (bucket(i) == bucket(0)) {
+            flood += (found > 0 ? ",\"" : "\"") + std::to_string(i) + "\":0";
+            plain += (found > 0 ? ",\"" : "\"") + std::to_string((i * 2654435761u) & 0x7FFFFFFFu) + "\":0";
+            ++found;
+        }
+    }
+    flood += "}";
+    plain += "}";
+    std::string floodArray = "[";
+    std::string plainArray = "[";
+    for (std::size_t i = 0; i < kCopies; ++i) {
+        floodArray += (i > 0 ? "," : "") + flood;
+        plainArray += (i > 0 ? "," : "") + plain;
+    }
+    floodArray += "]";
+    plainArray += "]";
+    Fixture f(slowLimits());
+    REQUIRE(f.load(kStorageSizeModule));
+    f.engine.loadData(saveStorage({{"flood", floodArray}, {"plain", plainArray}}));
+    checkStorageParse(f, kCopies, "целые ключи с одной корзиной");
 }
 
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {

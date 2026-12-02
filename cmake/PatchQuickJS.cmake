@@ -1,5 +1,5 @@
 # Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp) и перенос
-# исправлений из master QuickJS-ng, которых нет в выпуске (правки 5–21).
+# исправлений из master QuickJS-ng, которых нет в выпуске (правки 5–25).
 #
 # Исходники в _deps не меняются: их папку делят сборки и рабочие копии (FETCHCONTENT_SOURCE_DIR_QUICKJS), а
 # архив исходников — тот же, что у QuickJS-ng. Исправленный quickjs.c пишется в папку сборки (только если
@@ -1083,6 +1083,751 @@ static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s)
         return JS_ThrowTypeErrorNotAnObject(ctx);
     JS_FreeValue(ctx, ctx->error_stack_trace_limit); /* rccfrg: правка 21 */
     ctx->error_stack_trace_limit = js_dup(value);
+]=])
+
+    # 22. Ключи хешей рантайма — из энтропии ОС: сокращённый перенос коммитов 88623c6 («Seed hash tables and
+    # Math.random from OS entropy», 17.11.2026) и 133cafb («Cache RtlGenRandom function pointer», 22.11.2026) из
+    # master QuickJS-ng и общая часть правок 23–25 (в выпуске 0.18.0 этого нет). Хеши строк, форм объектов и
+    # таблиц свойств в выпуске — без ключа: строки и целые числа, которые попадают в одну корзину, вычисляются
+    # заранее, а разбор JSON такой хеш-таблицы не проверяет время — один storage.get данных плагина из подделанного
+    # сохранения шёл секунды и минуты (правки 23–25). Правкам 23–25 нужен секрет рантайма, которого не вычислят ни
+    # данные, ни код плагина: зерно Map и Set в выпуске — от часов, а их Date.now выдаёт. Из cutils.h master
+    # (заголовки остаются из выпуска, и правка пишет его код в quickjs.c): js__random_bytes — getrandom или
+    # /dev/urandom на Linux и Android, arc4random_buf на macOS и BSD, RtlGenRandom (SystemFunction036 из
+    # advapi32.dll; указатель — в кеше, 133cafb) на Windows — и хеш с ключом wyhash (коммит 9e26de6). Поля
+    # рантайма hash_key, shape_hash_mul и prop_hash_seed и их выборка одним вызовом в JS_NewRuntime2 до
+    # JS_InitAtoms — как в master после 973e1de и 2bcaace. Не перенесены JS_NewRuntime3 с JSRuntimeOptions
+    # (свой источник случайных байт), зерно Math.random и зерно Map и Set из энтропии ОС: движок зовёт
+    # JS_NewRuntime, Math.random формул — от генератора боя, а данные в Map и Set движок не кладёт, и их код
+    # проверяет время на каждом шаге. Нет случайных байт — JS_NewRuntime возвращает NULL: ScriptEngine и
+    # ExpressionEngine пишут ошибку в лог и работают без плагинов и формул. В выпуске с этим исправлением
+    # заменяемого текста нет — настройка остановится, и правку тогда нужно убрать (код из cutils.h будет в его
+    # cutils.h).
+    rccfrg_quickjs_replace(text "ключи хешей (код из cutils.h)" [=[
+#include "libregexp.h"
+#include "dtoa.h"
+]=] [=[
+#include "libregexp.h"
+#include "dtoa.h"
+
+/* rccfrg: из cutils.h master QuickJS-ng — случайные байты ОС (js__random_bytes, коммиты 88623c6 и 133cafb) и
+   хеш с ключом wyhash (коммит 9e26de6); заголовки — из выпуска (cmake/PatchQuickJS.cmake, правка 22). */
+#if !defined(_WIN32)
+#include <fcntl.h>
+#endif
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+// msan does not see what a system call made with syscall() writes
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+#define js__msan_unpoison(p, n) __msan_unpoison(p, n)
+#endif
+#endif
+#if !defined(js__msan_unpoison)
+#define js__msan_unpoison(p, n)
+#endif
+
+// A keyed hash function for hash tables that hold untrusted input: without
+// the key, inputs that collide cannot be computed ahead of time. It is the
+// hash that the Go runtime uses for its maps on CPUs without AES
+// instructions, memHashFallback() in runtime_hash64.go and runtime_hash32.go
+// of go1.27, which is derived from wyhash. The key is WYHASH_KEY_WORDS
+// random numbers; 32-bit targets use the low half of the first three.
+// |seed| keeps apart the hashes of inputs of different kinds that are
+// hashed with the same key.
+#define WYHASH_KEY_WORDS 4
+
+#if INTPTR_MAX >= INT64_MAX
+
+#define WYHASH_BLOCK 48
+#define WYHASH_BACK 16 // wyhash_finish() reads this far before its input
+
+typedef struct {
+    uint64_t seed, seed1, seed2;
+} WyHashState;
+
+// The 128-bit product of |a| and |b|, folded to 64 bits. Go leaves out
+// |a| and |b|; with them, as in wyhash's "protected" mode, a zero operand
+// does not make the result zero no matter what the other one is.
+static inline uint64_t wyhash_mix(uint64_t a, uint64_t b)
+{
+    uint64_t hi, lo;
+#if defined(__SIZEOF_INT128__)
+    __uint128_t t = (__uint128_t)a * b;
+    hi = t >> 64;
+    lo = t;
+#elif defined(_MSC_VER) && defined(_M_X64)
+    lo = _umul128(a, b, &hi);
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+    hi = __umulh(a, b);
+    lo = a * b;
+#else
+    uint64_t ll = (uint64_t)(uint32_t)a * (uint32_t)b;
+    uint64_t lh = (uint64_t)(uint32_t)a * (b >> 32);
+    uint64_t hl = (a >> 32) * (uint32_t)b;
+    uint64_t hh = (a >> 32) * (b >> 32);
+    uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
+    hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+    lo = (uint32_t)ll | (mid << 32);
+#endif
+    return a ^ b ^ hi ^ lo;
+}
+
+static inline void wyhash_start(WyHashState *s, const uint64_t *key,
+                                uint32_t seed, size_t len)
+{
+    s->seed = seed ^ key[0];
+    s->seed1 = s->seed;
+    s->seed2 = s->seed;
+}
+
+// |p| is the next WYHASH_BLOCK bytes of the input, with more to follow
+static inline void wyhash_block(WyHashState *s, const uint64_t *key,
+                                const uint8_t *p)
+{
+    s->seed = wyhash_mix(get_u64(p) ^ key[1], get_u64(p + 8) ^ s->seed);
+    s->seed1 = wyhash_mix(get_u64(p + 16) ^ key[2],
+                          get_u64(p + 24) ^ s->seed1);
+    s->seed2 = wyhash_mix(get_u64(p + 32) ^ key[3],
+                          get_u64(p + 40) ^ s->seed2);
+}
+
+// |p| is the last |l| bytes of an input of |len| bytes: all of it if it is
+// no longer than WYHASH_BLOCK, else what the blocks left over, at least one
+// byte. In that case the WYHASH_BACK bytes before |p| are read again.
+static inline uint32_t wyhash_finish(WyHashState *s, const uint64_t *key,
+                                     const uint8_t *p, size_t l, size_t len)
+{
+    uint64_t a, b, seed;
+
+    seed = s->seed;
+    if (len == 0) {
+        return seed;
+    } else if (len < 4) {
+        a = p[0] | ((uint64_t)p[len >> 1] << 8) | ((uint64_t)p[len - 1] << 16);
+        b = 0;
+    } else if (len < 8) {
+        a = get_u32(p);
+        b = get_u32(p + len - 4);
+    } else if (len <= 16) {
+        a = get_u64(p);
+        b = get_u64(p + len - 8);
+    } else {
+        if (len > WYHASH_BLOCK)
+            seed ^= s->seed1 ^ s->seed2;
+        for (; l > 16; l -= 16) {
+            seed = wyhash_mix(get_u64(p) ^ key[1], get_u64(p + 8) ^ seed);
+            p += 16;
+        }
+        a = get_u64(p + l - 16);
+        b = get_u64(p + l - 8);
+    }
+    return wyhash_mix(0x1D8E4E27C47D124F ^ len,
+                      wyhash_mix(a ^ key[1], b ^ seed));
+}
+
+// same as wyhash() of the eight bytes of |x|
+static inline uint32_t wyhash_u64(const uint64_t *key, uint32_t seed,
+                                  uint64_t x)
+{
+    return wyhash_mix(0x1D8E4E27C47D124F ^ 8,
+                      wyhash_mix(x ^ key[1], x ^ seed ^ key[0]));
+}
+
+#else // 32-bit targets
+
+#define WYHASH_BLOCK 8
+#define WYHASH_BACK 0
+
+typedef struct {
+    uint32_t a, b;
+} WyHashState;
+
+static inline void wyhash_mix(WyHashState *s, const uint64_t *key)
+{
+    uint64_t c;
+
+    c = (uint64_t)(s->a ^ (uint32_t)key[1]) * (s->b ^ (uint32_t)key[2]);
+    s->a = c;
+    s->b = c >> 32;
+}
+
+static inline void wyhash_start(WyHashState *s, const uint64_t *key,
+                                uint32_t seed, size_t len)
+{
+    s->a = seed;
+    s->b = (uint32_t)len ^ (uint32_t)key[0];
+    wyhash_mix(s, key);
+}
+
+// |p| is the next WYHASH_BLOCK bytes of the input, with more to follow
+static inline void wyhash_block(WyHashState *s, const uint64_t *key,
+                                const uint8_t *p)
+{
+    s->a ^= get_u32(p);
+    s->b ^= get_u32(p + 4);
+    wyhash_mix(s, key);
+}
+
+// |p| is the last |l| bytes of an input of |len| bytes: all of it if it is
+// no longer than WYHASH_BLOCK, else what the blocks left over, at least one
+// byte
+static inline uint32_t wyhash_finish(WyHashState *s, const uint64_t *key,
+                                     const uint8_t *p, size_t l, size_t len)
+{
+    if (l >= 4) {
+        s->a ^= get_u32(p);
+        s->b ^= get_u32(p + l - 4);
+    } else if (l > 0) {
+        s->b ^= p[0] | ((uint32_t)p[l >> 1] << 8) | ((uint32_t)p[l - 1] << 16);
+    } else {
+        return s->a ^ s->b;
+    }
+    wyhash_mix(s, key);
+    wyhash_mix(s, key);
+    return s->a ^ s->b;
+}
+
+// same as wyhash() of the eight bytes of |x| when the low half comes first
+static inline uint32_t wyhash_u64(const uint64_t *key, uint32_t seed,
+                                  uint64_t x)
+{
+    WyHashState s;
+
+    wyhash_start(&s, key, seed, 8);
+    s.a ^= (uint32_t)x;
+    s.b ^= (uint32_t)(x >> 32);
+    wyhash_mix(&s, key);
+    wyhash_mix(&s, key);
+    return s.a ^ s.b;
+}
+
+#endif
+
+static inline uint32_t wyhash(const uint64_t *key, uint32_t seed,
+                              const void *buf, size_t len)
+{
+    const uint8_t *p = buf;
+    WyHashState s;
+    size_t l;
+
+    wyhash_start(&s, key, seed, len);
+    for (l = len; l > WYHASH_BLOCK; l -= WYHASH_BLOCK) {
+        wyhash_block(&s, key, p);
+        p += WYHASH_BLOCK;
+    }
+    return wyhash_finish(&s, key, p, l, len);
+}
+
+// To hash an input that is not in one piece. The result is that of
+// wyhash() of the whole input.
+typedef struct {
+    WyHashState s;
+    const uint64_t *key;
+    size_t len; // of the whole input
+    size_t n; // bytes at the end of |buf| that are not hashed yet
+    uint8_t buf[WYHASH_BACK + WYHASH_BLOCK];
+} WyHash;
+
+// |len| is the number of bytes that wyhash_update() is going to get
+static inline void wyhash_init(WyHash *h, const uint64_t *key, uint32_t seed,
+                               size_t len)
+{
+    wyhash_start(&h->s, key, seed, len);
+    h->key = key;
+    h->len = len;
+    h->n = 0;
+}
+
+static inline void wyhash_update(WyHash *h, const void *buf, size_t len)
+{
+    const uint8_t *p = buf;
+    size_t n;
+
+    while (len > 0) {
+        if (h->n == WYHASH_BLOCK) {
+            wyhash_block(&h->s, h->key, h->buf + WYHASH_BACK);
+            // keep the bytes that wyhash_finish() reads again
+            memcpy(h->buf, h->buf + WYHASH_BLOCK, WYHASH_BACK);
+            h->n = 0;
+        }
+        n = WYHASH_BLOCK - h->n;
+        if (n > len)
+            n = len;
+        memcpy(h->buf + WYHASH_BACK + h->n, p, n);
+        h->n += n;
+        p += n;
+        len -= n;
+    }
+}
+
+static inline uint32_t wyhash_fini(WyHash *h)
+{
+    return wyhash_finish(&h->s, h->key, h->buf + WYHASH_BACK, h->n, h->len);
+}
+
+// Fills |buf| with |len| bytes from the entropy source of the operating
+// system. Returns 0 on success, -1 on failure.
+static inline int js__random_bytes(void *buf, size_t len) {
+    uint8_t *p = buf;
+#if defined(_WIN32)
+    typedef BOOLEAN NTAPI rtl_gen_random(PVOID buf, ULONG len);
+    static void *volatile cached_fp;
+    rtl_gen_random *fn;
+    void *fp;
+    HMODULE h;
+    ULONG n;
+
+    // not using locks to avoid deadlocking; DllMain() and LoadLibraryA()
+    // both take out the global loader lock
+    fp = InterlockedCompareExchangePointer(&cached_fp, NULL, NULL);
+    if (fp)
+        goto gen;
+    h = LoadLibraryA("advapi32.dll");
+    if (!h)
+        return -1;
+    fp = (void *)GetProcAddress(h, "SystemFunction036"); // RtlGenRandom
+    if (!fp) {
+        FreeLibrary(h);
+        return -1;
+    }
+    if (InterlockedCompareExchangePointer(&cached_fp, fp, NULL))
+        FreeLibrary(h); // lost a benign race with another thread
+gen:
+    fn = (rtl_gen_random *)fp;
+    while (len > 0) {
+        n = len > 0x40000000 ? 0x40000000 : (ULONG)len;
+        if (!fn(p, n))
+            return -1;
+        p += n;
+        len -= n;
+    }
+    return 0;
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
+      defined(__NetBSD__) || defined(__DragonFly__)
+    arc4random_buf(p, len);
+    return 0;
+#elif defined(__wasi__) || defined(EMSCRIPTEN) || defined(__EMSCRIPTEN__)
+    while (len > 0) {
+        size_t n = len > 256 ? 256 : len; // the most getentropy() gives
+        if (getentropy(p, n))
+            return -1;
+        p += n;
+        len -= n;
+    }
+    return 0;
+#elif defined(__DJGPP)
+    // no entropy source, the clock has to do
+    uint64_t x = js__gettimeofday_us() | 1;
+    while (len > 0) {
+        // xorshift64*
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        *p++ = (x * 0x2545F4914F6CDD1D) >> 56;
+        len--;
+    }
+    return 0;
+#else
+    ssize_t n;
+    int fd;
+#if defined(__linux__) && defined(SYS_getrandom)
+    // by system call number because older libcs lack the wrapper
+    while (len > 0) {
+        n = syscall(SYS_getrandom, p, len, 0);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break; // old kernel or seccomp filter, try /dev/urandom
+        js__msan_unpoison(p, n);
+        p += n;
+        len -= n;
+    }
+    if (len == 0)
+        return 0;
+#endif
+    do
+        fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    while (fd < 0 && errno == EINTR);
+    if (fd < 0)
+        return -1;
+    while (len > 0) {
+        n = read(fd, p, len);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        p += n;
+        len -= n;
+    }
+    close(fd);
+    return len == 0 ? 0 : -1;
+#endif
+}
+]=])
+    rccfrg_quickjs_replace(text "ключи хешей (поля рантайма)" [=[
+    int class_count;    /* size of class_array */
+    JSClass *class_array;
+]=] [=[
+    int class_count;    /* size of class_array */
+    /* rccfrg: ключи хешей — из энтропии ОС (cmake/PatchQuickJS.cmake, правки 22–25). */
+    uint32_t prop_hash_seed; // of the property tables of shapes; 31 bits
+    // of strings, Map and Set; used from any context
+    uint64_t hash_key[WYHASH_KEY_WORDS];
+    uint64_t shape_hash_mul[2]; // odd numbers, as secret as hash_key
+    JSClass *class_array;
+]=])
+    rccfrg_quickjs_replace(text "ключи хешей (случайные байты)" [=[
+JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
+{
+    JSRuntime *rt;
+    JSMallocState ms;
+]=] [=[
+JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
+{
+    uint64_t random[3 + WYHASH_KEY_WORDS]; /* rccfrg: правка 22 */
+    JSRuntime *rt;
+    JSMallocState ms;
+]=])
+    rccfrg_quickjs_replace(text "ключи хешей (выборка)" [=[
+    init_list_head(&rt->job_list);
+
+    if (JS_InitAtoms(rt))
+        goto fail;
+]=] [=[
+    init_list_head(&rt->job_list);
+
+    /* rccfrg: ключи хешей — до первого атома; нет случайных байт — нет рантайма (cmake/PatchQuickJS.cmake,
+       правка 22). */
+    if (js__random_bytes(random, sizeof(random)))
+        goto fail;
+    // the constants make for good multipliers when the bytes are not random
+    rt->shape_hash_mul[0] = (random[0] ^ 0x9E3779B97F4A7C15) | 1;
+    rt->shape_hash_mul[1] = (random[1] ^ 0xC2B2AE3D27D4EB4F) | 1;
+    rt->prop_hash_seed = random[2] & 0x7FFFFFFF;
+    memcpy(rt->hash_key, &random[3], sizeof(rt->hash_key));
+
+    if (JS_InitAtoms(rt))
+        goto fail;
+]=])
+
+    # 23. Хеш строк — с ключом, — перенос коммита 9e26de6 из master QuickJS-ng (17.11.2026, «Use a keyed hash for
+    # strings»; в выпуске 0.18.0 его нет). Хеш строки был h = h * 263 + c по символам — линейный: строки с одним
+    # хешем вычисляются заранее (три блока по два символа U+7F00 + d, U+8000 - 263·d — шесть символов, все с одним
+    # хешем). Таблица атомов становилась списком: разбор JSON объекта с такими ключами — квадратичный и без
+    # проверки времени. Хватает данных плагина в сохранении: storage.get объекта с 65 536 такими ключами — 14 с на
+    # одном вызове (1,5 МБ), а сохранение — до 64 МБ; код плагина и формулы — так же через JSON.parse (тест «Данные
+    # плагина в сохранении: ключи с одним хешем строки…» в engine/script/tests/script_tests.cpp). Теперь — хеш
+    # wyhash с ключом рантайма (правка 22) для атомов и для строк и BigInt — ключей Map и Set; 16-битная строка без
+    # символов больше 255 хешируется как 8-битная: у равных строк хеш один (тест «Хеш строк с ключом: равные
+    # строки…»). Не перенесены хеш с ключом для ключей Map и Set из чисел и объектов (c8b37fa) — данные в Map и Set
+    # движок не кладёт, а их код проверяет время на каждом шаге, — и хеш «верёвки» (длинной склейки строк) как
+    # целой строки (4441fba) — ошибка соответствия стандарту, не памяти и не времени. В выпуске с этим исправлением
+    # заменяемого текста нет — настройка остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "хеш строк с ключом" [=[
+/* XXX: could use faster version ? */
+static inline uint32_t hash_string8(const uint8_t *str, size_t len, uint32_t h)
+{
+    size_t i;
+
+    for(i = 0; i < len; i++)
+        h = h * 263 + str[i];
+    return h ^ hash32(len);
+}
+
+static inline uint32_t hash_string16(const uint16_t *str,
+                                     size_t len, uint32_t h)
+{
+    size_t i;
+
+    for(i = 0; i < len; i++)
+        h = h * 263 + str[i];
+    return h ^ hash32(len);
+}
+
+static uint32_t hash_string(JSString *str, uint32_t h)
+{
+    if (str->is_wide_char)
+        h = hash_string16(str16(str), str->len, h);
+    else
+        h = hash_string8(str8(str), str->len, h);
+    return h;
+}
+
+static uint32_t hash_string_rope(JSValueConst val, uint32_t h)
+{
+    if (JS_VALUE_GET_TAG(val) == JS_TAG_STRING) {
+        return hash_string(JS_VALUE_GET_STRING(val), h);
+    } else {
+        JSStringRope *r = JS_VALUE_GET_STRING_ROPE(val);
+        h = hash_string_rope(r->left, h);
+        return hash_string_rope(r->right, h);
+    }
+}
+]=] [=[
+/* rccfrg: хеш строк — с ключом рантайма (cmake/PatchQuickJS.cmake, правка 23). */
+// in the seed of the hash of a string that has a character above 255
+#define JS_HASH_SEED_WIDE 0x100
+
+// The string hash is keyed, so that a script cannot compute strings that
+// end up in the same bucket of a hash table. |h| keeps apart the hashes of
+// equal strings of different kinds.
+static inline uint32_t hash_string8(JSRuntime *rt, const uint8_t *str,
+                                    size_t len, uint32_t h)
+{
+    return wyhash(rt->hash_key, h, str, len);
+}
+
+// hashes |len| characters that all fit in 8 bits as hash_string8() would
+static void hash_string16_narrow(WyHash *s, const uint16_t *str, size_t len)
+{
+    uint8_t buf[64];
+    size_t i, n;
+
+    while (len > 0) {
+        n = len < sizeof(buf) ? len : sizeof(buf);
+        for (i = 0; i < n; i++)
+            buf[i] = str[i];
+        wyhash_update(s, buf, n);
+        str += n;
+        len -= n;
+    }
+}
+
+// equal strings must have equal hashes, whether they are stored with 8 or
+// with 16 bits per character
+static inline uint32_t hash_string16(JSRuntime *rt, const uint16_t *str,
+                                     size_t len, uint32_t h)
+{
+    uint32_t c;
+    WyHash s;
+    size_t i;
+
+    c = 0;
+    for (i = 0; i < len; i++)
+        c |= str[i];
+    if (c > 0xFF) {
+        // no 8-bit string is equal to this one
+        return wyhash(rt->hash_key, h | JS_HASH_SEED_WIDE,
+                      str, len * sizeof(*str));
+    }
+    wyhash_init(&s, rt->hash_key, h, len);
+    hash_string16_narrow(&s, str, len);
+    return wyhash_fini(&s);
+}
+
+static uint32_t hash_string(JSRuntime *rt, JSString *str, uint32_t h)
+{
+    if (str->is_wide_char)
+        h = hash_string16(rt, str16(str), str->len, h);
+    else
+        h = hash_string8(rt, str8(str), str->len, h);
+    return h;
+}
+
+static uint32_t hash_string_rope(JSRuntime *rt, JSValueConst val, uint32_t h)
+{
+    if (JS_VALUE_GET_TAG(val) == JS_TAG_STRING) {
+        return hash_string(rt, JS_VALUE_GET_STRING(val), h);
+    } else {
+        JSStringRope *r = JS_VALUE_GET_STRING_ROPE(val);
+        h = hash_string_rope(rt, r->left, h);
+        return hash_string_rope(rt, r->right, h);
+    }
+}
+]=])
+    rccfrg_quickjs_replace(text "хеш строк с ключом (новый атом)" [=[
+        h = hash_string(str, atom_type);
+]=] [=[
+        h = hash_string(rt, str, atom_type); /* rccfrg: правка 23 */
+]=])
+    rccfrg_quickjs_replace(text "хеш строк с ключом (поиск атома)" [=[
+    h = hash_string8((const uint8_t *)str, len, JS_ATOM_TYPE_STRING);
+]=] [=[
+    h = hash_string8(rt, (const uint8_t *)str, len, JS_ATOM_TYPE_STRING); /* rccfrg: правка 23 */
+]=])
+    rccfrg_quickjs_replace(text "хеш строк с ключом (ключи Map и Set)" [=[
+    case JS_TAG_STRING:
+        h = hash_string(JS_VALUE_GET_STRING(key), 0);
+        break;
+    case JS_TAG_STRING_ROPE:
+        h = hash_string_rope(key, 0);
+        break;
+]=] [=[
+    case JS_TAG_STRING: /* rccfrg: правка 23 */
+        h = hash_string(ctx->rt, JS_VALUE_GET_STRING(key), 0);
+        break;
+    case JS_TAG_STRING_ROPE:
+        h = hash_string_rope(ctx->rt, key, 0);
+        break;
+]=])
+    rccfrg_quickjs_replace(text "хеш строк с ключом (ключи Map и Set — BigInt)" [=[
+        h = hash_string8((void *)r->tab, r->len * sizeof(*r->tab), 0);
+]=] [=[
+        h = hash_string8(ctx->rt, (void *)r->tab, /* rccfrg: правка 23 */
+                         r->len * sizeof(*r->tab), 0);
+]=])
+
+    # 24. Хеш формы объекта — с секретными множителями, — перенос коммита 973e1de из master QuickJS-ng (18.11.2026,
+    # «Use secret multipliers in the hash of shapes»; в выпуске 0.18.0 его нет). Хеш формы — хеш прототипа и шаг на
+    # каждое свойство, hash32(hash32(h + atom) + flags), — линейный: свойство может отменить вклад предыдущего, и
+    # объекты {[i]: 0, [k]: 0} с k = 0xDEADBEEF - i·0x61C88647² (k ≥ 2³¹) все попадают в одну корзину таблицы форм
+    # рантайма. Разбор JSON массива таких объектов — квадратичный и без проверки времени: storage.get 40 000
+    # объектов из сохранения (1 МБ) — 10 с на одном вызове; код плагина и формулы — так же (тест «Данные плагина в
+    # сохранении: объекты с одним хешем формы…» в engine/script/tests/script_tests.cpp). Теперь шаг — два
+    # 64-битных умножения на нечётные числа из ключей рантайма (правка 22) со сдвигом между ними; хеш прототипа —
+    # прежний. В выпуске с этим исправлением заменяемого текста нет — настройка остановится, и правку тогда нужно
+    # убрать.
+    rccfrg_quickjs_replace(text "хеш формы с секретными множителями" [=[
+static uint32_t shape_hash(uint32_t h, uint32_t val)
+{
+    return hash32(h + val);
+}
+]=] [=[
+/* rccfrg: шаг хеша формы — с секретными множителями (cmake/PatchQuickJS.cmake, правка 24). */
+// The hash of a shape is the hash of its prototype followed by one step
+// per property. Scripts choose the properties, so the step multiplies by
+// numbers that they do not know: they cannot compute properties that end
+// up in the same bucket, or a property that undoes what an earlier one
+// did to the hash.
+static uint32_t shape_hash(JSRuntime *rt, uint32_t h, JSAtom atom,
+                           int prop_flags)
+{
+    uint64_t x;
+
+    x = atom | (uint64_t)h << 32;
+    x *= rt->shape_hash_mul[0];
+    x ^= x >> 32;
+    x += prop_flags;
+    x *= rt->shape_hash_mul[1];
+    return x >> 32;
+}
+]=])
+    rccfrg_quickjs_replace(text "хеш формы с секретными множителями (прототип)" [=[
+    h = shape_hash(1, (uintptr_t)proto);
+    if (sizeof(proto) > 4)
+        h = shape_hash(h, (uint64_t)(uintptr_t)proto >> 32);
+]=] [=[
+    h = hash32(1 + (uintptr_t)proto); /* rccfrg: правка 24 */
+    if (sizeof(proto) > 4)
+        h = hash32(h + ((uint64_t)(uintptr_t)proto >> 32));
+]=])
+    rccfrg_quickjs_replace(text "хеш формы с секретными множителями (новое свойство)" [=[
+        new_shape_hash = shape_hash(shape_hash(sh->hash, atom), prop_flags);
+]=] [=[
+        new_shape_hash = shape_hash(rt, sh->hash, atom, prop_flags); /* rccfrg: правка 24 */
+]=])
+    rccfrg_quickjs_replace(text "хеш формы с секретными множителями (поиск формы)" [=[
+    h = sh->hash;
+    h = shape_hash(h, atom);
+    h = shape_hash(h, prop_flags);
+]=] [=[
+    h = shape_hash(rt, sh->hash, atom, prop_flags); /* rccfrg: правка 24 */
+]=])
+
+    # 25. Хеш таблицы свойств формы — с зерном, — перенос коммита 2bcaace из master QuickJS-ng (18.11.2026, «Seed
+    # the hash of the property tables of shapes»; в выпуске 0.18.0 его нет). Корзина свойства в хеш-таблице его
+    # формы — старшие биты atom·константа, а целые числа меньше 2³¹ — сами себе атомы: целые, которые попадают в
+    # одну корзину таблицы данного размера, вычисляются заранее (32 769 на таблицу в 65 536 корзин). Каждое
+    # свойство, которое добавляет разбор JSON, сначала ищется в этой корзине — объект с такими ключами разбирается
+    # квадратично и без проверки времени, и массив таких объектов умножает время: storage.get восьми копий из
+    # сохранения (3,8 МБ) — 11 с на одном вызове; код плагина и формулы — так же (тест «Данные плагина в
+    # сохранении: целые ключи с одной корзиной…» в engine/script/tests/script_tests.cpp). Теперь атом перед
+    # умножением — xor с 31 случайным битом рантайма (правка 22); копия зерна — в форме, в бывшем выравнивании:
+    # поиску свойства рантайм не под рукой. В выпуске с этим исправлением заменяемого текста нет — настройка
+    # остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (форма)" [=[
+    uint8_t is_hashed;
+    uint32_t hash; /* current hash value */
+]=] [=[
+    /* rccfrg: правка 25 */
+    uint32_t is_hashed : 1;
+    // copy of JSRuntime.prop_hash_seed; a lookup has no runtime at hand
+    uint32_t prop_hash_seed : 31;
+    uint32_t hash; /* current hash value */
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (хеш атома)" [=[
+static uintptr_t hash_atom(JSAtom atom, uintptr_t mask)
+{
+    int shift = 1 + clz_uintptr(mask+1);
+    return hash_uintptr(atom) >> shift;
+}
+]=] [=[
+/* rccfrg: корзина свойства — с зерном рантайма (cmake/PatchQuickJS.cmake, правка 25). */
+// Scripts choose the atoms: integers below 2**31 are atoms as they are.
+// Without |seed|, the integers that share a bucket in a table of a given
+// size can be computed ahead of time.
+static uintptr_t hash_atom(JSAtom atom, uintptr_t mask, uint32_t seed)
+{
+    int shift = 1 + clz_uintptr(mask+1);
+    return hash_uintptr(atom ^ seed) >> shift;
+}
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (новая форма)" [=[
+    sh->is_hashed = false;
+    return sh;
+}
+]=] [=[
+    sh->is_hashed = false;
+    sh->prop_hash_seed = rt->prop_hash_seed; /* rccfrg: правка 25 */
+    return sh;
+}
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (новый размер)" [=[
+                h = hash_atom(pr->atom, new_hash_mask);
+]=] [=[
+                h = hash_atom(pr->atom, new_hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (сжатие)" [=[
+            h = hash_atom(old_pr->atom, new_hash_mask);
+]=] [=[
+            h = hash_atom(old_pr->atom, new_hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (новое свойство)" [=[
+    h = hash_atom(atom, hash_mask);
+]=] [=[
+    h = hash_atom(atom, hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (find_own_property1)" [=[
+static inline JSShapeProperty *find_own_property1(JSObject *p, JSAtom atom)
+{
+    JSShape *sh;
+    JSShapeProperty *pr, *prop;
+    intptr_t h;
+    sh = p->shape;
+    h = hash_atom(atom, sh->prop_hash_mask);
+]=] [=[
+static inline JSShapeProperty *find_own_property1(JSObject *p, JSAtom atom)
+{
+    JSShape *sh;
+    JSShapeProperty *pr, *prop;
+    intptr_t h;
+    sh = p->shape;
+    h = hash_atom(atom, sh->prop_hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (find_own_property)" [=[
+                                                 JSAtom atom)
+{
+    JSShape *sh;
+    JSShapeProperty *pr, *prop;
+    intptr_t h;
+    sh = p->shape;
+    h = hash_atom(atom, sh->prop_hash_mask);
+]=] [=[
+                                                 JSAtom atom)
+{
+    JSShape *sh;
+    JSShapeProperty *pr, *prop;
+    intptr_t h;
+    sh = p->shape;
+    h = hash_atom(atom, sh->prop_hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
+]=])
+    rccfrg_quickjs_replace(text "хеш таблицы свойств с зерном (удаление)" [=[
+    h1 = hash_atom(atom, sh->prop_hash_mask);
+]=] [=[
+    h1 = hash_atom(atom, sh->prop_hash_mask, sh->prop_hash_seed); /* rccfrg: правка 25 */
 ]=])
 
     file(WRITE "${output}.new" "${text}")
