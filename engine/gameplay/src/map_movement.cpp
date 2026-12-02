@@ -222,22 +222,27 @@ bool MapScene::screenToWorld(float pixelX, float pixelY, float& worldX, float& w
     return true;
 }
 
-void MapScene::controlPlayer(bool finishedStep) {
+void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
     const input::Input& input = m_context.input;
-    if (m_pointerBlocked && !input.pointer().pressed) {
+    if (inputBlocked) {
+        m_pointerBlocked = m_pointerBlocked || input.pointer().pressed;
+        m_walk.reset();
+    } else if (m_pointerBlocked && !input.pointer().pressed) {
         m_pointerBlocked = false;
     }
     const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
     const physics::Cell here{grid.x, grid.y};
 
-    // Наступил на событие «ниже» или «выше персонажей» с триггером «касание».
+    // Наступил на событие «ниже» или «выше персонажей» с триггером «касание». Это не ввод: срабатывает и
+    // при открытом сообщении параллельного события (как в RPG Maker) — иначе дверь, на которую герой
+    // пришёл, пока висела подсказка, не срабатывала, пока он не сойдёт с неё и не вернётся.
     if (finishedStep) {
         if (const auto index = findEvent(here, false, {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
             startEvent(*index, false);
             return;
         }
     }
-    if (m_world->isMoving(m_player)) {
+    if (inputBlocked || m_world->isMoving(m_player)) {
         return;
     }
 

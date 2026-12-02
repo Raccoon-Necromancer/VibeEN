@@ -246,7 +246,9 @@ private:
     bool stepCharacter(scene::Entity entity, Direction direction, int stepTicks);
     [[nodiscard]] Direction resolveDirection(scene::Entity entity, data::RouteDirection direction);
     [[nodiscard]] Direction directionToPlayer(scene::Entity entity, bool away);
-    void controlPlayer(bool finishedStep);
+    // Герой: клетка, на которую он пришёл (finishedStep), и ввод — клавиши, стик, указатель. inputBlocked —
+    // ввод забрало сообщение параллельного события: остаётся только проверка клетки.
+    void controlPlayer(bool finishedStep, bool inputBlocked);
     void handlePointer();
     void followWalkTarget();
     void planWalk(WalkTarget& target);

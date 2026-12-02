@@ -240,13 +240,16 @@ void MapScene::update() {
         return;
     }
     // Событие, которое шло в начале шага, забирает ввод на весь шаг: кнопка, закрывшая последнее
-    // сообщение, не должна тут же начать разговор заново. Окно сообщения параллельного события — тоже:
-    // иначе ↑/↓ двигали и курсор выбора, и героя, а «действие» отвечало и сразу начинало разговор.
-    const bool busy = m_interpreter.running() || m_playerRoute.has_value() || m_messages.busy();
+    // сообщение, не должна тут же начать разговор заново.
+    const bool eventBusy = m_interpreter.running() || m_playerRoute.has_value();
+    // Окно сообщения параллельного события — тоже: иначе ↑/↓ двигали и курсор выбора, и героя, а «действие»
+    // отвечало и сразу начинало разговор. Оно забирает только ввод: клетку, на которую пришёл герой,
+    // controlPlayer проверяет и при нём.
+    const bool messageBusy = m_messages.busy();
     if (m_context.input.isTriggered(input::Action::Debug)) {
         m_context.showDebug = !m_context.showDebug;
     }
-    if (!busy) {
+    if (!eventBusy && !messageBusy) {
         if (m_haveView && buttonTapped(debugButtonRect(m_lastViewport)) && m_context.debugButton) {
             m_context.showDebug = !m_context.showDebug;
             m_pointerBlocked = true; // тап по кнопке не ведёт героя
@@ -298,11 +301,11 @@ void MapScene::update() {
     }
     updateMovement(m_interpreter.running());
 
-    if (busy || m_pendingTransfer) {
+    if (eventBusy || m_pendingTransfer) {
         m_pointerBlocked = m_pointerBlocked || m_context.input.pointer().pressed;
         m_walk.reset();
     } else if (!m_interpreter.running()) {
-        controlPlayer(playerWasMoving && !m_world->isMoving(m_player));
+        controlPlayer(playerWasMoving && !m_world->isMoving(m_player), messageBusy);
     }
     m_world->updateAnimations();
     if (playerWasMoving && !m_world->isMoving(m_player)) {

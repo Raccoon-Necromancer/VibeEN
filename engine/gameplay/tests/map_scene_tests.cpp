@@ -228,6 +228,23 @@ constexpr std::string_view kRouteEvents = R"([
       { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] }
 ])";
 
+// Дверь (1) с «касанием» ниже персонажей прибавляет переменную 20. Подсказка (2) — параллельное
+// событие: через 4 кадра сообщение, потом своя страница «A». Житель (3) за дверью: разговор («действие»)
+// прибавляет переменную 21.
+constexpr std::string_view kTouchEvents = R"([
+  { "id": 1, "name": "Дверь", "x": 3, "y": 2, "pages": [ { "trigger": "touch", "priority": "below",
+      "commands": [ { "cmd": "set-var", "id": 20, "op": "+=", "value": 1 } ] } ] },
+  { "id": 2, "name": "Подсказка", "x": 8, "y": 4, "pages": [
+      { "trigger": "parallel", "priority": "below", "commands": [
+          { "cmd": "wait", "frames": 4 },
+          { "cmd": "text", "text": "Подсказка" },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] },
+  { "id": 3, "name": "Житель", "x": 4, "y": 2, "pages": [ {
+      "graphic": { "sheet": "villager", "direction": "left" }, "trigger": "action",
+      "commands": [ { "cmd": "set-var", "id": 21, "op": "+=", "value": 1 } ] } ] }
+])";
+
 } // namespace
 
 TEST_CASE("Маршрут страницы без повтора не начинается заново после маршрута из команды и после загрузки (M7a)") {
@@ -266,4 +283,55 @@ TEST_CASE("Маршрут страницы без повтора, не прой�
     lab.run(50);
     CHECK(lab.eventCell(1).y == 1);
     CHECK(lab.eventCell(1).x > saved.x);
+}
+
+TEST_CASE("Касание под героем срабатывает, когда шаг кончился при открытом сообщении параллельного события (M7a)") {
+    Lab lab("rccfrg-map-scene-touch", kTouchEvents);
+    MapScene& scene = lab.open(2, 2);
+    // Шаг на дверь: подсказка открывается посреди шага и остаётся открытой.
+    lab.key(SDL_SCANCODE_RIGHT, true);
+    lab.run(1);
+    lab.key(SDL_SCANCODE_RIGHT, false);
+    for (int i = 0; i < 30 && lab.messages.shown == 0; ++i) {
+        lab.run(1);
+    }
+    REQUIRE(lab.messages.shown == 1);
+    REQUIRE(scene.world().isMoving(scene.player()));
+    lab.run(30);
+    REQUIRE(scene.messages().isOpen());
+    CHECK(lab.heroCell() == Cell{3, 2});
+    CHECK(lab.state.variable(20) == 1); // дверь сработала, не дожидаясь подсказки
+
+    // Ввод сообщение по-прежнему забирает: «действие» не начинает разговор с жителем перед героем,
+    // стрелка не ведёт и не поворачивает героя.
+    lab.key(SDL_SCANCODE_RETURN, true);
+    lab.run(1);
+    lab.key(SDL_SCANCODE_RETURN, false);
+    lab.run(5);
+    CHECK(lab.state.variable(21) == 0);
+    lab.key(SDL_SCANCODE_DOWN, true);
+    lab.run(30);
+    lab.key(SDL_SCANCODE_DOWN, false);
+    lab.run(1);
+    CHECK(lab.heroCell() == Cell{3, 2});
+    CHECK(scene.world().registry().get<scene::GridPosition>(scene.player()).direction == Direction::Right);
+    CHECK(lab.state.variable(20) == 1);
+
+    // Подсказка закрыта — ввод снова у героя: разговор с жителем, шаг вниз; дверь, с которой герой сошёл,
+    // ещё раз не срабатывает.
+    lab.messages.answer = true;
+    lab.run(5);
+    CHECK_FALSE(scene.messages().busy());
+    CHECK(scene.eventPage(2) == 1);
+    lab.key(SDL_SCANCODE_RETURN, true);
+    lab.run(1);
+    lab.key(SDL_SCANCODE_RETURN, false);
+    lab.run(5);
+    CHECK(lab.state.variable(21) == 1);
+    lab.key(SDL_SCANCODE_DOWN, true);
+    lab.run(1);
+    lab.key(SDL_SCANCODE_DOWN, false);
+    lab.run(30);
+    CHECK(lab.heroCell() == Cell{3, 3});
+    CHECK(lab.state.variable(20) == 1);
 }
