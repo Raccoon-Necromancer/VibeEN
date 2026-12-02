@@ -72,8 +72,9 @@ public:
     void restart(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins);
     // Загрузить модуль плагина из строки. moduleName — имя для сообщений и относительных импортов.
     // manifest — описание плагина (уровень API, разрешения, параметры); nullptr — без манифеста: всё
-    // API текущего уровня, всё разрешено (тесты, инструменты). paramsJson — значения параметров.
-    // false — ошибка (в логе).
+    // API текущего уровня, всё разрешено (тесты, инструменты). С манифестом moduleName — путь к "main"
+    // манифеста в папке плагина ("…/plugins/<id>/main.js", иначе модуль не загружается): модули плагина
+    // импортируют файлы только из этой папки. paramsJson — значения параметров. false — ошибка (в логе).
     bool loadModule(const std::string& pluginId, const std::string& moduleName, const std::string& source,
                     const data::PluginDef* manifest = nullptr, const std::string& paramsJson = "{}");
 

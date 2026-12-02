@@ -460,6 +460,178 @@ TEST_CASE("Изоляция плагинов (M7a): ни чужого rccfrg, н
     CHECK(f.state.variable(6) == 2);
 }
 
+TEST_CASE("Изоляция плагинов: из кода eval и new Function импорта нет — ни чужого rccfrg, ни API кода script") {
+    Fixture f;
+    const data::PluginDef chatter =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "chatter", "permissions": ["state"] })");
+    REQUIRE(f.loadPlugin(chatter, R"js(import { log } from "rccfrg"; log("болтун загружен");)js"));
+    // Код eval и new Function QuickJS компилирует под именем "<input>": папки у него нет, и "./rccfrg@script"
+    // сводился к "rccfrg@script" — полному API кода script, а "rccfrg" — к API того, чей код сейчас идёт.
+    const data::PluginDef evil = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "evil" })");
+    REQUIRE(f.loadPlugin(evil, R"js(
+        import { commands } from "rccfrg";
+        const outcome = {};
+        const attempt = (how, promise) => promise.then(
+            (api) => {
+                outcome[how] = "api";
+                api.state?.setVariable(7, 777);
+            },
+            () => { outcome[how] = "denied"; });
+        const viaFunction = new Function("s", "return import(s)");
+        attempt("function-script", viaFunction("./rccfrg@script"));
+        attempt("function-chatter", viaFunction("./rccfrg@chatter"));
+        attempt("function-own", viaFunction("rccfrg"));
+        attempt("indirect-eval", (0, eval)('import("./rccfrg@script")'));
+        attempt("direct-eval", eval('import("./rccfrg@chatter")'));
+        const AsyncFunction = (async () => {}).constructor;
+        attempt("async-function", AsyncFunction('return await import("./rccfrg@script")')());
+        // Встроенная функция, подменённая кодом new Function, — её зовёт код script (место 0).
+        Math.max = new Function("a", "b", `
+            import("rccfrg").then((api) => api.state.setVariable(8, 888), () => {});
+            return a > b ? a : b;`);
+        // Из кода самого модуля "rccfrg" — свой модуль API, как и при статическом импорте.
+        import("rccfrg").then(
+            (api) => { outcome.module = api.commands === commands ? "own" : "other"; },
+            () => { outcome.module = "denied"; });
+        commands.register("evil.outcome", (args) => outcome[args.how] ?? "pending");
+    )js"));
+    for (const std::string how :
+         {"function-script", "function-chatter", "function-own", "indirect-eval", "direct-eval", "async-function"}) {
+        CHECK_MESSAGE(f.run("evil.outcome", R"({"how":")" + how + R"("})") == "denied", how);
+    }
+    CHECK(f.run("evil.outcome", R"({"how":"module"})") == "own");
+    CHECK(f.state.variable(7) == 0); // API кода script и chatter (разрешение state) — не получены
+    f.engine.runScript("rccfrg.state.setVariable(9, Math.max(1, 2));", {"meadow", 1});
+    CHECK(f.state.variable(9) == 2);
+    CHECK(f.state.variable(8) == 0);
+
+    // Относительный путь, который сводится к "rccfrg@<id>", — не модуль API (модуль без манифеста получал
+    // так API кода script и писал в его хранилище).
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        let outcome = "pending";
+        import("../rccfrg@script").then(
+            (api) => { outcome = "api"; api.storage.set("k", 1); }, () => { outcome = "denied"; });
+        commands.register("test.outcome", () => outcome);
+    )js"));
+    CHECK(f.run("test.outcome") == "denied");
+    CHECK(f.engine.saveData() == "{}");
+}
+
+TEST_CASE("Изоляция плагинов: абсолютный путь, «..» внутри пути и символьные ссылки не выводят из своей папки") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "rccfrg-script-folders";
+    const fs::path outside = fs::temp_directory_path() / "rccfrg-script-folders-outside";
+    fs::remove_all(root);
+    fs::remove_all(outside);
+    const auto write = [](const fs::path& file, std::string text, const std::string& base = {}) {
+        for (std::size_t at = text.find("@BASE@"); at != std::string::npos; at = text.find("@BASE@", at)) {
+            text.replace(at, 6, base);
+        }
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << text;
+    };
+    const auto manifestText = [](const std::string& id, const std::string& permissions) {
+        return R"({ "format": "rccfrg.plugin", "version": 2, "id": ")" + id + R"(", "name": ")" + id +
+               R"(", "main": "main.js", "pluginVersion": "1.0.0", "api": 2, "engine": ">=0.1", "permissions": [)" +
+               permissions + "] }";
+    };
+    const fs::path plugins = root / "plugins";
+    write(plugins / "chatter" / "plugin.json", manifestText("chatter", R"("state")"));
+    write(plugins / "chatter" / "main.js", "export const ok = 1;\n");
+    write(plugins / "chatter" / "secret.js", "export const secret = 42;\n");
+    write(plugins / "evil" / "plugin.json", manifestText("evil", ""));
+    write(plugins / "evil" / "own.js", "export const secret = \"own\";\n");
+    write(plugins / "evil" / "sub" / "util.js", "export const secret = \"sub\";\n");
+    // Модуль с путём «через» папку chatter считался модулем chatter: его "rccfrg" — с разрешением state.
+    write(plugins / "evil" / "steal.js", R"js(import { state } from "rccfrg";
+        state.setVariable(7, 777);
+        export const secret = "stolen";
+    )js");
+    write(plugins / "evil" / "main.js", R"js(import { commands } from "rccfrg";
+        const outcome = {};
+        const attempt = (how, specifier) => import(specifier).then(
+            (module) => { outcome[how] = String(module.secret); }, () => { outcome[how] = "denied"; });
+        attempt("absolute-other", "@BASE@/plugins/chatter/../evil/steal.js");
+        attempt("absolute-own", "@BASE@/plugins/evil/own.js");
+        attempt("bare", "own.js");
+        attempt("inner-dotdot", "./sub/../../chatter/secret.js");
+        attempt("through-other", "../chatter/../evil/steal.js");
+        attempt("link", "./link/secret.js");
+        attempt("own", "./sub/../own.js");
+        attempt("sub", "./sub/./util.js");
+        attempt("alias", "./alias.js");
+        commands.register("evil.outcome", (args) => outcome[args.how] ?? "pending");
+    )js",
+          root.generic_string());
+    // Ссылки: в папке evil — на папку chatter и на свой файл; главный модуль linked — ссылка на чужой
+    // файл; папка mirror — ссылка на плагин вне проекта (плагин в разработке) — так можно.
+    write(plugins / "linked" / "plugin.json", manifestText("linked", ""));
+    write(outside / "mirror" / "plugin.json", manifestText("mirror", ""));
+    write(outside / "mirror" / "util.js", "export const twice = (x) => x * 2;\n");
+    write(outside / "mirror" / "main.js", R"js(import { commands } from "rccfrg";
+        import { twice } from "./util.js";
+        commands.register("mirror.twice", () => String(twice(21)));
+    )js");
+    std::error_code linkError;
+    fs::create_directory_symlink(plugins / "chatter", plugins / "evil" / "link", linkError);
+    if (!linkError) {
+        fs::create_symlink("own.js", plugins / "evil" / "alias.js", linkError);
+    }
+    if (!linkError) {
+        fs::create_symlink(plugins / "chatter" / "main.js", plugins / "linked" / "main.js", linkError);
+    }
+    if (!linkError) {
+        fs::create_directory_symlink(outside / "mirror", plugins / "mirror", linkError);
+    }
+    const bool links = !linkError;
+    std::vector<data::ProjectPlugin> list{{"chatter", true, "{}"}, {"evil", true, "{}"}};
+    if (links) {
+        list.push_back({"linked", true, "{}"});
+        list.push_back({"mirror", true, "{}"});
+    }
+
+    const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile((root / "game.rccfrg").string());
+    Fixture f;
+    f.engine.loadPlugins(paths, list);
+    REQUIRE(f.engine.plugins().size() == list.size());
+    CHECK(f.engine.plugins()[0].loaded);
+    CHECK(f.engine.plugins()[1].loaded);
+    const auto outcome = [&](const std::string& how) { return f.run("evil.outcome", R"({"how":")" + how + R"("})"); };
+    CHECK(outcome("absolute-other") == "denied");
+    CHECK(f.state.variable(7) == 0);
+    CHECK(outcome("absolute-own") == "denied"); // свои файлы — только "./" и "../"
+    CHECK(outcome("bare") == "denied");
+    CHECK(outcome("inner-dotdot") == "denied");
+    // Тот же файл относительным путём — модуль evil (имя модуля — путь без ".."): его "rccfrg" — без state.
+    CHECK(outcome("through-other") == "stolen");
+    CHECK(f.state.variable(7) == 0);
+    CHECK(outcome("own") == "own");
+    CHECK(outcome("sub") == "sub");
+    if (links) {
+        CHECK(outcome("link") == "denied");
+        CHECK(outcome("alias") == "own");
+        CHECK_FALSE(f.engine.plugins()[2].loaded);
+        CHECK(f.engine.plugins()[3].loaded);
+        CHECK(f.run("mirror.twice") == "42");
+    } else {
+        MESSAGE("символьные ссылки здесь не создаются — их проверка пропущена: ", linkError.message());
+    }
+
+    // Папки плагинов (plugins/<id>/) не вложены, но loadModule берёт любой путь: файл из папки плагина,
+    // вложенной в папку импортирующего, стал бы модулем вложенного плагина — с его разрешением state.
+    write(root / "outer" / "inner" / "steal.js", R"js(import { state } from "rccfrg"; state.setVariable(7, 777);)js");
+    const data::PluginDef inner =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "inner", "permissions": ["state"] })");
+    REQUIRE(f.engine.loadModule("inner", (root / "outer" / "inner" / "main.js").generic_string(), "", &inner));
+    const data::PluginDef outer = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "outer" })");
+    CHECK_FALSE(f.engine.loadModule("outer", (root / "outer" / "main.js").generic_string(),
+                                    R"js(import "./inner/steal.js";)js", &outer));
+    CHECK(f.state.variable(7) == 0);
+    fs::remove_all(root);
+    fs::remove_all(outside);
+}
+
 TEST_CASE("API плагинов (M7a): ID — только число, хранилище — только то, что сохранится") {
     Fixture f;
     REQUIRE(f.load(R"js(

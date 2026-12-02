@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <map>
 
@@ -46,7 +47,9 @@ struct Slot {
     int level = data::kPluginApiLevel;
     std::string paramsJson = "{}";
     JSValue api = JS_UNDEFINED; // объект модуля "rccfrg" этого плагина
-    std::string root; // папка модулей плагина ("…/plugins/<id>/"): свои файлы импортируются только оттуда
+    // Папка плагина ("…/plugins/<id>/", путь без "." и ".."): его модули импортируют файлы только оттуда.
+    // Пусто — модуль без манифеста (тесты): файлы без ограничения папкой.
+    std::string root;
 
     // Без манифеста (код "script", модуль из строки) — всё разрешено.
     [[nodiscard]] bool allows(std::string_view permission) const {
@@ -83,6 +86,37 @@ bool validUtf8(std::string_view text) {
     return true;
 }
 
+// Путь без "." и "папка/.." ("a/./b/../c.js" → "a/c.js"; ".." в начале остаются), разделитель — "/"
+// (на Windows и "\"). Так у файла одно имя модуля, и папка плагина проверяется по началу пути.
+std::string normalPath(std::string_view path) {
+    return core::utf8Path(core::fsPath(path).lexically_normal());
+}
+
+// Файл в папке folder (по тексту пути это уже проверено) — и на диске: символьная ссылка в папке плагина
+// на чужую папку и правила путей Windows (".. " там — "..") не выводят из неё. Саму папку плагина можно
+// подключить ссылкой (плагин в разработке). Файла на диске нет (ресурсы APK, архив игры) — нет ни ссылок,
+// ни правил Windows: хватает проверки по тексту пути.
+bool insideOnDisk(const std::string& file, const std::string& folder) {
+    std::error_code ec;
+    const std::filesystem::path path = core::fsPath(file);
+    if (!std::filesystem::exists(path, ec)) {
+        return true;
+    }
+    const std::filesystem::path realFile = std::filesystem::canonical(path, ec);
+    if (ec) {
+        return false;
+    }
+    const std::filesystem::path realFolder = std::filesystem::canonical(core::fsPath(folder), ec);
+    if (ec) {
+        return false;
+    }
+    std::string prefix = core::utf8Path(realFolder);
+    if (!prefix.ends_with('/')) {
+        prefix += '/';
+    }
+    return core::utf8Path(realFile).starts_with(prefix);
+}
+
 } // namespace
 
 struct ScriptEngine::Impl {
@@ -103,6 +137,7 @@ struct ScriptEngine::Impl {
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
     bool loadingModule = false; // идёт evalModule: отклонение загрузки пишет он сам
     int callerSlot = 0; // чья функция API вызвана (для регистрации, storage, log)
+    std::map<std::string, int, std::less<>> looseModules; // модули плагинов без манифеста (папки нет) → место
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
     Clock::time_point deadline = Clock::time_point::max();
@@ -141,18 +176,38 @@ struct ScriptEngine::Impl {
                                                                           : kScript;
     }
 
-    // Плагин, которому принадлежит модуль (по папке); -1 — ничей.
+    // Плагин, которому принадлежит модуль: по папке плагина (имя модуля — путь без "." и "..": так его
+    // строят loadModule и normalizeModule), модуль без манифеста — по looseModules. -1 — не модуль плагина:
+    // код eval и new Function (QuickJS компилирует его под именем "<input>"), код команды script.
     [[nodiscard]] int slotOfModule(std::string_view moduleName) const {
         int best = -1;
         std::size_t bestLength = 0;
         for (std::size_t i = 1; i < slots.size(); ++i) {
             const std::string& root = slots[i].root;
-            if (!root.empty() && root.size() > bestLength && moduleName.starts_with(root)) {
+            if (!root.empty() && root.size() > bestLength && moduleName.size() > root.size() &&
+                moduleName.starts_with(root)) {
                 best = static_cast<int>(i);
                 bestLength = root.size();
             }
         }
+        if (best < 0) {
+            if (const auto it = looseModules.find(moduleName); it != looseModules.end()) {
+                best = it->second;
+            }
+        }
         return best;
+    }
+
+    // Файл (путь без "." и ".."), который могут импортировать модули плагина slot: путь с "/" (не имя модуля
+    // API "rccfrg@<id>") в папке плагина, и модуль этого файла — его же (не плагина, чья папка вложена в
+    // его папку); у плагина без манифеста папки нет — откуда угодно.
+    [[nodiscard]] bool mayImport(int slot, const std::string& file) const {
+        if (file.find('/') == std::string::npos || file.starts_with(kApiModulePrefix) ||
+            file.starts_with(kDeniedModulePrefix)) {
+            return false;
+        }
+        const std::string& root = slots[static_cast<std::size_t>(slot)].root;
+        return root.empty() || (file.starts_with(root) && slotOfModule(file) == slot);
     }
 
     [[nodiscard]] int slotOf(std::string_view id) const {
@@ -864,43 +919,32 @@ struct ScriptEngine::Impl {
         return 0;
     }
 
-    // Имя модуля: "rccfrg" — модуль API плагина, которому принадлежит импортирующий модуль
-    // ("rccfrg@<id>"); относительные пути ("./util.js") — от папки импортирующего модуля и не выше
-    // папки его плагина. "rccfrg@<id>" напрямую и чужие папки недоступны (изоляция плагинов,
-    // 04-gameplay-scripting.md): иначе плагин брал бы API с чужими разрешениями и хранилищем.
+    // Имя модуля. Модуль плагина импортирует только свой модуль API ("rccfrg" → "rccfrg@<id>") и файлы
+    // своей папки: "./util.js", "../lib/x.js" — от папки импортирующего модуля, путь без "." и ".." и не
+    // выше папки плагина. Остальное — "#denied:<имя>" (изоляция плагинов, 04-gameplay-scripting.md: иначе
+    // плагин брал бы API с чужими разрешениями и хранилищем или модули чужой папки): "rccfrg@<id>",
+    // абсолютные пути и пути не от "./" и "../", а также любой импорт из кода, который не модуль плагина, —
+    // eval и new Function, код команды script. Чей такой код, не узнать: currentSlot — чей обработчик идёт,
+    // а не кто написал функцию (подменённую плагином встроенную функцию зовёт и код script); у кода script
+    // rccfrg — параметр.
     static char* normalizeModule(JSContext* ctx, const char* base, const char* name, void*) {
         Impl& self = from(ctx);
+        const std::string_view specifier = name;
         const int owner = self.slotOfModule(base);
-        std::string result;
-        if (std::strcmp(name, "rccfrg") == 0) {
-            const int slot = owner >= 0 ? owner : self.currentSlot >= 0 ? self.currentSlot : 0;
-            result = std::string(kApiModulePrefix) + self.slotName(slot);
-        } else if (std::string_view(name).starts_with(kApiModulePrefix)) {
-            result = std::string(kDeniedModulePrefix) + name;
-        } else if (name[0] != '.') {
-            result = name;
-        } else {
-            std::string dir = base;
-            const std::size_t slash = dir.find_last_of('/');
-            dir = slash == std::string::npos ? std::string() : dir.substr(0, slash + 1);
-            std::string_view rest = name;
-            while (true) {
-                if (rest.starts_with("./")) {
-                    rest.remove_prefix(2);
-                } else if (rest.starts_with("../")) {
-                    rest.remove_prefix(3);
-                    if (!dir.empty()) {
-                        dir.pop_back();
-                        const std::size_t up = dir.find_last_of('/');
-                        dir = up == std::string::npos ? std::string() : dir.substr(0, up + 1);
-                    }
-                } else {
-                    break;
+        std::string result = std::string(kDeniedModulePrefix) + name;
+        if (owner >= 0 && specifier == "rccfrg") {
+            result = std::string(kApiModulePrefix) + self.slotName(owner);
+        } else if (owner >= 0 && (specifier.starts_with("./") || specifier.starts_with("../")) &&
+                   validUtf8(specifier)) {
+            const std::string_view from = base;
+            const std::size_t slash = from.find_last_of('/');
+            std::string file = slash == std::string_view::npos ? std::string() : std::string(from.substr(0, slash + 1));
+            file = normalPath(file + name);
+            if (self.mayImport(owner, file)) {
+                if (self.slots[static_cast<std::size_t>(owner)].root.empty()) {
+                    self.looseModules.try_emplace(file, owner);
                 }
-            }
-            result = dir + std::string(rest);
-            if (owner >= 0 && !result.starts_with(self.slots[static_cast<std::size_t>(owner)].root)) {
-                result = std::string(kDeniedModulePrefix) + name;
+                result = std::move(file);
             }
         }
         auto* copy = static_cast<char*>(js_malloc(ctx, result.size() + 1));
@@ -916,7 +960,8 @@ struct ScriptEngine::Impl {
         const std::string_view moduleName = name;
         if (moduleName.starts_with(kDeniedModulePrefix)) {
             JS_ThrowReferenceError(ctx,
-                                   "модуль \"%s\" недоступен: плагин импортирует свой \"rccfrg\" и файлы своей папки",
+                                   "модуль \"%s\" недоступен: модуль плагина импортирует свой \"rccfrg\" и файлы "
+                                   "своей папки (\"./…\", \"../…\"), код eval и new Function — ничего",
                                    name + kDeniedModulePrefix.size());
             return nullptr;
         }
@@ -939,6 +984,14 @@ struct ScriptEngine::Impl {
         const std::string path = name;
         if (path.find('/') == std::string::npos || !core::fileExists(path)) {
             JS_ThrowReferenceError(ctx, "модуль \"%s\" не найден (есть \"rccfrg\" и файлы плагина)", name);
+            return nullptr;
+        }
+        // По тексту путь в папке плагина (normalizeModule) — и на диске тоже: символьная ссылка в папке.
+        const int owner = self.slotOfModule(moduleName);
+        const std::string* root = owner >= 0 ? &self.slots[static_cast<std::size_t>(owner)].root : nullptr;
+        if (root == nullptr || (!root->empty() && !insideOnDisk(path, *root))) {
+            JS_ThrowReferenceError(ctx, "модуль \"%s\" недоступен: на диске он вне папки плагина (символьная ссылка)",
+                                   name);
             return nullptr;
         }
         const auto bytes = core::readFile(path);
@@ -1068,17 +1121,28 @@ bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& mo
     if (m_impl->context == nullptr) {
         return false;
     }
+    // Имя модуля — путь без "." и "..", как у файлов, которые он импортирует (normalizeModule). Папка
+    // плагина — этот путь без "main" манифеста ("…/plugins/<id>/" для "src/main.js"). Модуль без манифеста
+    // (из строки, тесты) — без ограничения папкой.
+    const std::string name = normalPath(moduleName);
+    std::string root;
+    if (manifest != nullptr) {
+        const std::string main = normalPath(manifest->main);
+        if (name.size() <= main.size() || !name.ends_with(main) || name[name.size() - main.size() - 1] != '/') {
+            RCCFRG_LOG_ERROR("plugin", "[%s] модуль %s — не \"main\" манифеста (%s) в папке плагина", pluginId.c_str(),
+                             moduleName.c_str(), manifest->main.c_str());
+            return false;
+        }
+        root = name.substr(0, name.size() - main.size());
+    }
     std::shared_ptr<const data::PluginDef> def =
         manifest != nullptr ? std::make_shared<const data::PluginDef>(*manifest) : nullptr;
     const int slot = m_impl->addSlot(pluginId, std::move(def), paramsJson);
-    // Папка плагина — путь главного модуля без "main" манифеста ("…/plugins/<id>/" для "src/main.js").
-    // Модуль без манифеста (из строки, тесты) — без ограничения папкой.
-    std::string root;
-    if (manifest != nullptr && moduleName.ends_with(manifest->main) && moduleName.size() > manifest->main.size()) {
-        root = moduleName.substr(0, moduleName.size() - manifest->main.size());
+    if (root.empty()) {
+        m_impl->looseModules[name] = slot;
     }
     m_impl->slots[static_cast<std::size_t>(slot)].root = std::move(root);
-    return m_impl->evalModule(slot, moduleName, source);
+    return m_impl->evalModule(slot, name, source);
 }
 
 void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins) {
@@ -1144,9 +1208,11 @@ void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vecto
             }
         }
         if (info.error.empty()) {
-            const std::string mainPath = paths.pluginDir(entry.id) + def->main;
-            const auto source = core::readFile(mainPath);
-            if (!source) {
+            const std::string folder = paths.pluginDir(entry.id);
+            const std::string mainPath = folder + def->main;
+            if (!insideOnDisk(mainPath, folder)) {
+                info.error = mainPath + ": на диске файл вне папки плагина (символьная ссылка)";
+            } else if (const auto source = core::readFile(mainPath); !source) {
                 info.error = mainPath + ": не удалось прочитать файл";
             } else if (!loadModule(entry.id, mainPath, std::string(source->begin(), source->end()), def,
                                    entry.paramsJson)) {
