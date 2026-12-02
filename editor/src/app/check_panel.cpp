@@ -6,7 +6,6 @@
 #include "editor_app.hpp"
 #include "terms.hpp"
 
-#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
@@ -316,11 +315,10 @@ void EditorApp::openJsonFile(const std::string& file) {
     if (const JsonDocument* document = m_project->document(file)) {
         m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(file));
         m_jsonFile.parsedOnOpen = true;
-        m_jsonFile.revision = m_project->revision(file);
-    } else if (const std::optional<std::vector<std::uint8_t>> bytes =
-                   core::readFile(m_project->paths().resolve(file))) {
-        m_jsonFile.text.assign(bytes->begin(), bytes->end());
+    } else if (std::optional<std::string> bytes = m_project->brokenBytes(file)) {
+        m_jsonFile.text = std::move(*bytes);
     }
+    m_jsonFile.revision = m_project->revision(file);
     m_jsonFile.focus = true;
 }
 
@@ -348,10 +346,15 @@ void EditorApp::drawJsonFileWindow() {
     }
     // Документ правили не здесь (отмена, окно сборки, панель «Плагины»): текст окна устарел. Без правок в
     // окне — перечитать; с правками — «Применить» вернуло бы чужие изменения назад, поэтому выключено.
-    const bool stale = m_jsonFile.parsedOnOpen && m_project->revision(m_jsonFile.path) != m_jsonFile.revision;
+    const bool stale = m_project->revision(m_jsonFile.path) != m_jsonFile.revision;
     if (stale && !m_jsonFile.dirty) {
         if (const JsonDocument* document = m_project->document(m_jsonFile.path)) {
             m_jsonFile.text = data::writeJson(*document, data::jsonStyleForPath(m_jsonFile.path));
+            m_jsonFile.parsedOnOpen = true;
+        } else if (std::optional<std::string> bytes = m_project->brokenBytes(m_jsonFile.path)) {
+            // Отмена вернула файлу байты, которые не разбираются как JSON.
+            m_jsonFile.text = std::move(*bytes);
+            m_jsonFile.parsedOnOpen = false;
         }
         m_jsonFile.revision = m_project->revision(m_jsonFile.path);
     } else if (stale) {
@@ -375,8 +378,11 @@ void EditorApp::drawJsonFileWindow() {
             editDocument(m_jsonFile.path, trf("history.editFile", m_jsonFile.path),
                          [&](JsonDocument& document) { document = *parsed; });
         } else {
-            // Файл не разбирался как JSON: истории нет (отмена удалила бы файл при сохранении).
+            // Файл не разбирался как JSON: «до» шага — его байты, отмена вернёт их (раньше шага не было —
+            // отмена с «файла нет» удалила бы файл при сохранении).
+            Transaction replace(*m_project, trf("history.editFile", m_jsonFile.path), {m_jsonFile.path});
             m_project->setDocument(m_jsonFile.path, std::move(parsed));
+            replace.commit(m_history);
             m_jsonFile.parsedOnOpen = true;
         }
         m_jsonFile.dirty = false;

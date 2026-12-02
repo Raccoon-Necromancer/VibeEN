@@ -12,10 +12,27 @@ namespace {
 
 const std::string kEmpty;
 
+FileState stateOf(EditorProject& project, const std::string& path) {
+    return {path, project.snapshot(path), project.brokenBytes(path)};
+}
+
+bool sameState(const FileState& a, const FileState& b) {
+    return a.content == b.content && a.bytes == b.bytes;
+}
+
+// Файл, который не разбирался как JSON, получает свои байты, а не «файла нет».
+void restore(EditorProject& project, const FileState& state) {
+    if (state.bytes) {
+        project.restoreBytes(state.path, *state.bytes);
+    } else {
+        project.setDocument(state.path, state.content);
+    }
+}
+
 void apply(EditorProject& project, const std::vector<FileState>& states, std::vector<std::string>& touched) {
     touched.clear();
     for (const FileState& state : states) {
-        project.setDocument(state.path, state.content);
+        restore(project, state);
         touched.push_back(state.path);
     }
 }
@@ -181,7 +198,7 @@ void Transaction::touch(const std::string& path) {
         std::any_of(m_step.before.begin(), m_step.before.end(), [&](const FileState& s) { return s.path == path; })) {
         return;
     }
-    m_step.before.push_back({path, m_project->snapshot(path)});
+    m_step.before.push_back(stateOf(*m_project, path));
 }
 
 bool Transaction::commit(History& history) {
@@ -189,11 +206,19 @@ bool Transaction::commit(History& history) {
         return false;
     }
     bool changed = !m_step.moves.empty();
-    for (const FileState& before : m_step.before) {
-        FileState after{before.path, m_project->snapshot(before.path)};
-        changed = changed || after.content != before.content;
+    std::vector<FileState> before;
+    for (FileState& state : m_step.before) {
+        FileState after = stateOf(*m_project, state.path);
+        if (state.bytes && sameState(state, after)) {
+            // Файл с ошибкой JSON, который шаг не изменил, в шаг не входит: отмена не вернула бы его
+            // старые байты поверх исправленных вне редактора.
+            continue;
+        }
+        changed = changed || !sameState(state, after);
+        before.push_back(std::move(state));
         m_step.after.push_back(std::move(after));
     }
+    m_step.before = std::move(before);
     if (changed) {
         history.push(std::move(m_step));
     }
@@ -222,8 +247,8 @@ void Transaction::cancel() {
             }
         }
         for (const FileState& before : m_step.before) {
-            if (m_project->snapshot(before.path) != before.content) {
-                m_project->setDocument(before.path, before.content);
+            if (!sameState(stateOf(*m_project, before.path), before)) {
+                restore(*m_project, before);
             }
         }
     }

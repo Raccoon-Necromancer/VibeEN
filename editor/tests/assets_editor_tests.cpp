@@ -367,6 +367,14 @@ TEST_CASE("История (M7a): корзина и отмена — «файла
     CHECK(document->at("format") == "old");
     const std::vector<std::string> files = project->jsonFiles();
     CHECK(std::find(files.begin(), files.end(), path) != files.end());
+
+    // Место занято несохранённым документом (файла на диске ещё нет) — перенос его не затирает.
+    const std::string created = "assets/system/created.json";
+    project->setDocument(created, JsonDocument::parse(R"({ "format": "created" })"));
+    CHECK_FALSE(moveProjectFile(*project, {path, created, false}, error));
+    CHECK(std::filesystem::exists(dir / path));
+    REQUIRE(project->document(created) != nullptr);
+    CHECK(project->document(created)->at("format") == "created");
     std::filesystem::remove_all(dir);
 }
 

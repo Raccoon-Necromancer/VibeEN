@@ -16,6 +16,9 @@ namespace rccfrg::editor {
 struct FileState {
     std::string path;
     std::optional<JsonDocument> content; // nullopt — файла нет
+    // Файл не разбирается как JSON (EditorProject::broken): его байты, content — nullopt. Отмена и повтор
+    // возвращают их (раньше такой файл в шаге был «файла нет», и отмена удаляла его при сохранении).
+    std::optional<std::string> bytes;
 };
 
 // Файловая операция шага (решение 2 плана M6e): файл ресурса (не документ JSON) перенесён с from на to

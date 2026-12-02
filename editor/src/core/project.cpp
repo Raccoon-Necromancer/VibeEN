@@ -103,13 +103,55 @@ const JsonDocument* EditorProject::document(std::string_view path, std::string* 
         return nullptr;
     }
     if (!file->document && error != nullptr) {
-        *error = std::string(path) + ": файла нет";
+        if (file->bytes) {
+            std::string parseError;
+            (void)data::parseJsonDocument(bytesOf(*file->bytes), parseError);
+            *error = paths().resolve(path) + ": " + parseError;
+        } else {
+            *error = std::string(path) + ": файла нет";
+        }
     }
     return file->document ? &*file->document : nullptr;
 }
 
 bool EditorProject::broken(std::string_view path) {
-    return load(path, nullptr) == nullptr && core::fileExists(paths().resolve(path));
+    const File* file = load(path, nullptr);
+    return file == nullptr ? core::fileExists(paths().resolve(path)) : file->bytes.has_value();
+}
+
+std::optional<std::string> EditorProject::brokenBytes(std::string_view path) {
+    if (const File* file = load(path, nullptr)) {
+        return file->bytes;
+    }
+    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(paths().resolve(path));
+    if (!bytes) {
+        return std::nullopt;
+    }
+    return std::string(bytes->begin(), bytes->end());
+}
+
+void EditorProject::restoreBytes(std::string_view path, std::string bytes) {
+    const std::string fullPath = paths().resolve(path);
+    const bool onDisk = core::fileExists(fullPath);
+    const std::optional<std::vector<std::uint8_t>> current = onDisk ? core::readFile(fullPath) : std::nullopt;
+    const auto it = m_files.find(path);
+    if (current && std::string(current->begin(), current->end()) == bytes) {
+        // На диске — эти же байты: файл читается с диска, как любой файл с ошибкой JSON.
+        if (it != m_files.end()) {
+            m_files.erase(it);
+            ++m_nextRevision;
+            ++m_editCount;
+        }
+        return;
+    }
+    File& file = it != m_files.end() ? it->second : m_files.emplace(std::string(path), File{}).first->second;
+    file.style = data::jsonStyleForPath(path);
+    file.document.reset();
+    file.bytes = std::move(bytes);
+    file.onDisk = onDisk;
+    file.dirty = true;
+    file.revision = m_nextRevision++;
+    ++m_editCount;
 }
 
 JsonDocument* EditorProject::edit(std::string_view path) {
@@ -133,6 +175,7 @@ void EditorProject::setDocument(std::string_view path, std::optional<JsonDocumen
         file = &m_files.insert_or_assign(std::string(path), std::move(replacement)).first->second;
     }
     file->document = std::move(document);
+    file->bytes.reset();
     file->dirty = true;
     file->revision = m_nextRevision++;
     ++m_editCount;
@@ -154,6 +197,9 @@ std::uint64_t EditorProject::revision(std::string_view path) const {
 gameplay::ProjectFiles EditorProject::files() {
     return [this](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
         if (const auto it = m_files.find(path); it != m_files.end()) {
+            if (it->second.bytes) {
+                return std::vector<std::uint8_t>(it->second.bytes->begin(), it->second.bytes->end());
+            }
             if (!it->second.document) {
                 return std::nullopt;
             }
@@ -195,8 +241,9 @@ bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string
         }
         File& file = it->second;
         const std::string fullPath = this->paths().resolve(path);
-        if (file.document) {
-            const std::string text = data::writeJson(*file.document, file.style);
+        if (file.document || file.bytes) {
+            // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
+            const std::string text = file.document ? data::writeJson(*file.document, file.style) : *file.bytes;
             const std::string dir = parentDir(fullPath);
             if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(text))) {
                 error = fullPath + ": не удалось записать файл";
@@ -223,8 +270,9 @@ bool EditorProject::save(std::string& error) {
             continue;
         }
         const std::string fullPath = paths().resolve(path);
-        if (file.document) {
-            const std::string text = data::writeJson(*file.document, file.style);
+        if (file.document || file.bytes) {
+            // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
+            const std::string text = file.document ? data::writeJson(*file.document, file.style) : *file.bytes;
             const std::string dir = parentDir(fullPath);
             if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(text))) {
                 error = fullPath + ": не удалось записать файл";
@@ -267,7 +315,7 @@ std::vector<std::string> EditorProject::jsonFiles() {
     }
     // Файлы в памяти: созданные — добавить, удалённые — убрать.
     for (const auto& [path, file] : m_files) {
-        if (file.document) {
+        if (file.document || file.bytes) {
             files.insert(path);
         } else {
             files.erase(path);
@@ -294,7 +342,8 @@ bool EditorProject::moveFile(std::string_view from, std::string_view to, std::st
         return false;
     }
     const auto target = m_files.find(to);
-    if (core::fileExists(toPath) || (target != m_files.end() && target->second.dirty && target->second.document)) {
+    if (core::fileExists(toPath) ||
+        (target != m_files.end() && target->second.dirty && (target->second.document || target->second.bytes))) {
         error = std::string(to) + ": файл уже есть";
         return false;
     }

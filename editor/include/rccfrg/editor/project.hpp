@@ -56,14 +56,22 @@ public:
     // Документ файла path (от корня). Нет в памяти — читается с диска. nullptr — файла нет или
     // в нём ошибка JSON (текст — в error).
     [[nodiscard]] const JsonDocument* document(std::string_view path, std::string* error = nullptr);
-    // Файл есть на диске, но не читается или не разбирается как JSON: document() — nullptr, но это не
-    // «файла нет». Новый документ вместо него затёр бы файл при сохранении.
+    // Файл есть на диске, но не читается или не разбирается как JSON (или отмена вернула ему такие
+    // байты — restoreBytes): document() — nullptr, но это не «файла нет». Новый документ вместо него затёр
+    // бы файл при сохранении.
     [[nodiscard]] bool broken(std::string_view path);
+    // Байты файла, который не разбирается как JSON (broken()), — для истории правок: шаг хранит их, а не
+    // «файла нет». nullopt — файл не такой (или не читается).
+    [[nodiscard]] std::optional<std::string> brokenBytes(std::string_view path);
+    // Вернуть файлу байты, которые не разбираются как JSON (отмена шага): они заменяют документ в памяти и
+    // при сохранении пишутся как есть. На диске уже они — в памяти не остаётся ничего, файл читается с
+    // диска.
+    void restoreBytes(std::string_view path, std::string bytes);
     // Документ для правки: отмечается изменённым, номер правки растёт. nullptr — как у document().
     [[nodiscard]] JsonDocument* edit(std::string_view path);
     // Новый файл или замена содержимого; nullopt — удалить файл (при сохранении).
     void setDocument(std::string_view path, std::optional<JsonDocument> document);
-    // Копия содержимого для истории правок; nullopt — файла нет.
+    // Копия содержимого для истории правок; nullopt — файла нет (или он не JSON — brokenBytes()).
     [[nodiscard]] std::optional<JsonDocument> snapshot(std::string_view path);
     // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним).
     [[nodiscard]] std::uint64_t revision(std::string_view path) const;
@@ -95,7 +103,7 @@ public:
     // Перенести файл проекта на диске (пути от корня; папки создаются). Документ с несохранёнными
     // правками идёт за файлом, неизменённые забываются — следующее чтение с диска (раньше документ
     // оставался под старым путём, а под новым — запомненное «файла нет»). false — не вышло (текст в
-    // error): файла нет или место занято — файлом на диске или несохранённым документом.
+    // error): файла нет или место занято — файлом на диске или несохранённым содержимым.
     bool moveFile(std::string_view from, std::string_view to, std::string& error);
 
     // Дерево карт из data/maps/index.json (каким оно сейчас в редакторе).
@@ -119,7 +127,8 @@ public:
 
 private:
     struct File {
-        std::optional<JsonDocument> document; // nullopt — файла нет (удалён или не создан)
+        std::optional<JsonDocument> document; // nullopt — файла нет (удалён или не создан) или он не JSON
+        std::optional<std::string> bytes; // файл не разбирается как JSON: его байты (вернула отмена)
         data::JsonStyle style = data::JsonStyle::Expanded;
         bool onDisk = false; // файл есть на диске (на момент чтения или последнего сохранения)
         bool dirty = false;

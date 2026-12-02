@@ -3,6 +3,8 @@
 // ключей строк со ссылками — проект после правок проходит проверку.
 
 #include <rccfrg/editor/database_documents.hpp>
+#include <rccfrg/editor/event_documents.hpp>
+#include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
@@ -469,5 +471,125 @@ TEST_CASE("База данных (M7a): ID после 9999 — первый св
     CHECK_FALSE(setName(project, edit, NameKind::Variable, 3, "apples", error));
     CHECK(error.find("names.json") != std::string::npos);
     edit.cancel();
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("История (M7a): файл с ошибкой JSON — отмена возвращает его байты, а не удаляет файл") {
+    const std::filesystem::path dir = copyDemo("rccfrg-history-broken-m7a");
+    const std::string mapText = "{ \"format\": \"rccfrg.map\", ";
+    const std::string eventText = "{ \"id\": 2, ";
+    const std::string stringsText = "{ \"strings\": ";
+    const auto write = [&](const char* path, const std::string& text) {
+        std::ofstream file(dir / path, std::ios::binary | std::ios::trunc);
+        file << text;
+    };
+    write("data/maps/house.json", mapText);
+    write("data/common-events/2.json", eventText);
+    write("data/strings/ru.json", stringsText);
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE_MESSAGE(opened.ok(), opened.error);
+    EditorProject& project = **opened.value;
+    History history;
+    std::string error;
+
+    // Как EditorApp::deleteMap: запись дерева карт и файл карты — одним шагом.
+    const std::string mapPath = project.mapPath("house");
+    REQUIRE(mapPath == "data/maps/house.json");
+    REQUIRE(project.broken(mapPath));
+    const auto deleteMap = [&] {
+        Transaction remove(project, "Удалить карту", {std::string(kMapIndexPath), mapPath});
+        removeMapEntry(*project.edit(kMapIndexPath), "house");
+        project.setDocument(mapPath, std::nullopt);
+        return remove.commit(history);
+    };
+    // Удалить, отменить, сохранить: файл на месте с теми же байтами (раньше «до» шага было «файла нет»,
+    // и сохранение после отмены удаляло файл, а дерево карт ссылалось на него).
+    REQUIRE(deleteMap());
+    history.undo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / mapPath) == mapText);
+    CHECK(project.mapPath("house") == mapPath);
+    // Удалить и сохранить — файла нет; отмена и сохранение возвращают его, повтор удаляет снова.
+    REQUIRE(deleteMap());
+    REQUIRE(project.save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / mapPath));
+    history.undo(project);
+    CHECK(project.broken(mapPath));
+    CHECK(project.document(mapPath, &error) == nullptr);
+    CHECK(error.find(mapPath) != std::string::npos);
+    CHECK(error.find("файла нет") == std::string::npos);
+    // До сохранения файл с ошибкой — в памяти: проверка видит ошибку JSON, а не «файла нет».
+    const std::vector<std::string> jsonFiles = project.jsonFiles();
+    CHECK(std::find(jsonFiles.begin(), jsonFiles.end(), mapPath) != jsonFiles.end());
+    project.refresh();
+    bool mapIssue = false;
+    for (const gameplay::ProjectIssue& issue : project.issues()) {
+        if (issue.file == mapPath) {
+            mapIssue = true;
+            CHECK(issue.message.find("файла нет") == std::string::npos);
+        }
+    }
+    CHECK(mapIssue);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / mapPath) == mapText);
+    history.redo(project);
+    REQUIRE(project.save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / mapPath));
+    history.undo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / mapPath) == mapText);
+
+    // Как EditorApp::deleteCommonEvent.
+    const std::string eventPath = commonEventPath(2);
+    REQUIRE(project.broken(eventPath));
+    Transaction remove(project, "Удалить общее событие", {std::string(kCommonIndexPath), eventPath});
+    REQUIRE(removeCommonEventId(*project.edit(kCommonIndexPath), 2));
+    project.setDocument(eventPath, std::nullopt);
+    REQUIRE(remove.commit(history));
+    REQUIRE(project.save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / eventPath));
+    history.undo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / eventPath) == eventText);
+
+    // Файл с ошибкой заменён документом (окно «JSON файла» → «Применить»): отмена возвращает байты.
+    Transaction fix(project, "Исправить", {eventPath});
+    project.setDocument(eventPath, JsonDocument::object());
+    REQUIRE(fix.commit(history));
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / eventPath) != eventText);
+    history.undo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / eventPath) == eventText);
+    // Отменённая транзакция — тоже.
+    Transaction replace(project, "Заменить", {eventPath});
+    project.setDocument(eventPath, JsonDocument::object());
+    replace.cancel();
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / eventPath) == eventText);
+
+    // Правка, которая только затронула файл с ошибкой (имя карты и таблица строк — как в свойствах
+    // карты и формах): её отмена файл не удаляет.
+    REQUIRE(project.broken(project.stringsPath()));
+    const std::string meadow = project.mapPath("meadow");
+    Transaction rename(project, "Имя карты", {meadow, project.stringsPath()});
+    (*project.edit(meadow))["name"] = "Луг";
+    REQUIRE(rename.commit(history));
+    history.undo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / "data/strings/ru.json") == stringsText);
+    history.redo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / "data/strings/ru.json") == stringsText);
+    // Неизменённый файл с ошибкой в шаг не входит: исправленный вне редактора, он не получает назад
+    // старые байты от отмены.
+    Transaction again(project, "Имя карты", {meadow, project.stringsPath()});
+    (*project.edit(meadow))["name"] = "Поляна";
+    REQUIRE(again.commit(history));
+    const std::string fixedStrings = readText(std::filesystem::path(RCCFRG_DEMO_DIR) / "data/strings/ru.json");
+    write("data/strings/ru.json", fixedStrings);
+    history.undo(project);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / "data/strings/ru.json") == fixedStrings);
     std::filesystem::remove_all(dir);
 }
