@@ -5,6 +5,7 @@
 
 #include <rccfrg/data/map.hpp>
 
+#include <optional>
 #include <vector>
 
 namespace rccfrg::editor {
@@ -65,6 +66,18 @@ CellRect floodFill(GridRef grid, const TileBlock& stamp, int x, int y);
 // тайлсета и его наборы автотайлов. Иное записалось бы в слой, и карта перестала бы разбираться
 // (data::validateMapTiles) до отмены.
 [[nodiscard]] bool stampFitsTileset(const TileBlock& stamp, const data::TilesetDef& tileset);
+
+// Штамп мазка (карандаш, прямоугольник, заливка): на слое регионов — номер региона region, на слое тайлов —
+// кисть brush, если она подходит тайлсету карты (stampFitsTileset). nullopt — мазка нет: кисть собрана не
+// для этой карты (вставка буфера, снятого с другой карты, смена тайлсета), её надо сбросить.
+[[nodiscard]] std::optional<TileBlock> strokeStamp(const TileBlock& brush, bool regionsLayer, int region,
+                                                   const data::TilesetDef& tileset);
+
+// Буфер обмена карты можно взять в кисть слоя тайлов: он не пуст, снят со слоя тайлов (регионы 0…255 —
+// не тайлы, хотя малые номера и есть в тайлсете: кисть записала бы их в слой тайлов) и подходит тайлсету
+// карты (stampFitsTileset).
+[[nodiscard]] bool clipboardFitsTileLayer(const TileBlock& clipboard, bool fromRegions,
+                                          const data::TilesetDef& tileset);
 
 // Копия прямоугольника; за краем карты — kNoTile.
 [[nodiscard]] TileBlock copyBlock(const std::vector<int>& cells, int width, int height, const CellRect& area);

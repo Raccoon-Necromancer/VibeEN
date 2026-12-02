@@ -966,9 +966,10 @@ void EditorApp::closeProject() {
     m_currentMap.clear();
     m_history.clear();
     m_selection.reset();
-    // Буфер карты — тайлы тайлсетов закрытого проекта: в новом их может не быть.
+    // Буфер карты и окно «Заменить тайл…» — тайлы тайлсетов закрытого проекта: в новом их может не быть.
     m_clipboard = {};
     m_clipboardRegions = false;
+    m_replaceTile = {};
     m_resources.reset();
     m_project.reset();
     m_indexRevision = 0;

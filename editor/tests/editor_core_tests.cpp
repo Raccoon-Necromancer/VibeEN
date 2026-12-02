@@ -93,6 +93,37 @@ TEST_CASE("кисть (M7a): только тайлы и наборы автот�
     CHECK_FALSE(stampFitsTileset(TileBlock::single(0), data::TilesetDef{}));
 }
 
+TEST_CASE("мазок и вставка буфера (M7a): кисть и буфер — только из тайлсета карты, регионы — не тайлы") {
+    data::TilesetDef tileset;
+    tileset.columns = 8;
+    tileset.rows = 7; // 56 тайлов, как у тайлсета поля в демо
+    data::AutotileDef water;
+    water.id = 1;
+    water.tile = 32;
+    tileset.autotiles.push_back(water);
+    // Мазок на слое тайлов — кистью, если она из тайлсета; иначе мазка нет (кисть сбрасывается).
+    const TileBlock brush{2, 1, {5, data::autotileCode(1)}};
+    REQUIRE(strokeStamp(brush, false, 7, tileset).has_value());
+    CHECK(strokeStamp(brush, false, 7, tileset)->cells == brush.cells);
+    CHECK_FALSE(strokeStamp(TileBlock::single(400), false, 7, tileset).has_value());
+    CHECK_FALSE(strokeStamp(TileBlock::single(data::autotileCode(3)), false, 7, tileset).has_value());
+    // На слое регионов — номер региона, какой бы ни была кисть тайлов.
+    const std::optional<TileBlock> region = strokeStamp(TileBlock::single(400), true, 7, tileset);
+    REQUIRE(region.has_value());
+    CHECK(region->cells == std::vector<int>{7});
+
+    // Буфер с карты с большим тайлсетом (тайл 400) — не вставляется.
+    CHECK_FALSE(clipboardFitsTileLayer(TileBlock::single(400), false, tileset));
+    // Регионы со слоя регионов — не вставляются, хотя номер 5 есть и среди тайлов: кисть тайлов записала
+    // бы их в слой тайлов.
+    CHECK(stampFitsTileset(TileBlock::single(5), tileset));
+    CHECK_FALSE(clipboardFitsTileLayer(TileBlock::single(5), true, tileset));
+    // Тайлы этого тайлсета — вставляются; пустой буфер — нет.
+    CHECK(clipboardFitsTileLayer(TileBlock::single(5), false, tileset));
+    CHECK(clipboardFitsTileLayer(brush, false, tileset));
+    CHECK_FALSE(clipboardFitsTileLayer(TileBlock{}, false, tileset));
+}
+
 TEST_CASE("дерево карт: добавление, удаление, смена родителя без циклов") {
     JsonDocument index = JsonDocument::parse(R"({"format": "rccfrg.map-index", "version": 1, "maps": [
         {"id": "a", "file": "a.json"}, {"id": "b", "file": "b.json", "parent": "a"}]})");

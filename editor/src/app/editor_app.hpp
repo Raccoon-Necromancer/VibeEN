@@ -517,6 +517,8 @@ private:
     // Раздел «Наборы автотайлов» формы тайлсета: правит рабочую копию записи; true — изменилась.
     bool drawAutotileSection(JsonDocument& tileset);
     void openReplaceTile();
+    // Значения окна «Заменить тайл…», которых нет в тайлсете открытой карты, — заново (карта сменилась).
+    void fitReplaceTile();
     void drawReplaceTileWindow();
     // Кнопка со значением клетки (тайл, набор или пусто) и окно выбора; true — выбрали другое.
     bool tileValuePicker(const char* id, int& value);

@@ -171,6 +171,7 @@ void EditorApp::reloadMap() {
         m_stamp = TileBlock::single(0);
         m_paletteSelection.reset();
     }
+    fitReplaceTile();
     if (!sameMap) {
         m_fitPending = true;
         m_selection.reset();
@@ -255,19 +256,17 @@ TileBlock EditorApp::currentStamp() const {
 }
 
 std::optional<TileBlock> EditorApp::paintStamp() {
-    if (m_layer == kRegionsLayer) {
-        return TileBlock::single(m_region);
-    }
     // Кисть сверяется с тайлсетом перед каждым мазком, а не только при смене карты (reloadMap): её могли
-    // собрать и после — вставкой буфера, снятого с другой карты или в другом проекте.
-    if (!stampFitsTileset(m_stamp, m_map.tileset)) {
+    // собрать и после — вставкой буфера, снятого с другой карты или в другом проекте. Решение — в ядре
+    // (strokeStamp, его проверяет тест); здесь — только сброс кисти.
+    std::optional<TileBlock> stamp = strokeStamp(m_stamp, m_layer == kRegionsLayer, m_region, m_map.tileset);
+    if (!stamp) {
         RCCFRG_LOG_WARN("editor", "В кисти есть тайлы, которых нет в тайлсете \"%s\", — кисть сброшена",
                         m_map.tileset.id.c_str());
         m_stamp = TileBlock::single(0);
         m_paletteSelection.reset();
-        return std::nullopt;
     }
-    return m_stamp;
+    return stamp;
 }
 
 void EditorApp::pick(int x, int y) {
@@ -319,8 +318,9 @@ void EditorApp::deleteSelection() {
 
 bool EditorApp::canPasteClipboard() const {
     // Регионы (0…255) в кисть тайлов не берутся (кисть слоя регионов — один номер); тайлы, которых нет в
-    // тайлсете карты (буфер снят с другой карты), — тоже: кисть записала бы их в слой.
-    return !m_clipboard.empty() && !m_clipboardRegions && m_map.def && stampFitsTileset(m_clipboard, m_map.tileset);
+    // тайлсете карты (буфер снят с другой карты), — тоже: кисть записала бы их в слой. Решение — в ядре
+    // (clipboardFitsTileLayer, его проверяет тест).
+    return m_map.def && clipboardFitsTileLayer(m_clipboard, m_clipboardRegions, m_map.tileset);
 }
 
 void EditorApp::pasteClipboard() {

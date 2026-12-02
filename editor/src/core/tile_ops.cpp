@@ -163,6 +163,21 @@ bool stampFitsTileset(const TileBlock& stamp, const data::TilesetDef& tileset) {
     });
 }
 
+std::optional<TileBlock> strokeStamp(const TileBlock& brush, bool regionsLayer, int region,
+                                     const data::TilesetDef& tileset) {
+    if (regionsLayer) {
+        return TileBlock::single(region);
+    }
+    if (!stampFitsTileset(brush, tileset)) {
+        return std::nullopt;
+    }
+    return brush;
+}
+
+bool clipboardFitsTileLayer(const TileBlock& clipboard, bool fromRegions, const data::TilesetDef& tileset) {
+    return !clipboard.empty() && !fromRegions && stampFitsTileset(clipboard, tileset);
+}
+
 TileBlock copyBlock(const std::vector<int>& cells, int width, int height, const CellRect& area) {
     TileBlock block;
     if (area.empty()) {

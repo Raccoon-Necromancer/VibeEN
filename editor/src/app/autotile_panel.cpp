@@ -71,6 +71,11 @@ int freeBlockTile(const data::TilesetDef& tileset) {
     return 0;
 }
 
+// «На что» по умолчанию в окне «Заменить тайл…»: первый набор автотайлов тайлсета, без них — пустая клетка.
+int defaultReplaceTarget(const data::TilesetDef& tileset) {
+    return tileset.autotiles.empty() ? data::kNoTile : data::autotileCode(tileset.autotiles.front().id);
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -364,10 +369,23 @@ void EditorApp::openReplaceTile() {
     const bool single = m_stamp.width == 1 && m_stamp.height == 1 && !m_stamp.cells.empty();
     m_replaceTile.from =
         single && !data::isAutotileCode(m_stamp.cells[0]) && m_stamp.cells[0] >= 0 ? m_stamp.cells[0] : 0;
-    m_replaceTile.to =
-        m_map.tileset.autotiles.empty() ? data::kNoTile : data::autotileCode(m_map.tileset.autotiles.front().id);
+    m_replaceTile.to = defaultReplaceTarget(m_map.tileset);
     m_replaceTile.allLayers = m_layer < 0;
     ImGui::SetWindowFocus("###replacetile");
+}
+
+void EditorApp::fitReplaceTile() {
+    // Окно не модальное и остаётся открытым при смене карты (и правке тайлсета): значения, выбранные по
+    // прежнему тайлсету, которых нет в новом, — заново. Раньше «Заменить» записывало в карту тайл или набор,
+    // которых в её тайлсете нет, и карта переставала разбираться до отмены.
+    if (!stampFitsTileset(TileBlock::single(m_replaceTile.from), m_map.tileset)) {
+        m_replaceTile.from = 0;
+        m_replaceTile.result.clear();
+    }
+    if (!stampFitsTileset(TileBlock::single(m_replaceTile.to), m_map.tileset)) {
+        m_replaceTile.to = defaultReplaceTarget(m_map.tileset);
+        m_replaceTile.result.clear();
+    }
 }
 
 bool EditorApp::tileValuePicker(const char* id, int& value) {
@@ -502,7 +520,10 @@ void EditorApp::drawReplaceTileWindow() {
     const int count = document != nullptr ? countMapCells(*document, layer, m_replaceTile.from) : 0;
     ImGui::TextUnformatted(trf("replace.count", std::to_string(count)).c_str());
     const bool same = m_replaceTile.from == m_replaceTile.to;
-    ImGui::BeginDisabled(count == 0 || same || !m_map.error.empty());
+    // Новое значение — только из тайлсета карты (его сверяет и reloadMap — fitReplaceTile): иное карта не
+    // разобрала бы до отмены.
+    const bool fits = stampFitsTileset(TileBlock::single(m_replaceTile.to), m_map.tileset);
+    ImGui::BeginDisabled(count == 0 || same || !fits || !m_map.error.empty());
     if (ImGui::Button(tr("replace.apply"))) {
         int replaced = 0;
         const int from = m_replaceTile.from;
@@ -527,6 +548,9 @@ void EditorApp::drawReplaceTileWindow() {
     }
     if (same) {
         ImGui::TextDisabled("%s", tr("replace.same"));
+    }
+    if (!fits) {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s", tr("replace.notInTileset"));
     }
     if (!m_replaceTile.result.empty()) {
         ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.6f, 1.0f), "%s", m_replaceTile.result.c_str());
