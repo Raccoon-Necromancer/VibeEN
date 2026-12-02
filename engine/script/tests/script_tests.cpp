@@ -2281,7 +2281,8 @@ TEST_CASE("Данные плагина в сохранении: объекты �
     // множителями (правки 22 и 24 в cmake/PatchQuickJS.cmake). Ключи — в порядке, в каком их пишет сохранение
     // (по строкам), — i раньше k.
     constexpr std::size_t kObjects = 30000;
-    constexpr std::uint32_t kStep = 0x61C88647u * 0x61C88647u;
+    // 0x61C88647² по модулю 2³² (умножение в 64 битах: перенос в константном выражении MSVC считает ошибкой C4307)
+    constexpr auto kStep = static_cast<std::uint32_t>(0x61C88647ull * 0x61C88647ull);
     std::string flood = "[";
     std::string plain = "[";
     std::size_t count = 0;

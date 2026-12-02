@@ -314,9 +314,9 @@ TEST_CASE("Формула: Error.stackTraceLimit — объект, потом ч
 TEST_CASE("Формула: метка или область, которой не хватило памяти, — ошибка компиляции, а не запись перед массивом") {
     // Те же места разбора, что в тесте плагинов «Метка или область, которой не хватило памяти…» (правки 26–29 в
     // cmake/PatchQuickJS.cmake): формуле хватает её 4 МБ. Формула занимает vars[1] кусков по 16 КБ и компилирует
-    // функцию с тысячами меток, областей или констант; с каждым куском меньше памяти занято, и нехватка приходится
-    // на рост каждого массива по очереди. Каждая неудача — ошибка вычисления, а движок работает дальше и
-    // освобождается без утечки.
+    // функцию с тысячами меток, областей или констант: сначала кусков столько, сколько помещается, потом с каждым
+    // вычислением на кусок меньше, и нехватка приходится на рост каждого массива по очереди. Каждая неудача — ошибка
+    // вычисления, а движок работает дальше и освобождается без утечки.
     ExpressionLimits limits;
     limits.callMilliseconds = 60000; // сотни компиляций в сборке с санитайзерами — не быстро
     ExpressionEngine engine(keys(), limits);
@@ -335,22 +335,34 @@ TEST_CASE("Формула: метка или область, которой не
         // вложенная функция — 8093-я константа: пул констант растёт на ней
         R"js("(function () {" + [...Array(8092).keys()].join(".5;") + ".5;(function () {}); })")js",
     };
+    const std::string fill = "(() => {\n"
+                             "    const hold = [];\n"
+                             "    for (let i = 0, n = vars[1]; i < n; i++) {\n"
+                             "        hold.push(new Array(1000).fill(1.5));\n"
+                             "    }\n";
+    const std::string probe = fill + "    return 1;\n})()";
+    REQUIRE(engine.compile(probe).empty());
     for (const std::string& source : sources) {
         CAPTURE(source);
-        const std::string formula = "(() => {\n"
-                                    "    const hold = [];\n"
-                                    "    for (let i = 0, n = vars[1]; i < n; i++) {\n"
-                                    "        hold.push(new Array(1000).fill(1.5));\n"
-                                    "    }\n"
-                                    "    (0, eval)(" +
-                                    source +
-                                    ");\n"
-                                    "    return 1;\n"
-                                    "})()";
-        // 256 кусков — вся память формул; от неё — к меньшему, пока функция не скомпилируется.
+        const std::string formula = fill + "    (0, eval)(" + source + ");\n    return 1;\n})()";
+        REQUIRE(engine.compile(formula).empty());
+        // Сколько кусков помещается в память формул без кода eval (обе формулы уже скомпилированы и занимают
+        // память): 256 кусков — вся память формул.
+        int fits = 255;
+        for (;; --fits) {
+            REQUIRE(fits >= 0);
+            state.setVariable(1, fits);
+            ExpressionError error;
+            if (engine.evaluateChecked(probe, scope, error).has_value()) {
+                break;
+            }
+        }
+        CHECK(fits < 255);
+        // От этого числа кусков — к меньшему, пока функция не скомпилируется: неудачи теперь — только после
+        // заполнения памяти.
         bool compiled = false;
         int failed = 0;
-        for (int chunks = 255; chunks >= 0 && !compiled; --chunks) {
+        for (int chunks = fits; chunks >= 0 && !compiled; --chunks) {
             state.setVariable(1, chunks);
             ExpressionError error;
             compiled = engine.evaluateChecked(formula, scope, error).has_value();
