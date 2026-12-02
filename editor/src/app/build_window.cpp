@@ -9,7 +9,7 @@
 #include <rccfrg/build/pipeline.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
-#include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/project.hpp>
 
 #include <imgui_stdlib.h>
 
@@ -165,7 +165,8 @@ void EditorApp::drawBuildWindow() {
     hintText(tr("build.iconHint"));
     std::string text;
     if (textField(tr("build.version"), project.build.version, text)) {
-        if (data::parseVersion(text)) {
+        // Правило — как у data::parseProject: части до 65535, иначе game.rccfrg перестал бы разбираться.
+        if (data::validGameVersion(text)) {
             editBuild("version", text, "1.0.0");
         } else {
             m_build.message = tr("build.badVersion");

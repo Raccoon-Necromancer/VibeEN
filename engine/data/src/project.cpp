@@ -7,6 +7,8 @@
 #include "json_reader.hpp"
 
 #include <algorithm>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -96,13 +98,13 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             requireObject(*build, "build");
             BuildSettings& settings = project.build;
             settings.version = stringField(*build, "version", "build", settings.version);
-            const std::optional<Version> parsed = parseVersion(settings.version);
-            if (!parsed) {
+            // Правило — validGameVersion: им же проверяет версию окно «Собрать игру…».
+            if (!parseVersion(settings.version)) {
                 fail("build.version", "версия — одно–три числа через точку, например \"1.0.0\"");
             }
-            // Windows хранит части версии программы в 16 битах: 20241201 показалось бы как 20081.
-            if (parsed->major > 65535 || parsed->minor > 65535 || parsed->patch > 65535) {
-                fail("build.version", "части версии — до 65535 (так их хранит Windows)");
+            if (!validGameVersion(settings.version)) {
+                fail("build.version",
+                     "части версии — до " + std::to_string(kMaxGameVersionPart) + " (так их хранит Windows)");
             }
             settings.author = stringField(*build, "author", "build", {});
             settings.appId = stringField(*build, "appId", "build", {});
@@ -165,6 +167,13 @@ std::string defaultAppId(std::string_view projectId) {
         tail.insert(tail.begin(), 'g');
     }
     return "dev.raccoonforge.game." + tail;
+}
+
+bool validGameVersion(std::string_view version) {
+    // Windows хранит части версии программы в 16 битах: 20241201 показалось бы как 20081.
+    const std::optional<Version> parsed = parseVersion(version);
+    return parsed && parsed->major <= kMaxGameVersionPart && parsed->minor <= kMaxGameVersionPart &&
+           parsed->patch <= kMaxGameVersionPart;
 }
 
 bool validAppId(std::string_view appId) noexcept {

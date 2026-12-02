@@ -121,6 +121,17 @@ TEST_CASE("Файл проекта: значок и настройки сбор�
     CHECK(contains(withBuild(R"({ "files": "some" })").error, "«build.files»"));
     CHECK(contains(withBuild(R"({ "include": ["../secret"] })").error, "«build.include[0]»"));
 
+    // Версия игры: окно «Собрать игру…» проверяет её тем же правилом, что и parseProject (M7a). Окно
+    // пропускало "1.0.70000" (части до 999999, как у плагинов), и game.rccfrg переставал разбираться.
+    for (const std::string_view version : {"1", "2.1", "1.0.0", "0.0.0", "65535.65535.65535", "1.0.65536", "1.0.70000",
+                                           "70000", "999999.0.1", "1.0.0.0", "1.x", "-1", ""}) {
+        CAPTURE(version);
+        CHECK(validGameVersion(version) == withBuild(R"({ "version": ")" + std::string(version) + "\" }").ok());
+    }
+    CHECK(validGameVersion("65535.65535.65535"));
+    CHECK_FALSE(validGameVersion("1.0.70000"));
+    CHECK(contains(withBuild(R"({ "version": "1.0.70000" })").error, "до 65535"));
+
     CHECK(defaultAppId("meadow-demo") == "dev.raccoonforge.game.meadow_demo");
     CHECK(defaultAppId("1st") == "dev.raccoonforge.game.g1st");
     CHECK(defaultAppId("") == "dev.raccoonforge.game.game");

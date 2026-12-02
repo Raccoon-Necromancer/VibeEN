@@ -46,7 +46,7 @@ struct ProjectPlugin {
 
 // Настройки сборки игры (решения 1 и 6 плана M6d).
 struct BuildSettings {
-    std::string version = "1.0.0"; // версия игры: 1–3 числа через точку ("versionName" APK, VERSIONINFO .exe)
+    std::string version = "1.0.0"; // версия игры: validGameVersion ("versionName" APK, VERSIONINFO .exe)
     std::string author; // автор — в «Свойствах» .exe
     // ID программы: пакет Android и ID окна и ярлыка на Linux ("dev.raccoonforge.game.meadow_demo").
     // Пусто — defaultAppId(ID проекта).
@@ -57,6 +57,13 @@ struct BuildSettings {
     // Файлы и папки (с "/" на конце), которые идут в архив всегда (плагины берут их по имени в коде).
     std::vector<std::string> include;
 };
+
+// Часть версии игры — не больше: Windows хранит части версии программы в 16 битах.
+inline constexpr int kMaxGameVersionPart = 65535;
+// Подходит ли версия игры: одно–три числа через точку (parseVersion), каждое — до kMaxGameVersionPart.
+// Одно правило для файла проекта и окна «Собрать игру…»: иначе окно записало бы версию, с которой
+// файл проекта уже не разбирается.
+[[nodiscard]] bool validGameVersion(std::string_view version);
 
 // ID программы по умолчанию: "dev.raccoonforge.game.<ID проекта>" («-» → «_»).
 [[nodiscard]] std::string defaultAppId(std::string_view projectId);
