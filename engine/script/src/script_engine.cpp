@@ -92,6 +92,25 @@ bool validUtf8(std::string_view text) {
     return true;
 }
 
+// Число из строки одних цифр ("6", "06"); пустая строка, пробел, знак, точка, буква — -1. Больше kMaxId —
+// дальше не читается (строка может быть длинной).
+double digitsValue(std::string_view text) {
+    if (text.empty()) {
+        return -1.0;
+    }
+    double number = 0.0;
+    for (const char c : text) {
+        if (c < '0' || c > '9') {
+            return -1.0;
+        }
+        number = number * 10 + (c - '0');
+        if (number > kMaxId) {
+            break;
+        }
+    }
+    return number;
+}
+
 // Путь без "." и "папка/.." ("a/./b/../c.js" → "a/c.js"; ".." в начале остаются), разделитель — "/"
 // (на Windows и "\"). Так у файла одно имя модуля, и папка плагина проверяется по началу пути.
 std::string normalPath(std::string_view path) {
@@ -430,12 +449,27 @@ struct ScriptEngine::Impl {
         return "\"" + text + "\" (строка)";
     }
 
-    // ID — только число: JS_ToInt32 превращал undefined, NaN и "abc" в 0, а 0 в API партии — «вся
-    // партия» (пропущенный необязательный аргумент накладывал состояние на всех), а 2**32 + 5 — в 5.
+    // ID — целое число или строка из одних цифр ("6"): строкой ID отдаёт само API — аргумент тега
+    // {p:имя:6}, ключи state.items() в for…in и Object.keys, — и в M6 (уровень API 2) JS_ToInt32 её
+    // принимал. Остальное — RangeError: JS_ToInt32 превращал undefined, NaN, "abc", "" и " " в 0, а 0 в API
+    // партии — «вся партия» (пропущенный необязательный аргумент накладывал состояние на всех), а
+    // 2**32 + 5 — в 5.
     static bool readId(JSContext* ctx, JSValueConst value, int& id, int min = 1) {
-        double number = 0.0;
-        if (!JS_IsNumber(value) || JS_ToFloat64(ctx, &number, value) < 0 || number != std::trunc(number) ||
-            number < min || number > kMaxId) {
+        double number = -1.0;
+        if (JS_IsNumber(value)) {
+            if (JS_ToFloat64(ctx, &number, value) < 0) {
+                return false;
+            }
+        } else if (JS_IsString(value)) {
+            std::size_t length = 0;
+            const char* chars = JS_ToCStringLen(ctx, &length, value); // с длиной: "6\0x" — не "6"
+            if (chars == nullptr) {
+                return false; // не хватило памяти — исключение уже в среде
+            }
+            number = digitsValue({chars, length});
+            JS_FreeCString(ctx, chars);
+        }
+        if (number != std::trunc(number) || number < min || number > kMaxId) {
             const std::optional<std::string> shown = describe(ctx, value);
             if (shown) {
                 JS_ThrowRangeError(ctx, "ID должен быть целым от %d до %d, а не %s", min, kMaxId, shown->c_str());

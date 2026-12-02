@@ -632,7 +632,7 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
     fs::remove_all(outside);
 }
 
-TEST_CASE("API плагинов (M7a): ID — только число, хранилище — только то, что сохранится") {
+TEST_CASE("API плагинов (M7a): ID — целое в пределах, хранилище — только то, что сохранится") {
     Fixture f;
     REQUIRE(f.load(R"js(
         import { commands, state, storage } from "rccfrg";
@@ -834,6 +834,47 @@ TEST_CASE("Ошибка при выводе исключения в лог не 
         CHECK(f.state.variable(3) == 2);
         CHECK(f.state.variable(4) == 0);
     }
+}
+
+TEST_CASE("ID строкой из цифр — как в M6: аргумент тега разметки, ключи state.items()") {
+    Fixture f;
+    f.state.setVariable(6, 42);
+    f.state.setVariable(3, 5);
+    f.state.setItemCount(data::ItemKind::Item, 3, 2);
+    REQUIRE(f.load(R"js(
+        import { commands, markup, party, state } from "rccfrg";
+        markup.register("var", (id) => String(state.getVariable(id)));
+        commands.register("test.keys", () => Object.keys(state.items()).map((id) => state.getVariable(id)).join(","));
+        const outcome = (call) => {
+            try {
+                call();
+                return "ok";
+            } catch (e) {
+                return `${e.name}: ${e.message}`;
+            }
+        };
+        commands.register("test.variable", (args) => outcome(() => state.getVariable(args.id)));
+        commands.register("test.party", (args) => outcome(() => party.changeHp(args.id, 1)));
+    )js"));
+    // Аргумент тега {p:имя:арг} — всегда строка, ключи объекта — тоже: в M6 (уровень API 2) это работало.
+    CHECK(f.engine.markupTag("var", "6") == "42");
+    CHECK(f.engine.markupTag("var", "06") == "42");
+    CHECK(f.run("test.keys") == "5");
+    CHECK(f.run("test.variable", R"({"id":"9999"})") == "ok");
+    // Строка — только из цифр: ни пустая, ни с пробелами, знаком, точкой, буквами; и в пределах ID.
+    for (const std::string id :
+         {R"("")", R"(" ")", R"(" 6")", R"("6 ")", R"("+6")", R"("-6")", R"("6.0")", R"("0x6")", R"("6e0")", R"("0")",
+          R"("10000")", R"("99999999999999999999")", R"("abc")", R"("٦")", R"("6\u0000")"}) {
+        CHECK_MESSAGE(f.run("test.variable", R"({"id":)" + id + "}").value_or("").starts_with("RangeError"), id);
+    }
+    CHECK(f.run("test.variable", R"({"id":"abc"})") ==
+          R"(RangeError: ID должен быть целым от 1 до 9999, а не "abc" (строка))");
+    CHECK(f.run("test.variable", R"({"id":"10000"})") ==
+          R"(RangeError: ID должен быть целым от 1 до 9999, а не "10000" (строка))");
+    // 0 в API партии — «вся партия»: строка "0" — да; пустая строка и пробел — нет (ToNumber дал бы 0).
+    CHECK(f.run("test.party", R"({"id":"0"})") == "ok");
+    CHECK(f.run("test.party", R"({"id":""})").value_or("").starts_with("RangeError"));
+    CHECK(f.run("test.party", R"({"id":" "})").value_or("").starts_with("RangeError"));
 }
 
 TEST_CASE("Аргументы команды по умолчанию: проверка — по своим свойствам, без кода плагинов") {
