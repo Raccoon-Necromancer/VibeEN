@@ -4,6 +4,7 @@
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 
 #include <doctest/doctest.h>
@@ -1056,4 +1057,68 @@ TEST_CASE("Отклонённые обещания: место плагина, �
     REQUIRE(f.loadPlugin(noisy, noisySource));
     (void)f.run("noisy.nested");
     CHECK(capture.errors("[noisy] async-функция: первое") == 3);
+}
+
+// --- Проверка M7a: глубина значений хранилища --------------------------------------------------------
+
+TEST_CASE("Хранилище: значение глубже, чем читает загрузка сохранения, — TypeError, а не сохранение-ловушка") {
+    Fixture f;
+    // Тело сохранения глубже 256 уровней не загружается (decodeSaveFile), а значение хранилища лежит в нём
+    // под body → plugins → <id>. storage.set принимал любую глубину: сохранение записывалось, а загрузить
+    // его — и все следующие, автосохранения тоже — было нельзя.
+    REQUIRE(f.load(R"js(
+        import { commands, storage } from "rccfrg";
+        const nested = (levels, wrap) => {
+            let value = 0;
+            for (let i = 0; i < levels; ++i) {
+                value = wrap(value);
+            }
+            return value;
+        };
+        const outcome = (call) => {
+            try {
+                call();
+                return "ok";
+            } catch (e) {
+                return `${e.name}: ${e.message}`;
+            }
+        };
+        commands.register("test.object", (args) =>
+            outcome(() => storage.set(args.key, nested(args.levels, (next) => ({ next })))));
+        commands.register("test.array", (args) =>
+            outcome(() => storage.set(args.key, nested(args.levels, (next) => [next]))));
+        // Скобки и кавычки внутри строк — не вложенность.
+        commands.register("test.text", () =>
+            outcome(() => storage.set("text", { s: "\\\"" + "[{".repeat(300), t: "\\" })));
+    )js"));
+    const std::string tooDeep =
+        "TypeError: storage.set: вложенность значения больше 248 уровней — сохранение с ним не загрузится";
+    CHECK(f.run("test.object", R"({"key":"deepest","levels":248})") == "ok");
+    CHECK(f.run("test.array", R"({"key":"list","levels":248})") == "ok");
+    CHECK(f.run("test.text") == "ok");
+    for (const std::string command : {"test.object", "test.array"}) {
+        for (const int levels : {249, 300}) {
+            CHECK_MESSAGE(f.run(command, R"({"key":"over","levels":)" + std::to_string(levels) + "}") == tooDeep,
+                          command, " ", levels);
+        }
+    }
+    // Отказ не трогает прежнее значение ключа.
+    CHECK(f.run("test.object", R"({"key":"deepest","levels":300})") == tooDeep);
+    // Код команды script — то же хранилище (плагин "script").
+    f.engine.runScript("let o = null; for (let i = 0; i < 260; ++i) o = { next: o };"
+                       "try { rccfrg.storage.set('log', o); } catch (e) { rccfrg.state.setVariable(2, 1); }",
+                       {"meadow", 7});
+    CHECK(f.state.variable(2) == 1);
+    const std::string stored = f.engine.saveData();
+    CHECK(stored.find("\"over\"") == std::string::npos);
+    CHECK(stored.find("\"log\"") == std::string::npos);
+    CHECK(stored.find("\"text\"") != std::string::npos);
+    // Сохранение с самыми глубокими допустимыми значениями записывается и загружается, данные плагинов — те же.
+    gameplay::GameSnapshot snapshot;
+    snapshot.pluginData = stored;
+    const std::vector<std::uint8_t> bytes = gameplay::encodeSave({}, snapshot);
+    REQUIRE_FALSE(bytes.empty());
+    const auto loaded = gameplay::decodeSave(bytes, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.pluginData == stored);
 }

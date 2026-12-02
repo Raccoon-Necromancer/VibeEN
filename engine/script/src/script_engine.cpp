@@ -33,6 +33,10 @@ constexpr int kMaxJobsPerCall = 10000; // обещания (Promise), выпол
 // Сколько отклонённых обещаний без обработчика пишется в лог после вызова по отдельности (у каждого —
 // toString и стек); остальные — одной строкой на плагин.
 constexpr std::size_t kMaxRejectionReports = 10;
+// Вложенность значения rccfrg.storage (объекты и массивы). Тело сохранения глубже 256 уровней загрузка
+// не принимает (kMaxJsonDepth в engine/data/src/json_reader.hpp), а значение лежит в нём под body →
+// plugins → <id>: ещё три уровня; остальное — запас.
+constexpr std::size_t kMaxStorageDepth = 248;
 constexpr std::string_view kApiModulePrefix = "rccfrg@"; // модуль API плагина: "rccfrg@<id>"
 constexpr std::string_view kDeniedModulePrefix = "#denied:"; // импорт, который плагину не положен
 
@@ -102,6 +106,31 @@ bool validUtf8(std::string_view text) {
         i += length;
     }
     return true;
+}
+
+// Вложенность текста JSON: сколько объектов и массивов вложено друг в друга (у числа и строки — 0). Текст
+// верный (из JSON.stringify): скобки внутри строк пропускаются, обхода дерева и рекурсии нет.
+std::size_t jsonDepth(std::string_view json) {
+    std::size_t depth = 0;
+    std::size_t deepest = 0;
+    bool inString = false;
+    for (std::size_t i = 0; i < json.size(); ++i) {
+        const char c = json[i];
+        if (inString) {
+            if (c == '\\') {
+                ++i; // экранированный символ: \" не закрывает строку
+            } else if (c == '"') {
+                inString = false;
+            }
+        } else if (c == '"') {
+            inString = true;
+        } else if (c == '{' || c == '[') {
+            deepest = std::max(deepest, ++depth);
+        } else if (c == '}' || c == ']') {
+            --depth;
+        }
+    }
+    return deepest;
 }
 
 // Число из строки одних цифр ("6", "06"); пустая строка, пробел, знак, точка, буква — -1. Больше kMaxId —
@@ -817,6 +846,14 @@ struct ScriptEngine::Impl {
         }
         if (!nlohmann::json::accept(text)) {
             return JS_ThrowTypeError(ctx, "storage.set: в значении одиночный суррогат UTF-16 — так не сохранить");
+        }
+        // Глубже — сохранение записалось бы, а загрузить его (и все следующие: значение в них то же) было бы
+        // нельзя.
+        if (jsonDepth(text) > kMaxStorageDepth) {
+            return JS_ThrowTypeError(ctx,
+                                     "storage.set: вложенность значения больше %zu уровней — сохранение с ним не "
+                                     "загрузится",
+                                     kMaxStorageDepth);
         }
         self.storage[plugin][key] = std::move(text);
         return JS_UNDEFINED;
