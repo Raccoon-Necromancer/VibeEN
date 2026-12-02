@@ -7,11 +7,15 @@
 #include <rccfrg/script/plugin_api.hpp>
 
 #include <doctest/doctest.h>
+#include <SDL3/SDL_log.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace rccfrg;
 using namespace rccfrg::script;
@@ -40,6 +44,40 @@ data::PluginDef manifest(std::string_view json) {
     REQUIRE_MESSAGE(parsed.ok(), parsed.error);
     return *parsed.value;
 }
+
+// Ошибки лога, пока объект жив: вывод SDL перехватывается (и передаётся дальше, в консоль).
+class LogCapture {
+public:
+    LogCapture() {
+        SDL_GetLogOutputFunction(&m_previous, &m_previousData);
+        SDL_SetLogOutputFunction(output, this);
+    }
+    ~LogCapture() { SDL_SetLogOutputFunction(m_previous, m_previousData); }
+    LogCapture(const LogCapture&) = delete;
+    LogCapture& operator=(const LogCapture&) = delete;
+
+    // Сколько ошибок содержат text.
+    [[nodiscard]] std::size_t errors(std::string_view text) const {
+        return static_cast<std::size_t>(std::count_if(m_errors.begin(), m_errors.end(), [&](const std::string& line) {
+            return line.find(text) != std::string::npos;
+        }));
+    }
+
+private:
+    static void SDLCALL output(void* userdata, int category, SDL_LogPriority priority, const char* message) {
+        auto* self = static_cast<LogCapture*>(userdata);
+        if (priority >= SDL_LOG_PRIORITY_ERROR) {
+            self->m_errors.emplace_back(message);
+        }
+        if (self->m_previous != nullptr) {
+            self->m_previous(self->m_previousData, category, priority, message);
+        }
+    }
+
+    SDL_LogOutputFunction m_previous = nullptr;
+    void* m_previousData = nullptr;
+    std::vector<std::string> m_errors;
+};
 
 } // namespace
 
@@ -897,4 +935,125 @@ TEST_CASE("Аргументы команды по умолчанию: прове
     CHECK(f.run("chat.say", "[1]").value_or("") == "0:true:2");
     CHECK(f.run("chat.variable").value_or("") == "0");
     CHECK(f.run("chat.say", "{}").value_or("") == "0:false:2");
+}
+
+// --- Проверка M7a: отклонённые обещания ---------------------------------------------------------------
+
+TEST_CASE("Отклонённое обещание с обработчиком — не ошибка; без обработчика — в лог после задач, один раз") {
+    LogCapture capture;
+    Fixture f;
+    // QuickJS сообщает об отклонении сразу, пока обработчика ещё нет, а когда его ставят (await, .catch), —
+    // вторым вызовом. Ошибкой со стеком в лог шло каждое отклонение до обработчика: async-функция, которая
+    // бросает до первого await, под try/await и с .catch, await Promise.reject в try.
+    REQUIRE(f.load(R"js(
+        import { commands, state } from "rccfrg";
+        async function fails(text) { throw new Error(text); }
+        commands.register("test.handled", async () => {
+            try { await fails("handled-1"); } catch (e) {}
+            fails("handled-2").catch(() => {});
+            try { await Promise.reject(new Error("handled-3")); } catch (e) {}
+            const later = Promise.reject(new Error("handled-4"));
+            await null; // обработчик — в следующей задаче того же вызова
+            later.catch(() => {});
+            state.setVariable(1, 4);
+        });
+        commands.register("test.lost", () => {
+            fails("lost-1");
+            Promise.reject(new Error("lost-2"));
+            return "дальше";
+        });
+    )js"));
+    (void)f.run("test.handled");
+    CHECK(f.state.variable(1) == 4);
+    CHECK(capture.errors("handled-") == 0);
+    CHECK(f.run("test.lost") == "дальше");
+    CHECK(capture.errors("[test] async-функция: Error: lost-1") == 1);
+    CHECK(capture.errors("[test] async-функция: Error: lost-2") == 1);
+    // Отклонённая загрузка модуля — одна ошибка (её пишет загрузка), а не ещё и «async-функция».
+    CHECK_FALSE(f.engine.loadModule("broken", "broken/main.js", "throw new Error('сломался при загрузке');"));
+    CHECK(capture.errors("сломался при загрузке") == 1);
+    CHECK_FALSE(f.engine.loadModule("awaits", "awaits/main.js", "await Promise.reject(new Error('отказ в await'));"));
+    CHECK(capture.errors("отказ в await") == 1);
+    // Обещание, потерянное кодом модуля при загрузке (async-функция без await и .catch), пропадало молча: при
+    // загрузке отклонения не проверялись вовсе. Плагин при этом загружен.
+    CHECK(f.engine.loadModule("early", "early/main.js", R"js(
+        async function init(text) { throw new Error(text); }
+        init("потеряно при загрузке");
+        init("поймано при загрузке").catch(() => {});
+    )js"));
+    CHECK(capture.errors("[early] async-функция: Error: потеряно при загрузке") == 1);
+    CHECK(capture.errors("поймано при загрузке") == 0);
+}
+
+TEST_CASE("Отклонённые обещания: место плагина, лимит времени, не больше десяти за вызов, освобождение") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    LogCapture capture;
+    Fixture f(limits);
+    const data::PluginDef noisy = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "noisy" })");
+    const std::string noisySource = R"js(
+        import { commands } from "rccfrg";
+        // toString причины — код плагина: он идёт под лимитом времени вызова, а не после него.
+        commands.register("noisy.slow", () => {
+            Promise.reject({ toString() {
+                const start = Date.now();
+                while (Date.now() - start < 2000) {}
+                return "не прерван";
+            } });
+        });
+        // Обещание, отклонённое уже при выводе в лог, ждёт следующего вызова — и пишется с местом noisy.
+        commands.register("noisy.nested", () => {
+            Promise.reject({ toString() { Promise.reject(new Error("из toString")); return "первое"; } });
+        });
+        // И toString причины такого обещания, выполненный в чужом вызове, отклоняет обещание плагина noisy.
+        commands.register("noisy.chain", () => {
+            Promise.reject({ toString() {
+                Promise.reject({ toString() { Promise.reject(new Error("третье")); return "второе"; } });
+                return "звено 1";
+            } });
+        });
+        commands.register("noisy.flood", () => {
+            for (let i = 0; i < 100; ++i) {
+                Promise.reject(new Error(`flood-${i}`));
+            }
+        });
+    )js";
+    REQUIRE(f.loadPlugin(noisy, noisySource));
+    const data::PluginDef quiet = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "quiet" })");
+    REQUIRE(f.loadPlugin(quiet, R"js(
+        import { commands } from "rccfrg";
+        commands.register("quiet.ok", () => "ок");
+    )js"));
+
+    (void)f.run("noisy.slow");
+    CHECK(capture.errors("[noisy] async-функция") == 1);
+    CHECK(capture.errors("не прерван") == 0);
+
+    (void)f.run("noisy.nested");
+    CHECK(capture.errors("[noisy] async-функция: первое") == 1);
+    CHECK(capture.errors("из toString") == 0);
+    CHECK(f.run("quiet.ok") == "ок");
+    CHECK(capture.errors("[noisy] async-функция: Error: из toString") == 1);
+    CHECK(capture.errors("[quiet]") == 0);
+    (void)f.run("noisy.chain");
+    CHECK(capture.errors("[noisy] async-функция: звено 1") == 1);
+    CHECK(f.run("quiet.ok") == "ок");
+    CHECK(capture.errors("[noisy] async-функция: второе") == 1);
+    CHECK(f.run("quiet.ok") == "ок");
+    CHECK(capture.errors("[noisy] async-функция: Error: третье") == 1);
+    CHECK(capture.errors("[quiet]") == 0);
+
+    // Сотня отклонений за вызов — десять в лог по отдельности (у каждого — toString и стек), остальные одной
+    // строкой.
+    (void)f.run("noisy.flood");
+    CHECK(capture.errors("Error: flood-") == 10);
+    CHECK(capture.errors("[noisy] async-функция: ещё 90 ") == 1);
+
+    // Обещание, не дошедшее до лога, освобождается при перезапуске плагинов и с движком: иначе
+    // JS_FreeRuntime падал бы на assert (отладочная сборка), а LSan находил бы утечку.
+    (void)f.run("noisy.nested");
+    f.engine.restart(data::ProjectPaths::fromProjectFile("нет-проекта/game.rccfrg"), {});
+    REQUIRE(f.loadPlugin(noisy, noisySource));
+    (void)f.run("noisy.nested");
+    CHECK(capture.errors("[noisy] async-функция: первое") == 3);
 }

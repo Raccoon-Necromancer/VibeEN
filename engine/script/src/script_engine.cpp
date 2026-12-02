@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 #include <quickjs.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace rccfrg::script {
 
@@ -28,6 +30,9 @@ using Clock = std::chrono::steady_clock;
 
 constexpr int kMaxId = 9999; // переключатели и переменные — как в данных
 constexpr int kMaxJobsPerCall = 10000; // обещания (Promise), выполняемые после одного вызова
+// Сколько отклонённых обещаний без обработчика пишется в лог после вызова по отдельности (у каждого —
+// toString и стек); остальные — одной строкой на плагин.
+constexpr std::size_t kMaxRejectionReports = 10;
 constexpr std::string_view kApiModulePrefix = "rccfrg@"; // модуль API плагина: "rccfrg@<id>"
 constexpr std::string_view kDeniedModulePrefix = "#denied:"; // импорт, который плагину не положен
 
@@ -38,6 +43,13 @@ constexpr std::string_view kHookNames[] = {"frame", "mapEnter", "battleStart", "
 struct Handler {
     JSValue function = JS_UNDEFINED;
     int slot = 0; // чей обработчик
+};
+
+// Обещание, отклонённое, пока у него нет обработчика: вердикт — после задач (Impl::promiseRejected).
+struct Rejection {
+    JSValue promise = JS_UNDEFINED; // своя ссылка: адрес не достанется другому объекту
+    JSValue reason = JS_UNDEFINED;
+    int slot = 0; // чей код выполнялся, когда обещание отклонили
 };
 
 // Плагин (или код команды "script" — место 0).
@@ -160,11 +172,11 @@ struct ScriptEngine::Impl {
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
-    bool loadingModule = false; // идёт evalModule: отклонение загрузки пишет он сам
     int callerSlot = 0; // чья функция API вызвана (для регистрации, storage, log)
     std::map<std::string, int, std::less<>> looseModules; // модули плагинов без манифеста (папки нет) → место
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
+    std::vector<Rejection> rejections; // отклонены без обработчика, вердикта ещё не было
     Clock::time_point deadline = Clock::time_point::max();
 
     Impl(gameplay::GameState& gameState, ScriptLimits scriptLimits, const data::Database* db)
@@ -172,6 +184,11 @@ struct ScriptEngine::Impl {
 
     ~Impl() {
         if (context != nullptr) {
+            // Обещания без вердикта (их отклонил toString причины при выводе в лог) — до JS_FreeRuntime: он
+            // требует, чтобы объектов не осталось. Перезапуск плагинов (restart) идёт тоже через здесь.
+            for (const Rejection& rejection : rejections) {
+                freeRejection(rejection);
+            }
             for (auto& [id, handler] : commands) {
                 JS_FreeValue(context, handler.function);
             }
@@ -324,6 +341,51 @@ struct ScriptEngine::Impl {
         return ok;
     }
 
+    void freeRejection(const Rejection& rejection) {
+        JS_FreeValue(context, rejection.promise);
+        JS_FreeValue(context, rejection.reason);
+    }
+
+    // Обещание больше не ждёт вердикта: ему поставили обработчик или его отклонение пишет сам движок
+    // (загрузка модуля). С конца: обработчик обычно ставят сразу за отклонением.
+    void forgetRejection(JSValueConst promise) {
+        const auto it = std::find_if(rejections.rbegin(), rejections.rend(), [&](const Rejection& rejection) {
+            return JS_VALUE_GET_PTR(rejection.promise) == JS_VALUE_GET_PTR(promise);
+        });
+        if (it != rejections.rend()) {
+            freeRejection(*it);
+            rejections.erase(std::next(it).base());
+        }
+    }
+
+    // Вердикт после задач вызова (runJobs): обработчика нет и теперь — в лог, от имени плагина, чей код
+    // отклонил обещание. Задач больше kMaxJobsPerCall (бесконечная цепочка then) — вердикт всё равно здесь:
+    // иначе ошибки такого плагина не доходили бы до лога никогда. toString и геттер stack причины — код
+    // плагина: они идут здесь, до disarm, — под лимитом времени вызова. Обещания, которые отклонили они, ждут
+    // следующего вызова (или освобождаются с контекстом): иначе такой toString не давал бы вызову кончиться.
+    void reportRejections() {
+        std::vector<Rejection> list = std::exchange(rejections, {});
+        const int previous = currentSlot;
+        std::size_t shown = 0;
+        std::map<int, std::size_t> more; // место плагина → сколько не показано
+        for (const Rejection& rejection : list) {
+            JS_FreeValue(context, rejection.promise);
+            if (shown < kMaxRejectionReports) {
+                ++shown;
+                currentSlot = rejection.slot; // и обещания, отклонённые toString причины, — его
+                report("async-функция", rejection.reason);
+            } else {
+                ++more[rejection.slot];
+                JS_FreeValue(context, rejection.reason);
+            }
+        }
+        currentSlot = previous;
+        for (const auto& [slot, count] : more) {
+            RCCFRG_LOG_ERROR("plugin", "[%s] async-функция: ещё %zu отклонённых обещаний без обработчика",
+                             slotName(slot).c_str(), count);
+        }
+    }
+
     // Результат вызова: исключение — в лог и undefined.
     JSValue finish(JSValue result, const std::string& where) {
         if (JS_IsException(result)) {
@@ -331,6 +393,7 @@ struct ScriptEngine::Impl {
             result = JS_UNDEFINED;
         }
         runJobs(where);
+        reportRejections();
         disarm();
         return result;
     }
@@ -407,11 +470,18 @@ struct ScriptEngine::Impl {
     }
 
     // Отклонённое обещание, которое никто не ждёт (ошибка в async-обработчике), — в лог, как исключение:
-    // иначе оно пропадало молча. Отклонённая загрузка модуля пишется в evalModule — здесь не повторяется.
-    static void promiseRejected(JSContext* ctx, JSValueConst, JSValueConst reason, bool handled, void* opaque) {
+    // иначе оно пропадало молча. QuickJS сообщает об отклонении сразу, пока обработчика ещё нет (handled —
+    // false), а когда его ставят (await, .catch, then), — ещё раз, с handled. Так что здесь только список:
+    // async-функция, которая бросает до первого await, под try/await или с .catch, — не ошибка. Вердикт —
+    // после задач (reportRejections), как js_std_promise_rejection_check в quickjs-libc; кода плагина
+    // (toString причины) здесь, внутри механизма обещаний QuickJS, нет.
+    static void promiseRejected(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool handled, void* opaque) {
         auto& self = *static_cast<Impl*>(opaque);
-        if (!handled && !self.loadingModule) {
-            self.report("async-функция", JS_DupValue(ctx, reason));
+        if (handled) {
+            self.forgetRejection(promise);
+        } else {
+            // QuickJS зовёт так раз на обещание: отклоняется оно однажды.
+            self.rejections.push_back({JS_DupValue(ctx, promise), JS_DupValue(ctx, reason), self.currentSlot});
         }
     }
 
@@ -1169,7 +1239,6 @@ struct ScriptEngine::Impl {
     bool evalModule(int slot, const std::string& name, const std::string& source) {
         const int previous = currentSlot;
         currentSlot = slot;
-        loadingModule = true;
         arm();
         // Модуль выполняется асинхронно: результат — обещание, его состояние проверяется после задач.
         JSValue result = JS_Eval(context, source.c_str(), source.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
@@ -1179,14 +1248,17 @@ struct ScriptEngine::Impl {
             ok = false;
         } else {
             ok = runJobs("загрузка " + name);
+            // Отклонённая загрузка пишется здесь — не ещё раз как потерянное обещание. Другие обещания,
+            // потерянные кодом модуля, — в лог, как после вызова.
+            forgetRejection(result);
             if (JS_PromiseState(context, result) == JS_PROMISE_REJECTED) {
                 report("загрузка " + name, JS_PromiseResult(context, result));
                 ok = false;
             }
         }
+        reportRejections();
         JS_FreeValue(context, result);
         disarm();
-        loadingModule = false;
         currentSlot = previous;
         if (!ok) {
             unregisterSlot(slot);
