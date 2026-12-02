@@ -115,8 +115,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y $LINUX_SDL_DEPS clang-tidy-18
+          # Рантаймы compiler-rt: с RCCFRG_FUZZ настройка проверяет, что код с покрытием libFuzzer линкуется.
+          version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
+          sudo apt-get install -y "libclang-rt-$version-dev"
       - name: Configure
-        # RCCFRG_FUZZ — чтобы в compile_commands.json попали и цели фаззинга (tests/fuzz); сборки здесь нет.
+        # RCCFRG_FUZZ — чтобы в compile_commands.json попали и цели фаззинга (tests/fuzz); сборки здесь нет, но
+        # настройка с RCCFRG_FUZZ проверяет линковку кода с покрытием без санитайзера (CMakeLists.txt).
         run: cmake --preset linux-clang-debug -DRCCFRG_FUZZ=ON
       - name: clang-tidy
         run: run-clang-tidy-18 -p build/linux-clang-debug -j 4 -quiet "^$PWD/(engine|editor|player|tests)/"
