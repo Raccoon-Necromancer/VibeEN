@@ -10,9 +10,16 @@
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число; строка из одних цифр
 // ("6": аргумент тега разметки, ключ из Object.keys(state.items())) тоже подходит. Другое — RangeError.
 // Группы API (state, inventory…) — объекты без прототипа: then, toJSON, toString, hasOwnProperty из
-// Object.prototype у них нет (геттер, который туда поставил другой плагин, их не получит); String(state)
-// — TypeError. У функций API из Function.prototype — только call, apply, bind и toString.
+// Object.prototype у них нет; String(state) — TypeError. У функций API из Function.prototype — только
+// call, apply, bind и toString. Так геттер, который другой плагин поставил в Object.prototype или
+// Function.prototype, не получит саму группу или функцию API.
+// Но встроенные объекты (Object.prototype, Array.prototype, Object.keys, Promise…) у всех плагинов общие,
+// а функция API работает с разрешениями своего плагина, кто бы её ни вызвал. Группу или функцию API,
+// положенную в обычный объект или массив либо переданную встроенной функции (for…of по массиву,
+// Object.keys, возврат { state } из async-функции), получит плагин, который подменил эти встроенные.
+// От такого плагина разрешения не защищают: подключайте плагины, которым доверяете.
 // Error.prepareStackTrace и Error.stackTraceLimit не меняются (undefined и 10): присвоить — TypeError.
+// Error.captureStackTrace с прокси — TypeError.
 //
 // Файл делает движок (engine/script/rccfrg.d.ts); редактор кладёт его в папку нового плагина.
 

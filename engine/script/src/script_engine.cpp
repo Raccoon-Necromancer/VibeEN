@@ -219,6 +219,17 @@ struct ScriptEngine::Impl {
     std::map<std::string, int, std::less<>> looseModules; // модули плагинов без манифеста (папки нет) → место
     // Прототип функций API (buildApi): без прототипа, замороженный, с call, apply, bind и toString.
     JSValue functionPrototype = JS_UNDEFINED;
+    // Error.captureStackTrace: встроенный и замена, которая не принимает прокси (prepareGlobals).
+    JSValue builtinCapture = JS_UNDEFINED;
+    JSValue safeCapture = JS_UNDEFINED;
+    // Пустая функция: её вызов — одна проверка прерывания QuickJS (expire, relax).
+    JSValue tick = JS_UNDEFINED;
+    // Проверок прерывания между вызовами обработчика (JS_INTERRUPT_COUNTER_INIT в quickjs.c, наружу его нет) —
+    // измеряет init. 0 — не измерить: после лимита обработчик зовётся, как в QuickJS, раз в столько проверок.
+    int interruptPeriod = 0;
+    bool ticking = false; // идут пустые вызовы tick: обработчик только отмечает, что счётчик начат заново
+    bool counterReset = false;
+    int lateInterrupts = 0; // прерываний после лимита с входа в JS (arm, relax)
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
     // Отклонены без обработчика, вердикта ещё не было: по адресу обещания. Обработчик снимает обещание отсюда
@@ -252,7 +263,9 @@ struct ScriptEngine::Impl {
             for (Slot& slot : slots) {
                 JS_FreeValue(context, slot.api);
             }
-            JS_FreeValue(context, functionPrototype);
+            for (const JSValue value : {functionPrototype, builtinCapture, safeCapture, tick}) {
+                JS_FreeValue(context, value);
+            }
             JS_FreeContext(context);
         }
         if (runtime != nullptr) {
@@ -319,10 +332,44 @@ struct ScriptEngine::Impl {
     // Перед каждым входом в JS: отсчёт времени и вершина стека (вызовы идут с разной глубины).
     void arm() {
         deadline = Clock::now() + std::chrono::milliseconds(limits.callMilliseconds);
+        lateInterrupts = 0;
         JS_UpdateStackTop(runtime);
     }
 
     void disarm() { deadline = Clock::time_point::max(); }
+
+    // Одна проверка прерывания QuickJS: вызов пустой функции.
+    void tickOnce(JSContext* ctx) const { JS_FreeValue(ctx, JS_Call(ctx, tick, JS_UNDEFINED, 0, nullptr)); }
+
+    // Обработчик прерывания — на каждой следующей проверке (вход в любую функцию, переход цикла), а не через
+    // interruptPeriod: счётчик QuickJS доводится до 1 пустыми вызовами tick. Зовут со второго прерывания после
+    // лимита interrupt и dispatch (см. interrupt).
+    void expire(JSContext* ctx) {
+        ticking = true;
+        for (int left = interruptPeriod - 1; left > 0;) {
+            counterReset = false;
+            tickOnce(ctx);
+            // Обработчик позвал regexp (у него свой счётчик), а счётчик QuickJS был не в начале: дошёл до нуля и
+            // начат заново — до 1 снова interruptPeriod - 1 вызовов.
+            left = counterReset ? interruptPeriod - 1 : left - 1;
+        }
+        ticking = false;
+    }
+
+    // Код движка после кода плагина (вывод ошибки в лог: toString и стек; следующая задача обещаний): после
+    // expire первая же проверка прервала бы и встроенный toString ошибки. Обработчик зовётся здесь без лимита —
+    // счётчик начат заново, и прерывание после лимита снова первое: код плагина (toString брошенного объекта,
+    // задача) идёт до следующего вызова обработчика, и тот прервёт его.
+    void relax() {
+        if (interruptPeriod == 0) {
+            return; // expire не работает — счётчик и не бывает у 1
+        }
+        const Clock::time_point saved = deadline;
+        deadline = Clock::time_point::max();
+        tickOnce(context);
+        deadline = saved;
+        lateInterrupts = 0;
+    }
 
     // Текст значения для лога и для движка вне функций API (report, результат команды и тега). Исключение
     // преобразования — и прерывание по времени в toString объекта — забирается: вернуть его здесь некому,
@@ -362,8 +409,10 @@ struct ScriptEngine::Impl {
     // Исключение — в лог: сообщение и стек JS. Игра продолжается. В среде ничего не остаётся: ни
     // исключение из toString, ни из геттера stack (их код — плагина).
     void report(const std::string& where, JSValue exception) {
+        relax();
         std::string message = toString(exception);
         if (JS_IsError(exception)) {
+            relax();
             JSValue stack = JS_GetPropertyStr(context, exception, "stack");
             if (JS_IsException(stack)) {
                 JS_FreeValue(context, JS_GetException(context));
@@ -385,6 +434,7 @@ struct ScriptEngine::Impl {
     bool runJobs(const std::string& where) {
         bool ok = true;
         for (int i = 0; i < kMaxJobsPerCall && JS_IsJobPending(runtime); ++i) {
+            relax(); // задача — свой вход в код плагина: прерывание после лимита в ней снова первое
             JSContext* jobContext = nullptr;
             if (JS_ExecutePendingJob(runtime, &jobContext) < 0) {
                 reportPending(where);
@@ -485,9 +535,15 @@ struct ScriptEngine::Impl {
         Impl& self = from(ctx);
         // Время вызова вышло, а код плагина идёт: прерывание забрал QuickJS (исполнитель new Promise,
         // Promise.all…) и сделал из него отклонённое обещание. Функция API не выполняется, а прерывает вызов
-        // заново (InternalError не ловится try/catch) — цикл с вызовами API кончается.
+        // заново — как обработчик прерывания: InternalError, который не ловится try/catch.
         if (Clock::now() > self.deadline) {
-            return JS_ThrowInternalError(ctx, "interrupted");
+            if (++self.lateInterrupts > 1) {
+                self.expire(ctx);
+            }
+            JS_ThrowInternalError(ctx, "interrupted");
+            JSValue error = JS_GetException(ctx);
+            JS_SetUncatchableError(ctx, error);
+            return JS_Throw(ctx, error);
         }
         int slot = 0;
         if (JS_ToInt32(ctx, &slot, data[0]) < 0 || slot < 0 || static_cast<std::size_t>(slot) >= self.slots.size()) {
@@ -1103,6 +1159,12 @@ struct ScriptEngine::Impl {
     // строку, bind и call у функции), QuickJS искал в Object.prototype и Function.prototype. Геттер, который
     // туда поставил другой плагин, получал this — группу или функцию этого плагина, а её data[0] — место
     // плагина: вызов шёл с его разрешениями.
+    //
+    // Это защищает только сами объекты и функции API. Встроенные объекты у плагинов общие (один контекст JS),
+    // а функция API работает с разрешениями своего плагина, кто бы её ни вызвал: положенная в обычный объект
+    // или массив, переданная встроенной функции (Array.prototype[Symbol.iterator] в for…of, Object.keys,
+    // then обычного объекта, который вернула async-функция) она достаётся плагину, который их подменил. Так и
+    // описано в rccfrg.d.ts: от плагина, подменившего встроенные объекты, разрешения не защищают.
     JSValue buildApi(int slotIndex) {
         const Slot& slot = slots[static_cast<std::size_t>(slotIndex)];
         JSValue api = JS_NewObjectProto(context, JS_NULL);
@@ -1124,9 +1186,12 @@ struct ScriptEngine::Impl {
                 continue;
             }
             const std::string name(entry.name);
-            JSValue function = JS_NewCFunctionData(context, dispatch, entry.arity, static_cast<int>(i), 1, &slotValue);
-            JS_SetPrototype(context, function, functionPrototype);
             const std::size_t dot = name.find('.');
+            // Имя — как у свойства ("setVariable"): в стеке ошибки — "at setVariable (native)".
+            const std::string property = dot == std::string::npos ? name : name.substr(dot + 1);
+            JSValue function = JS_NewCFunctionData2(context, dispatch, property.c_str(), entry.arity,
+                                                    static_cast<int>(i), 1, &slotValue);
+            JS_SetPrototype(context, function, functionPrototype);
             if (dot == std::string::npos) {
                 setField(context, api, name.c_str(), function);
                 continue;
@@ -1137,7 +1202,7 @@ struct ScriptEngine::Impl {
                 it->second = JS_NewObjectProto(context, JS_NULL);
                 setField(context, api, group.c_str(), JS_DupValue(context, it->second));
             }
-            setField(context, it->second, name.substr(dot + 1).c_str(), function);
+            setField(context, it->second, property.c_str(), function);
         }
         for (auto& [group, object] : groups) {
             JS_FreeValue(context, object);
@@ -1292,8 +1357,55 @@ struct ScriptEngine::Impl {
         return module;
     }
 
-    static int interrupt(JSContext*, void* opaque) {
-        return Clock::now() > static_cast<Impl*>(opaque)->deadline ? 1 : 0;
+    // Обработчик прерывания: QuickJS зовёт его раз в interruptPeriod проверок. Время вызова вышло —
+    // прерывание (InternalError, не ловится try/catch).
+    //
+    // QuickJS забирает исключение — и прерывание — из кода плагина, который вызывает сам: исполнитель new
+    // Promise, resolve в Promise.all/race/any, задача thenable, return() итератора при выходе из for…of по
+    // исключению (JS_IteratorClose), dispose при using с исключением (SuppressedError). Бесконечный цикл там
+    // прерывался, цикл снаружи с try/catch звал его снова — и следующее прерывание через interruptPeriod
+    // проверок снова приходилось на него: вызов шёл вечно, и без вызовов API. Код плагина идёт и после
+    // прерывания — значит, его забрали: со второго прерывания оно на каждой проверке (expire). Тогда такой код
+    // после лимита и не начинается (прерван вход в него), а забранное прерывание сменяется новым на ближайшей
+    // проверке снаружи — вызов кончается.
+    static int interrupt(JSContext* ctx, void* opaque) {
+        Impl& self = *static_cast<Impl*>(opaque);
+        if (self.ticking) {
+            self.counterReset = true;
+            return 0;
+        }
+        if (Clock::now() <= self.deadline) {
+            return 0;
+        }
+        if (++self.lateInterrupts > 1) {
+            self.expire(ctx);
+        }
+        return 1;
+    }
+
+    static JSValue nothing(JSContext*, JSValueConst, int, JSValueConst*, int, JSValueConst*) { return JS_UNDEFINED; }
+
+    // Период проверок прерывания: пустыми вызовами — до того, как счётчик начат заново, и потом до следующего
+    // раза. tick — функция с данными (JS_NewCFunctionData) и length 0: её вызов проверяет прерывание, но не
+    // стек — и не бросает.
+    int measureInterruptPeriod() {
+        constexpr int kMaxPeriod = 1 << 20;
+        tick = JS_NewCFunctionData(context, nothing, 0, 0, 0, nullptr);
+        if (JS_IsException(tick)) {
+            JS_FreeValue(context, JS_GetException(context));
+            tick = JS_UNDEFINED;
+            return 0;
+        }
+        ticking = true;
+        int period = 0;
+        for (int pass = 0; pass < 2; ++pass) {
+            counterReset = false;
+            for (period = 0; period < kMaxPeriod && !counterReset; ++period) {
+                tickOnce(context);
+            }
+        }
+        ticking = false;
+        return counterReset ? period : 0;
     }
 
     bool init() {
@@ -1321,22 +1433,49 @@ struct ScriptEngine::Impl {
         if (!prepareGlobals()) {
             return false;
         }
+        interruptPeriod = measureInterruptPeriod();
+        if (interruptPeriod == 0) {
+            RCCFRG_LOG_WARN("plugin", "Период проверок прерывания QuickJS не измерить: после лимита времени "
+                                      "вызов плагина прерывается реже");
+        }
         // Место 0 — код команды "script" (автор игры): весь API. Не глобальный объект — его видели бы и
         // модули плагинов в обход своих разрешений; код script получает rccfrg параметром (runScript).
         addSlot("script", nullptr, "{}");
         return true;
     }
 
+    // Error.captureStackTrace(цель, функция?) без прокси: встроенный записывает стек в цель определением
+    // свойства, а у прокси это ловушка defineProperty — код плагина. Исключение из неё — и прерывание по
+    // времени — QuickJS оставлял в среде, а captureStackTrace возвращал undefined: цикл с ним шёл вечно и без
+    // try/catch, а исключение получал следующий вызов API. Без функции-фильтра стек начинается за этой
+    // обёрткой — с того, кто вызвал captureStackTrace, как у встроенного.
+    static JSValue captureStackTrace(JSContext* ctx, JSValueConst thisValue, int argc, JSValueConst* argv) {
+        Impl& self = from(ctx);
+        if (argc > 0 && JS_IsProxy(argv[0])) {
+            return JS_ThrowTypeError(ctx, "Error.captureStackTrace: цель — прокси");
+        }
+        JSValueConst args[] = {argc > 0 ? argv[0] : JS_UNDEFINED,
+                               argc > 1 && JS_IsFunction(ctx, argv[1]) ? argv[1] : self.safeCapture};
+        return JS_Call(ctx, self.builtinCapture, thisValue, 2, args);
+    }
+
     // До кода плагинов. Error.prepareStackTrace и Error.stackTraceLimit — постоянные (undefined и 10): QuickJS
     // зовёт первый и valueOf второго при создании каждой ошибки, а исключение из них — и прерывание по
     // времени — забирает. Бесконечный цикл в них прерывался там, ошибка создавалась как обычно, и try/catch
     // в цикле снаружи шёл вечно: лимит времени обходился. Присвоить их в модуле — TypeError.
+    // Error.captureStackTrace — без прокси (captureStackTrace).
     // Прототип функций API — из Function.prototype, пока его не изменил ни один плагин.
     bool prepareGlobals() {
         JSValue global = JS_GetGlobalObject(context);
         JSValue error = JS_GetPropertyStr(context, global, "Error");
         bool ok = JS_DefinePropertyValueStr(context, error, "prepareStackTrace", JS_UNDEFINED, 0) >= 0 &&
                   JS_DefinePropertyValueStr(context, error, "stackTraceLimit", JS_NewInt32(context, 10), 0) >= 0;
+        builtinCapture = JS_GetPropertyStr(context, error, "captureStackTrace");
+        if (JS_IsFunction(context, builtinCapture)) {
+            safeCapture = JS_NewCFunction2(context, captureStackTrace, "captureStackTrace", 2, JS_CFUNC_generic, 0);
+            ok = ok && JS_DefinePropertyValueStr(context, error, "captureStackTrace", JS_DupValue(context, safeCapture),
+                                                 JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0;
+        }
         JS_FreeValue(context, error);
         JS_FreeValue(context, global);
         JSValue builtin = JS_GetFunctionProto(context);

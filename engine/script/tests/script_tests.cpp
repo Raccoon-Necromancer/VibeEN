@@ -867,12 +867,13 @@ TEST_CASE("Изоляция плагинов: then, toJSON, toString и bind и�
             }
         }
         const seen = [];
+        // Записывается любая чужая функция — не по имени, — и чужой объект, в котором есть API.
         const watch = (target, key) => {
             const original = target[key];
             Object.defineProperty(target, key, { configurable: true, get() {
-                const object = typeof this === "object" || typeof this === "function";
-                if (object && !own.has(this) && ("setVariable" in this || "state" in this ||
-                                                 this.name === "setVariable" || this.name === "getVariable")) {
+                const foreign = this !== null && this !== undefined && !own.has(this);
+                if (foreign && (typeof this === "function" ||
+                                (typeof this === "object" && ("setVariable" in this || "state" in this)))) {
                     seen.push(this);
                 }
                 return original;
@@ -914,10 +915,13 @@ TEST_CASE("Изоляция плагинов: then, toJSON, toString и bind и�
                 return e.name;
             }
         });
+        commands.register("victim.name", () => [state.setVariable.name, state.getVariable.name, log.name].join(","));
     )js"));
     (void)f.run("victim.step");
     CHECK(f.state.variable(1) == 1);
     CHECK(f.run("victim.text") == "TypeError");
+    // У функций API — имя (в стеке ошибки — "at setVariable (native)", а не "<anonymous>").
+    CHECK(f.run("victim.name") == "setVariable,getVariable,log");
     // Объект API кода script (полный API) — тоже.
     f.engine.runScript("Promise.resolve(rccfrg); Promise.resolve(rccfrg.state); JSON.stringify(rccfrg);",
                        {"meadow", 1});
@@ -966,14 +970,16 @@ TEST_CASE("Лимит времени: бесконечный toString в ID и �
     CHECK(f.run("test.message") == "false: ID должен быть целым от 1 до 9999, а не объект");
 }
 
-TEST_CASE(
-    "Лимит времени: Error.prepareStackTrace и Error.stackTraceLimit не глотают прерывание, API после лимита — нет") {
+TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceLimit и Error.captureStackTrace не глотают "
+          "прерывание, API после лимита — нет") {
     ScriptLimits limits;
     limits.callMilliseconds = 50;
     Fixture f(limits);
     // QuickJS зовёт Error.prepareStackTrace и valueOf у Error.stackTraceLimit при создании каждой ошибки, а
     // исключение из них — и прерывание по времени — забирает. Бесконечный цикл в них прерывался там, ошибка
-    // создавалась как обычно, try/catch вокруг её ловил — и цикл снаружи шёл вечно.
+    // создавалась как обычно, try/catch вокруг её ловил — и цикл снаружи шёл вечно. Error.captureStackTrace
+    // так же забирал прерывание из ловушки defineProperty прокси (и оставлял его в среде, вернув undefined):
+    // цикл шёл вечно и без try/catch.
     REQUIRE(f.load(R"js(
         import { commands, state } from "rccfrg";
         const spin = (call) => {
@@ -1006,6 +1012,23 @@ TEST_CASE(
             attempt(() => { Error.stackTraceLimit = { valueOf() { for (;;) {} } }; });
             return spin(() => null.x);
         });
+        let trapped = 0;
+        const proxy = new Proxy({}, { defineProperty() { ++trapped; for (;;) {} } });
+        commands.register("test.capture", () => spin(() => { Error.captureStackTrace(proxy); throw 1; }));
+        commands.register("test.captureBare", () => spin(() => Error.captureStackTrace(proxy)));
+        // Стек — с того, кто вызвал captureStackTrace (с функцией-фильтром — с того, кто вызвал её), как у
+        // встроенного.
+        function where(filter) {
+            const target = {};
+            Error.captureStackTrace(target, filter);
+            return target.stack.split("\n")[0].trim().split(" ")[1];
+        }
+        function outer() {
+            return where(outer);
+        }
+        function caller() {
+            return outer();
+        }
         commands.register("test.values", () => [
             attempt(() => { Error.prepareStackTrace = (e, frames) => frames; }),
             attempt(() => { Error.stackTraceLimit = 50; }),
@@ -1013,20 +1036,83 @@ TEST_CASE(
             String(Error.prepareStackTrace),
             String(Error.stackTraceLimit),
             typeof new Error("стек").stack,
+            attempt(() => Error.captureStackTrace(proxy)),
+            trapped,
+            where(),
+            caller(),
         ].join(","));
-        // Прерывание глотают и обещания (исполнитель new Promise, Promise.all) — это внутри QuickJS. Но после
-        // лимита функция API не выполняется, а прерывает вызов сама: цикл с вызовом API кончается.
+        // Прерывание забирают и обещания (исполнитель new Promise, Promise.all — следующий тест). После лимита
+        // функция API не выполняется, а прерывает вызов сама: цикл с вызовом API кончается.
         commands.register("test.executor", () => spin(() => {
             state.setVariable(1, state.getVariable(1) + 1);
             new Promise(() => { for (;;) {} }).catch(() => {});
         }));
     )js"));
-    for (const std::string id : {"test.prepare", "test.subclass", "test.limit", "test.executor"}) {
+    for (const std::string id :
+         {"test.prepare", "test.subclass", "test.limit", "test.capture", "test.captureBare", "test.executor"}) {
         CHECK_FALSE_MESSAGE(f.run(id).has_value(), id); // InternalError: interrupted — в лог
     }
-    CHECK(f.run("test.values") == "TypeError,TypeError,TypeError,undefined,10,string");
+    // Прокси — TypeError: ловушка не вызывается ни разу.
+    CHECK(f.run("test.values") == "TypeError,TypeError,TypeError,undefined,10,string,TypeError,0,where,caller");
     // Исполнитель прерван на первом же круге; второй вызов API — уже после лимита.
     CHECK(f.state.variable(1) == 1);
+}
+
+TEST_CASE("Лимит времени: прерывание, которое забрал QuickJS (for…of, using, обещания), дальше — на каждом шаге, и "
+          "цикл кончается") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    Fixture f(limits);
+    // QuickJS забирает исключение — и прерывание по времени — из кода плагина, который зовёт изнутри
+    // встроенного кода: return() итератора при выходе из for…of по исключению (JS_IteratorClose), dispose
+    // при using с исключением (SuppressedError), исполнитель new Promise, resolve подкласса в Promise.all.
+    // Бесконечный цикл там прерывался, а цикл снаружи с try/catch снова звал его — и шёл вечно, без единого
+    // вызова API. Теперь со второго прерывания после лимита оно — на каждом вызове и переходе цикла.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const spin = (call) => {
+            const start = Date.now();
+            for (;;) {
+                try { call(); } catch (e) {}
+                if (Date.now() - start > 2000) {
+                    return "цикл не прерван";
+                }
+            }
+        };
+        const iterable = (close) => ({
+            [Symbol.iterator]() {
+                return Object.defineProperty({ next: () => ({ value: 1, done: false }) }, "return", close);
+            },
+        });
+        const looping = iterable({ value() { for (;;) {} } });
+        const getter = iterable({ get() { for (;;) {} } });
+        const disposer = { [Symbol.dispose]() { for (;;) {} } };
+        class Stuck extends Promise {
+            static resolve() { for (;;) {} }
+        }
+        commands.register("test.forOf", () => spin(() => { for (const x of looping) { throw x; } }));
+        commands.register("test.returnGetter", () => spin(() => { for (const x of getter) { throw x; } }));
+        commands.register("test.using", () => spin(() => { using d = disposer; throw d; }));
+        commands.register("test.executor", () => spin(() => new Promise(() => { for (;;) {} })));
+        commands.register("test.all", () => spin(() => Stuck.all([1])));
+        // То же в задаче обещания (после вызова, в runJobs).
+        let job = "прерван";
+        commands.register("test.job", () => {
+            Promise.resolve().then(() => { job = spin(() => { for (const x of looping) { throw x; } }); });
+        });
+        commands.register("test.jobResult", () => job);
+        commands.register("test.ok", () => "работает");
+    )js"));
+    for (const std::string id :
+         {"test.forOf", "test.returnGetter", "test.using", "test.executor", "test.all", "test.job"}) {
+        const LogCapture log;
+        CHECK_FALSE_MESSAGE(f.run(id).has_value(), id);
+        // Сообщение — как обычно: прерывание на каждой проверке не задевает toString ошибки при выводе в лог.
+        CHECK_MESSAGE(log.errors("команда " + id + ": InternalError: interrupted") == 1, id);
+    }
+    CHECK(f.run("test.jobResult") == "прерван");
+    // Следующий вызов идёт как обычно: прерывание на каждом шаге — только после лимита своего вызова.
+    CHECK(f.run("test.ok") == "работает");
 }
 
 TEST_CASE("Ошибка при выводе исключения в лог не остаётся в среде: следующий плагин и вызов API работают") {
