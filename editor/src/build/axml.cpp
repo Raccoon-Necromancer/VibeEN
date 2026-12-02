@@ -18,6 +18,7 @@ using Pool = StringPool;
 constexpr std::uint16_t kXmlChunk = 0x0003;
 constexpr std::uint16_t kStartElement = 0x0102;
 constexpr std::uint32_t kNoIndex = 0xFFFFFFFFu;
+constexpr std::size_t kElementExtSize = 20; // ResXMLTree_attrExt: имя, атрибуты (начало, размер, число) и др.
 constexpr std::uint8_t kTypeReference = 0x01;
 constexpr std::uint8_t kTypeString = 0x03;
 constexpr std::uint8_t kTypeIntDec = 0x10;
@@ -76,7 +77,14 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
                 error = "манифест повреждён (элемент до пула строк)";
                 return std::nullopt;
             }
-            const std::size_t ext = at + u16(b, at + 2);
+            // Поля элемента (ResXMLTree_attrExt, 20 байт) — сразу за заголовком, размер которого — из файла:
+            // всё это внутри блока (а блок — внутри файла), иначе чтение уходило за конец файла.
+            const std::size_t headerSize = u16(b, at + 2);
+            const std::size_t ext = at + headerSize;
+            if (headerSize < 8 || ext + kElementExtSize > at + size) {
+                error = "манифест повреждён (элемент)";
+                return std::nullopt;
+            }
             const auto string = [&](std::uint32_t index) -> std::string {
                 return index < parsed.pool.strings.size() ? parsed.pool.strings[index] : std::string();
             };

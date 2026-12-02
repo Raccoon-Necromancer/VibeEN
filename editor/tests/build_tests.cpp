@@ -1,5 +1,6 @@
 // Сборка игры (план M6d): значки, ZIP с выравниванием, ресурсы PE, лицензии, отбор файлов и конвейер
-// целиком на демо — архив собранной игры загружается движком.
+// целиком на демо — архив собранной игры загружается движком. Повреждённые манифест и таблица ресурсов
+// шаблона APK (M7a) — понятная ошибка без чтения за концом файла.
 
 #include <rccfrg/build/arsc.hpp>
 #include <rccfrg/build/axml.hpp>
@@ -16,6 +17,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -56,6 +59,40 @@ std::filesystem::path tempDir(const char* name) {
 
 bool contains(const std::vector<std::string>& list, const std::string& value) {
     return std::find(list.begin(), list.end(), value) != list.end();
+}
+
+// Числа little-endian в образцах двоичных форматов (правка образцов для тестов на повреждённые файлы).
+std::uint16_t get16(const std::vector<std::uint8_t>& b, std::size_t at) {
+    return static_cast<std::uint16_t>(static_cast<std::uint32_t>(b.at(at)) |
+                                      (static_cast<std::uint32_t>(b.at(at + 1)) << 8));
+}
+
+std::uint32_t get32(const std::vector<std::uint8_t>& b, std::size_t at) {
+    return static_cast<std::uint32_t>(get16(b, at)) | (static_cast<std::uint32_t>(get16(b, at + 2)) << 16);
+}
+
+void set16(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
+    b.at(at) = static_cast<std::uint8_t>(v & 0xFF);
+    b.at(at + 1) = static_cast<std::uint8_t>((v >> 8) & 0xFF);
+}
+
+void set32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
+    set16(b, at, v & 0xFFFF);
+    set16(b, at + 2, v >> 16);
+}
+
+std::ptrdiff_t offset(std::size_t at) {
+    return static_cast<std::ptrdiff_t>(at);
+}
+
+// Блоки формата ресурсов Android (тип — 2 байта, размер заголовка — 2, размер блока — 4) подряд в [from, to).
+std::vector<std::size_t> chunks(const std::vector<std::uint8_t>& b, std::size_t from, std::size_t to) {
+    std::vector<std::size_t> result;
+    for (std::size_t at = from; at + 8 <= to; at += get32(b, at + 4)) {
+        REQUIRE(get32(b, at + 4) >= 8);
+        result.push_back(at);
+    }
+    return result;
 }
 
 } // namespace
@@ -187,6 +224,141 @@ TEST_CASE("Таблица ресурсов шаблона: файлы значк
     }
 }
 
+TEST_CASE("Таблица ресурсов: повреждённые заголовки пакета и типа — ошибка без чтения за концом") {
+    // Шаблон APK может быть чужим или повреждённым (rccfrg-build --android-template), а размеры заголовков,
+    // число записей и смещения берутся из файла. Последний блок пакета в образце — блок типа (id 4) в самом
+    // конце файла: правки ниже делают его блоком mipmap (id 2 в пуле типов).
+    const std::vector<std::uint8_t> arsc = readBytes(kData + "template-resources.arsc");
+    const std::vector<std::size_t> table = chunks(arsc, get16(arsc, 2), arsc.size());
+    REQUIRE(table.size() == 2);
+    const std::size_t package = table[1];
+    REQUIRE(get16(arsc, package) == 0x0200);
+    const std::size_t last = chunks(arsc, package + get16(arsc, package + 2), arsc.size()).back();
+    REQUIRE(get16(arsc, last) == 0x0201);
+    REQUIRE(last + get32(arsc, last + 4) == arsc.size());
+    const std::size_t typeHeader = get16(arsc, last + 2);
+    std::string error;
+    // Блок короче: на cut байт меньше блок, пакет и вся таблица.
+    const auto shorten = [&](std::vector<std::uint8_t>& b, std::uint32_t size) {
+        const std::uint32_t cut = get32(b, last + 4) - size;
+        set32(b, last + 4, size);
+        set32(b, package + 4, get32(b, package + 4) - cut);
+        set32(b, 4, get32(b, 4) - cut);
+        b.resize(b.size() - cut);
+    };
+
+    // Записей «много», а таблица смещений до конца файла — «записи нет» (0xFFFFFFFF, в 16-битной таблице —
+    // 0xFFFF): такие пропускались до проверки записи, и цикл читал таблицу дальше конца блока и файла.
+    for (const std::uint8_t flags : {std::uint8_t{0}, std::uint8_t{0x02}}) {
+        INFO("флаги блока типа: " << int{flags});
+        std::vector<std::uint8_t> b = arsc;
+        b[last + 8] = 2;
+        b[last + 9] = flags;
+        set32(b, last + 12, 0x10000000);
+        set16(b, last + 34, 160);
+        std::fill(b.begin() + offset(last + typeHeader), b.end(), std::uint8_t{0xFF});
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "таблица ресурсов повреждена (блок типа)");
+    }
+    // Начало записей за концом блока.
+    {
+        std::vector<std::uint8_t> b = arsc;
+        set32(b, last + 16, get32(b, last + 4) + 4);
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "таблица ресурсов повреждена (блок типа)");
+    }
+    // Блок типа в 24 байта с заголовком в 84: плотность (смещение 34) читалась за концом файла.
+    {
+        std::vector<std::uint8_t> b = arsc;
+        b[last + 8] = 2;
+        shorten(b, 24);
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "таблица ресурсов повреждена (блок типа)");
+    }
+    // Заголовок в 34 байта (конфигурация короче поля плотности) и без записей — не ошибка: у такого блока
+    // плотности нет, он пропускается, а значки остальных блоков находятся.
+    {
+        std::vector<std::uint8_t> b = arsc;
+        b[last + 8] = 2;
+        set16(b, last + 2, 34);
+        set32(b, last + 12, 0);
+        set32(b, last + 16, 34);
+        set32(b, last + 20, 14);
+        shorten(b, 34);
+        const auto files = build::launcherIconFiles(b, error);
+        REQUIRE_MESSAGE(files, error);
+        CHECK(files->size() == 15);
+    }
+    // Заголовок пакета (288 байт) длиннее самого пакета в конце файла: смещения пулов типов и ключей
+    // (поля на 268 и 276) читались за концом файла.
+    {
+        std::vector<std::uint8_t> b(arsc.begin(), arsc.begin() + offset(package + 8));
+        set32(b, package + 4, 8);
+        set32(b, 4, static_cast<std::uint32_t>(b.size()));
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "таблица ресурсов повреждена (пакет)");
+    }
+    // Пул типов — у самого конца файла: его заголовок (28 байт) не помещается (исправление M7a).
+    {
+        std::vector<std::uint8_t> b = arsc;
+        set32(b, package + 268, static_cast<std::uint32_t>(b.size() - 20 - package));
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "манифест повреждён (пул строк)");
+    }
+}
+
+TEST_CASE("Манифест: повреждённые заголовок элемента и пул строк — ошибка без чтения за концом") {
+    const std::vector<std::uint8_t> axml = readBytes(kData + "template-AndroidManifest.axml");
+    const std::vector<std::size_t> list = chunks(axml, get16(axml, 2), axml.size());
+    const std::size_t pool = list.front();
+    REQUIRE(get16(axml, pool) == 0x0001);
+    const auto element =
+        std::find_if(list.begin(), list.end(), [&](std::size_t at) { return get16(axml, at) == 0x0102; });
+    REQUIRE(element != list.end());
+    REQUIRE(list.back() + get32(axml, list.back() + 4) == axml.size());
+    // Ошибка — и при чтении, и при правке манифеста.
+    const auto fails = [&](const std::vector<std::uint8_t>& b, const std::string& expected) {
+        std::string error;
+        CHECK_FALSE(build::readManifest(b, error));
+        CHECK(error == expected);
+        error.clear();
+        CHECK_FALSE(build::patchManifest(b, build::ManifestPatch{"a.b", "Игра", "1.0", 2}, error));
+        CHECK(error == expected);
+    };
+
+    // Размер заголовка элемента — из файла: 0xFFF0 уводил чтение полей элемента (имя, число атрибутов) на
+    // 64 КБ за конец файла.
+    {
+        INFO("заголовок элемента 0xFFF0");
+        std::vector<std::uint8_t> b = axml;
+        set16(b, *element + 2, 0xFFF0);
+        fails(b, "манифест повреждён (элемент)");
+    }
+    // Последний блок файла (24 байта) объявлен элементом: поля элемента (20 байт после заголовка в 16)
+    // выходят за конец блока и файла.
+    {
+        INFO("короткий элемент в конце файла");
+        std::vector<std::uint8_t> b = axml;
+        set16(b, list.back(), 0x0102);
+        fails(b, "манифест повреждён (элемент)");
+    }
+    // Пул строк в конце файла короче своего заголовка в 28 байт (исправление M7a).
+    {
+        INFO("пул строк в 8 байт");
+        std::vector<std::uint8_t> b(axml.begin(), axml.begin() + offset(pool + 8));
+        set32(b, 4, static_cast<std::uint32_t>(b.size()));
+        set32(b, pool + 4, 8);
+        fails(b, "манифест повреждён (пул строк)");
+    }
+    // Смещение строки — за 2 байта до конца пула: длина строки (2–4 байта) — уже за пулом (исправление M7a).
+    {
+        INFO("строка у конца пула");
+        std::vector<std::uint8_t> b = axml;
+        set32(b, pool + get16(b, pool + 2), get32(b, pool + 4) - get32(b, pool + 20) - 2);
+        fails(b, "манифест повреждён (строка за концом пула)");
+    }
+}
+
 TEST_CASE("Ресурсы PE: значок и версия заменяются, прочее — как было") {
     const std::vector<std::uint8_t> exe = readBytes(kData + "tiny.exe");
     std::string error;
@@ -283,6 +455,7 @@ TEST_CASE("Отбор файлов демо: только нужные и вес
     CHECK(all.files.size() > used.files.size());
     CHECK(contains(all.files, "assets/LICENSES.md"));
     CHECK(contains(all.files, "README.md"));
+
     CHECK(used.unused == all.unused);
     CHECK(build::gameFileName(data.game.project) == "meadow-demo");
 }

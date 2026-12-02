@@ -14,6 +14,7 @@ using detail::u32;
 constexpr std::uint16_t kTableChunk = 0x0002;
 constexpr std::uint16_t kPackageChunk = 0x0200;
 constexpr std::uint16_t kTypeChunk = 0x0201;
+constexpr std::size_t kTypeHeaderMin = 20; // заголовок блока типа до конфигурации (ResTable_config)
 constexpr std::uint8_t kFlagSparse = 0x01;
 constexpr std::uint8_t kFlagOffset16 = 0x02;
 constexpr std::uint16_t kEntryComplex = 0x0001;
@@ -75,8 +76,9 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                 return std::nullopt;
             }
         } else if (type == kPackageChunk) {
+            // Заголовок пакета — внутри блока: в нём смещения пулов типов и ключей (поля на 268 и 276).
             const std::size_t header = u16(b, at + 2);
-            if (header < 284 || !values) {
+            if (header < 284 || header > size || !values) {
                 error = "таблица ресурсов повреждена (пакет)";
                 return std::nullopt;
             }
@@ -95,13 +97,29 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                     error = "таблица ресурсов повреждена (блок пакета)";
                     return std::nullopt;
                 }
-                if (chunkType == kTypeChunk && chunkSize >= 24) {
+                if (chunkType == kTypeChunk) {
+                    // Размер заголовка, число записей и начало записей — из файла: таблица смещений записей
+                    // (сразу за заголовком) и начало записей — внутри блока, иначе цикл ниже читал за его концом.
+                    const std::size_t headerSize = u16(b, chunk + 2);
+                    if (headerSize < kTypeHeaderMin || headerSize > chunkSize) {
+                        error = "таблица ресурсов повреждена (блок типа)";
+                        return std::nullopt;
+                    }
                     const std::uint8_t id = b[chunk + 8];
                     const std::uint8_t flags = b[chunk + 9];
                     const std::uint32_t count = u32(b, chunk + 12);
-                    const std::size_t entries = chunk + u32(b, chunk + 16);
-                    const std::size_t headerSize = u16(b, chunk + 2);
-                    const std::string density = densityName(u16(b, chunk + 20 + 14));
+                    const std::size_t entriesStart = u32(b, chunk + 16);
+                    const std::uint64_t offsetSize = (flags & kFlagSparse) == 0 && (flags & kFlagOffset16) != 0 ? 2 : 4;
+                    if (entriesStart > chunkSize || headerSize + offsetSize * count > chunkSize) {
+                        error = "таблица ресурсов повреждена (блок типа)";
+                        return std::nullopt;
+                    }
+                    const std::size_t entries = chunk + entriesStart;
+                    // Плотность — поле конфигурации (ResTable_config с chunk + 20) на её смещении 14; в более
+                    // короткой конфигурации поля нет — у блока нет плотности.
+                    const std::string density = headerSize >= kTypeHeaderMin + 16
+                                                    ? densityName(u16(b, chunk + kTypeHeaderMin + 14))
+                                                    : std::string();
                     const bool mipmap = id >= 1 && id <= types->strings.size() && types->strings[id - 1u] == "mipmap";
                     if (mipmap && !density.empty()) {
                         for (std::uint32_t i = 0; i < count; ++i) {
