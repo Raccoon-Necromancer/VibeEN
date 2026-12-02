@@ -457,13 +457,23 @@ TEST_CASE("Манифест: повреждённые заголовок эле�
         set16(b, *element + 2, 0xFFF0);
         fails(b, "манифест повреждён (элемент)");
     }
-    // Заголовок элемента короче заголовка блока (8 байт): поля элемента ложились на сам заголовок блока (тип,
-    // размер, номер строки), и имя и число атрибутов брались из чужих полей.
-    for (const std::uint16_t header : {std::uint16_t{0}, std::uint16_t{4}, std::uint16_t{7}}) {
+    // Заголовок элемента короче заголовка узла ResXMLTree_node (16 байт: заголовок блока, номер строки,
+    // комментарий): поля элемента ложились на сам заголовок узла, и имя и число атрибутов брались из чужих
+    // полей. Android такой элемент тоже отвергает (ResXMLParser::nextNode: заголовок узла — от 16 байт).
+    for (const std::uint16_t header :
+         {std::uint16_t{0}, std::uint16_t{4}, std::uint16_t{7}, std::uint16_t{8}, std::uint16_t{15}}) {
         INFO("заголовок элемента " << header);
         std::vector<std::uint8_t> b = axml;
         set16(b, *element + 2, header);
         fails(b, "манифест повреждён (элемент)");
+    }
+    // Граница: заголовок ровно в 16 байт (как в шаблоне) — манифест читается и правится.
+    {
+        INFO("заголовок элемента 16");
+        REQUIRE(get16(axml, *element + 2) == 16);
+        std::string error;
+        CHECK_MESSAGE(build::readManifest(axml, error), error);
+        CHECK_MESSAGE(build::patchManifest(axml, build::ManifestPatch{"a.b", "Игра", "1.0", 2}, error), error);
     }
     // Последний блок файла (24 байта) объявлен элементом: поля элемента (20 байт после заголовка в 16)
     // выходят за конец блока и файла.
@@ -610,9 +620,16 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
         INFO("за таблицей разделов байт: " << room);
         const std::size_t sections = get16(exe, pe + 6);
         const std::size_t sectionTable = pe + 24 + get16(exe, pe + 20);
+        const std::size_t newHeaderEnd = sectionTable + 40 * sections + 40; // конец заголовка нового раздела
         std::vector<std::uint8_t> b(exe.begin(), exe.begin() + offset(sectionTable + 40 * sections + room));
-        // SizeOfHeaders: по заголовкам место есть — его нет только по размеру файла.
-        REQUIRE(get32(b, pe + 24 + 60) >= sectionTable + 40 * sections + 40);
+        // SizeOfHeaders: при нехватке места — как в образце (больше файла): по заголовкам место есть, его нет
+        // только по размеру файла. При 40 байтах — ровно до конца файла, как у целого PE (заголовки не длиннее
+        // файла): место под новый раздел — впритык и по SizeOfHeaders, и по размеру файла.
+        REQUIRE(get32(b, pe + 24 + 60) >= newHeaderEnd);
+        if (room == 40) {
+            REQUIRE(b.size() == newHeaderEnd);
+            set32(b, pe + 24 + 60, static_cast<std::uint32_t>(newHeaderEnd));
+        }
         for (std::size_t i = 0; i < sections; ++i) {
             set32(b, sectionTable + 40 * i + 16, 0); // SizeOfRawData
             set32(b, sectionTable + 40 * i + 20, 0); // PointerToRawData
@@ -633,6 +650,7 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
             const std::size_t added = sectionTable + 40 * sections;
             CHECK(get16(*patched, pe + 6) == sections + 1);
             CHECK(std::string(patched->begin() + offset(added), patched->begin() + offset(added + 5)) == ".rsrc");
+            CHECK(get32(*patched, added + 20) == newHeaderEnd); // данные раздела — сразу за заголовками
             CHECK_MESSAGE(build::readExeResources(*patched, error), error);
         }
     }

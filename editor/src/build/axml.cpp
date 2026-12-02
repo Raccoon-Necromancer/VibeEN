@@ -18,6 +18,10 @@ using Pool = StringPool;
 constexpr std::uint16_t kXmlChunk = 0x0003;
 constexpr std::uint16_t kStartElement = 0x0102;
 constexpr std::uint32_t kNoIndex = 0xFFFFFFFFu;
+// Заголовок узла XML (ResXMLTree_node): заголовок блока (8 байт), номер строки и комментарий. Android не
+// читает узел с заголовком короче (ResXMLParser::nextNode: validate_chunk с наименьшим заголовком
+// sizeof(ResXMLTree_node)).
+constexpr std::size_t kNodeHeaderSize = 16;
 constexpr std::size_t kElementExtSize = 20; // ResXMLTree_attrExt: имя, атрибуты (начало, размер, число) и др.
 constexpr std::uint8_t kTypeReference = 0x01;
 constexpr std::uint8_t kTypeString = 0x03;
@@ -78,10 +82,12 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
                 return std::nullopt;
             }
             // Поля элемента (ResXMLTree_attrExt, 20 байт) — сразу за заголовком, размер которого — из файла:
-            // всё это внутри блока (а блок — внутри файла), иначе чтение уходило за конец файла.
+            // всё это внутри блока (а блок — внутри файла), иначе чтение уходило за конец файла. Заголовок —
+            // не короче заголовка узла, как у Android: иначе поля элемента ложились на сам заголовок (тип,
+            // размер, номер строки, комментарий).
             const std::size_t headerSize = u16(b, at + 2);
             const std::size_t ext = at + headerSize;
-            if (headerSize < 8 || ext + kElementExtSize > at + size) {
+            if (headerSize < kNodeHeaderSize || ext + kElementExtSize > at + size) {
                 error = "манифест повреждён (элемент)";
                 return std::nullopt;
             }
