@@ -17,4 +17,10 @@ rccfrg_add_module(ui
         tests/battle_layout_tests.cpp
         tests/list_tests.cpp
         tests/markup_tests.cpp
+        tests/screen_tests.cpp
         tests/typewriter_tests.cpp)
+
+# Экраны меню и магазина на данных демо-проекта (только чтение).
+if(TARGET rccfrg_ui_tests)
+    target_compile_definitions(rccfrg_ui_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+endif()

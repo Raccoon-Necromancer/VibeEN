@@ -234,7 +234,7 @@ private:
         const float categoryTop = m_help.y + m_help.height + kGap;
         const int category = std::max(0, m_category.index());
         m_category.layout(screen, {kMargin, categoryTop, width, screen.windowHeight(1)}, 4, kRow, 4);
-        m_category.setIndex(category);
+        m_category.restoreIndex(category);
         const float listTop = categoryTop + screen.windowHeight(1) + kGap;
         const int columns = screen.width() >= 900.0f ? 2 : 1;
         m_items.layout(screen, {kMargin, listTop, width, screen.height() - listTop - kMargin},
@@ -1018,7 +1018,7 @@ private:
         const auto count = static_cast<int>(m_list.size());
         const float height = std::min(screen.windowHeight(count), screen.height() - kMargin * 2.0f - goldHeight - kGap);
         m_commands.layout(screen, {kMargin, kMargin, width, height}, count);
-        m_commands.setIndex(command);
+        m_commands.restoreIndex(command); // setIndex вернул бы к курсору список, прокрученный свайпом
         m_gold = {kMargin, screen.height() - kMargin - goldHeight, width, goldHeight};
         const float left = kMargin + width + kGap;
         const RectF status{left, kMargin, screen.width() - left - kMargin, screen.height() - kMargin * 2.0f};

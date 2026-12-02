@@ -371,7 +371,7 @@ private:
         const float rowHeight = screen.windowHeight(1);
         const int command = std::max(0, m_commands.index());
         m_commands.layout(screen, {kMargin, top, width - goldWidth - kGap, rowHeight}, 3, kRow, 3);
-        m_commands.setIndex(command);
+        m_commands.restoreIndex(command);
         m_gold = {kMargin + width - goldWidth, top, goldWidth, rowHeight};
         const float listTop = top + rowHeight + kGap;
         const float listWidth = std::round((width - kGap) * 0.56f);

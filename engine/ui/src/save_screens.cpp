@@ -89,9 +89,12 @@ private:
         const int index = std::max(0, m_answers.index());
         m_answers.layout(screen, {m_window.x, m_window.y + questionHeight + screen.ui().paddingY(), width, answers}, 2,
                          kRow, 2);
-        // По умолчанию — «Нет»: случайное нажатие ничего не испортит.
-        m_answers.setIndex(m_initialized ? index : 1);
-        m_initialized = true;
+        if (m_initialized) {
+            m_answers.restoreIndex(index);
+        } else {
+            m_answers.setIndex(1); // по умолчанию — «Нет»: случайное нажатие ничего не испортит
+            m_initialized = true;
+        }
     }
 
     std::string m_question;
@@ -583,7 +586,7 @@ private:
         const int index = m_commands.index();
         m_commands.layout(screen, {std::round((screen.width() - width) / 2.0f), top, width, height}, count);
         if (index >= 0) {
-            m_commands.setIndex(index);
+            m_commands.restoreIndex(index);
         } else if (screen.env().flow != nullptr && screen.env().flow->saves().latest()) {
             m_commands.setIndex(static_cast<int>(TitleCommand::Continue)); // есть сохранения — сразу «Продолжить»
         }

@@ -201,7 +201,7 @@ private:
                    screen.windowHeight(1)};
         const int index = m_list.index();
         m_list.layout(screen, {m_title.x, m_title.y + m_title.height + kGap, width, screen.windowHeight(2)}, 2);
-        m_list.setIndex(std::max(0, index));
+        m_list.restoreIndex(std::max(0, index));
     }
 
     std::function<void(ScreenScene&)> m_noFlow;
@@ -956,7 +956,7 @@ private:
         m_commands.setFramed(false);
         m_commands.layout(screen, {kMargin, commandTop, width, kCommandBar}, static_cast<int>(Command::Count),
                           kCommandBar, static_cast<int>(Command::Count));
-        m_commands.setIndex(std::max(0, command));
+        m_commands.restoreIndex(std::max(0, command));
         // Поле боя — между журналом и полосой команд (её место держится, чтобы враги не прыгали).
         const float fieldTop = m_logRect.y + m_logRect.height + kGap;
         m_field = battleFieldRect(screen.width(), screen.height(), rows);
