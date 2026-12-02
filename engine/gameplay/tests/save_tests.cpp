@@ -110,6 +110,45 @@ private:
 
 } // namespace
 
+TEST_CASE("Заголовок слота: «savedAt» — целое число от -2^63 до 2^63-1, иначе ошибка (M7a)") {
+    // Целое длиннее 64 бит JSON читает как число с точкой, и get<std::int64_t>() вне пределов int64 было
+    // неопределённым поведением (нашёл фаззер rccfrg_fuzz_save под UBSan); беззнаковое больше 2^63-1 стало бы
+    // отрицательным. Заголовок слота читают и список слотов (decodeSaveHeader), и загрузка (decodeSave).
+    const GameSnapshot snapshot = sampleSnapshot();
+    const auto container = data::decodeSaveFile(encodeSave(makeSaveHeader(snapshot, "Дом", 1), snapshot), "x");
+    REQUIRE_MESSAGE(container, container.error);
+    const auto file = [&](const std::string& savedAt) {
+        return data::encodeSaveFile(R"({"version":2,"mapName":"Дом","playFrames":0,"party":[],"levels":[],"savedAt":)" +
+                                        savedAt + "}",
+                                    container.value->body);
+    };
+    for (const char* bad : {"17000000000000000000000", "1.79617e+119", "-1e300", "1.5", "9223372036854775808",
+                            "18446744073709551615", R"("1700000000")", "null"}) {
+        INFO("savedAt: " << std::string(bad));
+        const auto header = decodeSaveHeader(file(bad), "slot01.rccsave");
+        REQUIRE_FALSE(header);
+        CHECK(header.error ==
+              "slot01.rccsave: заголовок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+        const auto loaded = decodeSave(file(bad), "slot01.rccsave");
+        REQUIRE_FALSE(loaded);
+        CHECK(loaded.error == "slot01.rccsave: снимок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+    }
+    struct Good {
+        const char* text;
+        std::int64_t value;
+    };
+    for (const Good& good : {Good{"9223372036854775807", INT64_MAX}, Good{"-9223372036854775808", INT64_MIN},
+                             Good{"-5", -5}, Good{"0", 0}}) {
+        INFO("savedAt: " << std::string(good.text));
+        const auto header = decodeSaveHeader(file(good.text), "slot01.rccsave");
+        REQUIRE_MESSAGE(header, header.error);
+        CHECK(header.value->savedAt == good.value);
+        const auto loaded = decodeSave(file(good.text), "slot01.rccsave");
+        REQUIRE_MESSAGE(loaded, loaded.error);
+        CHECK(loaded.value->header.savedAt == good.value);
+    }
+}
+
 TEST_CASE("Снимок: круг «сохранить → загрузить → то же состояние»") {
     const GameSnapshot snapshot = sampleSnapshot();
     const SaveHeader header = makeSaveHeader(snapshot, "Дом Соседа", 1795000000);

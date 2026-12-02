@@ -55,6 +55,17 @@ std::uint64_t u64Of(const Json& value, const char* what) {
     return value.get<std::uint64_t>();
 }
 
+// Целое число от -2^63 до 2^63-1. Целое длиннее 64 бит JSON читает как число с точкой, а get<std::int64_t>()
+// такого числа вне пределов int64 — неопределённое поведение (нашёл фаззер rccfrg_fuzz_save под UBSan);
+// беззнаковое больше 2^63-1 стало бы отрицательным.
+std::int64_t i64Of(const Json& value, const char* what) {
+    constexpr auto kMax = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+    if (!value.is_number_integer() || (value.is_number_unsigned() && value.get<std::uint64_t>() > kMax)) {
+        broken(std::string("поле «") + what + "» — не целое число от -2^63 до 2^63-1");
+    }
+    return value.get<std::int64_t>();
+}
+
 std::string stringOf(const Json& value, const char* what) {
     if (!value.is_string()) {
         broken(std::string("поле «") + what + "» — не строка");
@@ -251,7 +262,7 @@ SaveHeader headerFromJson(const Json& object) {
     for (const Json& level : need(object, "levels")) {
         header.levels.push_back(intOf(level, "levels"));
     }
-    header.savedAt = need(object, "savedAt").get<std::int64_t>();
+    header.savedAt = i64Of(need(object, "savedAt"), "savedAt");
     return header;
 }
 

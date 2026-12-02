@@ -101,3 +101,19 @@ TEST_CASE("Фаззинг сохранений: заголовок слота в
     REQUIRE_FALSE(brokenSave);
     CHECK(brokenSave.error == "fuzz.rccsave: снимок повреждён: нет поля «mapName»");
 }
+
+TEST_CASE("Фаззинг сохранений: «savedAt» заголовка слота вне пределов int64 — ошибка заголовка (вход фаззера)") {
+    // Вход, на котором rccfrg_fuzz_save падал под UBSan (float-cast-overflow в get<std::int64_t>()): целое
+    // длиннее 64 бит JSON читает как число с точкой, и его приведение к int64 — неопределённое поведение.
+    // В файле фаззера — байт 3 (ветка снимка, заголовок слота) и этот JSON.
+    const std::vector<std::uint8_t> file = fuzz::snapshotFile(
+        fuzz::SnapshotPart::Header,
+        R"({"version":2,"mapName":"a","playFrames":0,"party":[],"levels":[],"savedAt":17000000000000000000000})");
+    REQUIRE_FALSE(file.empty());
+    const data::LoadResult<gameplay::SaveHeader> header = gameplay::decodeSaveHeader(file, "fuzz.rccsave");
+    REQUIRE_FALSE(header);
+    CHECK(header.error == "fuzz.rccsave: заголовок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+    const data::LoadResult<gameplay::LoadedSave> loaded = gameplay::decodeSave(file, "fuzz.rccsave");
+    REQUIRE_FALSE(loaded);
+    CHECK(loaded.error == "fuzz.rccsave: снимок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+}
