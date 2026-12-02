@@ -168,6 +168,9 @@ private:
         std::optional<Direction> prelockDirection; // направление до разговора
         std::unique_ptr<EventInterpreter> parallel; // для страницы с триггером parallel
         std::optional<RouteRunner> route;
+        // Маршрут страницы, прерванный маршрутом из команды: когда тот кончится, он идёт дальше с того же шага
+        // (memorizeMoveRoute / restoreMoveRoute в RPG Maker).
+        std::optional<RouteRunner> suspendedRoute;
         bool pageRouteDone = false; // маршрут страницы без повтора пройден — заново не начинается
         int stepTicks = kWalkStepTicks;
         int idle = 0; // шагов до следующего самостоятельного движения
@@ -240,6 +243,9 @@ private:
     void updateMovement(bool eventBusy);
     // Один шаг маршрута; true — маршрут закончился.
     bool runRoute(scene::Entity entity, RouteRunner& runner);
+    // Загрузка: маршрут страницы события продолжается с сохранённого шага, пройденный без повтора остаётся
+    // пройденным.
+    void restorePageRoute(std::size_t index, const SavedEvent& saved);
     // Самостоятельное движение жителя по типу движения страницы.
     void selfMove(std::size_t index);
     // Шаг персонажа; если шагнуть нельзя из-за героя — проверить триггер event-touch.

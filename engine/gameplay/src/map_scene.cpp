@@ -102,8 +102,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
-        // Загрузка: события стоят там, где были при сохранении; пройденный маршрут страницы без повтора
-        // заново не начинается (если у активной страницы по-прежнему такой маршрут).
+        // Загрузка: события стоят там, где были при сохранении; маршрут страницы идёт дальше с сохранённого
+        // шага, пройденный без повтора заново не начинается (если у активной страницы по-прежнему маршрут).
         for (const SavedEvent& saved : start.restore->events) {
             const auto index = scene->eventIndex(saved.id);
             if (!index) {
@@ -113,10 +113,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             if (sceneWorld.map().contains(saved.x, saved.y)) {
                 sceneWorld.teleport(entity, saved.x, saved.y, saved.direction);
             }
-            const data::EventPage* page = scene->activePageOf(*index);
-            scene->m_events[*index].pageRouteDone = saved.routeDone && page != nullptr &&
-                                                    page->movement.type == data::MovementType::Route &&
-                                                    !page->movement.route.repeat;
+            scene->restorePageRoute(*index, saved);
         }
         scene->m_restoredMusic = start.restore->music;
     }
@@ -197,10 +194,31 @@ GameSnapshot MapScene::snapshot() const {
     snapshot.direction = hero.direction;
     const data::MapDef& map = m_world->map();
     for (std::size_t i = 0; i < m_events.size(); ++i) {
-        const auto& grid = registry.get<scene::GridPosition>(m_events[i].entity);
+        const EventSlot& slot = m_events[i];
+        const auto& grid = registry.get<scene::GridPosition>(slot.entity);
+        SavedEvent& saved = snapshot.events.emplace_back();
+        saved.id = map.events[i].id;
+        saved.x = grid.x;
+        saved.y = grid.y;
         // Направление до разговора, а не «лицом к герою».
-        const Direction direction = m_events[i].prelockDirection.value_or(grid.direction);
-        snapshot.events.push_back({map.events[i].id, grid.x, grid.y, direction, m_events[i].pageRouteDone});
+        saved.direction = slot.prelockDirection.value_or(grid.direction);
+        saved.routeDone = slot.pageRouteDone;
+        // Маршрут страницы — идущий или прерванный маршрутом из команды. Последний шаг маршрута без повтора уже
+        // начат — маршрут пройден: иначе после загрузки он шёл бы заново от своей последней клетки.
+        const RouteRunner* pageRoute = nullptr;
+        if (slot.route && !slot.route->forced) {
+            pageRoute = &*slot.route;
+        } else if (slot.suspendedRoute) {
+            pageRoute = &*slot.suspendedRoute;
+        }
+        if (pageRoute != nullptr) {
+            const bool atEnd = pageRoute->index >= pageRoute->route.steps.size();
+            if (atEnd && !pageRoute->route.repeat) {
+                saved.routeDone = true;
+            } else if (!atEnd) {
+                saved.routeStep = static_cast<int>(pageRoute->index);
+            }
+        }
     }
     snapshot.music = m_context.music;
     return snapshot;

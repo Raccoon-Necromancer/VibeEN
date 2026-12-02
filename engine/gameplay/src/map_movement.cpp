@@ -5,6 +5,7 @@
 
 #include <rccfrg/ai/pathfinding.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
@@ -117,6 +118,43 @@ bool MapScene::runRoute(scene::Entity entity, RouteRunner& runner) {
     return false;
 }
 
+void MapScene::restorePageRoute(std::size_t index, const SavedEvent& saved) {
+    EventSlot& slot = m_events[index];
+    const data::EventPage* page = activePageOf(index);
+    if (page == nullptr || page->movement.type != data::MovementType::Route) {
+        return;
+    }
+    const data::MoveRoute& route = page->movement.route;
+    const std::size_t size = route.steps.size();
+    // Проект могли изменить после сохранения: шаг за концом маршрута — маршрут пройден (без повтора) или идёт
+    // сначала (с повтором).
+    std::size_t step = static_cast<std::size_t>(std::max(saved.routeStep, 0));
+    const bool done = !route.repeat && (saved.routeDone || step >= size);
+    if (done) {
+        step = size;
+    } else if (step >= size) {
+        step = 0;
+    }
+    RouteRunner runner;
+    runner.route = route;
+    runner.index = step;
+    runner.stepTicks = slot.stepTicks;
+    // Скорость и «сквозь» — как после шагов до сохранённого: они уже выполнены и в снимок не попадают.
+    for (std::size_t i = 0; i < step; ++i) {
+        const data::RouteStep& passed = route.steps[i];
+        if (passed.kind == data::RouteStepKind::Speed) {
+            runner.stepTicks = data::stepTicksForSpeed(passed.value);
+        } else if (passed.kind == data::RouteStepKind::Through) {
+            m_world->setThrough(slot.entity, passed.value != 0);
+        }
+    }
+    if (done) {
+        slot.pageRouteDone = true;
+    } else {
+        slot.route = std::move(runner);
+    }
+}
+
 void MapScene::selfMove(std::size_t index) {
     EventSlot& slot = m_events[index];
     const data::EventPage* page = activePageOf(index);
@@ -185,13 +223,18 @@ void MapScene::updateMovement(bool eventBusy) {
         if (slot.route) {
             if (slot.route->forced || !paused) {
                 if (runRoute(slot.entity, *slot.route)) {
-                    // "repeat": false — маршрут страницы пройден один раз; раньше он тут же начинался снова.
-                    // Конец маршрута из команды отметку не снимает: иначе пройденный маршрут страницы
-                    // начинался заново после любого "move-route" для этого события.
-                    if (!slot.route->forced) {
+                    if (slot.route->forced) {
+                        // Маршрут из команды кончился: прерванный им маршрут страницы идёт дальше с того же
+                        // шага (если он был на последнем — на следующем кадре закончится), пройденный остаётся
+                        // пройденным.
+                        slot.route = std::move(slot.suspendedRoute);
+                        slot.suspendedRoute.reset();
+                    } else {
+                        // "repeat": false — маршрут страницы пройден один раз; заново его начинает только смена
+                        // страницы (applyPage).
                         slot.pageRouteDone = true;
+                        slot.route.reset();
                     }
-                    slot.route.reset();
                 }
             }
             continue;

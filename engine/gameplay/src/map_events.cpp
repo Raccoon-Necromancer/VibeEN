@@ -157,6 +157,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     // Параллельная страница идёт своим интерпретатором; со сменой страницы он останавливается.
     slot.parallel.reset();
     slot.pageRouteDone = false;
+    slot.suspendedRoute.reset();
     if (slot.route && !slot.route->forced) {
         slot.route.reset();
     }
@@ -240,8 +241,15 @@ bool MapScene::startRoute(int target, int eventId, const data::MoveRoute& route)
     if (!index) {
         return false;
     }
-    runner.stepTicks = m_events[*index].stepTicks;
-    m_events[*index].route = std::move(runner);
+    EventSlot& slot = m_events[*index];
+    runner.stepTicks = slot.stepTicks;
+    // Маршрут страницы откладывается и потом идёт дальше с того же шага. Раньше маршрут из команды его заменял, и
+    // он начинался снова с первого шага: житель проходил лишний путь, а маршрут без повтора, у которого шёл
+    // последний шаг, — весь заново.
+    if (slot.route && !slot.route->forced) {
+        slot.suspendedRoute = std::move(slot.route);
+    }
+    slot.route = std::move(runner);
     return true;
 }
 

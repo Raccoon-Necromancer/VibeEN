@@ -283,7 +283,8 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
                           {"x", event.x},
                           {"y", event.y},
                           {"direction", data::directionName(event.direction)},
-                          {"routeDone", event.routeDone}});
+                          {"routeDone", event.routeDone},
+                          {"routeStep", event.routeStep}});
     }
     Json plugins;
     try {
@@ -329,9 +330,15 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
             saved.x = intOf(need(event, "x"), "events.x");
             saved.y = intOf(need(event, "y"), "events.y");
             saved.direction = directionOf(need(event, "direction"));
-            // С версии 3 (M7a); в старых сохранениях маршрут страницы не пройден.
+            // С версии 3 (M7a); в старых сохранениях маршрут страницы не пройден и идёт с первого шага.
             if (const auto routeDone = event.find("routeDone"); routeDone != event.end()) {
                 saved.routeDone = boolOf(*routeDone, "events.routeDone");
+            }
+            if (const auto routeStep = event.find("routeStep"); routeStep != event.end()) {
+                saved.routeStep = intOf(*routeStep, "events.routeStep");
+                if (saved.routeStep < 0) {
+                    broken("поле «events.routeStep» — отрицательное");
+                }
             }
         }
         snapshot.music = stringOf(need(body, "music"), "music");

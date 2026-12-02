@@ -178,6 +178,15 @@ public:
         return *m_scene;
     }
 
+    // Сохранить и загрузить: снимок сцены проходит через файл сохранения, герой — в клетке (x, y).
+    MapScene& reload(int x, int y) {
+        const GameSnapshot snapshot = m_scene->snapshot();
+        const auto loaded =
+            decodeSave(encodeSave(makeSaveHeader(snapshot, "Лаборатория", 1), snapshot), "slot01.rccsave");
+        REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+        return open(x, y, &loaded.value->snapshot);
+    }
+
     void run(int steps) {
         for (int i = 0; i < steps; ++i) {
             input.beginStep();
@@ -213,20 +222,25 @@ private:
     std::unique_ptr<MapScene> m_scene;
 };
 
-// Ходок (1) идёт маршрутом страницы без повтора на две клетки вправо. Толчок (2) — параллельное
-// событие: через секунду маршрут из команды для Ходока (повернуться вниз), потом своя страница «A».
-constexpr std::string_view kRouteEvents = R"([
+// Ходок (1) идёт маршрутом страницы route (по умолчанию — без повтора на две клетки вправо, из (1, 1) в
+// (3, 1); шаг — 12 кадров: первый — кадры 1…12, последний — 13…24). Толчок (2) — параллельное событие: через
+// pushWait кадров маршрут из команды для Ходока (повернуться вниз), потом своя страница «A».
+std::string routeEvents(int pushWait, std::string_view route = R"("repeat": false,
+                    "route": [ { "move": "right" }, { "move": "right" } ])") {
+    return R"([
   { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
       "graphic": { "sheet": "villager", "direction": "right" },
-      "movement": { "type": "route", "speed": 4, "repeat": false,
-                    "route": [ { "move": "right" }, { "move": "right" } ] } } ] },
+      "movement": { "type": "route", "speed": 4, )" +
+           std::string(route) + R"( } } ] },
   { "id": 2, "name": "Толчок", "x": 8, "y": 4, "pages": [
       { "trigger": "parallel", "priority": "below", "commands": [
-          { "cmd": "wait", "frames": 60 },
+          { "cmd": "wait", "frames": )" +
+           std::to_string(pushWait) + R"( },
           { "cmd": "move-route", "target": 1, "route": [ { "turn": "down" } ] },
           { "cmd": "self-switch", "id": "A" } ] },
       { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] }
 ])";
+}
 
 // Дверь (1) с «касанием» ниже персонажей прибавляет переменную 20. Подсказка (2) — параллельное
 // событие: через 4 кадра сообщение, потом своя страница «A». Житель (3) за дверью: разговор («действие»)
@@ -248,7 +262,7 @@ constexpr std::string_view kTouchEvents = R"([
 } // namespace
 
 TEST_CASE("Маршрут страницы без повтора не начинается заново после маршрута из команды и после загрузки (M7a)") {
-    Lab lab("rccfrg-map-scene-route", kRouteEvents);
+    Lab lab("rccfrg-map-scene-route", routeEvents(60));
     MapScene& scene = lab.open(7, 3);
     lab.run(50);
     CHECK(lab.eventCell(1) == Cell{3, 1}); // маршрут страницы пройден
@@ -261,28 +275,79 @@ TEST_CASE("Маршрут страницы без повтора не начин
     CHECK(lab.eventCell(1) == Cell{3, 1});
 
     // Сохранение и загрузка: пройденный маршрут остаётся пройденным.
-    const Cell saved = lab.eventCell(1);
-    const GameSnapshot snapshot = scene.snapshot();
-    const auto loaded = decodeSave(encodeSave(makeSaveHeader(snapshot, "Лаборатория", 1), snapshot), "slot01.rccsave");
-    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
-    lab.open(7, 3, &loaded.value->snapshot);
-    CHECK(lab.eventCell(1) == saved);
+    lab.reload(7, 3);
+    CHECK(lab.eventCell(1) == Cell{3, 1});
     lab.run(100);
-    CHECK(lab.eventCell(1) == saved);
+    CHECK(lab.eventCell(1) == Cell{3, 1});
 }
 
-TEST_CASE("Маршрут страницы без повтора, не пройденный к сохранению, после загрузки идёт") {
-    Lab lab("rccfrg-map-scene-route-unfinished", kRouteEvents);
-    MapScene& scene = lab.open(7, 3);
-    lab.run(5); // Ходок ещё в первом шаге
-    const Cell saved = lab.eventCell(1);
-    const GameSnapshot snapshot = scene.snapshot();
-    const auto loaded = decodeSave(encodeSave(makeSaveHeader(snapshot, "Лаборатория", 1), snapshot), "slot01.rccsave");
-    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
-    lab.open(7, 3, &loaded.value->snapshot);
-    lab.run(50);
-    CHECK(lab.eventCell(1).y == 1);
-    CHECK(lab.eventCell(1).x > saved.x);
+TEST_CASE("Маршрут из команды посреди маршрута страницы без повтора: тот продолжается с того же шага (M7a)") {
+    // Маршрут из команды приходит в первом шаге Ходока, в последнем, в кадр, когда последний кончается, и после
+    // конца. Ходок всё равно приходит в (3, 1): маршрут страницы не начинается заново с первого шага (было (4, 1)
+    // и (5, 1)).
+    for (const int wait : {6, 18, 24, 40}) {
+        CAPTURE(wait);
+        Lab lab("rccfrg-map-scene-route-forced", routeEvents(wait));
+        MapScene& scene = lab.open(7, 3);
+        lab.run(150);
+        REQUIRE(scene.eventPage(2) == 1);
+        CHECK(lab.eventCell(1) == Cell{3, 1});
+    }
+}
+
+TEST_CASE("Маршрут страницы, сохранённый посреди пути, после загрузки идёт дальше с того же шага (M7a)") {
+    // Сохранение в первом шаге Ходока, в последнем и после конца: после загрузки он приходит ровно в (3, 1) —
+    // маршрут не начинается заново от сохранённой клетки (было (4, 1) и (5, 1)).
+    for (const int frames : {5, 20, 30}) {
+        CAPTURE(frames);
+        Lab lab("rccfrg-map-scene-route-unfinished", routeEvents(600));
+        lab.open(7, 3);
+        lab.run(frames);
+        lab.reload(7, 3);
+        lab.run(100);
+        CHECK(lab.eventCell(1) == Cell{3, 1});
+    }
+
+    // Сохранение, пока маршрут страницы прерван маршрутом из команды (тот ждёт конца первого шага): в снимке —
+    // шаг прерванного маршрута. После загрузки Толчок толкает Ходока снова (команда ждёт конца маршрута, своя
+    // страница «A» ещё не включена).
+    {
+        Lab lab("rccfrg-map-scene-route-pushed", routeEvents(6));
+        lab.open(7, 3);
+        lab.run(10);
+        lab.reload(7, 3);
+        lab.run(100);
+        CHECK(lab.eventCell(1) == Cell{3, 1});
+    }
+
+    // Маршрут с повтором (патруль между (1, 1) и (3, 1)) после загрузки не сдвигается.
+    Lab lab("rccfrg-map-scene-route-patrol", routeEvents(600, R"("route": [ { "move": "right" }, { "move": "right" },
+        { "move": "left" }, { "move": "left" } ])"));
+    lab.open(7, 3);
+    lab.run(20); // второй шаг вправо
+    lab.reload(7, 3);
+    for (int frame = 0; frame < 200; ++frame) {
+        lab.run(1);
+        const Cell cell = lab.eventCell(1);
+        CAPTURE(frame);
+        REQUIRE(cell.x >= 1);
+        REQUIRE(cell.x <= 3);
+    }
+}
+
+TEST_CASE("После загрузки посреди маршрута страницы его скорость и «сквозь» — как до сохранения (M7a)") {
+    // Ходок медленно (скорость 1 — 64 кадра на клетку) идёт сквозь героя, который стоит в (3, 1).
+    Lab lab("rccfrg-map-scene-route-speed", routeEvents(600, R"("repeat": false, "route": [ { "through": true },
+        { "speed": 1 }, { "move": "right" }, { "move": "right" } ])"));
+    lab.open(3, 1);
+    lab.run(5); // первый шаг
+    REQUIRE(lab.eventCell(1) == Cell{2, 1});
+    MapScene& scene = lab.reload(3, 1);
+    lab.run(30);
+    CHECK(lab.eventCell(1) == Cell{3, 1}); // шагнул в клетку героя — «сквозь» действует
+    CHECK(scene.world().isMoving(scene.eventEntity(1))); // и медленно: 30 кадров из 64
+    lab.run(100);
+    CHECK(lab.eventCell(1) == Cell{3, 1});
 }
 
 TEST_CASE("Касание под героем срабатывает, когда шаг кончился при открытом сообщении параллельного события (M7a)") {
