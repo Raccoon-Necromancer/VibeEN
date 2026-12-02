@@ -718,6 +718,56 @@ TEST_CASE("Общие события (M7a): «Новое» не затирает
     std::filesystem::remove_all(dir);
 }
 
+TEST_CASE("Общие события (M7a): «Удалить» не трогает событие, если index.json не разбирается или его нет в списке") {
+    const std::filesystem::path dir = copyDemo("rccfrg-common-delete-m7a");
+    const std::string indexPath(kCommonIndexPath);
+    const std::string indexText = R"({ "format": "rccfrg.common-events", "version": 1, "events": [1, 2,] })";
+    const std::string indexGood = readText(dir / indexPath);
+    const std::string event1 = readText(dir / commonEventPath(1));
+    writeText(dir / indexPath, indexText);
+    std::string error;
+    {
+        auto project = openDir(dir);
+        REQUIRE(project->broken(indexPath));
+        // Выбор в панели остался от списка, который потом сломался (правка вне редактора, отмена): раньше
+        // «Удалить» удаляло файл события, а запись о нём оставалась в списке с ошибкой.
+        History history;
+        Transaction remove(*project, "Удалить общее событие", {indexPath, commonEventPath(1)});
+        CHECK_FALSE(removeCommonEvent(*project, 1, error));
+        CHECK(error.find(indexPath + " не разбирается") != std::string::npos);
+        CHECK_FALSE(remove.commit(history));
+        CHECK_FALSE(project->dirty());
+        REQUIRE(project->save(error));
+        CHECK(readText(dir / indexPath) == indexText);
+        CHECK(readText(dir / commonEventPath(1)) == event1);
+    }
+    // Список исправен: файл события без записи в списке (панель его не показывает) не удаляется; событие
+    // из списка удаляется вместе с записью, отмена возвращает оба.
+    writeText(dir / indexPath, indexGood);
+    const std::string orphanText = data::writeJson(newCommonEvent(3, "Сирота"), data::JsonStyle::Expanded);
+    writeText(dir / commonEventPath(3), orphanText);
+    {
+        auto project = openDir(dir);
+        History history;
+        error.clear();
+        CHECK_FALSE(removeCommonEvent(*project, 3, error));
+        CHECK(error.find("#3 нет в " + indexPath) != std::string::npos);
+        CHECK_FALSE(project->dirty());
+        Transaction remove(*project, "Удалить общее событие", {indexPath, commonEventPath(1)});
+        REQUIRE(removeCommonEvent(*project, 1, error));
+        REQUIRE(remove.commit(history));
+        REQUIRE(project->save(error));
+        CHECK_FALSE(std::filesystem::exists(dir / commonEventPath(1)));
+        CHECK(commonEventIds(*project->document(indexPath)) == std::vector<int>{2});
+        CHECK(readText(dir / commonEventPath(3)) == orphanText);
+        history.undo(*project);
+        REQUIRE(project->save(error));
+        CHECK(readText(dir / commonEventPath(1)) == event1);
+        CHECK(readText(dir / indexPath) == indexGood);
+    }
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("Создание файла (M7a): раздел «Система» и перевод снаряжения не затирают файл с ошибкой JSON") {
     const std::filesystem::path dir = copyDemo("rccfrg-create-broken-m7a");
     const std::string systemPath = sectionPath(DbSection::System);

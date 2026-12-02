@@ -11,6 +11,12 @@ namespace rccfrg::editor {
 
 namespace {
 
+// Список общих событий не разбирается как JSON: новый список затёр бы его при сохранении, а удаление
+// файла события оставило бы запись о нём.
+std::string brokenIndexError() {
+    return std::string(kCommonIndexPath) + " не разбирается — исправьте его (панель «Проверка» → файл)";
+}
+
 JsonDocument* eventsOf(JsonDocument& map) {
     if (!map.is_object()) {
         return nullptr;
@@ -276,7 +282,7 @@ bool removeCommonEventId(JsonDocument& index, int id) {
 int newCommonEventId(EditorProject& project, std::string& error) {
     const std::string indexPath(kCommonIndexPath);
     if (project.broken(indexPath)) {
-        error = indexPath + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        error = brokenIndexError();
         return 0;
     }
     const JsonDocument* index = project.document(indexPath);
@@ -292,7 +298,7 @@ bool addCommonEvent(EditorProject& project, int id, const std::string& name, std
     const std::string path = commonEventPath(id);
     // Всё проверить до правок: не созданное событие не оставляет запись в списке.
     if (project.broken(indexPath)) {
-        error = indexPath + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        error = brokenIndexError();
         return false;
     }
     if (project.exists(path)) {
@@ -304,6 +310,23 @@ bool addCommonEvent(EditorProject& project, int id, const std::string& name, std
     }
     addCommonEventId(*project.edit(indexPath), id);
     return project.createDocument(path, newCommonEvent(id, name), error);
+}
+
+bool removeCommonEvent(EditorProject& project, int id, std::string& error) {
+    const std::string indexPath(kCommonIndexPath);
+    if (project.broken(indexPath)) {
+        error = brokenIndexError();
+        return false;
+    }
+    const JsonDocument* index = project.document(indexPath);
+    const std::vector<int> ids = index != nullptr ? commonEventIds(*index) : std::vector<int>{};
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+        error = "общего события #" + std::to_string(id) + " нет в " + indexPath;
+        return false;
+    }
+    removeCommonEventId(*project.edit(indexPath), id);
+    project.setDocument(commonEventPath(id), std::nullopt);
+    return true;
 }
 
 std::string clipboardText(ClipboardKind kind, const JsonDocument& items) {

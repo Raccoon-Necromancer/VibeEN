@@ -7,6 +7,8 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+
 namespace rccfrg::editor {
 
 void EditorApp::drawCommonEvents() {
@@ -18,6 +20,13 @@ void EditorApp::drawCommonEvents() {
     const std::string indexPath(kCommonIndexPath);
     const JsonDocument* index = m_project->document(indexPath);
     const bool brokenIndex = index == nullptr && m_project->broken(indexPath);
+    // Выбор — только из списка, который панель показывает: после правки вне редактора или отмены (список
+    // сломался, событие из него ушло) «Удалить» по старому выбору удаляло файл события, которого в панели уже
+    // нет, а запись о нём оставалась в списке с ошибкой. Ядро (removeCommonEvent) такое тоже отвергает.
+    if (const std::vector<int> listed = index != nullptr ? commonEventIds(*index) : std::vector<int>{};
+        std::find(listed.begin(), listed.end(), m_commonSelected) == listed.end()) {
+        m_commonSelected = 0;
+    }
     ImGui::BeginDisabled(brokenIndex);
     if (ImGui::Button(tr("common.new"))) {
         createCommonEvent();
@@ -96,13 +105,15 @@ void EditorApp::createCommonEvent() {
 }
 
 void EditorApp::deleteCommonEvent(int id) {
-    const std::string path = commonEventPath(id);
+    // Удаление — в ядре (event_documents.hpp): список с ошибкой JSON и событие не из списка не трогаются.
     Transaction remove(*m_project, trf("history.deleteCommon", std::to_string(id)),
-                       {std::string(kCommonIndexPath), path});
-    if (JsonDocument* index = m_project->edit(kCommonIndexPath)) {
-        removeCommonEventId(*index, id);
+                       {std::string(kCommonIndexPath), commonEventPath(id)});
+    std::string error;
+    if (!removeCommonEvent(*m_project, id, error)) {
+        remove.cancel();
+        showError(error);
+        return;
     }
-    m_project->setDocument(path, std::nullopt);
     remove.commit(m_history);
     if (m_event.kind == EventTarget::Kind::Common && m_event.id == id) {
         m_event = {};

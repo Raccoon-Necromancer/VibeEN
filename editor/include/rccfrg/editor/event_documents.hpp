@@ -76,6 +76,11 @@ bool removeCommonEventId(JsonDocument& index, int id);
 // оба файла — в транзакции вызывающего. false — ничего не изменено (текст в error): index.json не
 // разбирается или файл события уже есть.
 bool addCommonEvent(EditorProject& project, int id, const std::string& name, std::string& error);
+// Удалить общее событие id: запись в index.json и файл события; оба файла — в транзакции вызывающего.
+// false — ничего не изменено (текст в error): index.json не разбирается или события id в нём нет — панель
+// такого списка (события) не показывает, а «Удалить» по выбору, оставшемуся от прежнего списка, удаляло
+// файл события, и запись о нём оставалась в списке с ошибкой.
+bool removeCommonEvent(EditorProject& project, int id, std::string& error);
 
 // --- буфер обмена (решение 8): текст JSON
 //   { "format": "rccfrg.clipboard", "kind": "events" | "commands", "items": [ … ] }
