@@ -1,24 +1,19 @@
 #include "settings.hpp"
 
 #include <rccfrg/editor/json_utils.hpp>
+#include <rccfrg/editor/project.hpp>
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/data/json_writer.hpp>
 
-#include <algorithm>
-
 namespace rccfrg::editor {
 
 void EditorSettings::addRecent(const std::string& projectFile) {
-    removeRecent(projectFile);
-    recentProjects.insert(recentProjects.begin(), projectFile);
-    if (recentProjects.size() > kMaxRecent) {
-        recentProjects.resize(kMaxRecent);
-    }
+    addRecentProject(recentProjects, projectFile, kMaxRecent);
 }
 
 void EditorSettings::removeRecent(const std::string& projectFile) {
-    recentProjects.erase(std::remove(recentProjects.begin(), recentProjects.end(), projectFile), recentProjects.end());
+    removeRecentProject(recentProjects, projectFile);
 }
 
 EditorSettings loadSettings(const std::string& dir) {
@@ -78,6 +73,8 @@ EditorSettings loadSettings(const std::string& dir) {
                 settings.recentProjects.push_back(item.get<std::string>());
             }
         }
+        // Записи прежних версий (на Windows до M7a — с «\») — в один вид с новыми, без повторов.
+        normalizeRecentProjects(settings.recentProjects);
     }
     return settings;
 }

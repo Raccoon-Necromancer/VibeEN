@@ -267,3 +267,30 @@ TEST_CASE("Профайлер плейтеста: строка ##profile раз�
     CHECK(slow[0].calls == 30);
     CHECK(slow[1].maxMs == doctest::Approx(0.125));
 }
+
+TEST_CASE("Недавние проекты (M7a): записи в одном виде пути, без повторов") {
+    using List = std::vector<std::string>;
+    // Записи старых настроек: тот же проект в другом виде пути и пустая строка.
+    List recent = {"/games/a/./game.rccfrg", "/games/b/game.rccfrg", "", "/games/x/../a/game.rccfrg",
+                   "/games/a/game.rccfrg"};
+    normalizeRecentProjects(recent);
+    CHECK(recent == List{"/games/a/game.rccfrg", "/games/b/game.rccfrg"});
+    // Открытие проекта из старой записи — не второй строкой в списке.
+    addRecentProject(recent, "/games/b/./game.rccfrg", 10);
+    CHECK(recent == List{"/games/b/game.rccfrg", "/games/a/game.rccfrg"});
+    removeRecentProject(recent, "/games/x/../a/game.rccfrg");
+    CHECK(recent == List{"/games/b/game.rccfrg"});
+    for (int i = 0; i < 12; ++i) {
+        addRecentProject(recent, "/games/" + std::to_string(i) + "/game.rccfrg", 10);
+    }
+    CHECK(recent.size() == 10);
+    CHECK(recent.front() == "/games/11/game.rccfrg");
+#ifdef _WIN32
+    // До M7a редактор на Windows писал пути с «\», с M7a — с «/».
+    List windows = {"C:\\Games\\A\\game.rccfrg", "C:/Games/B/game.rccfrg", "C:/Games/A/game.rccfrg"};
+    normalizeRecentProjects(windows);
+    CHECK(windows == List{"C:/Games/A/game.rccfrg", "C:/Games/B/game.rccfrg"});
+    addRecentProject(windows, "C:\\Games\\B\\game.rccfrg", 10);
+    CHECK(windows == List{"C:/Games/B/game.rccfrg", "C:/Games/A/game.rccfrg"});
+#endif
+}

@@ -158,4 +158,15 @@ private:
     std::uint64_t m_nextRevision = 1;
 };
 
+// --- недавние проекты (настройки редактора, «Проект → Недавние проекты»; свежие — первыми)
+// Запись файла проекта в списке: путь без «.» и «..», разделитель — «/» (так пишет редактор с M7a; до M7a на
+// Windows — с «\», и такие записи не совпадали с новыми: проект попадал в список дважды).
+[[nodiscard]] std::string recentProjectKey(std::string_view projectFile);
+// Записи списка (из настроек) — в вид recentProjectKey, повторы и пустые убираются (остаётся первая, свежая).
+void normalizeRecentProjects(std::vector<std::string>& recent);
+// Проект — первым в списке (его прежняя запись, в любом виде пути, уходит); не больше max записей.
+void addRecentProject(std::vector<std::string>& recent, std::string_view projectFile, std::size_t max);
+// Убрать проект из списка (запись в любом виде пути).
+void removeRecentProject(std::vector<std::string>& recent, std::string_view projectFile);
+
 } // namespace rccfrg::editor

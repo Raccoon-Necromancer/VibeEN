@@ -8,6 +8,8 @@
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
 
+#include <algorithm>
+#include <exception>
 #include <filesystem>
 #include <set>
 #include <system_error>
@@ -509,6 +511,43 @@ std::string EditorProject::setText(std::string_view currentValue, const std::str
         }
     }
     return text;
+}
+
+std::string recentProjectKey(std::string_view projectFile) {
+    try {
+        return core::utf8Path(core::fsPath(projectFile).lexically_normal());
+    } catch (const std::exception&) {
+        // Не UTF-8 (до M7a на Windows путь с не-ASCII записывался в кодовой странице ANSI): std::filesystem
+        // не переводит его в UTF-16 и бросает — запись как есть.
+        return std::string(projectFile);
+    }
+}
+
+void normalizeRecentProjects(std::vector<std::string>& recent) {
+    std::vector<std::string> result;
+    for (const std::string& entry : recent) {
+        if (entry.empty()) {
+            continue;
+        }
+        std::string key = recentProjectKey(entry);
+        if (std::find(result.begin(), result.end(), key) == result.end()) {
+            result.push_back(std::move(key));
+        }
+    }
+    recent = std::move(result);
+}
+
+void addRecentProject(std::vector<std::string>& recent, std::string_view projectFile, std::size_t max) {
+    removeRecentProject(recent, projectFile);
+    recent.insert(recent.begin(), recentProjectKey(projectFile));
+    if (recent.size() > max) {
+        recent.resize(max);
+    }
+}
+
+void removeRecentProject(std::vector<std::string>& recent, std::string_view projectFile) {
+    const std::string key = recentProjectKey(projectFile);
+    std::erase_if(recent, [&](const std::string& entry) { return recentProjectKey(entry) == key; });
 }
 
 } // namespace rccfrg::editor
