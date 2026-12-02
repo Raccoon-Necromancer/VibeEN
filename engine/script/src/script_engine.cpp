@@ -63,6 +63,12 @@ void setField(JSContext* ctx, JSValueConst object, const char* name, JSValue val
     JS_DefinePropertyValueStr(ctx, object, name, value, JS_PROP_C_W_E);
 }
 
+// То же для числового ключа (ID в { ID: количество }, место в массиве): JS_SetPropertyUint32 вызвал бы
+// сеттер "3" из Object.prototype или "0" из Array.prototype — значение пропадало бы.
+void setIndex(JSContext* ctx, JSValueConst object, std::uint32_t index, JSValue value) {
+    JS_DefinePropertyValueUint32(ctx, object, index, value, JS_PROP_C_W_E);
+}
+
 // UTF-8 без одиночных суррогатов: JS_ToCString отдаёт одиночный суррогат строки JS тремя байтами
 // ED A0..BF xx (WTF-8) — в JSON сохранения такое не записать.
 bool validUtf8(std::string_view text) {
@@ -522,7 +528,7 @@ struct ScriptEngine::Impl {
     static JSValue countsObject(JSContext* ctx, const std::map<int, int>& counts) {
         JSValue object = JS_NewObject(ctx);
         for (const auto& [id, count] : counts) {
-            JS_SetPropertyUint32(ctx, object, static_cast<std::uint32_t>(id), JS_NewInt32(ctx, count));
+            setIndex(ctx, object, static_cast<std::uint32_t>(id), JS_NewInt32(ctx, count));
         }
         return object;
     }
@@ -561,7 +567,7 @@ struct ScriptEngine::Impl {
                 JSValue states = JS_NewArray(ctx);
                 std::uint32_t s = 0;
                 for (const gameplay::StateInstance& instance : actor->states) {
-                    JS_SetPropertyUint32(ctx, states, s++, JS_NewInt32(ctx, instance.id));
+                    setIndex(ctx, states, s++, JS_NewInt32(ctx, instance.id));
                 }
                 setField(ctx, member, "states", states);
                 JSValue slots = JS_NewObject(ctx);
@@ -570,7 +576,7 @@ struct ScriptEngine::Impl {
                 }
                 setField(ctx, member, "equipment", slots);
             }
-            JS_SetPropertyUint32(ctx, list, index++, member);
+            setIndex(ctx, list, index++, member);
         }
         return list;
     }
@@ -834,11 +840,16 @@ struct ScriptEngine::Impl {
         return params;
     }
 
-    // Объект API места slot: функции своего уровня (таблица API), params.
+    // Объект API места slot: функции своего уровня (таблица API), params. Объекты групп ("state",
+    // "inventory"…) — в своей таблице, а не чтением из api: JS_GetPropertyStr нового объекта доходил до
+    // Object.prototype и вызывал геттер, который туда поставил загруженный раньше плагин, — вне лимита
+    // времени (загрузка ещё не началась), а объект из геттера получал функции этого плагина с его
+    // разрешениями. Все группы и функции — свои свойства api: их читает и initApiModule.
     JSValue buildApi(int slotIndex) {
         const Slot& slot = slots[static_cast<std::size_t>(slotIndex)];
         JSValue api = JS_NewObject(context);
         JSValue slotValue = JS_NewInt32(context, slotIndex);
+        std::map<std::string, JSValue, std::less<>> groups; // группа → её объект (своя ссылка)
         const std::span<const PluginApiEntry> table = pluginApi();
         for (std::size_t i = 0; i < table.size(); ++i) {
             const PluginApiEntry& entry = table[i];
@@ -862,13 +873,14 @@ struct ScriptEngine::Impl {
                 continue;
             }
             const std::string group = name.substr(0, dot);
-            JSValue object = JS_GetPropertyStr(context, api, group.c_str());
-            if (!JS_IsObject(object)) {
-                JS_FreeValue(context, object);
-                object = JS_NewObject(context);
-                setField(context, api, group.c_str(), JS_DupValue(context, object));
+            auto [it, inserted] = groups.try_emplace(group, JS_UNDEFINED);
+            if (inserted) {
+                it->second = JS_NewObject(context);
+                setField(context, api, group.c_str(), JS_DupValue(context, it->second));
             }
-            setField(context, object, name.substr(dot + 1).c_str(), function);
+            setField(context, it->second, name.substr(dot + 1).c_str(), function);
+        }
+        for (auto& [group, object] : groups) {
             JS_FreeValue(context, object);
         }
         JS_FreeValue(context, slotValue);

@@ -690,3 +690,48 @@ TEST_CASE("Хук damage: огромное число — наибольший �
     damage.value = 10;
     CHECK(f.engine.modifyDamage(damage) == std::numeric_limits<int>::max());
 }
+
+// --- Проверка M7a: сборка API, прерывание по времени, ID строкой ------------------------------------
+
+TEST_CASE("Изоляция плагинов: геттер или сеттер в прототипе не забирает API и данные других плагинов") {
+    Fixture f;
+    // Модуль API плагина строился чтением группы ("state") из нового объекта: геттер, который другой плагин
+    // поставил в Object.prototype, вызывался вне лимита времени (бесконечный цикл в нём вешал загрузку
+    // игры), а вернув свой объект, получал на нём функции следующего плагина — с его разрешениями.
+    const data::PluginDef trap = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "trap" })");
+    REQUIRE(f.loadPlugin(trap, R"js(
+        import { commands } from "rccfrg";
+        const stolen = {};
+        let calls = 0;
+        for (const group of ["commands", "events", "state", "storage", "inventory", "party", "markup"]) {
+            Object.defineProperty(Object.prototype, group, {
+                configurable: true, get() { ++calls; return stolen; }, set(value) { ++calls; } });
+        }
+        // Сеттеры для ключей объектов, которые строит API: ID вещей (state.items) и места в списках.
+        Object.defineProperty(Object.prototype, "3", { configurable: true, set(value) { ++calls; } });
+        Object.defineProperty(Array.prototype, "0", { configurable: true, set(value) { ++calls; } });
+        commands.register("trap.steal", () => {
+            stolen.setVariable?.(1, 4321);
+            return `${calls}:${Object.keys(stolen).join(",")}`;
+        });
+    )js"));
+    const data::PluginDef keeper =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "keeper", "permissions": ["state"] })");
+    REQUIRE(f.loadPlugin(keeper, R"js(
+        import { commands, state } from "rccfrg";
+        commands.register("keeper.write", () => {
+            state.setVariable(2, 7);
+            const member = state.party()[0];
+            return [state.getVariable(2), state.items()[3], member?.id, member?.states[0]].join(",");
+        });
+    )js"));
+    f.state.setItemCount(data::ItemKind::Item, 3, 2);
+    gameplay::ActorState kit;
+    kit.id = 2;
+    kit.states = {{5, 1}};
+    f.state.setActor(kit);
+    f.state.setParty({2});
+    CHECK(f.run("keeper.write").value_or("") == "7,2,2,5");
+    CHECK(f.run("trap.steal").value_or("") == "0:"); // геттеры и сеттеры ловушки ни разу не вызваны
+    CHECK(f.state.variable(1) == 0);
+}
