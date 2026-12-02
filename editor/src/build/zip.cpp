@@ -218,6 +218,11 @@ bool zipAligned(std::span<const std::uint8_t> bytes, std::string& error) {
     const std::uint16_t count = u16(bytes, *end + 10);
     std::size_t at = u32(bytes, *end + 16);
     for (std::uint16_t i = 0; i < count; ++i) {
+        // Смещения и длины — из файла: заголовки и имя — до конца каталога, как в readZip.
+        if (at + 46 > *end || u32(bytes, at) != kCentralHeader || at + 46 + u16(bytes, at + 28) > *end) {
+            error = "повреждён центральный каталог";
+            return false;
+        }
         const std::uint16_t method = u16(bytes, at + 10);
         const std::uint16_t nameLength = u16(bytes, at + 28);
         const std::uint16_t extraLength = u16(bytes, at + 30);
@@ -225,6 +230,10 @@ bool zipAligned(std::span<const std::uint8_t> bytes, std::string& error) {
         const std::uint32_t local = u32(bytes, at + 42);
         const std::string name(reinterpret_cast<const char*>(bytes.data() + at + 46), nameLength);
         if (method == 0) {
+            if (static_cast<std::uint64_t>(local) + 30 > *end || u32(bytes, local) != kLocalHeader) {
+                error = name + ": нет локального заголовка";
+                return false;
+            }
             const std::size_t dataStart = local + 30u + u16(bytes, local + 26) + u16(bytes, local + 28);
             if (dataStart % zipAlignment(name) != 0) {
                 error = name + ": данные не выровнены по " + std::to_string(zipAlignment(name)) + " байт";

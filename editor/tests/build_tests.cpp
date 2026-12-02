@@ -1,6 +1,6 @@
 // Сборка игры (план M6d): значки, ZIP с выравниванием, ресурсы PE, лицензии, отбор файлов и конвейер
-// целиком на демо — архив собранной игры загружается движком. Повреждённые манифест и таблица ресурсов
-// шаблона APK (M7a) — понятная ошибка без чтения за концом файла.
+// целиком на демо — архив собранной игры загружается движком. Повреждённые ZIP, PE, манифест и таблица
+// ресурсов шаблона APK (M7a) — понятная ошибка без чтения и записи за концом файла.
 
 #include <rccfrg/build/arsc.hpp>
 #include <rccfrg/build/axml.hpp>
@@ -171,6 +171,56 @@ TEST_CASE("ZIP: туда и обратно, выравнивание несжа�
     CHECK(build::zipAlignment("lib/x86_64/libSDL3.so") == 16384);
     CHECK(build::zipAlignment("resources.arsc") == 4);
     CHECK_FALSE(build::readZip(std::vector<std::uint8_t>{1, 2, 3}, error));
+}
+
+TEST_CASE("ZIP: проверка выравнивания повреждённого архива — ошибка без чтения за концом") {
+    const std::vector<std::uint8_t> zip = build::writeZip({build::storedEntry("a.txt", {1, 2, 3})});
+    const std::size_t end = zip.size() - 22; // конец центрального каталога (без комментария)
+    REQUIRE(get32(zip, end) == 0x06054b50u);
+    const std::size_t directory = get32(zip, end + 16);
+    std::string error;
+    // Смещения и длины — из файла: начало каталога за 10 байт до конца файла, длина имени за концом каталога,
+    // локальный заголовок за концом файла — раньше читалось за концом.
+    {
+        std::vector<std::uint8_t> b = zip;
+        set32(b, end + 16, static_cast<std::uint32_t>(b.size() - 10));
+        CHECK_FALSE(build::zipAligned(b, error));
+        CHECK(error == "повреждён центральный каталог");
+    }
+    {
+        std::vector<std::uint8_t> b = zip;
+        set16(b, directory + 28, 0xFFFF);
+        CHECK_FALSE(build::zipAligned(b, error));
+        CHECK(error == "повреждён центральный каталог");
+    }
+    {
+        std::vector<std::uint8_t> b = zip;
+        set32(b, directory + 42, 0xFFFFFFF0u);
+        CHECK_FALSE(build::zipAligned(b, error));
+        CHECK(error == "a.txt: нет локального заголовка");
+    }
+}
+
+TEST_CASE("ZIP: больше, чем вмещает ZIP без zip64, — пустой результат") {
+    // Размеры и смещения в ZIP без zip64 — 32 бита, длина имени и число записей — 16: раньше лишнее молча
+    // обрезалось, и APK выходил битым. Пределы проверяются до записи — данных сами записи не несут.
+    build::ZipEntry big = build::storedEntry("assets/game.rccpak", {});
+    big.size = 0x100000000ull;
+    CHECK(build::writeZip({big}).empty());
+    big.size = 0;
+    big.compressedSize = 0x100000000ull;
+    CHECK(build::writeZip({big}).empty());
+    big.compressedSize = 0xFFFFFFFFull;
+    CHECK_FALSE(build::writeZip({big}).empty());
+    CHECK(build::writeZip({build::storedEntry(std::string(0x10000, 'a'), {})}).empty());
+    CHECK_FALSE(build::writeZip({build::storedEntry(std::string(0xFFFF, 'a'), {})}).empty());
+    std::vector<build::ZipEntry> many;
+    for (int i = 0; i <= 0xFFFF; ++i) {
+        many.push_back(build::storedEntry("f" + std::to_string(i), {}));
+    }
+    CHECK(build::writeZip(many).empty());
+    many.pop_back();
+    CHECK_FALSE(build::writeZip(many).empty());
 }
 
 TEST_CASE("Манифест APK шаблона: пакет, название, версия") {
@@ -404,6 +454,75 @@ TEST_CASE("Ресурсы PE: значок и версия заменяются,
     CHECK_FALSE(build::patchExeResources(std::vector<std::uint8_t>{'M', 'Z'}, patch, error));
 }
 
+TEST_CASE("Ресурсы PE: смещения и размеры из повреждённой программы — в пределах файла") {
+    const std::vector<std::uint8_t> exe = readBytes(kData + "tiny.exe");
+    const std::uint32_t pe = get32(exe, 0x3C);
+    REQUIRE(get16(exe, pe + 24) == 0x20b); // образец — PE32+
+    const build::ExeResourcesPatch patch;
+    const auto fails = [&](const std::vector<std::uint8_t>& b, const std::string& expected) {
+        std::string error;
+        CHECK_FALSE(build::readExeResources(b, error));
+        CHECK(error == expected);
+        error.clear();
+        CHECK_FALSE(build::patchExeResources(b, patch, error));
+        CHECK(error == expected);
+    };
+    // e_lfanew у конца 32-битного диапазона: pe + 24 в 32 битах переполнялось, проверка проходила, и memcmp
+    // читал за 4 ГБ от начала файла (исправление M7a). И граница: заголовок PE (24 байта) не помещается.
+    for (const std::uint32_t lfanew : {0xFFFFFFF0u, 0xFFFFFFE8u, static_cast<std::uint32_t>(exe.size() - 23)}) {
+        INFO("e_lfanew = " << lfanew);
+        std::vector<std::uint8_t> b = exe;
+        set32(b, 0x3C, lfanew);
+        fails(b, "это не программа Windows (нет заголовка PE)");
+    }
+    // Длина значения строки версии — из файла: значение читается только внутри своей записи (раньше при
+    // длине 0x7FFF — до 64 КБ за концом ресурса версии).
+    {
+        std::vector<std::uint8_t> b = exe;
+        const std::u16string key = u"FileDescription";
+        std::vector<std::uint8_t> keyBytes;
+        for (const char16_t c : key) {
+            keyBytes.push_back(static_cast<std::uint8_t>(c & 0xFF));
+            keyBytes.push_back(static_cast<std::uint8_t>(c >> 8));
+        }
+        const auto found = std::search(b.begin(), b.end(), keyBytes.begin(), keyBytes.end());
+        REQUIRE(found != b.end());
+        const std::size_t node = static_cast<std::size_t>(found - b.begin()) - 6;
+        REQUIRE(get16(b, node + 2) == 5); // "Tiny" и ноль
+        set16(b, node + 2, 0x7FFF);
+        std::string error;
+        const auto info = build::readExeResources(b, error);
+        REQUIRE_MESSAGE(info, error);
+        CHECK(info->fileDescription == "Tiny");
+    }
+    // Подпись (каталог безопасности) — со смещения 1 до конца файла: файл обрезался до 1 байта, и при пустых
+    // ресурсах и выравнивании 16 байт заголовки (новый раздел, счётчики) писались за концом буфера. Подпись
+    // не за данными разделов не отрезается — программа остаётся целой.
+    {
+        std::vector<std::uint8_t> b = exe;
+        set32(b, pe + 24 + 36, 16); // FileAlignment
+        const std::size_t resources = pe + 24 + 112 + 16; // каталог данных 2 (ресурсы)
+        const std::size_t security = pe + 24 + 112 + 32; // каталог данных 4 (подпись)
+        set32(b, resources, 0);
+        set32(b, resources + 4, 0);
+        set32(b, security, 1);
+        set32(b, security + 4, static_cast<std::uint32_t>(b.size() - 1));
+        std::string error;
+        const auto patched = build::patchExeResources(b, patch, error);
+        REQUIRE_MESSAGE(patched, error);
+        CHECK(std::equal(b.begin() + 0x400, b.begin() + 0x600, patched->begin() + 0x400)); // код программы
+        CHECK(get32(*patched, security) == 0);
+        CHECK_MESSAGE(build::readExeResources(*patched, error), error);
+    }
+    // PE32+ с необязательным заголовком в 100 байт (меньше 112) и файлом, обрезанным по его конец: число
+    // каталогов данных (смещение 108) читалось за концом файла (исправление M7a).
+    {
+        std::vector<std::uint8_t> b(exe.begin(), exe.begin() + offset(pe + 24 + 100));
+        set16(b, pe + 20, 100);
+        fails(b, "повреждён заголовок PE");
+    }
+}
+
 TEST_CASE("Лицензии: таблицы LICENSES.md демо, тексты, пути") {
     const auto bytes = readBytes(kDemo + "assets/LICENSES.md");
     const std::string text(bytes.begin(), bytes.end());
@@ -456,7 +575,25 @@ TEST_CASE("Отбор файлов демо: только нужные и вес
     CHECK(contains(all.files, "assets/LICENSES.md"));
     CHECK(contains(all.files, "README.md"));
 
-    CHECK(used.unused == all.unused);
+    // «Всегда включать» (build.include): файл assets/ без ссылок из данных идёт в игру и не числится среди
+    // не попавших в неё (исправление M7a); при «весь проект» он — среди файлов без ссылок. В демо таких файлов
+    // нет: ссылки на hero.png убраны из списка.
+    const std::string hero = "assets/characters/hero.png";
+    std::vector<gameplay::AssetRef> withoutHero = refs;
+    std::erase_if(withoutHero, [&](const gameplay::AssetRef& ref) { return ref.path == hero; });
+    const build::GameFiles unreferenced =
+        build::selectGameFiles(data.game, withoutHero, "game.rccfrg", false, "build/");
+    CHECK_FALSE(contains(unreferenced.files, hero));
+    CHECK(contains(unreferenced.unused, hero));
+    gameplay::GameData game = data.game;
+    game.project.build.include = {"assets/characters/", "assets/nope.png"};
+    const build::GameFiles included = build::selectGameFiles(game, withoutHero, "game.rccfrg", false, "build/");
+    CHECK(contains(included.files, hero));
+    CHECK_FALSE(contains(included.unused, hero));
+    CHECK(included.missingIncludes == std::vector<std::string>{"assets/nope.png"});
+    const build::GameFiles includedAll = build::selectGameFiles(game, withoutHero, "game.rccfrg", true, "build/");
+    CHECK(contains(includedAll.files, hero));
+    CHECK(contains(includedAll.unused, hero));
     CHECK(build::gameFileName(data.game.project) == "meadow-demo");
 }
 

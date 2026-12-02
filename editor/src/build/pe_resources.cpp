@@ -583,9 +583,14 @@ std::map<std::string, std::string> readVersionStrings(std::span<const std::uint8
         }
         for (const Node& table : childrenOf(info)) {
             for (const Node& string : childrenOf(table)) {
+                // Длина значения — из файла: значение читается только внутри своей записи (до нуля в конце).
                 std::u16string text;
                 for (std::size_t i = 0; i + 1 < string.valueLength; ++i) {
-                    text.push_back(static_cast<char16_t>(u16(b, string.value + 2 * i)));
+                    const std::size_t at = string.value + 2 * i;
+                    if (at + 2 > string.start + string.length || u16(b, at) == 0) {
+                        break;
+                    }
+                    text.push_back(static_cast<char16_t>(u16(b, at)));
                 }
                 result[utf8(string.key)] = utf8(text);
             }
@@ -713,16 +718,24 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
 
     // Новая программа: без подписи, новый раздел ресурсов в конце.
     std::vector<std::uint8_t> out(exe.begin(), exe.end());
+    const std::size_t newHeader = pe->sectionTable + 40 * pe->sections.size();
     const std::uint32_t certificateOffset = u32(exe, pe->directory(kSecurityDirectory));
     const std::uint32_t certificateSize = u32(exe, pe->directory(kSecurityDirectory) + 4);
     if (certificateOffset != 0 && certificateSize != 0) {
-        if (static_cast<std::uint64_t>(certificateOffset) + certificateSize == out.size()) {
+        // Смещение подписи — из файла: отрезается только подпись в конце файла за заголовками (с местом для
+        // нового раздела) и данными разделов. Раньше подпись «со смещения 1» обрезала программу до байта, и
+        // заголовки ниже правились за концом данных.
+        std::uint64_t dataEnd = newHeader + 40;
+        for (const Section& s : pe->sections) {
+            dataEnd = std::max<std::uint64_t>(dataEnd, static_cast<std::uint64_t>(s.rawPointer) + s.rawSize);
+        }
+        if (certificateOffset >= dataEnd &&
+            static_cast<std::uint64_t>(certificateOffset) + certificateSize == out.size()) {
             out.resize(certificateOffset);
         }
         set32(out, pe->directory(kSecurityDirectory), 0);
         set32(out, pe->directory(kSecurityDirectory) + 4, 0);
     }
-    const std::size_t newHeader = pe->sectionTable + 40 * pe->sections.size();
     std::uint32_t firstRaw = pe->sizeOfHeaders;
     std::uint64_t imageEnd = 0;
     for (const Section& s : pe->sections) {
@@ -732,7 +745,7 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
         imageEnd = std::max<std::uint64_t>(imageEnd, static_cast<std::uint64_t>(s.virtualAddress) +
                                                          std::max(s.virtualSize, s.rawSize));
     }
-    if (newHeader + 40 > firstRaw) {
+    if (newHeader + 40 > firstRaw || newHeader + 40 > out.size()) {
         error = "в заголовке программы нет места для нового раздела ресурсов";
         return std::nullopt;
     }
