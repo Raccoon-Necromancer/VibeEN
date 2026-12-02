@@ -42,6 +42,7 @@ struct StepMovement {
 
 struct Body {
     physics::BodyId id = physics::kNoBody;
+    bool through = false; // как у тела в мире столкновений (MapWorld::setThrough меняет оба)
 };
 
 // Вид персонажа: лист персонажа или тайл тайлсета карты (графика страницы { "tile": N }).
@@ -132,6 +133,7 @@ public:
     void teleport(scene::Entity entity, int x, int y, std::optional<Direction> direction);
     // «Сквозь»: проходит через стены и других (шаг маршрута "through").
     void setThrough(scene::Entity entity, bool through);
+    [[nodiscard]] bool isThrough(scene::Entity entity) const;
     [[nodiscard]] physics::BodyId bodyOf(scene::Entity entity) const;
     [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
 

@@ -18,6 +18,7 @@
 #include <optional>
 #include <ostream>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -295,6 +296,21 @@ int framesUntil(Lab& lab, Cell cell, int limit = 300) {
     return frames;
 }
 
+// Когда и куда Ходок (1) переходил в следующие frames кадров: «кадр:(x, y)» при каждой смене клетки (клетка
+// меняется в начале шага).
+std::string walkerTrace(Lab& lab, int frames) {
+    std::ostringstream trace;
+    Cell last = lab.eventCell(1);
+    for (int frame = 1; frame <= frames; ++frame) {
+        lab.run(1);
+        if (const Cell cell = lab.eventCell(1); cell != last) {
+            trace << frame << ':' << cell << ' ';
+            last = cell;
+        }
+    }
+    return trace.str();
+}
+
 // Ходок (1) без маршрута: его убрали в редакторе.
 constexpr std::string_view kStillWalker = R"([
   { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
@@ -308,6 +324,43 @@ constexpr std::string_view kHiddenWalker = R"([
       "movement": { "type": "route", "speed": 4, "repeat": false,
                     "route": [ { "move": "right" }, { "move": "right" } ] } } ] }
 ])";
+
+// Ходоку (1) добавили страницу 1 без условий (активна она) со своим маршрутом без повтора — на две клетки вниз.
+constexpr std::string_view kTwoPageWalker = R"([
+  { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
+      "graphic": { "sheet": "villager", "direction": "right" },
+      "movement": { "type": "route", "speed": 4, "repeat": false,
+                    "route": [ { "move": "right" }, { "move": "right" } ] } },
+    { "graphic": { "sheet": "villager", "direction": "down" },
+      "movement": { "type": "route", "speed": 4, "repeat": false,
+                    "route": [ { "move": "down" }, { "move": "down" } ] } } ] }
+])";
+
+// Ходок (1) без маршрута, through — «сквозь» его страницы. С push — ещё Толчок (2), параллельное событие: маршрут
+// из команды включает Ходоку «сквозь», потом своя страница «A».
+std::string stillWalkerEvents(bool through, bool push) {
+    std::string events = R"([
+  { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
+      "graphic": { "sheet": "villager", "direction": "right" }, "through": )" +
+                         std::string(through ? "true" : "false") + " } ] }";
+    if (push) {
+        events += R"(,
+  { "id": 2, "name": "Толчок", "x": 8, "y": 4, "pages": [
+      { "trigger": "parallel", "priority": "below", "commands": [
+          { "cmd": "move-route", "target": 1, "route": [ { "through": true } ] },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] })";
+    }
+    return events + "\n]";
+}
+
+// Герой шагает вверх и идёт ещё 30 кадров.
+void stepHeroUp(Lab& lab) {
+    lab.key(SDL_SCANCODE_UP, true);
+    lab.run(1);
+    lab.key(SDL_SCANCODE_UP, false);
+    lab.run(30);
+}
 
 // Подсказка (1) — параллельное событие: через 4 кадра сообщение, потом своя страница «A».
 constexpr std::string_view kHintEvents = R"([
@@ -475,6 +528,23 @@ TEST_CASE("Отметка «маршрут пройден» из сохране�
         REQUIRE(scene.eventPage(1) == 0);
         CHECK(lab.eventCell(1) == Cell{5, 1});
     }
+
+    // Активна другая страница со своим маршрутом (Ходоку добавили страницу 1): отметка и шаг маршрута страницы 0
+    // ей не достаются — её маршрут идёт с первого шага, на две клетки вниз. Раньше их брала любая страница с
+    // маршрутом: пройденный маршрут страницы 0 не давал маршруту страницы 1 начаться, а сохранённый посреди
+    // первого шага — начинал его со второго.
+    for (const int frames : {50, 5}) {
+        CAPTURE(frames);
+        Lab lab("rccfrg-map-scene-route-other-page", routeEvents(600));
+        lab.open(7, 3);
+        lab.run(frames);
+        const Cell saved = lab.eventCell(1);
+        lab.writeMap(kTwoPageWalker);
+        MapScene& scene = lab.reload(7, 3);
+        REQUIRE(scene.eventPage(1) == 1);
+        lab.run(100);
+        CHECK(lab.eventCell(1) == Cell{saved.x, saved.y + 2});
+    }
 }
 
 TEST_CASE("Маршрут страницы, сохранённый посреди ожидания, после загрузки дожидается его конца (M7a)") {
@@ -517,6 +587,101 @@ TEST_CASE("Маршрут страницы, сохранённый посред�
         lab.reload(7, 3);
         CHECK(framesUntil(lab, {3, 1}) == frames);
     }
+}
+
+TEST_CASE("Маршрут с повтором, сохранённый в следующем круге, после загрузки идёт с той же скоростью и «сквозь» "
+          "(M7a)") {
+    // Скорость страницы — 4 (12 кадров на клетку), шаг "speed" маршрута — 1 (64 кадра). Сохранение в последнем
+    // ожидании первого круга (в снимке — первый шаг и остаток ожидания) и в ожидании второго круга: после
+    // загрузки Ходок шагает в те же кадры, что и без сохранения. Раньше скорость восстанавливалась по шагам
+    // маршрута до сохранённого — как в первом круге: после загрузки Ходок снова шёл со скоростью страницы.
+    const std::pair<std::string_view, int> kRoutes[] = {
+        {R"("route": [ { "move": "right" }, { "speed": 1 }, { "move": "left" }, { "wait": 30 } ])", 90},
+        {R"("route": [ { "move": "right" }, { "wait": 30 }, { "move": "left" }, { "speed": 1 } ])", 130}};
+    for (const auto& [route, frames] : kRoutes) {
+        CAPTURE(route);
+        std::string expected;
+        {
+            Lab lab("rccfrg-map-scene-route-loop-plain", routeEvents(600, route));
+            lab.open(7, 3);
+            lab.run(frames);
+            expected = walkerTrace(lab, 300);
+        }
+        REQUIRE_FALSE(expected.empty());
+        Lab lab("rccfrg-map-scene-route-loop", routeEvents(600, route));
+        lab.open(7, 3);
+        lab.run(frames);
+        REQUIRE(lab.eventCell(1) == (frames == 90 ? Cell{1, 1} : Cell{2, 1}));
+        lab.reload(7, 3);
+        CHECK(walkerTrace(lab, 300) == expected);
+    }
+
+    // «Сквозь»: у страницы его нет, маршрут включает его первым шагом. В последнем ожидании круга герой проходит в
+    // клетку Ходока — и после сохранения посреди этого ожидания тоже (раньше нет: в снимке — первый шаг, и
+    // «сквозь» не восстанавливалось).
+    for (const bool save : {false, true}) {
+        CAPTURE(save);
+        Lab lab("rccfrg-map-scene-route-loop-through",
+                routeEvents(600, R"("route": [ { "through": true }, { "move": "right" }, { "move": "left" },
+                    { "wait": 200 } ])"));
+        lab.open(1, 2);
+        lab.run(60);
+        REQUIRE(lab.eventCell(1) == Cell{1, 1});
+        if (save) {
+            lab.reload(1, 2);
+        }
+        stepHeroUp(lab);
+        CHECK(lab.heroCell() == Cell{1, 1});
+    }
+}
+
+TEST_CASE("«Сквозь» из маршрута команды после загрузки остаётся, а изменённые в проекте скорость и «сквозь» "
+          "страницы действуют (M7a)") {
+    // Маршрут из команды включил Ходоку «сквозь»: оно держится до смены страницы — и после загрузки (раньше
+    // терялось: герой упирался в Ходока).
+    {
+        Lab lab("rccfrg-map-scene-through-forced", stillWalkerEvents(false, true));
+        MapScene& scene = lab.open(1, 2);
+        lab.run(10);
+        REQUIRE(scene.eventPage(2) == 1);
+        lab.reload(1, 2);
+        stepHeroUp(lab);
+        CHECK(lab.heroCell() == Cell{1, 1});
+    }
+
+    // В снимке — только «сквозь» и скорость, которые задали маршрут или команда. Странице включили «сквозь» и
+    // сбавили скорость между сохранением и загрузкой (горячая перезагрузка плейтеста): после загрузки действуют
+    // новые.
+    {
+        Lab lab("rccfrg-map-scene-through-edited", stillWalkerEvents(false, false));
+        lab.open(1, 2);
+        lab.run(5);
+        lab.writeMap(stillWalkerEvents(true, false));
+        lab.reload(1, 2);
+        stepHeroUp(lab);
+        CHECK(lab.heroCell() == Cell{1, 1});
+    }
+
+    // Ходок патрулирует между (1, 1) и (2, 1); сохранение посреди первого шага, перед загрузкой маршрут меняют.
+    // Кадров до второго шага после загрузки: странице сбавили скорость до 1 — 64, а не 12; шаг "speed" (скорость 1)
+    // в маршруте заменили поворотом — 12, а не 64.
+    const auto secondStep = [](std::string_view before, std::string_view after) {
+        Lab lab("rccfrg-map-scene-speed-edited", before);
+        lab.open(7, 3);
+        lab.run(5);
+        REQUIRE(lab.eventCell(1) == Cell{2, 1});
+        lab.writeMap(after);
+        lab.reload(7, 3);
+        REQUIRE(framesUntil(lab, {1, 1}) <= 1);
+        return framesUntil(lab, {2, 1});
+    };
+    constexpr std::string_view kPatrol = R"("route": [ { "move": "right" }, { "move": "left" } ])";
+    std::string slowPage = routeEvents(600, kPatrol);
+    slowPage.replace(slowPage.find(R"("speed": 4)"), 10, R"("speed": 1)");
+    CHECK(secondStep(routeEvents(600, kPatrol), slowPage) > 60);
+    CHECK(secondStep(routeEvents(600, R"("route": [ { "speed": 1 }, { "move": "right" }, { "move": "left" } ])"),
+                     routeEvents(600, R"("route": [ { "turn": "right" }, { "move": "right" }, { "move": "left" } ])")) <
+          20);
 }
 
 TEST_CASE("Касание под героем срабатывает, когда шаг кончился при открытом сообщении параллельного события (M7a)") {

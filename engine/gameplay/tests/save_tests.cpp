@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace rccfrg;
@@ -55,7 +56,8 @@ GameSnapshot sampleSnapshot() {
     snapshot.x = 5;
     snapshot.y = 7;
     snapshot.direction = Direction::Up;
-    snapshot.events = {{1, 4, 3, Direction::Left, true}, {2, 8, 6, Direction::Down, false, 3, 25}};
+    snapshot.events = {{1, 4, 3, Direction::Left, true, 0, 0, 0},
+                       {2, 8, 6, Direction::Down, false, 3, 25, 1, 64, true}};
     snapshot.music = "assets/audio/music/house.ogg";
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
@@ -131,8 +133,8 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     CHECK(onlyHeader.value->levels == std::vector<int>{1, 3});
 }
 
-TEST_CASE("Снимок версии 2 без «routeDone», «routeStep» и «routeWait» у событий загружается: маршрут страницы идёт "
-          "сначала (M7a)") {
+TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «routeWait», «page», «routeStepTicks» и «through» у событий "
+          "загружается: маршрут страницы идёт сначала (M7a)") {
     using Json = nlohmann::json;
     const GameSnapshot snapshot = sampleSnapshot();
     const auto file = encodeSave(makeSaveHeader(snapshot, "Дом", 1), snapshot);
@@ -147,6 +149,13 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep» и «
     CHECK(body["events"][1]["routeStep"] == 3);
     CHECK(body["events"][0]["routeWait"] == 0);
     CHECK(body["events"][1]["routeWait"] == 25);
+    CHECK(body["events"][0]["page"] == 0);
+    CHECK(body["events"][1]["page"] == 1);
+    // Скорость и «сквозь» — только если они не как у страницы.
+    CHECK_FALSE(body["events"][0].contains("routeStepTicks"));
+    CHECK_FALSE(body["events"][0].contains("through"));
+    CHECK(body["events"][1]["routeStepTicks"] == 64);
+    CHECK(body["events"][1]["through"] == true);
 
     header["version"] = 2;
     body["version"] = 2;
@@ -154,6 +163,9 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep» и «
         event.erase("routeDone");
         event.erase("routeStep");
         event.erase("routeWait");
+        event.erase("page");
+        event.erase("routeStepTicks");
+        event.erase("through");
     }
     const auto old = decodeSave(data::encodeSaveFile(header.dump(), body.dump()), "slot01.rccsave");
     REQUIRE_MESSAGE(old.ok(), old.error);
@@ -161,7 +173,8 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep» и «
                                               {2, 8, 6, Direction::Down, false, 0, 0}};
     CHECK(old.value->snapshot.events == expected);
 
-    // Не true и не false, отрицательные шаг и ожидание — снимок повреждён.
+    // Не true и не false, отрицательные шаг и ожидание, страница меньше -1, скорость не больше нуля — снимок
+    // повреждён.
     header["version"] = kSnapshotVersion;
     body["version"] = kSnapshotVersion;
     Json wrongDone = body;
@@ -179,6 +192,16 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep» и «
     const auto brokenWait = decodeSave(data::encodeSaveFile(header.dump(), wrongWait.dump()), "slot01.rccsave");
     CHECK_FALSE(brokenWait.ok());
     CHECK(brokenWait.error.find("events.routeWait") != std::string::npos);
+    const std::pair<const char*, Json> kBroken[] = {
+        {"through", 1}, {"page", -2}, {"routeStepTicks", 0}, {"routeStepTicks", -64}};
+    for (const auto& [field, value] : kBroken) {
+        CAPTURE(field);
+        Json wrong = body;
+        wrong["events"][1][field] = value;
+        const auto broken = decodeSave(data::encodeSaveFile(header.dump(), wrong.dump()), "slot01.rccsave");
+        CHECK_FALSE(broken.ok());
+        CHECK(broken.error.find(std::string("events.") + field) != std::string::npos);
+    }
 }
 
 TEST_CASE("Слоты: запись, резервная копия при порче, самое новое") {

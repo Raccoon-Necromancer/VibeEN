@@ -118,39 +118,47 @@ bool MapScene::runRoute(scene::Entity entity, RouteRunner& runner) {
     return false;
 }
 
-void MapScene::restorePageRoute(std::size_t index, const SavedEvent& saved) {
+void MapScene::restorePageState(std::size_t index, const SavedEvent& saved) {
     EventSlot& slot = m_events[index];
     const data::EventPage* page = activePageOf(index);
-    if (page == nullptr || page->movement.type != data::MovementType::Route) {
+    // Проект могли изменить после сохранения: другой странице маршрут, его скорость и «сквозь» из снимка не
+    // достаются — у неё всё своё и с начала. В снимке без страницы (версии 1 и 2, ранний снимок версии 3) маршрут
+    // берёт активная страница с маршрутом.
+    if (page == nullptr || (saved.page && *saved.page != slot.page)) {
+        return;
+    }
+    if (saved.page && saved.through) {
+        m_world->setThrough(slot.entity, *saved.through);
+    }
+    if (page->movement.type != data::MovementType::Route) {
         return;
     }
     const data::MoveRoute& route = page->movement.route;
     const std::size_t size = route.steps.size();
-    // Проект могли изменить после сохранения: шаг за концом маршрута — маршрут пройден (без повтора) или идёт
-    // сначала (с повтором).
+    // Шаг за концом маршрута (маршрут на странице укоротили) — маршрут пройден (без повтора) или идёт сначала (с
+    // повтором).
     std::size_t step = static_cast<std::size_t>(std::max(saved.routeStep, 0));
     const bool done = !route.repeat && (saved.routeDone || step >= size);
     if (done) {
-        step = size;
-    } else if (step >= size) {
+        slot.pageRouteDone = true;
+        return;
+    }
+    if (step >= size) {
         step = 0;
     }
     RouteRunner runner;
     runner.route = route;
     runner.index = step;
+    // Скорость из шага "speed" — из снимка: шаг мог быть и в прошлом круге маршрута с повтором. Такого шага в
+    // маршруте больше нет (изменили проект) — скорость страницы: иначе маршрут с повтором держал бы её до смены
+    // страницы.
     runner.stepTicks = slot.stepTicks;
-    // Скорость и «сквозь» — как после шагов до сохранённого: они уже выполнены и в снимок не попадают.
-    for (std::size_t i = 0; i < step; ++i) {
-        const data::RouteStep& passed = route.steps[i];
-        if (passed.kind == data::RouteStepKind::Speed) {
-            runner.stepTicks = data::stepTicksForSpeed(passed.value);
-        } else if (passed.kind == data::RouteStepKind::Through) {
-            m_world->setThrough(slot.entity, passed.value != 0);
-        }
-    }
-    if (done) {
-        slot.pageRouteDone = true;
-        return;
+    if (saved.routeStepTicks &&
+        std::any_of(route.steps.begin(), route.steps.end(), [&saved](const data::RouteStep& candidate) {
+            return candidate.kind == data::RouteStepKind::Speed &&
+                   data::stepTicksForSpeed(candidate.value) == *saved.routeStepTicks;
+        })) {
+        runner.stepTicks = *saved.routeStepTicks;
     }
     // Остаток ожидания: шаг перед сохранённым — "wait" (runRoute переходит за него сразу, а кадры ждёт потом).
     // Проект изменили: ожидание стало короче — не дольше него, там уже не ожидание — остатка нет.

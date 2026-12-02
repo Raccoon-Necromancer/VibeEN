@@ -279,13 +279,23 @@ SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std
 std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapshot& snapshot) {
     Json events = Json::array();
     for (const SavedEvent& event : snapshot.events) {
-        events.push_back({{"id", event.id},
-                          {"x", event.x},
-                          {"y", event.y},
-                          {"direction", data::directionName(event.direction)},
-                          {"routeDone", event.routeDone},
-                          {"routeStep", event.routeStep},
-                          {"routeWait", event.routeWait}});
+        Json saved = {{"id", event.id},
+                      {"x", event.x},
+                      {"y", event.y},
+                      {"direction", data::directionName(event.direction)},
+                      {"routeDone", event.routeDone},
+                      {"routeStep", event.routeStep},
+                      {"routeWait", event.routeWait}};
+        if (event.page) {
+            saved["page"] = *event.page;
+        }
+        if (event.routeStepTicks) {
+            saved["routeStepTicks"] = *event.routeStepTicks;
+        }
+        if (event.through) {
+            saved["through"] = *event.through;
+        }
+        events.push_back(std::move(saved));
     }
     Json plugins;
     try {
@@ -346,6 +356,21 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
                 if (saved.routeWait < 0) {
                     broken("поле «events.routeWait» — отрицательное");
                 }
+            }
+            if (const auto page = event.find("page"); page != event.end()) {
+                saved.page = intOf(*page, "events.page");
+                if (*saved.page < -1) {
+                    broken("поле «events.page» — меньше -1");
+                }
+            }
+            if (const auto stepTicks = event.find("routeStepTicks"); stepTicks != event.end()) {
+                saved.routeStepTicks = intOf(*stepTicks, "events.routeStepTicks");
+                if (*saved.routeStepTicks <= 0) {
+                    broken("поле «events.routeStepTicks» — не больше нуля");
+                }
+            }
+            if (const auto through = event.find("through"); through != event.end()) {
+                saved.through = boolOf(*through, "events.through");
             }
         }
         snapshot.music = stringOf(need(body, "music"), "music");

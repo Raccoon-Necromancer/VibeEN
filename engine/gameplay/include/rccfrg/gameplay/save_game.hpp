@@ -27,6 +27,16 @@ struct SavedEvent {
     int routeStep = 0;
     // Сколько кадров ещё ждать перед этим шагом: сохранение пришлось на шаг "wait" перед ним.
     int routeWait = 0;
+    // Активная страница при сохранении (-1 — ни одной). Маршрут, его скорость и «сквозь» из снимка после загрузки
+    // берёт только она: проект могли изменить (горячая перезагрузка плейтеста — тоже снимок и загрузка). nullopt —
+    // поля нет (ранний снимок версии 3): маршрут берёт активная страница с маршрутом.
+    std::optional<int> page = std::nullopt;
+    // Скорость маршрута страницы (кадров на клетку), если шаг "speed" сделал её не такой, как у страницы; nullopt —
+    // как у страницы. После загрузки — только если в маршруте по-прежнему есть шаг "speed" с ней.
+    std::optional<int> routeStepTicks = std::nullopt;
+    // «Сквозь», если шаг "through" маршрута страницы или команды сделал его не таким, как у страницы; nullopt — как у
+    // страницы. Так изменённые в проекте скорость и «сквозь» страницы после горячей перезагрузки действуют.
+    std::optional<bool> through = std::nullopt;
 
     friend bool operator==(const SavedEvent&, const SavedEvent&) = default;
 };
@@ -59,8 +69,8 @@ struct SaveHeader {
 
 // Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры». Версия 2 (M5d) —
 // снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных). Версия 3 (M7a) — у
-// событий "routeDone", "routeStep" и "routeWait" (SavedEvent); в версиях 1 и 2 их нет — маршрут не пройден и
-// идёт сначала.
+// событий "routeDone", "routeStep", "routeWait", "page" и, если они не как у страницы, "routeStepTicks" и
+// "through" (SavedEvent); в версиях 1 и 2 их нет — маршрут не пройден и идёт сначала.
 inline constexpr int kSnapshotVersion = 3;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

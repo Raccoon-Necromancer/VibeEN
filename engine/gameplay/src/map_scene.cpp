@@ -103,7 +103,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
         // Загрузка: события стоят там, где были при сохранении; маршрут страницы идёт дальше с сохранённого
-        // шага, пройденный без повтора заново не начинается (если у активной страницы по-прежнему маршрут).
+        // шага, с той же скоростью и «сквозь», пройденный без повтора заново не начинается (если активна та же
+        // страница и у неё по-прежнему маршрут).
         for (const SavedEvent& saved : start.restore->events) {
             const auto index = scene->eventIndex(saved.id);
             if (!index) {
@@ -113,7 +114,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             if (sceneWorld.map().contains(saved.x, saved.y)) {
                 sceneWorld.teleport(entity, saved.x, saved.y, saved.direction);
             }
-            scene->restorePageRoute(*index, saved);
+            scene->restorePageState(*index, saved);
         }
         scene->m_restoredMusic = start.restore->music;
     }
@@ -203,6 +204,13 @@ GameSnapshot MapScene::snapshot() const {
         // Направление до разговора, а не «лицом к герою».
         saved.direction = slot.prelockDirection.value_or(grid.direction);
         saved.routeDone = slot.pageRouteDone;
+        saved.page = slot.page;
+        // «Сквозь», которое включил или выключил шаг маршрута (страницы или из команды), — до смены страницы.
+        if (const data::EventPage* page = activePageOf(i); page != nullptr) {
+            if (const bool through = m_world->isThrough(slot.entity); through != page->through) {
+                saved.through = through;
+            }
+        }
         // Маршрут страницы — идущий или прерванный маршрутом из команды. Последний шаг маршрута без повтора уже
         // начат — маршрут пройден: иначе после загрузки он шёл бы заново от своей последней клетки.
         const RouteRunner* pageRoute = nullptr;
@@ -221,6 +229,10 @@ GameSnapshot MapScene::snapshot() const {
                 // Шаг "wait" перед ним уже пройден, а его кадры ещё идут: без остатка после загрузки житель
                 // шагал бы сразу.
                 saved.routeWait = pageRoute->wait;
+                // Скорость из шага "speed" — она держится и в следующих кругах маршрута с повтором.
+                if (pageRoute->stepTicks != slot.stepTicks) {
+                    saved.routeStepTicks = pageRoute->stepTicks;
+                }
             }
         }
     }

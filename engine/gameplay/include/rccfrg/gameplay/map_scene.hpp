@@ -243,9 +243,9 @@ private:
     void updateMovement(bool eventBusy);
     // Один шаг маршрута; true — маршрут закончился.
     bool runRoute(scene::Entity entity, RouteRunner& runner);
-    // Загрузка: маршрут страницы события продолжается с сохранённого шага, пройденный без повтора остаётся
-    // пройденным.
-    void restorePageRoute(std::size_t index, const SavedEvent& saved);
+    // Загрузка: маршрут страницы события продолжается с сохранённого шага с той же скоростью, пройденный без
+    // повтора остаётся пройденным, «сквозь» — как при сохранении. Только если активна та же страница.
+    void restorePageState(std::size_t index, const SavedEvent& saved);
     // Самостоятельное движение жителя по типу движения страницы.
     void selfMove(std::size_t index);
     // Шаг персонажа; если шагнуть нельзя из-за героя — проверить триггер event-touch.

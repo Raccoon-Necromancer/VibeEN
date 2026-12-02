@@ -29,7 +29,7 @@ scene::Entity MapWorld::spawnCharacter(const CharacterSpawn& spawn) {
     body.cell = {spawn.x, spawn.y};
     body.solid = spawn.priority == data::EventPriority::Same;
     body.through = spawn.through;
-    m_registry.emplace<Body>(entity, m_collision.addBody(body));
+    m_registry.emplace<Body>(entity, m_collision.addBody(body), spawn.through);
 
     CharacterGraphic& graphic = m_registry.emplace<CharacterGraphic>(entity);
     graphic.sheet = spawn.sheet;
@@ -67,6 +67,7 @@ void MapWorld::reconfigureCharacter(scene::Entity entity, const CharacterSheet* 
         m_collision.removeBody(body.id);
     }
     body.id = m_collision.addBody(desc);
+    body.through = through;
 }
 
 void MapWorld::beginStep() {
@@ -181,9 +182,15 @@ void MapWorld::teleport(scene::Entity entity, int x, int y, std::optional<Direct
 }
 
 void MapWorld::setThrough(scene::Entity entity, bool through) {
-    if (const Body* body = m_registry.try_get<Body>(entity)) {
+    if (Body* body = m_registry.try_get<Body>(entity)) {
         m_collision.setThrough(body->id, through);
+        body->through = through;
     }
+}
+
+bool MapWorld::isThrough(scene::Entity entity) const {
+    const Body* body = m_registry.try_get<Body>(entity);
+    return body != nullptr && body->through;
 }
 
 physics::BodyId MapWorld::bodyOf(scene::Entity entity) const {
