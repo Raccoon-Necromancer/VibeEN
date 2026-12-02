@@ -652,6 +652,14 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
             CHECK(std::string(patched->begin() + offset(added), patched->begin() + offset(added + 5)) == ".rsrc");
             CHECK(get32(*patched, added + 20) == newHeaderEnd); // данные раздела — сразу за заголовками
             CHECK_MESSAGE(build::readExeResources(*patched, error), error);
+            // Граница по SizeOfHeaders: та же программа, заголовки на байт короче. По размеру файла место
+            // есть, по заголовкам — нет: в целой программе за ними начинаются данные первого раздела, и
+            // заголовок нового раздела лёг бы на них.
+            std::vector<std::uint8_t> copy = b;
+            set32(copy, pe + 24 + 60, static_cast<std::uint32_t>(newHeaderEnd - 1));
+            CHECK_MESSAGE(build::readExeResources(copy, error), error);
+            CHECK_FALSE(build::patchExeResources(copy, patch, error));
+            CHECK(error == "в заголовке программы нет места для нового раздела ресурсов");
         }
     }
     // Выравнивание из файла: FileAlignment 0xFFFFFE00 раздувал программу в 4,6 КБ до 4 и 8 ГБ нулей
