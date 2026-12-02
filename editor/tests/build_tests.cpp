@@ -319,29 +319,42 @@ TEST_CASE("Таблица ресурсов: повреждённые загол�
         CHECK_FALSE(build::launcherIconFiles(b, error));
         CHECK(error == "таблица ресурсов повреждена (блок типа)");
     }
-    // Граница таблицы смещений: 16-битная таблица (по 2 байта на запись) ровно до конца блока — не ошибка
-    // (записей нет: все 0xFFFF, начало записей — конец блока), значки остальных блоков находятся; на одну
-    // запись больше — ошибка.
+    // Граница таблицы смещений при каждом размере её элемента: 4 байта на запись (без флагов — обычный
+    // случай, и разреженная таблица — флаг 0x01, также вместе с 0x02) и 2 байта (флаг 0x02). Таблица ровно до
+    // конца блока — не ошибка, значки остальных блоков находятся; на одну запись больше — ошибка. Блок с
+    // плоской таблицей — mipmap, и цикл читает её до самого конца блока и файла (записей нет: все 0xFFFFFFFF
+    // или 0xFFFF, начало записей — конец блока); разреженный — нет (его элементы — номер и смещение записи,
+    // а не «записи нет»), для него — только проверка размера.
     {
+        struct Offsets {
+            std::uint8_t flags;
+            std::uint32_t step;
+            bool mipmap;
+        };
         const std::uint32_t chunkSize = get32(arsc, last + 4);
-        REQUIRE((chunkSize - typeHeader) % 2 == 0);
-        const std::uint32_t fits = static_cast<std::uint32_t>((chunkSize - typeHeader) / 2);
-        for (const std::uint32_t count : {fits, fits + 1}) {
-            INFO("записей: " << count << ", помещается: " << fits);
-            std::vector<std::uint8_t> b = arsc;
-            b[last + 8] = 2;
-            b[last + 9] = 0x02;
-            set32(b, last + 12, count);
-            set32(b, last + 16, chunkSize);
-            set16(b, last + 34, 160);
-            std::fill(b.begin() + offset(last + typeHeader), b.end(), std::uint8_t{0xFF});
-            const auto files = build::launcherIconFiles(b, error);
-            if (count == fits) {
-                REQUIRE_MESSAGE(files, error);
-                CHECK(files->size() == 15);
-            } else {
-                CHECK_FALSE(files);
-                CHECK(error == "таблица ресурсов повреждена (блок типа)");
+        for (const Offsets offsets :
+             {Offsets{0x00, 4, true}, Offsets{0x01, 4, false}, Offsets{0x03, 4, false}, Offsets{0x02, 2, true}}) {
+            REQUIRE((chunkSize - typeHeader) % offsets.step == 0);
+            const std::uint32_t fits = static_cast<std::uint32_t>((chunkSize - typeHeader) / offsets.step);
+            for (const std::uint32_t count : {fits, fits + 1}) {
+                INFO("флаги блока типа: " << int{offsets.flags} << ", записей: " << count << ", помещается: " << fits);
+                std::vector<std::uint8_t> b = arsc;
+                if (offsets.mipmap) {
+                    b[last + 8] = 2;
+                    set16(b, last + 34, 160);
+                }
+                b[last + 9] = offsets.flags;
+                set32(b, last + 12, count);
+                set32(b, last + 16, chunkSize);
+                std::fill(b.begin() + offset(last + typeHeader), b.end(), std::uint8_t{0xFF});
+                const auto files = build::launcherIconFiles(b, error);
+                if (count == fits) {
+                    REQUIRE_MESSAGE(files, error);
+                    CHECK(files->size() == 15);
+                } else {
+                    CHECK_FALSE(files);
+                    CHECK(error == "таблица ресурсов повреждена (блок типа)");
+                }
             }
         }
     }
