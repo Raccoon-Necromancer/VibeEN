@@ -735,3 +735,103 @@ TEST_CASE("Изоляция плагинов: геттер или сеттер �
     CHECK(f.run("trap.steal").value_or("") == "0:"); // геттеры и сеттеры ловушки ни разу не вызваны
     CHECK(f.state.variable(1) == 0);
 }
+
+TEST_CASE("Лимит времени: бесконечный toString в ID и в ключе хранилища не ловится try/catch") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    Fixture f(limits);
+    // readId строил сообщение об ошибке через toString объекта: прерывание по времени в нём сменялось
+    // RangeError, который ловит try/catch, — и цикл вокруг шёл вечно. Date.now — чтобы тест падал, а не висел.
+    REQUIRE(f.load(R"js(
+        import { commands, inventory, party, state, storage } from "rccfrg";
+        const o = { toString() { for (;;) {} }, valueOf() { for (;;) {} } };
+        const spin = (call) => {
+            const start = Date.now();
+            for (;;) {
+                try { call(); } catch (e) {}
+                if (Date.now() - start > 2000) {
+                    return "цикл не прерван";
+                }
+            }
+        };
+        commands.register("test.getVariable", () => spin(() => state.getVariable(o)));
+        commands.register("test.setSwitch", () => spin(() => state.setSwitch(o, true)));
+        commands.register("test.inventory", () => spin(() => inventory.change("item", o, 1)));
+        commands.register("test.party", () => spin(() => party.addState(1, o)));
+        commands.register("test.storageSet", () => spin(() => storage.set(o, 1)));
+        commands.register("test.storageGet", () => spin(() => storage.get(o)));
+        let called = false;
+        const quiet = { toString() { called = true; return "5"; } };
+        commands.register("test.message", () => {
+            try { state.getVariable(quiet); } catch (e) { return `${called}: ${e.message}`; }
+            return "без ошибки";
+        });
+    )js"));
+    for (const std::string id :
+         {"test.getVariable", "test.setSwitch", "test.inventory", "test.party", "test.storageSet", "test.storageGet"}) {
+        CHECK_FALSE_MESSAGE(f.run(id).has_value(), id); // InternalError: interrupted — в лог
+    }
+    // Прерванный storage.set ничего не записал (раньше — значение под ключом "?").
+    CHECK(f.engine.saveData() == "{}");
+    // Сообщение readId — без кода плагина: toString объекта не вызывается.
+    CHECK(f.run("test.message") == "false: ID должен быть целым от 1 до 9999, а не объект");
+}
+
+TEST_CASE("Ошибка при выводе исключения в лог не остаётся в среде: следующий плагин и вызов API работают") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    const data::PluginDef next =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "next", "permissions": ["state"] })");
+    const std::string nextSource = R"js(
+        import { events, state } from "rccfrg";
+        events.on("frame", () => {
+            try {
+                state.setVariable(3, state.getVariable(3) + 1);
+            } catch (e) {
+                state.setVariable(4, 1);
+            }
+        });
+    )js";
+    // Брошенное значение с бесконечным toString: время вызова выходило уже при записи в лог, прерывание
+    // оставалось в среде — и им падала загрузка следующего плагина.
+    {
+        Fixture f(limits);
+        const data::PluginDef thrower = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "thrower" })");
+        CHECK_FALSE(f.loadPlugin(thrower, R"js(throw { toString() { for (;;) {} } };)js"));
+        CHECK(f.loadPlugin(next, nextSource));
+    }
+    // Геттер stack ошибки бросает — это исключение тоже оставалось в среде.
+    {
+        Fixture f(limits);
+        const data::PluginDef thrower = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "thrower" })");
+        CHECK_FALSE(f.loadPlugin(thrower, R"js(
+            const e = new Error("стек не прочитать");
+            Object.defineProperty(e, "stack", { get() { throw new Error("из геттера stack"); } });
+            throw e;
+        )js"));
+        CHECK(f.loadPlugin(next, nextSource));
+    }
+    // То же в обработчике кадра: следующий обработчик (другой плагин) получал исключение из своего вызова API.
+    {
+        Fixture f(limits);
+        const data::PluginDef noisy = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "noisy" })");
+        REQUIRE(f.loadPlugin(noisy, R"js(
+            import { events } from "rccfrg";
+            let frames = 0;
+            events.on("frame", () => {
+                ++frames;
+                if (frames === 1) {
+                    throw { toString() { for (;;) {} } };
+                }
+                const e = new Error("стек не прочитать");
+                Object.defineProperty(e, "stack", { get() { throw new Error("из геттера stack"); } });
+                throw e;
+            });
+        )js"));
+        REQUIRE(f.loadPlugin(next, nextSource));
+        f.engine.onFrame({1, "meadow", 0, 0});
+        f.engine.onFrame({2, "meadow", 0, 0});
+        CHECK(f.state.variable(3) == 2);
+        CHECK(f.state.variable(4) == 0);
+    }
+}

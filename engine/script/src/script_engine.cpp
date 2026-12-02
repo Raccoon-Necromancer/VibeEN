@@ -235,17 +235,14 @@ struct ScriptEngine::Impl {
 
     void disarm() { deadline = Clock::time_point::max(); }
 
+    // Текст значения для лога и для движка вне функций API (report, результат команды и тега). Исключение
+    // преобразования — и прерывание по времени в toString объекта — забирается: вернуть его здесь некому,
+    // а оставшееся в среде исключение получил бы следующий вызов API любого плагина или загрузка
+    // следующего плагина. Аргументы функций API — argString.
     std::string toString(JSValueConst value) {
         const char* text = JS_ToCString(context, value);
         if (text == nullptr) {
-            JSValue exception = JS_GetException(context);
-            if (JS_IsUncatchableError(exception)) {
-                // Время вызова вышло прямо в toString объекта (бесконечный цикл в нём): прерывание должно
-                // дойти до кода плагина — диспетчер API вернёт его, иначе лимит времени обходился бы.
-                JS_Throw(context, exception);
-            } else {
-                JS_FreeValue(context, exception);
-            }
+            JS_FreeValue(context, JS_GetException(context));
             return "?";
         }
         std::string result = text;
@@ -253,12 +250,35 @@ struct ScriptEngine::Impl {
         return result;
     }
 
-    // Исключение — в лог: сообщение и стек JS. Игра продолжается.
+    // Строковый аргумент функции API. Исключение в toString объекта — текст "?", как раньше; прерывание по
+    // времени (бесконечный цикл в toString) — false: функция возвращает JS_EXCEPTION, ничего не сделав, и
+    // прерывание доходит до кода плагина — иначе лимит времени обходился бы.
+    bool argString(JSValueConst value, std::string& text) {
+        const char* chars = JS_ToCString(context, value);
+        if (chars == nullptr) {
+            JSValue exception = JS_GetException(context);
+            if (JS_IsUncatchableError(exception)) {
+                JS_Throw(context, exception);
+                return false;
+            }
+            JS_FreeValue(context, exception);
+            text = "?";
+            return true;
+        }
+        text = chars;
+        JS_FreeCString(context, chars);
+        return true;
+    }
+
+    // Исключение — в лог: сообщение и стек JS. Игра продолжается. В среде ничего не остаётся: ни
+    // исключение из toString, ни из геттера stack (их код — плагина).
     void report(const std::string& where, JSValue exception) {
         std::string message = toString(exception);
         if (JS_IsError(exception)) {
             JSValue stack = JS_GetPropertyStr(context, exception, "stack");
-            if (JS_IsString(stack)) {
+            if (JS_IsException(stack)) {
+                JS_FreeValue(context, JS_GetException(context));
+            } else if (JS_IsString(stack)) {
                 message += "\n" + toString(stack);
             }
             JS_FreeValue(context, stack);
@@ -342,7 +362,7 @@ struct ScriptEngine::Impl {
         JSValue result = self.functions[static_cast<std::size_t>(magic)](self, ctx, argc, argv);
         self.callerSlot = previous;
         if (!JS_IsException(result) && JS_HasException(ctx)) {
-            JS_FreeValue(ctx, result); // прерывание по времени при чтении аргумента (toString) — дальше, в плагин
+            JS_FreeValue(ctx, result); // исключение при сборке результата (нехватка памяти) — дальше, в плагин
             return JS_EXCEPTION;
         }
         return result;
@@ -376,16 +396,50 @@ struct ScriptEngine::Impl {
         }
     }
 
+    // Значение для сообщения об ошибке — без кода плагина: toString объекта не вызывается (бесконечный цикл
+    // в нём прерывался бы здесь, и прерывание сменялось бы RangeError, который ловит try/catch, — лимит
+    // времени обходился бы). Строка — в кавычках и не длиннее 40 байт. nullopt — не хватило памяти
+    // (исключение уже в среде).
+    static std::optional<std::string> describe(JSContext* ctx, JSValueConst value) {
+        if (JS_IsSymbol(value)) {
+            return "символ";
+        }
+        if (JS_IsFunction(ctx, value)) {
+            return "функция";
+        }
+        if (JS_IsObject(value)) {
+            return "объект";
+        }
+        const char* chars = JS_ToCString(ctx, value); // число, строка, true, null, undefined, BigInt
+        if (chars == nullptr) {
+            return std::nullopt;
+        }
+        std::string text = chars;
+        JS_FreeCString(ctx, chars);
+        if (!JS_IsString(value)) {
+            return JS_IsBigInt(value) ? text + "n" : text;
+        }
+        constexpr std::size_t kShown = 40;
+        if (text.size() > kShown) {
+            std::size_t cut = kShown;
+            while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+                --cut; // не посреди символа UTF-8
+            }
+            text = text.substr(0, cut) + "…";
+        }
+        return "\"" + text + "\" (строка)";
+    }
+
     // ID — только число: JS_ToInt32 превращал undefined, NaN и "abc" в 0, а 0 в API партии — «вся
     // партия» (пропущенный необязательный аргумент накладывал состояние на всех), а 2**32 + 5 — в 5.
     static bool readId(JSContext* ctx, JSValueConst value, int& id, int min = 1) {
         double number = 0.0;
         if (!JS_IsNumber(value) || JS_ToFloat64(ctx, &number, value) < 0 || number != std::trunc(number) ||
             number < min || number > kMaxId) {
-            const char* text = JS_ToCString(ctx, value);
-            JS_ThrowRangeError(ctx, "ID должен быть целым от %d до %d, а не %s", min, kMaxId,
-                               text != nullptr ? text : "?");
-            JS_FreeCString(ctx, text);
+            const std::optional<std::string> shown = describe(ctx, value);
+            if (shown) {
+                JS_ThrowRangeError(ctx, "ID должен быть целым от %d до %d, а не %s", min, kMaxId, shown->c_str());
+            }
             return false;
         }
         id = static_cast<int>(number);
@@ -409,7 +463,10 @@ struct ScriptEngine::Impl {
         if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) {
             return JS_ThrowTypeError(ctx, "commands.register(id: string, handler: function)");
         }
-        const std::string id = self.toString(argv[0]);
+        std::string id;
+        if (!self.argString(argv[0], id)) {
+            return JS_EXCEPTION;
+        }
         if (id.empty()) {
             return JS_ThrowTypeError(ctx, "commands.register: пустой ID команды");
         }
@@ -428,7 +485,10 @@ struct ScriptEngine::Impl {
             return JS_ThrowTypeError(ctx, "events.on(name: string, handler: function)");
         }
         const Slot& owner = self.caller();
-        const std::string name = self.toString(argv[0]);
+        std::string name;
+        if (!self.argString(argv[0], name)) {
+            return JS_EXCEPTION;
+        }
         const PluginApiEntry* entry = findPluginApi(name, PluginApiKind::Event);
         if (entry == nullptr || !entry->availableAt(owner.level)) {
             std::string known;
@@ -459,7 +519,10 @@ struct ScriptEngine::Impl {
         if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) {
             return JS_ThrowTypeError(ctx, "markup.register(name: string, handler: (arg) => string)");
         }
-        const std::string name = self.toString(argv[0]);
+        std::string name;
+        if (!self.argString(argv[0], name)) {
+            return JS_EXCEPTION;
+        }
         const bool valid = !name.empty() && std::all_of(name.begin(), name.end(), [](char c) {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
                    c == '.';
@@ -586,10 +649,11 @@ struct ScriptEngine::Impl {
     static JSValue log(Impl& self, JSContext*, int argc, JSValueConst* argv) {
         std::string text;
         for (int i = 0; i < argc; ++i) {
-            if (i > 0) {
-                text += ' ';
+            std::string part;
+            if (!self.argString(argv[i], part)) {
+                return JS_EXCEPTION;
             }
-            text += self.toString(argv[i]);
+            text += (i > 0 ? " " : "") + part;
         }
         RCCFRG_LOG_INFO("plugin", "[%s] %s", self.caller().id.c_str(), text.c_str());
         return JS_UNDEFINED;
@@ -601,7 +665,10 @@ struct ScriptEngine::Impl {
         if (argc < 1) {
             return JS_ThrowTypeError(ctx, "storage.get(key)");
         }
-        const std::string key = self.toString(argv[0]);
+        std::string key;
+        if (!self.argString(argv[0], key)) {
+            return JS_EXCEPTION;
+        }
         const auto owner = self.storage.find(self.caller().id);
         if (owner == self.storage.end()) {
             return JS_UNDEFINED;
@@ -618,7 +685,10 @@ struct ScriptEngine::Impl {
             return JS_ThrowTypeError(ctx, "storage.set(key, value)");
         }
         const std::string& plugin = self.caller().id;
-        const std::string key = self.toString(argv[0]);
+        std::string key;
+        if (!self.argString(argv[0], key)) {
+            return JS_EXCEPTION; // прерван по времени — ничего не записано (раньше — значение под ключом "?")
+        }
         // Строка JS с одиночным суррогатом UTF-16 (обрезанный эмодзи) — не UTF-8 и не JSON для сохранения:
         // такой ключ ронял запись сохранения, а значение пропадало вместе с данными всех плагинов.
         if (!validUtf8(key)) {
@@ -635,8 +705,12 @@ struct ScriptEngine::Impl {
         if (JS_IsUndefined(json)) {
             return JS_ThrowTypeError(ctx, "storage.set: значение не переводится в JSON");
         }
-        std::string text = self.toString(json);
+        std::string text;
+        const bool read = self.argString(json, text);
         JS_FreeValue(ctx, json);
+        if (!read) {
+            return JS_EXCEPTION;
+        }
         if (!nlohmann::json::accept(text)) {
             return JS_ThrowTypeError(ctx, "storage.set: в значении одиночный суррогат UTF-16 — так не сохранить");
         }
@@ -672,7 +746,11 @@ struct ScriptEngine::Impl {
             return JS_ThrowTypeError(
                 ctx, "inventory.change(kind: \"item\" | \"weapon\" | \"armor\" | \"accessory\", id, delta)");
         }
-        const std::optional<data::ItemKind> kind = data::itemKindByKey(self.toString(argv[0]));
+        std::string key;
+        if (!self.argString(argv[0], key)) {
+            return JS_EXCEPTION;
+        }
+        const std::optional<data::ItemKind> kind = data::itemKindByKey(key);
         if (!kind) {
             return JS_ThrowTypeError(ctx, "inventory.change: вид — \"item\", \"weapon\", \"armor\" или \"accessory\"");
         }
