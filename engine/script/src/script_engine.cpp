@@ -31,6 +31,11 @@ using Clock = std::chrono::steady_clock;
 
 constexpr int kMaxId = 9999; // переключатели и переменные — как в данных
 constexpr int kMaxJobsPerCall = 10000; // обещания (Promise), выполняемые после одного вызова
+// Проверок прерывания QuickJS в шаге цикла функции spin (expire): «while (f);» — чтение аргумента и условный
+// переход, без вызовов. Цикл на шаге — ещё две.
+constexpr int kSpinPolls = 100;
+// Запас стека для spin сверх лимита плагинов: expire зовёт его и из кода плагина, который упёрся в лимит.
+constexpr std::size_t kExpireStackBytes = std::size_t{16} * 1024;
 // Сколько отклонённых обещаний без обработчика пишется в лог после вызова по отдельности (у каждого —
 // toString и стек); остальные — одной строкой на плагин.
 constexpr std::size_t kMaxRejectionReports = 10;
@@ -222,12 +227,19 @@ struct ScriptEngine::Impl {
     // Error.captureStackTrace: встроенный и замена, которая не принимает прокси (prepareGlobals).
     JSValue builtinCapture = JS_UNDEFINED;
     JSValue safeCapture = JS_UNDEFINED;
-    // Пустая функция: её вызов — одна проверка прерывания QuickJS (expire, relax).
+    // Пустая функция: её вызов — одна проверка прерывания QuickJS (relax, остаток expire).
     JSValue tick = JS_UNDEFINED;
+    // Функция движка spin(n, false): spinBase + spinStep * n проверок прерывания (measureInterrupts). Проверка в
+    // её цикле втрое дешевле вызова tick из C: expire доводит счётчик ей. spinStep 0 — только вызовами tick.
+    JSValue spin = JS_UNDEFINED;
+    int spinBase = 0;
+    int spinStep = 0;
     // Проверок прерывания между вызовами обработчика (JS_INTERRUPT_COUNTER_INIT в quickjs.c, наружу его нет) —
     // измеряет init. 0 — не измерить: после лимита обработчик зовётся, как в QuickJS, раз в столько проверок.
     int interruptPeriod = 0;
-    bool ticking = false; // идут пустые вызовы tick: обработчик только отмечает, что счётчик начат заново
+    // expire (и замер) доводит счётчик вызовами tick и spin: обработчик только отмечает, что счётчик дошёл до
+    // нуля и начат заново, и прерывает вызов — spin кончается сразу, счётчик — в начале.
+    bool ticking = false;
     bool counterReset = false;
     int lateInterrupts = 0; // прерываний после лимита с входа в JS (arm, relax)
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
@@ -263,7 +275,7 @@ struct ScriptEngine::Impl {
             for (Slot& slot : slots) {
                 JS_FreeValue(context, slot.api);
             }
-            for (const JSValue value : {functionPrototype, builtinCapture, safeCapture, tick}) {
+            for (const JSValue value : {functionPrototype, builtinCapture, safeCapture, tick, spin}) {
                 JS_FreeValue(context, value);
             }
             JS_FreeContext(context);
@@ -338,22 +350,73 @@ struct ScriptEngine::Impl {
 
     void disarm() { deadline = Clock::time_point::max(); }
 
-    // Одна проверка прерывания QuickJS: вызов пустой функции.
-    void tickOnce(JSContext* ctx) const { JS_FreeValue(ctx, JS_Call(ctx, tick, JS_UNDEFINED, 0, nullptr)); }
+    // Одна проверка прерывания QuickJS: вызов пустой функции. Прерывание (в expire — счётчик начат заново)
+    // забирается.
+    void tickOnce(JSContext* ctx) const {
+        if (JS_IsException(JS_Call(ctx, tick, JS_UNDEFINED, 0, nullptr))) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        }
+    }
+
+    enum class Burn : std::uint8_t {
+        Done, // ровно столько проверок, счётчик не доходил до нуля
+        Reset, // счётчик дошёл до нуля и начат заново: он в начале, вызов прерван тут же
+        Unknown, // spin не выполнился: сколько проверок прошло — неизвестно
+    };
+
+    // polls проверок прерывания: шагами spin, остаток — вызовами tick (ticking).
+    Burn burn(JSContext* ctx, int polls, bool useSpin) {
+        if (useSpin && spinStep > 0 && polls >= spinBase + spinStep) {
+            const int steps = (polls - spinBase) / spinStep;
+            JSValueConst args[] = {JS_NewInt32(ctx, steps), JS_FALSE};
+            if (JS_IsException(JS_Call(ctx, spin, JS_UNDEFINED, 2, args))) {
+                JS_FreeValue(ctx, JS_GetException(ctx));
+                return counterReset ? Burn::Reset : Burn::Unknown;
+            }
+            polls -= spinBase + steps * spinStep;
+        }
+        for (; polls > 0; --polls) {
+            tickOnce(ctx);
+            if (counterReset) {
+                return Burn::Reset;
+            }
+        }
+        return Burn::Done;
+    }
 
     // Обработчик прерывания — на каждой следующей проверке (вход в любую функцию, переход цикла), а не через
-    // interruptPeriod: счётчик QuickJS доводится до 1 пустыми вызовами tick. Зовут со второго прерывания после
-    // лимита interrupt и dispatch (см. interrupt).
+    // interruptPeriod: счётчик QuickJS доводится до 1 (interruptPeriod - 1 проверок от начала) циклом spin —
+    // втрое дешевле прежних 9999 вызовов tick: столько стоит каждое прерывание после лимита, которое QuickJS
+    // забирает раз за разом (список using). Зовут со второго прерывания после лимита interrupt и dispatch (см.
+    // interrupt). Исключение в среде (обычно его нет) остаётся.
     void expire(JSContext* ctx) {
+        if (interruptPeriod == 0) {
+            return;
+        }
+        JSValue pending = JS_GetException(ctx);
         ticking = true;
-        for (int left = interruptPeriod - 1; left > 0;) {
+        if (limits.stackBytes != 0) {
+            JS_SetMaxStackSize(runtime, limits.stackBytes + kExpireStackBytes);
+        }
+        // Счётчик был не в начале (обработчик позван из regexp — у того свой счётчик; из функции API): дошёл до
+        // нуля и начат заново — от начала ещё раз. spin не выполнился — дальше только tick, тоже с начала. Проходов
+        // не больше четырёх: Reset, Unknown, Reset, Done.
+        bool useSpin = true;
+        for (int pass = 0; pass < 4; ++pass) {
             counterReset = false;
-            tickOnce(ctx);
-            // Обработчик позвал regexp (у него свой счётчик), а счётчик QuickJS был не в начале: дошёл до нуля и
-            // начат заново — до 1 снова interruptPeriod - 1 вызовов.
-            left = counterReset ? interruptPeriod - 1 : left - 1;
+            const Burn result = burn(ctx, interruptPeriod - 1, useSpin);
+            if (result == Burn::Done) {
+                break;
+            }
+            useSpin = useSpin && result != Burn::Unknown;
+        }
+        if (limits.stackBytes != 0) {
+            JS_SetMaxStackSize(runtime, limits.stackBytes);
         }
         ticking = false;
+        if (!JS_IsUninitialized(pending)) {
+            JS_Throw(ctx, pending);
+        }
     }
 
     // Код движка после кода плагина (вывод ошибки в лог: toString и стек; следующая задача обещаний): после
@@ -430,10 +493,17 @@ struct ScriptEngine::Impl {
         JS_ResetUncatchableError(context);
     }
 
-    // Выполнить отложенные задачи (then у обещаний). false — была ошибка (уже в логе).
+    // Выполнить отложенные задачи (then у обещаний). false — была ошибка (уже в логе). Задач — не больше
+    // kMaxJobsPerCall и не дольше ещё одного лимита после лимита вызова: остальные — в следующем вызове. После
+    // лимита каждая задача прерывается, но поток задач (каждая ставит следующую) шёл до kMaxJobsPerCall, а задача
+    // с циклом, где QuickJS забирает прерывание, — больше половины миллисекунды: вызов шёл секунды, и каждый
+    // следующий — столько же.
     bool runJobs(const std::string& where) {
+        const Clock::time_point stop = deadline == Clock::time_point::max()
+                                           ? deadline
+                                           : deadline + std::chrono::milliseconds(limits.callMilliseconds);
         bool ok = true;
-        for (int i = 0; i < kMaxJobsPerCall && JS_IsJobPending(runtime); ++i) {
+        for (int i = 0; i < kMaxJobsPerCall && JS_IsJobPending(runtime) && Clock::now() <= stop; ++i) {
             relax(); // задача — свой вход в код плагина: прерывание после лимита в ней снова первое
             JSContext* jobContext = nullptr;
             if (JS_ExecutePendingJob(runtime, &jobContext) < 0) {
@@ -1367,12 +1437,13 @@ struct ScriptEngine::Impl {
     // проверок снова приходилось на него: вызов шёл вечно, и без вызовов API. Код плагина идёт и после
     // прерывания — значит, его забрали: со второго прерывания оно на каждой проверке (expire). Тогда такой код
     // после лимита и не начинается (прерван вход в него), а забранное прерывание сменяется новым на ближайшей
-    // проверке снаружи — вызов кончается.
+    // проверке снаружи — вызов кончается. Пока expire доводит счётчик (ticking), обработчик только отмечает,
+    // что счётчик начат заново, и прерывает свой вызов tick или spin.
     static int interrupt(JSContext* ctx, void* opaque) {
         Impl& self = *static_cast<Impl*>(opaque);
         if (self.ticking) {
             self.counterReset = true;
-            return 0;
+            return 1;
         }
         if (Clock::now() <= self.deadline) {
             return 0;
@@ -1385,27 +1456,87 @@ struct ScriptEngine::Impl {
 
     static JSValue nothing(JSContext*, JSValueConst, int, JSValueConst*, int, JSValueConst*) { return JS_UNDEFINED; }
 
+    // Вызовов tick до того, как счётчик дойдёт до нуля и начнётся заново (ticking); 0 — так и не начался.
+    int ticksToReset() {
+        constexpr int kMaxPeriod = 1 << 20;
+        counterReset = false;
+        int ticks = 0;
+        while (!counterReset && ticks < kMaxPeriod) {
+            tickOnce(context);
+            ++ticks;
+        }
+        return counterReset ? ticks : 0;
+    }
+
+    // Проверок прерывания в вызове spin(steps) — от начала счётчика (после ticksToReset).
+    int spinPolls(int steps) {
+        JSValueConst args[] = {JS_NewInt32(context, steps), JS_FALSE};
+        if (JS_IsException(JS_Call(context, spin, JS_UNDEFINED, 2, args))) {
+            JS_FreeValue(context, JS_GetException(context));
+            return -1;
+        }
+        return interruptPeriod - ticksToReset();
+    }
+
     // Период проверок прерывания: пустыми вызовами — до того, как счётчик начат заново, и потом до следующего
     // раза. tick — функция с данными (JS_NewCFunctionData) и length 0: её вызов проверяет прерывание, но не
-    // стек — и не бросает.
-    int measureInterruptPeriod() {
-        constexpr int kMaxPeriod = 1 << 20;
+    // стек — и не бросает. Потом — проверок в spin: на вызов и на шаг цикла. Счёт проверяется: expire из
+    // начала счётчика и из середины доводит его до 1 — следующий вызов tick начинает его заново. Не сошлось —
+    // expire только вызовами tick.
+    void measureInterrupts() {
         tick = JS_NewCFunctionData(context, nothing, 0, 0, 0, nullptr);
         if (JS_IsException(tick)) {
             JS_FreeValue(context, JS_GetException(context));
             tick = JS_UNDEFINED;
-            return 0;
+            return;
         }
         ticking = true;
-        int period = 0;
-        for (int pass = 0; pass < 2; ++pass) {
-            counterReset = false;
-            for (period = 0; period < kMaxPeriod && !counterReset; ++period) {
-                tickOnce(context);
+        (void)ticksToReset();
+        interruptPeriod = ticksToReset();
+        std::string source = "(function (n, f) { while (n-- > 0) {";
+        for (int i = 0; i < kSpinPolls; ++i) {
+            source += " while (f);";
+        }
+        source += " } })";
+        spin = JS_Eval(context, source.c_str(), source.size(), "<rccfrg>", JS_EVAL_TYPE_GLOBAL);
+        if (JS_IsException(spin)) {
+            JS_FreeValue(context, JS_GetException(context));
+            spin = JS_UNDEFINED;
+        }
+        if (interruptPeriod > 0 && JS_IsFunction(context, spin) && ticksToReset() > 0) {
+            const int one = spinPolls(1);
+            const int two = spinPolls(2);
+            const int three = spinPolls(3);
+            spinStep = two - one;
+            spinBase = one - spinStep;
+            const bool linear = one > 0 && spinStep > 0 && spinBase > 0 && three == spinBase + 3 * spinStep &&
+                                spinBase + 3 * spinStep < interruptPeriod;
+            if (!linear) {
+                spinStep = 0;
             }
         }
         ticking = false;
-        return counterReset ? period : 0;
+        if (spinStep > 0) {
+            const auto exact = [this](int ticksBefore) {
+                ticking = true;
+                (void)ticksToReset();
+                for (int i = 0; i < ticksBefore; ++i) {
+                    tickOnce(context);
+                }
+                expire(context);
+                ticking = true;
+                const bool next = ticksToReset() == 1;
+                ticking = false;
+                return next;
+            };
+            if (!exact(0) || !exact(interruptPeriod / 3)) {
+                spinStep = 0;
+            }
+        }
+        if (interruptPeriod > 0 && spinStep == 0) {
+            RCCFRG_LOG_WARN("plugin", "Проверки прерывания QuickJS в цикле не сосчитать: после лимита времени "
+                                      "прерывание вызова плагина дороже");
+        }
     }
 
     bool init() {
@@ -1433,7 +1564,7 @@ struct ScriptEngine::Impl {
         if (!prepareGlobals()) {
             return false;
         }
-        interruptPeriod = measureInterruptPeriod();
+        measureInterrupts();
         if (interruptPeriod == 0) {
             RCCFRG_LOG_WARN("plugin", "Период проверок прерывания QuickJS не измерить: после лимита времени "
                                       "вызов плагина прерывается реже");
@@ -1464,6 +1595,10 @@ struct ScriptEngine::Impl {
     // времени — забирает. Бесконечный цикл в них прерывался там, ошибка создавалась как обычно, и try/catch
     // в цикле снаружи шёл вечно: лимит времени обходился. Присвоить их в модуле — TypeError.
     // Error.captureStackTrace — без прокси (captureStackTrace).
+    // DisposableStack и AsyncDisposableStack убраны: dispose зовёт код плагина по каждому элементу стека и
+    // забирает исключение каждого — и прерывание по времени тоже. После лимита каждый элемент стоит прерывания
+    // на входе в него (expire), а элементов — сколько хватит памяти: dispose шёл минуты и без бесконечных
+    // циклов в элементах. using и await using остаются: их список — в коде функции.
     // Прототип функций API — из Function.prototype, пока его не изменил ни один плагин.
     bool prepareGlobals() {
         JSValue global = JS_GetGlobalObject(context);
@@ -1477,6 +1612,11 @@ struct ScriptEngine::Impl {
                                                  JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0;
         }
         JS_FreeValue(context, error);
+        for (const char* name : {"DisposableStack", "AsyncDisposableStack"}) {
+            const JSAtom atom = JS_NewAtom(context, name);
+            ok = ok && JS_DeleteProperty(context, global, atom, 0) > 0;
+            JS_FreeAtom(context, atom);
+        }
         JS_FreeValue(context, global);
         JSValue builtin = JS_GetFunctionProto(context);
         functionPrototype = JS_NewObjectProto(context, JS_NULL);

@@ -12,9 +12,11 @@
 #include <SDL3/SDL_log.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -48,10 +50,11 @@ data::PluginDef manifest(std::string_view json) {
     return *parsed.value;
 }
 
-// Ошибки лога, пока объект жив: вывод SDL перехватывается (и передаётся дальше, в консоль).
+// Ошибки и предупреждения лога, пока объект жив: вывод SDL перехватывается (и передаётся дальше, в консоль;
+// forward = false — не передаётся: тысячи одинаковых ошибок).
 class LogCapture {
 public:
-    LogCapture() {
+    explicit LogCapture(bool forward = true) : m_forward(forward) {
         SDL_GetLogOutputFunction(&m_previous, &m_previousData);
         SDL_SetLogOutputFunction(output, this);
     }
@@ -66,20 +69,31 @@ public:
         }));
     }
 
+    // Сколько предупреждений содержат text.
+    [[nodiscard]] std::size_t warnings(std::string_view text) const {
+        return static_cast<std::size_t>(
+            std::count_if(m_warnings.begin(), m_warnings.end(),
+                          [&](const std::string& line) { return line.find(text) != std::string::npos; }));
+    }
+
 private:
     static void SDLCALL output(void* userdata, int category, SDL_LogPriority priority, const char* message) {
         auto* self = static_cast<LogCapture*>(userdata);
         if (priority >= SDL_LOG_PRIORITY_ERROR) {
             self->m_errors.emplace_back(message);
+        } else if (priority == SDL_LOG_PRIORITY_WARN) {
+            self->m_warnings.emplace_back(message);
         }
-        if (self->m_previous != nullptr) {
+        if (self->m_forward && self->m_previous != nullptr) {
             self->m_previous(self->m_previousData, category, priority, message);
         }
     }
 
+    bool m_forward = true;
     SDL_LogOutputFunction m_previous = nullptr;
     void* m_previousData = nullptr;
     std::vector<std::string> m_errors;
+    std::vector<std::string> m_warnings;
 };
 
 } // namespace
@@ -1095,6 +1109,10 @@ TEST_CASE("Лимит времени: прерывание, которое за�
         commands.register("test.using", () => spin(() => { using d = disposer; throw d; }));
         commands.register("test.executor", () => spin(() => new Promise(() => { for (;;) {} })));
         commands.register("test.all", () => spin(() => Stuck.all([1])));
+        // Регулярное выражение с перебором зовёт обработчик по своему счётчику, а счётчик QuickJS в это время
+        // где угодно — expire доводит его до 1 и оттуда.
+        const backtracking = iterable({ value() { for (;;) { /(a+)+b/.test("a".repeat(28)); } } });
+        commands.register("test.regexp", () => spin(() => { for (const x of backtracking) { throw x; } }));
         // То же в задаче обещания (после вызова, в runJobs).
         let job = "прерван";
         commands.register("test.job", () => {
@@ -1104,7 +1122,7 @@ TEST_CASE("Лимит времени: прерывание, которое за�
         commands.register("test.ok", () => "работает");
     )js"));
     for (const std::string id :
-         {"test.forOf", "test.returnGetter", "test.using", "test.executor", "test.all", "test.job"}) {
+         {"test.forOf", "test.returnGetter", "test.using", "test.executor", "test.all", "test.regexp", "test.job"}) {
         const LogCapture log;
         CHECK_FALSE_MESSAGE(f.run(id).has_value(), id);
         // Сообщение — как обычно: прерывание на каждой проверке не задевает toString ошибки при выводе в лог.
@@ -1113,6 +1131,90 @@ TEST_CASE("Лимит времени: прерывание, которое за�
     CHECK(f.run("test.jobResult") == "прерван");
     // Следующий вызов идёт как обычно: прерывание на каждом шаге — только после лимита своего вызова.
     CHECK(f.run("test.ok") == "работает");
+}
+
+TEST_CASE("Лимит времени: DisposableStack и AsyncDisposableStack недоступны, using и await using работают") {
+    Fixture f;
+    // DisposableStack.prototype.dispose зовёт код плагина по каждому элементу стека и забирает исключение
+    // каждого — и прерывание по времени тоже. После лимита прерывание — на каждой проверке (expire): каждый
+    // элемент стоил целого периода проверок, а элементов — сколько хватит памяти. Один вызов dispose шёл
+    // больше минуты и без единого бесконечного цикла в элементах. Список using — по коду функции.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.globals", () =>
+            [typeof DisposableStack, typeof AsyncDisposableStack, "DisposableStack" in globalThis].join(" "));
+        let disposed = "";
+        commands.register("test.using", () => {
+            {
+                using a = { [Symbol.dispose]() { disposed += "a"; } };
+                using b = { [Symbol.dispose]() { disposed += "b"; } };
+            }
+            (async () => {
+                await using c = { async [Symbol.asyncDispose]() { disposed += "c"; } };
+            })();
+        });
+        commands.register("test.disposed", () => disposed);
+    )js"));
+    CHECK(f.run("test.globals") == "undefined undefined false");
+    CHECK_FALSE(f.run("test.using").has_value());
+    CHECK(f.run("test.disposed") == "bac");
+}
+
+TEST_CASE("Лимит времени: проверки прерывания QuickJS сосчитаны — expire доводит счётчик циклом spin, а не "
+          "вызовами из C") {
+    // Движок измеряет при запуске период проверок прерывания QuickJS и проверки в своём цикле spin: им expire
+    // доводит счётчик до 1 втрое быстрее, чем вызовами пустой функции из C. Новая версия QuickJS, где счёт не
+    // сходится, — предупреждение в лог и медленный путь: тест это заметит.
+    const LogCapture log;
+    const Fixture f;
+    CHECK(log.warnings("Период проверок прерывания QuickJS") == 0);
+    CHECK(log.warnings("Проверки прерывания QuickJS в цикле") == 0);
+}
+
+TEST_CASE("Лимит времени: задачи обещаний после лимита вызова — не дольше ещё одного лимита, остальные — в "
+          "следующем вызове") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    Fixture f(limits);
+    // Каждая задача ставит следующую и крутит цикл, где QuickJS забирает прерывание (return() итератора при
+    // выходе из for…of по исключению). После лимита такая задача кончается на третьем прерывании — это
+    // больше половины миллисекунды, а задач за вызов шло до kMaxJobsPerCall (10 000): вызов шёл секунды.
+    // Оставшиеся задачи шли в следующем вызове (кадр, любая команда) — и он шёл столько же: игра стояла.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const looping = {
+            [Symbol.iterator]() {
+                return { next: () => ({ value: 1, done: false }), return() { for (;;) {} } };
+            },
+        };
+        let jobs = 0;
+        const job = () => {
+            ++jobs;
+            Promise.resolve().then(job);
+            for (;;) {
+                try { for (const x of looping) { throw x; } } catch (e) {}
+            }
+        };
+        commands.register("test.flood", () => { job(); });
+        commands.register("test.jobs", () => String(jobs));
+        commands.register("test.ok", () => "работает");
+    )js"));
+    const LogCapture quiet(false); // каждая задача — ошибка в логе
+    int before = 0;
+    for (const std::string id : {"test.flood", "test.ok", "test.ok"}) {
+        const auto start = std::chrono::steady_clock::now();
+        const std::optional<std::string> result = f.run(id);
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        CHECK_MESSAGE(result == (id == "test.ok" ? std::optional<std::string>("работает") : std::nullopt), id);
+        // Вызов и задачи после него — около двух лимитов (100 мс), и в сборке с санитайзерами — не секунды.
+        CHECK_MESSAGE(elapsed < 3000, id, ": ", elapsed, " мс");
+        // Задач — сколько успели за время, а не kMaxJobsPerCall; остальные идут дальше (и в вызове test.jobs).
+        const int jobs = std::stoi(f.run("test.jobs").value_or("0"));
+        CHECK_MESSAGE(jobs > before, id);
+        CHECK_MESSAGE(jobs - before < 5000, id, ": задач ", jobs - before);
+        before = jobs;
+    }
 }
 
 TEST_CASE("Ошибка при выводе исключения в лог не остаётся в среде: следующий плагин и вызов API работают") {
