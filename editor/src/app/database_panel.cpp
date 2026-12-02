@@ -356,6 +356,10 @@ void EditorApp::drawRecordForm(DbSection section) {
     const JsonDocument* document = m_project->document(path);
     const int index = document != nullptr ? recordIndex(*document, section, m_dbRecord) : -1;
     if (index < 0) {
+        // Файл с ошибкой JSON — не «файла раздела ещё нет».
+        if (document == nullptr && drawBrokenFile(path)) {
+            return;
+        }
         ImGui::TextDisabled("%s", tr(document == nullptr ? "db.noSection" : "db.noRecord"));
         return;
     }
@@ -412,12 +416,21 @@ void EditorApp::drawSystemForm() {
     ImGui::Checkbox("JSON", &m_dbShowJson);
     drawObjectIssues(path, {});
     ImGui::Separator();
+    // Файл с ошибкой JSON — не «файла нет»: раздел по умолчанию затёр бы его при сохранении.
+    if (current == nullptr && drawBrokenFile(path)) {
+        return;
+    }
     if (current == nullptr) {
         ImGui::TextDisabled("%s", tr("db.noSection"));
         if (ImGui::Button(tr("db.createSection"))) {
             Transaction create(*m_project, tr("db.section.system"), {path});
-            m_project->setDocument(path, newSectionDocument(section));
-            create.commit(m_history);
+            std::string error;
+            if (m_project->createDocument(path, newSectionDocument(section), error)) {
+                create.commit(m_history);
+            } else {
+                create.cancel();
+                showError(error);
+            }
         }
         return;
     }

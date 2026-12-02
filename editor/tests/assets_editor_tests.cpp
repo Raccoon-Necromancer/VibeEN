@@ -410,3 +410,37 @@ TEST_CASE("Ресурсы (M7a): JSON, удалённый в памяти, — �
     CHECK(readText(dir / first).find("\"first\"") != std::string::npos);
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("Метаданные листа (M7a): «Создать метаданные» не затирает .meta.json с ошибкой JSON") {
+    const auto dir = copyDemo("rccfrg-sheet-broken-m7a");
+    const std::string metaPath = sheetMetaPath("hero");
+    // Запятая в конце — правка вручную.
+    std::string metaText = readText(dir / metaPath);
+    metaText.insert(metaText.rfind('}'), ",");
+    {
+        std::ofstream file(dir / metaPath, std::ios::binary | std::ios::trunc);
+        file << metaText;
+    }
+    auto project = openProject(dir);
+    REQUIRE(project->broken(metaPath));
+    CHECK(project->document(metaPath) == nullptr);
+    // Раньше форма принимала такой файл за «метаданных нет», и «Создать» заменяло его при сохранении (а
+    // отмена — удаляла).
+    History history;
+    std::string error;
+    Transaction edit(*project, "Метаданные листа", {metaPath});
+    CHECK_FALSE(project->createDocument(metaPath, newCharacterMeta(192, 256), error));
+    CHECK(error.find(metaPath) != std::string::npos);
+    CHECK_FALSE(edit.commit(history));
+    REQUIRE(project->save(error));
+    CHECK(readText(dir / metaPath) == metaText);
+    // Листа без метаданных — создаются.
+    const std::string freshPath = sheetMetaPath("nobody");
+    CHECK_FALSE(project->exists(freshPath));
+    Transaction create(*project, "Метаданные листа", {freshPath});
+    CHECK(project->createDocument(freshPath, newCharacterMeta(192, 256), error));
+    CHECK(create.commit(history));
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::exists(dir / freshPath));
+    std::filesystem::remove_all(dir);
+}

@@ -14,9 +14,15 @@ void EditorApp::drawCommonEvents() {
         ImGui::End();
         return;
     }
+    // Список с ошибкой JSON — не «событий нет»: «Новое» заменило бы его новым списком (и событие 1 — новым).
+    const std::string indexPath(kCommonIndexPath);
+    const JsonDocument* index = m_project->document(indexPath);
+    const bool brokenIndex = index == nullptr && m_project->broken(indexPath);
+    ImGui::BeginDisabled(brokenIndex);
     if (ImGui::Button(tr("common.new"))) {
         createCommonEvent();
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(m_commonSelected == 0);
     if (ImGui::Button(tr("common.delete"))) {
@@ -24,9 +30,13 @@ void EditorApp::drawCommonEvents() {
     }
     ImGui::EndDisabled();
     ImGui::Separator();
-    const JsonDocument* index = m_project->document(kCommonIndexPath);
+    if (brokenIndex) {
+        drawBrokenFile(indexPath);
+    }
+    // Новое и удаление могли сменить документ списка.
+    index = m_project->document(indexPath);
     const std::vector<int> ids = index != nullptr ? commonEventIds(*index) : std::vector<int>{};
-    if (ids.empty()) {
+    if (ids.empty() && !brokenIndex) {
         ImGui::TextDisabled("%s", tr("common.none"));
     }
     ImGui::BeginChild("list");
@@ -62,15 +72,21 @@ void EditorApp::drawCommonEvents() {
 }
 
 void EditorApp::createCommonEvent() {
-    const JsonDocument* index = m_project->document(kCommonIndexPath);
-    const int id = index != nullptr ? nextCommonEventId(*index) : 1;
-    const std::string path = commonEventPath(id);
-    Transaction create(*m_project, trf("history.newCommon", std::to_string(id)), {std::string(kCommonIndexPath), path});
-    if (index == nullptr) {
-        m_project->setDocument(kCommonIndexPath, newCommonEventIndex());
+    // Номер и создание — в ядре (event_documents.hpp): список с ошибкой JSON и файлы событий без записи в
+    // списке не затираются.
+    std::string error;
+    const int id = newCommonEventId(*m_project, error);
+    if (id <= 0) {
+        showError(error);
+        return;
     }
-    addCommonEventId(*m_project->edit(kCommonIndexPath), id);
-    m_project->setDocument(path, newCommonEvent(id, trf("common.defaultName", std::to_string(id))));
+    Transaction create(*m_project, trf("history.newCommon", std::to_string(id)),
+                       {std::string(kCommonIndexPath), commonEventPath(id)});
+    if (!addCommonEvent(*m_project, id, trf("common.defaultName", std::to_string(id)), error)) {
+        create.cancel();
+        showError(error);
+        return;
+    }
     create.commit(m_history);
     m_commonSelected = id;
     m_event = {EventTarget::Kind::Common, {}, id, 0};

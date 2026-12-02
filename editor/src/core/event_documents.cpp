@@ -1,5 +1,7 @@
 #include <rccfrg/editor/event_documents.hpp>
 
+#include <rccfrg/editor/project.hpp>
+
 #include <rccfrg/data/strings.hpp>
 
 #include <algorithm>
@@ -236,6 +238,39 @@ bool removeCommonEventId(JsonDocument& index, int id) {
         }
     }
     return false;
+}
+
+int newCommonEventId(EditorProject& project, std::string& error) {
+    const std::string indexPath(kCommonIndexPath);
+    if (project.broken(indexPath)) {
+        error = indexPath + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        return 0;
+    }
+    const JsonDocument* index = project.document(indexPath);
+    int id = index != nullptr ? nextCommonEventId(*index) : 1;
+    while (project.exists(commonEventPath(id))) {
+        ++id;
+    }
+    return id;
+}
+
+bool addCommonEvent(EditorProject& project, int id, const std::string& name, std::string& error) {
+    const std::string indexPath(kCommonIndexPath);
+    const std::string path = commonEventPath(id);
+    // Всё проверить до правок: не созданное событие не оставляет запись в списке.
+    if (project.broken(indexPath)) {
+        error = indexPath + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        return false;
+    }
+    if (project.exists(path)) {
+        error = path + ": файл уже есть";
+        return false;
+    }
+    if (project.document(indexPath) == nullptr && !project.createDocument(indexPath, newCommonEventIndex(), error)) {
+        return false;
+    }
+    addCommonEventId(*project.edit(indexPath), id);
+    return project.createDocument(path, newCommonEvent(id, name), error);
 }
 
 std::string clipboardText(ClipboardKind kind, const JsonDocument& items) {

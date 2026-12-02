@@ -593,3 +593,140 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     CHECK(readText(dir / "data/strings/ru.json") == fixedStrings);
     std::filesystem::remove_all(dir);
 }
+
+namespace {
+
+void writeText(const std::filesystem::path& path, const std::string& text) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+}
+
+std::unique_ptr<EditorProject> openDir(const std::filesystem::path& dir) {
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE_MESSAGE(opened.ok(), opened.error);
+    return std::move(*opened.value);
+}
+
+} // namespace
+
+TEST_CASE("Общие события (M7a): «Новое» не затирает index.json с ошибкой и файлы событий без записи в нём") {
+    const std::filesystem::path dir = copyDemo("rccfrg-common-broken-m7a");
+    const std::string indexPath(kCommonIndexPath);
+    const std::string indexText = R"({ "format": "rccfrg.common-events", "version": 1, "events": [1, 2,] })";
+    const std::string event1 = readText(dir / commonEventPath(1));
+    writeText(dir / indexPath, indexText);
+    std::string error;
+    {
+        auto project = openDir(dir);
+        REQUIRE(project->broken(indexPath));
+        // Раньше список «не находился», номер был 1, а «Новое» заменяло и список, и событие 1.
+        CHECK(newCommonEventId(*project, error) == 0);
+        CHECK(error.find(indexPath) != std::string::npos);
+        History history;
+        Transaction create(*project, "Новое общее событие", {indexPath, commonEventPath(1)});
+        error.clear();
+        CHECK_FALSE(addCommonEvent(*project, 1, "Новое", error));
+        CHECK(error.find(indexPath) != std::string::npos);
+        CHECK_FALSE(create.commit(history));
+        CHECK_FALSE(project->dirty());
+        REQUIRE(project->save(error));
+        CHECK(readText(dir / indexPath) == indexText);
+        CHECK(readText(dir / commonEventPath(1)) == event1);
+    }
+    // Списка нет, файлы событий 1 и 2 есть: новое — 3; файл, который уже есть, не создаётся.
+    std::filesystem::remove(dir / indexPath);
+    {
+        auto project = openDir(dir);
+        CHECK_FALSE(project->exists(indexPath));
+        CHECK(newCommonEventId(*project, error) == 3);
+        CHECK_FALSE(addCommonEvent(*project, 2, "Новое", error));
+        CHECK(error.find(commonEventPath(2)) != std::string::npos);
+        CHECK_FALSE(project->dirty());
+        History history;
+        Transaction create(*project, "Новое общее событие", {indexPath, commonEventPath(3)});
+        REQUIRE(addCommonEvent(*project, 3, "Часы", error));
+        REQUIRE(create.commit(history));
+        REQUIRE(project->save(error));
+        REQUIRE(project->document(indexPath) != nullptr);
+        CHECK(commonEventIds(*project->document(indexPath)) == std::vector<int>{3});
+        CHECK(stringOr(*project->document(commonEventPath(3)), "name") == "Часы");
+        CHECK(readText(dir / commonEventPath(1)) == event1);
+    }
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Создание файла (M7a): раздел «Система» и перевод снаряжения не затирают файл с ошибкой JSON") {
+    const std::filesystem::path dir = copyDemo("rccfrg-create-broken-m7a");
+    const std::string systemPath = sectionPath(DbSection::System);
+    const std::string systemText = readText(dir / systemPath) + "{ broken";
+    writeText(dir / systemPath, systemText);
+    std::string error;
+    {
+        auto project = openDir(dir);
+        REQUIRE(project->broken(systemPath));
+        CHECK(project->exists(systemPath));
+        // Как кнопка «Создать файл раздела»: раньше раздел по умолчанию заменял файл при сохранении.
+        History history;
+        Transaction create(*project, "Система", {systemPath});
+        CHECK_FALSE(project->createDocument(systemPath, newSectionDocument(DbSection::System), error));
+        CHECK(error.find(systemPath) != std::string::npos);
+        CHECK_FALSE(create.commit(history));
+        REQUIRE(project->save(error));
+        CHECK(readText(dir / systemPath) == systemText);
+        // Документ есть — тоже не создаётся; удалённый в редакторе — создаётся.
+        const std::string itemsPath = sectionPath(DbSection::Items);
+        CHECK(project->exists(itemsPath));
+        CHECK_FALSE(project->createDocument(itemsPath, newSectionDocument(DbSection::Items), error));
+        CHECK_FALSE(project->dirty());
+        project->setDocument(itemsPath, std::nullopt);
+        CHECK_FALSE(project->exists(itemsPath));
+        CHECK(project->createDocument(itemsPath, newSectionDocument(DbSection::Items), error));
+        CHECK(project->exists(itemsPath));
+    }
+
+    // Перевод снаряжения: weapons.json с ошибкой — не переводится (раньше вещи уходили в новый раздел,
+    // который затирал файл), ничего не изменено.
+    const std::filesystem::path legacyDir = copyDemo("rccfrg-migrate-broken-m7a");
+    {
+        auto project = openDir(legacyDir);
+        makeLegacyEquipment(*project);
+        REQUIRE(project->save(error));
+    }
+    const std::string weaponsPath = sectionPath(DbSection::Weapons);
+    const std::string weaponsText = R"({ "format": "rccfrg.weapons", )";
+    writeText(legacyDir / weaponsPath, weaponsText);
+    {
+        auto project = openDir(legacyDir);
+        REQUIRE(hasLegacyEquipment(*project));
+        REQUIRE(project->broken(weaponsPath));
+        History history;
+        Transaction migrate(*project, "перевод", {});
+        const EquipmentSplit split = splitLegacyEquipment(*project, migrate, legacySlots(*project));
+        CHECK(split.error.find(weaponsPath) != std::string::npos);
+        CHECK(split.files.empty());
+        CHECK_FALSE(migrate.commit(history));
+        CHECK(hasLegacyEquipment(*project));
+        REQUIRE(project->save(error));
+        CHECK(readText(legacyDir / weaponsPath) == weaponsText);
+        CHECK(std::filesystem::exists(legacyDir / kLegacyEquipmentPath));
+    }
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(legacyDir);
+}
+
+TEST_CASE("Дерево карт (M7a): новая карта не затирает файл карты без записи в дереве") {
+    const std::filesystem::path dir = copyDemo("rccfrg-map-orphan-m7a");
+    const std::string orphanPath = std::string(kMapsDir) + "map001.json";
+    const std::string orphanText = R"({ "format": "rccfrg.map", )";
+    writeText(dir / orphanPath, orphanText);
+    auto project = openDir(dir);
+    const JsonDocument* index = project->document(kMapIndexPath);
+    REQUIRE(index != nullptr);
+    CHECK(uniqueMapId(*index) == "map001");
+    CHECK(uniqueMapId(*index, *project) == "map002");
+    std::string error;
+    CHECK_FALSE(project->createDocument(orphanPath, newMapDocument("map001", "Карта", 20, 15, "field", 0), error));
+    REQUIRE(project->save(error));
+    CHECK(readText(dir / orphanPath) == orphanText);
+    std::filesystem::remove_all(dir);
+}

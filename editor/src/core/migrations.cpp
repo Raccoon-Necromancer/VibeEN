@@ -221,6 +221,15 @@ EquipmentSplit splitLegacyEquipment(EditorProject& project, Transaction& edit, s
             records[static_cast<std::size_t>(kind)].push_back(record);
         }
     }
+    // Файл вида вещей, который не разбирается как JSON, новый раздел с перенесёнными вещами затёр бы при
+    // сохранении — перевод ждёт, пока файл не исправят (до правок: ничего не изменено).
+    for (const data::ItemKind kind : data::kEquipmentKinds) {
+        const std::string path = sectionPath(itemKindSection(kind));
+        if (!records[static_cast<std::size_t>(kind)].empty() && project.broken(path)) {
+            result.error = path + " не разбирается — исправьте его (панель «Проверка» → файл), затем переводите";
+            return result;
+        }
+    }
     const Rewriter rewriter(kinds);
     const auto change = [&](const std::string& path, std::optional<JsonDocument> document) {
         edit.touch(path);

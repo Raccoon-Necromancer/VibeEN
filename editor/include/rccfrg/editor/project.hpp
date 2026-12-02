@@ -71,6 +71,13 @@ public:
     [[nodiscard]] JsonDocument* edit(std::string_view path);
     // Новый файл или замена содержимого; nullopt — удалить файл (при сохранении).
     void setDocument(std::string_view path, std::optional<JsonDocument> document);
+    // Файл есть: документ (и созданный в редакторе, ещё не сохранённый) или файл, который не разбирается
+    // как JSON (broken()). Удалённый в редакторе — нет.
+    [[nodiscard]] bool exists(std::string_view path);
+    // Новый файл там, где файла нет (exists() — false). false — файл есть (текст в error): новый документ
+    // затёр бы его при сохранении. Файл с ошибкой JSON — тоже есть: раньше кнопки «Создать» принимали его за
+    // «файла нет» и заменяли новым (а отмена — удаляла). Заменить содержимое целиком — setDocument().
+    bool createDocument(std::string_view path, JsonDocument document, std::string& error);
     // Копия содержимого для истории правок; nullopt — файла нет (или он не JSON — brokenBytes()).
     [[nodiscard]] std::optional<JsonDocument> snapshot(std::string_view path);
     // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним).

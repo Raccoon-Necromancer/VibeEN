@@ -322,6 +322,21 @@ void EditorApp::openJsonFile(const std::string& file) {
     m_jsonFile.focus = true;
 }
 
+bool EditorApp::drawBrokenFile(const std::string& path) {
+    if (!m_project->broken(path)) {
+        return false;
+    }
+    ImGui::PushID(path.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 130, 115, 255));
+    ImGui::TextWrapped("%s", trf("check.brokenFile", path).c_str());
+    ImGui::PopStyleColor();
+    if (ImGui::Button(tr("check.openFile"))) {
+        openJsonFile(path);
+    }
+    ImGui::PopID();
+    return true;
+}
+
 void EditorApp::drawJsonFileWindow() {
     if (!m_jsonFile.open) {
         return;

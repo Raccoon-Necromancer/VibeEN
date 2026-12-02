@@ -14,6 +14,8 @@
 
 namespace rccfrg::editor {
 
+class EditorProject;
+
 // Ключи события и страницы в привычном порядке (новые поля встают на место — json_utils.hpp).
 inline constexpr std::string_view kEventKeyOrder[] = {"id", "name", "x", "y", "pages"};
 inline constexpr std::string_view kPageKeyOrder[] = {"conditions", "graphic",      "trigger",  "priority",
@@ -56,6 +58,14 @@ inline constexpr std::string_view kCommonIndexPath = "data/common-events/index.j
 [[nodiscard]] int nextCommonEventId(const JsonDocument& index);
 void addCommonEventId(JsonDocument& index, int id);
 bool removeCommonEventId(JsonDocument& index, int id);
+// Номер нового общего события (кнопка «Новое»): следующий за наибольшим в списке, файл которого свободен —
+// файл без записи в списке (список потерян или правлен вручную) не затирается. 0 — создать нельзя (текст в
+// error): index.json не разбирается — новый список затёр бы его при сохранении.
+[[nodiscard]] int newCommonEventId(EditorProject& project, std::string& error);
+// Создать общее событие id с именем name: запись в index.json (файла нет — новый список) и файл события;
+// оба файла — в транзакции вызывающего. false — ничего не изменено (текст в error): index.json не
+// разбирается или файл события уже есть.
+bool addCommonEvent(EditorProject& project, int id, const std::string& name, std::string& error);
 
 // --- буфер обмена (решение 8): текст JSON
 //   { "format": "rccfrg.clipboard", "kind": "events" | "commands", "items": [ … ] }

@@ -181,6 +181,23 @@ void EditorProject::setDocument(std::string_view path, std::optional<JsonDocumen
     ++m_editCount;
 }
 
+bool EditorProject::exists(std::string_view path) {
+    return document(path) != nullptr || broken(path);
+}
+
+bool EditorProject::createDocument(std::string_view path, JsonDocument document, std::string& error) {
+    if (broken(path)) {
+        error = std::string(path) + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        return false;
+    }
+    if (this->document(path) != nullptr) {
+        error = std::string(path) + ": файл уже есть";
+        return false;
+    }
+    setDocument(path, std::move(document));
+    return true;
+}
+
 std::optional<JsonDocument> EditorProject::snapshot(std::string_view path) {
     File* file = load(path, nullptr);
     if (file == nullptr) {

@@ -532,6 +532,10 @@ private:
     void openIssue(const gameplay::ProjectIssue& issue);
     void drawCheckPanel();
     void openJsonFile(const std::string& file);
+    // Файл path есть, но не разбирается как JSON (EditorProject::broken): сообщение и кнопка окна «JSON
+    // файла», где его исправляют. true — так и есть: формы и «Создать» на месте файла не показывать (новый
+    // документ затёр бы файл при сохранении, а отмена — удалила).
+    bool drawBrokenFile(const std::string& path);
     void drawJsonFileWindow();
     void drawPlaytestQuestion();
 

@@ -30,6 +30,25 @@ JsonDocument* findEntry(JsonDocument& index, const std::string& id) {
     return nullptr;
 }
 
+// Первый ID карты map001, map002…, которого нет в дереве (ни ID записи, ни файла) и файл которого свободен
+// (taken(имя файла) — false).
+template <typename Taken> std::string freeMapId(const JsonDocument& index, const Taken& taken) {
+    for (int n = 1;; ++n) {
+        char id[32];
+        std::snprintf(id, sizeof(id), "map%03d", n);
+        const std::string file = std::string(id) + ".json";
+        bool used = false;
+        if (index.contains("maps")) {
+            for (const JsonDocument& entry : index["maps"]) {
+                used = used || stringOr(entry, "id") == id || stringOr(entry, "file") == file;
+            }
+        }
+        if (!used && !taken(file)) {
+            return id;
+        }
+    }
+}
+
 } // namespace
 
 JsonDocument newMapDocument(const std::string& id, const std::string& name, int width, int height,
@@ -260,19 +279,11 @@ void moveMapLayer(JsonDocument& map, int layer, int delta) {
 }
 
 std::string uniqueMapId(const JsonDocument& index) {
-    for (int n = 1;; ++n) {
-        char id[32];
-        std::snprintf(id, sizeof(id), "map%03d", n);
-        bool used = false;
-        if (index.contains("maps")) {
-            for (const JsonDocument& entry : index["maps"]) {
-                used = used || stringOr(entry, "id") == id || stringOr(entry, "file") == std::string(id) + ".json";
-            }
-        }
-        if (!used) {
-            return id;
-        }
-    }
+    return freeMapId(index, [](const std::string&) { return false; });
+}
+
+std::string uniqueMapId(const JsonDocument& index, EditorProject& project) {
+    return freeMapId(index, [&](const std::string& file) { return project.exists(std::string(kMapsDir) + file); });
 }
 
 void addMapEntry(JsonDocument& index, const std::string& id, const std::string& file, const std::string& parent) {

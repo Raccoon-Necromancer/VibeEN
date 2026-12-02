@@ -58,6 +58,10 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         return;
     }
     const JsonDocument* document = m_project->document(metaPath);
+    // Метаданные с ошибкой JSON (правка вручную) — не «метаданных нет»: новые затёрли бы их при сохранении.
+    if (document == nullptr && drawBrokenFile(metaPath)) {
+        return;
+    }
     if (document == nullptr) {
         // Лист без метаданных: создать — кадр по размеру картинки, четыре строки направлений.
         ImGui::TextWrapped("%s", trf("sheet.noMeta", metaPath).c_str());
@@ -69,10 +73,17 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         m_sheetForm.rows = std::clamp(m_sheetForm.rows, 1, 4);
         if (ImGui::Button(tr("sheet.create"))) {
             Transaction edit(*m_project, trf("history.sheetMeta", sheet), {metaPath});
-            m_project->setDocument(metaPath, newCharacterMeta(texture.value->width, texture.value->height,
-                                                              m_sheetForm.columns, m_sheetForm.rows));
-            edit.commit(m_history);
-            m_sheetsScanned = false;
+            std::string error;
+            if (m_project->createDocument(metaPath,
+                                          newCharacterMeta(texture.value->width, texture.value->height,
+                                                           m_sheetForm.columns, m_sheetForm.rows),
+                                          error)) {
+                edit.commit(m_history);
+                m_sheetsScanned = false;
+            } else {
+                edit.cancel();
+                showError(error);
+            }
         }
         return;
     }

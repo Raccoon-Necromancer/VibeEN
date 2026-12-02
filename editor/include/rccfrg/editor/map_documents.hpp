@@ -50,6 +50,9 @@ void moveMapLayer(JsonDocument& map, int layer, int delta);
 // Дерево карт (data/maps/index.json).
 // Новый ID карты: map001, map002…
 [[nodiscard]] std::string uniqueMapId(const JsonDocument& index);
+// То же, и файла data/maps/<ID>.json в проекте нет: файл без записи в дереве (дерево правлено вручную) новая
+// карта не затирает.
+[[nodiscard]] std::string uniqueMapId(const JsonDocument& index, EditorProject& project);
 void addMapEntry(JsonDocument& index, const std::string& id, const std::string& file, const std::string& parent);
 // Удалить карту из дерева; её дочерние карты переходят к её родителю. Возвращает имя файла карты.
 std::string removeMapEntry(JsonDocument& index, const std::string& id);

@@ -244,7 +244,8 @@ void EditorApp::createMap(const std::string& parent) {
         showError(tr("error.noMapIndex"));
         return;
     }
-    const std::string id = uniqueMapId(*index);
+    // ID, файла которого нет: файл карты без записи в дереве новая карта не затирает.
+    const std::string id = uniqueMapId(*index, *m_project);
     const std::string file = id + ".json";
     const std::string path = std::string(kMapsDir) + file;
     // Тайлсет — как у родительской (или текущей) карты, иначе первый в проекте.
@@ -261,8 +262,13 @@ void EditorApp::createMap(const std::string& parent) {
     Transaction create(*m_project, trf("history.newMap", id), {std::string(kMapIndexPath), path});
     addMapEntry(*m_project->edit(kMapIndexPath), id, file, parent);
     const int number = static_cast<int>(mapIndex().maps.size());
-    m_project->setDocument(path,
-                           newMapDocument(id, trf("maps.defaultName", std::to_string(number)), 20, 15, tileset, 0));
+    std::string error;
+    if (!m_project->createDocument(
+            path, newMapDocument(id, trf("maps.defaultName", std::to_string(number)), 20, 15, tileset, 0), error)) {
+        create.cancel();
+        showError(error);
+        return;
+    }
     create.commit(m_history);
     selectMap(id);
 }

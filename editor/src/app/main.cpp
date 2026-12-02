@@ -136,6 +136,10 @@ int main(int argc, char** argv) {
                 editor::History history;
                 editor::Transaction edit(editorProject, "Перевод снаряжения по видам", {});
                 const editor::EquipmentSplit split = editor::splitLegacyEquipment(editorProject, edit, slots);
+                if (!split.error.empty()) {
+                    std::fprintf(stderr, "Снаряжение не переведено: %s\n", split.error.c_str());
+                    return 1;
+                }
                 edit.commit(history);
                 std::string error;
                 if (!editorProject.save(error)) {

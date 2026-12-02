@@ -76,6 +76,14 @@ void EditorApp::drawMigrationModal() {
     if (ImGui::Button(tr("modal.migrate.apply"))) {
         Transaction edit(*m_project, tr("history.migrateEquipment"), {});
         const EquipmentSplit split = splitLegacyEquipment(*m_project, edit, m_migration.slots);
+        if (!split.error.empty()) {
+            edit.cancel();
+            showError(split.error);
+            m_migration = {};
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            return;
+        }
         edit.commit(m_history);
         RCCFRG_LOG_INFO("editor",
                         "Снаряжение переведено по видам: оружие %d, экипировка %d, аксессуары %d; ссылок %d, "
