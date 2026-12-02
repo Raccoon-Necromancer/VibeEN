@@ -34,8 +34,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr int kMaxId = 9999; // переключатели и переменные — как в данных
-// Сколько ошибок задач обещаний за вызов пишется в лог по отдельности (у каждой — toString и стек: код плагина,
-// relax); остальные — одной строкой с числом.
+// Сколько ошибок задач обещаний за вызов пишется в лог по отдельности (у каждой — toString и стек: код плагина);
+// остальные — одной строкой с числом.
 constexpr std::size_t kMaxJobReports = 10;
 // Сколько отклонённых обещаний без обработчика пишется в лог после вызова по отдельности (у каждого —
 // toString и стек); остальные — одной строкой на плагин.
@@ -238,6 +238,7 @@ struct ScriptEngine::Impl {
     JSValue builtinCapture = JS_UNDEFINED;
     JSValue safeCapture = JS_UNDEFINED;
     bool grace = false; // следующий вызов обработчика прерывания — без прерывания (relax)
+    bool lateGrace = true; // передышка после лимита в этом вызове ещё не дана (relax, arm)
     std::size_t jobReports = 0; // ошибок задач обещаний в логе с начала вызова (runJobs)
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
@@ -343,6 +344,7 @@ struct ScriptEngine::Impl {
     void arm() {
         deadline = Clock::now() + std::chrono::milliseconds(limits.callMilliseconds);
         jobReports = 0;
+        lateGrace = true;
         JS_UpdateStackTop(runtime);
     }
 
@@ -352,7 +354,13 @@ struct ScriptEngine::Impl {
     // обработчик прерывания на каждой проверке, и первая же прервала бы и встроенный toString ошибки. Следующий
     // вызов обработчика — без прерывания: QuickJS начнёт счётчик проверок заново, и код плагина здесь (toString
     // брошенного объекта, геттер stack) идёт не больше сотни проверок (правка 3 в cmake/PatchQuickJS.cmake) —
-    // потом обработчик прервёт и его.
+    // потом обработчик прервёт и его. Но после лимита передышка — одна на вызов (lateGrace, interrupt): ошибок вызов
+    // пишет до двух десятков (своя, задачи, отклонённые обещания), передышек было по две на каждую, и в каждой —
+    // сотня проверок с дорогой встроенной операцией между ними (BigInt, replace огромной строки): вызов с лимитом
+    // 100 мс шёл секунды. Первая ошибка после лимита — обычно своя ошибка вызова, прерывание: её встроенным
+    // toString и геттеру stack хватает двух проверок из передышки, остаток счётчика — следующим ошибкам (и коду
+    // плагина). Когда и он кончился, toString и геттер stack прерываются на первой же проверке: в лог — "?" без
+    // стека.
     void relax() { grace = true; }
 
     // Текст значения для лога и для движка вне функций API (report, результат команды и тега). Исключение
@@ -1383,8 +1391,9 @@ struct ScriptEngine::Impl {
 
     // Обработчик прерывания. QuickJS зовёт его раз в 100 проверок (вход в функцию, переход цикла; правка 3 в
     // cmake/PatchQuickJS.cmake), а после прерывания — на каждой проверке, пока он не ответит 0 (правка 1). Время
-    // вызова вышло — прерывание: InternalError, который не ловится try/catch. Встроенная операция, которая сама
-    // время не проверяет (BigInt, replace огромной строки), не прерывается — прерывается цикл после неё.
+    // вызова вышло — прерывание: InternalError, который не ловится try/catch; 0 после лимита — только раз за вызов,
+    // передышка для вывода ошибки в лог (relax). Встроенная операция, которая сама время не проверяет (BigInt,
+    // replace огромной строки), не прерывается — прерывается цикл после неё.
     //
     // QuickJS забирает исключение — и прерывание — из кода плагина, который вызывает сам: исполнитель new
     // Promise, resolve в Promise.all/race/any, задача thenable, return() итератора при выходе из for…of по
@@ -1395,10 +1404,12 @@ struct ScriptEngine::Impl {
     // не забирает.
     static int interrupt(JSContext*, void* opaque) {
         Impl& self = *static_cast<Impl*>(opaque);
-        if (std::exchange(self.grace, false)) {
+        const bool grace = std::exchange(self.grace, false);
+        if (Clock::now() <= self.deadline) {
             return 0;
         }
-        return Clock::now() > self.deadline ? 1 : 0;
+        // Передышка после лимита — одна на вызов (relax).
+        return grace && std::exchange(self.lateGrace, false) ? 0 : 1;
     }
 
     bool init() {

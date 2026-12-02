@@ -1507,6 +1507,79 @@ TEST_CASE("Лимит времени: дорогая встроенная опе
     }
 }
 
+TEST_CASE("Лимит времени: после лимита вывод ошибок в лог даёт коду плагина одну передышку на вызов, а не по две на "
+          "каждую ошибку") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 100;
+    const LogCapture log(false);
+    Fixture f(limits);
+    // Ошибку движок пишет в лог через её toString и геттер stack, а после лимита QuickJS прервал бы и встроенные:
+    // перед каждым из них — передышка в сотню проверок (relax). Её получал и код плагина — toString причины
+    // отклонённого обещания, геттер stack ошибки. Вызов пишет до двенадцати ошибок (своя, задачи, десять
+    // отклонённых обещаний), по две передышки на каждую, и в каждой — до сотни дорогих встроенных операций, которые
+    // время не проверяют: вызов с лимитом 100 мс шёл секунды. Теперь передышка после лимита — одна на вызов. late —
+    // шаги кода плагина после лимита, по одной операции BigInt на шаге и по две проверки (переход цикла и вызов
+    // Date.now): одна передышка — до полусотни шагов, ещё столько же — до первого прерывания, если лимит застал
+    // сам toString. Было — сотни.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        let limitAt = 0;
+        let late = 0;
+        const burn = () => {
+            for (;;) {
+                const x = 3n ** 30000n;
+                if (Date.now() > limitAt) {
+                    ++late;
+                }
+            }
+        };
+        class Evil extends Error {
+            toString() { burn(); }
+            get stack() { burn(); }
+        }
+        const start = (args) => {
+            late = 0;
+            limitAt = Date.now() + args.limit + 2;
+            for (let i = 0; i < 11; ++i) {
+                Promise.reject(new Evil("отклонено"));
+            }
+        };
+        commands.register("test.loop", (args) => { start(args); for (;;) {} });
+        commands.register("test.throw", (args) => { start(args); throw new Evil("брошено"); });
+        commands.register("test.late", () => String(late));
+    )js"));
+    const std::string args = R"({"limit":)" + std::to_string(limits.callMilliseconds) + "}";
+    const auto measure = [&](const std::string& id) {
+        const auto started = std::chrono::steady_clock::now();
+        CHECK_FALSE(f.run(id, args).has_value());
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started)
+            .count();
+    };
+
+    // Передышка — у каждого вызова своя: и во втором круге своя ошибка вызова — в логе со стеком.
+    for (std::size_t round = 1; round <= 2; ++round) {
+        // Лимит застал бесконечный цикл: передышку получает своя ошибка вызова — в логе сообщение и стек, — а
+        // toString и геттер stack причин после неё прерываются на первой же проверке.
+        const auto loop = measure("test.loop");
+        const int loopLate = std::stoi(f.run("test.late").value_or("-1"));
+        CHECK(log.errors("команда test.loop: InternalError: interrupted\n    at ") == round);
+        CHECK(log.errors("[test] async-функция") == 22 * round - 11);
+        CHECK_MESSAGE(loopLate >= 0, loopLate);
+        CHECK_MESSAGE(loopLate <= 75, "шагов после лимита ", loopLate);
+        CHECK_MESSAGE(loop < 1500, loop, " мс");
+
+        // Лимит застал toString брошенной ошибки: передышку получает её геттер stack.
+        const auto thrown = measure("test.throw");
+        const int throwLate = std::stoi(f.run("test.late").value_or("-1"));
+        CHECK(log.errors("команда test.throw") == round);
+        CHECK(log.errors("[test] async-функция") == 22 * round);
+        CHECK(log.errors("[test] async-функция: ещё 1 ") == 2 * round);
+        CHECK_MESSAGE(throwLate >= 0, throwLate);
+        CHECK_MESSAGE(throwLate <= 120, "шагов после лимита ", throwLate);
+        CHECK_MESSAGE(thrown < 1500, thrown, " мс");
+    }
+}
+
 TEST_CASE("Задачи обещаний — все в своём вызове и от имени своего плагина; в лог — первые десять ошибок и число") {
     ScriptLimits limits;
     limits.callMilliseconds = 200;
@@ -1868,12 +1941,17 @@ TEST_CASE("Отклонённые обещания, которые отклон�
     // Обещание, которое отклонил toString причины при выводе в лог, ждало следующего вызова — и toString его
     // причины шёл там, под лимитом чужого вызова. Причина, чей toString снова отклоняет такое же обещание и
     // крутит бесконечный цикл, отнимала весь лимит у каждого следующего вызова любого плагина — навсегда. Теперь
-    // такие обещания — в том же вызове: всего не больше десяти в лог по отдельности, остальные — строкой с числом.
+    // такие обещания — в том же вызове. Цепочка кончается на третьем: toString первого прерван лимитом, второго —
+    // идёт в единственной за вызов передышке после лимита, третьего прерван на первой проверке, до reject. Цепочка
+    // без цикла кончается в лимите вызова: всего не больше десяти в лог по отдельности, остальные — строкой с
+    // числом.
     const data::PluginDef evil = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "evil" })");
     REQUIRE(f.loadPlugin(evil, R"js(
         import { commands } from "rccfrg";
         const reject = () => { Promise.reject({ toString() { reject(); for (;;) {} } }); };
         commands.register("evil.start", () => { reject(); return "начат"; });
+        const chain = () => { Promise.reject({ toString() { chain(); return "звено"; } }); };
+        commands.register("evil.chain", () => { chain(); return "начат"; });
     )js"));
     const data::PluginDef quiet = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "quiet" })");
     REQUIRE(f.loadPlugin(quiet, R"js(
@@ -1881,7 +1959,9 @@ TEST_CASE("Отклонённые обещания, которые отклон�
         commands.register("quiet.ok", () => "работает");
     )js"));
     CHECK(f.run("evil.start") == "начат");
-    CHECK(log.errors("[evil] async-функция") == 11);
+    CHECK(log.errors("[evil] async-функция") == 3);
+    CHECK(f.run("evil.chain") == "начат");
+    CHECK(log.errors("[evil] async-функция: звено") == 10);
     CHECK(log.errors("[evil] async-функция: ещё 1 ") == 1);
     const auto start = std::chrono::steady_clock::now();
     for (int i = 0; i < 5; ++i) {
@@ -1892,7 +1972,7 @@ TEST_CASE("Отклонённые обещания, которые отклон�
     // Пять пустых вызовов — не пять лимитов (500 мс), и в сборке с санитайзерами.
     CHECK_MESSAGE(elapsed < limits.callMilliseconds, elapsed, " мс");
     CHECK(log.errors("[quiet]") == 0);
-    CHECK(log.errors("[evil]") == 11);
+    CHECK(log.errors("[evil]") == 14);
 }
 
 TEST_CASE("Отклонённые обещания: обработчики по порядку отклонения — без квадратичной работы вне лимита времени") {
