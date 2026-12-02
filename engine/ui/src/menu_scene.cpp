@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::ui {
@@ -212,20 +213,26 @@ private:
     };
 
     void rebuild(const ScreenScene& screen) {
-        m_entries.clear();
+        std::vector<Entry> entries;
         const gameplay::GameState& state = screen.env().state;
         if (m_category.index() <= 0) {
             for (const auto& [id, count] : state.items()) {
                 const data::ItemDef* def = screen.db().item(id);
                 const bool enabled = def != nullptr && gameplay::Party::usableInMenu(*def);
-                m_entries.push_back({data::ItemKind::Item, id, count, enabled});
+                entries.push_back({data::ItemKind::Item, id, count, enabled});
             }
         } else {
             const auto kind = static_cast<data::ItemKind>(std::clamp(m_category.index(), 1, 3));
             for (const auto& [id, count] : state.items(kind)) {
-                m_entries.push_back({kind, id, count, false});
+                entries.push_back({kind, id, count, false});
             }
         }
+        // Последняя штука вещи кончилась — следующие сдвинулись: один тап по строке не должен
+        // применить вещь, которую в ней не выделяли.
+        if (!sameItems(entries, m_entries)) {
+            m_items.list().forgetTapSelection();
+        }
+        m_entries = std::move(entries);
     }
 
     void layout(const ScreenScene& screen) {

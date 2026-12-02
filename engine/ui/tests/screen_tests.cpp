@@ -1,6 +1,7 @@
 // Экраны меню и магазина без окна и GPU: демо-проект (только чтение), окно 1280×720 с рендерером-заглушкой,
 // ввод — синтетические касания и клавиши. Координаты в проверках — лп интерфейса, как в раскладке экранов.
 
+#include <rccfrg/data/event.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/input/input.hpp>
@@ -12,6 +13,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -108,6 +111,22 @@ public:
     }
 
     [[nodiscard]] gameplay::Party party() { return {state, m_game->database}; }
+    [[nodiscard]] data::Database& database() { return m_game->database; }
+
+    // Инвентарь — ровно эти предметы (ID → количество), без снаряжения.
+    void setItems(std::initializer_list<std::pair<int, int>> items) {
+        for (const data::ItemKind kind :
+             {data::ItemKind::Item, data::ItemKind::Weapon, data::ItemKind::Armor, data::ItemKind::Accessory}) {
+            const std::map<int, int> owned = state.items(kind);
+            for (const auto& [id, count] : owned) {
+                party().changeItems(kind, id, -count);
+            }
+        }
+        for (const auto& [id, count] : items) {
+            party().changeItems(data::ItemKind::Item, id, count);
+        }
+    }
+    [[nodiscard]] int count(int itemId) const { return state.itemCount(data::ItemKind::Item, itemId); }
 
     [[nodiscard]] ui::ScreenEnv env() {
         return {.game = *m_game,
@@ -196,10 +215,42 @@ private:
     scene::SceneManager m_scenes;
 };
 
+// Предметы демо — на всю партию и всегда к месту («рост» атаки): применяются сразу, без выбора персонажа.
+void usableOnParty(data::Database& database) {
+    data::ItemEffect grow;
+    grow.type = data::EffectType::Grow;
+    grow.param = data::Param::Attack;
+    grow.value = 1;
+    for (data::ItemDef& item : database.items) {
+        item.scope = data::ItemScope::Party;
+        item.effects = {grow};
+    }
+}
+
 // Главное меню: окно команд от (16, 16) лп, поля окна по умолчанию 20 × 14 лп, строка 52 лп.
 constexpr float kCommandX = 80.0f;
 constexpr float commandRow(int row) {
     return 16.0f + 14.0f + 52.0f * static_cast<float>(row) + 26.0f;
+}
+
+// Предметы на экране 1280 лп: список от (16, 204) лп в две колонки по 614 лп, середина первой строки — 244 лп.
+constexpr float kFirstColumnX = 333.0f;
+constexpr float kSecondColumnX = 947.0f;
+constexpr float kItemRowY = 244.0f;
+
+// Магазин на экране 1280 лп: команды — три колонки от (26, 128) лп шириной 958 лп, середина «Продать» —
+// (505, 154) лп; список продажи — от (26, 218) лп, строка 52 лп.
+constexpr float kSellX = 505.0f;
+constexpr float kShopCommandY = 154.0f;
+constexpr float kSellListX = 126.0f;
+constexpr float sellRow(int row) {
+    return 218.0f + 52.0f * static_cast<float>(row) + 26.0f;
+}
+
+data::ShopCommand carrotShop() {
+    data::ShopCommand command;
+    command.goods.push_back({data::ItemKind::Item, 1, -1});
+    return command;
 }
 
 } // namespace
@@ -214,4 +265,77 @@ TEST_CASE("Главное меню: свайп по списку команд н
     lab.press(Action::Left); // в вопросе — «Да»
     lab.press(Action::Ok);
     CHECK(lab.flow.toTitleCalls == 1);
+}
+
+TEST_CASE("Предметы: вещь кончилась — следующую на её месте применяет только второй тап (M7a)") {
+    // Выделение первым тапом пережило смену списка: последняя морковка применена, пирожок сдвинулся на
+    // её строку, и первый же тап по нему применял его — без описания.
+    ScreenLab lab(1.0);
+    usableOnParty(lab.database());
+    lab.setItems({{1, 1}, {2, 2}});
+    lab.open(ui::createMenuScene(lab.env()));
+    lab.tap(kCommandX, commandRow(0)); // «Предметы»
+    lab.press(Action::Ok); // из вкладок — в список
+    lab.tap(kFirstColumnX, kItemRowY); // морковка: выделить
+    lab.tap(kFirstColumnX, kItemRowY); // и применить
+    REQUIRE(lab.count(1) == 0);
+
+    lab.tap(kFirstColumnX, kItemRowY); // пирожок на её месте — только выделение
+    CHECK(lab.count(2) == 2);
+    lab.tap(kFirstColumnX, kItemRowY);
+    CHECK(lab.count(2) == 1);
+    // В строке та же вещь (стало меньше штук) — выделение держится: следующий тап сразу применяет.
+    lab.tap(kFirstColumnX, kItemRowY);
+    CHECK(lab.count(2) == 0);
+}
+
+TEST_CASE("Предметы: в выделенной строке другая вещь при том же числе строк — двойной тап заново (M7a)") {
+    ScreenLab lab(1.0);
+    usableOnParty(lab.database());
+    lab.setItems({{1, 1}, {2, 1}});
+    lab.open(ui::createMenuScene(lab.env()));
+    lab.tap(kCommandX, commandRow(0));
+    lab.press(Action::Ok);
+    lab.tap(kSecondColumnX, kItemRowY); // пирожок: выделить
+    // Вместо пирожка в той же строке роса, строк столько же.
+    lab.party().changeItems(data::ItemKind::Item, 2, -1);
+    lab.party().changeItems(data::ItemKind::Item, 3, 1);
+    lab.step();
+    lab.tap(kSecondColumnX, kItemRowY); // роса — только выделение
+    CHECK(lab.count(3) == 1);
+    lab.tap(kSecondColumnX, kItemRowY);
+    CHECK(lab.count(3) == 0);
+}
+
+TEST_CASE("Магазин: вещь продана вся — следующую на её месте открывает только второй тап (M7a)") {
+    ScreenLab lab(1.0);
+    lab.setItems({{1, 1}, {2, 2}});
+    lab.open(ui::createShopScene(lab.env(), carrotShop()));
+    lab.tap(kSellX, kShopCommandY); // «Продать»
+    lab.tap(kSellListX, sellRow(0)); // морковка: выделить
+    lab.tap(kSellListX, sellRow(0)); // окно количества
+    lab.press(Action::Ok); // продать одну — последнюю
+    REQUIRE(lab.count(1) == 0);
+
+    lab.tap(kSellListX, sellRow(0)); // пирожок на её месте — только выделение
+    lab.press(Action::Ok); // «действие» в списке открывает окно количества, а не продаёт
+    CHECK(lab.count(2) == 2);
+    lab.press(Action::Ok); // продать в окне количества
+    CHECK(lab.count(2) == 1);
+}
+
+TEST_CASE("Магазин: в выделенной строке продажи другая вещь при том же числе строк — двойной тап заново (M7a)") {
+    ScreenLab lab(1.0);
+    lab.setItems({{1, 1}, {2, 1}});
+    lab.open(ui::createShopScene(lab.env(), carrotShop()));
+    lab.tap(kSellX, kShopCommandY);
+    lab.tap(kSellListX, sellRow(1)); // пирожок: выделить
+    lab.party().changeItems(data::ItemKind::Item, 2, -1);
+    lab.party().changeItems(data::ItemKind::Item, 3, 1);
+    lab.step();
+    lab.tap(kSellListX, sellRow(1)); // роса — только выделение
+    lab.press(Action::Ok); // окно количества
+    CHECK(lab.count(3) == 1);
+    lab.press(Action::Ok);
+    CHECK(lab.count(3) == 0);
 }

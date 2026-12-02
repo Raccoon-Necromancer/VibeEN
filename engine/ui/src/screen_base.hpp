@@ -9,6 +9,7 @@
 #include <rccfrg/ui/selectable_list.hpp>
 #include <rccfrg/ui/ui_kit.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -85,6 +86,14 @@ private:
     bool m_framed = true;
     SelectableList m_list;
 };
+
+// В строках списка те же вещи в том же порядке (вид и ID; количество и цена могут быть другими). Если нет —
+// выделение первым тапом было у прежней вещи в той строке, и экран сбрасывает его (forgetTapSelection):
+// сам список заметит только другое число строк.
+template <typename Entry> [[nodiscard]] bool sameItems(const std::vector<Entry>& a, const std::vector<Entry>& b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const Entry& x, const Entry& y) { return x.kind == y.kind && x.id == y.id; });
+}
 
 // Название, описание, иконка и цена предмета или снаряжения.
 struct ItemInfo {

@@ -354,3 +354,35 @@ TEST_CASE("Список: меньше видимых строк (окно уме
     CHECK(list.topRow() == 4);
     CHECK(list.index() == 7);
 }
+
+TEST_CASE("Список: пунктов стало больше или меньше — двойной тап начинается заново") {
+    // M7a: последняя штука вещи кончилась, следующие сдвинулись вверх, а выделение первым тапом
+    // осталось на номере строки — и один тап по ней сразу применял вещь, которую не выбирали.
+    Input input;
+    input.setWindowMetrics(1000, 1000, 1.0f);
+    SelectableList list;
+    list.setVisibleRows(5);
+    list.setCount(3);
+    list.setTapToConfirm(true);
+    input.injectTap(200.0f, 60.0f); // пункт 0 — выделить
+    input.beginStep();
+    list.update(input, geometry());
+    input.injectTap(200.0f, 60.0f); // и подтвердить
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::Ok);
+
+    list.setCount(2); // пункт 0 кончился: на его месте следующий
+    input.injectTap(200.0f, 60.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::None); // только выделение
+    // Раскладка с тем же числом пунктов выделение не трогает: второй тап — Ok.
+    list.setCount(2);
+    input.injectTap(200.0f, 60.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::Ok);
+
+    list.setCount(4); // пункты добавились — тоже заново
+    input.injectTap(200.0f, 60.0f);
+    input.beginStep();
+    CHECK(list.update(input, geometry()).event == ListEvent::None);
+}

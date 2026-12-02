@@ -10,7 +10,13 @@ namespace rccfrg::ui {
 using input::Action;
 
 void SelectableList::setCount(int count) {
-    m_count = std::max(0, count);
+    count = std::max(0, count);
+    if (count != m_count) {
+        // Пункты добавились или пропали (последняя штука вещи кончилась — следующие сдвинулись):
+        // выделение первым тапом — у прежнего пункта, иначе один тап подтвердил бы чужой.
+        forgetTapSelection();
+    }
+    m_count = count;
     if (m_count == 0) {
         m_index = -1;
     } else {
@@ -53,7 +59,7 @@ void SelectableList::setIndex(int index) {
     // Экран сам ставит курсор — открыл список заново или сменил его содержимое (другой персонаж,
     // категория, режим магазина): выделение первым тапом — от прежнего списка, двойной тап
     // начинается заново. Иначе первый же тап по тому же номеру сразу подтверждал бы чужой пункт.
-    m_tapSelected = -1;
+    forgetTapSelection();
     if (m_count == 0) {
         m_index = -1;
         return;

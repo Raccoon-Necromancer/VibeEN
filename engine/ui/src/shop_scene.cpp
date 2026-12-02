@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::ui {
@@ -339,28 +340,40 @@ private:
     }
 
     void rebuild(const ScreenScene& screen) {
-        m_entries.clear();
+        std::vector<ShopEntry> entries = collect(screen);
+        // Вещь продана вся — следующие сдвинулись: один тап по строке не должен открыть продажу вещи,
+        // которую в ней не выделяли.
+        if (!sameItems(entries, m_entries)) {
+            m_list.list().forgetTapSelection();
+        }
+        m_entries = std::move(entries);
+    }
+
+    // Строки списка: товары (покупка) или вещи из инвентаря (продажа).
+    [[nodiscard]] std::vector<ShopEntry> collect(const ScreenScene& screen) const {
+        std::vector<ShopEntry> entries;
         const gameplay::Party party = screen.party();
         const gameplay::GameState& state = screen.env().state;
         if (m_mode != Mode::Sell) {
             for (const data::ShopGood& good : m_command.goods) {
                 const int price = party.buyPrice(good);
                 if (price >= 0) {
-                    m_entries.push_back({good.kind, good.id, price, party.maxBuy(good.kind, good.id, price)});
+                    entries.push_back({good.kind, good.id, price, party.maxBuy(good.kind, good.id, price)});
                 }
             }
-            return;
+            return entries;
         }
         for (const auto& [id, count] : state.items()) {
             const int price = party.sellPrice(data::ItemKind::Item, id);
-            m_entries.push_back({data::ItemKind::Item, id, price, price > 0 ? count : 0});
+            entries.push_back({data::ItemKind::Item, id, price, price > 0 ? count : 0});
         }
         for (const data::ItemKind kind : data::kEquipmentKinds) {
             for (const auto& [id, count] : state.items(kind)) {
                 const int price = party.sellPrice(kind, id);
-                m_entries.push_back({kind, id, price, price > 0 ? count : 0});
+                entries.push_back({kind, id, price, price > 0 ? count : 0});
             }
         }
+        return entries;
     }
 
     void layout(const ScreenScene& screen) {
