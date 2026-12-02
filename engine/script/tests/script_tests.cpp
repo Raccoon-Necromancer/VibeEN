@@ -45,11 +45,34 @@ struct Fixture {
 };
 
 // Папка теста во временной папке — с числом, своим у каждого запуска тестов: тесты нескольких сборок на одной
-// машине (рабочие копии, CI) идут одновременно, и с общим именем папки один удалял бы файлы другого.
-std::filesystem::path tempFolder(const std::string& name) {
-    static const std::string suffix = std::to_string(std::random_device{}());
-    return std::filesystem::temp_directory_path() / (name + "-" + suffix);
-}
+// машине (рабочие копии, CI) идут одновременно, и с общим именем папки один удалял бы файлы другого. Папку
+// удаляет деструктор — и когда тест остановился на REQUIRE: иначе каждый такой запуск оставлял бы во временной
+// папке новую папку.
+class TempFolder {
+public:
+    explicit TempFolder(const std::string& name)
+        : m_path(std::filesystem::temp_directory_path() / (name + "-" + suffix())) {
+        remove();
+    }
+    ~TempFolder() { remove(); }
+    TempFolder(const TempFolder&) = delete;
+    TempFolder& operator=(const TempFolder&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const { return m_path; }
+
+private:
+    static const std::string& suffix() {
+        static const std::string value = std::to_string(std::random_device{}());
+        return value;
+    }
+
+    void remove() const noexcept {
+        std::error_code ec;
+        std::filesystem::remove_all(m_path, ec);
+    }
+
+    std::filesystem::path m_path;
+};
 
 data::PluginDef manifest(std::string_view json) {
     const auto parsed =
@@ -445,8 +468,8 @@ TEST_CASE("Теги разметки {p:имя}") {
 }
 
 TEST_CASE("Относительный импорт: ./ и ../ от папки модуля") {
-    const std::filesystem::path dir = tempFolder("rccfrg-script-relative");
-    std::filesystem::remove_all(dir);
+    const TempFolder temp("rccfrg-script-relative");
+    const std::filesystem::path& dir = temp.path();
     std::filesystem::create_directories(dir / "lib");
     std::filesystem::create_directories(dir / "sub");
     std::ofstream(dir / "lib" / "helper.js") << "export const twice = (x) => x * 2;\n";
@@ -460,12 +483,11 @@ TEST_CASE("Относительный импорт: ./ и ../ от папки м
         commands.register("rel.t", () => String(four(10)));
     )js"));
     CHECK(f.run("rel.t") == "40");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Перезапуск плагинов: код — заново с диска, хранилище — то же") {
-    const std::filesystem::path root = tempFolder("rccfrg-script-restart");
-    std::filesystem::remove_all(root);
+    const TempFolder temp("rccfrg-script-restart");
+    const std::filesystem::path& root = temp.path();
     std::filesystem::create_directories(root / "plugins" / "counter");
     const auto write = [&](const std::string& code) {
         std::ofstream(root / "plugins" / "counter" / "plugin.json")
@@ -489,7 +511,6 @@ TEST_CASE("Перезапуск плагинов: код — заново с д�
     CHECK(f.engine.plugins().front().loaded);
     CHECK(f.run("counter.add") == "v2");
     CHECK(f.engine.saveData() == R"({"counter":{"n":12}})");
-    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("Изоляция плагинов (M7a): ни чужого rccfrg, ни глобального API кода script, ни чужих папок") {
@@ -583,10 +604,10 @@ TEST_CASE("Изоляция плагинов: из кода eval и new Function
 
 TEST_CASE("Изоляция плагинов: абсолютный путь, «..» внутри пути и символьные ссылки не выводят из своей папки") {
     namespace fs = std::filesystem;
-    const fs::path root = tempFolder("rccfrg-script-folders");
-    const fs::path outside = tempFolder("rccfrg-script-folders-outside");
-    fs::remove_all(root);
-    fs::remove_all(outside);
+    const TempFolder rootFolder("rccfrg-script-folders");
+    const TempFolder outsideFolder("rccfrg-script-folders-outside");
+    const fs::path& root = rootFolder.path();
+    const fs::path& outside = outsideFolder.path();
     const auto write = [](const fs::path& file, std::string text, const std::string& base = {}) {
         for (std::size_t at = text.find("@BASE@"); at != std::string::npos; at = text.find("@BASE@", at)) {
             text.replace(at, 6, base);
@@ -704,8 +725,6 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
     const data::PluginDef odd = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "odd" })");
     CHECK_FALSE(f.engine.loadModule("odd", "odd/other.js", "", &odd));
     CHECK_FALSE(f.engine.loadModule("odd", "main.js", "", &odd));
-    fs::remove_all(root);
-    fs::remove_all(outside);
 }
 
 TEST_CASE("Папка плагина — как её пишет проект: «.», «..» и «//» в пути, архив игры .rccpak") {
@@ -743,8 +762,8 @@ TEST_CASE("Папка плагина — как её пишет проект: «
     };
 
     // Папка на диске: путь проекта с «.» и «..» (--project ./samples/demo) — "./util.js" отсюда же.
-    const fs::path root = tempFolder("rccfrg-script-spelling");
-    fs::remove_all(root);
+    const TempFolder temp("rccfrg-script-spelling");
+    const fs::path& root = temp.path();
     fs::create_directories(root / "x");
     for (const auto& [path, text] : files) {
         fs::create_directories((root / path).parent_path());
@@ -772,7 +791,6 @@ TEST_CASE("Папка плагина — как её пишет проект: «
         CHECK_MESSAGE(run(data::ProjectPaths(mountRoot)) == "14,точка", mountRoot);
         core::unmountArchives();
     }
-    fs::remove_all(root);
 }
 
 TEST_CASE("API плагинов (M7a): ID — целое в пределах, хранилище — только то, что сохранится") {
@@ -1415,19 +1433,29 @@ TEST_CASE("Лимит времени: бесконечный цикл в код�
     )js"));
     CHECK(f.run("next.var") == "0");
     // Модуль с бесконечным циклом из import() в команде: ошибка — команды, которая импортировала.
-    const std::filesystem::path dir = tempFolder("rccfrg-script-import-loop");
-    std::filesystem::remove_all(dir);
+    const TempFolder temp("rccfrg-script-import-loop");
+    const std::filesystem::path& dir = temp.path();
     std::filesystem::create_directories(dir);
     std::ofstream(dir / "loop.js") << "for (;;) {}\n";
     REQUIRE(f.engine.loadModule("importer", (dir / "main.js").generic_string(), R"js(
         import { commands } from "rccfrg";
-        commands.register("importer.go", () => { import("./loop.js"); return "начат"; });
+        let outcome = "ждёт";
+        commands.register("importer.go", () => {
+            import("./loop.js").then(() => { outcome = "загружен"; }, (e) => { outcome = "отклонён: " + e; });
+            return "начат";
+        });
+        commands.register("importer.outcome", () => outcome);
     )js"));
     CHECK(f.run("importer.go") == "начат");
     CHECK(log.errors("[importer] команда importer.go: InternalError: interrupted") == 1);
+    // Обещание прерванного модуля остаётся без вердикта: import() не завершается — ни then, ни catch (так и описано
+    // в rccfrg.d.ts). Повторного import() того же модуля здесь нет: обработчики, которые он ставит обещанию модуля,
+    // держат сам модуль, и QuickJS-ng 0.18 при освобождении среды обращается к уже освобождённому модулю (ловит
+    // сборка с санитайзерами).
+    CHECK(f.run("importer.outcome") == "ждёт");
+    CHECK(log.errors("[importer]") == 1);
     CHECK(f.run("next.var") == "0");
     CHECK(log.errors("[next]") == 0);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {
@@ -1564,6 +1592,10 @@ TEST_CASE("Лимит времени: после лимита вывод оши�
         const int loopLate = std::stoi(f.run("test.late").value_or("-1"));
         CHECK(log.errors("команда test.loop: InternalError: interrupted\n    at ") == round);
         CHECK(log.errors("[test] async-функция") == 22 * round - 11);
+        // Причина — объект Error: toString не удался, и QuickJS берёт её message — в логе он один, без имени ошибки
+        // и стека.
+        CHECK(log.errors("[test] async-функция: отклонено") == 20 * round - 10);
+        CHECK(log.errors("отклонено\n") == 0);
         CHECK_MESSAGE(loopLate >= 0, loopLate);
         CHECK_MESSAGE(loopLate <= 75, "шагов после лимита ", loopLate);
         CHECK_MESSAGE(loop < 1500, loop, " мс");
@@ -1572,11 +1604,48 @@ TEST_CASE("Лимит времени: после лимита вывод оши�
         const auto thrown = measure("test.throw");
         const int throwLate = std::stoi(f.run("test.late").value_or("-1"));
         CHECK(log.errors("команда test.throw") == round);
+        CHECK(log.errors("[test] команда test.throw: брошено") == round);
+        CHECK(log.errors("брошено\n") == 0);
         CHECK(log.errors("[test] async-функция") == 22 * round);
+        CHECK(log.errors("[test] async-функция: отклонено") == 20 * round);
+        CHECK(log.errors("отклонено\n") == 0);
         CHECK(log.errors("[test] async-функция: ещё 1 ") == 2 * round);
         CHECK_MESSAGE(throwLate >= 0, throwLate);
         CHECK_MESSAGE(throwLate <= 120, "шагов после лимита ", throwLate);
         CHECK_MESSAGE(thrown < 1500, thrown, " мс");
+    }
+}
+
+TEST_CASE("Лимит времени: передышку, которую вывод ошибки в лог не потратил, не получает код плагина после него") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    const LogCapture log(false);
+    Fixture f(limits);
+    // Перед toString и геттером stack ошибки движок даёт передышку (relax): следующий вызов обработчика прерывания
+    // не прерывает. До лимита они обработчик обычно не зовут (он — раз в сотню проверок), и передышка оставалась
+    // бы до его следующего вызова — уже в коде плагина. Здесь после своей ошибки вызова идёт задача: BigInt почти
+    // в двести тысяч цифр (в отладочной сборке — сотни миллисекунд) уводит её за лимит без единой проверки, и
+    // первый же вызов обработчика после лимита должен прервать цикл. Оставшаяся передышка отдала бы коду плагина
+    // ещё сотню проверок и с ними — единственную передышку вызова после лимита: прерывание задачи шло бы в лог
+    // одним словом «interrupted», без имени ошибки и стека. Первый круг идёт со счётчиком проверок, каким его
+    // оставила загрузка плагина (вызов обработчика мог прийтись и на вход в задачу, до лимита), второй — сразу
+    // после вывода в лог прерывания, где счётчик начат заново: хоть один круг застаёт оставшуюся передышку.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const power = 400000n;
+        commands.register("test.go", () => {
+            queueMicrotask(() => {
+                const big = 3n ** power;
+                for (;;) {}
+            });
+            throw new Error("своя");
+        });
+    )js"));
+    for (std::size_t round = 1; round <= 2; ++round) {
+        CHECK_FALSE(f.run("test.go").has_value());
+        CHECK(log.errors("[test] команда test.go: Error: своя\n    at ") == round);
+        CHECK(log.errors("[test] команда test.go: InternalError: interrupted\n    at ") == round);
+        CHECK(log.errors("[test] команда test.go") == 2 * round);
     }
 }
 
