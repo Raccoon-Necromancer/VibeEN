@@ -4,12 +4,13 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/data/save_file.hpp>
 
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_timer.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
-#include <limits>
 #include <string_view>
 
 namespace rccfrg::gameplay {
@@ -55,13 +56,25 @@ std::uint64_t u64Of(const Json& value, const char* what) {
     return value.get<std::uint64_t>();
 }
 
-// Целое число от -2^63 до 2^63-1. Целое длиннее 64 бит JSON читает как число с точкой, а get<std::int64_t>()
-// такого числа вне пределов int64 — неопределённое поведение (нашёл фаззер rccfrg_fuzz_save под UBSan);
-// беззнаковое больше 2^63-1 стало бы отрицательным.
-std::int64_t i64Of(const Json& value, const char* what) {
-    constexpr auto kMax = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-    if (!value.is_number_integer() || (value.is_number_unsigned() && value.get<std::uint64_t>() > kMax)) {
-        broken(std::string("поле «") + what + "» — не целое число от -2^63 до 2^63-1");
+// Время записи слота («savedAt»): целые секунды с 1970 года в пределах SDL_Time (наносекунды в int64), то есть
+// от -9223372036 до 9223372036 (1677–2262 годы). Движок пишет его из SDL_GetCurrentTime — всегда в этих пределах.
+// Список слотов показывает его датой (formatSavedAt, engine/ui/src/save_screens.cpp): секунды × 10^9, и за
+// пределами это умножение — переполнение int64, неопределённое поведение. Целое длиннее 64 бит JSON читает как
+// число с точкой, и get<std::int64_t>() такого числа — тоже (нашёл фаззер rccfrg_fuzz_save под UBSan).
+std::int64_t savedAtOf(const Json& value) {
+    constexpr std::int64_t kMax = SDL_MAX_TIME / SDL_NS_PER_SECOND;
+    constexpr std::int64_t kMin = SDL_MIN_TIME / SDL_NS_PER_SECOND;
+    bool inRange = false;
+    if (value.is_number_unsigned()) {
+        // Неотрицательное целое из текста JSON хранится без знака: сравнение без знака, иначе 2^63 и больше стали
+        // бы отрицательными.
+        inRange = value.get<std::uint64_t>() <= static_cast<std::uint64_t>(kMax);
+    } else if (value.is_number_integer()) {
+        const auto seconds = value.get<std::int64_t>();
+        inRange = seconds >= kMin && seconds <= kMax;
+    }
+    if (!inRange) {
+        broken("поле «savedAt» — не целое число секунд от " + std::to_string(kMin) + " до " + std::to_string(kMax));
     }
     return value.get<std::int64_t>();
 }
@@ -262,7 +275,7 @@ SaveHeader headerFromJson(const Json& object) {
     for (const Json& level : need(object, "levels")) {
         header.levels.push_back(intOf(level, "levels"));
     }
-    header.savedAt = i64Of(need(object, "savedAt"), "savedAt");
+    header.savedAt = savedAtOf(need(object, "savedAt"));
     return header;
 }
 

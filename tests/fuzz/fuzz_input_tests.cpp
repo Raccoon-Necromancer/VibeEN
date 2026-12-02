@@ -112,8 +112,10 @@ TEST_CASE("Фаззинг сохранений: «savedAt» заголовка �
     REQUIRE_FALSE(file.empty());
     const data::LoadResult<gameplay::SaveHeader> header = gameplay::decodeSaveHeader(file, "fuzz.rccsave");
     REQUIRE_FALSE(header);
-    CHECK(header.error == "fuzz.rccsave: заголовок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+    CHECK(header.error ==
+          "fuzz.rccsave: заголовок повреждён: поле «savedAt» — не целое число секунд от -9223372036 до 9223372036");
     const data::LoadResult<gameplay::LoadedSave> loaded = gameplay::decodeSave(file, "fuzz.rccsave");
     REQUIRE_FALSE(loaded);
-    CHECK(loaded.error == "fuzz.rccsave: снимок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+    CHECK(loaded.error ==
+          "fuzz.rccsave: снимок повреждён: поле «savedAt» — не целое число секунд от -9223372036 до 9223372036");
 }

@@ -110,10 +110,12 @@ private:
 
 } // namespace
 
-TEST_CASE("Заголовок слота: «savedAt» — целое число от -2^63 до 2^63-1, иначе ошибка (M7a)") {
-    // Целое длиннее 64 бит JSON читает как число с точкой, и get<std::int64_t>() вне пределов int64 было
-    // неопределённым поведением (нашёл фаззер rccfrg_fuzz_save под UBSan); беззнаковое больше 2^63-1 стало бы
-    // отрицательным. Заголовок слота читают и список слотов (decodeSaveHeader), и загрузка (decodeSave).
+TEST_CASE("Заголовок слота: «savedAt» — целые секунды в пределах SDL_Time, иначе ошибка (M7a)") {
+    // Список слотов показывает «savedAt» датой: секунды × 10^9 → SDL_Time (наносекунды в int64). За пределами
+    // ±9223372036 с (1677–2262 годы) это умножение — переполнение int64, неопределённое поведение, так что такой
+    // заголовок — ошибка. Целое длиннее 64 бит JSON читает как число с точкой, и get<std::int64_t>() вне пределов
+    // int64 тоже было неопределённым поведением (нашёл фаззер rccfrg_fuzz_save под UBSan). Заголовок слота читают
+    // и список слотов (decodeSaveHeader), и загрузка (decodeSave).
     const GameSnapshot snapshot = sampleSnapshot();
     const auto container = data::decodeSaveFile(encodeSave(makeSaveHeader(snapshot, "Дом", 1), snapshot), "x");
     REQUIRE_MESSAGE(container, container.error);
@@ -122,23 +124,24 @@ TEST_CASE("Заголовок слота: «savedAt» — целое число 
                                         savedAt + "}",
                                     container.value->body);
     };
-    for (const char* bad : {"17000000000000000000000", "1.79617e+119", "-1e300", "1.5", "9223372036854775808",
-                            "18446744073709551615", R"("1700000000")", "null"}) {
+    const std::string error = "поле «savedAt» — не целое число секунд от -9223372036 до 9223372036";
+    for (const char* bad : {"9223372037", "-9223372037", "10000000000", "-10000000000", "9223372036854775807",
+                            "-9223372036854775808", "17000000000000000000000", "1.79617e+119", "-1e300", "1.5",
+                            "9223372036854775808", "18446744073709551615", R"("1700000000")", "null"}) {
         INFO("savedAt: " << std::string(bad));
         const auto header = decodeSaveHeader(file(bad), "slot01.rccsave");
         REQUIRE_FALSE(header);
-        CHECK(header.error ==
-              "slot01.rccsave: заголовок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+        CHECK(header.error == "slot01.rccsave: заголовок повреждён: " + error);
         const auto loaded = decodeSave(file(bad), "slot01.rccsave");
         REQUIRE_FALSE(loaded);
-        CHECK(loaded.error == "slot01.rccsave: снимок повреждён: поле «savedAt» — не целое число от -2^63 до 2^63-1");
+        CHECK(loaded.error == "slot01.rccsave: снимок повреждён: " + error);
     }
     struct Good {
         const char* text;
-        std::int64_t value;
+        long long value;
     };
-    for (const Good& good : {Good{"9223372036854775807", INT64_MAX}, Good{"-9223372036854775808", INT64_MIN},
-                             Good{"-5", -5}, Good{"0", 0}}) {
+    for (const Good& good : {Good{"9223372036", 9223372036LL}, Good{"-9223372036", -9223372036LL},
+                             Good{"1700000000", 1700000000LL}, Good{"-5", -5}, Good{"0", 0}}) {
         INFO("savedAt: " << std::string(good.text));
         const auto header = decodeSaveHeader(file(good.text), "slot01.rccsave");
         REQUIRE_MESSAGE(header, header.error);
