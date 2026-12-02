@@ -660,6 +660,14 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
             CHECK_MESSAGE(build::readExeResources(copy, error), error);
             CHECK_FALSE(build::patchExeResources(copy, patch, error));
             CHECK(error == "в заголовке программы нет места для нового раздела ресурсов");
+            // Вторая сторона той же границы — данные первого раздела: заголовки впритык, но данные раздела 0
+            // (1 байт) начинаются на байт раньше конца места под новый заголовок и легли бы под него.
+            copy = b;
+            set32(copy, sectionTable + 16, 1); // SizeOfRawData
+            set32(copy, sectionTable + 20, static_cast<std::uint32_t>(newHeaderEnd - 1)); // PointerToRawData
+            CHECK_MESSAGE(build::readExeResources(copy, error), error);
+            CHECK_FALSE(build::patchExeResources(copy, patch, error));
+            CHECK(error == "в заголовке программы нет места для нового раздела ресурсов");
         }
     }
     // Выравнивание из файла: FileAlignment 0xFFFFFE00 раздувал программу в 4,6 КБ до 4 и 8 ГБ нулей
