@@ -1232,7 +1232,10 @@ TEST_CASE("Лимит времени: DisposableStack, AsyncDisposableStack и F
 
 TEST_CASE("Лимит времени: прерывание в dispose списка using — список дальше не идёт, и прерывание не ловится") {
     ScriptLimits limits;
-    limits.callMilliseconds = 200; // компиляция 500 переменных using — и в сборке с санитайзерами
+    // Компиляция функции с 2500 переменных using — около 0,1 с (время растёт с квадратом их числа): лимит — с
+    // запасом и для медленной машины CI. Компиляция время не проверяет, и вызов, который упёрся в лимит в ней,
+    // прерывался бы — или нет — смотря где счётчик проверок застал лимит.
+    limits.callMilliseconds = 500;
     Fixture f(limits);
     // QuickJS забирал прерывание из dispose переменной using (OP_using_dispose) и шёл по списку дальше: каждый
     // следующий dispose прерывался на входе, но стоил создания ошибок со стеком (и прохода счётчика прерываний
@@ -1280,9 +1283,12 @@ TEST_CASE("Лимит времени: прерывание в dispose списк
         CHECK_MESSAGE(!result.has_value(), id, ": ", result.value_or(""));
         CHECK_MESSAGE(log.errors("команда " + id + ": InternalError: interrupted") == 1, id);
     }
-    // Цепочка из 61 кадра по 502 переменных using: dispose после лимита — 30 000 вызовов.
-    constexpr int kDepth = 60;
-    (void)f.run("test.compile", R"({"usings":500,"depth":)" + std::to_string(kDepth) + "}");
+    // Цепочка из 8 кадров по 2502 переменных using: dispose после лимита — 20 000 вызовов (переменных using в
+    // функции — до 65 535). Цепочка — короткая: каждый уровень yield* — несколько кадров C, а у Clang без
+    // оптимизации (linux-clang-debug) кадр JS_CallInternal — 9 КБ, уровень — около 18 КБ стека: в стек
+    // плагинов (256 КБ) входит 13 уровней.
+    constexpr int kDepth = 7;
+    (void)f.run("test.compile", R"({"usings":2500,"depth":)" + std::to_string(kDepth) + "}");
     for (int i = 0; i < kDepth; ++i) {
         REQUIRE(f.run("test.step") == "1");
     }
@@ -1294,8 +1300,8 @@ TEST_CASE("Лимит времени: прерывание в dispose списк
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     CHECK_MESSAGE(!result.has_value(), result.value_or(""));
     CHECK(log.errors("команда test.return: InternalError: interrupted") == 1);
-    // Лимит вызова (200 мс) и выход из кадров — не секунды, и в сборке с санитайзерами.
-    CHECK_MESSAGE(elapsed < 1500, elapsed, " мс");
+    // Лимит вызова и выход из кадров — без правки 20 000 dispose после лимита шли бы ещё две секунды.
+    CHECK_MESSAGE(elapsed < limits.callMilliseconds + 700, elapsed, " мс");
     CHECK(f.run("test.disposed") == "0");
 }
 
@@ -1930,7 +1936,12 @@ TEST_CASE("Отклонённые обещания: обработчики по 
 // --- Проверка M7a: глубина значений хранилища --------------------------------------------------------
 
 TEST_CASE("Хранилище: значение глубже, чем читает загрузка сохранения, — TypeError, а не сохранение-ловушка") {
-    Fixture f;
+    // Стек плагинов — вдвое больше обычного: JSON.stringify значения в 248 уровней у Clang без оптимизации
+    // (linux-clang-debug) — около 1 КБ стека на уровень, и в 256 КБ он не входит (RangeError). Тест — о глубине
+    // значения, а не о стеке.
+    ScriptLimits limits;
+    limits.stackBytes = std::size_t{512} * 1024;
+    Fixture f(limits);
     // Тело сохранения глубже 256 уровней не загружается (decodeSaveFile), а значение хранилища лежит в нём
     // под body → plugins → <id>. storage.set принимал любую глубину: сохранение записывалось, а загрузить
     // его — и все следующие, автосохранения тоже — было нельзя.

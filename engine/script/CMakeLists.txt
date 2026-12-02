@@ -18,3 +18,10 @@ if(TARGET rccfrg_script_tests)
         RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
         RCCFRG_API_DTS="${CMAKE_CURRENT_SOURCE_DIR}/rccfrg.d.ts")
 endif()
+
+# Тест script: ошибка в лимите времени плагинов (например, без предела вывода ошибок задач обещаний) может
+# оставить вызов JS идущим вечно — ctest остановит тест через 10 минут и сообщит об ошибке, а не будет ждать
+# предела задачи CI. Весь набор идёт секунды, и в сборке с санитайзерами тоже.
+if(TEST script)
+    set_tests_properties(script PROPERTIES TIMEOUT 600)
+endif()
