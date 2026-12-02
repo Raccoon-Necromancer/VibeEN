@@ -150,3 +150,163 @@ TEST_CASE("Формула: FinalizationRegistry.unregister, когда удер�
                           "})()",
                           scope) == doctest::Approx(1.0));
 }
+
+TEST_CASE("Формула: normalize и localeCompare — без вызова функции через указатель чужого типа") {
+    // Функция выделения памяти, приведённая к чужому типу, — неопределённое поведение: сборка с санитайзерами
+    // останавливалась на первом же normalize в формуле (правка 13 в cmake/PatchQuickJS.cmake).
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    CHECK(engine.evaluate("\"\\u00e9\".normalize(\"NFD\").length + \"a\".localeCompare(\"b\")", scope) ==
+          doctest::Approx(1.0));
+}
+
+TEST_CASE("Формула: for (await using …) в статическом блоке класса — SyntaxError, а не кадр, который вернулся "
+          "посреди цикла") {
+    // await — слово языка и в статическом блоке класса: await using там приостанавливал кадр, который
+    // приостановить нельзя, и замыкание над его переменной читало освободившийся стек (правка 14 в
+    // cmake/PatchQuickJS.cmake).
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    ExpressionError error;
+    CHECK_FALSE(engine
+                    .evaluateChecked("(() => {\n"
+                                     "    let leaked;\n"
+                                     "    class C {\n"
+                                     "        static {\n"
+                                     "            let local = { tag: 1 };\n"
+                                     "            leaked = () => local;\n"
+                                     "            for (await using x of [{ async [Symbol.asyncDispose]() {} }]) {\n"
+                                     "                local = { tag: 2 };\n"
+                                     "            }\n"
+                                     "        }\n"
+                                     "    }\n"
+                                     "    const spray = (n, o) => (n ? spray(n - 1, o) : leaked());\n"
+                                     "    return spray(10, { tag: 3 }).tag;\n"
+                                     "})()",
+                                     scope, error)
+                    .has_value());
+    CHECK(error.message.find("SyntaxError") == 0);
+}
+
+TEST_CASE("Формула: new super() — SyntaxError, а не переход по байт-коду с произвольного места") {
+    // Правка 15 в cmake/PatchQuickJS.cmake: без неё new super() в блоке finally забирал со стека адрес возврата
+    // из блока (SEGV).
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    ExpressionError error;
+    CHECK_FALSE(engine
+                    .evaluateChecked("(() => {\n"
+                                     "    class A extends Object {\n"
+                                     "        constructor() {\n"
+                                     "            super();\n"
+                                     "            try { throw 1; } finally { switch (Object) { case new super(): } }\n"
+                                     "        }\n"
+                                     "    }\n"
+                                     "    new A();\n"
+                                     "    return 1;\n"
+                                     "})()",
+                                     scope, error)
+                    .has_value());
+    CHECK(error.message.find("SyntaxError") == 0);
+}
+
+TEST_CASE("Формула: больше 65 535 захваченных переменных — SyntaxError, а не чтение за концом массива ссылок") {
+    // Генератор с 65 535 параметрами, объектом arguments и замыканием: счётчик захваченных переменных
+    // переходил через 0 (heap-buffer-overflow; правка 17 в cmake/PatchQuickJS.cmake). Хватает памяти формул.
+    ExpressionLimits limits;
+    limits.callMilliseconds = 60000; // 65 535 параметров в сборке с санитайзерами — не быстро
+    ExpressionEngine engine(keys(), limits);
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    ExpressionError error;
+    CHECK_FALSE(
+        engine
+            .evaluateChecked("(() => {\n"
+                             "    const generator = (0, eval)(\"(function* (\" + \"a,\".repeat(65534) +\n"
+                             "        \"a) { var x = { v: 1 }; const c = () => x; yield arguments.length; \" +\n"
+                             "        \"yield c().v; })\");\n"
+                             "    const it = generator();\n"
+                             "    return it.next().value + it.next().value;\n"
+                             "})()",
+                             scope, error)
+            .has_value());
+    CHECK(error.message.find("SyntaxError: too many captured variables") == 0);
+}
+
+TEST_CASE("Формула: прямой eval с больше чем 65 535 переменными замыкания — SyntaxError, а не чтение за концом "
+          "массива") {
+    // Число переменных замыкания прямого eval усекалось до 16 бит (SEGV; правка 18 в cmake/PatchQuickJS.cmake).
+    // Хватает памяти формул.
+    ExpressionLimits limits;
+    limits.callMilliseconds = 60000; // 65 535 параметров в сборке с санитайзерами — не быстро
+    ExpressionEngine engine(keys(), limits);
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    ExpressionError error;
+    CHECK_FALSE(
+        engine
+            .evaluateChecked("(() => {\n"
+                             "    const inner = (0, eval)(\"(function () {\" +\n"
+                             "        \"var y1 = 1, y2 = 2, y3 = 3, y4 = 4, y5 = 5, y6 = 6, y7 = 7, y8 = 8; \" +\n"
+                             "        \"return function* (z,\" + \"a,\".repeat(65529) + \"a) { \" +\n"
+                             "        \"yield eval('z + y1'); }; })()\");\n"
+                             "    return inner(37).next().value;\n"
+                             "})()",
+                             scope, error)
+            .has_value());
+    CHECK(error.message.find("SyntaxError: too many closure variables used") == 0);
+}
+
+TEST_CASE("Формула: прямой eval в значении параметра без имён — конец области параметров, а не номер переменной") {
+    // Отметка конца области параметров читалась как номер переменной 65 534 (SEGV; правка 19 в
+    // cmake/PatchQuickJS.cmake).
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    CHECK(engine.evaluate("(() => {\n"
+                          "    const g = ({} = eval(\"1\")) => 1;\n"
+                          "    function h({} = eval(\"1\")) { return 3; }\n"
+                          "    return g() + h();\n"
+                          "})()",
+                          scope) == doctest::Approx(4.0));
+}
+
+TEST_CASE("Формула: длинная подстрока — ключ свойства и описание символа, без чтения за концом копии") {
+    // Атом из среза строки копировался без нуля в конце: parseFloat читал следующий символ строки (17 вместо 1,
+    // heap-buffer-overflow; правка 20 в cmake/PatchQuickJS.cmake).
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    CHECK(engine.evaluate("(() => {\n"
+                          "    const parent = \"0\".repeat(1999) + \"1\" + \"7\".repeat(1000);\n"
+                          "    const slice = parent.substring(0, 2000);\n"
+                          "    const holder = {};\n"
+                          "    holder[slice] = 1;\n"
+                          "    return parseFloat(Symbol(slice).description);\n"
+                          "})()",
+                          scope) == doctest::Approx(1.0));
+}
+
+TEST_CASE("Формула: Error.stackTraceLimit — объект, потом число: освобождение движка без утечки") {
+    // Сеттер Error.stackTraceLimit не освобождал прежнее значение: объект, который заменили, утекал, и
+    // JS_FreeRuntime в отладочной сборке падал на assert — при выходе из игры и редактора и при горячей
+    // перезагрузке формул. У плагинов свойство постоянное (prepareGlobals), а формулы его меняют. Теперь
+    // прежнее значение освобождается (правка 21 в cmake/PatchQuickJS.cmake). Случаи — как в тесте QuickJS-ng
+    // bug858.js; valueOf, который меняет предел, пока стек ошибки его читает, — без обращения к освобождённому.
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    {
+        ExpressionEngine engine(keys());
+        CHECK(engine.evaluate("(Error.stackTraceLimit = {}, Error.stackTraceLimit = 10, 1)", scope) ==
+              doctest::Approx(1.0));
+    } // освобождение движка — JS_FreeRuntime
+    {
+        ExpressionEngine engine(keys());
+        CHECK(engine.evaluate("(Error.stackTraceLimit = { valueOf() { Error.stackTraceLimit = 10; return 10; } },\n"
+                              " new Error(\"e\").stack.length > 0 && Error.stackTraceLimit === 10 ? 1 : 0)",
+                              scope) == doctest::Approx(1.0));
+    }
+}

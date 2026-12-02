@@ -1,5 +1,5 @@
 # Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp) и перенос
-# исправлений из master QuickJS-ng, которых нет в выпуске (правки 5–12).
+# исправлений из master QuickJS-ng, которых нет в выпуске (правки 5–21).
 #
 # Исходники в _deps не меняются: их папку делят сборки и рабочие копии (FETCHCONTENT_SOURCE_DIR_QUICKJS), а
 # архив исходников — тот же, что у QuickJS-ng. Исправленный quickjs.c пишется в папку сборки (только если
@@ -548,12 +548,18 @@ static void js_unresolve_modules(JSContext *ctx, JSModuleDef *failed)
     # и ASan ловит обращение к освобождённому мелкому объекту (перенос коммита 011bb50 из master QuickJS-ng,
     # 15.11.2026, «Bypass the small-block arena in clang ASan builds»; в выпуске 0.18.0 его нет). Распределитель
     # QuickJS обходит по __SANITIZE_ADDRESS__, а его определяет только GCC; Clang (пресет linux-asan) отвечает
-    # лишь __has_feature(address_sanitizer) — и обращение к освобождённому мелкому блоку (правки 5–11) сборка с
-    # санитайзерами видела, только если оно ломало что-то ещё (assert QuickJS, UBSan). На обычные сборки правка не
-    # влияет.
+    # лишь __has_feature(address_sanitizer) — и обращение к освобождённому мелкому блоку (правки 5–11 и 13–21)
+    # сборка с санитайзерами видела, только если оно ломало что-то ещё (assert QuickJS, UBSan). На обычные сборки
+    # правка не влияет. Заменяемый текст — вместе со строкой перед проверкой: в master между ними — блок, который
+    # определяет __SANITIZE_ADDRESS__ под Clang. В выпуске с этим исправлением заменяемого текста нет — настройка
+    # остановится, и правку тогда нужно убрать.
     rccfrg_quickjs_replace(text "санитайзер Clang: без распределителя мелких блоков" [=[
+#define JS_ARENA_FREE_NIL          0xffff
+
 #if defined(__SANITIZE_ADDRESS__) || defined(FORCE_GC_AT_MALLOC)
 ]=] [=[
+#define JS_ARENA_FREE_NIL          0xffff
+
 /* rccfrg: и под ASan Clang — без распределителя мелких блоков (cmake/PatchQuickJS.cmake, правка 12). */
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
@@ -563,10 +569,521 @@ static void js_unresolve_modules(JSContext *ctx, JSModuleDef *failed)
 #if defined(__SANITIZE_ADDRESS__) || defined(RCCFRG_QUICKJS_ASAN) || defined(FORCE_GC_AT_MALLOC)
 ]=])
 
-    # Error.stackTraceLimit: его сеттер (js_error_set_stackTraceLimit) не освобождает прежнее значение — объект
-    # в нём утёк бы, и JS_FreeRuntime в отладочной сборке падал бы на assert. Правка не нужна: движок заменяет
-    # свойство постоянным значением 10 до кода плагинов (prepareGlobals), и сеттер недостижим (тест «Error.
-    # stackTraceLimit — объект, потом число…» в engine/script/tests/script_tests.cpp).
+    # 13. String.prototype.normalize и localeCompare: функция выделения памяти своего типа — перенос коммита
+    # e58d48a из master QuickJS-ng (15.11.2026, «Fix function pointer type mismatch in normalize() and
+    # localeCompare()»; в выпуске 0.18.0 его нет). unicode_normalize получал js_realloc_rt и js_realloc,
+    # приведённые к DynBufReallocFunc *, а первый параметр у них — JSRuntime * и JSContext *, не void *: вызов
+    # функции через указатель другого типа — неопределённое поведение. Сборка с санитайзерами Clang (пресет
+    # linux-asan: -fsanitize=function) останавливается на первом же "é".normalize("NFD") в коде плагина или в
+    # формуле, а нехватка памяти внутри normalize кончалась JS_EXCEPTION без исключения в среде (тесты
+    # «normalize и localeCompare…» в engine/script/tests/script_tests.cpp и expression_tests.cpp). Теперь —
+    # js_dbuf_realloc, обёртка нужного типа. В выпуске с этим исправлением заменяемого текста нет — настройка
+    # остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "normalize: функция выделения памяти (localeCompare, первая строка)" [=[
+    an = unicode_normalize(&ts, as, an, UNICODE_NFC, ctx,
+                           (DynBufReallocFunc *)js_realloc);
+]=] [=[
+    /* rccfrg: функция выделения памяти своего типа (cmake/PatchQuickJS.cmake, правка 13). */
+    an = unicode_normalize(&ts, as, an, UNICODE_NFC, ctx, js_dbuf_realloc);
+]=])
+    rccfrg_quickjs_replace(text "normalize: функция выделения памяти (localeCompare, вторая строка)" [=[
+    bn = unicode_normalize(&ts, bs, bn, UNICODE_NFC, ctx,
+                           (DynBufReallocFunc *)js_realloc);
+]=] [=[
+    /* rccfrg: правка 13 */
+    bn = unicode_normalize(&ts, bs, bn, UNICODE_NFC, ctx, js_dbuf_realloc);
+]=])
+    rccfrg_quickjs_replace(text "normalize: функция выделения памяти (normalize)" [=[
+    out_len = unicode_normalize(&out_buf, buf, buf_len, n_type,
+                                ctx->rt, (DynBufReallocFunc *)js_realloc_rt);
+]=] [=[
+    /* rccfrg: функция выделения памяти своего типа; нехватка памяти — с исключением (cmake/PatchQuickJS.cmake,
+       правка 13). */
+    out_len = unicode_normalize(&out_buf, buf, buf_len, n_type,
+                                ctx, js_dbuf_realloc);
+]=])
+
+    # 14. for (await using …) только в async-функции — перенос коммита 010d0fb из master QuickJS-ng (15.11.2026,
+    # «Reject `for (await using ...)` outside async functions»; в выпуске 0.18.0 его нет). Заголовок for…of
+    # принимал await using везде, где await — слово языка, не проверяя, что функция асинхронная, а await — слово
+    # языка и в каждой функции модуля, и в статических блоках классов. Такой цикл компилировался в обычную
+    # функцию, и его await приостанавливал кадр, который приостановить нельзя: функция возвращалась посреди
+    # цикла, её переменные не освобождались (assert в JS_FreeRuntime отладочной сборки при выходе), а замыкания
+    # над ними указывали в освободившийся стек (stack-use-after-return под ASan). Хватает функции в модуле
+    # плагина или статического блока класса в формуле (тесты «for (await using …) вне async-функции…» в
+    # engine/script/tests/script_tests.cpp и «Формула: for (await using …)…» в expression_tests.cpp). Теперь это
+    # SyntaxError. В выпуске с этим исправлением заменяемого текста нет — настройка остановится, и правку тогда
+    # нужно убрать.
+    rccfrg_quickjs_replace(text "for (await using …) вне async-функции" [=[
+    if (tok == TOK_AWAIT) {
+        int u;
+        if (next_token(s))
+            return -1;
+]=] [=[
+    if (tok == TOK_AWAIT) {
+        int u;
+        /* rccfrg: await — слово языка и в обычных функциях модуля, и в статических блоках классов, где ждать
+           нечего (cmake/PatchQuickJS.cmake, правка 14). */
+        if (!(s->cur_func->func_kind & JS_FUNC_ASYNC))
+            return js_parse_error(s, "unexpected 'await' keyword");
+        if (next_token(s))
+            return -1;
+]=])
+
+    # 15. new super() — SyntaxError, — перенос коммита 01df546 из master QuickJS-ng (15.11.2026, «Reject `new
+    # super()`»; в выпуске 0.18.0 его нет). Операнд new разбирается без вызова, и для new super() разбор видел
+    # super и «(», отмечал вызов конструктора родителя и ничего не выдавал, а new компилировал свой вызов поверх
+    # стека, где не хватало значения. Код забирал значение чужой конструкции: в блоке finally — адрес возврата из
+    # него, и интерпретатор шёл по байт-коду с произвольного места (SEGV). Хватает класса в модуле плагина или в
+    # формуле (тесты «new super() — SyntaxError…» в engine/script/tests/script_tests.cpp и «Формула: new
+    # super()…» в expression_tests.cpp). Теперь это SyntaxError, как в стандарте; new super.x() и new super[x]()
+    # работают. В выпуске с этим исправлением заменяемого текста нет — настройка остановится, и правку тогда
+    # нужно убрать.
+    rccfrg_quickjs_replace(text "new super()" [=[
+                return js_parse_error(s, "super() is only valid in a derived class constructor");
+            call_type = FUNC_CALL_SUPER_CTOR;
+]=] [=[
+                return js_parse_error(s, "super() is only valid in a derived class constructor");
+            /* rccfrg: new super() — операнд new разбирается без вызова, и для него ничего не выдавалось бы
+               (cmake/PatchQuickJS.cmake, правка 15). */
+            if (!accept_lparen)
+                return js_parse_error(s, "'super' keyword unexpected here");
+            call_type = FUNC_CALL_SUPER_CTOR;
+]=])
+
+    # 16. Компиляция кончается ошибкой, когда для переменной нет места, — перенос коммита 1a15283 из master
+    # QuickJS-ng (15.11.2026, «Fail compilation when a variable slot cannot be allocated»; в выпуске 0.18.0 его
+    # нет). add_var, add_arg и add_closure_var бросают SyntaxError, когда у функции уже 65 535 переменных,
+    # параметров или переменных замыкания. Разбор это проверяет, а разбор имён (resolve_variables) в основном не
+    # может сообщить об ошибке и шёл дальше: не добавленная переменная замыкания (get_closure_var вернул -1)
+    # становилась номером 65 535 — за концом массива ссылок кадра (чтение за ним под ASan; путь — через объект
+    # переменных прямого eval), а не добавленное неявное имя (arguments, this, new.target, имя функции) —
+    # глобальным. Компиляция при этом удавалась, а SyntaxError оставался в среде. Хватает eval в коде плагина:
+    # 65 535 переменных — меньше мегабайта текста (тест «Нет места для переменной arguments, this или имени
+    # функции…» в engine/script/tests/script_tests.cpp). Теперь ошибка отмечается в описании функции, и
+    # js_create_function её проверяет; проверен и add_arg безымянного параметра-деструктуризации. Правка 17
+    # пользуется этой отметкой. В выпуске с этим исправлением заменяемого текста нет — настройка остановится, и
+    # правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "переменная без места (отметка)" [=[
+    bool has_await : 1; /* true if await is used (used in module eval) */
+
+    JSFunctionKindEnum func_kind : 8;
+]=] [=[
+    bool has_await : 1; /* true if await is used (used in module eval) */
+    /* rccfrg: переменную, параметр или переменную замыкания не удалось добавить (предел или нехватка памяти),
+       исключение — в среде; разбор имён в основном не может сообщить об ошибке, и её проверяет
+       js_create_function (cmake/PatchQuickJS.cmake, правка 16). */
+    bool has_compile_error : 1;
+
+    JSFunctionKindEnum func_kind : 8;
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (add_var)" [=[
+    if (fd->var_count >= JS_MAX_LOCAL_VARS) {
+        // XXX: add_var() should take JSParseState *s and use js_parse_error
+        JS_ThrowSyntaxError(ctx, "too many variables declared (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        return -1;
+    }
+    if (js_resize_array(ctx, (void **)&fd->vars, sizeof(fd->vars[0]),
+                        &fd->var_size, fd->var_count + 1))
+        return -1;
+    vd = &fd->vars[fd->var_count++];
+    memset(vd, 0, sizeof(*vd));
+    vd->var_name = JS_DupAtom(ctx, name);
+    vd->func_pool_idx = -1;
+    if (update_var_htab(ctx, fd))
+        return -1;
+    return fd->var_count - 1;
+}
+]=] [=[
+    if (fd->var_count >= JS_MAX_LOCAL_VARS) {
+        // XXX: add_var() should take JSParseState *s and use js_parse_error
+        JS_ThrowSyntaxError(ctx, "too many variables declared (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        goto fail;
+    }
+    if (js_resize_array(ctx, (void **)&fd->vars, sizeof(fd->vars[0]),
+                        &fd->var_size, fd->var_count + 1))
+        goto fail;
+    vd = &fd->vars[fd->var_count++];
+    memset(vd, 0, sizeof(*vd));
+    vd->var_name = JS_DupAtom(ctx, name);
+    vd->func_pool_idx = -1;
+    if (update_var_htab(ctx, fd))
+        goto fail;
+    return fd->var_count - 1;
+ fail:
+    fd->has_compile_error = true; /* rccfrg: правка 16 */
+    return -1;
+}
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (add_arg)" [=[
+    if (fd->arg_count >= JS_MAX_LOCAL_VARS) {
+        // XXX: add_arg() should take JSParseState *s and use js_parse_error
+        JS_ThrowSyntaxError(ctx, "too many parameters in function definition (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        return -1;
+    }
+    if (js_resize_array(ctx, (void **)&fd->args, sizeof(fd->args[0]),
+                        &fd->arg_size, fd->arg_count + 1))
+        return -1;
+    vd = &fd->args[fd->arg_count++];
+    memset(vd, 0, sizeof(*vd));
+    vd->var_name = JS_DupAtom(ctx, name);
+    vd->func_pool_idx = -1;
+    return fd->arg_count - 1;
+}
+]=] [=[
+    if (fd->arg_count >= JS_MAX_LOCAL_VARS) {
+        // XXX: add_arg() should take JSParseState *s and use js_parse_error
+        JS_ThrowSyntaxError(ctx, "too many parameters in function definition (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        goto fail;
+    }
+    if (js_resize_array(ctx, (void **)&fd->args, sizeof(fd->args[0]),
+                        &fd->arg_size, fd->arg_count + 1))
+        goto fail;
+    vd = &fd->args[fd->arg_count++];
+    memset(vd, 0, sizeof(*vd));
+    vd->var_name = JS_DupAtom(ctx, name);
+    vd->func_pool_idx = -1;
+    return fd->arg_count - 1;
+ fail:
+    fd->has_compile_error = true; /* rccfrg: правка 16 */
+    return -1;
+}
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (add_closure_var)" [=[
+        JS_ThrowSyntaxError(ctx, "too many closure variables used (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        return -1;
+    }
+
+    if (js_resize_array(ctx, (void **)&s->closure_var,
+                        sizeof(s->closure_var[0]),
+                        &s->closure_var_size, s->closure_var_count + 1))
+        return -1;
+    cv = &s->closure_var[s->closure_var_count++];
+    cv->closure_type = closure_type;
+    cv->is_const = is_const;
+    cv->is_lexical = is_lexical;
+    cv->var_kind = var_kind;
+    cv->var_idx = var_idx;
+    cv->var_name = JS_DupAtom(ctx, var_name);
+    return s->closure_var_count - 1;
+}
+]=] [=[
+        JS_ThrowSyntaxError(ctx, "too many closure variables used (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        goto fail;
+    }
+
+    if (js_resize_array(ctx, (void **)&s->closure_var,
+                        sizeof(s->closure_var[0]),
+                        &s->closure_var_size, s->closure_var_count + 1))
+        goto fail;
+    cv = &s->closure_var[s->closure_var_count++];
+    cv->closure_type = closure_type;
+    cv->is_const = is_const;
+    cv->is_lexical = is_lexical;
+    cv->var_kind = var_kind;
+    cv->var_idx = var_idx;
+    cv->var_name = JS_DupAtom(ctx, var_name);
+    return s->closure_var_count - 1;
+ fail:
+    s->has_compile_error = true; /* rccfrg: правка 16 */
+    return -1;
+}
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (get_closure_var)" [=[
+        var_idx = get_closure_var(ctx, s->parent, fd, closure_type,
+                                  var_idx, var_name,
+                                  is_const, is_lexical, var_kind);
+        if (var_idx < 0)
+            return -1;
+]=] [=[
+        var_idx = get_closure_var(ctx, s->parent, fd, closure_type,
+                                  var_idx, var_name,
+                                  is_const, is_lexical, var_kind);
+        if (var_idx < 0) {
+            s->has_compile_error = true; /* rccfrg: правка 16 */
+            return -1;
+        }
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (после разбора имён)" [=[
+    if (resolve_variables(ctx, fd))
+        goto fail;
+
+#ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_PASS2
+]=] [=[
+    if (resolve_variables(ctx, fd))
+        goto fail;
+    /* rccfrg: переменная, которую разбор имён не смог добавить (cmake/PatchQuickJS.cmake, правка 16). */
+    if (fd->has_compile_error)
+        goto fail;
+
+#ifdef ENABLE_DUMPS // JS_DUMP_BYTECODE_PASS2
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (после меток)" [=[
+    if (resolve_labels(ctx, fd))
+        goto fail;
+
+    if (compute_stack_size(ctx, fd, &stack_size) < 0)
+]=] [=[
+    if (resolve_labels(ctx, fd))
+        goto fail;
+    if (fd->has_compile_error) /* rccfrg: правка 16 */
+        goto fail;
+
+    if (compute_stack_size(ctx, fd, &stack_size) < 0)
+]=])
+    rccfrg_quickjs_replace(text "переменная без места (параметр-деструктуризация)" [=[
+                    idx = add_arg(ctx, fd, JS_ATOM_NULL);
+                    emit_op(s, OP_get_arg);
+]=] [=[
+                    idx = add_arg(ctx, fd, JS_ATOM_NULL);
+                    if (idx < 0) /* rccfrg: правка 16 */
+                        goto fail;
+                    emit_op(s, OP_get_arg);
+]=])
+
+    # 17. Не больше 65 535 захваченных переменных функции — перенос коммита c835951 из master QuickJS-ng
+    # (15.11.2026, «Limit the number of captured variables of a function»; в выпуске 0.18.0 его нет). Номер
+    # захваченной переменной и их число хранятся в 16 битах, а параметры и переменные ограничены по отдельности, по
+    # 65 535: функция, которая захватывает их все (прямой eval, объект arguments, связанный с параметрами), могла
+    # захватить до 131 070. Счётчик переходил через 0: кадр получал массив ссылок по усечённому числу, а код
+    # обращался за его концом (heap-buffer-overflow). Кадр генератора — в куче, и лимит стека вызов не
+    # останавливает: хватает генератора с 65 535 параметрами из eval в коде плагина или в формуле, полмегабайта
+    # текста (тесты «Больше 65 535 захваченных переменных…» в engine/script/tests/script_tests.cpp и «Формула:
+    # больше 65 535 захваченных переменных…» в expression_tests.cpp). Теперь больше 65 535 — SyntaxError; ошибка
+    # отмечается, как в правке 16. В выпуске с этим исправлением заменяемого текста нет — настройка остановится,
+    # и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "не больше 65 535 захваченных переменных" [=[
+    if (!vd->is_captured) {
+        vd->is_captured = 1;
+        vd->var_ref_idx = s->var_ref_count++;
+    }
+]=] [=[
+    if (!vd->is_captured) {
+        /* rccfrg: номера ссылок на переменные и их число — в 16 битах, а параметры и переменные ограничены по
+           отдельности: вместе их больше (cmake/PatchQuickJS.cmake, правка 17). */
+        if (s->var_ref_count >= JS_MAX_LOCAL_VARS) {
+            if (!s->has_compile_error) {
+                JS_ThrowSyntaxError(s->ctx, "too many captured variables (only %d allowed)",
+                                    JS_MAX_LOCAL_VARS);
+                s->has_compile_error = true;
+            }
+            return;
+        }
+        vd->is_captured = 1;
+        vd->var_ref_idx = s->var_ref_count++;
+    }
+]=])
+
+    # 18. Не больше 65 535 переменных замыкания прямого eval — перенос коммита 691775b из master QuickJS-ng
+    # (15.11.2026, «Limit the number of closure variables of a direct eval»; в выпуске 0.18.0 его нет). Прямой
+    # eval получает переменную замыкания на каждый параметр, переменную и переменную замыкания функции, из которой
+    # его зовут: каждых — до 65 535, а их сумма не проверялась, хотя число переменных замыкания хранится в 16
+    # битах. Оно усекалось, и код eval читал за концом массива ссылок (SEGV). Кадр генератора — в куче, и лимит
+    # стека вызов не останавливает: хватает генератора с 65 530 параметрами и восемью переменными снаружи в коде
+    # плагина или в формуле (тесты «Прямой eval с больше чем 65 535 переменными замыкания…» в
+    # engine/script/tests/script_tests.cpp и expression_tests.cpp). Теперь — SyntaxError, как в add_closure_var. В
+    # выпуске с этим исправлением заменяемого текста нет — настройка остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "не больше 65 535 переменных замыкания прямого eval" [=[
+        cv->var_name = JS_DupAtom(ctx, cv0->var_name);
+    }
+    return 0;
+}
+]=] [=[
+        cv->var_name = JS_DupAtom(ctx, cv0->var_name);
+    }
+    /* rccfrg: тот же предел, что в add_closure_var: номера и число — в 16 битах, а параметры, переменные и
+       переменные замыкания функции ограничены по отдельности (cmake/PatchQuickJS.cmake, правка 18). */
+    if (s->closure_var_count > JS_MAX_LOCAL_VARS) {
+        JS_ThrowSyntaxError(ctx, "too many closure variables used (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        return -1;
+    }
+    return 0;
+}
+]=])
+
+    # 19. Прямой eval в области параметров без своих имён — перенос коммита 4589fdb из master QuickJS-ng
+    # (15.11.2026, «Fix direct eval in an argument scope without variables»; в выпуске 0.18.0 его нет). OP_eval и
+    # OP_apply_eval хранят номер первой переменной своей области в 16 битах как номер + 1, чтобы поместилось -1
+    # (переменных нет). Функция со значениями параметров кончает их область отметкой ARG_SCOPE_END (-2), и когда
+    # своих имён у области нет, как в ({} = eval("1")) => 0, -2 записывался как 0xffff и читался как переменная
+    # 65 534 — далеко за концом переменных функции (SEGV в add_closure_variables). Хватает одной строки кода
+    # плагина или формулы (тесты «Прямой eval в значении параметра без имён…» в
+    # engine/script/tests/script_tests.cpp и expression_tests.cpp). Теперь 0xffff — эта отметка, а номер
+    # переменной, которому нужна та же запись, — SyntaxError. В выпуске с этим исправлением заменяемого текста нет
+    # — настройка остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "eval в области параметров (чтение номера)" [=[
+#define ARG_SCOPE_INDEX 1
+#define ARG_SCOPE_END (-2)
+
+typedef struct JSVarScope {
+]=] [=[
+#define ARG_SCOPE_INDEX 1
+#define ARG_SCOPE_END (-2)
+
+/* rccfrg: номер области OP_eval и OP_apply_eval: 0xFFFF — ARG_SCOPE_END (cmake/PatchQuickJS.cmake, правка 19). */
+static inline int eval_scope_operand_decode(int operand)
+{
+    return operand == 0xFFFF ? ARG_SCOPE_END : operand - 1;
+}
+
+typedef struct JSVarScope {
+]=])
+    rccfrg_quickjs_replace(text "eval в области параметров (OP_eval)" [=[
+                scope_idx = get_u16(pc + 2) - 1;
+]=] [=[
+                scope_idx = eval_scope_operand_decode(get_u16(pc + 2)); /* rccfrg: правка 19 */
+]=])
+    rccfrg_quickjs_replace(text "eval в области параметров (OP_apply_eval)" [=[
+                scope_idx = get_u16(pc) - 1;
+]=] [=[
+                scope_idx = eval_scope_operand_decode(get_u16(pc)); /* rccfrg: правка 19 */
+]=])
+    rccfrg_quickjs_replace(text "eval в области параметров (запись номера)" [=[
+/* convert global variable accesses to local variables or closure
+   variables when necessary */
+static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s)
+{
+]=] [=[
+/* rccfrg: номер области OP_eval и OP_apply_eval — номер её первой переменной + 1 в 16 битах (так помещается -1 —
+   переменных нет); 0xFFFF — ARG_SCOPE_END, конец области параметров без своих имён
+   (eval_scope_operand_decode). -1 — номер записать нельзя (cmake/PatchQuickJS.cmake, правка 19). */
+#define EVAL_SCOPE_ARG_END 0xFFFF
+
+static int eval_scope_operand(JSContext *ctx, int first)
+{
+    if (first == ARG_SCOPE_END)
+        return EVAL_SCOPE_ARG_END;
+    if (first + 1 >= EVAL_SCOPE_ARG_END) {
+        JS_ThrowSyntaxError(ctx, "too many variables declared (only %d allowed)",
+                            JS_MAX_LOCAL_VARS - 1);
+        return -1;
+    }
+    return first + 1;
+}
+
+/* convert global variable accesses to local variables or closure
+   variables when necessary */
+static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s)
+{
+]=])
+    rccfrg_quickjs_replace(text "eval в области параметров (OP_eval и OP_apply_eval при разборе имён)" [=[
+        case OP_eval: /* convert scope index to adjusted variable index */
+            {
+                int call_argc = get_u16(bc_buf + pos + 1);
+                scope = get_u16(bc_buf + pos + 1 + 2);
+                mark_eval_captured_variables(ctx, s, scope);
+                dbuf_putc(&bc_out, op);
+                dbuf_put_u16(&bc_out, call_argc);
+                dbuf_put_u16(&bc_out, s->scopes[scope].first + 1);
+            }
+            break;
+        case OP_apply_eval: /* convert scope index to adjusted variable index */
+            scope = get_u16(bc_buf + pos + 1);
+            mark_eval_captured_variables(ctx, s, scope);
+            dbuf_putc(&bc_out, op);
+            dbuf_put_u16(&bc_out, s->scopes[scope].first + 1);
+            break;
+]=] [=[
+        case OP_eval: /* convert scope index to adjusted variable index */
+            {
+                int call_argc = get_u16(bc_buf + pos + 1);
+                int operand;
+                scope = get_u16(bc_buf + pos + 1 + 2);
+                mark_eval_captured_variables(ctx, s, scope);
+                /* rccfrg: правка 19 */
+                operand = eval_scope_operand(ctx, s->scopes[scope].first);
+                if (operand < 0)
+                    goto fail;
+                dbuf_putc(&bc_out, op);
+                dbuf_put_u16(&bc_out, call_argc);
+                dbuf_put_u16(&bc_out, operand);
+            }
+            break;
+        case OP_apply_eval: /* convert scope index to adjusted variable index */
+            {
+                int operand;
+                scope = get_u16(bc_buf + pos + 1);
+                mark_eval_captured_variables(ctx, s, scope);
+                /* rccfrg: правка 19 */
+                operand = eval_scope_operand(ctx, s->scopes[scope].first);
+                if (operand < 0)
+                    goto fail;
+                dbuf_putc(&bc_out, op);
+                dbuf_put_u16(&bc_out, operand);
+            }
+            break;
+]=])
+
+    # 20. Атом из среза строки — копия с нулём в конце — перенос коммита 16ae782 из master QuickJS-ng (15.11.2026,
+    # «Copy string slices when interning them as atoms»; в выпуске 0.18.0 его нет). Подстрока длиннее 1024 байт —
+    # срез, который указывает в строку, из которой взят. __JS_NewAtom делал атомом сам срез, а копию атома другого
+    # вида — на len + 1 байт, считая, что за символами идёт ноль. У среза там — следующий символ строки: копия
+    # (обычная строка) оставалась без нуля в конце, и JS_ToCStringLen2, js_atof и другие, что читают символы как
+    # строку C, шли за конец памяти (heap-buffer-overflow; без санитайзеров parseFloat давал 17 вместо 1), а
+    # строка, из которой взят срез-атом, не освобождалась (JS_FreeAtomStruct не отпускает её; утечка). Хватает
+    # длинной подстроки — ключа свойства и описания символа — в коде плагина или формуле (тесты «Длинная подстрока
+    # — ключ свойства…» в engine/script/tests/script_tests.cpp и «Формула: длинная подстрока…» в
+    # expression_tests.cpp). Теперь атомом становится только обычная строка, а срез копируется, с нулём в конце, и
+    # освобождается. В выпуске с этим исправлением заменяемого текста нет — настройка остановится, и правку тогда
+    # нужно убрать.
+    rccfrg_quickjs_replace(text "атом из среза строки" [=[
+        if (str->atom_type == 0) {
+            p = str;
+            p->atom_type = atom_type;
+        } else {
+            p = js_malloc_rt(rt, sizeof(JSString) +
+                             (str->len << str->is_wide_char) +
+                             1 - str->is_wide_char);
+]=] [=[
+        if (str->atom_type == 0 && str->kind == JS_STRING_KIND_NORMAL) {
+            p = str;
+            p->atom_type = atom_type;
+        } else {
+            /* rccfrg: str — уже атом другого вида или срез другой строки: копия. Атом владеет своими символами, а
+               JS_FreeAtomStruct не освободил бы строку, из которой взят срез (cmake/PatchQuickJS.cmake, правка
+               20). */
+            size_t size = (size_t)str->len << str->is_wide_char;
+            p = js_malloc_rt(rt, sizeof(JSString) + size +
+                             1 - str->is_wide_char);
+]=])
+    rccfrg_quickjs_replace(text "атом из среза строки (копия)" [=[
+            memcpy(str8(p), str8(str), (str->len << str->is_wide_char) +
+                   1 - str->is_wide_char);
+            js_free_string(rt, str);
+]=] [=[
+            memcpy(str8(p), str8(str), size);
+            /* rccfrg: за символами среза нуля нет (правка 20) */
+            if (!str->is_wide_char)
+                str8(p)[size] = '\0';
+            js_free_string(rt, str);
+]=])
+
+    # 21. Error.stackTraceLimit: сеттер освобождает прежнее значение — перенос коммита c4336a8 из master
+    # QuickJS-ng (01.12.2026, «Free the old value in the Error.stackTraceLimit setter (#1958)»; в выпуске 0.18.0
+    # его нет). js_error_set_stackTraceLimit заменял значение, не освобождая прежнее: объект, который присвоили, а
+    # потом заменили, утекал, и JS_FreeRuntime в отладочной сборке падал на assert (список объектов сборщика не
+    # пуст) — при выходе из игры и редактора и при горячей перезагрузке формул. У плагинов свойство постоянное —
+    # движок заменяет его значением 10 до их кода (prepareGlobals; тест «Error.stackTraceLimit — объект, потом
+    # число…» в engine/script/tests/script_tests.cpp), а у формул сеттер на месте: хватает формулы в базе данных
+    # (тест «Формула: Error.stackTraceLimit…» в expression_tests.cpp). Теперь прежнее значение освобождается, как в
+    # сеттере prepareStackTrace рядом; valueOf, который меняет предел, пока стек ошибки его читает, безопасен —
+    # JS_ToFloat64 держит свою ссылку. В выпуске с этим исправлением заменяемого текста нет — настройка
+    # остановится, и правку тогда нужно убрать.
+    rccfrg_quickjs_replace(text "Error.stackTraceLimit: прежнее значение" [=[
+        return JS_ThrowTypeErrorNotAnObject(ctx);
+    ctx->error_stack_trace_limit = js_dup(value);
+]=] [=[
+        return JS_ThrowTypeErrorNotAnObject(ctx);
+    JS_FreeValue(ctx, ctx->error_stack_trace_limit); /* rccfrg: правка 21 */
+    ctx->error_stack_trace_limit = js_dup(value);
+]=])
 
     file(WRITE "${output}.new" "${text}")
     file(COPY_FILE "${output}.new" "${output}" ONLY_IF_DIFFERENT)

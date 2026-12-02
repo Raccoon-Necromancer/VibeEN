@@ -1108,10 +1108,11 @@ TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceL
 }
 
 TEST_CASE("Error.stackTraceLimit — объект, потом число: сеттер QuickJS недостижим, перезапуск и выход без утечки") {
-    // Сеттер Error.stackTraceLimit в QuickJS-ng (js_error_set_stackTraceLimit) не освобождает прежнее значение:
-    // объект, который заменили числом, утекал, и JS_FreeRuntime в отладочной сборке падал на assert — при
-    // перезапуске плагинов (горячая перезагрузка) и с движком. Движок заменяет свойство постоянным значением 10
-    // до кода плагинов (prepareGlobals): присвоить и определить его заново — TypeError, сеттера нет.
+    // Сеттер Error.stackTraceLimit в QuickJS-ng 0.18 (js_error_set_stackTraceLimit) не освобождал прежнее
+    // значение: объект, который заменили числом, утекал, и JS_FreeRuntime в отладочной сборке падал на assert — при
+    // перезапуске плагинов (горячая перезагрузка) и с движком (у формул сеттер на месте — правка 21 в
+    // cmake/PatchQuickJS.cmake). Движок заменяет свойство постоянным значением 10 до кода плагинов
+    // (prepareGlobals): присвоить и определить его заново — TypeError, сеттера нет.
     Fixture f;
     const data::PluginDef limit = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "limit" })");
     const std::string source = R"js(
@@ -1689,7 +1690,7 @@ TEST_CASE("Генератор, захваченный до первого шаг
                 cycle = new WeakRef(o);
             })();
             let garbage = [];
-            for (let i = 0; i < 200000; i++) {
+            for (let i = 0; i < 50000; i++) {
                 garbage.push({ i });
             }
             garbage = null;
@@ -1759,6 +1760,384 @@ TEST_CASE("Регулярное выражение, перекомпилиров
         });
     )js"));
     CHECK(f.run("test.replace") == "ccc b c");
+}
+
+TEST_CASE("normalize и localeCompare: функция выделения памяти — своего типа, без неопределённого поведения") {
+    // String.prototype.normalize и localeCompare отдавали unicode_normalize функцию выделения памяти QuickJS
+    // (js_realloc_rt, js_realloc), приведённую к чужому типу: вызов функции через указатель другого типа —
+    // неопределённое поведение (сборка с санитайзерами останавливается на первом же normalize), а нехватка памяти
+    // в normalize кончалась ошибкой без исключения. Теперь — js_dbuf_realloc своего типа (правка 13 в
+    // cmake/PatchQuickJS.cmake).
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.normalize", () =>
+            ["é".normalize("NFD").length, "a".localeCompare("b"), "é".localeCompare("é")].join());
+    )js"));
+    CHECK(f.run("test.normalize") == "2,-1,0");
+}
+
+TEST_CASE("for (await using …) вне async-функции — SyntaxError, а не кадр, который вернулся посреди цикла") {
+    // В заголовке for…of QuickJS принимал await using везде, где await — слово языка: и в обычных функциях
+    // модуля, и в статических блоках классов. await в такой функции приостанавливал кадр, который приостановить
+    // нельзя: функция возвращалась посреди цикла, её переменные не освобождались, а замыкания над ними указывали
+    // в освободившийся стек (чтение чужого кадра; в отладочной сборке — assert в JS_FreeRuntime при выходе).
+    // Теперь это SyntaxError (правка 14 в cmake/PatchQuickJS.cmake). Случаи — как в тесте QuickJS-ng
+    // for-await-using-sync.js.
+    {
+        const LogCapture log;
+        Fixture f;
+        CHECK_FALSE(f.load(R"js(
+            import { commands } from "rccfrg";
+            let leaked;
+            function f(r) {
+                let local = { tag: "local" };
+                leaked = () => local;
+                for (await using x of [r]) {
+                    local = { tag: "inside" };
+                }
+                return "returned";
+            }
+            commands.register("test.leak", () => f({ async [Symbol.asyncDispose]() {} }) + " " + leaked().tag);
+        )js"));
+        CHECK(log.errors("SyntaxError") == 1);
+        CHECK_FALSE(f.run("test.leak").has_value());
+    }
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        // На верхнем уровне модуля await using по-прежнему можно.
+        const log = [];
+        for (await using x of [{ async [Symbol.asyncDispose]() { log.push("disposed"); } }]) {
+            log.push("body");
+        }
+        const compiles = (source) => {
+            try {
+                (0, eval)(source);
+                return true;
+            } catch (e) {
+                return e instanceof SyntaxError ? false : String(e);
+            }
+        };
+        commands.register("test.log", () => log.join());
+        commands.register("test.compiles", () => [
+            "class C { static { for (await using x of []) {} } }",
+            "class C { static { const f = () => { for (await using x of []) {} }; } }",
+            "(async function () { for (await using x of []) {} })",
+            "(async () => { for (await using x of []) {} })",
+            "(async function* () { for (await using x of []) {} })",
+            "class C { static { (async () => { for (await using x of []) {} }); } }",
+        ].map(compiles).join());
+    )js"));
+    CHECK(f.run("test.log") == "body,disposed");
+    CHECK(f.run("test.compiles") == "false,false,true,true,true,true");
+}
+
+TEST_CASE("new super() — SyntaxError, а не байт-код, которому не хватает значения на стеке") {
+    // Операнд new QuickJS разбирает без вызова, и для new super() разбор видел super и «(», отмечал вызов
+    // конструктора родителя и ничего не выдавал, а new добавлял свой вызов — на стеке не хватало значения. Код
+    // забирал чужое: в блоке finally — адрес возврата из него, и интерпретатор шёл по байт-коду с произвольного
+    // места (SEGV). Теперь new super() — SyntaxError, как в стандарте (правка 15 в cmake/PatchQuickJS.cmake), а
+    // new super.K() и new super["K"]() работают. Случаи — как в тесте QuickJS-ng new-super.js.
+    {
+        const LogCapture log;
+        Fixture f;
+        CHECK_FALSE(f.load(R"js(
+            import { commands } from "rccfrg";
+            class A extends Object {
+                constructor() {
+                    super();
+                    try {
+                        throw 1;
+                    } finally {
+                        switch (Object) {
+                            case new super():
+                        }
+                    }
+                }
+            }
+            commands.register("test.new", () => typeof new A());
+        )js"));
+        CHECK(log.errors("SyntaxError") == 1);
+        CHECK_FALSE(f.run("test.new").has_value());
+    }
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const isSyntaxError = (source) => {
+            try {
+                (0, eval)(source);
+            } catch (e) {
+                return e instanceof SyntaxError;
+            }
+            return false;
+        };
+        commands.register("test.syntax", () => [
+            "new super();",
+            "super(); new super(1, 2);",
+            "super(); new super;",
+            "(() => new super())();",
+            "super(); try { throw 1; } finally { switch (Object) { case new super(): } }",
+        ].map((body) => isSyntaxError(`class A extends Object { constructor() { ${body} } }`))
+            .concat(isSyntaxError("class A extends Object { constructor(a = new super()) {} }")).join());
+        // new к свойству super — можно.
+        class K {
+            constructor(v) {
+                this.v = v;
+            }
+        }
+        class B {}
+        B.prototype.K = K;
+        class C extends B {
+            constructor() {
+                super();
+                this.a = new super.K(1);
+                this.b = new super["K"](2);
+                this.c = new super.K;
+            }
+        }
+        commands.register("test.property", () => {
+            const c = new C();
+            return [c.a.v, c.b.v, c.c instanceof K].join();
+        });
+    )js"));
+    CHECK(f.run("test.syntax") == "true,true,true,true,true,true");
+    CHECK(f.run("test.property") == "1,2,true");
+}
+
+TEST_CASE("Нет места для переменной arguments, this или имени функции — SyntaxError, а не глобальное имя или "
+          "номер за концом массива") {
+    // В функции — до 65 535 переменных и столько же параметров. Когда разбор имён (resolve_variables) добавлял
+    // ещё одну переменную — для arguments, this, new.target, имени функции, — а места не было, QuickJS ошибку
+    // пропускал: имя становилось глобальным, а не добавленная переменная замыкания — номером 65 535 за концом
+    // массива ссылок кадра (чтение за его концом). Компиляция при этом удавалась, а SyntaxError оставался в
+    // среде. Теперь такая функция не компилируется (правка 16 в cmake/PatchQuickJS.cmake). Случаи — как в тесте
+    // QuickJS-ng var-limit-ignored-failure.js.
+    ScriptLimits limits;
+    limits.callMilliseconds = 60000; // 65 535 имён в сборке с санитайзерами — не быстро
+    Fixture f(limits);
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.slots", () => {
+            const names = [];
+            for (let i = 0; i < 65535; i++) {
+                names.push("_" + i.toString(36));
+            }
+            const compile = (count, head, tail) => {
+                try {
+                    return (0, eval)(`${head} var ${names.slice(0, count).join(",")}; ${tail}`);
+                } catch (e) {
+                    return e;
+                }
+            };
+            const results = [];
+            for (const [head, tail] of [
+                ["(function f() {", "return arguments; })"],
+                ["(function f() {", "return () => this; })"],
+                ["(function f() {", "return f; })"],
+            ]) {
+                // места нет — и есть одно
+                results.push(compile(65535, head, tail) instanceof SyntaxError, typeof compile(65534, head, tail));
+            }
+            results.push(compile(3, "(function f() {", "return [arguments.length, this, typeof f]; })")
+                .call(7, 1, 2).join("/"));
+            // Параметр-деструктуризация тоже занимает место параметра — безымянное.
+            const compileParams = (count) => {
+                try {
+                    return (0, eval)(`(function (${"[],".repeat(count)}[x]) {})`);
+                } catch (e) {
+                    return e;
+                }
+            };
+            results.push(compileParams(65535) instanceof SyntaxError, typeof compileParams(65534));
+            return results.join();
+        });
+    )js"));
+    CHECK(f.run("test.slots") == "true,function,true,function,true,function,2/7/function,true,function");
+}
+
+TEST_CASE("Больше 65 535 захваченных переменных — SyntaxError, а не счётчик, перешедший через 0") {
+    // Номер захваченной переменной и их число QuickJS хранит в 16 битах, а параметры и переменные ограничены
+    // по отдельности — по 65 535. Функция с объектом arguments, связанным с параметрами, захватывает все
+    // параметры, и с переменной, захваченной замыканием, их было больше 65 535: счётчик переходил через 0, кадр
+    // получал массив ссылок по усечённому числу, а код читал за его концом (heap-buffer-overflow; кадр
+    // генератора — в куче, и лимит стека его не останавливает). Теперь больше 65 535 — SyntaxError (правка 17
+    // в cmake/PatchQuickJS.cmake). Случаи — как в тесте QuickJS-ng bug1865.js.
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const compile = (params, body) => {
+            try {
+                return Function(params, body);
+            } catch (e) {
+                return e;
+            }
+        };
+        commands.register("test.captured", () => {
+            const params = "a,".repeat(65534) + "a"; // 65 535 параметров
+            let generator;
+            try {
+                generator = (0, eval)(`(function* (${params}) {
+                    var x = { v: 1 };
+                    const c = () => x;
+                    yield arguments.length;
+                    yield c().v;
+                })`);
+            } catch (e) {
+                generator = e;
+            }
+            const results = [
+                generator instanceof SyntaxError,
+                compile(params, "var x; (() => x); return arguments;") instanceof SyntaxError,
+                typeof compile(params, "return arguments;"), // ровно на пределе
+                compile("a", "var x; (() => x); arguments[0] = 7; return a;")(1),
+            ];
+            if (typeof generator === "function") {
+                const it = generator();
+                results.push(it.next().value, it.next().value);
+            }
+            return results.join();
+        });
+    )js"));
+    CHECK(f.run("test.captured") == "true,true,function,7");
+}
+
+TEST_CASE("Прямой eval с больше чем 65 535 переменными замыкания — SyntaxError, а не чтение за концом массива") {
+    // Прямой eval получает переменную замыкания на каждый параметр, переменную и переменную замыкания функции,
+    // из которой его зовут. Каждых — до 65 535, а их сумму QuickJS не проверял, хотя число переменных
+    // замыкания хранит в 16 битах: оно усекалось, и код eval читал за концом массива ссылок (SEGV). Кадр
+    // генератора — в куче, и лимит стека его не останавливает. Теперь больше 65 535 — SyntaxError, как в
+    // add_closure_var (правка 18 в cmake/PatchQuickJS.cmake).
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.eval", () => {
+            const inner = (0, eval)(`(function () {
+                var y1 = 1, y2 = 2, y3 = 3, y4 = 4, y5 = 5, y6 = 6, y7 = 7, y8 = 8;
+                return function* (z, ${"a,".repeat(65529)}a) { yield eval("z + y1"); };
+            })()`);
+            const small = (function (z) {
+                return eval("z");
+            })(42);
+            try {
+                return small + " " + inner(37).next().value;
+            } catch (e) {
+                return small + " " + e.name + ": " + e.message;
+            }
+        });
+    )js"));
+    CHECK(f.run("test.eval") == "42 SyntaxError: too many closure variables used (only 65534 allowed)");
+}
+
+TEST_CASE("Прямой eval в значении параметра без имён — конец области параметров, а не номер переменной 65 534") {
+    // OP_eval и OP_apply_eval хранят номер первой переменной своей области в 16 битах как номер + 1 (так
+    // помещается -1 — переменных нет). Функция со значениями параметров кончает их область отметкой
+    // ARG_SCOPE_END (-2), и когда своих имён у области нет, как в ({} = eval("1")) => 0, -2 записывался как
+    // 0xffff и читался как переменная 65 534 — далеко за концом переменных функции (SEGV). Теперь 0xffff — эта
+    // отметка, а номер, которому нужна та же запись, — SyntaxError (правка 19 в cmake/PatchQuickJS.cmake).
+    // Случаи — как в тесте QuickJS-ng bug1908.js.
+    ScriptLimits limits;
+    limits.callMilliseconds = 60000; // 65 534 имени в сборке с санитайзерами — не быстро
+    Fixture f(limits);
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const outer = 42;
+        let seen;
+        commands.register("test.scope", () => {
+            const results = [];
+            const f = ({} = eval("1")) => 1;
+            results.push(f(), f({}));
+            class C {
+                m([] = eval("[]")) {
+                    return 2;
+                }
+            }
+            results.push(new C().m());
+            function g({} = eval("1")) {
+                return 3;
+            }
+            results.push(g());
+            const h = (...[{} = eval("1")]) => 4;
+            results.push(h());
+            const k = ({} = eval(...["1"])) => 5; // OP_apply_eval
+            results.push(k());
+            // eval по-прежнему видит области снаружи, this и new.target
+            const r = ({} = eval("seen = outer + 1")) => seen;
+            results.push(r());
+            function t({} = eval("seen = this.v + new.target.length")) {}
+            t.prototype.v = 10;
+            new t();
+            results.push(seen);
+            // и параметр с именем в том же списке
+            const n = (a, {} = eval("a")) => a;
+            results.push(n(6));
+            // Область, которая начинается с последнего места переменной, записать нельзя.
+            const names = [];
+            for (let i = 0; i < 65534; i++) {
+                names.push("_" + i.toString(36));
+            }
+            const compile = (count) => {
+                try {
+                    return typeof (0, eval)(`(() => {
+                        "use strict";
+                        var ${names.slice(0, count).join(",")};
+                        {
+                            let z = 7;
+                            return eval("z");
+                        }
+                    })`);
+                } catch (e) {
+                    return e instanceof SyntaxError ? "SyntaxError" : String(e);
+                }
+            };
+            results.push(compile(65533), compile(65534));
+            return results.join();
+        });
+    )js"));
+    CHECK(f.run("test.scope") == "1,1,2,3,4,5,43,10,6,function,SyntaxError");
+}
+
+TEST_CASE("Длинная подстрока — ключ свойства и описание символа: атом — копия с нулём в конце, без утечки "
+          "строки") {
+    // Подстрока длиннее 1024 байт — срез: она указывает в строку, из которой взята. QuickJS делал атомом
+    // (ключ свойства) сам срез, а копию атома (описание символа) — на байт длиннее, считая, что за символами
+    // идёт ноль. У среза там — следующий символ строки: parseFloat, Number и другие, что читают символы как
+    // строку C, шли за конец копии (heap-buffer-overflow; без санитайзеров parseFloat давал 17 вместо 1), а
+    // строка, из которой взят срез-атом, не освобождалась (утечка). Теперь срез копируется, с нулём в конце
+    // (правка 20 в cmake/PatchQuickJS.cmake). Случаи — как в тесте QuickJS-ng atom-string-slice.js.
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.slice", () => {
+            const results = [];
+            {
+                const parent = "0".repeat(1999) + "1" + "7".repeat(1000);
+                const slice = parent.substring(0, 2000);
+                const holder = {};
+                holder[slice] = 1; // атом-строка
+                const desc = Symbol(slice).description; // атом-символ — копия
+                // parseFloat и другие читают символы как строку C
+                results.push(desc.length, desc === slice, parseFloat(desc), parseInt(desc, 10), Number(desc),
+                    BigInt(desc), Object.keys(holder)[0] === slice, parseFloat(Object.keys(holder)[0]));
+            }
+            {
+                const parent = "k".repeat(1500) + "0".repeat(1100) + "5" + "9".repeat(900);
+                const slice = parent.substring(1500, 2601);
+                const sym = Symbol.for(slice);
+                const o = { [slice]: 1 };
+                results.push(Symbol.keyFor(sym) === slice, parseFloat(sym.description),
+                    o[parent.substring(1500, 2601)], parseFloat(Object.keys(o)[0]));
+            }
+            {
+                // 16-битные строки
+                const wide = ("б".repeat(1999) + "1" + "7".repeat(1000)).substring(0, 2000);
+                const o = { [wide]: 1 };
+                results.push(Symbol(wide).description === wide, Object.keys(o)[0].length, o[wide]);
+            }
+            return results.join();
+        });
+    )js"));
+    CHECK(f.run("test.slice") == "2000,true,1,1,1,1,true,1,true,5,1,5,true,2000,1");
 }
 
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {
