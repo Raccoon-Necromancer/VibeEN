@@ -1266,15 +1266,15 @@ TEST_CASE("Лимит времени: прерывание в dispose списк
     CHECK(f.run("test.disposed") == "0");
 }
 
-TEST_CASE("Лимит времени: задачи обещаний после лимита вызова — не дольше ещё одного лимита, остальные — в "
-          "следующем вызове") {
+TEST_CASE("Лимит времени: поток задач обещаний кончается в своём вызове — после лимита задача прерывается на входе") {
     ScriptLimits limits;
     limits.callMilliseconds = 50;
     Fixture f(limits);
     // Каждая задача ставит следующую и крутит цикл, где QuickJS забирает прерывание (return() итератора при
-    // выходе из for…of по исключению). После лимита такая задача кончается на третьем прерывании — это
-    // больше половины миллисекунды, а задач за вызов шло до kMaxJobsPerCall (10 000): вызов шёл секунды.
-    // Оставшиеся задачи шли в следующем вызове (кадр, любая команда) — и он шёл столько же: игра стояла.
+    // выходе из for…of по исключению). Задач за вызов шло до 10 000, и каждая после лимита стоила больше
+    // половины миллисекунды: вызов шёл секунды. Потом задачи шли не дольше ещё одного лимита, а оставшиеся — в
+    // следующем вызове (кадр, любая команда): и он шёл столько же, и лог получал сотни строк за вызов. Теперь
+    // после лимита задача прерывается на входе и следующую не ставит: поток кончается в своём вызове.
     REQUIRE(f.load(R"js(
         import { commands } from "rccfrg";
         const looping = {
@@ -1294,22 +1294,98 @@ TEST_CASE("Лимит времени: задачи обещаний после �
         commands.register("test.jobs", () => String(jobs));
         commands.register("test.ok", () => "работает");
     )js"));
-    const LogCapture quiet(false); // каждая задача — ошибка в логе
-    int before = 0;
-    for (const std::string id : {"test.flood", "test.ok", "test.ok"}) {
+    const LogCapture log(false);
+    int jobs = 0;
+    for (std::size_t flood = 1; flood <= 2; ++flood) {
         const auto start = std::chrono::steady_clock::now();
-        const std::optional<std::string> result = f.run(id);
+        CHECK_FALSE(f.run("test.flood").has_value());
         const auto elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-        CHECK_MESSAGE(result == (id == "test.ok" ? std::optional<std::string>("работает") : std::nullopt), id);
-        // Вызов и задачи после него — около двух лимитов (100 мс), и в сборке с санитайзерами — не секунды.
-        CHECK_MESSAGE(elapsed < 3000, id, ": ", elapsed, " мс");
-        // Задач — сколько успели за время, а не kMaxJobsPerCall; остальные идут дальше (и в вызове test.jobs).
-        const int jobs = std::stoi(f.run("test.jobs").value_or("0"));
-        CHECK_MESSAGE(jobs > before, id);
-        CHECK_MESSAGE(jobs - before < 5000, id, ": задач ", jobs - before);
-        before = jobs;
+        // Лимит вызова (50 мс) и задачи после него — и в сборке с санитайзерами не секунды.
+        CHECK_MESSAGE(elapsed < 1500, elapsed, " мс");
+        // Задача из вызова и по одной после каждой из десяти ошибок задач в логе: вывод ошибки (relax) даёт коду
+        // плагина до 10 000 проверок, и задача успевает поставить следующую. В лог — ошибка вызова, десять ошибок
+        // задач (в каждом вызове свои десять) и строка с числом остальных.
+        const int before = jobs;
+        jobs = std::stoi(f.run("test.jobs").value_or("0"));
+        CHECK_MESSAGE(jobs - before <= 20, "задач ", jobs - before);
+        CHECK(log.errors("команда test.flood: InternalError: interrupted") == 11 * flood);
+        CHECK(log.errors("команда test.flood: ещё ") == flood);
+        // Следующим вызовам задач не осталось.
+        CHECK(f.run("test.ok") == "работает");
+        CHECK(f.run("test.jobs") == std::to_string(jobs));
     }
+    CHECK(log.errors("команда test.ok") == 0);
+}
+
+TEST_CASE("Задачи обещаний — все в своём вызове и от имени своего плагина; в лог — первые десять ошибок и число") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    const LogCapture log(false); // тысячи прерванных задач
+    Fixture f(limits);
+    // Задачи, которые не успели за ещё один лимит после лимита вызова, оставались в очереди — и шли в следующем
+    // вызове любого плагина, с его местом и результатом: загрузка следующего плагина падала из-за чужих задач, а
+    // их ошибки шли в лог от его имени, сотнями строк.
+    const data::PluginDef heavy = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "heavy" })");
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_FALSE(f.loadPlugin(heavy, R"js(
+        const work = () => {
+            let sum = 0;
+            for (let i = 0; i < 100000; ++i) {
+                sum += i;
+            }
+            return sum;
+        };
+        for (let i = 0; i < 5000; ++i) {
+            Promise.resolve().then(work);
+        }
+    )js"));
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    // Лимит загрузки (50 мс) и по проверке на каждую оставшуюся задачу — и в сборке с санитайзерами.
+    CHECK_MESSAGE(elapsed < 1500, elapsed, " мс");
+    const std::string where = "[heavy] загрузка heavy/main.js: ";
+    CHECK(log.errors(where + "InternalError: interrupted") >= 1);
+    CHECK(log.errors(where + "InternalError: interrupted") <= 10);
+    CHECK(log.errors(where + "ещё ") == 1);
+    CHECK(log.errors("[heavy]") <= 11);
+    const data::PluginDef next = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "next" })");
+    CHECK(f.loadPlugin(next, R"js(
+        import { commands } from "rccfrg";
+        commands.register("next.ok", () => "работает");
+    )js"));
+    CHECK(f.run("next.ok") == "работает");
+    CHECK(log.errors("[next]") == 0);
+}
+
+TEST_CASE("Задачи обещаний, которые поставил toString причины отклонённого обещания, — в том же вызове") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    const LogCapture log;
+    Fixture f(limits);
+    // Причину отклонённого обещания без обработчика выводит в лог движок — после задач вызова, а её toString — код
+    // плагина. Задача, которую он ставил, оставалась в очереди и шла в следующем вызове: здесь — при загрузке
+    // плагина late, которая падала, а ошибка шла в лог от его имени.
+    const data::PluginDef noisy = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "noisy" })");
+    REQUIRE(f.loadPlugin(noisy, R"js(
+        import { commands } from "rccfrg";
+        commands.register("noisy.reject", () => {
+            Promise.reject({ toString() {
+                Promise.resolve().then(() => { for (;;) {} });
+                return "причина";
+            } });
+        });
+    )js"));
+    (void)f.run("noisy.reject");
+    CHECK(log.errors("[noisy] async-функция: причина") == 1);
+    CHECK(log.errors("[noisy] async-функция: InternalError: interrupted") == 1);
+    const data::PluginDef late = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "late" })");
+    CHECK(f.loadPlugin(late, R"js(
+        import { commands } from "rccfrg";
+        commands.register("late.ok", () => "работает");
+    )js"));
+    CHECK(f.run("late.ok") == "работает");
+    CHECK(log.errors("[late]") == 0);
 }
 
 TEST_CASE("Ошибка при выводе исключения в лог не остаётся в среде: следующий плагин и вызов API работают") {

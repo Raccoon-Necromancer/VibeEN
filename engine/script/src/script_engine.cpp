@@ -30,7 +30,9 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr int kMaxId = 9999; // переключатели и переменные — как в данных
-constexpr int kMaxJobsPerCall = 10000; // обещания (Promise), выполняемые после одного вызова
+// Сколько ошибок задач обещаний за вызов пишется в лог по отдельности (у каждой — toString и стек: код плагина,
+// relax); остальные — одной строкой с числом.
+constexpr std::size_t kMaxJobReports = 10;
 // Сколько отклонённых обещаний без обработчика пишется в лог после вызова по отдельности (у каждого —
 // toString и стек); остальные — одной строкой на плагин.
 constexpr std::size_t kMaxRejectionReports = 10;
@@ -223,6 +225,7 @@ struct ScriptEngine::Impl {
     JSValue builtinCapture = JS_UNDEFINED;
     JSValue safeCapture = JS_UNDEFINED;
     bool grace = false; // следующий вызов обработчика прерывания — без прерывания (relax)
+    std::size_t jobReports = 0; // ошибок задач обещаний в логе с начала вызова (runJobs)
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
     // Отклонены без обработчика, вердикта ещё не было: по адресу обещания. Обработчик снимает обещание отсюда
@@ -325,6 +328,7 @@ struct ScriptEngine::Impl {
     // Перед каждым входом в JS: отсчёт времени и вершина стека (вызовы идут с разной глубины).
     void arm() {
         deadline = Clock::now() + std::chrono::milliseconds(limits.callMilliseconds);
+        jobReports = 0;
         JS_UpdateStackTop(runtime);
     }
 
@@ -396,19 +400,35 @@ struct ScriptEngine::Impl {
         JS_ResetUncatchableError(context);
     }
 
-    // Выполнить отложенные задачи (then у обещаний). false — была ошибка (уже в логе). Задач — не больше
-    // kMaxJobsPerCall и не дольше ещё одного лимита после лимита вызова: остальные — в следующем вызове.
+    // Выполнить отложенные задачи (then у обещаний) — все, до пустой очереди. false — была ошибка.
+    //
+    // Задачи вызова не достаются следующему: там они шли бы от имени чужого плагина, с его лимитом времени и
+    // результатом — загрузка другого плагина падала бы из-за них. После лимита вызова задача прерывается на
+    // первой проверке (вызов её обработчика), до своего кода, и новых задач не ставит: очередь кончается, а
+    // каждая оставшаяся задача стоит одной проверки — их столько, сколько плагин успел поставить за лимит.
+    // В лог — первые kMaxJobReports ошибок за вызов, остальные — одной строкой с числом: прерванных задач бывают
+    // тысячи, а вывод ошибки (relax) даёт коду плагина ещё до 10 000 проверок — следующая задача успевает
+    // поставить ещё одну. Без предела вывода поток задач не кончался бы.
     bool runJobs(const std::string& where) {
-        const Clock::time_point stop = deadline == Clock::time_point::max()
-                                           ? deadline
-                                           : deadline + std::chrono::milliseconds(limits.callMilliseconds);
         bool ok = true;
-        for (int i = 0; i < kMaxJobsPerCall && JS_IsJobPending(runtime) && Clock::now() <= stop; ++i) {
+        std::size_t hidden = 0;
+        while (JS_IsJobPending(runtime)) {
             JSContext* jobContext = nullptr;
-            if (JS_ExecutePendingJob(runtime, &jobContext) < 0) {
-                reportPending(where);
-                ok = false;
+            if (JS_ExecutePendingJob(runtime, &jobContext) >= 0) {
+                continue;
             }
+            ok = false;
+            if (jobReports < kMaxJobReports) {
+                ++jobReports;
+                reportPending(where);
+            } else {
+                ++hidden;
+                JS_FreeValue(context, JS_GetException(context));
+            }
+        }
+        if (hidden > 0) {
+            RCCFRG_LOG_ERROR("plugin", "[%s] %s: ещё %zu ошибок в задачах обещаний", slotName(currentSlot).c_str(),
+                             where.c_str(), hidden);
         }
         return ok;
     }
@@ -428,10 +448,10 @@ struct ScriptEngine::Impl {
     }
 
     // Вердикт после задач вызова (runJobs): обработчика нет и теперь — в лог, от имени плагина, чей код
-    // отклонил обещание. Задач больше kMaxJobsPerCall (бесконечная цепочка then) — вердикт всё равно здесь:
-    // иначе ошибки такого плагина не доходили бы до лога никогда. toString и геттер stack причины — код
-    // плагина: они идут здесь, до disarm, — под лимитом времени вызова. Обещания, которые отклонили они, ждут
-    // следующего вызова (или освобождаются с контекстом): иначе такой toString не давал бы вызову кончиться.
+    // отклонил обещание. toString и геттер stack причины — код плагина: они идут здесь, до disarm, — под лимитом
+    // времени вызова, и задачи, которые они поставили, — тоже здесь и от имени того же плагина. Обещания, которые
+    // отклонили они (и их задачи), ждут следующего вызова (или освобождаются с контекстом): иначе такой toString
+    // не давал бы вызову кончиться.
     void reportRejections() {
         std::vector<Rejection> list;
         list.reserve(rejections.size());
@@ -449,6 +469,7 @@ struct ScriptEngine::Impl {
                 ++shown;
                 currentSlot = rejection.slot; // и обещания, отклонённые toString причины, — его
                 report("async-функция", rejection.reason);
+                runJobs("async-функция");
             } else {
                 ++more[rejection.slot];
                 JS_FreeValue(context, rejection.reason);
