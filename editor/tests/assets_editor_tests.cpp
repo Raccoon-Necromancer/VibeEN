@@ -7,6 +7,8 @@
 
 #include <doctest/doctest.h>
 
+#include "temp_folder.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -17,10 +19,9 @@ using namespace rccfrg::editor;
 
 namespace {
 
-// Копия демо во временной папке (переименование пишет на диск).
-std::filesystem::path copyDemo(const char* name) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
+// Копия демо во временной папке (переименование пишет на диск); папка удаляется вместе с объектом.
+test::TempFolder copyDemo(const char* name) {
+    test::TempFolder dir(name);
     std::filesystem::copy(std::filesystem::path(RCCFRG_DEMO_DIR), dir, std::filesystem::copy_options::recursive);
     return dir;
 }
@@ -74,7 +75,6 @@ TEST_CASE("Ресурсы: список assets/, вид файла, где ис�
     REQUIRE(squirrel.size() == assetUses(refs, "assets/characters/squirrel.png").size());
     REQUIRE_FALSE(squirrel.empty());
     CHECK(squirrel.front().file == "data/maps/meadow.json");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы: переименование листа — файлы и ссылки одним шагом, отмена и повтор") {
@@ -112,7 +112,6 @@ TEST_CASE("Ресурсы: переименование листа — файл�
     history.redo(*project);
     CHECK(std::filesystem::exists(dir / "assets/characters/belka.png"));
     CHECK(stringAt(*project, "data/maps/meadow.json", pointer.c_str()) == "belka");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы: переименование звука переписывает LICENSES.md; регистр букв; занятое имя") {
@@ -140,7 +139,6 @@ TEST_CASE("Ресурсы: переименование звука перепи�
     CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "assets/audio/sounds/use.ogg", "x").ok);
     CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "data/buy.ogg", "x").ok);
     CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "assets/../buy.ogg", "x").ok);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы: в корзину — только неиспользуемый, отмена возвращает") {
@@ -162,7 +160,6 @@ TEST_CASE("Ресурсы: в корзину — только неиспольз
     history.undo(*project);
     CHECK(std::filesystem::exists(dir / "assets/enemies/old.png"));
     CHECK_FALSE(std::filesystem::exists(dir / ".trash/assets/enemies/old.png"));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы: строки LICENSES.md — найти, заменить, добавить в таблицу той же папки, убрать") {
@@ -263,7 +260,6 @@ TEST_CASE("Ресурсы (M7a): регистр букв правит LICENSES.m
     history.undo(*project);
     REQUIRE(project->saveFiles(project->dirtyFiles(), error));
     CHECK(readText(dir / "assets/system/broken.json") == "{ \"format\": ");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("История (M7a): перенос не удался — шаг на месте, документы не тронуты; отмена транзакции") {
@@ -290,7 +286,6 @@ TEST_CASE("История (M7a): перенос не удался — шаг н�
     edit.cancel();
     CHECK(std::filesystem::exists(dir / "assets/audio/sounds/use.ogg"));
     CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/sounds/use-2.ogg"));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("LICENSES.md (M7a): таблица — только заголовок в конце файла") {
@@ -343,7 +338,6 @@ TEST_CASE("История (M7a): правка JSON в памяти идёт за
     const std::vector<std::string> files = project->jsonFiles();
     CHECK(std::find(files.begin(), files.end(), fixed) == files.end());
     CHECK(std::find(files.begin(), files.end(), broken) != files.end());
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("История (M7a): корзина и отмена — «файла нет» в памяти не прячет вернувшийся файл") {
@@ -375,7 +369,6 @@ TEST_CASE("История (M7a): корзина и отмена — «файла
     CHECK(std::filesystem::exists(dir / path));
     REQUIRE(project->document(created) != nullptr);
     CHECK(project->document(created)->at("format") == "created");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы (M7a): JSON, удалённый в памяти, — не «JSON с ошибкой»: переименование не переносит его на диске") {
@@ -405,7 +398,6 @@ TEST_CASE("Ресурсы (M7a): JSON, удалённый в памяти, — �
     REQUIRE(project->save(error));
     CHECK_FALSE(std::filesystem::exists(dir / second));
     CHECK_FALSE(std::filesystem::exists(dir / third));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Метаданные листа (M7a): «Создать метаданные» не затирает .meta.json с ошибкой JSON") {
@@ -439,13 +431,11 @@ TEST_CASE("Метаданные листа (M7a): «Создать метада�
     CHECK(create.commit(history));
     REQUIRE(project->save(error));
     CHECK(std::filesystem::exists(dir / freshPath));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Список выбора файла (M7a): ссылка (symlink) — под своим путём в папке, без «..»") {
     const auto dir = copyDemo("rccfrg-folder-files-m7a");
-    const std::filesystem::path shared = std::filesystem::temp_directory_path() / "rccfrg-folder-files-shared-m7a";
-    std::filesystem::remove_all(shared);
+    const test::TempFolder shared("rccfrg-folder-files-shared-m7a");
     std::filesystem::create_directories(shared);
     const std::filesystem::path folder = dir / "assets" / "linked";
     std::filesystem::create_directories(folder / "sub");
@@ -477,14 +467,11 @@ TEST_CASE("Список выбора файла (M7a): ссылка (symlink) �
     for (const std::string& file : listFolderFiles(*project, "assets", png, true)) {
         CHECK_MESSAGE(validAssetFilePath(file), file);
     }
-    std::filesystem::remove_all(dir);
-    std::filesystem::remove_all(shared);
 }
 
 TEST_CASE("Файлы JSON проекта (M7a): ссылка (symlink) на файл вне проекта — под своим путём") {
     const auto dir = copyDemo("rccfrg-json-files-link-m7a");
-    const std::filesystem::path shared = std::filesystem::temp_directory_path() / "rccfrg-json-files-shared-m7a";
-    std::filesystem::remove_all(shared);
+    const test::TempFolder shared("rccfrg-json-files-shared-m7a");
     std::filesystem::create_directories(shared);
     std::ofstream(shared / "extra.json", std::ios::binary) << "{}";
     std::filesystem::create_directories(dir / "data" / "extra");
@@ -500,8 +487,6 @@ TEST_CASE("Файлы JSON проекта (M7a): ссылка (symlink) на ф�
         CHECK(std::find(files.begin(), files.end(), "data/extra/linked.json") != files.end());
         CHECK(std::find(files.begin(), files.end(), "data/maps/meadow.json") != files.end());
     }
-    std::filesystem::remove_all(dir);
-    std::filesystem::remove_all(shared);
 }
 
 namespace {
@@ -556,7 +541,6 @@ TEST_CASE("История (M7a): отмена переноса JSON с ошиб�
     CHECK_FALSE(std::filesystem::exists(dir / second));
     CHECK(readText(dir / third).find("\"ok\"") != std::string::npos);
     CHECK_FALSE(project->dirty());
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("История (M7a): отмена переноса файла, который есть только в памяти, переносит его в памяти") {
@@ -599,7 +583,6 @@ TEST_CASE("История (M7a): отмена переноса файла, ко�
     REQUIRE(project->save(error));
     CHECK(readText(dir / first) == brokenText);
     CHECK_FALSE(std::filesystem::exists(dir / second));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы (M7a): метаданные, добавленные после запомненного «файла нет», идут за листом") {
@@ -611,8 +594,7 @@ TEST_CASE("Ресурсы (M7a): метаданные, добавленные п
     // Форма листа без метаданных спрашивает их документ каждый кадр: в памяти запомнено «файла нет».
     REQUIRE(project->document(metaPath) == nullptr);
     // «Добавить файл» кладёт метаданные на диск, память не трогает.
-    const std::filesystem::path outside = std::filesystem::temp_directory_path() / "rccfrg-stale-meta-import";
-    std::filesystem::remove_all(outside);
+    const test::TempFolder outside("rccfrg-stale-meta-import");
     std::filesystem::create_directories(outside);
     std::filesystem::copy_file(dir / "assets/characters/hero.meta.json", outside / "nometa.meta.json");
     std::string error;
@@ -633,8 +615,6 @@ TEST_CASE("Ресурсы (M7a): метаданные, добавленные п
     REQUIRE(project->save(error));
     CHECK(std::filesystem::exists(dir / metaPath));
     CHECK_FALSE(std::filesystem::exists(dir / sheetMetaPath("knight")));
-    std::filesystem::remove_all(dir);
-    std::filesystem::remove_all(outside);
 }
 
 TEST_CASE("Окно «JSON файла» (M7a): перенос файла с ошибкой JSON меняет номер правки обоих путей") {
@@ -662,7 +642,6 @@ TEST_CASE("Окно «JSON файла» (M7a): перенос файла с ош
     history.redo(*project);
     REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
     CHECK(project->revision(second) != secondUndone);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Ресурсы (M7a): переименование на имя файла, удалённого вне редактора, — отмена его не возвращает") {
@@ -692,5 +671,4 @@ TEST_CASE("Ресурсы (M7a): переименование на имя фай
     std::string error;
     REQUIRE(project->save(error));
     CHECK_FALSE(std::filesystem::exists(dir / target));
-    std::filesystem::remove_all(dir);
 }

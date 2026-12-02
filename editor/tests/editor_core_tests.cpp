@@ -8,6 +8,8 @@
 
 #include <doctest/doctest.h>
 
+#include "temp_folder.hpp"
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -26,10 +28,9 @@ std::string readText(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-// Копия шаблона нового проекта во временной папке.
-std::filesystem::path copyTemplate(const char* name) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
+// Копия шаблона нового проекта во временной папке; папка удаляется вместе с объектом.
+test::TempFolder copyTemplate(const char* name) {
+    test::TempFolder dir(name);
     std::filesystem::copy(kTemplate, dir, std::filesystem::copy_options::recursive);
     return dir;
 }
@@ -172,18 +173,17 @@ TEST_CASE("шаблон: файлы в стабильном виде, проек
         REQUIRE(document);
         CHECK(data::writeJson(*document, data::jsonStyleForPath(relative)) == original);
     }
-    const std::filesystem::path dir = copyTemplate("rccfrg-editor-template-test");
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-template-test");
     auto project = EditorProject::open((dir / "game.rccfrg").string());
     INFO(project.error);
     REQUIRE(project);
     auto map = (*project.value)->parseMap("map001");
     INFO(map.error);
     CHECK(map);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("история: серия правок с одним ключом — один шаг (решение 8 плана M6c)") {
-    const std::filesystem::path dir = copyTemplate("rccfrg-editor-series-test");
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-series-test");
     auto opened = EditorProject::open((dir / "game.rccfrg").string());
     REQUIRE(opened);
     EditorProject& project = **opened.value;
@@ -216,11 +216,10 @@ TEST_CASE("история: серия правок с одним ключом �
     CHECK(paint(24, "nudge/2"));
     CHECK(history.size() == 2);
     CHECK_FALSE(history.canRedo());
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("проект: правка, отмена и повтор, сохранение и удаление файла") {
-    const std::filesystem::path dir = copyTemplate("rccfrg-editor-project-test");
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-project-test");
     auto opened = EditorProject::open((dir / "game.rccfrg").string());
     REQUIRE(opened);
     EditorProject& project = **opened.value;
@@ -272,7 +271,6 @@ TEST_CASE("проект: правка, отмена и повтор, сохра�
 
     // Строки: имя "str:" правится в таблице, обычный текст — прямо в данных.
     CHECK(project.setText("Карта 1", "Луг") == "Луг");
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Профайлер плейтеста: строка ##profile разбирается, история — 30 с, медленное сложено") {
@@ -350,7 +348,7 @@ TEST_CASE("Недавние проекты (M7a): записи в одном в�
 }
 
 TEST_CASE("Файлы проекта (M7a): файл с ошибкой JSON читается и разбирается заново, только когда он изменился") {
-    const std::filesystem::path dir = copyTemplate("rccfrg-editor-failed-m7a");
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-failed-m7a");
     const std::string mapPath = "data/maps/map001.json";
     const std::filesystem::path mapFile = dir / mapPath;
     const std::string mapText = readText(mapFile);
@@ -402,11 +400,10 @@ TEST_CASE("Файлы проекта (M7a): файл с ошибкой JSON чи
     writeMap(mapText);
     CHECK(project.document(mapPath) != nullptr);
     CHECK(project.parseMap("map001"));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разбирается заново и пишется в консоль, только когда изменилась") {
-    const std::filesystem::path dir = copyTemplate("rccfrg-editor-stamp-m7a");
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-stamp-m7a");
     const std::string mapPath = "data/maps/map001.json";
     const std::string mapText = readText(dir / mapPath);
     const auto writeMap = [&](const std::string& text) {
@@ -454,5 +451,4 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
     CHECK(edited != loaded);
     REQUIRE(project.edit("data/database/tilesets.json") != nullptr);
     CHECK(project.mapParseKey(mapPath) != edited);
-    std::filesystem::remove_all(dir);
 }

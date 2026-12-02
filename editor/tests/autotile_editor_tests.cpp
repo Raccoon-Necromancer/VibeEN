@@ -10,6 +10,8 @@
 
 #include <doctest/doctest.h>
 
+#include "temp_folder.hpp"
+
 #include <filesystem>
 #include <string>
 
@@ -18,13 +20,20 @@ using namespace rccfrg::editor;
 
 namespace {
 
-std::unique_ptr<EditorProject> openDemoCopy(const char* name) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
+// Проект в копии демо: папка удаляется после проекта (поля разрушаются в обратном порядке).
+struct DemoProject {
+    test::TempFolder folder;
+    std::unique_ptr<EditorProject> project;
+    EditorProject* operator->() const noexcept { return project.get(); }
+    EditorProject& operator*() const noexcept { return *project; }
+};
+
+DemoProject openDemoCopy(const char* name) {
+    test::TempFolder dir(name);
     std::filesystem::copy(RCCFRG_DEMO_DIR, dir, std::filesystem::copy_options::recursive);
     auto opened = EditorProject::open((dir / "game.rccfrg").string());
     REQUIRE_MESSAGE(opened.ok(), opened.error);
-    return std::move(*opened.value);
+    return {std::move(dir), std::move(*opened.value)};
 }
 
 std::string describe(EditorProject& project) {

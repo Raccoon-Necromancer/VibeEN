@@ -14,6 +14,8 @@
 
 #include <doctest/doctest.h>
 
+#include "temp_folder.hpp"
+
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -25,10 +27,9 @@ using namespace rccfrg::editor;
 
 namespace {
 
-// Копия демо-проекта во временной папке (правки не трогают samples/demo).
-std::filesystem::path copyDemo(const char* name) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
+// Копия демо-проекта во временной папке (правки не трогают samples/demo); папка удаляется вместе с объектом.
+test::TempFolder copyDemo(const char* name) {
+    test::TempFolder dir(name);
     std::filesystem::copy(RCCFRG_DEMO_DIR, dir, std::filesystem::copy_options::recursive);
     return dir;
 }
@@ -40,8 +41,18 @@ std::unique_ptr<EditorProject> openDir(const std::filesystem::path& dir) {
     return std::move(*opened.value);
 }
 
-std::unique_ptr<EditorProject> openDemo(const char* name) {
-    return openDir(copyDemo(name));
+// Проект в копии демо: папка удаляется после проекта (поля разрушаются в обратном порядке).
+struct DemoProject {
+    test::TempFolder folder;
+    std::unique_ptr<EditorProject> project;
+    EditorProject* operator->() const noexcept { return project.get(); }
+    EditorProject& operator*() const noexcept { return *project; }
+};
+
+DemoProject openDemo(const char* name) {
+    test::TempFolder dir = copyDemo(name);
+    std::unique_ptr<EditorProject> project = openDir(dir);
+    return {std::move(dir), std::move(project)};
 }
 
 // Записать файл целиком (правка вне редактора).
@@ -302,8 +313,7 @@ TEST_CASE("перевод старого проекта: снаряжение о
 TEST_CASE("перевод старого проекта (M7a): плагин-ссылка (symlink) на equipment() — под своим путём") {
     auto project = openDemo("rccfrg-db-legacy-plugin-link-m7a");
     const std::filesystem::path dir = core::fsPath(project->paths().root());
-    const std::filesystem::path shared = std::filesystem::temp_directory_path() / "rccfrg-legacy-plugin-shared-m7a";
-    std::filesystem::remove_all(shared);
+    const test::TempFolder shared("rccfrg-legacy-plugin-shared-m7a");
     std::filesystem::create_directories(shared);
     std::ofstream(shared / "shop.js", std::ios::binary) << "const items = rccfrg.equipment();\n";
     std::filesystem::create_directories(dir / "plugins" / "old-shop");
@@ -320,8 +330,6 @@ TEST_CASE("перевод старого проекта (M7a): плагин-сс
         // Раньше путь брался с раскрытием ссылки: "../…/shop.js" вместо файла плагина.
         CHECK(split.plugins == std::vector<std::string>{"plugins/old-shop/main.js"});
     }
-    std::filesystem::remove_all(dir);
-    std::filesystem::remove_all(shared);
 }
 
 TEST_CASE("пример формулы: расшифровка по таблице имён (M5d, решение 1б)") {
@@ -457,7 +465,7 @@ TEST_CASE("тайлсет: свойства тайлов правятся, фа�
 }
 
 TEST_CASE("проект с ошибками открывается: ошибки по файлам, правка их убирает") {
-    const std::filesystem::path dir = copyDemo("rccfrg-db-broken");
+    const test::TempFolder dir = copyDemo("rccfrg-db-broken");
     {
         std::ofstream broken(dir / "data/database/classes.json", std::ios::binary | std::ios::trunc);
         broken << "{ \"format\": \"rccfrg.classes\", ";
@@ -492,7 +500,7 @@ TEST_CASE("База данных (M7a): ID после 9999 — первый св
         "items": [ { "id": 1 }, { "id": 9999 } ] })");
     CHECK(nextRecordId(items, DbSection::Items) == 2);
 
-    const std::filesystem::path dir = copyDemo("rccfrg-db-names-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-db-names-m7a");
     writeText(dir / "data/database/names.json", "{ \"format\": \"rccfrg.names\", ");
     const std::unique_ptr<EditorProject> opened = openDir(dir);
     EditorProject& project = *opened;
@@ -503,11 +511,10 @@ TEST_CASE("База данных (M7a): ID после 9999 — первый св
     CHECK_FALSE(setName(project, edit, NameKind::Variable, 3, "apples", error));
     CHECK(error.find("names.json") != std::string::npos);
     edit.cancel();
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("История (M7a): файл с ошибкой JSON — отмена возвращает его байты, а не удаляет файл") {
-    const std::filesystem::path dir = copyDemo("rccfrg-history-broken-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-history-broken-m7a");
     const std::string mapText = "{ \"format\": \"rccfrg.map\", ";
     const std::string eventText = "{ \"id\": 2, ";
     const std::string stringsText = "{ \"strings\": ";
@@ -630,11 +637,10 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     CHECK(project.document(mapPath) != nullptr);
     REQUIRE(project.save(error));
     CHECK(readText(dir / mapPath) == fixedMap);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("История (M7a): байты с ошибкой JSON, которые вернула отмена, пишет saveFiles, место под ними занято") {
-    const std::filesystem::path dir = copyDemo("rccfrg-history-bytes-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-history-bytes-m7a");
     const std::string mapPath = std::string(kMapsDir) + "house.json";
     const std::string mapText = R"({ "format": "rccfrg.map", )";
     writeText(dir / mapPath, mapText);
@@ -669,11 +675,10 @@ TEST_CASE("История (M7a): байты с ошибкой JSON, которы
     writeText(dir / commonEventPath(3), "{ \"id\": 3, ");
     REQUIRE(project->broken(commonEventPath(3)));
     CHECK(newCommonEventId(*project, error) == 4);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Общие события (M7a): «Новое» не затирает index.json с ошибкой и файлы событий без записи в нём") {
-    const std::filesystem::path dir = copyDemo("rccfrg-common-broken-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-common-broken-m7a");
     const std::string indexPath(kCommonIndexPath);
     const std::string indexText = R"({ "format": "rccfrg.common-events", "version": 1, "events": [1, 2,] })";
     const std::string event1 = readText(dir / commonEventPath(1));
@@ -715,11 +720,10 @@ TEST_CASE("Общие события (M7a): «Новое» не затирает
         CHECK(stringOr(*project->document(commonEventPath(3)), "name") == "Часы");
         CHECK(readText(dir / commonEventPath(1)) == event1);
     }
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Общие события (M7a): «Удалить» не трогает событие, если index.json не разбирается или его нет в списке") {
-    const std::filesystem::path dir = copyDemo("rccfrg-common-delete-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-common-delete-m7a");
     const std::string indexPath(kCommonIndexPath);
     const std::string indexText = R"({ "format": "rccfrg.common-events", "version": 1, "events": [1, 2,] })";
     const std::string indexGood = readText(dir / indexPath);
@@ -765,11 +769,10 @@ TEST_CASE("Общие события (M7a): «Удалить» не трогае
         CHECK(readText(dir / commonEventPath(1)) == event1);
         CHECK(readText(dir / indexPath) == indexGood);
     }
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Создание файла (M7a): раздел «Система» и перевод снаряжения не затирают файл с ошибкой JSON") {
-    const std::filesystem::path dir = copyDemo("rccfrg-create-broken-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-create-broken-m7a");
     const std::string systemPath = sectionPath(DbSection::System);
     const std::string systemText = readText(dir / systemPath) + "{ broken";
     writeText(dir / systemPath, systemText);
@@ -799,7 +802,7 @@ TEST_CASE("Создание файла (M7a): раздел «Система» и
 
     // Перевод снаряжения: weapons.json с ошибкой — не переводится (раньше вещи уходили в новый раздел,
     // который затирал файл), ничего не изменено.
-    const std::filesystem::path legacyDir = copyDemo("rccfrg-migrate-broken-m7a");
+    const test::TempFolder legacyDir = copyDemo("rccfrg-migrate-broken-m7a");
     {
         auto project = openDir(legacyDir);
         makeLegacyEquipment(*project);
@@ -823,12 +826,10 @@ TEST_CASE("Создание файла (M7a): раздел «Система» и
         CHECK(readText(legacyDir / weaponsPath) == weaponsText);
         CHECK(std::filesystem::exists(legacyDir / kLegacyEquipmentPath));
     }
-    std::filesystem::remove_all(dir);
-    std::filesystem::remove_all(legacyDir);
 }
 
 TEST_CASE("Дерево карт (M7a): новая карта не затирает файл карты без записи в дереве") {
-    const std::filesystem::path dir = copyDemo("rccfrg-map-orphan-m7a");
+    const test::TempFolder dir = copyDemo("rccfrg-map-orphan-m7a");
     const std::string orphanPath = std::string(kMapsDir) + "map001.json";
     const std::string orphanText = R"({ "format": "rccfrg.map", )";
     writeText(dir / orphanPath, orphanText);
@@ -841,5 +842,4 @@ TEST_CASE("Дерево карт (M7a): новая карта не затира�
     CHECK_FALSE(project->createDocument(orphanPath, newMapDocument("map001", "Карта", 20, 15, "field", 0), error));
     REQUIRE(project->save(error));
     CHECK(readText(dir / orphanPath) == orphanText);
-    std::filesystem::remove_all(dir);
 }
