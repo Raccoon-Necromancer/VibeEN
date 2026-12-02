@@ -32,23 +32,28 @@ TEST_CASE("PNG: мусор не декодируется, пустое изоб�
     CHECK(encodePng(Image{}).empty());
 }
 
-TEST_CASE("PNG: сторона больше kMaxImageSide отклоняется по заголовку, до выделения памяти") {
-    Image image;
-    image.width = 1;
-    image.height = 1;
-    image.pixels = {1, 2, 3, 255};
-    std::vector<std::uint8_t> png = encodePng(image);
-    REQUIRE(png.size() > 24);
-    // IHDR: ширина — байты 16…19, высота — 20…23 (big-endian). 30000×30000 — 3,6 ГБ пикселей.
-    const auto put = [&](std::size_t at, std::uint32_t value) {
-        for (int i = 0; i < 4; ++i) {
-            png[at + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(value >> (24 - 8 * i));
-        }
+TEST_CASE("PNG: сторона больше kMaxImageSide отклоняется, ровно kMaxImageSide — декодируется") {
+    // Настоящие PNG, которые stb_image декодирует сам: отклонить их может только проверка стороны в
+    // decodePng. Подделанный заголовок IHDR тут не годится: RGBA 30000×30000 stb отклоняет и без неё (свой
+    // предел — 1 ГиБ данных), а 16385×1 с данными одного пикселя — за нехваткой пикселей.
+    const auto blank = [](int width, int height) {
+        Image image;
+        image.width = width;
+        image.height = height;
+        image.pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u, 255);
+        std::vector<std::uint8_t> png = encodePng(image);
+        REQUIRE_FALSE(png.empty());
+        return png;
     };
-    put(16, 30000);
-    put(20, 30000);
-    CHECK_FALSE(decodePng(png).has_value());
-    put(16, static_cast<std::uint32_t>(kMaxImageSide) + 1);
-    put(20, 1);
-    CHECK_FALSE(decodePng(png).has_value());
+    CHECK_FALSE(decodePng(blank(kMaxImageSide + 1, 1)).has_value());
+    CHECK_FALSE(decodePng(blank(1, kMaxImageSide + 1)).has_value());
+
+    const auto wide = decodePng(blank(kMaxImageSide, 1));
+    REQUIRE(wide.has_value());
+    CHECK(wide->width == kMaxImageSide);
+    CHECK(wide->height == 1);
+    const auto tall = decodePng(blank(1, kMaxImageSide));
+    REQUIRE(tall.has_value());
+    CHECK(tall->width == 1);
+    CHECK(tall->height == kMaxImageSide);
 }
