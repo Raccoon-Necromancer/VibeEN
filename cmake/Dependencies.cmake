@@ -186,7 +186,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_C_FLAGS MATCHES "-fsanitize=[^ 
     target_compile_options(rccfrg_stb PRIVATE -fno-sanitize=pointer-overflow)
 endif()
 if(RCCFRG_FUZZ)
-    target_compile_options(rccfrg_stb PRIVATE -fsanitize=fuzzer-no-link) # покрытие для rccfrg_fuzz_image
+    target_compile_options(rccfrg_stb PRIVATE ${RCCFRG_FUZZ_COVERAGE_FLAG}) # покрытие для rccfrg_fuzz_image
 endif()
 
 # JSON. Неявные преобразования выключены: типы полей проверяются явно.
@@ -231,8 +231,9 @@ rccfrg_third_party_quiet(rccfrg_miniaudio)
 
 # QuickJS-ng: те же настройки, что в его собственном CMake (C11 с расширениями, атомарные операции
 # C11 на MSVC), без консоли и стандартной библиотеки os/std — плагинам они не нужны. quickjs.c — с правками
-# для лимита времени плагинов (cmake/PatchQuickJS.cmake), из папки сборки; его #include "…" находят
-# заголовки в папке исходников QuickJS-ng — она в путях заголовков.
+# для лимита времени плагинов, исправлениями из master QuickJS-ng и своими исправлениями нехватки памяти
+# (cmake/PatchQuickJS.cmake), из папки сборки; его #include "…" находят заголовки в папке исходников
+# QuickJS-ng — она в путях заголовков.
 include(PatchQuickJS)
 rccfrg_patch_quickjs(${quickjs_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickjs-patched/quickjs.c)
 add_library(rccfrg_quickjs STATIC
