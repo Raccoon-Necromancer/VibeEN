@@ -103,8 +103,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
         // Загрузка: события стоят там, где были при сохранении; маршрут страницы идёт дальше с сохранённого
-        // шага, с той же скоростью и «сквозь», пройденный без повтора заново не начинается (если активна та же
-        // страница и у неё по-прежнему маршрут).
+        // шага и с той же скоростью, пройденный без повтора заново не начинается (если у активной страницы тот
+        // же маршрут), «сквозь» — как при сохранении (restorePageState).
         for (const SavedEvent& saved : start.restore->events) {
             const auto index = scene->eventIndex(saved.id);
             if (!index) {
@@ -205,10 +205,14 @@ GameSnapshot MapScene::snapshot() const {
         saved.direction = slot.prelockDirection.value_or(grid.direction);
         saved.routeDone = slot.pageRouteDone;
         saved.page = slot.page;
-        // «Сквозь», которое включил или выключил шаг маршрута (страницы или из команды), — до смены страницы.
         if (const data::EventPage* page = activePageOf(i); page != nullptr) {
+            // «Сквозь», которое включил или выключил шаг маршрута (страницы или из команды), — до смены страницы.
             if (const bool through = m_world->isThrough(slot.entity); through != page->through) {
                 saved.through = through;
+            }
+            // По отпечатку после загрузки состояние маршрута узнаёт свою страницу.
+            if (page->movement.type == data::MovementType::Route) {
+                saved.routeHash = routeFingerprint(page->movement.route);
             }
         }
         // Маршрут страницы — идущий или прерванный маршрутом из команды. Последний шаг маршрута без повтора уже

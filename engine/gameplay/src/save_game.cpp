@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <limits>
 #include <string_view>
 
 namespace rccfrg::gameplay {
@@ -263,6 +264,26 @@ void checkVersion(const Json& object) {
 
 } // namespace
 
+std::uint32_t routeFingerprint(const data::MoveRoute& route) {
+    // FNV-1a по числам маршрута, каждое — 4 байта от младшего: от порядка байтов платформы не зависит.
+    std::uint32_t hash = 2166136261U;
+    const auto mix = [&hash](std::uint32_t value) {
+        for (int byte = 0; byte < 4; ++byte) {
+            hash ^= (value >> (8 * byte)) & 0xFFU;
+            hash *= 16777619U;
+        }
+    };
+    mix(route.repeat ? 1U : 0U);
+    mix(static_cast<std::uint32_t>(route.steps.size()));
+    for (const data::RouteStep& step : route.steps) {
+        mix(static_cast<std::uint32_t>(step.kind));
+        // У шага и поворота — направление, у остальных — число; второе поле шага не используется и не входит.
+        const bool directed = step.kind == data::RouteStepKind::Move || step.kind == data::RouteStepKind::Turn;
+        mix(directed ? static_cast<std::uint32_t>(step.direction) : static_cast<std::uint32_t>(step.value));
+    }
+    return hash;
+}
+
 SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt) {
     SaveHeader header;
     header.mapName = std::move(mapName);
@@ -294,6 +315,9 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
         }
         if (event.through) {
             saved["through"] = *event.through;
+        }
+        if (event.routeHash) {
+            saved["routeHash"] = *event.routeHash;
         }
         events.push_back(std::move(saved));
     }
@@ -371,6 +395,13 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
             }
             if (const auto through = event.find("through"); through != event.end()) {
                 saved.through = boolOf(*through, "events.through");
+            }
+            if (const auto hash = event.find("routeHash"); hash != event.end()) {
+                const std::uint64_t value = u64Of(*hash, "events.routeHash");
+                if (value > std::numeric_limits<std::uint32_t>::max()) {
+                    broken("поле «events.routeHash» — больше 4294967295");
+                }
+                saved.routeHash = static_cast<std::uint32_t>(value);
             }
         }
         snapshot.music = stringOf(need(body, "music"), "music");

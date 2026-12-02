@@ -121,22 +121,24 @@ bool MapScene::runRoute(scene::Entity entity, RouteRunner& runner) {
 void MapScene::restorePageState(std::size_t index, const SavedEvent& saved) {
     EventSlot& slot = m_events[index];
     const data::EventPage* page = activePageOf(index);
-    // Проект могли изменить после сохранения: другой странице маршрут, его скорость и «сквозь» из снимка не
-    // достаются — у неё всё своё и с начала. В снимке без страницы (версии 1 и 2, ранний снимок версии 3) маршрут
-    // берёт активная страница с маршрутом.
-    if (page == nullptr || (saved.page && *saved.page != slot.page)) {
+    if (page == nullptr) {
         return;
     }
-    if (saved.page && saved.through) {
+    // «Сквозь» из снимка — только странице с тем же номером.
+    if (saved.through && saved.page == slot.page) {
         m_world->setThrough(slot.entity, *saved.through);
     }
-    if (page->movement.type != data::MovementType::Route) {
+    // Состояние маршрута — только маршруту с тем же отпечатком, какой бы ни был номер страницы: проект могли изменить
+    // после сохранения, вставить или удалить страницу перед ней. Другой или изменённый маршрут идёт с первого шага, как
+    // и без отпечатка в снимке (версии 1 и 2, ранний снимок версии 3).
+    if (page->movement.type != data::MovementType::Route || !saved.routeHash ||
+        *saved.routeHash != routeFingerprint(page->movement.route)) {
         return;
     }
+    // Маршрут тот же, что при сохранении; проверки ниже — от испорченного или собранного вручную файла.
     const data::MoveRoute& route = page->movement.route;
     const std::size_t size = route.steps.size();
-    // Шаг за концом маршрута (маршрут на странице укоротили) — маршрут пройден (без повтора) или идёт сначала (с
-    // повтором).
+    // Шаг за концом маршрута — маршрут пройден (без повтора) или идёт сначала (с повтором).
     std::size_t step = static_cast<std::size_t>(std::max(saved.routeStep, 0));
     const bool done = !route.repeat && (saved.routeDone || step >= size);
     if (done) {
@@ -149,9 +151,8 @@ void MapScene::restorePageState(std::size_t index, const SavedEvent& saved) {
     RouteRunner runner;
     runner.route = route;
     runner.index = step;
-    // Скорость из шага "speed" — из снимка: шаг мог быть и в прошлом круге маршрута с повтором. Такого шага в
-    // маршруте больше нет (изменили проект) — скорость страницы: иначе маршрут с повтором держал бы её до смены
-    // страницы.
+    // Скорость из шага "speed" — из снимка: шаг мог быть и в прошлом круге маршрута с повтором. Только скорость одного
+    // из шагов "speed" маршрута, иначе — скорость страницы.
     runner.stepTicks = slot.stepTicks;
     if (saved.routeStepTicks &&
         std::any_of(route.steps.begin(), route.steps.end(), [&saved](const data::RouteStep& candidate) {
@@ -160,8 +161,8 @@ void MapScene::restorePageState(std::size_t index, const SavedEvent& saved) {
         })) {
         runner.stepTicks = *saved.routeStepTicks;
     }
-    // Остаток ожидания: шаг перед сохранённым — "wait" (runRoute переходит за него сразу, а кадры ждёт потом).
-    // Проект изменили: ожидание стало короче — не дольше него, там уже не ожидание — остатка нет.
+    // Остаток ожидания: шаг перед сохранённым — "wait" (runRoute переходит за него сразу, а кадры ждёт потом). Не
+    // дольше самого ожидания; перед шагом не ожидание — остатка нет.
     if (saved.routeWait > 0) {
         const data::RouteStep& before = route.steps[(step > 0 ? step : size) - 1];
         if (before.kind == data::RouteStepKind::Wait) {

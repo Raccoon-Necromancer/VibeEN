@@ -60,7 +60,7 @@ GameSnapshot sampleSnapshot() {
     snapshot.y = 7;
     snapshot.direction = Direction::Up;
     snapshot.events = {{1, 4, 3, Direction::Left, true, 0, 0, 0},
-                       {2, 8, 6, Direction::Down, false, 3, 25, 1, 64, true}};
+                       {2, 8, 6, Direction::Down, false, 3, 25, 1, 64, true, 0xF00DCAFEU}};
     snapshot.music = "assets/audio/music/house.ogg";
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
@@ -160,8 +160,8 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     CHECK(onlyHeader.value->levels == std::vector<int>{1, 3});
 }
 
-TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «routeWait», «page», «routeStepTicks» и «through» у событий "
-          "загружается: маршрут страницы идёт сначала (M7a)") {
+TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «routeWait», «page», «routeStepTicks», «through» и "
+          "«routeHash» у событий загружается: маршрут страницы идёт сначала (M7a)") {
     using Json = nlohmann::json;
     const GameSnapshot snapshot = sampleSnapshot();
     const auto file = encodeSave(makeSaveHeader(snapshot, "Дом", 1), snapshot);
@@ -183,6 +183,9 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
     CHECK_FALSE(body["events"][0].contains("through"));
     CHECK(body["events"][1]["routeStepTicks"] == 64);
     CHECK(body["events"][1]["through"] == true);
+    // Отпечаток маршрута — только у страницы с маршрутом.
+    CHECK_FALSE(body["events"][0].contains("routeHash"));
+    CHECK(body["events"][1]["routeHash"] == 0xF00DCAFEU);
 
     header["version"] = 2;
     body["version"] = 2;
@@ -193,6 +196,7 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
         event.erase("page");
         event.erase("routeStepTicks");
         event.erase("through");
+        event.erase("routeHash");
     }
     const auto old = decodeSave(data::encodeSaveFile(header.dump(), body.dump()), "slot01.rccsave");
     REQUIRE_MESSAGE(old.ok(), old.error);
@@ -200,8 +204,8 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
                                               {2, 8, 6, Direction::Down, false, 0, 0}};
     CHECK(old.value->snapshot.events == expected);
 
-    // Не true и не false, отрицательные шаг и ожидание, страница меньше -1, скорость не больше нуля — снимок
-    // повреждён.
+    // Не true и не false, отрицательные шаг и ожидание, страница меньше -1, скорость не больше нуля, отпечаток
+    // отрицательный, дробный или больше 32 бит — снимок повреждён.
     header["version"] = kSnapshotVersion;
     body["version"] = kSnapshotVersion;
     Json wrongDone = body;
@@ -220,7 +224,8 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
     CHECK_FALSE(brokenWait.ok());
     CHECK(brokenWait.error.find("events.routeWait") != std::string::npos);
     const std::pair<const char*, Json> kBroken[] = {
-        {"through", 1}, {"page", -2}, {"routeStepTicks", 0}, {"routeStepTicks", -64}};
+        {"through", 1},    {"page", -2},       {"routeStepTicks", 0},     {"routeStepTicks", -64},
+        {"routeHash", -1}, {"routeHash", 1.5}, {"routeHash", 1ULL << 32U}};
     for (const auto& [field, value] : kBroken) {
         CAPTURE(field);
         Json wrong = body;
@@ -228,6 +233,37 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
         const auto broken = decodeSave(data::encodeSaveFile(header.dump(), wrong.dump()), "slot01.rccsave");
         CHECK_FALSE(broken.ok());
         CHECK(broken.error.find(std::string("events.") + field) != std::string::npos);
+    }
+}
+
+TEST_CASE("Отпечаток маршрута — одно и то же число везде, у другого маршрута — другое (M7a)") {
+    using data::RouteDirection;
+    using data::RouteStepKind;
+    data::MoveRoute route;
+    route.steps = {{RouteStepKind::Move, RouteDirection::Right, 0}, {RouteStepKind::Wait, RouteDirection::Down, 60}};
+    route.repeat = false;
+    // Отпечаток пишется в сохранения: на другой платформе, в другом запуске или после правки функции другое число —
+    // маршруты из сохранений после загрузки шли бы с первого шага. Числа посчитаны отдельно (FNV-1a).
+    CHECK(routeFingerprint(route) == 0x9364663BU);
+    data::MoveRoute repeating = route;
+    repeating.repeat = true;
+    CHECK(routeFingerprint(repeating) == 0xEC295EFAU);
+
+    // "skip" и неиспользуемое поле шага (направление у ожидания) не входят.
+    data::MoveRoute same = route;
+    same.skip = !route.skip;
+    same.steps[1].direction = RouteDirection::Up;
+    CHECK(routeFingerprint(same) == routeFingerprint(route));
+
+    // Другой вид шага, направление, число, лишний шаг — другой отпечаток.
+    std::vector<data::MoveRoute> others(4, route);
+    others[0].steps[0].kind = RouteStepKind::Turn;
+    others[1].steps[0].direction = RouteDirection::Left;
+    others[2].steps[1].value = 61;
+    others[3].steps.push_back({RouteStepKind::Through, RouteDirection::Down, 1});
+    for (std::size_t i = 0; i < others.size(); ++i) {
+        CAPTURE(i);
+        CHECK(routeFingerprint(others[i]) != routeFingerprint(route));
     }
 }
 
