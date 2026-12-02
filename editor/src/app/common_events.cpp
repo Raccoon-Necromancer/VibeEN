@@ -48,9 +48,17 @@ void EditorApp::drawCommonEvents() {
     if (ids.empty() && !brokenIndex) {
         ImGui::TextDisabled("%s", tr("common.none"));
     }
+    // Выбранное событие, файл которого не разбирается как JSON, — как другие такие файлы: что с ним и «Открыть
+    // файл» (окно «JSON файла»). Панель «Событие» его не откроет: документа у него нет.
+    if (m_commonSelected != 0) {
+        drawBrokenFile(commonEventPath(m_commonSelected));
+    }
     ImGui::BeginChild("list");
     for (const int id : ids) {
-        const JsonDocument* event = m_project->document(commonEventPath(id));
+        const std::string path = commonEventPath(id);
+        const JsonDocument* event = m_project->document(path);
+        // Файл с ошибкой JSON — не «файла нет» (раньше — так): файл есть, его нужно исправить.
+        const bool broken = event == nullptr && m_project->broken(path);
         std::string label = "#" + std::to_string(id);
         if (event != nullptr) {
             label += " " + stringOr(*event, "name");
@@ -60,19 +68,22 @@ void EditorApp::drawCommonEvents() {
                 label += "  · " + std::string(tr(key.c_str()));
             }
         } else {
-            label += " " + std::string(tr("common.missing"));
+            label += " " + std::string(tr(broken ? "common.broken" : "common.missing"));
         }
         ImGui::PushID(id);
         const bool open = m_event.kind == EventTarget::Kind::Common && m_event.id == id;
         if (ImGui::Selectable(label.c_str(), open || m_commonSelected == id, ImGuiSelectableFlags_AllowDoubleClick)) {
             m_commonSelected = id;
-            if (!open) {
-                m_event = {EventTarget::Kind::Common, {}, id, 0};
-                m_commandSelection = {};
-                m_commandCursor = -1;
+            // Событие с ошибкой JSON панель «Событие» не откроет: выбор — для «Удалить» и «Открыть файл» над списком.
+            if (!broken) {
+                if (!open) {
+                    m_event = {EventTarget::Kind::Common, {}, id, 0};
+                    m_commandSelection = {};
+                    m_commandCursor = -1;
+                }
+                m_showEvent = true;
+                m_focusEvent = 3;
             }
-            m_showEvent = true;
-            m_focusEvent = 3;
         }
         ImGui::PopID();
     }
