@@ -1,6 +1,7 @@
 #include <rccfrg/editor/project.hpp>
 
 #include <rccfrg/editor/event_documents.hpp>
+#include <rccfrg/editor/tileset_documents.hpp>
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
@@ -25,6 +26,21 @@ std::span<const std::uint8_t> bytesOf(const std::string& text) {
 std::string parentDir(const std::string& path) {
     const std::size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
+// Время изменения и размер файла на диске (файл не читается); файла нет — nullopt и 0.
+struct DiskStamp {
+    std::optional<std::int64_t> modified;
+    std::uintmax_t size = 0;
+};
+
+DiskStamp diskStamp(const std::string& fullPath) {
+    DiskStamp stamp;
+    stamp.modified = core::fileModifiedTime(fullPath);
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(core::fsPath(fullPath), ec);
+    stamp.size = ec ? 0 : size;
+    return stamp;
 }
 
 } // namespace
@@ -77,10 +93,24 @@ EditorProject::File* EditorProject::load(std::string_view path, std::string* err
     File file;
     file.style = data::jsonStyleForPath(path);
     const std::string fullPath = paths().resolve(path);
+    // Файл с ошибкой JSON в памяти не остаётся. Пока он тот же (время изменения и размер), он не открывается, не
+    // читается и не разбирается заново — ошибка та же: раньше большая карта с ошибкой читалась и разбиралась при
+    // каждом обращении, а панели обращаются к ней каждый кадр.
+    const DiskStamp disk = diskStamp(fullPath);
+    if (const auto failed = m_failures.find(path); failed != m_failures.end()) {
+        if (disk.modified && failed->second.modified == disk.modified && failed->second.size == disk.size) {
+            if (error != nullptr) {
+                *error = failed->second.error;
+            }
+            return nullptr;
+        }
+        m_failures.erase(failed);
+    }
     if (core::fileExists(fullPath)) {
         file.onDisk = true;
         const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(fullPath);
         if (!bytes) {
+            // Не запоминается: право на чтение могли вернуть, не меняя файла.
             if (error != nullptr) {
                 *error = fullPath + ": не удалось прочитать файл";
             }
@@ -89,14 +119,24 @@ EditorProject::File* EditorProject::load(std::string_view path, std::string* err
         std::string parseError;
         file.document = data::parseJsonDocument(*bytes, parseError);
         if (!file.document) {
+            std::string message = fullPath + ": " + parseError;
             if (error != nullptr) {
-                *error = fullPath + ": " + parseError;
+                *error = message;
+            }
+            if (disk.modified) {
+                m_failures.insert_or_assign(std::string(path), Failure{disk.modified, disk.size, std::move(message)});
             }
             return nullptr;
         }
     }
     file.revision = m_nextRevision++;
     return &m_files.emplace(std::string(path), std::move(file)).first->second;
+}
+
+void EditorProject::forgetFailure(std::string_view path) {
+    if (const auto it = m_failures.find(path); it != m_failures.end()) {
+        m_failures.erase(it);
+    }
 }
 
 const JsonDocument* EditorProject::document(std::string_view path, std::string* error) {
@@ -118,7 +158,11 @@ const JsonDocument* EditorProject::document(std::string_view path, std::string* 
 
 bool EditorProject::broken(std::string_view path) {
     const File* file = load(path, nullptr);
-    return file == nullptr ? core::fileExists(paths().resolve(path)) : file->bytes.has_value();
+    if (file == nullptr) {
+        // Ошибка JSON (запомненная — файл есть) или файл не читается.
+        return m_failures.contains(path) || core::fileExists(paths().resolve(path));
+    }
+    return file->bytes.has_value();
 }
 
 std::optional<std::string> EditorProject::brokenBytes(std::string_view path) {
@@ -133,6 +177,7 @@ std::optional<std::string> EditorProject::brokenBytes(std::string_view path) {
 }
 
 void EditorProject::restoreBytes(std::string_view path, std::string bytes) {
+    forgetFailure(path);
     const std::string fullPath = paths().resolve(path);
     const bool onDisk = core::fileExists(fullPath);
     const std::optional<std::vector<std::uint8_t>> current = onDisk ? core::readFile(fullPath) : std::nullopt;
@@ -168,6 +213,7 @@ JsonDocument* EditorProject::edit(std::string_view path) {
 }
 
 void EditorProject::setDocument(std::string_view path, std::optional<JsonDocument> document) {
+    forgetFailure(path);
     File* file = load(path, nullptr);
     if (file == nullptr) {
         // Файл на диске не разбирается — заменяем его содержимое целиком.
@@ -220,11 +266,9 @@ FileStamp EditorProject::stamp(std::string_view path) const {
     FileStamp stamp;
     stamp.revision = revision(path);
     if (!m_files.contains(path)) {
-        const std::string fullPath = paths().resolve(path);
-        stamp.modified = core::fileModifiedTime(fullPath);
-        std::error_code ec;
-        const std::uintmax_t size = std::filesystem::file_size(core::fsPath(fullPath), ec);
-        stamp.size = ec ? 0 : size;
+        const DiskStamp disk = diskStamp(paths().resolve(path));
+        stamp.modified = disk.modified;
+        stamp.size = disk.size;
     }
     return stamp;
 }
@@ -285,6 +329,7 @@ bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string
         }
         File& file = it->second;
         const std::string fullPath = this->paths().resolve(path);
+        forgetFailure(path);
         if (file.document || file.bytes) {
             // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
             const std::string text = file.document ? data::writeJson(*file.document, file.style) : *file.bytes;
@@ -314,6 +359,7 @@ bool EditorProject::save(std::string& error) {
             continue;
         }
         const std::string fullPath = paths().resolve(path);
+        forgetFailure(path);
         if (file.document || file.bytes) {
             // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
             const std::string text = file.document ? data::writeJson(*file.document, file.style) : *file.bytes;
@@ -378,6 +424,8 @@ void EditorProject::forgetClean(std::string_view prefix) {
             ++it;
         }
     }
+    // Запомненные ошибки JSON — тоже: файл изменили вне редактора, а время изменения у него могло остаться тем же.
+    std::erase_if(m_failures, [&](const auto& failure) { return failure.first.starts_with(prefix); });
 }
 
 bool EditorProject::moveFile(std::string_view from, std::string_view to, std::string& error) {
@@ -428,6 +476,8 @@ bool EditorProject::moveFile(std::string_view from, std::string_view to, std::st
     const std::uint64_t moveRevision = m_nextRevision++;
     m_moveRevisions.insert_or_assign(std::string(from), moveRevision);
     m_moveRevisions.insert_or_assign(std::string(to), moveRevision);
+    forgetFailure(from);
+    forgetFailure(to);
     if (moved) {
         moved->style = data::jsonStyleForPath(to);
         moved->onDisk = onDisk;
@@ -502,8 +552,12 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     return parsed;
 }
 
+MapParseKey EditorProject::mapParseKey(std::string_view path) const {
+    return {stamp(path), revision(kTilesetsPath), m_checkCount};
+}
+
 const data::TilesetDatabase& EditorProject::tilesets() {
-    const std::string path = "data/database/tilesets.json";
+    const std::string path(kTilesetsPath);
     const JsonDocument* document = this->document(path);
     const std::uint64_t current = revision(path);
     if (current != m_tilesetsRevision) {
@@ -547,6 +601,11 @@ std::string EditorProject::setText(std::string_view currentValue, const std::str
         }
     }
     return text;
+}
+
+bool reportMapError(std::string_view shownMap, std::string_view shownError, std::string_view map,
+                    std::string_view error) {
+    return shownMap != map || shownError != error;
 }
 
 std::string recentProjectKey(std::string_view projectFile) {

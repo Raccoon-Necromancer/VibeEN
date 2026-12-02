@@ -148,12 +148,11 @@ struct RouteForm {
 struct MapSession {
     std::string id;
     std::string path;
-    // Отметка документа (EditorProject::stamp), по которой построено всё ниже. У карты, которая не разбирается
-    // как JSON, номер правки не растёт (0): раньше окно сверялось с ним и разбирало такую карту заново при
-    // каждой сверке — дважды за кадр, с предупреждением в консоли каждый раз.
-    FileStamp file;
-    std::uint64_t tilesetRevision = 0; // номер правки файла тайлсетов (новая проходимость — сразу)
-    std::uint64_t dataCheck = 0; // проверка проекта, с данными которой разобрана карта (ссылки на БД)
+    // Ключ разбора (EditorProject::mapParseKey), по которому построено всё ниже: файл карты, тайлсеты (новая
+    // проходимость — сразу), проверка проекта (ссылки на БД). У карты, которая не разбирается как JSON, номер
+    // правки не растёт (0): раньше окно сверялось с ним и разбирало такую карту заново при каждой сверке — дважды
+    // за кадр, с предупреждением в консоли каждый раз.
+    MapParseKey key;
     bool stale = false; // построить заново при следующей сверке (файлы ресурсов изменились на диске)
     std::optional<data::MapDef> def;
     std::string error; // карта не разбирается — текст ошибки
@@ -611,7 +610,8 @@ private:
     std::unique_ptr<EditorProject> m_project;
     History m_history;
     std::unique_ptr<gameplay::ResourceCache> m_resources;
-    std::uint64_t m_indexRevision = 0;
+    // Дерево карт (mapIndex) и отметка data/maps/index.json, по которой оно разобрано; nullopt — не разобрано.
+    std::optional<FileStamp> m_indexStamp;
     data::MapIndex m_indexCache;
 
     // Карта

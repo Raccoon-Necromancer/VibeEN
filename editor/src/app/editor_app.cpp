@@ -972,7 +972,7 @@ void EditorApp::closeProject() {
     m_replaceTile = {};
     m_resources.reset();
     m_project.reset();
-    m_indexRevision = 0;
+    m_indexStamp.reset();
 }
 
 bool EditorApp::save() {

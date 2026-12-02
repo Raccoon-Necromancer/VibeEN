@@ -94,11 +94,9 @@ void EditorApp::syncMap() {
         return;
     }
     const std::string path = std::string(kMapsDir) + entry->file;
-    // Карта с ошибкой JSON (её номер правки — 0) сверяется по файлу на диске (FileStamp): разбирается заново,
-    // когда её исправили, а не при каждой сверке.
-    if (m_map.id != m_currentMap || m_map.path != path || m_map.stale || m_project->stamp(path) != m_map.file ||
-        m_project->revision("data/database/tilesets.json") != m_map.tilesetRevision ||
-        m_project->checkCount() != m_map.dataCheck) {
+    // Ключ разбора (EditorProject::mapParseKey): карта с ошибкой JSON (её номер правки — 0) сверяется по файлу на
+    // диске и разбирается заново, когда её исправили, а не при каждой сверке.
+    if (m_map.id != m_currentMap || m_map.path != path || m_map.stale || m_project->mapParseKey(path) != m_map.key) {
         if (m_stroke.active()) {
             endStroke();
         }
@@ -111,23 +109,19 @@ void EditorApp::reloadMap() {
     session.id = m_currentMap;
     session.path = m_project->mapPath(m_currentMap);
     data::LoadResult<data::MapDef> parsed = m_project->parseMap(m_currentMap);
-    session.file = m_project->stamp(session.path); // после разбора: он мог прочитать документ в память
-    session.tilesetRevision = m_project->revision("data/database/tilesets.json");
-    session.dataCheck = m_project->checkCount();
+    session.key = m_project->mapParseKey(session.path); // после разбора: он мог прочитать документ в память
     const bool sameMap = m_map.id == session.id;
     if (!parsed) {
         // Та же ошибка той же карты (разбор заново после проверки проекта, правки тайлсета) — в консоль только
         // один раз: окно карты показывает её и так.
-        if (!sameMap || parsed.error != m_map.error) {
+        if (reportMapError(m_map.id, m_map.error, session.id, parsed.error)) {
             RCCFRG_LOG_WARN("editor", "%s", parsed.error.c_str());
         }
         if (sameMap && m_map.def) {
             // Правка сломала карту: показываем последнюю разобранную и ошибку (её место подсвечивают
             // панели), правка тайлов недоступна до исправления или отмены.
             m_map.error = std::move(parsed.error);
-            m_map.file = session.file;
-            m_map.tilesetRevision = session.tilesetRevision;
-            m_map.dataCheck = session.dataCheck;
+            m_map.key = session.key;
             m_map.stale = false;
             // Слой — в пределах показанной карты (правка, сломавшая карту, могла добавить слой).
             if (m_layer >= 0) {
@@ -214,7 +208,7 @@ template <typename Op> void EditorApp::paint(Op&& op) {
     // записал бы слой старого размера (или читал регионы за концом). syncMap() разбирает карту заново и
     // заканчивает мазок. Правки этого кадра до окна карты (размер в «Свойствах карты», отмена) окно
     // разбирает заново раньше (drawMapWindow) — мазок начинается уже по новому разбору.
-    if (m_map.def && m_project->revision(m_map.path) != m_map.file.revision) {
+    if (m_map.def && m_project->revision(m_map.path) != m_map.key.file.revision) {
         syncMap();
     }
     if (!m_map.def || !m_stroke.active() || !m_map.error.empty()) {
@@ -241,7 +235,7 @@ template <typename Op> void EditorApp::paint(Op&& op) {
         m_map.tiles.rebuild(def, {changed.x, changed.y, changed.x + changed.width - 1, changed.y + changed.height - 1});
     }
     m_map.passability.reset();
-    m_map.file = m_project->stamp(m_map.path); // графика и разбор уже совпадают с документом
+    m_map.key.file = m_project->stamp(m_map.path); // графика и разбор уже совпадают с документом
 }
 
 void EditorApp::beginStroke(const char* label) {

@@ -56,10 +56,11 @@ std::string joinNumbers(const JsonDocument& array) {
 } // namespace
 
 const data::MapIndex& EditorApp::mapIndex() {
-    const std::uint64_t revision = m_project->revision(kMapIndexPath);
-    if (revision == 0 || revision != m_indexRevision) {
+    // Сверка — по отметке файла, а не по номеру правки: у дерева с ошибкой JSON номер правки 0, и раньше оно
+    // разбиралось заново при каждом вызове (дважды за кадр); исправление вне редактора отметка видит.
+    if (m_project->stamp(kMapIndexPath) != m_indexStamp) {
         m_indexCache = m_project->mapIndex();
-        m_indexRevision = m_project->revision(kMapIndexPath);
+        m_indexStamp = m_project->stamp(kMapIndexPath); // после разбора: он мог прочитать документ в память
     }
     return m_indexCache;
 }

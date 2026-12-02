@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -348,7 +349,63 @@ TEST_CASE("Недавние проекты (M7a): записи в одном в�
 #endif
 }
 
-TEST_CASE("Окно карты (M7a): отметка карты с ошибкой JSON — та же, пока файл не изменился") {
+TEST_CASE("Файлы проекта (M7a): файл с ошибкой JSON читается и разбирается заново, только когда он изменился") {
+    const std::filesystem::path dir = copyTemplate("rccfrg-editor-failed-m7a");
+    const std::string mapPath = "data/maps/map001.json";
+    const std::filesystem::path mapFile = dir / mapPath;
+    const std::string mapText = readText(mapFile);
+    const auto writeMap = [&](const std::string& text) {
+        std::ofstream file(mapFile, std::ios::binary | std::ios::trunc);
+        file << text;
+    };
+    // Две ошибки JSON в файлах одной длины: в конце файла и в его начале (нет «:»).
+    const std::string atEnd = R"({ "format": "rccfrg.map", )";
+    const std::string noColon = R"({ "format" "rccfrg.map",  )";
+    REQUIRE(atEnd.size() == noColon.size());
+    writeMap(atEnd);
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE(opened);
+    EditorProject& project = **opened.value;
+
+    std::string first;
+    CHECK(project.document(mapPath, &first) == nullptr);
+    REQUIRE_FALSE(first.empty());
+    // Другие байты той же длины с прежним временем изменения: по отметке файл тот же — он не читается и не
+    // разбирается заново (раньше — при каждом обращении: «Свойства карты» и дерево карт делали это каждый кадр).
+    // Ошибка — запомненная: по ней и видно, что файл не прочитан.
+    const std::filesystem::file_time_type modified = std::filesystem::last_write_time(mapFile);
+    writeMap(noColon);
+    std::filesystem::last_write_time(mapFile, modified);
+    std::string again;
+    CHECK(project.document(mapPath, &again) == nullptr);
+    CHECK(again == first);
+    CHECK(project.broken(mapPath));
+    const data::LoadResult<data::MapDef> parsed = project.parseMap("map001");
+    REQUIRE_FALSE(parsed);
+    CHECK(parsed.error == first);
+    // Время изменения другое — файл читается заново.
+    std::filesystem::last_write_time(mapFile, modified + std::chrono::seconds(1));
+    std::string changed;
+    CHECK(project.document(mapPath, &changed) == nullptr);
+    CHECK(changed != first);
+    // «Забыть неизменённые» (файл изменили вне редактора) забывает и запомненную ошибку: следующее чтение — с диска.
+    writeMap(atEnd);
+    std::filesystem::last_write_time(mapFile, modified + std::chrono::seconds(1));
+    std::string kept;
+    CHECK(project.document(mapPath, &kept) == nullptr);
+    CHECK(kept == changed);
+    project.forgetClean("data/maps/");
+    std::string reread;
+    CHECK(project.document(mapPath, &reread) == nullptr);
+    CHECK(reread == first);
+    // Исправлен — разбирается.
+    writeMap(mapText);
+    CHECK(project.document(mapPath) != nullptr);
+    CHECK(project.parseMap("map001"));
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разбирается заново и пишется в консоль, только когда изменилась") {
     const std::filesystem::path dir = copyTemplate("rccfrg-editor-stamp-m7a");
     const std::string mapPath = "data/maps/map001.json";
     const std::string mapText = readText(dir / mapPath);
@@ -361,25 +418,41 @@ TEST_CASE("Окно карты (M7a): отметка карты с ошибко�
     REQUIRE(opened);
     EditorProject& project = **opened.value;
 
-    // Окно карты разбирает карту и запоминает отметку файла: пока она та же, карта не разбирается заново.
-    CHECK_FALSE(project.parseMap("map001"));
-    const FileStamp broken = project.stamp(mapPath);
-    CHECK_FALSE(project.parseMap("map001"));
-    CHECK(project.stamp(mapPath) == broken);
-    // Исправление вне редактора меняет отметку (у файла с ошибкой номер правки не растёт — раньше окно не
-    // видело исправления по номеру и потому разбирало такую карту заново дважды за кадр, с предупреждением в
-    // консоли каждый раз).
+    // Окно карты разбирает карту и запоминает ключ разбора (файл, тайлсеты, проверка проекта): пока он тот же,
+    // карта не разбирается заново. У карты с ошибкой JSON номер правки не растёт (0, как у «ещё не разобрана»):
+    // окно, которое сверялось с ним, разбирало такую карту заново дважды за кадр.
+    const data::LoadResult<data::MapDef> broken = project.parseMap("map001");
+    REQUIRE_FALSE(broken);
+    const MapParseKey shown = project.mapParseKey(mapPath);
+    CHECK(shown.file.revision == 0);
+    CHECK(project.mapParseKey(mapPath) == shown);
+    CHECK(project.mapParseKey(mapPath) == shown);
+    // Ошибка — в консоль при первом разборе карты; та же ошибка той же карты при разборе заново (после проверки
+    // проекта) — нет: окно карты показывает её и так (раньше — строка в консоли на каждый разбор).
+    CHECK(reportMapError("", "", "map001", broken.error));
+    project.refresh();
+    const MapParseKey checked = project.mapParseKey(mapPath);
+    CHECK(checked != shown);
+    const data::LoadResult<data::MapDef> again = project.parseMap("map001");
+    REQUIRE_FALSE(again);
+    CHECK_FALSE(reportMapError("map001", broken.error, "map001", again.error));
+    CHECK(reportMapError("map002", broken.error, "map001", again.error)); // до неё показывалась другая карта
+    CHECK(reportMapError("map001", "", "map001", again.error)); // прошлый разбор удался
+    // Исправление вне редактора меняет ключ (по времени изменения и размеру файла на диске).
     writeMap(mapText);
-    const FileStamp fixed = project.stamp(mapPath);
-    CHECK(fixed != broken);
+    CHECK(project.mapParseKey(mapPath) != checked);
     REQUIRE(project.parseMap("map001"));
-    // Документ в памяти: отметка — по номеру правки, диск больше не спрашивается; правка меняет её.
-    const FileStamp loaded = project.stamp(mapPath);
-    CHECK(loaded.revision != 0);
-    CHECK_FALSE(loaded.modified.has_value());
+    // Документ в памяти: ключ — по номеру правки, диск больше не спрашивается; правка карты или тайлсетов меняет
+    // его.
+    const MapParseKey loaded = project.mapParseKey(mapPath);
+    CHECK(loaded.file.revision != 0);
+    CHECK_FALSE(loaded.file.modified.has_value());
     writeMap(R"({ "format": "rccfrg.map", )");
-    CHECK(project.stamp(mapPath) == loaded);
+    CHECK(project.mapParseKey(mapPath) == loaded);
     REQUIRE(project.edit(mapPath) != nullptr);
-    CHECK(project.stamp(mapPath) != loaded);
+    const MapParseKey edited = project.mapParseKey(mapPath);
+    CHECK(edited != loaded);
+    REQUIRE(project.edit("data/database/tilesets.json") != nullptr);
+    CHECK(project.mapParseKey(mapPath) != edited);
     std::filesystem::remove_all(dir);
 }
