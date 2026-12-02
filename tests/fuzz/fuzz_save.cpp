@@ -1,9 +1,11 @@
 // Фаззинг чтения сохранений (решение 2 плана M7). Чётный первый байт — остальное как файл
-// сохранения целиком (подпись, CRC-32, zstd); нечётный — остальное как JSON тела снимка, который
-// заворачивается в правильный контейнер с заголовком движка (fuzz_save_input.hpp): так фаззер доходит
-// до разбора снимка игры, не подбирая CRC.
-// Семя ветки снимка: rccfrg_fuzz_save --make-seed=СЕМЯ СОХРАНЕНИЕ.rccsave — байт 1 и тело снимка из
-// сохранения (случайные правки целого файла почти всегда ломают CRC или zstd).
+// сохранения целиком (подпись, CRC-32, zstd); нечётный — остальное как JSON, который заворачивается в
+// правильный контейнер (fuzz_save_input.hpp): бит 1 первого байта — 0, JSON — тело снимка (заголовок
+// слота — движка), 1 — заголовок слота (тело — движка). Так фаззер доходит до разбора снимка игры и
+// заголовка слота, не подбирая CRC.
+// Семена ветки снимка: rccfrg_fuzz_save --make-seed=СЕМЯ СОХРАНЕНИЕ.rccsave — байт 1 и тело снимка из
+// сохранения, --make-header-seed=СЕМЯ СОХРАНЕНИЕ.rccsave — байт 3 и заголовок слота (случайные правки
+// целого файла почти всегда ломают CRC или zstd).
 
 #include "fuzz_save_input.hpp"
 
@@ -38,7 +40,7 @@ std::vector<std::uint8_t> readAll(const char* path) {
     return bytes;
 }
 
-bool makeSeed(const std::string& seedPath, const char* savePath) {
+bool makeSeed(const std::string& seedPath, const char* savePath, fuzz::SnapshotPart part) {
     const data::LoadResult<data::SaveData> save = data::decodeSaveFile(readAll(savePath), savePath);
     if (!save) {
         std::fprintf(stderr, "%s\n", save.error.c_str());
@@ -49,20 +51,29 @@ bool makeSeed(const std::string& seedPath, const char* savePath) {
         std::fprintf(stderr, "%s: не удалось открыть для записи\n", seedPath.c_str());
         return false;
     }
-    const std::string& body = save.value->body;
-    const bool ok = std::fputc(1, file) != EOF && std::fwrite(body.data(), 1, body.size(), file) == body.size();
+    const std::string& json = part == fuzz::SnapshotPart::Body ? save.value->body : save.value->header;
+    const bool ok =
+        std::fputc(fuzz::seedByte(part), file) != EOF && std::fwrite(json.data(), 1, json.size(), file) == json.size();
     return std::fclose(file) == 0 && ok;
 }
 
 } // namespace
 
 extern "C" int LLVMFuzzerInitialize(int* argc, char*** argv) {
-    constexpr std::string_view kMakeSeed = "--make-seed=";
+    struct Option {
+        std::string_view prefix;
+        fuzz::SnapshotPart part;
+    };
+    constexpr Option kOptions[] = {{"--make-seed=", fuzz::SnapshotPart::Body},
+                                   {"--make-header-seed=", fuzz::SnapshotPart::Header}};
     for (int i = 1; i < *argc; ++i) {
         const std::string_view arg = (*argv)[i];
-        if (arg.starts_with(kMakeSeed)) {
-            const bool ok = i + 1 < *argc && makeSeed(std::string(arg.substr(kMakeSeed.size())), (*argv)[i + 1]);
-            std::exit(ok ? 0 : 1);
+        for (const Option& option : kOptions) {
+            if (arg.starts_with(option.prefix)) {
+                const bool ok = i + 1 < *argc &&
+                                makeSeed(std::string(arg.substr(option.prefix.size())), (*argv)[i + 1], option.part);
+                std::exit(ok ? 0 : 1);
+            }
         }
     }
     return 0;
@@ -78,10 +89,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         (void)gameplay::decodeSave(rest, "fuzz.rccsave");
         return 0;
     }
-    const std::string_view body(reinterpret_cast<const char*>(rest.data()), rest.size());
-    const std::vector<std::uint8_t> file = fuzz::snapshotFile(body);
-    if (!file.empty()) {
-        (void)gameplay::decodeSave(file, "fuzz.rccsave");
+    const fuzz::SnapshotPart part = fuzz::snapshotPart(data[0]);
+    const std::string_view json(reinterpret_cast<const char*>(rest.data()), rest.size());
+    const std::vector<std::uint8_t> file = fuzz::snapshotFile(part, json);
+    if (file.empty()) {
+        return 0;
     }
+    if (part == fuzz::SnapshotPart::Header) {
+        (void)gameplay::decodeSaveHeader(file, "fuzz.rccsave");
+    }
+    (void)gameplay::decodeSave(file, "fuzz.rccsave");
     return 0;
 }
