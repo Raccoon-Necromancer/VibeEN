@@ -6,7 +6,12 @@
 
 #include <rccfrg/data/database.hpp>
 
+#include <cstdint>
+#include <limits>
+#include <string_view>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace rccfrg::data {
 
@@ -220,6 +225,12 @@ LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::str
         const Json document = parseDocument(bytes, "rccfrg.map-index");
         const Json& list = requireArray(field(document, "maps", {}), "maps");
         MapIndex index;
+        // Номер карты по ID: проверки ниже линейные, а не поиском по всему списку на каждом шаге — цепочка
+        // из тысяч карт иначе разбиралась бы минутами. Ключи — виды на ID в index.maps: место под все
+        // карты выделено заранее, строки не переезжают.
+        index.maps.reserve(list.size());
+        std::unordered_map<std::string_view, std::size_t> positions;
+        positions.reserve(list.size());
         for (std::size_t i = 0; i < list.size(); ++i) {
             const std::string path = element("maps", i);
             const Json& object = requireObject(list[i], path);
@@ -227,28 +238,46 @@ LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::str
             entry.id = asNonEmptyString(field(object, "id", path), child(path, "id"));
             entry.file = asNonEmptyString(field(object, "file", path), child(path, "file"));
             entry.parent = stringField(object, "parent", path, {});
-            if (index.find(entry.id) != nullptr) {
-                fail(child(path, "id"), "карта \"" + entry.id + "\" уже есть");
-            }
             index.maps.push_back(std::move(entry));
+            if (!positions.emplace(index.maps.back().id, i).second) {
+                fail(child(path, "id"), "карта \"" + index.maps.back().id + "\" уже есть");
+            }
         }
+        constexpr std::size_t kRoot = std::numeric_limits<std::size_t>::max();
+        std::vector<std::size_t> parents(index.maps.size(), kRoot);
         for (std::size_t i = 0; i < index.maps.size(); ++i) {
             const std::string& parent = index.maps[i].parent;
-            if (!parent.empty() && index.find(parent) == nullptr) {
+            if (parent.empty()) {
+                continue;
+            }
+            const auto found = positions.find(parent);
+            if (found == positions.end()) {
                 fail(child(element("maps", i), "parent"), "карты \"" + parent + "\" нет в списке");
             }
+            parents[i] = found->second;
         }
         // Цепочка родителей каждой карты доходит до корня: карта в цикле (сама себе родитель или
-        // «a → b → a») не попала бы в дерево карт редактора — его обход начинается с корней.
+        // «a → b → a») не попала бы в дерево карт редактора — его обход начинается с корней. Каждая
+        // карта проходится один раз: путь от неё идёт вверх до корня или до карты, о которой уже
+        // известно, что от неё корень достижим; встретилась карта этого же пути — цикл.
+        enum class Mark : std::uint8_t { Unknown, OnPath, ReachesRoot };
+        std::vector<Mark> marks(index.maps.size(), Mark::Unknown);
+        std::vector<std::size_t> path;
         for (std::size_t i = 0; i < index.maps.size(); ++i) {
-            const MapIndexEntry* entry = &index.maps[i];
-            for (std::size_t steps = 0; !entry->parent.empty(); ++steps) {
-                if (steps >= index.maps.size()) {
-                    fail(child(element("maps", i), "parent"),
-                         "карта \"" + index.maps[i].id + "\" вложена сама в себя (цикл родителей)");
-                }
-                entry = index.find(entry->parent);
+            std::size_t at = i;
+            while (at != kRoot && marks[at] == Mark::Unknown) {
+                marks[at] = Mark::OnPath;
+                path.push_back(at);
+                at = parents[at];
             }
+            if (at != kRoot && marks[at] == Mark::OnPath) {
+                fail(child(element("maps", i), "parent"),
+                     "карта \"" + index.maps[i].id + "\" вложена сама в себя (цикл родителей)");
+            }
+            for (const std::size_t visited : path) {
+                marks[visited] = Mark::ReachesRoot;
+            }
+            path.clear();
         }
         return index;
     });

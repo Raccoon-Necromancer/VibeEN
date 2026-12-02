@@ -12,6 +12,7 @@
 
 #include <zstd.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -144,6 +145,35 @@ TEST_CASE("Дерево карт без циклов: карта не может
         {"id": "b", "file": "b.json", "parent": "a"}]})"),
                                     "index.json");
     CHECK_MESSAGE(tree.ok(), tree.error);
+}
+
+TEST_CASE("Длинная цепочка родителей в дереве карт разбирается быстро") {
+    // Проверка циклов шла по цепочке родителей каждой карты, и каждый шаг — поиском по всему списку:
+    // n³ сравнений, 2000 карт цепочкой — полминуты в отладочной сборке (M7a). Теперь каждая карта
+    // проходится один раз. Карты записаны от самой глубокой к корню: родитель — дальше по списку.
+    constexpr int kMaps = 5000;
+    const auto chain = [](bool closed) {
+        std::string text = R"({"format": "rccfrg.map-index", "version": 1, "maps": [)";
+        for (int i = kMaps - 1; i >= 0; --i) {
+            text += R"({"id": "m)" + std::to_string(i) + R"(", "file": "m.json")";
+            if (i > 0 || closed) {
+                text += R"(, "parent": "m)" + std::to_string(i > 0 ? i - 1 : kMaps - 1) + "\"";
+            }
+            text += i > 0 ? "}, " : "}";
+        }
+        return text + "]}";
+    };
+    const auto start = std::chrono::steady_clock::now();
+    const auto open = parseMapIndex(bytes(chain(false)), "index.json");
+    REQUIRE_MESSAGE(open.ok(), open.error);
+    CHECK(open.value->maps.size() == static_cast<std::size_t>(kMaps));
+    // Та же цепочка, замкнутая в кольцо (у m0 родитель — m4999): корня нет, ошибка — у первой карты.
+    const auto ring = parseMapIndex(bytes(chain(true)), "index.json");
+    REQUIRE_FALSE(ring.ok());
+    CHECK(contains(ring.error, "«maps[0].parent»"));
+    CHECK(contains(ring.error, "цикл родителей"));
+    // С большим запасом: линейная проверка укладывается в миллисекунды, кубическая — в минуты.
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
 }
 
 TEST_CASE("Кривая опыта не убывает: отрицательный рост — только пока шаг не меньше 1") {
