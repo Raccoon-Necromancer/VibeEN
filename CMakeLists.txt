@@ -28,10 +28,18 @@ option(RCCFRG_WARNINGS_AS_ERRORS "Считать предупреждения к
 # Профайлер Tracy для разработчиков движка (решение 6 этапа M6): зоны профайлера движка — ещё и зоны Tracy.
 # Для авторов игр не нужен — свой профайлер (F3, панель «Профайлер» редактора) есть всегда.
 option(RCCFRG_TRACY "Зоны профайлера Tracy (для разработчиков движка)" OFF)
-# Цели фаззинга libFuzzer (решение 2 плана M7): только Clang, вместе с пресетом linux-asan.
+# Цели фаззинга libFuzzer (решение 2 плана M7): только Clang, лучше вместе с пресетом linux-asan.
 option(RCCFRG_FUZZ "Цели фаззинга читателей файлов (libFuzzer, только Clang)" OFF)
 if(RCCFRG_FUZZ AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "RCCFRG_FUZZ: libFuzzer есть только у Clang (пресет linux-asan)")
+endif()
+if(RCCFRG_FUZZ)
+    # Библиотеки движка и stb при этой опции собираются с покрытием (-fsanitize=fuzzer-no-link), а такой
+    # код зовёт __sanitizer_cov_*. Их дают рантайм libFuzzer (только у целей фаззинга) и рантаймы
+    # санитайзеров: без санитайзера (пресет linux-clang-debug) плеер, редактор и тесты не линковались.
+    # С флагом покрытия при линковке Clang сам кладёт рантайм покрытия (ubsan_standalone); с санитайзером
+    # (linux-asan) набор рантаймов от флага не меняется.
+    add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:-fsanitize=fuzzer-no-link>")
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")

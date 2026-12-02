@@ -112,6 +112,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y $LINUX_SDL_DEPS clang-tidy-18
       - name: Configure
+        # RCCFRG_FUZZ — чтобы в compile_commands.json попали и цели фаззинга (tests/fuzz); сборки здесь нет.
         run: cmake --preset linux-clang-debug -DRCCFRG_FUZZ=ON
       - name: clang-tidy
         run: run-clang-tidy-18 -p build/linux-clang-debug -j 4 -quiet "^$PWD/(engine|editor|player|tests)/"
