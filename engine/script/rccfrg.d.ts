@@ -9,6 +9,10 @@
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число; строка из одних цифр
 // ("6": аргумент тега разметки, ключ из Object.keys(state.items())) тоже подходит. Другое — RangeError.
+// Группы API (state, inventory…) — объекты без прототипа: then, toJSON, toString, hasOwnProperty из
+// Object.prototype у них нет (геттер, который туда поставил другой плагин, их не получит); String(state)
+// — TypeError. У функций API из Function.prototype — только call, apply, bind и toString.
+// Error.prepareStackTrace и Error.stackTraceLimit не меняются (undefined и 10): присвоить — TypeError.
 //
 // Файл делает движок (engine/script/rccfrg.d.ts); редактор кладёт его в папку нового плагина.
 

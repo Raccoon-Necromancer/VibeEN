@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <unordered_map>
 #include <utility>
 
 namespace rccfrg::script {
@@ -54,6 +55,7 @@ struct Rejection {
     JSValue promise = JS_UNDEFINED; // своя ссылка: адрес не достанется другому объекту
     JSValue reason = JS_UNDEFINED;
     int slot = 0; // чей код выполнялся, когда обещание отклонили
+    std::uint64_t order = 0; // порядок отклонения: в лог — по нему
 };
 
 // Плагин (или код команды "script" — место 0).
@@ -63,8 +65,8 @@ struct Slot {
     int level = data::kPluginApiLevel;
     std::string paramsJson = "{}";
     JSValue api = JS_UNDEFINED; // объект модуля "rccfrg" этого плагина
-    // Папка плагина ("…/plugins/<id>/", путь без "." и ".."): его модули импортируют файлы только оттуда.
-    // Пусто — модуль без манифеста (тесты): файлы без ограничения папкой.
+    // Папка плагина ("…/plugins/<id>/" — как её написал вызывающий loadModule, с "." и ".." тоже): его
+    // модули импортируют файлы только оттуда. Пусто — модуль без манифеста (тесты): файлы без ограничения.
     std::string root;
 
     // Без манифеста (код "script", модуль из строки) — всё разрешено.
@@ -153,9 +155,21 @@ double digitsValue(std::string_view text) {
 }
 
 // Путь без "." и "папка/.." ("a/./b/../c.js" → "a/c.js"; ".." в начале остаются), разделитель — "/"
-// (на Windows и "\"). Так у файла одно имя модуля, и папка плагина проверяется по началу пути.
+// (на Windows и "\"). Так у файла одно имя модуля.
 std::string normalPath(std::string_view path) {
     return core::utf8Path(core::fsPath(path).lexically_normal());
+}
+
+// Путь файла внутри папки плагина — normalPath ("src/./a/../b.js" → "src/b.js"). Пусто — это не файл
+// папки: путь выходит из неё ("../x.js", "a/../../x.js"), ведёт к ней самой ("a/..") или не относительный
+// ("/x.js"; на Windows и "C:x.js", "\x.js").
+std::string innerPath(std::string_view path) {
+    const std::filesystem::path normal = core::fsPath(path).lexically_normal();
+    if (normal.empty() || normal.has_root_name() || normal.has_root_directory() || *normal.begin() == ".." ||
+        *normal.begin() == ".") {
+        return {};
+    }
+    return core::utf8Path(normal);
 }
 
 // Файл в папке folder (по тексту пути это уже проверено) — и на диске: символьная ссылка в папке плагина
@@ -203,9 +217,15 @@ struct ScriptEngine::Impl {
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
     int callerSlot = 0; // чья функция API вызвана (для регистрации, storage, log)
     std::map<std::string, int, std::less<>> looseModules; // модули плагинов без манифеста (папки нет) → место
+    // Прототип функций API (buildApi): без прототипа, замороженный, с call, apply, bind и toString.
+    JSValue functionPrototype = JS_UNDEFINED;
     // rccfrg.storage: плагин → ключ → значение (JSON-текст). Код команды "script" — плагин "script".
     std::map<std::string, std::map<std::string, std::string>> storage;
-    std::vector<Rejection> rejections; // отклонены без обработчика, вердикта ещё не было
+    // Отклонены без обработчика, вердикта ещё не было: по адресу обещания. Обработчик снимает обещание отсюда
+    // за O(1) — и десятки тысяч обработчиков в одном встроенном вызове (Promise.allSettled), где QuickJS не
+    // проверяет время, не уходят за лимит вызова.
+    std::unordered_map<const void*, Rejection> rejections;
+    std::uint64_t rejectionCount = 0;
     Clock::time_point deadline = Clock::time_point::max();
 
     Impl(gameplay::GameState& gameState, ScriptLimits scriptLimits, const data::Database* db)
@@ -215,7 +235,7 @@ struct ScriptEngine::Impl {
         if (context != nullptr) {
             // Обещания без вердикта (их отклонил toString причины при выводе в лог) — до JS_FreeRuntime: он
             // требует, чтобы объектов не осталось. Перезапуск плагинов (restart) идёт тоже через здесь.
-            for (const Rejection& rejection : rejections) {
+            for (const auto& [promise, rejection] : rejections) {
                 freeRejection(rejection);
             }
             for (auto& [id, handler] : commands) {
@@ -232,6 +252,7 @@ struct ScriptEngine::Impl {
             for (Slot& slot : slots) {
                 JS_FreeValue(context, slot.api);
             }
+            JS_FreeValue(context, functionPrototype);
             JS_FreeContext(context);
         }
         if (runtime != nullptr) {
@@ -247,9 +268,10 @@ struct ScriptEngine::Impl {
                                                                           : kScript;
     }
 
-    // Плагин, которому принадлежит модуль: по папке плагина (имя модуля — путь без "." и "..": так его
-    // строят loadModule и normalizeModule), модуль без манифеста — по looseModules. -1 — не модуль плагина:
-    // код eval и new Function (QuickJS компилирует его под именем "<input>"), код команды script.
+    // Плагин, которому принадлежит модуль: по папке плагина (имя модуля — папка, как она написана, и путь
+    // внутри неё без "." и "..": так его строят loadModule и normalizeModule), модуль без манифеста — по
+    // looseModules. -1 — не модуль плагина: код eval и new Function (QuickJS компилирует его под именем
+    // "<input>"), код команды script.
     [[nodiscard]] int slotOfModule(std::string_view moduleName) const {
         int best = -1;
         std::size_t bestLength = 0;
@@ -262,16 +284,18 @@ struct ScriptEngine::Impl {
             }
         }
         if (best < 0) {
-            if (const auto it = looseModules.find(moduleName); it != looseModules.end()) {
+            // Место, загруженное заново уже с манифестом, — только по папке.
+            if (const auto it = looseModules.find(moduleName);
+                it != looseModules.end() && slots[static_cast<std::size_t>(it->second)].root.empty()) {
                 best = it->second;
             }
         }
         return best;
     }
 
-    // Файл (путь без "." и ".."), который могут импортировать модули плагина slot: путь с "/" (не имя модуля
-    // API "rccfrg@<id>") в папке плагина, и модуль этого файла — его же (не плагина, чья папка вложена в
-    // его папку); у плагина без манифеста папки нет — откуда угодно.
+    // Файл (имя модуля, как его строит normalizeModule), который могут импортировать модули плагина slot:
+    // путь с "/" (не имя модуля API "rccfrg@<id>") в папке плагина, и модуль этого файла — его же (не
+    // плагина, чья папка вложена в его папку); у плагина без манифеста папки нет — откуда угодно.
     [[nodiscard]] bool mayImport(int slot, const std::string& file) const {
         if (file.find('/') == std::string::npos || file.starts_with(kApiModulePrefix) ||
             file.starts_with(kDeniedModulePrefix)) {
@@ -376,14 +400,11 @@ struct ScriptEngine::Impl {
     }
 
     // Обещание больше не ждёт вердикта: ему поставили обработчик или его отклонение пишет сам движок
-    // (загрузка модуля). С конца: обработчик обычно ставят сразу за отклонением.
+    // (загрузка модуля).
     void forgetRejection(JSValueConst promise) {
-        const auto it = std::find_if(rejections.rbegin(), rejections.rend(), [&](const Rejection& rejection) {
-            return JS_VALUE_GET_PTR(rejection.promise) == JS_VALUE_GET_PTR(promise);
-        });
-        if (it != rejections.rend()) {
-            freeRejection(*it);
-            rejections.erase(std::next(it).base());
+        if (const auto it = rejections.find(JS_VALUE_GET_PTR(promise)); it != rejections.end()) {
+            freeRejection(it->second);
+            rejections.erase(it);
         }
     }
 
@@ -393,7 +414,13 @@ struct ScriptEngine::Impl {
     // плагина: они идут здесь, до disarm, — под лимитом времени вызова. Обещания, которые отклонили они, ждут
     // следующего вызова (или освобождаются с контекстом): иначе такой toString не давал бы вызову кончиться.
     void reportRejections() {
-        std::vector<Rejection> list = std::exchange(rejections, {});
+        std::vector<Rejection> list;
+        list.reserve(rejections.size());
+        for (const auto& [promise, rejection] : rejections) {
+            list.push_back(rejection);
+        }
+        rejections.clear();
+        std::sort(list.begin(), list.end(), [](const Rejection& a, const Rejection& b) { return a.order < b.order; });
         const int previous = currentSlot;
         std::size_t shown = 0;
         std::map<int, std::size_t> more; // место плагина → сколько не показано
@@ -456,6 +483,12 @@ struct ScriptEngine::Impl {
     // Разрешение проверяется здесь, по таблице (решение 2 плана M6c).
     static JSValue dispatch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
         Impl& self = from(ctx);
+        // Время вызова вышло, а код плагина идёт: прерывание забрал QuickJS (исполнитель new Promise,
+        // Promise.all…) и сделал из него отклонённое обещание. Функция API не выполняется, а прерывает вызов
+        // заново (InternalError не ловится try/catch) — цикл с вызовами API кончается.
+        if (Clock::now() > self.deadline) {
+            return JS_ThrowInternalError(ctx, "interrupted");
+        }
         int slot = 0;
         if (JS_ToInt32(ctx, &slot, data[0]) < 0 || slot < 0 || static_cast<std::size_t>(slot) >= self.slots.size()) {
             return JS_ThrowInternalError(ctx, "неизвестный плагин");
@@ -508,9 +541,9 @@ struct ScriptEngine::Impl {
         auto& self = *static_cast<Impl*>(opaque);
         if (handled) {
             self.forgetRejection(promise);
-        } else {
+        } else if (const auto [it, inserted] = self.rejections.try_emplace(JS_VALUE_GET_PTR(promise)); inserted) {
             // QuickJS зовёт так раз на обещание: отклоняется оно однажды.
-            self.rejections.push_back({JS_DupValue(ctx, promise), JS_DupValue(ctx, reason), self.currentSlot});
+            it->second = {JS_DupValue(ctx, promise), JS_DupValue(ctx, reason), self.currentSlot, ++self.rejectionCount};
         }
     }
 
@@ -1064,9 +1097,15 @@ struct ScriptEngine::Impl {
     // Object.prototype и вызывал геттер, который туда поставил загруженный раньше плагин, — вне лимита
     // времени (загрузка ещё не началась), а объект из геттера получал функции этого плагина с его
     // разрешениями. Все группы и функции — свои свойства api: их читает и initApiModule.
+    //
+    // У api и групп прототипа нет, у функций — свой (functionPrototype): всё, чего у них нет (then при
+    // возврате группы из async-функции, toJSON в JSON.stringify, toString и Symbol.toPrimitive при переводе в
+    // строку, bind и call у функции), QuickJS искал в Object.prototype и Function.prototype. Геттер, который
+    // туда поставил другой плагин, получал this — группу или функцию этого плагина, а её data[0] — место
+    // плагина: вызов шёл с его разрешениями.
     JSValue buildApi(int slotIndex) {
         const Slot& slot = slots[static_cast<std::size_t>(slotIndex)];
-        JSValue api = JS_NewObject(context);
+        JSValue api = JS_NewObjectProto(context, JS_NULL);
         JSValue slotValue = JS_NewInt32(context, slotIndex);
         std::map<std::string, JSValue, std::less<>> groups; // группа → её объект (своя ссылка)
         const std::span<const PluginApiEntry> table = pluginApi();
@@ -1086,6 +1125,7 @@ struct ScriptEngine::Impl {
             }
             const std::string name(entry.name);
             JSValue function = JS_NewCFunctionData(context, dispatch, entry.arity, static_cast<int>(i), 1, &slotValue);
+            JS_SetPrototype(context, function, functionPrototype);
             const std::size_t dot = name.find('.');
             if (dot == std::string::npos) {
                 setField(context, api, name.c_str(), function);
@@ -1094,7 +1134,7 @@ struct ScriptEngine::Impl {
             const std::string group = name.substr(0, dot);
             auto [it, inserted] = groups.try_emplace(group, JS_UNDEFINED);
             if (inserted) {
-                it->second = JS_NewObject(context);
+                it->second = JS_NewObjectProto(context, JS_NULL);
                 setField(context, api, group.c_str(), JS_DupValue(context, it->second));
             }
             setField(context, it->second, name.substr(dot + 1).c_str(), function);
@@ -1151,8 +1191,11 @@ struct ScriptEngine::Impl {
     }
 
     // Имя модуля. Модуль плагина импортирует только свой модуль API ("rccfrg" → "rccfrg@<id>") и файлы
-    // своей папки: "./util.js", "../lib/x.js" — от папки импортирующего модуля, путь без "." и ".." и не
-    // выше папки плагина. Остальное — "#denied:<имя>" (изоляция плагинов, 04-gameplay-scripting.md: иначе
+    // своей папки: "./util.js", "../lib/x.js" — от папки импортирующего модуля и не выше папки плагина.
+    // Имя файла — папка плагина, как она написана в имени главного модуля, и путь внутри неё без "." и
+    // "..": корень архива игры сравнивается с путём по тексту ("./игра.rccpak/", "C:\…\game.rccpak/" на
+    // Windows), и сведённое к "/" и без "." имя целиком с ним не совпало бы — файл «не найден».
+    // Остальное — "#denied:<имя>" (изоляция плагинов, 04-gameplay-scripting.md: иначе
     // плагин брал бы API с чужими разрешениями и хранилищем или модули чужой папки): "rccfrg@<id>",
     // абсолютные пути и пути не от "./" и "../", а также любой импорт из кода, который не модуль плагина, —
     // eval и new Function, код команды script. Чей такой код, не узнать: currentSlot — чей обработчик идёт,
@@ -1167,12 +1210,20 @@ struct ScriptEngine::Impl {
             result = std::string(kApiModulePrefix) + self.slotName(owner);
         } else if (owner >= 0 && (specifier.starts_with("./") || specifier.starts_with("../")) &&
                    validUtf8(specifier)) {
-            const std::string_view from = base;
+            const std::string& root = self.slots[static_cast<std::size_t>(owner)].root;
+            // Папка импортирующего модуля: у плагина — от его папки (имя начинается с неё: slotOfModule).
+            const std::string_view from = std::string_view(base).substr(root.size());
             const std::size_t slash = from.find_last_of('/');
-            std::string file = slash == std::string_view::npos ? std::string() : std::string(from.substr(0, slash + 1));
-            file = normalPath(file + name);
-            if (self.mayImport(owner, file)) {
-                if (self.slots[static_cast<std::size_t>(owner)].root.empty()) {
+            const std::string path =
+                std::string(slash == std::string_view::npos ? std::string_view() : from.substr(0, slash + 1)) + name;
+            std::string file;
+            if (root.empty()) {
+                file = normalPath(path);
+            } else if (const std::string inner = innerPath(path); !inner.empty()) {
+                file = root + inner;
+            }
+            if (!file.empty() && self.mayImport(owner, file)) {
+                if (root.empty()) {
                     self.looseModules.try_emplace(file, owner);
                 }
                 result = std::move(file);
@@ -1267,10 +1318,36 @@ struct ScriptEngine::Impl {
             return false;
         }
         JS_SetContextOpaque(context, this);
+        if (!prepareGlobals()) {
+            return false;
+        }
         // Место 0 — код команды "script" (автор игры): весь API. Не глобальный объект — его видели бы и
         // модули плагинов в обход своих разрешений; код script получает rccfrg параметром (runScript).
         addSlot("script", nullptr, "{}");
         return true;
+    }
+
+    // До кода плагинов. Error.prepareStackTrace и Error.stackTraceLimit — постоянные (undefined и 10): QuickJS
+    // зовёт первый и valueOf второго при создании каждой ошибки, а исключение из них — и прерывание по
+    // времени — забирает. Бесконечный цикл в них прерывался там, ошибка создавалась как обычно, и try/catch
+    // в цикле снаружи шёл вечно: лимит времени обходился. Присвоить их в модуле — TypeError.
+    // Прототип функций API — из Function.prototype, пока его не изменил ни один плагин.
+    bool prepareGlobals() {
+        JSValue global = JS_GetGlobalObject(context);
+        JSValue error = JS_GetPropertyStr(context, global, "Error");
+        bool ok = JS_DefinePropertyValueStr(context, error, "prepareStackTrace", JS_UNDEFINED, 0) >= 0 &&
+                  JS_DefinePropertyValueStr(context, error, "stackTraceLimit", JS_NewInt32(context, 10), 0) >= 0;
+        JS_FreeValue(context, error);
+        JS_FreeValue(context, global);
+        JSValue builtin = JS_GetFunctionProto(context);
+        functionPrototype = JS_NewObjectProto(context, JS_NULL);
+        for (const char* name : {"apply", "bind", "call", "toString"}) {
+            ok = ok &&
+                 JS_DefinePropertyValueStr(context, functionPrototype, name, JS_GetPropertyStr(context, builtin, name),
+                                           JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0;
+        }
+        JS_FreeValue(context, builtin);
+        return ok && JS_FreezeObject(context, functionPrototype) >= 0;
     }
 
     bool evalModule(int slot, const std::string& name, const std::string& source) {
@@ -1354,19 +1431,22 @@ bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& mo
     if (m_impl->context == nullptr) {
         return false;
     }
-    // Имя модуля — путь без "." и "..", как у файлов, которые он импортирует (normalizeModule). Папка
-    // плагина — этот путь без "main" манифеста ("…/plugins/<id>/" для "src/main.js"). Модуль без манифеста
-    // (из строки, тесты) — без ограничения папкой.
-    const std::string name = normalPath(moduleName);
+    // Имя модуля плагина — "<папка плагина>/<main манифеста без "." и "..">" (loadPlugins), папка — как её
+    // написал вызывающий: так же строит имена файлов normalizeModule, и корень архива игры совпадает с ними
+    // по тексту. Модуль без манифеста (из строки, тесты) — без ограничения папкой, имя — путь без "." и "..".
+    std::string name = moduleName;
     std::string root;
     if (manifest != nullptr) {
-        const std::string main = normalPath(manifest->main);
-        if (name.size() <= main.size() || !name.ends_with(main) || name[name.size() - main.size() - 1] != '/') {
+        const std::string main = innerPath(manifest->main);
+        if (main.empty() || name.size() <= main.size() || !name.ends_with(main) ||
+            name[name.size() - main.size() - 1] != '/') {
             RCCFRG_LOG_ERROR("plugin", "[%s] модуль %s — не \"main\" манифеста (%s) в папке плагина", pluginId.c_str(),
                              moduleName.c_str(), manifest->main.c_str());
             return false;
         }
         root = name.substr(0, name.size() - main.size());
+    } else {
+        name = normalPath(moduleName);
     }
     std::shared_ptr<const data::PluginDef> def =
         manifest != nullptr ? std::make_shared<const data::PluginDef>(*manifest) : nullptr;
@@ -1441,9 +1521,13 @@ void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vecto
             }
         }
         if (info.error.empty()) {
+            // "main" без "." и "..": "./main.js" в архиве игры ищется по тексту пути, "./" внутри — не найти.
             const std::string folder = paths.pluginDir(entry.id);
-            const std::string mainPath = folder + def->main;
-            if (!insideOnDisk(mainPath, folder)) {
+            const std::string main = innerPath(def->main);
+            const std::string mainPath = folder + main;
+            if (main.empty()) {
+                info.error = folder + def->main + ": \"main\" — не файл в папке плагина";
+            } else if (!insideOnDisk(mainPath, folder)) {
                 info.error = mainPath + ": на диске файл вне папки плагина (символьная ссылка)";
             } else if (const auto source = core::readFile(mainPath); !source) {
                 info.error = mainPath + ": не удалось прочитать файл";

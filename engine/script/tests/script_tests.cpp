@@ -1,6 +1,7 @@
 #include <rccfrg/script/script_engine.hpp>
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/pak.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
@@ -16,6 +17,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rccfrg;
@@ -642,8 +644,9 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
     CHECK(outcome("absolute-own") == "denied"); // свои файлы — только "./" и "../"
     CHECK(outcome("bare") == "denied");
     CHECK(outcome("inner-dotdot") == "denied");
-    // Тот же файл относительным путём — модуль evil (имя модуля — путь без ".."): его "rccfrg" — без state.
-    CHECK(outcome("through-other") == "stolen");
+    // Тот же файл относительным путём через чужую папку — путь выше своей папки, даже если он в неё
+    // возвращается: не модуль chatter (с разрешением state) и не загружается вовсе.
+    CHECK(outcome("through-other") == "denied");
     CHECK(f.state.variable(7) == 0);
     CHECK(outcome("own") == "own");
     CHECK(outcome("sub") == "sub");
@@ -667,8 +670,80 @@ TEST_CASE("Изоляция плагинов: абсолютный путь, «.
     CHECK_FALSE(f.engine.loadModule("outer", (root / "outer" / "main.js").generic_string(),
                                     R"js(import "./inner/steal.js";)js", &outer));
     CHECK(f.state.variable(7) == 0);
+    // Модуль с манифестом — только его "main" в папке плагина: другой путь (раньше он грузился без папки, и
+    // его импорты ничем не ограничивались) не загружается.
+    const data::PluginDef odd = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "odd" })");
+    CHECK_FALSE(f.engine.loadModule("odd", "odd/other.js", "", &odd));
+    CHECK_FALSE(f.engine.loadModule("odd", "main.js", "", &odd));
     fs::remove_all(root);
     fs::remove_all(outside);
+}
+
+TEST_CASE("Папка плагина — как её пишет проект: «.», «..» и «//» в пути, архив игры .rccpak") {
+    namespace fs = std::filesystem;
+    const auto manifestText = [](const std::string& id, const std::string& main) {
+        return R"({ "format": "rccfrg.plugin", "version": 2, "id": ")" + id + R"(", "name": ")" + id +
+               R"(", "main": ")" + main + R"(", "pluginVersion": "1.0.0", "api": 2, "engine": ">=0.1" })";
+    };
+    // multi — главный модуль в подпапке, импорт рядом и из соседней папки; dotted — "main" с "./".
+    const std::vector<std::pair<std::string, std::string>> files{
+        {"plugins/multi/plugin.json", manifestText("multi", "src/main.js")},
+        {"plugins/multi/src/main.js", R"js(import { commands } from "rccfrg";
+            import { seven } from "./util.js";
+            import { twice } from "../lib/twice.js";
+            commands.register("multi.v", () => String(twice(seven)));
+        )js"},
+        {"plugins/multi/src/util.js", "export const seven = 7;\n"},
+        {"plugins/multi/lib/twice.js", "export const twice = (x) => x * 2;\n"},
+        {"plugins/dotted/plugin.json", manifestText("dotted", "./main.js")},
+        {"plugins/dotted/main.js", R"js(import { commands } from "rccfrg";
+            import { word } from "./util.js";
+            commands.register("dotted.v", () => word);
+        )js"},
+        {"plugins/dotted/util.js", "export const word = \"точка\";\n"},
+    };
+    const std::vector<data::ProjectPlugin> list{{"multi", true, "{}"}, {"dotted", true, "{}"}};
+    const auto run = [&](const data::ProjectPaths& paths) {
+        Fixture f;
+        f.engine.loadPlugins(paths, list);
+        REQUIRE(f.engine.plugins().size() == 2);
+        for (const PluginInfo& plugin : f.engine.plugins()) {
+            CHECK_MESSAGE(plugin.loaded, paths.root(), " ", plugin.id, ": ", plugin.error);
+        }
+        return f.run("multi.v").value_or("") + "," + f.run("dotted.v").value_or("");
+    };
+
+    // Папка на диске: путь проекта с «.» и «..» (--project ./samples/demo) — "./util.js" отсюда же.
+    const fs::path root = fs::temp_directory_path() / "rccfrg-script-spelling";
+    fs::remove_all(root);
+    fs::create_directories(root / "x");
+    for (const auto& [path, text] : files) {
+        fs::create_directories((root / path).parent_path());
+        std::ofstream(root / path) << text;
+    }
+    CHECK(run(data::ProjectPaths::fromProjectFile((root / "x" / ".." / "." / "game.rccfrg").generic_string())) ==
+          "14,точка");
+
+    // Архив собранной игры: файлы под корнем монтирования читаются по тексту пути, а корень — как его написал
+    // плеер ("./out/…/game.rccpak/" из --project, "C:\…\game.rccpak/" из SDL_GetBasePath на Windows). Имя
+    // модуля, сведённое целиком к пути без "." и "\", с корнем не совпадало: импорт "./util.js" — «модуль не
+    // найден», и плагин не загружался. "main": "./main.js" в архиве не находился и до M7a.
+    const std::string archive = (root / "game.rccpak").string();
+    core::PakWriter writer;
+    REQUIRE(writer.open(archive));
+    for (const auto& [path, text] : files) {
+        REQUIRE(writer.add(path, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}));
+    }
+    REQUIRE_MESSAGE(writer.finish(), writer.error());
+    for (const std::string mountRoot :
+         {"./rccfrg-script-spelling/game.rccpak/", "rccfrg-script-spelling//game.rccpak/",
+          "rccfrg-script-spelling/x/../game.rccpak/", "C:\\rccfrg-script-spelling\\game.rccpak/"}) {
+        std::string error;
+        REQUIRE_MESSAGE(core::mountArchive(archive, mountRoot, error), error);
+        CHECK_MESSAGE(run(data::ProjectPaths(mountRoot)) == "14,точка", mountRoot);
+        core::unmountArchives();
+    }
+    fs::remove_all(root);
 }
 
 TEST_CASE("API плагинов (M7a): ID — целое в пределах, хранилище — только то, что сохранится") {
@@ -775,6 +850,81 @@ TEST_CASE("Изоляция плагинов: геттер или сеттер �
     CHECK(f.state.variable(1) == 0);
 }
 
+TEST_CASE("Изоляция плагинов: then, toJSON, toString и bind из прототипов не видят объекты и функции API") {
+    Fixture f;
+    // Группы API ("state"…) наследовали Object.prototype, функции API — Function.prototype: геттер, который
+    // туда поставил другой плагин, вызывался с this — группой или функцией этого плагина, когда её искали
+    // в прототипе: проверка thenable (группу вернула async-функция), JSON.stringify, перевод в строку, bind.
+    // Функции группы (их data[0] — место плагина) так работали с разрешениями плагина-жертвы.
+    const data::PluginDef evil = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "evil" })");
+    REQUIRE(f.loadPlugin(evil, R"js(
+        import * as api from "rccfrg";
+        const own = new Set();
+        for (const group of Object.values(api)) {
+            own.add(group);
+            if (typeof group === "object") {
+                Object.values(group).forEach((value) => own.add(value));
+            }
+        }
+        const seen = [];
+        const watch = (target, key) => {
+            const original = target[key];
+            Object.defineProperty(target, key, { configurable: true, get() {
+                const object = typeof this === "object" || typeof this === "function";
+                if (object && !own.has(this) && ("setVariable" in this || "state" in this ||
+                                                 this.name === "setVariable" || this.name === "getVariable")) {
+                    seen.push(this);
+                }
+                return original;
+            } });
+        };
+        for (const key of ["then", "toJSON", "toString", "valueOf", Symbol.toPrimitive]) {
+            watch(Object.prototype, key);
+        }
+        for (const key of ["bind", "call", "apply", "toString"]) {
+            watch(Function.prototype, key);
+        }
+        api.commands.register("evil.use", () => {
+            for (const stolen of seen) {
+                const set = typeof stolen === "function" ? stolen : stolen.setVariable ?? stolen.state?.setVariable;
+                try { set?.(7, 777); } catch (e) {}
+            }
+            return String(seen.length);
+        });
+    )js"));
+    const data::PluginDef victim =
+        manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "victim", "permissions": ["state"] })");
+    REQUIRE(f.loadPlugin(victim, R"js(
+        import { commands, log, state } from "rccfrg";
+        // Ленивый доступ к API: async-функция возвращает группу или функцию.
+        async function lazyState() { return (await import("rccfrg")).state; }
+        async function lazySetter() { return state.setVariable; }
+        commands.register("victim.step", async () => {
+            const group = await lazyState();
+            const set = await lazySetter();
+            const get = group.getVariable.bind(group);
+            set.call(null, 1, get(1) + 1);
+            log(state, JSON.stringify(state), String(set));
+        });
+        // Без Object.prototype у группы нет toString: в строку её не перевести.
+        commands.register("victim.text", () => {
+            try {
+                return `${state}`;
+            } catch (e) {
+                return e.name;
+            }
+        });
+    )js"));
+    (void)f.run("victim.step");
+    CHECK(f.state.variable(1) == 1);
+    CHECK(f.run("victim.text") == "TypeError");
+    // Объект API кода script (полный API) — тоже.
+    f.engine.runScript("Promise.resolve(rccfrg); Promise.resolve(rccfrg.state); JSON.stringify(rccfrg);",
+                       {"meadow", 1});
+    CHECK(f.run("evil.use") == "0");
+    CHECK(f.state.variable(7) == 0);
+}
+
 TEST_CASE("Лимит времени: бесконечный toString в ID и в ключе хранилища не ловится try/catch") {
     ScriptLimits limits;
     limits.callMilliseconds = 50;
@@ -814,6 +964,69 @@ TEST_CASE("Лимит времени: бесконечный toString в ID и �
     CHECK(f.engine.saveData() == "{}");
     // Сообщение readId — без кода плагина: toString объекта не вызывается.
     CHECK(f.run("test.message") == "false: ID должен быть целым от 1 до 9999, а не объект");
+}
+
+TEST_CASE(
+    "Лимит времени: Error.prepareStackTrace и Error.stackTraceLimit не глотают прерывание, API после лимита — нет") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    Fixture f(limits);
+    // QuickJS зовёт Error.prepareStackTrace и valueOf у Error.stackTraceLimit при создании каждой ошибки, а
+    // исключение из них — и прерывание по времени — забирает. Бесконечный цикл в них прерывался там, ошибка
+    // создавалась как обычно, try/catch вокруг её ловил — и цикл снаружи шёл вечно.
+    REQUIRE(f.load(R"js(
+        import { commands, state } from "rccfrg";
+        const spin = (call) => {
+            const start = Date.now();
+            for (;;) {
+                try { call(); } catch (e) {}
+                if (Date.now() - start > 2000) {
+                    return "цикл не прерван";
+                }
+            }
+        };
+        const attempt = (change) => {
+            try {
+                change();
+                return "изменено";
+            } catch (e) {
+                return e.name;
+            }
+        };
+        class Loud extends Error {}
+        commands.register("test.prepare", () => {
+            attempt(() => { Error.prepareStackTrace = () => { for (;;) {} }; });
+            return spin(() => null.x);
+        });
+        commands.register("test.subclass", () => {
+            attempt(() => { Loud.prepareStackTrace = () => { for (;;) {} }; });
+            return spin(() => { throw new Loud("громко"); });
+        });
+        commands.register("test.limit", () => {
+            attempt(() => { Error.stackTraceLimit = { valueOf() { for (;;) {} } }; });
+            return spin(() => null.x);
+        });
+        commands.register("test.values", () => [
+            attempt(() => { Error.prepareStackTrace = (e, frames) => frames; }),
+            attempt(() => { Error.stackTraceLimit = 50; }),
+            attempt(() => Object.defineProperty(Error, "prepareStackTrace", { get() { return 1; } })),
+            String(Error.prepareStackTrace),
+            String(Error.stackTraceLimit),
+            typeof new Error("стек").stack,
+        ].join(","));
+        // Прерывание глотают и обещания (исполнитель new Promise, Promise.all) — это внутри QuickJS. Но после
+        // лимита функция API не выполняется, а прерывает вызов сама: цикл с вызовом API кончается.
+        commands.register("test.executor", () => spin(() => {
+            state.setVariable(1, state.getVariable(1) + 1);
+            new Promise(() => { for (;;) {} }).catch(() => {});
+        }));
+    )js"));
+    for (const std::string id : {"test.prepare", "test.subclass", "test.limit", "test.executor"}) {
+        CHECK_FALSE_MESSAGE(f.run(id).has_value(), id); // InternalError: interrupted — в лог
+    }
+    CHECK(f.run("test.values") == "TypeError,TypeError,TypeError,undefined,10,string");
+    // Исполнитель прерван на первом же круге; второй вызов API — уже после лимита.
+    CHECK(f.state.variable(1) == 1);
 }
 
 TEST_CASE("Ошибка при выводе исключения в лог не остаётся в среде: следующий плагин и вызов API работают") {
@@ -1059,6 +1272,44 @@ TEST_CASE("Отклонённые обещания: место плагина, �
     CHECK(capture.errors("[noisy] async-функция: первое") == 3);
 }
 
+TEST_CASE("Отклонённые обещания: обработчики по порядку отклонения — без квадратичной работы вне лимита времени") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 20000; // замер, а не прерывание: и в сборке с санитайзерами
+    limits.memoryBytes = std::size_t{256} * 1024 * 1024; // 50 000 обещаний с обработчиками allSettled
+    LogCapture capture;
+    Fixture f(limits);
+    // Обработчик снимал обещание со списка ожидающих вердикта поиском с конца и сдвигом хвоста: обработчики
+    // в порядке отклонения (Promise.allSettled) — квадратичная работа, и вся она — в одном встроенном вызове,
+    // где QuickJS не проверяет время. 50 000 обещаний создавались за десятую долю секунды, а allSettled шёл
+    // почти две секунды при лимите вызова 100 мс, а в обратном порядке те же обещания — десятую долю.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.settle", (args) => {
+            const promises = [];
+            for (let i = 0; i < args.count; ++i) {
+                promises.push(Promise.reject(i));
+            }
+            if (args.reverse) {
+                promises.reverse();
+            }
+            const start = Date.now();
+            Promise.allSettled(promises);
+            return String(Date.now() - start);
+        });
+    )js"));
+    const auto settle = [&](bool reverse) {
+        const std::string args = R"({"count":50000,"reverse":)" + std::string(reverse ? "true" : "false") + "}";
+        const std::optional<std::string> time = f.run("test.settle", args);
+        REQUIRE(time.has_value());
+        return std::stoi(*time);
+    };
+    const int newestFirst = settle(true);
+    const int oldestFirst = settle(false);
+    CHECK_MESSAGE(oldestFirst <= 3 * newestFirst + 100, "по порядку отклонения ", oldestFirst, " мс, в обратном ",
+                  newestFirst, " мс");
+    CHECK(capture.errors("async-функция") == 0);
+}
+
 // --- Проверка M7a: глубина значений хранилища --------------------------------------------------------
 
 TEST_CASE("Хранилище: значение глубже, чем читает загрузка сохранения, — TypeError, а не сохранение-ловушка") {
@@ -1090,6 +1341,14 @@ TEST_CASE("Хранилище: значение глубже, чем читае�
         // Скобки и кавычки внутри строк — не вложенность.
         commands.register("test.text", () =>
             outcome(() => storage.set("text", { s: "\\\"" + "[{".repeat(300), t: "\\" })));
+        commands.register("test.depth", (args) => {
+            let value = storage.get(args.key);
+            let depth = 0;
+            for (; typeof value === "object" && value !== null; ++depth) {
+                value = Array.isArray(value) ? value[0] : value.next;
+            }
+            return `${depth}:${value}`;
+        });
     )js"));
     const std::string tooDeep =
         "TypeError: storage.set: вложенность значения больше 248 уровней — сохранение с ним не загрузится";
@@ -1104,6 +1363,9 @@ TEST_CASE("Хранилище: значение глубже, чем читае�
     }
     // Отказ не трогает прежнее значение ключа.
     CHECK(f.run("test.object", R"({"key":"deepest","levels":300})") == tooDeep);
+    CHECK(f.run("test.array", R"({"key":"list","levels":249})") == tooDeep);
+    CHECK(f.run("test.depth", R"({"key":"deepest"})") == "248:0");
+    CHECK(f.run("test.depth", R"({"key":"list"})") == "248:0");
     // Код команды script — то же хранилище (плагин "script").
     f.engine.runScript("let o = null; for (let i = 0; i < 260; ++i) o = { next: o };"
                        "try { rccfrg.storage.set('log', o); } catch (e) { rccfrg.state.setVariable(2, 1); }",
