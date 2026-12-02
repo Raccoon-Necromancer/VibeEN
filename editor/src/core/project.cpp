@@ -233,6 +233,11 @@ bool EditorProject::exists(std::string_view path) {
     return document(path) != nullptr || broken(path);
 }
 
+bool EditorProject::unsaved(std::string_view path) const {
+    const auto it = m_files.find(path);
+    return it != m_files.end() && it->second.dirty && (it->second.document || it->second.bytes);
+}
+
 bool EditorProject::createDocument(std::string_view path, JsonDocument document, std::string& error) {
     if (broken(path)) {
         error = std::string(path) + " не разбирается — исправьте его (панель «Проверка» → файл)";

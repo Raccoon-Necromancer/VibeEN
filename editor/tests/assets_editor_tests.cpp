@@ -672,3 +672,43 @@ TEST_CASE("Ресурсы (M7a): переименование на имя фай
     REQUIRE(project->save(error));
     CHECK_FALSE(std::filesystem::exists(dir / target));
 }
+
+TEST_CASE("Ресурсы (M7a): переименование на имя с несохранённым содержимым в памяти — «такой файл уже есть»") {
+    const auto dir = copyDemo("rccfrg-assets-unsaved-target-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string source = "assets/system/source.json";
+    const std::string target = "assets/system/target.json";
+    const std::string sourceText = R"({ "format": "source" })";
+    writeText(dir / source, sourceText);
+    std::string error;
+    // Несохранённый документ цели (как от «Создать метаданные»): на диске файла нет.
+    REQUIRE(project->createDocument(target, JsonDocument::parse(R"({ "format": "created" })"), error));
+    REQUIRE_FALSE(std::filesystem::exists(dir / target));
+
+    // Раньше занятость цели проверялась только на диске: переименование удавалось и затирало созданный документ.
+    RenameResult result = renameAsset(*project, history, source, target, "Переименовать");
+    CHECK_FALSE(result.ok);
+    CHECK(result.error == target + ": такой файл уже есть");
+    CHECK(stringAt(*project, target, "/format") == "created");
+    CHECK(readText(dir / source) == sourceText);
+    CHECK_FALSE(std::filesystem::exists(dir / target));
+    CHECK_FALSE(history.canUndo());
+
+    // Несохранённые байты с ошибкой JSON (их вернула отмена) — тоже.
+    const std::string brokenText = "{ \"format\": ";
+    project->restoreBytes(target, brokenText);
+    result = renameAsset(*project, history, source, target, "Переименовать");
+    CHECK_FALSE(result.ok);
+    CHECK(result.error == target + ": такой файл уже есть");
+    CHECK(project->brokenBytes(target) == brokenText);
+    CHECK(readText(dir / source) == sourceText);
+    CHECK_FALSE(history.canUndo());
+
+    // Удаление в памяти файла, которого нет на диске, места не занимает.
+    project->setDocument(target, std::nullopt);
+    result = renameAsset(*project, history, source, target, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(readText(dir / target).find("\"source\"") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(dir / source));
+}
