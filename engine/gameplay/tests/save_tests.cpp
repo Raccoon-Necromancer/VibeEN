@@ -1,4 +1,5 @@
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/data/save_file.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 
 #include <doctest/doctest.h>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <ostream>
 #include <string>
+#include <vector>
 
 using namespace rccfrg;
 using namespace rccfrg::gameplay;
@@ -56,6 +58,17 @@ GameSnapshot sampleSnapshot() {
     snapshot.music = "assets/audio/music/house.ogg";
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
+}
+
+// Значение хранилища плагина chatter («log») из levels вложенных объектов {"next": …}.
+std::string deepPluginData(int levels) {
+    std::string value;
+    for (int i = 0; i < levels; ++i) {
+        value += R"({"next":)";
+    }
+    value += "null";
+    value.append(static_cast<std::size_t>(levels), '}');
+    return R"({"chatter":{"log":)" + value + "}}";
 }
 
 std::filesystem::path freshDir(const char* name) {
@@ -155,5 +168,39 @@ TEST_CASE("Слоты: запись, резервная копия при пор
 
     REQUIRE(store.write(SaveStore::kAutosave, makeSaveHeader(first, "Поляна", 3), first));
     CHECK(store.latest() == SaveStore::kAutosave);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Данные плагинов глубже предела: сохранение не пишется, прежний слот цел (M7a)") {
+    // Значение лежит в теле на уровне 4 (тело → plugins → chatter → значение). Загрузка отвергает тело
+    // глубже data::kMaxSaveDepth, а запись его пропускала: слот перезаписывался сохранением, которое уже
+    // не загрузить, а за ним и автосохранение.
+    const int fits = static_cast<int>(data::kMaxSaveDepth) - 3;
+    GameSnapshot deepest = sampleSnapshot();
+    deepest.pluginData = deepPluginData(fits);
+    const std::vector<std::uint8_t> file = encodeSave(makeSaveHeader(deepest, "Дом", 1), deepest);
+    REQUIRE_FALSE(file.empty());
+    const auto loaded = decodeSave(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.pluginData == deepest.pluginData);
+
+    GameSnapshot tooDeep = sampleSnapshot();
+    tooDeep.pluginData = deepPluginData(fits + 1);
+    CHECK(encodeSave(makeSaveHeader(tooDeep, "Дом", 2), tooDeep).empty());
+
+    const std::filesystem::path dir = freshDir("rccfrg_save_depth_tests");
+    SaveStore store(dir.string(), 8);
+    GameSnapshot good = sampleSnapshot();
+    good.state.setGold(10);
+    REQUIRE(store.write(1, makeSaveHeader(good, "Поляна", 1), good));
+    const auto before = core::readFile(store.path(1));
+    REQUIRE(before.has_value());
+    CHECK_FALSE(store.write(1, makeSaveHeader(tooDeep, "Дом", 2), tooDeep));
+    CHECK_FALSE(store.write(SaveStore::kAutosave, makeSaveHeader(tooDeep, "Дом", 2), tooDeep));
+    CHECK(core::readFile(store.path(1)) == before); // основной файл не тронут
+    const auto slot = store.read(1);
+    REQUIRE_MESSAGE(slot.ok(), slot.error);
+    CHECK(slot.value->snapshot.state.gold() == 10);
+    CHECK_FALSE(store.exists(SaveStore::kAutosave));
     std::filesystem::remove_all(dir);
 }

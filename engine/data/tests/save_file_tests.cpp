@@ -23,6 +23,19 @@ bool contains(const std::string& text, std::string_view part) {
     return text.find(part) != std::string::npos;
 }
 
+// depth уровней open … close, в самой глубине — inner.
+std::string nested(std::string_view open, std::string_view close, int depth, std::string_view inner = {}) {
+    std::string text;
+    for (int i = 0; i < depth; ++i) {
+        text += open;
+    }
+    text += inner;
+    for (int i = 0; i < depth; ++i) {
+        text += close;
+    }
+    return text;
+}
+
 } // namespace
 
 TEST_CASE("Файл сохранения: круг «записать → прочитать»") {
@@ -69,6 +82,21 @@ TEST_CASE("Файл сохранения: повреждения — понят�
     std::vector<std::uint8_t> future = file;
     future[8] = 99;
     CHECK(contains(decodeSaveFile(future, "s.sav").error, "более новой версией"));
+}
+
+TEST_CASE("Файл сохранения: глубже kMaxSaveDepth не пишется — такой файл не загрузился бы (M7a)") {
+    // Загрузка отвергает тело глубже предела, а запись его пропускала: сохранение с глубоким значением
+    // хранилища плагина ложилось поверх хорошего слота, и загрузить слот было уже нельзя.
+    const int limit = static_cast<int>(kMaxSaveDepth);
+    const std::vector<std::uint8_t> deepest = encodeSaveFile("{}", nested("[", "]", limit));
+    REQUIRE_FALSE(deepest.empty());
+    const auto loaded = decodeSaveFile(deepest, "s.sav");
+    CHECK_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(encodeSaveFile("{}", nested("[", "]", limit + 1)).empty());
+    CHECK(encodeSaveFile("{}", nested(R"({"next":)", "}", limit + 1, "null")).empty());
+    CHECK(encodeSaveFile(nested("[", "]", limit + 1), "{}").empty());
+    // Тысячи уровней — отказ ещё до to_cbor: он рекурсивный и переполнил бы стек.
+    CHECK(encodeSaveFile("{}", nested("[", "]", 5000)).empty());
 }
 
 TEST_CASE("CRC-32 — как в zip") {

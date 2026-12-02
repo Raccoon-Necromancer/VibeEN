@@ -10,6 +10,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <zstd.h>
+
+#include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,6 +40,38 @@ std::string nested(std::string_view open, std::string_view close, int depth) {
         text += close;
     }
     return text;
+}
+
+// CBOR: depth вложенных массивов [[…[]…]] — 0x81 (массив из одного элемента) и в глубине 0x80 (пустой).
+std::vector<std::uint8_t> nestedArrays(std::size_t depth) {
+    std::vector<std::uint8_t> cbor(depth - 1, 0x81);
+    cbor.push_back(0x80);
+    return cbor;
+}
+
+const std::vector<std::uint8_t> kEmptyMap = {0xA0}; // CBOR: {}
+
+// Контейнер сохранения (save_file.hpp) из готовых заголовка и тела в CBOR — в обход encodeSaveFile.
+std::vector<std::uint8_t> saveContainer(const std::vector<std::uint8_t>& header,
+                                        const std::vector<std::uint8_t>& body) {
+    std::vector<std::uint8_t> packed(ZSTD_compressBound(body.size()));
+    const std::size_t packedSize = ZSTD_compress(packed.data(), packed.size(), body.data(), body.size(), 1);
+    REQUIRE(ZSTD_isError(packedSize) == 0);
+    packed.resize(packedSize);
+    std::vector<std::uint8_t> out = {'R', 'C', 'C', 'F', 'S', 'A', 'V', 'E'};
+    const auto put = [&](std::size_t value) {
+        for (int i = 0; i < 4; ++i) {
+            out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFu));
+        }
+    };
+    put(kSaveContainerVersion);
+    put(header.size());
+    out.insert(out.end(), header.begin(), header.end());
+    put(body.size());
+    put(packed.size());
+    out.insert(out.end(), packed.begin(), packed.end());
+    put(crc32(out));
+    return out;
 }
 
 } // namespace
@@ -66,13 +102,15 @@ TEST_CASE("Слишком глубокая вложенность JSON и CBOR �
     CHECK(parseJsonDocument(bytes(nested("[", "]", 100)), error));
 
     // Сохранение с телом из вложенных массивов: CBOR проверяется до from_cbor (он тоже рекурсивный).
-    // Глубина — чуть больше предела (256): to_cbor при записи тоже рекурсивный, а стек отладочной
-    // сборки MSVC (1 МБ) 5000 уровней не вмещает.
-    const std::vector<std::uint8_t> file = encodeSaveFile(R"({"version": 2})", nested("[", "]", 300));
-    REQUIRE_FALSE(file.empty());
-    const auto save = decodeSaveFile(file, "slot01.rccsave");
+    // encodeSaveFile глубже kMaxSaveDepth не пишет — файл собран вручную.
+    const auto save = decodeSaveFile(saveContainer(kEmptyMap, nestedArrays(5000)), "slot01.rccsave");
     REQUIRE_FALSE(save.ok());
     CHECK(contains(save.error, "тело повреждено"));
+    const auto header = decodeSaveFile(saveContainer(nestedArrays(5000), kEmptyMap), "slot01.rccsave", false);
+    REQUIRE_FALSE(header.ok());
+    CHECK(contains(header.error, "заголовок повреждён"));
+    CHECK_FALSE(decodeSaveFile(saveContainer(kEmptyMap, nestedArrays(kMaxSaveDepth + 1)), "slot01.rccsave").ok());
+    CHECK(decodeSaveFile(saveContainer(kEmptyMap, nestedArrays(kMaxSaveDepth)), "slot01.rccsave").ok());
     CHECK(decodeSaveFile(encodeSaveFile(R"({"version": 2})", nested("[", "]", 100)), "slot01.rccsave").ok());
 }
 

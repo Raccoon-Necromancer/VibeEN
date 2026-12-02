@@ -2,6 +2,7 @@
 
 #include <rccfrg/data/load_result.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -22,12 +23,18 @@ namespace rccfrg::data {
 // Повреждённый файл (подпись, контрольная сумма, обрезан, не распаковывается) — понятная ошибка.
 inline constexpr std::uint32_t kSaveContainerVersion = 1;
 
+// Предел вложенности заголовка и тела (уровни массивов и объектов, корень — первый). Глубже файл не
+// читается (разбор CBOR рекурсивный) — поэтому глубже и не пишется: иначе сохранение легло бы поверх
+// хорошего слота, а загрузить его было бы нельзя.
+inline constexpr std::size_t kMaxSaveDepth = 256;
+
 struct SaveData {
     std::string header; // JSON
     std::string body; // JSON; пусто, если тело не читали
 };
 
-// Пустой результат — JSON на входе не разбирается или сжатие не удалось (в лог).
+// Пустой результат — JSON на входе не разбирается, вложен глубже kMaxSaveDepth, тело больше предела
+// или сжатие не удалось (в лог): файла, который decodeSaveFile не прочтёт, запись не выдаёт.
 [[nodiscard]] std::vector<std::uint8_t> encodeSaveFile(std::string_view headerJson, std::string_view bodyJson);
 
 // withBody == false — только заголовок (для списка слотов), тело не распаковывается; контрольная

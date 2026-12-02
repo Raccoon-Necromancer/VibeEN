@@ -73,8 +73,17 @@ std::vector<std::uint8_t> encodeSaveFile(std::string_view headerJson, std::strin
     std::vector<std::uint8_t> header;
     std::vector<std::uint8_t> body;
     try {
-        header = Json::to_cbor(Json::parse(headerJson));
-        body = Json::to_cbor(Json::parse(bodyJson));
+        const Json headerDocument = Json::parse(headerJson);
+        const Json bodyDocument = Json::parse(bodyJson);
+        // Глубже предела decodeSaveFile файл не прочтёт: такое сохранение легло бы поверх хорошего слота.
+        // Проверка — до to_cbor: он рекурсивный.
+        if (detail::deeperThan(headerDocument, kMaxSaveDepth) || detail::deeperThan(bodyDocument, kMaxSaveDepth)) {
+            RCCFRG_LOG_ERROR("save", "Сохранение: вложенность больше %zu уровней — такое не загрузить, не записано",
+                             kMaxSaveDepth);
+            return {};
+        }
+        header = Json::to_cbor(headerDocument);
+        body = Json::to_cbor(bodyDocument);
     } catch (const Json::exception& error) {
         RCCFRG_LOG_ERROR("save", "Сохранение: неверный JSON: %s", error.what());
         return {};
@@ -143,7 +152,7 @@ LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::st
     }
 
     SaveData data;
-    if (detail::cborDeeperThan(header, detail::kMaxJsonDepth)) {
+    if (detail::cborDeeperThan(header, kMaxSaveDepth)) {
         return fail("заголовок повреждён");
     }
     try {
@@ -162,7 +171,7 @@ LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::st
     if (ZSTD_isError(unpacked) != 0 || unpacked != bodySize) {
         return fail("тело не распаковывается (zstd)");
     }
-    if (detail::cborDeeperThan(body, detail::kMaxJsonDepth)) {
+    if (detail::cborDeeperThan(body, kMaxSaveDepth)) {
         return fail("тело повреждено (CBOR)");
     }
     try {

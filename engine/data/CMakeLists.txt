@@ -33,4 +33,6 @@ rccfrg_add_module(data
 # Тест «загрузить → записать → те же байты» проходит по всем файлам демо-проекта.
 if(TARGET rccfrg_data_tests)
     target_compile_definitions(rccfrg_data_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+    # Сохранения, которые encodeSaveFile не пишет (слишком глубокие), тест собирает сам.
+    target_link_libraries(rccfrg_data_tests PRIVATE rccfrg::zstd)
 endif()

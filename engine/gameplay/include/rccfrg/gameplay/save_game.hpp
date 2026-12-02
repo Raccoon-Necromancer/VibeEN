@@ -57,7 +57,9 @@ inline constexpr int kSnapshotVersion = 2;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);
 
-// Файл сохранения целиком (контейнер data/save_file.hpp). Пустой — ошибка (в логе).
+// Файл сохранения целиком (контейнер data/save_file.hpp). Пустой — ошибка (в логе), в том числе тело
+// глубже data::kMaxSaveDepth (глубокое значение хранилища плагина): такого файла не загрузить, и
+// SaveStore::write пустой файл не пишет — прежнее сохранение в слоте остаётся.
 [[nodiscard]] std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapshot& snapshot);
 
 struct LoadedSave {
