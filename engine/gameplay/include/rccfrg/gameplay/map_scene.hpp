@@ -172,6 +172,9 @@ private:
         // после memorizeMoveRoute / restoreMoveRoute в RPG Maker, и доигрывает остаток своего ожидания.
         std::optional<RouteRunner> suspendedRoute;
         bool pageRouteDone = false; // маршрут страницы без повтора пройден — заново не начинается
+        // «Сквозь» последним задал шаг "through" маршрута страницы, а не маршрута из команды: в снимке оно — часть
+        // состояния маршрута (SavedEvent::routeThrough).
+        bool pageRouteThrough = false;
         int stepTicks = kWalkStepTicks;
         int idle = 0; // шагов до следующего самостоятельного движения
     };
@@ -243,9 +246,9 @@ private:
     void updateMovement(bool eventBusy);
     // Один шаг маршрута; true — маршрут закончился.
     bool runRoute(scene::Entity entity, RouteRunner& runner);
-    // Загрузка: маршрут страницы события продолжается с сохранённого шага с той же скоростью, пройденный без
-    // повтора остаётся пройденным — если у активной страницы тот же маршрут (SavedEvent::routeHash); «сквозь» —
-    // как при сохранении, если номер активной страницы тот же.
+    // Загрузка: маршрут страницы события продолжается с сохранённого шага с той же скоростью и «сквозь», пройденный
+    // без повтора остаётся пройденным — если у активной страницы тот же маршрут (SavedEvent::routeHash); «сквозь» из
+    // маршрута команды — как при сохранении, если номер активной страницы тот же.
     void restorePageState(std::size_t index, const SavedEvent& saved);
     // Самостоятельное движение жителя по типу движения страницы.
     void selfMove(std::size_t index);

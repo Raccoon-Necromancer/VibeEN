@@ -319,6 +319,9 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
         if (event.routeHash) {
             saved["routeHash"] = *event.routeHash;
         }
+        if (event.routeThrough) {
+            saved["routeThrough"] = *event.routeThrough;
+        }
         events.push_back(std::move(saved));
     }
     Json plugins;
@@ -402,6 +405,9 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
                     broken("поле «events.routeHash» — больше 4294967295");
                 }
                 saved.routeHash = static_cast<std::uint32_t>(value);
+            }
+            if (const auto through = event.find("routeThrough"); through != event.end()) {
+                saved.routeThrough = boolOf(*through, "events.routeThrough");
             }
         }
         snapshot.music = stringOf(need(body, "music"), "music");

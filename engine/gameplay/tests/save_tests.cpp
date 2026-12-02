@@ -60,7 +60,8 @@ GameSnapshot sampleSnapshot() {
     snapshot.y = 7;
     snapshot.direction = Direction::Up;
     snapshot.events = {{1, 4, 3, Direction::Left, true, 0, 0, 0},
-                       {2, 8, 6, Direction::Down, false, 3, 25, 1, 64, true, 0xF00DCAFEU}};
+                       {2, 8, 6, Direction::Down, false, 3, 25, 1, 64, true, 0xF00DCAFEU},
+                       {3, 2, 2, Direction::Right, false, 1, 0, 0, std::nullopt, std::nullopt, 7, false}};
     snapshot.music = "assets/audio/music/house.ogg";
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
@@ -160,8 +161,8 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     CHECK(onlyHeader.value->levels == std::vector<int>{1, 3});
 }
 
-TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «routeWait», «page», «routeStepTicks», «through» и "
-          "«routeHash» у событий загружается: маршрут страницы идёт сначала (M7a)") {
+TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «routeWait», «page», «routeStepTicks», «through», "
+          "«routeHash» и «routeThrough» у событий загружается: маршрут страницы идёт сначала (M7a)") {
     using Json = nlohmann::json;
     const GameSnapshot snapshot = sampleSnapshot();
     const auto file = encodeSave(makeSaveHeader(snapshot, "Дом", 1), snapshot);
@@ -178,14 +179,19 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
     CHECK(body["events"][1]["routeWait"] == 25);
     CHECK(body["events"][0]["page"] == 0);
     CHECK(body["events"][1]["page"] == 1);
-    // Скорость и «сквозь» — только если они не как у страницы.
+    // Скорость и «сквозь» — только если они не как у страницы; «сквозь» из маршрута команды и страницы — разные поля.
     CHECK_FALSE(body["events"][0].contains("routeStepTicks"));
     CHECK_FALSE(body["events"][0].contains("through"));
+    CHECK_FALSE(body["events"][0].contains("routeThrough"));
     CHECK(body["events"][1]["routeStepTicks"] == 64);
     CHECK(body["events"][1]["through"] == true);
+    CHECK_FALSE(body["events"][1].contains("routeThrough"));
+    CHECK_FALSE(body["events"][2].contains("through"));
+    CHECK(body["events"][2]["routeThrough"] == false);
     // Отпечаток маршрута — только у страницы с маршрутом.
     CHECK_FALSE(body["events"][0].contains("routeHash"));
     CHECK(body["events"][1]["routeHash"] == 0xF00DCAFEU);
+    CHECK(body["events"][2]["routeHash"] == 7);
 
     header["version"] = 2;
     body["version"] = 2;
@@ -197,15 +203,17 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
         event.erase("routeStepTicks");
         event.erase("through");
         event.erase("routeHash");
+        event.erase("routeThrough");
     }
     const auto old = decodeSave(data::encodeSaveFile(header.dump(), body.dump()), "slot01.rccsave");
     REQUIRE_MESSAGE(old.ok(), old.error);
     const std::vector<SavedEvent> expected = {{1, 4, 3, Direction::Left, false, 0, 0},
-                                              {2, 8, 6, Direction::Down, false, 0, 0}};
+                                              {2, 8, 6, Direction::Down, false, 0, 0},
+                                              {3, 2, 2, Direction::Right, false, 0, 0}};
     CHECK(old.value->snapshot.events == expected);
 
-    // Не true и не false, отрицательные шаг и ожидание, страница меньше -1, скорость не больше нуля, отпечаток
-    // отрицательный, дробный или больше 32 бит — снимок повреждён.
+    // Не true и не false (отметка и оба «сквозь»), отрицательные шаг и ожидание, страница меньше -1, скорость не больше
+    // нуля, отпечаток отрицательный, дробный или больше 32 бит — снимок повреждён.
     header["version"] = kSnapshotVersion;
     body["version"] = kSnapshotVersion;
     Json wrongDone = body;
@@ -224,8 +232,8 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
     CHECK_FALSE(brokenWait.ok());
     CHECK(brokenWait.error.find("events.routeWait") != std::string::npos);
     const std::pair<const char*, Json> kBroken[] = {
-        {"through", 1},    {"page", -2},       {"routeStepTicks", 0},     {"routeStepTicks", -64},
-        {"routeHash", -1}, {"routeHash", 1.5}, {"routeHash", 1ULL << 32U}};
+        {"through", 1},    {"page", -2},       {"routeStepTicks", 0},      {"routeStepTicks", -64},
+        {"routeHash", -1}, {"routeHash", 1.5}, {"routeHash", 1ULL << 32U}, {"routeThrough", 0}};
     for (const auto& [field, value] : kBroken) {
         CAPTURE(field);
         Json wrong = body;

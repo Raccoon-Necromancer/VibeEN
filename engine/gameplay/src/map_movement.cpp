@@ -111,6 +111,12 @@ bool MapScene::runRoute(scene::Entity entity, RouteRunner& runner) {
             break;
         case data::RouteStepKind::Through:
             m_world->setThrough(entity, step.value != 0);
+            // Чей шаг: «сквозь» маршрута страницы после загрузки — только с тем же маршрутом, из команды — остаётся.
+            for (EventSlot& slot : m_events) {
+                if (slot.entity == entity) {
+                    slot.pageRouteThrough = !runner.forced;
+                }
+            }
             break;
         }
         ++runner.index;
@@ -124,7 +130,7 @@ void MapScene::restorePageState(std::size_t index, const SavedEvent& saved) {
     if (page == nullptr) {
         return;
     }
-    // «Сквозь» из снимка — только странице с тем же номером.
+    // «Сквозь» из маршрута команды держится до смены страницы — после загрузки тоже, если номер страницы тот же.
     if (saved.through && saved.page == slot.page) {
         m_world->setThrough(slot.entity, *saved.through);
     }
@@ -134,6 +140,11 @@ void MapScene::restorePageState(std::size_t index, const SavedEvent& saved) {
     if (page->movement.type != data::MovementType::Route || !saved.routeHash ||
         *saved.routeHash != routeFingerprint(page->movement.route)) {
         return;
+    }
+    // «Сквозь» из шага "through" этого маршрута — и у пройденного маршрута: держится до смены страницы.
+    if (saved.routeThrough) {
+        m_world->setThrough(slot.entity, *saved.routeThrough);
+        slot.pageRouteThrough = true;
     }
     // Маршрут тот же, что при сохранении; проверки ниже — от испорченного или собранного вручную файла.
     const data::MoveRoute& route = page->movement.route;

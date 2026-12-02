@@ -157,6 +157,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     // Параллельная страница идёт своим интерпретатором; со сменой страницы он останавливается.
     slot.parallel.reset();
     slot.pageRouteDone = false;
+    slot.pageRouteThrough = false;
     slot.suspendedRoute.reset();
     if (slot.route && !slot.route->forced) {
         slot.route.reset();

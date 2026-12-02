@@ -387,13 +387,18 @@ std::string walkerAfterPages(int before) {
 ])";
 }
 
-// Ходок (1) без маршрута, through — «сквозь» его страницы. С push — ещё Толчок (2), параллельное событие: маршрут
-// из команды включает Ходоку «сквозь», потом своя страница «A».
-std::string stillWalkerEvents(bool through, bool push) {
+// Ходок (1) в (1, 1), through — «сквозь» его страницы; route — маршрут страницы без шагов движения (пусто — без
+// маршрута). С push — ещё Толчок (2), параллельное событие: маршрут из команды включает Ходоку «сквозь», потом своя
+// страница «A».
+std::string stillWalkerEvents(bool through, bool push, std::string_view route = {}) {
     std::string events = R"([
   { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
       "graphic": { "sheet": "villager", "direction": "right" }, "through": )" +
-                         std::string(through ? "true" : "false") + " } ] }";
+                         std::string(through ? "true" : "false");
+    if (!route.empty()) {
+        events += R"(, "movement": { "type": "route", "speed": 4, )" + std::string(route) + " }";
+    }
+    events += " } ] }";
     if (push) {
         events += R"(,
   { "id": 2, "name": "Толчок", "x": 8, "y": 4, "pages": [
@@ -836,6 +841,41 @@ TEST_CASE("«Сквозь» из маршрута команды после за
     CHECK(nextStep(routeEvents(600, R"("route": [ { "speed": 1 }, { "move": "right" }, { "move": "left" } ])"),
                    routeEvents(600, R"("route": [ { "turn": "right" }, { "move": "right" }, { "move": "left" } ])"),
                    {3, 1}) < 20);
+}
+
+TEST_CASE("«Сквозь» из маршрута страницы после загрузки — только с тем же маршрутом, из команды — остаётся (M7a)") {
+    // Маршрут страницы включает Ходоку «сквозь» и ждёт; сохранение посреди ожидания, загрузка, ещё раз то же (после
+    // загрузки «сквозь» — по-прежнему из маршрута страницы). Маршрут не меняли — после загрузки герой проходит в клетку
+    // Ходока. Перед второй загрузкой шаг "through" из маршрута убрали (горячая перезагрузка плейтеста) — маршрут
+    // другой и идёт с первого шага, «сквозь» — как у страницы: герой упирается в Ходока. Раньше «сквозь» из снимка
+    // оставалось до смены страницы, у события с одной страницей — навсегда.
+    constexpr std::string_view kThroughWait = R"("route": [ { "through": true }, { "wait": 200 } ])";
+    for (const bool edited : {false, true}) {
+        CAPTURE(edited);
+        Lab lab("rccfrg-map-scene-route-through-edited", stillWalkerEvents(false, false, kThroughWait));
+        lab.open(1, 2);
+        lab.run(5);
+        lab.reload(1, 2);
+        lab.run(5);
+        if (edited) {
+            lab.writeMap(stillWalkerEvents(false, false, R"("route": [ { "wait": 200 } ])"));
+        }
+        lab.reload(1, 2);
+        stepHeroUp(lab);
+        CHECK(lab.heroCell() == (edited ? Cell{1, 2} : Cell{1, 1}));
+    }
+
+    // «Сквозь» включил маршрут из команды (Толчок), а маршрут страницы изменили: «сквозь» из команды не связано с
+    // маршрутом страницы и остаётся.
+    Lab lab("rccfrg-map-scene-command-through-route-edited",
+            stillWalkerEvents(false, true, R"("route": [ { "wait": 200 } ])"));
+    MapScene& scene = lab.open(1, 2);
+    lab.run(10);
+    REQUIRE(scene.eventPage(2) == 1);
+    lab.writeMap(stillWalkerEvents(false, true, R"("route": [ { "wait": 100 } ])"));
+    lab.reload(1, 2);
+    stepHeroUp(lab);
+    CHECK(lab.heroCell() == Cell{1, 1});
 }
 
 TEST_CASE("Касание под героем срабатывает, когда шаг кончился при открытом сообщении параллельного события (M7a)") {
