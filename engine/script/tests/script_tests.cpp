@@ -1512,6 +1512,255 @@ TEST_CASE("Модуль, который ещё ждёт (await верхнего 
           "function");
 }
 
+TEST_CASE("Цикл импорта с модулем, которого нет: повторный import() — снова ошибка, без обращения к освобождённому "
+          "модулю") {
+    // a.js импортирует b.js и модуль, которого нет, а b.js — a.js. Разрешая импорт a, QuickJS разрешал и b (b
+    // запоминал указатель на a), потом не находил модуля — и освобождал описание a, а b оставался загруженным и
+    // разрешённым, с указателем на освобождённое a: повторный import() b обращался к нему (heap-use-after-free, с
+    // правкой 5 — обращение к обнулённому описанию; ловит сборка с санитайзерами). Теперь модули, которые
+    // ссылаются на неразрешённый, тоже неразрешённые и разрешаются заново (правка 8 в cmake/PatchQuickJS.cmake).
+    const LogCapture log;
+    Fixture f;
+    const TempFolder temp("rccfrg-script-import-cycle");
+    const std::filesystem::path& dir = temp.path();
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "a.js")
+        << "import { b } from \"./b.js\";\nimport \"./missing.js\";\nexport const a = \"a\" + b;\n";
+    std::ofstream(dir / "b.js")
+        << "import { a } from \"./a.js\";\nexport const b = \"b\";\nexport const getA = () => a;\n";
+    REQUIRE(f.engine.loadModule("cycle", (dir / "main.js").generic_string(), R"js(
+        import { commands } from "rccfrg";
+        const outcomes = [];
+        commands.register("cycle.import", (name) => {
+            import(name).then((ns) => { outcomes.push(name + ": загружен " + ns.getA()); },
+                              (e) => { outcomes.push(name + ": " + e.name); });
+            return "начат";
+        });
+        commands.register("cycle.outcomes", () => outcomes.join("; "));
+    )js"));
+    for (const char* name : {"./a.js", "./b.js", "./a.js", "./b.js"}) {
+        CHECK(f.run("cycle.import", "\"" + std::string(name) + "\"") == "начат");
+    }
+    CHECK(f.run("cycle.outcomes") ==
+          "./a.js: ReferenceError; ./b.js: ReferenceError; ./a.js: ReferenceError; ./b.js: ReferenceError");
+    CHECK(log.errors("[cycle]") == 0);
+}
+
+TEST_CASE("Map и Set: clear(), когда удалённую запись держит только итератор, — без обращения к освобождённой "
+          "памяти") {
+    // clear() шёл по записям, запомнив следующую, а удаление записи освобождает её ключ и значение — и с ними
+    // итератор, который один держал следующую, уже удалённую запись: clear() брал её из освобождённой памяти
+    // (heap-use-after-free; ловит сборка с санитайзерами). Теперь следующая запись берётся после удаления (правка 6
+    // в cmake/PatchQuickJS.cmake). Случаи — как в тесте QuickJS-ng bug1907.js.
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.clear", () => {
+            const sizes = [];
+            {
+                const m = new Map([["a", 0], ["b", 0]]);
+                let it = m.keys();
+                it.next();
+                it.next(); // итератор держит запись "b"
+                m.delete("b"); // запись "b" осталась только для итератора
+                m.set("a", it); // итератор — только в записи "a"
+                it = null;
+                m.clear();
+                sizes.push(m.size);
+            }
+            {
+                const s = new Set();
+                let h = {};
+                s.add(h);
+                s.add("b");
+                let it = s.values();
+                it.next();
+                it.next();
+                s.delete("b");
+                h.it = it;
+                h = it = null;
+                s.clear();
+                sizes.push(s.size);
+            }
+            {
+                // Несколько удалённых записей подряд, все держит один итератор.
+                const m = new Map([["a", 0], ["b", 1], ["c", 2], ["d", 3]]);
+                let it = m.entries();
+                it.next();
+                it.next();
+                m.delete("b");
+                m.delete("c");
+                m.set("a", it);
+                it = null;
+                m.clear();
+                sizes.push(m.size);
+            }
+            {
+                // Итератор, который пережил clear(), кончается.
+                const m = new Map([["a", 1], ["b", 2]]);
+                const it = m.keys();
+                sizes.push(it.next().value);
+                m.clear();
+                sizes.push(it.next().done);
+                m.set("c", 3);
+                sizes.push(m.size);
+            }
+            return sizes.join(" ");
+        });
+    )js"));
+    CHECK(f.run("test.clear") == "0 0 0 a true 1");
+}
+
+TEST_CASE("Генератор, захваченный до первого шага (arguments, замыкание в параметре), сборщик циклов не "
+          "освобождает") {
+    // Объект генератора QuickJS создаёт после пролога функции, а пролог уже захватывает переменные кадра: объект
+    // arguments, замыкания в значениях параметров по умолчанию. Такие ссылки генератор не держали: генератор,
+    // достижимый только из своего кадра, сборщик циклов освобождал, а arguments или замыкание обращались к нему
+    // (heap-use-after-free; ловит сборка с санитайзерами). Теперь ссылки пролога держат генератор, как и те, что
+    // создаются после него (правка 7 в cmake/PatchQuickJS.cmake). Случаи — как в тесте QuickJS-ng bug1910.js:
+    // сборщик циклов там зовёт gc(), а здесь он идёт сам, когда память растёт (команда test.garbage), — что он
+    // прошёл, видно по WeakRef на объект, который ссылается на себя.
+    ScriptLimits limits;
+    limits.callMilliseconds = 10000; // мусор в сборке с санитайзерами — не быстро
+    Fixture f(limits);
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        // Конструкторы — для функций нестрогого режима: модуль строгий, а у строгих функций arguments не
+        // связан с параметрами.
+        const constructors = [function* () {}.constructor, async function* () {}.constructor];
+        const checks = [];
+        const live = (ref) => ref.deref() !== undefined;
+        commands.register("test.setup", () => {
+            // arguments, связанный с параметрами; генератор — в своём же параметре.
+            for (const ctor of constructors) {
+                let args;
+                (async () => {
+                    const g = ctor("leak", "self", "leak(arguments); self = yield 1; yield 2;");
+                    const it = g((a) => { args = a; }, 0);
+                    await it.next(); // асинхронный генератор идёт дальше в задаче обещания
+                    await it.next(it); // self = it: генератор держит только его кадр
+                })();
+                checks.push(() => [typeof args[1], typeof args[1].next].join(","));
+            }
+            // Замыкание над this в значении параметра по умолчанию.
+            for (const ctor of constructors) {
+                let leaked;
+                let ref;
+                (function () {
+                    const gen = ctor("leak", "a = leak(() => this)", "yield 1;");
+                    const o = { tag: "this" };
+                    ref = new WeakRef(o);
+                    o.g = gen.call(o, (fn) => { leaked = fn; });
+                })();
+                checks.push(() => [live(ref), leaked().tag, typeof leaked().g.next].join(","));
+            }
+            // Замыкание над arguments в значении параметра по умолчанию.
+            {
+                let leaked;
+                let ref;
+                (function () {
+                    function* gen(a = (leaked = () => arguments)) {}
+                    const g = gen(undefined, 2);
+                    const args = leaked();
+                    ref = new WeakRef(args);
+                    args.g = g;
+                })();
+                checks.push(() => [live(ref), leaked().length].join(","));
+            }
+            // Без ссылок снаружи генератор и его this освобождаются.
+            {
+                let ref;
+                (function () {
+                    let leaked;
+                    function* gen(a = (leaked = () => this)) {}
+                    const o = {};
+                    ref = new WeakRef(o);
+                    o.g = gen.call(o);
+                    leaked = null;
+                })();
+                checks.push(() => String(live(ref)));
+            }
+        });
+        let cycle;
+        commands.register("test.garbage", () => {
+            (() => {
+                const o = {};
+                o.self = o;
+                cycle = new WeakRef(o);
+            })();
+            let garbage = [];
+            for (let i = 0; i < 200000; i++) {
+                garbage.push({ i });
+            }
+            garbage = null;
+            return String(live(cycle));
+        });
+        commands.register("test.check", () => checks.map((check) => check()).join(" "));
+    )js"));
+    CHECK_FALSE(f.run("test.setup").has_value());
+    CHECK(f.run("test.garbage") == "false"); // сборщик циклов прошёл
+    CHECK(f.run("test.check") == "object,function object,function true,this,function true,this,function true,2 false");
+}
+
+TEST_CASE("Лимит времени: прерывание внутри Array.prototype.find не освобождает элемент массива второй раз") {
+    // find освобождал элемент, проверенный на прошлом шаге, но не забывал его: прерывание по времени на проверке
+    // следующего шага уводило в выход с ошибкой, который освобождал его ещё раз. Счётчик ссылок элемента — на
+    // одну меньше: массив держит освобождённый объект (heap-use-after-free; ловит сборка с санитайзерами).
+    // Хватало find, который упёрся в лимит времени. Теперь элемент забывается сразу (правка 10 в
+    // cmake/PatchQuickJS.cmake).
+    ScriptLimits limits;
+    limits.callMilliseconds = 30;
+    Fixture f(limits);
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const items = [];
+        for (let i = 0; i < 1000; i++) {
+            items.push({ i });
+        }
+        commands.register("test.find", () => {
+            for (;;) {
+                items.find(() => false);
+            }
+        });
+        commands.register("test.sum", () => String(items.reduce((sum, item) => sum + item.i, 0)));
+    )js"));
+    // Прерывание приходится на проверку внутри find (на шаге цикла снаружи — одна проверка на тысячу).
+    for (int i = 0; i < 5; ++i) {
+        CHECK_FALSE(f.run("test.find").has_value());
+    }
+    CHECK(f.run("test.sum") == "499500");
+}
+
+TEST_CASE("Регулярное выражение, перекомпилированное из lastIndex во время replace, — без обращения к освобождённой "
+          "памяти") {
+    // replace с пустой строкой брал байт-код регулярного выражения, а потом читал lastIndex — и valueOf в нём мог
+    // перекомпилировать выражение (compile): replace шёл по освобождённому байт-коду (heap-use-after-free; ловит
+    // сборка с санитайзерами). Теперь lastIndex читается до байт-кода (правка 11 в cmake/PatchQuickJS.cmake).
+    // Случай — как в тесте QuickJS-ng regexp-delete-lastindex-recompile.js.
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.replace", () => {
+            const regexp = new RegExp("a", "g");
+            let unrelated;
+            Object.defineProperty(regexp, "constructor", {
+                get() {
+                    regexp.lastIndex = {
+                        valueOf() {
+                            regexp.compile("b", "g");
+                            unrelated = new RegExp("c", "g");
+                            return 0;
+                        },
+                    };
+                    return RegExp;
+                },
+            });
+            return ["ccc".replace(regexp, ""), regexp.source, unrelated.source].join(" ");
+        });
+    )js"));
+    CHECK(f.run("test.replace") == "ccc b c");
+}
+
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {
     ScriptLimits limits;
     limits.callMilliseconds = 100;

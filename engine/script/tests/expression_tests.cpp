@@ -126,3 +126,27 @@ TEST_CASE("Проверка в редакторе: ошибка с местом 
     CHECK_FALSE(engine.evaluateChecked("user.nothing * 2", scope, error).has_value());
     CHECK(error.message == "результат — не конечное число");
 }
+
+TEST_CASE("Формула: FinalizationRegistry.unregister, когда удерживаемое значение — цель другой записи, — без "
+          "обращения к освобождённой памяти") {
+    // У плагинов FinalizationRegistry нет, а у формул — есть (контекст QuickJS со всеми встроенными). unregister
+    // шёл по записям, запомнив следующую, и освобождал удерживаемое значение подходящей записи — а оно бывает
+    // целью следующей записи того же реестра, и та освобождалась вместе с ним: unregister брал её из
+    // освобождённой памяти (heap-use-after-free; ловит сборка с санитайзерами). Хватало формулы в базе данных.
+    // Теперь записи сначала снимаются из списка, потом освобождаются (правка 9 в cmake/PatchQuickJS.cmake). Случай
+    // — как в тесте QuickJS-ng finalization-registry-unregister.js.
+    ExpressionEngine engine(keys());
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    const gameplay::FormulaScope scope{&user, &user, nullptr, {}};
+    CHECK(engine.evaluate("(() => {\n"
+                          "    const registry = new FinalizationRegistry(() => {});\n"
+                          "    const token = {};\n"
+                          "    const first = {};\n"
+                          "    let second = {};\n"
+                          "    registry.register(first, second, token); // удерживает second\n"
+                          "    registry.register(second, 42, token); // second — и цель\n"
+                          "    second = undefined; // second держит только первая запись\n"
+                          "    return (registry.unregister(token) ? 1 : 0) + (registry.unregister(token) ? 10 : 0);\n"
+                          "})()",
+                          scope) == doctest::Approx(1.0));
+}
