@@ -213,14 +213,17 @@ JsonDocument* EditorProject::edit(std::string_view path) {
 }
 
 void EditorProject::setDocument(std::string_view path, std::optional<JsonDocument> document) {
-    forgetFailure(path);
+    // Запомненная ошибка JSON забывается после load(): с ней load() не читает и не разбирает файл заново (раньше
+    // она забывалась до load(), и файл с ошибкой читался, разбирался и запоминался снова — ради замены целиком).
     File* file = load(path, nullptr);
     if (file == nullptr) {
-        // Файл на диске не разбирается — заменяем его содержимое целиком.
+        // Файл на диске не разбирается (или не читается) — заменяем его содержимое целиком. Путь теперь в
+        // памяти: запомненная ошибка больше не нужна.
         File replacement;
         replacement.style = data::jsonStyleForPath(path);
         replacement.onDisk = core::fileExists(paths().resolve(path));
         file = &m_files.insert_or_assign(std::string(path), std::move(replacement)).first->second;
+        forgetFailure(path);
     }
     file->document = std::move(document);
     file->bytes.reset();

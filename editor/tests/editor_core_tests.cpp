@@ -396,6 +396,14 @@ TEST_CASE("Файлы проекта (M7a): файл с ошибкой JSON чи
     std::string reread;
     CHECK(project.document(mapPath, &reread) == nullptr);
     CHECK(reread == first);
+    // Размер другой, время изменения прежнее (запись в тот же отсчёт времени: файл обрезали, редактор прочитал
+    // его, запись закончилась) — файл читается заново.
+    writeMap(noColon + " ");
+    std::filesystem::last_write_time(mapFile, modified + std::chrono::seconds(1));
+    std::string resized;
+    CHECK(project.document(mapPath, &resized) == nullptr);
+    CHECK(resized != first);
+    CHECK(resized == changed);
     // Исправлен — разбирается.
     writeMap(mapText);
     CHECK(project.document(mapPath) != nullptr);
