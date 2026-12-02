@@ -1345,10 +1345,15 @@ std::optional<std::string> ScriptEngine::runCommand(const std::string& id, const
             }
             if (JS_IsObject(args)) {
                 for (const data::PluginField& field : def->args) {
+                    // Своё свойство: JS_HasProperty шёл по прототипам — у массива через Array.prototype, чей
+                    // прототип плагин может подменить прокси; её ловушка шла вне лимита времени, а
+                    // исключение из неё оставалось в среде для следующего вызова API.
                     const JSAtom atom = JS_NewAtom(ctx, field.id.c_str());
-                    const int has = JS_HasProperty(ctx, args, atom);
+                    const int has = JS_GetOwnProperty(ctx, nullptr, args, atom);
                     JS_FreeAtom(ctx, atom);
-                    if (has == 0) {
+                    if (has < 0) {
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    } else if (has == 0) {
                         const std::string value = field.defaultValue.dump();
                         setField(ctx, args, field.id.c_str(),
                                  JS_ParseJSON(ctx, value.c_str(), value.size(), "default"));

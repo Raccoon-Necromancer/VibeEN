@@ -835,3 +835,25 @@ TEST_CASE("Ошибка при выводе исключения в лог не 
         CHECK(f.state.variable(4) == 0);
     }
 }
+
+TEST_CASE("Аргументы команды по умолчанию: проверка — по своим свойствам, без кода плагинов") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 50;
+    Fixture f(limits);
+    const data::PluginDef chat = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "chat",
+        "commands": [ { "id": "chat.say", "args": [ { "id": "times", "type": "int", "default": 2 } ] } ] })");
+    // Есть ли аргумент, проверялось через прототипы (JS_HasProperty): у массива — через Array.prototype, чей
+    // прототип плагин может подменить прокси. Ловушка has шла вне лимита времени (бесконечный цикл вешал
+    // игру), а её исключение оставалось в среде — им падал следующий вызов API любого плагина.
+    REQUIRE(f.loadPlugin(chat, R"js(
+        import { commands, state } from "rccfrg";
+        let traps = 0;
+        Object.setPrototypeOf(Array.prototype, new Proxy(Object.prototype, {
+            has() { ++traps; throw new Error("ловушка"); } }));
+        commands.register("chat.say", (args) => `${traps}:${Array.isArray(args)}:${args.times}`);
+        commands.register("chat.variable", () => String(state.getVariable(1)));
+    )js"));
+    CHECK(f.run("chat.say", "[1]").value_or("") == "0:true:2");
+    CHECK(f.run("chat.variable").value_or("") == "0");
+    CHECK(f.run("chat.say", "{}").value_or("") == "0:false:2");
+}
