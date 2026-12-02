@@ -361,3 +361,61 @@ TEST_CASE("Формула: метка или область, которой не
     }
     CHECK(engine.evaluate("user.atk + 1", scope) == doctest::Approx(11.0));
 }
+
+TEST_CASE("Формула: нехватка памяти при компиляции кода eval — переменная замыкания и константа без утечки") {
+    // Те же места, что в тесте плагинов «Нехватка памяти при компиляции кода eval…» (правки 30 и 31 в
+    // cmake/PatchQuickJS.cmake): формуле хватает её 4 МБ. Формула занимает буфер из vars[1] байт: сначала самый
+    // длинный, какой помещается, — почти всю память формул, потом с каждым вычислением на 8 байт короче, и
+    // нехватка памяти приходится на каждое выделение компиляции кода eval по очереди. Каждая неудача — ошибка
+    // вычисления, потом код компилируется, а движок работает дальше и освобождается без assert в JS_FreeRuntime и
+    // без утечки.
+    ExpressionLimits limits;
+    limits.callMilliseconds = 60000; // сотни вычислений в сборке с санитайзерами — не быстро
+    ExpressionEngine engine(keys(), limits);
+    const gameplay::FormulaValues user = fighter(10, 4, 1);
+    gameplay::GameState state;
+    const gameplay::FormulaScope scope{&user, &user, &state, {}};
+    const std::string probe = "new ArrayBuffer(vars[1]).byteLength";
+    const std::vector<std::string> formulas = {
+        // прямой eval: a и b — переменные замыкания кода eval
+        R"js((() => {
+            const pad = new ArrayBuffer(vars[1]);
+            const a = 1;
+            const b = 2;
+            return eval("(function () { return a + b; })")();
+        })())js",
+        R"js((() => {
+            const pad = new ArrayBuffer(vars[1]);
+            return (0, eval)("(function () { return tag`a${1}b`; })").length;
+        })())js",
+        R"js((() => {
+            const pad = new ArrayBuffer(vars[1]);
+            return (0, eval)("(function () { return /ab+c/g.test(x) + /d(e)f/.source; })").length;
+        })())js",
+    };
+    REQUIRE(engine.compile(probe).empty());
+    for (const std::string& formula : formulas) {
+        CAPTURE(formula);
+        REQUIRE(engine.compile(formula).empty());
+        // Самый длинный буфер, какой помещается в память формул.
+        int fits = 0;
+        int fails = 4 * 1024 * 1024;
+        while (fails - fits > 1) {
+            const int middle = fits + ((fails - fits) / 2);
+            state.setVariable(1, middle);
+            ExpressionError error;
+            (engine.evaluateChecked(probe, scope, error).has_value() ? fits : fails) = middle;
+        }
+        bool compiled = false;
+        int failed = 0;
+        for (int pad = fits; pad >= 0 && !compiled && failed < 5000; pad -= 8) {
+            state.setVariable(1, pad);
+            ExpressionError error;
+            compiled = engine.evaluateChecked(formula, scope, error).has_value();
+            failed += compiled ? 0 : 1;
+        }
+        CHECK(compiled);
+        CHECK(failed > 0);
+    }
+    CHECK(engine.evaluate("user.atk + 1", scope) == doctest::Approx(11.0));
+}

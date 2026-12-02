@@ -2416,6 +2416,75 @@ TEST_CASE("Метка или область, которой не хватило 
     CHECK(f.run("test.after") == "2 0");
 }
 
+TEST_CASE("Нехватка памяти при компиляции кода eval: переменная замыкания — ошибка компиляции, константа — без "
+          "утечки") {
+    // Разбор имён (resolve_scope_var) для имени из замыкания прямого eval (или модуля) брал номер переменной
+    // замыкания и сразу читал её: когда на неё не хватило памяти (get_closure_var — -1), это было чтение перед
+    // массивом, а у функции без переменных замыкания — по нулевому указателю (SEGV; под UBSan — сдвиг нулевого
+    // указателя). А константа, которой не хватило места в пуле констант (emit_push_const), оставалась с лишней
+    // ссылкой: объект шаблона с тегом — массив, и JS_FreeRuntime при перезапуске плагинов и выходе падал на assert
+    // (отладочная сборка — проверка игры в редакторе), строка регулярного выражения — утечка (LeakSanitizer).
+    // Теперь это ошибка компиляции без утечки (правки 30 и 31 в cmake/PatchQuickJS.cmake). Память плагинов занята
+    // кусками по 16 КБ, один кусок освобождён, а код вызова сначала занимает строку pad: она короче на 8 байт с
+    // каждым вызовом, и нехватка памяти приходится на каждое выделение компиляции по очереди.
+    Fixture f(slowLimits()); // сотни компиляций в сборке с санитайзерами — не быстро
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        const sources = {
+            template: "(function () { return tag`a${1}b`; })",
+            regexp: "(function () { return /ab+c/g.test(x) + /d(e)f/.source; })",
+        };
+        const hold = [];
+        commands.register("test.fill", () => {
+            hold.length = 0;
+            for (;;) {
+                hold.push(new Array(1000).fill(1.5));
+            }
+        });
+        commands.register("test.free", () => {
+            hold.pop();
+            return "ok";
+        });
+        commands.register("test.compile", (args) => {
+            let pad;
+            try {
+                pad = "x".repeat(args.pad);
+            } catch {
+                return "no room"; // строка не поместилась — до компиляции не дошло
+            }
+            const a = 1;
+            const b = 2;
+            if (args.kind === "closure") {
+                // прямой eval: a и b — переменные замыкания кода eval
+                return String(eval("(function () { return a + b; })")());
+            }
+            return typeof (0, eval)(sources[args.kind]);
+        });
+        commands.register("test.after", () => {
+            hold.length = 0;
+            const a = 1;
+            const b = 2;
+            return eval("(function () { return a + b; })")() + " " + typeof (0, eval)(sources.template) + " " +
+                typeof (0, eval)(sources.regexp);
+        });
+    )js"));
+    const LogCapture log(false); // сотни ошибок «out of memory» — не в консоль
+    for (const std::string kind : {"closure", "template", "regexp"}) {
+        CAPTURE(kind);
+        CHECK_FALSE(f.run("test.fill").has_value()); // память плагинов кончилась
+        REQUIRE(f.run("test.free") == "ok"); // свободно 16–32 КБ
+        std::optional<std::string> result;
+        int failures = 0; // строка поместилась, а компиляция — нет
+        for (int pad = 40960; pad >= 0 && result.value_or("no room") == "no room"; pad -= 8) {
+            result = f.run("test.compile", "{\"kind\":\"" + kind + "\",\"pad\":" + std::to_string(pad) + "}");
+            failures += result ? 0 : 1;
+        }
+        CHECK(result == (kind == "closure" ? "3" : "function"));
+        CHECK(failures > 0);
+    }
+    CHECK(f.run("test.after") == "3 function function");
+}
+
 TEST_CASE("Лимит времени: функция API после лимита не выполняется — цикл с дорогим вызовом API кончается вовремя") {
     ScriptLimits limits;
     limits.callMilliseconds = 100;
