@@ -23,6 +23,10 @@
 #include <unordered_map>
 #include <utility>
 
+// Снять задачи обещаний, не выполняя их; число снятых. Правка QuickJS (cmake/PatchQuickJS.cmake, правка 4) — в
+// quickjs.h её нет.
+extern "C" std::size_t rccfrg_JS_DropPendingJobs(JSRuntime* runtime);
+
 namespace rccfrg::script {
 
 namespace {
@@ -87,6 +91,15 @@ void setField(JSContext* ctx, JSValueConst object, const char* name, JSValue val
 // сеттер "3" из Object.prototype или "0" из Array.prototype — значение пропадало бы.
 void setIndex(JSContext* ctx, JSValueConst object, std::uint32_t index, JSValue value) {
     JS_DefinePropertyValueUint32(ctx, object, index, value, JS_PROP_C_W_E);
+}
+
+// Прерывание по лимиту времени из кода движка — как у обработчика прерывания QuickJS: InternalError
+// «interrupted», который не ловится try/catch.
+JSValue throwInterrupted(JSContext* ctx) {
+    JS_ThrowInternalError(ctx, "interrupted");
+    JSValue error = JS_GetException(ctx);
+    JS_SetUncatchableError(ctx, error);
+    return JS_Throw(ctx, error);
 }
 
 // UTF-8 без одиночных суррогатов: JS_ToCString отдаёт одиночный суррогат строки JS тремя байтами
@@ -240,8 +253,9 @@ struct ScriptEngine::Impl {
 
     ~Impl() {
         if (context != nullptr) {
-            // Обещания без вердикта (их отклонил toString причины при выводе в лог) — до JS_FreeRuntime: он
-            // требует, чтобы объектов не осталось. Перезапуск плагинов (restart) идёт тоже через здесь.
+            // Обещания без вердикта — до JS_FreeRuntime: он требует, чтобы объектов не осталось. После вызова их
+            // не остаётся (reportRejections) — это на всякий случай. Перезапуск плагинов (restart) идёт тоже
+            // через здесь.
             for (const auto& [promise, rejection] : rejections) {
                 freeRejection(rejection);
             }
@@ -337,7 +351,8 @@ struct ScriptEngine::Impl {
     // Код движка после кода плагина — вывод ошибки в лог (toString и стек): после лимита QuickJS зовёт
     // обработчик прерывания на каждой проверке, и первая же прервала бы и встроенный toString ошибки. Следующий
     // вызов обработчика — без прерывания: QuickJS начнёт счётчик проверок заново, и код плагина здесь (toString
-    // брошенного объекта, геттер stack) идёт не больше 10 000 проверок — потом обработчик прервёт и его.
+    // брошенного объекта, геттер stack) идёт не больше сотни проверок (правка 3 в cmake/PatchQuickJS.cmake) —
+    // потом обработчик прервёт и его.
     void relax() { grace = true; }
 
     // Текст значения для лога и для движка вне функций API (report, результат команды и тега). Исключение
@@ -375,8 +390,15 @@ struct ScriptEngine::Impl {
         return true;
     }
 
+    // Исключение в среде, хотя код плагина вернулся без ошибки. После лимита прерван и вызов, которым QuickJS
+    // сам сообщает об ошибке, — reject обещания модуля (js_evaluate_module, загрузка модуля import()), а его
+    // результат QuickJS не проверяет: обещание остаётся без вердикта, а прерывание — в среде. Это ошибка того
+    // вызова, который упёрся в лимит: её проверяют после каждого входа в код плагина (evalModule, finish,
+    // runJobs, report) — иначе её получил бы следующий вызов API любого плагина или загрузка следующего плагина.
+    [[nodiscard]] bool stale() const { return JS_HasException(context); }
+
     // Исключение — в лог: сообщение и стек JS. Игра продолжается. В среде ничего не остаётся: ни
-    // исключение из toString, ни из геттера stack (их код — плагина).
+    // исключение из toString, ни из геттера stack (их код — плагина), ни оставленное ими (stale).
     void report(const std::string& where, JSValue exception) {
         relax();
         std::string message = toString(exception);
@@ -389,6 +411,9 @@ struct ScriptEngine::Impl {
                 message += "\n" + toString(stack);
             }
             JS_FreeValue(context, stack);
+        }
+        if (stale()) {
+            JS_FreeValue(context, JS_GetException(context));
         }
         grace = false; // не понадобилась — не достанется и коду плагина дальше
         JS_FreeValue(context, exception);
@@ -403,18 +428,26 @@ struct ScriptEngine::Impl {
     // Выполнить отложенные задачи (then у обещаний) — все, до пустой очереди. false — была ошибка.
     //
     // Задачи вызова не достаются следующему: там они шли бы от имени чужого плагина, с его лимитом времени и
-    // результатом — загрузка другого плагина падала бы из-за них. После лимита вызова задача прерывается на
-    // первой проверке (вызов её обработчика), до своего кода, и новых задач не ставит: очередь кончается, а
-    // каждая оставшаяся задача стоит одной проверки — их столько, сколько плагин успел поставить за лимит.
-    // В лог — первые kMaxJobReports ошибок за вызов, остальные — одной строкой с числом: прерванных задач бывают
-    // тысячи, а вывод ошибки (relax) даёт коду плагина ещё до 10 000 проверок — следующая задача успевает
-    // поставить ещё одну. Без предела вывода поток задач не кончался бы.
+    // результатом — загрузка другого плагина падала бы из-за них. Задачи, оставшиеся после лимита вызова,
+    // снимаются, не выполняясь (правка 4 в cmake/PatchQuickJS.cmake), — в лог одной строкой с числом. Каждая из
+    // них прервалась бы на первой проверке, но и прерывание стоит создания ошибки со стеком — в разы дороже,
+    // чем поставить задачу: задачи, поставленные за лимит (queueMicrotask в цикле), шли бы втрое-вчетверо
+    // дольше лимита. Задача, вернувшаяся без ошибки, но с исключением в среде (stale), — ошибка. В лог —
+    // первые kMaxJobReports ошибок за вызов, остальные — одной строкой с числом: задач с ошибкой до лимита
+    // бывают тысячи.
     bool runJobs(const std::string& where) {
         bool ok = true;
         std::size_t hidden = 0;
         while (JS_IsJobPending(runtime)) {
+            if (Clock::now() > deadline) {
+                const std::size_t dropped = rccfrg_JS_DropPendingJobs(runtime);
+                RCCFRG_LOG_ERROR("plugin", "[%s] %s: ещё %zu задач обещаний не выполнено — время вызова вышло",
+                                 slotName(currentSlot).c_str(), where.c_str(), dropped);
+                ok = false;
+                break;
+            }
             JSContext* jobContext = nullptr;
-            if (JS_ExecutePendingJob(runtime, &jobContext) >= 0) {
+            if (JS_ExecutePendingJob(runtime, &jobContext) >= 0 && !stale()) {
                 continue;
             }
             ok = false;
@@ -450,29 +483,35 @@ struct ScriptEngine::Impl {
     // Вердикт после задач вызова (runJobs): обработчика нет и теперь — в лог, от имени плагина, чей код
     // отклонил обещание. toString и геттер stack причины — код плагина: они идут здесь, до disarm, — под лимитом
     // времени вызова, и задачи, которые они поставили, — тоже здесь и от имени того же плагина. Обещания, которые
-    // отклонили они (и их задачи), ждут следующего вызова (или освобождаются с контекстом): иначе такой toString
-    // не давал бы вызову кончиться.
+    // отклонили они (и их задачи), — тоже в этом вызове, следующим кругом: всего по отдельности в лог — не больше
+    // kMaxRejectionReports за вызов, остальные — строкой с числом, без кода плагина, и круги кончаются. Раньше
+    // такие обещания ждали следующего вызова, и toString их причин шёл там — под лимитом чужого вызова: причина,
+    // чей toString снова отклоняет такое же обещание и крутит бесконечный цикл, отнимала весь лимит у каждого
+    // следующего вызова любого плагина.
     void reportRejections() {
-        std::vector<Rejection> list;
-        list.reserve(rejections.size());
-        for (const auto& [promise, rejection] : rejections) {
-            list.push_back(rejection);
-        }
-        rejections.clear();
-        std::sort(list.begin(), list.end(), [](const Rejection& a, const Rejection& b) { return a.order < b.order; });
         const int previous = currentSlot;
         std::size_t shown = 0;
         std::map<int, std::size_t> more; // место плагина → сколько не показано
-        for (const Rejection& rejection : list) {
-            JS_FreeValue(context, rejection.promise);
-            if (shown < kMaxRejectionReports) {
-                ++shown;
-                currentSlot = rejection.slot; // и обещания, отклонённые toString причины, — его
-                report("async-функция", rejection.reason);
-                runJobs("async-функция");
-            } else {
-                ++more[rejection.slot];
-                JS_FreeValue(context, rejection.reason);
+        while (!rejections.empty()) {
+            std::vector<Rejection> list;
+            list.reserve(rejections.size());
+            for (const auto& [promise, rejection] : rejections) {
+                list.push_back(rejection);
+            }
+            rejections.clear();
+            std::sort(list.begin(), list.end(),
+                      [](const Rejection& a, const Rejection& b) { return a.order < b.order; });
+            for (const Rejection& rejection : list) {
+                JS_FreeValue(context, rejection.promise);
+                if (shown < kMaxRejectionReports) {
+                    ++shown;
+                    currentSlot = rejection.slot; // и обещания, отклонённые toString причины, — его
+                    report("async-функция", rejection.reason);
+                    runJobs("async-функция");
+                } else {
+                    ++more[rejection.slot];
+                    JS_FreeValue(context, rejection.reason);
+                }
             }
         }
         currentSlot = previous;
@@ -482,9 +521,10 @@ struct ScriptEngine::Impl {
         }
     }
 
-    // Результат вызова: исключение — в лог и undefined.
+    // Результат вызова: исключение (и оставленное в среде — stale) — в лог и undefined.
     JSValue finish(JSValue result, const std::string& where) {
-        if (JS_IsException(result)) {
+        if (JS_IsException(result) || stale()) {
+            JS_FreeValue(context, result);
             reportPending(where);
             result = JS_UNDEFINED;
         }
@@ -523,6 +563,12 @@ struct ScriptEngine::Impl {
     // Разрешение проверяется здесь, по таблице (решение 2 плана M6c).
     static JSValue dispatch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
         Impl& self = from(ctx);
+        // Время вызова вышло — функция API не выполняется. Проверка QuickJS на входе в неё зовёт обработчик
+        // прерывания не каждый раз (раз в сотню проверок, пока вызов не прерывался): цикл с дорогим вызовом API
+        // (storage.set большого значения) шёл бы после лимита ещё десятки раз, а с прежним счётчиком — тысячи.
+        if (Clock::now() > self.deadline) {
+            return throwInterrupted(ctx);
+        }
         int slot = 0;
         if (JS_ToInt32(ctx, &slot, data[0]) < 0 || slot < 0 || static_cast<std::size_t>(slot) >= self.slots.size()) {
             return JS_ThrowInternalError(ctx, "неизвестный плагин");
@@ -1335,17 +1381,18 @@ struct ScriptEngine::Impl {
         return module;
     }
 
-    // Обработчик прерывания. QuickJS зовёт его раз в 10 000 проверок (вход в функцию, переход цикла), а после
-    // прерывания — на каждой проверке, пока он не ответит 0 (правка QuickJS, cmake/PatchQuickJS.cmake). Время
-    // вызова вышло — прерывание: InternalError, который не ловится try/catch.
+    // Обработчик прерывания. QuickJS зовёт его раз в 100 проверок (вход в функцию, переход цикла; правка 3 в
+    // cmake/PatchQuickJS.cmake), а после прерывания — на каждой проверке, пока он не ответит 0 (правка 1). Время
+    // вызова вышло — прерывание: InternalError, который не ловится try/catch. Встроенная операция, которая сама
+    // время не проверяет (BigInt, replace огромной строки), не прерывается — прерывается цикл после неё.
     //
     // QuickJS забирает исключение — и прерывание — из кода плагина, который вызывает сам: исполнитель new
     // Promise, resolve в Promise.all/race/any, задача thenable, return() итератора при выходе из for…of по
     // исключению (JS_IteratorClose), async-функция (прерывание становится отклонённым обещанием). Цикл с
     // try/catch вокруг такого кода звал его снова и снова — но после лимита прерван каждый вход в код плагина и
     // каждый переход цикла: забранное прерывание сменяется новым на ближайшей проверке, и вызов кончается.
-    // Функция API после лимита тоже не выполняется: прерван вызов её самой. dispose переменных using (правка 2
-    // там же) прерывание не забирает.
+    // Функция API после лимита не выполняется (dispatch). dispose переменных using (правка 2 там же) прерывание
+    // не забирает.
     static int interrupt(JSContext*, void* opaque) {
         Impl& self = *static_cast<Impl*>(opaque);
         if (std::exchange(self.grace, false)) {
@@ -1411,7 +1458,9 @@ struct ScriptEngine::Impl {
     // забирает исключение каждого — и прерывание по времени тоже. После лимита каждый элемент прерывается на
     // входе, но dispose идёт по всем (их — сколько хватит памяти) и кончается SuppressedError, который ловит
     // try/catch. using и await using остаются: прерывание из их dispose QuickJS не забирает (правка 2 в
-    // cmake/PatchQuickJS.cmake).
+    // cmake/PatchQuickJS.cmake). FinalizationRegistry убран: уборку QuickJS ставит задачей, когда освобождает
+    // объект, — и после вызова плагина (движок освобождает аргументы и результат команды), и во время вызова
+    // другого. Задача шла бы в следующем вызове любого плагина, от его имени, с его лимитом и результатом.
     // Прототип функций API — из Function.prototype, пока его не изменил ни один плагин.
     bool prepareGlobals() {
         JSValue global = JS_GetGlobalObject(context);
@@ -1425,7 +1474,7 @@ struct ScriptEngine::Impl {
                                                  JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0;
         }
         JS_FreeValue(context, error);
-        for (const char* name : {"DisposableStack", "AsyncDisposableStack"}) {
+        for (const char* name : {"DisposableStack", "AsyncDisposableStack", "FinalizationRegistry"}) {
             const JSAtom atom = JS_NewAtom(context, name);
             ok = ok && JS_DeleteProperty(context, global, atom, 0) > 0;
             JS_FreeAtom(context, atom);
@@ -1446,19 +1495,22 @@ struct ScriptEngine::Impl {
         const int previous = currentSlot;
         currentSlot = slot;
         arm();
-        // Модуль выполняется асинхронно: результат — обещание, его состояние проверяется после задач.
+        // Модуль выполняется асинхронно: результат — обещание, его состояние проверяется после задач. Прерванный
+        // модуль, чьё обещание QuickJS не смог отклонить (stale), — ошибка, хотя обещание и ждёт вердикта.
+        const std::string where = "загрузка " + name;
         JSValue result = JS_Eval(context, source.c_str(), source.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
         bool ok = true;
-        if (JS_IsException(result)) {
-            reportPending("загрузка " + name);
+        if (JS_IsException(result) || stale()) {
+            reportPending(where);
             ok = false;
-        } else {
-            ok = runJobs("загрузка " + name);
+        }
+        ok = runJobs(where) && ok; // задачи модуля — в этом вызове, и после ошибки
+        if (!JS_IsException(result)) {
             // Отклонённая загрузка пишется здесь — не ещё раз как потерянное обещание. Другие обещания,
             // потерянные кодом модуля, — в лог, как после вызова.
             forgetRejection(result);
             if (JS_PromiseState(context, result) == JS_PROMISE_REJECTED) {
-                report("загрузка " + name, JS_PromiseResult(context, result));
+                report(where, JS_PromiseResult(context, result));
                 ok = false;
             }
         }
