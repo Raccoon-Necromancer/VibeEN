@@ -53,7 +53,7 @@ function(rccfrg_add_module name)
     rccfrg_set_warnings(${target})
     if(RCCFRG_FUZZ)
         # Покрытие для libFuzzer: без него фаззер видит только файл цели и перебирает вслепую.
-        target_compile_options(${target} PRIVATE -fsanitize=fuzzer-no-link)
+        target_compile_options(${target} PRIVATE ${RCCFRG_FUZZ_COVERAGE_FLAG}) # задан в CMakeLists.txt
     endif()
 
     foreach(dep IN LISTS ARG_DEPENDS)

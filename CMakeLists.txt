@@ -34,19 +34,20 @@ if(RCCFRG_FUZZ AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "RCCFRG_FUZZ: libFuzzer есть только у Clang (пресет linux-asan)")
 endif()
 if(RCCFRG_FUZZ)
-    # Библиотеки движка и stb при этой опции собираются с покрытием (-fsanitize=fuzzer-no-link), а такой
+    # Флаг покрытия libFuzzer: с ним собираются библиотеки движка (cmake/RccfrgModule.cmake) и stb, а такой
     # код зовёт __sanitizer_cov_*. Их дают рантайм libFuzzer (только у целей фаззинга) и рантаймы
     # санитайзеров: без санитайзера (пресет linux-clang-debug) плеер, редактор и тесты не линковались.
-    # С флагом покрытия при линковке Clang сам кладёт рантайм покрытия (ubsan_standalone); с санитайзером
+    # С этим же флагом при линковке Clang сам кладёт рантайм покрытия (ubsan_standalone); с санитайзером
     # (linux-asan) набор рантаймов от флага не меняется.
-    set(RCCFRG_FUZZ_EXE_LINK_OPTIONS -fsanitize=fuzzer-no-link)
-    add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${RCCFRG_FUZZ_EXE_LINK_OPTIONS}>")
-    # Проверка при настройке: программа из кода с покрытием (как библиотеки, cmake/RccfrgModule.cmake)
-    # линкуется с флагами линковки программ выше и с флагами сборки (CMAKE_CXX_FLAGS, CMAKE_EXE_LINKER_FLAGS —
-    # санитайзеры пресета). Без неё такая ошибка видна только при сборке, а задача CI clang-tidy настраивает
-    # с RCCFRG_FUZZ, но не собирает. try_compile, а не check_cxx_source_compiles: у того CMAKE_REQUIRED_FLAGS
-    # попадают и в линковку, и проверка проходила бы без флагов линковки программ. Результат — не в кэше:
-    # флаги сборки могли смениться.
+    set(RCCFRG_FUZZ_COVERAGE_FLAG -fsanitize=fuzzer-no-link)
+    add_link_options("$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${RCCFRG_FUZZ_COVERAGE_FLAG}>")
+    # Проверка при настройке: программа из кода с покрытием (как библиотеки) линкуется с флагами линковки
+    # этой папки — их и получат программы, вместе с выражением генератора выше (в try_compile цель —
+    # программа) — и с флагами сборки (CMAKE_CXX_FLAGS, CMAKE_EXE_LINKER_FLAGS — санитайзеры пресета). Без неё
+    # такая ошибка видна только при сборке, а задача CI clang-tidy настраивает с RCCFRG_FUZZ, но не собирает.
+    # try_compile, а не check_cxx_source_compiles: у того CMAKE_REQUIRED_FLAGS попадают и в линковку, и
+    # проверка проходила бы без флагов линковки программ. Результат — не в кэше: флаги сборки могли смениться.
+    get_directory_property(rccfrg_fuzz_link_options LINK_OPTIONS)
     message(CHECK_START "Линковка кода с покрытием libFuzzer")
     try_compile(fuzz_coverage_links
         SOURCE_FROM_CONTENT coverage.cpp [=[
@@ -59,17 +60,18 @@ if(RCCFRG_FUZZ)
             }
             int main(int argc, char**) { return pick(argc); }
         ]=]
-        COMPILE_DEFINITIONS -fsanitize=fuzzer-no-link
-        LINK_OPTIONS ${RCCFRG_FUZZ_EXE_LINK_OPTIONS}
+        COMPILE_DEFINITIONS ${RCCFRG_FUZZ_COVERAGE_FLAG}
+        LINK_OPTIONS ${rccfrg_fuzz_link_options}
         NO_CACHE
         OUTPUT_VARIABLE fuzz_coverage_output)
     if(NOT fuzz_coverage_links)
         message(CHECK_FAIL "нет")
         message(FATAL_ERROR
-            "RCCFRG_FUZZ: программа из кода с покрытием libFuzzer (-fsanitize=fuzzer-no-link — так собираются "
-            "библиотеки движка) не линкуется с флагами сборки: нет функций __sanitizer_cov_*. Их дают рантаймы "
-            "compiler-rt (пакет libclang-rt-<версия>-dev) — с флагом покрытия при линковке программ или с "
-            "санитайзером. Вывод сборки:\n${fuzz_coverage_output}")
+            "RCCFRG_FUZZ: программа из кода с покрытием libFuzzer (${RCCFRG_FUZZ_COVERAGE_FLAG} — так "
+            "собираются библиотеки движка) не линкуется с флагами линковки программ (${rccfrg_fuzz_link_options}) "
+            "и флагами сборки: нет функций __sanitizer_cov_*. Их дают рантаймы compiler-rt (пакет "
+            "libclang-rt-<версия>-dev) — с флагом покрытия при линковке программ или с санитайзером. Вывод "
+            "сборки:\n${fuzz_coverage_output}")
     endif()
     message(CHECK_PASS "да")
 endif()
