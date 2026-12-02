@@ -617,6 +617,18 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     history.undo(project);
     REQUIRE(project.save(error));
     CHECK(readText(dir / "data/strings/ru.json") == fixedStrings);
+
+    // Отмена вернула байты, которые и так на диске: в памяти от файла ничего не остаётся. Исправленный
+    // вне редактора до сохранения, он читается с диска, и сохранение не пишет поверх него старые байты.
+    REQUIRE(project.broken(mapPath));
+    REQUIRE(deleteMap());
+    history.undo(project);
+    const std::string fixedMap = readText(std::filesystem::path(RCCFRG_DEMO_DIR) / mapPath);
+    write("data/maps/house.json", fixedMap);
+    CHECK_FALSE(project.broken(mapPath));
+    CHECK(project.document(mapPath) != nullptr);
+    REQUIRE(project.save(error));
+    CHECK(readText(dir / mapPath) == fixedMap);
     std::filesystem::remove_all(dir);
 }
 
