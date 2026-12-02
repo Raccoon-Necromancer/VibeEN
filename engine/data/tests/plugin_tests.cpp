@@ -177,8 +177,20 @@ TEST_CASE("Значения параметров и аргументов ком�
     CHECK(checkPluginValue(*p.param("chance"), 100).empty());
     CHECK_FALSE(checkPluginValue(*p.param("chance"), 101).empty());
     CHECK_FALSE(checkPluginValue(*p.param("chance"), 1.5).empty());
-    // Целое без знака больше LLONG_MAX — не «-1» после приведения, а число вне пределов (M7a).
-    CHECK_FALSE(checkPluginValue(*p.param("chance"), JsonDocument::parse("18446744073709551615")).empty());
+    // Целое без знака больше LLONG_MAX — не «-1» после приведения, а число вне пределов (M7a). У «chance»
+    // min 0, и -1 не прошло бы и так; разница видна у целого без min (по умолчанию INT_MIN) и с min < 0.
+    const JsonDocument huge = JsonDocument::parse("18446744073709551615");
+    CHECK_FALSE(checkPluginValue(*p.param("chance"), huge).empty());
+    PluginField bonus;
+    bonus.id = "bonus";
+    bonus.type = PluginValueType::Int;
+    CHECK(checkPluginValue(bonus, -1).empty());
+    CHECK(contains(checkPluginValue(bonus, huge), "а не 18446744073709551615"));
+    CHECK(contains(checkPluginValue(bonus, JsonDocument::parse("9223372036854775808")), "в пределах int"));
+    bonus.min = -10;
+    bonus.max = 10;
+    CHECK(checkPluginValue(bonus, -1).empty());
+    CHECK_FALSE(checkPluginValue(bonus, huge).empty());
     CHECK(checkPluginValue(*p.param("speed"), 2.5).empty());
     CHECK_FALSE(checkPluginValue(*p.param("speed"), 0.25).empty());
     CHECK(checkPluginValue(*p.param("stepsVariable"), 9999).empty());
