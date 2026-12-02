@@ -1,0 +1,93 @@
+# Правки QuickJS-ng для лимита времени вызова плагина (engine/script/src/script_engine.cpp).
+#
+# Исходники в _deps не меняются: их папку делят сборки и рабочие копии (FETCHCONTENT_SOURCE_DIR_QUICKJS), а
+# архив исходников — тот же, что у QuickJS-ng. Исправленный quickjs.c пишется в папку сборки (только если
+# текст изменился — иначе всё пересобиралось бы при каждой настройке), собирается он, а заголовки
+# по-прежнему берутся из _deps. Так собирают все платформы: Linux, Windows (MSVC) и Android (тот же CMake из
+# Gradle).
+#
+# Каждая правка — замена куска текста, который в исходнике должен найтись ровно один раз. Новая версия
+# QuickJS-ng с другим текстом останавливает настройку: правки нужно пересмотреть (может, они уже не нужны).
+
+# В переменной text_var заменить anchor на replacement; anchor должен встретиться ровно один раз.
+function(rccfrg_quickjs_replace text_var what anchor replacement)
+    string(LENGTH "${anchor}" anchor_length)
+    string(LENGTH "${${text_var}}" length)
+    string(REPLACE "${anchor}" "" without "${${text_var}}")
+    string(LENGTH "${without}" without_length)
+    math(EXPR count "(${length} - ${without_length}) / ${anchor_length}")
+    if(NOT count EQUAL 1)
+        message(FATAL_ERROR "Правка QuickJS-ng «${what}»: исходный текст найден в quickjs.c ${count} раз, а не "
+                            "один, — версия QuickJS-ng изменилась, пересмотрите правки в cmake/PatchQuickJS.cmake")
+    endif()
+    string(REPLACE "${anchor}" "${replacement}" patched "${${text_var}}")
+    set(${text_var} "${patched}" PARENT_SCOPE)
+endfunction()
+
+# ${source_dir}/quickjs.c с правками → output.
+function(rccfrg_patch_quickjs source_dir output)
+    set(source "${source_dir}/quickjs.c")
+    file(READ "${source}" text)
+    # git на Windows с core.autocrlf отдаёт исходники с CRLF, а куски текста правок — с LF.
+    string(REPLACE "\r\n" "\n" text "${text}")
+
+    # 1. Прерывание после лимита — на каждой проверке. Обработчик прерывания QuickJS зовёт раз в 10 000
+    # проверок (вход в функцию, переход цикла): __js_poll_interrupts начинает счётчик заново и тогда, когда
+    # обработчик прервал код. А исключение «interrupted» не ловится try/catch, но сам QuickJS его забирает из
+    # кода плагина, который зовёт изнутри встроенного: return() итератора при выходе из for…of по исключению,
+    # исполнитель new Promise, задача thenable, async-функция (прерывание становится отклонённым обещанием).
+    # Цикл с try/catch вокруг такого кода звал его снова — и следующее прерывание через 10 000 проверок
+    # приходилось на него же: вызов шёл вечно. Теперь после прерывания счётчик — 1: обработчик зовётся на
+    # каждой следующей проверке, пока не ответит 0 (следующий вызов плагина), и забранное прерывание сменяется
+    # новым на ближайшем входе в код плагина. Без правки движок доводил счётчик до 1 сам — тысячами пустых
+    # вызовов на каждое прерывание после лимита.
+    rccfrg_quickjs_replace(text "прерывание на каждой проверке" [=[
+        if (rt->interrupt_handler(ctx, rt->interrupt_opaque)) {
+            JS_ThrowInterrupted(ctx);
+            return -1;
+        }
+]=] [=[
+        if (rt->interrupt_handler(ctx, rt->interrupt_opaque)) {
+            JS_ThrowInterrupted(ctx);
+            /* rccfrg: после прерывания — обработчик на каждой проверке (cmake/PatchQuickJS.cmake, правка 1). */
+            ctx->interrupt_counter = 1;
+            return -1;
+        }
+]=])
+
+    # 2. Прерывание из dispose переменной using — сразу дальше. OP_using_dispose забирает исключение dispose
+    # и идёт по списку переменных дальше, а в конце бросает его — или SuppressedError, если исключений было
+    # больше одного. Прерывание не ловится try/catch, а SuppressedError ловится: вызов, упёршийся в лимит в
+    # dispose, кончался ошибкой, которую плагин ловил и шёл дальше. И каждый следующий dispose после лимита
+    # прерывался на входе, но стоил создания двух ошибок со стеком; переменных using — до 65 535 в функции, а
+    # кадров генераторов, связанных yield*, — сколько хватит стека: выход из такой цепочки шёл минуту. Теперь
+    # исключение, которое не ловится (прерывание, InternalError), прекращает список и уходит дальше само:
+    # остальные переменные не освобождаются — как и при таком исключении в теле блока, где QuickJS не идёт в
+    # обработчик блока вовсе. Значение error_state остаётся на стеке кадра — его освободит выход из кадра.
+    # OP_using_dispose_merge (await using) правка не нужна: туда попадают только через обработчик
+    # исключения (OP_catch), а исключение, которое не ловится, его пропускает. DisposableStack и
+    # AsyncDisposableStack (js_dispose_resources) у плагинов убраны — их не правим.
+    rccfrg_quickjs_replace(text "using: прерывание из dispose" [=[
+                if (JS_IsException(ret)) {
+                    JSValue new_error = JS_GetException(ctx);
+                    if (!JS_IsUninitialized(error_state)) {
+]=] [=[
+                if (JS_IsException(ret)) {
+                    JSValue new_error;
+                    /* rccfrg: исключение, которое не ловится, — сразу дальше (cmake/PatchQuickJS.cmake, правка 2). */
+                    if (JS_IsUncatchableError(rt->current_exception))
+                        goto exception;
+                    new_error = JS_GetException(ctx);
+                    if (!JS_IsUninitialized(error_state)) {
+]=])
+
+    # Error.stackTraceLimit: его сеттер (js_error_set_stackTraceLimit) не освобождает прежнее значение — объект
+    # в нём утёк бы, и JS_FreeRuntime в отладочной сборке падал бы на assert. Правка не нужна: движок заменяет
+    # свойство постоянным значением 10 до кода плагинов (prepareGlobals), и сеттер недостижим (тест «Error.
+    # stackTraceLimit — объект, потом число…» в engine/script/tests/script_tests.cpp).
+
+    file(WRITE "${output}.new" "${text}")
+    file(COPY_FILE "${output}.new" "${output}" ONLY_IF_DIFFERENT)
+    file(REMOVE "${output}.new")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}")
+endfunction()

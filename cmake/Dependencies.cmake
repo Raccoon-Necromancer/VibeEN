@@ -230,12 +230,16 @@ endif()
 rccfrg_third_party_quiet(rccfrg_miniaudio)
 
 # QuickJS-ng: те же настройки, что в его собственном CMake (C11 с расширениями, атомарные операции
-# C11 на MSVC), без консоли и стандартной библиотеки os/std — плагинам они не нужны.
+# C11 на MSVC), без консоли и стандартной библиотеки os/std — плагинам они не нужны. quickjs.c — с правками
+# для лимита времени плагинов (cmake/PatchQuickJS.cmake), из папки сборки; его #include "…" находят
+# заголовки в папке исходников QuickJS-ng — она в путях заголовков.
+include(PatchQuickJS)
+rccfrg_patch_quickjs(${quickjs_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickjs-patched/quickjs.c)
 add_library(rccfrg_quickjs STATIC
     ${quickjs_SOURCE_DIR}/dtoa.c
     ${quickjs_SOURCE_DIR}/libregexp.c
     ${quickjs_SOURCE_DIR}/libunicode.c
-    ${quickjs_SOURCE_DIR}/quickjs.c)
+    ${CMAKE_CURRENT_BINARY_DIR}/quickjs-patched/quickjs.c)
 add_library(rccfrg::quickjs ALIAS rccfrg_quickjs)
 set_target_properties(rccfrg_quickjs PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
 target_include_directories(rccfrg_quickjs SYSTEM PUBLIC ${quickjs_SOURCE_DIR})
@@ -244,7 +248,8 @@ if(WIN32)
     target_compile_definitions(rccfrg_quickjs PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
 endif()
 if(MSVC)
-    target_compile_options(rccfrg_quickjs PRIVATE /experimental:c11atomics)
+    # /utf-8: комментарии правок в quickjs.c — по-русски (в кодовой странице системы MSVC читал бы их иначе).
+    target_compile_options(rccfrg_quickjs PRIVATE /experimental:c11atomics /utf-8)
 else()
     target_compile_options(rccfrg_quickjs PRIVATE -funsigned-char)
     target_link_libraries(rccfrg_quickjs PUBLIC m)

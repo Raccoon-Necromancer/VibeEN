@@ -21,7 +21,8 @@
 // Error.prepareStackTrace и Error.stackTraceLimit не меняются (undefined и 10): присвоить — TypeError.
 // Error.captureStackTrace с прокси — TypeError.
 // DisposableStack и AsyncDisposableStack у плагинов нет: их dispose обходил лимит времени вызова.
-// using и await using работают.
+// using и await using работают. Прерывание по лимиту времени в dispose, как и везде, не ловится try/catch:
+// остальные переменные блока не освобождаются, вызов кончается.
 //
 // Файл делает движок (engine/script/rccfrg.d.ts); редактор кладёт его в папку нового плагина.
 

@@ -1056,7 +1056,7 @@ TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceL
             caller(),
         ].join(","));
         // Прерывание забирают и обещания (исполнитель new Promise, Promise.all — следующий тест). После лимита
-        // функция API не выполняется, а прерывает вызов сама: цикл с вызовом API кончается.
+        // функция API не выполняется: прерван вызов её самой, и цикл с вызовом API кончается.
         commands.register("test.executor", () => spin(() => {
             state.setVariable(1, state.getVariable(1) + 1);
             new Promise(() => { for (;;) {} }).catch(() => {});
@@ -1072,6 +1072,42 @@ TEST_CASE("Лимит времени: Error.prepareStackTrace, Error.stackTraceL
     CHECK(f.state.variable(1) == 1);
 }
 
+TEST_CASE("Error.stackTraceLimit — объект, потом число: сеттер QuickJS недостижим, перезапуск и выход без утечки") {
+    // Сеттер Error.stackTraceLimit в QuickJS-ng (js_error_set_stackTraceLimit) не освобождает прежнее значение:
+    // объект, который заменили числом, утекал, и JS_FreeRuntime в отладочной сборке падал на assert — при
+    // перезапуске плагинов (горячая перезагрузка) и с движком. Движок заменяет свойство постоянным значением 10
+    // до кода плагинов (prepareGlobals): присвоить и определить его заново — TypeError, сеттера нет.
+    Fixture f;
+    const data::PluginDef limit = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "limit" })");
+    const std::string source = R"js(
+        import { commands } from "rccfrg";
+        const attempt = (change) => {
+            try {
+                change();
+                return "изменено";
+            } catch (e) {
+                return e.name;
+            }
+        };
+        class Sub extends Error {}
+        commands.register("limit.change", () => [
+            attempt(() => { Error.stackTraceLimit = { valueOf() { return 3; } }; }),
+            attempt(() => { Error.stackTraceLimit = 5; }),
+            String(Reflect.set(Error, "stackTraceLimit", { valueOf() { return 4; } })),
+            attempt(() => Object.defineProperty(Error, "stackTraceLimit", { value: {} })),
+            typeof Object.getOwnPropertyDescriptor(Error, "stackTraceLimit").set,
+            attempt(() => { Sub.stackTraceLimit = {}; }),
+            String(Error.stackTraceLimit),
+        ].join(","));
+    )js";
+    const std::string unchanged = "TypeError,TypeError,false,TypeError,undefined,TypeError,10";
+    REQUIRE(f.loadPlugin(limit, source));
+    CHECK(f.run("limit.change") == unchanged);
+    f.engine.restart(data::ProjectPaths::fromProjectFile("нет-проекта/game.rccfrg"), {});
+    REQUIRE(f.loadPlugin(limit, source));
+    CHECK(f.run("limit.change") == unchanged);
+}
+
 TEST_CASE("Лимит времени: прерывание, которое забрал QuickJS (for…of, using, обещания), дальше — на каждом шаге, и "
           "цикл кончается") {
     ScriptLimits limits;
@@ -1081,7 +1117,7 @@ TEST_CASE("Лимит времени: прерывание, которое за�
     // встроенного кода: return() итератора при выходе из for…of по исключению (JS_IteratorClose), dispose
     // при using с исключением (SuppressedError), исполнитель new Promise, resolve подкласса в Promise.all.
     // Бесконечный цикл там прерывался, а цикл снаружи с try/catch снова звал его — и шёл вечно, без единого
-    // вызова API. Теперь со второго прерывания после лимита оно — на каждом вызове и переходе цикла.
+    // вызова API. Теперь (правка QuickJS) после прерывания оно — на каждом вызове и переходе цикла.
     REQUIRE(f.load(R"js(
         import { commands } from "rccfrg";
         const spin = (call) => {
@@ -1109,8 +1145,8 @@ TEST_CASE("Лимит времени: прерывание, которое за�
         commands.register("test.using", () => spin(() => { using d = disposer; throw d; }));
         commands.register("test.executor", () => spin(() => new Promise(() => { for (;;) {} })));
         commands.register("test.all", () => spin(() => Stuck.all([1])));
-        // Регулярное выражение с перебором зовёт обработчик по своему счётчику, а счётчик QuickJS в это время
-        // где угодно — expire доводит его до 1 и оттуда.
+        // Регулярное выражение с перебором зовёт обработчик по своему счётчику, не трогая счётчик QuickJS: после
+        // прерывания в нём следующее — не на первой проверке, а когда счётчик QuickJS дойдёт до нуля.
         const backtracking = iterable({ value() { for (;;) { /(a+)+b/.test("a".repeat(28)); } } });
         commands.register("test.regexp", () => spin(() => { for (const x of backtracking) { throw x; } }));
         // То же в задаче обещания (после вызова, в runJobs).
@@ -1136,9 +1172,10 @@ TEST_CASE("Лимит времени: прерывание, которое за�
 TEST_CASE("Лимит времени: DisposableStack и AsyncDisposableStack недоступны, using и await using работают") {
     Fixture f;
     // DisposableStack.prototype.dispose зовёт код плагина по каждому элементу стека и забирает исключение
-    // каждого — и прерывание по времени тоже. После лимита прерывание — на каждой проверке (expire): каждый
-    // элемент стоил целого периода проверок, а элементов — сколько хватит памяти. Один вызов dispose шёл
-    // больше минуты и без единого бесконечного цикла в элементах. Список using — по коду функции.
+    // каждого — и прерывание по времени тоже: после лимита каждый элемент прерывается на входе, но dispose
+    // идёт по всем (их — сколько хватит памяти), а кончается SuppressedError, который ловит try/catch. Один
+    // вызов dispose шёл больше минуты. Прерывание из dispose переменной using QuickJS не забирает (правка 2 в
+    // cmake/PatchQuickJS.cmake, следующий тест).
     REQUIRE(f.load(R"js(
         import { commands } from "rccfrg";
         commands.register("test.globals", () =>
@@ -1160,15 +1197,73 @@ TEST_CASE("Лимит времени: DisposableStack и AsyncDisposableStack н
     CHECK(f.run("test.disposed") == "bac");
 }
 
-TEST_CASE("Лимит времени: проверки прерывания QuickJS сосчитаны — expire доводит счётчик циклом spin, а не "
-          "вызовами из C") {
-    // Движок измеряет при запуске период проверок прерывания QuickJS и проверки в своём цикле spin: им expire
-    // доводит счётчик до 1 втрое быстрее, чем вызовами пустой функции из C. Новая версия QuickJS, где счёт не
-    // сходится, — предупреждение в лог и медленный путь: тест это заметит.
+TEST_CASE("Лимит времени: прерывание в dispose списка using — список дальше не идёт, и прерывание не ловится") {
+    ScriptLimits limits;
+    limits.callMilliseconds = 200; // компиляция 500 переменных using — и в сборке с санитайзерами
+    Fixture f(limits);
+    // QuickJS забирал прерывание из dispose переменной using (OP_using_dispose) и шёл по списку дальше: каждый
+    // следующий dispose прерывался на входе, но стоил создания ошибок со стеком (и прохода счётчика прерываний
+    // QuickJS, который движок доводил до 1 сам), а вызов кончался SuppressedError, который ловит try/catch. Переменных
+    // using — до 65 535 в функции, кадров генераторов, связанных yield*, — сколько хватит стека: return() такой цепочки
+    // шёл минуту. Правка QuickJS (cmake/PatchQuickJS.cmake): прерывание из dispose прекращает список и уходит дальше
+    // тем же InternalError.
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        let disposed = 0;
+        const loop = { [Symbol.dispose]() { for (;;) {} } };
+        const counted = { [Symbol.dispose]() { ++disposed; } };
+        const failing = { [Symbol.dispose]() { throw new Error("из dispose"); } };
+        const outcome = (call) => {
+            try {
+                call();
+                return "без ошибки";
+            } catch (e) {
+                return `поймано: ${e.name}`;
+            }
+        };
+        commands.register("test.two", () => outcome(() => { using a = loop; using b = loop; }));
+        commands.register("test.afterError", () => outcome(() => { using a = loop; using b = failing; }));
+        // Кадр генератора: usings переменных и две с бесконечным циклом — их dispose первые (с конца списка).
+        let g = null;
+        let it = null;
+        commands.register("test.compile", (args) => {
+            let body = "";
+            for (let i = 0; i < args.usings; ++i) {
+                body += `using c${i} = counted; `;
+            }
+            body += "using l0 = loop; using l1 = loop;";
+            g = new Function("counted", "loop",
+                `return function* g(n) { ${body} if (n > 0) { yield 1; yield* g(n - 1); } else { yield 0; } };`)(
+                counted, loop);
+            it = g(args.depth);
+        });
+        commands.register("test.step", () => String(it.next().value));
+        commands.register("test.return", () => outcome(() => it.return()));
+        commands.register("test.disposed", () => String(disposed));
+    )js"));
+    for (const std::string id : {"test.two", "test.afterError"}) {
+        const LogCapture log;
+        const std::optional<std::string> result = f.run(id);
+        CHECK_MESSAGE(!result.has_value(), id, ": ", result.value_or(""));
+        CHECK_MESSAGE(log.errors("команда " + id + ": InternalError: interrupted") == 1, id);
+    }
+    // Цепочка из 61 кадра по 502 переменных using: dispose после лимита — 30 000 вызовов.
+    constexpr int kDepth = 60;
+    (void)f.run("test.compile", R"({"usings":500,"depth":)" + std::to_string(kDepth) + "}");
+    for (int i = 0; i < kDepth; ++i) {
+        REQUIRE(f.run("test.step") == "1");
+    }
+    REQUIRE(f.run("test.step") == "0");
     const LogCapture log;
-    const Fixture f;
-    CHECK(log.warnings("Период проверок прерывания QuickJS") == 0);
-    CHECK(log.warnings("Проверки прерывания QuickJS в цикле") == 0);
+    const auto start = std::chrono::steady_clock::now();
+    const std::optional<std::string> result = f.run("test.return");
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    CHECK_MESSAGE(!result.has_value(), result.value_or(""));
+    CHECK(log.errors("команда test.return: InternalError: interrupted") == 1);
+    // Лимит вызова (200 мс) и выход из кадров — не секунды, и в сборке с санитайзерами.
+    CHECK_MESSAGE(elapsed < 1500, elapsed, " мс");
+    CHECK(f.run("test.disposed") == "0");
 }
 
 TEST_CASE("Лимит времени: задачи обещаний после лимита вызова — не дольше ещё одного лимита, остальные — в "
