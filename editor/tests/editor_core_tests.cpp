@@ -1,3 +1,5 @@
+#include <rccfrg/data/autotile.hpp>
+#include <rccfrg/data/tileset.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/profile_log.hpp>
@@ -69,6 +71,26 @@ TEST_CASE("копия блока и новый размер слоя") {
     CHECK(block.width == 3);
     CHECK(block.cells == grid({5, 6, data::kNoTile, data::kNoTile, data::kNoTile, data::kNoTile}));
     CHECK(resizeCells(cells, 3, 2, 2, 3, -1) == grid({1, 2, 4, 5, -1, -1}));
+}
+
+TEST_CASE("кисть (M7a): только тайлы и наборы автотайлов тайлсета карты") {
+    data::TilesetDef tileset;
+    tileset.columns = 8;
+    tileset.rows = 7; // 56 тайлов, как в демо
+    data::AutotileDef water;
+    water.id = 1;
+    water.tile = 32;
+    tileset.autotiles.push_back(water);
+    CHECK(stampFitsTileset(TileBlock::single(0), tileset));
+    CHECK(stampFitsTileset(TileBlock{2, 1, {55, data::kNoTile}}, tileset));
+    CHECK(stampFitsTileset(TileBlock::single(data::autotileCode(1)), tileset));
+    CHECK(stampFitsTileset(TileBlock{}, tileset));
+    // Тайл с карты с большим тайлсетом, регион 200 со слоя регионов, набора нет.
+    CHECK_FALSE(stampFitsTileset(TileBlock{2, 1, {3, 400}}, tileset));
+    CHECK_FALSE(stampFitsTileset(TileBlock::single(200), tileset));
+    CHECK_FALSE(stampFitsTileset(TileBlock::single(56), tileset));
+    CHECK_FALSE(stampFitsTileset(TileBlock::single(data::autotileCode(2)), tileset));
+    CHECK_FALSE(stampFitsTileset(TileBlock::single(0), data::TilesetDef{}));
 }
 
 TEST_CASE("дерево карт: добавление, удаление, смена родителя без циклов") {

@@ -1,5 +1,8 @@
 #include <rccfrg/editor/tile_ops.hpp>
 
+#include <rccfrg/data/autotile.hpp>
+#include <rccfrg/data/tileset.hpp>
+
 #include <algorithm>
 
 namespace rccfrg::editor {
@@ -146,6 +149,18 @@ CellRect floodFill(GridRef grid, const TileBlock& stamp, int x, int y) {
         set(grid, cx, cy, stamp.at(wrap(cx - x, stamp.width), wrap(cy - y, stamp.height)), bounds);
     }
     return bounds.rect();
+}
+
+bool stampFitsTileset(const TileBlock& stamp, const data::TilesetDef& tileset) {
+    return std::all_of(stamp.cells.begin(), stamp.cells.end(), [&](int cell) {
+        if (cell == data::kNoTile) {
+            return true;
+        }
+        if (data::isAutotileCode(cell)) {
+            return tileset.autotile(data::autotileIdOf(cell)) != nullptr;
+        }
+        return cell >= 0 && cell < tileset.tileCount();
+    });
 }
 
 TileBlock copyBlock(const std::vector<int>& cells, int width, int height, const CellRect& area) {

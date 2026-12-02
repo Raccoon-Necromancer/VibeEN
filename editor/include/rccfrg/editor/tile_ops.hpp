@@ -61,6 +61,11 @@ CellRect fillRect(GridRef grid, const TileBlock& stamp, const CellRect& area);
 // привязанным к (x, y).
 CellRect floodFill(GridRef grid, const TileBlock& stamp, int x, int y);
 
+// Штамп можно рисовать на слое тайлов карты с этим тайлсетом: в нём только пустые клетки (kNoTile), тайлы
+// тайлсета и его наборы автотайлов. Иное записалось бы в слой, и карта перестала бы разбираться
+// (data::validateMapTiles) до отмены.
+[[nodiscard]] bool stampFitsTileset(const TileBlock& stamp, const data::TilesetDef& tileset);
+
 // Копия прямоугольника; за краем карты — kNoTile.
 [[nodiscard]] TileBlock copyBlock(const std::vector<int>& cells, int width, int height, const CellRect& area);
 

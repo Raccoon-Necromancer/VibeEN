@@ -165,17 +165,9 @@ void EditorApp::reloadMap() {
     const int layers = static_cast<int>(def.layers.size());
     m_map = std::move(session);
     // Кисть — от прежнего тайлсета (другая карта или правка тайлсета): тайл за пределами нового или
-    // набор, которого в нём нет, записался бы в карту, и она перестала бы разбираться до отмены.
-    const auto fits = [&](int cell) {
-        if (cell == data::kNoTile) {
-            return true;
-        }
-        if (data::isAutotileCode(cell)) {
-            return m_map.tileset.autotile(data::autotileIdOf(cell)) != nullptr;
-        }
-        return cell >= 0 && cell < m_map.tileset.tileCount();
-    };
-    if (!std::all_of(m_stamp.cells.begin(), m_stamp.cells.end(), fits)) {
+    // набор, которого в нём нет, записался бы в карту, и она перестала бы разбираться до отмены. Перед
+    // мазком кисть сверяется ещё раз (paintStamp).
+    if (!stampFitsTileset(m_stamp, m_map.tileset)) {
         m_stamp = TileBlock::single(0);
         m_paletteSelection.reset();
     }
@@ -262,6 +254,22 @@ TileBlock EditorApp::currentStamp() const {
     return m_layer == kRegionsLayer ? TileBlock::single(m_region) : m_stamp;
 }
 
+std::optional<TileBlock> EditorApp::paintStamp() {
+    if (m_layer == kRegionsLayer) {
+        return TileBlock::single(m_region);
+    }
+    // Кисть сверяется с тайлсетом перед каждым мазком, а не только при смене карты (reloadMap): её могли
+    // собрать и после — вставкой буфера, снятого с другой карты или в другом проекте.
+    if (!stampFitsTileset(m_stamp, m_map.tileset)) {
+        RCCFRG_LOG_WARN("editor", "В кисти есть тайлы, которых нет в тайлсете \"%s\", — кисть сброшена",
+                        m_map.tileset.id.c_str());
+        m_stamp = TileBlock::single(0);
+        m_paletteSelection.reset();
+        return std::nullopt;
+    }
+    return m_stamp;
+}
+
 void EditorApp::pick(int x, int y) {
     if (!m_map.def || !m_map.def->contains(x, y) || m_layer == kEventsLayer) {
         return;
@@ -292,6 +300,7 @@ void EditorApp::copySelection(bool cut) {
         return;
     }
     m_clipboard = copyBlock(layerCells(), m_map.def->width, m_map.def->height, *m_selection);
+    m_clipboardRegions = m_layer == kRegionsLayer;
     if (cut) {
         deleteSelection();
     }
@@ -308,8 +317,19 @@ void EditorApp::deleteSelection() {
     endStroke();
 }
 
+bool EditorApp::canPasteClipboard() const {
+    // Регионы (0…255) в кисть тайлов не берутся (кисть слоя регионов — один номер); тайлы, которых нет в
+    // тайлсете карты (буфер снят с другой карты), — тоже: кисть записала бы их в слой.
+    return !m_clipboard.empty() && !m_clipboardRegions && m_map.def && stampFitsTileset(m_clipboard, m_map.tileset);
+}
+
 void EditorApp::pasteClipboard() {
-    if (m_clipboard.empty()) {
+    if (!canPasteClipboard()) {
+        if (!m_clipboard.empty()) {
+            RCCFRG_LOG_WARN("editor", "Вставка: %s",
+                            m_clipboardRegions ? "в буфере регионы, а не тайлы"
+                                               : "в буфере тайлы, которых нет в тайлсете карты");
+        }
         return;
     }
     m_stamp = m_clipboard;
@@ -908,23 +928,23 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
         m_dragStart = *cell;
         m_lastCell = *cell;
         switch (m_tool) {
-        case Tool::Pencil: {
-            beginStroke(tr("tool.pencil"));
-            const TileBlock stamp = currentStamp();
-            paint([&](GridRef grid) { return applyStamp(grid, stamp, x, y); });
-            m_painting = true;
+        case Tool::Pencil:
+            if (const std::optional<TileBlock> stamp = paintStamp()) {
+                beginStroke(tr("tool.pencil"));
+                paint([&](GridRef grid) { return applyStamp(grid, *stamp, x, y); });
+                m_painting = true;
+            }
             break;
-        }
         case Tool::Rectangle:
             m_painting = true;
             break;
-        case Tool::Fill: {
-            beginStroke(tr("tool.fill"));
-            const TileBlock stamp = currentStamp();
-            paint([&](GridRef grid) { return floodFill(grid, stamp, x, y); });
-            endStroke();
+        case Tool::Fill:
+            if (const std::optional<TileBlock> stamp = paintStamp()) {
+                beginStroke(tr("tool.fill"));
+                paint([&](GridRef grid) { return floodFill(grid, *stamp, x, y); });
+                endStroke();
+            }
             break;
-        }
         case Tool::Eyedropper:
             pick(x, y);
             m_tool = Tool::Pencil;
@@ -948,9 +968,10 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
     // Перетаскивание.
     if (m_painting && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         if (m_tool == Tool::Pencil && *cell != m_lastCell) {
-            const TileBlock stamp = currentStamp();
-            for (const std::pair<int, int>& point : lineCells(m_lastCell, *cell)) {
-                paint([&](GridRef grid) { return applyStamp(grid, stamp, point.first, point.second); });
+            if (const std::optional<TileBlock> stamp = paintStamp()) {
+                for (const std::pair<int, int>& point : lineCells(m_lastCell, *cell)) {
+                    paint([&](GridRef grid) { return applyStamp(grid, *stamp, point.first, point.second); });
+                }
             }
             m_lastCell = *cell;
         } else if (m_tool == Tool::Select && m_selecting) {
@@ -968,11 +989,12 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
         if (m_tool == Tool::Pencil) {
             endStroke();
         } else if (m_tool == Tool::Rectangle) {
-            beginStroke(tr("tool.rectangle"));
-            const TileBlock stamp = currentStamp();
-            const CellRect area = CellRect::fromCorners(m_dragStart.first, m_dragStart.second, x, y);
-            paint([&](GridRef grid) { return fillRect(grid, stamp, area); });
-            endStroke();
+            if (const std::optional<TileBlock> stamp = paintStamp()) {
+                beginStroke(tr("tool.rectangle"));
+                const CellRect area = CellRect::fromCorners(m_dragStart.first, m_dragStart.second, x, y);
+                paint([&](GridRef grid) { return fillRect(grid, *stamp, area); });
+                endStroke();
+            }
         } else if (m_tool == Tool::Select && m_moving) {
             m_moving = false;
             const int dx = x - m_dragStart.first;

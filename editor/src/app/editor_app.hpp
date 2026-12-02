@@ -244,9 +244,14 @@ private:
     void beginStroke(const char* label);
     void endStroke();
     [[nodiscard]] TileBlock currentStamp() const;
+    // Штамп мазка (карандаш, прямоугольник, заливка): на слое регионов — номер региона, на слое тайлов —
+    // кисть, если все её клетки есть в тайлсете карты; иначе кисть сбрасывается и мазка нет (nullopt).
+    [[nodiscard]] std::optional<TileBlock> paintStamp();
     void pick(int x, int y);
     void copySelection(bool cut);
     void deleteSelection();
+    // Буфер вставляется кистью слоя тайлов: тайлы (не регионы), и все — из тайлсета открытой карты.
+    [[nodiscard]] bool canPasteClipboard() const;
     void pasteClipboard();
     void setStart(int x, int y);
     void handleEventLayerInput(int x, int y, bool hovered);
@@ -638,6 +643,7 @@ private:
     bool m_moving = false;
     TileBlock m_moveBlock;
     TileBlock m_clipboard;
+    bool m_clipboardRegions = false; // буфер снят со слоя регионов
     std::pair<int, int> m_menuCell{0, 0};
 
     // События: выбранное на карте, перетаскивание, открытое в панели.

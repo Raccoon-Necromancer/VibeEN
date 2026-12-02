@@ -460,7 +460,7 @@ void EditorApp::drawMenuBar() {
             if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, selection)) {
                 copySelection(false);
             }
-            if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, !m_clipboard.empty())) {
+            if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, canPasteClipboard())) {
                 pasteClipboard();
             }
             if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, selection)) {
@@ -966,6 +966,9 @@ void EditorApp::closeProject() {
     m_currentMap.clear();
     m_history.clear();
     m_selection.reset();
+    // Буфер карты — тайлы тайлсетов закрытого проекта: в новом их может не быть.
+    m_clipboard = {};
+    m_clipboardRegions = false;
     m_resources.reset();
     m_project.reset();
     m_indexRevision = 0;
