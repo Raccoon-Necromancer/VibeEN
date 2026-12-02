@@ -954,10 +954,12 @@ void EditorApp::closeProject() {
     m_pluginManifests.clear();
     m_fighterCache.clear();
     m_fields.clear();
+    // Идущая сборка переходит в следующий проект вместе со своей папкой: «Отчёт» и «Открыть папку» — её
+    // (раньше папка сбрасывалась, и кнопки открывали папку сборки нового проекта рядом с журналом старой).
     if (!m_buildRunner.running()) {
         m_buildRunner.clear();
+        m_build.outDir.clear();
     }
-    m_build.outDir.clear();
     m_build.message.clear();
     m_build.include.clear();
     m_map = {};
