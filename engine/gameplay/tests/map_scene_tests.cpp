@@ -371,9 +371,10 @@ constexpr std::string_view kTwoPageWalker = R"([
                     "route": [ { "move": "down" }, { "move": "down" } ] } } ] }
 ])";
 
-// Ходок (1): перед страницей с маршрутом без повтора на две клетки вправо — before страниц без маршрута. Активна
-// последняя страница, с маршрутом; её номер — before.
-std::string walkerAfterPages(int before) {
+// Ходок (1): перед страницей с маршрутом route (по умолчанию — без повтора на две клетки вправо) — before страниц без
+// маршрута. Активна последняя страница, с маршрутом; её номер — before.
+std::string walkerAfterPages(int before, std::string_view route = R"("repeat": false,
+                    "route": [ { "move": "right" }, { "move": "right" } ])") {
     std::string pages;
     for (int i = 0; i < before; ++i) {
         pages += R"({ "graphic": { "sheet": "villager", "direction": "down" } }, )";
@@ -382,8 +383,8 @@ std::string walkerAfterPages(int before) {
   { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ )" +
            pages + R"({
       "graphic": { "sheet": "villager", "direction": "right" },
-      "movement": { "type": "route", "speed": 4, "repeat": false,
-                    "route": [ { "move": "right" }, { "move": "right" } ] } } ] }
+      "movement": { "type": "route", "speed": 4, )" +
+           std::string(route) + R"( } } ] }
 ])";
 }
 
@@ -622,6 +623,36 @@ TEST_CASE("Состояние маршрута из сохранения узн�
             lab.run(100);
             CHECK(lab.eventCell(1) == Cell{3, 1});
         }
+    }
+
+    // То же с «сквозь», скоростью и ожиданием из маршрута: он включает «сквозь», сбавляет скорость до 1 (64 кадра на
+    // клетку против 12 у страницы) и ждёт 100 кадров перед двумя шагами вправо. Сохранение посреди ожидания (между
+    // шагами), перед загрузкой страница сдвинулась: после загрузки герой проходит в клетку Ходока, а Ходок шагает в
+    // те же кадры, что и без сохранения, — дожидается остатка ожидания и идёт медленно. Узнай загрузка страницу
+    // по номеру хоть для одного из полей "routeThrough", "routeStepTicks", "routeWait" — герой упрётся в Ходока или
+    // Ходок шагнёт раньше или быстрее; маршрут, начатый заново, шагнёт позже.
+    constexpr std::string_view kThroughSlowWait = R"("repeat": false, "route": [ { "through": true }, { "speed": 1 },
+                    { "wait": 100 }, { "move": "right" }, { "move": "right" } ])";
+    std::string expected;
+    {
+        Lab lab("rccfrg-map-scene-route-page-moved-plain", walkerAfterPages(1, kThroughSlowWait));
+        lab.open(1, 2);
+        lab.run(40);
+        stepHeroUp(lab);
+        REQUIRE(lab.heroCell() == Cell{1, 1});
+        expected = walkerTrace(lab, 300);
+    }
+    REQUIRE(expected == "30:(2, 1) 94:(3, 1) ");
+    for (const int after : {0, 2}) {
+        CAPTURE(after);
+        Lab lab("rccfrg-map-scene-route-page-moved-through", walkerAfterPages(1, kThroughSlowWait));
+        REQUIRE(lab.open(1, 2).eventPage(1) == 1);
+        lab.run(40);
+        lab.writeMap(walkerAfterPages(after, kThroughSlowWait));
+        REQUIRE(lab.reload(1, 2).eventPage(1) == after);
+        stepHeroUp(lab);
+        CHECK(lab.heroCell() == Cell{1, 1});
+        CHECK(walkerTrace(lab, 300) == expected);
     }
 
     // У страницы с тем же номером другой маршрут (на две клетки вниз): состояние прежнего ей не достаётся, её
