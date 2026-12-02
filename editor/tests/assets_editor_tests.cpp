@@ -664,3 +664,33 @@ TEST_CASE("Окно «JSON файла» (M7a): перенос файла с ош
     CHECK(project->revision(second) != secondUndone);
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("Ресурсы (M7a): переименование на имя файла, удалённого вне редактора, — отмена его не возвращает") {
+    const auto dir = copyDemo("rccfrg-assets-stale-target-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string source = "assets/system/source.json";
+    const std::string target = "assets/system/target.json";
+    const std::string sourceText = R"({ "format": "source" })";
+    writeText(dir / target, R"({ "format": "target" })");
+    // Документ цели запомнен неизменённым (его читали — превью, форма), потом файл удалили вне редактора.
+    REQUIRE(project->document(target) != nullptr);
+    std::filesystem::remove(dir / target);
+    writeText(dir / source, sourceText);
+
+    const RenameResult result = renameAsset(*project, history, source, target, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(readText(dir / target).find("\"source\"") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(dir / source));
+    // Раньше «до» шага у цели было запомненное содержимое удалённого файла: отмена (она сразу пишет на
+    // диск) возвращала его под этим именем.
+    history.undo(*project);
+    REQUIRE_MESSAGE(history.lastError().empty(), history.lastError());
+    CHECK_FALSE(std::filesystem::exists(dir / target));
+    CHECK(project->document(target) == nullptr);
+    CHECK(readText(dir / source).find("\"source\"") != std::string::npos);
+    std::string error;
+    REQUIRE(project->save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / target));
+    std::filesystem::remove_all(dir);
+}
