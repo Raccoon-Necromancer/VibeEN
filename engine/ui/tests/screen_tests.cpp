@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <utility>
@@ -77,6 +78,15 @@ private:
     render::Viewport m_viewport = render::computeViewport(kWindowWidth, kWindowHeight);
 };
 
+// Папка сохранений, которой нет: её никто не создаёт. Имя — своё у каждого процесса, со случайным суффиксом: папка с
+// общим именем, оставленная кем-то другим, подсунула бы экранам сохранения.
+std::string missingSaveFolder() {
+    std::random_device random;
+    const std::string name =
+        "rccfrg-ui-screens-no-saves-" + std::to_string((std::uint64_t{random()} << 32U) | random());
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
 // Ход игры: сохранений нет, «На титул» только считается.
 class FakeFlow final : public ui::GameFlow {
 public:
@@ -93,7 +103,7 @@ public:
     int toTitleCalls = 0;
 
 private:
-    gameplay::SaveStore m_saves{(std::filesystem::temp_directory_path() / "rccfrg-ui-screens-no-saves").string(), 3};
+    gameplay::SaveStore m_saves{missingSaveFolder(), 3};
     data::Settings m_settings;
 };
 

@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
+#include <system_error>
 #include <vector>
 
 using namespace rccfrg::core;
@@ -17,12 +19,36 @@ std::vector<std::uint8_t> bytes(const std::string& text) {
     return {text.begin(), text.end()};
 }
 
-std::filesystem::path tempDir(const char* name) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    std::filesystem::create_directories(dir);
-    return dir;
-}
+// Временная папка теста. Имя — своё у каждого процесса: тесты из нескольких папок сборки (linux-debug, linux-asan)
+// идут одновременно и с общим именем удаляли бы файлы друг друга. Папка удаляется в деструкторе — и когда тест
+// остановился на REQUIRE.
+class TempFolder {
+public:
+    explicit TempFolder(const char* name) : m_path(std::filesystem::temp_directory_path() / (name + processSuffix())) {
+        std::filesystem::remove_all(m_path);
+        std::filesystem::create_directories(m_path);
+    }
+    ~TempFolder() {
+        std::error_code error;
+        std::filesystem::remove_all(m_path, error);
+    }
+    TempFolder(const TempFolder&) = delete;
+    TempFolder& operator=(const TempFolder&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
+
+private:
+    // Случайный суффикс, один на процесс.
+    static std::string processSuffix() {
+        static const std::string suffix = [] {
+            std::random_device random;
+            return '-' + std::to_string((std::uint64_t{random()} << 32U) | random());
+        }();
+        return suffix;
+    }
+
+    std::filesystem::path m_path;
+};
 
 std::vector<std::uint8_t> fileBytes(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -45,7 +71,8 @@ TEST_CASE("CRC-32: известные значения и счёт частям�
 }
 
 TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
-    const std::filesystem::path dir = tempDir("rccfrg_pak_tests");
+    const TempFolder folder("rccfrg_pak_tests");
+    const std::filesystem::path& dir = folder.path();
     const std::string path = (dir / "game.rccpak").string();
 
     std::string json = "{\"format\": \"rccfrg.project\", \"items\": [";
@@ -91,11 +118,11 @@ TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
     CHECK(*archive->read(*archive->find("data/noise.bin"), error) == noise);
     CHECK(archive->read(*archive->find("data/empty.json"), error)->empty());
     archive.reset(); // на Windows открытый файл не удалить
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Архив .rccpak: повреждения и чужие файлы") {
-    const std::filesystem::path dir = tempDir("rccfrg_pak_broken");
+    const TempFolder folder("rccfrg_pak_broken");
+    const std::filesystem::path& dir = folder.path();
     const std::filesystem::path path = dir / "game.rccpak";
     {
         PakWriter writer;
@@ -134,11 +161,11 @@ TEST_CASE("Архив .rccpak: повреждения и чужие файлы")
         writeBytes(path, broken);
         CHECK(PakArchive::open(path.string(), error) == nullptr);
     }
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Смонтированный архив: readFile и fileExists читают из него") {
-    const std::filesystem::path dir = tempDir("rccfrg_pak_mount");
+    const TempFolder folder("rccfrg_pak_mount");
+    const std::filesystem::path& dir = folder.path();
     const std::string path = (dir / "game.rccpak").string();
     {
         PakWriter writer;
@@ -162,11 +189,11 @@ TEST_CASE("Смонтированный архив: readFile и fileExists чи�
     CHECK(fileExists(path)); // сам архив — обычный файл на диске
     unmountArchives();
     CHECK_FALSE(fileExists(root + "game.rccfrg"));
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Список файлов папки — с точным регистром, без папок") {
-    const std::filesystem::path dir = tempDir("rccfrg_list_files");
+    const TempFolder folder("rccfrg_list_files");
+    const std::filesystem::path& dir = folder.path();
     std::filesystem::create_directories(dir / "assets" / "Characters");
     writeBytes(dir / "assets" / "Characters" / "Hero.png", bytes("x"));
     writeBytes(dir / "assets" / "icon.png", bytes("x"));
@@ -174,5 +201,4 @@ TEST_CASE("Список файлов папки — с точным регист
     const std::vector<std::string> files = listFiles((dir / "assets").string());
     CHECK(files == std::vector<std::string>{"Characters/Hero.png", "icon.png"});
     CHECK(listFiles((dir / "nothing").string()).empty());
-    std::filesystem::remove_all(dir);
 }

@@ -5,9 +5,12 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <ostream>
+#include <random>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -74,11 +77,35 @@ std::string deepPluginData(int levels) {
     return R"({"chatter":{"log":)" + value + "}}";
 }
 
-std::filesystem::path freshDir(const char* name) {
-    const std::filesystem::path dir = std::filesystem::temp_directory_path() / name;
-    std::filesystem::remove_all(dir);
-    return dir;
-}
+// Временная папка теста. Имя — своё у каждого процесса: тесты из нескольких папок сборки (linux-debug, linux-asan)
+// идут одновременно и с общим именем удаляли бы файлы друг друга. Папка удаляется в деструкторе — и когда тест
+// остановился на REQUIRE.
+class TempFolder {
+public:
+    explicit TempFolder(const char* name) : m_path(std::filesystem::temp_directory_path() / (name + processSuffix())) {
+        std::filesystem::remove_all(m_path);
+    }
+    ~TempFolder() {
+        std::error_code error;
+        std::filesystem::remove_all(m_path, error);
+    }
+    TempFolder(const TempFolder&) = delete;
+    TempFolder& operator=(const TempFolder&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
+
+private:
+    // Случайный суффикс, один на процесс.
+    static std::string processSuffix() {
+        static const std::string suffix = [] {
+            std::random_device random;
+            return '-' + std::to_string((std::uint64_t{random()} << 32U) | random());
+        }();
+        return suffix;
+    }
+
+    std::filesystem::path m_path;
+};
 
 } // namespace
 
@@ -205,8 +232,8 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
 }
 
 TEST_CASE("Слоты: запись, резервная копия при порче, самое новое") {
-    const std::filesystem::path dir = freshDir("rccfrg_save_tests");
-    SaveStore store(dir.string(), 8);
+    const TempFolder folder("rccfrg_save_tests");
+    SaveStore store(folder.path().string(), 8);
     CHECK(store.path(SaveStore::kAutosave).ends_with("/auto.rccsave"));
     CHECK(store.path(3).ends_with("/slot03.rccsave"));
     CHECK_FALSE(store.exists(1));
@@ -242,7 +269,6 @@ TEST_CASE("Слоты: запись, резервная копия при пор
 
     REQUIRE(store.write(SaveStore::kAutosave, makeSaveHeader(first, "Поляна", 3), first));
     CHECK(store.latest() == SaveStore::kAutosave);
-    std::filesystem::remove_all(dir);
 }
 
 TEST_CASE("Данные плагинов глубже предела: сохранение не пишется, прежний слот цел (M7a)") {
@@ -262,8 +288,8 @@ TEST_CASE("Данные плагинов глубже предела: сохра
     tooDeep.pluginData = deepPluginData(fits + 1);
     CHECK(encodeSave(makeSaveHeader(tooDeep, "Дом", 2), tooDeep).empty());
 
-    const std::filesystem::path dir = freshDir("rccfrg_save_depth_tests");
-    SaveStore store(dir.string(), 8);
+    const TempFolder folder("rccfrg_save_depth_tests");
+    SaveStore store(folder.path().string(), 8);
     GameSnapshot good = sampleSnapshot();
     good.state.setGold(10);
     REQUIRE(store.write(1, makeSaveHeader(good, "Поляна", 1), good));
@@ -276,5 +302,4 @@ TEST_CASE("Данные плагинов глубже предела: сохра
     REQUIRE_MESSAGE(slot.ok(), slot.error);
     CHECK(slot.value->snapshot.state.gold() == 10);
     CHECK_FALSE(store.exists(SaveStore::kAutosave));
-    std::filesystem::remove_all(dir);
 }

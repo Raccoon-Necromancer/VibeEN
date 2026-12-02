@@ -17,10 +17,12 @@
 #include <memory>
 #include <optional>
 #include <ostream>
+#include <random>
 #include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 using namespace rccfrg;
@@ -121,14 +123,43 @@ struct Cell {
     return out << '(' << cell.x << ", " << cell.y << ')';
 }
 
+// Временная папка теста. Имя — своё у каждого процесса: тесты из нескольких папок сборки (linux-debug, linux-asan)
+// идут одновременно и с общим именем удаляли бы файлы друг друга. Папка удаляется в деструкторе — и когда тест
+// остановился на REQUIRE.
+class TempFolder {
+public:
+    explicit TempFolder(const char* name) : m_path(std::filesystem::temp_directory_path() / (name + processSuffix())) {
+        std::filesystem::remove_all(m_path);
+    }
+    ~TempFolder() {
+        std::error_code error;
+        std::filesystem::remove_all(m_path, error);
+    }
+    TempFolder(const TempFolder&) = delete;
+    TempFolder& operator=(const TempFolder&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
+
+private:
+    // Случайный суффикс, один на процесс.
+    static std::string processSuffix() {
+        static const std::string suffix = [] {
+            std::random_device random;
+            return '-' + std::to_string((std::uint64_t{random()} << 32U) | random());
+        }();
+        return suffix;
+    }
+
+    std::filesystem::path m_path;
+};
+
 // Демо-проект с картой «lab» и всё, что нужно сцене карты.
 class Lab {
 public:
-    Lab(const char* name, std::string_view events) : m_dir(std::filesystem::temp_directory_path() / name) {
-        std::filesystem::remove_all(m_dir);
-        std::filesystem::copy(RCCFRG_DEMO_DIR, m_dir, std::filesystem::copy_options::recursive);
+    Lab(const char* name, std::string_view events) : m_folder(name) {
+        std::filesystem::copy(RCCFRG_DEMO_DIR, m_folder.path(), std::filesystem::copy_options::recursive);
         writeMap(events);
-        auto loaded = loadGameData((m_dir / "game.rccfrg").string());
+        auto loaded = loadGameData((m_folder.path() / "game.rccfrg").string());
         REQUIRE_MESSAGE(loaded.ok(), loaded.error);
         m_game.emplace(std::move(*loaded.value));
         m_game->maps.maps.push_back({"lab", "lab.json", ""});
@@ -156,11 +187,10 @@ public:
     }
 
     ~Lab() {
+        // Сцена и ресурсы — до папки проекта (её удаляет m_folder).
         m_scene.reset();
         m_context.reset();
         m_resources.reset();
-        std::error_code error;
-        std::filesystem::remove_all(m_dir, error);
     }
 
     Lab(const Lab&) = delete;
@@ -169,7 +199,7 @@ public:
     // События «lab» на диске. Сцена читает карту при открытии: так проект меняют между сохранением и
     // загрузкой (горячая перезагрузка плейтеста — тоже снимок и загрузка).
     void writeMap(std::string_view events) {
-        std::ofstream(m_dir / "data/maps/lab.json", std::ios::binary) << labMap(events);
+        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary) << labMap(events);
     }
 
     // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
@@ -259,7 +289,7 @@ private:
                     ((static_cast<float>(cell.y) + 0.5f) * tile - camera.y) * scale};
     }
 
-    std::filesystem::path m_dir;
+    TempFolder m_folder; // первое из своих полей: удаляется после них
     FakeRenderer m_renderer;
     std::optional<GameData> m_game;
     std::unique_ptr<ResourceCache> m_resources;
