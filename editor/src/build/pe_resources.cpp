@@ -3,6 +3,7 @@
 #include <rccfrg/data/plugin.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <set>
@@ -20,6 +21,7 @@ constexpr std::uint16_t kRtManifest = 24;
 constexpr std::uint16_t kDefaultLanguage = 1033;
 constexpr std::size_t kResourceDirectory = 2;
 constexpr std::size_t kSecurityDirectory = 4;
+constexpr std::uint64_t kMaxAddress = 0xFFFFFFFFu; // адреса (RVA) и размер образа — 32-битные
 
 std::uint16_t u16(std::span<const std::uint8_t> b, std::size_t at) {
     return static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
@@ -56,8 +58,8 @@ void pad(std::vector<std::uint8_t>& out, std::size_t alignment) {
     }
 }
 
-std::uint32_t alignUp(std::uint64_t value, std::uint32_t alignment) {
-    return static_cast<std::uint32_t>((value + alignment - 1) / alignment * alignment);
+std::uint64_t alignUp(std::uint64_t value, std::uint32_t alignment) {
+    return (value + alignment - 1) / alignment * alignment;
 }
 
 std::u16string utf16(std::string_view text) {
@@ -195,12 +197,19 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     }
     info.sectionAlignment = u32(b, info.optional + 32);
     info.fileAlignment = u32(b, info.optional + 36);
+    // Выравнивания — из файла, по ним программа дополняется нулями: FileAlignment 0xFFFFFE00 раздувал её до
+    // 4 и 8 ГБ. По спецификации PE оба — степени двойки, FileAlignment — до 64 КБ (обычно от 512, у
+    // крошечных программ меньше), SectionAlignment — не меньше FileAlignment.
+    if (!std::has_single_bit(info.fileAlignment) || info.fileAlignment > 0x10000 ||
+        !std::has_single_bit(info.sectionAlignment) || info.sectionAlignment < info.fileAlignment) {
+        error = "повреждён заголовок PE";
+        return std::nullopt;
+    }
     info.sizeOfHeaders = u32(b, info.optional + 60);
     info.directoryCount = u32(b, info.optional + (plus ? 108 : 92));
     info.dataDirectories = info.optional + (plus ? 112 : 96);
     if (info.directoryCount <= kSecurityDirectory ||
-        info.dataDirectories + 8ull * info.directoryCount > info.optional + optionalSize || info.fileAlignment == 0 ||
-        info.sectionAlignment == 0) {
+        info.dataDirectories + 8ull * info.directoryCount > info.optional + optionalSize) {
         error = "повреждён заголовок PE (каталоги данных)";
         return std::nullopt;
     }
@@ -749,10 +758,18 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
         error = "в заголовке программы нет места для нового раздела ресурсов";
         return std::nullopt;
     }
-    const std::uint32_t rva = alignUp(imageEnd, pe->sectionAlignment);
-    const std::vector<std::uint8_t> resources = writeTree(types, rva);
-    const std::uint32_t rawPointer = alignUp(out.size(), pe->fileAlignment);
-    const std::uint32_t rawSize = alignUp(resources.size(), pe->fileAlignment);
+    // Адреса образа — 32-битные: адрес нового раздела и конец образа (SizeOfImage) за 4 ГБ заворачивались
+    // в 0, и ресурсы ложились на начало образа. Конец образа — не меньше адреса раздела, его проверки
+    // хватает и для адреса (дерево с завёрнутым адресом тогда не используется).
+    const std::uint64_t rva = alignUp(imageEnd, pe->sectionAlignment);
+    const std::vector<std::uint8_t> resources = writeTree(types, static_cast<std::uint32_t>(rva));
+    const std::uint64_t imageSize = alignUp(rva + resources.size(), pe->sectionAlignment);
+    if (imageSize > kMaxAddress) {
+        error = "образ программы — у предела 4 ГБ: нет адресов для нового раздела ресурсов";
+        return std::nullopt;
+    }
+    const auto rawPointer = static_cast<std::uint32_t>(alignUp(out.size(), pe->fileAlignment));
+    const auto rawSize = static_cast<std::uint32_t>(alignUp(resources.size(), pe->fileAlignment));
     out.resize(rawPointer, 0);
     out.insert(out.end(), resources.begin(), resources.end());
     out.resize(static_cast<std::size_t>(rawPointer) + rawSize, 0);
@@ -769,15 +786,14 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
     const char name[8] = {'.', 'r', 's', 'r', 'c', 0, 0, 0};
     std::copy(std::begin(name), std::end(name), out.begin() + static_cast<std::ptrdiff_t>(newHeader));
     set32(out, newHeader + 8, static_cast<std::uint32_t>(resources.size()));
-    set32(out, newHeader + 12, rva);
+    set32(out, newHeader + 12, static_cast<std::uint32_t>(rva));
     set32(out, newHeader + 16, rawSize);
     set32(out, newHeader + 20, rawPointer);
     set32(out, newHeader + 36, 0x40000040u); // инициализированные данные, чтение
     set16(out, pe->numberOfSections, static_cast<std::uint32_t>(pe->sections.size() + 1));
-    set32(out, pe->sizeOfImageOffset(),
-          alignUp(static_cast<std::uint64_t>(rva) + resources.size(), pe->sectionAlignment));
+    set32(out, pe->sizeOfImageOffset(), static_cast<std::uint32_t>(imageSize));
     set32(out, pe->optional + 8, u32(out, pe->optional + 8) + rawSize); // SizeOfInitializedData
-    set32(out, pe->directory(kResourceDirectory), rva);
+    set32(out, pe->directory(kResourceDirectory), static_cast<std::uint32_t>(rva));
     set32(out, pe->directory(kResourceDirectory) + 4, static_cast<std::uint32_t>(resources.size()));
     set32(out, pe->checksumOffset(), 0);
     set32(out, pe->checksumOffset(), peChecksum(out, pe->checksumOffset()));

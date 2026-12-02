@@ -288,13 +288,15 @@ TEST_CASE("Таблица ресурсов: повреждённые загол�
     REQUIRE(last + get32(arsc, last + 4) == arsc.size());
     const std::size_t typeHeader = get16(arsc, last + 2);
     std::string error;
-    // Блок короче: на cut байт меньше блок, пакет и вся таблица.
+    // Блок короче: на cut байт меньше блок, пакет и вся таблица. Память вектора — точно по размеру: после
+    // resize() прежняя ёмкость оставалась, и чтение за новым концом файла ASan не видел.
     const auto shorten = [&](std::vector<std::uint8_t>& b, std::uint32_t size) {
         const std::uint32_t cut = get32(b, last + 4) - size;
         set32(b, last + 4, size);
         set32(b, package + 4, get32(b, package + 4) - cut);
         set32(b, 4, get32(b, 4) - cut);
         b.resize(b.size() - cut);
+        b.shrink_to_fit();
     };
 
     // Записей «много», а таблица смещений до конца файла — «записи нет» (0xFFFFFFFF, в 16-битной таблице —
@@ -317,6 +319,21 @@ TEST_CASE("Таблица ресурсов: повреждённые загол�
         CHECK_FALSE(build::launcherIconFiles(b, error));
         CHECK(error == "таблица ресурсов повреждена (блок типа)");
     }
+    // Заголовок блока типа короче 20 байт (до конфигурации): id, флаги, число и начало записей (байты 8–19)
+    // — уже не заголовок, а в блоке в 12 байт в конце файла — и за концом файла.
+    {
+        std::vector<std::uint8_t> b = arsc;
+        set16(b, last + 2, 16);
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "таблица ресурсов повреждена (блок типа)");
+    }
+    {
+        std::vector<std::uint8_t> b = arsc;
+        set16(b, last + 2, 8);
+        shorten(b, 12);
+        CHECK_FALSE(build::launcherIconFiles(b, error));
+        CHECK(error == "таблица ресурсов повреждена (блок типа)");
+    }
     // Блок типа в 24 байта с заголовком в 84: плотность (смещение 34) читалась за концом файла.
     {
         std::vector<std::uint8_t> b = arsc;
@@ -335,6 +352,23 @@ TEST_CASE("Таблица ресурсов: повреждённые загол�
         set32(b, last + 16, 34);
         set32(b, last + 20, 14);
         shorten(b, 34);
+        const auto files = build::launcherIconFiles(b, error);
+        REQUIRE_MESSAGE(files, error);
+        CHECK(files->size() == 15);
+    }
+    // То же с одной записью: на месте плотности (смещение 34) — таблица смещений записей, и её первое слово
+    // (160) похоже на плотность mdpi. Блок без плотности пропускается — смещение 160 не считается записью
+    // (оно за концом блока в 40 байт).
+    {
+        std::vector<std::uint8_t> b = arsc;
+        b[last + 8] = 2;
+        b[last + 9] = 0;
+        set16(b, last + 2, 34);
+        set32(b, last + 12, 1);
+        set32(b, last + 16, 38);
+        set32(b, last + 20, 14);
+        set32(b, last + 34, 160);
+        shorten(b, 40);
         const auto files = build::launcherIconFiles(b, error);
         REQUIRE_MESSAGE(files, error);
         CHECK(files->size() == 15);
@@ -494,6 +528,14 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
         const auto info = build::readExeResources(b, error);
         REQUIRE_MESSAGE(info, error);
         CHECK(info->fileDescription == "Tiny");
+        // Без нуля в конце значение кончается вместе с записью (50 байт: значение — с 40-го, «Tiny» и ноль),
+        // а не на следующей записи (за ней — 2 байта выравнивания и запись FileVersion).
+        REQUIRE(get16(b, node) == 50);
+        b[node + 48] = 'X';
+        b[node + 50] = 'Y';
+        const auto unterminated = build::readExeResources(b, error);
+        REQUIRE_MESSAGE(unterminated, error);
+        CHECK(unterminated->fileDescription == "TinyX");
     }
     // Подпись (каталог безопасности) — со смещения 1 до конца файла: файл обрезался до 1 байта, и при пустых
     // ресурсах и выравнивании 16 байт заголовки (новый раздел, счётчики) писались за концом буфера. Подпись
@@ -513,6 +555,59 @@ TEST_CASE("Ресурсы PE: смещения и размеры из повре
         CHECK(std::equal(b.begin() + 0x400, b.begin() + 0x600, patched->begin() + 0x400)); // код программы
         CHECK(get32(*patched, security) == 0);
         CHECK_MESSAGE(build::readExeResources(*patched, error), error);
+    }
+    // Файл кончается внутри места под заголовок нового раздела (за таблицей разделов): разделы пустые,
+    // ресурсов и подписи нет, выравнивание 1 — после дерева ресурсов (16 байт) заголовок нового раздела
+    // (40 байт) писался за концом буфера.
+    {
+        const std::size_t sections = get16(exe, pe + 6);
+        const std::size_t sectionTable = pe + 24 + get16(exe, pe + 20);
+        std::vector<std::uint8_t> b(exe.begin(), exe.begin() + offset(sectionTable + 40 * sections + 10));
+        for (std::size_t i = 0; i < sections; ++i) {
+            set32(b, sectionTable + 40 * i + 16, 0); // SizeOfRawData
+            set32(b, sectionTable + 40 * i + 20, 0); // PointerToRawData
+        }
+        set32(b, pe + 24 + 36, 1); // FileAlignment
+        for (const std::size_t directory : {std::size_t{2}, std::size_t{4}}) { // ресурсы и подпись
+            set32(b, pe + 24 + 112 + 8 * directory, 0);
+            set32(b, pe + 24 + 112 + 8 * directory + 4, 0);
+        }
+        std::string error;
+        CHECK_MESSAGE(build::readExeResources(b, error), error);
+        CHECK_FALSE(build::patchExeResources(b, patch, error));
+        CHECK(error == "в заголовке программы нет места для нового раздела ресурсов");
+    }
+    // Выравнивание из файла: FileAlignment 0xFFFFFE00 раздувал программу в 4,6 КБ до 4 и 8 ГБ нулей
+    // (bad_alloc, rccfrg-build падал). Выравнивания — степени двойки, FileAlignment — до 64 КБ,
+    // SectionAlignment — не меньше FileAlignment.
+    struct Alignments {
+        std::uint32_t file = 0;
+        std::uint32_t section = 0;
+    };
+    for (const Alignments alignments :
+         {Alignments{0xFFFFFE00u, 0x1000u}, Alignments{0x20000u, 0x20000u}, Alignments{0x300u, 0x1000u},
+          Alignments{0x200u, 0x1800u}, Alignments{0x1000u, 0x200u}, Alignments{0u, 0x1000u}, Alignments{0x200u, 0u}}) {
+        INFO("FileAlignment = " << alignments.file << ", SectionAlignment = " << alignments.section);
+        std::vector<std::uint8_t> b = exe;
+        set32(b, pe + 24 + 32, alignments.section);
+        set32(b, pe + 24 + 36, alignments.file);
+        fails(b, "повреждён заголовок PE");
+    }
+    // Адрес нового раздела или конец образа — за 4 ГБ (последний раздел у конца адресного пространства,
+    // SectionAlignment 2 ГБ): в 32 битах они заворачивались в 0, и ресурсы ложились на начало образа.
+    {
+        const std::size_t sectionTable = pe + 24 + get16(exe, pe + 20);
+        const std::size_t lastSection = sectionTable + std::size_t{40} * (get16(exe, pe + 6) - 1u);
+        std::vector<std::uint8_t> high = exe;
+        set32(high, lastSection + 12, 0xFFFFF000u); // VirtualAddress
+        std::vector<std::uint8_t> wide = exe;
+        set32(wide, pe + 24 + 32, 0x80000000u); // SectionAlignment
+        for (const std::vector<std::uint8_t>* b : {&high, &wide}) {
+            std::string error;
+            CHECK_MESSAGE(build::readExeResources(*b, error), error);
+            CHECK_FALSE(build::patchExeResources(*b, patch, error));
+            CHECK(error == "образ программы — у предела 4 ГБ: нет адресов для нового раздела ресурсов");
+        }
     }
     // PE32+ с необязательным заголовком в 100 байт (меньше 112) и файлом, обрезанным по его конец: число
     // каталогов данных (смещение 108) читалось за концом файла (исправление M7a).
