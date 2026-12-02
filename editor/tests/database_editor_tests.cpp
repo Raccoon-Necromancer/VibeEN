@@ -33,11 +33,21 @@ std::filesystem::path copyDemo(const char* name) {
     return dir;
 }
 
-std::unique_ptr<EditorProject> openDemo(const char* name) {
-    const std::filesystem::path dir = copyDemo(name);
+// Открыть проект в папке dir (копия демо с правками на диске).
+std::unique_ptr<EditorProject> openDir(const std::filesystem::path& dir) {
     auto opened = EditorProject::open((dir / "game.rccfrg").string());
     REQUIRE_MESSAGE(opened.ok(), opened.error);
     return std::move(*opened.value);
+}
+
+std::unique_ptr<EditorProject> openDemo(const char* name) {
+    return openDir(copyDemo(name));
+}
+
+// Записать файл целиком (правка вне редактора).
+void writeText(const std::filesystem::path& path, const std::string& text) {
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
 }
 
 // Проверка проекта по документам редактора (с несохранёнными правками).
@@ -483,13 +493,9 @@ TEST_CASE("База данных (M7a): ID после 9999 — первый св
     CHECK(nextRecordId(items, DbSection::Items) == 2);
 
     const std::filesystem::path dir = copyDemo("rccfrg-db-names-m7a");
-    {
-        std::ofstream broken(dir / "data/database/names.json", std::ios::binary);
-        broken << "{ \"format\": \"rccfrg.names\", ";
-    }
-    auto opened = EditorProject::open((dir / "game.rccfrg").string());
-    REQUIRE_MESSAGE(opened.ok(), opened.error);
-    EditorProject& project = **opened.value;
+    writeText(dir / "data/database/names.json", "{ \"format\": \"rccfrg.names\", ");
+    const std::unique_ptr<EditorProject> opened = openDir(dir);
+    EditorProject& project = *opened;
     CHECK(project.broken("data/database/names.json"));
     History history;
     Transaction edit(project, "Имя", {});
@@ -505,16 +511,11 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     const std::string mapText = "{ \"format\": \"rccfrg.map\", ";
     const std::string eventText = "{ \"id\": 2, ";
     const std::string stringsText = "{ \"strings\": ";
-    const auto write = [&](const char* path, const std::string& text) {
-        std::ofstream file(dir / path, std::ios::binary | std::ios::trunc);
-        file << text;
-    };
-    write("data/maps/house.json", mapText);
-    write("data/common-events/2.json", eventText);
-    write("data/strings/ru.json", stringsText);
-    auto opened = EditorProject::open((dir / "game.rccfrg").string());
-    REQUIRE_MESSAGE(opened.ok(), opened.error);
-    EditorProject& project = **opened.value;
+    writeText(dir / "data/maps/house.json", mapText);
+    writeText(dir / "data/common-events/2.json", eventText);
+    writeText(dir / "data/strings/ru.json", stringsText);
+    const std::unique_ptr<EditorProject> opened = openDir(dir);
+    EditorProject& project = *opened;
     History history;
     std::string error;
 
@@ -613,7 +614,7 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     (*project.edit(meadow))["name"] = "Поляна";
     REQUIRE(again.commit(history));
     const std::string fixedStrings = readText(std::filesystem::path(RCCFRG_DEMO_DIR) / "data/strings/ru.json");
-    write("data/strings/ru.json", fixedStrings);
+    writeText(dir / "data/strings/ru.json", fixedStrings);
     history.undo(project);
     REQUIRE(project.save(error));
     CHECK(readText(dir / "data/strings/ru.json") == fixedStrings);
@@ -624,7 +625,7 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     REQUIRE(deleteMap());
     history.undo(project);
     const std::string fixedMap = readText(std::filesystem::path(RCCFRG_DEMO_DIR) / mapPath);
-    write("data/maps/house.json", fixedMap);
+    writeText(dir / "data/maps/house.json", fixedMap);
     CHECK_FALSE(project.broken(mapPath));
     CHECK(project.document(mapPath) != nullptr);
     REQUIRE(project.save(error));
@@ -632,20 +633,44 @@ TEST_CASE("История (M7a): файл с ошибкой JSON — отмен�
     std::filesystem::remove_all(dir);
 }
 
-namespace {
+TEST_CASE("История (M7a): байты с ошибкой JSON, которые вернула отмена, пишет saveFiles, место под ними занято") {
+    const std::filesystem::path dir = copyDemo("rccfrg-history-bytes-m7a");
+    const std::string mapPath = std::string(kMapsDir) + "house.json";
+    const std::string mapText = R"({ "format": "rccfrg.map", )";
+    writeText(dir / mapPath, mapText);
+    const std::unique_ptr<EditorProject> project = openDir(dir);
+    History history;
+    std::string error;
+    // Удалить карту, сохранить и отменить: байты файла — только в памяти, на диске файла нет.
+    Transaction remove(*project, "Удалить карту", {std::string(kMapIndexPath), mapPath});
+    removeMapEntry(*project->edit(kMapIndexPath), "house");
+    project->setDocument(mapPath, std::nullopt);
+    REQUIRE(remove.commit(history));
+    REQUIRE(project->save(error));
+    REQUIRE_FALSE(std::filesystem::exists(dir / mapPath));
+    history.undo(*project);
+    REQUIRE(project->broken(mapPath));
 
-void writeText(const std::filesystem::path& path, const std::string& text) {
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    file << text;
+    // Место занято несохранёнными байтами: перенос другого файла на него не удаётся, байты остаются.
+    const std::string sparePath = std::string(kMapsDir) + "spare.json";
+    writeText(dir / sparePath, R"({ "format": "spare" })");
+    CHECK_FALSE(moveProjectFile(*project, {sparePath, mapPath, false}, error));
+    CHECK(error.find(mapPath) != std::string::npos);
+    CHECK(std::filesystem::exists(dir / sparePath));
+    CHECK(project->brokenBytes(mapPath) == mapText);
+
+    // Запись только этого файла (как у шага с файловыми операциями) пишет байты как есть.
+    REQUIRE(project->saveFiles({mapPath}, error));
+    CHECK(readText(dir / mapPath) == mapText);
+    const std::vector<std::string> dirty = project->dirtyFiles();
+    CHECK(std::find(dirty.begin(), dirty.end(), mapPath) == dirty.end());
+
+    // Файл события с ошибкой JSON без записи в списке — тоже есть: номер нового события его обходит.
+    writeText(dir / commonEventPath(3), "{ \"id\": 3, ");
+    REQUIRE(project->broken(commonEventPath(3)));
+    CHECK(newCommonEventId(*project, error) == 4);
+    std::filesystem::remove_all(dir);
 }
-
-std::unique_ptr<EditorProject> openDir(const std::filesystem::path& dir) {
-    auto opened = EditorProject::open((dir / "game.rccfrg").string());
-    REQUIRE_MESSAGE(opened.ok(), opened.error);
-    return std::move(*opened.value);
-}
-
-} // namespace
 
 TEST_CASE("Общие события (M7a): «Новое» не затирает index.json с ошибкой и файлы событий без записи в нём") {
     const std::filesystem::path dir = copyDemo("rccfrg-common-broken-m7a");
