@@ -6,6 +6,7 @@
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/input/input.hpp>
+#include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
 
 #include <doctest/doctest.h>
@@ -209,6 +210,27 @@ public:
         input.handleEvent(event);
     }
 
+    // Нарисовать кадр: только после этого сцена знает, где карта на экране, и тап ведёт героя.
+    void draw() { m_scene->draw(m_renderer, 0.0); }
+
+    // Короткий тап по клетке.
+    void tap(Cell cell) {
+        const auto [x, y] = cellPoint(cell);
+        input.injectTap(x, y);
+    }
+
+    // Левая кнопка мыши над клеткой: нажать или отпустить (палец, который держат).
+    void mouse(Cell cell, bool down) {
+        const auto [x, y] = cellPoint(cell);
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.down = down;
+        event.button.x = x;
+        event.button.y = y;
+        input.handleEvent(event);
+    }
+
     [[nodiscard]] Cell cellOf(scene::Entity entity) const {
         const auto& grid = m_scene->world().registry().get<scene::GridPosition>(entity);
         return {grid.x, grid.y};
@@ -221,6 +243,21 @@ public:
     HeldMessages messages;
 
 private:
+    // Середина клетки в пикселях окна. Карта «lab» меньше экрана: камера ставит её посередине, куда бы ни
+    // встал герой.
+    [[nodiscard]] std::pair<float, float> cellPoint(Cell cell) const {
+        const render::Viewport& viewport = m_renderer.viewport();
+        const MapWorld& world = m_scene->world();
+        const auto tile = static_cast<float>(world.tileSize());
+        const render::Camera2D camera = render::followCamera(
+            0.0f, 0.0f, static_cast<float>(viewport.visibleWidth), static_cast<float>(viewport.visibleHeight),
+            world.pixelWidth(), world.pixelHeight(), m_renderer.worldSnapScale());
+        const auto scale = static_cast<float>(viewport.scale);
+        return {static_cast<float>(viewport.output.x) + ((static_cast<float>(cell.x) + 0.5f) * tile - camera.x) * scale,
+                static_cast<float>(viewport.output.y) +
+                    ((static_cast<float>(cell.y) + 0.5f) * tile - camera.y) * scale};
+    }
+
     std::filesystem::path m_dir;
     FakeRenderer m_renderer;
     std::optional<GameData> m_game;
@@ -257,6 +294,30 @@ int framesUntil(Lab& lab, Cell cell, int limit = 300) {
     }
     return frames;
 }
+
+// Ходок (1) без маршрута: его убрали в редакторе.
+constexpr std::string_view kStillWalker = R"([
+  { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ {
+      "graphic": { "sheet": "villager", "direction": "right" } } ] }
+])";
+
+// Единственная страница Ходока (1) — по его самопереключателю «A», маршрут без повтора на две клетки вправо.
+constexpr std::string_view kHiddenWalker = R"([
+  { "id": 1, "name": "Ходок", "x": 1, "y": 1, "pages": [ { "conditions": { "selfSwitch": "A" },
+      "graphic": { "sheet": "villager", "direction": "right" },
+      "movement": { "type": "route", "speed": 4, "repeat": false,
+                    "route": [ { "move": "right" }, { "move": "right" } ] } } ] }
+])";
+
+// Подсказка (1) — параллельное событие: через 4 кадра сообщение, потом своя страница «A».
+constexpr std::string_view kHintEvents = R"([
+  { "id": 1, "name": "Подсказка", "x": 8, "y": 4, "pages": [
+      { "trigger": "parallel", "priority": "below", "commands": [
+          { "cmd": "wait", "frames": 4 },
+          { "cmd": "text", "text": "Подсказка" },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] }
+])";
 
 // Дверь (1) с «касанием» ниже персонажей прибавляет переменную 20. Подсказка (2) — параллельное
 // событие: через 4 кадра сообщение, потом своя страница «A». Житель (3) за дверью: разговор («действие»)
@@ -366,6 +427,56 @@ TEST_CASE("После загрузки посреди маршрута стра�
     CHECK(lab.eventCell(1) == Cell{3, 1});
 }
 
+TEST_CASE("Отметка «маршрут пройден» из сохранения не переходит на другую страницу события (M7a)") {
+    // Маршрут Ходока без повтора пройден — в снимке "routeDone". Проект меняют между сохранением и загрузкой
+    // (горячая перезагрузка плейтеста — тоже снимок и загрузка): отметка — о маршруте, который был пройден, а
+    // не о странице, активной после загрузки.
+    const auto finishRoute = [](Lab& lab) {
+        lab.open(7, 3);
+        lab.run(50);
+        REQUIRE(lab.eventCell(1) == Cell{3, 1});
+    };
+
+    // Маршрут убрали, потом вернули: страница без маршрута отметку не держит (не пишет в следующий снимок), и
+    // вернувшийся маршрут идёт снова.
+    {
+        Lab lab("rccfrg-map-scene-route-removed", routeEvents(600));
+        finishRoute(lab);
+        lab.writeMap(kStillWalker);
+        lab.reload(7, 3);
+        lab.run(50);
+        CHECK(lab.eventCell(1) == Cell{3, 1});
+        lab.writeMap(routeEvents(600));
+        lab.reload(7, 3);
+        lab.run(50);
+        CHECK(lab.eventCell(1) == Cell{5, 1});
+    }
+
+    // Маршрут стал повторяющимся (патруль вправо-влево): отметка его не останавливает.
+    {
+        Lab lab("rccfrg-map-scene-route-repeating", routeEvents(600));
+        finishRoute(lab);
+        lab.writeMap(routeEvents(600, R"("route": [ { "move": "right" }, { "move": "left" } ])"));
+        lab.reload(7, 3);
+        CHECK(framesUntil(lab, {4, 1}) < 300);
+    }
+
+    // После загрузки у Ходока нет активной страницы (она — по самопереключателю «A»). Страница включилась — её
+    // маршрут идёт.
+    {
+        Lab lab("rccfrg-map-scene-route-no-page", routeEvents(600));
+        finishRoute(lab);
+        lab.writeMap(kHiddenWalker);
+        MapScene& scene = lab.reload(7, 3);
+        REQUIRE(scene.eventPage(1) == -1);
+        lab.run(10);
+        lab.state.setSelfSwitch("lab", 1, 'A', true);
+        lab.run(50);
+        REQUIRE(scene.eventPage(1) == 0);
+        CHECK(lab.eventCell(1) == Cell{5, 1});
+    }
+}
+
 TEST_CASE("Маршрут страницы, сохранённый посреди ожидания, после загрузки дожидается его конца (M7a)") {
     // Ходок шагает в (2, 1), ждёт 60 кадров и шагает в (3, 1): маршрут без повтора и с повтором, где ожидание —
     // последний шаг (после него маршрут идёт с первого). Сохранение — на 30-м кадре, посреди ожидания: после
@@ -457,4 +568,53 @@ TEST_CASE("Касание под героем срабатывает, когда
     lab.run(30);
     CHECK(lab.heroCell() == Cell{3, 3});
     CHECK(lab.state.variable(20) == 1);
+}
+
+TEST_CASE("Путь по тапу и палец, начатые до сообщения параллельного события, после него героя не ведут (M7a)") {
+    // Сообщение забирает ввод: путь по тапу сбрасывается, а палец, который держат, ведёт героя снова только после
+    // того, как его отпустят. Раньше путь, начатый до подсказки, шёл дальше, как только её закрывали.
+
+    // Короткий тап по дальней клетке: герой доходит только шаг, начатый до подсказки.
+    {
+        Lab lab("rccfrg-map-scene-walk-hint", kHintEvents);
+        MapScene& scene = lab.open(0, 2);
+        lab.draw();
+        lab.tap({8, 2});
+        lab.run(1);
+        REQUIRE(scene.world().isMoving(scene.player()));
+        for (int i = 0; i < 30 && lab.messages.shown == 0; ++i) {
+            lab.run(1);
+        }
+        REQUIRE(lab.messages.shown == 1);
+        lab.run(60);
+        CHECK(lab.heroCell() == Cell{1, 2});
+        lab.messages.answer = true;
+        lab.run(120);
+        CHECK_FALSE(scene.messages().busy());
+        CHECK(lab.heroCell() == Cell{1, 2});
+    }
+
+    // Палец на дальней клетке держат с начала пути до после подсказки: пока его не отпустят, герой стоит.
+    // Новый тап снова ведёт героя.
+    Lab lab("rccfrg-map-scene-hold-hint", kHintEvents);
+    MapScene& scene = lab.open(0, 2);
+    lab.draw();
+    lab.mouse({8, 2}, true);
+    lab.run(1);
+    REQUIRE(scene.world().isMoving(scene.player()));
+    for (int i = 0; i < 30 && lab.messages.shown == 0; ++i) {
+        lab.run(1);
+    }
+    REQUIRE(lab.messages.shown == 1);
+    lab.run(60);
+    lab.messages.answer = true;
+    lab.run(120);
+    CHECK_FALSE(scene.messages().busy());
+    CHECK(lab.heroCell() == Cell{1, 2});
+    lab.mouse({8, 2}, false);
+    lab.run(30);
+    CHECK(lab.heroCell() == Cell{1, 2});
+    lab.tap({3, 2});
+    lab.run(60);
+    CHECK(lab.heroCell() == Cell{3, 2});
 }
