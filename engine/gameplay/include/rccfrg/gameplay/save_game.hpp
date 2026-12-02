@@ -25,6 +25,8 @@ struct SavedEvent {
     bool routeDone = false;
     // Шаг маршрута страницы, с которого он продолжится после загрузки (0 — с начала).
     int routeStep = 0;
+    // Сколько кадров ещё ждать перед этим шагом: сохранение пришлось на шаг "wait" перед ним.
+    int routeWait = 0;
 
     friend bool operator==(const SavedEvent&, const SavedEvent&) = default;
 };
@@ -57,7 +59,8 @@ struct SaveHeader {
 
 // Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры». Версия 2 (M5d) —
 // снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных). Версия 3 (M7a) — у
-// событий "routeDone" и "routeStep" (SavedEvent); в версиях 1 и 2 их нет — маршрут не пройден и идёт сначала.
+// событий "routeDone", "routeStep" и "routeWait" (SavedEvent); в версиях 1 и 2 их нет — маршрут не пройден и
+// идёт сначала.
 inline constexpr int kSnapshotVersion = 3;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

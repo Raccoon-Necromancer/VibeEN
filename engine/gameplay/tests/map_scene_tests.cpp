@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace rccfrg;
 using namespace rccfrg::gameplay;
@@ -124,7 +125,7 @@ public:
     Lab(const char* name, std::string_view events) : m_dir(std::filesystem::temp_directory_path() / name) {
         std::filesystem::remove_all(m_dir);
         std::filesystem::copy(RCCFRG_DEMO_DIR, m_dir, std::filesystem::copy_options::recursive);
-        std::ofstream(m_dir / "data/maps/lab.json", std::ios::binary) << labMap(events);
+        writeMap(events);
         auto loaded = loadGameData((m_dir / "game.rccfrg").string());
         REQUIRE_MESSAGE(loaded.ok(), loaded.error);
         m_game.emplace(std::move(*loaded.value));
@@ -162,6 +163,12 @@ public:
 
     Lab(const Lab&) = delete;
     Lab& operator=(const Lab&) = delete;
+
+    // События «lab» на диске. Сцена читает карту при открытии: так проект меняют между сохранением и
+    // загрузкой (горячая перезагрузка плейтеста — тоже снимок и загрузка).
+    void writeMap(std::string_view events) {
+        std::ofstream(m_dir / "data/maps/lab.json", std::ios::binary) << labMap(events);
+    }
 
     // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
     MapScene& open(int x, int y, const GameSnapshot* restore = nullptr) {
@@ -240,6 +247,15 @@ std::string routeEvents(int pushWait, std::string_view route = R"("repeat": fals
           { "cmd": "self-switch", "id": "A" } ] },
       { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] }
 ])";
+}
+
+// Кадров, через которые Ходок (1) оказался в клетке (не больше limit).
+int framesUntil(Lab& lab, Cell cell, int limit = 300) {
+    int frames = 0;
+    for (; frames < limit && lab.eventCell(1) != cell; ++frames) {
+        lab.run(1);
+    }
+    return frames;
 }
 
 // Дверь (1) с «касанием» ниже персонажей прибавляет переменную 20. Подсказка (2) — параллельное
@@ -348,6 +364,48 @@ TEST_CASE("После загрузки посреди маршрута стра�
     CHECK(scene.world().isMoving(scene.eventEntity(1))); // и медленно: 30 кадров из 64
     lab.run(100);
     CHECK(lab.eventCell(1) == Cell{3, 1});
+}
+
+TEST_CASE("Маршрут страницы, сохранённый посреди ожидания, после загрузки дожидается его конца (M7a)") {
+    // Ходок шагает в (2, 1), ждёт 60 кадров и шагает в (3, 1): маршрут без повтора и с повтором, где ожидание —
+    // последний шаг (после него маршрут идёт с первого). Сохранение — на 30-м кадре, посреди ожидания: после
+    // загрузки второй шаг — в тот же кадр, что и без сохранения. Раньше остаток ожидания терялся, и после
+    // загрузки Ходок шагал сразу.
+    constexpr std::string_view kRoutes[] = {
+        R"("repeat": false, "route": [ { "move": "right" }, { "wait": 60 }, { "move": "right" } ])",
+        R"("route": [ { "move": "right" }, { "wait": 60 } ])"};
+    for (const std::string_view route : kRoutes) {
+        CAPTURE(route);
+        int expected = 0;
+        {
+            Lab lab("rccfrg-map-scene-route-wait-plain", routeEvents(600, route));
+            lab.open(7, 3);
+            expected = framesUntil(lab, {3, 1});
+        }
+        REQUIRE(expected > 60);
+        Lab lab("rccfrg-map-scene-route-wait", routeEvents(600, route));
+        lab.open(7, 3);
+        lab.run(30);
+        REQUIRE(lab.eventCell(1) == Cell{2, 1});
+        lab.reload(7, 3);
+        CHECK(30 + framesUntil(lab, {3, 1}) == expected);
+    }
+
+    // Проект изменили между сохранением и загрузкой (горячая перезагрузка плейтеста). Ожидание стало короче —
+    // остаток не дольше нового ожидания (20 кадров с загрузки, а не 43). Перед следующим шагом уже не ожидание —
+    // остатка нет: Ходок шагает сразу.
+    const std::pair<std::string_view, int> kEdited[] = {
+        {R"("repeat": false, "route": [ { "move": "right" }, { "wait": 20 }, { "move": "right" } ])", 20},
+        {R"("repeat": false, "route": [ { "move": "right" }, { "speed": 4 }, { "move": "right" } ])", 1}};
+    for (const auto& [route, frames] : kEdited) {
+        CAPTURE(route);
+        Lab lab("rccfrg-map-scene-route-wait-edited", routeEvents(600, kRoutes[0]));
+        lab.open(7, 3);
+        lab.run(30);
+        lab.writeMap(routeEvents(600, route));
+        lab.reload(7, 3);
+        CHECK(framesUntil(lab, {3, 1}) == frames);
+    }
 }
 
 TEST_CASE("Касание под героем срабатывает, когда шаг кончился при открытом сообщении параллельного события (M7a)") {

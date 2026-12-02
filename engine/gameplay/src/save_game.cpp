@@ -284,7 +284,8 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
                           {"y", event.y},
                           {"direction", data::directionName(event.direction)},
                           {"routeDone", event.routeDone},
-                          {"routeStep", event.routeStep}});
+                          {"routeStep", event.routeStep},
+                          {"routeWait", event.routeWait}});
     }
     Json plugins;
     try {
@@ -338,6 +339,12 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
                 saved.routeStep = intOf(*routeStep, "events.routeStep");
                 if (saved.routeStep < 0) {
                     broken("поле «events.routeStep» — отрицательное");
+                }
+            }
+            if (const auto routeWait = event.find("routeWait"); routeWait != event.end()) {
+                saved.routeWait = intOf(*routeWait, "events.routeWait");
+                if (saved.routeWait < 0) {
+                    broken("поле «events.routeWait» — отрицательное");
                 }
             }
         }

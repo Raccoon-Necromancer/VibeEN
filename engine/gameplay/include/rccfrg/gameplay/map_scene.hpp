@@ -168,8 +168,8 @@ private:
         std::optional<Direction> prelockDirection; // направление до разговора
         std::unique_ptr<EventInterpreter> parallel; // для страницы с триггером parallel
         std::optional<RouteRunner> route;
-        // Маршрут страницы, прерванный маршрутом из команды: когда тот кончится, он идёт дальше с того же шага
-        // (memorizeMoveRoute / restoreMoveRoute в RPG Maker).
+        // Маршрут страницы, прерванный маршрутом из команды: когда тот кончится, он идёт дальше с того же шага, как
+        // после memorizeMoveRoute / restoreMoveRoute в RPG Maker, и доигрывает остаток своего ожидания.
         std::optional<RouteRunner> suspendedRoute;
         bool pageRouteDone = false; // маршрут страницы без повтора пройден — заново не начинается
         int stepTicks = kWalkStepTicks;

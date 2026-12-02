@@ -215,8 +215,12 @@ GameSnapshot MapScene::snapshot() const {
             const bool atEnd = pageRoute->index >= pageRoute->route.steps.size();
             if (atEnd && !pageRoute->route.repeat) {
                 saved.routeDone = true;
-            } else if (!atEnd) {
-                saved.routeStep = static_cast<int>(pageRoute->index);
+            } else {
+                // Маршрут с повтором в конце идёт снова с первого шага (runRoute переходит к нему сам).
+                saved.routeStep = atEnd ? 0 : static_cast<int>(pageRoute->index);
+                // Шаг "wait" перед ним уже пройден, а его кадры ещё идут: без остатка после загрузки житель
+                // шагал бы сразу.
+                saved.routeWait = pageRoute->wait;
             }
         }
     }

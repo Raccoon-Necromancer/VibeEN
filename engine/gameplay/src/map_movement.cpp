@@ -150,9 +150,17 @@ void MapScene::restorePageRoute(std::size_t index, const SavedEvent& saved) {
     }
     if (done) {
         slot.pageRouteDone = true;
-    } else {
-        slot.route = std::move(runner);
+        return;
     }
+    // Остаток ожидания: шаг перед сохранённым — "wait" (runRoute переходит за него сразу, а кадры ждёт потом).
+    // Проект изменили: ожидание стало короче — не дольше него, там уже не ожидание — остатка нет.
+    if (saved.routeWait > 0) {
+        const data::RouteStep& before = route.steps[(step > 0 ? step : size) - 1];
+        if (before.kind == data::RouteStepKind::Wait) {
+            runner.wait = std::min(saved.routeWait, before.value - 1);
+        }
+    }
+    slot.route = std::move(runner);
 }
 
 void MapScene::selfMove(std::size_t index) {
