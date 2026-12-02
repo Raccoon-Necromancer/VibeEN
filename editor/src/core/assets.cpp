@@ -576,9 +576,10 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
     Transaction edit(project, label, {});
     // Файлы: JSON — документом (шаг истории), остальное — на диске (файловая операция шага). JSON с
     // ошибкой разбора — тоже файлом: документа у него нет, «до» шага было бы «файла нет», и шаг удалял
-    // бы файл насовсем (и отмена — тоже).
+    // бы файл насовсем (и отмена — тоже). Только он: JSON, удалённый в редакторе (отменённое создание),
+    // документа тоже не имеет, но переносить его на диске нельзя — он появился бы под новым именем.
     for (const auto& [source, target] : files) {
-        if (assetTypeOf(source) == AssetType::Json && project.document(source) != nullptr) {
+        if (assetTypeOf(source) == AssetType::Json && !project.broken(source)) {
             edit.touch(source);
             edit.touch(target);
             std::optional<JsonDocument> content = project.snapshot(source);

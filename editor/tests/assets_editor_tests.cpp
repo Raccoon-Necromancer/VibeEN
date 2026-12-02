@@ -301,3 +301,104 @@ TEST_CASE("LICENSES.md (M7a): таблица — только заголовок
     CHECK(text.find("| Файл | Лицензия |\n|---|---|\n| `audio/a.ogg` | CC0 |") != std::string::npos);
     CHECK(findLicense(text, "assets/audio/a.ogg").has_value());
 }
+
+TEST_CASE("История (M7a): правка JSON в памяти идёт за переносом файла — отмена переименования её не отрывает") {
+    const auto dir = copyDemo("rccfrg-history-moved-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string broken = "assets/system/broken.json";
+    const std::string fixed = "assets/system/fixed.json";
+    {
+        std::ofstream file(dir / broken, std::ios::binary);
+        file << "{ \"format\": ";
+    }
+    const RenameResult result = renameAsset(*project, history, broken, fixed, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    // Исправление под новым именем, ещё не сохранённое (документ вместо файла с ошибкой).
+    project->setDocument(fixed, JsonDocument::parse(R"({ "format": "ok" })"));
+
+    // Отмена переносит файл обратно — и несохранённое исправление вместе с ним (раньше оно оставалось
+    // под новым именем, и сохранение создавало второй файл, а под старым — файл с ошибкой).
+    history.undo(*project);
+    REQUIRE(history.lastError().empty());
+    CHECK(project->document(fixed) == nullptr);
+    const JsonDocument* document = project->document(broken);
+    REQUIRE(document != nullptr);
+    CHECK(document->at("format") == "ok");
+    std::string error;
+    REQUIRE(project->save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / fixed));
+    CHECK(readText(dir / broken).find("\"ok\"") != std::string::npos);
+
+    // Повтор и отмена после сохранения: под именем, где файла уже нет, документа в памяти не остаётся,
+    // а под именем, куда файл вернулся, не остаётся «файла нет».
+    history.redo(*project);
+    REQUIRE(history.lastError().empty());
+    REQUIRE(project->document(fixed) != nullptr);
+    CHECK(project->document(broken) == nullptr);
+    history.undo(*project);
+    REQUIRE(history.lastError().empty());
+    CHECK(project->document(fixed) == nullptr);
+    CHECK(project->document(broken) != nullptr);
+    const std::vector<std::string> files = project->jsonFiles();
+    CHECK(std::find(files.begin(), files.end(), fixed) == files.end());
+    CHECK(std::find(files.begin(), files.end(), broken) != files.end());
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("История (M7a): корзина и отмена — «файла нет» в памяти не прячет вернувшийся файл") {
+    const auto dir = copyDemo("rccfrg-history-trash-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string path = "assets/system/old.json";
+    {
+        std::ofstream file(dir / path, std::ios::binary);
+        file << R"({ "format": "old" })";
+    }
+    REQUIRE(project->document(path) != nullptr);
+    std::string error;
+    REQUIRE(trashAsset(*project, history, path, {}, "Удалить", error));
+    CHECK(project->document(path) == nullptr);
+    history.undo(*project);
+    REQUIRE(history.lastError().empty());
+    REQUIRE(std::filesystem::exists(dir / path));
+    const JsonDocument* document = project->document(path);
+    REQUIRE(document != nullptr);
+    CHECK(document->at("format") == "old");
+    const std::vector<std::string> files = project->jsonFiles();
+    CHECK(std::find(files.begin(), files.end(), path) != files.end());
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Ресурсы (M7a): JSON, удалённый в памяти, — не «JSON с ошибкой»: переименование не переносит его на диске") {
+    const auto dir = copyDemo("rccfrg-assets-pending-m7a");
+    auto project = openProject(dir);
+    History history;
+    const std::string first = "assets/system/first.json";
+    const std::string second = "assets/system/second.json";
+    const std::string third = "assets/system/third.json";
+    {
+        std::ofstream file(dir / first, std::ios::binary);
+        file << R"({ "format": "first" })";
+    }
+    RenameResult result = renameAsset(*project, history, first, second, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    // Отмена без сохранения: second.json в редакторе удалён, а на диске ещё есть.
+    history.undo(*project);
+    REQUIRE(std::filesystem::exists(dir / second));
+    REQUIRE(project->document(second) == nullptr);
+    CHECK_FALSE(project->broken(second));
+
+    // Переименование идёт по документам, как у любого JSON: файла нет ни под каким именем — ни в
+    // редакторе, ни на диске (раньше файл переносился на диске и появлялся под новым именем).
+    result = renameAsset(*project, history, second, third, "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(project->document(third) == nullptr);
+    CHECK_FALSE(std::filesystem::exists(dir / third));
+    std::string error;
+    REQUIRE(project->save(error));
+    CHECK_FALSE(std::filesystem::exists(dir / second));
+    CHECK_FALSE(std::filesystem::exists(dir / third));
+    CHECK(readText(dir / first).find("\"first\"") != std::string::npos);
+    std::filesystem::remove_all(dir);
+}

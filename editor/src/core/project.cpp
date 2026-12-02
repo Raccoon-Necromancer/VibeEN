@@ -286,6 +286,54 @@ void EditorProject::forgetClean(std::string_view prefix) {
     }
 }
 
+bool EditorProject::moveFile(std::string_view from, std::string_view to, std::string& error) {
+    const std::string fromPath = paths().resolve(from);
+    const std::string toPath = paths().resolve(to);
+    if (!core::fileExists(fromPath)) {
+        error = std::string(from) + ": файла нет — перенести в " + std::string(to) + " нельзя";
+        return false;
+    }
+    const auto target = m_files.find(to);
+    if (core::fileExists(toPath) || (target != m_files.end() && target->second.dirty && target->second.document)) {
+        error = std::string(to) + ": файл уже есть";
+        return false;
+    }
+    const std::string dir = parentDir(toPath);
+    if (!dir.empty() && !core::createDirectories(dir)) {
+        error = dir + ": не удалось создать папку";
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(core::fsPath(fromPath), core::fsPath(toPath), ec);
+    if (ec) {
+        error = std::string(from) + " → " + std::string(to) + ": " + ec.message();
+        return false;
+    }
+    // Несохранённые правки (и удаление) относятся к файлу, а не к пути: документ — под новый путь.
+    // Неизменённые забываются с обеих сторон: под старым путём файла больше нет, а под новым могло быть
+    // запомнено «файла нет».
+    std::optional<File> moved;
+    if (const auto it = m_files.find(from); it != m_files.end()) {
+        if (it->second.dirty) {
+            moved = std::move(it->second);
+        }
+        m_files.erase(it);
+    }
+    if (const auto it = m_files.find(to); it != m_files.end()) {
+        m_files.erase(it);
+    }
+    if (moved) {
+        moved->style = data::jsonStyleForPath(to);
+        moved->onDisk = true;
+        moved->revision = m_nextRevision++;
+        m_files.emplace(std::string(to), std::move(*moved));
+    } else {
+        ++m_nextRevision;
+    }
+    ++m_editCount;
+    return true;
+}
+
 void EditorProject::markAllDirty() {
     for (const std::string& path : jsonFiles()) {
         if (edit(path) == nullptr) {

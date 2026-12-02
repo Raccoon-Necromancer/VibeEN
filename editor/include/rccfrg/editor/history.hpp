@@ -39,9 +39,9 @@ struct EditStep {
     std::vector<FileMove> moves;
 };
 
-// Перенести файл проекта (пути от корня) на диске: папки создаются, licenses — путь переписывается и в
-// assets/LICENSES.md. false — не вышло (текст в error).
-bool moveProjectFile(const EditorProject& project, const FileMove& move, std::string& error);
+// Перенести файл проекта (пути от корня) на диске — EditorProject::moveFile (документ в памяти идёт за
+// файлом); licenses — путь переписывается и в assets/LICENSES.md. false — не вышло (текст в error).
+bool moveProjectFile(EditorProject& project, const FileMove& move, std::string& error);
 
 class History {
 public:

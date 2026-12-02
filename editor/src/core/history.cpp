@@ -5,8 +5,6 @@
 #include <rccfrg/editor/assets.hpp>
 
 #include <algorithm>
-#include <filesystem>
-#include <system_error>
 
 namespace rccfrg::editor {
 
@@ -60,42 +58,15 @@ bool runMoves(EditorProject& project, const EditStep& step, bool forward, std::s
     return ok;
 }
 
-std::string parentOf(const std::string& path) {
-    const std::size_t slash = path.find_last_of('/');
-    return slash == std::string::npos ? std::string() : path.substr(0, slash);
-}
-
 } // namespace
 
-bool moveProjectFile(const EditorProject& project, const FileMove& move, std::string& error) {
-    const data::ProjectPaths& paths = project.paths();
-    const std::string from = paths.resolve(move.from);
-    const std::string to = paths.resolve(move.to);
-    if (!core::fileExists(from)) {
-        error = move.from + ": файла нет — перенести в " + move.to + " нельзя";
-        return false;
-    }
-    if (core::fileExists(to)) {
-        error = move.to + ": файл уже есть";
-        return false;
-    }
-    const std::string dir = parentOf(to);
-    if (!dir.empty() && !core::createDirectories(dir)) {
-        error = dir + ": не удалось создать папку";
-        return false;
-    }
-    std::error_code ec;
-    const auto fsPath = [](const std::string& utf8) {
-        return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
-    };
-    std::filesystem::rename(fsPath(from), fsPath(to), ec);
-    if (ec) {
-        error = move.from + " → " + move.to + ": " + ec.message();
+bool moveProjectFile(EditorProject& project, const FileMove& move, std::string& error) {
+    if (!project.moveFile(move.from, move.to, error)) {
         return false;
     }
     RCCFRG_LOG_INFO("editor", "Файл перенесён: %s → %s", move.from.c_str(), move.to.c_str());
     if (move.licenses) {
-        const std::string licenses = paths.resolve(kLicensesPath);
+        const std::string licenses = project.paths().resolve(kLicensesPath);
         if (const auto bytes = core::readFile(licenses)) {
             const std::string text(bytes->begin(), bytes->end());
             const std::string renamed = renameInLicenses(text, move.from, move.to);
@@ -103,7 +74,8 @@ bool moveProjectFile(const EditorProject& project, const FileMove& move, std::st
                 !core::writeFileAtomic(licenses,
                                        {reinterpret_cast<const std::uint8_t*>(renamed.data()), renamed.size()})) {
                 error = licenses + ": не удалось записать";
-                std::filesystem::rename(fsPath(to), fsPath(from), ec); // перенос — обратно: всё как было
+                std::string ignored;
+                (void)project.moveFile(move.to, move.from, ignored); // перенос — обратно: всё как было
                 return false;
             }
         }
