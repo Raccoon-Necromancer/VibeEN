@@ -1117,7 +1117,8 @@ TEST_CASE("Лимит времени: прерывание, которое за�
     // встроенного кода: return() итератора при выходе из for…of по исключению (JS_IteratorClose), dispose
     // при using с исключением (SuppressedError), исполнитель new Promise, resolve подкласса в Promise.all.
     // Бесконечный цикл там прерывался, а цикл снаружи с try/catch снова звал его — и шёл вечно, без единого
-    // вызова API. Теперь (правка QuickJS) после прерывания оно — на каждом вызове и переходе цикла.
+    // вызова API. Теперь (правка QuickJS) после прерывания оно — на каждом вызове и переходе цикла: такой код
+    // начинается однажды — до лимита, а прерывание, которое он забрал, сменяется новым на следующей проверке.
     REQUIRE(f.load(R"js(
         import { commands } from "rccfrg";
         const spin = (call) => {
@@ -1134,27 +1135,34 @@ TEST_CASE("Лимит времени: прерывание, которое за�
                 return Object.defineProperty({ next: () => ({ value: 1, done: false }) }, "return", close);
             },
         });
-        const looping = iterable({ value() { for (;;) {} } });
-        const getter = iterable({ get() { for (;;) {} } });
-        const disposer = { [Symbol.dispose]() { for (;;) {} } };
+        let rounds = 0; // сколько раз начат код, из которого QuickJS забирает прерывание
+        const counted = (call) => () => {
+            rounds = 0;
+            return spin(call);
+        };
+        const looping = iterable({ value() { ++rounds; for (;;) {} } });
+        const getter = iterable({ get() { ++rounds; for (;;) {} } });
+        const disposer = { [Symbol.dispose]() { ++rounds; for (;;) {} } };
         class Stuck extends Promise {
-            static resolve() { for (;;) {} }
+            static resolve() { ++rounds; for (;;) {} }
         }
-        commands.register("test.forOf", () => spin(() => { for (const x of looping) { throw x; } }));
-        commands.register("test.returnGetter", () => spin(() => { for (const x of getter) { throw x; } }));
-        commands.register("test.using", () => spin(() => { using d = disposer; throw d; }));
-        commands.register("test.executor", () => spin(() => new Promise(() => { for (;;) {} })));
-        commands.register("test.all", () => spin(() => Stuck.all([1])));
+        commands.register("test.forOf", counted(() => { for (const x of looping) { throw x; } }));
+        commands.register("test.returnGetter", counted(() => { for (const x of getter) { throw x; } }));
+        commands.register("test.using", counted(() => { using d = disposer; throw d; }));
+        commands.register("test.executor", counted(() => new Promise(() => { ++rounds; for (;;) {} })));
+        commands.register("test.all", counted(() => Stuck.all([1])));
         // Регулярное выражение с перебором зовёт обработчик по своему счётчику, не трогая счётчик QuickJS: после
-        // прерывания в нём следующее — не на первой проверке, а когда счётчик QuickJS дойдёт до нуля.
-        const backtracking = iterable({ value() { for (;;) { /(a+)+b/.test("a".repeat(28)); } } });
-        commands.register("test.regexp", () => spin(() => { for (const x of backtracking) { throw x; } }));
+        // прерывания в нём (правка QuickJS — и в нём) обработчик — тоже на каждой проверке QuickJS.
+        const backtracking = iterable({ value() { ++rounds; for (;;) { /(a+)+b/.test("a".repeat(28)); } } });
+        commands.register("test.regexp", counted(() => { for (const x of backtracking) { throw x; } }));
         // То же в задаче обещания (после вызова, в runJobs).
         let job = "прерван";
         commands.register("test.job", () => {
+            rounds = 0;
             Promise.resolve().then(() => { job = spin(() => { for (const x of looping) { throw x; } }); });
         });
         commands.register("test.jobResult", () => job);
+        commands.register("test.rounds", () => String(rounds));
         commands.register("test.ok", () => "работает");
     )js"));
     for (const std::string id :
@@ -1163,6 +1171,8 @@ TEST_CASE("Лимит времени: прерывание, которое за�
         CHECK_FALSE_MESSAGE(f.run(id).has_value(), id);
         // Сообщение — как обычно: прерывание на каждой проверке не задевает toString ошибки при выводе в лог.
         CHECK_MESSAGE(log.errors("команда " + id + ": InternalError: interrupted") == 1, id);
+        const std::optional<std::string> rounds = f.run("test.rounds");
+        CHECK_MESSAGE(rounds == "1", id, ": ", rounds.value_or(""));
     }
     CHECK(f.run("test.jobResult") == "прерван");
     // Следующий вызов идёт как обычно: прерывание на каждом шаге — только после лимита своего вызова.
