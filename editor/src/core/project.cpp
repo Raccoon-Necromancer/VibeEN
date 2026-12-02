@@ -327,7 +327,9 @@ std::vector<std::string> EditorProject::jsonFiles() {
         if (!it->is_regular_file() || (extension != ".json" && extension != ".rccfrg")) {
             continue;
         }
-        const std::string relative = core::utf8Path(std::filesystem::relative(path, root));
+        // Путь — по месту файла в проекте: std::filesystem::relative раскрывает ссылки (symlink), и файл-ссылка
+        // на JSON вне проекта получал путь «../…» и выпадал из списка.
+        const std::string relative = core::utf8Path(path.lexically_relative(root));
         if (!relative.starts_with(".")) {
             files.insert(relative);
         }

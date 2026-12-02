@@ -30,6 +30,11 @@ enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, Other };
 
 // Файлы папки assets/ проекта — пути от корня через «/», по алфавиту; без скрытых (имя с точки) и *.bak, *.tmp.
 [[nodiscard]] std::vector<std::string> listAssets(const EditorProject& project);
+// Файлы папки folder проекта (от корня: "assets/pictures") с расширением из extensions (строчными, с точкой:
+// ".png"; регистр букв в имени не важен) — список выбора файла в полях данных: пути от корня через «/», по
+// алфавиту; recursive — и из вложенных папок. Ссылка (symlink) на файл — под своим путём в папке.
+[[nodiscard]] std::vector<std::string> listFolderFiles(const EditorProject& project, const std::string& folder,
+                                                       std::span<const std::string_view> extensions, bool recursive);
 
 // Ссылки данных проекта на файлы (документы — с несохранёнными правками, данные — последней проверки).
 [[nodiscard]] std::vector<gameplay::AssetRef> projectAssetRefs(EditorProject& project);

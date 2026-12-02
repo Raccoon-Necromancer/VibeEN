@@ -439,6 +439,37 @@ std::vector<std::string> listAssets(const EditorProject& project) {
     return assets;
 }
 
+std::vector<std::string> listFolderFiles(const EditorProject& project, const std::string& folder,
+                                         std::span<const std::string_view> extensions, bool recursive) {
+    std::vector<std::string> files;
+    const fs::path root = fsPath(project.paths().resolve(folder));
+    const auto consider = [&](const fs::directory_entry& entry) {
+        const std::string name = lowerAscii(utf8(entry.path().filename()));
+        const bool wanted = std::any_of(extensions.begin(), extensions.end(),
+                                        [&](std::string_view extension) { return name.ends_with(extension); });
+        std::error_code status;
+        if (wanted && entry.is_regular_file(status)) {
+            // Путь — по месту файла в папке, без раскрытия ссылок (fs::relative раскрывает их: ссылка на файл
+            // вне проекта давала путь с «..», который проект не принимает, а ссылка на файл той же папки —
+            // повтор того файла).
+            files.push_back(folder + "/" + utf8(entry.path().lexically_relative(root)));
+        }
+    };
+    std::error_code ec;
+    if (recursive) {
+        for (auto it = fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, ec);
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            consider(*it);
+        }
+    } else {
+        for (auto it = fs::directory_iterator(root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            consider(*it);
+        }
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
 std::vector<gameplay::AssetRef> projectAssetRefs(EditorProject& project) {
     return gameplay::collectAssetRefs(project.game(), project.files(), project.projectFileName());
 }

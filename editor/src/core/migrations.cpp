@@ -144,7 +144,7 @@ std::vector<std::string> pluginsUsingEquipment(EditorProject& project) {
         std::ifstream file(it->path(), std::ios::binary);
         const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         if (text.find("equipment(") != std::string::npos) {
-            result.push_back(core::utf8Path(std::filesystem::relative(it->path(), root)));
+            result.push_back(core::utf8Path(it->path().lexically_relative(root))); // ссылки не раскрываются
         }
     }
     std::sort(result.begin(), result.end());

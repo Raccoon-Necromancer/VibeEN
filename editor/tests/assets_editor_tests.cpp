@@ -444,3 +444,65 @@ TEST_CASE("Метаданные листа (M7a): «Создать метада�
     CHECK(std::filesystem::exists(dir / freshPath));
     std::filesystem::remove_all(dir);
 }
+
+TEST_CASE("Список выбора файла (M7a): ссылка (symlink) — под своим путём в папке, без «..»") {
+    const auto dir = copyDemo("rccfrg-folder-files-m7a");
+    const std::filesystem::path shared = std::filesystem::temp_directory_path() / "rccfrg-folder-files-shared-m7a";
+    std::filesystem::remove_all(shared);
+    std::filesystem::create_directories(shared);
+    const std::filesystem::path folder = dir / "assets" / "linked";
+    std::filesystem::create_directories(folder / "sub");
+    for (const std::filesystem::path& file :
+         {folder / "own.png", folder / "sub" / "deep.PNG", folder / "notes.txt", shared / "hero.png"}) {
+        std::ofstream(file, std::ios::binary) << "png";
+    }
+    // Ссылки: на файл вне проекта (общая папка с графикой) и на файл той же папки. Windows без прав на
+    // ссылки — только обычные файлы.
+    std::error_code ec;
+    std::filesystem::create_symlink(shared / "hero.png", folder / "hero.png", ec);
+    const bool links = !ec;
+    if (links) {
+        std::filesystem::create_symlink("own.png", folder / "alias.png", ec);
+        REQUIRE_FALSE(ec);
+    }
+    auto project = openProject(dir);
+    const std::string_view png[] = {".png"};
+
+    std::vector<std::string> expected = {"assets/linked/own.png"};
+    if (links) {
+        // Раньше путь брался с раскрытием ссылок: "assets/linked/../../../…/hero.png" (проверка проекта и
+        // сборка его отвергают), а alias.png показывался вторым own.png.
+        expected = {"assets/linked/alias.png", "assets/linked/hero.png", "assets/linked/own.png"};
+    }
+    CHECK(listFolderFiles(*project, "assets/linked", png, false) == expected);
+    expected.insert(expected.end(), "assets/linked/sub/deep.PNG");
+    CHECK(listFolderFiles(*project, "assets/linked", png, true) == expected);
+    for (const std::string& file : listFolderFiles(*project, "assets", png, true)) {
+        CHECK_MESSAGE(validAssetFilePath(file), file);
+    }
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(shared);
+}
+
+TEST_CASE("Файлы JSON проекта (M7a): ссылка (symlink) на файл вне проекта — под своим путём") {
+    const auto dir = copyDemo("rccfrg-json-files-link-m7a");
+    const std::filesystem::path shared = std::filesystem::temp_directory_path() / "rccfrg-json-files-shared-m7a";
+    std::filesystem::remove_all(shared);
+    std::filesystem::create_directories(shared);
+    std::ofstream(shared / "extra.json", std::ios::binary) << "{}";
+    std::filesystem::create_directories(dir / "data" / "extra");
+    std::error_code ec;
+    std::filesystem::create_symlink(shared / "extra.json", dir / "data" / "extra" / "linked.json", ec);
+    if (ec) {
+        MESSAGE("ссылки не создаются (Windows без прав): " << ec.message());
+    } else {
+        auto project = openProject(dir);
+        // Раньше путь брался с раскрытием ссылок ("../…/extra.json") и файл выпадал из списка: поиск ссылок
+        // данных и запись всех файлов его не видели.
+        const std::vector<std::string> files = project->jsonFiles();
+        CHECK(std::find(files.begin(), files.end(), "data/extra/linked.json") != files.end());
+        CHECK(std::find(files.begin(), files.end(), "data/maps/meadow.json") != files.end());
+    }
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(shared);
+}

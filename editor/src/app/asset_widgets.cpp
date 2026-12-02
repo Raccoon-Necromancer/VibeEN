@@ -23,14 +23,6 @@ namespace {
 constexpr std::string_view kImageExtensions[] = {".png"};
 constexpr std::string_view kAudioExtensions[] = {".ogg", ".wav", ".mp3"};
 
-bool hasExtension(const std::string& name, std::span<const std::string_view> extensions) {
-    std::string lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-    return std::any_of(extensions.begin(), extensions.end(),
-                       [&](std::string_view extension) { return lower.ends_with(extension); });
-}
-
 // Превью картинки: вписать в квадрат side точек.
 ImVec2 fitSize(const render::Texture& texture, float side) {
     const auto w = static_cast<float>(std::max(1, texture.width));
@@ -42,30 +34,9 @@ ImVec2 fitSize(const render::Texture& texture, float side) {
 } // namespace
 
 std::vector<std::string> EditorApp::assetFiles(const std::string& folder, bool audio, bool recursive) {
-    std::vector<std::string> files;
     const std::span<const std::string_view> extensions = audio ? std::span<const std::string_view>(kAudioExtensions)
                                                                : std::span<const std::string_view>(kImageExtensions);
-    const std::filesystem::path root = core::fsPath(m_project->paths().resolve(folder));
-    const auto consider = [&](const std::filesystem::directory_entry& entry) {
-        const std::string name = core::utf8Path(entry.path().filename());
-        if (entry.is_regular_file() && hasExtension(name, extensions)) {
-            files.push_back(folder + "/" + core::utf8Path(std::filesystem::relative(entry.path(), root)));
-        }
-    };
-    std::error_code ec;
-    if (recursive) {
-        for (auto it = std::filesystem::recursive_directory_iterator(
-                 root, std::filesystem::directory_options::skip_permission_denied, ec);
-             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-            consider(*it);
-        }
-    } else {
-        for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-            consider(entry);
-        }
-    }
-    std::sort(files.begin(), files.end());
-    return files;
+    return listFolderFiles(*m_project, folder, extensions, recursive);
 }
 
 void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, bool audio) {

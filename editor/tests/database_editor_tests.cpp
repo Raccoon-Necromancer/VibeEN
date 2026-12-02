@@ -2,6 +2,7 @@
 // (и вещей по видам: оружие, экипировка, аксессуары, вещи наборов), переименование имён переменных и
 // ключей строк со ссылками — проект после правок проходит проверку.
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/map_documents.hpp>
@@ -286,6 +287,31 @@ TEST_CASE("перевод старого проекта: снаряжение о
     history.undo(*project);
     CHECK(hasLegacyEquipment(*project));
     CHECK(project->document(sectionPath(DbSection::Weapons)) == nullptr);
+}
+
+TEST_CASE("перевод старого проекта (M7a): плагин-ссылка (symlink) на equipment() — под своим путём") {
+    auto project = openDemo("rccfrg-db-legacy-plugin-link-m7a");
+    const std::filesystem::path dir = core::fsPath(project->paths().root());
+    const std::filesystem::path shared = std::filesystem::temp_directory_path() / "rccfrg-legacy-plugin-shared-m7a";
+    std::filesystem::remove_all(shared);
+    std::filesystem::create_directories(shared);
+    std::ofstream(shared / "shop.js", std::ios::binary) << "const items = rccfrg.equipment();\n";
+    std::filesystem::create_directories(dir / "plugins" / "old-shop");
+    std::error_code ec;
+    std::filesystem::create_symlink(shared / "shop.js", dir / "plugins" / "old-shop" / "main.js", ec);
+    if (ec) {
+        MESSAGE("ссылки не создаются (Windows без прав): " << ec.message());
+    } else {
+        makeLegacyEquipment(*project);
+        History history;
+        Transaction migrate(*project, "перевод", {});
+        const std::vector<LegacySlot> slots = legacySlots(*project);
+        const EquipmentSplit split = splitLegacyEquipment(*project, migrate, slots);
+        // Раньше путь брался с раскрытием ссылки: "../…/shop.js" вместо файла плагина.
+        CHECK(split.plugins == std::vector<std::string>{"plugins/old-shop/main.js"});
+    }
+    std::filesystem::remove_all(dir);
+    std::filesystem::remove_all(shared);
 }
 
 TEST_CASE("пример формулы: расшифровка по таблице имён (M5d, решение 1б)") {
