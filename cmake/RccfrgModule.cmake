@@ -6,12 +6,32 @@
 #     [DEPENDS <модули...>]        модули движка, от которых зависит этот (без префикса rccfrg_)
 #     [LIBS <цели...>]             сторонние библиотеки, видимые пользователям модуля (PUBLIC)
 #     [PRIVATE_LIBS <цели...>]     сторонние библиотеки только для реализации (PRIVATE)
+#     [PCH <заголовки...>]         предкомпилированные заголовки библиотеки и тестов (RCCFRG_PCH_…)
 #     [TESTS <файлы...>])          исходники тестов на doctest
 #
 # Создаёт статическую библиотеку rccfrg_<имя> с псевдонимом rccfrg::<имя>.
 # Публичные заголовки лежат в <модуль>/include/rccfrg/<имя>/, исходники — в <модуль>/src/.
 # Модуль может зависеть только от модулей своего или нижнего слоя: нарушение
 # правила останавливает конфигурацию.
+
+# Предкомпилированные заголовки (M7b): стандартная библиотека и тяжёлые сторонние заголовки разбираются один
+# раз на цель, а не в каждом файле (файл редактора разбирал их ~2 с из 3). Clang: сборка нашего кода при -j4 —
+# 111 → 78 с. GCC выигрыша не даёт (143 и 145 с: его файл .gch читается почти так же долго, как разбор
+# заголовков) и занимает 1,7 ГБ — для GCC они выключены. Выключить везде — -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON:
+# так настроена задача CI clang-tidy (она разбирает каждый файл как есть и найдёт забытый #include, который
+# заголовок цели скрыл бы).
+set(RCCFRG_PCH_STD
+    <algorithm> <array> <chrono> <cstdint> <filesystem> <functional> <map> <memory> <optional> <set> <span>
+    <string> <string_view> <unordered_map> <utility> <variant> <vector>)
+set(RCCFRG_PCH_JSON ${RCCFRG_PCH_STD} <nlohmann/json.hpp>)
+set(RCCFRG_PCH_ENTT ${RCCFRG_PCH_JSON} <entt/entity/registry.hpp>)
+
+# Предкомпилированные заголовки цели (списки RCCFRG_PCH_…); у GCC — нет (см. выше).
+function(rccfrg_precompile_headers target)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_precompile_headers(${target} PRIVATE ${ARGN})
+    endif()
+endfunction()
 
 function(rccfrg_set_warnings target)
     if(MSVC)
@@ -32,7 +52,7 @@ function(rccfrg_set_warnings target)
 endfunction()
 
 function(rccfrg_add_module name)
-    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "LAYER" "SOURCES;DEPENDS;LIBS;PRIVATE_LIBS;TESTS")
+    cmake_parse_arguments(PARSE_ARGV 1 ARG "" "LAYER" "SOURCES;DEPENDS;LIBS;PRIVATE_LIBS;PCH;TESTS")
 
     if(NOT DEFINED ARG_LAYER)
         message(FATAL_ERROR "rccfrg_add_module(${name}): не указан LAYER")
@@ -76,11 +96,17 @@ function(rccfrg_add_module name)
     if(ARG_PRIVATE_LIBS)
         target_link_libraries(${target} PRIVATE ${ARG_PRIVATE_LIBS})
     endif()
+    if(ARG_PCH)
+        rccfrg_precompile_headers(${target} ${ARG_PCH})
+    endif()
 
     if(RCCFRG_BUILD_TESTS AND ARG_TESTS)
         add_executable(${target}_tests ${ARG_TESTS})
         target_link_libraries(${target}_tests PRIVATE ${target} rccfrg::doctest_main)
         rccfrg_set_warnings(${target}_tests)
+        if(ARG_PCH)
+            rccfrg_precompile_headers(${target}_tests ${ARG_PCH} <doctest/doctest.h>)
+        endif()
         # При кросс-сборке (Android) тесты только компилируются: запустить их на хосте нельзя.
         if(NOT CMAKE_CROSSCOMPILING)
             add_test(NAME ${name} COMMAND ${target}_tests)

@@ -13,6 +13,7 @@ rccfrg_add_module(ui
         src/typewriter.cpp
         src/ui_kit.cpp
         src/window_skin.cpp
+    PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/battle_layout_tests.cpp
         tests/list_tests.cpp

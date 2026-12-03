@@ -80,6 +80,9 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(RccfrgModule)
 
 if(ANDROID)
+    # Предкомпилированные заголовки (RccfrgModule.cmake) — для сборок на компьютере: Android-сборка — только
+    # плеер, без тестов и редактора (выигрыш мал), а проверить её можно только в CI.
+    set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
     # Google Play требует выравнивание страниц 16 КБ для приложений под Android 15+.
     # NDK r28+ делает так по умолчанию; флаг оставляем явно для более старых NDK.
     add_link_options("LINKER:-z,max-page-size=16384")

@@ -17,6 +17,7 @@ rccfrg_add_module(gameplay
         src/project_check.cpp
         src/save_game.cpp
         src/traits.cpp
+    PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/battle_tests.cpp
         tests/demo_project_tests.cpp

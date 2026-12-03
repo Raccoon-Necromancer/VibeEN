@@ -21,6 +21,7 @@ rccfrg_add_module(data
         rccfrg::json # документы JSON для редактора (json_writer.hpp)
     PRIVATE_LIBS
         rccfrg::zstd
+    PCH ${RCCFRG_PCH_JSON}
     TESTS
         tests/autotile_tests.cpp
         tests/data_tests.cpp

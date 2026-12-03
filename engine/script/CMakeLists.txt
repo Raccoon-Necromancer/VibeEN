@@ -8,6 +8,7 @@ rccfrg_add_module(script
     PRIVATE_LIBS
         rccfrg::quickjs
         rccfrg::json
+    PCH ${RCCFRG_PCH_JSON}
     TESTS
         tests/expression_tests.cpp
         tests/script_tests.cpp)

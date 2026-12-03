@@ -25,6 +25,7 @@ rccfrg_add_module(editor_core
         src/core/references.cpp
         src/core/tile_ops.cpp
         src/core/tileset_documents.cpp
+    PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/assets_editor_tests.cpp
         tests/autotile_editor_tests.cpp
@@ -60,6 +61,7 @@ rccfrg_add_module(build
         src/build/zip.cpp
     PRIVATE_LIBS
         rccfrg::stb # распаковка deflate (манифест шаблона APK)
+    PCH ${RCCFRG_PCH_JSON}
     TESTS
         tests/build_tests.cpp)
 
@@ -155,6 +157,7 @@ target_link_libraries(rccfrg_editor PRIVATE
     rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
+rccfrg_precompile_headers(rccfrg_editor ${RCCFRG_PCH_ENTT} <imgui.h>)
 
 # Окно «Собрать игру…» запускает rccfrg-build из той же папки.
 add_dependencies(rccfrg_editor rccfrg_build_cli)

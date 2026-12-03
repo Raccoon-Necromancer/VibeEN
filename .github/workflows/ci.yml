@@ -121,7 +121,9 @@ jobs:
       - name: Configure
         # RCCFRG_FUZZ — чтобы в compile_commands.json попали и цели фаззинга (tests/fuzz); сборки здесь нет, но
         # настройка с RCCFRG_FUZZ проверяет линковку кода с покрытием без санитайзера (CMakeLists.txt).
-        run: cmake --preset linux-clang-debug -DRCCFRG_FUZZ=ON
+        # Без предкомпилированных заголовков (M7b): их файлов без сборки нет, и каждый файл разбирается как есть —
+        # забытый #include, который заголовок цели скрыл бы в сборке, здесь даст ошибку.
+        run: cmake --preset linux-clang-debug -DRCCFRG_FUZZ=ON -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
       - name: clang-tidy
         run: run-clang-tidy-18 -p build/linux-clang-debug -j 4 -quiet "^$PWD/(engine|editor|player|tests)/"
 
