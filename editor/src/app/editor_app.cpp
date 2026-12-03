@@ -961,6 +961,8 @@ void EditorApp::closeProject() {
         m_build.outDir.clear();
     }
     m_build.message.clear();
+    m_build.badVersion.clear();
+    m_build.badAppId.clear();
     m_build.include.clear();
     m_map = {};
     m_currentMap.clear();

@@ -126,6 +126,8 @@ void EditorApp::startBuild() {
 
 void EditorApp::drawBuildWindow() {
     if (!m_build.show || !m_project) {
+        m_build.badVersion.clear();
+        m_build.badAppId.clear();
         return;
     }
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, ImGui::GetFontSize() * 44.0f),
@@ -167,10 +169,17 @@ void EditorApp::drawBuildWindow() {
     if (textField(tr("build.version"), project.build.version, text)) {
         // Правило — как у data::parseProject: части до 65535, иначе game.rccfrg перестал бы разбираться.
         if (data::validGameVersion(text)) {
+            m_build.badVersion.clear();
             editBuild("version", text, "1.0.0");
         } else {
-            m_build.message = tr("build.badVersion");
+            m_build.badVersion = text;
         }
+    }
+    if (!m_build.badVersion.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kWarningColor, "%s",
+                           trf("build.badVersion", m_build.badVersion, project.build.version).c_str());
+        ImGui::PopTextWrapPos();
     }
     if (textField(tr("build.author"), project.build.author, text)) {
         editBuild("author", text, "");
@@ -262,12 +271,18 @@ void EditorApp::drawBuildWindow() {
         ImGui::SeparatorText(tr("build.android"));
         if (textField(tr("build.appId"), project.appId(), text)) {
             if (data::validAppId(text)) {
+                m_build.badAppId.clear();
                 editBuild("appId", text, data::defaultAppId(project.id));
             } else {
-                m_build.message = tr("build.badAppId");
+                m_build.badAppId = text;
             }
         }
         helpMarker(tr("build.appIdHint"));
+        if (!m_build.badAppId.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(kWarningColor, "%s", trf("build.badAppId", m_build.badAppId, project.appId()).c_str());
+            ImGui::PopTextWrapPos();
+        }
         int code = project.build.versionCode;
         if (intField(tr("build.versionCode"), project.build.versionCode, code)) {
             editBuild("versionCode", std::clamp(code, 1, 2100000000), 1);

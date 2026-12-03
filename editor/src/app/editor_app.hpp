@@ -599,6 +599,10 @@ private:
         std::string include; // ввод строки «Всегда включать»
         std::string outDir; // папка последней сборки
         std::string message;
+        // Отклонённый ввод полей «Версия» и «ID пакета»: предупреждение под полем, пока не введут верное
+        // (общее message внизу окна легко не заметить, и запуск сборки его стирал).
+        std::string badVersion;
+        std::string badAppId;
         bool scroll = false;
         CreateKeyDialog createKey;
     } m_build;
