@@ -332,7 +332,7 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
             enemy = intOr(troop[key][static_cast<std::size_t>(m_troopSelection.member)], "enemy", 0);
         }
         if (enemy <= 0) {
-            const std::vector<std::pair<int, std::string>> enemies = dbRecords(DbSection::Enemies);
+            const std::vector<std::pair<int, std::string>>& enemies = dbRecords(DbSection::Enemies);
             enemy = enemies.empty() ? 1 : enemies.front().first;
         }
         const int added = addTroopMember(troop, enemy);
@@ -681,7 +681,7 @@ void EditorApp::drawTroopPageSettings(const std::string& path, const JsonDocumen
         bool actorOn = conditions.contains("actorHp");
         if (ImGui::Checkbox(tr("troop.condActorHp"), &actorOn)) {
             if (actorOn) {
-                const std::vector<std::pair<int, std::string>> actors = dbRecords(DbSection::Actors);
+                const std::vector<std::pair<int, std::string>>& actors = dbRecords(DbSection::Actors);
                 setOrdered(conditions, "actorHp",
                            JsonDocument::object({{"actor", actors.empty() ? 1 : actors.front().first}, {"max", 50}}),
                            order);

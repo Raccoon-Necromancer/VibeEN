@@ -307,8 +307,8 @@ TEST_CASE("история: шаг — изменённые места докум
             a["cells"].push_back(i % 7);
         }
         JsonDocument b = a;
-        for (int x = 0; x < 10; ++x) {
-            b["cells"][static_cast<std::size_t>(300 * 256 / 3 + x)] = 100 + x;
+        for (std::size_t x = 0; x < 10; ++x) {
+            b["cells"][std::size_t{300 * 256 / 3} + x] = 100 + static_cast<int>(x);
         }
         const std::vector<JsonSplice> splices = diffJson(a, b);
         REQUIRE(splices.size() == 1);

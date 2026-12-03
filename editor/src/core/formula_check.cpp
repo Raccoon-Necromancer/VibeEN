@@ -236,12 +236,6 @@ std::vector<std::string> unknownFormulaNames(std::string_view formula, std::span
     return unknown;
 }
 
-std::optional<data::SkillDef> parseSkillRecord(const JsonDocument& record, std::string& error) {
-    return parseOne<data::SkillDef>(
-        record, "rccfrg.skills", "skills",
-        [](std::span<const std::uint8_t> bytes) { return data::parseSkills(bytes, "skills.json"); }, error);
-}
-
 std::optional<data::EnemyDef> parseEnemyRecord(const JsonDocument& record, const data::Database* database,
                                                std::string& error) {
     return parseOne<data::EnemyDef>(

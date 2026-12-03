@@ -664,6 +664,8 @@ struct NameTable {
     [[nodiscard]] std::optional<int> switchId(std::string_view name) const noexcept;
     [[nodiscard]] bool empty() const noexcept { return variables.empty() && switches.empty(); }
 };
+// Имя подходит (переменная, переключатель, параметр формул): латинские буквы, цифры и «_», не с цифры.
+[[nodiscard]] bool validGameName(std::string_view name) noexcept;
 
 // Вся база данных. Раздела нет (файла нет) — он пустой.
 struct Database {

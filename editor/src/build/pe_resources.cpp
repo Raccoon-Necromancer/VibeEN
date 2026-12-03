@@ -2,6 +2,8 @@
 
 #include <rccfrg/data/plugin.hpp>
 
+#include "byte_io.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -23,34 +25,12 @@ constexpr std::size_t kResourceDirectory = 2;
 constexpr std::size_t kSecurityDirectory = 4;
 constexpr std::uint64_t kMaxAddress = 0xFFFFFFFFu; // адреса (RVA) и размер образа — 32-битные
 
-std::uint16_t u16(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
-}
-
-std::uint32_t u32(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint32_t>(b[at]) | (static_cast<std::uint32_t>(b[at + 1]) << 8) |
-           (static_cast<std::uint32_t>(b[at + 2]) << 16) | (static_cast<std::uint32_t>(b[at + 3]) << 24);
-}
-
-void set16(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
-    b[at] = static_cast<std::uint8_t>(v & 0xFF);
-    b[at + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
-}
-
-void set32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
-    set16(b, at, v & 0xFFFF);
-    set16(b, at + 2, v >> 16);
-}
-
-void put16(std::vector<std::uint8_t>& out, std::uint32_t v) {
-    out.push_back(static_cast<std::uint8_t>(v & 0xFF));
-    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
-}
-
-void put32(std::vector<std::uint8_t>& out, std::uint32_t v) {
-    put16(out, v & 0xFFFF);
-    put16(out, v >> 16);
-}
+using detail::put16;
+using detail::put32;
+using detail::set16;
+using detail::set32;
+using detail::u16;
+using detail::u32;
 
 void pad(std::vector<std::uint8_t>& out, std::size_t alignment) {
     while (out.size() % alignment != 0) {

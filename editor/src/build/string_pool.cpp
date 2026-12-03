@@ -2,20 +2,6 @@
 
 namespace rccfrg::build::detail {
 
-namespace {
-
-void put16(std::vector<std::uint8_t>& out, std::uint32_t v) {
-    out.push_back(static_cast<std::uint8_t>(v & 0xFF));
-    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
-}
-
-void put32(std::vector<std::uint8_t>& out, std::uint32_t v) {
-    put16(out, v & 0xFFFF);
-    put16(out, v >> 16);
-}
-
-} // namespace
-
 std::u16string toUtf16(std::string_view text) {
     std::u16string out;
     for (std::size_t i = 0; i < text.size();) {

@@ -1,5 +1,7 @@
 #include <rccfrg/build/icons.hpp>
 
+#include "byte_io.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -256,17 +258,9 @@ std::vector<std::uint8_t> makeIco(const render::Image& square, const std::vector
         images.push_back(png(resizeImage(square, size, size)));
     }
     std::vector<std::uint8_t> out;
-    const auto put16 = [&](std::uint32_t v) {
-        out.push_back(static_cast<std::uint8_t>(v & 0xFF));
-        out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
-    };
-    const auto put32 = [&](std::uint32_t v) {
-        put16(v & 0xFFFF);
-        put16(v >> 16);
-    };
-    put16(0);
-    put16(1);
-    put16(static_cast<std::uint32_t>(sizes.size()));
+    detail::put16(out, 0);
+    detail::put16(out, 1);
+    detail::put16(out, static_cast<std::uint32_t>(sizes.size()));
     std::uint32_t offset = static_cast<std::uint32_t>(6 + 16 * sizes.size());
     for (std::size_t i = 0; i < sizes.size(); ++i) {
         const auto side = static_cast<std::uint8_t>(sizes[i] >= 256 ? 0 : sizes[i]);
@@ -274,10 +268,10 @@ std::vector<std::uint8_t> makeIco(const render::Image& square, const std::vector
         out.push_back(side);
         out.push_back(0); // цветов в палитре
         out.push_back(0);
-        put16(1); // плоскости
-        put16(32); // бит на пиксель
-        put32(static_cast<std::uint32_t>(images[i].size()));
-        put32(offset);
+        detail::put16(out, 1); // плоскости
+        detail::put16(out, 32); // бит на пиксель
+        detail::put32(out, static_cast<std::uint32_t>(images[i].size()));
+        detail::put32(out, offset);
         offset += static_cast<std::uint32_t>(images[i].size());
     }
     for (const std::vector<std::uint8_t>& image : images) {

@@ -80,10 +80,6 @@ JsonPointer eventPointer(int index) {
     return JsonPointer("/events") / static_cast<std::size_t>(index);
 }
 
-JsonPointer pageCommandsPointer(int eventIndex, int page) {
-    return eventPointer(eventIndex) / "pages" / static_cast<std::size_t>(page) / "commands";
-}
-
 JsonDocument newEventPage() {
     JsonDocument page = JsonDocument::object();
     page["commands"] = JsonDocument::array();

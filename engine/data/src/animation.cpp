@@ -17,11 +17,6 @@ constexpr int kMaxCell = 9999;
 constexpr int kMaxOffset = 4096;
 constexpr int kMaxSteps = 600;
 
-int intRange(const Json& object, std::string_view key, const std::string& path, int min, int max, int fallback) {
-    const Json* value = optionalField(object, key);
-    return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
-}
-
 AnimationCell parseCell(const Json& value, const std::string& path) {
     AnimationCell cell;
     if (value.is_number()) {

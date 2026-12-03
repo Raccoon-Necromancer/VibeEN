@@ -10,6 +10,8 @@ namespace rccfrg::build {
 
 namespace {
 
+using detail::set16;
+using detail::set32;
 using detail::StringPool;
 using detail::u16;
 using detail::u32;
@@ -27,16 +29,6 @@ constexpr std::uint8_t kTypeReference = 0x01;
 constexpr std::uint8_t kTypeString = 0x03;
 constexpr std::uint8_t kTypeIntDec = 0x10;
 constexpr std::string_view kAndroidNs = "http://schemas.android.com/apk/res/android";
-
-void set16(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
-    b[at] = static_cast<std::uint8_t>(v & 0xFF);
-    b[at + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
-}
-
-void set32(std::vector<std::uint8_t>& b, std::size_t at, std::uint32_t v) {
-    set16(b, at, v & 0xFFFF);
-    set16(b, at + 2, v >> 16);
-}
 
 struct Attribute {
     std::size_t offset = 0; // начало атрибута в файле

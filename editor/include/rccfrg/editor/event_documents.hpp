@@ -30,7 +30,6 @@ inline constexpr std::string_view kPageKeyOrder[] = {"conditions", "graphic",   
 // Следующий свободный ID: на 1 больше наибольшего.
 [[nodiscard]] int nextEventId(const JsonDocument& map);
 [[nodiscard]] JsonPointer eventPointer(int index);
-[[nodiscard]] JsonPointer pageCommandsPointer(int eventIndex, int page);
 
 [[nodiscard]] JsonDocument newEventPage();
 [[nodiscard]] JsonDocument newEvent(int id, const std::string& name, int x, int y);

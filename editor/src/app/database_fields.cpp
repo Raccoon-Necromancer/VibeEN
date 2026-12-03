@@ -910,7 +910,7 @@ bool EditorApp::drawLearnings(JsonDocument& object, const std::string& key, std:
         list.erase(*remove);
     }
     if (ImGui::SmallButton(tr("db.addLearning"))) {
-        const std::vector<std::pair<int, std::string>> skills = dbRecords(DbSection::Skills);
+        const std::vector<std::pair<int, std::string>>& skills = dbRecords(DbSection::Skills);
         list.push_back(JsonDocument::object({{"level", 2}, {"skill", skills.empty() ? 1 : skills.front().first}}));
     }
     if (list == before) {
@@ -1084,7 +1084,7 @@ bool EditorApp::drawSetItems(JsonDocument& object, const std::string& key, std::
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
         if (valueCombo("##kind", "db.slotKind.", kSetItemKinds, kindName)) {
             const DbSection section = itemKindSection(data::itemKindByKey(kindName).value_or(data::ItemKind::Armor));
-            const std::vector<std::pair<int, std::string>> records = dbRecords(section);
+            const std::vector<std::pair<int, std::string>>& records = dbRecords(section);
             entry = JsonDocument::object({{kindName, records.empty() ? 1 : records.front().first}});
         }
         ImGui::SameLine();

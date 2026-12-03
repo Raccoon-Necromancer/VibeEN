@@ -79,7 +79,8 @@ TEST_CASE("Замеры: правка большого проекта" * doctest
         timed("map-cells", [&] { cells = mapCells(*document, 0); });
         const int width = (*document)["width"].get<int>();
         for (int x = 0; x < 10; ++x) {
-            cells[static_cast<std::size_t>(stroke * width + x)] = (stroke + x) % 2;
+            cells[static_cast<std::size_t>(stroke) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] =
+                (stroke + x) % 2;
         }
         timed("map-write", [&] { writeMapCells(*document, 0, cells, 0, stroke, 10, 1); });
         REQUIRE(edit.commit(history)); // edit-commit

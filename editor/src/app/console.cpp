@@ -78,15 +78,6 @@ void Console::clear() {
     m_lines.clear();
 }
 
-std::size_t Console::errorCount() const {
-    const std::lock_guard lock(m_mutex);
-    std::size_t count = 0;
-    for (const ConsoleLine& line : m_lines) {
-        count += line.level == ConsoleLevel::Error ? 1 : 0;
-    }
-    return count;
-}
-
 void Console::draw(const char* title, bool* open) {
     if (!ImGui::Begin(title, open)) {
         ImGui::End();

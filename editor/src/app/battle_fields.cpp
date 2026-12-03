@@ -786,7 +786,7 @@ bool EditorApp::drawDrops(JsonDocument& object, const std::string& key, std::spa
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
         if (valueCombo("##kind", "db.slotKind.", kDropKinds, kindName)) {
             const data::ItemKind chosen = data::itemKindByKey(kindName).value_or(data::ItemKind::Item);
-            const std::vector<std::pair<int, std::string>> records = dbRecords(itemKindSection(chosen));
+            const std::vector<std::pair<int, std::string>>& records = dbRecords(itemKindSection(chosen));
             JsonDocument replaced = JsonDocument::object({{kindName, records.empty() ? 1 : records.front().first}});
             if (entry.contains("chance")) {
                 replaced["chance"] = entry["chance"];
@@ -815,7 +815,7 @@ bool EditorApp::drawDrops(JsonDocument& object, const std::string& key, std::spa
         list.erase(*remove);
     }
     if (ImGui::SmallButton(tr("db.addDrop"))) {
-        const std::vector<std::pair<int, std::string>> items = dbRecords(DbSection::Items);
+        const std::vector<std::pair<int, std::string>>& items = dbRecords(DbSection::Items);
         list.push_back(JsonDocument::object({{"item", items.empty() ? 1 : items.front().first}, {"chance", 50}}));
     }
     if (list.empty() && before.empty()) {
@@ -954,7 +954,7 @@ bool EditorApp::drawActionCondition(JsonDocument& action) {
     bool stateOn = condition.contains("state");
     if (ImGui::Checkbox(tr("db.condState"), &stateOn)) {
         if (stateOn) {
-            const std::vector<std::pair<int, std::string>> states = dbRecords(DbSection::States);
+            const std::vector<std::pair<int, std::string>>& states = dbRecords(DbSection::States);
             setOrdered(condition, "state", states.empty() ? 1 : states.front().first, order);
         } else {
             condition.erase("state");

@@ -2,6 +2,8 @@
 
 #include <rccfrg/core/pak.hpp>
 
+#include "byte_io.hpp"
+
 #include <limits>
 
 namespace rccfrg::build {
@@ -13,24 +15,10 @@ constexpr std::uint32_t kCentralHeader = 0x02014b50;
 constexpr std::uint32_t kEndOfCentral = 0x06054b50;
 constexpr std::uint16_t kAlignExtraId = 0xD935;
 
-std::uint16_t u16(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
-}
-
-std::uint32_t u32(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint32_t>(b[at]) | (static_cast<std::uint32_t>(b[at + 1]) << 8) |
-           (static_cast<std::uint32_t>(b[at + 2]) << 16) | (static_cast<std::uint32_t>(b[at + 3]) << 24);
-}
-
-void put16(std::vector<std::uint8_t>& out, std::uint32_t v) {
-    out.push_back(static_cast<std::uint8_t>(v & 0xFF));
-    out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
-}
-
-void put32(std::vector<std::uint8_t>& out, std::uint32_t v) {
-    put16(out, v & 0xFFFF);
-    put16(out, v >> 16);
-}
+using detail::put16;
+using detail::put32;
+using detail::u16;
+using detail::u32;
 
 // Конец центрального каталога: ищем подпись с конца (после неё — комментарий до 64 КБ).
 std::optional<std::size_t> findEnd(std::span<const std::uint8_t> bytes) {

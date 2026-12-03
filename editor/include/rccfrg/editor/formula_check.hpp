@@ -65,7 +65,6 @@ struct DamageEstimate {
                                                            std::span<const data::FormulaParam> params);
 
 // Запись раздела (рабочая копия формы) — разобранная движком; nullopt — не разбирается (error).
-[[nodiscard]] std::optional<data::SkillDef> parseSkillRecord(const JsonDocument& record, std::string& error);
 [[nodiscard]] std::optional<data::EnemyDef> parseEnemyRecord(const JsonDocument& record, const data::Database* database,
                                                              std::string& error);
 

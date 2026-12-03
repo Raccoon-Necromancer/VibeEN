@@ -195,18 +195,17 @@ namespace {
 
 // Целое в [min, max] — или пусто (не целое, вне диапазона).
 std::optional<int> intInRange(const Json& value, int min, int max) noexcept {
-    if (!value.is_number_integer()) { // is_number_integer() истинно и для беззнаковых
-        return std::nullopt;
-    }
+    // get_ptr не бросает исключений (в отличие от get) и пуст для другого типа значения.
     std::int64_t number = 0;
-    if (value.is_number_unsigned()) {
-        const auto unsignedNumber = value.get<std::uint64_t>();
-        if (unsignedNumber > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+    if (const auto* signedNumber = value.get_ptr<const Json::number_integer_t*>()) {
+        number = *signedNumber;
+    } else if (const auto* unsignedNumber = value.get_ptr<const Json::number_unsigned_t*>()) {
+        if (*unsignedNumber > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
             return std::nullopt;
         }
-        number = static_cast<std::int64_t>(unsignedNumber);
+        number = static_cast<std::int64_t>(*unsignedNumber);
     } else {
-        number = value.get<std::int64_t>();
+        return std::nullopt;
     }
     if (number < min || number > max) {
         return std::nullopt;
@@ -270,6 +269,11 @@ int intField(const Json& object, std::string_view key, const std::string& path) 
 int intField(const Json& object, std::string_view key, const std::string& path, int fallback) {
     const Json* value = optionalField(object, key);
     return value == nullptr ? fallback : asInt(*value, child(path, key));
+}
+
+int intRange(const Json& object, std::string_view key, const std::string& path, int min, int max, int fallback) {
+    const Json* value = optionalField(object, key);
+    return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
 }
 
 std::string stringField(const Json& object, std::string_view key, const std::string& path) {

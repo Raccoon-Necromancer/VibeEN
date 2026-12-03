@@ -500,19 +500,6 @@ std::vector<DataSite> recordUses(EditorProject& project, DbSection section, int 
     return kind ? refUses(project, *kind, id) : std::vector<DataSite>{};
 }
 
-std::vector<DataSite> commonEventUses(EditorProject& project, int id) {
-    return refUses(project, RefKind::CommonEvent, id);
-}
-
-bool validName(std::string_view name) {
-    if (name.empty() || (name.front() >= '0' && name.front() <= '9')) {
-        return false;
-    }
-    return std::all_of(name.begin(), name.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-    });
-}
-
 std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::string_view name) {
     std::vector<DataSite> uses;
     if (name.empty()) {
@@ -541,7 +528,7 @@ std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::strin
 
 bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, const std::string& name,
              std::string& error) {
-    if (!name.empty() && !validName(name)) {
+    if (!name.empty() && !data::validGameName(name)) {
         error = "имя — латинские буквы, цифры и «_», не с цифры";
         return false;
     }

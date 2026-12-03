@@ -104,14 +104,6 @@ enum class PluginValueType : std::uint8_t {
     Color,
 };
 
-struct PluginValueTypeInfo {
-    PluginValueType type;
-    std::string_view key; // как в манифесте: "int", "string-key"…
-    int since = 2; // уровень API
-};
-[[nodiscard]] std::span<const PluginValueTypeInfo> pluginValueTypes();
-[[nodiscard]] std::string_view pluginValueTypeKey(PluginValueType type);
-
 // Раздел базы данных для параметров вида record.
 enum class PluginRecord : std::uint8_t {
     Actor,
@@ -125,7 +117,6 @@ enum class PluginRecord : std::uint8_t {
     Troop,
     CommonEvent,
 };
-[[nodiscard]] std::span<const std::string_view> pluginRecordKeys(); // по порядку PluginRecord
 [[nodiscard]] std::string_view pluginRecordKey(PluginRecord record);
 
 // Разрешение — что плагин может менять (решение 2 плана M6c). Чтение состояния и лог — всегда.

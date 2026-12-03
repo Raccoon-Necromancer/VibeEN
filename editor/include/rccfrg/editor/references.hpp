@@ -63,15 +63,11 @@ struct DataSite {
 
 // Где используется запись раздела section с ID id (все файлы JSON проекта).
 [[nodiscard]] std::vector<DataSite> recordUses(EditorProject& project, DbSection section, int id);
-// Где используется общее событие id (команды "call-common", эффекты предметов и навыков).
-[[nodiscard]] std::vector<DataSite> commonEventUses(EditorProject& project, int id);
 
 // --- имена переменных и переключателей (data/database/names.json)
 inline constexpr std::string_view kNamesPath = "data/database/names.json";
 enum class NameKind : std::uint8_t { Variable, Switch };
 
-// Имя подходит: латинские буквы, цифры и «_», не с цифры.
-[[nodiscard]] bool validName(std::string_view name);
 // Ссылки по имени name (и {var:name} в текстах — для переменных).
 [[nodiscard]] std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::string_view name);
 // Задать имя номеру id (пусто — убрать имя). Ссылки по старому имени получают новое (пустое — номер),

@@ -109,11 +109,6 @@ AssignOp parseAssignOp(const Json& value, const std::string& path) {
     fail(path, "ожидалось \"=\", \"+=\", \"-=\", \"*=\", \"/=\" или \"%=\"");
 }
 
-int intRange(const Json& object, std::string_view key, const std::string& path, int min, int max, int fallback) {
-    const Json* value = optionalField(object, key);
-    return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
-}
-
 } // namespace
 
 // Переключатель или переменная: числовой ID или имя из names.json.

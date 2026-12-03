@@ -94,6 +94,9 @@ const Json& requireArray(const Json& value, const std::string& path);
 // Обязательные и необязательные поля объекта.
 [[nodiscard]] int intField(const Json& object, std::string_view key, const std::string& path);
 [[nodiscard]] int intField(const Json& object, std::string_view key, const std::string& path, int fallback);
+// Необязательное поле — целое в [min, max]; нет поля — fallback.
+[[nodiscard]] int intRange(const Json& object, std::string_view key, const std::string& path, int min, int max,
+                           int fallback);
 [[nodiscard]] std::string stringField(const Json& object, std::string_view key, const std::string& path);
 [[nodiscard]] std::string stringField(const Json& object, std::string_view key, const std::string& path,
                                       std::string fallback);

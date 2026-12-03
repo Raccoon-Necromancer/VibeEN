@@ -3,6 +3,8 @@
 // Пул строк форматов ресурсов Android (ResStringPool): он есть и в двоичном манифесте (AXML), и в
 // таблице ресурсов resources.arsc. Внутренняя часть сборщика (axml.cpp, arsc.cpp).
 
+#include "byte_io.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -14,15 +16,6 @@ namespace rccfrg::build::detail {
 inline constexpr std::uint16_t kStringPoolChunk = 0x0001;
 inline constexpr std::uint32_t kUtf8Flag = 0x100;
 inline constexpr std::uint32_t kSortedFlag = 0x1;
-
-[[nodiscard]] inline std::uint16_t u16(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
-}
-
-[[nodiscard]] inline std::uint32_t u32(std::span<const std::uint8_t> b, std::size_t at) {
-    return static_cast<std::uint32_t>(b[at]) | (static_cast<std::uint32_t>(b[at + 1]) << 8) |
-           (static_cast<std::uint32_t>(b[at + 2]) << 16) | (static_cast<std::uint32_t>(b[at + 3]) << 24);
-}
 
 struct StringPool {
     std::size_t offset = 0; // начало блока в файле

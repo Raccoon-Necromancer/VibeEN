@@ -48,16 +48,6 @@ bool validSlotId(std::string_view id) {
     });
 }
 
-// Имя переменной или переключателя: латинские буквы, цифры и «_», не с цифры.
-bool validName(std::string_view name) {
-    if (name.empty() || (name.front() >= '0' && name.front() <= '9')) {
-        return false;
-    }
-    return std::all_of(name.begin(), name.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-    });
-}
-
 int recordId(const Json& object, const std::string& path) {
     return asIntInRange(field(object, "id", path), child(path, "id"), 1, kMaxRecordId);
 }
@@ -73,11 +63,6 @@ int priceField(const Json& object, const std::string& path) {
 }
 
 // Необязательное целое поле в диапазоне.
-int intRange(const Json& object, std::string_view key, const std::string& path, int min, int max, int fallback) {
-    const Json* value = optionalField(object, key);
-    return value == nullptr ? fallback : asIntInRange(*value, child(path, key), min, max);
-}
-
 // Необязательный список ID записей: "skills": [1, 2].
 std::vector<int> idList(const Json& object, std::string_view key, const std::string& path) {
     std::vector<int> ids;
@@ -833,7 +818,7 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
         const Json& entry = requireObject((*params)[i], entryPath);
         FormulaParam param;
         param.key = asNonEmptyString(field(entry, "key", entryPath), child(entryPath, "key"));
-        if (!validName(param.key)) {
+        if (!validGameName(param.key)) {
             fail(child(entryPath, "key"), "имя в формулах — латинские буквы, цифры и «_», не с цифры");
         }
         for (const FormulaParam& other : battle.params) {
@@ -865,7 +850,7 @@ std::map<int, std::string> parseNameMap(const Json& document, std::string_view k
         }
         const int id = *number;
         std::string name = asNonEmptyString(value, entryPath);
-        if (!validName(name)) {
+        if (!validGameName(name)) {
             fail(entryPath, "имя — латинские буквы, цифры и «_», не с цифры");
         }
         for (const auto& [otherId, otherName] : names) {
@@ -1188,6 +1173,15 @@ const EquipSlotDef* SystemDef::slot(std::string_view id) const noexcept {
         }
     }
     return nullptr;
+}
+
+bool validGameName(std::string_view name) noexcept {
+    if (name.empty() || (name.front() >= '0' && name.front() <= '9')) {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    });
 }
 
 std::optional<int> NameTable::variableId(std::string_view name) const noexcept {

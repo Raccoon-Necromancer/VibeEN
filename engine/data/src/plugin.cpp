@@ -20,6 +20,12 @@ namespace {
 
 constexpr int kMaxGameId = 9999; // переключатели и переменные — как в данных
 
+struct PluginValueTypeInfo {
+    PluginValueType type;
+    std::string_view key; // как в манифесте: "int", "string-key"…
+    int since = 2; // уровень API
+};
+
 constexpr PluginValueTypeInfo kValueTypes[] = {
     {PluginValueType::Int, "int", 2},
     {PluginValueType::Number, "number", 2},
@@ -353,23 +359,6 @@ bool VersionRange::contains(const Version& version) const {
 }
 
 // --- таблицы ----------------------------------------------------------------------------------
-
-std::span<const PluginValueTypeInfo> pluginValueTypes() {
-    return kValueTypes;
-}
-
-std::string_view pluginValueTypeKey(PluginValueType type) {
-    for (const PluginValueTypeInfo& info : kValueTypes) {
-        if (info.type == type) {
-            return info.key;
-        }
-    }
-    return "?";
-}
-
-std::span<const std::string_view> pluginRecordKeys() {
-    return kRecordKeys;
-}
 
 std::string_view pluginRecordKey(PluginRecord record) {
     return kRecordKeys[static_cast<std::size_t>(record)];

@@ -31,8 +31,6 @@ public:
     // Окно консоли (ImGui).
     void draw(const char* title, bool* open);
 
-    [[nodiscard]] std::size_t errorCount() const;
-
 private:
     mutable std::mutex m_mutex; // лог SDL может прийти из другого потока
     std::vector<ConsoleLine> m_lines;
