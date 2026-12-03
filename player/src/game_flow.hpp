@@ -11,9 +11,12 @@
 #include <rccfrg/script/script_engine.hpp>
 #include <rccfrg/ui/screens.hpp>
 
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace rccfrg::player {
@@ -40,6 +43,9 @@ public:
 
     // saveDirectory — папка сохранений и настроек (с '/' на конце или без).
     PlayerFlow(Deps deps, std::string saveDirectory);
+    ~PlayerFlow() override;
+    PlayerFlow(const PlayerFlow&) = delete;
+    PlayerFlow& operator=(const PlayerFlow&) = delete;
 
     // Экраны титула и сохранения берут из этого окружения шрифт, скин, звуки и т.д.
     void setScreenEnv(const ui::ScreenEnv& env) { m_env = &env; }
@@ -57,7 +63,9 @@ public:
 
     // Фоновое автосохранение: главный цикл раз в секунду готовит снимок (только вне событий),
     // а наблюдатель событий SDL при уходе в фон пишет его — из другого потока, пока главный
-    // поток на Android заблокирован.
+    // поток на Android заблокирован. Снимок кодируется (JSON, CBOR, zstd) в своём потоке: главный только
+    // копирует состояние — на карте с тысячами событий кодирование занимало треть кадра (M7b); запись
+    // дожидается последнего снимка.
     void prepareBackgroundSave();
     void writeBackgroundSave();
 
@@ -92,8 +100,25 @@ private:
     data::Settings m_settings;
     const ui::ScreenEnv* m_env = nullptr;
 
+    // Снимок для кодирования в фоновом потоке: копия состояния, заголовок — на момент снимка.
+    struct SnapshotJob {
+        gameplay::SaveHeader header;
+        gameplay::GameSnapshot snapshot;
+        std::uint64_t generation = 0;
+    };
+    [[nodiscard]] SnapshotJob takeSnapshot(const gameplay::MapScene& map) const;
+    void encoderLoop();
+
+    // Всё ниже — под m_backgroundMutex.
     std::mutex m_backgroundMutex;
     std::vector<std::uint8_t> m_backgroundSave; // готовое автосохранение для ухода в фон
+    std::optional<SnapshotJob> m_pendingSnapshot; // ждёт кодирования (новый заменяет неначатый)
+    bool m_encoding = false;
+    bool m_stopEncoder = false;
+    std::uint64_t m_generation = 0; // растёт, когда снимок сброшен (титул): закодированный раньше не вернётся
+    std::condition_variable m_encoderWake; // новый снимок или остановка
+    std::condition_variable m_encoderIdle; // снимок закодирован
+    std::thread m_encoder; // запускается с первым снимком, останавливается в деструкторе
 };
 
 } // namespace rccfrg::player

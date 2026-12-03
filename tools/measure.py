@@ -10,8 +10,9 @@
     python3 tools/measure.py --build build/linux-release --json before.json
     python3 tools/measure.py --build build/linux-release --compare before.json
 
-Время ЦП кадра — фазы профайлера без отправки и ожидания: под Xvfb рисует программный Vulkan (llvmpipe),
-и время GPU (оно в фазе «отправка») не показательно. Каждый сценарий идёт --runs раз (по умолчанию 3),
+Время ЦП кадра — логика (с событиями и плагинами) и построение кадра: под Xvfb рисует программный Vulkan
+(llvmpipe), и время GPU (оно в фазе «отправка») не показательно; фаза «ввод» там — ожидание X-сервера, который
+копирует кадр в экран (с окном 640×360 — 0,15 мс вместо 2 мс у 1920×1080), её нет на телефоне. Каждый сценарий идёт --runs раз (по умолчанию 3),
 в таблице — медиана.
 """
 
@@ -62,7 +63,7 @@ EDITOR_SCENARIOS = [
     ("stress-event", "Событие из 2000 команд", "stress", ["--map", "stress", "--event", "2001"]),
 ]
 
-CPU_PHASES = ["input", "logic", "events", "plugins", "draw"]
+CPU_PHASES = ["logic", "events", "plugins", "draw"]
 
 
 def parse_log(text):
@@ -92,6 +93,7 @@ def summarize(profiles, skip_first=True):
         "logic": statistics.mean(s["phases"]["logic"] + s["phases"]["events"] + s["phases"]["plugins"]
                                  for s in seconds),
         "draw": statistics.mean(s["phases"]["draw"] for s in seconds),
+        "input": statistics.mean(s["phases"]["input"] for s in seconds),
         "frameMax": max(s["frame"]["max"] for s in seconds),
         "drawCalls": max(s["counters"]["drawCalls"] for s in seconds),
         "textureMB": max(s["counters"]["textureBytes"] for s in seconds) / 2**20,
@@ -255,8 +257,12 @@ def table(results, before=None):
     add("Плеер · начало боя, мс", ["player", "battle", "time", "battle-start"])
     add("Плеер · запись сохранения (демо), мс", ["player", "save", "time", "save-write"], 2)
     add("Плеер · чтение сохранения (демо), мс", ["player", "save", "time", "save-read"], 2)
-    add("Плеер · снимок для автосохранения (демо), мс", ["player", "map", "time", "save-snapshot"], 2)
-    add("Плеер · снимок для автосохранения (большая карта), мс", ["player", "stress", "time", "save-snapshot"], 2)
+    # С M7b снимок кодируется в своём потоке: в главном — только копия состояния (save-snapshot).
+    add("Плеер · снимок для автосохранения в главном потоке (демо), мс", ["player", "map", "time", "save-snapshot"], 2)
+    add("Плеер · снимок для автосохранения в главном потоке (большая карта), мс",
+        ["player", "stress", "time", "save-snapshot"], 2)
+    add("Плеер · кодирование снимка в фоновом потоке (большая карта), мс",
+        ["player", "stress", "time", "save-snapshot-encode"], 2)
     add("Плеер · память текстур (демо), МБ", ["player", "map", "frame", "textureMB"])
     add("Плеер · память буферов (демо), МБ", ["player", "map", "frame", "bufferMB"])
     add("Плеер · память буферов (большая карта), МБ", ["player", "stress", "frame", "bufferMB"])

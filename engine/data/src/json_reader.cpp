@@ -191,24 +191,47 @@ int asInt(const Json& value, const std::string& path) {
     return asIntInRange(value, path, std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
 }
 
-int asIntInRange(const Json& value, const std::string& path, int min, int max) {
+namespace {
+
+// Целое в [min, max] — или пусто (не целое, вне диапазона).
+std::optional<int> intInRange(const Json& value, int min, int max) noexcept {
     if (!value.is_number_integer()) { // is_number_integer() истинно и для беззнаковых
-        fail(path, "ожидалось целое число");
+        return std::nullopt;
     }
-    bool inRange = false;
     std::int64_t number = 0;
     if (value.is_number_unsigned()) {
         const auto unsignedNumber = value.get<std::uint64_t>();
-        inRange = unsignedNumber <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+        if (unsignedNumber > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            return std::nullopt;
+        }
         number = static_cast<std::int64_t>(unsignedNumber);
     } else {
-        inRange = true;
         number = value.get<std::int64_t>();
     }
-    if (!inRange || number < min || number > max) {
-        fail(path, "число вне допустимого диапазона " + std::to_string(min) + "…" + std::to_string(max));
+    if (number < min || number > max) {
+        return std::nullopt;
     }
     return static_cast<int>(number);
+}
+
+} // namespace
+
+int asIntInRange(const Json& value, const std::string& path, int min, int max) {
+    if (const std::optional<int> number = intInRange(value, min, max)) {
+        return *number;
+    }
+    if (!value.is_number_integer()) {
+        fail(path, "ожидалось целое число");
+    }
+    fail(path, "число вне допустимого диапазона " + std::to_string(min) + "…" + std::to_string(max));
+}
+
+int asIntElementInRange(const Json& array, std::size_t index, const std::string& path, int min, int max) {
+    const Json& value = array[index];
+    if (const std::optional<int> number = intInRange(value, min, max)) {
+        return *number;
+    }
+    return asIntInRange(value, element(path, index), min, max);
 }
 
 bool asBool(const Json& value, const std::string& path) {

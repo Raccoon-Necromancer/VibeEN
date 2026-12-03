@@ -137,8 +137,10 @@ public:
     [[nodiscard]] physics::BodyId bodyOf(scene::Entity entity) const;
     [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
 
-    // Персонажи с графикой в порядке отрисовки.
-    [[nodiscard]] std::vector<scene::Entity> charactersInDrawOrder(double alpha) const;
+    // Персонажи с графикой в порядке отрисовки; area — только те, чья клетка (с интерполяцией) задевает эту область
+    // мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b).
+    [[nodiscard]] std::vector<scene::Entity> charactersInDrawOrder(double alpha,
+                                                                   const render::RectF* area = nullptr) const;
 
 private:
     data::MapDef m_map;

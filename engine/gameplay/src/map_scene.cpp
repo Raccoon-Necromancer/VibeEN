@@ -86,6 +86,16 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     auto scene =
         std::unique_ptr<MapScene>(new MapScene(context, std::move(world), *tilesetTexture.value, std::move(mapName)));
     scene->m_sheets = std::move(sheets);
+    // Якорь кадра — внутри кадра: спрайт выходит за клетку не дальше размера кадра.
+    const auto widenMargin = [&scene](const CharacterSheet& sheet) {
+        scene->m_spriteMargin = std::max({scene->m_spriteMargin, static_cast<float>(sheet.def.frameWidth),
+                                          static_cast<float>(sheet.def.frameHeight)});
+    };
+    scene->m_spriteMargin = static_cast<float>(scene->m_world->tileSize());
+    widenMargin(**playerSheet.value);
+    for (const auto& [name, sheet] : scene->m_sheets) {
+        widenMargin(*sheet);
+    }
 
     // События появляются без страницы, затем получают активную по состоянию игры.
     MapWorld& sceneWorld = *scene->m_world;
@@ -387,7 +397,7 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
     m_tiles.draw(renderer, view, false, m_world->time());
     drawWalkMarker(renderer);
-    drawCharacters(renderer, alpha, snapScale);
+    drawCharacters(renderer, view, alpha, snapScale);
     m_tiles.draw(renderer, view, true, m_world->time());
 
     m_haveView = true;
@@ -405,10 +415,13 @@ void MapScene::buildTileLayers(render::Renderer& renderer) {
                     m_tiles.animatedCount());
 }
 
-void MapScene::drawCharacters(render::Renderer& renderer, double alpha, double scale) {
+void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, double alpha, double scale) {
     const scene::World& registry = m_world->registry();
     const auto tile = static_cast<float>(m_world->tileSize());
-    for (const scene::Entity entity : m_world->charactersInDrawOrder(alpha)) {
+    // Только у видимой области (M7b): на большой карте рисовались все жители — вызов рисования на каждого.
+    const float margin = m_spriteMargin;
+    const RectF area{view.x - margin, view.y - margin, view.width + 2.0f * margin, view.height + 2.0f * margin};
+    for (const scene::Entity entity : m_world->charactersInDrawOrder(alpha, &area)) {
         const auto& graphic = registry.get<CharacterGraphic>(entity);
         const auto& motion = registry.get<scene::Motion>(entity);
         const auto& grid = registry.get<scene::GridPosition>(entity);

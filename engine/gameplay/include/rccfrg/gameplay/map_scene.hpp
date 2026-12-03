@@ -270,7 +270,7 @@ private:
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
-    void drawCharacters(render::Renderer& renderer, double alpha, double scale);
+    void drawCharacters(render::Renderer& renderer, const render::RectF& view, double alpha, double scale);
     void drawWalkMarker(render::Renderer& renderer);
     void drawUi(render::Renderer& renderer, double alpha);
     void drawMapBanner(render::Renderer& renderer);
@@ -304,6 +304,9 @@ private:
     std::vector<EventSlot> m_events;
     std::vector<CommonRunner> m_commonParallel;
     std::map<std::string, const CharacterSheet*, std::less<>> m_sheets;
+    // Запас вокруг видимой области для персонажей (drawCharacters): самый большой кадр листов карты и героя —
+    // спрайт выше или шире клетки виден раньше неё.
+    float m_spriteMargin = 0.0f;
     std::uint64_t m_seenRevision = 0;
     EventInterpreter m_interpreter;
     std::optional<std::size_t> m_runningEvent; // событие карты в основном интерпретаторе

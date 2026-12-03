@@ -203,14 +203,23 @@ bool MapWorld::isMoving(scene::Entity entity) const {
     return step != nullptr && step->moving;
 }
 
-std::vector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha) const {
+std::vector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha, const render::RectF* area) const {
     std::vector<std::pair<DrawKey, scene::Entity>> items;
     const auto view = m_registry.view<scene::Motion, CharacterGraphic, scene::StableId>();
+    const auto tile = static_cast<float>(tileSize());
     for (auto [entity, motion, graphic, id] : view.each()) {
         if (!graphic.visible()) {
             continue;
         }
-        const float y = motion.interpolatedY(alpha) + static_cast<float>(tileSize());
+        if (area != nullptr) {
+            const float x = motion.interpolatedX(alpha);
+            const float top = motion.interpolatedY(alpha);
+            if (x + tile <= area->x || x >= area->x + area->width || top + tile <= area->y ||
+                top >= area->y + area->height) {
+                continue;
+            }
+        }
+        const float y = motion.interpolatedY(alpha) + tile;
         items.push_back({DrawKey{graphic.priority, y, id.value}, entity});
     }
     std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.first < b.first; });

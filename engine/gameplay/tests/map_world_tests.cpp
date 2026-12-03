@@ -224,4 +224,12 @@ TEST_CASE("Порядок отрисовки: по приоритету, зат�
     // Лист важнее тайла.
     f.world.reconfigureCharacter(rug, &f.sheet, data::EventPriority::Below, false, 3);
     CHECK(f.world.registry().get<CharacterGraphic>(rug).tile == -1);
+
+    // С областью (M7b) — только персонажи, чья клетка её задевает; порядок тот же. Клетки — по 48 пикселей.
+    const render::RectF left{0.0f, 0.0f, 100.0f, 200.0f}; // клетки x 0…2
+    CHECK(f.world.charactersInDrawOrder(0.0, &left) == std::vector<scene::Entity>{rug, f.hero, bird});
+    const render::RectF edge{4.0f * 48.0f, 3.0f * 48.0f, 1.0f, 1.0f}; // угол клетки (4,3)
+    CHECK(f.world.charactersInDrawOrder(0.0, &edge) == std::vector<scene::Entity>{front});
+    const render::RectF touching{0.0f, 0.0f, 4.0f * 48.0f, 48.0f}; // правый край касается клетки (4,0)
+    CHECK(f.world.charactersInDrawOrder(0.0, &touching) == std::vector<scene::Entity>{bird});
 }

@@ -28,6 +28,7 @@ std::vector<SpriteQuad> buildChunkQuads(int chunkX, int chunkY, int chunkSize, i
     const int y0 = chunkY * chunkSize;
     const int x1 = std::min(width, x0 + chunkSize);
     const int y1 = std::min(height, y0 + chunkSize);
+    quads.reserve(static_cast<std::size_t>(std::max(0, x1 - x0)) * static_cast<std::size_t>(std::max(0, y1 - y0)));
     for (int y = y0; y < y1; ++y) {
         for (int x = x0; x < x1; ++x) {
             const TileCell cell = source(x, y);

@@ -199,6 +199,9 @@ struct FrameResources {
     VkFence inFlight = VK_NULL_HANDLE;
     Buffer vertices;
     std::vector<GeometryChunk> geometry; // заполняются по порядку, сбрасываются в начале кадра
+    // Буферы удалённых мешей, которые могли читать кадры до отправки этого: удаляются, когда его забор сигнален
+    // (забор кадра покрывает и всё отправленное в очередь раньше).
+    std::vector<Buffer> retired;
 };
 
 struct ScreenshotState {
@@ -278,7 +281,8 @@ private:
     // Новые забор (сигнальный) и семафор захвата образа кадра — после неудачной отправки кадра.
     void replaceFrameSync(FrameResources& frame);
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VmaAllocationCreateFlags hostAccess, Buffer& out);
-    bool createDeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out);
+    bool createVertexBuffer(const void* data, VkDeviceSize size, Buffer& out);
+    void destroyRetired(std::vector<Buffer>& buffers);
     void destroyBuffer(Buffer& buffer);
     bool immediateSubmit(const std::function<void(VkCommandBuffer)>& record);
     void beginSwapchainPass();
@@ -343,6 +347,7 @@ private:
     std::vector<TextureResource> m_textures;
     Texture m_white;
     std::vector<MeshResource> m_meshes; // ID меша — индекс + 1; пустой буфер — свободное место
+    std::vector<Buffer> m_retiring; // буферы удалённых мешей до отправки следующего кадра (FrameResources::retired)
 
     Viewport m_viewport;
     WorldScaling m_worldScaling = WorldScaling::PixelArt;
@@ -699,9 +704,11 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
     vmaFlushAllocation(m_allocator, m_indexBuffer.allocation, 0, VK_WHOLE_SIZE);
 
     for (FrameResources& frame : m_frames) {
+        // Пул кадра сбрасывается целиком (vkResetCommandPool в beginFrame), а не по буферу: так советуют best
+        // practices слоя проверки (M7a) — драйверу не нужно следить за каждым буфером пула отдельно.
         VkCommandPoolCreateInfo pool{};
         pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+        pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
         pool.queueFamilyIndex = m_queueFamily;
         if (!check(vkCreateCommandPool(m_device, &pool, nullptr, &frame.pool), "vkCreateCommandPool")) {
             return false;
@@ -1421,23 +1428,79 @@ bool VulkanRenderer::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, V
     return out.mapped != nullptr;
 }
 
-bool VulkanRenderer::createDeviceBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out) {
+// Буфер вершин с данными. Память видна процессору (телефоны и встроенные GPU — память общая; программный
+// llvmpipe) — данные пишутся в него напрямую; иначе (дискретная видеокарта) — через промежуточный буфер и
+// копию на GPU. Раньше копия шла всегда: на каждый чанк тайлов — отправка и vkQueueWaitIdle, а у карты 256×256
+// в трёх слоях чанков полторы тысячи (M7b).
+bool VulkanRenderer::createVertexBuffer(const void* data, VkDeviceSize size, Buffer& out) {
     VkBufferCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = size;
-    info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     VmaAllocationCreateInfo allocation{};
     allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    if (!check(vmaCreateBuffer(m_allocator, &info, &allocation, &out.buffer, &out.allocation, nullptr),
+    allocation.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                       VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo details{};
+    if (!check(vmaCreateBuffer(m_allocator, &info, &allocation, &out.buffer, &out.allocation, &details),
                "vmaCreateBuffer")) {
+        out = {};
         return false;
     }
-    out.mapped = nullptr;
+    out.mapped = nullptr; // буфер меша не пишется после создания
     out.size = size;
     m_bufferBytes += size;
+
+    VkMemoryPropertyFlags properties = 0;
+    vmaGetAllocationMemoryProperties(m_allocator, out.allocation, &properties);
+    if ((properties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0 && details.pMappedData != nullptr) {
+        std::memcpy(details.pMappedData, data, size);
+        // Запись видна GPU с отправки кадра (vkQueueSubmit — операция домена хоста), барьер не нужен.
+        if (!check(vmaFlushAllocation(m_allocator, out.allocation, 0, VK_WHOLE_SIZE), "vmaFlushAllocation")) {
+            destroyBuffer(out);
+            return false;
+        }
+        return true;
+    }
+
+    Buffer staging;
+    if (!createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
+                      staging)) {
+        destroyBuffer(staging);
+        destroyBuffer(out);
+        return false;
+    }
+    std::memcpy(staging.mapped, data, size);
+    vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
+    const bool uploaded = immediateSubmit([&](VkCommandBuffer commands) {
+        const VkBufferCopy copy{0, 0, size};
+        vkCmdCopyBuffer(commands, staging.buffer, out.buffer, 1, &copy);
+        VkBufferMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.buffer = out.buffer;
+        barrier.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0,
+                             nullptr, 1, &barrier, 0, nullptr);
+    });
+    destroyBuffer(staging);
+    if (!uploaded) {
+        destroyBuffer(out);
+        return false;
+    }
     return true;
+}
+
+void VulkanRenderer::destroyRetired(std::vector<Buffer>& buffers) {
+    for (Buffer& buffer : buffers) {
+        destroyBuffer(buffer);
+    }
+    buffers.clear();
 }
 
 void VulkanRenderer::destroyBuffer(Buffer& buffer) {
@@ -1735,33 +1798,7 @@ SpriteMesh VulkanRenderer::createSpriteMesh(const Texture& texture, std::span<co
     MeshResource mesh;
     mesh.descriptor = m_textures[texture.id - 1].descriptor;
     mesh.quads = static_cast<std::uint32_t>(quads.size());
-    Buffer staging;
-    if (!createDeviceBuffer(bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, mesh.vertices) ||
-        !createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
-                      staging)) {
-        destroyBuffer(mesh.vertices);
-        destroyBuffer(staging);
-        return {};
-    }
-    std::memcpy(staging.mapped, vertices.data(), bytes);
-    vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
-    const bool uploaded = immediateSubmit([&](VkCommandBuffer commands) {
-        const VkBufferCopy copy{0, 0, bytes};
-        vkCmdCopyBuffer(commands, staging.buffer, mesh.vertices.buffer, 1, &copy);
-        VkBufferMemoryBarrier barrier{};
-        barrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.buffer = mesh.vertices.buffer;
-        barrier.size = VK_WHOLE_SIZE;
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0,
-                             nullptr, 1, &barrier, 0, nullptr);
-    });
-    destroyBuffer(staging);
-    if (!uploaded) {
-        destroyBuffer(mesh.vertices);
+    if (!createVertexBuffer(vertices.data(), bytes, mesh.vertices)) {
         return {};
     }
 
@@ -1780,8 +1817,9 @@ void VulkanRenderer::destroySpriteMesh(SpriteMesh& mesh) {
     if (mesh.valid() && mesh.id <= m_meshes.size()) {
         MeshResource& resource = m_meshes[mesh.id - 1];
         if (resource.vertices.buffer != VK_NULL_HANDLE) {
-            vkDeviceWaitIdle(m_device);
-            destroyBuffer(resource.vertices);
+            // Буфер могут читать кадры в полёте: удаляется после них (раньше — vkDeviceWaitIdle на каждый меш,
+            // при уходе с большой карты — на каждый из тысячи чанков, M7b).
+            m_retiring.push_back(resource.vertices);
             resource = {};
         }
     }
@@ -1808,6 +1846,7 @@ bool VulkanRenderer::beginFrame(Color barColor) {
 
     FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
     vkWaitForFences(m_device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX);
+    destroyRetired(frame.retired);
     if (m_screenshot.pending && m_screenshot.pendingFrame == m_frameIndex) {
         finishScreenshot();
     }
@@ -1830,7 +1869,7 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     }
 
     vkResetFences(m_device, 1, &frame.inFlight);
-    vkResetCommandBuffer(frame.commands, 0);
+    vkResetCommandPool(m_device, frame.pool, 0);
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -2224,7 +2263,12 @@ void VulkanRenderer::endFrame() {
     submit.pCommandBuffers = &frame.commands;
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &m_renderFinished[m_imageIndex];
-    if (!check(vkQueueSubmit(m_queue, 1, &submit, frame.inFlight), "vkQueueSubmit")) {
+    const bool submitted = check(vkQueueSubmit(m_queue, 1, &submit, frame.inFlight), "vkQueueSubmit");
+    // Удалённые до отправки буферы — до сигнала забора этого кадра (после неудачной отправки replaceFrameSync ждёт
+    // простоя устройства, и забор новый, сигнальный — тоже верно).
+    frame.retired.insert(frame.retired.end(), m_retiring.begin(), m_retiring.end());
+    m_retiring.clear();
+    if (!submitted) {
         // Забор кадра сброшен ещё в beginFrame и теперь никем не будет сигнален, а семафор захвата
         // образа сигнален и никем не ждётся: следующий beginFrame ждал бы забор вечно (игра зависла бы),
         // а захват с таким семафором — недопустимый вызов. Оба — заново, забор — сигнальным.
@@ -2332,6 +2376,7 @@ VulkanRenderer::~VulkanRenderer() {
             destroyBuffer(mesh.vertices);
         }
         m_meshes.clear();
+        destroyRetired(m_retiring);
         destroyWorldTargets();
         if (m_worldPipeline != VK_NULL_HANDLE) {
             vkDestroyPipeline(m_device, m_worldPipeline, nullptr);
@@ -2344,6 +2389,7 @@ VulkanRenderer::~VulkanRenderer() {
         }
         for (FrameResources& frame : m_frames) {
             destroyBuffer(frame.vertices);
+            destroyRetired(frame.retired);
             for (GeometryChunk& chunk : frame.geometry) {
                 destroyBuffer(chunk.vertices);
                 destroyBuffer(chunk.indices);

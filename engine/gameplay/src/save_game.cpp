@@ -356,16 +356,18 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
         RCCFRG_LOG_WARN("save", "Данные плагинов — не JSON, сохраняются пустыми");
         plugins = Json::object();
     }
-    const Json body = {{"version", kSnapshotVersion},
-                       {"state", stateToJson(snapshot.state)},
-                       {"map", snapshot.mapId},
-                       {"x", snapshot.x},
-                       {"y", snapshot.y},
-                       {"direction", data::directionName(snapshot.direction)},
-                       {"events", events},
-                       {"music", snapshot.music},
-                       {"plugins", plugins}};
-    return data::encodeSaveFile(headerToJson(header).dump(), body.dump());
+    // Тело — сразу документом, без копий: список событий на большой карте — тысячи объектов.
+    Json body = Json::object();
+    body["version"] = kSnapshotVersion;
+    body["state"] = stateToJson(snapshot.state);
+    body["map"] = snapshot.mapId;
+    body["x"] = snapshot.x;
+    body["y"] = snapshot.y;
+    body["direction"] = data::directionName(snapshot.direction);
+    body["events"] = std::move(events);
+    body["music"] = snapshot.music;
+    body["plugins"] = std::move(plugins);
+    return data::encodeSaveDocuments(headerToJson(header), body);
 }
 
 data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std::string_view sourceName) {

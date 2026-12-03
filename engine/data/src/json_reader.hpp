@@ -82,6 +82,9 @@ const Json& requireArray(const Json& value, const std::string& path);
 
 [[nodiscard]] int asInt(const Json& value, const std::string& path);
 [[nodiscard]] int asIntInRange(const Json& value, const std::string& path, int min, int max);
+// Элемент index массива array — целое в [min, max]. Путь элемента (path[index]) строится только для ошибки:
+// у карты 256×256 в трёх слоях — четверть миллиона клеток, и строка пути на каждую была дороже разбора (M7b).
+[[nodiscard]] int asIntElementInRange(const Json& array, std::size_t index, const std::string& path, int min, int max);
 [[nodiscard]] bool asBool(const Json& value, const std::string& path);
 // Любое число (целое или дробное).
 [[nodiscard]] double asNumber(const Json& value, const std::string& path);

@@ -2,6 +2,8 @@
 
 #include <rccfrg/data/load_result.hpp>
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -36,6 +38,9 @@ struct SaveData {
 // Пустой результат — JSON на входе не разбирается, вложен глубже kMaxSaveDepth, тело больше предела
 // или сжатие не удалось (в лог): файла, который decodeSaveFile не прочтёт, запись не выдаёт.
 [[nodiscard]] std::vector<std::uint8_t> encodeSaveFile(std::string_view headerJson, std::string_view bodyJson);
+// То же из документов JSON — без перевода в текст и разбора обратно (снимок для автосохранения раз в секунду:
+// на карте с тысячами событий текст тела разбирался дольше, чем сжимался, — M7b).
+[[nodiscard]] std::vector<std::uint8_t> encodeSaveDocuments(const nlohmann::json& header, const nlohmann::json& body);
 
 // withBody == false — только заголовок (для списка слотов), тело не распаковывается; контрольная
 // сумма проверяется всегда.

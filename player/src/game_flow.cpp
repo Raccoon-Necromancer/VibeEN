@@ -40,6 +40,14 @@ gameplay::MapScene* PlayerFlow::currentMap() const {
     return dynamic_cast<gameplay::MapScene*>(m_deps.scenes.bottom());
 }
 
+PlayerFlow::SnapshotJob PlayerFlow::takeSnapshot(const gameplay::MapScene& map) const {
+    SnapshotJob job;
+    job.snapshot = map.snapshot();
+    job.snapshot.pluginData = m_deps.scripts.saveData(); // движок скриптов — только в главном потоке
+    job.header = gameplay::makeSaveHeader(job.snapshot, map.mapName(), nowSeconds());
+    return job;
+}
+
 std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) const {
     gameplay::GameSnapshot snapshot = map.snapshot();
     snapshot.pluginData = m_deps.scripts.saveData();
@@ -97,6 +105,8 @@ void PlayerFlow::showTitle() {
     {
         const std::lock_guard lock(m_backgroundMutex);
         m_backgroundSave.clear(); // на титуле автосохранять нечего
+        m_pendingSnapshot.reset();
+        ++m_generation;
     }
     if (m_env == nullptr) {
         (void)startNewGame(); // без шрифта титула нет — сразу игра
@@ -234,17 +244,58 @@ void PlayerFlow::prepareBackgroundSave() {
     if (map == nullptr || !map->canSnapshot()) {
         return; // посреди события — остаётся прежний снимок
     }
-    const core::ScopedTiming timing("save-snapshot");
-    std::vector<std::uint8_t> bytes = encode(*map);
-    if (bytes.empty()) {
-        return;
-    }
+    SnapshotJob job = [&] {
+        const core::ScopedTiming timing("save-snapshot");
+        return takeSnapshot(*map);
+    }();
     const std::lock_guard lock(m_backgroundMutex);
-    m_backgroundSave = std::move(bytes);
+    job.generation = m_generation;
+    m_pendingSnapshot = std::move(job);
+    if (!m_encoder.joinable()) {
+        m_encoder = std::thread([this] { encoderLoop(); });
+    }
+    m_encoderWake.notify_one();
+}
+
+void PlayerFlow::encoderLoop() {
+    std::unique_lock lock(m_backgroundMutex);
+    for (;;) {
+        m_encoderWake.wait(lock, [this] { return m_stopEncoder || m_pendingSnapshot.has_value(); });
+        if (m_stopEncoder) {
+            return;
+        }
+        SnapshotJob job = std::move(*m_pendingSnapshot);
+        m_pendingSnapshot.reset();
+        m_encoding = true;
+        lock.unlock();
+        std::vector<std::uint8_t> bytes = [&] {
+            const core::ScopedTiming timing("save-snapshot-encode");
+            return gameplay::encodeSave(job.header, job.snapshot);
+        }();
+        lock.lock();
+        m_encoding = false;
+        if (!bytes.empty() && job.generation == m_generation) {
+            m_backgroundSave = std::move(bytes);
+        }
+        m_encoderIdle.notify_all();
+    }
+}
+
+PlayerFlow::~PlayerFlow() {
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        m_stopEncoder = true;
+    }
+    m_encoderWake.notify_one();
+    if (m_encoder.joinable()) {
+        m_encoder.join();
+    }
 }
 
 void PlayerFlow::writeBackgroundSave() {
-    const std::lock_guard lock(m_backgroundMutex);
+    std::unique_lock lock(m_backgroundMutex);
+    // Последний снимок ещё кодируется — дождаться его (поток кодирования главного не ждёт).
+    m_encoderIdle.wait(lock, [this] { return m_stopEncoder || (!m_encoding && !m_pendingSnapshot); });
     if (m_backgroundSave.empty()) {
         return;
     }

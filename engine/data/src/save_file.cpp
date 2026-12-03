@@ -70,11 +70,22 @@ std::uint32_t crc32(std::span<const std::uint8_t> bytes) noexcept {
 }
 
 std::vector<std::uint8_t> encodeSaveFile(std::string_view headerJson, std::string_view bodyJson) {
+    Json headerDocument;
+    Json bodyDocument;
+    try {
+        headerDocument = Json::parse(headerJson);
+        bodyDocument = Json::parse(bodyJson);
+    } catch (const Json::exception& error) {
+        RCCFRG_LOG_ERROR("save", "Сохранение: неверный JSON: %s", error.what());
+        return {};
+    }
+    return encodeSaveDocuments(headerDocument, bodyDocument);
+}
+
+std::vector<std::uint8_t> encodeSaveDocuments(const Json& headerDocument, const Json& bodyDocument) {
     std::vector<std::uint8_t> header;
     std::vector<std::uint8_t> body;
     try {
-        const Json headerDocument = Json::parse(headerJson);
-        const Json bodyDocument = Json::parse(bodyJson);
         // Глубже предела decodeSaveFile файл не прочтёт: такое сохранение легло бы поверх хорошего слота.
         // Проверка — до to_cbor: он рекурсивный.
         if (detail::deeperThan(headerDocument, kMaxSaveDepth) || detail::deeperThan(bodyDocument, kMaxSaveDepth)) {

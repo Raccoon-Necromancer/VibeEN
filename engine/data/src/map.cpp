@@ -34,7 +34,7 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, int width, 
     }
     layer.tiles.reserve(expected);
     for (std::size_t i = 0; i < tiles.size(); ++i) {
-        layer.tiles.push_back(asIntInRange(tiles[i], element(tilesPath, i), autotileCode(kMaxAutotileId), 1 << 16));
+        layer.tiles.push_back(asIntElementInRange(tiles, i, tilesPath, autotileCode(kMaxAutotileId), 1 << 16));
     }
     return layer;
 }
@@ -148,8 +148,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
             }
             map.regions.reserve(expected);
             for (std::size_t i = 0; i < regions->size(); ++i) {
-                map.regions.push_back(
-                    static_cast<std::uint8_t>(asIntInRange((*regions)[i], element("regions", i), 0, 255)));
+                map.regions.push_back(static_cast<std::uint8_t>(asIntElementInRange(*regions, i, "regions", 0, 255)));
             }
         }
         if (const Json* encounters = optionalField(document, "encounters")) {
