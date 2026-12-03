@@ -387,6 +387,46 @@ template <typename Match, typename F> void eachStringWhere(const JsonDocument& d
     eachStringWhere(document, path, match, f);
 }
 
+// Все строки документа: f(строка).
+template <typename F> void eachString(const JsonDocument& value, F&& f) {
+    if (value.is_string()) {
+        f(value.get_ref<const std::string&>());
+    } else if (value.is_object()) {
+        for (const JsonDocument& child : value) {
+            eachString(child, f);
+        }
+    } else if (value.is_array()) {
+        for (const JsonDocument& child : value) {
+            if (child.is_structured() || child.is_string()) {
+                eachString(child, f);
+            }
+        }
+    }
+}
+
+// Разметка {var:имя} в тексте: каждое имя — один раз на строку (как место у nameUses).
+void countVarMarkup(const std::string& text, NameUseCounts& counts) {
+    constexpr std::string_view kOpen = "{var:";
+    std::vector<std::string_view> seen;
+    for (std::size_t at = text.find(kOpen); at != std::string::npos; at = text.find(kOpen, at + kOpen.size())) {
+        const std::size_t begin = at + kOpen.size();
+        const std::size_t end = text.find('}', begin);
+        if (end == std::string::npos) {
+            break;
+        }
+        const std::string_view name(text.data() + begin, end - begin);
+        if (name.empty() || std::find(seen.begin(), seen.end(), name) != seen.end()) {
+            continue;
+        }
+        seen.push_back(name);
+        if (const auto it = counts.find(name); it != counts.end()) {
+            ++it->second;
+        } else {
+            counts.emplace(std::string(name), 1);
+        }
+    }
+}
+
 // Заменить во всех строках документа from на to. true — что-то заменено.
 bool replaceInStrings(JsonDocument& value, const std::string& from, const std::string& to) {
     bool changed = false;
@@ -524,6 +564,26 @@ std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::strin
         }
     }
     return uses;
+}
+
+NameUseCounts nameUseCounts(EditorProject& project, NameKind kind) {
+    NameUseCounts counts;
+    const RefKind refKind = kind == NameKind::Variable ? RefKind::Variable : RefKind::Switch;
+    for (const std::string& path : project.jsonFiles()) {
+        const JsonDocument* document = project.document(path);
+        if (document == nullptr) {
+            continue;
+        }
+        forEachRef(path, *document, [&](RefKind found, const JsonDocument& value, const JsonPointer&) {
+            if (found == refKind && value.is_string() && !value.get_ref<const std::string&>().empty()) {
+                ++counts[value.get_ref<const std::string&>()];
+            }
+        });
+        if (kind == NameKind::Variable) {
+            eachString(*document, [&](const std::string& text) { countVarMarkup(text, counts); });
+        }
+    }
+    return counts;
 }
 
 bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, const std::string& name,

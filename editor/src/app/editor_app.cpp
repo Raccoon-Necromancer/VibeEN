@@ -959,7 +959,7 @@ void EditorApp::closeProject() {
     m_dbFocusField.clear();
     m_dbTextWrites.clear();
     m_deleteRecord = {};
-    m_nameUses.clear();
+    m_namesCache = {};
     m_jsonFile = {};
     m_testBattle = {};
     m_playtestAsk = false;

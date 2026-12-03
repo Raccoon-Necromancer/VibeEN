@@ -107,6 +107,7 @@ TEST_CASE("Замеры: правка большого проекта" * doctest
     // Поиск мест использования: персонаж 1 и переменная с ID 11 (их ставит make_stress_project.py).
     timed("find-uses-record", [&] { (void)recordUses(project, DbSection::Actors, 1); });
     timed("find-uses-name", [&] { (void)nameUses(project, NameKind::Variable, "var_11"); });
+    timed("name-use-counts", [&] { (void)nameUseCounts(project, NameKind::Variable); });
     timed("string-key-uses", [&] { (void)project.stringKeyUses(); });
     core::setTimingLog(false);
 }

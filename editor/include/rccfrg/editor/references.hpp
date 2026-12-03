@@ -12,7 +12,9 @@
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/history.hpp>
 
+#include <cstddef>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -70,6 +72,10 @@ enum class NameKind : std::uint8_t { Variable, Switch };
 
 // Ссылки по имени name (и {var:name} в текстах — для переменных).
 [[nodiscard]] std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::string_view name);
+// Число мест у каждого имени — nameUses(…).size() для всех имён сразу, за один обход проекта (раздел
+// «Имена» показывает его у каждого имени; по nameUses на имя тысяча имён считалась десятки секунд).
+using NameUseCounts = std::map<std::string, std::size_t, std::less<>>;
+[[nodiscard]] NameUseCounts nameUseCounts(EditorProject& project, NameKind kind);
 // Задать имя номеру id (пусто — убрать имя). Ссылки по старому имени получают новое (пустое — номер),
 // {var:старое} в текстах — {var:новое}. Файлы добавляются в транзакцию edit. false — имя не подходит
 // или занято другим номером (текст — в error).

@@ -9,6 +9,7 @@
 #include "terms.hpp"
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/references.hpp>
 
 #include <imgui.h>
@@ -17,6 +18,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace rccfrg::editor {
 
@@ -574,16 +579,9 @@ void EditorApp::drawNamesTable() {
             if (!ImGui::BeginTabItem(tabLabel)) {
                 continue;
             }
-            const std::string_view tableKey = kind == NameKind::Variable ? "variables" : "switches";
-            std::vector<std::pair<int, std::string>> rows;
-            if (const JsonDocument* names = m_project->document(kNamesPath)) {
-                if (const JsonDocument* table = fieldOf(*names, tableKey); table != nullptr && table->is_object()) {
-                    for (auto it = table->begin(); it != table->end(); ++it) {
-                        rows.emplace_back(std::atoi(it.key().c_str()),
-                                          it->is_string() ? it->get<std::string>() : std::string());
-                    }
-                }
-            }
+            // Правка имени меняет строки — она применяется после таблицы, когда строки уже не нужны.
+            std::optional<std::pair<int, std::string>> rename;
+            const std::vector<std::pair<int, std::string>>& rows = nameRows(kind);
             int nextId = 1;
             for (const auto& [id, name] : rows) {
                 nextId = std::max(nextId, id + 1);
@@ -597,7 +595,7 @@ void EditorApp::drawNamesTable() {
                     std::any_of(rows.begin(), rows.end(), [&](const auto& r) { return r.first == m_namesNewId; })
                         ? nextId
                         : m_namesNewId;
-                renameName(kind, id, (kind == NameKind::Variable ? "var" : "switch") + std::to_string(id));
+                rename.emplace(id, (kind == NameKind::Variable ? "var" : "switch") + std::to_string(id));
                 m_namesNewId = id + 1;
             }
             if (ImGui::BeginTable("table", 4,
@@ -608,31 +606,40 @@ void EditorApp::drawNamesTable() {
                                         ImGui::GetFontSize() * 8.0f);
                 ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5.0f);
                 ImGui::TableHeadersRow();
-                for (const auto& [id, name] : rows) {
-                    ImGui::PushID(id);
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::AlignTextToFramePadding();
-                    ImGui::Text("%d", id);
-                    ImGui::TableNextColumn();
-                    std::string edited;
-                    ImGui::SetNextItemWidth(-1.0f);
-                    if (textField("##name", name, edited)) {
-                        renameName(kind, id, edited);
+                // Только видимые строки (M7b): в большом проекте имён — тысячи.
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(rows.size()));
+                while (clipper.Step()) {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                        const auto& [id, name] = rows[static_cast<std::size_t>(row)];
+                        ImGui::PushID(id);
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::Text("%d", id);
+                        ImGui::TableNextColumn();
+                        std::string edited;
+                        ImGui::SetNextItemWidth(-1.0f);
+                        if (textField("##name", name, edited)) {
+                            rename.emplace(id, edited);
+                        }
+                        ImGui::TableNextColumn();
+                        const std::size_t uses = nameUseCount(kind, name);
+                        ImGui::TextDisabled("%s", trf("names.useCount", std::to_string(uses)).c_str());
+                        ImGui::TableNextColumn();
+                        if (ImGui::SmallButton(tr("names.remove"))) {
+                            rename.emplace(id, std::string());
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("%s", tr("names.removeHint"));
+                        }
+                        ImGui::PopID();
                     }
-                    ImGui::TableNextColumn();
-                    const std::size_t uses = nameUseCount(kind, name);
-                    ImGui::TextDisabled("%s", trf("names.useCount", std::to_string(uses)).c_str());
-                    ImGui::TableNextColumn();
-                    if (ImGui::SmallButton(tr("names.remove"))) {
-                        renameName(kind, id, {});
-                    }
-                    if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("%s", tr("names.removeHint"));
-                    }
-                    ImGui::PopID();
                 }
                 ImGui::EndTable();
+            }
+            if (rename) {
+                renameName(kind, rename->first, rename->second);
             }
             ImGui::EndTabItem();
         }
@@ -640,18 +647,40 @@ void EditorApp::drawNamesTable() {
     }
 }
 
+const std::vector<std::pair<int, std::string>>& EditorApp::nameRows(NameKind kind) {
+    if (!m_namesCache.valid || m_namesCache.change != m_project->changeCount()) {
+        m_namesCache = {};
+        m_namesCache.valid = true;
+        m_namesCache.change = m_project->changeCount();
+        if (const JsonDocument* names = m_project->document(kNamesPath)) {
+            for (const NameKind each : {NameKind::Variable, NameKind::Switch}) {
+                const JsonDocument* table = fieldOf(*names, each == NameKind::Variable ? "variables" : "switches");
+                if (table == nullptr || !table->is_object()) {
+                    continue;
+                }
+                auto& rows = m_namesCache.rows[static_cast<std::size_t>(each)];
+                rows.reserve(table->size());
+                for (auto it = table->begin(); it != table->end(); ++it) {
+                    rows.emplace_back(std::atoi(it.key().c_str()),
+                                      it->is_string() ? it->get<std::string>() : std::string());
+                }
+            }
+        }
+    }
+    return m_namesCache.rows[static_cast<std::size_t>(kind)];
+}
+
 std::size_t EditorApp::nameUseCount(NameKind kind, const std::string& name) {
-    if (m_nameUsesRevision != m_project->editCount()) {
-        m_nameUses.clear();
-        m_nameUsesRevision = m_project->editCount();
+    (void)nameRows(kind); // кэш — по текущей правке проекта
+    std::optional<NameUseCounts>& uses = m_namesCache.uses[static_cast<std::size_t>(kind)];
+    if (!uses) {
+        const core::ScopedTiming timing("name-use-counts");
+        uses = nameUseCounts(*m_project, kind);
+        // Подсчёт мог дочитать файлы с диска — это не правка: кэш остаётся верным.
+        m_namesCache.change = m_project->changeCount();
     }
-    const std::string key = (kind == NameKind::Variable ? "v:" : "s:") + name;
-    if (const auto it = m_nameUses.find(key); it != m_nameUses.end()) {
-        return it->second;
-    }
-    const std::size_t count = nameUses(*m_project, kind, name).size();
-    m_nameUses.emplace(key, count);
-    return count;
+    const auto it = uses->find(name);
+    return it == uses->end() ? 0 : it->second;
 }
 
 void EditorApp::renameName(NameKind kind, int id, const std::string& name) {

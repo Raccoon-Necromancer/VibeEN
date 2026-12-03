@@ -339,6 +339,31 @@ TEST_CASE("пример формулы: расшифровка по таблиц
     CHECK(explainFormula("user.str + vars[3]", words, "{0} у", "{0} ц", "«{0}» — нет") == "«str» — нет у + vars[3]");
 }
 
+TEST_CASE("имена (M7b): число мест у всех имён одним обходом — как nameUses у каждого") {
+    auto project = openDemo("rccfrg-db-name-counts");
+    // Строка, где одно имя размечено дважды и рядом другое: у nameUses это одно место на имя.
+    JsonDocument* strings = project->edit("data/strings/ru.json");
+    REQUIRE(strings != nullptr);
+    (*strings)["test.twice"] = "{var:neighbor_talks} и {var:neighbor_talks}, {var:hero_steps}, {var:}, {var:";
+
+    const JsonDocument* names = project->document(kNamesPath);
+    REQUIRE(names != nullptr);
+    for (const NameKind kind : {NameKind::Variable, NameKind::Switch}) {
+        const NameUseCounts counts = nameUseCounts(*project, kind);
+        const JsonDocument& table = (*names)[kind == NameKind::Variable ? "variables" : "switches"];
+        REQUIRE(table.is_object());
+        CHECK(!table.empty());
+        for (auto it = table.begin(); it != table.end(); ++it) {
+            const std::string name = it->get<std::string>();
+            const auto found = counts.find(name);
+            const std::size_t count = found == counts.end() ? 0 : found->second;
+            CHECK_MESSAGE(count == nameUses(*project, kind, name).size(), name);
+        }
+    }
+    CHECK(nameUseCounts(*project, NameKind::Variable).at("garden_answer") >= 8);
+    CHECK(nameUseCounts(*project, NameKind::Variable).count("") == 0);
+}
+
 TEST_CASE("имена переменных: переименование меняет ссылки по имени, демо проходит проверку") {
     auto project = openDemo("rccfrg-db-names");
     const std::vector<DataSite> before = nameUses(*project, NameKind::Variable, "garden_answer");

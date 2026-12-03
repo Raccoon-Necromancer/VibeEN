@@ -434,6 +434,8 @@ private:
     void drawSystemForm();
     void drawRecordJson(DbSection section, const std::string& path, const JsonPointer& pointer);
     void drawNamesTable();
+    // Строки вкладки раздела «Имена» (ID, имя) и число мест у имени — из кэша до правки проекта.
+    [[nodiscard]] const std::vector<std::pair<int, std::string>>& nameRows(NameKind kind);
     [[nodiscard]] std::size_t nameUseCount(NameKind kind, const std::string& name);
     void renameName(NameKind kind, int id, const std::string& name);
     bool textAreaField(const char* label, const std::string& current, std::string& result);
@@ -732,8 +734,14 @@ private:
         std::vector<DataSite> uses;
     } m_deleteRecord;
     int m_namesNewId = 1;
-    std::map<std::string, std::size_t> m_nameUses;
-    std::uint64_t m_nameUsesRevision = 0;
+    // Раздел «Имена» (M7b): строки и число мест — по номеру правки проекта (changeCount); число мест —
+    // одним обходом проекта на вкладку (nameUseCounts), а не обходом на каждое имя.
+    struct NamesCache {
+        bool valid = false;
+        std::uint64_t change = 0;
+        std::array<std::vector<std::pair<int, std::string>>, 2> rows;
+        std::array<std::optional<NameUseCounts>, 2> uses;
+    } m_namesCache;
     int m_paramCurve = 2;
     // Формы боя (M6a): «Проверка» формулы урона и положение боя для шансов действий врага.
     struct FormulaCheckState {

@@ -61,6 +61,7 @@ EDITOR_SCENARIOS = [
     ("stress-map", "Большая карта 256×256", "stress", ["--map", "stress"]),
     ("stress-db", "БД: 1000 персонажей", "stress", ["--database", "actors:1"]),
     ("stress-event", "Событие из 2000 команд", "stress", ["--map", "stress", "--event", "2001"]),
+    ("stress-names", "БД: имена, 1000 переменных", "stress", ["--database", "names"]),
 ]
 
 CPU_PHASES = ["logic", "events", "plugins", "draw"]
@@ -283,6 +284,8 @@ def table(results, before=None):
     add("Правка · повтор мазка (большая карта), мс", ["core", "stress", "time", "history-redo"], 2)
     add("Правка · поиск мест использования персонажа, мс", ["core", "stress", "time", "find-uses-record"])
     add("Правка · поиск мест использования переменной, мс", ["core", "stress", "time", "find-uses-name"])
+    add("Правка · число мест у всех имён переменных (раздел «Имена»), мс", ["core", "stress", "time", "name-use-counts"])
+    add("Редактор · раздел «Имена»: подсчёт мест в окне, мс", ["editor", "stress-names", "time", "name-use-counts"])
     rows_memory = [
         ("Правка · память шага истории (мазок по большой карте), КБ", ["core", "stress", "memory", "history-step"]),
         ("Правка · память шага истории (мазок по карте луга), КБ", ["core", "demo", "memory", "history-step"]),
