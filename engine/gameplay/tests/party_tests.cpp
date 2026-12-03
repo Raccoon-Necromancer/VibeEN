@@ -45,7 +45,7 @@ data::Database testDatabase() {
       "equipSlots": [ { "id": "weapon" } ] })"),
                                         "system.json"));
     db.names.variables = {{2, "carrots"}};
-    REQUIRE(data::validateDatabase(db).empty());
+    REQUIRE(data::validateDatabase(db).message.empty());
     return db;
 }
 
@@ -254,7 +254,7 @@ data::Database menuDatabase() {
     db.system = value(data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1, 2],
       "gold": 100, "equipSlots": [ { "id": "weapon" }, { "id": "head" } ] })"),
                                         "system.json"));
-    REQUIRE(data::validateDatabase(db).empty());
+    REQUIRE(data::validateDatabase(db).message.empty());
     return db;
 }
 
@@ -509,7 +509,7 @@ data::Database stateDatabase() {
       { "id": 4, "name": "seed", "effects": [ { "type": "grow", "param": "attack", "value": 3 }, { "type": "learn-skill", "skill": 3 } ] } ] })"),
                                       "items.json"));
     db.system.battle.knockoutState = 1;
-    REQUIRE(data::validateDatabase(db).empty());
+    REQUIRE(data::validateDatabase(db).message.empty());
     return db;
 }
 
@@ -669,7 +669,7 @@ TEST_CASE("Навыки в меню: лечение по формуле, под�
                                         "skills.json"));
     db.classes[0].learnings.clear();
     db.actors[0].skills = {1, 2, 3, 4, 5};
-    REQUIRE(data::validateDatabase(db).empty());
+    REQUIRE(data::validateDatabase(db).message.empty());
     GameState state;
     Party party(state, db);
     party.setupNewGame();
@@ -757,8 +757,8 @@ TEST_CASE("Наборы: бонус только за все надетые ве
     strong.value = 200;
     set.traits = {strong};
     db.sets = {set};
-    INFO(data::validateDatabase(db));
-    REQUIRE(data::validateDatabase(db).empty());
+    INFO(data::validateDatabase(db).message);
+    REQUIRE(data::validateDatabase(db).message.empty());
 
     GameState state;
     Party party(state, db);

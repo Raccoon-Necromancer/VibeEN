@@ -1,4 +1,6 @@
 #include <rccfrg/data/map.hpp>
+
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/data/tileset.hpp>
 
 #include "event_reader.hpp"
@@ -29,8 +31,8 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, int width, 
     const Json& tiles = requireArray(field(object, "tiles", path), tilesPath);
     const auto expected = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     if (tiles.size() != expected) {
-        fail(tilesPath, "ожидалось " + std::to_string(expected) + " чисел (ширина × высота), а в файле " +
-                            std::to_string(tiles.size()));
+        fail(tilesPath, core::msg("map.tileCount", "ожидалось {0} чисел (ширина × высота), а в файле {1}", expected,
+                                  tiles.size()));
     }
     layer.tiles.reserve(expected);
     for (std::size_t i = 0; i < tiles.size(); ++i) {
@@ -64,7 +66,7 @@ MapEventDef parseEvent(const Json& object, const std::string& path, int width, i
     const std::string pagesPath = child(path, "pages");
     const Json& pages = requireArray(field(object, "pages", path), pagesPath);
     if (pages.empty()) {
-        fail(pagesPath, "у события должна быть хотя бы одна страница");
+        fail(pagesPath, core::msg("map.noPages", "у события должна быть хотя бы одна страница"));
     }
     event.pages.reserve(pages.size());
     for (std::size_t i = 0; i < pages.size(); ++i) {
@@ -79,7 +81,7 @@ EncounterDef parseEncounter(const Json& object, const std::string& path, const D
     const std::string troopPath = child(path, "troop");
     encounter.troop = asIntInRange(field(object, "troop", path), troopPath, 1, 9999);
     if (database != nullptr && database->troop(encounter.troop) == nullptr) {
-        fail(troopPath, "группы врагов " + std::to_string(encounter.troop) + " нет в data/database/troops.json");
+        fail(troopPath, core::msg("map.noTroop", "группы врагов {0} нет в data/database/troops.json", encounter.troop));
     }
     if (const Json* weight = optionalField(object, "weight")) {
         encounter.weight = asIntInRange(*weight, child(path, "weight"), 1, 1000);
@@ -127,14 +129,14 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
 
         const Json& layers = requireArray(field(document, "layers", {}), "layers");
         if (layers.empty()) {
-            fail("layers", "у карты должен быть хотя бы один слой");
+            fail("layers", core::msg("map.noLayers", "у карты должен быть хотя бы один слой"));
         }
         std::unordered_set<std::string> layerNames;
         for (std::size_t i = 0; i < layers.size(); ++i) {
             const std::string path = element("layers", i);
             TileLayerDef layer = parseLayer(layers[i], path, map.width, map.height);
             if (!layerNames.insert(layer.name).second) {
-                fail(child(path, "name"), "слой \"" + layer.name + "\" уже есть");
+                fail(child(path, "name"), core::msg("map.layerTaken", "слой \"{0}\" уже есть", layer.name));
             }
             map.layers.push_back(std::move(layer));
         }
@@ -143,8 +145,8 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
             requireArray(*regions, "regions");
             const auto expected = static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height);
             if (regions->size() != expected) {
-                fail("regions", "ожидалось " + std::to_string(expected) + " чисел (ширина × высота), а в файле " +
-                                    std::to_string(regions->size()));
+                fail("regions", core::msg("map.tileCount", "ожидалось {0} чисел (ширина × высота), а в файле {1}",
+                                          expected, regions->size()));
             }
             map.regions.reserve(expected);
             for (std::size_t i = 0; i < regions->size(); ++i) {
@@ -169,7 +171,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                 const std::string path = element("events", i);
                 MapEventDef event = parseEvent((*events)[i], path, map.width, map.height, version, database);
                 if (!ids.insert(event.id).second) {
-                    fail(child(path, "id"), "событие с ID " + std::to_string(event.id) + " уже есть");
+                    fail(child(path, "id"), core::msg("map.eventTaken", "событие с ID {0} уже есть", event.id));
                 }
                 map.events.push_back(std::move(event));
             }
@@ -184,16 +186,16 @@ std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset) {
             const int tile = layer.tiles[i];
             const auto width = static_cast<std::size_t>(map.width);
             const auto cell = [&] {
-                return "карта \"" + map.id + "\", слой \"" + layer.name + "\", клетка (" + std::to_string(i % width) +
-                       ", " + std::to_string(i / width) + "): ";
+                return core::msg("map.cell", "карта \"{0}\", слой \"{1}\", клетка ({2}, {3}): ", map.id, layer.name,
+                                 i % width, i / width);
             };
             if (tile >= tileset.tileCount()) {
-                return cell() + "тайла " + std::to_string(tile) + " нет в тайлсете \"" + tileset.id + "\" (в нём " +
-                       std::to_string(tileset.tileCount()) + " тайлов)";
+                return core::msg("map.noTile", "{0}тайла {1} нет в тайлсете \"{2}\" (в нём {3} тайлов)", cell(), tile,
+                                 tileset.id, tileset.tileCount());
             }
             if (isAutotileCode(tile) && tileset.autotile(autotileIdOf(tile)) == nullptr) {
-                return cell() + "набора автотайлов " + std::to_string(autotileIdOf(tile)) + " (код " +
-                       std::to_string(tile) + ") нет в тайлсете \"" + tileset.id + "\"";
+                return core::msg("map.noAutotile", "{0}набора автотайлов {1} (код {2}) нет в тайлсете \"{3}\"", cell(),
+                                 autotileIdOf(tile), tile, tileset.id);
             }
         }
     }
@@ -201,9 +203,10 @@ std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset) {
         for (std::size_t page = 0; page < event.pages.size(); ++page) {
             const int tile = event.pages[page].graphic.tile;
             if (tile >= tileset.tileCount()) {
-                return "карта \"" + map.id + "\", событие " + std::to_string(event.id) + ", страница " +
-                       std::to_string(page + 1) + ": тайла " + std::to_string(tile) + " нет в тайлсете \"" +
-                       tileset.id + "\" (в нём " + std::to_string(tileset.tileCount()) + " тайлов)";
+                return core::msg(
+                    "map.eventNoTile",
+                    "карта \"{0}\", событие {1}, страница {2}: тайла {3} нет в тайлсете \"{4}\" (в нём {5} тайлов)",
+                    map.id, event.id, page + 1, tile, tileset.id, tileset.tileCount());
             }
         }
     }
@@ -239,7 +242,7 @@ LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::str
             entry.parent = stringField(object, "parent", path, {});
             index.maps.push_back(std::move(entry));
             if (!positions.emplace(index.maps.back().id, i).second) {
-                fail(child(path, "id"), "карта \"" + index.maps.back().id + "\" уже есть");
+                fail(child(path, "id"), core::msg("map.mapTaken", "карта \"{0}\" уже есть", index.maps.back().id));
             }
         }
         constexpr std::size_t kRoot = std::numeric_limits<std::size_t>::max();
@@ -251,7 +254,8 @@ LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::str
             }
             const auto found = positions.find(parent);
             if (found == positions.end()) {
-                fail(child(element("maps", i), "parent"), "карты \"" + parent + "\" нет в списке");
+                fail(child(element("maps", i), "parent"),
+                     core::msg("map.noParent", "карты \"{0}\" нет в списке", parent));
             }
             parents[i] = found->second;
         }
@@ -271,7 +275,8 @@ LoadResult<MapIndex> parseMapIndex(std::span<const std::uint8_t> bytes, std::str
             }
             if (at != kRoot && marks[at] == Mark::OnPath) {
                 fail(child(element("maps", i), "parent"),
-                     "карта \"" + index.maps[i].id + "\" вложена сама в себя (цикл родителей)");
+                     core::msg("map.parentCycle", "карта \"{0}\" вложена сама в себя (цикл родителей)",
+                               index.maps[i].id));
             }
             for (const std::size_t visited : path) {
                 marks[visited] = Mark::ReachesRoot;

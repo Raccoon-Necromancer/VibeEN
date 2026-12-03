@@ -1,5 +1,7 @@
 #include <rccfrg/data/project.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/data/plugin.hpp>
 
 #include <rccfrg/core/file.hpp>
@@ -25,7 +27,8 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             const bool ok =
                 (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
             if (!ok) {
-                fail("id", "ID проекта — латинские буквы, цифры, «-» и «_» (по нему — папка сохранений)");
+                fail("id", core::msg("project.id",
+                                     "ID проекта — латинские буквы, цифры, «-» и «_» (по нему — папка сохранений)"));
             }
         }
         project.title = stringField(document, "title", {});
@@ -38,7 +41,7 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
         } else if (filter == "smooth") {
             project.filter = FilterMode::Smooth;
         } else {
-            fail("filter", "ожидалось \"pixel-art\" или \"smooth\"");
+            fail("filter", core::msg("project.filter", "ожидалось \"pixel-art\" или \"smooth\""));
         }
 
         const Json& start = requireObject(field(document, "start", {}), "start");
@@ -78,15 +81,18 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
                 } else if (entry.is_string()) {
                     plugin.id = asNonEmptyString(entry, path);
                 } else {
-                    fail(path, "ожидался ID плагина или объект { \"id\", \"enabled\", \"params\" }");
+                    fail(path, core::msg("project.pluginEntry",
+                                         "ожидался ID плагина или объект { \"id\", \"enabled\", \"params\" }"));
                 }
                 if (!validPluginId(plugin.id)) {
-                    fail(path, plugin.id == "script" ? "ID «script» занят: так называется код команды script"
-                                                     : "ID плагина — латинские буквы, цифры, «-» и «_»");
+                    fail(path, plugin.id == "script"
+                                   ? core::msg("project.pluginScriptId",
+                                               "ID «script» занят: так называется код команды script")
+                                   : core::msg("project.pluginId", "ID плагина — латинские буквы, цифры, «-» и «_»"));
                 }
                 if (std::any_of(project.plugins.begin(), project.plugins.end(),
                                 [&](const ProjectPlugin& other) { return other.id == plugin.id; })) {
-                    fail(path, "плагин \"" + plugin.id + "\" уже есть");
+                    fail(path, core::msg("project.pluginTaken", "плагин \"{0}\" уже есть", plugin.id));
                 }
                 project.plugins.push_back(std::move(plugin));
             }
@@ -100,17 +106,20 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             settings.version = stringField(*build, "version", "build", settings.version);
             // Правило — validGameVersion: им же проверяет версию окно «Собрать игру…».
             if (!parseVersion(settings.version)) {
-                fail("build.version", "версия — одно–три числа через точку, например \"1.0.0\"");
+                fail("build.version",
+                     core::msg("project.version", "версия — одно–три числа через точку, например \"1.0.0\""));
             }
             if (!validGameVersion(settings.version)) {
-                fail("build.version",
-                     "части версии — до " + std::to_string(kMaxGameVersionPart) + " (так их хранит Windows)");
+                fail("build.version", core::msg("project.versionPart", "части версии — до {0} (так их хранит Windows)",
+                                                kMaxGameVersionPart));
             }
             settings.author = stringField(*build, "author", "build", {});
             settings.appId = stringField(*build, "appId", "build", {});
             if (!settings.appId.empty() && !validAppId(settings.appId)) {
-                fail("build.appId", "ID программы — части через точку (не меньше двух), часть начинается с "
-                                    "латинской буквы, дальше буквы, цифры и «_», например \"com.example.game\"");
+                fail("build.appId",
+                     core::msg("project.appId",
+                               "ID программы — части через точку (не меньше двух), часть начинается с латинской буквы, "
+                               "дальше буквы, цифры и «_», например \"com.example.game\""));
             }
             if (const Json* code = optionalField(*build, "versionCode")) {
                 settings.versionCode = asIntInRange(*code, "build.versionCode", 1, 2100000000);
@@ -119,7 +128,8 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             if (files == "all") {
                 settings.allFiles = true;
             } else if (files != "used") {
-                fail("build.files", "ожидалось \"used\" (только нужные файлы) или \"all\" (весь проект)");
+                fail("build.files", core::msg("project.buildFiles",
+                                              "ожидалось \"used\" (только нужные файлы) или \"all\" (весь проект)"));
             }
             if (const Json* include = optionalField(*build, "include")) {
                 requireArray(*include, "build.include");
@@ -128,7 +138,8 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
                     std::string entry = asNonEmptyString((*include)[i], path);
                     if (entry.starts_with('/') || entry.find('\\') != std::string::npos ||
                         entry.find("..") != std::string::npos || entry.find(':') != std::string::npos) {
-                        fail(path, "путь от корня проекта через «/» (папка — с «/» на конце)");
+                        fail(path, core::msg("project.includePath",
+                                             "путь от корня проекта через «/» (папка — с «/» на конце)"));
                     }
                     settings.include.push_back(std::move(entry));
                 }
@@ -261,7 +272,7 @@ std::string ProjectPaths::characterMeta(std::string_view sheet) const {
 bool readDataFile(const std::string& path, std::vector<std::uint8_t>& bytes, std::string& error) {
     std::optional<std::vector<std::uint8_t>> data = core::readFile(path);
     if (!data) {
-        error = path + ": не удалось прочитать файл";
+        error = core::msg("data.readFailed", "{0}: не удалось прочитать файл", path);
         return false;
     }
     bytes = std::move(*data);

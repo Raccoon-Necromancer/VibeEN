@@ -102,8 +102,10 @@ TEST_CASE("Формулы базы данных компилируются пр�
     db.skills.resize(3);
     db.skills[0].damage.formula = "user.atk * 4 - target.def * 2";
     db.skills[2].damage.formula = "user.mat * (";
-    const std::string error = gameplay::compileDatabaseFormulas(engine, db, "data/database/skills.json");
-    CHECK(error.find("data/database/skills.json: поле «skills[2].damage.formula»: SyntaxError") == 0);
+    const data::DataIssue error = gameplay::compileDatabaseFormulas(engine, db, "data/database/skills.json");
+    CHECK(error.message.find("data/database/skills.json: поле «skills[2].damage.formula»: SyntaxError") == 0);
+    CHECK(error.field == "skills[2].damage.formula");
+    CHECK(error.file == "data/database/skills.json");
     db.skills[2].damage.formula = "user.mat * 2";
     CHECK(gameplay::compileDatabaseFormulas(engine, db).empty());
 }

@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/asset_refs.hpp>
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
@@ -164,16 +165,17 @@ std::string kindProblem(AssetKind kind, const std::vector<std::uint8_t>& head) {
     using namespace std::string_view_literals;
     switch (kind) {
     case AssetKind::Image:
-        return hasSignature(head, 0, "\x89PNG\r\n\x1a\n"sv) ? std::string() : "не картинка PNG";
+        return hasSignature(head, 0, "\x89PNG\r\n\x1a\n"sv) ? std::string()
+                                                            : core::msg("assets.notPng", "не картинка PNG");
     case AssetKind::Audio:
         return hasSignature(head, 0, "OggS"sv) || (hasSignature(head, 0, "RIFF"sv) && hasSignature(head, 8, "WAVE"sv))
                    ? std::string()
-                   : "не звук Ogg Vorbis или WAV";
+                   : core::msg("assets.notAudio", "не звук Ogg Vorbis или WAV");
     case AssetKind::Font:
         return hasSignature(head, 0, "\x00\x01\x00\x00"sv) || hasSignature(head, 0, "OTTO"sv) ||
                        hasSignature(head, 0, "true"sv) || hasSignature(head, 0, "ttcf"sv)
                    ? std::string()
-                   : "не шрифт TTF или OTF";
+                   : core::msg("assets.notFont", "не шрифт TTF или OTF");
     case AssetKind::CharacterMeta:
     case AssetKind::WindowSkinMeta:
     case AssetKind::Any:
@@ -391,26 +393,29 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
         std::string problem;
         std::string actual;
         if (!validAssetPath(ref.path)) {
-            problem = "путь «" + ref.path +
-                      "» — не от корня проекта: нужен путь через «/» без «..» и «\\», например assets/system/icon.png";
+            problem = core::msg("assets.badPath",
+                                "путь «{0}» — не от корня проекта: нужен путь через «/» без «..» и «\\», например "
+                                "assets/system/icon.png",
+                                ref.path);
         } else if (!disk.exists(ref.path, actual)) {
             problem = actual.empty()
-                          ? "файла " + ref.path + " нет"
-                          : "файла " + ref.path + " нет, есть " + actual +
-                                " — регистр букв отличается: Windows его не различает, а собранная игра, Linux и "
-                                "Android различают";
+                          ? core::msg("assets.noFile", "файла {0} нет", ref.path)
+                          : core::msg("assets.fileCase",
+                                      "файла {0} нет, есть {1} — регистр букв отличается: Windows его не различает, а "
+                                      "собранная игра, Linux и Android различают",
+                                      ref.path, actual);
         } else if (ref.kind == AssetKind::CharacterMeta || ref.kind == AssetKind::WindowSkinMeta) {
             const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(ref.path));
             if (!bytes) {
-                problem = "не удалось прочитать файл " + ref.path;
+                problem = core::msg("assets.readFailed", "не удалось прочитать файл {0}", ref.path);
             } else {
-                const std::string error = ref.kind == AssetKind::CharacterMeta
-                                              ? data::parseCharacterSheet(*bytes, ref.path).error
-                                              : data::parseWindowSkin(*bytes, ref.path).error;
+                data::DataIssue error = ref.kind == AssetKind::CharacterMeta
+                                            ? data::parseCharacterSheet(*bytes, ref.path).issue()
+                                            : data::parseWindowSkin(*bytes, ref.path).issue();
                 if (!error.empty()) {
                     // Ошибка — в самом файле метаданных: показываем её у него.
                     if (reported.insert({ref.path, ref.path}).second) {
-                        issues.push_back({ref.path, issueField(error), error});
+                        issues.push_back({ref.path, std::move(error.field), std::move(error.message)});
                     }
                     continue;
                 }
@@ -418,19 +423,15 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
         } else if (ref.kind != AssetKind::Any) {
             const std::optional<std::vector<std::uint8_t>> head = core::readFileHead(disk.full(ref.path), 16);
             if (std::string kind = kindProblem(ref.kind, head.value_or(std::vector<std::uint8_t>{})); !kind.empty()) {
-                problem = ref.path + " — " + kind;
+                problem = core::msg("assets.wrongKind", "{0} — {1}", ref.path, kind);
             }
         }
         if (problem.empty()) {
             continue;
         }
         fields.insert({ref.file, ref.field});
-        ProjectIssue issue;
-        issue.file = ref.file;
-        issue.field = ref.field;
-        issue.message =
-            ref.field.empty() ? ref.file + ": " + problem : ref.file + ": поле «" + ref.field + "»: " + problem;
-        issues.push_back(std::move(issue));
+        data::DataIssue issue = data::fieldIssue(ref.file, ref.field, problem);
+        issues.push_back({ref.file, std::move(issue.field), std::move(issue.message)});
     }
 }
 

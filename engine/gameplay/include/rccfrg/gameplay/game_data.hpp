@@ -47,6 +47,12 @@ struct GameData {
 // projectFile — путь к файлу *.rccfrg.
 [[nodiscard]] data::LoadResult<GameData> loadGameData(const std::string& projectFile);
 
+// Сообщения проверки (core::msg): ID в файле карты не как в дереве карт («"a", а в дереве карт — "b"»),
+// тайлсета нет, общего события нет.
+[[nodiscard]] std::string mapIdMismatch(const std::string& fileId, const std::string& indexId);
+[[nodiscard]] std::string noTileset(const std::string& tileset);
+[[nodiscard]] std::string noCommonEvent(int id);
+
 // Загрузить карту по ID из дерева карт и проверить её по тайлсету.
 [[nodiscard]] data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view mapId);
 

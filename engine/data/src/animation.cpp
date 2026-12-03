@@ -1,5 +1,7 @@
 #include <rccfrg/data/animation.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/data/database.hpp>
 
 #include "json_reader.hpp"
@@ -42,7 +44,7 @@ std::vector<AnimationCell> parseFrame(const Json& value, const std::string& path
         return cells;
     }
     if (!value.is_array()) {
-        fail(path, "кадр — номер клетки листа, -1 (пустой кадр) или список ячеек");
+        fail(path, core::msg("animation.frame", "кадр — номер клетки листа, -1 (пустой кадр) или список ячеек"));
     }
     for (std::size_t i = 0; i < value.size(); ++i) {
         cells.push_back(parseCell(value[i], element(path, i)));
@@ -68,7 +70,7 @@ AnimationEvent parseEvent(const Json& value, const std::string& path, std::size_
             const std::string colorPath = child(path, "color");
             const std::optional<Rgba8> parsed = parseHexColor(asString(*color, colorPath));
             if (!parsed) {
-                fail(colorPath, "цвет — \"#rrggbb\" или \"#rrggbbaa\"");
+                fail(colorPath, core::msg("animation.color", "цвет — \"#rrggbb\" или \"#rrggbbaa\""));
             }
             event.color = *parsed;
         }
@@ -78,7 +80,8 @@ AnimationEvent parseEvent(const Json& value, const std::string& path, std::size_
         event.power = intRange(value, "power", path, 1, 64, 5);
         event.steps = intRange(value, "steps", path, 1, kMaxSteps, 12);
     } else {
-        fail(typePath, "ожидалось \"sound\", \"flash-target\", \"flash-screen\" или \"shake\"");
+        fail(typePath,
+             core::msg("animation.eventType", "ожидалось \"sound\", \"flash-target\", \"flash-screen\" или \"shake\""));
     }
     return event;
 }
@@ -99,14 +102,14 @@ AnimationDef parseAnimation(const Json& object, const std::string& path) {
         } else if (name == "screen") {
             def.position = AnimationPosition::Screen;
         } else {
-            fail(positionPath, "ожидалось \"target\" или \"screen\"");
+            fail(positionPath, core::msg("animation.position", "ожидалось \"target\" или \"screen\""));
         }
     }
     def.scale = intRange(object, "scale", path, 1, 1000, 100);
     const std::string framesPath = child(path, "frames");
     const Json& frames = requireArray(field(object, "frames", path), framesPath);
     if (frames.empty()) {
-        fail(framesPath, "нужен хотя бы один кадр");
+        fail(framesPath, core::msg("animation.noFrames", "нужен хотя бы один кадр"));
     }
     for (std::size_t i = 0; i < frames.size(); ++i) {
         def.frames.push_back(parseFrame(frames[i], element(framesPath, i)));
@@ -148,7 +151,7 @@ LoadResult<std::vector<AnimationDef>> parseAnimations(std::span<const std::uint8
             const bool duplicate = std::any_of(animations.begin(), animations.end(),
                                                [&](const AnimationDef& other) { return other.id == def.id; });
             if (duplicate) {
-                fail(child(path, "id"), "запись с ID " + std::to_string(def.id) + " уже есть");
+                fail(child(path, "id"), core::msg("db.duplicateId", "запись с ID {0} уже есть", def.id));
             }
             animations.push_back(std::move(def));
         }

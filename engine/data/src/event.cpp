@@ -1,5 +1,7 @@
 #include "event_reader.hpp"
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/data/database.hpp>
 
 #include <algorithm>
@@ -83,7 +85,7 @@ CompareOp parseCompareOp(const Json& value, const std::string& path) {
     if (op == ">=") {
         return CompareOp::GreaterEqual;
     }
-    fail(path, "ожидалось \"==\", \"!=\", \"<\", \"<=\", \">\" или \">=\"");
+    fail(path, core::msg("event.compareOp", "ожидалось \"==\", \"!=\", \"<\", \"<=\", \">\" или \">=\""));
 }
 
 AssignOp parseAssignOp(const Json& value, const std::string& path) {
@@ -106,7 +108,7 @@ AssignOp parseAssignOp(const Json& value, const std::string& path) {
     if (op == "%=") {
         return AssignOp::Modulo;
     }
-    fail(path, "ожидалось \"=\", \"+=\", \"-=\", \"*=\", \"/=\" или \"%=\"");
+    fail(path, core::msg("event.assignOp", "ожидалось \"=\", \"+=\", \"-=\", \"*=\", \"/=\" или \"%=\""));
 }
 
 } // namespace
@@ -116,12 +118,14 @@ int parseSwitchId(const Json& value, const std::string& path, const Database* da
     if (value.is_string()) {
         const std::string name = asNonEmptyString(value, path);
         if (database == nullptr) {
-            fail(path, "имя переключателя \"" + name + "\" раскрывается только с базой данных (names.json)");
+            fail(path, core::msg("event.switchNameNoDb",
+                                 "имя переключателя \"{0}\" раскрывается только с базой данных (names.json)", name));
         }
         if (const std::optional<int> id = database->names.switchId(name)) {
             return *id;
         }
-        fail(path, "переключателя с именем \"" + name + "\" нет в data/database/names.json");
+        fail(path,
+             core::msg("event.noSwitchName", "переключателя с именем \"{0}\" нет в data/database/names.json", name));
     }
     return asIntInRange(value, path, 1, kMaxSwitchId);
 }
@@ -136,12 +140,14 @@ int variableId(const Json& value, const std::string& path, const Database* datab
     if (value.is_string()) {
         const std::string name = asNonEmptyString(value, path);
         if (database == nullptr) {
-            fail(path, "имя переменной \"" + name + "\" раскрывается только с базой данных (names.json)");
+            fail(path, core::msg("event.variableNameNoDb",
+                                 "имя переменной \"{0}\" раскрывается только с базой данных (names.json)", name));
         }
         if (const std::optional<int> id = database->names.variableId(name)) {
             return *id;
         }
-        fail(path, "переменной с именем \"" + name + "\" нет в data/database/names.json");
+        fail(path,
+             core::msg("event.noVariableName", "переменной с именем \"{0}\" нет в data/database/names.json", name));
     }
     return asIntInRange(value, path, 1, kMaxVariableId);
 }
@@ -149,7 +155,7 @@ int variableId(const Json& value, const std::string& path, const Database* datab
 int actorId(const Json& value, const std::string& path, const Database* database) {
     const int id = asIntInRange(value, path, 1, kMaxRecordId);
     if (database != nullptr && database->actor(id) == nullptr) {
-        fail(path, "персонажа " + std::to_string(id) + " нет в data/database/actors.json");
+        fail(path, core::msg("event.noActor", "персонажа {0} нет в data/database/actors.json", id));
     }
     return id;
 }
@@ -162,9 +168,18 @@ int itemId(ItemKind kind, const Json& value, const std::string& path, const Data
     const bool exists =
         kind == ItemKind::Item ? database->item(id) != nullptr : database->equipmentDef(kind, id) != nullptr;
     if (!exists) {
-        constexpr const char* kWhat[] = {"предмета ", "оружия ", "экипировки ", "аксессуара "};
-        fail(path, kWhat[static_cast<std::size_t>(kind)] + std::to_string(id) + " нет в data/database/" +
-                       std::string(itemKindFile(kind)));
+        const std::string file = "data/database/" + std::string(itemKindFile(kind));
+        switch (kind) {
+        case ItemKind::Weapon:
+            fail(path, core::msg("db.noWeapon", "оружия {0} нет в {1}", id, file));
+        case ItemKind::Armor:
+            fail(path, core::msg("db.noArmor", "экипировки {0} нет в {1}", id, file));
+        case ItemKind::Accessory:
+            fail(path, core::msg("db.noAccessory", "аксессуара {0} нет в {1}", id, file));
+        case ItemKind::Item:
+            break;
+        }
+        fail(path, core::msg("db.noItem", "предмета {0} нет в {1}", id, file));
     }
     return id;
 }
@@ -174,8 +189,9 @@ int itemId(ItemKind kind, const Json& value, const std::string& path, const Data
 ItemRef itemRefField(const Json& object, const std::string& path, const Database* database) {
     if (optionalField(object, "equipment") != nullptr) {
         fail(child(path, "equipment"),
-             "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
-             "\"armor\" или \"accessory\" (файлы weapons.json, armors.json, accessories.json)");
+             core::msg("event.equipmentSplit",
+                       "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", \"armor\" или "
+                       "\"accessory\" (файлы weapons.json, armors.json, accessories.json)"));
     }
     std::optional<ItemRef> found;
     for (std::size_t k = 0; k < kItemKindCount; ++k) {
@@ -183,14 +199,16 @@ ItemRef itemRefField(const Json& object, const std::string& path, const Database
         const std::string key(itemKindKey(kind));
         if (const Json* value = optionalField(object, key)) {
             if (found) {
-                fail(path, "нужно одно из полей \"item\", \"weapon\", \"armor\", \"accessory\", а их несколько");
+                fail(path,
+                     core::msg("event.itemKindMany",
+                               "нужно одно из полей \"item\", \"weapon\", \"armor\", \"accessory\", а их несколько"));
             }
             found = ItemRef{kind, itemId(kind, *value, child(path, key), database)};
         }
     }
     if (!found) {
-        fail(path, "нужно одно из полей: \"item\" (ID предмета), \"weapon\" (оружия), \"armor\" (экипировки) "
-                   "или \"accessory\" (аксессуара)");
+        fail(path, core::msg("db.itemKindNone", "нужно одно из полей: \"item\" (ID предмета), \"weapon\" (оружия), "
+                                                "\"armor\" (экипировки) или \"accessory\" (аксессуара)"));
     }
     return *found;
 }
@@ -201,13 +219,14 @@ int actorTarget(const Json& object, const std::string& path, const Database* dat
     const std::string actorPath = child(path, "actor");
     if (value == nullptr) {
         if (!fallback) {
-            fail(actorPath, "обязательное поле отсутствует (ID персонажа или \"party\")");
+            fail(actorPath,
+                 core::msg("event.actorRequired", "обязательное поле отсутствует (ID персонажа или \"party\")"));
         }
         return *fallback;
     }
     if (value->is_string()) {
         if (asString(*value, actorPath) != "party") {
-            fail(actorPath, "ожидался ID персонажа или \"party\"");
+            fail(actorPath, core::msg("event.actorExpected", "ожидался ID персонажа или \"party\""));
         }
         return kWholeParty;
     }
@@ -223,13 +242,13 @@ int signedAmount(const Json& object, const std::string& path, int max, std::opti
         if (name == "-") {
             sign = -1;
         } else if (name != "+") {
-            fail(opPath, "ожидалось \"+\" или \"-\"");
+            fail(opPath, core::msg("event.signOp", "ожидалось \"+\" или \"-\""));
         }
     }
     const Json* amount = optionalField(object, "amount");
     if (amount == nullptr) {
         if (!fallback) {
-            fail(child(path, "amount"), "обязательное поле отсутствует");
+            fail(child(path, "amount"), core::msg("data.requiredField", "обязательное поле отсутствует"));
         }
         return sign * *fallback;
     }
@@ -239,7 +258,7 @@ int signedAmount(const Json& object, const std::string& path, int max, std::opti
 char selfSwitchLetter(const Json& value, const std::string& path) {
     const std::string letter = asString(value, path);
     if (letter.size() != 1 || letter[0] < kSelfSwitchFirst || letter[0] > kSelfSwitchLast) {
-        fail(path, "ожидалась буква локального переключателя от \"A\" до \"D\"");
+        fail(path, core::msg("event.selfSwitchLetter", "ожидалась буква локального переключателя от \"A\" до \"D\""));
     }
     return letter[0];
 }
@@ -250,7 +269,8 @@ SwitchCondition parseSwitchCondition(const Json& value, const std::string& path,
         return {switchId(field(value, "id", path), child(path, "id"), database), boolField(value, "value", path, true)};
     }
     if (!value.is_number_integer() && !value.is_string()) {
-        fail(path, "ожидался ID или имя переключателя или объект { \"id\", \"value\" }");
+        fail(path,
+             core::msg("event.switchCondition", "ожидался ID или имя переключателя или объект { \"id\", \"value\" }"));
     }
     return {switchId(value, path, database), true};
 }
@@ -277,7 +297,8 @@ SelfSwitchCondition parseSelfSwitchCondition(const Json& value, const std::strin
         return {selfSwitchLetter(field(value, "id", path), child(path, "id")), boolField(value, "value", path, true)};
     }
     if (!value.is_string()) {
-        fail(path, "ожидалась буква локального переключателя или объект { \"id\", \"value\" }");
+        fail(path, core::msg("event.selfSwitchCondition",
+                             "ожидалась буква локального переключателя или объект { \"id\", \"value\" }"));
     }
     return {selfSwitchLetter(value, path), true};
 }
@@ -299,7 +320,8 @@ EventTrigger parseTrigger(const Json& value, const std::string& path) {
     if (name == "parallel") {
         return EventTrigger::Parallel;
     }
-    fail(path, "ожидалось \"action\", \"touch\", \"event-touch\", \"autorun\" или \"parallel\"");
+    fail(path,
+         core::msg("event.trigger", "ожидалось \"action\", \"touch\", \"event-touch\", \"autorun\" или \"parallel\""));
 }
 
 MovementDef parseMovement(const Json& object, const std::string& path) {
@@ -319,7 +341,9 @@ MovementDef parseMovement(const Json& object, const std::string& path) {
         } else if (name == "route") {
             movement.type = MovementType::Route;
         } else {
-            fail(typePath, "ожидалось \"fixed\", \"random\", \"toward-player\", \"away-from-player\" или \"route\"");
+            fail(typePath,
+                 core::msg("event.moveType",
+                           "ожидалось \"fixed\", \"random\", \"toward-player\", \"away-from-player\" или \"route\""));
         }
     }
     if (movement.type == MovementType::Route) {
@@ -342,7 +366,8 @@ EventGraphic parseGraphic(const Json& object, const std::string& path) {
     if (const Json* tile = optionalField(object, "tile")) {
         graphic.tile = asIntInRange(*tile, child(path, "tile"), 0, 1 << 16);
         if (!graphic.sheet.empty()) {
-            fail(path, "графика страницы — лист персонажа (\"sheet\") или тайл (\"tile\"), не оба сразу");
+            fail(path, core::msg("event.pageGraphic",
+                                 "графика страницы — лист персонажа (\"sheet\") или тайл (\"tile\"), не оба сразу"));
         }
     }
     return graphic;
@@ -372,7 +397,7 @@ EventCommand parseChoice(const Json& object, const std::string& path, [[maybe_un
     const std::string optionsPath = child(path, "options");
     const Json& options = requireArray(field(object, "options", path), optionsPath);
     if (options.empty() || options.size() > static_cast<std::size_t>(kMaxChoiceOptions)) {
-        fail(optionsPath, "ожидалось от 1 до " + std::to_string(kMaxChoiceOptions) + " вариантов");
+        fail(optionsPath, core::msg("event.choiceCount", "ожидалось от 1 до {0} вариантов", kMaxChoiceOptions));
     }
     for (std::size_t i = 0; i < options.size(); ++i) {
         command.options.push_back(asNonEmptyString(options[i], element(optionsPath, i)));
@@ -384,8 +409,9 @@ EventCommand parseChoice(const Json& object, const std::string& path, [[maybe_un
     const std::string branchesPath = child(path, "branches");
     const Json& branches = requireArray(field(object, "branches", path), branchesPath);
     if (branches.size() != options.size()) {
-        fail(branchesPath, "ветвей должно быть столько же, сколько вариантов (" + std::to_string(count) +
-                               "), а в файле " + std::to_string(branches.size()));
+        fail(branchesPath,
+             core::msg("event.choiceBranches", "ветвей должно быть столько же, сколько вариантов ({0}), а в файле {1}",
+                       count, branches.size()));
     }
     for (std::size_t i = 0; i < branches.size(); ++i) {
         command.branches.push_back(parseCommands(branches[i], element(branchesPath, i), context));
@@ -398,8 +424,9 @@ EventCommand parseIf(const Json& object, const std::string& path, [[maybe_unused
     const std::string condPath = child(path, "cond");
     command.condition = parseCondition(field(object, "cond", path), condPath, context.database);
     if (command.condition.empty()) {
-        fail(condPath, "условие пустое: нужно хотя бы одно из \"switch\", \"variable\", \"selfSwitch\", "
-                       "\"item\", \"weapon\", \"armor\", \"accessory\", \"gold\", \"actor\"");
+        fail(condPath, core::msg("event.conditionEmpty",
+                                 "условие пустое: нужно хотя бы одно из \"switch\", \"variable\", \"selfSwitch\", "
+                                 "\"item\", \"weapon\", \"armor\", \"accessory\", \"gold\", \"actor\""));
     }
     if (const Json* thenBranch = optionalField(object, "then")) {
         command.thenBranch = parseCommands(*thenBranch, child(path, "then"), context);
@@ -461,14 +488,16 @@ RouteDirection parseRouteDirection(const Json& value, const std::string& path) {
             return direction;
         }
     }
-    fail(path, "ожидалось направление: \"down\", \"left\", \"right\", \"up\", \"forward\", \"random\", "
-               "\"toward-player\" или \"away-from-player\"");
+    fail(path, core::msg("event.direction", "ожидалось направление: \"down\", \"left\", \"right\", \"up\", "
+                                            "\"forward\", \"random\", \"toward-player\" или \"away-from-player\""));
 }
 
 RouteStep parseRouteStep(const Json& object, const std::string& path) {
     requireObject(object, path);
     if (object.size() != 1) {
-        fail(path, "шаг маршрута — объект с одним полем: \"move\", \"turn\", \"wait\", \"speed\" или \"through\"");
+        fail(path,
+             core::msg("event.routeStep",
+                       "шаг маршрута — объект с одним полем: \"move\", \"turn\", \"wait\", \"speed\" или \"through\""));
     }
     RouteStep step;
     if (const Json* move = optionalField(object, "move")) {
@@ -478,7 +507,7 @@ RouteStep parseRouteStep(const Json& object, const std::string& path) {
         step.kind = RouteStepKind::Turn;
         step.direction = parseRouteDirection(*turn, child(path, "turn"));
         if (step.direction == RouteDirection::Forward) {
-            fail(child(path, "turn"), "повернуться «вперёд» нельзя");
+            fail(child(path, "turn"), core::msg("event.turnForward", "повернуться «вперёд» нельзя"));
         }
     } else if (const Json* wait = optionalField(object, "wait")) {
         step.kind = RouteStepKind::Wait;
@@ -490,7 +519,9 @@ RouteStep parseRouteStep(const Json& object, const std::string& path) {
         step.kind = RouteStepKind::Through;
         step.value = asBool(*through, child(path, "through")) ? 1 : 0;
     } else {
-        fail(path, "шаг маршрута — объект с одним полем: \"move\", \"turn\", \"wait\", \"speed\" или \"through\"");
+        fail(path,
+             core::msg("event.routeStep",
+                       "шаг маршрута — объект с одним полем: \"move\", \"turn\", \"wait\", \"speed\" или \"through\""));
     }
     return step;
 }
@@ -501,7 +532,7 @@ MoveRoute parseRoute(const Json& object, const std::string& path, bool repeatByD
     const std::string routePath = child(path, "route");
     const Json& steps = requireArray(field(object, "route", path), routePath);
     if (steps.empty()) {
-        fail(routePath, "маршрут пустой");
+        fail(routePath, core::msg("event.routeEmpty", "маршрут пустой"));
     }
     for (std::size_t i = 0; i < steps.size(); ++i) {
         route.steps.push_back(parseRouteStep(steps[i], element(routePath, i)));
@@ -514,7 +545,8 @@ MoveRoute parseRoute(const Json& object, const std::string& path, bool repeatByD
             return step.kind == RouteStepKind::Move || step.kind == RouteStepKind::Wait;
         });
         if (!advances) {
-            fail(routePath, "в повторяющемся маршруте нужен хотя бы один шаг \"move\" или \"wait\"");
+            fail(routePath, core::msg("event.routeRepeat",
+                                      "в повторяющемся маршруте нужен хотя бы один шаг \"move\" или \"wait\""));
         }
     }
     return route;
@@ -543,7 +575,7 @@ EventCommand parseMoveRoute(const Json& object, const std::string& path, ParseCo
             } else if (name == "this") {
                 command.target = kRouteThisEvent;
             } else {
-                fail(targetPath, "ожидалось \"player\", \"this\" или ID события");
+                fail(targetPath, core::msg("event.moveTarget", "ожидалось \"player\", \"this\" или ID события"));
             }
         } else {
             command.target = asIntInRange(*target, targetPath, 1, 1 << 20);
@@ -564,14 +596,14 @@ EventCommand parseLoop(const Json& object, const std::string& path, ParseContext
     command.body = parseCommands(field(object, "commands", path), child(path, "commands"), context);
     --context.loopDepth;
     if (command.body.empty()) {
-        fail(child(path, "commands"), "пустой цикл никогда не закончится");
+        fail(child(path, "commands"), core::msg("event.loopEmpty", "пустой цикл никогда не закончится"));
     }
     return {std::move(command)};
 }
 
 EventCommand parseBreak(const Json&, const std::string& path, ParseContext& context) {
     if (context.loopDepth == 0) {
-        fail(path, "\"break\" вне цикла \"loop\"");
+        fail(path, core::msg("event.breakOutside", "\"break\" вне цикла \"loop\""));
     }
     return {BreakCommand{}};
 }
@@ -628,7 +660,7 @@ EventCommand parseChangeParty(const Json& object, const std::string& path, Parse
         if (name == "remove") {
             command.add = false;
         } else if (name != "add") {
-            fail(opPath, "ожидалось \"add\" или \"remove\"");
+            fail(opPath, core::msg("event.addRemove", "ожидалось \"add\" или \"remove\""));
         }
     }
     command.initialize = boolField(object, "initialize", path, false);
@@ -654,7 +686,7 @@ EventCommand parseShop(const Json& object, const std::string& path, ParseContext
     const std::string goodsPath = child(path, "goods");
     const Json& goods = requireArray(field(object, "goods", path), goodsPath);
     if (goods.empty()) {
-        fail(goodsPath, "в магазине нет ни одного товара");
+        fail(goodsPath, core::msg("event.shopEmpty", "в магазине нет ни одного товара"));
     }
     for (std::size_t i = 0; i < goods.size(); ++i) {
         const std::string goodPath = element(goodsPath, i);
@@ -691,7 +723,7 @@ EventCommand parseBattle(const Json& object, const std::string& path, ParseConte
     const std::string troopPath = child(path, "troop");
     command.troop = asIntInRange(field(object, "troop", path), troopPath, 1, 9999);
     if (context.database != nullptr && context.troopsKnown && context.database->troop(command.troop) == nullptr) {
-        fail(troopPath, "группы врагов " + std::to_string(command.troop) + " нет в data/database/troops.json");
+        fail(troopPath, core::msg("event.noTroop", "группы врагов {0} нет в data/database/troops.json", command.troop));
     }
     command.canEscape = boolField(object, "canEscape", path, true);
     command.canLose = boolField(object, "canLose", path, false);
@@ -700,13 +732,15 @@ EventCommand parseBattle(const Json& object, const std::string& path, ParseConte
     }
     if (const Json* escape = optionalField(object, "escape")) {
         if (!command.canEscape) {
-            fail(child(path, "escape"), "ветвь побега без \"canEscape\": true никогда не выполнится");
+            fail(child(path, "escape"),
+                 core::msg("event.escapeBranch", "ветвь побега без \"canEscape\": true никогда не выполнится"));
         }
         command.escape = parseCommands(*escape, child(path, "escape"), context);
     }
     if (const Json* lose = optionalField(object, "lose")) {
         if (!command.canLose) {
-            fail(child(path, "lose"), "ветвь поражения без \"canLose\": true никогда не выполнится");
+            fail(child(path, "lose"),
+                 core::msg("event.loseBranch", "ветвь поражения без \"canLose\": true никогда не выполнится"));
         }
         command.lose = parseCommands(*lose, child(path, "lose"), context);
     }
@@ -718,8 +752,8 @@ BattlerTarget battlerTarget(const Json& object, const std::string& path, const D
     const Json* actor = optionalField(object, "actor");
     const Json* enemy = optionalField(object, "enemy");
     if ((actor == nullptr) == (enemy == nullptr)) {
-        fail(path,
-             "нужно одно из полей: \"actor\" (ID персонажа или \"party\") или \"enemy\" (номер врага с 0 или \"all\")");
+        fail(path, core::msg("event.battlerTarget", "нужно одно из полей: \"actor\" (ID персонажа или \"party\") или "
+                                                    "\"enemy\" (номер врага с 0 или \"all\")"));
     }
     BattlerTarget target;
     if (actor != nullptr) {
@@ -730,7 +764,7 @@ BattlerTarget battlerTarget(const Json& object, const std::string& path, const D
     const std::string enemyPath = child(path, "enemy");
     if (enemy->is_string()) {
         if (asString(*enemy, enemyPath) != "all") {
-            fail(enemyPath, "ожидался номер врага в группе (с 0) или \"all\"");
+            fail(enemyPath, core::msg("event.enemyIndex", "ожидался номер врага в группе (с 0) или \"all\""));
         }
         target.id = kAllEnemies;
     } else {
@@ -742,7 +776,7 @@ BattlerTarget battlerTarget(const Json& object, const std::string& path, const D
 int stateId(const Json& value, const std::string& path, const Database* database) {
     const int id = asIntInRange(value, path, 1, 9999);
     if (database != nullptr && database->state(id) == nullptr) {
-        fail(path, "состояния " + std::to_string(id) + " нет в data/database/states.json");
+        fail(path, core::msg("event.noState", "состояния {0} нет в data/database/states.json", id));
     }
     return id;
 }
@@ -761,7 +795,7 @@ EventCommand parseChangeState(const Json& object, const std::string& path, Parse
     const std::string opPath = child(path, "op");
     const std::string op = stringField(object, "op", path, "add");
     if (op != "add" && op != "remove") {
-        fail(opPath, "ожидалось \"add\" или \"remove\"");
+        fail(opPath, core::msg("event.addRemove", "ожидалось \"add\" или \"remove\""));
     }
     command.add = op == "add";
     command.state = stateId(field(object, "state", path), child(path, "state"), context.database);
@@ -773,7 +807,8 @@ EventCommand parseEnemyEscape(const Json& object, const std::string& path, Parse
     const Json* enemy = optionalField(object, "enemy");
     if (enemy == nullptr || enemy->is_string()) {
         if (enemy != nullptr && asString(*enemy, child(path, "enemy")) != "all") {
-            fail(child(path, "enemy"), "ожидался номер врага в группе (с 0) или \"all\"");
+            fail(child(path, "enemy"),
+                 core::msg("event.enemyIndex", "ожидался номер врага в группе (с 0) или \"all\""));
         }
         command.enemy = kAllEnemies;
     } else {
@@ -836,7 +871,7 @@ EventCommand parseCommand(const Json& object, const std::string& path, ParseCont
         known += known.empty() ? "" : ", ";
         known += entry.name;
     }
-    fail(cmdPath, "неизвестная команда \"" + name + "\" (есть: " + known + ")");
+    fail(cmdPath, core::msg("event.unknownCommand", "неизвестная команда \"{0}\" (есть: {1})", name, known));
 }
 
 CommandList parseCommands(const Json& array, const std::string& path, ParseContext& context) {
@@ -862,7 +897,7 @@ EventPriority parsePriority(const Json& value, const std::string& path) {
     if (name == "above") {
         return EventPriority::Above;
     }
-    fail(path, "ожидалось \"below\", \"same\" или \"above\"");
+    fail(path, core::msg("event.priority", "ожидалось \"below\", \"same\" или \"above\""));
 }
 
 Condition parseCondition(const Json& object, const std::string& path, const Database* database) {
@@ -886,8 +921,10 @@ Condition parseCondition(const Json& object, const std::string& path, const Data
         condition.selfSwitch = parseSelfSwitchCondition(*value, child(path, "selfSwitch"));
     }
     if (optionalField(object, "equipment") != nullptr) {
-        fail(child(path, "equipment"), "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
-                                       "\"armor\" или \"accessory\"");
+        fail(child(path, "equipment"),
+             core::msg(
+                 "db.equipmentSplit",
+                 "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", \"armor\" или \"accessory\""));
     }
     for (std::size_t k = 0; k < kItemKindCount; ++k) {
         const auto kind = static_cast<ItemKind>(k);
@@ -996,12 +1033,13 @@ LoadResult<CommonEventDef> parseCommonEvent(std::span<const std::uint8_t> bytes,
         } else if (trigger == "parallel") {
             event.trigger = CommonTrigger::Parallel;
         } else {
-            fail("trigger", "ожидалось \"none\", \"autorun\" или \"parallel\"");
+            fail("trigger", core::msg("event.commonTrigger", "ожидалось \"none\", \"autorun\" или \"parallel\""));
         }
         if (const Json* sw = optionalField(document, "switch")) {
             event.switchId = switchId(*sw, "switch", database);
         } else if (event.trigger != CommonTrigger::None) {
-            fail("switch", "для \"autorun\" и \"parallel\" нужен переключатель, который их включает");
+            fail("switch", core::msg("event.commonSwitch",
+                                     "для \"autorun\" и \"parallel\" нужен переключатель, который их включает"));
         }
         event.commands = parseCommandList(field(document, "commands", {}), "commands", database);
         return event;
@@ -1017,7 +1055,7 @@ LoadResult<std::vector<int>> parseCommonEventIndex(std::span<const std::uint8_t>
         for (std::size_t i = 0; i < list.size(); ++i) {
             const int id = asIntInRange(list[i], element("events", i), 1, 9999);
             if (std::find(ids.begin(), ids.end(), id) != ids.end()) {
-                fail(element("events", i), "общее событие " + std::to_string(id) + " уже есть");
+                fail(element("events", i), core::msg("event.commonDuplicate", "общее событие {0} уже есть", id));
             }
             ids.push_back(id);
         }

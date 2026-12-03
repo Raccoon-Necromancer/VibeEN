@@ -74,7 +74,7 @@ Database demoDatabase() {
 
 TEST_CASE("Разделы базы данных разбираются") {
     const Database db = demoDatabase();
-    CHECK(validateDatabase(db).empty());
+    CHECK(validateDatabase(db).message.empty());
 
     const ActorDef* kit = db.actor(2);
     REQUIRE(kit != nullptr);
@@ -186,24 +186,24 @@ TEST_CASE("Проверка ссылок между разделами") {
     SUBCASE("класс персонажа") {
         Database db = demoDatabase();
         db.actors[1].classId = 5;
-        CHECK(validateDatabase(db) == "actors.json: поле «actors[1].class»: класса 5 нет в classes.json");
+        CHECK(validateDatabase(db).message == "actors.json: поле «actors[1].class»: класса 5 нет в classes.json");
     }
     SUBCASE("в слоте экипировки — ID оружия (в файле экипировки такого нет)") {
         Database db = demoDatabase();
         db.actors[0].equipment = {{"head", 1}};
-        CHECK(contains(validateDatabase(db),
+        CHECK(contains(validateDatabase(db).message,
                        "actors[0].equipment.head»: экипировки 1 нет в armors.json (слот \"head\" — для экипировки)"));
     }
     SUBCASE("оружия нет") {
         Database db = demoDatabase();
         db.actors[0].equipment = {{"weapon", 9}};
-        CHECK(contains(validateDatabase(db), "оружия 9 нет в weapons.json"));
+        CHECK(contains(validateDatabase(db).message, "оружия 9 нет в weapons.json"));
     }
     SUBCASE("вещь в слоте другого вида") {
         Database db = demoDatabase();
         db.weapons[0].slot = "head";
         db.actors[0].equipment.clear();
-        CHECK(contains(validateDatabase(db),
+        CHECK(contains(validateDatabase(db).message,
                        "weapons.json: поле «weapons[0].slot»: слот \"head\" — для экипировки, а это оружие"));
     }
     SUBCASE("снаряжение не для класса") {
@@ -212,22 +212,22 @@ TEST_CASE("Проверка ссылок между разделами") {
         other.id = 2;
         db.classes.push_back(other);
         db.actors[0].classId = 2;
-        CHECK(contains(validateDatabase(db), "снаряжение 1 не для класса 2"));
+        CHECK(contains(validateDatabase(db).message, "снаряжение 1 не для класса 2"));
     }
     SUBCASE("слот снаряжения не объявлен") {
         Database db = demoDatabase();
         db.system.equipSlots.pop_back();
-        CHECK(contains(validateDatabase(db), "armors.json: поле «armors[0].slot»: слота \"head\" нет"));
+        CHECK(contains(validateDatabase(db).message, "armors.json: поле «armors[0].slot»: слота \"head\" нет"));
     }
     SUBCASE("персонажа начальной партии нет") {
         Database db = demoDatabase();
         db.system.party = {1, 4};
-        CHECK(validateDatabase(db) == "system.json: поле «party[1]»: персонажа 4 нет в actors.json");
+        CHECK(validateDatabase(db).message == "system.json: поле «party[1]»: персонажа 4 нет в actors.json");
     }
     SUBCASE("персонаж в партии дважды") {
         Database db = demoDatabase();
         db.system.party = {1, 1};
-        CHECK(contains(validateDatabase(db), "персонаж 1 уже в партии"));
+        CHECK(contains(validateDatabase(db).message, "персонаж 1 уже в партии"));
     }
 }
 
@@ -298,7 +298,7 @@ Database battleDatabase() {
 
 TEST_CASE("Навыки, враги и группы врагов разбираются") {
     const Database db = battleDatabase();
-    CHECK(validateDatabase(db).empty());
+    CHECK(validateDatabase(db).message.empty());
 
     const SkillDef* attack = db.skill(1);
     REQUIRE(attack != nullptr);
@@ -427,27 +427,31 @@ TEST_CASE("Ошибки разбора и ссылок у навыков, вра
     SUBCASE("навыка врага нет") {
         Database db = battleDatabase();
         db.enemies[0].actions[1].skill = 7;
-        CHECK(validateDatabase(db) == "enemies.json: поле «enemies[0].actions[1].skill»: навыка 7 нет в skills.json");
+        CHECK(validateDatabase(db).message ==
+              "enemies.json: поле «enemies[0].actions[1].skill»: навыка 7 нет в skills.json");
     }
     SUBCASE("добычи нет") {
         Database db = battleDatabase();
         db.enemies[0].drops[0].id = 9;
-        CHECK(validateDatabase(db) == "enemies.json: поле «enemies[0].drops[0].item»: предмета 9 нет в items.json");
+        CHECK(validateDatabase(db).message ==
+              "enemies.json: поле «enemies[0].drops[0].item»: предмета 9 нет в items.json");
     }
     SUBCASE("врага в группе нет") {
         Database db = battleDatabase();
         db.troops[1].members[1].enemy = 4;
-        CHECK(validateDatabase(db) == "troops.json: поле «troops[1].members[1].enemy»: врага 4 нет в enemies.json");
+        CHECK(validateDatabase(db).message ==
+              "troops.json: поле «troops[1].members[1].enemy»: врага 4 нет в enemies.json");
     }
     SUBCASE("навыка персонажа нет") {
         Database db = battleDatabase();
         db.actors[0].skills = {2, 8};
-        CHECK(validateDatabase(db) == "actors.json: поле «actors[0].skills[1]»: навыка 8 нет в skills.json");
+        CHECK(validateDatabase(db).message == "actors.json: поле «actors[0].skills[1]»: навыка 8 нет в skills.json");
     }
     SUBCASE("навыка атаки нет") {
         Database db = battleDatabase();
         db.system.battle.attackSkill = 5;
-        CHECK(contains(validateDatabase(db), "system.json: поле «battle.attackSkill»: навыка 5 нет в skills.json"));
+        CHECK(contains(validateDatabase(db).message,
+                       "system.json: поле «battle.attackSkill»: навыка 5 нет в skills.json"));
     }
 }
 
@@ -471,7 +475,7 @@ TEST_CASE("Состояния, особенности, эффекты, навы�
         REQUIRE_MESSAGE(states.ok(), states.error);
         return *states.value;
     }();
-    CHECK(validateDatabase(db).empty());
+    CHECK(validateDatabase(db).message.empty());
 
     const StateDef* poison = db.state(2);
     REQUIRE(poison != nullptr);
@@ -645,7 +649,8 @@ TEST_CASE("Ошибки разбора и ссылок M4b") {
         trait.element = "ice";
         trait.value = 50;
         db.weapons[0].traits.push_back(trait);
-        CHECK(contains(validateDatabase(db), "weapons.json: поле «weapons[0].traits[0].element»: стихии \"ice\" нет"));
+        CHECK(contains(validateDatabase(db).message,
+                       "weapons.json: поле «weapons[0].traits[0].element»: стихии \"ice\" нет"));
     }
     SUBCASE("эффект ссылается на неизвестное состояние") {
         Database db = base;
@@ -653,31 +658,34 @@ TEST_CASE("Ошибки разбора и ссылок M4b") {
         effect.type = EffectType::AddState;
         effect.state = 9;
         db.items[0].effects.push_back(effect);
-        CHECK(contains(validateDatabase(db), "items.json: поле «items[0].effects[2].state»: состояния 9 нет"));
+        CHECK(contains(validateDatabase(db).message, "items.json: поле «items[0].effects[2].state»: состояния 9 нет"));
     }
     SUBCASE("навык класса") {
         Database db = base;
         db.classes[0].learnings.push_back({2, 99});
-        CHECK(contains(validateDatabase(db), "classes.json: поле «classes[0].learnings[0].skill»: навыка 99 нет"));
+        CHECK(contains(validateDatabase(db).message,
+                       "classes.json: поле «classes[0].learnings[0].skill»: навыка 99 нет"));
     }
     SUBCASE("стихия навыка") {
         Database db = base;
         db.skills[0].damage.element = "fire";
-        CHECK(contains(validateDatabase(db), "skills.json: поле «skills[0].damage.element»: стихии \"fire\" нет"));
+        CHECK(contains(validateDatabase(db).message,
+                       "skills.json: поле «skills[0].damage.element»: стихии \"fire\" нет"));
         db.skills[0].damage.element = "attack";
-        CHECK(validateDatabase(db).empty());
+        CHECK(validateDatabase(db).message.empty());
     }
     SUBCASE("«Без сил»") {
         Database db = base;
         db.system.battle.knockoutState = 7;
-        CHECK(contains(validateDatabase(db), "system.json: поле «battle.knockoutState»: состояния 7 нет"));
+        CHECK(contains(validateDatabase(db).message, "system.json: поле «battle.knockoutState»: состояния 7 нет"));
     }
     SUBCASE("страница группы ссылается на несуществующего врага") {
         Database db = base;
         TroopPage page;
         page.conditions.enemy = 3;
         db.troops[0].pages.push_back(page);
-        CHECK(contains(validateDatabase(db), "troops.json: поле «troops[0].pages[0].conditions.enemyHp.enemy»"));
+        CHECK(
+            contains(validateDatabase(db).message, "troops.json: поле «troops[0].pages[0].conditions.enemyHp.enemy»"));
     }
 }
 
@@ -760,21 +768,22 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
         db.weapons[0].animation = 1;
         db.enemies[0].attackAnimation = 2;
         db.system.battle.attackAnimation = 1;
-        CHECK(validateDatabase(db).empty());
+        CHECK(validateDatabase(db).message.empty());
         CHECK(db.animation(2) != nullptr);
         CHECK(db.animation(3) == nullptr);
     }
     SUBCASE("анимации нет") {
         db.skills[1].animation = 7;
-        CHECK(validateDatabase(db) == "skills.json: поле «skills[1].animation»: анимации 7 нет в animations.json");
+        CHECK(validateDatabase(db).message ==
+              "skills.json: поле «skills[1].animation»: анимации 7 нет в animations.json");
     }
     SUBCASE("анимации атаки врага нет") {
         db.enemies[0].attackAnimation = 5;
-        CHECK(contains(validateDatabase(db), "«enemies[0].attackAnimation»: анимации 5 нет"));
+        CHECK(contains(validateDatabase(db).message, "«enemies[0].attackAnimation»: анимации 5 нет"));
     }
     SUBCASE("анимации атаки в системе нет") {
         db.system.battle.attackAnimation = 9;
-        CHECK(contains(validateDatabase(db), "system.json: поле «battle.attackAnimation»"));
+        CHECK(contains(validateDatabase(db).message, "system.json: поле «battle.attackAnimation»"));
     }
 }
 
@@ -853,32 +862,33 @@ TEST_CASE("Виды слотов и наборы снаряжения (M5d)") {
     CHECK(db.sets[0].params[static_cast<std::size_t>(Param::Defense)] == 4);
     CHECK(db.setOf({ItemKind::Armor, 3}) == &db.sets[0]);
     CHECK(db.setOf({ItemKind::Weapon, 1}) == nullptr);
-    CHECK(validateDatabase(db).empty());
+    CHECK(validateDatabase(db).message.empty());
 
     SUBCASE("оружие в наборе") {
         db.sets[0].items[0] = {ItemKind::Weapon, 1};
-        CHECK(contains(validateDatabase(db), "sets.json: поле «sets[0].items[0].weapon»: оружие в набор не входит"));
+        CHECK(contains(validateDatabase(db).message,
+                       "sets.json: поле «sets[0].items[0].weapon»: оружие в набор не входит"));
     }
     SUBCASE("вещи нет") {
         db.sets[0].items[1] = {ItemKind::Armor, 9};
-        CHECK(contains(validateDatabase(db), "sets[0].items[1].armor»: экипировки 9 нет в armors.json"));
+        CHECK(contains(validateDatabase(db).message, "sets[0].items[1].armor»: экипировки 9 нет в armors.json"));
     }
     SUBCASE("пустой набор — заготовка, проверку проходит") {
         db.sets[0].items.clear();
-        CHECK(validateDatabase(db).empty());
+        CHECK(validateDatabase(db).message.empty());
     }
     SUBCASE("одна вещь") {
         db.sets[0].items.resize(1);
-        CHECK(contains(validateDatabase(db), "sets[0].items»: в наборе нужно хотя бы две вещи"));
+        CHECK(contains(validateDatabase(db).message, "sets[0].items»: в наборе нужно хотя бы две вещи"));
     }
     SUBCASE("повтор и вещь в двух наборах") {
         db.sets[0].items[1] = {ItemKind::Armor, 2};
-        CHECK(contains(validateDatabase(db), "sets[0].items[1].armor»: вещь уже есть в этом наборе"));
+        CHECK(contains(validateDatabase(db).message, "sets[0].items[1].armor»: вещь уже есть в этом наборе"));
         db.sets[0].items[1] = {ItemKind::Armor, 3};
         SetDef other = db.sets[0];
         other.id = 2;
         other.items = {{ItemKind::Armor, 3}, {ItemKind::Armor, 2}};
         db.sets.push_back(other);
-        CHECK(contains(validateDatabase(db), "sets[1].items[0].armor»: вещь уже входит в набор 1"));
+        CHECK(contains(validateDatabase(db).message, "sets[1].items[0].armor»: вещь уже входит в набор 1"));
     }
 }

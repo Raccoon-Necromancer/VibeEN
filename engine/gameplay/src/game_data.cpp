@@ -4,6 +4,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
 
 #include <algorithm>
 #include <span>
@@ -17,7 +18,8 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
     // загружаться с первой ошибкой.
     ProjectData loaded = loadProjectData(projectFile, diskFiles(data::ProjectPaths::fromProjectFile(projectFile)));
     if (!loaded.issues.empty()) {
-        return Result::failure(std::move(loaded.issues.front().message));
+        ProjectIssue& first = loaded.issues.front();
+        return Result::failure(std::move(first.message), std::move(first.field));
     }
     GameData& game = loaded.game;
     RCCFRG_LOG_INFO("game",
@@ -32,11 +34,23 @@ data::LoadResult<GameData> loadGameData(const std::string& projectFile) {
     return Result::success(std::move(game));
 }
 
+std::string mapIdMismatch(const std::string& fileId, const std::string& indexId) {
+    return core::msg("check.mapId", "\"{0}\", а в дереве карт — \"{1}\"", fileId, indexId);
+}
+
+std::string noTileset(const std::string& tileset) {
+    return core::msg("check.noTileset", "тайлсета \"{0}\" нет в data/database/tilesets.json", tileset);
+}
+
+std::string noCommonEvent(int id) {
+    return core::msg("check.noCommonEvent", "общего события {0} нет в data/common-events", id);
+}
+
 data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view mapId) {
     using Result = data::LoadResult<data::MapDef>;
     const data::MapIndexEntry* entry = game.maps.find(mapId);
     if (entry == nullptr) {
-        return Result::failure("Карты \"" + std::string(mapId) + "\" нет в data/maps/index.json");
+        return Result::failure(core::msg("game.noMap", "Карты \"{0}\" нет в data/maps/index.json", mapId));
     }
     const std::string path = game.paths.map(entry->file);
     auto map = data::loadFile(path, [&game](std::span<const std::uint8_t> bytes, const std::string& source) {
@@ -46,19 +60,17 @@ data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view ma
         return map;
     }
     if (map.value->id != entry->id) {
-        return Result::failure(path + ": поле «id»: \"" + map.value->id + "\", а в дереве карт — \"" + entry->id +
-                               "\"");
+        return Result::failure(data::fieldIssue(path, "id", mapIdMismatch(map.value->id, entry->id)));
     }
     const data::TilesetDef* tileset = game.tilesets.find(map.value->tileset);
     if (tileset == nullptr) {
-        return Result::failure(path + ": поле «tileset»: тайлсета \"" + map.value->tileset +
-                               "\" нет в data/database/tilesets.json");
+        return Result::failure(data::fieldIssue(path, "tileset", noTileset(map.value->tileset)));
     }
     if (std::string error = data::validateMapTiles(*map.value, *tileset); !error.empty()) {
-        return Result::failure(path + ": " + error);
+        return Result::failure(data::fieldIssue(path, {}, error));
     }
     if (map.value->width * tileset->tileSize > (1 << 16) || map.value->height * tileset->tileSize > (1 << 16)) {
-        return Result::failure(path + ": карта слишком большая");
+        return Result::failure(data::fieldIssue(path, {}, core::msg("check.mapTooBig", "карта слишком большая")));
     }
     return map;
 }
@@ -103,11 +115,11 @@ data::LoadResult<render::Texture> ResourceCache::texture(const std::string& rela
     }
     std::optional<render::Image> image = render::decodePng(bytes);
     if (!image) {
-        return Result::failure(path + ": не удалось декодировать PNG");
+        return Result::failure(core::msg("game.pngDecode", "{0}: не удалось декодировать PNG", path));
     }
     const render::Texture created = m_renderer.createTexture(*image, m_filter);
     if (!created.valid()) {
-        return Result::failure(path + ": не удалось создать текстуру");
+        return Result::failure(core::msg("game.textureCreate", "{0}: не удалось создать текстуру", path));
     }
     m_textures.emplace(relativePath, CachedTexture{created, modified});
     RCCFRG_LOG_DEBUG("game", "Текстура %s: %d×%d", relativePath.c_str(), created.width, created.height);
@@ -125,7 +137,8 @@ data::LoadResult<const CharacterSheet*> ResourceCache::characterSheet(const std:
         return Result::failure(meta.error);
     }
     if (meta.value->clip("idle") == nullptr) {
-        return Result::failure(metaPath + ": поле «clips»: нужен клип \"idle\"");
+        return Result::failure(
+            data::fieldIssue(metaPath, "clips", core::msg("game.noIdleClip", "нужен клип \"idle\"")));
     }
     auto image = texture("assets/characters/" + name + ".png");
     if (!image) {
@@ -141,9 +154,9 @@ data::LoadResult<const CharacterSheet*> ResourceCache::characterSheet(const std:
     const int needWidth = (maxColumn + 1) * meta.value->frameWidth;
     const int needHeight = static_cast<int>(meta.value->directions.size()) * meta.value->frameHeight;
     if (image.value->width < needWidth || image.value->height < needHeight) {
-        return Result::failure(metaPath + ": кадры не помещаются в изображение: нужно не меньше " +
-                               std::to_string(needWidth) + "×" + std::to_string(needHeight) + ", а оно " +
-                               std::to_string(image.value->width) + "×" + std::to_string(image.value->height));
+        return Result::failure(core::msg(
+            "game.sheetTooSmall", "{0}: кадры не помещаются в изображение: нужно не меньше {1}×{2}, а оно {3}×{4}",
+            metaPath, needWidth, needHeight, image.value->width, image.value->height));
     }
 
     auto sheet = std::make_unique<CharacterSheet>(CharacterSheet{std::move(*meta.value), *image.value});

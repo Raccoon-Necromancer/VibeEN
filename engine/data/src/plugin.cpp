@@ -1,5 +1,7 @@
 #include <rccfrg/data/plugin.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/strings.hpp>
 #include <rccfrg/data/window_skin.hpp>
@@ -44,11 +46,7 @@ constexpr std::string_view kRecordKeys[] = {"actor", "item",  "weapon", "armor",
                                             "skill", "state", "enemy",  "troop", "common-event"};
 
 constexpr PluginPermissionInfo kPermissions[] = {
-    {"state", 2, "переключатели и переменные"},
-    {"inventory", 2, "золото и вещи"},
-    {"party", 2, "состав партии, уровень, HP и MP, состояния"},
-    {"storage", 2, "свои данные в сохранении"},
-    {"battle", 2, "хуки боя и изменение урона"},
+    {"state", 2}, {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2},
 };
 
 // Поле объекта (в parseField имя field занято самим полем плагина).
@@ -82,19 +80,19 @@ std::string numberText(double value) {
 
 std::string rangeText(const PluginField& field) {
     if (field.min && field.max) {
-        return " от " + numberText(*field.min) + " до " + numberText(*field.max);
+        return core::msg("plugin.rangeFromTo", " от {0} до {1}", numberText(*field.min), numberText(*field.max));
     }
     if (field.min) {
-        return " не меньше " + numberText(*field.min);
+        return core::msg("plugin.rangeMin", " не меньше {0}", numberText(*field.min));
     }
     if (field.max) {
-        return " не больше " + numberText(*field.max);
+        return core::msg("plugin.rangeMax", " не больше {0}", numberText(*field.max));
     }
     return {};
 }
 
 std::string inQuotes(std::string_view text) {
-    return "«" + std::string(text) + "»";
+    return core::msg("plugin.quoted", "«{0}»", text);
 }
 
 PluginField parseField(const Json& object, const std::string& path, int api) {
@@ -102,7 +100,9 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
     PluginField field;
     field.id = asNonEmptyString(field_(object, "id", path), child(path, "id"));
     if (!identifier(field.id)) {
-        fail(child(path, "id"), "ID — латинские буквы, цифры и «_» (не с цифры): по нему значение видно в коде");
+        fail(child(path, "id"),
+             core::msg("plugin.fieldId",
+                       "ID — латинские буквы, цифры и «_» (не с цифры): по нему значение видно в коде"));
     }
     const std::string typePath = child(path, "type");
     const std::string typeKey = asNonEmptyString(field_(object, "type", path), typePath);
@@ -113,11 +113,11 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
         for (const PluginValueTypeInfo& info : kValueTypes) {
             known += (known.empty() ? "" : ", ") + std::string(info.key);
         }
-        fail(typePath, "неизвестный тип \"" + typeKey + "\" (есть " + known + ")");
+        fail(typePath, core::msg("plugin.unknownType", "неизвестный тип \"{0}\" (есть {1})", typeKey, known));
     }
     if (type->since > api) {
-        fail(typePath, "тип \"" + typeKey + "\" появился в API " + std::to_string(type->since) +
-                           ", а у плагина \"api\": " + std::to_string(api));
+        fail(typePath, core::msg("plugin.typeApi", "тип \"{0}\" появился в API {1}, а у плагина \"api\": {2}", typeKey,
+                                 type->since, api));
     }
     field.type = type->type;
     field.label = stringField(object, "label", path, {});
@@ -143,7 +143,7 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
         const std::string valuesPath = child(path, "values");
         const Json& values = requireArray(field_(object, "values", path), valuesPath);
         if (values.empty()) {
-            fail(valuesPath, "нужно хотя бы одно значение");
+            fail(valuesPath, core::msg("plugin.noValues", "нужно хотя бы одно значение"));
         }
         for (std::size_t i = 0; i < values.size(); ++i) {
             const std::string itemPath = element(valuesPath, i);
@@ -156,7 +156,7 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
             }
             if (std::any_of(field.values.begin(), field.values.end(),
                             [&](const PluginChoice& other) { return other.value == choice.value; })) {
-                fail(itemPath, "значение \"" + choice.value + "\" уже есть");
+                fail(itemPath, core::msg("plugin.valueTaken", "значение \"{0}\" уже есть", choice.value));
             }
             field.values.push_back(std::move(choice));
         }
@@ -167,8 +167,9 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
         const std::string key = asNonEmptyString(field_(object, "record", path), recordPath);
         const auto it = std::find(std::begin(kRecordKeys), std::end(kRecordKeys), key);
         if (it == std::end(kRecordKeys)) {
-            fail(recordPath, "раздел базы данных — actor, item, weapon, armor, accessory, skill, state, enemy, troop "
-                             "или common-event");
+            fail(recordPath,
+                 core::msg("plugin.recordSection", "раздел базы данных — actor, item, weapon, armor, accessory, skill, "
+                                                   "state, enemy, troop или common-event"));
         }
         field.record = static_cast<PluginRecord>(it - std::begin(kRecordKeys));
         break;
@@ -179,14 +180,15 @@ PluginField parseField(const Json& object, const std::string& path, int api) {
             field.folder.pop_back();
         }
         if (field.folder.find("..") != std::string::npos || (!field.folder.empty() && field.folder.front() == '/')) {
-            fail(child(path, "folder"), "папка — путь от корня проекта, например \"assets/audio/sounds\"");
+            fail(child(path, "folder"),
+                 core::msg("plugin.folder", "папка — путь от корня проекта, например \"assets/audio/sounds\""));
         }
         break;
     default:
         break;
     }
     if (field.min && field.max && *field.min > *field.max) {
-        fail(child(path, "min"), "«min» больше «max»");
+        fail(child(path, "min"), core::msg("plugin.minAboveMax", "«min» больше «max»"));
     }
     if (const Json* value = optionalField(object, "default")) {
         field.defaultValue = toDocument(*value);
@@ -211,7 +213,7 @@ std::vector<PluginField> parseFields(const Json& object, std::string_view key, c
         const std::string itemPath = element(listPath, i);
         PluginField field = parseField((*list)[i], itemPath, api);
         if (std::any_of(fields.begin(), fields.end(), [&](const PluginField& other) { return other.id == field.id; })) {
-            fail(child(itemPath, "id"), "\"" + field.id + "\" уже есть");
+            fail(child(itemPath, "id"), core::msg("plugin.fieldTaken", "\"{0}\" уже есть", field.id));
         }
         fields.push_back(std::move(field));
     }
@@ -303,7 +305,9 @@ std::optional<VersionRange> parseVersionRange(std::string_view text, std::string
         }
         const std::optional<Version> version = parseVersion(token);
         if (!version) {
-            error = "диапазон версий — например \">=1.0\", \"^1.2\", \">=1.0 <2\" (а не \"" + std::string(text) + "\")";
+            error = core::msg("plugin.versionRange",
+                              "диапазон версий — например \">=1.0\", \"^1.2\", \">=1.0 <2\" (а не \"{0}\")",
+                              std::string(text));
             return std::nullopt;
         }
         term.version = *version;
@@ -377,6 +381,25 @@ const PluginPermissionInfo* findPluginPermission(std::string_view key) {
     return nullptr;
 }
 
+std::string pluginPermissionDescription(std::string_view key) {
+    if (key == "state") {
+        return core::msg("plugin.permission.state", "переключатели и переменные");
+    }
+    if (key == "inventory") {
+        return core::msg("plugin.permission.inventory", "золото и вещи");
+    }
+    if (key == "party") {
+        return core::msg("plugin.permission.party", "состав партии, уровень, HP и MP, состояния");
+    }
+    if (key == "storage") {
+        return core::msg("plugin.permission.storage", "свои данные в сохранении");
+    }
+    if (key == "battle") {
+        return core::msg("plugin.permission.battle", "хуки боя и изменение урона");
+    }
+    return {};
+}
+
 std::vector<std::string> implicitPluginPermissions(int level) {
     if (level <= 1) {
         return {"state", "storage"};
@@ -441,15 +464,15 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
         plugin.manifestVersion = intField(document, "version", {});
         plugin.id = asNonEmptyString(field(document, "id", {}), "id");
         if (plugin.id == "script") {
-            fail("id", "ID «script» занят: так называется код команды script");
+            fail("id", core::msg("project.pluginScriptId", "ID «script» занят: так называется код команды script"));
         }
         if (!validPluginId(plugin.id)) {
-            fail("id", "ID плагина — латинские буквы, цифры, «-» и «_»");
+            fail("id", core::msg("project.pluginId", "ID плагина — латинские буквы, цифры, «-» и «_»"));
         }
         plugin.name = stringField(document, "name", {}, plugin.id);
         plugin.main = stringField(document, "main", {}, "main.js");
         if (plugin.main.empty() || plugin.main.find("..") != std::string::npos || plugin.main.front() == '/') {
-            fail("main", "путь к модулю — внутри папки плагина");
+            fail("main", core::msg("plugin.mainPath", "путь к модулю — внутри папки плагина"));
         }
         plugin.description = stringField(document, "description", {}, {});
         if (plugin.manifestVersion < 2) {
@@ -458,12 +481,13 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
         }
         plugin.version = stringField(document, "pluginVersion", {}, {});
         if (!plugin.version.empty() && !parseVersion(plugin.version)) {
-            fail("pluginVersion", "версия плагина — числа через точку, например \"1.2.0\"");
+            fail("pluginVersion",
+                 core::msg("plugin.pluginVersion", "версия плагина — числа через точку, например \"1.2.0\""));
         }
         plugin.author = stringField(document, "author", {}, {});
         plugin.api = intField(document, "api", {}, 2);
         if (plugin.api < 1) {
-            fail("api", "уровень API плагинов — целое не меньше 1");
+            fail("api", core::msg("plugin.apiLevel", "уровень API плагинов — целое не меньше 1"));
         }
         if (const Json* engine = optionalField(document, "engine")) {
             std::string error;
@@ -499,12 +523,13 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                     dependency.id = asNonEmptyString(entry, path);
                 }
                 if (!validPluginId(dependency.id) || dependency.id == plugin.id) {
-                    fail(path, dependency.id == plugin.id ? "плагин не может зависеть от себя"
-                                                          : "ID плагина — латинские буквы, цифры, «-» и «_»");
+                    fail(path, dependency.id == plugin.id
+                                   ? core::msg("plugin.dependsOnSelf", "плагин не может зависеть от себя")
+                                   : core::msg("project.pluginId", "ID плагина — латинские буквы, цифры, «-» и «_»"));
                 }
                 if (std::any_of(plugin.dependencies.begin(), plugin.dependencies.end(),
                                 [&](const PluginDependency& other) { return other.id == dependency.id; })) {
-                    fail(path, "зависимость \"" + dependency.id + "\" уже есть");
+                    fail(path, core::msg("plugin.dependencyTaken", "зависимость \"{0}\" уже есть", dependency.id));
                 }
                 plugin.dependencies.push_back(std::move(dependency));
             }
@@ -518,8 +543,9 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                 if (info != nullptr && info->since > plugin.api) {
                     // Разрешение есть, но с уровня новее плагина (уровню 1 переключатели, переменные и
                     // хранилище даны без объявления — implicitPluginPermissions).
-                    fail(path, "разрешение \"" + key + "\" появилось в API " + std::to_string(info->since) +
-                                   ", а у плагина \"api\": " + std::to_string(plugin.api));
+                    fail(path, core::msg("plugin.permissionApi",
+                                         "разрешение \"{0}\" появилось в API {1}, а у плагина \"api\": {2}", key,
+                                         info->since, plugin.api));
                 }
                 if (info == nullptr) {
                     std::string known;
@@ -528,11 +554,13 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                             known += (known.empty() ? "" : ", ") + std::string(candidate.key);
                         }
                     }
-                    fail(path, "неизвестное разрешение \"" + key + "\"" +
-                                   (known.empty() ? std::string() : " (есть " + known + ")"));
+                    fail(path, known.empty()
+                                   ? core::msg("plugin.unknownPermission", "неизвестное разрешение \"{0}\"", key)
+                                   : core::msg("plugin.unknownPermissionKnown",
+                                               "неизвестное разрешение \"{0}\" (есть {1})", key, known));
                 }
                 if (std::find(plugin.permissions.begin(), plugin.permissions.end(), key) != plugin.permissions.end()) {
-                    fail(path, "разрешение \"" + key + "\" уже есть");
+                    fail(path, core::msg("plugin.permissionTaken", "разрешение \"{0}\" уже есть", key));
                 }
                 plugin.permissions.push_back(std::move(key));
             }
@@ -548,10 +576,12 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                 const std::string prefix = plugin.id + ".";
                 if (!command.id.starts_with(prefix) || command.id.size() == prefix.size() ||
                     command.id.find(' ') != std::string::npos) {
-                    fail(child(path, "id"), "ID команды — \"" + prefix + "<имя>\" (по нему видно, чей это плагин)");
+                    fail(child(path, "id"),
+                         core::msg("plugin.commandId", "ID команды — \"{0}<имя>\" (по нему видно, чей это плагин)",
+                                   prefix));
                 }
                 if (plugin.command(command.id) != nullptr) {
-                    fail(child(path, "id"), "команда \"" + command.id + "\" уже есть");
+                    fail(child(path, "id"), core::msg("plugin.commandTaken", "команда \"{0}\" уже есть", command.id));
                 }
                 command.label = stringField(entry, "label", path, command.id.substr(prefix.size()));
                 command.description = stringField(entry, "description", path, {});
@@ -599,38 +629,41 @@ std::string checkPluginValue(const PluginField& field, const JsonDocument& value
     switch (field.type) {
     case PluginValueType::Int: {
         if (!value.is_number_integer()) {
-            return "ожидалось целое число" + rangeText(field);
+            return core::msg("plugin.intExpected", "ожидалось целое число{0}", rangeText(field));
         }
         // Как double: целое без знака больше LLONG_MAX get<long long>() превратил бы в отрицательное.
         const double number = value.get<double>();
         const double min = field.min.value_or(std::numeric_limits<int>::min());
         const double max = field.max.value_or(std::numeric_limits<int>::max());
         if (number < min || number > max) {
-            return "ожидалось целое" + (rangeText(field).empty() ? std::string(" в пределах int") : rangeText(field)) +
-                   ", а не " + value.dump();
+            return core::msg("plugin.intValue", "ожидалось целое{0}, а не {1}",
+                             rangeText(field).empty() ? core::msg("plugin.intRange", " в пределах int")
+                                                      : rangeText(field),
+                             value.dump());
         }
         return {};
     }
     case PluginValueType::Number: {
         if (!value.is_number()) {
-            return "ожидалось число" + rangeText(field);
+            return core::msg("plugin.numberExpected", "ожидалось число{0}", rangeText(field));
         }
         const double number = value.get<double>();
         if ((field.min && number < *field.min) || (field.max && number > *field.max) || !std::isfinite(number)) {
-            return "ожидалось число" + rangeText(field) + ", а не " + numberText(number);
+            return core::msg("plugin.numberValue", "ожидалось число{0}, а не {1}", rangeText(field),
+                             numberText(number));
         }
         return {};
     }
     case PluginValueType::Bool:
-        return value.is_boolean() ? std::string() : "ожидалось true или false";
+        return value.is_boolean() ? std::string() : core::msg("data.expectedBool", "ожидалось true или false");
     case PluginValueType::Text:
-        return value.is_string() ? std::string() : "ожидалась строка";
+        return value.is_string() ? std::string() : core::msg("data.expectedString", "ожидалась строка");
     case PluginValueType::StringKey:
         if (!value.is_string()) {
-            return "ожидался текст или ключ строки \"str:…\"";
+            return core::msg("plugin.stringKeyExpected", "ожидался текст или ключ строки \"str:…\"");
         }
         if (value.get<std::string>() == kStringKeyPrefix) {
-            return "пустой ключ строки";
+            return core::msg("plugin.stringKeyEmpty", "пустой ключ строки");
         }
         return {};
     case PluginValueType::Choice: {
@@ -641,45 +674,46 @@ std::string checkPluginValue(const PluginField& field, const JsonDocument& value
             }
             known += (known.empty() ? "" : ", ") + choice.value;
         }
-        return "ожидалось одно из значений: " + known;
+        return core::msg("plugin.choiceValue", "ожидалось одно из значений: {0}", known);
     }
     case PluginValueType::Switch:
     case PluginValueType::Variable: {
         if (!value.is_number_integer() || value.get<long long>() < 1 || value.get<long long>() > kMaxGameId) {
-            return std::string(field.type == PluginValueType::Switch ? "ожидался ID переключателя"
-                                                                     : "ожидался ID переменной") +
-                   " от 1 до " + std::to_string(kMaxGameId);
+            return field.type == PluginValueType::Switch
+                       ? core::msg("plugin.switchValue", "ожидался ID переключателя от 1 до {0}", kMaxGameId)
+                       : core::msg("plugin.variableValue", "ожидался ID переменной от 1 до {0}", kMaxGameId);
         }
         return {};
     }
     case PluginValueType::Record:
         if (!value.is_number_integer() || value.get<long long>() < 1 || value.get<long long>() > 1'000'000) {
-            return "ожидался ID записи раздела «" + std::string(pluginRecordKey(field.record)) + "» (целое от 1)";
+            return core::msg("plugin.recordValue", "ожидался ID записи раздела «{0}» (целое от 1)",
+                             std::string(pluginRecordKey(field.record)));
         }
         return {};
     case PluginValueType::File: {
         if (!value.is_string()) {
-            return "ожидался путь файла от корня проекта (пусто — без файла)";
+            return core::msg("plugin.fileExpected", "ожидался путь файла от корня проекта (пусто — без файла)");
         }
         const std::string path = value.get<std::string>();
         if (path.empty()) {
             return {};
         }
         if (path.find("..") != std::string::npos || path.front() == '/' || path.find('\\') != std::string::npos) {
-            return "путь файла — от корня проекта через «/»";
+            return core::msg("plugin.filePath", "путь файла — от корня проекта через «/»");
         }
         if (!field.folder.empty() && !path.starts_with(field.folder + "/")) {
-            return "файл — из папки «" + field.folder + "»";
+            return core::msg("plugin.fileFolder", "файл — из папки «{0}»", field.folder);
         }
         return {};
     }
     case PluginValueType::Color:
         if (!value.is_string() || !parseHexColor(value.get<std::string>())) {
-            return "цвет — \"#rrggbb\" или \"#rrggbbaa\"";
+            return core::msg("animation.color", "цвет — \"#rrggbb\" или \"#rrggbbaa\"");
         }
         return {};
     }
-    return "неизвестный тип";
+    return core::msg("plugin.unknownValueType", "неизвестный тип");
 }
 
 std::string checkPluginArgs(const PluginCommandDef& command, const JsonDocument& args) {
@@ -687,15 +721,15 @@ std::string checkPluginArgs(const PluginCommandDef& command, const JsonDocument&
         return {};
     }
     if (!args.is_object()) {
-        return "аргументы — объект { \"id\": значение }";
+        return core::msg("plugin.argsObject", "аргументы — объект { \"id\": значение }");
     }
     for (const auto& [key, value] : args.items()) {
         const PluginField* field = command.arg(key);
         if (field == nullptr) {
-            return "аргумента " + inQuotes(key) + " у команды нет";
+            return core::msg("plugin.noArg", "аргумента {0} у команды нет", inQuotes(key));
         }
         if (std::string error = checkPluginValue(*field, value); !error.empty()) {
-            return "аргумент " + inQuotes(field->title()) + ": " + error;
+            return core::msg("plugin.argError", "аргумент {0}: {1}", inQuotes(field->title()), error);
         }
     }
     return {};
@@ -706,7 +740,7 @@ JsonDocument resolvePluginParams(const PluginDef& plugin, const JsonDocument& va
     JsonDocument result = JsonDocument::object();
     const bool object = values.is_object();
     if (!object && !values.is_null() && errors != nullptr) {
-        errors->push_back("параметры — объект { \"id\": значение }");
+        errors->push_back(core::msg("plugin.paramsObject", "параметры — объект { \"id\": значение }"));
     }
     for (const PluginField& field : plugin.params) {
         result[field.id] = field.defaultValue;
@@ -716,7 +750,7 @@ JsonDocument resolvePluginParams(const PluginDef& plugin, const JsonDocument& va
         const JsonDocument& value = values[field.id];
         if (std::string error = checkPluginValue(field, value); !error.empty()) {
             if (errors != nullptr) {
-                errors->push_back("параметр " + inQuotes(field.id) + ": " + error);
+                errors->push_back(core::msg("plugin.paramError", "параметр {0}: {1}", inQuotes(field.id), error));
             }
             continue;
         }
@@ -725,7 +759,7 @@ JsonDocument resolvePluginParams(const PluginDef& plugin, const JsonDocument& va
     if (object && errors != nullptr) {
         for (const auto& [key, value] : values.items()) {
             if (plugin.param(key) == nullptr) {
-                errors->push_back("параметра " + inQuotes(key) + " нет в манифесте плагина");
+                errors->push_back(core::msg("plugin.noParam", "параметра {0} нет в манифесте плагина", inQuotes(key)));
             }
         }
     }
@@ -734,17 +768,19 @@ JsonDocument resolvePluginParams(const PluginDef& plugin, const JsonDocument& va
 
 std::string pluginCompatibility(const PluginDef& plugin, std::string_view engineVersion) {
     if (plugin.api > kPluginApiLevel) {
-        return "плагин написан для API плагинов " + std::to_string(plugin.api) + ", а движок знает до API " +
-               std::to_string(kPluginApiLevel) + " — нужен движок новее";
+        return core::msg("plugin.apiNewer",
+                         "плагин написан для API плагинов {0}, а движок знает до API {1} — нужен движок новее",
+                         plugin.api, kPluginApiLevel);
     }
     if (plugin.api < kOldestPluginApiLevel) {
-        return "API плагинов " + std::to_string(plugin.api) + " больше не поддерживается (самый старый — " +
-               std::to_string(kOldestPluginApiLevel) + ")";
+        return core::msg("plugin.apiOlder", "API плагинов {0} больше не поддерживается (самый старый — {1})",
+                         plugin.api, kOldestPluginApiLevel);
     }
     if (!plugin.engine.any()) {
         const std::optional<Version> version = parseVersion(engineVersion);
         if (version && !plugin.engine.contains(*version)) {
-            return "нужна версия движка \"" + plugin.engine.text + "\", а у движка — " + std::string(engineVersion);
+            return core::msg("plugin.engineVersion", "нужна версия движка \"{0}\", а у движка — {1}",
+                             plugin.engine.text, std::string(engineVersion));
         }
     }
     return {};
@@ -755,7 +791,8 @@ PluginListProblem pluginListProblem(std::span<const ProjectPlugin> list, std::si
     const ProjectPlugin& entry = list[index];
     const PluginDef* plugin = manifests(entry.id);
     if (plugin == nullptr) {
-        return {PluginProblem::NoManifest, "нет манифеста plugins/" + entry.id + "/plugin.json (или в нём ошибка)"};
+        return {PluginProblem::NoManifest,
+                core::msg("plugin.noManifest", "нет манифеста plugins/{0}/plugin.json (или в нём ошибка)", entry.id)};
     }
     if (!entry.enabled) {
         return {};
@@ -769,25 +806,32 @@ PluginListProblem pluginListProblem(std::span<const ProjectPlugin> list, std::si
         const PluginDef* required = manifests(dependency.id);
         const std::string label = pluginLabel(required, dependency.id);
         if (found == list.end()) {
-            return {PluginProblem::MissingDependency, "нужен плагин " + label + " — его нет в списке плагинов проекта"};
+            return {
+                PluginProblem::MissingDependency,
+                core::msg("plugin.dependencyNotListed", "нужен плагин {0} — его нет в списке плагинов проекта", label)};
         }
         if (required == nullptr) {
-            return {PluginProblem::MissingDependency, "нужен плагин " + label + " — нет его манифеста"};
+            return {PluginProblem::MissingDependency,
+                    core::msg("plugin.dependencyNoManifest", "нужен плагин {0} — нет его манифеста", label)};
         }
         if (!found->enabled) {
-            return {PluginProblem::DisabledDependency, "нужен плагин " + label + " — он выключен"};
+            return {PluginProblem::DisabledDependency,
+                    core::msg("plugin.dependencyDisabled", "нужен плагин {0} — он выключен", label)};
         }
         if (!dependency.version.any()) {
             const std::optional<Version> version = parseVersion(required->version);
             if (!version || !dependency.version.contains(*version)) {
                 return {PluginProblem::DependencyVersion,
-                        "нужен плагин " + label + " версии \"" + dependency.version.text + "\", а у него — " +
-                            (required->version.empty() ? std::string("версия не указана") : required->version)};
+                        core::msg("plugin.dependencyVersion", "нужен плагин {0} версии \"{1}\", а у него — {2}", label,
+                                  dependency.version.text,
+                                  required->version.empty() ? core::msg("plugin.noVersion", "версия не указана")
+                                                            : required->version)};
             }
         }
         if (static_cast<std::size_t>(found - list.begin()) > index) {
             return {PluginProblem::DependencyOrder,
-                    "нужен плагин " + label + ", а он загружается позже — переставьте его выше"};
+                    core::msg("plugin.dependencyOrder",
+                              "нужен плагин {0}, а он загружается позже — переставьте его выше", label)};
         }
     }
     return {};

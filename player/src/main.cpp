@@ -306,7 +306,7 @@ std::unique_ptr<script::ExpressionEngine> compileFormulas(const gameplay::GameDa
         keys.push_back(param.key);
     }
     auto engine = std::make_unique<script::ExpressionEngine>(std::move(keys));
-    error = gameplay::compileDatabaseFormulas(*engine, game.database, game.paths.database("skills.json"));
+    error = gameplay::compileDatabaseFormulas(*engine, game.database, game.paths.database("skills.json")).message;
     return error.empty() ? std::move(engine) : nullptr;
 }
 

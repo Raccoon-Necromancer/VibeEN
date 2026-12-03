@@ -4,6 +4,7 @@ rccfrg_add_module(core
         src/file.cpp
         src/fixed_step_clock.cpp
         src/log.cpp
+        src/message.cpp
         src/pak.cpp
         src/platform.cpp
         src/profiler.cpp
@@ -16,6 +17,7 @@ rccfrg_add_module(core
     TESTS
         tests/file_tests.cpp
         tests/fixed_step_clock_tests.cpp
+        tests/message_tests.cpp
         tests/pak_tests.cpp
         tests/profiler_tests.cpp
         tests/random_tests.cpp

@@ -30,20 +30,17 @@ using ProjectFiles = std::function<std::optional<std::vector<std::uint8_t>>(cons
 struct ProjectIssue {
     std::string file; // путь от корня проекта
     std::string field; // путь до поля в записи движка ("events[2].pages[0].commands[3]"); пусто — файл целиком
-    std::string message; // сообщение разборщика целиком («файл: поле «…»: что не так»)
+    std::string message; // сообщение целиком («файл: поле «…»: что не так», на языке таблицы core::msg)
 };
-
-// Путь до поля из сообщения разборщика («файл: поле «events[2].x»: …» → "events[2].x"); нет — пусто.
-[[nodiscard]] std::string issueField(std::string_view message);
 
 struct ProjectData {
     GameData game;
     std::vector<ProjectIssue> issues;
 };
 
-// Проверка формул навыков (выражения JavaScript компилирует модуль script): ошибка — текст
-// «файл: поле «skills[2].damage.formula»: …», всё в порядке — пустая строка.
-using FormulaCheck = std::function<std::string(const data::Database& database)>;
+// Проверка формул навыков (выражения JavaScript компилирует модуль script): первая ошибка (файл, путь
+// "skills[2].damage.formula" и текст), всё в порядке — пусто.
+using FormulaCheck = std::function<data::DataIssue(const data::Database& database)>;
 
 // Загрузить данные проекта, не обрываясь на первой ошибке: файл проекта, строки, тайлсеты, разделы
 // базы данных (и ссылки между ними — validateDatabase), дерево карт, общие события, ссылки эффектов

@@ -4,6 +4,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/plugin.hpp>
 
@@ -20,32 +21,26 @@ namespace rccfrg::gameplay {
 
 namespace {
 
-constexpr std::string_view kFieldPrefix = "поле «";
-constexpr std::string_view kFieldEnd = "»";
-
 std::string fileName(const std::string& path) {
     const std::size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-// Сбор ошибок: файл и сообщение разборщика.
+// Сбор ошибок: файл, путь до поля и сообщение (путь — отдельно от текста, решение 5 плана M7).
 class Issues {
 public:
     explicit Issues(std::vector<ProjectIssue>& issues) : m_issues(issues) {}
 
-    void add(std::string file, std::string message) {
-        ProjectIssue issue;
-        issue.file = std::move(file);
-        issue.field = issueField(message);
-        issue.message = std::move(message);
-        m_issues.push_back(std::move(issue));
+    // Ошибка разборщика или проверки: сообщение и путь до поля — как есть.
+    void add(std::string file, data::DataIssue issue) {
+        m_issues.push_back({std::move(file), std::move(issue.field), std::move(issue.message)});
     }
-    // Файл — из начала сообщения («файл: …»).
-    void add(std::string message) {
-        const std::size_t colon = message.find(": ");
-        std::string file = colon == std::string::npos ? std::string() : message.substr(0, colon);
-        add(std::move(file), std::move(message));
+    // Ошибка в поле field файла file: «file: поле «field»: what».
+    void field(const std::string& file, const std::string& field, const std::string& what) {
+        add(file, data::fieldIssue(file, field, what));
     }
+    // Ошибка файла целиком: «file: what».
+    void file(const std::string& file, const std::string& what) { add(file, data::fieldIssue(file, {}, what)); }
 
 private:
     std::vector<ProjectIssue>& m_issues;
@@ -59,7 +54,7 @@ bool section(const ProjectFiles& files, Issues& issues, const std::string& path,
     const std::optional<std::vector<std::uint8_t>> bytes = files(path);
     if (!bytes) {
         if (required) {
-            issues.add(path, path + ": файла нет");
+            issues.file(path, core::msg("check.noFile", "файла нет"));
             if (fallback != nullptr) {
                 target = *fallback;
             }
@@ -68,7 +63,7 @@ bool section(const ProjectFiles& files, Issues& issues, const std::string& path,
     }
     auto parsed = parse(std::span<const std::uint8_t>(*bytes), path);
     if (!parsed) {
-        issues.add(path, std::move(parsed.error));
+        issues.add(path, parsed.issue());
         if (fallback != nullptr) {
             target = *fallback;
         }
@@ -109,9 +104,9 @@ void loadPluginManifests(GameData& game, const ProjectFiles& files) {
 std::string pluginName(const GameData& game, const std::string& id) {
     const data::PluginDef* plugin = game.plugin(id);
     if (plugin == nullptr || plugin->name.empty() || plugin->name == id) {
-        return "«" + id + "»";
+        return core::msg("plugin.quoted", "«{0}»", id);
     }
-    return "«" + plugin->name + "» (" + id + ")";
+    return core::msg("check.pluginNamed", "«{0}» ({1})", plugin->name, id);
 }
 
 bool recordExists(const GameData& game, data::PluginRecord record, int id) {
@@ -148,12 +143,12 @@ std::string checkPluginValueIn(const GameData& game, const ProjectFiles& files, 
         return error;
     }
     if (field.type == data::PluginValueType::Record && !recordExists(game, field.record, value.get<int>())) {
-        return "записи " + std::to_string(value.get<int>()) + " нет в разделе «" +
-               std::string(data::pluginRecordKey(field.record)) + "»";
+        return core::msg("check.noRecord", "записи {0} нет в разделе «{1}»", value.get<int>(),
+                         data::pluginRecordKey(field.record));
     }
     if (field.type == data::PluginValueType::File && !value.get<std::string>().empty() &&
         !files(value.get<std::string>())) {
-        return "файла " + value.get<std::string>() + " нет в проекте";
+        return core::msg("check.noProjectFile", "файла {0} нет в проекте", value.get<std::string>());
     }
     return {};
 }
@@ -205,11 +200,12 @@ std::string pluginCommandProblem(const GameData& game, const ProjectFiles& files
         if (legacy) {
             return {};
         }
-        return owner.empty() ? "команду \"" + id + "\" не объявляет ни один плагин проекта"
-                             : "плагина «" + owner + "» нет в списке плагинов проекта";
+        return owner.empty()
+                   ? core::msg("check.commandNoPlugin", "команду \"{0}\" не объявляет ни один плагин проекта", id)
+                   : core::msg("check.commandPluginNotListed", "плагина «{0}» нет в списке плагинов проекта", owner);
     }
     if (!entry->enabled) {
-        return "плагин " + pluginName(game, owner) + " выключен";
+        return core::msg("check.pluginDisabled", "плагин {0} выключен", pluginName(game, owner));
     }
     const data::PluginDef* plugin = game.plugin(owner);
     if (plugin == nullptr) {
@@ -228,7 +224,8 @@ std::string pluginCommandProblem(const GameData& game, const ProjectFiles& files
     }
     for (const auto& [key, value] : argsIt->items()) {
         if (std::string error = checkPluginValueIn(game, files, *def->arg(key), value); !error.empty()) {
-            return "аргумент «" + def->arg(key)->title() + "»: " + error;
+            return core::msg("plugin.argError", "аргумент {0}: {1}",
+                             core::msg("plugin.quoted", "«{0}»", def->arg(key)->title()), error);
         }
     }
     return {};
@@ -267,8 +264,10 @@ void checkCommonCalls(const data::CommandList& list, const GameData& game, const
     forEachCommand(list, [&](const data::EventCommand& command) {
         if (const auto* call = std::get_if<data::CallCommonCommand>(&command.body);
             call != nullptr && !game.commonEvents.contains(call->id)) {
-            issues.add(file, file + ": " + where + ": команда call-common — общего события " +
-                                 std::to_string(call->id) + " нет в data/common-events");
+            issues.file(file, core::msg("check.callCommon",
+                                        "{0}: команда call-common — общего события {1} нет в "
+                                        "data/common-events",
+                                        where, call->id));
         }
     });
 }
@@ -283,16 +282,6 @@ ProjectFiles diskFiles(const data::ProjectPaths& paths) {
         }
         return core::readFile(full);
     };
-}
-
-std::string issueField(std::string_view message) {
-    const std::size_t start = message.find(kFieldPrefix);
-    if (start == std::string_view::npos) {
-        return {};
-    }
-    const std::size_t from = start + kFieldPrefix.size();
-    const std::size_t end = message.find(kFieldEnd, from);
-    return end == std::string_view::npos ? std::string() : std::string(message.substr(from, end - from));
 }
 
 ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& files, const GameData* previous) {
@@ -342,11 +331,12 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
                               dbMember(previous, &data::Database::sets), false);
     // Снаряжение до M5d — один файл: его разделили на три вида (решение 2 плана M5d).
     if (files("data/database/equipment.json")) {
-        issues.add(
-            "data/database/equipment.json",
-            "data/database/equipment.json: снаряжение разделено на weapons.json, armors.json и accessories.json "
-            "(свои ID у каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\"); "
-            "редактор переводит проект сам: «Проект → Перевести снаряжение по видам…» или rccfrg-editor --migrate");
+        issues.file("data/database/equipment.json",
+                    core::msg("check.equipmentSplit",
+                              "снаряжение разделено на weapons.json, armors.json и accessories.json (свои ID у "
+                              "каждого вида; ссылки — \"weapon\", \"armor\", \"accessory\" вместо \"equipment\"); "
+                              "редактор переводит проект сам: «Проект → Перевести снаряжение по видам…» или "
+                              "rccfrg-editor --migrate"));
     }
     databaseParsed &= section(files, issues, sources.skills, data::parseSkills, db.skills,
                               dbMember(previous, &data::Database::skills), false);
@@ -363,8 +353,9 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
     // Ссылки между разделами — когда все разделы разобрались: иначе ошибка раздела потянула бы за
     // собой ошибки ссылок на него.
     if (databaseParsed) {
-        if (std::string problem = data::validateDatabase(db, sources); !problem.empty()) {
-            issues.add(problem);
+        if (data::DataIssue problem = data::validateDatabase(db, sources); !problem.empty()) {
+            std::string file = problem.file;
+            issues.add(std::move(file), std::move(problem));
         }
     }
 
@@ -394,8 +385,8 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
             continue;
         }
         if (event.id != id) {
-            issues.add(path, path + ": поле «id»: " + std::to_string(event.id) + ", а в списке общих событий — " +
-                                 std::to_string(id));
+            issues.field(path, "id",
+                         core::msg("check.commonEventId", "{0}, а в списке общих событий — {1}", event.id, id));
             continue;
         }
         game.commonEvents.emplace(id, std::move(event));
@@ -407,9 +398,8 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
         for (std::size_t e = 0; e < item.effects.size(); ++e) {
             const data::ItemEffect& effect = item.effects[e];
             if (effect.type == data::EffectType::CommonEvent && !game.commonEvents.contains(effect.commonEvent)) {
-                issues.add(sources.items, sources.items + ": поле «items[" + std::to_string(i) + "].effects[" +
-                                              std::to_string(e) + "].id»: общего события " +
-                                              std::to_string(effect.commonEvent) + " нет в data/common-events");
+                issues.field(sources.items, "items[" + std::to_string(i) + "].effects[" + std::to_string(e) + "].id",
+                             noCommonEvent(effect.commonEvent));
                 break;
             }
         }
@@ -421,28 +411,28 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
         for (std::size_t e = 0; e < skill.effects.size(); ++e) {
             const data::ItemEffect& effect = skill.effects[e];
             if (effect.type == data::EffectType::CommonEvent && !game.commonEvents.contains(effect.commonEvent)) {
-                issues.add(sources.skills, sources.skills + ": поле «skills[" + std::to_string(i) + "].effects[" +
-                                               std::to_string(e) + "].id»: общего события " +
-                                               std::to_string(effect.commonEvent) + " нет в data/common-events");
+                issues.field(sources.skills, "skills[" + std::to_string(i) + "].effects[" + std::to_string(e) + "].id",
+                             noCommonEvent(effect.commonEvent));
                 break;
             }
         }
     }
     for (const auto& [id, event] : game.commonEvents) {
-        checkCommonCalls(event.commands, game, "data/common-events/" + std::to_string(id) + ".json", "команды", issues);
+        checkCommonCalls(event.commands, game, "data/common-events/" + std::to_string(id) + ".json",
+                         core::msg("check.whereCommands", "команды"), issues);
     }
     for (const data::TroopDef& troop : db.troops) {
         for (std::size_t p = 0; p < troop.pages.size(); ++p) {
             checkCommonCalls(troop.pages[p].commands, game, sources.troops,
-                             "группа " + std::to_string(troop.id) + ", страница " + std::to_string(p + 1), issues);
+                             core::msg("check.whereTroopPage", "группа {0}, страница {1}", troop.id, p + 1), issues);
         }
     }
 
     loadPluginManifests(game, files);
 
     if (indexParsed && game.maps.find(game.project.startMap) == nullptr) {
-        issues.add(projectName, projectName + ": поле «start.map»: карты \"" + game.project.startMap +
-                                    "\" нет в data/maps/index.json");
+        issues.field(projectName, "start.map",
+                     core::msg("check.noStartMap", "карты \"{0}\" нет в data/maps/index.json", game.project.startMap));
     }
     return result;
 }
@@ -453,35 +443,35 @@ void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<Proj
         const std::string path = "data/maps/" + entry.file;
         const std::optional<std::vector<std::uint8_t>> bytes = files(path);
         if (!bytes) {
-            issues.add(path, path + ": файла нет (карта \"" + entry.id + "\" в дереве карт)");
+            issues.file(path, core::msg("check.noMapFile", "файла нет (карта \"{0}\" в дереве карт)", entry.id));
             continue;
         }
         const data::LoadResult<data::MapDef> map = data::parseMap(*bytes, path, &game.database);
         if (!map) {
-            issues.add(path, map.error);
+            issues.add(path, map.issue());
             continue;
         }
         if (map.value->id != entry.id) {
-            issues.add(path, path + ": поле «id»: \"" + map.value->id + "\", а в дереве карт — \"" + entry.id + "\"");
+            issues.field(path, "id", mapIdMismatch(map.value->id, entry.id));
             continue;
         }
         const data::TilesetDef* tileset = game.tilesets.find(map.value->tileset);
         if (tileset == nullptr) {
-            issues.add(path, path + ": поле «tileset»: тайлсета \"" + map.value->tileset +
-                                 "\" нет в data/database/tilesets.json");
+            issues.field(path, "tileset", noTileset(map.value->tileset));
             continue;
         }
         if (std::string error = data::validateMapTiles(*map.value, *tileset); !error.empty()) {
-            issues.add(path, path + ": " + error);
+            issues.file(path, error);
             continue;
         }
         if (map.value->width * tileset->tileSize > (1 << 16) || map.value->height * tileset->tileSize > (1 << 16)) {
-            issues.add(path, path + ": карта слишком большая");
+            issues.file(path, core::msg("check.mapTooBig", "карта слишком большая"));
         }
         for (const data::MapEventDef& event : map.value->events) {
             for (std::size_t p = 0; p < event.pages.size(); ++p) {
                 checkCommonCalls(event.pages[p].commands, game, path,
-                                 "событие " + std::to_string(event.id) + ", страница " + std::to_string(p + 1), issues);
+                                 core::msg("check.whereEventPage", "событие {0}, страница {1}", event.id, p + 1),
+                                 issues);
             }
         }
     }
@@ -496,23 +486,25 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
     const data::PluginManifests manifests = [&game](std::string_view id) { return game.plugin(id); };
     for (std::size_t i = 0; i < plugins.size(); ++i) {
         const data::ProjectPlugin& entry = plugins[i];
-        const std::string at = projectName + ": поле «plugins[" + std::to_string(i) + "]»: ";
+        const std::string at = "plugins[" + std::to_string(i) + "]";
         const std::string path = manifestPath(entry.id);
         const data::PluginDef* plugin = game.plugin(entry.id);
         if (plugin == nullptr) {
             const std::optional<std::vector<std::uint8_t>> bytes = files(path);
             if (!bytes) {
                 if (entry.enabled) {
-                    issues.add(projectName, at + "плагина «" + entry.id + "» нет: нет файла " + path);
+                    issues.field(projectName, at,
+                                 core::msg("check.noPlugin", "плагина «{0}» нет: нет файла {1}", entry.id, path));
                 }
                 continue;
             }
             data::LoadResult<data::PluginDef> parsed = data::parsePlugin(*bytes, path);
             if (!parsed) {
-                issues.add(path, std::move(parsed.error));
+                issues.add(path, parsed.issue());
             } else {
-                issues.add(path,
-                           path + ": поле «id»: \"" + parsed.value->id + "\", а папка плагина — \"" + entry.id + "\"");
+                issues.field(
+                    path, "id",
+                    core::msg("check.pluginFolder", "\"{0}\", а папка плагина — \"{1}\"", parsed.value->id, entry.id));
             }
             continue;
         }
@@ -520,13 +512,16 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
             continue;
         }
         if (!plugin->tooNew() && !files("plugins/" + entry.id + "/" + plugin->main)) {
-            issues.add(path, path + ": поле «main»: файла plugins/" + entry.id + "/" + plugin->main + " нет");
+            issues.field(path, "main",
+                         core::msg("check.noPluginMain", "файла plugins/{0}/{1} нет", entry.id, plugin->main));
             continue;
         }
         if (const data::PluginListProblem problem =
                 data::pluginListProblem(plugins, i, manifests, core::versionString());
             problem.kind != data::PluginProblem::None) {
-            issues.add(projectName, at + "плагин " + pluginName(game, entry.id) + ": " + problem.message);
+            issues.field(
+                projectName, at,
+                core::msg("check.pluginProblem", "плагин {0}: {1}", pluginName(game, entry.id), problem.message));
             continue;
         }
         // Значения параметров: формат (resolvePluginParams), записи БД и файлы.
@@ -536,14 +531,16 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
         if (errors.empty() && values.is_object()) {
             for (const auto& [key, value] : values.items()) {
                 if (std::string error = checkPluginValueIn(game, files, *plugin->param(key), value); !error.empty()) {
-                    errors.push_back("параметр «" + key + "»: " + error);
+                    errors.push_back(core::msg("plugin.paramError", "параметр {0}: {1}",
+                                               core::msg("plugin.quoted", "«{0}»", key), error));
                     break;
                 }
             }
         }
         if (!errors.empty()) {
-            issues.add(projectName, projectName + ": поле «plugins[" + std::to_string(i) + "].params»: плагин " +
-                                        pluginName(game, entry.id) + ": " + errors.front());
+            issues.field(
+                projectName, at + ".params",
+                core::msg("check.pluginProblem", "плагин {0}: {1}", pluginName(game, entry.id), errors.front()));
         }
     }
 
@@ -577,8 +574,9 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
         findPluginCommands(*document, {}, found);
         for (const auto& [commandPath, command] : found) {
             if (std::string problem = pluginCommandProblem(game, files, *command); !problem.empty()) {
-                issues.add(path, path + ": поле «" + commandPath + "»: команда плагина «" +
-                                     command->value("id", std::string()) + "»: " + problem);
+                issues.field(path, commandPath,
+                             core::msg("check.pluginCommand", "команда плагина «{0}»: {1}",
+                                       command->value("id", std::string()), problem));
                 break;
             }
         }
@@ -602,8 +600,9 @@ ProjectData checkProject(const std::string& projectFile, const ProjectFiles& pro
     checkPlugins(result.game, projectFile, files, result.issues);
     checkAssetRefs(result.game, collectAssetRefs(result.game, files, fileName(projectFile)), result.issues);
     if (formulas) {
-        if (std::string error = formulas(result.game.database); !error.empty()) {
-            Issues(result.issues).add(std::move(error));
+        if (data::DataIssue error = formulas(result.game.database); !error.empty()) {
+            std::string file = error.file;
+            Issues(result.issues).add(std::move(file), std::move(error));
         }
     }
     return result;

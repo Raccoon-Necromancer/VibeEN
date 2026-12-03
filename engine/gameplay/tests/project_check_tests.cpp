@@ -1,6 +1,7 @@
 // Проверка проекта по файлам (M5c): исправное демо — без ошибок; ошибка в одном файле находится с
 // путём до поля, остальное разбирается; раздел с ошибкой берётся из прошлой загрузки.
 
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/asset_refs.hpp>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <string>
 
 using namespace rccfrg;
@@ -72,10 +74,21 @@ TEST_CASE("проверка проекта: демо без ошибок, всё
     CHECK(!data.game.commonEvents.empty());
 }
 
-TEST_CASE("проверка проекта: путь до поля из сообщения разборщика") {
-    CHECK(gameplay::issueField("data/maps/a.json: поле «events[2].pages[0].commands[3].item»: нет") ==
-          "events[2].pages[0].commands[3].item");
-    CHECK(gameplay::issueField("data/maps/a.json: файла нет").empty());
+TEST_CASE("проверка проекта: путь до поля — отдельно от текста, и с таблицей сообщений на другом языке") {
+    DemoFiles files;
+    files.edit("data/database/items.json",
+               [](data::JsonDocument& items) { items["items"][1]["effects"][0]["type"] = "fly-away"; });
+    auto table = std::make_shared<core::MessageTable>();
+    (*table)["data.inFileField"] = "{0}: field \"{1}\": {2}";
+    (*table)["db.effectType"] = "expected one of: {0}";
+    core::setMessageTable(table);
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    core::setMessageTable(nullptr);
+    REQUIRE(!data.issues.empty());
+    const gameplay::ProjectIssue& issue = data.issues.front();
+    CHECK(issue.file == "data/database/items.json");
+    CHECK(issue.field == "items[1].effects[0].type");
+    CHECK(issue.message.starts_with("data/database/items.json: field \"items[1].effects[0].type\": expected one of: "));
 }
 
 TEST_CASE("проверка проекта: ошибка раздела БД — с путём, остальные разделы на месте") {
@@ -258,7 +271,7 @@ TEST_CASE("проверка проекта: формулы — через про
     const gameplay::ProjectData data =
         gameplay::checkProject(kProject, files.source(), [](const data::Database& database) {
             CHECK(!database.skills.empty());
-            return std::string("data/database/skills.json: поле «skills[0].damage.formula»: ошибка");
+            return data::fieldIssue("data/database/skills.json", "skills[0].damage.formula", "ошибка");
         });
     REQUIRE(data.issues.size() == 1);
     CHECK(data.issues[0].file == "data/database/skills.json");

@@ -123,12 +123,13 @@ enum class PluginRecord : std::uint8_t {
 struct PluginPermissionInfo {
     std::string_view key; // "state", "inventory"…
     int since = 2;
-    std::string_view description; // для панели «Плагины»
 };
 // state — переключатели и переменные; inventory — золото и вещи; party — состав, уровень, HP и MP,
 // состояния; storage — свои данные в сохранении; battle — хуки боя и изменение урона.
 [[nodiscard]] std::span<const PluginPermissionInfo> pluginPermissions();
 [[nodiscard]] const PluginPermissionInfo* findPluginPermission(std::string_view key);
+// Что даёт разрешение — для панели «Плагины» (core::msg); неизвестное — пусто.
+[[nodiscard]] std::string pluginPermissionDescription(std::string_view key);
 // Разрешения, которые у плагина уровня level есть без объявления: API 1 давал без разрешений
 // переключатели, переменные и хранилище — плагины уровня 1 работают как прежде.
 [[nodiscard]] std::vector<std::string> implicitPluginPermissions(int level);

@@ -749,9 +749,9 @@ struct DatabaseSources {
 
 // Проверить ссылки между разделами: класс персонажа, начальное снаряжение (есть, подходит к слоту
 // и классу), слоты снаряжения, начальная партия, уровни, навыки персонажей и врагов, добыча,
-// враги в группах, навык атаки, анимации. Пустая строка — всё в порядке; иначе
-// «файл: поле «путь»: что не так».
-[[nodiscard]] std::string validateDatabase(const Database& db, const DatabaseSources& sources = {});
+// враги в группах, навык атаки, анимации. Пусто — всё в порядке; иначе первая ошибка
+// («файл: поле «путь»: что не так» и путь до поля).
+[[nodiscard]] DataIssue validateDatabase(const Database& db, const DatabaseSources& sources = {});
 
 // Загрузить разделы из data/database/ (отсутствующий файл — пустой раздел) и проверить ссылки.
 [[nodiscard]] LoadResult<Database> loadDatabase(const ProjectPaths& paths);

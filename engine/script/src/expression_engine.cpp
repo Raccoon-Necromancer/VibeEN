@@ -1,5 +1,7 @@
 #include <rccfrg/script/expression_engine.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/core/log.hpp>
 
 #include <quickjs.h>
@@ -124,7 +126,7 @@ struct ExpressionEngine::Impl {
         JS_FreeValue(context, exception);
         JS_ResetUncatchableError(context);
         if (message == "InternalError: interrupted") {
-            message = "выражение выполнялось дольше " + std::to_string(limits.callMilliseconds) + " мс";
+            message = core::msg("formula.timeout", "выражение выполнялось дольше {0} мс", limits.callMilliseconds);
         }
         return message;
     }
@@ -193,7 +195,7 @@ struct ExpressionEngine::Impl {
             return {};
         }
         if (context == nullptr) {
-            return "движок выражений не запустился";
+            return core::msg("formula.noEngine", "движок выражений не запустился");
         }
         // Перевод строки перед «)» — чтобы комментарий «//» в конце выражения не съел скобку.
         const std::string code = "(function (user, target, vars) { \"use strict\"; return (\n" + source + "\n); })";
@@ -205,7 +207,7 @@ struct ExpressionEngine::Impl {
         }
         if (!JS_IsFunction(context, result)) {
             JS_FreeValue(context, result);
-            return "это не выражение";
+            return core::msg("formula.notExpression", "это не выражение");
         }
         compiled.emplace(source, result);
         *function = result;
@@ -277,7 +279,7 @@ std::optional<double> ExpressionEngine::evaluateChecked(const std::string& sourc
     }
     JS_FreeValue(impl.context, result);
     if (!converted || !std::isfinite(value)) {
-        error.message = "результат — не конечное число";
+        error.message = core::msg("formula.notFinite", "результат — не конечное число");
         return std::nullopt;
     }
     return value;

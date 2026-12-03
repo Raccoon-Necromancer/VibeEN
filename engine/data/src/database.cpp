@@ -6,6 +6,8 @@
 #include "event_reader.hpp"
 #include "json_reader.hpp"
 
+#include <rccfrg/core/message.hpp>
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -17,6 +19,11 @@ namespace rccfrg::data {
 using namespace detail;
 
 namespace {
+
+std::string unknownParam() {
+    return core::msg("db.unknownParam", "неизвестный параметр (есть: maxHp, maxMp, attack, defense, magicAttack, "
+                                        "magicDefense, agility, luck)");
+}
 
 constexpr std::pair<std::string_view, Param> kParamKeys[] = {
     {"maxHp", Param::MaxHp},
@@ -97,7 +104,7 @@ T enumField(const Json& object, std::string_view key, const std::string& path,
         known += text;
         known += '"';
     }
-    fail(valuePath, "ожидалось одно из: " + known);
+    fail(valuePath, core::msg("data.expectedOneOf", "ожидалось одно из: {0}", known));
 }
 
 Curve parseCurve(const Json& value, const std::string& path) {
@@ -108,7 +115,7 @@ Curve parseCurve(const Json& value, const std::string& path) {
         const std::string growthPath = child(path, "growth");
         curve.growth = asNumber(*growth, growthPath);
         if (std::abs(curve.growth) > 100000.0) {
-            fail(growthPath, "рост больше 100000 по модулю");
+            fail(growthPath, core::msg("db.growthRange", "рост больше 100000 по модулю"));
         }
     }
     return curve;
@@ -132,8 +139,7 @@ Param paramField(const Json& object, const std::string& path) {
     const std::string key = asNonEmptyString(field(object, "param", path), paramPath);
     const std::optional<Param> param = paramByKey(key);
     if (!param) {
-        fail(paramPath, "неизвестный параметр (есть: maxHp, maxMp, attack, defense, magicAttack, magicDefense, "
-                        "agility, luck)");
+        fail(paramPath, unknownParam());
     }
     return *param;
 }
@@ -157,7 +163,7 @@ Trait parseTrait(const Json& object, const std::string& path) {
             list += name;
             list += '"';
         }
-        fail(typePath, "ожидалось одно из: " + list);
+        fail(typePath, core::msg("data.expectedOneOf", "ожидалось одно из: {0}", list));
     }
     const auto percent = [&] { return asIntInRange(field(object, "percent", path), child(path, "percent"), 0, 1000); };
     const auto points = [&] { return asIntInRange(field(object, "value", path), child(path, "value"), -100, 100); };
@@ -234,7 +240,7 @@ LoadResult<std::vector<T>> parseRecords(std::span<const std::uint8_t> bytes, std
             const bool duplicate =
                 std::any_of(records.begin(), records.end(), [&](const T& other) { return other.id == record.id; });
             if (duplicate) {
-                fail(child(path, "id"), "запись с ID " + std::to_string(record.id) + " уже есть");
+                fail(child(path, "id"), core::msg("db.duplicateId", "запись с ID {0} уже есть", record.id));
             }
             records.push_back(std::move(record));
         }
@@ -248,22 +254,23 @@ ClassDef parseClass(const Json& object, const std::string& path) {
     def.name = asNonEmptyString(field(object, "name", path), child(path, "name"));
     def.exp = parseCurve(field(object, "exp", path), child(path, "exp"));
     if (def.exp.base < 1) {
-        fail(child(child(path, "exp"), "base"), "опыта до 2-го уровня нужно хотя бы 1");
+        fail(child(child(path, "exp"), "base"), core::msg("db.expBase", "опыта до 2-го уровня нужно хотя бы 1"));
     }
     // Опыт до следующего уровня — base + growth × (k − 1); при отрицательном росте он убывает, и на
     // каком-то уровне шаг стал бы меньше 1: суммарный опыт перестал бы расти, а партия — терять
     // уровни при получении опыта. Проверяется последний шаг — до kMaxLevel.
     if (def.exp.growth < 0.0 && def.exp.base + def.exp.growth * (kMaxLevel - 2) < 1.0) {
-        fail(child(child(path, "exp"), "growth"), "при таком росте опыт до " + std::to_string(kMaxLevel) +
-                                                      "-го уровня перестаёт расти: шаг base + growth × " +
-                                                      std::to_string(kMaxLevel - 2) + " должен быть не меньше 1");
+        fail(child(child(path, "exp"), "growth"),
+             core::msg("db.expGrowth",
+                       "при таком росте опыт до {0}-го уровня перестаёт расти: шаг base + growth × {1} должен быть "
+                       "не меньше 1",
+                       kMaxLevel, kMaxLevel - 2));
     }
     const std::string paramsPath = child(path, "params");
     const Json& params = requireObject(field(object, "params", path), paramsPath);
     for (const auto& [key, value] : params.items()) {
         if (!paramByKey(key)) {
-            fail(child(paramsPath, key), "неизвестный параметр (есть: maxHp, maxMp, attack, defense, magicAttack, "
-                                         "magicDefense, agility, luck)");
+            fail(child(paramsPath, key), unknownParam());
         }
         (void)value;
     }
@@ -299,7 +306,8 @@ ActorDef parseActor(const Json& object, const std::string& path) {
         def.maxLevel = asIntInRange(*maxLevel, child(path, "maxLevel"), 1, kMaxLevel);
     }
     if (def.initialLevel > def.maxLevel) {
-        fail(child(path, "level"), "начальный уровень больше максимального (" + std::to_string(def.maxLevel) + ")");
+        fail(child(path, "level"),
+             core::msg("db.levelAboveMax", "начальный уровень больше максимального ({0})", def.maxLevel));
     }
     def.sheet = stringField(object, "sheet", path, {});
     def.portrait = stringField(object, "portrait", path, {});
@@ -329,7 +337,7 @@ ItemEffect parseEffect(const Json& object, const std::string& path) {
             effect.percent = asIntInRange(*percent, child(path, "percent"), 0, 100);
         }
         if (effect.value == 0 && effect.percent == 0) {
-            fail(path, "восстановление без \"value\" и \"percent\" ничего не делает");
+            fail(path, core::msg("db.recoverEmpty", "восстановление без \"value\" и \"percent\" ничего не делает"));
         }
     } else if (type == "common-event") {
         effect.type = EffectType::CommonEvent;
@@ -351,8 +359,9 @@ ItemEffect parseEffect(const Json& object, const std::string& path) {
         effect.type = EffectType::LearnSkill;
         effect.skill = asIntInRange(field(object, "skill", path), child(path, "skill"), 1, kMaxRecordId);
     } else {
-        fail(typePath, "ожидалось \"recover-hp\", \"recover-mp\", \"common-event\", \"add-state\", "
-                       "\"remove-state\", \"buff\", \"debuff\", \"grow\" или \"learn-skill\"");
+        fail(typePath, core::msg("db.effectType", "ожидалось одно из: {0}",
+                                 "\"recover-hp\", \"recover-mp\", \"common-event\", \"add-state\", \"remove-state\", "
+                                 "\"buff\", \"debuff\", \"grow\", \"learn-skill\""));
     }
     return effect;
 }
@@ -377,7 +386,7 @@ ItemDef parseItem(const Json& object, const std::string& path) {
         } else if (name == "never") {
             def.occasion = ItemOccasion::Never;
         } else {
-            fail(occasionPath, "ожидалось \"always\", \"menu\", \"battle\" или \"never\"");
+            fail(occasionPath, core::msg("db.occasion", "ожидалось \"always\", \"menu\", \"battle\" или \"never\""));
         }
     }
     if (const Json* scope = optionalField(object, "scope")) {
@@ -392,7 +401,7 @@ ItemDef parseItem(const Json& object, const std::string& path) {
         } else if (name == "dead-actor") {
             def.scope = ItemScope::DeadActor;
         } else {
-            fail(scopePath, "ожидалось \"actor\", \"dead-actor\", \"party\" или \"none\"");
+            fail(scopePath, core::msg("db.menuScope", "ожидалось \"actor\", \"dead-actor\", \"party\" или \"none\""));
         }
     }
     if (const Json* effects = optionalField(object, "effects")) {
@@ -415,8 +424,7 @@ ParamArray paramBonuses(const Json& object, const std::string& path) {
         for (const auto& [key, value] : params->items()) {
             const std::optional<Param> param = paramByKey(key);
             if (!param) {
-                fail(child(paramsPath, key), "неизвестный параметр (есть: maxHp, maxMp, attack, defense, "
-                                             "magicAttack, magicDefense, agility, luck)");
+                fail(child(paramsPath, key), unknownParam());
             }
             result[static_cast<std::size_t>(*param)] =
                 asIntInRange(value, child(paramsPath, key), -kMaxParamValue, kMaxParamValue);
@@ -428,8 +436,10 @@ ParamArray paramBonuses(const Json& object, const std::string& path) {
 // Вещь: ровно одно из полей "item", "weapon", "armor", "accessory" (allowItem — можно ли предмет).
 ItemRef itemRefOf(const Json& object, const std::string& path, bool allowItem) {
     if (optionalField(object, "equipment") != nullptr) {
-        fail(child(path, "equipment"), "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", "
-                                       "\"armor\" или \"accessory\"");
+        fail(child(path, "equipment"),
+             core::msg(
+                 "db.equipmentSplit",
+                 "снаряжение разделено на три вида: вместо \"equipment\" — \"weapon\", \"armor\" или \"accessory\""));
     }
     std::optional<ItemRef> found;
     for (std::size_t k = allowItem ? 0 : 1; k < kItemKindCount; ++k) {
@@ -437,16 +447,18 @@ ItemRef itemRefOf(const Json& object, const std::string& path, bool allowItem) {
         const std::string key(itemKindKey(kind));
         if (const Json* value = optionalField(object, key)) {
             if (found) {
-                fail(path, "у вещи несколько полей вида — нужно одно");
+                fail(path, core::msg("db.itemKindMany", "у вещи несколько полей вида — нужно одно"));
             }
             found = ItemRef{kind, asIntInRange(*value, child(path, key), 1, kMaxRecordId)};
         }
     }
     if (!found) {
-        fail(path, allowItem ? "нужно одно из полей: \"item\" (ID предмета), \"weapon\" (оружия), \"armor\" "
-                               "(экипировки) или \"accessory\" (аксессуара)"
-                             : "нужно одно из полей: \"weapon\" (ID оружия), \"armor\" (экипировки) или "
-                               "\"accessory\" (аксессуара)");
+        fail(path,
+             allowItem
+                 ? core::msg("db.itemKindNone", "нужно одно из полей: \"item\" (ID предмета), \"weapon\" (оружия), "
+                                                "\"armor\" (экипировки) или \"accessory\" (аксессуара)")
+                 : core::msg("db.equipmentKindNone", "нужно одно из полей: \"weapon\" (ID оружия), "
+                                                     "\"armor\" (экипировки) или \"accessory\" (аксессуара)"));
     }
     return *found;
 }
@@ -539,8 +551,9 @@ SkillDef parseSkill(const Json& object, const std::string& path) {
         requireObject(*damage, damagePath);
         def.damage.type = enumField(*damage, "type", damagePath, kDamageTypes, DamageType::None);
         if (def.damage.type == DamageType::None) {
-            fail(child(damagePath, "type"), "у урона нужен тип: \"hp-damage\", \"hp-recover\", \"mp-damage\" или "
-                                            "\"mp-recover\"");
+            fail(child(damagePath, "type"),
+                 core::msg("db.damageType",
+                           "у урона нужен тип: \"hp-damage\", \"hp-recover\", \"mp-damage\" или \"mp-recover\""));
         }
         def.damage.formula = asNonEmptyString(field(*damage, "formula", damagePath), child(damagePath, "formula"));
         def.damage.variance = intRange(*damage, "variance", damagePath, 0, 100, 20);
@@ -575,7 +588,7 @@ EnemyActionCondition parseActionCondition(const Json& object, const std::string&
         min = intRange(*value, "min", rangePath, 0, 100, 0);
         max = intRange(*value, "max", rangePath, 0, 100, 100);
         if (min > max) {
-            fail(rangePath, "\"min\" больше \"max\"");
+            fail(rangePath, core::msg("db.minAboveMax", "\"min\" больше \"max\""));
         }
     };
     range("hp", condition.hpMin, condition.hpMax);
@@ -598,8 +611,7 @@ EnemyDef parseEnemy(const Json& object, const std::string& path, const Database*
     const Json& params = requireObject(field(object, "params", path), paramsPath);
     for (const auto& [key, value] : params.items()) {
         if (!paramByKey(key)) {
-            fail(child(paramsPath, key), "неизвестный параметр (есть: maxHp, maxMp, attack, defense, magicAttack, "
-                                         "magicDefense, agility, luck)");
+            fail(child(paramsPath, key), unknownParam());
         }
         (void)value;
     }
@@ -655,7 +667,7 @@ double fractionField(const Json& object, std::string_view key, const std::string
     const std::string valuePath = child(path, key);
     const double number = asNumber(*value, valuePath);
     if (!(number >= 0.0 && number <= 1.0)) {
-        fail(valuePath, "ожидалась доля от 0 до 1");
+        fail(valuePath, core::msg("db.fraction", "ожидалась доля от 0 до 1"));
     }
     return number;
 }
@@ -704,7 +716,7 @@ TroopDef parseTroop(const Json& object, const std::string& path, const Database*
     const std::string membersPath = child(path, "members");
     const Json& members = requireArray(field(object, "members", path), membersPath);
     if (members.empty() || members.size() > 8) {
-        fail(membersPath, "в группе от 1 до 8 врагов");
+        fail(membersPath, core::msg("db.troopSize", "в группе от 1 до 8 врагов"));
     }
     for (std::size_t i = 0; i < members.size(); ++i) {
         const std::string memberPath = element(membersPath, i);
@@ -800,8 +812,9 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
             const auto known = std::find_if(std::begin(kSounds), std::end(kSounds),
                                             [&key](const auto& entry) { return entry.first == key; });
             if (known == std::end(kSounds)) {
-                fail(child(soundsPath, key), "неизвестный звук боя (есть: start, enemyDamage, enemyCollapse, "
-                                             "actorDamage, actorCollapse, recovery, miss, evade, escape)");
+                fail(child(soundsPath, key), core::msg("db.unknownBattleSound",
+                                                       "неизвестный звук боя (есть: start, enemyDamage, enemyCollapse, "
+                                                       "actorDamage, actorCollapse, recovery, miss, evade, escape)"));
             }
             *known->second = asString(value, child(soundsPath, key));
         }
@@ -819,11 +832,13 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
         FormulaParam param;
         param.key = asNonEmptyString(field(entry, "key", entryPath), child(entryPath, "key"));
         if (!validGameName(param.key)) {
-            fail(child(entryPath, "key"), "имя в формулах — латинские буквы, цифры и «_», не с цифры");
+            fail(child(entryPath, "key"),
+                 core::msg("db.formulaName", "имя в формулах — латинские буквы, цифры и «_», не с цифры"));
         }
         for (const FormulaParam& other : battle.params) {
             if (other.key == param.key) {
-                fail(child(entryPath, "key"), "имя \"" + param.key + "\" уже есть в таблице");
+                fail(child(entryPath, "key"),
+                     core::msg("db.formulaNameTaken", "имя \"{0}\" уже есть в таблице", param.key));
             }
         }
         (void)field(entry, "stat", entryPath); // обязательное
@@ -846,16 +861,16 @@ std::map<int, std::string> parseNameMap(const Json& document, std::string_view k
         const std::string entryPath = child(path, idText);
         const std::optional<int> number = numberKey(idText);
         if (!number || *number < 1 || *number > kMaxRecordId) {
-            fail(entryPath, "ключ — номер от 1 до " + std::to_string(kMaxRecordId) + " без нулей впереди");
+            fail(entryPath, core::msg("db.nameKey", "ключ — номер от 1 до {0} без нулей впереди", kMaxRecordId));
         }
         const int id = *number;
         std::string name = asNonEmptyString(value, entryPath);
         if (!validGameName(name)) {
-            fail(entryPath, "имя — латинские буквы, цифры и «_», не с цифры");
+            fail(entryPath, core::msg("db.gameName", "имя — латинские буквы, цифры и «_», не с цифры"));
         }
         for (const auto& [otherId, otherName] : names) {
             if (otherName == name) {
-                fail(entryPath, "имя \"" + name + "\" уже занято номером " + std::to_string(otherId));
+                fail(entryPath, core::msg("db.nameTaken", "имя \"{0}\" уже занято номером {1}", name, otherId));
             }
         }
         names.emplace(id, std::move(name));
@@ -872,22 +887,66 @@ template <typename T> const T* findRecord(const std::vector<T>& records, int id)
     return nullptr;
 }
 
-std::string issue(const std::string& source, const std::string& path, const std::string& what) {
-    return source + ": поле «" + path + "»: " + what;
+DataIssue issue(const std::string& source, const std::string& path, const std::string& what) {
+    return fieldIssue(source, path, what);
 }
 
-// Подписи вида вещи для сообщений: «оружия 3 нет в …», «слот — для экипировки».
-std::string kindWhat(ItemKind kind) {
-    constexpr const char* kWhat[] = {"предмета ", "оружия ", "экипировки ", "аксессуара "};
-    return kWhat[static_cast<std::size_t>(kind)];
+// Ссылки на записи других разделов: «состояния 9 нет в states.json».
+std::string noState(int id, const std::string& source) {
+    return core::msg("db.noState", "состояния {0} нет в {1}", id, source);
+}
+std::string noSkill(int id, const std::string& source) {
+    return core::msg("db.noSkill", "навыка {0} нет в {1}", id, source);
+}
+std::string noClass(int id, const std::string& source) {
+    return core::msg("db.noClass", "класса {0} нет в {1}", id, source);
+}
+std::string noActor(int id, const std::string& source) {
+    return core::msg("db.noActor", "персонажа {0} нет в {1}", id, source);
+}
+std::string noElement(const std::string& id, const std::string& source) {
+    return core::msg("db.noElement", "стихии \"{0}\" нет в {1} (поле «elements»)", id, source);
+}
+
+// Вещи по виду: «оружия 3 нет в weapons.json», «слот — для экипировки», «а это аксессуар».
+std::string kindMissing(ItemKind kind, int id, const std::string& source) {
+    switch (kind) {
+    case ItemKind::Weapon:
+        return core::msg("db.noWeapon", "оружия {0} нет в {1}", id, source);
+    case ItemKind::Armor:
+        return core::msg("db.noArmor", "экипировки {0} нет в {1}", id, source);
+    case ItemKind::Accessory:
+        return core::msg("db.noAccessory", "аксессуара {0} нет в {1}", id, source);
+    case ItemKind::Item:
+        break;
+    }
+    return core::msg("db.noItem", "предмета {0} нет в {1}", id, source);
 }
 std::string kindNoun(ItemKind kind) {
-    constexpr const char* kNoun[] = {"предметов", "оружия", "экипировки", "аксессуаров"};
-    return kNoun[static_cast<std::size_t>(kind)];
+    switch (kind) {
+    case ItemKind::Weapon:
+        return core::msg("db.forWeapons", "оружия");
+    case ItemKind::Armor:
+        return core::msg("db.forArmors", "экипировки");
+    case ItemKind::Accessory:
+        return core::msg("db.forAccessories", "аксессуаров");
+    case ItemKind::Item:
+        break;
+    }
+    return core::msg("db.forItems", "предметов");
 }
 std::string kindName(ItemKind kind) {
-    constexpr const char* kName[] = {"предмет", "оружие", "экипировка", "аксессуар"};
-    return kName[static_cast<std::size_t>(kind)];
+    switch (kind) {
+    case ItemKind::Weapon:
+        return core::msg("db.isWeapon", "оружие");
+    case ItemKind::Armor:
+        return core::msg("db.isArmor", "экипировка");
+    case ItemKind::Accessory:
+        return core::msg("db.isAccessory", "аксессуар");
+    case ItemKind::Item:
+        break;
+    }
+    return core::msg("db.isItem", "предмет");
 }
 std::string_view kindList(ItemKind kind) {
     constexpr std::string_view kList[] = {"items", "weapons", "armors", "accessories"};
@@ -908,47 +967,43 @@ const std::string& kindSource(const DatabaseSources& sources, ItemKind kind) {
 }
 
 // Ссылки особенностей: состояния и стихии.
-std::string checkTraits(const Database& db, const std::vector<Trait>& traits, const std::string& source,
-                        const std::string& path, const DatabaseSources& sources) {
+DataIssue checkTraits(const Database& db, const std::vector<Trait>& traits, const std::string& source,
+                      const std::string& path, const DatabaseSources& sources) {
     for (std::size_t i = 0; i < traits.size(); ++i) {
         const Trait& trait = traits[i];
         const std::string traitPath = element(child(path, "traits"), i);
         if ((trait.type == TraitType::StateRate || trait.type == TraitType::StateResist) &&
             db.state(trait.state) == nullptr) {
-            return issue(source, child(traitPath, "state"),
-                         "состояния " + std::to_string(trait.state) + " нет в " + sources.states);
+            return issue(source, child(traitPath, "state"), noState(trait.state, sources.states));
         }
         if ((trait.type == TraitType::ElementRate || trait.type == TraitType::AttackElement) &&
             db.system.element(trait.element) == nullptr) {
-            return issue(source, child(traitPath, "element"),
-                         "стихии \"" + trait.element + "\" нет в " + sources.system + " (поле «elements»)");
+            return issue(source, child(traitPath, "element"), noElement(trait.element, sources.system));
         }
     }
     return {};
 }
 
 // Ссылки эффектов: состояния и навыки.
-std::string checkEffects(const Database& db, const std::vector<ItemEffect>& effects, const std::string& source,
-                         const std::string& path, const DatabaseSources& sources) {
+DataIssue checkEffects(const Database& db, const std::vector<ItemEffect>& effects, const std::string& source,
+                       const std::string& path, const DatabaseSources& sources) {
     for (std::size_t i = 0; i < effects.size(); ++i) {
         const ItemEffect& effect = effects[i];
         const std::string effectPath = element(child(path, "effects"), i);
         if ((effect.type == EffectType::AddState || effect.type == EffectType::RemoveState) &&
             db.state(effect.state) == nullptr) {
-            return issue(source, child(effectPath, "state"),
-                         "состояния " + std::to_string(effect.state) + " нет в " + sources.states);
+            return issue(source, child(effectPath, "state"), noState(effect.state, sources.states));
         }
         if (effect.type == EffectType::LearnSkill && db.skill(effect.skill) == nullptr) {
-            return issue(source, child(effectPath, "skill"),
-                         "навыка " + std::to_string(effect.skill) + " нет в " + sources.skills);
+            return issue(source, child(effectPath, "skill"), noSkill(effect.skill, sources.skills));
         }
     }
     return {};
 }
 
-std::string validateTraitsAndEffects(const Database& db, const DatabaseSources& sources) {
-    std::string problem;
-    const auto check = [&problem](std::string found) {
+DataIssue validateTraitsAndEffects(const Database& db, const DatabaseSources& sources) {
+    DataIssue problem;
+    const auto check = [&problem](DataIssue found) {
         if (problem.empty()) {
             problem = std::move(found);
         }
@@ -961,7 +1016,7 @@ std::string validateTraitsAndEffects(const Database& db, const DatabaseSources& 
         for (std::size_t k = 0; k < def.learnings.size() && problem.empty(); ++k) {
             if (db.skill(def.learnings[k].skill) == nullptr) {
                 check(issue(sources.classes, child(element(child(path, "learnings"), k), "skill"),
-                            "навыка " + std::to_string(def.learnings[k].skill) + " нет в " + sources.skills));
+                            noSkill(def.learnings[k].skill, sources.skills)));
             }
         }
     }
@@ -989,7 +1044,7 @@ std::string validateTraitsAndEffects(const Database& db, const DatabaseSources& 
             const int state = enemy.actions[k].condition.state;
             if (state != 0 && db.state(state) == nullptr) {
                 check(issue(sources.enemies, child(child(element(child(path, "actions"), k), "condition"), "state"),
-                            "состояния " + std::to_string(state) + " нет в " + sources.states));
+                            noState(state, sources.states)));
             }
         }
     }
@@ -1002,8 +1057,7 @@ std::string validateTraitsAndEffects(const Database& db, const DatabaseSources& 
         check(checkEffects(db, skill.effects, sources.skills, path, sources));
         const std::string& elementId = skill.damage.element;
         if (problem.empty() && !elementId.empty() && elementId != "attack" && db.system.element(elementId) == nullptr) {
-            check(issue(sources.skills, child(child(path, "damage"), "element"),
-                        "стихии \"" + elementId + "\" нет в " + sources.system + " (поле «elements»)"));
+            check(issue(sources.skills, child(child(path, "damage"), "element"), noElement(elementId, sources.system)));
         }
     }
     for (std::size_t i = 0; i < db.troops.size() && problem.empty(); ++i) {
@@ -1012,39 +1066,39 @@ std::string validateTraitsAndEffects(const Database& db, const DatabaseSources& 
             const TroopPageConditions& c = troop.pages[k].conditions;
             const std::string condPath = child(element(child(element("troops", i), "pages"), k), "conditions");
             if (c.enemy && *c.enemy >= static_cast<int>(troop.members.size())) {
-                check(issue(sources.troops, child(child(condPath, "enemyHp"), "enemy"),
-                            "в группе врагов только " + std::to_string(troop.members.size()) + " (номера с 0)"));
+                check(issue(
+                    sources.troops, child(child(condPath, "enemyHp"), "enemy"),
+                    core::msg("db.troopMemberIndex", "в группе врагов только {0} (номера с 0)", troop.members.size())));
             } else if (c.actor && db.actor(*c.actor) == nullptr) {
                 check(issue(sources.troops, child(child(condPath, "actorHp"), "actor"),
-                            "персонажа " + std::to_string(*c.actor) + " нет в " + sources.actors));
+                            noActor(*c.actor, sources.actors)));
             }
         }
     }
     const int knockout = db.system.battle.knockoutState;
     if (problem.empty() && knockout != 0 && db.state(knockout) == nullptr) {
-        check(issue(sources.system, "battle.knockoutState",
-                    "состояния " + std::to_string(knockout) + " нет в " + sources.states));
+        check(issue(sources.system, "battle.knockoutState", noState(knockout, sources.states)));
     }
     return problem;
 }
 
 // Ссылки на анимации: навыки (-1 — анимация атаки), предметы, оружие, враги, система.
-std::string validateAnimations(const Database& db, const DatabaseSources& sources) {
+DataIssue validateAnimations(const Database& db, const DatabaseSources& sources) {
     const auto missing = [&](int id, const std::string& source, const std::string& path, bool allowAttack) {
         if (id == 0 || (allowAttack && id == -1) || db.animation(id) != nullptr) {
-            return std::string{};
+            return DataIssue{};
         }
-        return issue(source, path, "анимации " + std::to_string(id) + " нет в " + sources.animations);
+        return issue(source, path, core::msg("db.noAnimation", "анимации {0} нет в {1}", id, sources.animations));
     };
     for (std::size_t i = 0; i < db.skills.size(); ++i) {
-        if (std::string problem =
+        if (DataIssue problem =
                 missing(db.skills[i].animation, sources.skills, child(element("skills", i), "animation"), true);
             !problem.empty()) {
             return problem;
         }
     }
     for (std::size_t i = 0; i < db.items.size(); ++i) {
-        if (std::string problem =
+        if (DataIssue problem =
                 missing(db.items[i].animation, sources.items, child(element("items", i), "animation"), false);
             !problem.empty()) {
             return problem;
@@ -1053,16 +1107,16 @@ std::string validateAnimations(const Database& db, const DatabaseSources& source
     for (const ItemKind kind : kEquipmentKinds) {
         const std::vector<EquipmentDef>& list = db.equipmentList(kind);
         for (std::size_t i = 0; i < list.size(); ++i) {
-            if (std::string problem = missing(list[i].animation, kindSource(sources, kind),
-                                              child(element(std::string(kindList(kind)), i), "animation"), false);
+            if (DataIssue problem = missing(list[i].animation, kindSource(sources, kind),
+                                            child(element(std::string(kindList(kind)), i), "animation"), false);
                 !problem.empty()) {
                 return problem;
             }
         }
     }
     for (std::size_t i = 0; i < db.enemies.size(); ++i) {
-        if (std::string problem = missing(db.enemies[i].attackAnimation, sources.enemies,
-                                          child(element("enemies", i), "attackAnimation"), false);
+        if (DataIssue problem = missing(db.enemies[i].attackAnimation, sources.enemies,
+                                        child(element("enemies", i), "attackAnimation"), false);
             !problem.empty()) {
             return problem;
         }
@@ -1070,8 +1124,8 @@ std::string validateAnimations(const Database& db, const DatabaseSources& source
     return missing(db.system.battle.attackAnimation, sources.system, "battle.attackAnimation", false);
 }
 
-std::string validateBattle(const Database& db, const DatabaseSources& sources) {
-    if (std::string problem = validateTraitsAndEffects(db, sources); !problem.empty()) {
+DataIssue validateBattle(const Database& db, const DatabaseSources& sources) {
+    if (DataIssue problem = validateTraitsAndEffects(db, sources); !problem.empty()) {
         return problem;
     }
     for (std::size_t i = 0; i < db.actors.size(); ++i) {
@@ -1079,7 +1133,7 @@ std::string validateBattle(const Database& db, const DatabaseSources& sources) {
         for (std::size_t k = 0; k < actor.skills.size(); ++k) {
             if (db.skill(actor.skills[k]) == nullptr) {
                 return issue(sources.actors, element(child(element("actors", i), "skills"), k),
-                             "навыка " + std::to_string(actor.skills[k]) + " нет в " + sources.skills);
+                             noSkill(actor.skills[k], sources.skills));
             }
         }
     }
@@ -1089,7 +1143,7 @@ std::string validateBattle(const Database& db, const DatabaseSources& sources) {
         for (std::size_t k = 0; k < enemy.actions.size(); ++k) {
             if (db.skill(enemy.actions[k].skill) == nullptr) {
                 return issue(sources.enemies, child(element(child(path, "actions"), k), "skill"),
-                             "навыка " + std::to_string(enemy.actions[k].skill) + " нет в " + sources.skills);
+                             noSkill(enemy.actions[k].skill, sources.skills));
             }
         }
         for (std::size_t k = 0; k < enemy.drops.size(); ++k) {
@@ -1097,9 +1151,9 @@ std::string validateBattle(const Database& db, const DatabaseSources& sources) {
             const bool exists = drop.kind == ItemKind::Item ? db.item(drop.id) != nullptr
                                                             : db.equipmentDef(drop.kind, drop.id) != nullptr;
             if (!exists) {
-                return issue(
-                    sources.enemies, child(element(child(path, "drops"), k), std::string(itemKindKey(drop.kind))),
-                    kindWhat(drop.kind) + std::to_string(drop.id) + " нет в " + kindSource(sources, drop.kind));
+                return issue(sources.enemies,
+                             child(element(child(path, "drops"), k), std::string(itemKindKey(drop.kind))),
+                             kindMissing(drop.kind, drop.id, kindSource(sources, drop.kind)));
             }
         }
     }
@@ -1108,18 +1162,19 @@ std::string validateBattle(const Database& db, const DatabaseSources& sources) {
         for (std::size_t k = 0; k < troop.members.size(); ++k) {
             if (db.enemy(troop.members[k].enemy) == nullptr) {
                 return issue(sources.troops, child(element(child(element("troops", i), "members"), k), "enemy"),
-                             "врага " + std::to_string(troop.members[k].enemy) + " нет в " + sources.enemies);
+                             core::msg("db.noEnemy", "врага {0} нет в {1}", troop.members[k].enemy, sources.enemies));
             }
         }
     }
-    if (std::string problem = validateAnimations(db, sources); !problem.empty()) {
+    if (DataIssue problem = validateAnimations(db, sources); !problem.empty()) {
         return problem;
     }
     // Навык атаки нужен, как только есть с кем драться.
     if (!db.troops.empty() && db.skill(db.system.battle.attackSkill) == nullptr) {
         return issue(sources.system, "battle.attackSkill",
-                     "навыка " + std::to_string(db.system.battle.attackSkill) + " нет в " + sources.skills +
-                         " (команда «Атака» и действие врага по умолчанию)");
+                     core::msg("db.noAttackSkill",
+                               "навыка {0} нет в {1} (команда «Атака» и действие врага по умолчанию)",
+                               db.system.battle.attackSkill, sources.skills));
     }
     return {};
 }
@@ -1399,10 +1454,10 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
                 EquipSlotDef def;
                 def.id = asNonEmptyString(field(slot, "id", path), child(path, "id"));
                 if (!validSlotId(def.id)) {
-                    fail(child(path, "id"), "ID слота — латинские буквы, цифры, «-» и «_»");
+                    fail(child(path, "id"), core::msg("db.slotId", "ID слота — латинские буквы, цифры, «-» и «_»"));
                 }
                 if (system.slot(def.id) != nullptr) {
-                    fail(child(path, "id"), "слот \"" + def.id + "\" уже есть");
+                    fail(child(path, "id"), core::msg("db.slotTaken", "слот \"{0}\" уже есть", def.id));
                 }
                 def.name = stringField(slot, "name", path, def.id);
                 def.kind = defaultSlotKind(def.id);
@@ -1410,7 +1465,7 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
                     const std::string kindPath = child(path, "kind");
                     const std::optional<ItemKind> parsed = itemKindByKey(asString(*kind, kindPath));
                     if (!parsed || !isEquipment(*parsed)) {
-                        fail(kindPath, "ожидалось \"weapon\", \"armor\" или \"accessory\"");
+                        fail(kindPath, core::msg("db.slotKind", "ожидалось \"weapon\", \"armor\" или \"accessory\""));
                     }
                     def.kind = *parsed;
                 }
@@ -1443,10 +1498,12 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
                 ElementDef def;
                 def.id = asNonEmptyString(field(entry, "id", path), child(path, "id"));
                 if (!validSlotId(def.id) || def.id == "attack") {
-                    fail(child(path, "id"), "ID стихии — латинские буквы, цифры, «-» и «_» (\"attack\" занято)");
+                    fail(
+                        child(path, "id"),
+                        core::msg("db.elementId", "ID стихии — латинские буквы, цифры, «-» и «_» (\"attack\" занято)"));
                 }
                 if (system.element(def.id) != nullptr) {
-                    fail(child(path, "id"), "стихия \"" + def.id + "\" уже есть");
+                    fail(child(path, "id"), core::msg("db.elementTaken", "стихия \"{0}\" уже есть", def.id));
                 }
                 def.name = stringField(entry, "name", path, def.id);
                 system.elements.push_back(std::move(def));
@@ -1471,36 +1528,38 @@ LoadResult<NameTable> parseNames(std::span<const std::uint8_t> bytes, std::strin
     });
 }
 
-std::string validateDatabase(const Database& db, const DatabaseSources& sources) {
+DataIssue validateDatabase(const Database& db, const DatabaseSources& sources) {
     for (std::size_t i = 0; i < db.actors.size(); ++i) {
         const ActorDef& actor = db.actors[i];
         const std::string path = element("actors", i);
         const ClassDef* classDef = db.classDef(actor.classId);
         if (classDef == nullptr) {
-            return issue(sources.actors, child(path, "class"),
-                         "класса " + std::to_string(actor.classId) + " нет в " + sources.classes);
+            return issue(sources.actors, child(path, "class"), noClass(actor.classId, sources.classes));
         }
         for (const auto& [slot, equipmentId] : actor.equipment) {
             const std::string slotPath = child(child(path, "equipment"), slot);
             if (db.system.slot(slot) == nullptr) {
-                return issue(sources.actors, slotPath, "слота \"" + slot + "\" нет в " + sources.system);
+                return issue(sources.actors, slotPath,
+                             core::msg("db.noSlot", "слота \"{0}\" нет в {1}", slot, sources.system));
             }
             const ItemKind kind = db.system.slotKind(slot);
             const EquipmentDef* equipment = db.equipmentDef(kind, equipmentId);
             if (equipment == nullptr) {
                 return issue(sources.actors, slotPath,
-                             kindWhat(kind) + std::to_string(equipmentId) + " нет в " + kindSource(sources, kind) +
-                                 " (слот \"" + slot + "\" — для " + kindNoun(kind) + ")");
+                             core::msg("db.slotEquipmentMissing", "{0} (слот \"{1}\" — для {2})",
+                                       kindMissing(kind, equipmentId, kindSource(sources, kind)), slot,
+                                       kindNoun(kind)));
             }
             if (equipment->slot != slot) {
                 return issue(sources.actors, slotPath,
-                             "снаряжение " + std::to_string(equipmentId) + " надевается в слот \"" + equipment->slot +
-                                 "\", а не \"" + slot + "\"");
+                             core::msg("db.equipmentOtherSlot",
+                                       "снаряжение {0} надевается в слот \"{1}\", а не \"{2}\"", equipmentId,
+                                       equipment->slot, slot));
             }
             if (!equipment->allowedFor(actor.classId)) {
                 return issue(sources.actors, slotPath,
-                             "снаряжение " + std::to_string(equipmentId) + " не для класса " +
-                                 std::to_string(actor.classId));
+                             core::msg("db.equipmentOtherClass", "снаряжение {0} не для класса {1}", equipmentId,
+                                       actor.classId));
             }
         }
     }
@@ -1513,17 +1572,18 @@ std::string validateDatabase(const Database& db, const DatabaseSources& sources)
             const EquipSlotDef* slot = db.system.slot(equipment.slot);
             if (slot == nullptr) {
                 return issue(source, child(path, "slot"),
-                             "слота \"" + equipment.slot + "\" нет в " + sources.system + " (поле «equipSlots»)");
+                             core::msg("db.noEquipSlot", "слота \"{0}\" нет в {1} (поле «equipSlots»)", equipment.slot,
+                                       sources.system));
             }
             if (slot->kind != kind) {
                 return issue(source, child(path, "slot"),
-                             "слот \"" + equipment.slot + "\" — для " + kindNoun(slot->kind) + ", а это " +
-                                 kindName(kind));
+                             core::msg("db.slotOtherKind", "слот \"{0}\" — для {1}, а это {2}", equipment.slot,
+                                       kindNoun(slot->kind), kindName(kind)));
             }
             for (std::size_t c = 0; c < equipment.classes.size(); ++c) {
                 if (db.classDef(equipment.classes[c]) == nullptr) {
                     return issue(source, element(child(path, "classes"), c),
-                                 "класса " + std::to_string(equipment.classes[c]) + " нет в " + sources.classes);
+                                 noClass(equipment.classes[c], sources.classes));
                 }
             }
         }
@@ -1534,30 +1594,30 @@ std::string validateDatabase(const Database& db, const DatabaseSources& sources)
         const SetDef& set = db.sets[i];
         const std::string path = element("sets", i);
         if (set.items.size() == 1) {
-            return issue(sources.sets, child(path, "items"), "в наборе нужно хотя бы две вещи");
+            return issue(sources.sets, child(path, "items"),
+                         core::msg("db.setTooSmall", "в наборе нужно хотя бы две вещи"));
         }
         for (std::size_t k = 0; k < set.items.size(); ++k) {
             const ItemRef& item = set.items[k];
             const std::string itemPath = child(element(child(path, "items"), k), std::string(itemKindKey(item.kind)));
             if (item.kind == ItemKind::Weapon) {
-                return issue(sources.sets, itemPath, "оружие в набор не входит — только экипировка и аксессуары");
+                return issue(sources.sets, itemPath,
+                             core::msg("db.setNoWeapons", "оружие в набор не входит — только экипировка и аксессуары"));
             }
             if (db.equipmentDef(item.kind, item.id) == nullptr) {
-                return issue(sources.sets, itemPath,
-                             kindWhat(item.kind) + std::to_string(item.id) + " нет в " +
-                                 kindSource(sources, item.kind));
+                return issue(sources.sets, itemPath, kindMissing(item.kind, item.id, kindSource(sources, item.kind)));
             }
             for (std::size_t j = 0; j < k; ++j) {
                 if (set.items[j] == item) {
-                    return issue(sources.sets, itemPath, "вещь уже есть в этом наборе");
+                    return issue(sources.sets, itemPath, core::msg("db.setDuplicate", "вещь уже есть в этом наборе"));
                 }
             }
             for (std::size_t other = 0; other < i; ++other) {
                 const std::vector<ItemRef>& items = db.sets[other].items;
                 if (std::find(items.begin(), items.end(), item) != items.end()) {
                     return issue(sources.sets, itemPath,
-                                 "вещь уже входит в набор " + std::to_string(db.sets[other].id) +
-                                     " (вещь — только в одном наборе)");
+                                 core::msg("db.setTaken", "вещь уже входит в набор {0} (вещь — только в одном наборе)",
+                                           db.sets[other].id));
                 }
             }
         }
@@ -1566,11 +1626,11 @@ std::string validateDatabase(const Database& db, const DatabaseSources& sources)
         const int id = db.system.party[i];
         const std::string path = element("party", i);
         if (db.actor(id) == nullptr) {
-            return issue(sources.system, path, "персонажа " + std::to_string(id) + " нет в " + sources.actors);
+            return issue(sources.system, path, noActor(id, sources.actors));
         }
         if (std::find(db.system.party.begin(), db.system.party.begin() + static_cast<std::ptrdiff_t>(i), id) !=
             db.system.party.begin() + static_cast<std::ptrdiff_t>(i)) {
-            return issue(sources.system, path, "персонаж " + std::to_string(id) + " уже в партии");
+            return issue(sources.system, path, core::msg("db.partyDuplicate", "персонаж {0} уже в партии", id));
         }
     }
     return validateBattle(db, sources);
@@ -1595,20 +1655,22 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
     sources.states = paths.database("states.json");
     sources.animations = paths.database("animations.json");
     if (core::fileExists(paths.database("equipment.json"))) {
-        return Result::failure(paths.database("equipment.json") +
-                               ": снаряжение разделено на weapons.json, armors.json и accessories.json (M5d) — "
-                               "откройте проект в редакторе, он переведёт его сам (или rccfrg-editor --migrate)");
+        return Result::failure(fieldIssue(
+            paths.database("equipment.json"), {},
+            core::msg("db.equipmentFileSplit",
+                      "снаряжение разделено на weapons.json, armors.json и accessories.json (M5d) — откройте проект в "
+                      "редакторе, он переведёт его сам (или rccfrg-editor --migrate)")));
     }
 
     // Раздел из файла, если файл есть. false — ошибка (в error).
-    std::string error;
+    DataIssue error;
     const auto section = [&error](const std::string& path, auto parse, auto& target) {
         if (!core::fileExists(path)) {
             return true;
         }
         auto loaded = loadFile(path, parse);
         if (!loaded) {
-            error = std::move(loaded.error);
+            error = loaded.issue();
             return false;
         }
         target = std::move(*loaded.value);
@@ -1633,7 +1695,7 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
         !section(sources.troops, withDatabase(parseTroops), db.troops)) {
         return Result::failure(std::move(error));
     }
-    if (std::string problem = validateDatabase(db, sources); !problem.empty()) {
+    if (DataIssue problem = validateDatabase(db, sources); !problem.empty()) {
         return Result::failure(std::move(problem));
     }
     return Result::success(std::move(db));

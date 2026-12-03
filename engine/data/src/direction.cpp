@@ -1,5 +1,7 @@
 #include <rccfrg/data/direction.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include "json_reader.hpp"
 
 #include <array>
@@ -30,7 +32,7 @@ namespace detail {
 Direction asDirection(const Json& value, const std::string& path) {
     const std::optional<Direction> direction = parseDirection(asString(value, path));
     if (!direction) {
-        fail(path, "ожидалось одно из: \"down\", \"left\", \"right\", \"up\"");
+        fail(path, core::msg("data.direction", "ожидалось одно из: \"down\", \"left\", \"right\", \"up\""));
     }
     return *direction;
 }

@@ -97,7 +97,7 @@ data::Database testDatabase() {
                                         "troops.json"));
     db.system = value(
         data::parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "party": [1, 2] })"), "system.json"));
-    REQUIRE(data::validateDatabase(db).empty());
+    REQUIRE(data::validateDatabase(db).message.empty());
     return db;
 }
 
@@ -535,7 +535,7 @@ struct StatesFixture {
               "commands": [ { "cmd": "enemy-escape", "enemy": 1 } ] } ] } ] })"),
                                               "troops.json", &base));
         base.troops.insert(base.troops.end(), troops.begin(), troops.end());
-        REQUIRE(data::validateDatabase(base).empty());
+        REQUIRE(data::validateDatabase(base).message.empty());
         return base;
     }();
     GameState state;

@@ -1,5 +1,7 @@
 #include <rccfrg/data/json_writer.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include "json_reader.hpp"
 
 #include <algorithm>
@@ -315,7 +317,7 @@ std::optional<JsonDocument> parseJsonDocument(std::span<const std::uint8_t> byte
     try {
         JsonDocument document = JsonDocument::parse(bytes.begin(), bytes.end());
         if (detail::deeperThan(document, detail::kMaxJsonDepth)) {
-            error = "вложенность JSON больше " + std::to_string(detail::kMaxJsonDepth) + " уровней";
+            error = core::msg("data.jsonDepth", "вложенность JSON больше {0} уровней", detail::kMaxJsonDepth);
             return std::nullopt;
         }
         return document;

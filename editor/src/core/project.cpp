@@ -6,6 +6,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/data/tileset.hpp>
 #include <rccfrg/gameplay/formula.hpp>
@@ -51,7 +52,7 @@ DiskStamp diskStamp(const std::string& fullPath) {
 data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::string& projectFile) {
     using Result = data::LoadResult<std::unique_ptr<EditorProject>>;
     if (!core::fileExists(projectFile)) {
-        return Result::failure(projectFile + ": файла нет");
+        return Result::failure(data::fieldIssue(projectFile, {}, core::msg("check.noFile", "файла нет")));
     }
     std::unique_ptr<EditorProject> project(new EditorProject());
     project->m_projectFile = projectFile;
@@ -81,7 +82,7 @@ namespace {
 
 // Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры. Свой движок на
 // каждую проверку — и в фоновом потоке тоже.
-std::string checkFormulas(const data::Database& database) {
+data::DataIssue checkFormulas(const data::Database& database) {
     std::vector<std::string> keys;
     keys.reserve(database.system.battle.params.size());
     for (const data::FormulaParam& param : database.system.battle.params) {
@@ -669,7 +670,7 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     using Result = data::LoadResult<data::MapDef>;
     const std::string path = mapPath(mapId);
     if (path.empty()) {
-        return Result::failure("Карты \"" + std::string(mapId) + "\" нет в дереве карт");
+        return Result::failure(core::msg("editor.noMapInTree", "Карты \"{0}\" нет в дереве карт", mapId));
     }
     std::string error;
     const JsonDocument* map = document(path, &error);
@@ -689,11 +690,10 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     }
     const data::TilesetDef* tileset = tilesets().find(parsed.value->tileset);
     if (tileset == nullptr) {
-        return Result::failure(path + ": поле «tileset»: тайлсета \"" + parsed.value->tileset +
-                               "\" нет в data/database/tilesets.json");
+        return Result::failure(data::fieldIssue(path, "tileset", gameplay::noTileset(parsed.value->tileset)));
     }
     if (std::string tilesError = data::validateMapTiles(*parsed.value, *tileset); !tilesError.empty()) {
-        return Result::failure(path + ": " + tilesError);
+        return Result::failure(data::fieldIssue(path, {}, tilesError));
     }
     return parsed;
 }

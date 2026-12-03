@@ -11,6 +11,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/plugin_documents.hpp>
@@ -87,13 +88,16 @@ const data::PluginDef* EditorApp::pluginManifest(const std::string& id, std::str
         cache.loaded = true;
         cache.stamp = stamp;
         if (ec) {
-            cache.error = path + ": файла нет";
+            cache.error = data::fieldIssue(path, {}, core::msg("check.noFile", "файла нет")).message;
         } else if (const auto bytes = core::readFile(core::utf8Path(full)); !bytes) {
-            cache.error = path + ": не удалось прочитать файл";
+            cache.error = core::msg("data.readFailed", "{0}: не удалось прочитать файл", path);
         } else if (auto parsed = data::parsePlugin(*bytes, path); !parsed) {
             cache.error = parsed.error;
         } else if (parsed.value->id != id) {
-            cache.error = path + ": поле «id»: \"" + parsed.value->id + "\", а папка — \"" + id + "\"";
+            cache.error = data::fieldIssue(path, "id",
+                                           core::msg("check.pluginFolder", "\"{0}\", а папка плагина — \"{1}\"",
+                                                     parsed.value->id, id))
+                              .message;
         } else {
             cache.def = std::make_shared<const data::PluginDef>(std::move(*parsed.value));
         }
@@ -489,8 +493,8 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         if (!declared && !free) {
             continue;
         }
-        ImGui::BulletText("%s — %.*s%s", key.c_str(), static_cast<int>(info.description.size()),
-                          info.description.data(), declared ? "" : tr("plugins.implicitPermission"));
+        ImGui::BulletText("%s — %s%s", key.c_str(), data::pluginPermissionDescription(key).c_str(),
+                          declared ? "" : tr("plugins.implicitPermission"));
     }
     hintText(tr("plugins.permissionsHint"));
 

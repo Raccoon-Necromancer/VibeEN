@@ -26,8 +26,10 @@ namespace rccfrg::data::detail {
 
 using Json = nlohmann::json;
 
+// Ошибка разбора: путь до поля (пусто — документ целиком) и что не так (core::msg).
 struct DataError {
-    std::string message;
+    std::string field;
+    std::string what;
 };
 
 [[noreturn]] void fail(const std::string& path, const std::string& what);
@@ -110,7 +112,7 @@ template <typename T, typename Body> [[nodiscard]] LoadResult<T> guard(std::stri
     try {
         return LoadResult<T>::success(body());
     } catch (const DataError& error) {
-        return LoadResult<T>::failure(std::string(sourceName) + ": " + error.message);
+        return LoadResult<T>::failure(fieldIssue(sourceName, error.field, error.what));
     }
 }
 

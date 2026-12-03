@@ -44,9 +44,9 @@ public:
 [[nodiscard]] FormulaValues formulaValues(const std::vector<data::FormulaParam>& params,
                                           const std::function<double(data::FormulaStat)>& stat);
 
-// Скомпилировать все формулы базы данных при загрузке. Пустая строка — всё в порядке, иначе
-// «<skillsSource>: поле «skills[2].damage.formula»: <ошибка>».
-[[nodiscard]] std::string compileDatabaseFormulas(FormulaEngine& engine, const data::Database& database,
-                                                  std::string_view skillsSource = "skills.json");
+// Скомпилировать все формулы базы данных при загрузке. Пусто — всё в порядке, иначе первая ошибка:
+// «<skillsSource>: поле «skills[2].damage.formula»: <ошибка>» и путь до поля.
+[[nodiscard]] data::DataIssue compileDatabaseFormulas(FormulaEngine& engine, const data::Database& database,
+                                                      std::string_view skillsSource = "skills.json");
 
 } // namespace rccfrg::gameplay

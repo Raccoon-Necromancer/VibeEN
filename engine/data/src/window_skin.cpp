@@ -1,5 +1,7 @@
 #include <rccfrg/data/window_skin.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include "json_reader.hpp"
 
 namespace rccfrg::data {
@@ -59,14 +61,14 @@ NineSlice parseNineSlice(const Json& object, const std::string& path) {
     const std::string borderPath = child(path, "border");
     const Json& border = requireArray(field(object, "border", path), borderPath);
     if (border.size() != 4) {
-        fail(borderPath, "ожидалось 4 числа: слева, сверху, справа, снизу");
+        fail(borderPath, core::msg("skin.border", "ожидалось 4 числа: слева, сверху, справа, снизу"));
     }
     slice.left = asIntInRange(border[0], element(borderPath, 0), 0, slice.rect.width);
     slice.top = asIntInRange(border[1], element(borderPath, 1), 0, slice.rect.height);
     slice.right = asIntInRange(border[2], element(borderPath, 2), 0, slice.rect.width);
     slice.bottom = asIntInRange(border[3], element(borderPath, 3), 0, slice.rect.height);
     if (slice.left + slice.right > slice.rect.width || slice.top + slice.bottom > slice.rect.height) {
-        fail(borderPath, "края шире самой части скина");
+        fail(borderPath, core::msg("skin.borderWide", "края шире самой части скина"));
     }
     return slice;
 }
@@ -96,7 +98,7 @@ LoadResult<WindowSkinDef> parseWindowSkin(std::span<const std::uint8_t> bytes, s
                 const std::string text = asString(value, path);
                 const std::optional<Rgba8> color = parseHexColor(text);
                 if (!color) {
-                    fail(path, "ожидался цвет \"#rrggbb\" или \"#rrggbbaa\"");
+                    fail(path, core::msg("skin.color", "ожидался цвет \"#rrggbb\" или \"#rrggbbaa\""));
                 }
                 skin.colors.emplace(name, *color);
             }

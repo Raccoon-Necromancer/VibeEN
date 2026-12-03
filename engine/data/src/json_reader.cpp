@@ -1,5 +1,7 @@
 #include "json_reader.hpp"
 
+#include <rccfrg/core/message.hpp>
+
 #include <charconv>
 
 #include <cstdint>
@@ -7,13 +9,26 @@
 #include <utility>
 #include <vector>
 
+namespace rccfrg::data {
+
+DataIssue fieldIssue(std::string_view file, std::string_view field, std::string_view what) {
+    std::string message;
+    if (field.empty()) {
+        message = file.empty() ? std::string(what) : core::msg("data.inFile", "{0}: {1}", file, what);
+    } else if (file.empty()) {
+        message = core::msg("data.inField", "поле «{0}»: {1}", field, what);
+    } else {
+        message = core::msg("data.inFileField", "{0}: поле «{1}»: {2}", file, field, what);
+    }
+    return {std::move(message), std::string(field), std::string(file)};
+}
+
+} // namespace rccfrg::data
+
 namespace rccfrg::data::detail {
 
 void fail(const std::string& path, const std::string& what) {
-    if (path.empty()) {
-        throw DataError{what};
-    }
-    throw DataError{"поле «" + path + "»: " + what};
+    throw DataError{path, what};
 }
 
 std::string child(const std::string& path, std::string_view key) {
@@ -129,47 +144,48 @@ Json parseDocument(std::span<const std::uint8_t> bytes, std::string_view format,
             const Json ignored = Json::parse(bytes.begin(), bytes.end());
             (void)ignored;
         } catch (const Json::parse_error& error) {
-            fail({}, std::string("не удалось разобрать JSON (байт ") + std::to_string(error.byte) + ")");
+            fail({}, core::msg("data.jsonSyntax", "не удалось разобрать JSON (байт {0})", error.byte));
         } catch (const Json::out_of_range&) {
             // Число вне диапазона double (1e999, целое из сотен цифр) — out_of_range, а не parse_error.
-            fail({}, "не удалось разобрать JSON: число вне допустимого диапазона");
+            fail({}, core::msg("data.jsonNumberRange", "не удалось разобрать JSON: число вне допустимого диапазона"));
         } catch (const Json::exception& error) {
             // Прочие ошибки nlohmann не должны уронить загрузку: файл просто не разобран.
-            fail({}, std::string("не удалось разобрать JSON: ") + error.what());
+            fail({}, core::msg("data.jsonOther", "не удалось разобрать JSON: {0}", error.what()));
         }
-        fail({}, "не удалось разобрать JSON");
+        fail({}, core::msg("data.jsonFailed", "не удалось разобрать JSON"));
     }
     if (deeperThan(document, kMaxJsonDepth)) {
-        fail({}, "вложенность JSON больше " + std::to_string(kMaxJsonDepth) + " уровней");
+        fail({}, core::msg("data.jsonDepth", "вложенность JSON больше {0} уровней", kMaxJsonDepth));
     }
     if (!document.is_object()) {
-        fail({}, "ожидался объект JSON");
+        fail({}, core::msg("data.jsonNotObject", "ожидался объект JSON"));
     }
     const std::string actualFormat = stringField(document, "format", {});
     if (actualFormat != format) {
-        fail("format", "ожидалось \"" + std::string(format) + "\", а в файле \"" + actualFormat + "\"");
+        fail("format", core::msg("data.wrongFormat", "ожидалось \"{0}\", а в файле \"{1}\"", format, actualFormat));
     }
     const int version = intField(document, "version", {});
     if (version < 1) {
-        fail("version", "версия должна быть не меньше 1");
+        fail("version", core::msg("data.versionMin", "версия должна быть не меньше 1"));
     }
     if (version > maxVersion) {
-        fail("version", "файл версии " + std::to_string(version) + " создан более новой версией движка (" +
-                            "поддерживается до " + std::to_string(maxVersion) + ")");
+        fail("version",
+             core::msg("data.versionNewer", "файл версии {0} создан более новой версией движка (поддерживается до {1})",
+                       version, maxVersion));
     }
     return document;
 }
 
 const Json& requireObject(const Json& value, const std::string& path) {
     if (!value.is_object()) {
-        fail(path, "ожидался объект");
+        fail(path, core::msg("data.expectedObject", "ожидался объект"));
     }
     return value;
 }
 
 const Json& requireArray(const Json& value, const std::string& path) {
     if (!value.is_array()) {
-        fail(path, "ожидался массив");
+        fail(path, core::msg("data.expectedArray", "ожидался массив"));
     }
     return value;
 }
@@ -177,7 +193,7 @@ const Json& requireArray(const Json& value, const std::string& path) {
 const Json& field(const Json& object, std::string_view key, const std::string& path) {
     const Json* value = optionalField(object, key);
     if (value == nullptr) {
-        fail(child(path, key), "обязательное поле отсутствует");
+        fail(child(path, key), core::msg("data.requiredField", "обязательное поле отсутствует"));
     }
     return *value;
 }
@@ -220,9 +236,9 @@ int asIntInRange(const Json& value, const std::string& path, int min, int max) {
         return *number;
     }
     if (!value.is_number_integer()) {
-        fail(path, "ожидалось целое число");
+        fail(path, core::msg("data.expectedInt", "ожидалось целое число"));
     }
-    fail(path, "число вне допустимого диапазона " + std::to_string(min) + "…" + std::to_string(max));
+    fail(path, core::msg("data.intRange", "число вне допустимого диапазона {0}…{1}", min, max));
 }
 
 int asIntElementInRange(const Json& array, std::size_t index, const std::string& path, int min, int max) {
@@ -235,21 +251,21 @@ int asIntElementInRange(const Json& array, std::size_t index, const std::string&
 
 bool asBool(const Json& value, const std::string& path) {
     if (!value.is_boolean()) {
-        fail(path, "ожидалось true или false");
+        fail(path, core::msg("data.expectedBool", "ожидалось true или false"));
     }
     return value.get<bool>();
 }
 
 double asNumber(const Json& value, const std::string& path) {
     if (!value.is_number()) {
-        fail(path, "ожидалось число");
+        fail(path, core::msg("data.expectedNumber", "ожидалось число"));
     }
     return value.get<double>();
 }
 
 std::string asString(const Json& value, const std::string& path) {
     if (!value.is_string()) {
-        fail(path, "ожидалась строка");
+        fail(path, core::msg("data.expectedString", "ожидалась строка"));
     }
     return value.get<std::string>();
 }
@@ -257,7 +273,7 @@ std::string asString(const Json& value, const std::string& path) {
 std::string asNonEmptyString(const Json& value, const std::string& path) {
     std::string text = asString(value, path);
     if (text.empty()) {
-        fail(path, "строка не должна быть пустой");
+        fail(path, core::msg("data.emptyString", "строка не должна быть пустой"));
     }
     return text;
 }

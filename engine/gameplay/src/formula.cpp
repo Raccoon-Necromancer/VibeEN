@@ -12,15 +12,15 @@ FormulaValues formulaValues(const std::vector<data::FormulaParam>& params,
     return values;
 }
 
-std::string compileDatabaseFormulas(FormulaEngine& engine, const data::Database& database,
-                                    std::string_view skillsSource) {
+data::DataIssue compileDatabaseFormulas(FormulaEngine& engine, const data::Database& database,
+                                        std::string_view skillsSource) {
     for (std::size_t i = 0; i < database.skills.size(); ++i) {
         const data::SkillDef& skill = database.skills[i];
         if (skill.damage.formula.empty()) {
             continue;
         }
         if (std::string error = engine.compile(skill.damage.formula); !error.empty()) {
-            return std::string(skillsSource) + ": поле «skills[" + std::to_string(i) + "].damage.formula»: " + error;
+            return data::fieldIssue(skillsSource, "skills[" + std::to_string(i) + "].damage.formula", error);
         }
     }
     return {};
