@@ -59,6 +59,10 @@ bool fileExists(const std::string& path) {
     return true;
 }
 
+FileThreadScope::~FileThreadScope() {
+    SDL_CleanupTLS();
+}
+
 std::filesystem::path fsPath(std::string_view utf8) {
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }

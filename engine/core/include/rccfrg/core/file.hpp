@@ -36,6 +36,18 @@ bool openInSystem(const std::string& path);
 // пишет в лог.
 [[nodiscard]] bool fileExists(const std::string& path);
 
+// Поток, созданный не через SDL (std::thread, std::async), держит этот объект, пока работает с файлами: при
+// выходе из потока он освобождает данные SDL этого потока. Функции файлов идут через SDL, а SDL пишет текст
+// ошибки (например, fileExists для файла, которого нет) в буфер потока — без объекта буфер остаётся до конца
+// процесса, по утечке на каждый такой поток.
+class FileThreadScope {
+public:
+    FileThreadScope() = default;
+    FileThreadScope(const FileThreadScope&) = delete;
+    FileThreadScope& operator=(const FileThreadScope&) = delete;
+    ~FileThreadScope();
+};
+
 // Записать файл целиком (с заменой).
 bool writeFile(const std::string& path, std::span<const std::uint8_t> data);
 

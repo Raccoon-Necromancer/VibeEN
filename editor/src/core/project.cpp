@@ -115,6 +115,7 @@ bool EditorProject::startCheck() {
     m_pendingCheck = std::async(std::launch::async, [projectFile = m_projectFile, files = std::move(files),
                                                      texts = std::move(texts), previous = &m_game, edit = m_editCount,
                                                      database = databaseRevision()] {
+        const core::FileThreadScope fileThread; // проверка ищет файлы ресурсов (fileExists) — это поток не SDL
         const core::ScopedTiming timing("project-check");
         return CheckResult{gameplay::checkProject(projectFile, files, checkFormulas, previous), edit, database, texts};
     });
