@@ -11,6 +11,7 @@
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/gameplay/battle/battle.hpp>
 #include <rccfrg/input/input.hpp>
 
@@ -1582,6 +1583,7 @@ std::unique_ptr<scene::Scene> createGameOverScene(const ScreenEnv& env) {
 std::unique_ptr<scene::Scene> createBattleScene(const ScreenEnv& env, data::BattleCommand command,
                                                 std::function<void(gameplay::BattleOutcome)> onFinish,
                                                 std::string mapBackground) {
+    const core::ScopedTiming timing("battle-start");
     switch (env.game.database.system.battle.view) {
     case data::BattleView::Front:
         break; // другие виды — следующие варианты (решение 1 плана M4)

@@ -68,6 +68,7 @@ struct EditorOptions {
     bool migrate = false; // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
     long frames = 0; // закрыться после N кадров
     bool resave = false; // открыть проект, записать все файлы JSON и закрыться
+    bool profile = false; // сводки времени кадра ("##profile") и время долгих операций ("##time") в лог
 };
 
 enum class Tool { Pencil, Rectangle, Fill, Eyedropper, Select };

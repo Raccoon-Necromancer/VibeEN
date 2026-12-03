@@ -27,6 +27,7 @@ RectF toRect(const anim::FrameRect& rect) {
 
 data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context, const Start& start) {
     using Result = data::LoadResult<std::unique_ptr<MapScene>>;
+    const core::ScopedTiming timing("map-load");
     const GameData& game = context.game;
     ResourceCache& resources = context.resources;
 

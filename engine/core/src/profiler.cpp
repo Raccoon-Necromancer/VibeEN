@@ -1,6 +1,9 @@
 #include <rccfrg/core/profiler.hpp>
 
+#include <rccfrg/core/log.hpp>
+
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 
 namespace rccfrg::core {
@@ -310,6 +313,33 @@ std::string profileSummaryJson(const ProfileSummary& summary) {
     }
     out += "]}";
     return out;
+}
+
+namespace {
+
+// Атомарный: автосохранение при уходе в фон пишется из наблюдателя событий SDL — на Android это другой поток.
+std::atomic<bool> g_timingLog{false};
+
+} // namespace
+
+void setTimingLog(bool enabled) noexcept {
+    g_timingLog.store(enabled, std::memory_order_relaxed);
+}
+
+bool timingLog() noexcept {
+    return g_timingLog.load(std::memory_order_relaxed);
+}
+
+void logTiming(std::string_view what, double milliseconds) {
+    if (!timingLog()) {
+        return;
+    }
+    std::string line = "##time {\"what\":";
+    appendString(line, what);
+    line += ",\"ms\":";
+    appendNumber(line, milliseconds);
+    line += "}";
+    logText(LogLevel::Info, "core", line);
 }
 
 } // namespace rccfrg::core

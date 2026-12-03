@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <SDL3/SDL_time.h>
@@ -179,7 +180,10 @@ std::string PlayerFlow::startTestBattle(int troop, const std::vector<TestMember>
 }
 
 bool PlayerFlow::loadGame(int slot) {
-    auto loaded = m_saves.read(slot);
+    auto loaded = [&] {
+        const core::ScopedTiming timing("save-read");
+        return m_saves.read(slot);
+    }();
     if (!loaded) {
         RCCFRG_LOG_ERROR("save", "Загрузка не удалась: %s", loaded.error.c_str());
         return false;
@@ -211,6 +215,7 @@ bool PlayerFlow::saveGame(int slot) {
     if (map == nullptr) {
         return false;
     }
+    const core::ScopedTiming timing("save-write");
     return m_saves.write(slot, encode(*map));
 }
 
@@ -229,6 +234,7 @@ void PlayerFlow::prepareBackgroundSave() {
     if (map == nullptr || !map->canSnapshot()) {
         return; // посреди события — остаётся прежний снимок
     }
+    const core::ScopedTiming timing("save-snapshot");
     std::vector<std::uint8_t> bytes = encode(*map);
     if (bytes.empty()) {
         return;

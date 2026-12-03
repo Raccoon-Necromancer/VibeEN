@@ -10,6 +10,9 @@
 //   --plugins [ID]      открыть панель «Плагины» (и выбрать плагин ID)
 //   --asset PATH        открыть файл в панели «Ресурсы» (путь от корня проекта; лист персонажа — с формой метаданных)
 //   --profile-log PATH  панель «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
+//   --profile           раз в секунду писать сводку времени кадра редактора ("##profile {…}", как у плеера), а
+//                       время долгих операций — открытия, проверки и сохранения проекта, разбора карты, отмены
+//                       ("##time {…}") — замеры M7b, tools/measure.py
 //   --build-game        открыть окно «Собрать игру…» (снимки проверок; сборку не начинает)
 //   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
 //                       ошибок нет, 1 — есть (окно не создаётся)
@@ -28,6 +31,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/project.hpp>
@@ -86,6 +90,8 @@ int main(int argc, char** argv) {
             options.asset = argv[++i];
         } else if (arg == "--profile-log" && hasValue) {
             options.profileLog = argv[++i];
+        } else if (arg == "--profile") {
+            options.profile = true;
         } else if (arg == "--check") {
             options.check = true;
         } else if (arg == "--migrate") {
@@ -112,6 +118,7 @@ int main(int argc, char** argv) {
         validation = std::string_view(env) != "0";
     }
 
+    core::setTimingLog(options.profile);
     // Проверка и перевод проекта из командной строки (CI): без окна и графики.
     if (options.check || options.migrate) {
         std::string project = options.project;

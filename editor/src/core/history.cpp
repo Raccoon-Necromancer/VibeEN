@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/assets.hpp>
 
 #include <algorithm>
@@ -138,6 +139,7 @@ const std::string& History::redoLabel() const {
 }
 
 const std::vector<std::string>& History::undo(EditorProject& project) {
+    const core::ScopedTiming timing("history-undo");
     m_touched.clear();
     m_error.clear();
     if (!m_undo.empty()) {
@@ -155,6 +157,7 @@ const std::vector<std::string>& History::undo(EditorProject& project) {
 }
 
 const std::vector<std::string>& History::redo(EditorProject& project) {
+    const core::ScopedTiming timing("history-redo");
     m_touched.clear();
     m_error.clear();
     if (!m_redo.empty()) {
@@ -187,6 +190,7 @@ void History::clear() {
 
 Transaction::Transaction(EditorProject& project, std::string label, const std::vector<std::string>& paths)
     : m_project(&project) {
+    const core::ScopedTiming timing("edit-begin");
     m_step.label = std::move(label);
     for (const std::string& path : paths) {
         touch(path);
@@ -205,6 +209,7 @@ bool Transaction::commit(History& history) {
     if (m_project == nullptr) {
         return false;
     }
+    const core::ScopedTiming timing("edit-commit");
     bool changed = !m_step.moves.empty();
     std::vector<FileState> before;
     for (FileState& state : m_step.before) {

@@ -8,6 +8,7 @@
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/viewport.hpp>
@@ -105,6 +106,7 @@ void EditorApp::syncMap() {
 }
 
 void EditorApp::reloadMap() {
+    const core::ScopedTiming timing("map-reload");
     MapSession session;
     session.id = m_currentMap;
     session.path = m_project->mapPath(m_currentMap);

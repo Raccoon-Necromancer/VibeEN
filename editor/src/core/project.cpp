@@ -5,6 +5,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/data/tileset.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
@@ -69,6 +70,7 @@ data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::
 }
 
 void EditorProject::refresh() {
+    const core::ScopedTiming timing("project-check");
     // Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры.
     const gameplay::FormulaCheck formulas = [](const data::Database& database) {
         std::vector<std::string> keys;
@@ -360,6 +362,7 @@ bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string
 }
 
 bool EditorProject::save(std::string& error) {
+    const core::ScopedTiming timing("project-save");
     int written = 0;
     int removed = 0;
     for (auto& [path, file] : m_files) {

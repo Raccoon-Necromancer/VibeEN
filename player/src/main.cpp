@@ -496,7 +496,9 @@ GameLocation locateGame(const Options& options) {
 } // namespace
 
 int main(int argc, char** argv) {
+    const auto launchTime = core::monotonicTime();
     const Options options = parseOptions(argc, argv);
+    core::setTimingLog(options.profile); // время запуска, загрузки карт и сохранений — "##time" (замеры M7b)
 
     // Игра загружается до окна: название окна, ID программы и значок — из проекта.
     const GameLocation location = locateGame(options);
@@ -505,7 +507,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     const std::string& gameFile = location.projectFile;
-    data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(gameFile);
+    data::LoadResult<gameplay::GameData> game = [&] {
+        const core::ScopedTiming timing("game-data");
+        return gameplay::loadGameData(gameFile);
+    }();
     if (!game) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
         return 1;
@@ -1067,6 +1072,10 @@ int main(int argc, char** argv) {
                                   .entities = shownMap != nullptr ? shownMap->entityCount() : 0u});
             ++renderedFrames;
             ++fpsFrames;
+            if (renderedFrames == 1) {
+                core::logTiming("startup",
+                                std::chrono::duration<double, std::milli>(core::monotonicTime() - launchTime).count());
+            }
             if (lastFrame) {
                 running = false;
             }

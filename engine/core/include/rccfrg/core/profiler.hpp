@@ -188,6 +188,36 @@ private:
 // Сводка строкой JSON (одной строкой, без переводов строк) — для "##profile" и тестов.
 [[nodiscard]] std::string profileSummaryJson(const ProfileSummary& summary);
 
+// Время долгих операций (замеры M7b, tools/measure.py): запуск, загрузка карты, запись и чтение сохранения,
+// открытие и проверка проекта в редакторе. Журнал включён (--profile у плеера и редактора) — по строке
+// "##time {"what":"map-load","ms":12.5}" в лог на каждую операцию; выключен (по умолчанию) — одна проверка.
+void setTimingLog(bool enabled) noexcept;
+[[nodiscard]] bool timingLog() noexcept;
+// Записать время операции what (короткий ключ латиницей: "startup", "map-load"…), если журнал включён.
+void logTiming(std::string_view what, double milliseconds);
+
+// Время блока: { ScopedTiming timing("save-write"); … }.
+class ScopedTiming {
+public:
+    explicit ScopedTiming(std::string_view what) : m_what(what), m_active(timingLog()) {
+        if (m_active) {
+            m_start = Profiler::Clock::now();
+        }
+    }
+    ~ScopedTiming() {
+        if (m_active) {
+            logTiming(m_what, std::chrono::duration<double, std::milli>(Profiler::Clock::now() - m_start).count());
+        }
+    }
+    ScopedTiming(const ScopedTiming&) = delete;
+    ScopedTiming& operator=(const ScopedTiming&) = delete;
+
+private:
+    std::string_view m_what;
+    bool m_active;
+    Profiler::Clock::time_point m_start{};
+};
+
 } // namespace rccfrg::core
 
 // Зона фазы до конца блока; с RCCFRG_TRACY — ещё и зона Tracy с тем же именем.

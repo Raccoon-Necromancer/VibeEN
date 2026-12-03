@@ -4,6 +4,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
 
 #include <SDL3/SDL.h>
@@ -211,13 +212,24 @@ int EditorApp::run() {
         resaveAll();
         return m_project->dirty() ? 1 : 0;
     }
+    // Профайлер кадра (--profile, замеры M7b): ввод, логика (проверка после правок, разбор карты), построение
+    // интерфейса (кадр), отправка и ожидание кадра — сводка раз в секунду строкой "##profile", как у плеера.
+    core::Profiler& profiler = core::profiler();
+    profiler.setEnabled(m_options.profile);
     while (m_running) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            handleEvent(event);
+        profiler.frameBoundary();
+        if (std::optional<core::ProfileSummary> summary = profiler.takeSummary(); summary && m_options.profile) {
+            core::logText(core::LogLevel::Info, "editor", "##profile " + core::profileSummaryJson(*summary));
         }
-        m_playtest.poll();
-        processDialogResults();
+        {
+            const core::ProfileZone zone(core::ProfilePhase::Input);
+            SDL_Event event;
+            while (SDL_PollEvent(&event)) {
+                handleEvent(event);
+            }
+            m_playtest.poll();
+            processDialogResults();
+        }
         if (m_audio) {
             m_audio->update();
         }
@@ -227,22 +239,46 @@ int EditorApp::run() {
         }
         m_time = SDL_GetTicks() * 60 / 1000;
 
-        prepareFrame();
-        ImGui_ImplSDL3_NewFrame();
-        ImGui::NewFrame();
-        frame();
-        ImGui::Render();
-        ImDrawData* drawData = ImGui::GetDrawData();
-        m_imguiRenderer->updateTextures(drawData);
+        ImDrawData* drawData = nullptr;
+        {
+            const core::ProfileZone zone(core::ProfilePhase::Draw);
+            prepareFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            frame();
+            ImGui::Render();
+            drawData = ImGui::GetDrawData();
+        }
+        {
+            const core::ProfileZone zone(core::ProfilePhase::Submit);
+            m_imguiRenderer->updateTextures(drawData);
+        }
 
         const bool lastFrame = m_options.frames > 0 && m_frameCount >= m_options.frames - 1;
         if (lastFrame && !m_options.screenshot.empty()) {
             m_renderer.requestScreenshot(m_options.screenshot);
         }
-        if (m_renderer.beginFrame({0.08f, 0.08f, 0.09f, 1.0f})) {
-            m_renderer.beginUi();
-            m_imguiRenderer->render(drawData);
-            m_renderer.endFrame();
+        bool frameBegun = false;
+        {
+            const core::ProfileZone zone(core::ProfilePhase::Wait);
+            frameBegun = m_renderer.beginFrame({0.08f, 0.08f, 0.09f, 1.0f});
+        }
+        if (frameBegun) {
+            {
+                const core::ProfileZone zone(core::ProfilePhase::Submit);
+                m_renderer.beginUi();
+                m_imguiRenderer->render(drawData);
+                m_renderer.endFrame();
+            }
+            if (m_options.profile) {
+                const render::FrameStats stats = m_renderer.frameStats();
+                profiler.setCounters({.drawCalls = stats.drawCalls,
+                                      .vertices = stats.vertices,
+                                      .textures = stats.textures,
+                                      .textureBytes = stats.textureBytes,
+                                      .bufferBytes = stats.bufferBytes,
+                                      .gpuMs = stats.gpuMs});
+            }
             ++m_frameCount;
             if (lastFrame) {
                 m_running = false;
@@ -305,8 +341,11 @@ void EditorApp::prepareFrame() {
 
 void EditorApp::frame() {
     m_historySeries.clear(); // ключ серии — только для правки того же кадра
-    checkAfterEdits();
-    syncMap();
+    {
+        const core::ProfileZone zone(core::ProfilePhase::Logic);
+        checkAfterEdits();
+        syncMap();
+    }
     handleShortcuts();
     drawMenuBar();
     drawDockspace();
@@ -844,7 +883,10 @@ void EditorApp::runPending() {
 }
 
 bool EditorApp::openProject(const std::string& path) {
-    data::LoadResult<std::unique_ptr<EditorProject>> opened = EditorProject::open(path);
+    data::LoadResult<std::unique_ptr<EditorProject>> opened = [&] {
+        const core::ScopedTiming timing("project-open");
+        return EditorProject::open(path);
+    }();
     if (!opened) {
         showError(trf("error.openProject", path, opened.error));
         m_settings.removeRecent(path);

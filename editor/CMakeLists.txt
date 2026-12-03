@@ -33,6 +33,7 @@ rccfrg_add_module(editor_core
         tests/editor_core_tests.cpp
         tests/event_editor_tests.cpp
         tests/formula_check_tests.cpp
+        tests/measure_tests.cpp
         tests/plugin_editor_tests.cpp)
 
 if(TARGET rccfrg_editor_core_tests)
