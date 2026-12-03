@@ -342,19 +342,49 @@ bool sameRef(const JsonDocument& value, int id) {
     return value.is_number_integer() && value.get<int>() == id;
 }
 
-// Все строки документа: f(строка, указатель).
-template <typename F> void eachString(const JsonDocument& value, const JsonPointer& at, F&& f) {
+// Строки документа, для которых match(строка) — true: f(указатель). Путь копится ключами и номерами,
+// указатель собирается только для подошедшей строки (M7b: указатель на каждый элемент — на каждый тайл
+// большой карты — был основной долей времени поиска).
+struct PathStep {
+    const std::string* key = nullptr; // nullptr — элемент массива index
+    std::size_t index = 0;
+};
+
+template <typename Match, typename F>
+void eachStringWhere(const JsonDocument& value, std::vector<PathStep>& path, const Match& match, F&& f) {
     if (value.is_string()) {
-        f(value.get<std::string>(), at);
+        const std::string& text = value.get_ref<const std::string&>();
+        if (match(text)) {
+            JsonPointer at;
+            for (const PathStep& step : path) {
+                if (step.key != nullptr) {
+                    at /= *step.key;
+                } else {
+                    at /= step.index;
+                }
+            }
+            f(at);
+        }
     } else if (value.is_object()) {
         for (auto it = value.begin(); it != value.end(); ++it) {
-            eachString(*it, at / it.key(), f);
+            path.push_back({&it.key(), 0});
+            eachStringWhere(*it, path, match, f);
+            path.pop_back();
         }
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i) {
-            eachString(value[i], at / i, f);
+            if (value[i].is_structured() || value[i].is_string()) {
+                path.push_back({nullptr, i});
+                eachStringWhere(value[i], path, match, f);
+                path.pop_back();
+            }
         }
     }
+}
+
+template <typename Match, typename F> void eachStringWhere(const JsonDocument& document, const Match& match, F&& f) {
+    std::vector<PathStep> path;
+    eachStringWhere(document, path, match, f);
 }
 
 // Заменить во всех строках документа from на to. true — что-то заменено.
@@ -501,11 +531,9 @@ std::vector<DataSite> nameUses(EditorProject& project, NameKind kind, std::strin
             }
         });
         if (kind == NameKind::Variable) {
-            eachString(*document, JsonPointer(), [&](const std::string& text, const JsonPointer& at) {
-                if (text.find(markup) != std::string::npos) {
-                    uses.push_back({path, at});
-                }
-            });
+            eachStringWhere(
+                *document, [&](const std::string& text) { return text.find(markup) != std::string::npos; },
+                [&](const JsonPointer& at) { uses.push_back({path, at}); });
         }
     }
     return uses;
@@ -630,11 +658,12 @@ std::vector<DataSite> stringKeyUses(EditorProject& project, std::string_view key
             continue;
         }
         const bool table = path.starts_with("data/strings/");
-        eachString(*document, JsonPointer(), [&](const std::string& text, const JsonPointer& at) {
-            if ((!table && text == value) || text.find(markup) != std::string::npos) {
-                uses.push_back({path, at});
-            }
-        });
+        eachStringWhere(
+            *document,
+            [&](const std::string& text) {
+                return (!table && text == value) || text.find(markup) != std::string::npos;
+            },
+            [&](const JsonPointer& at) { uses.push_back({path, at}); });
     }
     return uses;
 }

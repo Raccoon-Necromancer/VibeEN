@@ -12,11 +12,13 @@
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <cstdint>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::editor {
@@ -26,6 +28,7 @@ using data::JsonDocument;
 // Пути файлов проекта (от корня).
 inline constexpr std::string_view kMapIndexPath = "data/maps/index.json";
 inline constexpr std::string_view kMapsDir = "data/maps/";
+inline constexpr std::string_view kDatabaseDir = "data/database/";
 
 // Отметка файла (EditorProject::stamp): равные отметки — файл тот же, читать и разбирать его заново не нужно.
 struct FileStamp {
@@ -42,7 +45,10 @@ struct FileStamp {
 struct MapParseKey {
     FileStamp file; // файл карты
     std::uint64_t tilesets = 0; // номер правки data/database/tilesets.json (проходимость, проверка тайлов)
-    std::uint64_t dataCheck = 0; // EditorProject::checkCount(): данные для ссылок на базу данных
+    // Номер проверки, с которой база данных (ссылки и имена при разборе) такая, как сейчас: проверка без правок
+    // базы данных его не меняет. Раньше здесь был номер любой проверки — и карта 256×256 разбиралась заново
+    // (около 180 мс) после каждой проверки, то есть после каждой паузы в рисовании (M7b).
+    std::uint64_t dataCheck = 0;
     friend bool operator==(const MapParseKey&, const MapParseKey&) = default;
 };
 
@@ -52,6 +58,9 @@ public:
     // M5c): каждый файл разбирается отдельно, разобравшееся используется, ошибки — issues(). Не
     // открывается, только если файла проекта нет или в нём не JSON.
     [[nodiscard]] static data::LoadResult<std::unique_ptr<EditorProject>> open(const std::string& projectFile);
+    ~EditorProject(); // дожидается фоновой проверки
+    EditorProject(const EditorProject&) = delete;
+    EditorProject& operator=(const EditorProject&) = delete;
 
     [[nodiscard]] const std::string& projectFile() const noexcept { return m_projectFile; }
     // Путь файла проекта от корня ("game.rccfrg").
@@ -62,9 +71,17 @@ public:
     [[nodiscard]] const gameplay::GameData& game() const noexcept { return m_game; }
     // Ошибки проекта на момент последней проверки (решение 5 плана M5c): по одной на файл.
     [[nodiscard]] const std::vector<gameplay::ProjectIssue>& issues() const noexcept { return m_issues; }
-    // Проверить проект заново по документам: данные игры и ошибки. Редактор вызывает её после правок
-    // (с задержкой), при сохранении и кнопкой.
+    // Проверить проект заново по документам: данные игры и ошибки. Редактор вызывает её при сохранении и
+    // кнопкой; идущая в фоне проверка (startCheck) при этом отменяется.
     void refresh();
+    // Проверка в фоновом потоке (M7b) — после правок, с задержкой: на большом проекте проверка идёт сотни
+    // миллисекунд, и редактор замирал после каждой паузы в рисовании. Главный поток берёт только тексты
+    // документов (кэш по номеру правки), разбор и проверки — в своём потоке. false — проверка уже идёт.
+    bool startCheck();
+    // Фоновая проверка закончилась — её данные игры и ошибки становятся текущими (true). Вызывать в начале
+    // кадра: game() и issues() меняются.
+    bool finishCheck();
+    [[nodiscard]] bool checking() const noexcept { return m_pendingCheck.valid(); }
     // Сколько раз проект проверялся: данные игры (game()) сменились — карты разбираются заново.
     [[nodiscard]] std::uint64_t checkCount() const noexcept { return m_checkCount; }
     // Номер правки, по которому сделана последняя проверка (сравнивать с editCount()).
@@ -104,6 +121,10 @@ public:
     bool createDocument(std::string_view path, JsonDocument document, std::string& error);
     // Копия содержимого для истории правок; nullopt — файла нет (или он не JSON — brokenBytes()).
     [[nodiscard]] std::optional<JsonDocument> snapshot(std::string_view path);
+    // Запасные копии для истории правок (M7b): после шага копия документа «до», доведённая изменениями шага
+    // до документа, остаётся здесь (прежние запасы заменяются); snapshot() того же файла берёт её, если она всё
+    // ещё равна документу, — без новой копии. У карты 256×256 копия и её удаление — 12 мс на мазок.
+    void keepSpareCopies(std::vector<std::pair<std::string, JsonDocument>> copies);
     // Номер правки файла: растёт при каждом изменении (кэши карт сверяются с ним). Перенос файла (moveFile)
     // меняет его под обоими путями и у файла без документа в памяти — с ошибкой JSON (раньше у такого
     // файла номер оставался 0, и окно «JSON файла» не видело, что файл ушёл или вернулся).
@@ -118,7 +139,8 @@ public:
     // который не разбирается как JSON, — его байты (parsed — false). nullopt — файла нет.
     [[nodiscard]] std::optional<std::string> jsonText(std::string_view path, bool& parsed);
     // Файлы проекта для проверки и загрузки данных (gameplay/project_check.hpp): документы в памяти —
-    // с несохранёнными правками, в стабильном виде; остальное — с диска.
+    // с несохранёнными правками, в стабильном виде; остальное — с диска. Снимок на момент вызова: его можно
+    // читать из другого потока.
     [[nodiscard]] gameplay::ProjectFiles files();
     // Номер последней правки любого файла проекта (кэши по всему проекту сверяются с ним).
     [[nodiscard]] std::uint64_t changeCount() const noexcept { return m_nextRevision; }
@@ -130,9 +152,9 @@ public:
 
     [[nodiscard]] bool dirty() const;
     [[nodiscard]] std::vector<std::string> dirtyFiles() const;
-    // Записать изменённые файлы, удалить удалённые; затем проверить проект заново (ошибки в данных
-    // сохранению не мешают — они в issues()). false — файл не записался (текст в error), записанное
-    // до ошибки остаётся записанным.
+    // Записать изменённые файлы, удалить удалённые; затем проверить проект заново, если документы правили после
+    // последней проверки (ошибки в данных сохранению не мешают — они в issues()). false — файл не записался (текст в
+    // error), записанное до ошибки остаётся записанным.
     bool save(std::string& error);
     // Записать (или удалить) только эти файлы, если они изменены; проверка проекта — не сразу (по
     // обычной задержке после правок). Для шагов с файловыми операциями (переименование ресурса).
@@ -182,6 +204,29 @@ private:
         bool onDisk = false; // файл есть на диске (на момент чтения или последнего сохранения)
         bool dirty = false;
         std::uint64_t revision = 1;
+        // Текст документа в стабильном виде (files(), parseMap) для номера правки textRevision: проверка брала
+        // текст каждого документа заново, и не раз за проверку (M7b).
+        std::shared_ptr<const std::string> text;
+        std::uint64_t textRevision = 0;
+    };
+
+    // Файлы базы данных в памяти и их номера правки: другие — база данных могла смениться.
+    using DatabaseRevision = std::vector<std::pair<std::string, std::uint64_t>>;
+    // Текст файла в снимке (files): готовый — text; документ, чей текст устарел, — его копия document, текст из
+    // неё пишет тот, кто читает снимок (фоновая проверка), и он возвращается в кэш файла (applyCheck).
+    struct SnapshotText {
+        std::shared_ptr<const std::string> text; // nullptr и нет document — файла нет
+        std::shared_ptr<const JsonDocument> document;
+        data::JsonStyle style = data::JsonStyle::Expanded;
+        std::uint64_t revision = 0; // номер правки документа на момент снимка
+    };
+    using SnapshotTexts = std::map<std::string, SnapshotText, std::less<>>;
+    // Итог проверки и то, по какому состоянию документов она сделана.
+    struct CheckResult {
+        gameplay::ProjectData data;
+        std::uint64_t edit = 0; // editCount() на момент снимка
+        DatabaseRevision database; // databaseRevision() на момент снимка
+        std::shared_ptr<SnapshotTexts> texts; // тексты, записанные проверкой, — в кэш
     };
 
     // Файл на диске, который не разбирается как JSON (load): его время изменения и размер, текст ошибки.
@@ -193,6 +238,13 @@ private:
 
     EditorProject() = default;
     File* load(std::string_view path, std::string* error);
+    // Текст документа файла (кэш по номеру правки); nullptr — документа нет.
+    std::shared_ptr<const std::string> textOf(File& file);
+    [[nodiscard]] DatabaseRevision databaseRevision() const;
+    // Снимок файлов (files): deferText — устаревшие тексты документов не пишутся сейчас, в снимок идут копии
+    // документов (M7b: текст карты 256×256 — 25 мс главного потока, копия — 5); texts — тексты снимка.
+    [[nodiscard]] gameplay::ProjectFiles snapshotFiles(bool deferText, std::shared_ptr<SnapshotTexts>* texts);
+    void applyCheck(CheckResult result);
     // Забыть запомненную ошибку JSON файла: следующее чтение — с диска (редактор сам меняет файл).
     void forgetFailure(std::string_view path);
 
@@ -205,12 +257,18 @@ private:
     std::uint64_t m_editCount = 0;
     std::uint64_t m_checkedEdit = 0;
     std::uint64_t m_checkCount = 0;
+    std::uint64_t m_databaseCheck = 0; // MapParseKey::dataCheck
+    DatabaseRevision m_checkedDatabase;
     std::map<std::string, File, std::less<>> m_files;
     // Номер правки путей, которые менял перенос файла (moveFile), — для revision() пути без записи в m_files.
     std::map<std::string, std::uint64_t, std::less<>> m_moveRevisions;
     // Файлы с ошибкой JSON (load): документа в памяти у них нет, ошибка — запомненная, пока файл тот же.
     std::map<std::string, Failure, std::less<>> m_failures;
     std::uint64_t m_nextRevision = 1;
+    std::vector<std::pair<std::string, JsonDocument>> m_spareCopies; // keepSpareCopies
+    // Фоновая проверка (startCheck): читает m_game (прошлые данные — для разделов с ошибкой), поэтому m_game
+    // меняется только после неё. Последнее поле: удаляется первым — дожидается потока.
+    std::future<CheckResult> m_pendingCheck;
 };
 
 // Записать ли ошибку разбора карты в консоль (окно карты): да, если до разбора показывалась другая карта

@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <thread>
 
 using namespace rccfrg;
 using namespace rccfrg::editor;
@@ -62,11 +63,15 @@ TEST_CASE("Замеры: правка большого проекта" * doctest
     REQUIRE(!path.empty());
     timed("project-files", [&] { (void)project.files(); });
 
-    // Мазки карандашом: по 10 клеток слоя земли в строке; каждый — шаг истории.
+    // Мазки карандашом: по 10 клеток слоя земли в строке; каждый — шаг истории. Память шага — без первого мазка:
+    // после него у проекта остаётся запасная копия карты (EditorProject::keepSpareCopies) — одна на проект.
     History history;
     constexpr int kStrokes = 20;
-    const std::size_t heapBefore = heapBytes();
+    std::size_t heapBefore = 0;
     for (int stroke = 0; stroke < kStrokes; ++stroke) {
+        if (stroke == 1) {
+            heapBefore = heapBytes();
+        }
         Transaction edit(project, "Карандаш", {path}); // edit-begin
         JsonDocument* document = project.edit(path);
         REQUIRE(document != nullptr);
@@ -82,8 +87,14 @@ TEST_CASE("Замеры: правка большого проекта" * doctest
     const std::size_t heapAfter = heapBytes();
     if (heapBefore != 0) {
         std::printf("##memory {\"what\":\"history-step\",\"bytes\":%zu}\n",
-                    heapAfter > heapBefore ? (heapAfter - heapBefore) / kStrokes : std::size_t{0});
+                    heapAfter > heapBefore ? (heapAfter - heapBefore) / (kStrokes - 1) : std::size_t{0});
     }
+    // Проверка после правки в фоне (M7b): главный поток — только снимок текстов документов (check-start).
+    timed("check-start", [&] { REQUIRE(project.startCheck()); });
+    while (!project.finishCheck()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    (void)project.edit(path); // проверка сразу — по новой правке
     timed("project-check-after-edit", [&] { project.refresh(); });
     for (int i = 0; i < kStrokes; ++i) {
         (void)history.undo(project); // history-undo

@@ -8,7 +8,10 @@
 #include <rccfrg/data/plugin.hpp>
 
 #include <algorithm>
+#include <map>
+#include <memory>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -559,6 +562,12 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
         if (!bytes) {
             continue;
         }
+        // Без строки "plugin" в тексте (и без \u-экранирования, которым её можно записать) команд плагинов в
+        // файле нет — он не разбирается: раньше каждая карта разбиралась здесь заново (M7b).
+        const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+        if (text.find("\"plugin\"") == std::string_view::npos && text.find("\\u") == std::string_view::npos) {
+            continue;
+        }
         std::string error;
         const std::optional<data::JsonDocument> document = data::parseJsonDocument(*bytes, error);
         if (!document) {
@@ -576,8 +585,18 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
     }
 }
 
-ProjectData checkProject(const std::string& projectFile, const ProjectFiles& files, const FormulaCheck& formulas,
+ProjectData checkProject(const std::string& projectFile, const ProjectFiles& projectFiles, const FormulaCheck& formulas,
                          const GameData* previous) {
+    // Каждый файл — одно чтение на проверку: карты и разделы базы данных читают несколько проходов (раньше
+    // редактор каждый раз заново переводил документ в текст, а файл с диска читался заново).
+    auto cache = std::make_shared<std::map<std::string, std::optional<std::vector<std::uint8_t>>, std::less<>>>();
+    const ProjectFiles files = [&projectFiles, cache](const std::string& path) {
+        auto it = cache->find(path);
+        if (it == cache->end()) {
+            it = cache->emplace(path, projectFiles(path)).first;
+        }
+        return it->second;
+    };
     ProjectData result = loadProjectData(projectFile, files, previous);
     checkMaps(result.game, files, result.issues);
     checkPlugins(result.game, projectFile, files, result.issues);

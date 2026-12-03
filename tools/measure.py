@@ -274,6 +274,7 @@ def table(results, before=None):
     add("Редактор · сохранение всего большого проекта, мс", ["editor", "resave", "time", "project-save"])
     add("Правка · «Проверка» большого проекта, мс", ["core", "stress", "time", "project-check"])
     add("Правка · проверка после мазка (большой проект), мс", ["core", "stress", "time", "project-check-after-edit"])
+    add("Правка · главный поток при проверке после мазка (большой проект), мс", ["core", "stress", "time", "check-start"])
     add("Правка · «Проверка» демо, мс", ["core", "demo", "time", "project-check"])
     add("Правка · разбор большой карты, мс", ["core", "stress", "time", "map-parse"])
     add("Правка · начало мазка по большой карте, мс", ["core", "stress", "time", "edit-begin"], 2)

@@ -35,6 +35,7 @@
 
 #include <imgui.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -325,6 +326,9 @@ private:
     // --- список команд и формы (command_editor.cpp)
     void drawCommandList(const std::string& path, const JsonPointer& root, const std::string& errorPath);
     void commandListKeys(const std::string& path, const std::vector<CommandRow>& rows);
+    // Строки списка команд root документа path — из кэша, пока документ не изменился.
+    const std::vector<CommandRow>& cachedCommandRows(const std::string& path, const JsonPointer& root,
+                                                     const JsonDocument& document);
     void selectRow(const CommandRow& row, bool extend);
     [[nodiscard]] bool rowSelected(const CommandRow& row) const;
     void openPalette(const std::string& path);
@@ -409,13 +413,16 @@ private:
     void assetsChanged();
 
     // --- база данных (database_panel.cpp, database_fields.cpp)
-    [[nodiscard]] std::vector<std::pair<int, std::string>> dbRecords(DbSection section);
+    // Записи раздела: ID и надпись «#ID имя». Список держится, пока проект не изменился (M7b: в большом
+    // проекте собирать его каждый кадр для каждого поля-ссылки — заметная доля кадра).
+    [[nodiscard]] const std::vector<std::pair<int, std::string>>& dbRecords(DbSection section);
     [[nodiscard]] std::string dbRecordName(DbSection section, int id);
     bool dbRecordCombo(const char* label, DbSection section, int& id, bool allowNone);
     void openDatabase(DbSection section, int id, std::string field = {});
     void drawDatabasePanel();
     void drawRecordList(DbSection section);
-    [[nodiscard]] bool recordHasIssue(const std::string& path, DbSection section, int id);
+    // Записи раздела с ошибкой по последней проверке: флаг по номеру записи в списке документа.
+    [[nodiscard]] std::vector<bool> brokenRecords(const std::string& path, DbSection section, std::size_t count);
     void createRecord(DbSection section, bool copy);
     void drawDeleteRecordModal();
     void drawObjectIssues(const std::string& path, const std::string& prefix);
@@ -667,6 +674,13 @@ private:
     // Список команд, палитра, формы.
     std::string m_listPath;
     JsonPointer m_listRoot;
+    // Строки списков команд по номеру правки документа (M7b: в событии из тысяч команд их сборка была основной
+    // долей кадра). Ключ — путь и указатель списка.
+    struct CommandRowsCache {
+        std::uint64_t revision = 0;
+        std::vector<CommandRow> rows;
+    };
+    std::map<std::string, CommandRowsCache> m_commandRowsCache;
     CommandSelection m_commandSelection;
     int m_commandCursor = -1; // строка курсора (для клавиш)
     bool m_scrollToCursor = false;
@@ -693,7 +707,15 @@ private:
     int m_dbRecord = 0;
     std::string m_dbTileset;
     std::string m_dbSearch;
+    struct DbRecordCache {
+        bool valid = false;
+        std::uint64_t change = 0; // EditorProject::changeCount() после сборки
+        std::uint64_t check = 0; // checkCount(): язык таблицы строк
+        std::vector<std::pair<int, std::string>> records;
+    };
+    std::array<DbRecordCache, static_cast<std::size_t>(DbSection::Names) + 1> m_dbRecordCache;
     int m_focusDatabase = 0;
+    bool m_dbScrollToRecord = false; // запись выбрана снаружи — список прокручивается к ней
     std::string m_dbFocusField; // поле из ошибки — подсветить
     bool m_dbShowJson = false;
     std::vector<std::pair<std::string, std::string>> m_dbTextWrites; // ключ "str:…" → текст (за кадр)

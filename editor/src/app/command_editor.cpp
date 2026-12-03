@@ -119,7 +119,7 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
         m_commandSelection = {};
         m_commandCursor = -1;
     }
-    const std::vector<CommandRow> rows = commandRows(*document, root);
+    const std::vector<CommandRow>& rows = cachedCommandRows(path, root, *document);
     const int errorRow = errorPath.empty() ? -1 : rowForEnginePath(rows, errorPath);
     if (m_commandCursor >= static_cast<int>(rows.size())) {
         m_commandCursor = static_cast<int>(rows.size()) - 1;
@@ -177,133 +177,144 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
     const SummaryContext context = summaryContext();
     const float indentWidth = ImGui::GetFontSize() * 1.4f;
     std::optional<std::pair<std::size_t, std::pair<JsonPointer, std::size_t>>> drop; // строка и куда
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-        const CommandRow& row = rows[i];
-        ImGui::PushID(static_cast<int>(i));
-        std::string text;
-        ImU32 color = IM_COL32(235, 235, 235, 255);
-        if (row.kind == CommandRow::Kind::Command) {
-            const JsonDocument* command = resolve(*document, row.command);
-            text = "◆ " + (command != nullptr ? commandSummary(*command, context) : std::string("?"));
-            const CommandDesc* desc = command != nullptr ? findCommand(stringOr(*command, "cmd")) : nullptr;
-            color = desc != nullptr ? groupColor(desc->group) : IM_COL32(255, 200, 120, 255);
-            if (desc != nullptr && desc->id == "comment") {
-                color = IM_COL32(140, 200, 140, 255);
+    // Рисуются только видимые строки (M7b: в событии бывают тысячи команд); строка курсора, к которой нужна
+    // прокрутка, — всегда.
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(rows.size()));
+    if (m_scrollToCursor && m_commandCursor >= 0) {
+        clipper.IncludeItemByIndex(m_commandCursor);
+    }
+    while (clipper.Step()) {
+        for (int visible = clipper.DisplayStart; visible < clipper.DisplayEnd; ++visible) {
+            const auto i = static_cast<std::size_t>(visible);
+            const CommandRow& row = rows[i];
+            ImGui::PushID(static_cast<int>(i));
+            std::string text;
+            ImU32 color = IM_COL32(235, 235, 235, 255);
+            if (row.kind == CommandRow::Kind::Command) {
+                const JsonDocument* command = resolve(*document, row.command);
+                text = "◆ " + (command != nullptr ? commandSummary(*command, context) : std::string("?"));
+                const CommandDesc* desc = command != nullptr ? findCommand(stringOr(*command, "cmd")) : nullptr;
+                color = desc != nullptr ? groupColor(desc->group) : IM_COL32(255, 200, 120, 255);
+                if (desc != nullptr && desc->id == "comment") {
+                    color = IM_COL32(140, 200, 140, 255);
+                }
+                // Боевые события: команда, которую бой пропускает, — бледная (решение 3 плана M6b).
+                if (m_listBattle && desc != nullptr && skippedInBattle(desc->id)) {
+                    color = IM_COL32(120, 120, 125, 255);
+                }
+            } else if (row.kind == CommandRow::Kind::Branch) {
+                text = ": " + std::string(tr(row.term.c_str()));
+                if (!row.label.empty()) {
+                    text += " «" + m_project->text(row.label) + "»";
+                }
+                color = IM_COL32(170, 170, 190, 255);
+            } else if (row.kind == CommandRow::Kind::End) {
+                text = ": " + std::string(tr(row.term.c_str()));
+                color = IM_COL32(170, 170, 190, 255);
+            } else {
+                text = "◆";
+                color = IM_COL32(110, 110, 120, 255);
             }
-            // Боевые события: команда, которую бой пропускает, — бледная (решение 3 плана M6b).
-            if (m_listBattle && desc != nullptr && skippedInBattle(desc->id)) {
-                color = IM_COL32(120, 120, 125, 255);
+            if (row.indent > 0) {
+                ImGui::Indent(indentWidth * static_cast<float>(row.indent));
             }
-        } else if (row.kind == CommandRow::Kind::Branch) {
-            text = ": " + std::string(tr(row.term.c_str()));
-            if (!row.label.empty()) {
-                text += " «" + m_project->text(row.label) + "»";
+            const bool selected = rowSelected(row);
+            if (static_cast<int>(i) == errorRow) {
+                const ImVec2 min = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    min,
+                    ImVec2(min.x + ImGui::GetContentRegionAvail().x, min.y + ImGui::GetTextLineHeightWithSpacing()),
+                    IM_COL32(150, 40, 40, 160));
             }
-            color = IM_COL32(170, 170, 190, 255);
-        } else if (row.kind == CommandRow::Kind::End) {
-            text = ": " + std::string(tr(row.term.c_str()));
-            color = IM_COL32(170, 170, 190, 255);
-        } else {
-            text = "◆";
-            color = IM_COL32(110, 110, 120, 255);
-        }
-        if (row.indent > 0) {
-            ImGui::Indent(indentWidth * static_cast<float>(row.indent));
-        }
-        const bool selected = rowSelected(row);
-        if (static_cast<int>(i) == errorRow) {
-            const ImVec2 min = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddRectFilled(
-                min, ImVec2(min.x + ImGui::GetContentRegionAvail().x, min.y + ImGui::GetTextLineHeightWithSpacing()),
-                IM_COL32(150, 40, 40, 160));
-        }
-        ImGui::PushStyleColor(ImGuiCol_Text, color);
-        if (ImGui::Selectable(text.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
-            selectRow(row, ImGui::GetIO().KeyShift);
-            m_commandCursor = static_cast<int>(i);
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                if (row.kind == CommandRow::Kind::Insert) {
-                    openPalette(path);
-                } else {
-                    const JsonPointer command = row.command;
-                    const auto [list, index] = splitCommand(command);
-                    if (const JsonDocument* value = resolve(*document, command)) {
-                        openCommandForm(path, list, index, *value, false);
+            ImGui::PushStyleColor(ImGuiCol_Text, color);
+            if (ImGui::Selectable(text.c_str(), selected, ImGuiSelectableFlags_AllowDoubleClick)) {
+                selectRow(row, ImGui::GetIO().KeyShift);
+                m_commandCursor = static_cast<int>(i);
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    if (row.kind == CommandRow::Kind::Insert) {
+                        openPalette(path);
+                    } else {
+                        const JsonPointer command = row.command;
+                        const auto [list, index] = splitCommand(command);
+                        if (const JsonDocument* value = resolve(*document, command)) {
+                            openCommandForm(path, list, index, *value, false);
+                        }
                     }
                 }
             }
-        }
-        ImGui::PopStyleColor();
-        if (m_listBattle && row.kind == CommandRow::Kind::Command && ImGui::IsItemHovered()) {
-            const JsonDocument* command = resolve(*document, row.command);
-            if (command != nullptr && skippedInBattle(stringOr(*command, "cmd"))) {
-                ImGui::SetTooltip("%s", tr("commands.skippedInBattle"));
-            }
-        }
-        if (static_cast<int>(i) == m_commandCursor && m_scrollToCursor) {
-            ImGui::SetScrollHereY();
-            m_scrollToCursor = false;
-        }
-        // Перетаскивание: выделенные команды переносятся перед строкой, на которую их отпустили.
-        if (row.kind == CommandRow::Kind::Command && ImGui::BeginDragDropSource()) {
-            if (!selected) {
-                selectRow(row, false);
-            }
-            ImGui::SetDragDropPayload(kCommandPayload, "", 1);
-            ImGui::TextUnformatted(text.c_str());
-            ImGui::EndDragDropSource();
-        }
-        if (ImGui::BeginDragDropTarget()) {
-            if (ImGui::AcceptDragDropPayload(kCommandPayload)) {
-                switch (row.kind) {
-                case CommandRow::Kind::Command:
-                case CommandRow::Kind::Insert:
-                    drop = std::make_pair(i, std::make_pair(row.list, row.index));
-                    break;
-                case CommandRow::Kind::Branch:
-                    drop = std::make_pair(i, std::make_pair(row.list, std::size_t{0}));
-                    break;
-                case CommandRow::Kind::End:
-                    drop = std::make_pair(i, std::make_pair(row.list, row.index + 1));
-                    break;
+            ImGui::PopStyleColor();
+            if (m_listBattle && row.kind == CommandRow::Kind::Command && ImGui::IsItemHovered()) {
+                const JsonDocument* command = resolve(*document, row.command);
+                if (command != nullptr && skippedInBattle(stringOr(*command, "cmd"))) {
+                    ImGui::SetTooltip("%s", tr("commands.skippedInBattle"));
                 }
             }
-            ImGui::EndDragDropTarget();
-        }
-        if (ImGui::BeginPopupContextItem("row")) {
-            if (!selected) {
-                selectRow(row, false);
-                m_commandCursor = static_cast<int>(i);
+            if (static_cast<int>(i) == m_commandCursor && m_scrollToCursor) {
+                ImGui::SetScrollHereY();
+                m_scrollToCursor = false;
             }
-            const bool commands = m_commandSelection.first < listSize(*document, m_commandSelection.list);
-            if (ImGui::MenuItem(tr("commands.edit"), "Enter", false, commands)) {
-                const JsonPointer pointer = m_commandSelection.list / m_commandSelection.first;
-                if (const JsonDocument* command = resolve(*document, pointer)) {
-                    openCommandForm(path, m_commandSelection.list, m_commandSelection.first, *command, false);
+            // Перетаскивание: выделенные команды переносятся перед строкой, на которую их отпустили.
+            if (row.kind == CommandRow::Kind::Command && ImGui::BeginDragDropSource()) {
+                if (!selected) {
+                    selectRow(row, false);
                 }
+                ImGui::SetDragDropPayload(kCommandPayload, "", 1);
+                ImGui::TextUnformatted(text.c_str());
+                ImGui::EndDragDropSource();
             }
-            if (ImGui::MenuItem(tr("commands.add"), "Insert")) {
-                openPalette(path);
+            if (ImGui::BeginDragDropTarget()) {
+                if (ImGui::AcceptDragDropPayload(kCommandPayload)) {
+                    switch (row.kind) {
+                    case CommandRow::Kind::Command:
+                    case CommandRow::Kind::Insert:
+                        drop = std::make_pair(i, std::make_pair(row.list, row.index));
+                        break;
+                    case CommandRow::Kind::Branch:
+                        drop = std::make_pair(i, std::make_pair(row.list, std::size_t{0}));
+                        break;
+                    case CommandRow::Kind::End:
+                        drop = std::make_pair(i, std::make_pair(row.list, row.index + 1));
+                        break;
+                    }
+                }
+                ImGui::EndDragDropTarget();
             }
-            ImGui::Separator();
-            if (ImGui::MenuItem(tr("menu.edit.cut"), "Ctrl+X", false, commands)) {
-                copyCommands(path, true);
+            if (ImGui::BeginPopupContextItem("row")) {
+                if (!selected) {
+                    selectRow(row, false);
+                    m_commandCursor = static_cast<int>(i);
+                }
+                const bool commands = m_commandSelection.first < listSize(*document, m_commandSelection.list);
+                if (ImGui::MenuItem(tr("commands.edit"), "Enter", false, commands)) {
+                    const JsonPointer pointer = m_commandSelection.list / m_commandSelection.first;
+                    if (const JsonDocument* command = resolve(*document, pointer)) {
+                        openCommandForm(path, m_commandSelection.list, m_commandSelection.first, *command, false);
+                    }
+                }
+                if (ImGui::MenuItem(tr("commands.add"), "Insert")) {
+                    openPalette(path);
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem(tr("menu.edit.cut"), "Ctrl+X", false, commands)) {
+                    copyCommands(path, true);
+                }
+                if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, commands)) {
+                    copyCommands(path, false);
+                }
+                if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, clipboardHas(ClipboardKind::Commands))) {
+                    pasteCommands(path);
+                }
+                if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, commands)) {
+                    deleteCommands(path);
+                }
+                ImGui::EndPopup();
             }
-            if (ImGui::MenuItem(tr("menu.edit.copy"), "Ctrl+C", false, commands)) {
-                copyCommands(path, false);
+            if (row.indent > 0) {
+                ImGui::Unindent(indentWidth * static_cast<float>(row.indent));
             }
-            if (ImGui::MenuItem(tr("menu.edit.paste"), "Ctrl+V", false, clipboardHas(ClipboardKind::Commands))) {
-                pasteCommands(path);
-            }
-            if (ImGui::MenuItem(tr("menu.edit.delete"), "Delete", false, commands)) {
-                deleteCommands(path);
-            }
-            ImGui::EndPopup();
+            ImGui::PopID();
         }
-        if (row.indent > 0) {
-            ImGui::Unindent(indentWidth * static_cast<float>(row.indent));
-        }
-        ImGui::PopID();
     }
     if (drop && m_commandSelection.valid) {
         const CommandSelection from = m_commandSelection;
@@ -322,6 +333,24 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
     }
     commandListKeys(path, rows);
     ImGui::EndChild();
+}
+
+const std::vector<CommandRow>& EditorApp::cachedCommandRows(const std::string& path, const JsonPointer& root,
+                                                            const JsonDocument& document) {
+    const std::uint64_t revision = m_project->revision(path);
+    std::string key = path + '#' + root.to_string();
+    auto it = m_commandRowsCache.find(key);
+    if (it == m_commandRowsCache.end()) {
+        if (m_commandRowsCache.size() >= 8) {
+            m_commandRowsCache.clear();
+        }
+        it = m_commandRowsCache.emplace(std::move(key), CommandRowsCache{}).first;
+    } else if (it->second.revision == revision) {
+        return it->second.rows;
+    }
+    it->second.revision = revision;
+    it->second.rows = commandRows(document, root);
+    return it->second.rows;
 }
 
 void EditorApp::commandListKeys(const std::string& path, const std::vector<CommandRow>& rows) {

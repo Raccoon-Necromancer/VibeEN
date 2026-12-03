@@ -1017,6 +1017,8 @@ void EditorApp::closeProject() {
     m_resources.reset();
     m_project.reset();
     m_indexStamp.reset();
+    m_dbRecordCache = {};
+    m_commandRowsCache.clear();
 }
 
 bool EditorApp::save() {

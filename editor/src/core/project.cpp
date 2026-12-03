@@ -1,6 +1,7 @@
 #include <rccfrg/editor/project.hpp>
 
 #include <rccfrg/editor/event_documents.hpp>
+#include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
 #include <rccfrg/core/file.hpp>
@@ -11,6 +12,7 @@
 #include <rccfrg/script/expression_engine.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <filesystem>
 #include <set>
@@ -69,23 +71,104 @@ data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::
     return Result::success(std::move(project));
 }
 
+EditorProject::~EditorProject() {
+    if (m_pendingCheck.valid()) {
+        m_pendingCheck.wait();
+    }
+}
+
+namespace {
+
+// Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры. Свой движок на
+// каждую проверку — и в фоновом потоке тоже.
+std::string checkFormulas(const data::Database& database) {
+    std::vector<std::string> keys;
+    keys.reserve(database.system.battle.params.size());
+    for (const data::FormulaParam& param : database.system.battle.params) {
+        keys.push_back(param.key);
+    }
+    script::ExpressionEngine engine(std::move(keys));
+    return gameplay::compileDatabaseFormulas(engine, database, "data/database/skills.json");
+}
+
+} // namespace
+
 void EditorProject::refresh() {
+    if (m_pendingCheck.valid()) {
+        m_pendingCheck.wait(); // её снимок старше: итог не нужен
+        m_pendingCheck = {};
+    }
     const core::ScopedTiming timing("project-check");
-    // Формулы навыков — выражения JavaScript: их компилирует модуль script, как при загрузке игры.
-    const gameplay::FormulaCheck formulas = [](const data::Database& database) {
-        std::vector<std::string> keys;
-        keys.reserve(database.system.battle.params.size());
-        for (const data::FormulaParam& param : database.system.battle.params) {
-            keys.push_back(param.key);
+    CheckResult result{gameplay::checkProject(m_projectFile, files(), checkFormulas, &m_game), m_editCount,
+                       databaseRevision(), nullptr};
+    applyCheck(std::move(result));
+}
+
+bool EditorProject::startCheck() {
+    if (m_pendingCheck.valid()) {
+        return false;
+    }
+    // Поток читает m_game (прошлые данные), пока главный только читает его же: меняется он в applyCheck, после
+    // потока.
+    std::shared_ptr<SnapshotTexts> texts;
+    gameplay::ProjectFiles files = snapshotFiles(true, &texts);
+    m_pendingCheck = std::async(std::launch::async, [projectFile = m_projectFile, files = std::move(files),
+                                                     texts = std::move(texts), previous = &m_game, edit = m_editCount,
+                                                     database = databaseRevision()] {
+        const core::ScopedTiming timing("project-check");
+        return CheckResult{gameplay::checkProject(projectFile, files, checkFormulas, previous), edit, database, texts};
+    });
+    return true;
+}
+
+bool EditorProject::finishCheck() {
+    if (!m_pendingCheck.valid() || m_pendingCheck.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+        return false;
+    }
+    applyCheck(m_pendingCheck.get());
+    return true;
+}
+
+void EditorProject::applyCheck(CheckResult result) {
+    // Тексты, которые записала проверка, — в кэш, если документ с тех пор не менялся.
+    if (result.texts != nullptr) {
+        for (const auto& [path, entry] : *result.texts) {
+            const auto it = m_files.find(path);
+            if (entry.revision != 0 && entry.text != nullptr && it != m_files.end() && it->second.document &&
+                it->second.revision == entry.revision && it->second.textRevision != entry.revision) {
+                it->second.text = entry.text;
+                it->second.textRevision = entry.revision;
+            }
         }
-        script::ExpressionEngine engine(std::move(keys));
-        return gameplay::compileDatabaseFormulas(engine, database, "data/database/skills.json");
-    };
-    gameplay::ProjectData data = gameplay::checkProject(m_projectFile, files(), formulas, &m_game);
-    m_game = std::move(data.game);
-    m_issues = std::move(data.issues);
-    m_checkedEdit = m_editCount;
+    }
+    m_game = std::move(result.data.game);
+    m_issues = std::move(result.data.issues);
+    m_checkedEdit = result.edit;
     ++m_checkCount;
+    if (m_databaseCheck == 0 || result.database != m_checkedDatabase) {
+        m_databaseCheck = m_checkCount;
+        m_checkedDatabase = std::move(result.database);
+    }
+}
+
+EditorProject::DatabaseRevision EditorProject::databaseRevision() const {
+    DatabaseRevision revision;
+    for (auto it = m_files.lower_bound(kDatabaseDir); it != m_files.end() && it->first.starts_with(kDatabaseDir);
+         ++it) {
+        revision.emplace_back(it->first, it->second.revision);
+    }
+    return revision;
+}
+
+std::shared_ptr<const std::string> EditorProject::textOf(File& file) {
+    if (!file.document) {
+        return nullptr;
+    }
+    if (!file.text || file.textRevision != file.revision) {
+        file.text = std::make_shared<const std::string>(data::writeJson(*file.document, file.style));
+        file.textRevision = file.revision;
+    }
+    return file.text;
 }
 
 EditorProject::File* EditorProject::load(std::string_view path, std::string* error) {
@@ -261,7 +344,21 @@ std::optional<JsonDocument> EditorProject::snapshot(std::string_view path) {
     if (file == nullptr) {
         return std::nullopt;
     }
+    const auto spare =
+        std::find_if(m_spareCopies.begin(), m_spareCopies.end(), [&](const auto& copy) { return copy.first == path; });
+    if (spare != m_spareCopies.end()) {
+        std::optional<JsonDocument> copy(std::move(spare->second));
+        m_spareCopies.erase(spare);
+        // Документ после шага меняли и без истории (отмена, перечитывание с диска) — запас устарел.
+        if (file->document && identicalJson(*copy, *file->document)) {
+            return copy;
+        }
+    }
     return file->document;
+}
+
+void EditorProject::keepSpareCopies(std::vector<std::pair<std::string, JsonDocument>> copies) {
+    m_spareCopies = std::move(copies);
 }
 
 std::uint64_t EditorProject::revision(std::string_view path) const {
@@ -293,18 +390,43 @@ std::optional<std::string> EditorProject::jsonText(std::string_view path, bool& 
 }
 
 gameplay::ProjectFiles EditorProject::files() {
-    return [this](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
-        if (const auto it = m_files.find(path); it != m_files.end()) {
-            if (it->second.bytes) {
-                return std::vector<std::uint8_t>(it->second.bytes->begin(), it->second.bytes->end());
+    return snapshotFiles(false, nullptr);
+}
+
+gameplay::ProjectFiles EditorProject::snapshotFiles(bool deferText, std::shared_ptr<SnapshotTexts>* texts) {
+    // Снимок: тексты документов (общие с кэшем — не копии), байты файлов с ошибкой JSON, nullptr — файла нет
+    // (удалён в редакторе). Чего в памяти нет — читается с диска.
+    auto snapshot = std::make_shared<SnapshotTexts>();
+    for (auto& [path, file] : m_files) {
+        SnapshotText entry;
+        if (file.bytes) {
+            entry.text = std::make_shared<const std::string>(*file.bytes);
+        } else if (file.document && deferText && (!file.text || file.textRevision != file.revision)) {
+            entry.document = std::make_shared<const JsonDocument>(*file.document);
+            entry.style = file.style;
+            entry.revision = file.revision;
+        } else {
+            entry.text = textOf(file);
+        }
+        snapshot->emplace(path, std::move(entry));
+    }
+    if (texts != nullptr) {
+        *texts = snapshot;
+    }
+    // Снимок читает один поток (проверка — у себя): текст из копии документа пишется при первом чтении.
+    return [snapshot, paths = paths()](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
+        if (const auto it = snapshot->find(path); it != snapshot->end()) {
+            SnapshotText& entry = it->second;
+            if (entry.text == nullptr && entry.document != nullptr) {
+                entry.text = std::make_shared<const std::string>(data::writeJson(*entry.document, entry.style));
+                entry.document.reset();
             }
-            if (!it->second.document) {
+            if (entry.text == nullptr) {
                 return std::nullopt;
             }
-            const std::string text = data::writeJson(*it->second.document, it->second.style);
-            return std::vector<std::uint8_t>(text.begin(), text.end());
+            return std::vector<std::uint8_t>(entry.text->begin(), entry.text->end());
         }
-        const std::string full = paths().resolve(path);
+        const std::string full = paths.resolve(path);
         if (!core::fileExists(full)) {
             return std::nullopt;
         }
@@ -342,9 +464,10 @@ bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string
         forgetFailure(path);
         if (file.document || file.bytes) {
             // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
-            const std::string text = file.document ? data::writeJson(*file.document, file.style) : *file.bytes;
+            const std::shared_ptr<const std::string> text = file.document ? textOf(file) : nullptr;
+            const std::string& bytes = text != nullptr ? *text : *file.bytes;
             const std::string dir = parentDir(fullPath);
-            if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(text))) {
+            if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(bytes))) {
                 error = fullPath + ": не удалось записать файл";
                 return false;
             }
@@ -373,9 +496,10 @@ bool EditorProject::save(std::string& error) {
         forgetFailure(path);
         if (file.document || file.bytes) {
             // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
-            const std::string text = file.document ? data::writeJson(*file.document, file.style) : *file.bytes;
+            const std::shared_ptr<const std::string> text = file.document ? textOf(file) : nullptr;
+            const std::string& bytes = text != nullptr ? *text : *file.bytes;
             const std::string dir = parentDir(fullPath);
-            if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(text))) {
+            if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(bytes))) {
                 error = fullPath + ": не удалось записать файл";
                 return false;
             }
@@ -392,7 +516,11 @@ bool EditorProject::save(std::string& error) {
         file.dirty = false;
     }
     RCCFRG_LOG_INFO("editor", "Сохранено: файлов записано %d, удалено %d", written, removed);
-    refresh();
+    // Запись документов не меняет: проверка — только если их правили после последней (или она ещё идёт). Раньше
+    // проверка шла всегда, и большой проект замирал при каждом сохранении (M7b).
+    if (m_checkedEdit != m_editCount || m_pendingCheck.valid()) {
+        refresh();
+    }
     return true;
 }
 
@@ -547,8 +675,14 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     if (map == nullptr) {
         return Result::failure(error);
     }
-    const std::string text = data::writeJson(*map, data::JsonStyle::Map);
-    Result parsed = data::parseMap(bytesOf(text), path, &m_game.database);
+    // Текст — из кэша, если файл пишется в виде карты (так у файлов карт).
+    std::shared_ptr<const std::string> text;
+    if (const auto it = m_files.find(path); it != m_files.end() && it->second.style == data::JsonStyle::Map) {
+        text = textOf(it->second);
+    } else {
+        text = std::make_shared<const std::string>(data::writeJson(*map, data::JsonStyle::Map));
+    }
+    Result parsed = data::parseMap(bytesOf(*text), path, &m_game.database);
     if (!parsed) {
         return parsed;
     }
@@ -564,7 +698,7 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
 }
 
 MapParseKey EditorProject::mapParseKey(std::string_view path) const {
-    return {stamp(path), revision(kTilesetsPath), m_checkCount};
+    return {stamp(path), revision(kTilesetsPath), m_databaseCheck};
 }
 
 const data::TilesetDatabase& EditorProject::tilesets() {

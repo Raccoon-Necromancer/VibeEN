@@ -30,12 +30,272 @@ void restore(EditorProject& project, const FileState& state) {
     }
 }
 
-void apply(EditorProject& project, const std::vector<FileState>& states, std::vector<std::string>& touched) {
-    touched.clear();
-    for (const FileState& state : states) {
-        restore(project, state);
-        touched.push_back(state.path);
+// Изменённое место — значение целиком.
+void replaced(std::vector<JsonSplice>& out, const JsonDocument::json_pointer& at, const JsonDocument& a,
+              const JsonDocument& b) {
+    JsonSplice splice;
+    splice.at = at;
+    splice.before.push_back(a);
+    splice.after.push_back(b);
+    out.push_back(std::move(splice));
+}
+
+// Отрезок массива [index, index + count) в a заменён на [index, index + countB) из b.
+void splicedRange(std::vector<JsonSplice>& out, const JsonDocument::json_pointer& at, const JsonDocument& a,
+                  const JsonDocument& b, std::size_t index, std::size_t countA, std::size_t countB) {
+    JsonSplice splice;
+    splice.at = at;
+    splice.array = true;
+    splice.index = index;
+    const auto ia = static_cast<std::ptrdiff_t>(index);
+    splice.before.assign(a.begin() + ia, a.begin() + ia + static_cast<std::ptrdiff_t>(countA));
+    splice.after.assign(b.begin() + ia, b.begin() + ia + static_cast<std::ptrdiff_t>(countB));
+    out.push_back(std::move(splice));
+}
+
+// Равенство для истории: как ==, но целое и дробное число различаются (1 и 1.0 пишутся в файл по-разному);
+// целые со знаком и без — нет (разбор даёт 5u, правка поля — 5).
+bool identical(const JsonDocument& a, const JsonDocument& b) {
+    using Type = JsonDocument::value_t;
+    if (a.type() != b.type()) {
+        return a.is_number_integer() && b.is_number_integer() && a == b;
     }
+    // Массивы и простые значения — напрямую, без проверок operator[] и общего operator== (M7b: сравнение
+    // карты 256×256 после мазка).
+    switch (a.type()) {
+    case Type::array: {
+        const auto& x = a.get_ref<const JsonDocument::array_t&>();
+        const auto& y = b.get_ref<const JsonDocument::array_t&>();
+        return std::equal(x.begin(), x.end(), y.begin(), y.end(), identical);
+    }
+    case Type::object: {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (auto ia = a.begin(), ib = b.begin(); ia != a.end(); ++ia, ++ib) {
+            if (ia.key() != ib.key() || !identical(*ia, *ib)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    case Type::number_integer:
+        return a.get_ref<const JsonDocument::number_integer_t&>() == b.get_ref<const JsonDocument::number_integer_t&>();
+    case Type::number_unsigned:
+        return a.get_ref<const JsonDocument::number_unsigned_t&>() ==
+               b.get_ref<const JsonDocument::number_unsigned_t&>();
+    case Type::string:
+        return a.get_ref<const std::string&>() == b.get_ref<const std::string&>();
+    default:
+        return a == b;
+    }
+}
+
+bool sameContainer(const JsonDocument& a, const JsonDocument& b) {
+    return (a.is_object() && b.is_object()) || (a.is_array() && b.is_array());
+}
+
+// Простые значения, между которыми столько равных или меньше, идут одним отрезком: отдельный отрезок на каждую
+// клетку мазка «через одну» весил бы больше самих клеток.
+constexpr std::size_t kRunGap = 4;
+
+void diffInto(const JsonDocument& a, const JsonDocument& b, JsonDocument::json_pointer& at,
+              std::vector<JsonSplice>& out) {
+    if (a.is_object() && b.is_object()) {
+        bool sameKeys = a.size() == b.size();
+        for (auto ia = a.begin(), ib = b.begin(); sameKeys && ia != a.end(); ++ia, ++ib) {
+            sameKeys = ia.key() == ib.key();
+        }
+        if (!sameKeys) {
+            replaced(out, at, a, b);
+            return;
+        }
+        for (auto ia = a.begin(), ib = b.begin(); ia != a.end(); ++ia, ++ib) {
+            if (sameContainer(*ia, *ib)) {
+                at.push_back(ia.key());
+                diffInto(*ia, *ib, at, out);
+                at.pop_back();
+            } else if (!identical(*ia, *ib)) {
+                at.push_back(ia.key());
+                replaced(out, at, *ia, *ib);
+                at.pop_back();
+            }
+        }
+        return;
+    }
+    if (a.is_array() && b.is_array()) {
+        // Общие начало и конец; между ними — отрезок или (при той же длине) поэлементно.
+        const auto& xs = a.get_ref<const JsonDocument::array_t&>();
+        const auto& ys = b.get_ref<const JsonDocument::array_t&>();
+        const std::size_t na = xs.size();
+        const std::size_t nb = ys.size();
+        std::size_t prefix = 0;
+        while (prefix < na && prefix < nb && identical(xs[prefix], ys[prefix])) {
+            ++prefix;
+        }
+        std::size_t suffix = 0;
+        while (suffix < na - prefix && suffix < nb - prefix && identical(xs[na - 1 - suffix], ys[nb - 1 - suffix])) {
+            ++suffix;
+        }
+        if (na != nb) {
+            splicedRange(out, at, a, b, prefix, na - prefix - suffix, nb - prefix - suffix);
+            return;
+        }
+        const std::size_t end = na - suffix;
+        std::size_t runStart = 0;
+        std::size_t runEnd = 0; // отрезок простых значений [runStart, runEnd); пустой — runEnd == runStart
+        bool run = false;
+        const auto closeRun = [&] {
+            if (run) {
+                splicedRange(out, at, a, b, runStart, runEnd - runStart, runEnd - runStart);
+                run = false;
+            }
+        };
+        for (std::size_t i = prefix; i < end; ++i) {
+            const JsonDocument& x = xs[i];
+            const JsonDocument& y = ys[i];
+            if (sameContainer(x, y)) {
+                if (identical(x, y)) {
+                    continue;
+                }
+                closeRun();
+                at.push_back(std::to_string(i));
+                diffInto(x, y, at, out);
+                at.pop_back();
+                continue;
+            }
+            if (identical(x, y)) {
+                continue;
+            }
+            if (run && i - runEnd <= kRunGap) {
+                runEnd = i + 1;
+            } else {
+                closeRun();
+                run = true;
+                runStart = i;
+                runEnd = i + 1;
+            }
+        }
+        closeRun();
+        return;
+    }
+    if (!identical(a, b)) {
+        replaced(out, at, a, b);
+    }
+}
+
+// Значение по пути: nullptr — пути нет.
+const JsonDocument* find(const JsonDocument& document, const JsonDocument::json_pointer& at) {
+    try {
+        return &document.at(at);
+    } catch (const JsonDocument::exception&) {
+        return nullptr;
+    }
+}
+
+// В документе сейчас — то, что изменение ожидает: expected у отрезка или значения.
+bool matches(const JsonDocument& document, const JsonSplice& splice, bool forward) {
+    const std::vector<JsonDocument>& expected = forward ? splice.before : splice.after;
+    const JsonDocument* target = find(document, splice.at);
+    if (target == nullptr) {
+        return false;
+    }
+    if (!splice.array) {
+        return expected.size() == 1 && identical(*target, expected.front());
+    }
+    if (!target->is_array() || splice.index > target->size() || expected.size() > target->size() - splice.index) {
+        return false;
+    }
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        if (!identical((*target)[splice.index + i], expected[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void applySplice(JsonDocument& document, const JsonSplice& splice, bool forward) {
+    const std::vector<JsonDocument>& from = forward ? splice.before : splice.after;
+    const std::vector<JsonDocument>& to = forward ? splice.after : splice.before;
+    JsonDocument& target = document.at(splice.at);
+    if (!splice.array) {
+        target = to.front();
+        return;
+    }
+    auto& items = target.get_ref<JsonDocument::array_t&>();
+    const auto first = items.begin() + static_cast<std::ptrdiff_t>(splice.index);
+    if (from.size() == to.size()) {
+        std::copy(to.begin(), to.end(), first);
+        return;
+    }
+    items.erase(first, first + static_cast<std::ptrdiff_t>(from.size()));
+    items.insert(items.begin() + static_cast<std::ptrdiff_t>(splice.index), to.begin(), to.end());
+}
+
+// Последние изменения файла в списке (их применяют первыми): с ними сверяется документ перед отменой (forward =
+// false) или первые — перед повтором.
+const FileChange* firstApplied(const std::vector<FileChange>& changes, const std::string& path, bool forward) {
+    if (forward) {
+        for (const FileChange& change : changes) {
+            if (change.path == path) {
+                return &change;
+            }
+        }
+        return nullptr;
+    }
+    for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
+        if (it->path == path) {
+            return &*it;
+        }
+    }
+    return nullptr;
+}
+
+// Изменения шага — назад (отмена) или вперёд (повтор). Сначала каждый файл сверяется с изменениями, которые
+// применятся к нему первыми: файл изменили вне редактора — false (текст в error), ничего не тронуто.
+bool applyChanges(EditorProject& project, const std::vector<FileChange>& changes, bool forward,
+                  std::vector<std::string>& touched, std::string& error) {
+    touched.clear();
+    for (const FileChange& change : changes) {
+        if (std::find(touched.begin(), touched.end(), change.path) != touched.end()) {
+            continue;
+        }
+        touched.push_back(change.path);
+        const FileChange* first = firstApplied(changes, change.path, forward);
+        if (first->whole) {
+            continue;
+        }
+        const JsonDocument* document = project.document(first->path);
+        if (document == nullptr) {
+            error = first->path + ": файл изменён вне редактора (документа нет)";
+            return false;
+        }
+        const auto mismatch = [&](const JsonSplice& splice) { return !matches(*document, splice, forward); };
+        if (forward ? std::any_of(first->splices.begin(), first->splices.end(), mismatch)
+                    : std::any_of(first->splices.rbegin(), first->splices.rend(), mismatch)) {
+            error = first->path + ": файл изменён вне редактора — шаг не совпадает с ним";
+            return false;
+        }
+    }
+    const auto applyOne = [&](const FileChange& change) {
+        if (change.whole) {
+            restore(project, forward ? change.after : change.before);
+            return;
+        }
+        JsonDocument* document = project.edit(change.path);
+        if (document == nullptr) {
+            return; // сверено выше: документ есть
+        }
+        if (!applyJsonSplices(*document, change.splices, forward)) {
+            RCCFRG_LOG_ERROR("editor", "%s: шаг истории не совпадает с документом", change.path.c_str());
+        }
+    };
+    if (forward) {
+        std::for_each(changes.begin(), changes.end(), applyOne);
+    } else {
+        std::for_each(changes.rbegin(), changes.rend(), applyOne);
+    }
+    return true;
 }
 
 // Файловые операции шага (вперёд или обратно) — до документов: при ошибке сделанные откатываются,
@@ -103,22 +363,10 @@ bool moveProjectFile(EditorProject& project, const FileMove& move, std::string& 
 
 void History::push(EditStep step) {
     if (!step.series.empty() && !m_undo.empty() && m_undo.back().series == step.series) {
-        // Продолжение серии: «до» — от первого шага серии, «после» — от этого.
+        // Продолжение серии: её изменения — после изменений прошлых шагов серии (отмена идёт с конца).
         EditStep& last = m_undo.back();
-        for (FileState& before : step.before) {
-            const auto same = [&](const FileState& s) { return s.path == before.path; };
-            if (std::none_of(last.before.begin(), last.before.end(), same)) {
-                last.before.push_back(std::move(before));
-            }
-        }
-        for (FileState& after : step.after) {
-            const auto same = [&](const FileState& s) { return s.path == after.path; };
-            const auto it = std::find_if(last.after.begin(), last.after.end(), same);
-            if (it != last.after.end()) {
-                *it = std::move(after);
-            } else {
-                last.after.push_back(std::move(after));
-            }
+        for (FileChange& change : step.changes) {
+            last.changes.push_back(std::move(change));
         }
         m_redo.clear();
         return;
@@ -147,9 +395,14 @@ const std::vector<std::string>& History::undo(EditorProject& project) {
             RCCFRG_LOG_ERROR("editor", "Отменить «%s» нельзя: %s", m_undo.back().label.c_str(), m_error.c_str());
             return m_touched;
         }
+        if (!applyChanges(project, m_undo.back().changes, false, m_touched, m_error)) {
+            (void)runMoves(project, m_undo.back(), true, m_error); // файловые операции — обратно, как были
+            RCCFRG_LOG_ERROR("editor", "Отменить «%s» нельзя: %s", m_undo.back().label.c_str(), m_error.c_str());
+            m_touched.clear();
+            return m_touched;
+        }
         EditStep step = std::move(m_undo.back());
         m_undo.pop_back();
-        apply(project, step.before, m_touched);
         saveStep(project, step);
         m_redo.push_back(std::move(step));
     }
@@ -165,9 +418,14 @@ const std::vector<std::string>& History::redo(EditorProject& project) {
             RCCFRG_LOG_ERROR("editor", "Повторить «%s» нельзя: %s", m_redo.back().label.c_str(), m_error.c_str());
             return m_touched;
         }
+        if (!applyChanges(project, m_redo.back().changes, true, m_touched, m_error)) {
+            (void)runMoves(project, m_redo.back(), false, m_error);
+            RCCFRG_LOG_ERROR("editor", "Повторить «%s» нельзя: %s", m_redo.back().label.c_str(), m_error.c_str());
+            m_touched.clear();
+            return m_touched;
+        }
         EditStep step = std::move(m_redo.back());
         m_redo.pop_back();
-        apply(project, step.after, m_touched);
         saveStep(project, step);
         m_undo.push_back(std::move(step));
     }
@@ -199,10 +457,10 @@ Transaction::Transaction(EditorProject& project, std::string label, const std::v
 
 void Transaction::touch(const std::string& path) {
     if (m_project == nullptr || path.empty() ||
-        std::any_of(m_step.before.begin(), m_step.before.end(), [&](const FileState& s) { return s.path == path; })) {
+        std::any_of(m_before.begin(), m_before.end(), [&](const FileState& s) { return s.path == path; })) {
         return;
     }
-    m_step.before.push_back(stateOf(*m_project, path));
+    m_before.push_back(stateOf(*m_project, path));
 }
 
 bool Transaction::commit(History& history) {
@@ -211,31 +469,50 @@ bool Transaction::commit(History& history) {
     }
     const core::ScopedTiming timing("edit-commit");
     bool changed = !m_step.moves.empty();
-    std::vector<FileState> before;
-    for (FileState& state : m_step.before) {
-        FileState after = stateOf(*m_project, state.path);
-        if (state.bytes && sameState(state, after)) {
-            // Файл с ошибкой JSON, который шаг не изменил, в шаг не входит: отмена не вернула бы его
-            // старые байты поверх исправленных вне редактора.
-            continue;
+    std::vector<std::pair<std::string, JsonDocument>> spares;
+    for (FileState& before : m_before) {
+        FileChange change;
+        change.path = before.path;
+        // Документ был и остался — изменённые места; иначе — состояния целиком (сравнение без копии документа).
+        const JsonDocument* now = m_project->document(before.path);
+        if (before.content && now != nullptr) {
+            change.splices = diffJson(*before.content, *now);
+            // Копия «до», доведённая изменениями до документа, — запас для следующей правки файла
+            // (EditorProject::keepSpareCopies).
+            if (applyJsonSplices(*before.content, change.splices, true)) {
+                spares.emplace_back(before.path, std::move(*before.content));
+            }
+            if (change.splices.empty()) {
+                continue;
+            }
+        } else {
+            FileState after = stateOf(*m_project, before.path);
+            if (sameState(before, after)) {
+                // Не изменился (и файл с ошибкой JSON, который шаг не изменил, в шаг не входит: отмена не
+                // вернула бы его старые байты поверх исправленных вне редактора).
+                continue;
+            }
+            change.whole = true;
+            change.before = std::move(before);
+            change.after = std::move(after);
         }
-        changed = changed || !sameState(state, after);
-        before.push_back(std::move(state));
-        m_step.after.push_back(std::move(after));
+        changed = true;
+        m_step.changes.push_back(std::move(change));
     }
-    m_step.before = std::move(before);
     if (changed) {
         history.push(std::move(m_step));
     }
+    m_project->keepSpareCopies(std::move(spares));
     m_project = nullptr;
     m_step = {};
+    m_before.clear();
     return changed;
 }
 
 std::vector<std::string> Transaction::paths() const {
     std::vector<std::string> paths;
-    paths.reserve(m_step.before.size());
-    for (const FileState& state : m_step.before) {
+    paths.reserve(m_before.size());
+    for (const FileState& state : m_before) {
         paths.push_back(state.path);
     }
     return paths;
@@ -251,7 +528,7 @@ void Transaction::cancel() {
                 RCCFRG_LOG_ERROR("editor", "%s", error.c_str());
             }
         }
-        for (const FileState& before : m_step.before) {
+        for (const FileState& before : m_before) {
             if (!sameState(stateOf(*m_project, before.path), before)) {
                 restore(*m_project, before);
             }
@@ -259,6 +536,37 @@ void Transaction::cancel() {
     }
     m_project = nullptr;
     m_step = {};
+    m_before.clear();
+}
+
+bool identicalJson(const JsonDocument& a, const JsonDocument& b) {
+    return identical(a, b);
+}
+
+std::vector<JsonSplice> diffJson(const JsonDocument& a, const JsonDocument& b) {
+    std::vector<JsonSplice> out;
+    JsonDocument::json_pointer at;
+    diffInto(a, b, at, out);
+    return out;
+}
+
+bool applyJsonSplices(JsonDocument& document, const std::vector<JsonSplice>& splices, bool forward) {
+    // Отрезки одного сравнения (diffJson) не пересекаются и не сдвигают друг друга — их можно сверить до применения.
+    const auto mismatch = [&](const JsonSplice& splice) { return !matches(document, splice, forward); };
+    if (forward ? std::any_of(splices.begin(), splices.end(), mismatch)
+                : std::any_of(splices.rbegin(), splices.rend(), mismatch)) {
+        return false;
+    }
+    if (forward) {
+        for (const JsonSplice& splice : splices) {
+            applySplice(document, splice, true);
+        }
+    } else {
+        for (auto it = splices.rbegin(); it != splices.rend(); ++it) {
+            applySplice(document, *it, false);
+        }
+    }
+    return true;
 }
 
 } // namespace rccfrg::editor

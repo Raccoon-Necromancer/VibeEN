@@ -54,6 +54,8 @@ void EditorApp::checkAfterEdits() {
     if (!m_project) {
         return;
     }
+    // Итог фоновой проверки — в начале кадра: данные игры и ошибки меняются до того, как их читают панели.
+    (void)m_project->finishCheck();
     const std::uint64_t edits = m_project->editCount();
     if (edits == m_project->checkedEdit()) {
         return;
@@ -64,9 +66,10 @@ void EditorApp::checkAfterEdits() {
         m_lastEditTime = now;
         return;
     }
-    // Пока идёт мазок или открыта форма, данные проверяются позже: проверка перечитывает всё.
+    // Пока идёт мазок, данные проверяются позже: проверка перечитывает всё. Проверка — в фоне (M7b): после её
+    // конца правки, сделанные во время неё, проверит следующая.
     if (now - m_lastEditTime >= 400 && !m_stroke.active() && !m_tilesetStroke.active()) {
-        m_project->refresh();
+        (void)m_project->startCheck();
     }
 }
 

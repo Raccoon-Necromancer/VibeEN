@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 
 using namespace rccfrg;
 using namespace rccfrg::editor;
@@ -215,6 +216,161 @@ TEST_CASE("история: серия правок с одним ключом �
     CHECK(paint(24, "nudge/2"));
     CHECK(history.size() == 2);
     CHECK_FALSE(history.canRedo());
+}
+
+TEST_CASE("история (M7b): запасная копия «до» — устаревшая после отмены или чужой правки не портит шаг") {
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-spare-test");
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE(opened);
+    EditorProject& project = **opened.value;
+    History history;
+    const std::string mapPath = project.mapPath("map001");
+    const auto cell = [&] { return mapCells(*project.document(mapPath), 1).at(0); };
+    const auto paint = [&](int tile) {
+        Transaction edit(project, "Карандаш", {mapPath});
+        std::vector<int> cells = mapCells(*project.document(mapPath), 1);
+        cells.at(0) = tile;
+        writeMapCells(*project.edit(mapPath), 1, cells, 0, 0, 1, 1);
+        return edit.commit(history);
+    };
+    REQUIRE(paint(20)); // копия «до» — в запас
+    REQUIRE(paint(21)); // «до» — запас, он равен документу
+    history.undo(project); // документ снова 20, запас (21) устарел
+    REQUIRE(cell() == 20);
+    REQUIRE(paint(22));
+    history.undo(project);
+    CHECK(cell() == 20);
+    // Документ заменён целиком без истории (как перечитанный с диска) — запас тоже устарел.
+    JsonDocument replaced = *project.document(mapPath);
+    writeMapCells(replaced, 1, std::vector<int>(mapCells(replaced, 1).size(), 30), 0, 0, 1, 1);
+    project.setDocument(mapPath, replaced);
+    REQUIRE(cell() == 30);
+    REQUIRE(paint(23));
+    history.undo(project);
+    CHECK(cell() == 30);
+    history.redo(project);
+    CHECK(cell() == 23);
+    // Строгое сравнение: целое и дробное различаются, знаковое и беззнаковое — нет.
+    CHECK_FALSE(identicalJson(JsonDocument(1), JsonDocument(1.0)));
+    CHECK(identicalJson(JsonDocument(1), JsonDocument(1U)));
+}
+
+namespace {
+
+// Отрезки от a к b: вперёд из a получается b, назад — снова a (тексты совпадают: и порядок ключей, и 1 / 1.0).
+void checkRoundTrip(const JsonDocument& a, const JsonDocument& b) {
+    const std::vector<JsonSplice> splices = diffJson(a, b);
+    CHECK(splices.empty() == (a.dump() == b.dump()));
+    JsonDocument document = a;
+    REQUIRE(applyJsonSplices(document, splices, true));
+    CHECK(document.dump() == b.dump());
+    REQUIRE(applyJsonSplices(document, splices, false));
+    CHECK(document.dump() == a.dump());
+}
+
+} // namespace
+
+TEST_CASE("история: шаг — изменённые места документа, вперёд и назад (M7b)") {
+    const auto parse = [](const char* text) { return JsonDocument::parse(text); };
+    SUBCASE("значения, вложенные объекты, ключи") {
+        const JsonDocument a = parse(R"({"name": "Луг", "size": {"w": 20, "h": 15}, "tags": ["a", "b"]})");
+        checkRoundTrip(a, parse(R"({"name": "Поле", "size": {"w": 20, "h": 16}, "tags": ["a", "b"]})"));
+        // Другие ключи или их порядок — объект целиком.
+        checkRoundTrip(a, parse(R"({"size": {"w": 20, "h": 15}, "name": "Луг", "tags": ["a", "b"]})"));
+        checkRoundTrip(a, parse(R"({"name": "Луг", "size": {"w": 20, "h": 15, "d": 1}, "tags": ["a", "b"]})"));
+        // Тип значения: число 1 и 1.0, массив и объект, null.
+        checkRoundTrip(parse(R"({"x": 1, "y": [1, 2]})"), parse(R"({"x": 1.0, "y": [1.0, 2]})"));
+        checkRoundTrip(parse(R"({"x": [1], "y": {"a": 1}})"), parse(R"({"x": {"a": 1}, "y": null})"));
+        CHECK(diffJson(a, a).empty());
+    }
+    SUBCASE("массивы: вставка, удаление, отрезки, вложенные записи") {
+        const JsonDocument a = parse(R"([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])");
+        checkRoundTrip(a, parse(R"([1, 2, 3, 99, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])"));
+        checkRoundTrip(a, parse(R"([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])"));
+        checkRoundTrip(a, parse(R"([])"));
+        checkRoundTrip(parse("[]"), a);
+        // Той же длины: изменённые места через одно — один отрезок, далеко друг от друга — два.
+        const JsonDocument near = parse(R"([0, 2, 0, 4, 0, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])");
+        CHECK(diffJson(a, near).size() == 1);
+        checkRoundTrip(a, near);
+        const JsonDocument far = parse(R"([0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0])");
+        CHECK(diffJson(a, far).size() == 2);
+        checkRoundTrip(a, far);
+        const JsonDocument events = parse(R"([{"id": 1, "pages": [{"commands": [1, 2]}]}, {"id": 2, "pages": []}])");
+        checkRoundTrip(events, parse(R"([{"id": 1, "pages": [{"commands": [1, 5, 2]}]}, {"id": 2, "pages": []}])"));
+        checkRoundTrip(events, parse(R"([{"id": 2, "pages": []}])"));
+    }
+    SUBCASE("мазок по большому слою — малый шаг; чужая правка — отказ") {
+        JsonDocument a = JsonDocument::object();
+        a["cells"] = JsonDocument::array();
+        for (int i = 0; i < 256 * 256; ++i) {
+            a["cells"].push_back(i % 7);
+        }
+        JsonDocument b = a;
+        for (int x = 0; x < 10; ++x) {
+            b["cells"][static_cast<std::size_t>(300 * 256 / 3 + x)] = 100 + x;
+        }
+        const std::vector<JsonSplice> splices = diffJson(a, b);
+        REQUIRE(splices.size() == 1);
+        CHECK(splices.front().array);
+        CHECK(splices.front().after.size() == 10);
+        checkRoundTrip(a, b);
+        // В документе не то, что шаг ожидает (файл изменён вне редактора), — документ не тронут.
+        JsonDocument other = a;
+        other["cells"][25600] = 5;
+        const std::string text = other.dump();
+        CHECK_FALSE(applyJsonSplices(other, splices, false));
+        CHECK(other.dump() == text);
+    }
+}
+
+TEST_CASE("проект (M7b): проверка в фоне — итог в начале кадра, правки во время неё проверит следующая") {
+    const test::TempFolder dir = copyTemplate("rccfrg-editor-async-check");
+    auto opened = EditorProject::open((dir / "game.rccfrg").string());
+    REQUIRE(opened);
+    EditorProject& project = **opened.value;
+    const std::size_t issues = project.issues().size();
+    const std::uint64_t checks = project.checkCount();
+    const std::string actors = "data/database/actors.json";
+    (*project.edit(actors))["actors"][0]["class"] = 99; // класса 99 нет — ошибка проверки
+    REQUIRE(project.startCheck());
+    CHECK(project.checking());
+    CHECK_FALSE(project.startCheck()); // уже идёт
+    // Правка во время проверки: в её снимок не попала.
+    (*project.edit(actors))["actors"][0]["name"] = "Другой";
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (!project.finishCheck()) {
+        REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK_FALSE(project.checking());
+    CHECK(project.checkCount() == checks + 1);
+    CHECK(project.issues().size() > issues);
+    CHECK(project.game().database.actors.front().name == "Герой");
+    CHECK(project.checkedEdit() < project.editCount());
+    // Проверка сразу (кнопка, сохранение) отменяет фоновую: её снимок старше.
+    REQUIRE(project.startCheck());
+    project.refresh();
+    CHECK_FALSE(project.checking());
+    CHECK_FALSE(project.finishCheck());
+    CHECK(project.checkedEdit() == project.editCount());
+    CHECK(project.game().database.actors.front().name == "Другой");
+    // Сохранение без правок после проверки проект заново не проверяет.
+    std::string error;
+    REQUIRE(project.save(error));
+    CHECK(project.checkCount() == checks + 2);
+    // Текст документа фоновая проверка пишет из его копии и отдаёт в кэш: сохранение пишет этот текст.
+    (*project.edit(actors))["actors"][0]["name"] = "Третий";
+    REQUIRE(project.startCheck());
+    while (!project.finishCheck()) {
+        REQUIRE(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(project.save(error));
+    CHECK(project.checkCount() == checks + 3);
+    const std::string saved = readText(dir / actors);
+    CHECK(saved == data::writeJson(*project.document(actors), data::jsonStyleForPath(actors)));
+    CHECK(saved.find("Третий") != std::string::npos);
 }
 
 TEST_CASE("проект: правка, отмена и повтор, сохранение и удаление файла") {
@@ -422,7 +578,7 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
     REQUIRE(opened);
     EditorProject& project = **opened.value;
 
-    // Окно карты разбирает карту и запоминает ключ разбора (файл, тайлсеты, проверка проекта): пока он тот же,
+    // Окно карты разбирает карту и запоминает ключ разбора (файл, тайлсеты, база данных): пока он тот же,
     // карта не разбирается заново. У карты с ошибкой JSON номер правки не растёт (0, как у «ещё не разобрана»):
     // окно, которое сверялось с ним, разбирало такую карту заново дважды за кадр.
     const data::LoadResult<data::MapDef> broken = project.parseMap("map001");
@@ -434,6 +590,12 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
     // Ошибка — в консоль при первом разборе карты; та же ошибка той же карты при разборе заново (после проверки
     // проекта) — нет: окно карты показывает её и так (раньше — строка в консоли на каждый разбор).
     CHECK(reportMapError("", "", "map001", broken.error));
+    // Проверка без правок базы данных ключ не меняет (M7b): раньше карта разбиралась заново после каждой проверки.
+    project.refresh();
+    CHECK(project.mapParseKey(mapPath) == shown);
+    // Правка базы данных меняет его с проверкой: ссылки и имена при разборе — из её данных.
+    REQUIRE(project.edit("data/database/actors.json") != nullptr);
+    CHECK(project.mapParseKey(mapPath) == shown);
     project.refresh();
     const MapParseKey checked = project.mapParseKey(mapPath);
     CHECK(checked != shown);

@@ -40,18 +40,27 @@ bool matches(const std::string& label, const std::string& search) {
 // ---------------------------------------------------------------------------------------------
 // Записи разделов (из документов — как они сейчас в редакторе)
 
-std::vector<std::pair<int, std::string>> EditorApp::dbRecords(DbSection section) {
-    std::vector<std::pair<int, std::string>> records;
+const std::vector<std::pair<int, std::string>>& EditorApp::dbRecords(DbSection section) {
+    DbRecordCache& cache = m_dbRecordCache.at(static_cast<std::size_t>(section));
+    if (cache.valid && cache.change == m_project->changeCount() && cache.check == m_project->checkCount()) {
+        return cache.records;
+    }
+    // Чтение документа и таблицы строк с диска тоже меняет changeCount: он запоминается после сборки.
+    cache.records.clear();
     const JsonDocument* document = m_project->document(sectionPath(section));
     const JsonDocument* list = document != nullptr ? fieldOf(*document, sectionDesc(section).listKey) : nullptr;
-    if (list == nullptr || !list->is_array()) {
-        return records;
+    if (list != nullptr && list->is_array()) {
+        cache.records.reserve(list->size());
+        for (const JsonDocument& record : *list) {
+            cache.records.emplace_back(intOr(record, "id", 0), recordLabel(record, [this](std::string_view value) {
+                                           return m_project->text(value);
+                                       }));
+        }
     }
-    for (const JsonDocument& record : *list) {
-        records.emplace_back(intOr(record, "id", 0),
-                             recordLabel(record, [this](std::string_view value) { return m_project->text(value); }));
-    }
-    return records;
+    cache.valid = true;
+    cache.change = m_project->changeCount();
+    cache.check = m_project->checkCount();
+    return cache.records;
 }
 
 std::string EditorApp::dbRecordName(DbSection section, int id) {
@@ -64,7 +73,7 @@ std::string EditorApp::dbRecordName(DbSection section, int id) {
 }
 
 bool EditorApp::dbRecordCombo(const char* label, DbSection section, int& id, bool allowNone) {
-    const std::vector<std::pair<int, std::string>> records = dbRecords(section);
+    const std::vector<std::pair<int, std::string>>& records = dbRecords(section);
     const bool none = allowNone && id <= 0;
     const bool missing =
         !none && std::none_of(records.begin(), records.end(), [&](const auto& r) { return r.first == id; });
@@ -111,6 +120,7 @@ void EditorApp::openDatabase(DbSection section, int id, std::string field) {
     m_dbFocusField = std::move(field);
     m_dbSearch.clear();
     m_focusDatabase = 3;
+    m_dbScrollToRecord = true;
 }
 
 void EditorApp::drawDatabasePanel() {
@@ -175,7 +185,7 @@ void EditorApp::drawRecordList(DbSection section) {
         createRecord(section, false);
     }
     ImGui::SameLine();
-    const std::vector<std::pair<int, std::string>> records = dbRecords(section);
+    const std::vector<std::pair<int, std::string>>& records = dbRecords(section);
     const bool selected =
         std::any_of(records.begin(), records.end(), [&](const auto& r) { return r.first == m_dbRecord; });
     ImGui::BeginDisabled(!selected);
@@ -187,45 +197,82 @@ void EditorApp::drawRecordList(DbSection section) {
         m_deleteRecord = {true, section, m_dbRecord, recordUses(*m_project, section, m_dbRecord)};
     }
     ImGui::EndDisabled();
-    if (!selected && !records.empty()) {
-        m_dbRecord = records.front().first;
+    // «Копия» добавила запись — список собирается заново.
+    const std::vector<std::pair<int, std::string>>& shown = dbRecords(section);
+    if (!selected && !shown.empty()) {
+        m_dbRecord = shown.front().first;
     }
+    std::vector<std::size_t> rows;
+    rows.reserve(shown.size());
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        if (matches(shown[i].second, m_dbSearch)) {
+            rows.push_back(i);
+        }
+    }
+    const std::vector<bool> broken = brokenRecords(path, section, shown.size());
     ImGui::BeginChild("records");
-    for (const auto& [id, label] : records) {
-        if (!matches(label, m_dbSearch)) {
-            continue;
-        }
-        ImGui::PushID(id);
-        // Запись с ошибкой — красным.
-        const bool broken = recordHasIssue(path, section, id);
-        if (broken) {
-            ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 140, 120, 255));
-        }
-        if (ImGui::Selectable(label.c_str(), id == m_dbRecord)) {
-            m_dbRecord = id;
-        }
-        if (broken) {
-            ImGui::PopStyleColor();
-        }
-        ImGui::PopID();
+    // Рисуются только видимые строки (M7b): в разделе бывает тысяча записей.
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(rows.size()));
+    const auto target =
+        std::find_if(rows.begin(), rows.end(), [&](std::size_t index) { return shown[index].first == m_dbRecord; });
+    if (m_dbScrollToRecord && target != rows.end()) {
+        clipper.IncludeItemByIndex(static_cast<int>(target - rows.begin()));
     }
-    if (records.empty()) {
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const std::size_t index = rows[static_cast<std::size_t>(row)];
+            const auto& [id, label] = shown[index];
+            ImGui::PushID(id);
+            // Запись с ошибкой — красным.
+            if (broken[index]) {
+                ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 140, 120, 255));
+            }
+            if (ImGui::Selectable(label.c_str(), id == m_dbRecord)) {
+                m_dbRecord = id;
+            }
+            if (m_dbScrollToRecord && id == m_dbRecord) {
+                ImGui::SetScrollHereY();
+                m_dbScrollToRecord = false;
+            }
+            if (broken[index]) {
+                ImGui::PopStyleColor();
+            }
+            ImGui::PopID();
+        }
+    }
+    if (target == rows.end()) {
+        m_dbScrollToRecord = false; // записи нет в списке (поиск, удалена)
+    }
+    if (shown.empty()) {
         ImGui::TextDisabled("%s", tr("form.noRecords"));
     }
     ImGui::EndChild();
 }
 
-bool EditorApp::recordHasIssue(const std::string& path, DbSection section, int id) {
-    const JsonDocument* document = m_project->document(path);
-    const int index = document != nullptr ? recordIndex(*document, section, id) : -1;
-    if (index < 0) {
-        return false;
+std::vector<bool> EditorApp::brokenRecords(const std::string& path, DbSection section, std::size_t count) {
+    // Поле ошибки записи — "<список>[N]" или "<список>[N].<поле>"; N — номер записи в списке документа.
+    std::vector<bool> broken(count, false);
+    const std::string prefix = std::string(sectionDesc(section).listKey) + "[";
+    for (const gameplay::ProjectIssue& issue : m_project->issues()) {
+        if (issue.file != path || !issue.field.starts_with(prefix)) {
+            continue;
+        }
+        std::size_t index = 0;
+        std::size_t at = prefix.size();
+        bool digits = false;
+        while (at < issue.field.size() && issue.field[at] >= '0' && issue.field[at] <= '9') {
+            index = index * 10 + static_cast<std::size_t>(issue.field[at] - '0');
+            digits = true;
+            ++at;
+        }
+        const bool closed = at < issue.field.size() && issue.field[at] == ']' &&
+                            (at + 1 == issue.field.size() || issue.field[at + 1] == '.');
+        if (digits && closed && index < count) {
+            broken[index] = true;
+        }
     }
-    const std::string prefix = std::string(sectionDesc(section).listKey) + "[" + std::to_string(index) + "]";
-    return std::any_of(
-        m_project->issues().begin(), m_project->issues().end(), [&](const gameplay::ProjectIssue& issue) {
-            return issue.file == path && (issue.field == prefix || issue.field.starts_with(prefix + "."));
-        });
+    return broken;
 }
 
 void EditorApp::createRecord(DbSection section, bool copy) {
@@ -263,6 +310,7 @@ void EditorApp::createRecord(DbSection section, bool copy) {
     create.commit(m_history);
     m_dbRecord = id;
     m_dbSearch.clear();
+    m_dbScrollToRecord = true; // новая запись — в конце списка
 }
 
 void EditorApp::drawDeleteRecordModal() {
