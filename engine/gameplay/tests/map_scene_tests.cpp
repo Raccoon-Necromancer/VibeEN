@@ -8,6 +8,8 @@
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/test/fake_renderer.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
 
@@ -31,53 +33,8 @@ using namespace rccfrg::gameplay;
 
 namespace {
 
-// Рендерер без GPU: текстуры — только номера.
-class FakeRenderer final : public render::Renderer {
-public:
-    render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
-        return {++m_nextId, image.width, image.height};
-    }
-    bool updateTexture(const render::Texture& /*texture*/, int /*x*/, int /*y*/,
-                       const render::Image& /*region*/) override {
-        return true;
-    }
-    render::Texture whiteTexture() const override { return {1000, 1, 1}; }
-    void destroyTexture(render::Texture& texture) override { texture = {}; }
-    render::SpriteMesh createSpriteMesh(const render::Texture& /*texture*/,
-                                        std::span<const render::SpriteQuad> /*quads*/) override {
-        return {};
-    }
-    void destroySpriteMesh(render::SpriteMesh& mesh) override { mesh = {}; }
-    void setWorldScaling(render::WorldScaling /*scaling*/) override {}
-    render::WorldScaling worldScaling() const override { return render::WorldScaling::PixelArt; }
-    double worldSnapScale() const override { return 1.0; }
-    bool beginFrame(render::Color /*barColor*/) override { return true; }
-    const render::Viewport& viewport() const override { return m_viewport; }
-    void setView(const render::RectF& /*logicalRect*/) override {}
-    void drawSprite(const render::Texture& /*texture*/, const render::RectF& /*source*/,
-                    const render::RectF& /*target*/, render::Color /*tint*/) override {}
-    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/) override {}
-    render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> /*vertices*/,
-                                         std::span<const std::uint32_t> /*indices*/) override {
-        return {};
-    }
-    void drawGeometry(const render::Texture& /*texture*/, const render::GeometryRange& /*geometry*/,
-                      std::uint32_t /*firstIndex*/, std::uint32_t /*indexCount*/) override {}
-    void setClip(const render::PixelRect& /*rect*/) override {}
-    void resetClip() override {}
-    void beginUi() override {}
-    void endFrame() override {}
-    void onWindowResized() override {}
-    void onSurfaceLost() override {}
-    void onSurfaceRestored() override {}
-    void requestScreenshot(const std::string& /*path*/) override {}
-    std::string deviceName() const override { return "fake"; }
-    render::FrameStats frameStats() const override { return {}; }
-
-private:
-    std::uint32_t m_nextId = 0;
-    render::Viewport m_viewport = render::computeViewport(1280, 720);
-};
+using rccfrg::test::FakeRenderer;
+using rccfrg::test::TempFolder;
 
 // Окно сообщений: сообщение открыто, пока тест не выставит answer.
 class HeldMessages final : public MessageView {
@@ -123,36 +80,6 @@ struct Cell {
 [[maybe_unused]] std::ostream& operator<<(std::ostream& out, const Cell& cell) {
     return out << '(' << cell.x << ", " << cell.y << ')';
 }
-
-// Временная папка теста. Имя — своё у каждого процесса: тесты из нескольких папок сборки (linux-debug, linux-asan)
-// идут одновременно и с общим именем удаляли бы файлы друг друга. Папка удаляется в деструкторе — и когда тест
-// остановился на REQUIRE.
-class TempFolder {
-public:
-    explicit TempFolder(const char* name) : m_path(std::filesystem::temp_directory_path() / (name + processSuffix())) {
-        std::filesystem::remove_all(m_path);
-    }
-    ~TempFolder() {
-        std::error_code error;
-        std::filesystem::remove_all(m_path, error);
-    }
-    TempFolder(const TempFolder&) = delete;
-    TempFolder& operator=(const TempFolder&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
-
-private:
-    // Случайный суффикс, один на процесс.
-    static std::string processSuffix() {
-        static const std::string suffix = [] {
-            std::random_device random;
-            return '-' + std::to_string((std::uint64_t{random()} << 32U) | random());
-        }();
-        return suffix;
-    }
-
-    std::filesystem::path m_path;
-};
 
 // Демо-проект с картой «lab» и всё, что нужно сцене карты.
 class Lab {

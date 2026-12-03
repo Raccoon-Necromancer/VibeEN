@@ -1,6 +1,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/render/font.hpp>
 #include <rccfrg/render/text.hpp>
+#include <rccfrg/test/fake_renderer.hpp>
 
 #include <doctest/doctest.h>
 
@@ -12,6 +13,8 @@ using namespace rccfrg::render;
 
 namespace {
 
+using rccfrg::test::FakeRenderer;
+
 std::unique_ptr<Font> loadTestFont() {
     auto bytes = rccfrg::core::readFile(RCCFRG_TEST_FONT);
     REQUIRE(bytes.has_value());
@@ -21,61 +24,6 @@ std::unique_ptr<Font> loadTestFont() {
     REQUIRE(font != nullptr);
     return font;
 }
-
-// Рендерер без GPU: запоминает спрайты и обновления текстур.
-class FakeRenderer final : public Renderer {
-public:
-    struct Sprite {
-        RectF source;
-        RectF target;
-    };
-    std::vector<Sprite> sprites;
-    int textureUpdates = 0;
-    Viewport vp = computeViewport(1920, 1080);
-
-    Texture createTexture(const Image& image, TextureFilter) override {
-        return {++m_nextId, image.width, image.height};
-    }
-    bool updateTexture(const Texture&, int, int, const Image&) override {
-        ++textureUpdates;
-        return true;
-    }
-    Texture whiteTexture() const override { return {1000, 1, 1}; }
-    void destroyTexture(Texture& texture) override {
-        if (texture.valid()) {
-            ++destroyedTextures;
-        }
-        texture = {};
-    }
-    int destroyedTextures = 0;
-    SpriteMesh createSpriteMesh(const Texture&, std::span<const SpriteQuad>) override { return {}; }
-    void destroySpriteMesh(SpriteMesh& mesh) override { mesh = {}; }
-    void setWorldScaling(WorldScaling) override {}
-    WorldScaling worldScaling() const override { return WorldScaling::PixelArt; }
-    double worldSnapScale() const override { return 1.0; }
-    bool beginFrame(Color) override { return true; }
-    const Viewport& viewport() const override { return vp; }
-    void setView(const RectF&) override {}
-    void drawSprite(const Texture&, const RectF& source, const RectF& target, Color) override {
-        sprites.push_back({source, target});
-    }
-    void drawSpriteMesh(const SpriteMesh&) override {}
-    GeometryRange uploadGeometry(std::span<const Vertex2D>, std::span<const std::uint32_t>) override { return {}; }
-    void drawGeometry(const Texture&, const GeometryRange&, std::uint32_t, std::uint32_t) override {}
-    void setClip(const PixelRect&) override {}
-    void resetClip() override {}
-    void beginUi() override {}
-    void endFrame() override {}
-    void onWindowResized() override {}
-    void onSurfaceLost() override {}
-    void onSurfaceRestored() override {}
-    void requestScreenshot(const std::string&) override {}
-    std::string deviceName() const override { return "fake"; }
-    FrameStats frameStats() const override { return {}; }
-
-private:
-    std::uint32_t m_nextId = 0;
-};
 
 TextStyle styleOf(int pixelSize, TextAlign align = TextAlign::Left, bool shadow = false) {
     TextStyle style;
@@ -169,7 +117,7 @@ TEST_CASE("упаковка полками") {
 }
 
 TEST_CASE("текст: глифы растеризуются один раз, пробелы не рисуются") {
-    FakeRenderer renderer;
+    FakeRenderer renderer(1920, 1080, true);
     TextRenderer text(renderer, loadTestFont());
 
     const TextSize size = text.draw("Луговая поляна", 10.0f, 20.0f, styleOf(24));
@@ -199,7 +147,7 @@ TEST_CASE("текст: глифы растеризуются один раз, п
 
 TEST_CASE("текст: атлас глифов освобождается вместе с TextRenderer") {
     // Без деструктора окно сообщения редактора на каждый открытый проект занимало слот текстуры навсегда.
-    FakeRenderer renderer;
+    FakeRenderer renderer(1920, 1080, true);
     {
         TextRenderer text(renderer, loadTestFont());
         text.draw("Енот", 0.0f, 0.0f, styleOf(24));
@@ -209,7 +157,7 @@ TEST_CASE("текст: атлас глифов освобождается вме
 }
 
 TEST_CASE("текст: выравнивание и несколько строк") {
-    FakeRenderer renderer;
+    FakeRenderer renderer(1920, 1080, true);
     TextRenderer text(renderer, loadTestFont());
 
     text.draw("Поляна", 500.0f, 0.0f, styleOf(20, TextAlign::Right));
@@ -230,7 +178,7 @@ TEST_CASE("текст: выравнивание и несколько строк
 }
 
 TEST_CASE("текст: переполненный атлас очищается, строка рисуется целиком") {
-    FakeRenderer renderer;
+    FakeRenderer renderer(1920, 1080, true);
     TextRenderer text(renderer, loadTestFont());
     // Крупные глифы разных размеров быстро заполняют атлас 1024×1024.
     const std::string alphabet = "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЭЮЯ";

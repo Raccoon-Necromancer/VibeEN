@@ -1,4 +1,5 @@
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
 
@@ -13,39 +14,11 @@ using namespace rccfrg::core;
 
 namespace {
 
+using rccfrg::test::TempFolder;
+
 std::vector<std::uint8_t> bytes(const std::string& text) {
     return {text.begin(), text.end()};
 }
-
-// Временная папка теста. Имя — своё у каждого процесса: тесты из нескольких папок сборки (linux-debug, linux-asan)
-// идут одновременно и с общим именем удаляли бы файлы друг друга. Папка удаляется в деструкторе — и когда тест
-// остановился на REQUIRE.
-class TempFolder {
-public:
-    explicit TempFolder(const char* name) : m_path(std::filesystem::temp_directory_path() / (name + processSuffix())) {
-        std::filesystem::remove_all(m_path);
-    }
-    ~TempFolder() {
-        std::error_code error;
-        std::filesystem::remove_all(m_path, error);
-    }
-    TempFolder(const TempFolder&) = delete;
-    TempFolder& operator=(const TempFolder&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
-
-private:
-    // Случайный суффикс, один на процесс.
-    static std::string processSuffix() {
-        static const std::string suffix = [] {
-            std::random_device random;
-            return '-' + std::to_string((std::uint64_t{random()} << 32U) | random());
-        }();
-        return suffix;
-    }
-
-    std::filesystem::path m_path;
-};
 
 std::string read(const std::string& path) {
     const auto data = readFile(path);

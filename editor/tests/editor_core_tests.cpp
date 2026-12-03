@@ -5,10 +5,9 @@
 #include <rccfrg/editor/profile_log.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
-
-#include "temp_folder.hpp"
 
 #include <chrono>
 #include <filesystem>

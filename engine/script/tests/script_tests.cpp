@@ -7,6 +7,7 @@
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/script/plugin_api.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
 #include <SDL3/SDL_log.h>
@@ -29,6 +30,8 @@ using namespace rccfrg::script;
 
 namespace {
 
+using rccfrg::test::TempFolder;
+
 struct Fixture {
     gameplay::GameState state;
     ScriptEngine engine;
@@ -43,36 +46,6 @@ struct Fixture {
     std::optional<std::string> run(const std::string& id, const std::string& args = "null") {
         return engine.runCommand(id, args, {"meadow", 7});
     }
-};
-
-// Папка теста во временной папке — с числом, своим у каждого запуска тестов: тесты нескольких сборок на одной
-// машине (рабочие копии, CI) идут одновременно, и с общим именем папки один удалял бы файлы другого. Папку
-// удаляет деструктор — и когда тест остановился на REQUIRE: иначе каждый такой запуск оставлял бы во временной
-// папке новую папку.
-class TempFolder {
-public:
-    explicit TempFolder(const std::string& name)
-        : m_path(std::filesystem::temp_directory_path() / (name + "-" + suffix())) {
-        remove();
-    }
-    ~TempFolder() { remove(); }
-    TempFolder(const TempFolder&) = delete;
-    TempFolder& operator=(const TempFolder&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const { return m_path; }
-
-private:
-    static const std::string& suffix() {
-        static const std::string value = std::to_string(std::random_device{}());
-        return value;
-    }
-
-    void remove() const noexcept {
-        std::error_code ec;
-        std::filesystem::remove_all(m_path, ec);
-    }
-
-    std::filesystem::path m_path;
 };
 
 data::PluginDef manifest(std::string_view json) {

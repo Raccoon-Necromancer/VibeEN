@@ -9,12 +9,11 @@
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <doctest/doctest.h>
-
-#include "temp_folder.hpp"
 
 #include <algorithm>
 #include <filesystem>

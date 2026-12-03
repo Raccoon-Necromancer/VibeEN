@@ -1,5 +1,6 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
 
@@ -15,40 +16,11 @@ using namespace rccfrg::core;
 
 namespace {
 
+using rccfrg::test::TempFolder;
+
 std::vector<std::uint8_t> bytes(const std::string& text) {
     return {text.begin(), text.end()};
 }
-
-// Временная папка теста. Имя — своё у каждого процесса: тесты из нескольких папок сборки (linux-debug, linux-asan)
-// идут одновременно и с общим именем удаляли бы файлы друг друга. Папка удаляется в деструкторе — и когда тест
-// остановился на REQUIRE.
-class TempFolder {
-public:
-    explicit TempFolder(const char* name) : m_path(std::filesystem::temp_directory_path() / (name + processSuffix())) {
-        std::filesystem::remove_all(m_path);
-        std::filesystem::create_directories(m_path);
-    }
-    ~TempFolder() {
-        std::error_code error;
-        std::filesystem::remove_all(m_path, error);
-    }
-    TempFolder(const TempFolder&) = delete;
-    TempFolder& operator=(const TempFolder&) = delete;
-
-    [[nodiscard]] const std::filesystem::path& path() const noexcept { return m_path; }
-
-private:
-    // Случайный суффикс, один на процесс.
-    static std::string processSuffix() {
-        static const std::string suffix = [] {
-            std::random_device random;
-            return '-' + std::to_string((std::uint64_t{random()} << 32U) | random());
-        }();
-        return suffix;
-    }
-
-    std::filesystem::path m_path;
-};
 
 std::vector<std::uint8_t> fileBytes(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -73,6 +45,7 @@ TEST_CASE("CRC-32: известные значения и счёт частям�
 TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
     const TempFolder folder("rccfrg_pak_tests");
     const std::filesystem::path& dir = folder.path();
+    std::filesystem::create_directories(dir);
     const std::string path = (dir / "game.rccpak").string();
 
     std::string json = "{\"format\": \"rccfrg.project\", \"items\": [";
@@ -123,6 +96,7 @@ TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
 TEST_CASE("Архив .rccpak: повреждения и чужие файлы") {
     const TempFolder folder("rccfrg_pak_broken");
     const std::filesystem::path& dir = folder.path();
+    std::filesystem::create_directories(dir);
     const std::filesystem::path path = dir / "game.rccpak";
     {
         PakWriter writer;
@@ -166,6 +140,7 @@ TEST_CASE("Архив .rccpak: повреждения и чужие файлы")
 TEST_CASE("Смонтированный архив: readFile и fileExists читают из него") {
     const TempFolder folder("rccfrg_pak_mount");
     const std::filesystem::path& dir = folder.path();
+    std::filesystem::create_directories(dir);
     const std::string path = (dir / "game.rccpak").string();
     {
         PakWriter writer;

@@ -25,3 +25,5 @@ add_library(rccfrg_doctest_main STATIC ${PROJECT_SOURCE_DIR}/tests/doctest_main.
 add_library(rccfrg::doctest_main ALIAS rccfrg_doctest_main)
 target_link_libraries(rccfrg_doctest_main PUBLIC rccfrg::doctest)
 target_compile_features(rccfrg_doctest_main PUBLIC cxx_std_20)
+# Общие помощники тестов (M7b): временная папка, рендерер без GPU — <rccfrg/test/…>.
+target_include_directories(rccfrg_doctest_main PUBLIC ${PROJECT_SOURCE_DIR}/tests/support)

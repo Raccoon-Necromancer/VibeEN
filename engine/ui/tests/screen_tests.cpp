@@ -7,6 +7,7 @@
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/test/fake_renderer.hpp>
 #include <rccfrg/ui/screens.hpp>
 
 #include <doctest/doctest.h>
@@ -27,56 +28,10 @@ using input::Action;
 
 namespace {
 
+using rccfrg::test::FakeRenderer;
+
 constexpr int kWindowWidth = 1280;
 constexpr int kWindowHeight = 720;
-
-// Рендерер без GPU: текстуры — только номера.
-class FakeRenderer final : public render::Renderer {
-public:
-    render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
-        return {++m_nextId, image.width, image.height};
-    }
-    bool updateTexture(const render::Texture& /*texture*/, int /*x*/, int /*y*/,
-                       const render::Image& /*region*/) override {
-        return true;
-    }
-    render::Texture whiteTexture() const override { return {1000, 1, 1}; }
-    void destroyTexture(render::Texture& texture) override { texture = {}; }
-    render::SpriteMesh createSpriteMesh(const render::Texture& /*texture*/,
-                                        std::span<const render::SpriteQuad> /*quads*/) override {
-        return {};
-    }
-    void destroySpriteMesh(render::SpriteMesh& mesh) override { mesh = {}; }
-    void setWorldScaling(render::WorldScaling /*scaling*/) override {}
-    render::WorldScaling worldScaling() const override { return render::WorldScaling::PixelArt; }
-    double worldSnapScale() const override { return 1.0; }
-    bool beginFrame(render::Color /*barColor*/) override { return true; }
-    const render::Viewport& viewport() const override { return m_viewport; }
-    void setView(const render::RectF& /*logicalRect*/) override {}
-    void drawSprite(const render::Texture& /*texture*/, const render::RectF& /*source*/,
-                    const render::RectF& /*target*/, render::Color /*tint*/) override {}
-    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/) override {}
-    render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> /*vertices*/,
-                                         std::span<const std::uint32_t> /*indices*/) override {
-        return {};
-    }
-    void drawGeometry(const render::Texture& /*texture*/, const render::GeometryRange& /*geometry*/,
-                      std::uint32_t /*firstIndex*/, std::uint32_t /*indexCount*/) override {}
-    void setClip(const render::PixelRect& /*rect*/) override {}
-    void resetClip() override {}
-    void beginUi() override {}
-    void endFrame() override {}
-    void onWindowResized() override {}
-    void onSurfaceLost() override {}
-    void onSurfaceRestored() override {}
-    void requestScreenshot(const std::string& /*path*/) override {}
-    std::string deviceName() const override { return "fake"; }
-    render::FrameStats frameStats() const override { return {}; }
-
-private:
-    std::uint32_t m_nextId = 0;
-    render::Viewport m_viewport = render::computeViewport(kWindowWidth, kWindowHeight);
-};
 
 // Папка сохранений, которой нет: её никто не создаёт. Имя — своё у каждого процесса, со случайным суффиксом: папка с
 // общим именем, оставленная кем-то другим, подсунула бы экранам сохранения.

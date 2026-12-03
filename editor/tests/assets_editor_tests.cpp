@@ -4,10 +4,9 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/editor/assets.hpp>
 #include <rccfrg/editor/json_utils.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
-
-#include "temp_folder.hpp"
 
 #include <filesystem>
 #include <fstream>
