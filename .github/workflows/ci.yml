@@ -24,7 +24,7 @@ jobs:
     name: Проверки исходников
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install glslang, clang-format
         run: sudo apt-get update && sudo apt-get install -y glslang-tools clang-format-18
       - name: Сгенерированные шейдеры актуальны
@@ -38,7 +38,7 @@ jobs:
     name: Linux · ASan + UBSan, фаззинг
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -99,7 +99,7 @@ jobs:
           done
       - name: Входы, на которых упал фаззер
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-artifacts
           path: fuzz/artifacts/
@@ -110,7 +110,7 @@ jobs:
     name: clang-tidy
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -133,7 +133,7 @@ jobs:
       matrix:
         preset: [linux-debug, linux-clang-debug]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -919,13 +919,13 @@ jobs:
           # tar сохраняет права «исполняемый»; пакет rccfrg-linux (с плеером Windows и шаблоном APK) собирает
           # задача «Пакеты».
           tar -cf linux-release.tar rccfrg-linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.preset == 'linux-debug'
         with:
           name: linux-release
           path: linux-release.tar
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: linux-${{ matrix.preset }}-screenshot
@@ -1002,7 +1002,7 @@ jobs:
     name: Windows · MSVC
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
@@ -1034,7 +1034,7 @@ jobs:
           foreach ($file in "game.rccpak", "licenses/LICENSES.md", "licenses/engine/README.md") {
             if (-not (Test-Path "demo-build/meadow-demo-windows/$file")) { Write-Error "Нет $file"; exit 1 }
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-release
           retention-days: 3
@@ -1044,7 +1044,7 @@ jobs:
             build/windows-msvc/player/Release/rccfrg-build.exe
             build/windows-msvc/player/Release/assets/
             build/windows-msvc/player/Release/editor/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: meadow-demo-windows
           path: |
@@ -1055,15 +1055,20 @@ jobs:
     name: Android · APK
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: gradle/actions/wrapper-validation@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      # Кэш зависимостей Gradle: задачи APK плеера и шаблона идут параллельно, и Maven Central отвечает
-      # 429 (Too Many Requests), если обе качают всё заново.
-      - uses: gradle/actions/setup-gradle@v4
+      # Кэш Gradle — открытая реализация (basic, MIT; enhanced — закрытая библиотека со своими условиями
+      # использования). Кэш пишут и прогоны ветки source и пулреквеста из неё, а не только ветки по умолчанию
+      # (master, там прогонов почти нет): иначе зависимости качались из Maven Central каждый раз, и он отвечал
+      # 429 (Too Many Requests). Ключ — хеш файлов Gradle: шаблон APK берёт кэш, который сохранила эта задача.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Build APK
@@ -1076,24 +1081,29 @@ jobs:
           echo "cmake.dir=$(dirname "$(dirname "$CMAKE_BIN")")" > local.properties
           ./gradlew --no-daemon assembleDebug \
             -Prccfrg.ndkVersion="$NDK_VERSION" -Prccfrg.cmakeVersion="$CMAKE_VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rccfrg-player-android
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   android-template:
     name: Android · шаблон APK для сборщика игры
+    # После APK плеера: зависимости Gradle — из кэша, который тот сохранил, а не вторая загрузка из Maven Central
+    # одновременно с ним (429). Пакеты всё равно ждут Linux дольше — прогон не удлиняется.
+    needs: android
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: gradle/actions/wrapper-validation@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      # Кэш зависимостей Gradle: задачи APK плеера и шаблона идут параллельно, и Maven Central отвечает
-      # 429 (Too Many Requests), если обе качают всё заново.
-      - uses: gradle/actions/setup-gradle@v4
+      # Кэш Gradle — как у задачи APK плеера (там же — почему так).
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Build template APK
@@ -1107,7 +1117,7 @@ jobs:
             -Prccfrg.ndkVersion="$NDK_VERSION" -Prccfrg.cmakeVersion="$CMAKE_VERSION"
           cp app/build/outputs/apk/template/app-template-unsigned.apk ../player-template.apk
           unzip -l ../player-template.apk | grep -E "AndroidManifest|lib/|assets/" || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-template
           path: player-template.apk
@@ -1118,20 +1128,20 @@ jobs:
     needs: [linux, windows, android-template]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux-release
           path: dl
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-release
           path: dl/windows
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: android-template
           path: dl
@@ -1182,15 +1192,15 @@ jobs:
           assert groups, "нет значка"
           print("Windows .exe, собранный на Linux: версия и значок на месте")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rccfrg-windows
           path: rccfrg-windows/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rccfrg-linux
           path: rccfrg-linux.tar.gz
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: meadow-demo-android
           path: |
@@ -1207,7 +1217,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     continue-on-error: true
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rccfrg-player-android
       - name: Enable KVM
@@ -1232,7 +1242,7 @@ jobs:
             adb logcat -d > logcat.txt
             grep -E "\[(core|render|input|player)\]" logcat.txt || true
             grep -q "Swapchain" logcat.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: android-emulator-result
