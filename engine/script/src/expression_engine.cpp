@@ -158,7 +158,10 @@ struct ExpressionEngine::Impl {
             return false;
         }
         JS_SetContextOpaque(context, this);
-        arm();
+        // Подготовка — код движка, а не формула: без лимита времени (deadline — max). Счётчик проверок QuickJS
+        // начинается с нуля, и часы смотрятся на первой же проверке: пауза процесса дольше лимита (нагрузка,
+        // свёрнутое приложение) оставляла движок без vars на весь сеанс.
+        JS_UpdateStackTop(runtime);
         // Math.random — от генератора боя.
         JSValue global = JS_GetGlobalObject(context);
         JSValue math = JS_GetPropertyStr(context, global, "Math");
@@ -175,7 +178,6 @@ struct ExpressionEngine::Impl {
         vars = JS_Call(context, factory, JS_UNDEFINED, 1, &getter);
         JS_FreeValue(context, getter);
         JS_FreeValue(context, factory);
-        deadline = Clock::time_point::max();
         if (JS_IsException(vars)) {
             RCCFRG_LOG_ERROR("formula", "Не удалось подготовить vars: %s", takeException().c_str());
             vars = JS_UNDEFINED;

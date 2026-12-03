@@ -79,6 +79,23 @@ TEST_CASE("Ошибки выражений: разбор, результат, п
     CHECK(engine.evaluate("user.atk + 1", scope) == doctest::Approx(11.0));
 }
 
+TEST_CASE("Лимит времени: подготовка движка выражений — без лимита") {
+    // Подготовка vars — код движка, не формула. Счётчик проверок QuickJS начинается с нуля: часы смотрятся на
+    // первой же проверке, и пауза процесса дольше лимита (нагрузка, свёрнутое приложение) оставляла движок без
+    // vars на весь сеанс: «vars[12]» — TypeError. Лимит 0 мс — такая пауза наверняка.
+    ExpressionLimits limits;
+    limits.callMilliseconds = 0;
+    ExpressionEngine engine(keys(), limits);
+    gameplay::GameState state;
+    state.setVariable(3, 7);
+    const gameplay::FormulaScope scope{nullptr, nullptr, &state, {}};
+    // Короткая формула успевает до следующей проверки часов (раз в 100 проверок, правка 3 в
+    // cmake/PatchQuickJS.cmake) — лимит 0 мс её не прерывает.
+    ExpressionError error;
+    CHECK(engine.evaluateChecked("vars[3]", scope, error) == doctest::Approx(7.0));
+    CHECK(error.message.empty());
+}
+
 TEST_CASE("Формулы базы данных компилируются при загрузке с путём до поля") {
     ExpressionEngine engine(keys());
     data::Database db;
