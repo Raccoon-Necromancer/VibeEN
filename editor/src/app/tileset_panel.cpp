@@ -343,6 +343,8 @@ void EditorApp::drawTileProperties() {
         const int selected = m_propTile;
         const data::TileProps props = tileProps(record, selected);
         ImGui::SeparatorText(trf("palette.tileFields", std::to_string(selected)).c_str());
+        // Свои ID: надписи «Проходимость» и «Terrain-тег» — те же, что у кистей выше (ImGui: «conflicting ID»).
+        ImGui::PushID("tileFields");
         ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
         int passage = passageIndex(props.passage);
         const std::string current = std::string("palette.") + kPassages[passage];
@@ -384,6 +386,7 @@ void EditorApp::drawTileProperties() {
         }
         ImGui::EndDisabled();
         ImGui::PopItemWidth();
+        ImGui::PopID();
     }
 }
 
