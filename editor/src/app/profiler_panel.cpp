@@ -257,11 +257,7 @@ void EditorApp::drawProfilerPanel() {
                     m_selectPage = true;
                     break;
                 case core::ProfileSource::Kind::CommonEvent:
-                    m_commonSelected = s.id;
-                    m_event = {EventTarget::Kind::Common, {}, s.id, 0};
-                    m_commandSelection = {};
-                    m_showEvent = true;
-                    m_focusEvent = 3;
+                    openCommonEvent(s.id);
                     break;
                 case core::ProfileSource::Kind::TroopEvent:
                     openTroopEvents(s.id, std::max(0, s.page));

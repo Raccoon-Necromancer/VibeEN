@@ -1,6 +1,7 @@
-// Панель «Событие» (решение 1 плана M5b): событие карты или общее событие, открытое двойным
-// щелчком по карте или из списка общих событий. Страницы — вкладками; у страницы — условия, графика,
-// триггер и приоритет, движение и список команд. Каждая правка — шаг истории.
+// Окно «Событие» (решение 1 плана M5b; отдельное окно — решение 7 плана M10): событие карты, открытое двойным
+// щелчком по карте, команды общего события (из раздела «Общие события» базы данных) или боевые события группы.
+// Страницы — вкладками; у страницы — условия, графика, триггер и приоритет, движение и список команд. Каждая
+// правка — шаг истории.
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
@@ -178,7 +179,13 @@ void EditorApp::drawEventPanel() {
         return;
     }
     if (m_event.kind == EventTarget::Kind::Common) {
-        drawCommonEventHeader(*event);
+        // Название, запуск и переключатель — в форме раздела «Общие события» базы данных (решение 3 плана M10).
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(stringOr(*event, "name").c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("common.inDatabase"))) {
+            openCommonEventRecord(m_event.id);
+        }
         ImGui::Separator();
         drawCommandList(path, JsonPointer("/commands"), mine ? errorPath : std::string());
         ImGui::End();
@@ -248,9 +255,9 @@ void EditorApp::drawMapEventHeader(const JsonDocument& event, int index) {
     }
 }
 
-void EditorApp::drawCommonEventHeader(const JsonDocument& event) {
-    const std::string path = commonEventPath(m_event.id);
-    const std::string label = trf("history.commonProperty", std::to_string(m_event.id));
+void EditorApp::drawCommonEventHeader(int id, const JsonDocument& event) {
+    const std::string path = commonEventPath(id);
+    const std::string label = trf("history.commonProperty", std::to_string(id));
     ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
     std::string name;
     if (textField(tr("event.name"), stringOr(event, "name"), name)) {

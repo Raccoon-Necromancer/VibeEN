@@ -196,6 +196,9 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
                 m_dbTileset = request.substr(colon + 1); // tilesets:ID — тайлсет по строковому ID
             }
         }
+        if (sectionId == "common-events") {
+            openCommonEventRecord(id); // общие события (M10): раздел базы данных
+        }
         for (const DbSectionDesc& desc : databaseSections()) {
             if (desc.id == sectionId) {
                 openDatabase(desc.section, id);
@@ -428,9 +431,6 @@ void EditorApp::frame() {
         if (m_showLayers) {
             drawLayers();
         }
-        if (m_showCommon) {
-            drawCommonEvents();
-        }
         drawMapWindow();
         if (m_showDatabase) {
             drawDatabasePanel();
@@ -592,7 +592,6 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.maps"), nullptr, &m_showMaps);
         ImGui::MenuItem(tr("panel.palette"), nullptr, &m_showPalette);
         ImGui::MenuItem(tr("panel.layers"), nullptr, &m_showLayers);
-        ImGui::MenuItem(tr("panel.common"), nullptr, &m_showCommon);
         ImGui::Separator();
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
         ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);

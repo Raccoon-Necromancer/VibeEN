@@ -172,13 +172,15 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
         return;
     }
     if (file.starts_with("data/common-events/") && file != kCommonIndexPath) {
+        // Запись в разделе «Общие события» базы данных; ошибка в команде — ещё и окно «Событие» с командой
+        // (решение 3 плана M10: название, запуск и переключатель — в форме раздела, команды — в окне события).
         const int id = std::atoi(file.substr(std::string_view("data/common-events/").size()).c_str());
-        m_event = {EventTarget::Kind::Common, {}, id, 0};
-        m_commonSelected = id;
-        m_showEvent = true;
-        m_focusEvent = 3;
-        m_selectPage = true;
-        selectCommand(JsonPointer("/commands"));
+        openCommonEventRecord(id);
+        if (!tokens.empty() && tokens[0] == "commands") {
+            openCommonEvent(id);
+            m_selectPage = true;
+            selectCommand(JsonPointer("/commands"));
+        }
         return;
     }
     // Ошибка в странице боевого события группы — в панели «Событие» (решение 1 плана M6b).

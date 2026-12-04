@@ -209,8 +209,9 @@ public:
 private:
     enum class Pending { None, Quit, Open, New, Close };
     enum class DialogKind { OpenProject, NewProjectFolder, AddAsset, ImportAssets };
-    // Раздел «Тайлсеты» в панели «База данных» (номер вне DbSection).
+    // Разделы «Тайлсеты» и «Общие события» (M10) в окне «База данных» (номера вне DbSection).
     static constexpr int kTilesetsSection = 100;
+    static constexpr int kCommonEventsSection = 101;
     enum class PaletteMode { Tiles, Autotiles, Properties };
     enum class TileBrush { Passage, Sides, Terrain, Select };
 
@@ -299,7 +300,8 @@ private:
     // --- окно «Событие» (event_panel.cpp)
     void drawEventPanel();
     void drawMapEventHeader(const JsonDocument& event, int index);
-    void drawCommonEventHeader(const JsonDocument& event);
+    // Название, запуск и переключатель общего события id (форма раздела «Общие события» базы данных).
+    void drawCommonEventHeader(int id, const JsonDocument& event);
     void drawPageTabs(const JsonDocument& event, const JsonPointer& eventPointer);
     void drawPageSettings(const JsonDocument& page, const JsonPointer& pagePointer);
     void drawPageGraphic(const JsonDocument& page, const JsonPointer& pagePointer);
@@ -343,10 +345,15 @@ private:
     [[nodiscard]] SummaryContext summaryContext();
     [[nodiscard]] CommandDefaults commandDefaults();
 
-    // --- общие события (common_events.cpp)
-    void drawCommonEvents();
+    // --- общие события: раздел базы данных (common_events.cpp, решение 3 плана M10)
+    void drawCommonEventList();
+    void drawCommonEventForm();
     void createCommonEvent();
     void deleteCommonEvent(int id);
+    // Раздел «Общие события» базы данных с выбранным событием id.
+    void openCommonEventRecord(int id);
+    // Команды общего события id — в окне «Событие».
+    void openCommonEvent(int id);
 
     // --- список команд и формы (command_editor.cpp)
     void drawCommandList(const std::string& path, const JsonPointer& root, const std::string& errorPath);
@@ -985,7 +992,6 @@ private:
     // Панели главного окна и отдельные окна: «Событие» и «Свойства карты» открываются, когда нужны.
     bool m_showMaps = true;
     bool m_showEvent = false;
-    bool m_showCommon = true;
     bool m_showProperties = false;
     int m_focusProperties = 0;
     bool m_showPalette = true;
@@ -993,6 +999,8 @@ private:
     bool m_showConsole = true;
     bool m_showDemo = false;
     bool m_resetLayout = false;
+    // Раздел «Общие события» базы данных: поиск.
+    std::string m_commonSearch;
 
     // Окна-вопросы
     Pending m_pending = Pending::None;

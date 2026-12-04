@@ -1,6 +1,7 @@
-// Панель «База данных» (решения 1–3 плана M5c): слева — разделы и список записей (поиск, новая,
-// копия, удалить со списком мест использования), справа — форма записи по описаниям полей
-// (editor_core: database_documents.hpp). Разделы без форм — JSON записи с проверкой движком.
+// Окно «База данных» (решения 1–3 плана M5c; отдельное окно — решение 2 плана M10): слева — разделы и список
+// записей (поиск, новая, копия, удалить со списком мест использования), справа — форма записи по описаниям полей
+// (editor_core: database_documents.hpp). Разделы без форм — JSON записи с проверкой движком. Разделы
+// «Тайлсеты» (tileset_panel.cpp) и «Общие события» (common_events.cpp) — свои списки и формы.
 //
 // Форма правит рабочую копию записи; если копия изменилась, она пишется в документ одним шагом
 // истории. Тексты по ключам "str:" — в таблицу строк в том же шаге.
@@ -138,19 +139,28 @@ void EditorApp::drawDatabasePanel() {
     }
     const float left = ImGui::GetFontSize() * 15.0f;
     ImGui::BeginChild("sections", ImVec2(left, 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
+    // «Тайлсеты» и «Общие события» — после записей, перед «Системой» и «Именами переменных».
+    const auto ownSection = [&](const char* key, int section) {
+        if (ImGui::Selectable(tr(key), m_dbSection == section)) {
+            m_dbSection = section;
+        }
+    };
     for (const DbSectionDesc& desc : databaseSections()) {
+        if (desc.section == DbSection::System) {
+            ownSection("db.section.tilesets", kTilesetsSection);
+            ownSection("db.section.commonEvents", kCommonEventsSection);
+        }
         const std::string key = "db.section." + std::string(desc.id);
         if (ImGui::Selectable(tr(key.c_str()), m_dbSection == static_cast<int>(desc.section))) {
             m_dbSection = static_cast<int>(desc.section);
             m_dbSearch.clear();
         }
     }
-    if (ImGui::Selectable(tr("db.section.tilesets"), m_dbSection == kTilesetsSection)) {
-        m_dbSection = kTilesetsSection;
-    }
     ImGui::Separator();
     if (m_dbSection == kTilesetsSection) {
         drawTilesetList();
+    } else if (m_dbSection == kCommonEventsSection) {
+        drawCommonEventList();
     } else {
         const DbSection section = static_cast<DbSection>(m_dbSection);
         if (sectionDesc(section).isList()) {
@@ -162,6 +172,8 @@ void EditorApp::drawDatabasePanel() {
     beginScrollArea("form", ImVec2(0.0f, 0.0f));
     if (m_dbSection == kTilesetsSection) {
         drawTilesetForm();
+    } else if (m_dbSection == kCommonEventsSection) {
+        drawCommonEventForm();
     } else {
         const DbSection section = static_cast<DbSection>(m_dbSection);
         if (section == DbSection::Names) {
