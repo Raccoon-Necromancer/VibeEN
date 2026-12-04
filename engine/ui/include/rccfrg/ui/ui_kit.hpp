@@ -46,8 +46,6 @@ struct UiContext {
     const render::UiMetrics* metrics = nullptr; // nullptr — масштаб 1, без системной области
     const IconSheet* icons = nullptr;
     UiSounds sounds;
-    // Экранные кнопки для пальца (телефон, --menu-button): «←» в меню, магазине и выборе с отменой.
-    bool touchButtons = false;
 
     void play(const std::string& sound, float volume = 1.0f) const;
 

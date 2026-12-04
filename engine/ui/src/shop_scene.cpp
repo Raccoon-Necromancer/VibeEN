@@ -37,9 +37,9 @@ public:
         layout(screen);
         const input::Input& in = screen.input();
         int delta = 0;
-        if (in.isRepeated(input::Action::Right) || screen.tapped(m_plus)) {
+        if (in.isRepeated(input::Action::Right)) {
             delta = 1;
-        } else if (in.isRepeated(input::Action::Left) || screen.tapped(m_minus)) {
+        } else if (in.isRepeated(input::Action::Left)) {
             delta = -1;
         } else if (in.isRepeated(input::Action::Up)) {
             delta = 10;
@@ -54,7 +54,7 @@ public:
             }
             return;
         }
-        if (in.isTriggered(input::Action::Ok) || screen.tapped(m_confirm)) {
+        if (in.isTriggered(input::Action::Ok)) {
             gameplay::Party party = screen.party();
             const bool done = m_buying ? party.buy(m_entry.kind, m_entry.id, m_count, m_entry.price)
                                        : party.sell(m_entry.kind, m_entry.id, m_count);
@@ -64,7 +64,7 @@ public:
             } else {
                 screen.playError();
             }
-        } else if (in.isTriggered(input::Action::Cancel) || (in.pointer().triggered && !screen.tapped(m_window))) {
+        } else if (in.isTriggered(input::Action::Cancel)) {
             screen.playCancel();
             screen.popPage();
         }
@@ -82,15 +82,9 @@ public:
         const RectF nameRow = painter.toPixels(m_nameRow);
         screen.drawItemName(painter, screen.item(m_entry.kind, m_entry.id), nameRow, true);
 
-        // − количество +
-        const auto button = [&](const RectF& logical, std::string_view label) {
-            const RectF rect = painter.toPixels(logical);
-            painter.fill(rect, {0.12f, 0.14f, 0.22f, 0.9f});
-            painter.cursor(rect, 0.0f, true);
-            painter.textIn(label, rect, kTitleFont, accent, render::TextAlign::Center);
-        };
-        button(m_minus, "−");
-        button(m_plus, "+");
+        // ← количество → (подсказка: ←/→ — по одной, ↑/↓ — по десять)
+        painter.textIn("←", painter.toPixels(m_minus), kTitleFont, accent, render::TextAlign::Center);
+        painter.textIn("→", painter.toPixels(m_plus), kTitleFont, accent, render::TextAlign::Center);
         painter.textIn("× " + std::to_string(m_count), painter.toPixels(m_countBox), kTitleFont, text,
                        render::TextAlign::Center);
 
@@ -148,9 +142,7 @@ private:
 
 class ShopPage final : public Page {
 public:
-    explicit ShopPage(data::ShopCommand command) : m_command(std::move(command)) {
-        m_list.list().setTapToConfirm(true); // первый тап — описание и кому подойдёт, второй — количество
-    }
+    explicit ShopPage(data::ShopCommand command) : m_command(std::move(command)) {}
 
     void update(ScreenScene& screen) override {
         rebuild(screen);
@@ -162,20 +154,6 @@ public:
             } else if (result.event == ListEvent::Cancel) {
                 screen.playCancel();
                 screen.close();
-            }
-            return;
-        }
-        // Тап по командам из списка — сменить режим. Жест принадлежит командам от нажатия до
-        // отпускания: Ok список отдаёт на отпускании, а настоящее касание длится несколько шагов.
-        if (screen.tapped(m_commands.rect())) {
-            m_commandsTouch = true;
-        }
-        if (m_commandsTouch) {
-            const input::PointerState& pointer = screen.input().pointer();
-            m_commandsTouch = pointer.pressed && !pointer.released;
-            const ListResult result = m_commands.update(screen, true);
-            if (result.event == ListEvent::Ok) {
-                choose(screen, m_commands.index());
             }
             return;
         }
@@ -339,15 +317,7 @@ private:
         m_list.list().setTopRow(0);
     }
 
-    void rebuild(const ScreenScene& screen) {
-        std::vector<ShopEntry> entries = collect(screen);
-        // Вещь продана вся — следующие сдвинулись: один тап по строке не должен открыть продажу вещи,
-        // которую в ней не выделяли.
-        if (!sameItems(entries, m_entries)) {
-            m_list.list().forgetTapSelection();
-        }
-        m_entries = std::move(entries);
-    }
+    void rebuild(const ScreenScene& screen) { m_entries = collect(screen); }
 
     // Строки списка: товары (покупка) или вещи из инвентаря (продажа).
     [[nodiscard]] std::vector<ShopEntry> collect(const ScreenScene& screen) const {
@@ -399,7 +369,6 @@ private:
 
     data::ShopCommand m_command;
     Mode m_mode = Mode::Commands;
-    bool m_commandsTouch = false; // касание началось на командах, пока открыт список
     RectF m_help;
     RectF m_gold;
     RectF m_info;

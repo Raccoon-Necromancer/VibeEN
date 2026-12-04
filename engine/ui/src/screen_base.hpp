@@ -27,13 +27,6 @@ inline constexpr float kFont = 24.0f;
 inline constexpr float kSmallFont = 20.0f;
 inline constexpr float kTitleFont = 28.0f;
 inline constexpr float kIcon = 32.0f;
-inline constexpr float kScrollColumn = 58.0f; // колонка кнопок ▲/▼ у прокручиваемого списка
-// Экранная кнопка «←» — там же, где «≡» на карте: отступ 12 лп, 64×44 лп. Окна экранов с ней
-// начинаются правее (kBackShift).
-inline constexpr float kButtonMargin = 12.0f;
-inline constexpr float kButtonWidth = 64.0f;
-inline constexpr float kButtonHeight = 44.0f;
-inline constexpr float kBackShift = kButtonMargin + kButtonWidth + kButtonMargin - kMargin;
 
 class ScreenScene;
 
@@ -71,29 +64,18 @@ public:
     void draw(const UiPainter& painter, ScreenScene& screen, bool active,
               const std::function<void(int, const render::RectF&)>& drawItem, bool showCursor = true) const;
 
-    // Список не помещается: справа кнопки ▲/▼ (листать страницами пальцем, если свайп неудобен).
+    // Список не помещается: у верхнего и нижнего края окна — стрелки прокрутки.
     [[nodiscard]] bool scrollable() const noexcept { return m_scrollable; }
     // Без рамки окна и её отступов (полоса кнопок в бою). По умолчанию — с рамкой.
     void setFramed(bool framed) noexcept { m_framed = framed; }
 
 private:
-    [[nodiscard]] render::RectF upButton(const ScreenScene& screen) const;
-    [[nodiscard]] render::RectF downButton(const ScreenScene& screen) const;
-
     render::RectF m_rect;
     float m_rowHeight = kRow;
     bool m_scrollable = false;
     bool m_framed = true;
     SelectableList m_list;
 };
-
-// В строках списка те же вещи в том же порядке (вид и ID; количество и цена могут быть другими). Если нет —
-// выделение первым тапом было у прежней вещи в той строке, и экран сбрасывает его (forgetTapSelection):
-// сам список заметит только другое число строк.
-template <typename Entry> [[nodiscard]] bool sameItems(const std::vector<Entry>& a, const std::vector<Entry>& b) {
-    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                      [](const Entry& x, const Entry& y) { return x.kind == y.kind && x.id == y.id; });
-}
 
 // Название, описание, иконка и цена предмета или снаряжения.
 struct ItemInfo {
@@ -112,6 +94,8 @@ public:
     void update() final;
     void draw(render::Renderer& renderer, double alpha) final;
     [[nodiscard]] bool isOpaque() const override { return m_opaque; }
+    // Экран закрывается действием «меню» (главное меню): видна кнопка «≡» экранного геймпада.
+    [[nodiscard]] bool acceptsMenu() const override { return m_closeOnMenu && !m_closing; }
 
     void pushPage(std::unique_ptr<Page> page);
     // Убрать верхнюю страницу; последнюю — закрыть экран.
@@ -132,8 +116,6 @@ public:
     // Прямоугольник в лп интерфейса → пиксели прохода UI.
     [[nodiscard]] render::RectF toPixels(const render::RectF& logical) const noexcept;
     [[nodiscard]] ListGeometry geometry(const render::RectF& contentLogical, float rowHeightLogical) const;
-    // Тап или щелчок в прямоугольнике (лп интерфейса) в этом шаге — для кнопок.
-    [[nodiscard]] bool tapped(const render::RectF& logical) const;
 
     [[nodiscard]] std::uint64_t ticks() const noexcept { return m_ticks; }
     // 0…1 — «дыхание» курсора.
@@ -151,12 +133,6 @@ public:
     // Справка вещи: описание и набор.
     [[nodiscard]] std::string itemHelp(data::ItemRef item, const gameplay::ActorState* actor = nullptr) const;
     [[nodiscard]] std::string actorName(int actorId) const;
-
-    // Кнопка «←» (экранные кнопки включены): прямоугольник в пикселях прохода UI.
-    [[nodiscard]] render::RectF backButton() const;
-    [[nodiscard]] bool hasBackButton() const noexcept {
-        return m_env.ui.touchButtons && (!m_keepRoot || m_pages.size() > 1);
-    }
 
     void playCursor() const { ui().play(ui().sounds.cursor); }
     void playOk() const { ui().play(ui().sounds.ok); }
@@ -196,7 +172,7 @@ protected:
     // Страницы могут закрыть экран по «Меню».
     bool m_closeOnMenu = true;
     bool m_opaque = false;
-    // Последнюю страницу «отмена» не закрывает (титул): кнопки «←» на ней нет.
+    // Последнюю страницу «отмена» не закрывает (титул).
     bool m_keepRoot = false;
 
 private:
@@ -204,10 +180,7 @@ private:
     std::vector<std::unique_ptr<Page>> m_pages;
     std::vector<const Page*> m_removed; // убрать после шага (страница могла убрать саму себя)
     bool m_popped = false; // экран уже снят со стека сцен
-    render::UiArea m_area; // область для окон (с кнопкой «←» — правее неё)
-    render::UiArea m_fullArea; // вся область интерфейса
-    float m_outputX = 0.0f;
-    float m_outputY = 0.0f;
+    render::UiArea m_area; // область интерфейса
     bool m_drawn = false;
     std::uint64_t m_ticks = 0;
     int m_openness = 0; // 0…kOpenSteps

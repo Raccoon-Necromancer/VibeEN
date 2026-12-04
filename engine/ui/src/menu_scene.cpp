@@ -45,12 +45,7 @@ int cyclePosition(const ScreenScene& screen, int position, int delta) {
 
 class ItemTargetPage final : public Page {
 public:
-    explicit ItemTargetPage(int itemId, bool touch) : m_itemId(itemId) {
-        m_actors.list().setTapToConfirm(true);
-        if (touch) {
-            m_actors.list().hideCursor(); // открыли пальцем — персонажа выбирают тапом
-        }
-    }
+    explicit ItemTargetPage(int itemId) : m_itemId(itemId) {}
 
     [[nodiscard]] bool overlay() const override { return true; }
 
@@ -112,8 +107,6 @@ private:
 
 class ItemPage final : public Page {
 public:
-    ItemPage() { m_items.list().setTapToConfirm(true); }
-
     void update(ScreenScene& screen) override {
         rebuild(screen);
         layout(screen);
@@ -139,27 +132,9 @@ public:
             }
             return;
         }
-        // Тап по категории в списке — сменить категорию. Жест принадлежит полосе от нажатия до
-        // отпускания: Ok список отдаёт на отпускании, а настоящее касание длится несколько шагов
-        // (раньше полоса видела только шаг нажатия, и сменить категорию пальцем было нельзя).
-        if (screen.tapped(m_category.rect())) {
-            m_categoryTouch = true;
-        }
-        if (m_categoryTouch) {
-            const input::PointerState& pointer = screen.input().pointer();
-            m_categoryTouch = pointer.pressed && !pointer.released;
-            const ListResult result = m_category.update(screen, true);
-            if (result.event == ListEvent::Ok) {
-                rebuild(screen);
-                m_items.setIndex(0);
-                m_items.list().setTopRow(0);
-                screen.playCursor();
-            }
-            return;
-        }
         const ListResult result = m_items.update(screen, true);
         if (result.event == ListEvent::Ok && m_items.index() >= 0) {
-            use(screen, m_entries[static_cast<std::size_t>(m_items.index())], result.touch);
+            use(screen, m_entries[static_cast<std::size_t>(m_items.index())]);
         } else if (result.event == ListEvent::Cancel) {
             screen.playCancel();
             m_inList = false;
@@ -227,11 +202,6 @@ private:
                 entries.push_back({kind, id, count, false});
             }
         }
-        // Последняя штука вещи кончилась — следующие сдвинулись: один тап по строке не должен
-        // применить вещь, которую в ней не выделяли.
-        if (!sameItems(entries, m_entries)) {
-            m_items.list().forgetTapSelection();
-        }
         m_entries = std::move(entries);
     }
 
@@ -248,7 +218,7 @@ private:
                        static_cast<int>(m_entries.size()), kRow, columns);
     }
 
-    void use(ScreenScene& screen, const Entry& entry, bool touch) {
+    void use(ScreenScene& screen, const Entry& entry) {
         if (entry.kind != data::ItemKind::Item || !entry.enabled) {
             screen.playError();
             return;
@@ -265,7 +235,7 @@ private:
                 return;
             }
             screen.playOk();
-            screen.pushPage(std::make_unique<ItemTargetPage>(entry.id, touch));
+            screen.pushPage(std::make_unique<ItemTargetPage>(entry.id));
             return;
         }
         std::vector<int> common;
@@ -286,7 +256,6 @@ private:
     ListWindow m_items;
     std::vector<Entry> m_entries;
     bool m_inList = false;
-    bool m_categoryTouch = false; // касание началось на полосе категорий, пока открыт список
 };
 
 // --- навыки ---
@@ -317,12 +286,7 @@ bool useSkillFromMenu(ScreenScene& screen, int userId, int skillId, int targetId
 // Навык на одного союзника — выбор цели (как у предметов).
 class SkillTargetPage final : public Page {
 public:
-    SkillTargetPage(int userId, int skillId, bool touch) : m_userId(userId), m_skillId(skillId) {
-        m_actors.list().setTapToConfirm(true);
-        if (touch) {
-            m_actors.list().hideCursor();
-        }
-    }
+    SkillTargetPage(int userId, int skillId) : m_userId(userId), m_skillId(skillId) {}
 
     [[nodiscard]] bool overlay() const override { return true; }
 
@@ -368,11 +332,11 @@ private:
     ListWindow m_actors;
 };
 
-// Навыки персонажа: справка, кто (тап по стрелкам или PageUp/PageDown — другой персонаж), список
+// Навыки персонажа: справка, кто (← и → у края списка или PageUp/PageDown — другой персонаж), список
 // с ценой MP. Навыки «только в бою» и те, на которые не хватает MP, — серые.
 class SkillPage final : public Page {
 public:
-    explicit SkillPage(int position) : m_position(position) { m_skills.list().setTapToConfirm(true); }
+    explicit SkillPage(int position) : m_position(position) {}
 
     void update(ScreenScene& screen) override {
         const int actorId = partyActor(screen, m_position);
@@ -386,22 +350,21 @@ public:
             m_logged = actorId;
             RCCFRG_LOG_INFO("ui", "Навыки: %s", screen.actorName(actorId).c_str());
         }
-        // Другой персонаж: стрелки в окне персонажа или PageUp/PageDown.
+        // Другой персонаж: PageUp/PageDown или ← и →, когда курсору в списке дальше некуда (как в снаряжении).
         const bool several = screen.env().state.party().size() > 1;
-        const bool previous = several && screen.tapped(arrowRect(false));
-        const bool next = several && screen.tapped(arrowRect(true));
-        if (previous || next) {
-            switchActor(screen, next ? 1 : -1);
-            return;
-        }
         const ListResult result = m_skills.update(screen, true);
-        if (result.event == ListEvent::PageDown || result.event == ListEvent::PageUp) {
+        const input::Input& in = screen.input();
+        const bool left = in.isRepeated(input::Action::Left) && !result.moved;
+        const bool right = in.isRepeated(input::Action::Right) && !result.moved;
+        if (result.event == ListEvent::PageDown || result.event == ListEvent::PageUp ||
+            (result.event == ListEvent::None && (left || right))) {
             if (several) {
-                switchActor(screen, result.event == ListEvent::PageDown ? 1 : -1);
+                switchActor(screen,
+                            result.event == ListEvent::PageDown || (result.event == ListEvent::None && right) ? 1 : -1);
             }
         } else if (result.event == ListEvent::Ok && m_skills.index() >= 0 &&
                    static_cast<std::size_t>(m_skills.index()) < m_ids.size()) {
-            use(screen, actorId, m_ids[static_cast<std::size_t>(m_skills.index())], result.touch);
+            use(screen, actorId, m_ids[static_cast<std::size_t>(m_skills.index())]);
         } else if (result.event == ListEvent::Cancel) {
             screen.playCancel();
             screen.popPage();
@@ -478,7 +441,7 @@ private:
         screen.playCursor();
     }
 
-    void use(ScreenScene& screen, int actorId, int skillId, bool touch) {
+    void use(ScreenScene& screen, int actorId, int skillId) {
         const data::SkillDef* skill = screen.db().skill(skillId);
         if (skill == nullptr || !screen.party().canUseSkill(actorId, skillId) ||
             (skill->scope == data::SkillScope::DeadAlly &&
@@ -488,7 +451,7 @@ private:
         }
         if (skill->scope == data::SkillScope::Ally || skill->scope == data::SkillScope::DeadAlly) {
             screen.playOk();
-            screen.pushPage(std::make_unique<SkillTargetPage>(actorId, skillId, touch));
+            screen.pushPage(std::make_unique<SkillTargetPage>(actorId, skillId));
             return;
         }
         (void)useSkillFromMenu(screen, actorId, skillId, data::kWholeParty);
@@ -524,9 +487,7 @@ private:
 
 class EquipPage final : public Page {
 public:
-    explicit EquipPage(int position) : m_position(position) {
-        m_items.list().setTapToConfirm(true); // первый тап — сравнение параметров, второй — надеть
-    }
+    explicit EquipPage(int position) : m_position(position) {}
 
     void update(ScreenScene& screen) override {
         layout(screen);
@@ -746,8 +707,7 @@ public:
         } else if (in.isTriggered(input::Action::PageUp) || in.isRepeated(input::Action::Left) ||
                    in.isRepeated(input::Action::Up)) {
             change(screen, -1);
-        } else if (in.isTriggered(input::Action::Cancel) || in.isTriggered(input::Action::Ok) ||
-                   in.pointer().released) {
+        } else if (in.isTriggered(input::Action::Cancel) || in.isTriggered(input::Action::Ok)) {
             screen.playCancel();
             screen.popPage();
         }
@@ -854,10 +814,9 @@ public:
     void update(ScreenScene& screen) override {
         layout(screen);
         if (!m_inParty) {
-            // Тап по партии сразу выбирает персонажа для последней команды, где он нужен.
             const ListResult result = m_commands.update(screen, true);
             if (result.event == ListEvent::Ok) {
-                choose(screen, m_list[static_cast<std::size_t>(m_commands.index())], result.touch);
+                choose(screen, m_list[static_cast<std::size_t>(m_commands.index())]);
             } else if (result.event == ListEvent::Cancel) {
                 screen.playCancel();
                 screen.close();
@@ -885,7 +844,7 @@ public:
                     m_formationFirst = position; // первый — кого переставить
                     screen.playOk();
                 } else if (m_formationFirst == position) {
-                    m_formationFirst = -1; // повторный тап по отмеченному — передумал
+                    m_formationFirst = -1; // повторный выбор отмеченного — передумал
                     screen.playCancel();
                 } else {
                     gameplay::Party party = screen.party();
@@ -953,7 +912,7 @@ private:
         return screen.term("menu.toTitle", "На титул");
     }
 
-    void choose(ScreenScene& screen, Command command, bool touch) {
+    void choose(ScreenScene& screen, Command command) {
         switch (command) {
         case Command::Items:
             screen.playOk();
@@ -974,10 +933,6 @@ private:
             m_formationFirst = -1;
             if (m_party.index() < 0) {
                 m_party.setIndex(0);
-            }
-            if (touch) {
-                // Пальцем персонажа выбирают тапом: курсор на первом не должен выглядеть выбором.
-                m_party.list().hideCursor();
             }
             return;
         case Command::Save:

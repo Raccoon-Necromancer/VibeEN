@@ -225,8 +225,6 @@ public:
                              : std::string(fallback);
               },
               services(env)) {
-        m_skills.list().setTapToConfirm(true); // первый тап — описание, второй — применить
-        m_items.list().setTapToConfirm(true);
         m_manager.start();
         collect();
     }
@@ -259,7 +257,7 @@ public:
             updateTarget(screen);
             break;
         case Mode::Rewards:
-            if (screen.input().isTriggered(input::Action::Ok) || screen.input().pointer().triggered) {
+            if (screen.input().isTriggered(input::Action::Ok)) {
                 screen.playOk();
                 finish(screen, BattleOutcome::Victory);
             }
@@ -448,8 +446,8 @@ private:
             releaseResults(screen);
         }
         if (m_wait > 0) {
-            // «Действие» или тап — следующая запись сразу.
-            if (acceptInput && (in.isTriggered(input::Action::Ok) || in.pointer().triggered)) {
+            // «Действие» — следующая запись сразу.
+            if (acceptInput && in.isTriggered(input::Action::Ok)) {
                 m_wait = 0;
             } else {
                 --m_wait;
@@ -898,17 +896,6 @@ private:
         }
         m_target = std::clamp(m_target, 0, static_cast<int>(targets.size()) - 1);
         const input::Input& in = screen.input();
-        // Тап по врагу или строке партии — сразу эта цель.
-        for (std::size_t i = 0; i < targets.size(); ++i) {
-            const RectF rect =
-                enemies ? m_enemyRects[static_cast<std::size_t>(targets[i].index)] : partyCell(targets[i].index);
-            if (screen.tapped(rect)) {
-                m_target = static_cast<int>(i);
-                screen.playOk();
-                choose(screen, targets[i]);
-                return;
-            }
-        }
         const bool down = in.isRepeated(input::Action::Down);
         const bool up = in.isRepeated(input::Action::Up);
         const bool next = in.isRepeated(input::Action::Right) || down;

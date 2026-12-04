@@ -18,8 +18,6 @@
 //   --no-vsync          без вертикальной синхронизации
 //   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
 //   --show-debug        сразу показать рамку безопасной области и панель отладки (F3 — показать и скрыть)
-//   --debug-button      экранная кнопка «dbg» (на телефоне в отладочной сборке она есть всегда)
-//   --menu-button       экранная кнопка меню «≡» (на телефоне она есть всегда)
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
 //   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
@@ -113,7 +111,6 @@ struct Options {
     bool vsync = true;
     bool simulateBackground = false;
     bool showDebug = false;
-    bool menuButton = false;
     double uiScale = 0.0; // 0 — по умолчанию
     bool newGame = false;
     std::string startMap;
@@ -226,8 +223,6 @@ Options parseOptions(int argc, char** argv) {
             options.simulateBackground = true;
         } else if (arg == "--show-debug") {
             options.showDebug = true;
-        } else if (arg == "--menu-button") {
-            options.menuButton = true;
         } else if (arg == "--ui-scale" && hasValue) {
             options.uiScale = std::strtod(argv[++i], nullptr);
         } else if (arg == "--new-game") {
@@ -268,7 +263,6 @@ Options parseOptions(int argc, char** argv) {
             }
         }
     }
-    options.menuButton = options.menuButton || core::Platform::isMobile();
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         options.validation = std::string_view(env) != "0";
     }
@@ -700,8 +694,7 @@ int main(int argc, char** argv) {
                             .sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                        soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                        soundPath(system.sounds.buy), soundPath(system.sounds.use),
-                                       soundPath(system.sounds.equip)},
-                            .touchButtons = options.menuButton};
+                                       soundPath(system.sounds.equip)}};
     // Ход игры: титул, сохранения, настройки. Папка — из --save-dir или папка данных пользователя
     // по ID проекта (решение M3: SDL_GetPrefPath).
     scene::SceneManager scenes;
@@ -729,7 +722,6 @@ int main(int argc, char** argv) {
             input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin, &scripts),
             [&gameData](std::string_view key) { return gameData.text(key); });
         messageWindow->setMetrics(&uiMetrics);
-        messageWindow->setBackButton(options.menuButton);
         messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
                                                soundPath(project.sounds.cancel)});
         mapContext.messageView = messageWindow.get();

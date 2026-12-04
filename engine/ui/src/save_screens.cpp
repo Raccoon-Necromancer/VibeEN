@@ -108,9 +108,7 @@ private:
 
 class SlotPage final : public Page {
 public:
-    SlotPage(bool save, bool closeAfterSave) : m_save(save), m_closeAfterSave(closeAfterSave) {
-        m_slots.list().setTapToConfirm(true);
-    }
+    SlotPage(bool save, bool closeAfterSave) : m_save(save), m_closeAfterSave(closeAfterSave) {}
 
     void update(ScreenScene& screen) override {
         refresh(screen);
@@ -265,21 +263,6 @@ public:
             return;
         }
         const input::Input& in = screen.input();
-        // Кнопки «−» и «+» в строке под курсором и в любой видимой строке.
-        for (int row = 0; row < kRows; ++row) {
-            const int visible = row - m_rows.list().topRow();
-            if (visible < 0 || visible >= m_rows.list().visibleRows()) {
-                continue;
-            }
-            if (screen.tapped(buttonRect(screen, row, false))) {
-                change(screen, row, -1);
-                return;
-            }
-            if (screen.tapped(buttonRect(screen, row, true))) {
-                change(screen, row, +1);
-                return;
-            }
-        }
         const ListResult result = m_rows.update(screen, true);
         const int row = m_rows.index();
         if (in.isRepeated(input::Action::Left)) {
@@ -305,19 +288,17 @@ public:
         screen.drawHelp(painter, m_help, help(screen, m_rows.index()), 1);
         const Color text = screen.ui().color("text", colors::kText);
         const Color accent = screen.ui().color("accent", colors::kAccent);
+        const Color muted = screen.ui().color("muted", colors::kMuted);
         m_rows.draw(painter, screen, true, [&](int row, const RectF& rect) {
             const float inset = painter.px(12.0f);
             painter.textIn(name(screen, row), {rect.x + inset, rect.y, rect.width, rect.height}, kFont, text);
-            const RectF minus = painter.toPixels(buttonRect(screen, row, false));
-            const RectF plus = painter.toPixels(buttonRect(screen, row, true));
-            const auto button = [&](const RectF& r, std::string_view label) {
-                painter.fill(r, {0.12f, 0.14f, 0.22f, 0.9f});
-                painter.cursor(r, 0.0f, true);
-                painter.textIn(label, r, kFont, accent, render::TextAlign::Center);
-            };
-            button(minus, "−");
-            button(plus, "+");
-            const RectF value{minus.x + minus.width, rect.y, plus.x - minus.x - minus.width, rect.height};
+            // ← значение →: стрелки меняют значение; у строки под курсором они ярче.
+            const RectF left = painter.toPixels(arrowRect(screen, row, false));
+            const RectF right = painter.toPixels(arrowRect(screen, row, true));
+            const Color arrows = row == m_rows.index() ? accent : muted;
+            painter.textIn("←", left, kFont, arrows, render::TextAlign::Center);
+            painter.textIn("→", right, kFont, arrows, render::TextAlign::Center);
+            const RectF value{left.x + left.width, rect.y, right.x - left.x - left.width, rect.height};
             painter.textIn(valueText(screen, settings, row), value, kFont, text, render::TextAlign::Center);
         });
     }
@@ -453,7 +434,7 @@ private:
         screen.playCursor();
     }
 
-    [[nodiscard]] RectF buttonRect(const ScreenScene& screen, int row, bool plus) {
+    [[nodiscard]] RectF arrowRect(const ScreenScene& screen, int row, bool plus) {
         const RectF inner = m_rows.content(screen);
         const int visible = row - m_rows.list().topRow();
         const float size = 44.0f;

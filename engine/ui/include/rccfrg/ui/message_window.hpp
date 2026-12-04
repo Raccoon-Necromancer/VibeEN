@@ -65,8 +65,6 @@ public:
 
     // Масштаб UI и системная безопасная область; nullptr — масштаб 1. Должны жить дольше окна.
     void setMetrics(const render::UiMetrics* metrics) noexcept { m_metrics = metrics; }
-    // Кнопка «←» слева от выбора, если отмена разрешена (телефон: жест «Назад» неудобен).
-    void setBackButton(bool enabled) noexcept { m_backButton = enabled; }
 
     // Раскладка в заданной области вместо безопасной области экрана (предпросмотр в редакторе):
     // прямоугольник — в координатах прохода UI, unit — пикселей на лп интерфейса (как у
@@ -90,7 +88,6 @@ private:
         render::RectF window;
         render::RectF speaker;
         render::RectF choices;
-        render::RectF back; // кнопка «←»; пустая — нет
         float padX = 0.0f;
         float padY = 0.0f;
         float itemHeight = 0.0f;
@@ -101,11 +98,9 @@ private:
 
     void sync(const gameplay::MessageModel& model);
     void computeLayout(const render::Viewport& viewport);
-    [[nodiscard]] int choiceAt(float windowX, float windowY) const;
     void drawFrame(render::Renderer& renderer, const render::RectF& rect, float opacity);
     void drawText(render::Renderer& renderer, float opacity);
     void drawChoices(render::Renderer& renderer, float opacity);
-    void drawBackButton(render::Renderer& renderer, float opacity);
     void drawNextArrow(render::Renderer& renderer, float opacity, double alpha);
     [[nodiscard]] render::Color skinColor(std::string_view name, render::Color fallback) const;
     void play(const std::string& sound, float volume = 1.0f);
@@ -129,17 +124,14 @@ private:
 
     int m_openness = 0; // 0…openSteps
     std::uint64_t m_ticks = 0;
-    float m_lastPointerX = -1.0f;
-    float m_lastPointerY = -1.0f;
 
-    // Раскладка с последней отрисовки (нужна вводу для попадания по пунктам).
+    // Раскладка с последней отрисовки: пересчитывается, когда изменились область или сообщение.
     Layout m_layout;
     std::uint64_t m_layoutSerial = 0;
     render::Viewport m_layoutViewport;
     render::UiArea m_layoutArea;
     const render::UiMetrics* m_metrics = nullptr;
     std::optional<render::UiArea> m_area;
-    bool m_backButton = false;
     bool m_preview = false;
     bool m_layoutValid = false;
 };

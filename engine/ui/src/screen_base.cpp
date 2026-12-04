@@ -51,49 +51,16 @@ void ListWindow::layout(const ScreenScene& screen, const RectF& rect, int count,
 
 RectF ListWindow::content(const ScreenScene& screen) const {
     if (!m_framed) {
-        return {m_rect.x, m_rect.y, m_rect.width - (m_scrollable ? kScrollColumn : 0.0f), m_rect.height};
+        return m_rect;
     }
     const float padX = std::round(screen.ui().paddingX() / 2.0f);
     const float padY = screen.ui().paddingY();
-    const float buttons = m_scrollable ? kScrollColumn : 0.0f;
-    return {m_rect.x + padX, m_rect.y + padY, m_rect.width - padX * 2.0f - buttons, m_rect.height - padY * 2.0f};
-}
-
-RectF ListWindow::upButton(const ScreenScene& screen) const {
-    const RectF inner = content(screen);
-    const float size = std::min(kScrollColumn - 8.0f, inner.height / 2.0f);
-    return {inner.x + inner.width + 6.0f, inner.y, size, size};
-}
-
-RectF ListWindow::downButton(const ScreenScene& screen) const {
-    const RectF inner = content(screen);
-    const float size = std::min(kScrollColumn - 8.0f, inner.height / 2.0f);
-    return {inner.x + inner.width + 6.0f, inner.y + inner.height - size, size, size};
+    return {m_rect.x + padX, m_rect.y + padY, m_rect.width - padX * 2.0f, m_rect.height - padY * 2.0f};
 }
 
 ListResult ListWindow::update(ScreenScene& screen, bool active) {
-    if (active && m_scrollable) {
-        // Кнопки ▲/▼ листают на страницу.
-        const int page = std::max(1, m_list.visibleRows() - 1);
-        int scroll = 0;
-        if (screen.tapped(upButton(screen))) {
-            scroll = -page;
-        } else if (screen.tapped(downButton(screen))) {
-            scroll = page;
-        }
-        if (scroll != 0) {
-            m_list.cancelTouch();
-            ListResult result;
-            result.scrolled = m_list.scrollBy(scroll);
-            if (result.scrolled) {
-                screen.playCursor();
-            }
-            return result;
-        }
-    }
-    const ListResult result = m_list.update(screen.input(), screen.geometry(content(screen), m_rowHeight), active);
-    // Тап, который сразу выбирает пункт, звучит звуком действия, а не курсора.
-    if (result.moved && !(result.event == ListEvent::Ok && result.touch)) {
+    const ListResult result = m_list.update(screen.input(), active);
+    if (result.moved) {
         screen.playCursor();
     }
     return result;
@@ -112,7 +79,7 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
         if (!item) {
             continue;
         }
-        if (showCursor && i == m_list.index() && !m_list.cursorHidden()) {
+        if (showCursor && i == m_list.index()) {
             painter.cursor(*item, screen.pulse(), !active);
         }
         drawItem(i, *item);
@@ -120,17 +87,16 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
     if (!m_scrollable) {
         return;
     }
-    // Кнопки ▲/▼: приглушённые, если дальше листать некуда.
-    const auto button = [&](const RectF& logical, bool up, bool enabled) {
-        const RectF rect = painter.toPixels(logical);
-        painter.fill(rect, {0.12f, 0.14f, 0.22f, enabled ? 0.9f : 0.4f});
-        painter.cursor(rect, 0.0f, true);
-        if (enabled) {
-            painter.arrow(rect.x + rect.width / 2.0f, rect.y + rect.height / 2.0f, 18.0f, up);
-        }
-    };
-    button(upButton(screen), true, m_list.canScrollUp());
-    button(downButton(screen), false, m_list.canScrollDown());
+    // Стрелки прокрутки посередине верхнего и нижнего края окна — список длиннее, чем видно.
+    const RectF rect = painter.toPixels(m_rect);
+    const float inset = painter.px(m_framed ? screen.ui().paddingY() / 2.0f : 8.0f);
+    const float centerX = std::round(rect.x + rect.width / 2.0f);
+    if (m_list.canScrollUp()) {
+        painter.arrow(centerX, rect.y + inset, 16.0f, true);
+    }
+    if (m_list.canScrollDown()) {
+        painter.arrow(centerX, rect.y + rect.height - inset, 16.0f, false);
+    }
 }
 
 // --- ScreenScene ---
@@ -158,18 +124,6 @@ void ScreenScene::update() {
         close();
         return;
     }
-    // Кнопка «←» — то же, что «отмена»: в следующем шаге страница получит Cancel. В этом шаге
-    // страницы ввод не видят — тап по кнопке не должен попасть ни во что ещё.
-    if (hasBackButton()) {
-        const input::PointerState& pointer = input().pointer();
-        const RectF back = backButton();
-        const float x = pointer.x - m_outputX;
-        const float y = pointer.y - m_outputY;
-        if (pointer.triggered && x >= back.x && y >= back.y && x < back.x + back.width && y < back.y + back.height) {
-            m_env.ui.input.injectPress(input::Action::Cancel);
-            return;
-        }
-    }
     Page* top = m_pages.back().get();
     top->update(*this);
     if (!m_removed.empty()) {
@@ -190,17 +144,7 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
         // Под непрозрачным экраном (титул) нет карты, которая начала бы проход интерфейса.
         renderer.beginUi();
     }
-    const render::Viewport& viewport = renderer.viewport();
-    m_fullArea = ui().area(viewport);
-    m_area = m_fullArea;
-    if (hasBackButton()) {
-        // Окна — правее кнопки «←».
-        const float shift = std::round(kBackShift * m_area.unit);
-        m_area.x += shift;
-        m_area.width = std::max(0.0f, m_area.width - shift);
-    }
-    m_outputX = static_cast<float>(viewport.output.x);
-    m_outputY = static_cast<float>(viewport.output.y);
+    m_area = ui().area(renderer.viewport());
     m_drawn = true;
 
     const float t = static_cast<float>(m_openness) / static_cast<float>(kOpenSteps);
@@ -215,9 +159,6 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
         --first;
     }
     const UiPainter painter(renderer, ui(), m_area, opacity);
-    if (hasBackButton()) {
-        UiPainter(renderer, ui(), m_fullArea, opacity).button(backButton(), "←", 28.0f);
-    }
     for (std::size_t i = first; i < m_pages.size(); ++i) {
         if (i > first) {
             // Окно поверх страницы: страница под ним приглушается, чтобы окно читалось.
@@ -267,30 +208,11 @@ RectF ScreenScene::toPixels(const RectF& logical) const noexcept {
     return {x, y, right - x, bottom - y};
 }
 
-RectF ScreenScene::backButton() const {
-    const render::UiArea& a = m_fullArea;
-    return {a.x + a.px(kButtonMargin), a.y + a.px(kButtonMargin), a.px(kButtonWidth), a.px(kButtonHeight)};
-}
-
 ListGeometry ScreenScene::geometry(const RectF& contentLogical, float rowHeightLogical) const {
     ListGeometry geometry;
     geometry.content = toPixels(contentLogical);
     geometry.rowHeight = rowHeightLogical * m_area.unit;
-    geometry.outputX = m_outputX;
-    geometry.outputY = m_outputY;
-    geometry.dragThreshold = 12.0f * m_area.unit;
     return geometry;
-}
-
-bool ScreenScene::tapped(const RectF& logical) const {
-    const input::PointerState& pointer = input().pointer();
-    if (!pointer.triggered || !m_drawn) {
-        return false;
-    }
-    const RectF rect = toPixels(logical);
-    const float x = pointer.x - m_outputX;
-    const float y = pointer.y - m_outputY;
-    return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
 }
 
 void ScreenScene::playError() const {
