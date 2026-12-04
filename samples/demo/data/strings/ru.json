@@ -145,6 +145,7 @@
     "battle.exp": "Опыт: +{value}",
     "battle.gold": "{currency}: +{value}",
     "battle.drop": "Добыча: {item}",
+    "battle.dropCount": "Добыча: {item} ×{value}",
     "battle.levelUp": "{target}: уровень повышен — {value}!",
     "param.maxHp": "Макс. HP",
     "param.maxMp": "Макс. MP",

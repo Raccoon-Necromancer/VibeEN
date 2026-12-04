@@ -1461,12 +1461,25 @@ void BattleManager::victory() {
         gold.value = m_rewards.gold;
         emit(std::move(gold));
     }
+    // Одинаковая добыча — одним событием с числом (строка «Добыча: Морковка ×2»), в порядке первого выпадения.
+    std::vector<Event> found;
     for (const data::EnemyDrop& drop : m_rewards.drops) {
         party.changeItems(drop.kind, drop.id, 1);
-        Event found = makeEvent(EventKind::Drop);
-        found.itemKind = drop.kind;
-        found.id = drop.id;
-        emit(std::move(found));
+        const auto same = std::find_if(found.begin(), found.end(), [&drop](const Event& event) {
+            return event.itemKind == drop.kind && event.id == drop.id;
+        });
+        if (same != found.end()) {
+            ++same->value;
+            continue;
+        }
+        Event event = makeEvent(EventKind::Drop);
+        event.itemKind = drop.kind;
+        event.id = drop.id;
+        event.value = 1;
+        found.push_back(std::move(event));
+    }
+    for (Event& event : found) {
+        emit(std::move(event));
     }
     // Опыт — каждому живому полностью.
     if (m_rewards.exp > 0) {
@@ -1732,6 +1745,10 @@ std::string BattleManager::describe(const Event& event) const {
             }
         } else if (const data::EquipmentDef* def = m_db.equipmentDef(event.itemKind, event.id)) {
             item = text(def->name);
+        }
+        if (event.value > 1) {
+            return fill(fill(term("battle.dropCount", "Добыча: {item} ×{value}"), "value", std::to_string(event.value)),
+                        "item", item);
         }
         return fill(term("battle.drop", "Добыча: {item}"), "item", item);
     }

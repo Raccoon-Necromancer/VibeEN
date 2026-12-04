@@ -15,6 +15,7 @@
     "battle.defeat": "Defeat…",
     "battle.defeatTitle": "Defeat",
     "battle.drop": "Found: {item}",
+    "battle.dropCount": "Found: {item} ×{value}",
     "battle.enemyDown": "{target} vanishes.",
     "battle.enemyEscape": "{target} runs away!",
     "battle.escape": "Escape",

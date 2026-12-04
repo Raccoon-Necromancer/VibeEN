@@ -130,7 +130,7 @@ enum class EventKind : std::uint8_t {
     Defeat,
     Exp, // value — опыт каждому живому
     Gold, // value
-    Drop, // itemKind, id
+    Drop, // itemKind, id; value — сколько выпало (одинаковая добыча — одним событием)
     LevelUp, // subject — персонаж партии, value — новый уровень
     Learned, // subject изучил навык id
 };

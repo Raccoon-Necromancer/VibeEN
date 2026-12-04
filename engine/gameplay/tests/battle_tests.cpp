@@ -242,6 +242,19 @@ TEST_CASE("Победа: урон по формуле, опыт каждому �
     CHECK(manager.describe(*victory) == "Победа!");
     const auto use = std::find_if(all.begin(), all.end(), [](const Event& e) { return e.kind == EventKind::Use; });
     CHECK(manager.describe(*use).find(" атакует!") != std::string::npos);
+    // Две морковки (по одной с каждого слайма) — одна строка с числом.
+    std::vector<const Event*> drops;
+    for (const Event& event : all) {
+        if (event.kind == EventKind::Drop) {
+            drops.push_back(&event);
+        }
+    }
+    REQUIRE(drops.size() == 1);
+    CHECK(drops[0]->value == 2);
+    CHECK(manager.describe(*drops[0]) == "Добыча: Морковка ×2");
+    Event single = *drops[0];
+    single.value = 1;
+    CHECK(manager.describe(single) == "Добыча: Морковка");
 }
 
 TEST_CASE("Хуки плагинов в бою (M6c): начало, урон, конец с наградами и потерями") {
