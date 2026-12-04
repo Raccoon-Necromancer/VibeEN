@@ -4,10 +4,10 @@
 // (m_form.texts), в таблицу строк они попадают при «OK».
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 #include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>

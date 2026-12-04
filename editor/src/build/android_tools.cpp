@@ -1,5 +1,7 @@
 #include <rccfrg/build/android_tools.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/data/plugin.hpp>
 
@@ -146,12 +148,14 @@ AndroidTools findAndroidTools(const std::string& jdk, const std::string& sdk) {
     }
     if (tools.java.empty()) {
         tools.notes.push_back(
-            bestOld > 0
-                ? "Java " + std::to_string(bestOld) + " слишком старая: нужен JDK " + std::to_string(kMinJavaVersion) +
-                      " или новее (Temurin — adoptium.net, или Android Studio — в ней JDK уже есть)"
-                : "нет JDK " + std::to_string(kMinJavaVersion) +
-                      "+: поставьте Temurin (adoptium.net) или Android "
-                      "Studio — в ней JDK уже есть; либо укажите папку JDK в окне сборки или переменной JAVA_HOME");
+            bestOld > 0 ? core::msg("build.javaTooOld",
+                                    "Java {0} слишком старая: нужен JDK {1} или новее (Temurin — adoptium.net, или "
+                                    "Android Studio — в ней JDK уже есть)",
+                                    bestOld, kMinJavaVersion)
+                        : core::msg("build.javaMissing",
+                                    "нет JDK {0}+: поставьте Temurin (adoptium.net) или Android Studio — в ней JDK уже "
+                                    "есть; либо укажите папку JDK в окне сборки или переменной JAVA_HOME",
+                                    kMinJavaVersion));
     } else {
         const std::string dir = tools.java.substr(0, tools.java.find_last_of("/\\") + 1);
         tools.keytool = dir + "keytool" + kExe;
@@ -180,10 +184,11 @@ AndroidTools findAndroidTools(const std::string& jdk, const std::string& sdk) {
         }
     }
     if (tools.apksignerJar.empty()) {
-        tools.notes.push_back(
+        tools.notes.push_back(core::msg(
+            "build.buildToolsMissing",
             "нет Android SDK Build-Tools (в них apksigner — подпись APK): поставьте Android Studio (SDK Manager → "
             "SDK Tools → Android SDK Build-Tools) или «command line tools» с developer.android.com и выполните "
-            "sdkmanager \"build-tools;35.0.0\"; папку SDK можно указать в окне сборки или переменной ANDROID_HOME");
+            "sdkmanager \"build-tools;35.0.0\"; папку SDK можно указать в окне сборки или переменной ANDROID_HOME"));
     }
     return tools;
 }
@@ -234,7 +239,7 @@ ProcessResult runProcess(const std::vector<std::string>& args,
 std::string debugKeystore(const AndroidTools& tools, std::string& error) {
     const std::string dir = core::userDataPath("RaccoonRPGForge", "editor");
     if (dir.empty()) {
-        error = "нет папки данных редактора для отладочного ключа";
+        error = core::msg("build.noDebugKeyDir", "нет папки данных редактора для отладочного ключа");
         return {};
     }
     std::string path = dir + "debug.keystore";
@@ -250,11 +255,12 @@ std::string debugKeystore(const AndroidTools& tools, std::string& error) {
 bool createKeystore(const AndroidTools& tools, const std::string& path, const std::string& alias,
                     const std::string& distinguishedName, const std::string& password, std::string& error) {
     if (tools.keytool.empty()) {
-        error = "нет keytool (он в JDK): " + (tools.notes.empty() ? std::string("JDK не найден") : tools.notes.front());
+        error = core::msg("build.noKeytool", "нет keytool (он в JDK): {0}",
+                          tools.notes.empty() ? core::msg("build.noJdk", "JDK не найден") : tools.notes.front());
         return false;
     }
     if (isFile(path)) {
-        error = path + ": файл уже есть — новый ключ его не заменяет";
+        error = core::msg("build.keyExists", "{0}: файл уже есть — новый ключ его не заменяет", path);
         return false;
     }
     const ProcessResult run = runProcess({tools.keytool,
@@ -280,7 +286,7 @@ bool createKeystore(const AndroidTools& tools, const std::string& path, const st
                                           "RCCFRG_KS_PASS"},
                                          {{"RCCFRG_KS_PASS", password}});
     if (!run.started || run.exitCode != 0 || !isFile(path)) {
-        error = "keytool не создал ключ: " + run.output;
+        error = core::msg("build.keytoolFailed", "keytool не создал ключ: {0}", run.output);
         return false;
     }
     return true;

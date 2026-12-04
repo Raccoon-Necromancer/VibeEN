@@ -1,5 +1,7 @@
 #include <rccfrg/editor/event_documents.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/editor/project.hpp>
 
 #include <rccfrg/data/strings.hpp>
@@ -14,7 +16,8 @@ namespace {
 // Список общих событий не разбирается как JSON: новый список затёр бы его при сохранении, а удаление
 // файла события оставило бы запись о нём.
 std::string brokenIndexError() {
-    return std::string(kCommonIndexPath) + " не разбирается — исправьте его (панель «Проверка» → файл)";
+    return core::msg("editor.unparsed", "{0} не разбирается — исправьте его (панель «Проверка» → файл)",
+                     std::string(kCommonIndexPath));
 }
 
 JsonDocument* eventsOf(JsonDocument& map) {
@@ -298,7 +301,7 @@ bool addCommonEvent(EditorProject& project, int id, const std::string& name, std
         return false;
     }
     if (project.exists(path)) {
-        error = path + ": файл уже есть";
+        error = core::msg("editor.fileExists", "{0}: файл уже есть", path);
         return false;
     }
     if (project.document(indexPath) == nullptr && !project.createDocument(indexPath, newCommonEventIndex(), error)) {
@@ -317,7 +320,7 @@ bool removeCommonEvent(EditorProject& project, int id, std::string& error) {
     const JsonDocument* index = project.document(indexPath);
     const std::vector<int> ids = index != nullptr ? commonEventIds(*index) : std::vector<int>{};
     if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
-        error = "общего события #" + std::to_string(id) + " нет в " + indexPath;
+        error = core::msg("editor.noCommonEvent", "общего события #{0} нет в {1}", id, indexPath);
         return false;
     }
     removeCommonEventId(*project.edit(indexPath), id);

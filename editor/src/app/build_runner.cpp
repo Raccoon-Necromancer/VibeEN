@@ -2,9 +2,24 @@
 
 #include "console.hpp"
 
+#include <rccfrg/core/message.hpp>
+#include <rccfrg/editor/terms.hpp>
+
 #include <SDL3/SDL.h>
 
 namespace rccfrg::editor {
+
+BuildLineKind buildLineKind(std::string_view line) {
+    const std::string error = core::msg("build.error", "Ошибка: {0}", "");
+    const std::string warning = core::msg("build.warning", "Предупреждение: {0}", "");
+    if (line.starts_with(error) || line.starts_with("Ошибка") || line.starts_with("ERROR")) {
+        return BuildLineKind::Error;
+    }
+    if (line.starts_with(warning) || line.starts_with("Предупреждение") || line.starts_with("WARNING")) {
+        return BuildLineKind::Warning;
+    }
+    return BuildLineKind::Info;
+}
 
 BuildRunner::~BuildRunner() {
     stop();
@@ -51,7 +66,7 @@ bool BuildRunner::start(const std::vector<std::string>& args,
     SDL_DestroyProperties(props);
     SDL_DestroyEnvironment(environment);
     if (m_process == nullptr) {
-        addLine(std::string("Ошибка: не удалось запустить ") + args.front() + ": " + SDL_GetError());
+        addLine(core::msg("build.error", "Ошибка: {0}", trf("build.runFailed", args.front(), SDL_GetError())));
         m_finished = true;
         m_exitCode = -1;
         return false;
@@ -60,7 +75,7 @@ bool BuildRunner::start(const std::vector<std::string>& args,
     for (const std::string& arg : args) {
         commandLine += (commandLine.empty() ? "" : " ") + arg;
     }
-    m_console.add(ConsoleLevel::Info, "Сборка игры: " + commandLine);
+    m_console.add(ConsoleLevel::Info, trf("build.consoleStart", commandLine));
     return true;
 }
 
@@ -71,10 +86,10 @@ void BuildRunner::addLine(std::string line) {
     // Строки лога движка ("[game] …") — только в консоль: в окне сборки — ход сборки.
     const bool engineLog = line.starts_with("[") && line.find("] ") != std::string::npos &&
                            !(line.size() > 1 && line[1] >= '0' && line[1] <= '9');
-    const ConsoleLevel level = line.starts_with("Ошибка") || line.starts_with("ERROR") ? ConsoleLevel::Error
-                               : line.starts_with("Предупреждение") || line.starts_with("WARNING")
-                                   ? ConsoleLevel::Warning
-                                   : ConsoleLevel::Info;
+    const BuildLineKind kind = buildLineKind(line);
+    const ConsoleLevel level = kind == BuildLineKind::Error     ? ConsoleLevel::Error
+                               : kind == BuildLineKind::Warning ? ConsoleLevel::Warning
+                                                                : ConsoleLevel::Info;
     m_console.add(level, line);
     if (!engineLog && !line.starts_with("WARNING:") && !line.starts_with("INFO:")) {
         m_lines.push_back(std::move(line));
@@ -131,7 +146,7 @@ void BuildRunner::stop() {
     m_process = nullptr;
     m_finished = true;
     m_exitCode = -1;
-    addLine("Сборка остановлена.");
+    addLine(tr("build.stopped"));
 }
 
 } // namespace rccfrg::editor

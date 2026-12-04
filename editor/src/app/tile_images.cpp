@@ -1,10 +1,10 @@
 #include "tile_images.hpp"
 
 #include "imgui_backend.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/data/map.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <array>
 

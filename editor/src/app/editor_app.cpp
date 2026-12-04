@@ -1,11 +1,10 @@
 #include "editor_app.hpp"
 
-#include "terms.hpp"
-
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -67,23 +66,34 @@ void applyStyle(float scale) {
 
 } // namespace
 
+std::string settingsDirectory(const std::string& settingsDir) {
+    if (settingsDir.empty()) {
+        return core::userDataPath("RaccoonRPGForge", "editor");
+    }
+    return settingsDir.ends_with('/') || settingsDir.ends_with('\\') ? settingsDir : settingsDir + '/';
+}
+
+std::string editorLanguage(const EditorOptions& options) {
+    if (!options.language.empty()) {
+        return options.language;
+    }
+    const EditorSettings settings = loadSettings(settingsDirectory(options.settingsDir));
+    return knownLanguage(settings.language) ? settings.language : systemLanguage();
+}
+
 EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOptions options)
     : m_window(window), m_renderer(renderer), m_options(std::move(options)) {
     m_console.captureLog();
     const char* base = SDL_GetBasePath();
     m_resourceDir = std::string(base != nullptr ? base : "") + "editor/";
-    m_settingsDir = m_options.settingsDir;
-    if (m_settingsDir.empty()) {
-        m_settingsDir = core::userDataPath("RaccoonRPGForge", "editor");
-    } else if (!m_settingsDir.ends_with('/') && !m_settingsDir.ends_with('\\')) {
-        m_settingsDir += '/';
-    }
+    m_settingsDir = settingsDirectory(m_options.settingsDir);
     core::createDirectories(m_settingsDir);
     m_settings = loadSettings(m_settingsDir);
-    if (!loadTerms(m_resourceDir + "lang/", m_settings.language) && !loadTerms(m_resourceDir + "lang/", "ru")) {
-        RCCFRG_LOG_ERROR("editor", "Нет таблицы терминов в %slang/ — надписи показываются ключами",
-                         m_resourceDir.c_str());
+    // Первый запуск — язык системы (решение 6 плана M7); он и запоминается.
+    if (!knownLanguage(m_settings.language)) {
+        m_settings.language = systemLanguage();
     }
+    (void)loadLanguage(m_resourceDir + "lang/", m_options.language.empty() ? m_settings.language : m_options.language);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();

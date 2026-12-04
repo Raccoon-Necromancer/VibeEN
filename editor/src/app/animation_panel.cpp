@@ -7,10 +7,10 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/battle_documents.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/ui/screens.hpp>
 
 #include <imgui.h>

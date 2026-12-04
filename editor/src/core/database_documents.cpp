@@ -308,8 +308,8 @@ void detach(JsonDocument& value, const std::function<std::string(std::string_vie
     }
 }
 
-template <typename T> std::string errorOf(const data::LoadResult<T>& result) {
-    return result.ok() ? std::string() : result.error;
+template <typename T> data::DataIssue errorOf(const data::LoadResult<T>& result) {
+    return result.ok() ? data::DataIssue{} : result.issue();
 }
 
 } // namespace
@@ -662,8 +662,8 @@ std::string recordLabel(const JsonDocument& record, const std::function<std::str
     return label;
 }
 
-std::string checkSection(DbSection section, const JsonDocument& document, std::string_view path,
-                         const data::Database* database) {
+data::DataIssue checkSection(DbSection section, const JsonDocument& document, std::string_view path,
+                             const data::Database* database) {
     const std::string text = data::writeJson(document, data::JsonStyle::Expanded);
     const std::span<const std::uint8_t> bytes = bytesOf(text);
     switch (section) {

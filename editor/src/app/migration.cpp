@@ -3,9 +3,9 @@
 // одним шагом истории; сохраняет автор (Ctrl+S), до сохранения перевод отменяется Ctrl+Z.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 

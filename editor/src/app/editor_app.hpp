@@ -58,6 +58,7 @@ struct EditorOptions {
     std::string map; // открыть карту
     std::string newProject; // создать проект из шаблона в этой папке и открыть его
     std::string settingsDir; // папка настроек; пусто — папка данных пользователя
+    std::string language; // язык на этот запуск (--lang); пусто — из настроек, при первом запуске — системы
     std::string screenshot; // снимок окна последнего кадра
     int event = 0; // открыть событие текущей карты в панели «Событие»
     std::string database; // открыть раздел БД "items" или запись "items:3" в панели «База данных»
@@ -71,6 +72,11 @@ struct EditorOptions {
     bool resave = false; // открыть проект, записать все файлы JSON и закрыться
     bool profile = false; // сводки времени кадра ("##profile") и время долгих операций ("##time") в лог
 };
+
+// Папка настроек редактора (с «/» на конце): settingsDir или папка данных пользователя.
+[[nodiscard]] std::string settingsDirectory(const std::string& settingsDir);
+// Язык редактора на этот запуск: --lang, иначе выбранный в «Вид → Язык», иначе язык системы.
+[[nodiscard]] std::string editorLanguage(const EditorOptions& options);
 
 enum class Tool { Pencil, Rectangle, Fill, Eyedropper, Select };
 
@@ -158,6 +164,7 @@ struct MapSession {
     bool stale = false; // построить заново при следующей сверке (файлы ресурсов изменились на диске)
     std::optional<data::MapDef> def;
     std::string error; // карта не разбирается — текст ошибки
+    std::string errorField; // путь до поля ошибки ("events[2].pages[0].commands[3]"); пусто — не известен
     data::TilesetDef tileset;
     render::Texture tilesetTexture;
     gameplay::MapTileGraphics tiles;
@@ -314,7 +321,7 @@ private:
     [[nodiscard]] bool frameKeyPressed(ImGuiKey key) const;
     static void drawFocusRing(ImDrawList& draw, ImVec2 min, ImVec2 max);
     // Ошибка разбора открытого: сообщение и путь поля (пусто — ошибки нет).
-    [[nodiscard]] std::string eventError();
+    [[nodiscard]] data::DataIssue eventError();
     [[nodiscard]] SummaryContext summaryContext();
     [[nodiscard]] CommandDefaults commandDefaults();
 

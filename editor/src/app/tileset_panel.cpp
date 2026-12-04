@@ -4,9 +4,9 @@
 // истории; карта сразу показывает новую проходимость (EditorProject::tilesets()).
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
 #include <imgui.h>

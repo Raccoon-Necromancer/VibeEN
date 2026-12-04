@@ -1,5 +1,7 @@
 #include <rccfrg/editor/references.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/editor/command_table.hpp>
 
 #include <rccfrg/core/file.hpp>
@@ -589,13 +591,13 @@ NameUseCounts nameUseCounts(EditorProject& project, NameKind kind) {
 bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, const std::string& name,
              std::string& error) {
     if (!name.empty() && !data::validGameName(name)) {
-        error = "имя — латинские буквы, цифры и «_», не с цифры";
+        error = core::msg("db.gameName", "имя — латинские буквы, цифры и «_», не с цифры");
         return false;
     }
     const std::string path(kNamesPath);
     if (project.broken(path)) {
         // Раньше вместо файла с ошибкой создавался новый — все имена пропадали при сохранении.
-        error = path + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        error = core::msg("editor.unparsed", "{0} не разбирается — исправьте его (панель «Проверка» → файл)", path);
         return false;
     }
     const JsonDocument* current = project.document(path);
@@ -609,7 +611,7 @@ bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, c
                 if (it.key() == std::to_string(id)) {
                     oldName = it->get<std::string>();
                 } else if (!name.empty() && it->get<std::string>() == name) {
-                    error = "имя \"" + name + "\" уже занято номером " + it.key();
+                    error = core::msg("db.nameTaken", "имя \"{0}\" уже занято номером {1}", name, it.key());
                     return false;
                 }
             }
@@ -637,7 +639,7 @@ bool setName(EditorProject& project, Transaction& edit, NameKind kind, int id, c
     }
     JsonDocument* names = project.edit(path);
     if (names == nullptr || !names->is_object()) {
-        error = path + ": не JSON-объект";
+        error = core::msg("editor.notObject", "{0}: не JSON-объект", path);
         return false;
     }
     JsonDocument& table = (*names)[std::string(namesKey(kind))];
@@ -762,7 +764,7 @@ bool validStringKey(std::string_view key) {
 bool renameStringKey(EditorProject& project, Transaction& edit, const std::string& from, const std::string& to,
                      std::string& error) {
     if (!validStringKey(to)) {
-        error = "ключ — латинские буквы, цифры, «.», «-» и «_»";
+        error = core::msg("strings.keyChars", "ключ — латинские буквы, цифры, «.», «-» и «_»");
         return false;
     }
     if (from == to) {
@@ -773,7 +775,7 @@ bool renameStringKey(EditorProject& project, Transaction& edit, const std::strin
         const JsonDocument* document = project.document(path);
         const JsonDocument* strings = document != nullptr ? fieldOf(*document, "strings") : nullptr;
         if (strings != nullptr && strings->is_object() && strings->contains(to)) {
-            error = "ключ \"" + to + "\" уже есть в " + path;
+            error = core::msg("strings.keyTaken", "ключ \"{0}\" уже есть в {1}", to, path);
             return false;
         }
     }

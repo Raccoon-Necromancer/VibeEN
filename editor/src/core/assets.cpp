@@ -1,5 +1,7 @@
 #include <rccfrg/editor/assets.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/editor/json_utils.hpp>
@@ -513,7 +515,7 @@ std::string importAsset(const EditorProject& project, const std::string& source,
     }
     const std::string fullDir = project.paths().resolve(dir);
     if (!core::createDirectories(fullDir)) {
-        error = dir + ": не удалось создать папку";
+        error = core::msg("editor.mkdirFailed", "{0}: не удалось создать папку", dir);
         return {};
     }
     const std::string name = importFileName(utf8(from.filename()));
@@ -551,13 +553,14 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         return result;
     }
     if (!validAssetFilePath(to)) {
-        result.error =
-            "«" + to + "» — неподходящий путь: нужен файл в assets/, через «/», без пробелов по краям частей и «..»";
+        result.error = core::msg(
+            "assets.badTarget",
+            "«{0}» — неподходящий путь: нужен файл в assets/, через «/», без пробелов по краям частей и «..»", to);
         return result;
     }
     const data::ProjectPaths& paths = project.paths();
     if (!core::fileExists(paths.resolve(from))) {
-        result.error = from + ": файла нет";
+        result.error = core::msg("editor.noFile", "{0}: файла нет", from);
         return result;
     }
     // Только регистр: цель «есть» и на Windows (тот же файл), а на Linux рядом может лежать другой файл
@@ -578,14 +581,16 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         return !std::filesystem::equivalent(fsPath(paths.resolve(source)), fsPath(paths.resolve(target)), ec);
     };
     if (taken(from, to)) {
-        result.error = to + ": такой файл уже есть";
+        result.error = core::msg("assets.fileExists", "{0}: такой файл уже есть", to);
         return result;
     }
     // Лист персонажа: картинка и метаданные — вместе, ссылки — по имени листа.
     const std::string oldSheet = sheetNameOf(from);
     const std::string newSheet = sheetNameOf(to);
     if (!oldSheet.empty() && (newSheet.empty() || from.ends_with(".png") != to.ends_with(".png"))) {
-        result.error = "лист персонажа остаётся листом: assets/characters/<имя>.png (метаданные — <имя>.meta.json)";
+        result.error =
+            core::msg("assets.sheetStays",
+                      "лист персонажа остаётся листом: assets/characters/<имя>.png (метаданные — <имя>.meta.json)");
         return result;
     }
     std::vector<std::pair<std::string, std::string>> files{{from, to}};
@@ -599,7 +604,7 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         }
         for (const auto& [source, target] : files) {
             if (taken(source, target)) {
-                result.error = target + ": такой файл уже есть";
+                result.error = core::msg("assets.fileExists", "{0}: такой файл уже есть", target);
                 return result;
             }
         }
@@ -699,8 +704,8 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
 bool trashAsset(EditorProject& project, History& history, const std::string& path,
                 const std::vector<gameplay::AssetRef>& uses, const std::string& label, std::string& error) {
     if (!uses.empty()) {
-        error =
-            path + ": файл используется (" + std::to_string(uses.size()) + ") — удалить можно только неиспользуемый";
+        error = core::msg("assets.inUse", "{0}: файл используется ({1}) — удалить можно только неиспользуемый", path,
+                          uses.size());
         return false;
     }
     const data::ProjectPaths& paths = project.paths();
@@ -736,7 +741,7 @@ bool trashAsset(EditorProject& project, History& history, const std::string& pat
         edit.addMove(std::move(move));
     }
     if (!edit.commit(history)) {
-        error = path + ": файла нет";
+        error = core::msg("editor.noFile", "{0}: файла нет", path);
         return false;
     }
     return true;
@@ -788,8 +793,8 @@ std::string setLicense(std::string_view markdown, std::string_view path, License
     }
     std::string text(markdown);
     if (trim(text).empty()) {
-        text = "# Сторонние ресурсы\n\nФайлы, сделанные не автором игры: откуда они и по какой лицензии. Остальные "
-               "файлы assets/ — работа автора игры.\n";
+        text = core::msg("assets.licensesHead", "# Сторонние ресурсы\n\nФайлы, сделанные не автором игры: откуда они "
+                                                "и по какой лицензии. Остальные файлы assets/ — работа автора игры.\n");
     }
     std::vector<Line> lines = splitLines(text);
     const bool finalNewline = text.ends_with('\n');
@@ -850,9 +855,10 @@ std::string setLicense(std::string_view markdown, std::string_view path, License
     if (!out.ends_with("\n\n")) {
         out += "\n";
     }
-    out += "## Сторонние файлы\n\n| Файл | Название | Автор | Источник | Лицензия | Что изменено |\n"
-           "|---|---|---|---|---|---|\n" +
-           rowOf(table, entry, {}) + "\n";
+    // Заголовки столбцов — на языке редактора: columnOf узнаёт и русские, и английские.
+    out += core::msg("assets.licensesTable",
+                     "## Сторонние файлы\n\n| Файл | Название | Автор | Источник | Лицензия | Что изменено |\n") +
+           "|---|---|---|---|---|---|\n" + rowOf(table, entry, {}) + "\n";
     return out;
 }
 
@@ -908,7 +914,7 @@ bool writeLicenses(const EditorProject& project, std::string_view markdown, std:
     const std::string path = project.paths().resolve(kLicensesPath);
     if (!core::createDirectories(parentOf(path)) ||
         !core::writeFileAtomic(path, {reinterpret_cast<const std::uint8_t*>(markdown.data()), markdown.size()})) {
-        error = path + ": не удалось записать файл";
+        error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", path);
         return false;
     }
     return true;

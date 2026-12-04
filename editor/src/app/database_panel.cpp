@@ -6,11 +6,11 @@
 // истории. Тексты по ключам "str:" — в таблицу строк в том же шаге.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/references.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -534,7 +534,7 @@ void EditorApp::drawRecordJson(DbSection section, const std::string& path, const
     if (parsed) {
         JsonDocument changed = *document;
         *resolve(changed, pointer) = *parsed;
-        error = checkSection(section, changed, path, &m_project->game().database);
+        error = checkSection(section, changed, path, &m_project->game().database).message;
     }
     if (!error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 130, 115, 255));

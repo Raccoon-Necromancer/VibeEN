@@ -1,5 +1,7 @@
 #include <rccfrg/editor/battle_documents.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/data/json_writer.hpp>
 
 #include <algorithm>
@@ -363,7 +365,7 @@ std::optional<data::AnimationDef> parseAnimationRecord(const JsonDocument& recor
     data::LoadResult<std::vector<data::AnimationDef>> result =
         data::parseAnimations({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, "animations.json");
     if (!result.ok() || result.value->empty()) {
-        error = result.ok() ? std::string("нет записи") : result.error;
+        error = result.ok() ? std::string(core::msg("editor.noRecord", "нет записи")) : result.error;
         return std::nullopt;
     }
     error.clear();

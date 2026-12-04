@@ -3,9 +3,9 @@
 // со всеми ссылками (references.hpp), удаление неиспользуемых.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/editor/references.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>

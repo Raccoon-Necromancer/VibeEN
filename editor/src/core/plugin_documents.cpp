@@ -1,5 +1,7 @@
 #include <rccfrg/editor/plugin_documents.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/data/json_writer.hpp>
 
@@ -15,7 +17,7 @@ namespace {
 std::string readText(const std::filesystem::path& path, std::string& error) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        error = core::utf8Path(path) + ": не удалось прочитать файл";
+        error = core::msg("data.readFailed", "{0}: не удалось прочитать файл", core::utf8Path(path));
         return {};
     }
     std::ostringstream text;
@@ -257,7 +259,8 @@ std::string pluginValueText(const data::PluginField& field, const JsonDocument& 
     case data::PluginValueType::Number:
         return numberText(value);
     case data::PluginValueType::Bool:
-        return value.is_boolean() && value.get<bool>() ? "да" : "нет";
+        return value.is_boolean() && value.get<bool>() ? core::msg("plugins.yes", "да")
+                                                       : core::msg("plugins.no", "нет");
     case data::PluginValueType::Choice:
         for (const data::PluginChoice& choice : field.values) {
             if (value.is_string() && value.get<std::string>() == choice.value) {
@@ -308,16 +311,17 @@ std::string pluginCommandSummary(const data::PluginDef& plugin, const data::Plug
 
 std::string newPluginIdProblem(std::string_view id, const std::vector<std::string>& folders) {
     if (id.empty()) {
-        return "введите ID";
+        return core::msg("plugins.enterId", "введите ID");
     }
     if (id == "script") {
-        return "ID «script» занят: так называется код команды «Скрипт»";
+        return core::msg("plugins.scriptId", "ID «script» занят: так называется код команды «Скрипт»");
     }
     if (!data::validPluginId(id)) {
-        return "ID — латинские буквы, цифры, «-» и «_» (это имя папки и начало ID команд)";
+        return core::msg("plugins.idChars",
+                         "ID — латинские буквы, цифры, «-» и «_» (это имя папки и начало ID команд)");
     }
     if (std::find(folders.begin(), folders.end(), id) != folders.end()) {
-        return "папка plugins/" + std::string(id) + " уже есть";
+        return core::msg("plugins.folderExists", "папка plugins/{0} уже есть", std::string(id));
     }
     return {};
 }

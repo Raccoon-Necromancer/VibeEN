@@ -1,10 +1,10 @@
 // Панели редактора карт: дерево карт, свойства карты, палитра тайлов, слои.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/editor/map_documents.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>

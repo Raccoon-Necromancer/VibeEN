@@ -47,7 +47,5 @@ void setOrdered(JsonDocument& object, std::string_view key, JsonDocument value,
 [[nodiscard]] std::string enginePath(const JsonPointer& pointer);
 // Обратно; nullopt — путь не разбирается.
 [[nodiscard]] std::optional<JsonPointer> pointerFromEnginePath(std::string_view path);
-// Путь поля из сообщения разборщика («файл: поле «events[2].x»: …») — "events[2].x"; нет — пусто.
-[[nodiscard]] std::string errorFieldPath(std::string_view message);
 
 } // namespace rccfrg::editor

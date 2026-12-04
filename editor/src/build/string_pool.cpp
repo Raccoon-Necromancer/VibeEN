@@ -1,5 +1,7 @@
 #include "string_pool.hpp"
 
+#include <rccfrg/core/message.hpp>
+
 namespace rccfrg::build::detail {
 
 std::u16string toUtf16(std::string_view text) {
@@ -70,7 +72,7 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
     pool.offset = at;
     // Заголовок пула (28 байт) — до чтения его полей (чужой шаблон APK мог быть обрезан).
     if (at > b.size() || b.size() - at < 28) {
-        error = "манифест повреждён (пул строк)";
+        error = core::msg("axml.badPool", "манифест повреждён (пул строк)");
         return std::nullopt;
     }
     pool.size = u32(b, at + 4);
@@ -80,11 +82,11 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
     const std::uint32_t stringsStart = u32(b, at + 20);
     const std::uint16_t headerSize = u16(b, at + 2);
     if (styles != 0 && !allowStyles) {
-        error = "манифест со стилями строк не поддерживается";
+        error = core::msg("axml.styledPool", "манифест со стилями строк не поддерживается");
         return std::nullopt;
     }
     if (at + pool.size > b.size() || headerSize + 4ull * count > pool.size || stringsStart > pool.size) {
-        error = "манифест повреждён (пул строк)";
+        error = core::msg("axml.badPool", "манифест повреждён (пул строк)");
         return std::nullopt;
     }
     const bool utf8 = (pool.flags & kUtf8Flag) != 0;
@@ -93,7 +95,7 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
         std::size_t p = at + stringsStart + u32(b, at + headerSize + std::size_t{4} * i);
         // Длина строки — 2–4 байта: все они внутри пула (смещение на последний байт пула читало за концом).
         if (p + 4 > end) {
-            error = "манифест повреждён (строка за концом пула)";
+            error = core::msg("axml.stringPastPool", "манифест повреждён (строка за концом пула)");
             return std::nullopt;
         }
         if (utf8) {
@@ -107,7 +109,7 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
                 p += 1;
             }
             if (p + length > at + pool.size) {
-                error = "манифест повреждён (строка)";
+                error = core::msg("axml.badString", "манифест повреждён (строка)");
                 return std::nullopt;
             }
             pool.strings.emplace_back(reinterpret_cast<const char*>(b.data() + p), length);
@@ -119,7 +121,7 @@ std::optional<StringPool> parseStringPool(std::span<const std::uint8_t> b, std::
                 p += 2;
             }
             if (p + 2 * length > at + pool.size) {
-                error = "манифест повреждён (строка)";
+                error = core::msg("axml.badString", "манифест повреждён (строка)");
                 return std::nullopt;
             }
             std::u16string text;

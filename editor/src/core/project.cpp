@@ -199,7 +199,7 @@ EditorProject::File* EditorProject::load(std::string_view path, std::string* err
         if (!bytes) {
             // Не запоминается: право на чтение могли вернуть, не меняя файла.
             if (error != nullptr) {
-                *error = fullPath + ": не удалось прочитать файл";
+                *error = core::msg("data.readFailed", "{0}: не удалось прочитать файл", fullPath);
             }
             return nullptr;
         }
@@ -237,7 +237,7 @@ const JsonDocument* EditorProject::document(std::string_view path, std::string* 
             (void)data::parseJsonDocument(bytesOf(*file->bytes), parseError);
             *error = paths().resolve(path) + ": " + parseError;
         } else {
-            *error = std::string(path) + ": файла нет";
+            *error = core::msg("editor.noFile", "{0}: файла нет", std::string(path));
         }
     }
     return file->document ? &*file->document : nullptr;
@@ -330,11 +330,12 @@ bool EditorProject::unsaved(std::string_view path) const {
 
 bool EditorProject::createDocument(std::string_view path, JsonDocument document, std::string& error) {
     if (broken(path)) {
-        error = std::string(path) + " не разбирается — исправьте его (панель «Проверка» → файл)";
+        error = core::msg("editor.unparsed", "{0} не разбирается — исправьте его (панель «Проверка» → файл)",
+                          std::string(path));
         return false;
     }
     if (this->document(path) != nullptr) {
-        error = std::string(path) + ": файл уже есть";
+        error = core::msg("editor.fileExists", "{0}: файл уже есть", std::string(path));
         return false;
     }
     setDocument(path, std::move(document));
@@ -470,13 +471,13 @@ bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string
             const std::string& bytes = text != nullptr ? *text : *file.bytes;
             const std::string dir = parentDir(fullPath);
             if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(bytes))) {
-                error = fullPath + ": не удалось записать файл";
+                error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", fullPath);
                 return false;
             }
             file.onDisk = true;
         } else if (file.onDisk) {
             if (!core::removeFile(fullPath)) {
-                error = fullPath + ": не удалось удалить файл";
+                error = core::msg("editor.deleteFailed", "{0}: не удалось удалить файл", fullPath);
                 return false;
             }
             file.onDisk = false;
@@ -502,14 +503,14 @@ bool EditorProject::save(std::string& error) {
             const std::string& bytes = text != nullptr ? *text : *file.bytes;
             const std::string dir = parentDir(fullPath);
             if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(bytes))) {
-                error = fullPath + ": не удалось записать файл";
+                error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", fullPath);
                 return false;
             }
             file.onDisk = true;
             ++written;
         } else if (file.onDisk) {
             if (!core::removeFile(fullPath)) {
-                error = fullPath + ": не удалось удалить файл";
+                error = core::msg("editor.deleteFailed", "{0}: не удалось удалить файл", fullPath);
                 return false;
             }
             file.onDisk = false;
@@ -578,18 +579,19 @@ bool EditorProject::moveFile(std::string_view from, std::string_view to, std::st
     const auto source = m_files.find(from);
     const bool onDisk = core::fileExists(fromPath);
     if (!onDisk && (source == m_files.end() || !unsaved(source->second))) {
-        error = std::string(from) + ": файла нет — перенести в " + std::string(to) + " нельзя";
+        error = core::msg("editor.moveNoFile", "{0}: файла нет — перенести в {1} нельзя", std::string(from),
+                          std::string(to));
         return false;
     }
     const auto target = m_files.find(to);
     if (core::fileExists(toPath) || (target != m_files.end() && unsaved(target->second))) {
-        error = std::string(to) + ": файл уже есть";
+        error = core::msg("editor.fileExists", "{0}: файл уже есть", std::string(to));
         return false;
     }
     if (onDisk) {
         const std::string dir = parentDir(toPath);
         if (!dir.empty() && !core::createDirectories(dir)) {
-            error = dir + ": не удалось создать папку";
+            error = core::msg("editor.mkdirFailed", "{0}: не удалось создать папку", dir);
             return false;
         }
         std::error_code ec;

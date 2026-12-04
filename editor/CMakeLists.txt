@@ -24,6 +24,7 @@ rccfrg_add_module(editor_core
         src/core/project.cpp
         src/core/references.cpp
         src/core/tile_ops.cpp
+        src/core/terms.cpp
         src/core/tileset_documents.cpp
     PCH ${RCCFRG_PCH_ENTT}
     TESTS
@@ -75,7 +76,7 @@ add_executable(rccfrg_build_cli src/build_cli/main.cpp)
 set_target_properties(rccfrg_build_cli PROPERTIES
     OUTPUT_NAME rccfrg-build
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/player)
-target_link_libraries(rccfrg_build_cli PRIVATE rccfrg::build)
+target_link_libraries(rccfrg_build_cli PRIVATE rccfrg::build rccfrg::editor_core)
 target_compile_features(rccfrg_build_cli PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_build_cli)
 
@@ -135,7 +136,6 @@ add_executable(rccfrg_editor
     src/app/settings.cpp
     src/app/sheet_form.cpp
     src/app/strings_panel.cpp
-    src/app/terms.cpp
     src/app/test_battle.cpp
     src/app/tile_images.cpp
     src/app/tileset_panel.cpp

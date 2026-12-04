@@ -112,7 +112,7 @@ TEST_CASE("новая запись каждого раздела разбира�
         const RecordDefaults defaults = recordDefaults(project->game().database, "Новая запись");
         const std::size_t index = appendRecord(*document, desc.section, newRecord(desc.section, id, defaults));
         CHECK(recordIndex(*document, desc.section, id) == static_cast<int>(index));
-        const std::string error = checkSection(desc.section, *document, path, &project->game().database);
+        const std::string error = checkSection(desc.section, *document, path, &project->game().database).message;
         CHECK_MESSAGE(error.empty(), error);
     }
     const std::vector<gameplay::ProjectIssue> issues = check(*project);

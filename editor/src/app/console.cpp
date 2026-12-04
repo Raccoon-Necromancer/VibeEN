@@ -1,6 +1,6 @@
 #include "console.hpp"
 
-#include "terms.hpp"
+#include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL_log.h>
 #include <imgui.h>

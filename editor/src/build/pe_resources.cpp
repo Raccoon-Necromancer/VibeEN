@@ -1,5 +1,7 @@
 #include <rccfrg/build/pe_resources.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/data/plugin.hpp>
 
 #include "byte_io.hpp"
@@ -145,14 +147,14 @@ struct Pe {
 
 std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     if (b.size() < 0x40 || b[0] != 'M' || b[1] != 'Z') {
-        error = "это не программа Windows (нет заголовка MZ)";
+        error = core::msg("pe.noMz", "это не программа Windows (нет заголовка MZ)");
         return std::nullopt;
     }
     // Смещения из файла — в 64 битах: pe + 24 в uint32 переполнялось при e_lfanew ≥ 0xFFFFFFE8, и memcmp
     // читал за концом файла.
     const std::uint64_t pe = u32(b, 0x3C);
     if (pe + 24 > b.size() || std::memcmp(b.data() + pe, "PE\0\0", 4) != 0) {
-        error = "это не программа Windows (нет заголовка PE)";
+        error = core::msg("pe.noPe", "это не программа Windows (нет заголовка PE)");
         return std::nullopt;
     }
     Pe info;
@@ -162,17 +164,17 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     const std::uint16_t optionalSize = u16(b, coff + 16);
     info.optional = coff + 20;
     if (info.optional + optionalSize > b.size() || optionalSize < 96) {
-        error = "повреждён заголовок PE";
+        error = core::msg("pe.badHeader", "повреждён заголовок PE");
         return std::nullopt;
     }
     const std::uint16_t magic = u16(b, info.optional);
     if (magic != 0x10b && magic != 0x20b) {
-        error = "неизвестный вид заголовка PE";
+        error = core::msg("pe.unknownHeader", "неизвестный вид заголовка PE");
         return std::nullopt;
     }
     const bool plus = magic == 0x20b;
     if (plus && optionalSize < 112) { // у PE32+ число каталогов — по смещению 108
-        error = "повреждён заголовок PE";
+        error = core::msg("pe.badHeader", "повреждён заголовок PE");
         return std::nullopt;
     }
     info.sectionAlignment = u32(b, info.optional + 32);
@@ -182,7 +184,7 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     // крошечных программ меньше), SectionAlignment — не меньше FileAlignment.
     if (!std::has_single_bit(info.fileAlignment) || info.fileAlignment > 0x10000 ||
         !std::has_single_bit(info.sectionAlignment) || info.sectionAlignment < info.fileAlignment) {
-        error = "повреждён заголовок PE";
+        error = core::msg("pe.badHeader", "повреждён заголовок PE");
         return std::nullopt;
     }
     info.sizeOfHeaders = u32(b, info.optional + 60);
@@ -190,12 +192,12 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
     info.dataDirectories = info.optional + (plus ? 112 : 96);
     if (info.directoryCount <= kSecurityDirectory ||
         info.dataDirectories + 8ull * info.directoryCount > info.optional + optionalSize) {
-        error = "повреждён заголовок PE (каталоги данных)";
+        error = core::msg("pe.badDirectories", "повреждён заголовок PE (каталоги данных)");
         return std::nullopt;
     }
     info.sectionTable = info.optional + optionalSize;
     if (info.sectionTable + 40ull * sectionCount > b.size()) {
-        error = "повреждена таблица разделов";
+        error = core::msg("pe.badSections", "повреждена таблица разделов");
         return std::nullopt;
     }
     for (std::uint16_t i = 0; i < sectionCount; ++i) {
@@ -208,7 +210,7 @@ std::optional<Pe> parsePe(std::span<const std::uint8_t> b, std::string& error) {
         s.rawSize = u32(b, s.header + 16);
         s.rawPointer = u32(b, s.header + 20);
         if (static_cast<std::uint64_t>(s.rawPointer) + s.rawSize > b.size()) {
-            error = "раздел " + s.name + " за концом файла";
+            error = core::msg("pe.sectionPastEnd", "раздел {0} за концом файла", s.name);
             return std::nullopt;
         }
         info.sections.push_back(std::move(s));
@@ -262,12 +264,12 @@ private:
         }
         const std::size_t at = raw & 0x7FFFFFFFu;
         if (!inside(at, 2)) {
-            error = "ресурсы повреждены (имя)";
+            error = core::msg("pe.badName", "ресурсы повреждены (имя)");
             return false;
         }
         const std::uint16_t length = u16(m_b, m_root + at);
         if (!inside(at + 2, std::size_t{2} * length)) {
-            error = "ресурсы повреждены (имя)";
+            error = core::msg("pe.badName", "ресурсы повреждены (имя)");
             return false;
         }
         name.isId = false;
@@ -281,12 +283,12 @@ private:
     bool directory(std::size_t at, int level, Types& types, const ResName& type, const ResName& name,
                    std::string& error) {
         if (level > 2 || !inside(at, 16)) {
-            error = "ресурсы повреждены (каталог)";
+            error = core::msg("pe.badDirectory", "ресурсы повреждены (каталог)");
             return false;
         }
         const std::size_t count = static_cast<std::size_t>(u16(m_b, m_root + at + 12)) + u16(m_b, m_root + at + 14);
         if (!inside(at + 16, 8 * count)) {
-            error = "ресурсы повреждены (каталог)";
+            error = core::msg("pe.badDirectory", "ресурсы повреждены (каталог)");
             return false;
         }
         for (std::size_t i = 0; i < count; ++i) {
@@ -304,14 +306,14 @@ private:
                 continue;
             }
             if (level != 2 || !key.isId || !inside(target, 16)) {
-                error = "ресурсы повреждены (данные не на третьем уровне)";
+                error = core::msg("pe.dataNotThirdLevel", "ресурсы повреждены (данные не на третьем уровне)");
                 return false;
             }
             const std::uint32_t rva = u32(m_b, m_root + target);
             const std::uint32_t size = u32(m_b, m_root + target + 4);
             const std::optional<std::size_t> offset = m_pe.offsetOf(rva, size);
             if (!offset) {
-                error = "ресурсы повреждены (данные вне файла)";
+                error = core::msg("pe.dataOutside", "ресурсы повреждены (данные вне файла)");
                 return false;
             }
             ResData data;
@@ -598,7 +600,7 @@ std::optional<Types> readTypes(std::span<const std::uint8_t> exe, const Pe& pe, 
     }
     const std::optional<std::size_t> root = pe.offsetOf(rva, size);
     if (!root) {
-        error = "раздел ресурсов вне файла";
+        error = core::msg("pe.resourcesOutside", "раздел ресурсов вне файла");
         return std::nullopt;
     }
     if (!TreeReader(exe, pe, *root, size).read(types, error)) {
@@ -648,12 +650,12 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
     if (!patch.ico.empty()) {
         const std::span<const std::uint8_t> ico(patch.ico);
         if (ico.size() < 6 || u16(ico, 0) != 0 || u16(ico, 2) != 1) {
-            error = "значок — не файл .ico";
+            error = core::msg("pe.notIco", "значок — не файл .ico");
             return std::nullopt;
         }
         const std::uint16_t count = u16(ico, 4);
         if (ico.size() < 6u + 16u * count) {
-            error = "значок .ico повреждён";
+            error = core::msg("pe.badIco", "значок .ico повреждён");
             return std::nullopt;
         }
         // Прежняя первая группа значков (её показывает Проводник) и её картинки — убираем.
@@ -684,7 +686,7 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
             const std::uint32_t size = u32(ico, entry + 8);
             const std::uint32_t offset = u32(ico, entry + 12);
             if (static_cast<std::uint64_t>(offset) + size > ico.size()) {
-                error = "значок .ico повреждён";
+                error = core::msg("pe.badIco", "значок .ico повреждён");
                 return std::nullopt;
             }
             while (icons.contains(idName(nextId))) {
@@ -735,7 +737,7 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
                                                          std::max(s.virtualSize, s.rawSize));
     }
     if (newHeader + 40 > firstRaw || newHeader + 40 > out.size()) {
-        error = "в заголовке программы нет места для нового раздела ресурсов";
+        error = core::msg("pe.noHeaderRoom", "в заголовке программы нет места для нового раздела ресурсов");
         return std::nullopt;
     }
     // Адреса образа — 32-битные: адрес нового раздела и конец образа (SizeOfImage) за 4 ГБ заворачивались
@@ -745,7 +747,7 @@ std::optional<std::vector<std::uint8_t>> patchExeResources(std::span<const std::
     const std::vector<std::uint8_t> resources = writeTree(types, static_cast<std::uint32_t>(rva));
     const std::uint64_t imageSize = alignUp(rva + resources.size(), pe->sectionAlignment);
     if (imageSize > kMaxAddress) {
-        error = "образ программы — у предела 4 ГБ: нет адресов для нового раздела ресурсов";
+        error = core::msg("pe.imageLimit", "образ программы — у предела 4 ГБ: нет адресов для нового раздела ресурсов");
         return std::nullopt;
     }
     const auto rawPointer = static_cast<std::uint32_t>(alignUp(out.size(), pe->fileAlignment));
@@ -799,7 +801,8 @@ std::optional<ExeResourcesInfo> readExeResources(std::span<const std::uint8_t> e
             for (std::uint16_t i = 0; i < count && 6u + 14u * (i + 1u) <= group.size(); ++i) {
                 const std::uint16_t id = u16(group, 6u + 14u * i + 12u);
                 if (icons == types->end() || !icons->second.contains(idName(id))) {
-                    error = "в группе значков ссылка на картинку " + std::to_string(id) + ", которой нет";
+                    error =
+                        core::msg("pe.missingIconImage", "в группе значков ссылка на картинку {0}, которой нет", id);
                     return std::nullopt;
                 }
                 info.iconSizes.push_back(group[6u + 14u * i] == 0 ? 256 : group[6u + 14u * i]);

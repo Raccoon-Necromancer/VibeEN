@@ -1,5 +1,7 @@
 #include <rccfrg/editor/history.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
@@ -267,13 +269,14 @@ bool applyChanges(EditorProject& project, const std::vector<FileChange>& changes
         }
         const JsonDocument* document = project.document(first->path);
         if (document == nullptr) {
-            error = first->path + ": файл изменён вне редактора (документа нет)";
+            error = core::msg("history.noDocument", "{0}: файл изменён вне редактора (документа нет)", first->path);
             return false;
         }
         const auto mismatch = [&](const JsonSplice& splice) { return !matches(*document, splice, forward); };
         if (forward ? std::any_of(first->splices.begin(), first->splices.end(), mismatch)
                     : std::any_of(first->splices.rbegin(), first->splices.rend(), mismatch)) {
-            error = first->path + ": файл изменён вне редактора — шаг не совпадает с ним";
+            error = core::msg("history.stepMismatch", "{0}: файл изменён вне редактора — шаг не совпадает с ним",
+                              first->path);
             return false;
         }
     }
@@ -351,7 +354,7 @@ bool moveProjectFile(EditorProject& project, const FileMove& move, std::string& 
             if (renamed != text &&
                 !core::writeFileAtomic(licenses,
                                        {reinterpret_cast<const std::uint8_t*>(renamed.data()), renamed.size()})) {
-                error = licenses + ": не удалось записать";
+                error = core::msg("editor.writeFailedShort", "{0}: не удалось записать", licenses);
                 std::string ignored;
                 (void)project.moveFile(move.to, move.from, ignored); // перенос — обратно: всё как было
                 return false;

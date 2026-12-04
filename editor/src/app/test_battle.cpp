@@ -4,7 +4,8 @@
 // исход в лог — он виден в консоли редактора.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
+
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 

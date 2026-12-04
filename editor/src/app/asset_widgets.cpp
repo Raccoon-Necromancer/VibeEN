@@ -3,11 +3,11 @@
 // «Добавить файл…» — системный диалог копирует выбранный файл в нужную папку проекта.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>

@@ -1,5 +1,7 @@
 #include <rccfrg/build/pipeline.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/build/arsc.hpp>
 #include <rccfrg/build/axml.hpp>
@@ -59,24 +61,29 @@ bool junkPath(std::string_view path) {
 
 std::string sizeText(std::uint64_t bytes) {
     char text[32];
-    if (bytes >= 1024ull * 1024ull) {
-        std::snprintf(text, sizeof(text), "%.1f МБ", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    const bool megabytes = bytes >= 1024ull * 1024ull;
+    if (megabytes) {
+        std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / (1024.0 * 1024.0));
     } else {
-        std::snprintf(text, sizeof(text), "%.0f КБ", static_cast<double>(bytes) / 1024.0 + 0.5);
+        std::snprintf(text, sizeof(text), "%.0f", static_cast<double>(bytes) / 1024.0 + 0.5);
     }
-    std::string result = text;
-    std::replace(result.begin(), result.end(), '.', ',');
-    return result;
+    // Десятичный знак — по языку сообщений: «1,5 МБ», «1.5 MB».
+    std::string number = text;
+    const std::string comma = core::msg("build.decimalComma", ",");
+    if (const std::size_t dot = number.find('.'); dot != std::string::npos) {
+        number.replace(dot, 1, comma);
+    }
+    return megabytes ? core::msg("build.megabytes", "{0} МБ", number) : core::msg("build.kilobytes", "{0} КБ", number);
 }
 
 bool writeBytes(const std::string& path, std::span<const std::uint8_t> bytes, std::string& error) {
     const std::size_t slash = path.find_last_of("/\\");
     if (slash != std::string::npos && !core::createDirectories(path.substr(0, slash))) {
-        error = "не удалось создать папку для " + path;
+        error = core::msg("build.createDirFailed", "не удалось создать папку для {0}", path);
         return false;
     }
     if (!core::writeFile(path, bytes)) {
-        error = "не удалось записать " + path;
+        error = core::msg("build.writeFailed", "не удалось записать {0}", path);
         return false;
     }
     return true;
@@ -99,7 +106,7 @@ bool removeFolder(const std::string& path, std::string& error) {
     std::error_code code;
     fs::remove_all(fsPath(path), code);
     if (code) {
-        error = "не удалось очистить " + path + ": " + code.message();
+        error = core::msg("build.clearFailed", "не удалось очистить {0}: {1}", path, code.message());
         return false;
     }
     return true;
@@ -138,7 +145,7 @@ bool copyLicenses(const LicenseFiles& licenses, const std::string& dir, std::str
     for (const auto& [target, source] : licenses.files) {
         const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(source);
         if (!bytes || !writeBytes(dir + "licenses/" + target, *bytes, error)) {
-            error = error.empty() ? "не удалось прочитать " + source : error;
+            error = error.empty() ? core::msg("build.readFailed", "не удалось прочитать {0}", source) : error;
             return false;
         }
     }
@@ -148,12 +155,12 @@ bool copyLicenses(const LicenseFiles& licenses, const std::string& dir, std::str
 std::optional<render::Image> loadIcon(const std::string& path, std::string& error) {
     const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path);
     if (!bytes) {
-        error = "не удалось прочитать значок " + path;
+        error = core::msg("build.iconReadFailed", "не удалось прочитать значок {0}", path);
         return std::nullopt;
     }
     std::optional<render::Image> image = render::decodePng(*bytes);
     if (!image) {
-        error = path + ": значок — не картинка PNG";
+        error = core::msg("build.iconNotPng", "{0}: значок — не картинка PNG", path);
         return std::nullopt;
     }
     return squareIcon(*image);
@@ -225,8 +232,8 @@ private:
         say("[" + std::to_string(m_step) + "/" + std::to_string(m_steps) + "] " + text);
     }
     BuildResult fail(const std::string& message) {
-        say("Ошибка: " + message);
-        say("Сборка не закончена.");
+        say(core::msg("build.error", "Ошибка: {0}", message));
+        say(core::msg("build.notFinished", "Сборка не закончена."));
         if (!m_staging.empty()) {
             (void)core::removeFile(m_staging);
         }
@@ -240,6 +247,11 @@ private:
     bool buildLinux();
     bool buildAndroid();
     void writeReport();
+    // «N файлов, 1,2 МБ (без сжатия — 3,4 МБ)».
+    [[nodiscard]] std::string archiveSummary() const {
+        return core::msg("build.archiveSummary", "{0} файлов, {1} (без сжатия — {2})", m_archiveCount,
+                         sizeText(m_archiveSize), sizeText(m_archiveRawSize));
+    }
 
     const BuildOptions& m_options;
     const BuildLog& m_log;
@@ -269,7 +281,7 @@ private:
 };
 
 bool Builder::check() {
-    step("Проверка проекта");
+    step(core::msg("build.stepCheck", "Проверка проекта"));
     const gameplay::FormulaCheck formulas = [](const data::Database& database) {
         std::vector<std::string> keys;
         keys.reserve(database.system.battle.params.size());
@@ -285,12 +297,13 @@ bool Builder::check() {
         say("  " + issue.message);
     }
     if (!data.issues.empty()) {
-        m_error = "в проекте ошибок: " + std::to_string(data.issues.size()) +
-                  " — сборка не начата (в редакторе они в панели «Проверка»)";
+        m_error = core::msg("build.projectErrors",
+                            "в проекте ошибок: {0} — сборка не начата (в редакторе они в панели «Проверка»)",
+                            data.issues.size());
         return false;
     }
     m_game = std::move(data.game);
-    say("  ошибок нет");
+    say("  " + core::msg("build.noErrors", "ошибок нет"));
     return true;
 }
 
@@ -300,26 +313,30 @@ bool Builder::prepareTools() {
     };
     const BuildResources& r = m_options.resources;
     if (has(Platform::Windows) && !core::fileExists(r.windowsPlayer)) {
-        m_error =
-            "нет плеера Windows (" + r.windowsPlayer +
-            "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/windows)";
+        m_error = core::msg("build.noWindowsPlayer",
+                            "нет плеера Windows ({0}): он лежит в пакете редактора из CI (rccfrg-windows или "
+                            "rccfrg-linux, папка editor/players/windows)",
+                            r.windowsPlayer);
         return false;
     }
     if (has(Platform::Linux) && !core::fileExists(r.linuxPlayer)) {
-        m_error = "нет плеера Linux (" + r.linuxPlayer +
-                  "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/linux)";
+        m_error = core::msg("build.noLinuxPlayer",
+                            "нет плеера Linux ({0}): он лежит в пакете редактора из CI (rccfrg-windows или "
+                            "rccfrg-linux, папка editor/players/linux)",
+                            r.linuxPlayer);
         return false;
     }
     if (has(Platform::Android)) {
         if (!core::fileExists(r.androidTemplate)) {
-            m_error =
-                "нет шаблона APK (" + r.androidTemplate +
-                "): он лежит в пакете редактора из CI (rccfrg-windows или rccfrg-linux, папка editor/players/android)";
+            m_error = core::msg("build.noAndroidTemplate",
+                                "нет шаблона APK ({0}): он лежит в пакете редактора из CI (rccfrg-windows или "
+                                "rccfrg-linux, папка editor/players/android)",
+                                r.androidTemplate);
             return false;
         }
         m_tools = findAndroidTools(m_options.jdk, m_options.sdk);
         if (!m_tools.ready()) {
-            m_error = "для подписи APK не хватает инструментов:";
+            m_error = core::msg("build.signToolsMissing", "для подписи APK не хватает инструментов:");
             for (const std::string& note : m_tools.notes) {
                 m_error += "\n  — " + note;
             }
@@ -329,15 +346,16 @@ bool Builder::prepareTools() {
         say("  Android SDK Build-Tools " + m_tools.buildTools + ": " + m_tools.sdk);
         if (!m_options.key.keystore.empty()) {
             if (!core::fileExists(m_options.key.keystore)) {
-                m_error = "нет файла ключа подписи " + m_options.key.keystore;
+                m_error = core::msg("build.noKeystore", "нет файла ключа подписи {0}", m_options.key.keystore);
                 return false;
             }
             if (m_options.key.alias.empty()) {
-                m_error = "не указан псевдоним ключа подписи";
+                m_error = core::msg("build.noKeyAlias", "не указан псевдоним ключа подписи");
                 return false;
             }
             if (SDL_getenv("RCCFRG_KS_PASS") == nullptr) {
-                m_error = "нет пароля ключа подписи (переменная окружения RCCFRG_KS_PASS)";
+                m_error =
+                    core::msg("build.noKeyPassword", "нет пароля ключа подписи (переменная окружения RCCFRG_KS_PASS)");
                 return false;
             }
         }
@@ -346,33 +364,39 @@ bool Builder::prepareTools() {
 }
 
 bool Builder::pack() {
-    step("Файлы игры");
+    step(core::msg("build.stepFiles", "Файлы игры"));
     m_refs = gameplay::collectAssetRefs(m_game, gameplay::diskFiles(m_game.paths), m_projectName);
     m_allFiles = m_options.allFiles.value_or(m_game.project.build.allFiles);
     m_files = selectGameFiles(m_game, m_refs, m_projectName, m_allFiles, m_excludeDir);
-    say(std::string("  ") + (m_allFiles ? "весь проект" : "только нужные файлы") + ": " +
-        std::to_string(m_files.files.size() + 1) + " файлов; неиспользуемых в assets/ — " +
-        std::to_string(m_files.unused.size()));
+    say("  " + core::msg("build.filesSummary", "{0}: {1} файлов; неиспользуемых в assets/ — {2}",
+                         m_allFiles ? core::msg("build.allFiles", "весь проект")
+                                    : core::msg("build.usedFiles", "только нужные файлы"),
+                         m_files.files.size() + 1, m_files.unused.size()));
     for (const std::string& include : m_files.missingIncludes) {
-        m_warnings.push_back("«build.include»: " + include + " — нет в проекте");
+        m_warnings.push_back(core::msg("build.includeMissing", "«build.include»: {0} — нет в проекте", include));
     }
 
     m_licenses = collectLicenses(m_root, m_options.resources);
     if (!m_licenses.hasProjectList) {
-        m_warnings.push_back("нет assets/LICENSES.md — списка сторонних файлов и их лицензий");
+        m_warnings.push_back(
+            core::msg("build.noLicenses", "нет assets/LICENSES.md — списка сторонних файлов и их лицензий"));
     }
     for (const std::string& missing : m_licenses.project.missing) {
-        m_warnings.push_back("assets/LICENSES.md: файла `" + missing + "` нет в проекте");
+        m_warnings.push_back(
+            core::msg("build.licenseFileMissing", "assets/LICENSES.md: файла `{0}` нет в проекте", missing));
     }
     const std::set<std::string> packed(m_files.files.begin(), m_files.files.end());
     for (const LicensedFile& file : m_licenses.project.files) {
         if (!packed.contains(file.path)) {
-            m_warnings.push_back("assets/LICENSES.md: " + file.path + " не попал в игру (данные на него не ссылаются)");
+            m_warnings.push_back(core::msg("build.licenseFileUnused",
+                                           "assets/LICENSES.md: {0} не попал в игру (данные на него не ссылаются)",
+                                           file.path));
         }
     }
     if (m_options.resources.engineLicenses.empty() || core::listFiles(m_options.resources.engineLicenses).empty()) {
-        m_warnings.push_back("нет лицензий библиотек движка (папка editor/licenses рядом с rccfrg-build): их тексты "
-                             "нужно приложить к игре самому");
+        m_warnings.push_back(
+            core::msg("build.noEngineLicenses", "нет лицензий библиотек движка (папка editor/licenses рядом с "
+                                                "rccfrg-build): их тексты нужно приложить к игре самому"));
     }
 
     if (!m_game.project.icon.empty()) {
@@ -381,12 +405,13 @@ bool Builder::pack() {
             return false;
         }
         if (m_icon->width < 256) {
-            m_warnings.push_back("значок " + m_game.project.icon +
-                                 " меньше 256×256 — на больших значках он будет размытым");
+            m_warnings.push_back(core::msg("build.iconSmall",
+                                           "значок {0} меньше 256×256 — на больших значках он будет размытым",
+                                           m_game.project.icon));
         }
     }
 
-    step("Архив game.rccpak");
+    step(core::msg("build.stepArchive", "Архив game.rccpak"));
     m_staging = m_out + ".game.rccpak";
     core::PakWriter writer;
     if (!writer.open(m_staging)) {
@@ -396,7 +421,7 @@ bool Builder::pack() {
     const auto add = [&](const std::string& inner, const std::string& source) {
         const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(source);
         if (!bytes) {
-            m_error = "не удалось прочитать " + source;
+            m_error = core::msg("build.readFailed", "не удалось прочитать {0}", source);
             return false;
         }
         m_archiveRawSize += bytes->size();
@@ -425,8 +450,7 @@ bool Builder::pack() {
     }
     m_archiveSize = writer.size();
     m_archiveCount = writer.entries().size();
-    say("  " + std::to_string(m_archiveCount) + " файлов, " + sizeText(m_archiveSize) + " (без сжатия — " +
-        sizeText(m_archiveRawSize) + ")");
+    say("  " + archiveSummary());
     return true;
 }
 
@@ -439,7 +463,7 @@ bool Builder::buildWindows() {
     }
     const std::optional<std::vector<std::uint8_t>> player = core::readFile(m_options.resources.windowsPlayer);
     if (!player) {
-        m_error = "не удалось прочитать " + m_options.resources.windowsPlayer;
+        m_error = core::msg("build.readFailed", "не удалось прочитать {0}", m_options.resources.windowsPlayer);
         return false;
     }
     ExeResourcesPatch patch;
@@ -463,10 +487,12 @@ bool Builder::buildWindows() {
         !writeBytes(dir + kArchiveName, *archive, m_error) || !copyLicenses(m_licenses, dir, m_error)) {
         return false;
     }
-    say("  " + dir + program + ".exe" + (m_icon ? "" : " (значок плеера: у проекта нет \"icon\")"));
+    say("  " + dir + program + ".exe" +
+        (m_icon ? std::string() : core::msg("build.playerIcon", " (значок плеера: у проекта нет \"icon\")")));
     m_result.outputs.push_back(dir);
-    m_platformLines.push_back("Windows — `" + program + "-windows/" + program + ".exe` (" + sizeText(exe->size()) +
-                              "), рядом `" + kArchiveName + "` и `licenses/`");
+    m_platformLines.push_back(core::msg("build.reportWindows",
+                                        "Windows — `{0}-windows/{0}.exe` ({1}), рядом `{2}` и `licenses/`", program,
+                                        sizeText(exe->size()), kArchiveName));
     return true;
 }
 
@@ -482,7 +508,8 @@ bool Builder::buildLinux() {
     const std::optional<std::vector<std::uint8_t>> player = core::readFile(m_options.resources.linuxPlayer);
     const std::optional<std::vector<std::uint8_t>> archive = core::readFile(m_staging);
     if (!player || !archive) {
-        m_error = "не удалось прочитать " + (player ? m_staging : m_options.resources.linuxPlayer);
+        m_error = core::msg("build.readFailed", "не удалось прочитать {0}",
+                            (player ? m_staging : m_options.resources.linuxPlayer));
         return false;
     }
     if (!writeBytes(dir + program, *player, m_error) || !writeBytes(dir + kArchiveName, *archive, m_error)) {
@@ -503,7 +530,8 @@ bool Builder::buildLinux() {
             }
         }
     } else {
-        m_warnings.push_back("Linux: нет значка (ни \"icon\" у проекта, ни значка плеера) — ярлык будет без него");
+        m_warnings.push_back(core::msg(
+            "build.linuxNoIcon", "Linux: нет значка (ни \"icon\" у проекта, ни значка плеера) — ярлык будет без него"));
     }
     if (!writeText(dir + program + ".desktop", linuxDesktopFile(title, program, appId), m_error) ||
         !writeText(dir + "install.sh", linuxInstallScript(program, appId, title), m_error) ||
@@ -513,8 +541,11 @@ bool Builder::buildLinux() {
     makeExecutable(dir + "install.sh");
     say("  " + dir + program);
     m_result.outputs.push_back(dir);
-    m_platformLines.push_back("Linux — `" + program + "-linux/` (программа `" + program + "`, `" + kArchiveName +
-                              "`, значки, `install.sh` — добавляет игру в меню приложений; запуск: `sh install.sh`)");
+    m_platformLines.push_back(
+        core::msg("build.reportLinux",
+                  "Linux — `{0}-linux/` (программа `{0}`, `{1}`, значки, `install.sh` — добавляет "
+                  "игру в меню приложений; запуск: `sh install.sh`)",
+                  program, kArchiveName));
     return true;
 }
 
@@ -524,7 +555,7 @@ bool Builder::buildAndroid() {
     const std::string program = gameFileName(project);
     const std::optional<std::vector<std::uint8_t>> templateBytes = core::readFile(m_options.resources.androidTemplate);
     if (!templateBytes) {
-        m_error = "не удалось прочитать " + m_options.resources.androidTemplate;
+        m_error = core::msg("build.readFailed", "не удалось прочитать {0}", m_options.resources.androidTemplate);
         return false;
     }
     std::optional<std::vector<ZipEntry>> entries = readZip(*templateBytes, m_error);
@@ -540,7 +571,7 @@ bool Builder::buildAndroid() {
     }
     const std::optional<std::vector<std::uint8_t>> archive = core::readFile(m_staging);
     if (!archive) {
-        m_error = "не удалось прочитать " + m_staging;
+        m_error = core::msg("build.readFailed", "не удалось прочитать {0}", m_staging);
         return false;
     }
     // Файлы значков — по таблице ресурсов (release укорачивает пути: res/8c.png), иначе по имени.
@@ -553,7 +584,8 @@ bool Builder::buildAndroid() {
                     iconFiles[file.path] = {file.density, file.kind};
                 }
             } else {
-                m_warnings.push_back("Android: таблица ресурсов шаблона не разобралась (" + arscError + ")");
+                m_warnings.push_back(
+                    core::msg("build.arscFailed", "Android: таблица ресурсов шаблона не разобралась ({0})", arscError));
             }
         }
     }
@@ -570,12 +602,12 @@ bool Builder::buildAndroid() {
             if (entry.method == 8) {
                 std::optional<std::vector<std::uint8_t>> inflated = inflateRaw(entry.data, entry.size);
                 if (!inflated) {
-                    m_error = "манифест шаблона APK не распаковался";
+                    m_error = core::msg("build.manifestUnpackFailed", "манифест шаблона APK не распаковался");
                     return false;
                 }
                 plain = std::move(*inflated);
             } else if (entry.method != 0) {
-                m_error = "манифест шаблона APK сжат неизвестным способом";
+                m_error = core::msg("build.manifestUnknownMethod", "манифест шаблона APK сжат неизвестным способом");
                 return false;
             }
             ManifestPatch patch;
@@ -585,7 +617,7 @@ bool Builder::buildAndroid() {
             patch.versionCode = project.build.versionCode;
             std::optional<std::vector<std::uint8_t>> patched = patchManifest(plain, patch, m_error);
             if (!patched) {
-                m_error = "манифест шаблона APK: " + m_error;
+                m_error = core::msg("build.manifestError", "манифест шаблона APK: {0}", m_error);
                 return false;
             }
             apk.push_back(storedEntry(entry.name, std::move(*patched)));
@@ -612,11 +644,13 @@ bool Builder::buildAndroid() {
         apk.push_back(std::move(entry));
     }
     if (!manifest) {
-        m_error = "в шаблоне APK нет AndroidManifest.xml";
+        m_error = core::msg("build.noManifest", "в шаблоне APK нет AndroidManifest.xml");
         return false;
     }
     if (m_icon && replacedIcons == 0) {
-        m_warnings.push_back("Android: в шаблоне APK не нашлось значков mipmap/ic_launcher*.png — у APK значок плеера");
+        m_warnings.push_back(
+            core::msg("build.androidNoIcons",
+                      "Android: в шаблоне APK не нашлось значков mipmap/ic_launcher*.png — у APK значок плеера"));
     }
     apk.push_back(storedEntry(std::string("assets/") + kArchiveName, *archive));
     // Манифест — первым (так у aapt2).
@@ -627,7 +661,8 @@ bool Builder::buildAndroid() {
     const std::string signed_ = m_out + program + versionTag + ".apk";
     const std::vector<std::uint8_t> bytes = writeZip(apk);
     if (bytes.empty()) {
-        m_error = "APK не помещается в ZIP без zip64: файлов больше 65535 или архив игры от 4 ГБ";
+        m_error =
+            core::msg("build.zip64", "APK не помещается в ZIP без zip64: файлов больше 65535 или архив игры от 4 ГБ");
         return false;
     }
     if (!writeBytes(unsigned_, bytes, m_error)) {
@@ -646,9 +681,10 @@ bool Builder::buildAndroid() {
         alias = kDebugKeyAlias;
         env.emplace_back("RCCFRG_KS_PASS", kDebugKeyPassword);
         m_keyDescription =
-            "отладочный ключ (" + keystore + ") — APK ставится на свой телефон, Google Play его не примет";
+            core::msg("build.debugKey",
+                      "отладочный ключ ({0}) — APK ставится на свой телефон, Google Play его не примет", keystore);
     } else {
-        m_keyDescription = "ключ " + keystore + " («" + alias + "»)";
+        m_keyDescription = core::msg("build.ownKey", "ключ {0} («{1}»)", keystore, alias);
     }
     std::vector<std::string> sign = {
         m_tools.java, "-jar",      m_tools.apksignerJar, "sign", "--ks", keystore, "--ks-key-alias",
@@ -657,16 +693,16 @@ bool Builder::buildAndroid() {
         sign.insert(sign.end(), {"--key-pass", "env:RCCFRG_KEY_PASS"});
     }
     sign.insert(sign.end(), {"--out", signed_, unsigned_});
-    say("  подпись: apksigner (Build-Tools " + m_tools.buildTools + ")");
+    say("  " + core::msg("build.signingWith", "подпись: apksigner (Build-Tools {0})", m_tools.buildTools));
     const ProcessResult signing = runProcess(sign, env);
     (void)core::removeFile(unsigned_);
     if (!signing.started || signing.exitCode != 0) {
-        m_error = "apksigner не подписал APK:\n" + signing.output;
+        m_error = core::msg("build.signFailed", "apksigner не подписал APK:\n{0}", signing.output);
         return false;
     }
     const ProcessResult verify = runProcess({m_tools.java, "-jar", m_tools.apksignerJar, "verify", signed_});
     if (!verify.started || verify.exitCode != 0) {
-        m_error = "подпись APK не проверилась (apksigner verify):\n" + verify.output;
+        m_error = core::msg("build.verifyFailed", "подпись APK не проверилась (apksigner verify):\n{0}", verify.output);
         return false;
     }
     (void)core::removeFile(signed_ + ".idsig"); // v4-подпись для установки по adb — не нужна
@@ -674,10 +710,11 @@ bool Builder::buildAndroid() {
         std::optional<std::int64_t>(static_cast<std::int64_t>(fs::file_size(fsPath(signed_))));
     say("  " + signed_);
     m_result.outputs.push_back(signed_);
-    m_platformLines.push_back(
-        "Android — `" + program + versionTag + ".apk` (" + sizeText(static_cast<std::uint64_t>(*size)) + ", пакет `" +
-        project.appId() + "`, versionCode " + std::to_string(project.build.versionCode) +
-        (m_options.androidX86 ? ", arm64-v8a и x86_64" : ", arm64-v8a") + "), подпись: " + m_keyDescription);
+    m_platformLines.push_back(core::msg(
+        "build.reportAndroid", "Android — `{0}.apk` ({1}, пакет `{2}`, versionCode {3}, {4}), подпись: {5}",
+        program + versionTag, sizeText(static_cast<std::uint64_t>(*size)), project.appId(), project.build.versionCode,
+        m_options.androidX86 ? core::msg("build.abiBoth", "arm64-v8a и x86_64") : std::string("arm64-v8a"),
+        m_keyDescription));
     return true;
 }
 
@@ -687,16 +724,20 @@ void Builder::writeReport() {
     const std::time_t now = std::time(nullptr);
     char date[32] = {};
     std::strftime(date, sizeof(date), "%d.%m.%Y %H:%M", std::localtime(&now));
-    md << "# Сборка «" << m_game.text(project.title) << "» " << project.build.version << "\n\n";
-    md << date << ", Raccoon RPG Forge " << core::versionString()
-       << ". Файлы игры: " << (m_allFiles ? "весь проект" : "только нужные") << ".\n\n";
-    md << "## Платформы\n\n";
+    md << core::msg("build.reportTitle", "# Сборка «{0}» {1}", m_game.text(project.title), project.build.version)
+       << "\n\n";
+    md << core::msg("build.reportHeader", "{0}, Raccoon RPG Forge {1}. Файлы игры: {2}.", date, core::versionString(),
+                    m_allFiles ? core::msg("build.allFiles", "весь проект")
+                               : core::msg("build.usedFilesShort", "только нужные"))
+       << "\n\n";
+    md << core::msg("build.reportPlatforms", "## Платформы") << "\n\n";
     for (const std::string& line : m_platformLines) {
         md << "- " << line << "\n";
     }
-    md << "\n## Архив\n\n`" << kArchiveName << "`: " << m_archiveCount << " файлов, " << sizeText(m_archiveSize)
-       << " (без сжатия — " << sizeText(m_archiveRawSize) << ").\n\n";
-    md << "## Сторонние файлы и лицензии\n\n";
+    md << "\n"
+       << core::msg("build.reportArchive", "## Архив") << "\n\n`" << kArchiveName << "`: " << archiveSummary()
+       << ".\n\n";
+    md << core::msg("build.reportLicenses", "## Сторонние файлы и лицензии") << "\n\n";
     const std::set<std::string> packed(m_files.files.begin(), m_files.files.end());
     std::set<std::string> listed;
     bool any = false;
@@ -704,19 +745,24 @@ void Builder::writeReport() {
         listed.insert(file.path);
         if (packed.contains(file.path)) {
             if (!any) {
-                md << "| Файл | Лицензия |\n|---|---|\n";
+                md << core::msg("build.reportLicenseTable", "| Файл | Лицензия |") << "\n|---|---|\n";
                 any = true;
             }
             md << "| `" << file.path << "` | " << file.license << " |\n";
         }
     }
     if (!any) {
-        md << "Сторонних файлов (по `assets/LICENSES.md`) в игре нет.\n";
+        md << core::msg("build.reportNoLicensed", "Сторонних файлов (по `assets/LICENSES.md`) в игре нет.") << "\n";
     }
-    md << "\nТексты лицензий — в папке `licenses/` рядом с игрой (в APK — внутри архива): `LICENSES.md` проекта, "
-          "тексты, "
-          "на которые он ссылается, и лицензии библиотек движка (`licenses/engine/`).\n\n";
-    md << "## Работа автора игры\n\nФайлы `assets/`, которых нет в `LICENSES.md`, — считаются работой автора игры:\n\n";
+    md << "\n"
+       << core::msg("build.reportLicenseTexts",
+                    "Тексты лицензий — в папке `licenses/` рядом с игрой (в APK — внутри архива): `LICENSES.md` "
+                    "проекта, тексты, на которые он ссылается, и лицензии библиотек движка (`licenses/engine/`).")
+       << "\n\n";
+    md << core::msg("build.reportOwn",
+                    "## Работа автора игры\n\nФайлы `assets/`, которых нет в `LICENSES.md`, — считаются работой "
+                    "автора игры:")
+       << "\n\n";
     int own = 0;
     for (const std::string& file : m_files.files) {
         if (file.starts_with("assets/") && !listed.contains(file) && !looksLikeLicenseText(file) &&
@@ -726,22 +772,24 @@ void Builder::writeReport() {
         }
     }
     if (own == 0) {
-        md << "- нет\n";
+        md << "- " << core::msg("build.reportNone", "нет") << "\n";
     }
     if (!m_warnings.empty()) {
-        md << "\n## Предупреждения\n\n";
+        md << "\n" << core::msg("build.reportWarnings", "## Предупреждения") << "\n\n";
         for (const std::string& warning : m_warnings) {
             md << "- " << warning << "\n";
         }
     }
-    md << "\n## Неиспользуемые файлы\n\n";
+    md << "\n" << core::msg("build.reportUnused", "## Неиспользуемые файлы") << "\n\n";
     if (m_files.unused.empty()) {
-        md << "Нет: данные ссылаются на все файлы `assets/`.\n";
+        md << core::msg("build.reportNoUnused", "Нет: данные ссылаются на все файлы `assets/`.") << "\n";
     } else {
-        md << (m_allFiles
-                   ? "В игре, хотя данные на них не ссылаются (файлы игры — «весь проект»):\n\n"
-                   : "Не попали в игру — данные на них не ссылаются (если файл берёт плагин по имени, добавьте его в "
-                     "«Всегда включать»):\n\n");
+        md << (m_allFiles ? core::msg("build.reportUnusedAll",
+                                      "В игре, хотя данные на них не ссылаются (файлы игры — «весь проект»):")
+                          : core::msg("build.reportUnusedUsed",
+                                      "Не попали в игру — данные на них не ссылаются (если файл берёт плагин по имени, "
+                                      "добавьте его в «Всегда включать»):"))
+           << "\n\n";
         for (const std::string& file : m_files.unused) {
             md << "- `" << file << "`\n";
         }
@@ -749,13 +797,13 @@ void Builder::writeReport() {
     m_result.reportPath = m_out + "build-report.md";
     std::string ignored;
     if (writeText(m_result.reportPath, md.str(), ignored)) {
-        say("Отчёт: " + m_result.reportPath);
+        say(core::msg("build.reportPath", "Отчёт: {0}", m_result.reportPath));
     }
 }
 
 BuildResult Builder::run() {
     if (m_options.platforms.empty()) {
-        return fail("не выбрана ни одна платформа");
+        return fail(core::msg("build.noPlatforms", "не выбрана ни одна платформа"));
     }
     const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile(m_options.projectFile);
     m_root = paths.root();
@@ -766,7 +814,9 @@ BuildResult Builder::run() {
         const fs::path root = fs::weakly_canonical(fsPath(m_root.empty() ? "." : m_root), code);
         const fs::path out = fs::weakly_canonical(fsPath(m_out), code);
         if (root == out) {
-            return fail("папка сборки — сама папка проекта; выберите другую (по умолчанию — build/ в папке проекта)");
+            return fail(core::msg(
+                "build.outIsProject",
+                "папка сборки — сама папка проекта; выберите другую (по умолчанию — build/ в папке проекта)"));
         }
         const fs::path relative = out.lexically_relative(root);
         if (!relative.empty() && *relative.begin() != "..") {
@@ -774,7 +824,7 @@ BuildResult Builder::run() {
         }
     }
     m_steps = 3 + static_cast<int>(m_options.platforms.size());
-    say("Сборка: " + m_options.projectFile + " → " + m_out);
+    say(core::msg("build.start", "Сборка: {0} → {1}", m_options.projectFile, m_out));
     if (!check()) {
         return fail(m_error);
     }
@@ -782,7 +832,7 @@ BuildResult Builder::run() {
         return fail(m_error);
     }
     if (!core::createDirectories(m_out)) {
-        return fail("не удалось создать папку сборки " + m_out);
+        return fail(core::msg("build.outCreateFailed", "не удалось создать папку сборки {0}", m_out));
     }
     if (!pack()) {
         return fail(m_error);
@@ -799,9 +849,9 @@ BuildResult Builder::run() {
     m_staging.clear();
     writeReport();
     for (const std::string& warning : m_warnings) {
-        say("Предупреждение: " + warning);
+        say(core::msg("build.warning", "Предупреждение: {0}", warning));
     }
-    say("Готово: " + m_out);
+    say(core::msg("build.done", "Готово: {0}", m_out));
     m_result.ok = true;
     return m_result;
 }
@@ -950,15 +1000,26 @@ std::string linuxDesktopFile(const std::string& title, const std::string& progra
 }
 
 std::string linuxInstallScript(const std::string& program, const std::string& appId, const std::string& title) {
-    return "#!/bin/sh\n"
-           "# Добавить игру «" +
-           title +
-           "» в меню приложений текущего пользователя: значки — в\n"
-           "# ~/.local/share/icons/hicolor, ярлык — в ~/.local/share/applications. Ярлык ведёт на программу в\n"
-           "# этой папке: если папку перенести, запустите скрипт снова. Собрано Raccoon RPG Forge.\n"
-           "#\n"
-           "#     sh install.sh               установить\n"
-           "#     sh install.sh --uninstall   убрать из меню\n"
+    // Тексты скрипта — на языке сообщений сборки (редактора): комментарии и строки echo.
+    const auto comment = [](const std::string& text) {
+        std::string result;
+        std::size_t begin = 0;
+        while (begin <= text.size()) {
+            const std::size_t end = std::min(text.find('\n', begin), text.size());
+            result += "# " + text.substr(begin, end - begin) + "\n";
+            begin = end + 1;
+        }
+        return result;
+    };
+    return "#!/bin/sh\n" +
+           comment(core::msg("build.installHeader",
+                             "Добавить игру «{0}» в меню приложений текущего пользователя: значки — в\n"
+                             "~/.local/share/icons/hicolor, ярлык — в ~/.local/share/applications. Ярлык ведёт на "
+                             "программу в\nэтой папке: если папку перенести, запустите скрипт снова. Собрано Raccoon "
+                             "RPG Forge.\n\n"
+                             "    sh install.sh               установить\n"
+                             "    sh install.sh --uninstall   убрать из меню",
+                             title)) +
            "set -eu\n"
            "\n"
            "DIR=$(cd \"$(dirname \"$0\")\" && pwd)\n"
@@ -982,13 +1043,15 @@ std::string linuxInstallScript(const std::string& program, const std::string& ap
            "    rm -f \"$APPS/$APP.desktop\"\n"
            "    rm -f \"$ICONS\"/*/apps/\"$APP.png\"\n"
            "    refresh\n"
-           "    echo \"Игра убрана из меню приложений.\"\n"
+           "    echo \"" +
+           core::msg("build.installRemoved", "Игра убрана из меню приложений.") +
+           "\"\n"
            "    exit 0\n"
            "fi\n"
-           "\n"
-           "# Собранная на Windows игра теряет при копировании признак «исполняемый» — ставим его.\n"
-           "chmod +x \"$DIR/" +
-           program +
+           "\n" +
+           comment(core::msg("build.installChmod",
+                             "Собранная на Windows игра теряет при копировании признак «исполняемый» — ставим его.")) +
+           "chmod +x \"$DIR/" + program +
            "\"\n"
            "ESCAPED=$(printf '%s' \"$DIR\" | sed 's/[\\\\&|]/\\\\&/g')\n"
            "mkdir -p \"$APPS\"\n"
@@ -1003,7 +1066,9 @@ std::string linuxInstallScript(const std::string& program, const std::string& ap
            ".desktop\" > \"$APPS/$APP.desktop\"\n"
            "chmod 644 \"$APPS/$APP.desktop\"\n"
            "refresh\n"
-           "echo \"Игра добавлена в меню приложений (ярлык — $APPS/$APP.desktop).\"\n";
+           "echo \"" +
+           core::msg("build.installAdded", "Игра добавлена в меню приложений (ярлык — {0}).", "$APPS/$APP.desktop") +
+           "\"\n";
 }
 
 BuildResult buildGame(const BuildOptions& options, const BuildLog& log) {

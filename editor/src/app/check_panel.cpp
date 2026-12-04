@@ -4,9 +4,10 @@
 // после правок (с задержкой), при сохранении и кнопкой; плейтест при ошибках — с вопросом.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
 #include <SDL3/SDL.h>
@@ -290,12 +291,18 @@ void EditorApp::drawCheckPanel() {
                                        ? issue.field.c_str()
                                        : siteLabel(issue.file, *pointer).c_str());
             ImGui::TableNextColumn();
-            // Сообщение без «файл: поле «…»: » — они уже в первых столбцах.
+            // Сообщение без «файл: поле «…»: » — они уже в первых столбцах. Начало собирается по тем же
+            // шаблонам, что и сообщение (data::fieldIssue), на языке редактора: проверка после смены языка
+            // запускается заново.
             std::string message = issue.message;
-            if (const std::size_t at = message.find("»: "); !issue.field.empty() && at != std::string::npos) {
-                message = message.substr(at + std::string_view("»: ").size());
-            } else if (message.starts_with(issue.file + ": ")) {
-                message = message.substr(issue.file.size() + 2);
+            for (const std::string& prefix :
+                 {core::msg("data.inFileField", "{0}: поле «{1}»: {2}", issue.file, issue.field, ""),
+                  core::msg("data.inField", "поле «{0}»: {1}", issue.field, ""),
+                  core::msg("data.inFile", "{0}: {1}", issue.file, "")}) {
+                if (prefix.size() > 2 && message.starts_with(prefix)) {
+                    message.erase(0, prefix.size());
+                    break;
+                }
             }
             ImGui::TextWrapped("%s", message.c_str());
             ImGui::PopID();

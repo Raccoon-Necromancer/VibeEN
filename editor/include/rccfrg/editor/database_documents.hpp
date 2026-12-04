@@ -189,9 +189,9 @@ struct FormulaWord {
 [[nodiscard]] std::string recordLabel(const JsonDocument& record,
                                       const std::function<std::string(std::string_view)>& text);
 
-// Разобрать файл раздела движком. Пустая строка — разбирается; иначе сообщение с путём до поля.
+// Разобрать файл раздела движком. Пусто — разбирается; иначе сообщение и путь до поля.
 // database — для разделов, которым она нужна (враги, группы: имена переключателей, ссылки команд).
-[[nodiscard]] std::string checkSection(DbSection section, const JsonDocument& document, std::string_view path,
-                                       const data::Database* database);
+[[nodiscard]] data::DataIssue checkSection(DbSection section, const JsonDocument& document, std::string_view path,
+                                           const data::Database* database);
 
 } // namespace rccfrg::editor

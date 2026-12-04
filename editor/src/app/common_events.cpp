@@ -3,7 +3,8 @@
 // в панели «Событие» тем же редактором команд, что события карты.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
+
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 

@@ -46,7 +46,7 @@ JsonDocument testTroop() {
 std::string checkTroops(const JsonDocument& troop) {
     JsonDocument document = newSectionDocument(DbSection::Troops);
     appendRecord(document, DbSection::Troops, troop);
-    return checkSection(DbSection::Troops, document, "troops.json", nullptr);
+    return checkSection(DbSection::Troops, document, "troops.json", nullptr).message;
 }
 
 } // namespace

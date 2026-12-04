@@ -5,12 +5,12 @@
 // Форма метаданных листа персонажа — sheet_form.cpp.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/audio/decode.hpp>
 #include <rccfrg/build/pipeline.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -56,13 +56,14 @@ const char* typeIcon(AssetType type) {
 std::string sizeText(std::uint64_t bytes) {
     char text[32];
     if (bytes >= std::uint64_t{1024} * 1024) {
-        std::snprintf(text, sizeof(text), "%.1f МБ", static_cast<double>(bytes) / (1024.0 * 1024.0));
-    } else if (bytes >= 1024u) {
-        std::snprintf(text, sizeof(text), "%.1f КБ", static_cast<double>(bytes) / 1024.0);
-    } else {
-        std::snprintf(text, sizeof(text), "%llu Б", static_cast<unsigned long long>(bytes));
+        std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / (1024.0 * 1024.0));
+        return trf("assets.sizeMb", text);
     }
-    return text;
+    if (bytes >= 1024u) {
+        std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / 1024.0);
+        return trf("assets.sizeKb", text);
+    }
+    return trf("assets.sizeB", bytes);
 }
 
 std::string parentFolder(const std::string& path) {
@@ -483,7 +484,7 @@ void EditorApp::drawAssetPreview(const std::string& path) {
         ImGui::SameLine();
         const float avail = std::max(32.0f, ImGui::GetContentRegionAvail().x - 8.0f);
         const float fit = std::min(4.0f, std::max(0.1f, avail / std::max(1.0f, w)));
-        const char* zooms[] = {"вписать", "×1", "×2", "×4"};
+        const char* zooms[] = {tr("assets.zoomFit"), "×1", "×2", "×4"};
         const float values[] = {0.0f, 1.0f, 2.0f, 4.0f};
         int current = 0;
         for (int i = 0; i < 4; ++i) {

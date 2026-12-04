@@ -7,7 +7,6 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
@@ -15,6 +14,7 @@
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/plugin_documents.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 
 #include <SDL3/SDL_misc.h>
@@ -624,7 +624,7 @@ bool EditorApp::createPlugin() {
         std::ofstream out(path, std::ios::binary);
         out << file.content;
         if (!out) {
-            dialog.error = core::utf8Path(path) + ": не удалось записать файл";
+            dialog.error = trf("plugins.writeFailed", core::utf8Path(path));
             return false;
         }
     }

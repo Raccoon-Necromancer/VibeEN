@@ -1,9 +1,9 @@
 #include "playtest.hpp"
 
 #include "console.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL.h>
 

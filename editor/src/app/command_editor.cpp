@@ -4,9 +4,9 @@
 // которая записывается одним шагом истории (формы — command_forms.cpp).
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>

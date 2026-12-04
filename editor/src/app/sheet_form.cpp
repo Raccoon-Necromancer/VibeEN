@@ -6,9 +6,9 @@
 // документа <лист>.meta.json, проверка — разборщиком движка.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>

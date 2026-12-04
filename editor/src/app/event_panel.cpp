@@ -3,11 +3,11 @@
 // триггер и приоритет, движение и список команд. Каждая правка — шаг истории.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -87,15 +87,15 @@ bool EditorApp::eventTarget(std::string& path, JsonPointer& root) {
     return document != nullptr && document->is_object();
 }
 
-std::string EditorApp::eventError() {
+data::DataIssue EditorApp::eventError() {
     if (m_event.kind == EventTarget::Kind::Map) {
-        return m_map.error;
+        return {m_map.error, m_map.errorField, m_map.path};
     }
     if (m_event.kind == EventTarget::Kind::Troop) {
         const std::string path = sectionPath(DbSection::Troops);
         const JsonDocument* document = m_project->document(path);
         return document != nullptr ? checkSection(DbSection::Troops, *document, path, &m_project->game().database)
-                                   : std::string();
+                                   : data::DataIssue{};
     }
     if (m_event.kind != EventTarget::Kind::Common) {
         return {};
@@ -108,7 +108,7 @@ std::string EditorApp::eventError() {
     const std::string text = data::writeJson(*document, data::JsonStyle::Expanded);
     const data::LoadResult<data::CommonEventDef> parsed = data::parseCommonEvent(
         {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, path, &m_project->game().database);
-    return parsed.ok() ? std::string() : parsed.error;
+    return parsed.ok() ? data::DataIssue{} : parsed.issue();
 }
 
 SummaryContext EditorApp::summaryContext() {
@@ -168,13 +168,13 @@ void EditorApp::drawEventPanel() {
         return;
     }
     // Ошибка разбора: если она в этом событии — текст сверху, строка команды подсвечена.
-    const std::string error = eventError();
-    const std::string errorPath = errorFieldPath(error);
+    const data::DataIssue error = eventError();
+    const std::string& errorPath = error.field;
     const std::string prefix = enginePath(root);
     const bool mine = !error.empty() && (prefix.empty() || errorPath.starts_with(prefix));
     if (mine) {
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
-        ImGui::TextWrapped("%s", error.c_str());
+        ImGui::TextWrapped("%s", error.message.c_str());
         ImGui::PopStyleColor();
     }
 

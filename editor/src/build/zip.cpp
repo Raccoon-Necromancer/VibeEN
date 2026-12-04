@@ -1,5 +1,7 @@
 #include <rccfrg/build/zip.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/core/pak.hpp>
 
 #include "byte_io.hpp"
@@ -39,25 +41,25 @@ std::optional<std::size_t> findEnd(std::span<const std::uint8_t> bytes) {
 std::optional<std::vector<ZipEntry>> readZip(std::span<const std::uint8_t> bytes, std::string& error) {
     const std::optional<std::size_t> end = findEnd(bytes);
     if (!end) {
-        error = "это не ZIP (нет конца центрального каталога)";
+        error = core::msg("zip.noEnd", "это не ZIP (нет конца центрального каталога)");
         return std::nullopt;
     }
     const std::uint16_t count = u16(bytes, *end + 10);
     const std::uint32_t directorySize = u32(bytes, *end + 12);
     const std::uint32_t directoryOffset = u32(bytes, *end + 16);
     if (count == 0xFFFF || directoryOffset == 0xFFFFFFFFu) {
-        error = "ZIP64 не поддерживается";
+        error = core::msg("zip.zip64", "ZIP64 не поддерживается");
         return std::nullopt;
     }
     if (static_cast<std::uint64_t>(directoryOffset) + directorySize > *end) {
-        error = "центральный каталог за концом файла";
+        error = core::msg("zip.directoryPastEnd", "центральный каталог за концом файла");
         return std::nullopt;
     }
     std::vector<ZipEntry> entries;
     std::size_t at = directoryOffset;
     for (std::uint16_t i = 0; i < count; ++i) {
         if (at + 46 > *end || u32(bytes, at) != kCentralHeader) {
-            error = "повреждён центральный каталог";
+            error = core::msg("zip.badDirectory", "повреждён центральный каталог");
             return std::nullopt;
         }
         ZipEntry entry;
@@ -75,25 +77,25 @@ std::optional<std::vector<ZipEntry>> readZip(std::span<const std::uint8_t> bytes
         entry.externalAttributes = u32(bytes, at + 38);
         const std::uint32_t local = u32(bytes, at + 42);
         if (at + 46 + nameLength > *end) {
-            error = "повреждён центральный каталог";
+            error = core::msg("zip.badDirectory", "повреждён центральный каталог");
             return std::nullopt;
         }
         entry.name.assign(reinterpret_cast<const char*>(bytes.data() + at + 46), nameLength);
         if ((flags & 1u) != 0) {
-            error = entry.name + ": зашифрованные файлы не поддерживаются";
+            error = core::msg("zip.encrypted", "{0}: зашифрованные файлы не поддерживаются", entry.name);
             return std::nullopt;
         }
         if (entry.compressedSize == 0xFFFFFFFFu || entry.size == 0xFFFFFFFFu || local == 0xFFFFFFFFu) {
-            error = "ZIP64 не поддерживается";
+            error = core::msg("zip.zip64", "ZIP64 не поддерживается");
             return std::nullopt;
         }
         if (static_cast<std::uint64_t>(local) + 30 > directoryOffset || u32(bytes, local) != kLocalHeader) {
-            error = entry.name + ": нет локального заголовка";
+            error = core::msg("zip.noLocalHeader", "{0}: нет локального заголовка", entry.name);
             return std::nullopt;
         }
         const std::size_t dataStart = local + 30u + u16(bytes, local + 26) + u16(bytes, local + 28);
         if (dataStart + entry.compressedSize > directoryOffset) {
-            error = entry.name + ": данные за концом файла";
+            error = core::msg("zip.dataPastEnd", "{0}: данные за концом файла", entry.name);
             return std::nullopt;
         }
         entry.data.assign(bytes.begin() + static_cast<std::ptrdiff_t>(dataStart),
@@ -200,7 +202,7 @@ std::vector<std::uint8_t> writeZip(const std::vector<ZipEntry>& entries) {
 bool zipAligned(std::span<const std::uint8_t> bytes, std::string& error) {
     const std::optional<std::size_t> end = findEnd(bytes);
     if (!end) {
-        error = "это не ZIP";
+        error = core::msg("zip.notZip", "это не ZIP");
         return false;
     }
     const std::uint16_t count = u16(bytes, *end + 10);
@@ -208,7 +210,7 @@ bool zipAligned(std::span<const std::uint8_t> bytes, std::string& error) {
     for (std::uint16_t i = 0; i < count; ++i) {
         // Смещения и длины — из файла: заголовки и имя — до конца каталога, как в readZip.
         if (at + 46 > *end || u32(bytes, at) != kCentralHeader || at + 46 + u16(bytes, at + 28) > *end) {
-            error = "повреждён центральный каталог";
+            error = core::msg("zip.badDirectory", "повреждён центральный каталог");
             return false;
         }
         const std::uint16_t method = u16(bytes, at + 10);
@@ -219,12 +221,12 @@ bool zipAligned(std::span<const std::uint8_t> bytes, std::string& error) {
         const std::string name(reinterpret_cast<const char*>(bytes.data() + at + 46), nameLength);
         if (method == 0) {
             if (static_cast<std::uint64_t>(local) + 30 > *end || u32(bytes, local) != kLocalHeader) {
-                error = name + ": нет локального заголовка";
+                error = core::msg("zip.noLocalHeader", "{0}: нет локального заголовка", name);
                 return false;
             }
             const std::size_t dataStart = local + 30u + u16(bytes, local + 26) + u16(bytes, local + 28);
             if (dataStart % zipAlignment(name) != 0) {
-                error = name + ": данные не выровнены по " + std::to_string(zipAlignment(name)) + " байт";
+                error = core::msg("zip.notAligned", "{0}: данные не выровнены по {1} байт", name, zipAlignment(name));
                 return false;
             }
         }

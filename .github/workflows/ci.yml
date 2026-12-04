@@ -70,7 +70,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-player --validation \
             --test-battle 1 --save-dir saves-lsan --steps 400 --size 1280x720 2>&1 | tail -n 20
           for args in "--event 10" "--database animations:1" "--plugins battle-reward" "--build-game"; do
-            xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-editor --validation \
+            xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-editor --lang ru --validation \
               --project samples/demo --settings-dir editor-lsan --size 1600x900 --frames 60 $args 2>&1 | tail -n 20
           done
       - name: Фаззинг читателей файлов (по 30 с на цель)
@@ -183,7 +183,7 @@ jobs:
           set -o pipefail
           # Открыто событие 10 (Пчеловод): панель «Событие» со страницами и списком команд с выбором.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings \
             --size 1600x900 --frames 60 --event 10 --screenshot editor-${{ matrix.preset }}.png 2>&1 | tee editor.log
           grep -q "Снимок кадра сохранён" editor.log
           grep -q "Проект открыт" editor.log
@@ -202,7 +202,7 @@ jobs:
           # Панель «База данных», набор «Лесной наряд» (M5d): вещи набора из «Экипировки» и
           # «Аксессуаров», бонус к параметрам и особенность.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-db \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-db \
             --size 1600x900 --frames 60 --database sets:1 --screenshot editor-db-${{ matrix.preset }}.png 2>&1 | tee editor-db.log
           grep -q "Снимок кадра сохранён" editor-db.log
           if grep -q "\[vulkan\]" editor-db.log; then
@@ -218,7 +218,7 @@ jobs:
         run: |
           set -o pipefail
           # Демо — без ошибок (код 0).
-          build/${{ matrix.preset }}/player/rccfrg-editor --project samples/demo --check 2>&1 | tee check.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project samples/demo --check 2>&1 | tee check.log
           grep -q "Проверка проекта: ошибок 0" check.log
           # Копия с удалённым предметом 1: ошибка с путём до поля и код 1.
           rm -rf demo-broken && cp -r samples/demo demo-broken
@@ -229,7 +229,7 @@ jobs:
           items["items"] = [item for item in items["items"] if item["id"] != 1]
           path.write_text(json.dumps(items, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           PY
-          if build/${{ matrix.preset }}/player/rccfrg-editor --project demo-broken --check > check-broken.log 2>&1; then
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-broken --check > check-broken.log 2>&1; then
             cat check-broken.log
             echo "::error::--check не нашёл ошибку в копии демо без предмета 1"
             exit 1
@@ -251,7 +251,7 @@ jobs:
           enemies["enemies"][0]["image"] = "assets/enemies/nope.png"
           path.write_text(json.dumps(enemies, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           PY
-          if build/${{ matrix.preset }}/player/rccfrg-editor --project demo-assets --check > check-assets.log 2>&1; then
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-assets --check > check-assets.log 2>&1; then
             cat check-assets.log
             echo "::error::--check не нашёл сломанные ссылки на файлы"
             exit 1
@@ -260,7 +260,7 @@ jobs:
           grep -q "data/database/enemies.json: поле «enemies\[0\].image»: файла assets/enemies/nope.png нет" check-assets.log
           grep -q "game.rccfrg: поле «player.sheet»: файла assets/characters/hero.png нет, есть assets/characters/Hero.png" check-assets.log
           # Сборщик с такими ошибками игру не собирает.
-          if build/${{ matrix.preset }}/player/rccfrg-build --project demo-assets --platform linux --out demo-assets-build \
+          if build/${{ matrix.preset }}/player/rccfrg-build --lang ru --project demo-assets --platform linux --out demo-assets-build \
               > build-broken.log 2>&1; then
             cat build-broken.log
             echo "::error::rccfrg-build собрал проект с ошибками"
@@ -272,7 +272,7 @@ jobs:
         run: |
           set -o pipefail
           rm -rf demo-build
-          build/${{ matrix.preset }}/player/rccfrg-build --project samples/demo --platform linux --out demo-build 2>&1 \
+          build/${{ matrix.preset }}/player/rccfrg-build --lang ru --project samples/demo --platform linux --out demo-build 2>&1 \
             | tee build-game.log
           grep -q "^Готово:" build-game.log
           test -x demo-build/meadow-demo-linux/meadow-demo
@@ -299,7 +299,7 @@ jobs:
         run: |
           set -o pipefail
           rm -rf demo-resave && cp -r samples/demo demo-resave
-          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --no-validation --project demo-resave \
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --project demo-resave \
             --settings-dir editor-settings --resave 2>&1 | tee resave.log
           grep -q -e "--resave: записано файлов" resave.log
           if ! diff -r samples/demo demo-resave; then
@@ -311,7 +311,7 @@ jobs:
         run: |
           set -o pipefail
           rm -rf new-project
-          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --no-validation --new-project new-project \
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --new-project new-project \
             --settings-dir editor-settings --frames 5 2>&1 | tee new-project.log
           grep -q "Новый проект" new-project.log
           xvfb-run -a -s "-screen 0 1920x1080x24" \
@@ -355,17 +355,17 @@ jobs:
           # Группа «Жук и два слайма» (M6b): враги на фоне боя тем же размером, что в бою, список врагов,
           # сводка боевых событий. Анимация «Оглушающий клевок»: таймлайн, ячейки, события, предпросмотр.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-battle \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
             --size 1600x900 --frames 60 --database troops:5 --screenshot editor-troop-${{ matrix.preset }}.png 2>&1 | tee editor-battle.log
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-battle \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
             --size 1600x900 --frames 60 --database animations:12 --screenshot editor-animation-${{ matrix.preset }}.png 2>&1 | tee -a editor-battle.log
           test "$(grep -c "Снимок кадра сохранён" editor-battle.log)" -eq 2
           # Навык «Атака» (урон с «Проверкой»), состояние «Яд», ворона (M6a) и боевые события вороны в панели
           # «Событие» открываются без ошибок; ни одна форма не меняет запись при показе (иначе — предупреждение).
           for record in skills:1 states:2 enemies:2 troops:2 animations:2; do
             xvfb-run -a -s "-screen 0 1920x1080x24" \
-              build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-battle \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
               --size 1600x900 --frames 30 --database $record 2>&1 | tee -a editor-battle.log
           done
           if grep -q "\[vulkan\]" editor-battle.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|formula)\]" editor-battle.log; then
@@ -379,7 +379,7 @@ jobs:
           # «Награда за бой»: версия, автор, уровень API, разрешения battle и inventory, зависимость от
           # «Болтовни», форма параметра «Золото за победу без потерь». Открытие панели ничего не правит.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-plugins \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-plugins \
             --size 1600x900 --frames 60 --plugins battle-reward --screenshot editor-plugins-${{ matrix.preset }}.png 2>&1 | tee editor-plugins.log
           grep -q "Снимок кадра сохранён" editor-plugins.log
           if grep -q "\[vulkan\]" editor-plugins.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-plugins.log; then
@@ -393,7 +393,7 @@ jobs:
           # Значок демо, версия, файлы игры, платформы (Windows и шаблона APK в сборке из исходников нет —
           # они бледные с подсказкой), папка сборки. Открытие окна ничего не правит и сборку не начинает.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-build \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-build \
             --size 1600x900 --frames 60 --build-game --screenshot editor-build-${{ matrix.preset }}.png 2>&1 | tee editor-build.log
           grep -q "Снимок кадра сохранён" editor-build.log
           if grep -q "\[vulkan\]" editor-build.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-build.log; then
@@ -807,11 +807,11 @@ jobs:
           # «Ресурсы»: лист героя, вкладка «Метаданные листа» — предпросмотр клипов в четырёх направлениях,
           # кадр, опора, направления, клипы. «Профайлер»: сводки из записанного лога предыдущего шага.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-assets \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-assets \
             --size 1920x1080 --frames 60 --asset assets/characters/hero.meta.json \
             --screenshot editor-assets-${{ matrix.preset }}.png 2>&1 | tee editor-assets.log
           xvfb-run -a -s "-screen 0 1920x1080x24" \
-            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-profiler \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-profiler \
             --size 1920x1080 --frames 60 --profile-log profile.log \
             --screenshot editor-profiler-${{ matrix.preset }}.png 2>&1 | tee editor-profiler.log
           grep -q "Снимок кадра сохранён" editor-assets.log
@@ -1018,7 +1018,7 @@ jobs:
       - name: Сборка демо rccfrg-build под Windows (M6d)
         shell: pwsh
         run: |
-          build/windows-msvc/player/Release/rccfrg-build.exe --project samples/demo --platform windows --out demo-build
+          build/windows-msvc/player/Release/rccfrg-build.exe --lang ru --project samples/demo --platform windows --out demo-build
           if ($LASTEXITCODE -ne 0) { Write-Error "rccfrg-build не собрал демо"; exit 1 }
           $exe = "demo-build/meadow-demo-windows/meadow-demo.exe"
           $info = (Get-Item $exe).VersionInfo
@@ -1164,7 +1164,7 @@ jobs:
         run: |
           set -o pipefail
           BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          rccfrg-linux/rccfrg-build --project samples/demo --platform android --platform windows --out demo-build 2>&1 \
+          rccfrg-linux/rccfrg-build --lang ru --project samples/demo --platform android --platform windows --out demo-build 2>&1 \
             | tee build-android.log
           grep -q "^Готово:" build-android.log
           APK=demo-build/meadow-demo-1.0.0.apk

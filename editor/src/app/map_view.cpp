@@ -3,13 +3,13 @@
 // области. Инструменты: карандаш, прямоугольник, заливка, пипетка, выделение с переносом.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 #include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/map_documents.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/viewport.hpp>
 
@@ -123,6 +123,7 @@ void EditorApp::reloadMap() {
             // Правка сломала карту: показываем последнюю разобранную и ошибку (её место подсвечивают
             // панели), правка тайлов недоступна до исправления или отмены.
             m_map.error = std::move(parsed.error);
+            m_map.errorField = std::move(parsed.field);
             m_map.key = session.key;
             m_map.stale = false;
             // Слой — в пределах показанной карты (правка, сломавшая карту, могла добавить слой).
@@ -132,6 +133,7 @@ void EditorApp::reloadMap() {
             return;
         }
         session.error = std::move(parsed.error);
+        session.errorField = std::move(parsed.field);
         m_map = std::move(session);
         return;
     }

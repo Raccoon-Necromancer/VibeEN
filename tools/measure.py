@@ -165,7 +165,7 @@ def measure_editor(args, paths, work):
         for attempt in range(args.runs):
             settings = work / f"editor-{key}-{attempt}"
             shutil.rmtree(settings, ignore_errors=True)
-            command = XVFB + [str(editor), "--no-validation", "--profile", "--size", "1600x900", "--frames",
+            command = XVFB + [str(editor), "--lang", "ru", "--no-validation", "--profile", "--size", "1600x900", "--frames",
                               str(args.editor_frames), "--project", str(paths[project]), "--settings-dir",
                               str(settings)] + extra
             code, log = run(command)
@@ -185,7 +185,7 @@ def measure_editor(args, paths, work):
             shutil.rmtree(copy, ignore_errors=True)
             shutil.copytree(paths["stress"], copy)
             # --resave закрывается до первого кадра, но окно и Vulkan редактор создаёт — нужен Xvfb.
-            code, log = run(XVFB + [str(editor), "--no-validation", "--project", str(copy), "--resave", "--profile",
+            code, log = run(XVFB + [str(editor), "--lang", "ru", "--no-validation", "--project", str(copy), "--resave", "--profile",
                                     "--settings-dir", str(work / "editor-resave")])
             if code != 0:
                 print(f"редактор, --resave: код {code}\n{log[-2000:]}", file=sys.stderr)

@@ -6,9 +6,9 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/editor/battle_documents.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/ui/screens.hpp>
 
 #include <imgui.h>
@@ -253,7 +253,7 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
     std::optional<std::size_t> remove;
     constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
     if (count > 0 && ImGui::BeginTable("members", 5, kFlags)) {
-        ImGui::TableSetupColumn("№", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 1.6f);
+        ImGui::TableSetupColumn(tr("troop.colNumber"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 1.6f);
         ImGui::TableSetupColumn(tr("troop.enemy"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("x", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);
         ImGui::TableSetupColumn("y", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);

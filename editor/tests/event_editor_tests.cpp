@@ -200,7 +200,7 @@ TEST_CASE("строка по пути ошибки движка") {
     map["events"][0]["pages"][0]["commands"][2]["else"][0]["commands"][0]["cmd"] = "brake";
     const auto parsed = parse(map, nullptr);
     REQUIRE_FALSE(parsed.ok());
-    const std::string path = errorFieldPath(parsed.error);
+    const std::string path = parsed.field;
     CHECK(path == "events[0].pages[0].commands[2].else[0].commands[0].cmd");
     const std::vector<CommandRow> rows = commandRows(map, kList);
     const int row = rowForEnginePath(rows, path);

@@ -19,11 +19,17 @@
 //   --android-template PATH шаблон APK (по умолчанию — editor/players/android/player-template.apk)
 //   --licenses DIR          лицензии библиотек движка (по умолчанию — editor/licenses/)
 //   --android-tools         показать найденные JDK и Android SDK Build-Tools и закрыться
+//   --lang ru|en            язык сообщений и отчёта (по умолчанию — язык системы: русский или английский);
+//                           окно сборки редактора передаёт язык редактора, CI — --lang ru
 //
 // Код выхода: 0 — собрано, 1 — ошибка (причина — в выводе), 2 — неверные параметры.
 
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/build/pipeline.hpp>
+#include <rccfrg/core/message.hpp>
+#include <rccfrg/editor/terms.hpp>
+
+#include <SDL3/SDL_filesystem.h>
 
 #include <cstdio>
 #include <string>
@@ -46,8 +52,10 @@ void print(const std::string& line) {
 }
 
 int usage(const std::string& problem) {
-    std::fprintf(stderr, "%s\nПример: rccfrg-build --project samples/demo --platform linux --platform android\n",
-                 problem.c_str());
+    std::fprintf(
+        stderr, "%s\n%s\n", problem.c_str(),
+        core::msg("buildCli.example", "Пример: rccfrg-build --project samples/demo --platform linux --platform android")
+            .c_str());
     return 2;
 }
 
@@ -70,10 +78,26 @@ int main(int argc, char** argv) {
     build::BuildOptions options;
     options.resources = build::defaultBuildResources();
     bool showTools = false;
+    // Язык — до разбора параметров: сообщения о неверных параметрах уже на нём.
+    std::string language;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string_view(argv[i]) == "--lang") {
+            language = argv[i + 1];
+        }
+    }
+    const bool knownLanguage = language.empty() || editor::knownLanguage(language);
+    const char* basePath = SDL_GetBasePath();
+    (void)editor::loadLanguage(std::string(basePath != nullptr ? basePath : "") + "editor/lang/",
+                               language.empty() || !knownLanguage ? editor::systemLanguage() : language);
+    if (!knownLanguage) {
+        return usage(core::msg("buildCli.unknownLanguage", "Неизвестный язык «{0}»: ru или en", language));
+    }
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         const bool hasValue = i + 1 < argc;
-        if (arg == "--project" && hasValue) {
+        if (arg == "--lang" && hasValue) {
+            ++i; // уже разобран
+        } else if (arg == "--project" && hasValue) {
             options.projectFile = projectFile(argv[++i]);
         } else if (arg == "--platform" && hasValue) {
             const std::string_view key = argv[++i];
@@ -82,14 +106,15 @@ int main(int argc, char** argv) {
             } else if (const std::optional<build::Platform> platform = build::platformByKey(key)) {
                 options.platforms.push_back(*platform);
             } else {
-                return usage("Неизвестная платформа «" + std::string(key) + "»: windows, linux, android или all");
+                return usage(core::msg("buildCli.unknownPlatform",
+                                       "Неизвестная платформа «{0}»: windows, linux, android или all", key));
             }
         } else if (arg == "--out" && hasValue) {
             options.outDir = argv[++i];
         } else if (arg == "--files" && hasValue) {
             const std::string_view files = argv[++i];
             if (files != "used" && files != "all") {
-                return usage("--files: used (только нужные) или all (весь проект)");
+                return usage(core::msg("buildCli.files", "--files: used (только нужные) или all (весь проект)"));
             }
             options.allFiles = files == "all";
         } else if (arg == "--android-x86_64") {
@@ -113,23 +138,23 @@ int main(int argc, char** argv) {
         } else if (arg == "--android-tools") {
             showTools = true;
         } else {
-            return usage("Неизвестный параметр «" + std::string(arg) + "»");
+            return usage(core::msg("buildCli.unknownParam", "Неизвестный параметр «{0}»", arg));
         }
     }
     if (showTools) {
         const build::AndroidTools tools = build::findAndroidTools(options.jdk, options.sdk);
-        print("JDK: " + (tools.java.empty() ? std::string("нет")
-                                            : tools.java + " (Java " + std::to_string(tools.javaVersion) + ")"));
-        print("keytool: " + (tools.keytool.empty() ? std::string("нет") : tools.keytool));
+        const std::string none = core::msg("buildCli.none", "нет");
+        print("JDK: " + (tools.java.empty() ? none : tools.java + " (Java " + std::to_string(tools.javaVersion) + ")"));
+        print("keytool: " + (tools.keytool.empty() ? none : tools.keytool));
         print("Android SDK Build-Tools: " +
-              (tools.apksignerJar.empty() ? std::string("нет") : tools.buildTools + " (" + tools.sdk + ")"));
+              (tools.apksignerJar.empty() ? none : tools.buildTools + " (" + tools.sdk + ")"));
         for (const std::string& note : tools.notes) {
             print("  — " + note);
         }
         return tools.ready() ? 0 : 1;
     }
     if (options.projectFile.empty()) {
-        return usage("Не указан проект (--project)");
+        return usage(core::msg("buildCli.noProject", "Не указан проект (--project)"));
     }
     if (options.platforms.empty()) {
         options.platforms.push_back(build::hostPlatform());

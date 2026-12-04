@@ -1,5 +1,7 @@
 #include <rccfrg/build/arsc.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include "string_pool.hpp"
 
 #include <string_view>
@@ -56,7 +58,7 @@ std::string iconKind(std::string_view key) {
 std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const std::uint8_t> arsc, std::string& error) {
     const std::span<const std::uint8_t> b = arsc;
     if (b.size() < 12 || u16(b, 0) != kTableChunk || u32(b, 4) > b.size()) {
-        error = "это не таблица ресурсов Android (resources.arsc)";
+        error = core::msg("arsc.notArsc", "это не таблица ресурсов Android (resources.arsc)");
         return std::nullopt;
     }
     std::optional<detail::StringPool> values;
@@ -67,7 +69,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
         const std::uint16_t type = u16(b, at);
         const std::size_t size = u32(b, at + 4);
         if (size < 8 || at + size > end) {
-            error = "таблица ресурсов повреждена (размер блока)";
+            error = core::msg("arsc.badChunkSize", "таблица ресурсов повреждена (размер блока)");
             return std::nullopt;
         }
         if (type == detail::kStringPoolChunk && !values) {
@@ -79,7 +81,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
             // Заголовок пакета — внутри блока: в нём смещения пулов типов и ключей (поля на 268 и 276).
             const std::size_t header = u16(b, at + 2);
             if (header < 284 || header > size || !values) {
-                error = "таблица ресурсов повреждена (пакет)";
+                error = core::msg("arsc.badPackage", "таблица ресурсов повреждена (пакет)");
                 return std::nullopt;
             }
             const std::optional<detail::StringPool> types =
@@ -94,7 +96,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                 const std::uint16_t chunkType = u16(b, chunk);
                 const std::size_t chunkSize = u32(b, chunk + 4);
                 if (chunkSize < 8 || chunk + chunkSize > at + size) {
-                    error = "таблица ресурсов повреждена (блок пакета)";
+                    error = core::msg("arsc.badPackageChunk", "таблица ресурсов повреждена (блок пакета)");
                     return std::nullopt;
                 }
                 if (chunkType == kTypeChunk) {
@@ -102,7 +104,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                     // (сразу за заголовком) и начало записей — внутри блока, иначе цикл ниже читал за его концом.
                     const std::size_t headerSize = u16(b, chunk + 2);
                     if (headerSize < kTypeHeaderMin || headerSize > chunkSize) {
-                        error = "таблица ресурсов повреждена (блок типа)";
+                        error = core::msg("arsc.badTypeChunk", "таблица ресурсов повреждена (блок типа)");
                         return std::nullopt;
                     }
                     const std::uint8_t id = b[chunk + 8];
@@ -111,7 +113,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                     const std::size_t entriesStart = u32(b, chunk + 16);
                     const std::uint64_t offsetSize = (flags & kFlagSparse) == 0 && (flags & kFlagOffset16) != 0 ? 2 : 4;
                     if (entriesStart > chunkSize || headerSize + offsetSize * count > chunkSize) {
-                        error = "таблица ресурсов повреждена (блок типа)";
+                        error = core::msg("arsc.badTypeChunk", "таблица ресурсов повреждена (блок типа)");
                         return std::nullopt;
                     }
                     const std::size_t entries = chunk + entriesStart;
@@ -142,7 +144,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                             }
                             const std::size_t entry = entries + offset;
                             if (entry + 8 > chunk + chunkSize) {
-                                error = "таблица ресурсов повреждена (запись)";
+                                error = core::msg("arsc.badEntry", "таблица ресурсов повреждена (запись)");
                                 return std::nullopt;
                             }
                             const std::uint16_t entryFlags = u16(b, entry + 2);
@@ -156,7 +158,7 @@ std::optional<std::vector<LauncherIconFile>> launcherIconFiles(std::span<const s
                             } else if ((entryFlags & kEntryComplex) == 0) {
                                 const std::size_t value = entry + u16(b, entry);
                                 if (value + 8 > chunk + chunkSize) {
-                                    error = "таблица ресурсов повреждена (значение)";
+                                    error = core::msg("arsc.badValue", "таблица ресурсов повреждена (значение)");
                                     return std::nullopt;
                                 }
                                 key = u32(b, entry + 4);

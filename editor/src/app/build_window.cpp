@@ -3,13 +3,13 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/build/pipeline.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/data/project.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui_stdlib.h>
 
@@ -87,7 +87,9 @@ void EditorApp::startBuild() {
         return;
     }
     const EditorSettings::BuildPrefs& prefs = buildPrefs();
-    std::vector<std::string> args = {BuildRunner::toolPath(), "--project", m_project->projectFile()};
+    // Язык сборки — язык редактора: ход сборки и отчёт на нём (решение 6 плана M7).
+    std::vector<std::string> args = {BuildRunner::toolPath(), "--lang", currentLanguage(), "--project",
+                                     m_project->projectFile()};
     m_build.outDir = prefs.outDir.empty() ? m_project->paths().resolve("build") : prefs.outDir;
     args.insert(args.end(), {"--out", m_build.outDir});
     for (const std::string& platform : prefs.platforms) {
@@ -397,9 +399,10 @@ void EditorApp::drawBuildWindow() {
         ImGui::BeginChild("##buildLog", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
         ImGui::PushTextWrapPos(0.0f);
         for (const std::string& line : m_buildRunner.lines()) {
-            if (line.starts_with("Ошибка") || line.starts_with("ERROR")) {
+            const BuildLineKind kind = buildLineKind(line);
+            if (kind == BuildLineKind::Error) {
                 ImGui::TextColored(kErrorColor, "%s", line.c_str());
-            } else if (line.starts_with("Предупреждение")) {
+            } else if (kind == BuildLineKind::Warning) {
                 ImGui::TextColored(kWarningColor, "%s", line.c_str());
             } else if (line.starts_with("[")) {
                 ImGui::TextUnformatted(line.c_str());

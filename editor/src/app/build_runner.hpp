@@ -5,6 +5,7 @@
 // и в «Консоль». Пароль ключа подписи передаётся переменной окружения, а не в командной строке.
 
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,11 @@ struct SDL_Process;
 namespace rccfrg::editor {
 
 class Console;
+
+// Вид строки вывода сборки — по её началу: «Ошибка: »/«Предупреждение: » на языке сборки (редактор
+// передаёт ей свой язык), по-русски или "ERROR"/"WARNING" лога движка.
+enum class BuildLineKind { Info, Warning, Error };
+[[nodiscard]] BuildLineKind buildLineKind(std::string_view line);
 
 class BuildRunner {
 public:

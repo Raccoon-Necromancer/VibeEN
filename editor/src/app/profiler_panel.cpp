@@ -4,7 +4,8 @@
 // плагинов с «Открыть» (событие — в панели «Событие», плагин — в «Плагинах»); «Пауза», «Сбросить».
 
 #include "editor_app.hpp"
-#include "terms.hpp"
+
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -86,7 +87,7 @@ void EditorApp::drawProfilerPanel() {
     }
     top = std::ceil(top / 10.0) * 10.0;
     const float height = ImGui::GetFontSize() * 6.0f;
-    const float labels = ImGui::CalcTextSize("200 мс").x + 6.0f;
+    const float labels = ImGui::CalcTextSize(trf("profiler.msValue", "200").c_str()).x + 6.0f;
     const float width = std::max(ImGui::GetFontSize() * 10.0f, ImGui::GetContentRegionAvail().x - labels);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 graph(origin.x + labels, origin.y);
@@ -98,7 +99,7 @@ void EditorApp::drawProfilerPanel() {
     for (const double line : {1000.0 / 60.0, 1000.0 / 30.0}) {
         if (line <= top) {
             draw.AddLine(ImVec2(graph.x, yOf(line)), ImVec2(graph.x + width, yOf(line)), IM_COL32(255, 255, 255, 70));
-            const std::string label = ms(line).substr(0, ms(line).find('.') + 2) + " мс";
+            const std::string label = trf("profiler.msValue", ms(line).substr(0, ms(line).find('.') + 2));
             draw.AddText(ImVec2(origin.x, yOf(line) - ImGui::GetFontSize() / 2.0f),
                          ImGui::GetColorU32(ImGuiCol_TextDisabled), label.c_str());
         }

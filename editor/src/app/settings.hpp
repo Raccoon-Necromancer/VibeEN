@@ -14,7 +14,7 @@ struct EditorSettings {
     static constexpr int kLayoutVersion = 5;
     static constexpr std::size_t kMaxRecent = 10;
 
-    std::string language = "ru";
+    std::string language; // "ru", "en" («Вид → Язык»); пусто — ещё не выбран: при первом запуске — язык системы
     std::vector<std::string> recentProjects; // свежие — первыми
     int layoutVersion = 0;
     std::string pluginAuthor; // автор нового плагина — последний введённый («Новый плагин…», M6c)

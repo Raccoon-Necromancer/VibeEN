@@ -212,16 +212,4 @@ std::optional<JsonPointer> pointerFromEnginePath(std::string_view path) {
     return pointer;
 }
 
-std::string errorFieldPath(std::string_view message) {
-    constexpr std::string_view kOpen = "поле «";
-    constexpr std::string_view kClose = "»";
-    const std::size_t start = message.find(kOpen);
-    if (start == std::string_view::npos) {
-        return {};
-    }
-    const std::size_t from = start + kOpen.size();
-    const std::size_t end = message.find(kClose, from);
-    return end == std::string_view::npos ? std::string() : std::string(message.substr(from, end - from));
-}
-
 } // namespace rccfrg::editor

@@ -46,7 +46,7 @@ TEST_CASE("навыки, состояния, враги — формы по оп
         }
         JsonDocument document = newSectionDocument(section);
         appendRecord(document, section, newRecord(section, 1, recordDefaults(demoDatabase(), "Новая запись")));
-        const std::string error = checkSection(section, document, sectionPath(section), &demoDatabase());
+        const std::string error = checkSection(section, document, sectionPath(section), &demoDatabase()).message;
         CHECK_MESSAGE(error.empty(), error);
     }
     CHECK(hasField(DbSection::Skills, "damage", DbFieldKind::Damage));

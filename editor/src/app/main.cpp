@@ -20,6 +20,8 @@
 //   --frames N          закрыться после N кадров (автоматические проверки)
 //   --screenshot PATH   снимок окна последнего кадра в PNG (вместе с --frames)
 //   --settings-dir PATH папка настроек и раскладки панелей (по умолчанию — папка данных пользователя)
+//   --lang ru|en        язык редактора на этот запуск (по умолчанию — выбранный в «Вид → Язык», при первом
+//                       запуске — язык системы); проверки CI — с --lang ru
 //   --migrate           перевести проект в новый формат (снаряжение до M5d — по видам; вид слота —
 //                       по ID и имени), сохранить, проверить и закрыться (окно не создаётся)
 //   --resave            открыть проект, записать все файлы JSON в стабильном виде и закрыться
@@ -35,6 +37,7 @@
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/project.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/render/renderer.hpp>
 
 #include <SDL3/SDL.h>
@@ -104,6 +107,12 @@ int main(int argc, char** argv) {
             options.screenshot = argv[++i];
         } else if (arg == "--settings-dir" && hasValue) {
             options.settingsDir = argv[++i];
+        } else if (arg == "--lang" && hasValue) {
+            options.language = argv[++i];
+            if (!editor::knownLanguage(options.language)) {
+                RCCFRG_LOG_WARN("editor", "Неизвестный язык «%s» (есть ru, en)", options.language.c_str());
+                options.language.clear();
+            }
         } else if (arg == "--resave") {
             options.resave = true;
         } else if (arg == "--validation") {
@@ -119,6 +128,12 @@ int main(int argc, char** argv) {
     }
 
     core::setTimingLog(options.profile);
+    // Язык — сразу: на нём и вывод командной строки, и ошибки запуска окна (окно загружает его снова).
+    {
+        const char* base = SDL_GetBasePath();
+        (void)editor::loadLanguage(std::string(base != nullptr ? base : "") + "editor/lang/",
+                                   editor::editorLanguage(options));
+    }
     // Проверка и перевод проекта из командной строки (CI): без окна и графики.
     if (options.check || options.migrate) {
         std::string project = options.project;
@@ -133,18 +148,19 @@ int main(int argc, char** argv) {
         editor::EditorProject& editorProject = **opened.value;
         if (options.migrate) {
             if (!editor::hasLegacyEquipment(editorProject)) {
-                std::printf("Перевод не нужен: снаряжение уже по видам\n");
+                std::printf("%s\n", editor::tr("cli.migrateNotNeeded"));
             } else {
                 const std::vector<editor::LegacySlot> slots = editor::legacySlots(editorProject);
                 for (const editor::LegacySlot& slot : slots) {
-                    std::printf("Слот %s (вещей %d) — %s\n", slot.id.c_str(), slot.items,
-                                std::string(data::itemKindKey(slot.kind)).c_str());
+                    std::printf(
+                        "%s\n",
+                        editor::trf("cli.migrateSlot", slot.id, slot.items, data::itemKindKey(slot.kind)).c_str());
                 }
                 editor::History history;
-                editor::Transaction edit(editorProject, "Перевод снаряжения по видам", {});
+                editor::Transaction edit(editorProject, editor::tr("history.migrateEquipment"), {});
                 const editor::EquipmentSplit split = editor::splitLegacyEquipment(editorProject, edit, slots);
                 if (!split.error.empty()) {
-                    std::fprintf(stderr, "Снаряжение не переведено: %s\n", split.error.c_str());
+                    std::fprintf(stderr, "%s\n", editor::trf("cli.migrateFailed", split.error).c_str());
                     return 1;
                 }
                 edit.commit(history);
@@ -153,13 +169,11 @@ int main(int argc, char** argv) {
                     std::fprintf(stderr, "%s\n", error.c_str());
                     return 1;
                 }
-                std::printf(
-                    "Снаряжение переведено: оружие %d, экипировка %d, аксессуары %d; ссылок %d, вставок {equip:N} %d; "
-                    "файлов %zu\n",
-                    split.weapons, split.armors, split.accessories, split.references, split.markup, split.files.size());
+                std::printf("%s\n", editor::trf("cli.migrateDone", split.weapons, split.armors, split.accessories,
+                                                split.references, split.markup, split.files.size())
+                                        .c_str());
                 for (const std::string& plugin : split.plugins) {
-                    std::printf("%s: плагин вызывает equipment() — теперь weapons(), armors(), accessories()\n",
-                                plugin.c_str());
+                    std::printf("%s\n", editor::trf("cli.migratePlugin", plugin).c_str());
                 }
             }
         }
@@ -167,19 +181,18 @@ int main(int argc, char** argv) {
         for (const auto& issue : issues) {
             std::printf("%s\n", issue.message.c_str());
         }
-        std::printf("Проверка проекта: ошибок %zu\n", issues.size());
+        std::printf("%s\n", editor::trf("cli.checkDone", issues.size()).c_str());
         return issues.empty() ? 0 : 1;
     }
 
     core::Platform platform("Raccoon RPG Forge Editor", core::kEditorAppId);
     if (!platform.ok()) {
-        core::showFatalError("Raccoon RPG Forge",
-                             std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
+        core::showFatalError("Raccoon RPG Forge", editor::trf("cli.platformFailed", SDL_GetError()));
         return 1;
     }
     auto window = core::Window::create({.title = "Raccoon RPG Forge", .width = width, .height = height});
     if (!window) {
-        core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
+        core::showFatalError("Raccoon RPG Forge", editor::trf("cli.windowFailed", SDL_GetError()));
         return 1;
     }
     SDL_SetWindowResizable(window->handle(), true);
@@ -195,7 +208,7 @@ int main(int argc, char** argv) {
     std::string error;
     auto renderer = render::Renderer::create(window->handle(), config, error);
     if (!renderer) {
-        core::showFatalError("Raccoon RPG Forge", "Не удалось запустить графику Vulkan.\n\n" + error);
+        core::showFatalError("Raccoon RPG Forge", editor::trf("cli.vulkanFailed", error));
         return 1;
     }
     int result = 0;

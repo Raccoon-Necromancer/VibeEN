@@ -1,5 +1,7 @@
 #include <rccfrg/editor/formula_check.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/ai/battle_ai.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/gameplay/formula.hpp>
@@ -76,7 +78,7 @@ std::optional<T> parseOne(const JsonDocument& record, std::string_view format, s
     const std::string text = data::writeJson(document, data::JsonStyle::Compact);
     auto result = parse(std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
     if (!result.ok() || result.value->empty()) {
-        error = result.ok() ? std::string("нет записи") : result.error;
+        error = result.ok() ? std::string(core::msg("editor.noRecord", "нет записи")) : result.error;
         return std::nullopt;
     }
     error.clear();
@@ -158,7 +160,7 @@ DamageEstimate estimateDamage(script::ExpressionEngine& engine, const data::Data
     const std::optional<double> value = engine.evaluateChecked(damage.formula, scope, estimate.error);
     if (!value) {
         if (estimate.error.message.empty()) {
-            estimate.error.message = "формула не вычисляется";
+            estimate.error.message = core::msg("editor.formulaNotComputed", "формула не вычисляется");
         }
         return estimate;
     }

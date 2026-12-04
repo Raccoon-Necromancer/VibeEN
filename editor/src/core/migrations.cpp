@@ -1,5 +1,7 @@
 #include <rccfrg/editor/migrations.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
@@ -226,7 +228,9 @@ EquipmentSplit splitLegacyEquipment(EditorProject& project, Transaction& edit, s
     for (const data::ItemKind kind : data::kEquipmentKinds) {
         const std::string path = sectionPath(itemKindSection(kind));
         if (!records[static_cast<std::size_t>(kind)].empty() && project.broken(path)) {
-            result.error = path + " не разбирается — исправьте его (панель «Проверка» → файл), затем переводите";
+            result.error =
+                core::msg("migrations.unparsed",
+                          "{0} не разбирается — исправьте его (панель «Проверка» → файл), затем переводите", path);
             return result;
         }
     }

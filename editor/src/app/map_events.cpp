@@ -2,9 +2,9 @@
 // буфер обмена (решение 8 плана M5b), перенос и удаление. Каждое действие — один шаг истории.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 

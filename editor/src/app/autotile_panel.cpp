@@ -5,11 +5,11 @@
 // карте одним шагом истории.
 
 #include "editor_app.hpp"
-#include "terms.hpp"
 #include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/editor/map_documents.hpp>
+#include <rccfrg/editor/terms.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
 #include <imgui.h>

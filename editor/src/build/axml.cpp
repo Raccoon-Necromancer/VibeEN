@@ -1,5 +1,7 @@
 #include <rccfrg/build/axml.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include "string_pool.hpp"
 
 #include <cstdio>
@@ -48,7 +50,7 @@ struct Parsed {
 
 std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error) {
     if (b.size() < 8 || u16(b, 0) != kXmlChunk || u32(b, 4) != b.size()) {
-        error = "это не двоичный манифест Android (AXML)";
+        error = core::msg("axml.notAxml", "это не двоичный манифест Android (AXML)");
         return std::nullopt;
     }
     Parsed parsed;
@@ -58,7 +60,7 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
         const std::uint16_t type = u16(b, at);
         const std::uint32_t size = u32(b, at + 4);
         if (size < 8 || at + size > b.size()) {
-            error = "манифест повреждён (размер блока)";
+            error = core::msg("axml.badChunkSize", "манифест повреждён (размер блока)");
             return std::nullopt;
         }
         if (type == detail::kStringPoolChunk && !havePool) {
@@ -70,7 +72,7 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
             havePool = true;
         } else if (type == kStartElement) {
             if (!havePool) {
-                error = "манифест повреждён (элемент до пула строк)";
+                error = core::msg("axml.elementBeforePool", "манифест повреждён (элемент до пула строк)");
                 return std::nullopt;
             }
             // Поля элемента (ResXMLTree_attrExt, 20 байт) — сразу за заголовком, размер которого — из файла:
@@ -80,7 +82,7 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
             const std::size_t headerSize = u16(b, at + 2);
             const std::size_t ext = at + headerSize;
             if (headerSize < kNodeHeaderSize || ext + kElementExtSize > at + size) {
-                error = "манифест повреждён (элемент)";
+                error = core::msg("axml.badElement", "манифест повреждён (элемент)");
                 return std::nullopt;
             }
             const auto string = [&](std::uint32_t index) -> std::string {
@@ -95,7 +97,7 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
                 Attribute attribute;
                 attribute.offset = ext + start + static_cast<std::size_t>(i) * attrSize;
                 if (attribute.offset + 20 > at + size) {
-                    error = "манифест повреждён (атрибут)";
+                    error = core::msg("axml.badAttribute", "манифест повреждён (атрибут)");
                     return std::nullopt;
                 }
                 const std::uint32_t ns = u32(b, attribute.offset);
@@ -108,7 +110,7 @@ std::optional<Parsed> parse(std::span<const std::uint8_t> b, std::string& error)
         at += size;
     }
     if (!havePool) {
-        error = "в манифесте нет пула строк";
+        error = core::msg("axml.noPool", "в манифесте нет пула строк");
         return std::nullopt;
     }
     return parsed;
@@ -191,7 +193,7 @@ std::optional<std::vector<std::uint8_t>> patchManifest(std::span<const std::uint
             if (!patch.package.empty()) {
                 const Attribute* a = findAttribute(element, "", "package");
                 if (a == nullptr) {
-                    error = "в манифесте нет атрибута package";
+                    error = core::msg("axml.noPackage", "в манифесте нет атрибута package");
                     return std::nullopt;
                 }
                 setString(*a, addString(patch.package));
@@ -199,7 +201,7 @@ std::optional<std::vector<std::uint8_t>> patchManifest(std::span<const std::uint
             if (!patch.versionName.empty()) {
                 const Attribute* a = findAttribute(element, kAndroidNs, "versionName");
                 if (a == nullptr) {
-                    error = "в манифесте нет android:versionName";
+                    error = core::msg("axml.noVersionName", "в манифесте нет android:versionName");
                     return std::nullopt;
                 }
                 setString(*a, addString(patch.versionName));
@@ -207,7 +209,7 @@ std::optional<std::vector<std::uint8_t>> patchManifest(std::span<const std::uint
             if (patch.versionCode > 0) {
                 const Attribute* a = findAttribute(element, kAndroidNs, "versionCode");
                 if (a == nullptr) {
-                    error = "в манифесте нет android:versionCode";
+                    error = core::msg("axml.noVersionCode", "в манифесте нет android:versionCode");
                     return std::nullopt;
                 }
                 set32(bytes, a->offset + 8, kNoIndex);
@@ -228,7 +230,7 @@ std::optional<std::vector<std::uint8_t>> patchManifest(std::span<const std::uint
         }
     }
     if (!manifestFound) {
-        error = "в манифесте нет элемента <manifest>";
+        error = core::msg("axml.noManifest", "в манифесте нет элемента <manifest>");
         return std::nullopt;
     }
     // Новый пул вместо прежнего; размер всего файла — в заголовке.
