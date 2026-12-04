@@ -547,11 +547,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # В доме Соседа: тап по сундуку — герой подходит и открывает его (деревянный меч), тап по
-          # Хозяйке — истории («Хватит»), она отпускает Енотёнка в партию. Снимок — с панелью отладки.
+          # В доме Соседа: к сундуку — открыть (деревянный меч), к Хозяйке — истории («Хватит»), она
+          # отпускает Енотёнка в партию. Снимок — с панелью отладки.
           PRESS="down@10,down@24,down@38"
           for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
-          PRESS="$PRESS,up@210,ok@570,tap:1104:410@600,ok@900,tap:888:720@1000"
+          PRESS="$PRESS,up@210,ok@570,right@600,up@614,up@628,up@642,up@656,right@670,up@684,ok@700,ok@900"
+          PRESS="$PRESS,left@1000,left@1014,left@1028,down@1042,down@1056,down@1070,down@1084,left@1098,ok@1112"
           PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --show-debug \
@@ -630,7 +631,8 @@ jobs:
           # Снимок — экран снаряжения с надетым мечом.
           PRESS="down@10,down@24,down@38"
           for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
-          PRESS="$PRESS,up@210,ok@570,tap:1104:410@600,ok@900,tap:888:720@1000"
+          PRESS="$PRESS,up@210,ok@570,right@600,up@614,up@628,up@642,up@656,right@670,up@684,ok@700,ok@900"
+          PRESS="$PRESS,left@1000,left@1014,left@1028,down@1042,down@1056,down@1070,down@1084,left@1098,ok@1112"
           PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
           PRESS="$PRESS,menu@1850,down@1862,down@1870,ok@1880,ok@1890,ok@1900,down@1910,ok@1925"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
@@ -653,12 +655,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Подарок Огородницы (30 желудей), тап к лавке и тап по белке-лавочнице, «Купить» →
+          # Подарок Огородницы (30 желудей), путь к лавке, разговор с белкой-лавочницей, «Купить» →
           # Пирожок → количество 1 → купить. Снимок — магазин после покупки (желудей 0).
           PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
           for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
           PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
-          PRESS="$PRESS,tap:1260:828@1100,tap:960:900@1320,ok@1520,ok@1545,down@1555,ok@1565,ok@1580"
+          for k in $(seq 0 8); do PRESS="$PRESS,down@$((1100 + 14 * k))"; done
+          for k in $(seq 0 7); do PRESS="$PRESS,right@$((1226 + 14 * k))"; done
+          PRESS="$PRESS,ok@1340,ok@1520,ok@1545,down@1555,ok@1565,ok@1580"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
             --steps 1600 --screenshot shop-${{ matrix.preset }}.png 2>&1 | tee shop.log
@@ -681,15 +685,14 @@ jobs:
           set -o pipefail
           # Новая игра: вправо по строке 18 и вверх к слаймам у пруда — герой упирается в них, бой.
           # «Действие» каждые 25 шагов: ускоряет журнал, выбирает «Атаку» и первую цель. Первый
-          # запуск — снимок окна наград; второй — как на телефоне: тап по слайму (герой подходит
-          # и запускает событие с «касанием»), бой до конца — окно закрыто.
+          # запуск — снимок окна наград; второй — бой до конца, окно закрыто.
           WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
           PRESS="$WALK"
           for k in $(seq 0 30); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
             --steps 1600 --screenshot battle-${{ matrix.preset }}.png 2>&1 | tee battle.log
-          PRESS="tap:1320:180@20"
+          PRESS="$WALK"
           for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
@@ -758,10 +761,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Новая игра: тап к высокой траве у пруда (регион 1), шаги туда-обратно по траве — случайная
-          # встреча с жуком-вонючкой. Снимок — экран боя (иконки состояний, журнал).
-          PRESS="tap:1752:324@10"
-          for k in $(seq 0 20); do PRESS="$PRESS,right@$((200 + 28 * k)),left@$((214 + 28 * k))"; done
+          # Новая игра: путь к высокой траве у пруда (регион 1) в обход перекрёстка, шаги туда-обратно
+          # по траве — случайная встреча с жуком-вонючкой. Снимок — экран боя (иконки состояний, журнал).
+          PRESS="right@10,right@24,up@38,up@52,up@66"
+          for k in $(seq 0 8); do PRESS="$PRESS,right@$((80 + 14 * k))"; done
+          for k in $(seq 0 20); do PRESS="$PRESS,right@$((230 + 28 * k)),left@$((244 + 28 * k))"; done
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
             --steps 900 --screenshot encounter-${{ matrix.preset }}.png 2>&1 | tee encounter.log
@@ -778,6 +782,41 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula)\]" encounter.log; then
             echo "::error::Предупреждения в сценарии «Случайная встреча»"
+            exit 1
+          fi
+      - name: Экранный геймпад — разговор и меню касаниями (M8a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Сценарий «Меню — морковка из предметов» в «телефонном» окне 2400×1080 с --virtual-gamepad:
+          # каждое нажатие — касание tap:X:Y по кнопке экранного геймпада. Окно — экран высотой 66 мм
+          # (16,4 пикселя на мм): крестовина ⌀20 мм — с центром (229, 851), «действие» ⌀10 мм —
+          # (2081, 933), «≡» ⌀9 мм — (332, 92) в углу области интерфейса 1920×1080 посередине окна.
+          # Снимок — геймпад поверх меню.
+          KEYS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do KEYS="$KEYS,left@$((230 + 14 * k))"; done
+          KEYS="$KEYS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          KEYS="$KEYS,menu@1150,ok@1180,ok@1210,ok@1240,ok@1270"
+          PRESS=$(echo "$KEYS" | sed -e 's/up@/tap:229:760@/g' -e 's/down@/tap:229:940@/g' \
+            -e 's/left@/tap:140:851@/g' -e 's/right@/tap:318:851@/g' -e 's/ok@/tap:2081:933@/g' -e 's/menu@/tap:332:92@/g')
+          if echo "$PRESS" | grep -qE "(^|,)[a-z]+@"; then
+            echo "::error::В сценарии экранного геймпада осталось нажатие без касания"
+            exit 1
+          fi
+          xvfb-run -a -s "-screen 0 2400x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 2400x1080 --virtual-gamepad --new-game \
+            --save-dir saves-pad --press "$PRESS" --steps 1300 --screenshot pad-${{ matrix.preset }}.png 2>&1 | tee pad.log
+          if ! grep -q "\[party\] Использован предмет 1 (на 1)" pad.log; then
+            echo "::error::Морковка из меню не использована касаниями экранного геймпада"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" pad.log
+          if grep -q "\[vulkan\]" pad.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|input)\]" pad.log; then
+            echo "::error::Предупреждения в сценарии «Экранный геймпад»"
             exit 1
           fi
       - name: Сохранение и загрузка (автоматический ввод --press)
@@ -1051,6 +1090,8 @@ jobs:
             battle-end.log
             encounter-${{ matrix.preset }}.png
             encounter.log
+            pad-${{ matrix.preset }}.png
+            pad.log
             effect-${{ matrix.preset }}.png
             effect.log
             auto.log

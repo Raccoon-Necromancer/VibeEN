@@ -35,7 +35,8 @@ WALK_TO_GARDENER = "up@10,up@24,ok@160,up@170,up@184,up@198,up@212," + ",".join(
 DIALOG = WALK_TO_GARDENER + ",ok@580,down@660"
 GIFT = WALK_TO_GARDENER + ",ok@580,ok@700,ok@820,ok@940,ok@1060"
 MENU = GIFT + ",menu@1150,ok@1180,ok@1210,ok@1240,ok@1270"
-SHOP = GIFT + ",tap:1260:828@1100,tap:960:900@1320,ok@1520,ok@1545,down@1555,ok@1565,ok@1580"
+SHOP = (GIFT + "," + ",".join(f"down@{1100 + 14 * k}" for k in range(9)) + "," +
+        ",".join(f"right@{1226 + 14 * k}" for k in range(8)) + ",ok@1340,ok@1520,ok@1545,down@1555,ok@1565,ok@1580")
 BATTLE = "right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146," + ",".join(
     f"ok@{200 + 25 * k}" for k in range(31))
 SAVE_LOAD = ("up@10,up@24,ok@160,menu@200,down@206,down@214,down@222,down@230,down@238,ok@250,ok@270,"
