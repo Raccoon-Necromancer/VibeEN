@@ -46,7 +46,9 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-yaml
+          # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-yaml \
+            python3-pil
           # Библиотеки санитайзеров — той же версии, что clang по умолчанию.
           version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
           sudo apt-get install -y "libclang-rt-$version-dev"
@@ -143,7 +145,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth
+          # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-pil
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DRCCFRG_WARNINGS_AS_ERRORS=ON
       - name: Build
