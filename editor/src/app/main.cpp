@@ -5,12 +5,13 @@
 //   --project PATH      файл проекта *.rccfrg или папка с game.rccfrg (по умолчанию — последний проект)
 //   --new-project PATH  создать проект из шаблона в папке PATH и открыть его
 //   --map ID            открыть карту
-//   --event ID          открыть событие текущей карты в панели «Событие» (снимки проверок)
-//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets…) и запись ID
-//                       (у тайлсетов ID — строковый: tilesets:field)
-//   --plugins [ID]      открыть панель «Плагины» (и выбрать плагин ID)
-//   --asset PATH        открыть файл в панели «Ресурсы» (путь от корня проекта; …meta.json листа — с формой метаданных)
-//   --profile-log PATH  панель «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
+//   --event ID          открыть событие текущей карты в окне «Событие» (снимки проверок)
+//   --map-properties    открыть окно «Свойства карты» текущей карты (снимки проверок)
+//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets, common-events…) и
+//                       запись ID (у тайлсетов ID — строковый: tilesets:field)
+//   --plugins [ID]      открыть окно «Плагины» (и выбрать плагин ID)
+//   --asset PATH        открыть файл в окне «Ресурсы» (путь от корня проекта; …meta.json листа — с формой метаданных)
+//   --profile-log PATH  окно «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
 //   --profile           раз в секунду писать сводку времени кадра редактора ("##profile {…}", как у плеера), а
 //                       время долгих операций — открытия, проверки и сохранения проекта, разбора карты, отмены
 //                       ("##time {…}") — замеры M7b, tools/measure.py
@@ -85,6 +86,8 @@ int main(int argc, char** argv) {
             options.map = argv[++i];
         } else if (arg == "--event" && hasValue) {
             options.event = std::atoi(argv[++i]);
+        } else if (arg == "--map-properties") {
+            options.mapProperties = true;
         } else if (arg == "--database" && hasValue) {
             options.database = argv[++i];
         } else if (arg == "--plugins") {

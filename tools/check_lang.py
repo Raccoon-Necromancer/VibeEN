@@ -52,7 +52,7 @@ TEMPLATE_TEXT_FIELDS = {"title", "language", "name", "currency"}
 GAME_SPACES = ("battle.", "menu.", "options.", "save.", "shop.", "term.", "title.", "param.")
 CYRILLIC = re.compile('[А-Яа-яЁё]')
 
-# Термины, которым кириллица нужна и в английской таблице: образец шрифта в панели «Ресурсы».
+# Термины, которым кириллица нужна и в английской таблице: образец шрифта в окне «Ресурсы».
 ALLOW_CYRILLIC = set()
 
 ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\', "'": "'", '0': '\0'}

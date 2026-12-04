@@ -66,6 +66,7 @@ struct EditorOptions {
     std::string switchLanguage; // сменить язык на 10-м кадре, как «Вид → Язык» (--switch-lang, проверка CI)
     std::string screenshot; // снимок окна последнего кадра
     int event = 0; // открыть событие текущей карты в окне «Событие»
+    bool mapProperties = false; // открыть окно «Свойства карты» (снимки проверок, M10)
     std::string database; // открыть раздел БД "items" или запись "items:3" в окне «База данных»
     std::string asset; // открыть файл в окне «Ресурсы» (путь от корня проекта)
     std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста

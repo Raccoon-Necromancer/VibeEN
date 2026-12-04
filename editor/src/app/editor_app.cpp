@@ -249,6 +249,9 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         m_focusEvent = 3;
         m_selectPage = true;
     }
+    if (m_options.mapProperties && m_project) {
+        openMapProperties(); // проверки CI: окно «Свойства карты»
+    }
 }
 
 EditorApp::~EditorApp() {

@@ -188,7 +188,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Открыто событие 10 (Пчеловод): панель «Событие» со страницами и списком команд с выбором.
+          # Открыто событие 10 (Пчеловод): окно «Событие» со страницами и списком команд с выбором.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings \
             --size 1600x900 --frames 60 --event 10 --screenshot editor-${{ matrix.preset }}.png 2>&1 | tee editor.log
@@ -206,7 +206,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Панель «База данных», набор «Лесной наряд» (M5d): вещи набора из «Экипировки» и
+          # Окно «База данных», набор «Лесной наряд» (M5d): вещи набора из «Экипировки» и
           # «Аксессуаров», бонус к параметрам и особенность.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-db \
@@ -218,6 +218,24 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-db.log; then
             echo "::error::Предупреждения при запуске редактора с базой данных"
+            exit 1
+          fi
+      - name: Редактор — окна «Свойства карты» и «Общие события» базы данных (M10a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Главное окно M10: слева «Карты», посередине карта, справа «Тайлы» и «Слои», строка окон под меню,
+          # внизу — плавающий док «Консоль», «Проверка», «Профайлер». Поверх — «Свойства карты» выбранной карты.
+          # Второй снимок — окно «База данных», раздел «Общие события» с формой события «Часы».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m10 \
+            --size 1600x900 --frames 60 --map-properties --screenshot editor-properties-${{ matrix.preset }}.png 2>&1 | tee editor-m10.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m10 \
+            --size 1600x900 --frames 60 --database common-events:1 --screenshot editor-common-${{ matrix.preset }}.png 2>&1 | tee -a editor-m10.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m10.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-m10.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-m10.log; then
+            echo "::error::Ошибки в окнах «Свойства карты» или «Общие события»"
             exit 1
           fi
       - name: Редактор по-английски — смена языка без перезапуска, снимки (M7c, Xvfb + слой проверки)
@@ -420,7 +438,7 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
             --size 1600x900 --frames 60 --database animations:12 --screenshot editor-animation-${{ matrix.preset }}.png 2>&1 | tee -a editor-battle.log
           test "$(grep -c "Снимок кадра сохранён" editor-battle.log)" -eq 2
-          # Навык «Атака» (урон с «Проверкой»), состояние «Яд», ворона (M6a) и боевые события вороны в панели
+          # Навык «Атака» (урон с «Проверкой»), состояние «Яд», ворона (M6a) и боевые события вороны в окне
           # «Событие» открываются без ошибок; ни одна форма не меняет запись при показе (иначе — предупреждение).
           for record in skills:1 states:2 enemies:2 troops:2 animations:2; do
             xvfb-run -a -s "-screen 0 1920x1080x24" \
@@ -431,18 +449,18 @@ jobs:
             echo "::error::Ошибки в формах боя редактора"
             exit 1
           fi
-      - name: Редактор — панель «Плагины» (M6c, Xvfb + слой проверки)
+      - name: Редактор — окно «Плагины» (M6c, Xvfb + слой проверки)
         shell: bash
         run: |
           set -o pipefail
           # «Награда за бой»: версия, автор, уровень API, разрешения battle и inventory, зависимость от
-          # «Болтовни», форма параметра «Золото за победу без потерь». Открытие панели ничего не правит.
+          # «Болтовни», форма параметра «Золото за победу без потерь». Открытие окна ничего не правит.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-plugins \
             --size 1600x900 --frames 60 --plugins battle-reward --screenshot editor-plugins-${{ matrix.preset }}.png 2>&1 | tee editor-plugins.log
           grep -q "Снимок кадра сохранён" editor-plugins.log
           if grep -q "\[vulkan\]" editor-plugins.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-plugins.log; then
-            echo "::error::Ошибки в панели «Плагины»"
+            echo "::error::Ошибки в окне «Плагины»"
             exit 1
           fi
       - name: Редактор — окно «Собрать игру…» (M6d, Xvfb + слой проверки)
@@ -898,7 +916,7 @@ jobs:
             echo "::error::Ошибки в сценарии профайлера"
             exit 1
           fi
-      - name: Редактор — панели «Ресурсы» (лист героя, метаданные) и «Профайлер» (лог плейтеста) (M6e)
+      - name: Редактор — окна «Ресурсы» (лист героя, метаданные) и «Профайлер» (лог плейтеста) (M6e)
         shell: bash
         run: |
           set -o pipefail
@@ -1085,6 +1103,9 @@ jobs:
             editor.log
             editor-db-${{ matrix.preset }}.png
             editor-db.log
+            editor-properties-${{ matrix.preset }}.png
+            editor-common-${{ matrix.preset }}.png
+            editor-m10.log
             editor-en-${{ matrix.preset }}.png
             editor-en.log
             editor-en-build-${{ matrix.preset }}.png
