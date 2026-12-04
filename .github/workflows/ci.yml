@@ -918,6 +918,48 @@ jobs:
               exit 1
             fi
           done
+      - name: Картинки 2048×2048 — тайлсет, лист персонажа, иконки, анимации, фон боя и враг (M9a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо с картинками 2048×2048 (tools/make_big_images_project.py) проходит проверку. Плеер: карта «big»
+          # на тайлсете 42×42 тайла (наборы, тайлы с краёв картинки) с персонажем в кадре 512×512; тестовый бой
+          # с автобоем — фон боя и враг 2048, анимации с листов 2048. Редактор: палитра, форма тайлсета с наборами,
+          # форма листа (крупный кадр), сетка листа анимации, иконки — без ошибок и предупреждений.
+          python3 tools/make_big_images_project.py big-images
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project big-images --check 2>&1 | tee big-check.log
+          grep -q "Проверка проекта: ошибок 0" big-check.log
+          rm -rf saves-big saves-big-battle && mkdir -p saves-big saves-big-battle
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 1 }' > saves-big-battle/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project big-images --validation --no-audio --size 1920x1080 \
+            --save-dir saves-big --start-map big --start-pos 12,12 --steps 60 \
+            --screenshot big-map-${{ matrix.preset }}.png 2>&1 | tee big-player.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project big-images --validation --no-audio --size 1920x1080 \
+            --save-dir saves-big-battle --test-battle 1 --test-party 1:5 --steps 270 \
+            --screenshot big-battle-${{ matrix.preset }}.png 2>&1 | tee -a big-player.log
+          for line in 'Старт с карты "big", клетка (12, 12)' "\[battle\] Автобой: Енот" "\[battle\] Слайм A получает"; do
+            if ! grep -q "$line" big-player.log; then
+              echo "::error::Нет строки «$line» в логе плеера с картинками 2048×2048"
+              exit 1
+            fi
+          done
+          test "$(grep -c "Снимок кадра сохранён" big-player.log)" -eq 2
+          for target in "map:--map big" "tileset:--database tilesets:big" "sheet:--asset assets/characters/big.meta.json" \
+                        "animation:--database animations:1" "icons:--database items:1"; do
+            name=${target%%:*}
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project big-images \
+              --settings-dir editor-settings-big-$name --size 1600x900 --frames 60 ${target#*:} \
+              --screenshot editor-big-$name-${{ matrix.preset }}.png 2>&1 | tee -a big-editor.log
+          done
+          test "$(grep -c "Снимок кадра сохранён" big-editor.log)" -eq 5
+          if grep -q "\[vulkan\]" big-player.log big-editor.log ||
+             grep -E "^(WARNING|ERROR): \[(editor|ui|player|game|map|battle|render)\]" big-player.log big-editor.log; then
+            echo "::error::Ошибки или предупреждения с картинками 2048×2048"
+            exit 1
+          fi
       - name: Горячая перезагрузка — тайл карты, ошибка в данных, герой на месте (M6e)
         shell: bash
         run: |
@@ -1101,6 +1143,12 @@ jobs:
             editor-assets.log
             editor-profiler-${{ matrix.preset }}.png
             editor-profiler.log
+            big-check.log
+            big-map-${{ matrix.preset }}.png
+            big-battle-${{ matrix.preset }}.png
+            big-player.log
+            editor-big-*-${{ matrix.preset }}.png
+            big-editor.log
             reload-${{ matrix.preset }}.png
             reload.log
           if-no-files-found: ignore

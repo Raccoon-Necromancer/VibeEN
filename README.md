@@ -103,6 +103,7 @@ rccfrg-build --project samples/demo --platform windows --platform linux --platfo
 - `tools/make_demo_assets.py` — графика демо-проекта (тайлсет, персонажи, враги, иконки, портреты, скин окна); карты, события и базу данных демо правит редактор.
 - `tools/make_app_icons.py` — значки редактора и плеера из `appicons/` для окон, меню Linux и APK ([`appicons/README.md`](appicons/README.md)).
 - `tools/make_stress_project.py` — большой проект из копии демо для замеров: карта 256×256 в трёх слоях, 2000 событий, по 1000 записей в разделах базы данных, событие из 2000 команд.
+- `tools/make_big_images_project.py` — копия демо с картинками 2048×2048: тайлсет 42×42 тайла и карта на нём, лист персонажа с кадром 512×512, иконки, листы анимаций, фон боя и враг (шаг CI «Картинки 2048×2048»).
 - `tools/measure.py` — замеры плеера, редактора и правки большого проекта (Release, Xvfb): таблица Markdown, `--json` — записать замер, `--compare` — таблица «до / после»: `python3 tools/measure.py --build build/linux-release --compare before.json`.
 - `tools/sync_sdl_android.py` — Java-обвязка SDL в `android/` после обновления SDL.
 - `tools/make_test_exe.sh` — образец программы Windows `editor/tests/data/tiny.exe` для тестов правки ресурсов `.exe` (`clang`, `lld-link`, `llvm-rc`; файл лежит в репозитории).
