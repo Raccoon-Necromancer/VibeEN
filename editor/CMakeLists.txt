@@ -36,13 +36,15 @@ rccfrg_add_module(editor_core
         tests/event_editor_tests.cpp
         tests/formula_check_tests.cpp
         tests/measure_tests.cpp
-        tests/plugin_editor_tests.cpp)
+        tests/plugin_editor_tests.cpp
+        tests/terms_tests.cpp)
 
 if(TARGET rccfrg_editor_core_tests)
     target_compile_definitions(rccfrg_editor_core_tests PRIVATE
         RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
         RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template"
-        RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts")
+        RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts"
+        RCCFRG_LANG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/lang")
 endif()
 
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный

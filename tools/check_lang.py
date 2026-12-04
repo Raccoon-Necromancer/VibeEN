@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Проверка таблиц языка редактора (план M7, шаг M7c).
+
+Таблицы — editor/lang/<язык>.json: раздел "terms" (надписи редактора, tr("ключ")) и у нерусских —
+раздел "messages" (сообщения движка, проверки и сборки: core::msg("ключ", "русский текст", …) в коде).
+Проверяется:
+
+- у каждой таблицы — те же ключи "terms", что у русской, и в каждом тексте те же подстановки {0}…{9};
+- раздел "messages" — ровно ключи core::msg из кода (engine/, editor/, player/ без тестов), с теми же
+  подстановками, что у русского текста в коде; один ключ в коде — с одним текстом;
+- каждый ключ tr("…"), trf("…"), windowTitle("…") в коде редактора — есть в русской таблице;
+- тексты — не пустые, английские — без кириллицы (кроме ключей из ALLOW_CYRILLIC).
+
+    python3 tools/check_lang.py                 проверить (код выхода 1 — есть ошибки)
+    python3 tools/check_lang.py --messages      вывести сообщения из кода: JSON «ключ → русский текст»
+    python3 tools/check_lang.py --missing en    вывести термины и сообщения, которых нет в таблице en (JSON)
+"""
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+LANG_DIR = REPO / "editor" / "lang"
+CODE_DIRS = [REPO / "engine", REPO / "editor", REPO / "player"]
+
+# Строковый литерал C++ (без сырых строк: в сообщениях их нет).
+LITERAL = r'"(?:[^"\\\n]|\\.)*"'
+# core::msg( "ключ" , "текст" "текст"… — литералы текста могут идти в несколько строк.
+MSG_CALL = re.compile(r'core::msg\(\s*(' + LITERAL + r')\s*,\s*((?:' + LITERAL + r'\s*)+)')
+TERM_CALL = re.compile(r'\b(?:tr|trf|windowTitle)\(\s*(' + LITERAL + r')')
+# tr(условие ? "ключ" : "ключ").
+TERM_CHOICE = re.compile(r'\b(?:tr|trf)\(\s*[^;"()]*(?:\([^;"()]*\)[^;"()]*)*\?\s*(' + LITERAL + r')\s*:\s*(' + LITERAL + r')')
+PLACEHOLDER = re.compile(r'\{(\d)\}')
+CYRILLIC = re.compile('[А-Яа-яЁё]')
+
+# Термины, которым кириллица нужна и в английской таблице: образец шрифта в панели «Ресурсы».
+ALLOW_CYRILLIC = set()
+
+ESCAPES = {'n': '\n', 't': '\t', '"': '"', '\\': '\\', "'": "'", '0': '\0'}
+
+
+def unescape(literal):
+    body = literal[1:-1]
+    out = []
+    i = 0
+    while i < len(body):
+        c = body[i]
+        if c == '\\' and i + 1 < len(body):
+            out.append(ESCAPES.get(body[i + 1], body[i + 1]))
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return ''.join(out)
+
+
+def join_literals(text):
+    return ''.join(unescape(m) for m in re.findall(LITERAL, text))
+
+
+def source_files():
+    for root in CODE_DIRS:
+        for path in sorted(root.rglob('*')):
+            if path.suffix not in ('.cpp', '.hpp') or 'tests' in path.relative_to(REPO).parts:
+                continue
+            yield path
+
+
+def code_messages(errors):
+    """Ключ → русский текст сообщений core::msg из кода."""
+    messages = {}
+    places = {}
+    for path in source_files():
+        text = path.read_text(encoding='utf-8')
+        for match in MSG_CALL.finditer(text):
+            key = unescape(match.group(1))
+            ru = join_literals(match.group(2))
+            where = f"{path.relative_to(REPO)}:{text.count(chr(10), 0, match.start()) + 1}"
+            if key in messages and messages[key] != ru:
+                errors.append(f"{where}: сообщение «{key}» — с другим текстом, чем в {places[key]}")
+                continue
+            messages[key] = ru
+            places.setdefault(key, where)
+        if 'core::msg(' in text:
+            calls = text.count('core::msg(')
+            found = len(MSG_CALL.findall(text))
+            if calls != found:
+                errors.append(f"{path.relative_to(REPO)}: core::msg без литералов ключа и текста "
+                              f"({calls - found} из {calls})")
+    return messages
+
+
+def code_terms():
+    """Ключи терминов, которые код редактора берёт литералом: ключ → место."""
+    terms = {}
+    for path in source_files():
+        if 'editor' not in path.relative_to(REPO).parts[:1]:
+            continue
+        text = path.read_text(encoding='utf-8')
+        for match in list(TERM_CALL.finditer(text)) + list(TERM_CHOICE.finditer(text)):
+            for literal in match.groups():
+                terms.setdefault(unescape(literal),
+                                 f"{path.relative_to(REPO)}:{text.count(chr(10), 0, match.start()) + 1}")
+    return terms
+
+
+def placeholders(text):
+    return sorted(set(PLACEHOLDER.findall(text)))
+
+
+def load(name):
+    with open(LANG_DIR / f"{name}.json", encoding='utf-8') as file:
+        return json.load(file)
+
+
+def check():
+    errors = []
+    russian = load('ru')
+    ru_terms = russian['terms']
+    messages = code_messages(errors)
+    for key, place in sorted(code_terms().items()):
+        if key not in ru_terms:
+            errors.append(f"{place}: термина «{key}» нет в editor/lang/ru.json")
+    for key, text in ru_terms.items():
+        if not text.strip():
+            errors.append(f"ru.json: термин «{key}» пустой")
+    if 'messages' in russian:
+        errors.append("ru.json: раздела \"messages\" у русской таблицы нет — русский текст сообщений в коде")
+    for path in sorted(LANG_DIR.glob('*.json')):
+        name = path.stem
+        if name == 'ru':
+            continue
+        table = load(name)
+        if table.get('format') != russian.get('format') or table.get('language') != name:
+            errors.append(f"{name}.json: \"format\" — как у ru.json, \"language\" — \"{name}\"")
+        terms = table.get('terms', {})
+        for key in sorted(set(ru_terms) - set(terms)):
+            errors.append(f"{name}.json: нет термина «{key}»")
+        for key in sorted(set(terms) - set(ru_terms)):
+            errors.append(f"{name}.json: лишний термин «{key}» (его нет в ru.json)")
+        for key in sorted(set(terms) & set(ru_terms)):
+            if placeholders(terms[key]) != placeholders(ru_terms[key]):
+                errors.append(f"{name}.json: термин «{key}» — подстановки {placeholders(terms[key])}, "
+                              f"в ru.json {placeholders(ru_terms[key])}")
+        table_messages = table.get('messages', {})
+        for key in sorted(set(messages) - set(table_messages)):
+            errors.append(f"{name}.json: нет сообщения «{key}» ({messages[key]!r})")
+        for key in sorted(set(table_messages) - set(messages)):
+            errors.append(f"{name}.json: лишнее сообщение «{key}» (его нет в коде)")
+        for key in sorted(set(table_messages) & set(messages)):
+            if placeholders(table_messages[key]) != placeholders(messages[key]):
+                errors.append(f"{name}.json: сообщение «{key}» — подстановки {placeholders(table_messages[key])}, "
+                              f"в коде {placeholders(messages[key])}")
+        for section, values in (('terms', terms), ('messages', table_messages)):
+            for key, text in values.items():
+                if not isinstance(text, str) or not text.strip():
+                    errors.append(f"{name}.json: {section} «{key}» пустой")
+                elif name == 'en' and CYRILLIC.search(text) and key not in ALLOW_CYRILLIC:
+                    errors.append(f"{name}.json: {section} «{key}» — с кириллицей: {text!r}")
+    return errors, messages
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--messages', action='store_true', help='вывести сообщения из кода (JSON)')
+    parser.add_argument('--missing', metavar='LANG', help='вывести непереведённые термины и сообщения (JSON)')
+    args = parser.parse_args()
+    if args.messages:
+        errors = []
+        json.dump(code_messages(errors), sys.stdout, ensure_ascii=False, indent=2, sort_keys=True)
+        print()
+        return 0
+    if args.missing:
+        errors = []
+        messages = code_messages(errors)
+        russian = load('ru')['terms']
+        path = LANG_DIR / f"{args.missing}.json"
+        table = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        missing = {
+            'terms': {k: v for k, v in sorted(russian.items()) if k not in table.get('terms', {})},
+            'messages': {k: v for k, v in sorted(messages.items()) if k not in table.get('messages', {})},
+        }
+        json.dump(missing, sys.stdout, ensure_ascii=False, indent=2)
+        print()
+        return 0
+    errors, messages = check()
+    for error in errors:
+        print(error, file=sys.stderr)
+    tables = sorted(p.stem for p in LANG_DIR.glob('*.json'))
+    print(f"Таблицы языка {', '.join(tables)}: терминов {len(load('ru')['terms'])}, сообщений в коде "
+          f"{len(messages)}, ошибок {len(errors)}")
+    return 1 if errors else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

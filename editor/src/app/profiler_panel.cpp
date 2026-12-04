@@ -29,6 +29,13 @@ std::string ms(double value) {
     return text;
 }
 
+// Подпись фазы кадра — термин "profiler.phase.<ключ фазы>" (в плеере — русская подпись движка).
+std::string phaseLabel(std::size_t phase) {
+    const std::string key =
+        "profiler.phase." + std::string(core::profilePhaseKey(static_cast<core::ProfilePhase>(phase)));
+    return tr(key.c_str());
+}
+
 std::string megabytes(std::uint64_t bytes) {
     char text[32];
     std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / (1024.0 * 1024.0));
@@ -146,8 +153,7 @@ void EditorApp::drawProfilerPanel() {
                                    phaseColor(core::profilePhaseColor(static_cast<core::ProfilePhase>(phase)))),
                                "■");
             ImGui::SameLine();
-            ImGui::Text("%s %s", std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))).c_str(),
-                        ms(second.phaseMs[phase]).c_str());
+            ImGui::Text("%s %s", phaseLabel(phase).c_str(), ms(second.phaseMs[phase]).c_str());
         }
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(phaseColor(core::kProfileOtherColor)), "■");
         ImGui::SameLine();
@@ -161,8 +167,7 @@ void EditorApp::drawProfilerPanel() {
             other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(phase));
         if (phase > 0) {
             const std::string next =
-                other ? std::string(tr("profiler.other")) + " 00.00"
-                      : std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))) + " 00.00";
+                other ? std::string(tr("profiler.other")) + " 00.00" : phaseLabel(phase) + " 00.00";
             if (ImGui::GetItemRectMax().x + ImGui::CalcTextSize(next.c_str()).x + ImGui::GetFontSize() * 2.0f <
                 ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x) {
                 ImGui::SameLine();
@@ -170,9 +175,8 @@ void EditorApp::drawProfilerPanel() {
         }
         ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(phaseColor(rgb)), "■");
         ImGui::SameLine(0.0f, 3.0f);
-        const std::string label = other ? std::string(tr("profiler.other"))
-                                        : std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(phase))) +
-                                              " " + ms(last.phaseMs[phase]);
+        const std::string label =
+            other ? std::string(tr("profiler.other")) : phaseLabel(phase) + " " + ms(last.phaseMs[phase]);
         ImGui::TextUnformatted(other ? (label + " " + ms(last.otherMs)).c_str() : label.c_str());
     }
     ImGui::TextDisabled("%s", tr("profiler.msHint"));

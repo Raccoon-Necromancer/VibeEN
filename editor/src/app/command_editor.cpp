@@ -206,7 +206,7 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
             } else if (row.kind == CommandRow::Kind::Branch) {
                 text = ": " + std::string(tr(row.term.c_str()));
                 if (!row.label.empty()) {
-                    text += " «" + m_project->text(row.label) + "»";
+                    text += " " + trf("commands.quoted", m_project->text(row.label));
                 }
                 color = IM_COL32(170, 170, 190, 255);
             } else if (row.kind == CommandRow::Kind::End) {

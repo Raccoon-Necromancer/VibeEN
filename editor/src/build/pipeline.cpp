@@ -394,9 +394,9 @@ bool Builder::pack() {
         }
     }
     if (m_options.resources.engineLicenses.empty() || core::listFiles(m_options.resources.engineLicenses).empty()) {
-        m_warnings.push_back(
-            core::msg("build.noEngineLicenses", "нет лицензий библиотек движка (папка editor/licenses рядом с "
-                                                "rccfrg-build): их тексты нужно приложить к игре самому"));
+        m_warnings.push_back(core::msg("build.noEngineLicenses",
+                                       "нет лицензий библиотек движка (папка editor/licenses рядом с "
+                                       "rccfrg-build): их тексты нужно приложить к игре самому"));
     }
 
     if (!m_game.project.icon.empty()) {
@@ -1006,7 +1006,7 @@ std::string linuxInstallScript(const std::string& program, const std::string& ap
         std::size_t begin = 0;
         while (begin <= text.size()) {
             const std::size_t end = std::min(text.find('\n', begin), text.size());
-            result += "# " + text.substr(begin, end - begin) + "\n";
+            result += end == begin ? std::string("#\n") : "# " + text.substr(begin, end - begin) + "\n";
             begin = end + 1;
         }
         return result;
