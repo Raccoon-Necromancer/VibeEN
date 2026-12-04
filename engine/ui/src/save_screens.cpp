@@ -5,6 +5,7 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/input/input.hpp>
+#include <rccfrg/ui/virtual_gamepad.hpp>
 
 #include <SDL3/SDL_time.h>
 #include <SDL3/SDL_timer.h>
@@ -251,6 +252,261 @@ private:
     ListWindow m_slots;
 };
 
+// --- расположение экранного геймпада ------------------------------------------------------
+
+// Правка расположения экранного геймпада (решение 6 M8): геймпад поверх затемнённого экрана; элемент
+// (крестовина, каждая кнопка, «≡») перетаскивается пальцем, размер выбранного — «−» и «+» (×0,6…×1,6),
+// «Сбросить» — все места и размеры по умолчанию, «Готово», «действие» или «отмена» — закрыть. Касания
+// здесь приходят не через экранный геймпад, а напрямую (Input::editTouch); ←/→ — выбрать элемент,
+// ↑/↓ — его размер (клавиатура и геймпад).
+class PadLayoutPage final : public Page {
+public:
+    PadLayoutPage() = default;
+    PadLayoutPage(const PadLayoutPage&) = delete;
+    PadLayoutPage& operator=(const PadLayoutPage&) = delete;
+    ~PadLayoutPage() override {
+        // Экран могли закрыть целиком («меню»): правка кончается вместе со страницей.
+        if (m_input != nullptr) {
+            m_input->setVirtualPadEditing(false);
+        }
+    }
+
+    void update(ScreenScene& screen) override {
+        VirtualGamepad* pad = screen.ui().virtualGamepad;
+        GameFlow* flow = screen.env().flow;
+        if (pad == nullptr || flow == nullptr) {
+            screen.popPage();
+            return;
+        }
+        if (m_input == nullptr) {
+            // Касание или нажатие, которое открыло правку, ей не принадлежит.
+            m_input = &screen.ui().input;
+            m_input->setVirtualPadEditing(true);
+            return;
+        }
+        layout(screen);
+        const input::Input& in = *m_input;
+        data::VirtualGamepadSettings& settings = flow->settings().virtualGamepad;
+        if (in.isTriggered(input::Action::Ok) || in.isTriggered(input::Action::Cancel)) {
+            finish(screen);
+            return;
+        }
+        if (in.isRepeated(input::Action::Left) || in.isRepeated(input::Action::Right)) {
+            const int step = in.isRepeated(input::Action::Right) ? 1 : -1;
+            const int count = static_cast<int>(input::kPadElementCount);
+            m_selected = m_selected < 0 ? (step > 0 ? 0 : count - 1) : (m_selected + step + count) % count;
+            screen.playCursor();
+        } else if (in.isRepeated(input::Action::Up)) {
+            resize(screen, settings, +1);
+        } else if (in.isRepeated(input::Action::Down)) {
+            resize(screen, settings, -1);
+        }
+
+        const input::EditTouch& touch = in.editTouch();
+        if (touch.triggered) {
+            m_dragging = false;
+            switch (buttonAt(screen, touch.x, touch.y)) {
+            case Button::Minus:
+                resize(screen, settings, -1);
+                break;
+            case Button::Plus:
+                resize(screen, settings, +1);
+                break;
+            case Button::Reset:
+                settings.elements = {};
+                screen.playOk();
+                break;
+            case Button::Done:
+                finish(screen);
+                return;
+            case Button::None:
+                grab(screen, *pad, settings, touch.x, touch.y);
+                break;
+            }
+        } else if (m_dragging && touch.pressed) {
+            drag(*pad, settings, touch.x, touch.y);
+        }
+        if (!touch.pressed || touch.released) {
+            m_dragging = false;
+        }
+    }
+
+    void draw(const UiPainter& painter, ScreenScene& screen) override {
+        layout(screen);
+        VirtualGamepad* pad = screen.ui().virtualGamepad;
+        GameFlow* flow = screen.env().flow;
+        if (pad == nullptr || flow == nullptr) {
+            return;
+        }
+        render::Renderer& renderer = painter.renderer();
+        const render::PixelRect& output = renderer.viewport().output;
+        renderer.drawRect({0.0f, 0.0f, static_cast<float>(output.width), static_cast<float>(output.height)},
+                          {0.0f, 0.0f, 0.0f, 0.55f * painter.opacity()});
+        const data::VirtualGamepadSettings& settings = flow->settings().virtualGamepad;
+        const input::PadLayout layout = pad->layout(settings);
+        // Элементы видно и при большой прозрачности.
+        const float opacity = std::max(0.6f, virtualGamepadOpacity(settings.transparency, false)) * painter.opacity();
+        for (std::size_t i = 0; i < input::kPadElementCount; ++i) {
+            pad->drawElement(renderer, static_cast<input::PadElement>(i), layout[i], opacity,
+                             m_dragging && static_cast<int>(i) == m_selected, {}, static_cast<int>(i) == m_selected);
+        }
+
+        screen.drawBacking(painter, m_panel);
+        painter.frame(painter.toPixels(m_panel));
+        const Color text = screen.ui().color("text", colors::kText);
+        const Color muted = screen.ui().color("muted", colors::kMuted);
+        painter.textIn(screen.term("options.padLayoutEditHelp", "Перетащите кнопку пальцем. «−» и «+» — её размер."),
+                       painter.toPixels(m_helpRow), kSmallFont, text, render::TextAlign::Center);
+        const bool selected = m_selected >= 0;
+        painter.button(painter.toPixels(m_minus), "−", kTitleFont);
+        painter.button(painter.toPixels(m_plus), "+", kTitleFont);
+        std::string scale = "—";
+        if (selected) {
+            char value[16];
+            std::snprintf(value, sizeof(value), "×%.1f", settings.elements[static_cast<std::size_t>(m_selected)].scale);
+            scale = value;
+        }
+        painter.textIn(scale, painter.toPixels(m_value), kFont, selected ? text : muted, render::TextAlign::Center);
+        painter.button(painter.toPixels(m_reset), screen.term("options.padReset", "Сбросить"), kFont);
+        painter.button(painter.toPixels(m_done), screen.term("options.padDone", "Готово"), kFont);
+    }
+
+private:
+    enum class Button { None, Minus, Plus, Reset, Done };
+
+    void finish(ScreenScene& screen) {
+        screen.playOk();
+        screen.env().flow->storeSettings();
+        m_input->setVirtualPadEditing(false);
+        m_input = nullptr;
+        screen.popPage();
+    }
+
+    void resize(ScreenScene& screen, data::VirtualGamepadSettings& settings, int delta) {
+        if (m_selected < 0) {
+            screen.playError();
+            return;
+        }
+        double& scale = settings.elements[static_cast<std::size_t>(m_selected)].scale;
+        const double next = std::clamp(std::round(scale * 10.0 + delta) / 10.0, 0.6, 1.6);
+        if (next == scale) {
+            screen.playError();
+            return;
+        }
+        scale = next;
+        screen.playCursor();
+    }
+
+    // Палец лёг на элемент — выбрать и тащить; мимо элементов — выбор остаётся.
+    void grab(ScreenScene& screen, const VirtualGamepad& pad, const data::VirtualGamepadSettings& settings, float x,
+              float y) {
+        const input::PadLayout layout = pad.layout(settings);
+        int best = -1;
+        float bestRatio = 1.15f;
+        for (std::size_t i = 0; i < input::kPadElementCount; ++i) {
+            const input::PadCircle& circle = layout[i];
+            const float ratio = std::hypot(x - circle.x, y - circle.y) / std::max(1.0f, circle.radius);
+            if (ratio <= bestRatio) {
+                bestRatio = ratio;
+                best = static_cast<int>(i);
+            }
+        }
+        if (best < 0) {
+            return;
+        }
+        if (best != m_selected) {
+            screen.playCursor();
+        }
+        m_selected = best;
+        m_dragging = true;
+        const input::PadCircle& circle = layout[static_cast<std::size_t>(best)];
+        m_offsetX = circle.x - x;
+        m_offsetY = circle.y - y;
+    }
+
+    void drag(const VirtualGamepad& pad, data::VirtualGamepadSettings& settings, float x, float y) const {
+        const render::PixelRect& bounds = pad.screen().bounds;
+        if (m_selected < 0 || bounds.width <= 0 || bounds.height <= 0) {
+            return;
+        }
+        // Место — середина элемента в долях области вывода; элемент целиком на экране.
+        const float radius = pad.layout(settings)[static_cast<std::size_t>(m_selected)].radius;
+        const float left = static_cast<float>(bounds.x);
+        const float top = static_cast<float>(bounds.y);
+        const float width = static_cast<float>(bounds.width);
+        const float height = static_cast<float>(bounds.height);
+        const float centerX = std::clamp(x + m_offsetX, left + std::min(radius, width / 2.0f),
+                                         left + width - std::min(radius, width / 2.0f));
+        const float centerY = std::clamp(y + m_offsetY, top + std::min(radius, height / 2.0f),
+                                         top + height - std::min(radius, height / 2.0f));
+        data::PadPlacement& placement = settings.elements[static_cast<std::size_t>(m_selected)];
+        placement.x = std::clamp(static_cast<double>((centerX - left) / width), 0.0, 1.0);
+        placement.y = std::clamp(static_cast<double>((centerY - top) / height), 0.0, 1.0);
+    }
+
+    // Кнопка правки под точкой окна (пиксели окна → лп интерфейса).
+    [[nodiscard]] Button buttonAt(const ScreenScene& screen, float windowX, float windowY) const {
+        const VirtualGamepad* pad = screen.ui().virtualGamepad;
+        const render::UiArea& area = screen.area();
+        if (pad == nullptr || area.unit <= 0.0f) {
+            return Button::None;
+        }
+        const render::PixelRect& output = pad->screen().bounds;
+        const float x = (windowX - static_cast<float>(output.x) - area.x) / area.unit;
+        const float y = (windowY - static_cast<float>(output.y) - area.y) / area.unit;
+        const auto inside = [x, y](const RectF& rect) {
+            return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
+        };
+        if (inside(m_minus)) {
+            return Button::Minus;
+        }
+        if (inside(m_plus)) {
+            return Button::Plus;
+        }
+        if (inside(m_reset)) {
+            return Button::Reset;
+        }
+        return inside(m_done) ? Button::Done : Button::None;
+    }
+
+    // Окно с подсказкой и кнопками — посередине экрана: элементы по умолчанию стоят по углам.
+    void layout(const ScreenScene& screen) {
+        const float width = std::min(840.0f, screen.width() - kMargin * 2.0f);
+        const float padX = screen.ui().paddingX();
+        const float padY = screen.ui().paddingY();
+        const float helpHeight = 44.0f;
+        const float buttonHeight = 64.0f;
+        const float height = padY * 2.0f + helpHeight + 12.0f + buttonHeight;
+        m_panel = {std::round((screen.width() - width) / 2.0f), std::round((screen.height() - height) / 2.0f), width,
+                   height};
+        const float x = m_panel.x + padX;
+        const float inner = width - padX * 2.0f;
+        m_helpRow = {x, m_panel.y + padY, inner, helpHeight};
+        // − значение + | Сбросить | Готово: доли 1 : 1,2 : 1 : 2,4 : 2,4, между кнопками — 14 лп.
+        constexpr float kGapLp = 14.0f;
+        const float unit = (inner - kGapLp * 3.0f) / 8.0f;
+        const float y = m_helpRow.y + helpHeight + 12.0f;
+        m_minus = {x, y, unit, buttonHeight};
+        m_value = {x + unit, y, unit * 1.2f, buttonHeight};
+        m_plus = {m_value.x + m_value.width, y, unit, buttonHeight};
+        m_reset = {m_plus.x + unit + kGapLp * 2.0f, y, unit * 2.4f, buttonHeight};
+        m_done = {m_reset.x + m_reset.width + kGapLp, y, unit * 2.4f, buttonHeight};
+    }
+
+    input::Input* m_input = nullptr; // правка включена
+    int m_selected = -1;
+    bool m_dragging = false;
+    float m_offsetX = 0.0f; // от пальца до середины элемента
+    float m_offsetY = 0.0f;
+    RectF m_panel;
+    RectF m_helpRow;
+    RectF m_minus;
+    RectF m_value;
+    RectF m_plus;
+    RectF m_reset;
+    RectF m_done;
+};
+
 // --- настройки ----------------------------------------------------------------------------
 
 class SettingsPage final : public Page {
@@ -264,7 +520,7 @@ public:
         }
         const input::Input& in = screen.input();
         const ListResult result = m_rows.update(screen, true);
-        const int row = m_rows.index();
+        const Row row = rowAt(m_rows.index());
         if (in.isRepeated(input::Action::Left)) {
             change(screen, row, -1);
         } else if (in.isRepeated(input::Action::Right)) {
@@ -285,29 +541,59 @@ public:
             return;
         }
         const data::Settings& settings = flow->settings();
-        screen.drawHelp(painter, m_help, help(screen, m_rows.index()), 1);
+        screen.drawHelp(painter, m_help, help(screen, rowAt(m_rows.index())), 1);
         const Color text = screen.ui().color("text", colors::kText);
         const Color accent = screen.ui().color("accent", colors::kAccent);
         const Color muted = screen.ui().color("muted", colors::kMuted);
-        m_rows.draw(painter, screen, true, [&](int row, const RectF& rect) {
+        m_rows.draw(painter, screen, true, [&](int index, const RectF& rect) {
+            const Row row = rowAt(index);
             const float inset = painter.px(12.0f);
             painter.textIn(name(screen, row), {rect.x + inset, rect.y, rect.width, rect.height}, kFont, text);
-            // ← значение →: стрелки меняют значение; у строки под курсором они ярче.
-            const RectF left = painter.toPixels(arrowRect(screen, row, false));
-            const RectF right = painter.toPixels(arrowRect(screen, row, true));
-            const Color arrows = row == m_rows.index() ? accent : muted;
-            painter.textIn("←", left, kFont, arrows, render::TextAlign::Center);
-            painter.textIn("→", right, kFont, arrows, render::TextAlign::Center);
+            // ← значение →: стрелки меняют значение; у строки под курсором они ярче. У «расположения»
+            // значений нет — его открывает «действие».
+            const RectF left = painter.toPixels(arrowRect(screen, index, false));
+            const RectF right = painter.toPixels(arrowRect(screen, index, true));
+            if (row != PadLayout) {
+                const Color arrows = index == m_rows.index() ? accent : muted;
+                painter.textIn("←", left, kFont, arrows, render::TextAlign::Center);
+                painter.textIn("→", right, kFont, arrows, render::TextAlign::Center);
+            }
             const RectF value{left.x + left.width, rect.y, right.x - left.x - left.width, rect.height};
             painter.textIn(valueText(screen, settings, row), value, kFont, text, render::TextAlign::Center);
         });
     }
 
 private:
-    static constexpr int kRows = 8;
-    enum Row { Master, Music, Sound, AlwaysDash, BattleSpeed, AutoBattle, UiScale, Debug };
+    enum Row {
+        Master,
+        Music,
+        Sound,
+        AlwaysDash,
+        BattleSpeed,
+        AutoBattle,
+        UiScale,
+        PadSize,
+        PadTransparency,
+        PadLayout,
+        Debug
+    };
 
-    static std::string name(const ScreenScene& screen, int row) {
+    // Строки по порядку: строки экранного геймпада — только там, где он есть (телефон, --virtual-gamepad).
+    [[nodiscard]] static std::vector<Row> rows(const ScreenScene& screen) {
+        std::vector<Row> result = {Master, Music, Sound, AlwaysDash, BattleSpeed, AutoBattle, UiScale};
+        if (screen.ui().virtualGamepad != nullptr) {
+            result.insert(result.end(), {PadSize, PadTransparency, PadLayout});
+        }
+        result.push_back(Debug);
+        return result;
+    }
+
+    [[nodiscard]] Row rowAt(int index) const {
+        return index >= 0 && static_cast<std::size_t>(index) < m_order.size() ? m_order[static_cast<std::size_t>(index)]
+                                                                              : Debug;
+    }
+
+    static std::string name(const ScreenScene& screen, Row row) {
         switch (row) {
         case Master:
             return screen.term("options.master", "Общая громкость");
@@ -323,17 +609,23 @@ private:
             return screen.term("options.autoBattle", "Автобой");
         case UiScale:
             return screen.term("options.uiScale", "Масштаб интерфейса");
+        case PadSize:
+            return screen.term("options.padSize", "Экранный геймпад: размер");
+        case PadTransparency:
+            return screen.term("options.padTransparency", "Экранный геймпад: прозрачность");
+        case PadLayout:
+            return screen.term("options.padLayout", "Экранный геймпад: расположение");
         default:
             return screen.term("options.debug", "Панель отладки");
         }
     }
 
-    static std::string help(const ScreenScene& screen, int row) {
+    static std::string help(const ScreenScene& screen, Row row) {
         switch (row) {
         case Master:
         case Music:
         case Sound:
-            return screen.term("options.volumeHelp", "Громкость в процентах: ← → или кнопки «−» и «+».");
+            return screen.term("options.volumeHelp", "Громкость в процентах: ← и →.");
         case AlwaysDash:
             return screen.term("options.alwaysDashHelp", "Герой бежит без кнопки бега; с ней — идёт шагом.");
         case BattleSpeed:
@@ -343,14 +635,26 @@ private:
                                "Партия в бою действует сама: атакует, лечит, применяет навыки.");
         case UiScale:
             return screen.term("options.uiScaleHelp", "Размер окон и текста. «Авто» — по плотности экрана.");
+        case PadSize:
+            return screen.term("options.padSizeHelp", "Размер всего экранного геймпада.");
+        case PadTransparency:
+            return screen.term("options.padTransparencyHelp", "Насколько экранный геймпад просвечивает поверх игры.");
+        case PadLayout:
+            return screen.term("options.padLayoutHelp",
+                               "«Действие» — переставить кнопки пальцем и изменить их размер.");
         default:
             return screen.term("options.debugHelp", "Рамка безопасной области и панель с FPS и состоянием игры.");
         }
     }
 
-    static std::string valueText(const ScreenScene& screen, const data::Settings& s, int row) {
+    static std::string valueText(const ScreenScene& screen, const data::Settings& s, Row row) {
         const auto onOff = [&](bool on) {
             return on ? screen.term("options.on", "Вкл.") : screen.term("options.off", "Выкл.");
+        };
+        const auto times = [](double value) {
+            char text[16];
+            std::snprintf(text, sizeof(text), "×%.1f", value);
+            return std::string(text);
         };
         switch (row) {
         case Master:
@@ -365,13 +669,16 @@ private:
             return "×" + std::to_string(s.battleSpeed);
         case AutoBattle:
             return onOff(s.autoBattle);
-        case UiScale: {
-            if (s.uiScale <= 0.0) {
-                return screen.term("options.auto", "Авто");
-            }
-            char text[16];
-            std::snprintf(text, sizeof(text), "×%.1f", s.uiScale);
-            return text;
+        case UiScale:
+            return s.uiScale <= 0.0 ? screen.term("options.auto", "Авто") : times(s.uiScale);
+        case PadSize:
+            return times(s.virtualGamepad.size);
+        case PadTransparency:
+            return std::to_string(s.virtualGamepad.transparency) + " %";
+        case PadLayout: {
+            const bool custom = std::any_of(s.virtualGamepad.elements.begin(), s.virtualGamepad.elements.end(),
+                                            [](const data::PadPlacement& p) { return p != data::PadPlacement{}; });
+            return custom ? screen.term("options.padCustom", "Своё") : screen.term("options.padDefault", "Обычное");
         }
         default:
             return onOff(s.showDebug);
@@ -379,12 +686,27 @@ private:
     }
 
     // delta — шаг; byOk — «действие»: переключатель переключается, громкость растёт по кругу.
-    void change(ScreenScene& screen, int row, int delta, bool byOk = false) {
+    void change(ScreenScene& screen, Row row, int delta, bool byOk = false) {
         data::Settings& s = screen.env().flow->settings();
+        if (row == PadLayout) {
+            if (byOk) {
+                screen.playOk();
+                screen.pushPage(std::make_unique<PadLayoutPage>());
+            }
+            return;
+        }
         const data::Settings before = s;
         const auto volume = [&](int& value) {
             const int next = value + delta * 10;
             value = byOk && next > 100 ? 0 : std::clamp(next, 0, 100);
+        };
+        // Шаг 0,1 в пределах [low, high]; «действие» за верхним краем — на нижний.
+        const auto tenths = [&](double& value, double low, double high) {
+            double next = std::round(value * 10.0 + delta) / 10.0;
+            if (byOk && next > high + 1e-9) {
+                next = low;
+            }
+            value = std::clamp(next, low, high);
         };
         switch (row) {
         case Master:
@@ -421,11 +743,21 @@ private:
             s.uiScale = step == 0 ? 0.0 : 1.0 + 0.1 * (step - 1);
             break;
         }
+        case PadSize:
+            tenths(s.virtualGamepad.size, 0.8, 1.4);
+            break;
+        case PadTransparency: {
+            int next = s.virtualGamepad.transparency + delta * 10;
+            if (byOk && next > 90) {
+                next = 10;
+            }
+            s.virtualGamepad.transparency = std::clamp(next, 10, 90);
+            break;
+        }
         default:
             s.showDebug = !s.showDebug;
             break;
         }
-        m_rows.setIndex(row);
         if (s == before) {
             screen.playError();
             return;
@@ -434,27 +766,30 @@ private:
         screen.playCursor();
     }
 
-    [[nodiscard]] RectF arrowRect(const ScreenScene& screen, int row, bool plus) {
+    [[nodiscard]] RectF arrowRect(const ScreenScene& screen, int index, bool plus) {
         const RectF inner = m_rows.content(screen);
-        const int visible = row - m_rows.list().topRow();
+        const int visible = index - m_rows.list().topRow();
         const float size = 44.0f;
         const float y = inner.y + kRow * static_cast<float>(visible) + (kRow - size) / 2.0f;
         const float right = inner.x + inner.width - 8.0f;
-        const float valueWidth = 150.0f;
+        const float valueWidth = 170.0f;
         return plus ? RectF{right - size, y, size, size} : RectF{right - size * 2.0f - valueWidth, y, size, size};
     }
 
     void layout(const ScreenScene& screen) {
-        const float width = std::min(820.0f, screen.width() - kMargin * 2.0f);
+        m_order = rows(screen);
+        const int count = static_cast<int>(m_order.size());
+        const float width = std::min(900.0f, screen.width() - kMargin * 2.0f);
         const float x = std::round((screen.width() - width) / 2.0f);
         m_help = {x, kMargin, width, screen.windowHeight(1, 34.0f)};
         const float top = m_help.y + m_help.height + kGap;
         const int index = std::max(0, m_rows.index());
-        m_rows.layout(screen, {x, top, width, std::min(screen.windowHeight(kRows), screen.height() - top - kMargin)},
-                      kRows);
+        m_rows.layout(screen, {x, top, width, std::min(screen.windowHeight(count), screen.height() - top - kMargin)},
+                      count);
         m_rows.restoreIndex(index);
     }
 
+    std::vector<Row> m_order;
     RectF m_help;
     ListWindow m_rows;
 };

@@ -9,6 +9,7 @@
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/test/fake_renderer.hpp>
 #include <rccfrg/ui/screens.hpp>
+#include <rccfrg/ui/virtual_gamepad.hpp>
 
 #include <doctest/doctest.h>
 
@@ -122,9 +123,48 @@ public:
         step();
     }
 
+    // Экранный геймпад, как на телефоне: окно — экран высотой 66 мм.
+    void enableVirtualGamepad() {
+        input.setVirtualPadEnabled(true);
+        pad.setScreen({.bounds = {0, 0, kWindowWidth, kWindowHeight},
+                       .deviceSafeArea = std::nullopt,
+                       .pixelsPerMm = kWindowHeight / ui::kDesktopPadScreenMm,
+                       .menuX = 12.0f,
+                       .menuY = 12.0f});
+        m_ui.virtualGamepad = &pad;
+    }
+
+    // Палец на экране (пиксели окна): коснулся, провёл за несколько шагов, поднял.
+    void finger(SDL_EventType type, float x, float y) {
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.touchID = 7;
+        event.tfinger.fingerID = 1;
+        event.tfinger.x = x / static_cast<float>(kWindowWidth);
+        event.tfinger.y = y / static_cast<float>(kWindowHeight);
+        input.handleEvent(event);
+    }
+    void drag(float fromX, float fromY, float toX, float toY) {
+        finger(SDL_EVENT_FINGER_DOWN, fromX, fromY);
+        step();
+        constexpr int kMoves = 4;
+        for (int i = 1; i <= kMoves; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(kMoves);
+            finger(SDL_EVENT_FINGER_MOTION, fromX + (toX - fromX) * t, fromY + (toY - fromY) * t);
+            step();
+        }
+        finger(SDL_EVENT_FINGER_UP, toX, toY);
+        step();
+    }
+    void touch(float x, float y) {
+        input.injectTouch(x, y);
+        step();
+    }
+
     input::Input input;
     gameplay::GameState state;
     FakeFlow flow;
+    ui::VirtualGamepad pad;
 
 private:
     std::optional<gameplay::GameData> m_game;
@@ -204,4 +244,48 @@ TEST_CASE("Магазин: продажа клавишами, количеств
     lab.press(Action::Ok);
     lab.press(Action::Cancel); // передумал
     CHECK(lab.count(2) == 1);
+}
+
+TEST_CASE("Настройки: экранный геймпад — размер, прозрачность и правка расположения пальцем") {
+    ScreenLab lab(1.0);
+    lab.enableVirtualGamepad();
+    lab.open(ui::createMenuScene(lab.env()));
+    for (int i = 0; i < 6; ++i) {
+        lab.press(Action::Down); // «Настройки»
+    }
+    lab.press(Action::Ok);
+    for (int i = 0; i < 7; ++i) {
+        lab.press(Action::Down); // «Экранный геймпад: размер»
+    }
+    lab.press(Action::Right);
+    lab.press(Action::Right);
+    data::VirtualGamepadSettings& pad = lab.flow.settings().virtualGamepad;
+    CHECK(pad.size == doctest::Approx(1.2));
+    lab.press(Action::Down); // прозрачность
+    lab.press(Action::Left);
+    CHECK(pad.transparency == 40);
+    pad.size = 1.0;
+
+    lab.press(Action::Down); // расположение
+    lab.press(Action::Ok);
+    lab.step(); // правка включается шагом позже: нажатие, которое её открыло, ей не принадлежит
+    REQUIRE(lab.input.virtualPadEditing());
+
+    // «Действие» — с нижней кнопки ромба на середину верхней половины экрана.
+    const input::PadCircle ok = ui::defaultPadCircle(lab.pad.screen(), pad, input::PadElement::Ok);
+    lab.drag(ok.x, ok.y, 640.0f, 200.0f);
+    const data::PadPlacement& placed = pad.elements[static_cast<std::size_t>(input::PadElement::Ok)];
+    REQUIRE(placed.placed());
+    CHECK(placed.x == doctest::Approx(0.5).epsilon(0.01));
+    CHECK(placed.y == doctest::Approx(200.0 / 720.0).epsilon(0.01));
+    CHECK_FALSE(lab.input.isPressed(Action::Ok)); // в правке кнопки не нажимаются
+
+    // Окно правки — посередине (1280×720, поля окна 20 × 14 лп): «+» — размер выбранной, «Сбросить» —
+    // всё на места, «Готово» — закрыть.
+    lab.touch(495.0f, 388.0f);
+    CHECK(placed.scale == doctest::Approx(1.1));
+    lab.touch(685.0f, 388.0f);
+    CHECK(pad.elements[static_cast<std::size_t>(input::PadElement::Ok)] == data::PadPlacement{});
+    lab.touch(926.0f, 388.0f);
+    CHECK_FALSE(lab.input.virtualPadEditing());
 }
