@@ -33,6 +33,8 @@ jobs:
         run: git ls-files '*.c' '*.cpp' '*.hpp' '*.h' | xargs clang-format-18 --dry-run -Werror
       - name: Таблицы языка редактора — ключи, подстановки, сообщения из кода (M7c)
         run: python3 tools/check_lang.py
+      - name: Документы — ссылки между файлами и якоря заголовков (M7d)
+        run: python3 tools/check_docs.py
 
   # Санитайзеры (решение 2 плана M7): ASan + UBSan на тестах (с LSan) и на всех Linux-сценариях задачи
   # linux (tools/run_ci_steps.py), утечки плеера и редактора, фаззинг читателей файлов по 30 с на цель.
