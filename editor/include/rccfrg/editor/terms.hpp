@@ -18,15 +18,15 @@ namespace rccfrg::editor {
 
 // Языки, для которых есть таблица в editor/lang/.
 inline constexpr std::string_view kLanguages[] = {"ru", "en"};
-[[nodiscard]] bool knownLanguage(std::string_view language) noexcept;
+[[nodiscard]] bool knownLanguage(std::string_view name) noexcept;
 // Название языка на нём самом («Русский», «English») — для меню «Вид → Язык».
-[[nodiscard]] std::string_view languageName(std::string_view language) noexcept;
+[[nodiscard]] std::string_view languageName(std::string_view name) noexcept;
 
-// Загрузить язык language из папки dir ("…/editor/lang/"): русская таблица и поверх неё таблица языка;
+// Загрузить язык name из папки dir ("…/editor/lang/"): русская таблица и поверх неё таблица языка;
 // сообщения (раздел "messages") — в core::setMessageTable (у русского — без таблицы: текст из кода).
 // false — нет русской таблицы или таблицы языка (тогда язык — русский, насколько он загрузился).
 // Указатели tr() прежнего языка после этого недействительны: язык меняется между кадрами.
-bool loadLanguage(const std::string& dir, const std::string& language);
+bool loadLanguage(const std::string& dir, const std::string& name);
 // Текущий язык ("ru", "en").
 [[nodiscard]] const std::string& currentLanguage();
 
