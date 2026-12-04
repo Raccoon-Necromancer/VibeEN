@@ -147,6 +147,9 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         if (sectionId == "tilesets") {
             m_dbSection = kTilesetsSection;
             m_focusDatabase = 3;
+            if (colon != std::string::npos) {
+                m_dbTileset = request.substr(colon + 1); // tilesets:ID — тайлсет по строковому ID
+            }
         }
         for (const DbSectionDesc& desc : databaseSections()) {
             if (desc.id == sectionId) {

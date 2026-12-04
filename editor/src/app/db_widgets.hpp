@@ -4,6 +4,8 @@
 
 #include <rccfrg/editor/json_utils.hpp>
 
+#include <imgui.h>
+
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,5 +25,10 @@ void hintText(const char* text);
 [[nodiscard]] bool hasTerm(const char* key);
 // «(?)» с подсказкой при наведении — на той же строке.
 void helpMarker(const char* text);
+// Область формы с прокруткой по горизонтали (M9a): то, что шире окна (картинки, ряды полей), прокручивается,
+// а текст переносится по видимой ширине, а не по ширине содержимого — иначе однажды широкое содержимое
+// растягивает перенесённый текст навсегда. Закрывается endScrollArea() — всегда, как ImGui::EndChild().
+bool beginScrollArea(const char* id, ImVec2 size, ImGuiChildFlags flags = ImGuiChildFlags_None);
+void endScrollArea();
 
 } // namespace rccfrg::editor

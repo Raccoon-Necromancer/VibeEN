@@ -7,6 +7,7 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/battle_documents.hpp>
@@ -654,17 +655,28 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
         p.cell = static_cast<int>(cells.size()) - 1;
     }
 
-    // Лист с сеткой: щелчок — клетка выбранной ячейки (в пустом кадре — новая ячейка).
+    // Лист с сеткой: щелчок — клетка выбранной ячейки (в пустом кадре — новая ячейка). Крупный лист (до 2048×2048
+    // и больше) — «вписать», ×1 или ×2 в области с прокруткой; рисуются только видимые клетки, номера — если
+    // помещаются в клетку.
     if (sheet && p.def) {
         const int cellWidth = p.def->cellWidth > 0 ? p.def->cellWidth : sheet->height;
         const int cellHeight = p.def->cellHeight > 0 ? p.def->cellHeight : sheet->height;
         const int columns = std::max(1, sheet->width / std::max(1, cellWidth));
         const int rows = std::max(1, sheet->height / std::max(1, cellHeight));
-        const float sheetScale =
-            std::min(1.0f, std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 34.0f) /
-                               static_cast<float>(sheet->width));
+        const char* zooms[] = {tr("assets.zoomFit"), "×1", "×2"};
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        ImGui::Combo(tr("anim.sheetZoom"), &p.sheetZoom, zooms, 3);
+        p.sheetZoom = std::clamp(p.sheetZoom, 0, 2);
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float fit =
+            std::min(1.0f, std::min(available, ImGui::GetFontSize() * 34.0f) / static_cast<float>(sheet->width));
+        const float sheetScale = p.sheetZoom == 0 ? fit : static_cast<float>(p.sheetZoom);
         const ImVec2 sheetSize(static_cast<float>(sheet->width) * sheetScale,
                                static_cast<float>(sheet->height) * sheetScale);
+        const float height = std::min(sheetSize.y, ImGui::GetFontSize() * 30.0f);
+        const float scrollbar = sheetSize.x > available ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+        ImGui::BeginChild("sheet", ImVec2(0.0f, height + scrollbar), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_HorizontalScrollbar);
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const bool clicked = ImGui::InvisibleButton("##sheet", sheetSize);
         ImDrawList& draw = *ImGui::GetWindowDrawList();
@@ -672,8 +684,11 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
         draw.AddImage(textureRef(*sheet), at, ImVec2(at.x + sheetSize.x, at.y + sheetSize.y));
         const float cw = static_cast<float>(cellWidth) * sheetScale;
         const float ch = static_cast<float>(cellHeight) * sheetScale;
-        for (int row = 0; row < rows; ++row) {
-            for (int column = 0; column < columns; ++column) {
+        const bool numbers = cw >= ImGui::CalcTextSize(std::to_string(columns * rows - 1).c_str()).x + 6.0f &&
+                             ch >= ImGui::GetFontSize() + 2.0f;
+        const GridSpan span = visibleCells(draw, at, ImVec2(cw, ch), columns, rows);
+        for (int row = span.firstRow; row < span.lastRow; ++row) {
+            for (int column = span.firstColumn; column < span.lastColumn; ++column) {
                 const int index = row * columns + column;
                 const ImVec2 a(at.x + static_cast<float>(column) * cw, at.y + static_cast<float>(row) * ch);
                 const ImVec2 b(a.x + cw, a.y + ch);
@@ -690,9 +705,17 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
                              : used ? IM_COL32(120, 200, 255, 220)
                                     : IM_COL32(255, 255, 255, 40),
                              0.0f, chosen ? 2.0f : 1.0f);
-                draw.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(220, 220, 220, 160),
-                             std::to_string(index).c_str());
+                if (numbers) {
+                    draw.AddText(ImVec2(a.x + 3.0f, a.y + 1.0f), IM_COL32(220, 220, 220, 160),
+                                 std::to_string(index).c_str());
+                }
             }
+        }
+        if (ImGui::IsItemHovered()) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const int column = std::clamp(static_cast<int>((mouse.x - at.x) / cw), 0, columns - 1);
+            const int row = std::clamp(static_cast<int>((mouse.y - at.y) / ch), 0, rows - 1);
+            ImGui::SetTooltip("%s", trf("anim.cellN", std::to_string(row * columns + column)).c_str());
         }
         if (clicked) {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
@@ -706,6 +729,7 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
                 setOrdered(cells[static_cast<std::size_t>(p.cell)], "cell", index, kCellOrder);
             }
         }
+        ImGui::EndChild();
         hintText(tr("anim.sheetHint"));
     } else if (!stringOr(animation, "image").empty()) {
         hintText(tr("anim.noSheet"));

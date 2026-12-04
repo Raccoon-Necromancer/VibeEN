@@ -4,8 +4,8 @@
 // истории; карта сразу показывает новую проходимость (EditorProject::tilesets()).
 
 #include "editor_app.hpp"
+#include "tile_images.hpp"
 
-#include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/editor/terms.hpp>
 #include <rccfrg/editor/tileset_documents.hpp>
 
@@ -220,72 +220,70 @@ void EditorApp::drawTileProperties() {
     ImGui::BeginChild("props", ImVec2(0.0f, -footer), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     const float available = ImGui::GetContentRegionAvail().x;
     const float natural = static_cast<float>(tileset.tileSize);
-    const float cell = std::clamp(std::floor(available / static_cast<float>(tileset.columns)), 24.0f, natural);
+    const float cell = fitCell(available, tileset.columns, 24.0f, natural);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 size(cell * static_cast<float>(tileset.columns), cell * static_cast<float>(tileset.rows));
     ImGui::InvisibleButton("palette", size);
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    const auto texture = static_cast<ImTextureID>(ImGuiRenderer::textureId(m_map.tilesetTexture));
-    const auto width = static_cast<float>(m_map.tilesetTexture.width);
-    const auto height = static_cast<float>(m_map.tilesetTexture.height);
     drawList.AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(20, 20, 24, 255));
-    for (int tile = 0; tile < tileset.tileCount(); ++tile) {
-        const anim::FrameRect source = anim::tileRect(tileset, tile);
-        const ImVec2 a(origin.x + static_cast<float>(tile % tileset.columns) * cell,
-                       origin.y + static_cast<float>(tile / tileset.columns) * cell);
-        const ImVec2 b(a.x + cell, a.y + cell);
-        drawList.AddImage(ImTextureRef(texture), a, b,
-                          ImVec2(static_cast<float>(source.x) / width, static_cast<float>(source.y) / height),
-                          ImVec2(static_cast<float>(source.x + source.width) / width,
-                                 static_cast<float>(source.y + source.height) / height));
-        drawList.AddRect(a, b, IM_COL32(0, 0, 0, 90));
-        // Значки свойств поверх тайла.
-        const data::TileProps props = tileProps(record, tile);
-        const ImVec2 center((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
-        const float r = cell * 0.16f;
-        drawList.AddRectFilled(ImVec2(center.x - r * 1.4f, center.y - r * 1.4f),
-                               ImVec2(center.x + r * 1.4f, center.y + r * 1.4f), IM_COL32(0, 0, 0, 110), r * 0.4f);
-        switch (props.passage) {
-        case data::Passage::Passable:
-            drawList.AddCircle(center, r, IM_COL32(120, 235, 140, 255), 0, 2.5f);
-            break;
-        case data::Passage::Blocked:
-            drawList.AddLine(ImVec2(center.x - r, center.y - r), ImVec2(center.x + r, center.y + r),
-                             IM_COL32(255, 110, 100, 255), 3.0f);
-            drawList.AddLine(ImVec2(center.x - r, center.y + r), ImVec2(center.x + r, center.y - r),
-                             IM_COL32(255, 110, 100, 255), 3.0f);
-            break;
-        case data::Passage::Above:
-            drawList.AddTriangleFilled(ImVec2(center.x, center.y - r * 1.2f), ImVec2(center.x - r, center.y + r * 0.8f),
-                                       ImVec2(center.x + r, center.y + r * 0.8f), IM_COL32(120, 180, 255, 255));
-            break;
-        }
-        const float edge = std::max(3.0f, cell * 0.08f);
-        const ImU32 sideColor = IM_COL32(255, 170, 60, 255);
-        if ((props.blockedSides & data::sideBit(data::Direction::Up)) != 0) {
-            drawList.AddRectFilled(a, ImVec2(b.x, a.y + edge), sideColor);
-        }
-        if ((props.blockedSides & data::sideBit(data::Direction::Down)) != 0) {
-            drawList.AddRectFilled(ImVec2(a.x, b.y - edge), b, sideColor);
-        }
-        if ((props.blockedSides & data::sideBit(data::Direction::Left)) != 0) {
-            drawList.AddRectFilled(a, ImVec2(a.x + edge, b.y), sideColor);
-        }
-        if ((props.blockedSides & data::sideBit(data::Direction::Right)) != 0) {
-            drawList.AddRectFilled(ImVec2(b.x - edge, a.y), b, sideColor);
-        }
-        if (props.terrainTag != 0) {
-            const std::string tag = std::to_string(props.terrainTag);
-            drawList.AddText(ImVec2(a.x + edge + 2.0f, a.y + edge), IM_COL32(255, 255, 255, 255), tag.c_str());
-        }
-        if (props.animation.frames > 1) {
-            const std::string frames = "▶" + std::to_string(props.animation.frames);
-            drawList.AddText(ImVec2(a.x + edge + 2.0f, b.y - ImGui::GetFontSize() - edge), IM_COL32(255, 240, 160, 255),
-                             frames.c_str());
-        }
-        if (m_tileBrush == TileBrush::Select && tile == m_propTile) {
-            drawList.AddRect(a, b, IM_COL32(255, 230, 90, 255), 0.0f, 3.0f);
+    // Только видимые тайлы: у тайлсета 2048×2048 их до 65536.
+    const GridSpan span = visibleCells(drawList, origin, ImVec2(cell, cell), tileset.columns, tileset.rows);
+    for (int row = span.firstRow; row < span.lastRow; ++row) {
+        for (int column = span.firstColumn; column < span.lastColumn; ++column) {
+            const int tile = row * tileset.columns + column;
+            const ImVec2 a(origin.x + static_cast<float>(column) * cell, origin.y + static_cast<float>(row) * cell);
+            const ImVec2 b(a.x + cell, a.y + cell);
+            drawTile(drawList, m_map.tilesetTexture, tileset, tile, a, cell);
+            drawList.AddRect(a, b, IM_COL32(0, 0, 0, 90));
+            // Значки свойств поверх тайла.
+            const data::TileProps props = tileProps(record, tile);
+            const ImVec2 center((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+            const float r = cell * 0.16f;
+            drawList.AddRectFilled(ImVec2(center.x - r * 1.4f, center.y - r * 1.4f),
+                                   ImVec2(center.x + r * 1.4f, center.y + r * 1.4f), IM_COL32(0, 0, 0, 110), r * 0.4f);
+            switch (props.passage) {
+            case data::Passage::Passable:
+                drawList.AddCircle(center, r, IM_COL32(120, 235, 140, 255), 0, 2.5f);
+                break;
+            case data::Passage::Blocked:
+                drawList.AddLine(ImVec2(center.x - r, center.y - r), ImVec2(center.x + r, center.y + r),
+                                 IM_COL32(255, 110, 100, 255), 3.0f);
+                drawList.AddLine(ImVec2(center.x - r, center.y + r), ImVec2(center.x + r, center.y - r),
+                                 IM_COL32(255, 110, 100, 255), 3.0f);
+                break;
+            case data::Passage::Above:
+                drawList.AddTriangleFilled(ImVec2(center.x, center.y - r * 1.2f),
+                                           ImVec2(center.x - r, center.y + r * 0.8f),
+                                           ImVec2(center.x + r, center.y + r * 0.8f), IM_COL32(120, 180, 255, 255));
+                break;
+            }
+            const float edge = std::max(3.0f, cell * 0.08f);
+            const ImU32 sideColor = IM_COL32(255, 170, 60, 255);
+            if ((props.blockedSides & data::sideBit(data::Direction::Up)) != 0) {
+                drawList.AddRectFilled(a, ImVec2(b.x, a.y + edge), sideColor);
+            }
+            if ((props.blockedSides & data::sideBit(data::Direction::Down)) != 0) {
+                drawList.AddRectFilled(ImVec2(a.x, b.y - edge), b, sideColor);
+            }
+            if ((props.blockedSides & data::sideBit(data::Direction::Left)) != 0) {
+                drawList.AddRectFilled(a, ImVec2(a.x + edge, b.y), sideColor);
+            }
+            if ((props.blockedSides & data::sideBit(data::Direction::Right)) != 0) {
+                drawList.AddRectFilled(ImVec2(b.x - edge, a.y), b, sideColor);
+            }
+            if (props.terrainTag != 0) {
+                const std::string tag = std::to_string(props.terrainTag);
+                drawList.AddText(ImVec2(a.x + edge + 2.0f, a.y + edge), IM_COL32(255, 255, 255, 255), tag.c_str());
+            }
+            if (props.animation.frames > 1) {
+                const std::string frames = "▶" + std::to_string(props.animation.frames);
+                drawList.AddText(ImVec2(a.x + edge + 2.0f, b.y - ImGui::GetFontSize() - edge),
+                                 IM_COL32(255, 240, 160, 255), frames.c_str());
+            }
+            if (m_tileBrush == TileBrush::Select && tile == m_propTile) {
+                drawList.AddRect(a, b, IM_COL32(255, 230, 90, 255), 0.0f, 3.0f);
+            }
         }
     }
 

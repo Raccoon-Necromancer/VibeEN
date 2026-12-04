@@ -6,7 +6,9 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/editor/terms.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace rccfrg::editor {
 
@@ -87,6 +89,91 @@ std::string cellValueLabel(const data::TilesetDef& tileset, int value) {
     const data::AutotileDef* autotile = tileset.autotile(id);
     return trf("autotile.label", autotile != nullptr ? autotile->name : std::string(tr("autotile.missing")),
                std::to_string(id));
+}
+
+GridSpan visibleCells(const ImDrawList& list, ImVec2 origin, ImVec2 step, int columns, int rows) {
+    const ImVec2 min = list.GetClipRectMin();
+    const ImVec2 max = list.GetClipRectMax();
+    const auto index = [](float offset, float size, int count, bool up) {
+        const float at = offset / std::max(1.0f, size);
+        return std::clamp(static_cast<int>(up ? std::ceil(at) : std::floor(at)), 0, count);
+    };
+    return GridSpan{index(min.x - origin.x, step.x, columns, false), index(max.x - origin.x, step.x, columns, true),
+                    index(min.y - origin.y, step.y, rows, false), index(max.y - origin.y, step.y, rows, true)};
+}
+
+float fitCell(float available, int columns, float minCell, float natural) {
+    const float fit = std::floor(available / static_cast<float>(std::max(1, columns)));
+    return std::clamp(fit, minCell, std::max(minCell, natural));
+}
+
+void drawTileGrid(ImDrawList& list, const render::Texture& texture, const data::TilesetDef& tileset, ImVec2 origin,
+                  float cell) {
+    const GridSpan span = visibleCells(list, origin, ImVec2(cell, cell), tileset.columns, tileset.rows);
+    for (int row = span.firstRow; row < span.lastRow; ++row) {
+        for (int column = span.firstColumn; column < span.lastColumn; ++column) {
+            drawTile(list, texture, tileset, row * tileset.columns + column,
+                     ImVec2(origin.x + static_cast<float>(column) * cell, origin.y + static_cast<float>(row) * cell),
+                     cell);
+        }
+    }
+}
+
+int pickImageCell(const char* id, const render::Texture& texture, int columns, int rows, float cell, int selected,
+                  const std::function<anim::FrameRect(int)>& source, const std::function<std::string(int)>& label) {
+    if (columns <= 0 || rows <= 0 || !texture.valid()) {
+        return -1;
+    }
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = 1.0f;
+    const float step = cell + gap;
+    const ImVec2 full(step * static_cast<float>(columns) - gap, step * static_cast<float>(rows) - gap);
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    const ImVec2 limit(std::max(cell, display.x * 0.5f), std::max(cell, display.y * 0.5f));
+    const bool wide = full.x > limit.x;
+    const bool tall = full.y > limit.y;
+    // Полоса прокрутки — только если сетка не помещается; место под полосу добавляется к области.
+    const ImVec2 size(std::min(full.x, limit.x) + (tall ? style.ScrollbarSize : 0.0f),
+                      std::min(full.y, limit.y) + (wide ? style.ScrollbarSize : 0.0f));
+    int picked = -1;
+    if (ImGui::BeginChild(id, size, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+        if (ImGui::IsWindowAppearing() && selected >= 0 && selected < columns * rows) {
+            ImGui::SetScrollX(static_cast<float>(selected % columns) * step - (size.x - cell) * 0.5f);
+            ImGui::SetScrollY(static_cast<float>(selected / columns) * step - (size.y - cell) * 0.5f);
+        }
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("grid", full);
+        const bool hovered = ImGui::IsItemHovered();
+        const bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+        ImDrawList& draw = *ImGui::GetWindowDrawList();
+        const GridSpan span = visibleCells(draw, origin, ImVec2(step, step), columns, rows);
+        for (int row = span.firstRow; row < span.lastRow; ++row) {
+            for (int column = span.firstColumn; column < span.lastColumn; ++column) {
+                const int index = row * columns + column;
+                const ImVec2 a(origin.x + static_cast<float>(column) * step, origin.y + static_cast<float>(row) * step);
+                const ImVec2 b(a.x + cell, a.y + cell);
+                draw.AddRectFilled(a, b, IM_COL32(20, 20, 24, 255));
+                drawRect(draw, texture, source(index), a, b);
+                if (index == selected) {
+                    draw.AddRect(a, b, IM_COL32(255, 220, 80, 255), 0.0f, 2.0f);
+                }
+            }
+        }
+        if (hovered) {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const int column = std::clamp(static_cast<int>((mouse.x - origin.x) / step), 0, columns - 1);
+            const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / step), 0, rows - 1);
+            const int index = row * columns + column;
+            const ImVec2 a(origin.x + static_cast<float>(column) * step, origin.y + static_cast<float>(row) * step);
+            draw.AddRect(a, ImVec2(a.x + cell, a.y + cell), IM_COL32(255, 255, 255, 200), 0.0f, 1.5f);
+            ImGui::SetTooltip("%s", label(index).c_str());
+            if (clicked) {
+                picked = index;
+            }
+        }
+    }
+    ImGui::EndChild();
+    return picked;
 }
 
 } // namespace rccfrg::editor

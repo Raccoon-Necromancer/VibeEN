@@ -4,7 +4,9 @@
 // латиницей), переименование со ссылками одним шагом истории, удаление неиспользуемого в .trash/.
 // Форма метаданных листа персонажа — sheet_form.cpp.
 
+#include "db_widgets.hpp"
 #include "editor_app.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/audio/decode.hpp>
 #include <rccfrg/build/pipeline.hpp>
@@ -223,14 +225,14 @@ void EditorApp::drawAssetsPanel() {
     }
     ImGui::EndChild();
     ImGui::SameLine();
-    if (ImGui::BeginChild("details", ImVec2(0.0f, 0.0f))) {
+    if (beginScrollArea("details", ImVec2(0.0f, 0.0f))) {
         if (m_assets.selected.empty()) {
             ImGui::TextDisabled("%s", tr("assets.pick"));
         } else {
             drawAssetDetails(m_assets.selected);
         }
     }
-    ImGui::EndChild();
+    endScrollArea();
     drawRenameAssetModal();
     ImGui::End();
 }
@@ -499,12 +501,13 @@ void EditorApp::drawAssetPreview(const std::string& path) {
                               ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             ImDrawList& draw = *ImGui::GetWindowDrawList();
-            // Шахматка под прозрачным.
+            // Шахматка под прозрачным — только в видимой части (у картинки 2048×2048 при ×4 — миллион клеток).
             const float cell = 8.0f;
             const int rows = static_cast<int>(std::ceil(h * scale / cell));
             const int columns = static_cast<int>(std::ceil(w * scale / cell));
-            for (int row = 0; row < rows; ++row) {
-                for (int column = 0; column < columns; ++column) {
+            const GridSpan span = visibleCells(draw, origin, ImVec2(cell, cell), columns, rows);
+            for (int row = span.firstRow; row < span.lastRow; ++row) {
+                for (int column = span.firstColumn; column < span.lastColumn; ++column) {
                     const float x = static_cast<float>(column) * cell;
                     const float y = static_cast<float>(row) * cell;
                     const bool dark = (row + column) % 2 == 0;

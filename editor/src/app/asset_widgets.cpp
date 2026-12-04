@@ -3,6 +3,7 @@
 // «Добавить файл…» — системный диалог копирует выбранный файл в нужную папку проекта.
 
 #include "editor_app.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/file.hpp>
@@ -332,25 +333,19 @@ bool EditorApp::iconPicker(const char* label, int& icon) {
             ImGui::CloseCurrentPopup();
         }
         if (texture && size > 0) {
+            // Крупный лист (2048×2048 — до 65536 иконок) — в области с прокруткой, рисуются только видимые.
             const int columns = std::max(1, texture.value->width / size);
-            const int count = columns * std::max(1, texture.value->height / size);
-            for (int index = 0; index < count; ++index) {
-                if (index % columns != 0) {
-                    ImGui::SameLine(0.0f, 2.0f);
-                }
-                ImGui::PushID(index);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 1.0f));
-                if (drawIcon(index, "i", ImGui::GetFontSize() * 2.2f)) {
-                    changed = icon != index;
-                    icon = index;
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::PopStyleVar();
-                if (index == icon) {
-                    ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                        IM_COL32(255, 220, 80, 255), 0.0f, 2.0f);
-                }
-                ImGui::PopID();
+            const int rows = std::max(1, texture.value->height / size);
+            const int picked = pickImageCell(
+                "grid", *texture.value, columns, rows, std::max(24.0f, ImGui::GetFontSize() * 2.2f), icon,
+                [&](int index) {
+                    return anim::FrameRect{(index % columns) * size, (index / columns) * size, size, size};
+                },
+                [](int index) { return std::to_string(index); });
+            if (picked >= 0) {
+                changed = icon != picked;
+                icon = picked;
+                ImGui::CloseCurrentPopup();
             }
         }
         ImGui::EndPopup();

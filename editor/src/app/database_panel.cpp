@@ -5,6 +5,7 @@
 // Форма правит рабочую копию записи; если копия изменилась, она пишется в документ одним шагом
 // истории. Тексты по ключам "str:" — в таблицу строк в том же шаге.
 
+#include "db_widgets.hpp"
 #include "editor_app.hpp"
 
 #include <rccfrg/core/log.hpp>
@@ -164,7 +165,7 @@ void EditorApp::drawDatabasePanel() {
     }
     ImGui::EndChild();
     ImGui::SameLine();
-    ImGui::BeginChild("form", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+    beginScrollArea("form", ImVec2(0.0f, 0.0f));
     if (m_dbSection == kTilesetsSection) {
         drawTilesetForm();
     } else {
@@ -177,7 +178,7 @@ void EditorApp::drawDatabasePanel() {
             drawRecordForm(section);
         }
     }
-    ImGui::EndChild();
+    endScrollArea();
     ImGui::End();
     drawDeleteRecordModal();
 }

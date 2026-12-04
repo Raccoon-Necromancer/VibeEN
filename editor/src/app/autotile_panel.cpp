@@ -105,7 +105,8 @@ void EditorApp::drawAutotilePalette() {
     const int selected = single && data::isAutotileCode(m_stamp.cells[0]) ? data::autotileIdOf(m_stamp.cells[0]) : 0;
 
     ImGui::BeginChild("autotiles");
-    const float icon = std::clamp(ImGui::GetFontSize() * 3.0f, 32.0f, static_cast<float>(tileset.tileSize) * 1.5f);
+    const float icon =
+        std::clamp(ImGui::GetFontSize() * 3.0f, 32.0f, std::max(32.0f, static_cast<float>(tileset.tileSize) * 1.5f));
     const float itemWidth = icon + ImGui::GetFontSize() * 2.0f;
     const float available = ImGui::GetContentRegionAvail().x;
     const int perRow = std::max(1, static_cast<int>(available / (itemWidth + ImGui::GetStyle().ItemSpacing.x)));
@@ -272,22 +273,20 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s", tr("autotile.pickHint"));
         ImGui::PopStyleColor();
+        // Широкий тайлсет (до 2048 точек и больше) не сжимается мельче 12 точек на тайл — прокручивается.
         const float available = ImGui::GetContentRegionAvail().x;
-        const float cell = std::clamp(std::floor(available / static_cast<float>(geometry.columns)), 12.0f,
-                                      static_cast<float>(geometry.tileSize));
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        const float cell = fitCell(available, geometry.columns, 12.0f, static_cast<float>(geometry.tileSize));
         const ImVec2 size(cell * static_cast<float>(geometry.columns), cell * static_cast<float>(geometry.rows));
+        const float scrollbar = size.x > available ? ImGui::GetStyle().ScrollbarSize : 0.0f;
+        ImGui::BeginChild("image", ImVec2(0.0f, size.y + scrollbar), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_HorizontalScrollbar);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("image", size);
         const bool hovered = ImGui::IsItemHovered();
         const bool clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
         ImDrawList& drawList = *ImGui::GetWindowDrawList();
         drawList.AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(20, 20, 24, 255));
-        for (int tile = 0; tile < geometry.tileCount(); ++tile) {
-            drawTile(drawList, texture, geometry, tile,
-                     ImVec2(origin.x + static_cast<float>(tile % geometry.columns) * cell,
-                            origin.y + static_cast<float>(tile / geometry.columns) * cell),
-                     cell);
-        }
+        drawTileGrid(drawList, texture, geometry, origin, cell);
         const auto blockRect = [&](int tile, int frames, ImU32 color, float thickness) {
             const ImVec2 a(origin.x + static_cast<float>(tile % geometry.columns) * cell,
                            origin.y + static_cast<float>(tile / geometry.columns) * cell);
@@ -323,9 +322,11 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
                 }
             }
         }
+        ImGui::EndChild();
 
         // Предпросмотр форм выбранного набора.
         if (index >= 0) {
+            ImDrawList& previewList = *ImGui::GetWindowDrawList();
             const data::TilesetDef preview = tilesetOf(tileset); // с только что выбранным блоком
             const int code = data::autotileCode(m_dbAutotile);
             std::vector<int> cells;
@@ -335,23 +336,24 @@ bool EditorApp::drawAutotileSection(JsonDocument& tileset) {
                 }
             }
             ImGui::TextDisabled("%s", tr("autotile.preview"));
-            const float previewCell = std::clamp(std::floor(available / static_cast<float>(kPreviewWidth)), 16.0f,
-                                                 std::floor(static_cast<float>(geometry.tileSize) * 0.75f));
+            const float previewCell =
+                fitCell(available, kPreviewWidth, 16.0f, std::floor(static_cast<float>(geometry.tileSize) * 0.75f));
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const ImVec2 previewSize(previewCell * static_cast<float>(kPreviewWidth),
                                      previewCell * static_cast<float>(kPreviewHeight));
             ImGui::Dummy(previewSize);
-            drawList.AddRectFilled(at, ImVec2(at.x + previewSize.x, at.y + previewSize.y), IM_COL32(40, 44, 40, 255));
+            previewList.AddRectFilled(at, ImVec2(at.x + previewSize.x, at.y + previewSize.y),
+                                      IM_COL32(40, 44, 40, 255));
             // Подложка — тайл 0 тайлсета (обычно трава): набор лежит на ней, как на карте.
             for (int y = 0; y < kPreviewHeight; ++y) {
                 for (int x = 0; x < kPreviewWidth; ++x) {
                     drawTile(
-                        drawList, texture, preview, 0,
+                        previewList, texture, preview, 0,
                         ImVec2(at.x + static_cast<float>(x) * previewCell, at.y + static_cast<float>(y) * previewCell),
                         previewCell);
                 }
             }
-            drawCellGrid(drawList, texture, preview, cells, kPreviewWidth, kPreviewHeight, at, previewCell, m_time);
+            drawCellGrid(previewList, texture, preview, cells, kPreviewWidth, kPreviewHeight, at, previewCell, m_time);
         }
     }
     return tileset != before;
@@ -413,7 +415,7 @@ bool EditorApp::tileValuePicker(const char* id, int& value) {
             value = data::kNoTile;
             changed = true;
         }
-        const float cell = std::clamp(ImGui::GetFontSize() * 2.0f, 24.0f, static_cast<float>(tileset.tileSize));
+        const float cell = std::max(24.0f, std::min(ImGui::GetFontSize() * 2.0f, static_cast<float>(tileset.tileSize)));
         ImDrawList& popupList = *ImGui::GetWindowDrawList();
         if (!tileset.autotiles.empty()) {
             ImGui::SeparatorText(tr("palette.modeAutotiles"));
@@ -440,28 +442,14 @@ bool EditorApp::tileValuePicker(const char* id, int& value) {
             }
         }
         ImGui::SeparatorText(tr("palette.modeTiles"));
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton(
-            "tiles", ImVec2(cell * static_cast<float>(tileset.columns), cell * static_cast<float>(tileset.rows)));
-        const bool hovered = ImGui::IsItemHovered();
-        for (int tile = 0; tile < tileset.tileCount(); ++tile) {
-            const ImVec2 at(origin.x + static_cast<float>(tile % tileset.columns) * cell,
-                            origin.y + static_cast<float>(tile / tileset.columns) * cell);
-            drawTile(popupList, m_map.tilesetTexture, tileset, tile, at, cell);
-            if (tile == value) {
-                popupList.AddRect(at, ImVec2(at.x + cell, at.y + cell), IM_COL32(255, 230, 90, 255), 0.0f, 2.0f);
-            }
-        }
-        if (hovered) {
-            const ImVec2 mouse = ImGui::GetIO().MousePos;
-            const int column = std::clamp(static_cast<int>((mouse.x - origin.x) / cell), 0, tileset.columns - 1);
-            const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / cell), 0, tileset.rows - 1);
-            ImGui::SetTooltip("%s", cellValueLabel(tileset, row * tileset.columns + column).c_str());
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                value = row * tileset.columns + column;
-                changed = true;
-                ImGui::CloseCurrentPopup();
-            }
+        const int picked = pickImageCell(
+            "tiles", m_map.tilesetTexture, tileset.columns, tileset.rows, cell,
+            data::isAutotileCode(value) ? -1 : value, [&](int tile) { return anim::tileRect(tileset, tile); },
+            [&](int tile) { return cellValueLabel(tileset, tile); });
+        if (picked >= 0) {
+            value = picked;
+            changed = true;
+            ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
     }

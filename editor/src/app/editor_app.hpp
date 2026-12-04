@@ -819,6 +819,7 @@ private:
         int animation = 0; // ID записи, к которой относится состояние
         int frame = 0; // выбранный кадр
         int cell = 0; // выбранная ячейка кадра
+        int sheetZoom = 0; // масштаб листа под кадром: 0 — вписать, 1 — ×1, 2 — ×2
         bool playing = false;
         bool loop = false;
         int step = 0; // шагов проиграно

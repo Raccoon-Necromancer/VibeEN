@@ -562,17 +562,17 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     m_listBattle = true;
     const float width = ImGui::GetContentRegionAvail().x;
     if (width >= ImGui::GetFontSize() * 46.0f) {
-        ImGui::BeginChild("page", ImVec2(ImGui::GetFontSize() * 21.0f, 0), ImGuiChildFlags_ResizeX);
+        beginScrollArea("page", ImVec2(ImGui::GetFontSize() * 21.0f, 0), ImGuiChildFlags_ResizeX);
         drawTroopPageSettings(path, troop, pageValue, pagePointer);
-        ImGui::EndChild();
+        endScrollArea();
         ImGui::SameLine();
         ImGui::BeginChild("commands", ImVec2(0, 0));
         drawCommandList(path, pagePointer / "commands", errorPath);
         ImGui::EndChild();
     } else {
-        ImGui::BeginChild("page", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.45f), ImGuiChildFlags_ResizeY);
+        beginScrollArea("page", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.45f), ImGuiChildFlags_ResizeY);
         drawTroopPageSettings(path, troop, pageValue, pagePointer);
-        ImGui::EndChild();
+        endScrollArea();
         drawCommandList(path, pagePointer / "commands", errorPath);
     }
 }

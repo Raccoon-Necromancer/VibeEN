@@ -98,6 +98,17 @@ void hintText(const char* text) {
     ImGui::PopStyleColor();
 }
 
+bool beginScrollArea(const char* id, ImVec2 size, ImGuiChildFlags flags) {
+    const bool open = ImGui::BeginChild(id, size, flags, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    return open;
+}
+
+void endScrollArea() {
+    ImGui::PopTextWrapPos();
+    ImGui::EndChild();
+}
+
 bool hasTerm(const char* key) {
     return std::string_view(tr(key)) != key;
 }

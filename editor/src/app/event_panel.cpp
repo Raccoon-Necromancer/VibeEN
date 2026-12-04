@@ -2,7 +2,9 @@
 // щелчком по карте или из списка общих событий. Страницы — вкладками; у страницы — условия, графика,
 // триггер и приоритет, движение и список команд. Каждая правка — шаг истории.
 
+#include "db_widgets.hpp"
 #include "editor_app.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/core/file.hpp>
@@ -206,17 +208,17 @@ void EditorApp::drawEventPanel() {
     const float width = ImGui::GetContentRegionAvail().x;
     const bool wide = width >= ImGui::GetFontSize() * 46.0f;
     if (wide) {
-        ImGui::BeginChild("page", ImVec2(ImGui::GetFontSize() * 21.0f, 0), ImGuiChildFlags_ResizeX);
+        beginScrollArea("page", ImVec2(ImGui::GetFontSize() * 21.0f, 0), ImGuiChildFlags_ResizeX);
         drawPageSettings(page, pagePointer);
-        ImGui::EndChild();
+        endScrollArea();
         ImGui::SameLine();
         ImGui::BeginChild("commands", ImVec2(0, 0));
         drawCommandList(path, pagePointer / "commands", mine ? errorPath : std::string());
         ImGui::EndChild();
     } else {
-        ImGui::BeginChild("page", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.45f), ImGuiChildFlags_ResizeY);
+        beginScrollArea("page", ImVec2(0, ImGui::GetContentRegionAvail().y * 0.45f), ImGuiChildFlags_ResizeY);
         drawPageSettings(page, pagePointer);
-        ImGui::EndChild();
+        endScrollArea();
         drawCommandList(path, pagePointer / "commands", mine ? errorPath : std::string());
     }
     ImGui::End();
@@ -534,24 +536,13 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
         ImGui::SameLine();
         ImGui::TextDisabled("%s", trf("graphic.tileNumber", std::to_string(tile)).c_str());
         if (ImGui::BeginPopup("tilePicker")) {
-            const float cell = 32.0f;
-            for (int index = 0; index < tileset.tileCount(); ++index) {
-                if (index % tileset.columns != 0) {
-                    ImGui::SameLine(0.0f, 1.0f);
-                }
-                ImGui::PushID(index);
-                uv(index, a, b);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 1.0f));
-                if (ImGui::ImageButton("t", texture, ImVec2(cell, cell), a, b)) {
-                    setGraphic(JsonDocument::object({{"tile", index}}));
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::PopStyleVar();
-                if (index == tile) {
-                    ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                        IM_COL32(255, 220, 80, 255), 0.0f, 2.0f);
-                }
-                ImGui::PopID();
+            const int picked = pickImageCell(
+                "grid", m_map.tilesetTexture, tileset.columns, tileset.rows, 32.0f, tile,
+                [&](int index) { return anim::tileRect(tileset, index); },
+                [&](int index) { return cellValueLabel(tileset, index); });
+            if (picked >= 0) {
+                setGraphic(JsonDocument::object({{"tile", picked}}));
+                ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
         }

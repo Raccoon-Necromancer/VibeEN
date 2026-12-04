@@ -7,6 +7,7 @@
 // шире формы прокручиваются по горизонтали (лист 2048 px — 42 кадра по 48). Правка — шаг истории документа
 // <лист>.meta.json, проверка — разборщиком движка.
 
+#include "db_widgets.hpp"
 #include "editor_app.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace rccfrg::editor {
 
@@ -280,9 +282,7 @@ bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDe
             ImGui::SetTooltip("%s", tr("sheet.anchorResetHint"));
         }
     }
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextDisabled("%s", tr("sheet.anchorHint"));
-    ImGui::PopTextWrapPos();
+    hintText(tr("sheet.anchorHint"));
 
     // Кадр 0 первой строки, крупно — но не шире формы (кадр 2048 — мельче ×1); рамка — клетка карты, опора —
     // середина её нижнего края.
@@ -550,9 +550,26 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
     if (ImGui::Button(tr("sheet.restart"))) {
         m_sheetForm.player.play(clip, true);
     }
+    // Крупный кадр (лист 2048 — кадр 512) — мельче масштаба игры: четыре направления стоят рядом, не наползая, и
+    // по возможности помещаются в ширину формы.
+    const float font = ImGui::GetFontSize();
+    const float frameSide = static_cast<float>(std::max({def.frameWidth, def.frameHeight, 1}));
+    float scale = kGameScale;
+    if (frameSide * kGameScale > font * 16.0f) {
+        const float fitWidth = (ImGui::GetContentRegionAvail().x - font * 3.0f) / 4.0f;
+        scale = std::max(font * 4.0f, std::min(font * 16.0f, fitWidth)) / frameSide;
+    }
     ImGui::SameLine();
-    ImGui::TextDisabled(
-        "%s", trf("sheet.previewInfo", m_sheetForm.clip, std::to_string(m_sheetForm.player.position())).c_str());
+    if (scale < kGameScale) {
+        char shown[16];
+        std::snprintf(shown, sizeof shown, "%.2g", static_cast<double>(scale));
+        ImGui::TextDisabled(
+            "%s", trf("sheet.previewInfoSmall", m_sheetForm.clip, std::to_string(m_sheetForm.player.position()), shown)
+                      .c_str());
+    } else {
+        ImGui::TextDisabled(
+            "%s", trf("sheet.previewInfo", m_sheetForm.clip, std::to_string(m_sheetForm.player.position())).c_str());
+    }
     // Проигрыватель движка: шаги логики — по часам редактора (60 в секунду).
     const std::uint64_t steps = std::min<std::uint64_t>(m_time - std::min(m_time, m_sheetForm.lastTime), 10);
     m_sheetForm.lastTime = m_time;
@@ -564,16 +581,18 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
 
     // Клетки тайлсета текущей карты (тайл 0), иначе шахматка; персонаж — опорой на середину нижнего края.
     const bool tiles = m_map.def.has_value() && m_map.tilesetTexture.valid();
-    const float tile = (tiles ? m_map.tileSize() : 48.0f) * kGameScale;
-    const float above = std::max(0.0f, static_cast<float>(def.anchorY) * kGameScale - tile);
-    const float gap = ImGui::GetFontSize();
+    const float tile = (tiles ? m_map.tileSize() : 48.0f) * scale;
+    const float above = std::max(0.0f, static_cast<float>(def.anchorY) * scale - tile);
+    const float gap = font;
+    // Шаг между направлениями — по клетке или по кадру, что шире (кадр стоит опорой на середине клетки).
+    const float column = std::max(tile, static_cast<float>(def.frameWidth) * scale);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(tile * 4.0f + gap * 3.0f, above + tile + ImGui::GetFontSize() * 1.5f));
+    ImGui::Dummy(ImVec2(column * 4.0f + gap * 3.0f, above + tile + ImGui::GetFontSize() * 1.5f));
     ImDrawList& draw = *ImGui::GetWindowDrawList();
     const auto tw = static_cast<float>(texture.width);
     const auto th = static_cast<float>(texture.height);
     for (int i = 0; i < 4; ++i) {
-        const ImVec2 cell(origin.x + static_cast<float>(i) * (tile + gap), origin.y + above);
+        const ImVec2 cell(origin.x + static_cast<float>(i) * (column + gap) + (column - tile) / 2.0f, origin.y + above);
         if (tiles) {
             const anim::FrameRect ground = anim::tileRect(m_map.tileset, 0);
             const auto gw = static_cast<float>(m_map.tilesetTexture.width);
@@ -588,12 +607,11 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
         }
         draw.AddRect(cell, ImVec2(cell.x + tile, cell.y + tile), IM_COL32(255, 255, 255, 50));
         const anim::FrameRect frame = anim::characterFrame(def, kDirections[i], m_sheetForm.player.frame());
-        const float left = cell.x + tile / 2.0f - static_cast<float>(def.anchorX) * kGameScale;
-        const float top = cell.y + tile - static_cast<float>(def.anchorY) * kGameScale;
+        const float left = cell.x + tile / 2.0f - static_cast<float>(def.anchorX) * scale;
+        const float top = cell.y + tile - static_cast<float>(def.anchorY) * scale;
         draw.AddImage(
             ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(texture))), ImVec2(left, top),
-            ImVec2(left + static_cast<float>(frame.width) * kGameScale,
-                   top + static_cast<float>(frame.height) * kGameScale),
+            ImVec2(left + static_cast<float>(frame.width) * scale, top + static_cast<float>(frame.height) * scale),
             ImVec2(static_cast<float>(frame.x) / tw, static_cast<float>(frame.y) / th),
             ImVec2(static_cast<float>(frame.x + frame.width) / tw, static_cast<float>(frame.y + frame.height) / th));
         draw.AddText(ImVec2(cell.x, cell.y + tile + 2.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled),

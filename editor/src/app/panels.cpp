@@ -1,8 +1,8 @@
 // Панели редактора карт: дерево карт, свойства карты, палитра тайлов, слои.
 
 #include "editor_app.hpp"
+#include "tile_images.hpp"
 
-#include <rccfrg/anim/sprite_sheet.hpp>
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/terms.hpp>
 
@@ -533,25 +533,14 @@ void EditorApp::drawTilePalette() {
     ImGui::BeginChild("tiles", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     const float available = ImGui::GetContentRegionAvail().x;
     const float natural = static_cast<float>(tileset.tileSize);
-    const float cell = std::clamp(std::floor(available / static_cast<float>(tileset.columns)), 16.0f, natural);
+    const float cell = fitCell(available, tileset.columns, 16.0f, natural);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 size(cell * static_cast<float>(tileset.columns), cell * static_cast<float>(tileset.rows));
     ImGui::InvisibleButton("palette", size);
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    const auto texture = static_cast<ImTextureID>(ImGuiRenderer::textureId(m_map.tilesetTexture));
-    const auto width = static_cast<float>(m_map.tilesetTexture.width);
-    const auto height = static_cast<float>(m_map.tilesetTexture.height);
     drawList.AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(20, 20, 24, 255));
-    for (int tile = 0; tile < tileset.tileCount(); ++tile) {
-        const anim::FrameRect source = anim::tileRect(tileset, tile);
-        const ImVec2 a(origin.x + static_cast<float>(tile % tileset.columns) * cell,
-                       origin.y + static_cast<float>(tile / tileset.columns) * cell);
-        drawList.AddImage(ImTextureRef(texture), a, ImVec2(a.x + cell, a.y + cell),
-                          ImVec2(static_cast<float>(source.x) / width, static_cast<float>(source.y) / height),
-                          ImVec2(static_cast<float>(source.x + source.width) / width,
-                                 static_cast<float>(source.y + source.height) / height));
-    }
+    drawTileGrid(drawList, m_map.tilesetTexture, tileset, origin, cell);
     // Выбор прямоугольником: штамп из нескольких тайлов.
     static std::optional<std::pair<int, int>> dragStart;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
