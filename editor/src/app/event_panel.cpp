@@ -128,16 +128,8 @@ CommandDefaults EditorApp::commandDefaults() {
 }
 
 void EditorApp::drawEventPanel() {
-    // Фокус — несколько кадров подряд: окно, которое появляется впервые (консоль при запуске), забирает
-    // фокус себе.
-    if (m_focusEvent > 0) {
-        --m_focusEvent;
-        if (ImGui::FindWindowByName("###event") != nullptr) {
-            ImGui::SetWindowFocus("###event"); // вкладка в доке становится выбранной
-        } else {
-            ImGui::SetNextWindowFocus();
-        }
-    }
+    focusWindowFrames(m_focusEvent, "###event");
+    defaultWindowRect(0.20f, 0.03f, 0.52f, 0.92f); // над картой, правее списка карт
     std::string path;
     JsonPointer root;
     m_listBattle = false;

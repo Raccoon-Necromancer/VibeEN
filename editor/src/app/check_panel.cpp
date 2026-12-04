@@ -240,13 +240,13 @@ void EditorApp::openIssue(const gameplay::ProjectIssue& issue) {
 // Панель «Проверка»
 
 void EditorApp::drawCheckPanel() {
-    if (m_focusCheck > 0) {
-        --m_focusCheck;
-        if (ImGui::FindWindowByName("###check") != nullptr) {
-            ImGui::SetWindowFocus("###check");
-        } else {
-            ImGui::SetNextWindowFocus();
+    focusWindowFrames(m_focusCheck, "###check");
+    if (!m_project) {
+        if (ImGui::Begin((std::string(tr("panel.check")) + "###check").c_str(), &m_showCheck)) {
+            ImGui::TextDisabled("%s", tr("welcome.subtitle"));
         }
+        ImGui::End();
+        return;
     }
     const std::vector<gameplay::ProjectIssue>& issues = m_project->issues();
     const std::string title =

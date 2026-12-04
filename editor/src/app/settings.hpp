@@ -10,8 +10,9 @@
 namespace rccfrg::editor {
 
 struct EditorSettings {
-    // Раскладка по умолчанию; новая версия — раскладка заново (4 — «Плагины», M6c; 5 — «Ресурсы» и «Профайлер», M6e).
-    static constexpr int kLayoutVersion = 5;
+    // Раскладка по умолчанию; новая версия — раскладка заново (4 — «Плагины», M6c; 5 — «Ресурсы» и «Профайлер», M6e;
+    // 6 — главное окно и плавающие окна, M10).
+    static constexpr int kLayoutVersion = 6;
     static constexpr std::size_t kMaxRecent = 10;
 
     std::string language; // "ru", "en" («Вид → Язык»); пусто — ещё не выбран: при первом запуске — язык системы

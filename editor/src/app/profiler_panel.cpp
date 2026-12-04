@@ -45,15 +45,13 @@ std::string megabytes(std::uint64_t bytes) {
 } // namespace
 
 void EditorApp::drawProfilerPanel() {
-    if (m_focusProfiler > 0) {
-        --m_focusProfiler;
-        if (ImGui::FindWindowByName("###profiler") != nullptr) {
-            ImGui::SetWindowFocus("###profiler");
-        } else {
-            ImGui::SetNextWindowFocus();
-        }
-    }
+    focusWindowFrames(m_focusProfiler, "###profiler");
     if (!ImGui::Begin(windowTitle("panel.profiler", "profiler").c_str(), &m_showProfiler)) {
+        ImGui::End();
+        return;
+    }
+    if (!m_project) { // данные профайлера — о запуске игры проекта
+        ImGui::TextDisabled("%s", tr("welcome.subtitle"));
         ImGui::End();
         return;
     }

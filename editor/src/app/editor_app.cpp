@@ -64,7 +64,49 @@ void applyStyle(float scale) {
     style.FontScaleDpi = scale;
 }
 
+// Плавающие окна (решение 2 плана M10): «Раскладка по умолчанию» стирает их место и размер — при следующем
+// показе действует defaultWindowRect. «Консоль», «Проверка» и «Профайлер» — в плавающем доке раскладки.
+constexpr const char* kFloatingWindows[] = {"###database", "###strings",    "###assets",
+                                            "###plugins",  "###properties", "###event"};
+
+// Рабочая область главного окна в этом кадре — под строкой меню и строкой окон. WorkPos и WorkSize окна ImGui
+// учитывают строки только со следующего кадра: окно, открытое при запуске, налезало на строку окон.
+ImRect workRect() {
+    return static_cast<ImGuiViewportP*>(ImGui::GetMainViewport())->GetBuildWorkRect();
+}
+
+// Пристыковать окно name к узлу node номером order среди вкладок узла (без номера вкладки идут в порядке
+// первого показа окон).
+void dockWindowAt(const char* name, ImGuiID node, short order) {
+    ImGui::DockBuilderDockWindow(name, node);
+    const ImGuiID id = ImHashStr(name);
+    if (ImGuiWindow* window = ImGui::FindWindowByID(id)) {
+        window->DockOrder = order;
+    } else if (ImGuiWindowSettings* settings = ImGui::FindWindowSettingsByID(id)) {
+        settings->DockOrder = order;
+    }
+}
+
 } // namespace
+
+void defaultWindowRect(float x, float y, float width, float height) {
+    const ImRect work = workRect();
+    const ImVec2 size = work.GetSize();
+    ImGui::SetNextWindowPos(ImVec2(work.Min.x + size.x * x, work.Min.y + size.y * y), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(size.x * width, size.y * height), ImGuiCond_FirstUseEver);
+}
+
+void focusWindowFrames(int& frames, const char* id) {
+    if (frames <= 0) {
+        return;
+    }
+    --frames;
+    if (ImGui::FindWindowByName(id) != nullptr) {
+        ImGui::SetWindowFocus(id); // вкладка в доке становится выбранной, плавающее окно — поверх других
+    } else {
+        ImGui::SetNextWindowFocus();
+    }
+}
 
 std::string settingsDirectory(const std::string& settingsDir) {
     if (settingsDir.empty()) {
@@ -99,6 +141,8 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable | ImGuiConfigFlags_NavEnableKeyboard;
+    // Окна стыкуются только с зажатым Shift (решение 5 плана M10): без него плавающее окно просто двигается.
+    io.ConfigDockingWithShift = true;
     m_iniPath = m_settingsDir + "imgui.ini";
     io.IniFilename = m_iniPath.c_str();
     if (m_settings.layoutVersion != EditorSettings::kLayoutVersion) {
@@ -146,6 +190,7 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         const int id = colon == std::string::npos ? 0 : std::atoi(request.c_str() + colon + 1);
         if (sectionId == "tilesets") {
             m_dbSection = kTilesetsSection;
+            m_showDatabase = true;
             m_focusDatabase = 3;
             if (colon != std::string::npos) {
                 m_dbTileset = request.substr(colon + 1); // tilesets:ID — тайлсет по строковому ID
@@ -158,7 +203,7 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         }
     }
     if (!m_options.plugins.empty() && m_project) {
-        // Проверки CI: панель «Плагины», выбранный плагин.
+        // Проверки CI: окно «Плагины», выбранный плагин.
         m_showPlugins = true;
         m_focusPlugins = 3;
         if (m_options.plugins != "*") {
@@ -193,10 +238,11 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         m_focusProfiler = 3;
     }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
-        // Проверки CI: событие текущей карты открыто в панели, слой событий выбран.
+        // Проверки CI: событие текущей карты открыто в окне, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
         m_selectedEvent = m_options.event;
         m_layer = kEventsLayer;
+        m_showEvent = true;
         m_focusEvent = 3;
         m_selectPage = true;
     }
@@ -367,6 +413,7 @@ void EditorApp::frame() {
     }
     handleShortcuts();
     drawMenuBar();
+    drawWindowBar(); // до дока: док главного окна начинается под строкой окон
     drawDockspace();
     if (m_project) {
         if (m_showMaps) {
@@ -394,14 +441,8 @@ void EditorApp::frame() {
         if (m_showAssets) {
             drawAssetsPanel();
         }
-        if (m_showProfiler) {
-            drawProfilerPanel();
-        }
         if (m_showPlugins) {
             drawPluginsPanel();
-        }
-        if (m_showCheck) {
-            drawCheckPanel();
         }
         if (m_showEvent) {
             drawEventPanel();
@@ -422,6 +463,15 @@ void EditorApp::frame() {
     // Процесс сборки читается каждый кадр — и без открытого проекта: иначе его вывод не забирался бы,
     // и сборщик мог встать на полном канале.
     m_buildRunner.poll();
+    // Док инструментов — и без проекта, все три вкладки (решение 4 плана M10): одно окно в плавающем доке
+    // ImGui показывает без дока, в углу и по размеру содержимого. «Консоль» — последней: новое окно получает
+    // фокус, а вкладка окна с фокусом в доке выбрана.
+    if (m_showCheck) {
+        drawCheckPanel();
+    }
+    if (m_showProfiler) {
+        drawProfilerPanel();
+    }
     if (m_showConsole) {
         m_console.draw(windowTitle("panel.console", "console").c_str(), &m_showConsole);
     }
@@ -528,25 +578,25 @@ void EditorApp::drawMenuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(tr("menu.map"))) {
+        if (ImGui::MenuItem(tr("menu.map.properties"), nullptr, false, m_project && !m_currentMap.empty())) {
+            openMapProperties();
+        }
         if (ImGui::MenuItem(tr("menu.map.replaceTile"), nullptr, false, m_map.def.has_value())) {
             openReplaceTile();
         }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(tr("menu.view"))) {
+        // Панели главного окна и окно «Консоль · Проверка · Профайлер»; остальные окна — в строке окон, в меню
+        // карты и по событиям (решение 6 плана M10).
         ImGui::MenuItem(tr("panel.maps"), nullptr, &m_showMaps);
-        ImGui::MenuItem(tr("panel.properties"), nullptr, &m_showProperties);
         ImGui::MenuItem(tr("panel.palette"), nullptr, &m_showPalette);
         ImGui::MenuItem(tr("panel.layers"), nullptr, &m_showLayers);
-        ImGui::MenuItem(tr("panel.event"), nullptr, &m_showEvent);
         ImGui::MenuItem(tr("panel.common"), nullptr, &m_showCommon);
-        ImGui::MenuItem(tr("panel.database"), nullptr, &m_showDatabase);
-        ImGui::MenuItem(tr("panel.strings"), nullptr, &m_showStrings);
-        ImGui::MenuItem(tr("panel.assets"), nullptr, &m_showAssets);
-        ImGui::MenuItem(tr("panel.profiler"), nullptr, &m_showProfiler);
-        ImGui::MenuItem(tr("panel.plugins"), nullptr, &m_showPlugins);
-        ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
+        ImGui::Separator();
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
+        ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
+        ImGui::MenuItem(tr("panel.profiler"), nullptr, &m_showProfiler);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
             m_resetLayout = true;
@@ -601,6 +651,36 @@ void EditorApp::drawMenuBar() {
     ImGui::EndMainMenuBar();
 }
 
+void EditorApp::drawWindowBar() {
+    // Вторая строка, как строка меню (BeginMainMenuBar): щелчок открывает окно и выводит его вперёд,
+    // открытое окно подсвечено; закрывается окно своим крестиком.
+    ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
+    if (ImGui::BeginViewportSideBar("##WindowBar", viewport, ImGuiDir_Up, ImGui::GetFrameHeight(), flags) &&
+        ImGui::BeginMenuBar()) {
+        const bool project = m_project != nullptr;
+        bool first = true;
+        const auto item = [&](const char* key, bool& show, int& focus) {
+            // Зазор между кнопками: подсветки двух открытых окон рядом не сливаются в одну полосу.
+            if (!first) {
+                ImGui::Dummy(ImVec2(ImGui::GetStyle().ItemSpacing.x * 0.5f, 0.0f));
+            }
+            first = false;
+            if (ImGui::MenuItem(tr(key), nullptr, project && show, project)) {
+                show = true;
+                focus = 3;
+            }
+        };
+        item("panel.database", m_showDatabase, m_focusDatabase);
+        item("panel.strings", m_showStrings, m_focusStrings);
+        item("panel.assets", m_showAssets, m_focusAssets);
+        item("panel.plugins", m_showPlugins, m_focusPlugins);
+        ImGui::EndMenuBar();
+    }
+    ImGui::End();
+}
+
 void EditorApp::drawDockspace() {
     const ImGuiID dockspace = ImGui::GetID("MainDockspace");
     if (m_resetLayout || ImGui::DockBuilderGetNode(dockspace) == nullptr) {
@@ -614,33 +694,40 @@ void EditorApp::drawDockspace() {
 
 void EditorApp::buildDefaultLayout(ImGuiID dockspace) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::DockBuilderRemoveNode(dockspace);
+    // Все узлы дока — и плавающие, которые пользователь собрал из окон, — заново; окна из них отстыкованы.
+    ImGui::DockContextClearNodes(ImGui::GetCurrentContext(), 0, true);
+    for (const char* window : kFloatingWindows) {
+        ImGui::ClearWindowSettings(window); // место и размер по умолчанию — при следующем показе
+    }
+    // Главное окно (решение 6 плана M10): слева — «Карты» на всю высоту, посередине — карта (и «Начало» без
+    // проекта), справа — «Тайлы» и под ними «Слои».
     ImGui::DockBuilderAddNode(dockspace, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace, viewport->WorkSize);
     ImGuiID center = dockspace;
-    ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.18f, nullptr, &center);
-    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.42f, nullptr, &center);
-    const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.22f, nullptr, &center);
-    const ImGuiID leftBottom = ImGui::DockBuilderSplitNode(left, ImGuiDir_Down, 0.50f, nullptr, &left);
-    // Справа — палитра тайлов и панель «Событие» вкладками на всю высоту (командам нужно место);
-    // слои — вкладкой рядом со свойствами карты.
+    const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.18f, nullptr, &center);
+    ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.30f, nullptr, &center);
+    const ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.30f, nullptr, &right);
     ImGui::DockBuilderDockWindow("###maps", left);
-    ImGui::DockBuilderDockWindow("###common", left);
-    ImGui::DockBuilderDockWindow("###properties", leftBottom);
-    ImGui::DockBuilderDockWindow("###layers", leftBottom);
     ImGui::DockBuilderDockWindow("###palette", right);
-    ImGui::DockBuilderDockWindow("###event", right);
-    ImGui::DockBuilderDockWindow("###console", bottom);
-    ImGui::DockBuilderDockWindow("###check", bottom);
-    ImGui::DockBuilderDockWindow("###profiler", bottom);
-    // В середине — карта, база данных и строки вкладками (карта — первой).
+    ImGui::DockBuilderDockWindow("###layers", rightBottom);
     ImGui::DockBuilderDockWindow("###map", center);
-    ImGui::DockBuilderDockWindow("###database", center);
-    ImGui::DockBuilderDockWindow("###strings", center);
-    ImGui::DockBuilderDockWindow("###assets", center);
-    ImGui::DockBuilderDockWindow("###plugins", center);
     ImGui::DockBuilderDockWindow("###welcome", center);
     ImGui::DockBuilderFinish(dockspace);
+    // «Консоль», «Проверка», «Профайлер» — плавающий док с тремя вкладками внизу, поверх карты (решение 4);
+    // выбрана «Консоль».
+    const ImGuiID tools = ImGui::GetID("ToolsDock");
+    const ImRect work = workRect();
+    const ImVec2 size = work.GetSize();
+    ImGui::DockBuilderAddNode(tools, ImGuiDockNodeFlags_None);
+    ImGui::DockBuilderSetNodePos(tools, ImVec2(work.Min.x + size.x * 0.19f, work.Min.y + size.y * 0.69f));
+    ImGui::DockBuilderSetNodeSize(tools, ImVec2(size.x * 0.50f, size.y * 0.30f));
+    dockWindowAt("###console", tools, 0);
+    dockWindowAt("###check", tools, 1);
+    dockWindowAt("###profiler", tools, 2);
+    ImGui::DockBuilderFinish(tools);
+    if (ImGuiDockNode* node = ImGui::DockBuilderGetNode(tools)) {
+        node->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("###console")); // ID вкладки окна (ImGuiWindow::TabId)
+    }
 }
 
 void EditorApp::drawWelcome() {

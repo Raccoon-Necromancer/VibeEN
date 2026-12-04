@@ -166,14 +166,8 @@ void EditorApp::importAssets(const std::vector<std::string>& sources) {
 }
 
 void EditorApp::drawAssetsPanel() {
-    if (m_focusAssets > 0) {
-        --m_focusAssets;
-        if (ImGui::FindWindowByName("###assets") != nullptr) {
-            ImGui::SetWindowFocus("###assets");
-        } else {
-            ImGui::SetNextWindowFocus();
-        }
-    }
+    focusWindowFrames(m_focusAssets, "###assets");
+    defaultWindowRect(0.12f, 0.05f, 0.76f, 0.86f);
     if (!ImGui::Begin(windowTitle("panel.assets", "assets").c_str(), &m_showAssets)) {
         ImGui::End();
         return;

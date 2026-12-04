@@ -130,14 +130,8 @@ void EditorApp::openDatabase(DbSection section, int id, std::string field) {
 }
 
 void EditorApp::drawDatabasePanel() {
-    if (m_focusDatabase > 0) {
-        --m_focusDatabase;
-        if (ImGui::FindWindowByName("###database") != nullptr) {
-            ImGui::SetWindowFocus("###database");
-        } else {
-            ImGui::SetNextWindowFocus();
-        }
-    }
+    focusWindowFrames(m_focusDatabase, "###database");
+    defaultWindowRect(0.12f, 0.04f, 0.76f, 0.88f);
     if (!ImGui::Begin(windowTitle("panel.database", "database").c_str(), &m_showDatabase)) {
         ImGui::End();
         return;

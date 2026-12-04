@@ -1,4 +1,5 @@
-// Панели редактора карт: дерево карт, свойства карты, палитра тайлов, слои.
+// Панели редактора карт: дерево карт, палитра тайлов, слои — в главном окне; свойства карты — отдельным окном
+// (решение 6 плана M10).
 
 #include "editor_app.hpp"
 #include "tile_images.hpp"
@@ -153,6 +154,11 @@ void EditorApp::drawMapTreeNode(const data::MapIndex& index, const data::MapInde
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
         selectMap(entry.id);
     }
+    // Двойной щелчок по карте — окно «Свойства карты».
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+        selectMap(entry.id);
+        openMapProperties();
+    }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload(kMapPayload, entry.id.c_str(), entry.id.size() + 1);
         ImGui::TextUnformatted(mapDisplayName(entry.id).c_str());
@@ -172,6 +178,10 @@ void EditorApp::drawMapTreeNode(const data::MapIndex& index, const data::MapInde
         ImGui::EndDragDropTarget();
     }
     if (ImGui::BeginPopupContextItem()) {
+        if (ImGui::MenuItem(tr("maps.properties"))) {
+            selectMap(entry.id);
+            openMapProperties();
+        }
         if (ImGui::MenuItem(tr("maps.newChild"))) {
             createMap(entry.id);
         }
@@ -208,6 +218,13 @@ void EditorApp::drawMapTree() {
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(m_currentMap.empty());
+    if (ImGui::Button(tr("maps.properties"))) {
+        openMapProperties();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tr("maps.propertiesHint"));
+    }
+    ImGui::SameLine();
     if (ImGui::Button(tr("maps.delete"))) {
         m_deleteId = m_currentMap;
     }
@@ -291,10 +308,19 @@ void EditorApp::deleteMap(const std::string& id) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Свойства карты
+// Свойства карты — отдельное окно открытой (выбранной в «Картах») карты; выбор другой карты меняет содержимое.
+
+void EditorApp::openMapProperties() {
+    m_showProperties = true;
+    m_focusProperties = 3;
+}
 
 void EditorApp::drawMapProperties() {
-    if (!ImGui::Begin(windowTitle("panel.properties", "properties").c_str(), &m_showProperties)) {
+    focusWindowFrames(m_focusProperties, "###properties");
+    defaultWindowRect(0.185f, 0.03f, 0.27f, 0.64f); // правее списка карт, над картой и окном консоли
+    const std::string title = m_currentMap.empty() ? std::string(tr("panel.properties"))
+                                                   : trf("panel.propertiesNamed", mapDisplayName(m_currentMap));
+    if (!ImGui::Begin((title + "###properties").c_str(), &m_showProperties)) {
         ImGui::End();
         return;
     }

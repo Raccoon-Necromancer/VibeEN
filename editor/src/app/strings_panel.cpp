@@ -36,14 +36,8 @@ void EditorApp::openStrings(const std::string& key) {
 }
 
 void EditorApp::drawStringsPanel() {
-    if (m_focusStrings > 0) {
-        --m_focusStrings;
-        if (ImGui::FindWindowByName("###strings") != nullptr) {
-            ImGui::SetWindowFocus("###strings");
-        } else {
-            ImGui::SetNextWindowFocus();
-        }
-    }
+    focusWindowFrames(m_focusStrings, "###strings");
+    defaultWindowRect(0.20f, 0.08f, 0.60f, 0.76f);
     if (!ImGui::Begin(windowTitle("panel.strings", "strings").c_str(), &m_showStrings)) {
         ImGui::End();
         return;

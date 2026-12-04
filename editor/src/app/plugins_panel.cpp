@@ -266,14 +266,8 @@ bool EditorApp::drawPluginField(const data::PluginField& field, JsonDocument& va
 // Панель «Плагины»
 
 void EditorApp::drawPluginsPanel() {
-    if (m_focusPlugins > 0) {
-        --m_focusPlugins;
-        if (ImGui::FindWindowByName("###plugins") != nullptr) {
-            ImGui::SetWindowFocus("###plugins");
-        } else {
-            ImGui::SetNextWindowFocus();
-        }
-    }
+    focusWindowFrames(m_focusPlugins, "###plugins");
+    defaultWindowRect(0.16f, 0.06f, 0.68f, 0.82f);
     if (!ImGui::Begin(windowTitle("panel.plugins", "plugins").c_str(), &m_showPlugins)) {
         ImGui::End();
         return;

@@ -1,8 +1,12 @@
 #pragma once
 
 // Редактор: окно, панели с докингом, проект, редактор карт, плейтест.
-// Реализация разнесена по файлам: editor_app.cpp — оболочка (меню, проекты, диалоги, раскладка),
+// Реализация разнесена по файлам: editor_app.cpp — оболочка (меню, строка окон, проекты, диалоги, раскладка),
 // panels.cpp — дерево карт, свойства, палитра тайлов, слои, map_view.cpp — окно карты и инструменты.
+//
+// Главное окно (решения плана M10): «Карты» слева, карта посередине, «Тайлы» и «Слои» справа — в доке.
+// База данных, строки, ресурсы, плагины, свойства карты и событие — плавающие окна поверх него; «Консоль»,
+// «Проверка» и «Профайлер» — плавающий док с тремя вкладками. Стыковка — с зажатым Shift.
 
 #include "build_runner.hpp"
 #include "console.hpp"
@@ -61,11 +65,11 @@ struct EditorOptions {
     std::string language; // язык на этот запуск (--lang); пусто — из настроек, при первом запуске — системы
     std::string switchLanguage; // сменить язык на 10-м кадре, как «Вид → Язык» (--switch-lang, проверка CI)
     std::string screenshot; // снимок окна последнего кадра
-    int event = 0; // открыть событие текущей карты в панели «Событие»
-    std::string database; // открыть раздел БД "items" или запись "items:3" в панели «База данных»
-    std::string asset; // открыть файл в панели «Ресурсы» (путь от корня проекта)
-    std::string profileLog; // показать в панели «Профайлер» сводки из записанного лога плейтеста
-    std::string plugins; // открыть панель «Плагины» ("*") и выбрать плагин (ID)
+    int event = 0; // открыть событие текущей карты в окне «Событие»
+    std::string database; // открыть раздел БД "items" или запись "items:3" в окне «База данных»
+    std::string asset; // открыть файл в окне «Ресурсы» (путь от корня проекта)
+    std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста
+    std::string plugins; // открыть окно «Плагины» ("*") и выбрать плагин (ID)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
     bool migrate = false; // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
@@ -84,7 +88,14 @@ enum class Tool { Pencil, Rectangle, Fill, Eyedropper, Select };
 // Слой событий в панели слоёв (как kRegionsLayer — регионы).
 inline constexpr int kEventsLayer = -2;
 
-// Что открыто в панели «Событие»: событие карты или общее событие.
+// Место и размер плавающего окна по умолчанию — доли рабочей области главного окна (под меню и строкой окон):
+// при первом показе окна и после «Вид → Раскладка по умолчанию». Вызывать перед ImGui::Begin окна.
+void defaultWindowRect(float x, float y, float width, float height);
+// Фокус окну с ID id (после «###») в течение frames кадров: окно, которое появляется впервые (консоль при
+// запуске), забирает фокус себе. Вызывать перед ImGui::Begin окна.
+void focusWindowFrames(int& frames, const char* id);
+
+// Что открыто в окне «Событие»: событие карты, общее событие или боевые события группы.
 struct EventTarget {
     enum class Kind { None, Map, Common, Troop };
     Kind kind = Kind::None;
@@ -213,6 +224,8 @@ private:
     void applyLanguage(const std::string& language);
     void frame();
     void drawMenuBar();
+    // Строка окон под меню (решение 6 плана M10): «База данных», «Строки», «Ресурсы», «Плагины».
+    void drawWindowBar();
     void drawDockspace();
     void buildDefaultLayout(unsigned int dockspace);
     void drawWelcome();
@@ -283,7 +296,7 @@ private:
     void moveMapEvent(int id, int x, int y);
     [[nodiscard]] bool clipboardHas(ClipboardKind kind) const;
 
-    // --- панель «Событие» (event_panel.cpp)
+    // --- окно «Событие» (event_panel.cpp)
     void drawEventPanel();
     void drawMapEventHeader(const JsonDocument& event, int index);
     void drawCommonEventHeader(const JsonDocument& event);
@@ -581,6 +594,8 @@ private:
     // --- панели (panels.cpp)
     void drawMapTree();
     void drawMapTreeNode(const data::MapIndex& index, const data::MapIndexEntry& entry);
+    // Окно «Свойства карты» открытой карты (решение 6 плана M10).
+    void openMapProperties();
     void drawMapProperties();
     void drawTilePalette();
     void drawLayers();
@@ -715,8 +730,8 @@ private:
     MiniMap m_miniMap;
     std::size_t m_selectionAnchor = 0; // команда, от которой Shift расширяет выделение
 
-    // База данных
-    bool m_showDatabase = true;
+    // База данных (окно открывается строкой окон)
+    bool m_showDatabase = false;
     int m_dbSection = 0; // DbSection или kTilesetsSection
     int m_dbRecord = 0;
     std::string m_dbTileset;
@@ -772,8 +787,8 @@ private:
     std::string m_formulaLive;
     std::map<std::string, std::pair<std::uint64_t, std::optional<Fighter>>> m_fighterCache; // по checkCount()
     EnemySituation m_enemySituation;
-    // Плагины (M6c).
-    bool m_showPlugins = true;
+    // Плагины (M6c; окно открывается строкой окон).
+    bool m_showPlugins = false;
     int m_focusPlugins = 0;
     struct PluginManifestCache {
         bool loaded = false;
@@ -855,8 +870,8 @@ private:
     // Панель «Профайлер» (M6e).
     bool m_showProfiler = true;
     int m_focusProfiler = 0;
-    // Панель «Ресурсы» (M6e).
-    bool m_showAssets = true;
+    // Окно «Ресурсы» (M6e; открывается строкой окон).
+    bool m_showAssets = false;
     int m_focusAssets = 0;
     struct AssetsState {
         std::string search;
@@ -922,8 +937,8 @@ private:
         std::uint64_t resultRevision = 0; // правка карты, после которой показана надпись
     } m_replaceTile;
     std::set<int> m_strokeTiles;
-    // Строки проекта
-    bool m_showStrings = true;
+    // Строки проекта (окно открывается строкой окон)
+    bool m_showStrings = false;
     int m_focusStrings = 0;
     std::string m_stringsSearch;
     std::string m_stringsSelected;
@@ -967,11 +982,12 @@ private:
         std::vector<LegacySlot> slots;
     } m_migration;
 
-    // Панели
+    // Панели главного окна и отдельные окна: «Событие» и «Свойства карты» открываются, когда нужны.
     bool m_showMaps = true;
-    bool m_showEvent = true;
+    bool m_showEvent = false;
     bool m_showCommon = true;
-    bool m_showProperties = true;
+    bool m_showProperties = false;
+    int m_focusProperties = 0;
     bool m_showPalette = true;
     bool m_showLayers = true;
     bool m_showConsole = true;
