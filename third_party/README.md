@@ -1,20 +1,20 @@
 # Сторонние библиотеки
 
-Исходники библиотек скачиваются при конфигурации CMake (`cmake/Dependencies.cmake`, `cmake/Doctest.cmake`) и в репозиторий не попадают. Здесь лежат только единицы трансляции с реализациями header-only библиотек.
+Исходники библиотек скачиваются при настройке CMake (`cmake/Dependencies.cmake`, `cmake/Doctest.cmake`) и в репозиторий не попадают. Здесь лежат только единицы трансляции с реализациями header-only библиотек.
 
-FTL требует упомянуть FreeType в документации к распространяемой программе: «Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.» С M6d эта фраза и тексты лицензий библиотек, которые входят в плеер, лежат в папке `licenses/engine/` собранной игры: список — [`packaging/licenses/README.md`](../packaging/licenses/README.md), тексты CMake берёт из исходников библиотек (`editor/CMakeLists.txt`). Новая библиотека в плеере — строка и там. В экран «О программе» фразу ещё предстоит включить.
+Лицензии библиотек, которые входят в плеер, лежат в папке `licenses/engine/` собранной игры: список — [`packaging/licenses/README.md`](../packaging/licenses/README.md), тексты CMake берёт из исходников библиотек (`RCCFRG_ENGINE_LICENSES` в `editor/CMakeLists.txt`). Новая библиотека в плеере — строка и в этих двух списках. FTL требует упомянуть FreeType в документации к распространяемой программе: «Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved.» Эта фраза стоит в начале `packaging/licenses/README.md`. Экрана «О программе» нет ни в плеере, ни в редакторе; если он появится, фразу нужно показать и там.
 
 | Библиотека | Версия | Лицензия | Где используется |
 |---|---|---|---|
-| [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.20 | zlib | ядро, ввод, окно и Vulkan-поверхность |
+| [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.20 | zlib | ядро (окно, файлы, лог, Vulkan-поверхность), ввод |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | vulkan-sdk-1.4.363.0 | Apache-2.0 | рендер |
 | [volk](https://github.com/zeux/volk) | vulkan-sdk-1.4.363.0 | MIT | рендер (загрузка функций Vulkan) |
 | [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | v3.5.0 | MIT | рендер (память GPU) |
 | [stb_image, stb_image_write](https://github.com/nothings/stb) | коммит 9f755b6 | public domain / MIT | рендер (загрузка PNG, снимки кадра) |
-| [nlohmann/json](https://github.com/nlohmann/json) | v3.12.0 | MIT | данные (разбор JSON) |
+| [nlohmann/json](https://github.com/nlohmann/json) | v3.12.0 | MIT | данные (разбор и запись JSON), логика, плагины, редактор |
 | [EnTT](https://github.com/skypjack/entt) | v3.16.0 | MIT | сцена и геймплей (сущности и компоненты) |
 | [FreeType](https://github.com/freetype/freetype) | VER-2-15-0 | FTL (BSD-подобная) | рендер (растеризация глифов) |
-| [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.1.0 | MIT | рендер (сборка строк из глифов) |
+| [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.1.0 | MIT | рендер (раскладка строки в глифы) |
 | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.26 | public domain / MIT-0 | аудио (вывод звука, декодеры; собирается без JACK, FLAC и MP3) |
 | stb_vorbis (из того же stb) | коммит 9f755b6 | public domain / MIT | аудио (декодер Ogg Vorbis) |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | v0.18.0 + правки | MIT | плагины на JavaScript и выражения в данных — формулы урона (только библиотека, без консоли и os/std). `quickjs.c` собирается с правками `cmake/PatchQuickJS.cmake` (копия в папке сборки): лимит времени плагинов (1–4), исправления из master, которых нет в 0.18.0 (5–25), свои исправления порчи памяти при её нехватке во время компиляции (26–31). При смене версии настройка останавливается на правке, текст которой не найден: каждую правку нужно пересмотреть, а перенесённые из master, которые уже вошли в выпуск, — убрать |

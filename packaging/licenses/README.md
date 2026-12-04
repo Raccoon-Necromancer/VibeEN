@@ -19,4 +19,4 @@ Portions of this software are copyright © The FreeType Project (www.freetype.or
 | nlohmann/json | MIT | `nlohmann-json-LICENSE.txt` |
 | EnTT | MIT | `EnTT-LICENSE.txt` |
 
-Версии библиотек — в `third_party/README.md` исходников движка. Этот файл и тексты лицензий кладёт рядом с редактором CMake (`editor/CMakeLists.txt`), сборщик игры копирует их в папку `licenses/engine/` собранной игры.
+Версии библиотек — в `third_party/README.md` исходников движка. Этот файл и тексты лицензий при сборке редактора попадают в папку `editor/licenses/` рядом с ним (`editor/CMakeLists.txt`), а сборщик игры копирует их в папку `licenses/engine/` собранной игры.

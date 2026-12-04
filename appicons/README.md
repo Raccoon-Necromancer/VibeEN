@@ -1,12 +1,12 @@
 # Значки приложений
 
-Исходники значков редактора и плеера (решение 2 [плана M6](../docs/milestones/M6.md)). Имя файла называет приложение и ОС; чтобы заменить значок, положите сюда файл **с тем же именем** и запустите
+Исходники значков редактора и плеера (решение 2 [плана M6](../docs/milestones/M6.md)). Имя файла называет приложение и ОС. Чтобы заменить значок, положите сюда файл **с тем же именем** и запустите
 
 ```bash
 python3 tools/make_app_icons.py
 ```
 
-Скрипту нужен Pillow (как и `tools/make_demo_assets.py`). Всё, что он делает, лежит в репозитории — сборке Pillow не нужен.
+Скрипту нужен Pillow (как и `tools/make_demo_assets.py`). Всё, что он создаёт, лежит в репозитории, поэтому сборке Pillow не нужен.
 
 | Файл | Что это | Куда идёт |
 |---|---|---|
@@ -19,4 +19,4 @@ python3 tools/make_app_icons.py
 
 ## Linux: меню приложений
 
-В архиве CI `rccfrg-linux.tar.gz` рядом с программами лежат `icons/`, `rccfrg-editor.desktop`, `rccfrg-player.desktop` и `install.sh` (из `packaging/linux/`). `./install.sh` добавляет редактор и плеер в меню приложений текущего пользователя (`~/.local/share`), `./install.sh --uninstall` — убирает. Ярлык называется по идентификатору программы (`dev.raccoonforge.editor`, `dev.raccoonforge.player` — класс окна X11 и `app_id` Wayland): на Wayland GNOME значок окна берётся только из установленного ярлыка.
+В архиве CI `rccfrg-linux.tar.gz` рядом с программами лежат `icons/`, `rccfrg-editor.desktop`, `rccfrg-player.desktop` и `install.sh` (из `packaging/linux/`). `./install.sh` добавляет редактор и плеер в меню приложений текущего пользователя (`~/.local/share`), `./install.sh --uninstall` убирает их оттуда. Ярлык называется по идентификатору программы (`dev.raccoonforge.editor`, `dev.raccoonforge.player` — класс окна X11 и `app_id` Wayland): на Wayland GNOME значок окна берётся только из установленного ярлыка.
