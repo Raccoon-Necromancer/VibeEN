@@ -4,7 +4,7 @@
   "language": "en",
   "strings": {
     "battle.actorDown": "{target} is knocked out.",
-    "battle.appear": "{names} appear!",
+    "battle.appear": "Encounter: {names}!",
     "battle.attack": "Attack",
     "battle.buff": "{target}'s {param} rises!",
     "battle.buffEnded": "{target}'s {param} is back to normal.",
@@ -69,7 +69,7 @@
     "menu.options": "Options",
     "menu.params": "Stats",
     "menu.save": "Save",
-    "menu.setItems": "Set “{set}”: {total} items",
+    "menu.setItems": "Set “{set}”, items: {total}",
     "menu.setProgress": "Set “{set}”: {worn}/{total}",
     "menu.sets": "Sets",
     "menu.skills": "Skills",
