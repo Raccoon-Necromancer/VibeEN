@@ -93,7 +93,7 @@ static void JS_ThrowInterrupted(JSContext *ctx)
                     if (!JS_IsUninitialized(error_state)) {
 ]=])
 
-    # 3. Обработчик прерывания — раз в 100 проверок, а не в 10 000. С встроенной операцией, которая сама время не
+    # 3. Обработчик прерывания — раз в 100 проверок, а не в 10 000. Со встроенной операцией, которая сама время не
     # проверяет (replace строки в мегабайт, BigInt), на каждом шаге цикл шёл после лимита до 10 000 проверок:
     # replace строки в мегабайт — 12 секунд при лимите 100 мс, BigInt — минуты. Обработчик движка — одно чтение
     # часов (30 нс): тесный цикл зовёт его в сотню раз чаще, а медленнее не стал (замер — в пределах шума). Сама
@@ -1097,7 +1097,7 @@ static __exception int resolve_variables(JSContext *ctx, JSFunctionDef *s)
     # данные, ни код плагина: зерно Map и Set в выпуске — от часов, а их Date.now выдаёт. Из cutils.h master
     # (заголовки остаются из выпуска, и правка пишет его код в quickjs.c): js__random_bytes — getrandom или
     # /dev/urandom на Linux и Android, arc4random_buf на macOS и BSD, RtlGenRandom (SystemFunction036 из
-    # advapi32.dll; указатель — в кеше, 133cafb) на Windows — и хеш с ключом wyhash (коммит 9e26de6). Поля
+    # advapi32.dll; указатель — в кэше, 133cafb) на Windows — и хеш с ключом wyhash (коммит 9e26de6). Поля
     # рантайма hash_key, shape_hash_mul и prop_hash_seed и их выборка одним вызовом в JS_NewRuntime2 до
     # JS_InitAtoms — как в master после 973e1de и 2bcaace. Не перенесены JS_NewRuntime3 с JSRuntimeOptions
     # (свой источник случайных байт), зерно Math.random и зерно Map и Set из энтропии ОС: движок зовёт

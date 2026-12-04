@@ -23,7 +23,7 @@ struct AndroidTools {
     [[nodiscard]] bool ready() const { return !java.empty() && !apksignerJar.empty(); }
 };
 
-// jdk и sdk — подсказки (папка JDK или путь к java; папка SDK); пусто — искать самим: JAVA_HOME, JBR из
+// jdk и sdk — подсказки (папка JDK или путь к java; папка SDK); пусто — искать автоматически: JAVA_HOME, JBR из
 // Android Studio, PATH; ANDROID_HOME, ANDROID_SDK_ROOT, стандартные папки.
 [[nodiscard]] AndroidTools findAndroidTools(const std::string& jdk = {}, const std::string& sdk = {});
 

@@ -836,7 +836,7 @@ int main(int argc, char** argv) {
             return;
         }
         const std::string font = project.font;
-        // Старые сцены держат указатели в старые данные — их нет до замены.
+        // Старые сцены держат указатели на старые данные — их нет до замены.
         scenes.replaceNow(nullptr);
         mapContext.reservedCommonEvents.clear();
         *game.value = std::move(*fresh.value); // тот же объект: ссылки на данные игры остаются верными

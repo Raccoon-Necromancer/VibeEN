@@ -102,7 +102,7 @@ const data::PluginDef* EditorApp::pluginManifest(const std::string& id, std::str
             cache.def = std::make_shared<const data::PluginDef>(std::move(*parsed.value));
         }
         if (reloaded) {
-            // Манифест изменился на диске: проверка проекта и палитра — по новому.
+            // Манифест изменился на диске: проверка проекта и палитра — по-новому.
             m_project->forgetClean("plugins/");
             m_project->refresh();
         }

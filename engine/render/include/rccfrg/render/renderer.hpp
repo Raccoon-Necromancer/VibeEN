@@ -157,7 +157,7 @@ public:
 
     // Статичный меш из прямоугольников текстуры texture (не больше 16384 штук).
     [[nodiscard]] virtual SpriteMesh createSpriteMesh(const Texture& texture, std::span<const SpriteQuad> quads) = 0;
-    // Ждёт завершения работы GPU: меши удаляются редко (смена карты).
+    // Без ожидания GPU: буфер меша удаляется, когда его перестанут читать кадры в полёте.
     virtual void destroySpriteMesh(SpriteMesh& mesh) = 0;
 
     // Режим вывода мира. Меняется между кадрами.

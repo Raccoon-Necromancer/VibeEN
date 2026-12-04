@@ -757,7 +757,7 @@ bool EditorApp::drawEnemyParams(JsonDocument& object, const std::string& key, st
     if (!edited) {
         return false;
     }
-    // Все восемь — по порядку параметров (без любого враг не разбирается).
+    // Все восемь — по порядку параметров (без любого из них враг не разбирается).
     JsonDocument rebuilt = JsonDocument::object();
     for (const std::string_view param : keys) {
         const std::string name(param);

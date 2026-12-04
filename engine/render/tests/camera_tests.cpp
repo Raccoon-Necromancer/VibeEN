@@ -18,8 +18,8 @@ TEST_CASE("Мир меньше видимой области — по центр
 
 TEST_CASE("Привязка к сетке физических пикселей") {
     CHECK(snapToPixels(10.3f, 1.0) == doctest::Approx(10.0f));
-    CHECK(snapToPixels(10.3f, 1.5) == doctest::Approx(10.0f)); // 15,45 пикс. → 15 → 10 лп
-    CHECK(snapToPixels(10.4f, 1.5) == doctest::Approx(10.0f + 2.0f / 3.0f)); // 15,6 пикс. → 16
+    CHECK(snapToPixels(10.3f, 1.5) == doctest::Approx(10.0f)); // 15,45 px → 15 → 10 лп
+    CHECK(snapToPixels(10.4f, 1.5) == doctest::Approx(10.0f + 2.0f / 3.0f)); // 15,6 px → 16
     CHECK(snapToPixels(10.25f, 2.0) == doctest::Approx(10.5f));
     CHECK(snapToPixels(7.0f, 0.0) == doctest::Approx(7.0f));
 

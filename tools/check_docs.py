@@ -200,6 +200,16 @@ CODE_COMMENT_EXT = {
 CODE_COMMENT_NAMES = {"CMakeLists.txt": "hash", ".clang-tidy": "hash", ".clang-format": "hash"}
 
 
+def plain_words(line):
+    """Строка без того, что не проверяется по словарю: адресов, путей, имён файлов, окончаний после
+    числа («2-му», «3-го»)."""
+    line = re.sub(r"https?://\S+|www\.\S+", " ", line)
+    line = re.sub(r"\S*[/\\]\S*", " ", line)
+    line = re.sub(r"[\w*…-]*\.(?:[a-z][a-z0-9]{1,6})\b(?:\.[a-z0-9]{1,6})*", " ", line)
+    line = re.sub(r"\b\d+-[А-Яа-яЁё]{1,3}\b", " ", line)
+    return line
+
+
 def doc_text(text):
     """Текст документа для проверки орфографии: без кода, адресов ссылок, тегов и путей."""
     for number, line in text_lines(text):
@@ -207,9 +217,7 @@ def doc_text(text):
         line = re.sub(r"\]\([^)]*\)", "] ", line)
         line = re.sub(r"^ {0,3}\[[^\]]+\]:\s*\S+", " ", line)
         line = re.sub(r"<[^>]+>", " ", line)
-        line = re.sub(r"https?://\S+", " ", line)
-        line = re.sub(r"\S+\.(?:md|json|cpp|hpp|py|png|ogg|txt|yml|js|ts|rccfrg|rccpak)\b", " ", line)
-        yield number, line
+        yield number, plain_words(line)
 
 
 def json_strings(text):
@@ -236,8 +244,8 @@ def json_strings(text):
         # Номер строки — первая строка, где встречается начало текста (для вывода места).
         probe = json.dumps(value, ensure_ascii=False)[1:41]
         number = next((i for i, l in enumerate(lines, 1) if probe and probe in l), 0)
-        value = re.sub(r"\{[^}]*\}|\[/?[a-z]+[^\]]*\]|https?://\S+", " ", value)
-        yield number, value
+        value = re.sub(r"\{[^}]*\}|\[/?[a-z]+[^\]]*\]", " ", value)
+        yield number, plain_words(value)
 
 
 def code_comments(text, kind):

@@ -30,8 +30,8 @@ struct EditorSettings {
         std::string keyAlias;
     };
     std::map<std::string, BuildPrefs> build; // по файлу проекта
-    std::string jdk; // папка JDK; пусто — искать самим
-    std::string androidSdk; // папка Android SDK; пусто — искать самим
+    std::string jdk; // папка JDK; пусто — искать автоматически
+    std::string androidSdk; // папка Android SDK; пусто — искать автоматически
 
     // Запись в другом виде пути («.», «..», «\» на Windows) — тот же проект (recentProjectKey, project.hpp).
     void addRecent(const std::string& projectFile);
