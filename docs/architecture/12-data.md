@@ -102,15 +102,18 @@
 
 ## Эскиз API
 
-Эскиз нужен для понимания границ модуля, это не финальный API.
+Главные точки входа (пространство имён `rccfrg::data`), сокращённо; полностью — заголовки `engine/data`.
 
 ```cpp
-Project::open("MyGame/MyGame.rccfrg"); Project::save();
-db.get<SkillDef>(skillId); db.all<ItemDef>();
-Schema::define<ActorDef>().field("name", &ActorDef::name).ref("classId", &ActorDef::classId, "classes");
-SaveSystem::save(slot, gameState); SaveSystem::load(slot); SaveSystem::listSlots() -> std::vector<SaveHeader>;
-Settings::get<float>("audio.musicVolume"); Settings::set(...);
-Localization::text("menu.items"); Localization::plural("items.coins", count);
+LoadResult<T> { value, error, field };  // ошибка — текст для автора игры и путь до поля
+loadFile("MyGame/game.rccfrg", parseProject) -> LoadResult<ProjectDef>;  // разборщики — parseX(bytes, sourceName)
+ProjectPaths(root) { resolve("data/maps/index.json"); map(file); database("items.json"); strings(language); };
+parseMap(bytes, sourceName, &database) -> LoadResult<MapDef>; validateMapTiles(map, tileset);
+loadDatabase(paths) -> LoadResult<Database>; db.skill(id); db.equipmentDef(ItemKind::Weapon, id); validateDatabase(db);
+StringTable { text("str:menu.items"); has("menu.items"); };
+encodeSaveFile(headerJson, bodyJson); decodeSaveFile(bytes, sourceName, withBody) -> LoadResult<SaveData>;
+parseSettings(bytes, sourceName) -> LoadResult<Settings>; serializeSettings(settings);
+parseJsonDocument(bytes, error); writeJson(document, jsonStyleForPath("data/maps/meadow.json"));  // для редактора
 ```
 
 ## Этапы
