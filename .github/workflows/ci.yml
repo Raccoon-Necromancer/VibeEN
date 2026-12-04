@@ -215,6 +215,31 @@ jobs:
             echo "::error::Предупреждения при запуске редактора с базой данных"
             exit 1
           fi
+      - name: Редактор по-английски — смена языка без перезапуска, снимки (M7c, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Русский редактор с событием 10, на 10-м кадре — «Вид → Язык → English» (--switch-lang): снимок —
+          # по-английски, язык запомнен в настройках. Второй запуск — без --lang: английский из настроек,
+          # окно «Собрать игру…».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-en \
+            --size 1600x900 --frames 60 --event 10 --switch-lang en --screenshot editor-en-${{ matrix.preset }}.png 2>&1 | tee editor-en.log
+          grep -q "Язык редактора сменён: en" editor-en.log
+          grep -q '"language": "en"' editor-settings-en/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-en \
+            --size 1600x900 --frames 30 --build-game --screenshot editor-en-build-${{ matrix.preset }}.png 2>&1 | tee editor-en-build.log
+          grep -q "Язык редактора: en" editor-en-build.log
+          grep -q "Снимок кадра сохранён" editor-en-build.log
+          if grep -q "\[vulkan\]" editor-en.log editor-en-build.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в английском редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-en.log editor-en-build.log; then
+            echo "::error::Предупреждения в английском редакторе"
+            exit 1
+          fi
       - name: Редактор — проверка проекта (--check)
         shell: bash
         run: |
@@ -239,6 +264,15 @@ jobs:
           cat check-broken.log
           grep -q "data/database/enemies.json: поле «enemies\[0\].drops\[0\].item»: предмета 1 нет" check-broken.log
           grep -q "data/maps/meadow.json: поле «events\[" check-broken.log
+          # По-английски (M7c): те же ошибки и путь до поля — сообщения из таблицы editor/lang/en.json.
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang en --project demo-broken --check > check-broken-en.log 2>&1; then
+            cat check-broken-en.log
+            echo "::error::--check --lang en не нашёл ошибку в копии демо без предмета 1"
+            exit 1
+          fi
+          cat check-broken-en.log
+          grep -q "data/database/enemies.json: field “enemies\[0\].drops\[0\].item”: item 1 is not in" check-broken-en.log
+          grep -q "Project check: 2 error(s)" check-broken-en.log
       - name: Проверка ссылок на файлы ресурсов (M6d)
         shell: bash
         run: |
@@ -308,7 +342,7 @@ jobs:
             echo "::error::Редактор записал файлы демо не так, как они лежат в репозитории"
             exit 1
           fi
-      - name: Редактор — новый проект из шаблона, плеер его запускает
+      - name: Редактор — новый проект из шаблона (русский и английский), плеер его запускает
         shell: bash
         run: |
           set -o pipefail
@@ -323,6 +357,24 @@ jobs:
           grep -q "Снимок кадра сохранён" new-game.log
           if grep -q "\[vulkan\]" new-game.log || grep -E "^(WARNING|ERROR): \[(game|player|map)\]" new-game.log; then
             echo "::error::Ошибки в игре из нового проекта"
+            exit 1
+          fi
+          # Новый проект в английском редакторе (M7c): английский шаблон, проверка без ошибок, титул игры.
+          rm -rf new-project-en
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang en --no-validation --new-project new-project-en \
+            --settings-dir editor-settings-new-en --frames 5 2>&1 | tee new-project-en.log
+          grep -q '"language": "en"' new-project-en/game.rccfrg
+          test -f new-project-en/data/strings/en.json
+          test ! -e new-project-en/data/strings/ru.json
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang en --project new-project-en --check 2>&1 | tee -a new-project-en.log
+          grep -q "Project check: 0 error(s)" new-project-en.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --project new-project-en \
+            --save-dir saves-new-en --steps 30 --screenshot new-project-en-${{ matrix.preset }}.png 2>&1 | tee new-game-en.log
+          grep -q "Игра «New Game»" new-game-en.log
+          grep -q "Снимок кадра сохранён" new-game-en.log
+          if grep -q "\[vulkan\]" new-game-en.log || grep -E "^(WARNING|ERROR): \[(game|player|map)\]" new-game-en.log; then
+            echo "::error::Ошибки в игре из нового английского проекта"
             exit 1
           fi
       - name: Плейтест с выбранной карты и клетки (--start-map, --start-pos)
@@ -940,8 +992,13 @@ jobs:
             editor.log
             editor-db-${{ matrix.preset }}.png
             editor-db.log
+            editor-en-${{ matrix.preset }}.png
+            editor-en.log
+            editor-en-build-${{ matrix.preset }}.png
+            editor-en-build.log
             check.log
             check-broken.log
+            check-broken-en.log
             check-assets.log
             build-broken.log
             build-game.log
@@ -952,6 +1009,9 @@ jobs:
             new-project.log
             new-game.log
             new-project-${{ matrix.preset }}.png
+            new-project-en.log
+            new-game-en.log
+            new-project-en-${{ matrix.preset }}.png
             test-battle-${{ matrix.preset }}.png
             test-battle-troop-${{ matrix.preset }}.png
             test-battle.log
