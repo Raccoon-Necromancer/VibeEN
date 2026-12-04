@@ -25,7 +25,7 @@ C++20, CMake, SDL3, Vulkan 1.1 (volk, Vulkan Memory Allocator), stb_image, stb_v
 
 ## Демо: «Луговая поляна»
 
-Плеер без параметров запускает демо-проект [`samples/demo`](samples/demo/README.md): поляна с прудом, огородом и развалинами и дом Соседа, жители с разговорами и выбором, Енотёнок в партии, сундук, магазин Белки-лавочницы, бои со слаймами, вороной-задирой и жуком-вонючкой в высокой траве, сохранение в дневнике. Всё это сделано данными проекта в редакторе, графику рисует скрипт, музыка и звуки — CC0. Управление (клавиатура, геймпад, касания) — в [docs/player.md](docs/player.md).
+Плеер без параметров запускает демо-проект [`samples/demo`](samples/demo/README.md): поляна с прудом, огородом и развалинами, дом Соседа, жители с разговорами и выбором, Енотёнок в партии, сундук, магазин Белки-лавочницы, бои со слаймами, вороной-задирой и жуком-вонючкой в высокой траве, сохранение в дневнике. Всё это сделано данными проекта в редакторе, графику рисует скрипт, музыка и звуки — CC0. Управление (клавиатура, геймпад, касания) — в [docs/player.md](docs/player.md).
 
 ## Сборка
 
@@ -96,7 +96,7 @@ rccfrg-build --project samples/demo --platform windows --platform linux --platfo
 ## Инструменты
 
 - `tools/run_ci_steps.py` — шаги задачи `linux` из CI (плеер, редактор, сборщик, сценарии `--press`) локально с любым пресетом: `python3 tools/run_ci_steps.py --preset linux-debug [--only "Магазин"] [--list]`.
-- `tools/check_docs.py` — ссылки между документами и якоря заголовков (шаг CI); `--spell` — орфография документов, таблиц языка и комментариев (hunspell ru_RU и en_US со словарём проекта `tools/spelling.dic`).
+- `tools/check_docs.py` — ссылки между документами и якоря заголовков (шаг CI); `--spell` — орфография документов, таблиц языка и комментариев (hunspell `ru_RU` и `en_US` со словарём проекта `tools/spelling.dic`).
 - `tools/check_lang.py` — таблицы языка редактора (`editor/lang/*.json`): те же ключи и подстановки, что у русской, сообщения `core::msg` из кода, тексты игры английского шаблона (`--missing en` — чего нет в переводе); шаг CI.
 - `tools/compile_shaders.py` — встроенные шейдеры GLSL в SPIR-V (нужен `glslangValidator`; `--check` — шаг CI).
 - `tools/make_demo_assets.py` — графика демо-проекта (тайлсет, персонажи, враги, иконки, портреты, скин окна); карты, события и базу данных демо правит редактор.
@@ -104,7 +104,7 @@ rccfrg-build --project samples/demo --platform windows --platform linux --platfo
 - `tools/make_stress_project.py` — большой проект из копии демо для замеров: карта 256×256 в трёх слоях, 2000 событий, по 1000 записей в разделах базы данных, событие из 2000 команд.
 - `tools/measure.py` — замеры плеера, редактора и правки большого проекта (Release, Xvfb): таблица Markdown, `--json` — записать замер, `--compare` — таблица «до / после»: `python3 tools/measure.py --build build/linux-release --compare before.json`.
 - `tools/sync_sdl_android.py` — Java-обвязка SDL в `android/` после обновления SDL.
-- `tools/make_test_exe.sh` — образец программы Windows `editor/tests/data/tiny.exe` для тестов правки ресурсов `.exe` (clang, lld-link, llvm-rc; файл лежит в репозитории).
+- `tools/make_test_exe.sh` — образец программы Windows `editor/tests/data/tiny.exe` для тестов правки ресурсов `.exe` (`clang`, `lld-link`, `llvm-rc`; файл лежит в репозитории).
 - Отладка движка: пресет `linux-asan` (Clang, ASan + UBSan; нужен `libclang-rt-18-dev`), с `-DRCCFRG_FUZZ=ON` — цели фаззинга `build/linux-asan/tests/fuzz/rccfrg_fuzz_*` (данные, сохранения, `.rccpak`, разметка, PNG); подавления утечек и гонок системных библиотек — `tools/lsan.supp`, `tools/tsan.supp`; сборка с Tracy — `-DRCCFRG_TRACY=ON`. Проверки clang-tidy — `.clang-tidy`, формат кода — `.clang-format` (clang-format 18); и то и другое проверяет CI.
 
 ## Модули движка
