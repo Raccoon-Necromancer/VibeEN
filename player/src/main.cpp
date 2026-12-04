@@ -19,6 +19,7 @@
 //   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
 //   --show-debug        сразу показать рамку безопасной области и панель отладки (F3 — показать и скрыть)
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
+//   --virtual-gamepad   экранный геймпад, как на телефоне (окно — экран высотой 66 мм; мышь — палец)
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
 //   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
 //   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте, на другой карте — её середина)
@@ -63,6 +64,7 @@
 #include <rccfrg/ui/message_window.hpp>
 #include <rccfrg/ui/screens.hpp>
 #include <rccfrg/ui/ui_kit.hpp>
+#include <rccfrg/ui/virtual_gamepad.hpp>
 #include <rccfrg/ui/window_skin.hpp>
 
 #include <SDL3/SDL.h>
@@ -111,6 +113,7 @@ struct Options {
     bool vsync = true;
     bool simulateBackground = false;
     bool showDebug = false;
+    bool virtualGamepad = false;
     double uiScale = 0.0; // 0 — по умолчанию
     bool newGame = false;
     std::string startMap;
@@ -221,6 +224,8 @@ Options parseOptions(int argc, char** argv) {
             options.vsync = false;
         } else if (arg == "--simulate-background") {
             options.simulateBackground = true;
+        } else if (arg == "--virtual-gamepad") {
+            options.virtualGamepad = true;
         } else if (arg == "--show-debug") {
             options.showDebug = true;
         } else if (arg == "--ui-scale" && hasValue) {
@@ -693,6 +698,15 @@ int main(int argc, char** argv) {
                                        soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                        soundPath(system.sounds.buy), soundPath(system.sounds.use),
                                        soundPath(system.sounds.equip)}};
+    // Экранный геймпад: на телефоне всегда, на компьютере — с --virtual-gamepad (решение 5 M8).
+    std::unique_ptr<ui::VirtualGamepad> virtualGamepad;
+    if (options.virtualGamepad || core::Platform::isMobile()) {
+        virtualGamepad = std::make_unique<ui::VirtualGamepad>();
+        input.setVirtualPadEnabled(true);
+        uiContext.virtualGamepad = virtualGamepad.get();
+    }
+    // Курсор мыши над окном прячется, пока играют клавиатурой или геймпадом (решение 2 M8).
+    bool cursorShown = true;
     // Ход игры: титул, сохранения, настройки. Папка — из --save-dir или папка данных пользователя
     // по ID проекта (решение M3: SDL_GetPrefPath).
     scene::SceneManager scenes;
@@ -886,6 +900,17 @@ int main(int argc, char** argv) {
         while (SDL_PollEvent(&event)) {
             input.handleEvent(event);
             switch (event.type) {
+            case SDL_EVENT_MOUSE_MOTION:
+                if (!cursorShown && event.motion.which != SDL_TOUCH_MOUSEID) {
+                    cursorShown = SDL_ShowCursor();
+                }
+                break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                if (cursorShown && !core::Platform::isMobile()) {
+                    cursorShown = !SDL_HideCursor();
+                }
+                break;
             case SDL_EVENT_QUIT:
             case SDL_EVENT_TERMINATING:
                 running = false;
@@ -985,6 +1010,38 @@ int main(int argc, char** argv) {
                             window->estimatedDpi());
         }
 
+        if (virtualGamepad) {
+            // Раскладка экранного геймпада: миллиметры экрана, вырез камеры, настройки игрока; «≡» —
+            // когда «меню» что-то делает (открывает меню на карте, закрывает его).
+            const render::Viewport view = render::computeViewport(size.width, size.height);
+            const render::UiArea area = render::computeUiArea(view, uiMetrics);
+            const double dpi = window->estimatedDpi();
+            const double pixelsPerMm = options.virtualGamepad || dpi <= 0.0
+                                           ? static_cast<double>(size.height) / ui::kDesktopPadScreenMm
+                                           : dpi / 25.4;
+            constexpr float kMenuMargin = 12.0f; // лп интерфейса — как у прежней кнопки «≡»
+            virtualGamepad->setScreen({.bounds = view.output,
+                                       .deviceSafeArea = uiMetrics.deviceSafeArea,
+                                       .pixelsPerMm = pixelsPerMm,
+                                       .menuX = static_cast<float>(view.output.x) + area.x + area.px(kMenuMargin),
+                                       .menuY = static_cast<float>(view.output.y) + area.y + area.px(kMenuMargin)});
+            input::PadLayout layout = virtualGamepad->layout(flow.settings().virtualGamepad);
+            input::PadCircle& menu = layout[static_cast<std::size_t>(input::PadElement::Menu)];
+            const scene::Scene* top = scenes.top();
+            if (top == nullptr || !top->acceptsMenu()) {
+                menu.radius = 0.0f;
+            }
+            input.setVirtualPadLayout(layout);
+            // Карта: панель отладки — правее «≡» (проход UI — от угла области вывода).
+            if (input.virtualPadVisible() && menu.radius > 0.0f) {
+                mapContext.menuButton = render::RectF{menu.x - menu.radius - static_cast<float>(view.output.x),
+                                                      menu.y - menu.radius - static_cast<float>(view.output.y),
+                                                      menu.radius * 2.0f, menu.radius * 2.0f};
+            } else {
+                mapContext.menuButton.reset();
+            }
+        }
+
         const auto now = core::monotonicTime();
         const core::FrameTick tick = clock.advance(now - lastTime);
         lastTime = now;
@@ -1037,6 +1094,9 @@ int main(int argc, char** argv) {
             {
                 RCCFRG_PROFILE_ZONE(core::ProfilePhase::Draw, "Кадр");
                 scenes.draw(*renderer, tick.alpha);
+                if (virtualGamepad) {
+                    virtualGamepad->draw(*renderer, input, flow.settings().virtualGamepad.transparency);
+                }
             }
             {
                 RCCFRG_PROFILE_ZONE(core::ProfilePhase::Submit, "Отправка");

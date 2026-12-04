@@ -18,6 +18,8 @@ class Input;
 
 namespace rccfrg::ui {
 
+class VirtualGamepad;
+
 // Звуки интерфейса: полные пути (как для core::readFile); пустой — без звука.
 struct UiSounds {
     std::string cursor;
@@ -46,6 +48,8 @@ struct UiContext {
     const render::UiMetrics* metrics = nullptr; // nullptr — масштаб 1, без системной области
     const IconSheet* icons = nullptr;
     UiSounds sounds;
+    // Экранный геймпад (телефон, --virtual-gamepad); nullptr — его нет: в «Настройках» нет его строк.
+    VirtualGamepad* virtualGamepad = nullptr;
 
     void play(const std::string& sound, float volume = 1.0f) const;
 

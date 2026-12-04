@@ -12,6 +12,7 @@ rccfrg_add_module(ui
         src/shop_scene.cpp
         src/typewriter.cpp
         src/ui_kit.cpp
+        src/virtual_gamepad.cpp
         src/window_skin.cpp
     PCH ${RCCFRG_PCH_ENTT}
     TESTS
@@ -19,7 +20,8 @@ rccfrg_add_module(ui
         tests/list_tests.cpp
         tests/markup_tests.cpp
         tests/screen_tests.cpp
-        tests/typewriter_tests.cpp)
+        tests/typewriter_tests.cpp
+        tests/virtual_gamepad_tests.cpp)
 
 # Экраны меню и магазина на данных демо-проекта (только чтение).
 if(TARGET rccfrg_ui_tests)
