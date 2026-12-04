@@ -1064,6 +1064,13 @@ jobs:
           name: linux-release
           path: linux-release.tar
           retention-days: 3
+      # Проект с картинками 2048×2048 из шага «Картинки 2048×2048» — для проверки пользователем в редакторе (M9a).
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'linux-debug'
+        with:
+          name: big-images-project
+          path: big-images
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         if: always()
         with:
