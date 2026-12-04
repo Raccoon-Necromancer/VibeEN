@@ -67,6 +67,16 @@ bool knownLanguage(std::string_view name) noexcept {
     return std::find(std::begin(kLanguages), std::end(kLanguages), name) != std::end(kLanguages);
 }
 
+std::string_view languageName(std::string_view name) noexcept {
+    if (name == "ru") {
+        return "Русский";
+    }
+    if (name == "en") {
+        return "English";
+    }
+    return name;
+}
+
 bool loadLanguage(const std::string& dir, const std::string& name) {
     Language& current = language();
     std::optional<Table> russian = readTable(dir + "ru.json");

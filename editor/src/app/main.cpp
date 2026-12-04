@@ -22,6 +22,7 @@
 //   --settings-dir PATH папка настроек и раскладки панелей (по умолчанию — папка данных пользователя)
 //   --lang ru|en        язык редактора на этот запуск (по умолчанию — выбранный в «Вид → Язык», при первом
 //                       запуске — язык системы); проверки CI — с --lang ru
+//   --switch-lang ru|en сменить язык на 10-м кадре, как пункт «Вид → Язык» (проверка смены без перезапуска)
 //   --migrate           перевести проект в новый формат (снаряжение до M5d — по видам; вид слота —
 //                       по ID и имени), сохранить, проверить и закрыться (окно не создаётся)
 //   --resave            открыть проект, записать все файлы JSON в стабильном виде и закрыться
@@ -107,6 +108,8 @@ int main(int argc, char** argv) {
             options.screenshot = argv[++i];
         } else if (arg == "--settings-dir" && hasValue) {
             options.settingsDir = argv[++i];
+        } else if (arg == "--switch-lang" && hasValue) {
+            options.switchLanguage = argv[++i];
         } else if (arg == "--lang" && hasValue) {
             options.language = argv[++i];
             if (!editor::knownLanguage(options.language)) {

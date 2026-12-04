@@ -323,6 +323,12 @@ void EditorApp::handleEvent(const SDL_Event& event) {
 }
 
 void EditorApp::prepareFrame() {
+    if (!m_options.switchLanguage.empty() && m_frameCount == 10) {
+        m_pendingLanguage = std::exchange(m_options.switchLanguage, {});
+    }
+    if (!m_pendingLanguage.empty()) {
+        applyLanguage(std::exchange(m_pendingLanguage, {}));
+    }
     // Шрифт для превью в панели «Ресурсы»: атлас ImGui растёт по требованию (бэкенд обновляет текстуры).
     if (!m_assets.fontRequest.empty() && m_project) {
         const std::string path = std::exchange(m_assets.fontRequest, {});
@@ -543,6 +549,17 @@ void EditorApp::drawMenuBar() {
             m_resetLayout = true;
         }
         ImGui::MenuItem(tr("menu.view.imguiDemo"), nullptr, &m_showDemo);
+        ImGui::Separator();
+        // Названия языков — на них самих: найти свой язык можно и в незнакомом интерфейсе.
+        if (ImGui::BeginMenu(tr("menu.view.language"))) {
+            for (const std::string_view language : kLanguages) {
+                if (ImGui::MenuItem(std::string(languageName(language)).c_str(), nullptr,
+                                    currentLanguage() == language)) {
+                    m_pendingLanguage = language;
+                }
+            }
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu(tr("menu.game"))) {
@@ -652,6 +669,25 @@ void EditorApp::drawWelcome() {
     ImGui::End();
     if (!chosen.empty()) {
         requestPending(Pending::Open, chosen);
+    }
+}
+
+void EditorApp::applyLanguage(const std::string& language) {
+    if (!knownLanguage(language)) {
+        return;
+    }
+    m_options.language.clear(); // --lang действовал до выбора в меню
+    m_settings.language = language;
+    saveSettings(m_settingsDir, m_settings);
+    if (!loadLanguage(m_resourceDir + "lang/", language)) {
+        showError(trf("error.language", language));
+    }
+    RCCFRG_LOG_INFO("editor", "Язык редактора сменён: %s", currentLanguage().c_str());
+    m_pluginManifests.clear();
+    m_animPreview.json.clear();
+    m_map.stale = true;
+    if (m_project) {
+        m_project->refresh(); // ошибки проекта — на новом языке (идущая в фоне проверка отменяется)
     }
 }
 

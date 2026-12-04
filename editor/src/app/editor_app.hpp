@@ -59,6 +59,7 @@ struct EditorOptions {
     std::string newProject; // создать проект из шаблона в этой папке и открыть его
     std::string settingsDir; // папка настроек; пусто — папка данных пользователя
     std::string language; // язык на этот запуск (--lang); пусто — из настроек, при первом запуске — системы
+    std::string switchLanguage; // сменить язык на 10-м кадре, как «Вид → Язык» (--switch-lang, проверка CI)
     std::string screenshot; // снимок окна последнего кадра
     int event = 0; // открыть событие текущей карты в панели «Событие»
     std::string database; // открыть раздел БД "items" или запись "items:3" в панели «База данных»
@@ -206,6 +207,10 @@ private:
     void handleEvent(const SDL_Event& event);
     // До кадра ImGui: шрифты превью, перечитать изменённые файлы ресурсов (текстуры удаляются вне кадра).
     void prepareFrame();
+    // Сменить язык редактора (меню «Вид → Язык»): между кадрами — указатели tr() прежнего языка после
+    // смены недействительны. Готовые сообщения на прежнем языке (проверка проекта, ошибка карты, манифесты
+    // плагинов, разбор анимации) собираются заново.
+    void applyLanguage(const std::string& language);
     void frame();
     void drawMenuBar();
     void drawDockspace();
@@ -995,6 +1000,7 @@ private:
 
     bool m_running = true;
     long m_frameCount = 0;
+    std::string m_pendingLanguage; // выбран в меню — применяется в начале следующего кадра
     std::string m_lastTitle;
 };
 
