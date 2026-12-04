@@ -17,7 +17,6 @@
 #include <rccfrg/render/tilemap.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 
-#include <deque>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -66,7 +65,6 @@ struct MapContext {
     PluginHost* plugins = nullptr; // плагины JavaScript; nullptr — без плагинов
     std::uint64_t frame = 0; // логических шагов с начала игры (для событий плагинов)
     ScreenFactory* screens = nullptr; // nullptr — меню и магазина нет
-    const render::UiMetrics* uiMetrics = nullptr; // масштаб UI и вырез камеры (кнопки на экране)
     // Общие события, которые нужно выполнить на карте (эффект предмета из меню), по очереди.
     std::vector<int> reservedCommonEvents;
     // Текущая музыка — путь от корня проекта (для снимка); пусто — тишина.
@@ -77,8 +75,8 @@ struct MapContext {
     std::function<void(const MapScene&)> autosave;
 
     bool showDebug = false; // рамка безопасной области и панель отладки
-    bool debugButton = false; // экранная кнопка «dbg» (отладочная сборка на телефоне, --debug-button)
-    bool menuButton = false; // экранная кнопка меню «≡» (телефон, --menu-button)
+    // Кнопка «≡» экранного геймпада в физических пикселях области вывода (если видна): панель отладки — правее.
+    std::optional<render::RectF> menuButton;
     std::string debugText; // текст панели отладки (строки через '\n'), его собирает плеер
 };
 
@@ -89,13 +87,11 @@ struct MapContext {
 //  * стрелки/WASD, стик или крестовина — шаг в сторону; Shift или X/□ — бег;
 //  * Enter/Пробел/Z, кнопка A — действие: заговорить с тем, кто стоит перед героем (или запустить
 //    событие с «касанием» перед ним);
-//  * мышь или палец — герой идёт к клетке под указателем в обход препятствий (A*); тап
-//    по жителю — дойти до него и заговорить, по событию с «касанием» (враг) — дойти и запустить;
-//  * Esc/Tab/M, Start или Y, экранная кнопка «≡» в левом верхнем углу (телефон) — главное
-//    меню, если оно не запрещено командой "menu-access"; отмена (X, B, «Назад» на Android) на
-//    карте ничего не делает;
-//  * F3 или экранная кнопка «dbg» на левом краю посередине (отладочная сборка на телефоне) — рамка
-//    безопасной области 1280×720 и панель отладки.
+//  * Esc/Tab/M, Start или Y, кнопка «≡» экранного геймпада — главное меню, если оно не запрещено командой
+//    "menu-access"; отмена (X, B, «Назад» на Android) на карте ничего не делает;
+//  * F3 (или настройка «Панель отладки») — рамка безопасной области 1280×720 и панель отладки.
+//
+// Экранный геймпад телефона — те же действия (модуль ввода), карта о нём не знает.
 //
 // Меню и магазин — сцены поверх карты (ScreenFactory): пока они открыты, карта стоит.
 //
@@ -125,6 +121,8 @@ public:
     void stop() override;
     void update() override;
     void draw(render::Renderer& renderer, double alpha) override;
+    // Меню можно открыть: есть экраны, меню разрешено, не идёт событие, переход или встреча с врагом.
+    [[nodiscard]] bool acceptsMenu() const override;
 
     [[nodiscard]] const MapWorld& world() const noexcept { return *m_world; }
     [[nodiscard]] scene::Entity player() const noexcept { return m_player; }
@@ -183,14 +181,6 @@ private:
     struct CommonRunner {
         const data::CommonEventDef* def = nullptr;
         std::unique_ptr<EventInterpreter> interpreter;
-    };
-
-    // Куда герой идёт по тапу.
-    struct WalkTarget {
-        physics::Cell cell;
-        std::optional<std::size_t> talkTo; // событие («действие» или «касание»), которое запустить по приходу
-        std::deque<Direction> steps;
-        bool replanned = false;
     };
 
     MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName);
@@ -256,38 +246,24 @@ private:
     bool stepCharacter(scene::Entity entity, Direction direction, int stepTicks);
     [[nodiscard]] Direction resolveDirection(scene::Entity entity, data::RouteDirection direction);
     [[nodiscard]] Direction directionToPlayer(scene::Entity entity, bool away);
-    // Герой: клетка, на которую он пришёл (finishedStep), и ввод — клавиши, стик, указатель. inputBlocked —
+    // Герой: клетка, на которую он пришёл (finishedStep), и ввод — клавиши, стик, крестовина. inputBlocked —
     // ввод забрало сообщение параллельного события: остаётся только проверка клетки.
     void controlPlayer(bool finishedStep, bool inputBlocked);
-    void handlePointer();
-    void followWalkTarget();
-    void planWalk(WalkTarget& target);
     // Событие поворачивается к герою при запуске (триггер «действие»).
     [[nodiscard]] bool facesHero(std::size_t index) const;
 
     [[nodiscard]] std::optional<StepIntent> keyboardIntent() const;
-    [[nodiscard]] bool screenToWorld(float pixelX, float pixelY, float& worldX, float& worldY) const;
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
     void drawCharacters(render::Renderer& renderer, const render::RectF& view, double alpha, double scale);
-    void drawWalkMarker(render::Renderer& renderer);
     void drawUi(render::Renderer& renderer, double alpha);
     void drawMapBanner(render::Renderer& renderer);
     void drawSafeArea(render::Renderer& renderer);
     void drawDebugPanel(render::Renderer& renderer);
     // График времени кадров за 2 с по фазам (профайлер) в прямоугольнике; ширина — вся, высота — по ней.
     void drawProfileGraph(render::Renderer& renderer, float x, float y, float width, float height, double scale);
-    void drawDebugButton(render::Renderer& renderer);
-    void drawMenuButton(render::Renderer& renderer);
     void drawFlash(render::Renderer& renderer);
-    // Кнопки «≡» и «dbg» в физических пикселях области вывода.
-    [[nodiscard]] render::RectF menuButtonRect(const render::Viewport& viewport) const;
-    [[nodiscard]] render::RectF debugButtonRect(const render::Viewport& viewport) const;
-    // Тап по кнопке в этом шаге.
-    [[nodiscard]] bool buttonTapped(const render::RectF& rect) const;
-    // Кнопка меню видна: есть экраны, меню разрешено, не идёт событие.
-    [[nodiscard]] bool menuButtonVisible() const;
 
     MapContext& m_context;
     std::unique_ptr<MapWorld> m_world;
@@ -323,9 +299,6 @@ private:
     std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке
 
     std::optional<RouteRunner> m_playerRoute;
-    std::optional<WalkTarget> m_walk;
-    // Палец или кнопка мыши нажаты во время события: до отпускания указатель не ведёт героя.
-    bool m_pointerBlocked = false;
     std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)
     core::Random m_encounterRandom; // шаги до встречи и выбор группы — повторяемо
     int m_encounterCount = -1; // шагов до случайной встречи (-1 — ещё не брошено)
@@ -338,11 +311,6 @@ private:
     std::optional<audio::MusicState> m_mapMusic;
     static constexpr int kEncounterFlashSteps = 18; // две вспышки
     static constexpr int kEncounterSteps = 44; // всего (около 0,7 с)
-
-    // Вид с последней отрисовки: нужен, чтобы перевести координаты указателя в мир.
-    bool m_haveView = false;
-    render::Viewport m_lastViewport;
-    render::Camera2D m_lastCamera;
 };
 
 } // namespace rccfrg::gameplay

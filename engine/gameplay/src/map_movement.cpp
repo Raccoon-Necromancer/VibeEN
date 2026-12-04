@@ -1,9 +1,7 @@
 // Движение на карте: маршруты, самостоятельное движение жителей, управление героем
-// (клавиши, геймпад, путь по тапу).
+// (клавиши, геймпад, экранный геймпад).
 
 #include <rccfrg/gameplay/map_scene.hpp>
-
-#include <rccfrg/ai/pathfinding.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -282,25 +280,8 @@ std::optional<StepIntent> MapScene::keyboardIntent() const {
     return intentFromVector(move.x, move.y, facing);
 }
 
-bool MapScene::screenToWorld(float pixelX, float pixelY, float& worldX, float& worldY) const {
-    if (!m_haveView || m_lastViewport.isEmpty()) {
-        return false;
-    }
-    const render::PixelRect& out = m_lastViewport.output;
-    const auto scale = static_cast<float>(m_lastViewport.scale);
-    worldX = m_lastCamera.x + (pixelX - static_cast<float>(out.x)) / scale;
-    worldY = m_lastCamera.y + (pixelY - static_cast<float>(out.y)) / scale;
-    return true;
-}
-
 void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
     const input::Input& input = m_context.input;
-    if (inputBlocked) {
-        m_pointerBlocked = m_pointerBlocked || input.pointer().pressed;
-        m_walk.reset();
-    } else if (m_pointerBlocked && !input.pointer().pressed) {
-        m_pointerBlocked = false;
-    }
     const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
     const physics::Cell here{grid.x, grid.y};
 
@@ -319,7 +300,7 @@ void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
 
     if (input.isTriggered(input::Action::Ok)) {
         // Сначала тот, кто стоит перед героем, затем событие под ногами. Перед героем срабатывает и
-        // «касание» (как в RPG Maker): на телефоне упереться в событие без стрелок нельзя.
+        // «касание» (как в RPG Maker).
         const physics::Cell front = physics::neighbor(here, grid.direction);
         if (const auto index = findEvent(
                 front, true, {data::EventTrigger::Action, data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
@@ -333,7 +314,6 @@ void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
     }
 
     if (const std::optional<StepIntent> intent = keyboardIntent()) {
-        m_walk.reset(); // клавиши и стик отменяют путь по тапу
         if (!m_world->tryStep(m_player, *intent, input.isPressed(input::Action::Dash) != m_context.alwaysDash)) {
             // Упёрся в жителя с триггером «касание».
             const auto& turned = m_world->registry().get<scene::GridPosition>(m_player);
@@ -342,106 +322,13 @@ void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
                 startEvent(*index, false);
             }
         }
-        return;
     }
-
-    handlePointer();
-    followWalkTarget();
 }
 
 bool MapScene::facesHero(std::size_t index) const {
     // К герою поворачивается тот, с кем говорят («действие»); событие с «касанием» — как при упоре.
     const data::EventPage* page = activePageOf(index);
     return page != nullptr && page->trigger == data::EventTrigger::Action;
-}
-
-void MapScene::planWalk(WalkTarget& target) {
-    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
-    ai::PathOptions options;
-    options.stopNextToGoal = target.talkTo.has_value();
-    const ai::Path path =
-        ai::findPath(m_world->collision(), m_world->bodyOf(m_player), {grid.x, grid.y}, target.cell, options);
-    target.steps.assign(path.steps.begin(), path.steps.end());
-    if (target.talkTo && !path.reachesGoal) {
-        target.talkTo.reset(); // до жителя не добраться — просто подойти поближе
-    }
-}
-
-void MapScene::handlePointer() {
-    const input::PointerState& pointer = m_context.input.pointer();
-    float worldX = 0.0f;
-    float worldY = 0.0f;
-    if (!pointer.pressed || m_pointerBlocked || !screenToWorld(pointer.x, pointer.y, worldX, worldY)) {
-        return;
-    }
-    const auto tile = static_cast<float>(m_world->tileSize());
-    const physics::Cell cell{static_cast<int>(std::floor(worldX / tile)), static_cast<int>(std::floor(worldY / tile))};
-    if (!m_world->map().contains(cell.x, cell.y)) {
-        return;
-    }
-    // Палец ведут по экрану — цель меняется вместе с клеткой под ним.
-    if (!pointer.triggered && m_walk && m_walk->cell == cell) {
-        return;
-    }
-    WalkTarget target;
-    target.cell = cell;
-    // Тап по жителю с «действием» или по событию с «касанием» (враг на карте) — подойти и запустить.
-    target.talkTo =
-        findEvent(cell, true, {data::EventTrigger::Action, data::EventTrigger::Touch, data::EventTrigger::EventTouch});
-    planWalk(target);
-    m_walk = std::move(target);
-}
-
-void MapScene::followWalkTarget() {
-    if (!m_walk) {
-        return;
-    }
-    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
-    const physics::Cell here{grid.x, grid.y};
-    if (m_walk->steps.empty()) {
-        if (m_walk->talkTo) {
-            const std::size_t index = *m_walk->talkTo;
-            const auto& npc = m_world->registry().get<scene::GridPosition>(m_events[index].entity);
-            const physics::Cell npcCell{npc.x, npc.y};
-            if (std::abs(npcCell.x - here.x) + std::abs(npcCell.y - here.y) == 1) {
-                // Пришли к жителю: повернуться к нему и заговорить.
-                m_world->registry().get<scene::GridPosition>(m_player).direction =
-                    directionBetween(here, npcCell, grid.direction);
-                m_pointerBlocked = m_context.input.pointer().pressed;
-                const std::size_t talk = index;
-                m_walk.reset();
-                startEvent(talk, facesHero(talk));
-                return;
-            }
-            if (!m_walk->replanned) {
-                // Житель отошёл — пойти за ним ещё раз.
-                m_walk->replanned = true;
-                m_walk->cell = npcCell;
-                planWalk(*m_walk);
-                return;
-            }
-        }
-        m_walk.reset();
-        return;
-    }
-    const Direction direction = m_walk->steps.front();
-    if (m_world->tryStep(m_player, direction, m_context.input.isPressed(input::Action::Dash) != m_context.alwaysDash)) {
-        m_walk->steps.pop_front();
-        return;
-    }
-    // Путь перегородили: упёрлись в жителя с «касанием» или ищем путь заново (один раз).
-    if (const auto index = findEvent(physics::neighbor(here, direction), true,
-                                     {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
-        m_walk.reset();
-        startEvent(*index, false);
-        return;
-    }
-    if (m_walk->replanned) {
-        m_walk.reset();
-        return;
-    }
-    m_walk->replanned = true;
-    planWalk(*m_walk);
 }
 
 } // namespace rccfrg::gameplay

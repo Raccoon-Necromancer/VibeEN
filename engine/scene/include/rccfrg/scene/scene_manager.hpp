@@ -26,6 +26,9 @@ public:
     virtual void draw(render::Renderer& renderer, double alpha) = 0;
     // Непрозрачная сцена закрывает собой всё, что ниже в стеке, и нижние сцены не рисуются.
     [[nodiscard]] virtual bool isOpaque() const { return true; }
+    // Действие «меню» сейчас что-то делает (открывает меню на карте, закрывает его): тогда видна кнопка «≡»
+    // экранного геймпада.
+    [[nodiscard]] virtual bool acceptsMenu() const { return false; }
 
 protected:
     [[nodiscard]] SceneManager& scenes() const { return *m_manager; }

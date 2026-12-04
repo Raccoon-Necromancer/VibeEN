@@ -113,7 +113,6 @@ struct Options {
     bool vsync = true;
     bool simulateBackground = false;
     bool showDebug = false;
-    bool debugButton = false;
     bool menuButton = false;
     double uiScale = 0.0; // 0 — по умолчанию
     bool newGame = false;
@@ -227,8 +226,6 @@ Options parseOptions(int argc, char** argv) {
             options.simulateBackground = true;
         } else if (arg == "--show-debug") {
             options.showDebug = true;
-        } else if (arg == "--debug-button") {
-            options.debugButton = true;
         } else if (arg == "--menu-button") {
             options.menuButton = true;
         } else if (arg == "--ui-scale" && hasValue) {
@@ -271,10 +268,6 @@ Options parseOptions(int argc, char** argv) {
             }
         }
     }
-#ifndef NDEBUG
-    // В отладочной сборке на телефоне F3 нет — панель отладки включает экранная кнопка.
-    options.debugButton = options.debugButton || core::Platform::isMobile();
-#endif
     options.menuButton = options.menuButton || core::Platform::isMobile();
     if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
         options.validation = std::string_view(env) != "0";
@@ -667,14 +660,12 @@ int main(int argc, char** argv) {
                                     .plugins = &scripts,
                                     .frame = 0,
                                     .screens = nullptr,
-                                    .uiMetrics = &uiMetrics,
                                     .reservedCommonEvents = {},
                                     .music = {},
                                     .alwaysDash = false,
                                     .autosave = {},
                                     .showDebug = options.showDebug,
-                                    .debugButton = options.debugButton,
-                                    .menuButton = options.menuButton,
+                                    .menuButton = {},
                                     .debugText = {}};
 
     // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).

@@ -67,7 +67,6 @@ void MapScene::startEvent(std::size_t index, bool faceHero) {
         slot.prelockDirection = grid.direction;
         grid.direction = directionToPlayer(slot.entity, false);
     }
-    m_walk.reset();
     const data::MapEventDef& event = m_world->map().events[index];
     m_interpreter.start(page->commands, m_world->map().id, event.id);
     m_interpreter.setProfileSource(
@@ -191,7 +190,6 @@ void MapScene::applyPage(std::size_t index, int page) {
 void MapScene::performTransfer() {
     const data::TransferCommand command = *m_pendingTransfer;
     m_pendingTransfer.reset();
-    m_walk.reset();
     m_playerRoute.reset();
     const Direction facing =
         command.direction.value_or(m_world->registry().get<scene::GridPosition>(m_player).direction);
@@ -234,7 +232,6 @@ bool MapScene::startRoute(int target, int eventId, const data::MoveRoute& route)
     runner.route = route;
     runner.forced = true;
     if (target == data::kRoutePlayer) {
-        m_walk.reset();
         m_playerRoute = std::move(runner);
         return true;
     }
@@ -366,7 +363,6 @@ bool MapScene::openBattle(const data::BattleCommand& command) {
 }
 
 void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
-    m_walk.reset();
     m_battleRunning = true;
     m_encounterBattle = std::move(battle);
     m_encounterStep = 0;
@@ -438,7 +434,6 @@ void MapScene::afterHeroStep() {
         if (m_context.screens != nullptr) {
             if (std::unique_ptr<scene::Scene> over = m_context.screens->createGameOver()) {
                 RCCFRG_LOG_INFO("map", "Вся партия без сил — поражение");
-                m_walk.reset();
                 scenes().push(std::move(over));
                 return;
             }

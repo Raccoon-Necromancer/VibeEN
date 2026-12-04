@@ -6,7 +6,6 @@
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/input/input.hpp>
-#include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/test/fake_renderer.hpp>
 #include <rccfrg/test/temp_folder.hpp>
@@ -103,14 +102,12 @@ public:
                                                             .plugins = nullptr,
                                                             .frame = 0,
                                                             .screens = nullptr,
-                                                            .uiMetrics = nullptr,
                                                             .reservedCommonEvents = {},
                                                             .music = {},
                                                             .alwaysDash = false,
                                                             .autosave = {},
                                                             .showDebug = false,
-                                                            .debugButton = false,
-                                                            .menuButton = false,
+                                                            .menuButton = {},
                                                             .debugText = {}});
     }
 
@@ -173,27 +170,6 @@ public:
         input.handleEvent(event);
     }
 
-    // Нарисовать кадр: только после этого сцена знает, где карта на экране, и тап ведёт героя.
-    void draw() { m_scene->draw(m_renderer, 0.0); }
-
-    // Короткий тап по клетке.
-    void tap(Cell cell) {
-        const auto [x, y] = cellPoint(cell);
-        input.injectTap(x, y);
-    }
-
-    // Левая кнопка мыши над клеткой: нажать или отпустить (палец, который держат).
-    void mouse(Cell cell, bool down) {
-        const auto [x, y] = cellPoint(cell);
-        SDL_Event event{};
-        event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-        event.button.button = SDL_BUTTON_LEFT;
-        event.button.down = down;
-        event.button.x = x;
-        event.button.y = y;
-        input.handleEvent(event);
-    }
-
     [[nodiscard]] Cell cellOf(scene::Entity entity) const {
         const auto& grid = m_scene->world().registry().get<scene::GridPosition>(entity);
         return {grid.x, grid.y};
@@ -206,21 +182,6 @@ public:
     HeldMessages messages;
 
 private:
-    // Середина клетки в пикселях окна. Карта «lab» меньше экрана: камера ставит её посередине, куда бы ни
-    // встал герой.
-    [[nodiscard]] std::pair<float, float> cellPoint(Cell cell) const {
-        const render::Viewport& viewport = m_renderer.viewport();
-        const MapWorld& world = m_scene->world();
-        const auto tile = static_cast<float>(world.tileSize());
-        const render::Camera2D camera = render::followCamera(
-            0.0f, 0.0f, static_cast<float>(viewport.visibleWidth), static_cast<float>(viewport.visibleHeight),
-            world.pixelWidth(), world.pixelHeight(), m_renderer.worldSnapScale());
-        const auto scale = static_cast<float>(viewport.scale);
-        return {static_cast<float>(viewport.output.x) + ((static_cast<float>(cell.x) + 0.5f) * tile - camera.x) * scale,
-                static_cast<float>(viewport.output.y) +
-                    ((static_cast<float>(cell.y) + 0.5f) * tile - camera.y) * scale};
-    }
-
     TempFolder m_folder; // первое из своих полей: удаляется после них
     FakeRenderer m_renderer;
     std::optional<GameData> m_game;
@@ -900,53 +861,4 @@ TEST_CASE("Касание под героем срабатывает, когда
     lab.run(30);
     CHECK(lab.heroCell() == Cell{3, 3});
     CHECK(lab.state.variable(20) == 1);
-}
-
-TEST_CASE("Путь по тапу и палец, начатые до сообщения параллельного события, после него героя не ведут (M7a)") {
-    // Сообщение забирает ввод: путь по тапу сбрасывается, а палец, который держат, ведёт героя снова только после
-    // того, как его отпустят. Раньше путь, начатый до подсказки, шёл дальше, как только её закрывали.
-
-    // Короткий тап по дальней клетке: герой доходит только шаг, начатый до подсказки.
-    {
-        Lab lab("rccfrg-map-scene-walk-hint", kHintEvents);
-        MapScene& scene = lab.open(0, 2);
-        lab.draw();
-        lab.tap({8, 2});
-        lab.run(1);
-        REQUIRE(scene.world().isMoving(scene.player()));
-        for (int i = 0; i < 30 && lab.messages.shown == 0; ++i) {
-            lab.run(1);
-        }
-        REQUIRE(lab.messages.shown == 1);
-        lab.run(60);
-        CHECK(lab.heroCell() == Cell{1, 2});
-        lab.messages.answer = true;
-        lab.run(120);
-        CHECK_FALSE(scene.messages().busy());
-        CHECK(lab.heroCell() == Cell{1, 2});
-    }
-
-    // Палец на дальней клетке держат с начала пути до после подсказки: пока его не отпустят, герой стоит.
-    // Новый тап снова ведёт героя.
-    Lab lab("rccfrg-map-scene-hold-hint", kHintEvents);
-    MapScene& scene = lab.open(0, 2);
-    lab.draw();
-    lab.mouse({8, 2}, true);
-    lab.run(1);
-    REQUIRE(scene.world().isMoving(scene.player()));
-    for (int i = 0; i < 30 && lab.messages.shown == 0; ++i) {
-        lab.run(1);
-    }
-    REQUIRE(lab.messages.shown == 1);
-    lab.run(60);
-    lab.messages.answer = true;
-    lab.run(120);
-    CHECK_FALSE(scene.messages().busy());
-    CHECK(lab.heroCell() == Cell{1, 2});
-    lab.mouse({8, 2}, false);
-    lab.run(30);
-    CHECK(lab.heroCell() == Cell{1, 2});
-    lab.tap({3, 2});
-    lab.run(60);
-    CHECK(lab.heroCell() == Cell{3, 2});
 }

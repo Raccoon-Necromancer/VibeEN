@@ -163,10 +163,8 @@ void MapScene::start() {
     m_covered = false;
     m_battleRunning = m_encounterBattle != nullptr || m_encounterStep >= 0; // вернулись — бой закончен
     if (m_entered) {
-        // Возврат из меню или магазина: событие, которое его открыло, идёт дальше; тап, закрывший
-        // экран, не ведёт героя.
+        // Возврат из меню или магазина: событие, которое его открыло, идёт дальше.
         m_screenOpen = false;
-        m_pointerBlocked = true;
         // После боя музыка карты продолжается с того места, где её прервал бой.
         if (m_mapMusic && m_context.audio != nullptr) {
             m_context.audio->resumeMusic(*m_mapMusic, 1.0f);
@@ -301,19 +299,10 @@ void MapScene::update() {
         m_context.showDebug = !m_context.showDebug;
     }
     if (!eventBusy && !messageBusy) {
-        if (m_haveView && buttonTapped(debugButtonRect(m_lastViewport)) && m_context.debugButton) {
-            m_context.showDebug = !m_context.showDebug;
-            m_pointerBlocked = true; // тап по кнопке не ведёт героя
-        }
-        const bool menuTapped = m_haveView && menuButtonVisible() && buttonTapped(menuButtonRect(m_lastViewport));
-        if (menuTapped) {
-            m_pointerBlocked = true;
-        }
-        if ((m_context.input.isTriggered(input::Action::Menu) || menuTapped) && !m_pendingTransfer) {
+        if (m_context.input.isTriggered(input::Action::Menu) && !m_pendingTransfer) {
             if (!m_context.state.menuEnabled()) {
                 RCCFRG_LOG_INFO("map", "Меню запрещено (menu-access)");
             } else if (m_context.screens != nullptr) {
-                m_walk.reset();
                 // Меню, открытое игроком, никто не ждёт.
                 openMenu();
                 m_screenOpen = false;
@@ -352,10 +341,7 @@ void MapScene::update() {
     }
     updateMovement(m_interpreter.running());
 
-    if (eventBusy || m_pendingTransfer) {
-        m_pointerBlocked = m_pointerBlocked || m_context.input.pointer().pressed;
-        m_walk.reset();
-    } else if (!m_interpreter.running()) {
+    if (!eventBusy && !m_pendingTransfer && !m_interpreter.running()) {
         controlPlayer(playerWasMoving && !m_world->isMoving(m_player), messageBusy);
     }
     m_world->updateAnimations();
@@ -396,13 +382,8 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
 
     // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
     m_tiles.draw(renderer, view, false, m_world->time());
-    drawWalkMarker(renderer);
     drawCharacters(renderer, view, alpha, snapScale);
     m_tiles.draw(renderer, view, true, m_world->time());
-
-    m_haveView = true;
-    m_lastViewport = viewport;
-    m_lastCamera = camera;
 
     renderer.beginUi();
     drawUi(renderer, alpha);
@@ -472,13 +453,7 @@ void MapScene::drawUi(render::Renderer& renderer, double alpha) {
         drawDebugPanel(renderer);
     }
     if (m_covered) {
-        return; // сверху меню или магазин: кнопки под ним не нужны
-    }
-    if (m_context.debugButton) {
-        drawDebugButton(renderer);
-    }
-    if (menuButtonVisible()) {
-        drawMenuButton(renderer);
+        return; // сверху меню или магазин
     }
     drawFlash(renderer);
     drawEncounter(renderer);
@@ -494,24 +469,6 @@ void MapScene::drawFlash(render::Renderer& renderer) {
     renderer.drawRect(
         {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
         {0.85f, 0.15f, 0.25f, 0.4f * strength});
-}
-
-void MapScene::drawWalkMarker(render::Renderer& renderer) {
-    if (!m_walk || (m_walk->steps.empty() && !m_walk->talkTo)) {
-        return;
-    }
-    // Цель пути по тапу: светлая рамка в клетке, слегка «дышит».
-    const auto tile = static_cast<float>(m_world->tileSize());
-    const float pulse = 0.5f + 0.25f * static_cast<float>(std::sin(static_cast<double>(m_world->time()) * 0.2));
-    const float x = static_cast<float>(m_walk->cell.x) * tile;
-    const float y = static_cast<float>(m_walk->cell.y) * tile;
-    const float inset = 6.0f;
-    const float line = 3.0f;
-    const render::Color color{1.0f, 0.95f, 0.7f, pulse};
-    renderer.drawRect({x + inset, y + inset, tile - inset * 2.0f, line}, color);
-    renderer.drawRect({x + inset, y + tile - inset - line, tile - inset * 2.0f, line}, color);
-    renderer.drawRect({x + inset, y + inset, line, tile - inset * 2.0f}, color);
-    renderer.drawRect({x + tile - inset - line, y + inset, line, tile - inset * 2.0f}, color);
 }
 
 void MapScene::drawMapBanner(render::Renderer& renderer) {
@@ -623,12 +580,11 @@ void MapScene::drawDebugPanel(render::Renderer& renderer) {
     const float legendHeight = graph ? std::round(static_cast<float>(style.pixelSize) * 1.4f) : 0.0f;
     const float panelWidth = graph ? graphWidth : std::round(size.width);
     const float panelHeight = std::round(size.height) + (graph ? pad + graphHeight + pad + legendHeight : 0.0f);
-    // Левый верхний угол безопасной области — панель видна на любом экране; с кнопкой «≡» —
-    // правее неё.
+    // Левый верхний угол безопасной области — панель видна на любом экране; с кнопкой «≡» экранного
+    // геймпада — правее неё.
     float x = px((viewport.visibleWidth - kSafeWidth) / 2.0 + 16.0);
-    if (m_context.menuButton) {
-        const RectF button = menuButtonRect(viewport);
-        x = std::max(x, button.x + button.width + px(12.0));
+    if (const std::optional<RectF>& button = m_context.menuButton; button && button->y < px(kSafeHeight / 2.0)) {
+        x = std::max(x, button->x + button->width + px(12.0));
     }
     const float y = px((viewport.visibleHeight - kSafeHeight) / 2.0 + 16.0);
     renderer.drawRect({x, y, panelWidth + pad * 2.0f, panelHeight + pad * 2.0f}, {0.05f, 0.06f, 0.09f, 0.75f});
@@ -699,90 +655,9 @@ void MapScene::drawProfileGraph(render::Renderer& renderer, float x, float y, fl
     renderer.drawRect({x, std::round(y + height / 2.0f), width, line}, {1.0f, 1.0f, 1.0f, 0.45f});
 }
 
-namespace {
-
-// Кнопки на экране: 64×44 лп интерфейса — не меньше ≈7 мм на телефоне, отступ 12 лп.
-constexpr float kButtonWidth = 64.0f;
-constexpr float kButtonHeight = 44.0f;
-constexpr float kButtonMargin = 12.0f;
-
-render::UiArea uiArea(const render::Viewport& viewport, const render::UiMetrics* metrics) {
-    return render::computeUiArea(viewport, metrics != nullptr ? *metrics : render::UiMetrics{}, kSafeWidth,
-                                 kSafeHeight);
-}
-
-void drawButtonFrame(render::Renderer& renderer, const RectF& rect, bool on, float unit) {
-    renderer.drawRect(rect, on ? render::Color{0.55f, 0.42f, 0.08f, 0.8f} : render::Color{0.05f, 0.06f, 0.09f, 0.55f});
-    const float line = std::max(1.0f, std::round(unit * 2.0f));
-    const render::Color frame{1.0f, 0.86f, 0.3f, 0.85f};
-    renderer.drawRect({rect.x, rect.y, rect.width, line}, frame);
-    renderer.drawRect({rect.x, rect.y + rect.height - line, rect.width, line}, frame);
-    renderer.drawRect({rect.x, rect.y, line, rect.height}, frame);
-    renderer.drawRect({rect.x + rect.width - line, rect.y, line, rect.height}, frame);
-}
-
-} // namespace
-
-render::RectF MapScene::menuButtonRect(const render::Viewport& viewport) const {
-    // Левый верхний угол области интерфейса.
-    const render::UiArea area = uiArea(viewport, m_context.uiMetrics);
-    return {area.x + area.px(kButtonMargin), area.y + area.px(kButtonMargin), area.px(kButtonWidth),
-            area.px(kButtonHeight)};
-}
-
-render::RectF MapScene::debugButtonRect(const render::Viewport& viewport) const {
-    // Левый край области интерфейса, посередине по высоте.
-    const render::UiArea area = uiArea(viewport, m_context.uiMetrics);
-    const float height = area.px(kButtonHeight);
-    return {area.x + area.px(kButtonMargin), std::round(area.y + (area.height - height) / 2.0f), area.px(kButtonWidth),
-            height};
-}
-
-bool MapScene::buttonTapped(const RectF& rect) const {
-    const input::PointerState& pointer = m_context.input.pointer();
-    if (!pointer.triggered || !m_haveView || m_lastViewport.isEmpty()) {
-        return false;
-    }
-    const float x = pointer.x - static_cast<float>(m_lastViewport.output.x);
-    const float y = pointer.y - static_cast<float>(m_lastViewport.output.y);
-    return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
-}
-
-bool MapScene::menuButtonVisible() const {
-    return m_context.menuButton && m_context.screens != nullptr && m_context.state.menuEnabled() &&
-           !m_interpreter.running() && !m_messages.isOpen() && !m_transferring && m_encounterStep < 0;
-}
-
-void MapScene::drawMenuButton(render::Renderer& renderer) {
-    const RectF rect = menuButtonRect(renderer.viewport());
-    const float unit = uiArea(renderer.viewport(), m_context.uiMetrics).unit;
-    drawButtonFrame(renderer, rect, false, unit);
-    // «≡»: три полоски.
-    const float barWidth = std::round(rect.width * 0.45f);
-    const float barHeight = std::max(2.0f, std::round(unit * 3.5f));
-    const float gap = std::round(unit * 6.0f);
-    const float x = std::round(rect.x + (rect.width - barWidth) / 2.0f);
-    const float top = std::round(rect.y + rect.height / 2.0f - barHeight * 1.5f - gap);
-    for (int i = 0; i < 3; ++i) {
-        renderer.drawRect({x, top + static_cast<float>(i) * (barHeight + gap), barWidth, barHeight},
-                          {1.0f, 0.95f, 0.8f, 1.0f});
-    }
-}
-
-void MapScene::drawDebugButton(render::Renderer& renderer) {
-    const RectF rect = debugButtonRect(renderer.viewport());
-    const float unit = uiArea(renderer.viewport(), m_context.uiMetrics).unit;
-    drawButtonFrame(renderer, rect, m_context.showDebug, unit);
-    if (m_context.text == nullptr) {
-        return;
-    }
-    render::TextStyle style;
-    style.pixelSize = render::TextRenderer::pixelSizeFor(18.0f, unit);
-    style.align = render::TextAlign::Center;
-    style.color = {1.0f, 0.95f, 0.8f, 1.0f};
-    const render::TextSize size = m_context.text->measure("dbg", style.pixelSize);
-    m_context.text->draw("dbg", rect.x + rect.width / 2.0f, std::round(rect.y + (rect.height - size.height) / 2.0f),
-                         style);
+bool MapScene::acceptsMenu() const {
+    return m_context.screens != nullptr && m_context.state.menuEnabled() && !m_interpreter.running() &&
+           !m_messages.isOpen() && !m_transferring && !m_pendingTransfer && m_encounterStep < 0;
 }
 
 } // namespace rccfrg::gameplay
