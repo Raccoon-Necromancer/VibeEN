@@ -215,8 +215,10 @@ TEST_CASE("Ресурсы: новые метаданные листа разби
     REQUIRE_MESSAGE(parsed.ok(), parsed.error);
     CHECK(parsed.value->frameWidth == 48);
     CHECK(parsed.value->frameHeight == 64);
+    // Без опоры (решение 2 плана M9): кадр стоит на клетке низом по центру.
+    CHECK_FALSE(meta.contains("anchor"));
     CHECK(parsed.value->anchorX == 24);
-    CHECK(parsed.value->anchorY == 60);
+    CHECK(parsed.value->anchorY == 64);
     CHECK(parsed.value->directions.size() == 4);
     REQUIRE(parsed.value->clip("walk") != nullptr);
     CHECK(parsed.value->clip("walk")->frames.size() == 4);

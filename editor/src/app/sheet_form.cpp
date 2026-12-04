@@ -1,9 +1,11 @@
 // Форма метаданных листа персонажа (решение 3 плана M6e): размер кадра (сетка поверх листа; «по столбцам
-// и строкам» — подбор размера по их числу), опора перетаскиванием на кадре (рамка клетки карты), порядок
-// направлений (строки листа), клипы — имя, кадры щелчками по столбцам листа, шагов на кадр, «по кругу»,
-// «маятник» или «один раз», события кадров. Предпросмотр — проигрыватель клипов движка
-// (anim::ClipPlayer) в четырёх направлениях на клетке тайлсета, в масштабе игры. Правка — шаг истории
-// документа <лист>.meta.json, проверка — разборщиком движка.
+// и строкам» — подбор размера по их числу), порядок направлений (строки листа), клипы — имя, кадры щелчками
+// по столбцам листа, шагов на кадр, «по кругу», «маятник» или «один раз», события кадров; в свёрнутом
+// «Дополнительно» — необязательная опора (решение 2 плана M9): без неё кадр стоит на клетке низом по центру,
+// своя — перетаскиванием на кадре (рамка клетки карты), «Сбросить» её убирает. Предпросмотр — проигрыватель
+// клипов движка (anim::ClipPlayer) в четырёх направлениях на клетке тайлсета, в масштабе игры. Ряды кадров
+// шире формы прокручиваются по горизонтали (лист 2048 px — 42 кадра по 48). Правка — шаг истории документа
+// <лист>.meta.json, проверка — разборщиком движка.
 
 #include "editor_app.hpp"
 
@@ -34,6 +36,17 @@ JsonDocument& objectField(JsonDocument& object, std::string_view key, std::span<
         setOrdered(object, key, JsonDocument::object(), order);
     }
     return object[std::string(key)];
+}
+
+// Ряд из count миниатюр размером item (с рамкой кнопки): шире формы — в области с горизонтальной прокруткой
+// (план M9: лист 2048 px — 42 кадра по 48), полоса прокрутки — только когда ряд не помещается. После ряда —
+// ImGui::EndChild().
+void beginStrip(const char* id, std::size_t count, ImVec2 item) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float width = static_cast<float>(count) * (item.x + style.ItemSpacing.x) - style.ItemSpacing.x;
+    const bool overflow = width > ImGui::GetContentRegionAvail().x;
+    ImGui::BeginChild(id, ImVec2(0.0f, item.y + (overflow ? style.ScrollbarSize : 0.0f)), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_HorizontalScrollbar);
 }
 
 int loopIndex(const JsonDocument& clip) {
@@ -69,7 +82,7 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         ImGui::InputInt(tr("sheet.columns"), &m_sheetForm.columns);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
         ImGui::InputInt(tr("sheet.rows"), &m_sheetForm.rows);
-        m_sheetForm.columns = std::clamp(m_sheetForm.columns, 1, 64);
+        m_sheetForm.columns = std::clamp(m_sheetForm.columns, 1, std::max(1, texture.value->width));
         m_sheetForm.rows = std::clamp(m_sheetForm.rows, 1, 4);
         if (ImGui::Button(tr("sheet.create"))) {
             Transaction edit(*m_project, trf("history.sheetMeta", sheet), {metaPath});
@@ -126,13 +139,13 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         int value = 0;
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
         if (intField(tr("sheet.frameWidth"), width, value)) {
-            frame["width"] = std::clamp(value, 1, imageWidth);
+            frame["width"] = std::clamp(value, 1, std::min(imageWidth, data::kMaxFrameSide));
             changed = true;
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
         if (intField(tr("sheet.frameHeight"), height, value)) {
-            frame["height"] = std::clamp(value, 1, imageHeight);
+            frame["height"] = std::clamp(value, 1, std::min(imageHeight, data::kMaxFrameSide));
             changed = true;
         }
         ImGui::TextDisabled("%s",
@@ -143,25 +156,17 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
         ImGui::InputInt(tr("sheet.rows"), &m_sheetForm.rows);
-        m_sheetForm.columns = std::clamp(m_sheetForm.columns, 1, 64);
+        m_sheetForm.columns = std::clamp(m_sheetForm.columns, 1, imageWidth);
         m_sheetForm.rows = std::clamp(m_sheetForm.rows, 1, 4);
         ImGui::SameLine();
         if (ImGui::Button(tr("sheet.fit"))) {
-            frame["width"] = std::max(1, imageWidth / m_sheetForm.columns);
-            frame["height"] = std::max(1, imageHeight / m_sheetForm.rows);
+            frame["width"] = std::clamp(imageWidth / m_sheetForm.columns, 1, data::kMaxFrameSide);
+            frame["height"] = std::clamp(imageHeight / m_sheetForm.rows, 1, data::kMaxFrameSide);
             changed = true;
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", tr("sheet.fitHint"));
         }
-    }
-
-    // --- опора
-    ImGui::SeparatorText(tr("sheet.anchor"));
-    if (m_sheetForm.def) {
-        changed = drawSheetAnchor(meta, *m_sheetForm.def, *texture.value) || changed;
-    } else {
-        ImGui::TextDisabled("%s", tr("sheet.fixFirst"));
     }
 
     // --- направления
@@ -221,6 +226,16 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
         ImGui::TextDisabled("%s", tr("sheet.fixFirst"));
     }
 
+    // --- дополнительно: опора (необязательная, решение 2 плана M9)
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader(tr("sheet.advanced"))) {
+        if (m_sheetForm.def) {
+            changed = drawSheetAnchor(meta, *m_sheetForm.def, *texture.value) || changed;
+        } else {
+            ImGui::TextDisabled("%s", tr("sheet.fixFirst"));
+        }
+    }
+
     if (changed && meta != *document) {
         editDocument(metaPath, trf("history.sheetMeta", sheet), [&](JsonDocument& target) { target = meta; });
     }
@@ -229,33 +244,59 @@ void EditorApp::drawSheetMetaForm(const std::string& sheet) {
 bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDef& def,
                                 const render::Texture& texture) {
     bool changed = false;
-    JsonDocument& anchor = objectField(meta, "anchor", characterMetaOrder());
-    const int anchorX = intOr(anchor, "x", def.frameWidth / 2);
-    const int anchorY = intOr(anchor, "y", def.frameHeight);
+    // Своя опора — поле "anchor"; без него — середина нижнего края кадра (так считает и разборщик движка). Поле
+    // создаётся только правкой: пустой объект "anchor" движок не разберёт.
+    const JsonDocument* own = fieldOf(meta, "anchor");
+    const bool hasOwn = own != nullptr && own->is_object();
+    const int anchorX = def.anchorX;
+    const int anchorY = def.anchorY;
+    const auto setAnchor = [&](int x, int y) {
+        JsonDocument& anchor = objectField(meta, "anchor", characterMetaOrder());
+        anchor["x"] = std::clamp(x, 0, def.frameWidth);
+        anchor["y"] = std::clamp(y, 0, def.frameHeight);
+        changed = true;
+    };
+    ImGui::TextUnformatted(tr("sheet.anchor"));
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", hasOwn ? trf("sheet.anchorAt", std::to_string(anchorX), std::to_string(anchorY)).c_str()
+                                     : tr("sheet.anchorDefault"));
     int value = 0;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     if (intField(tr("sheet.anchorX"), anchorX, value)) {
-        anchor["x"] = std::clamp(value, 0, def.frameWidth);
-        changed = true;
+        setAnchor(value, anchorY);
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     if (intField(tr("sheet.anchorY"), anchorY, value)) {
-        anchor["y"] = std::clamp(value, 0, def.frameHeight);
-        changed = true;
+        setAnchor(anchorX, value);
     }
+    if (hasOwn) {
+        ImGui::SameLine();
+        if (ImGui::Button(tr("sheet.anchorReset"))) {
+            meta.erase("anchor");
+            changed = true;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("sheet.anchorResetHint"));
+        }
+    }
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("%s", tr("sheet.anchorHint"));
+    ImGui::PopTextWrapPos();
 
-    // Кадр 0 первой строки, крупно; рамка — клетка карты, опора — середина её нижнего края.
+    // Кадр 0 первой строки, крупно — но не шире формы (кадр 2048 — мельче ×1); рамка — клетка карты, опора —
+    // середина её нижнего края.
     const float tile = m_map.def ? m_map.tileSize() : 48.0f;
-    const float scale =
-        std::max(2.0f, std::floor(ImGui::GetFontSize() * 10.0f / static_cast<float>(std::max(def.frameHeight, 1))));
+    const float wanted =
+        std::max(1.0f, std::floor(ImGui::GetFontSize() * 10.0f / static_cast<float>(std::max(def.frameHeight, 1))));
+    const float fit = std::max(1.0f, ImGui::GetContentRegionAvail().x - 2.0f) / static_cast<float>(def.frameWidth);
+    const float scale = std::min(wanted, fit);
     const int shownX = m_sheetForm.dragging ? m_sheetForm.dragX : anchorX;
     const int shownY = m_sheetForm.dragging ? m_sheetForm.dragY : anchorY;
     const float frameW = static_cast<float>(def.frameWidth) * scale;
     const float frameH = static_cast<float>(def.frameHeight) * scale;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("anchor", ImVec2(frameW, frameH));
+    ImGui::InvisibleButton("anchor", ImVec2(std::max(frameW, 1.0f), std::max(frameH, 1.0f)));
     ImDrawList& draw = *ImGui::GetWindowDrawList();
     draw.AddRectFilled(origin, ImVec2(origin.x + frameW, origin.y + frameH), IM_COL32(45, 48, 56, 255));
     const anim::FrameRect frame =
@@ -281,9 +322,7 @@ bool EditorApp::drawSheetAnchor(JsonDocument& meta, const data::CharacterSheetDe
     } else if (m_sheetForm.dragging) {
         m_sheetForm.dragging = false;
         if (m_sheetForm.dragX != anchorX || m_sheetForm.dragY != anchorY) {
-            anchor["x"] = m_sheetForm.dragX;
-            anchor["y"] = m_sheetForm.dragY;
-            changed = true;
+            setAnchor(m_sheetForm.dragX, m_sheetForm.dragY);
         }
     }
     if (ImGui::IsItemHovered()) {
@@ -385,7 +424,10 @@ bool EditorApp::drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef
             ImVec2(static_cast<float>(rect.x) / tw, static_cast<float>(rect.y) / th),
             ImVec2(static_cast<float>(rect.x + rect.width) / tw, static_cast<float>(rect.y + rect.height) / th));
     };
+    const ImVec2 buttonSize(thumbSize.x + ImGui::GetStyle().FramePadding.x * 2.0f,
+                            thumbSize.y + ImGui::GetStyle().FramePadding.y * 2.0f);
     ImGui::TextDisabled("%s", tr("sheet.sheetColumns"));
+    beginStrip("columns", static_cast<std::size_t>(columns), buttonSize);
     for (int column = 0; column < columns; ++column) {
         if (column > 0) {
             ImGui::SameLine();
@@ -400,27 +442,32 @@ bool EditorApp::drawSheetClips(JsonDocument& meta, const data::CharacterSheetDef
         }
         ImGui::PopID();
     }
+    ImGui::EndChild();
     ImGui::TextDisabled("%s", tr("sheet.clipFrames"));
     if (frames.empty()) {
         ImGui::SameLine();
         ImGui::TextColored(kErrorColor, "%s", tr("sheet.noFrames"));
     }
-    for (std::size_t i = 0; i < frames.size(); ++i) {
-        if (i > 0) {
-            ImGui::SameLine();
-        }
-        ImGui::PushID(1000 + static_cast<int>(i));
-        const int column = frames[i].is_number_integer() ? frames[i].get<int>() : 0;
-        if (frameButton("frame", std::clamp(column, 0, columns - 1))) {
-            frames.erase(i);
-            changed = true;
+    if (!frames.empty()) {
+        beginStrip("clipFrames", frames.size(), buttonSize);
+        for (std::size_t i = 0; i < frames.size(); ++i) {
+            if (i > 0) {
+                ImGui::SameLine();
+            }
+            ImGui::PushID(1000 + static_cast<int>(i));
+            const int column = frames[i].is_number_integer() ? frames[i].get<int>() : 0;
+            if (frameButton("frame", std::clamp(column, 0, columns - 1))) {
+                frames.erase(i);
+                changed = true;
+                ImGui::PopID();
+                break;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", trf("sheet.removeFrame", std::to_string(i), std::to_string(column)).c_str());
+            }
             ImGui::PopID();
-            break;
         }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", trf("sheet.removeFrame", std::to_string(i), std::to_string(column)).c_str());
-        }
-        ImGui::PopID();
+        ImGui::EndChild();
     }
 
     // Шагов на кадр, повтор.

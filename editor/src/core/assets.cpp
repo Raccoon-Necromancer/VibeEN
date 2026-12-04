@@ -960,7 +960,6 @@ JsonDocument newCharacterMeta(int imageWidth, int imageHeight, int columns, int 
     meta["format"] = "rccfrg.character";
     meta["version"] = 1;
     meta["frame"] = {{"width", std::max(1, frameWidth)}, {"height", std::max(1, frameHeight)}};
-    meta["anchor"] = {{"x", std::max(1, frameWidth) / 2}, {"y", std::max(1, frameHeight - 4)}};
     const char* directions[] = {"down", "left", "right", "up"};
     meta["directions"] = JsonDocument::array();
     for (int i = 0; i < rows; ++i) {
