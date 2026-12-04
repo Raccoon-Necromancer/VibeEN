@@ -1,5 +1,6 @@
 // Демо-проект целиком: загрузка, правка документов JSON (как в редакторе) и разбор движком.
 
+#include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 
@@ -46,4 +47,26 @@ TEST_CASE("демо: правка документа карты — разбор
     CHECK(map.value->name == "Дом");
     CHECK(map.value->tileAt(1, 0, 0) == 29);
     CHECK(data::validateMapTiles(*map.value, *game.value->tilesets.find(map.value->tileset)).empty());
+}
+
+TEST_CASE("демо (план M9): кадр листов персонажей — клетка карты, без опоры") {
+    const std::filesystem::path root = RCCFRG_DEMO_DIR;
+    const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData((root / "game.rccfrg").string());
+    REQUIRE_MESSAGE(game, game.error);
+    int sheets = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root / "assets/characters")) {
+        const std::string name = entry.path().filename().string();
+        if (!name.ends_with(".meta.json")) {
+            continue;
+        }
+        INFO(name);
+        const std::string text = readText(entry.path());
+        const auto sheet = data::parseCharacterSheet(bytesOf(text), name);
+        REQUIRE_MESSAGE(sheet, sheet.error);
+        CHECK(sheet.value->frameWidth == game.value->project.tileSize);
+        CHECK(sheet.value->frameHeight == game.value->project.tileSize);
+        CHECK(text.find("\"anchor\"") == std::string::npos);
+        ++sheets;
+    }
+    CHECK(sheets == 7);
 }

@@ -36,7 +36,7 @@ MARGIN = 1
 SPACING = 2
 
 FRAME_W = 48
-FRAME_H = 64
+FRAME_H = 48  # кадр персонажа на карте — клетка (план M9)
 
 # Раскладка тайлсета (номер тайла → что это).
 GRASS_A, GRASS_B, FLOWERS, PATH, BRIDGE, WATER, WATER_2, WATER_3 = range(8)
@@ -672,52 +672,66 @@ def draw_tail(d, p, base_x, base_y, side, up=1.0):
         d.ellipse([x - r, y - r, x + r, y + r], fill=color)
 
 
-def draw_critter(p, direction, frame):
-    """Персонаж 48×64: direction 0 вниз, 1 влево, 3 вверх (вправо — зеркало левого);
-    frame 0 стоит, 1 шаг левой, 2 стоит (покачивание), 3 шаг правой."""
-    img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
+# Раскладка рисунка персонажа (план M9): высота кадра, тень, лапы, туловище и голова — по вертикали.
+# CRITTER_MAP — кадр карты 48×48 размером с клетку (голова чуть меньше, туловище короче, тень и лапы внутри
+# клетки); CRITTER_TALL — прежний кадр 48×64, из него — портреты, значок игры и персонажи на титуле.
+CRITTER_MAP = dict(height=48, shadow=(13, 42, 35, 47), feet=39, body=28, body_h=15, belly=(4, 14), arm=6,
+                   side_arm=(5, 12), tail_side=9, tail_down=7, tail_back=12, head=4, head_h=24, eye=12)
+CRITTER_TALL = dict(height=64, shadow=(12, 56, 36, 63), feet=54, body=38, body_h=18, belly=(4, 17), arm=7,
+                    side_arm=(6, 14), tail_side=12, tail_down=10, tail_back=17, head=10, head_h=27, eye=13)
+
+
+def draw_critter(p, direction, frame, layout=CRITTER_MAP):
+    """Персонаж в кадре 48 × layout["height"]: direction 0 вниз, 1 влево, 3 вверх (вправо — зеркало
+    левого); frame 0 стоит, 1 шаг левой, 2 стоит (покачивание), 3 шаг правой."""
+    L = layout
+    img = Image.new("RGBA", (FRAME_W, L["height"]), TRANSPARENT)
     d = ImageDraw.Draw(img)
     bob = [0, -1, 1, -1][frame]
     cx = 24
 
-    d.ellipse([12, 56, 36, 63], fill=(0, 0, 0, 72))  # тень
+    d.ellipse(list(L["shadow"]), fill=(0, 0, 0, 72))  # тень
 
     # Ноги: при шаге одна выдвигается вперёд (ниже/выше на пару пикселей).
     lift = {1: (-2, 1), 3: (1, -2)}.get(frame, (0, 0))
+    feet = L["feet"]
     if direction in (0, 3):
         for i, fx in enumerate((cx - 7, cx + 3)):
-            fy = 54 + lift[i]
+            fy = feet + lift[i]
             d.ellipse([fx - 1, fy - 1, fx + 5, fy + 6], fill=OUTLINE)
             d.ellipse([fx, fy, fx + 4, fy + 5], fill=p["fur_dark"])
     else:
         for i, fx in enumerate((cx - 6 + lift[0] * 2, cx + 1 + lift[1] * 2)):
-            d.ellipse([fx - 1, 53, fx + 6, 60], fill=OUTLINE)
-            d.ellipse([fx, 54, fx + 5, 59], fill=p["fur_dark"])
+            d.ellipse([fx - 1, feet - 1, fx + 6, feet + 6], fill=OUTLINE)
+            d.ellipse([fx, feet, fx + 5, feet + 5], fill=p["fur_dark"])
 
-    body_top = 38 + bob
+    body_top = L["body"] + bob
+    body_h = L["body_h"]
     if direction == 1:
-        draw_tail(d, p, cx + 6, body_top + 12, side=1)
+        draw_tail(d, p, cx + 6, body_top + L["tail_side"], side=1)
     elif direction == 0:
-        draw_tail(d, p, cx + 6, body_top + 10, side=1)
+        draw_tail(d, p, cx + 6, body_top + L["tail_down"], side=1)
 
     # Туловище.
-    d.ellipse([cx - 11, body_top - 1, cx + 11, body_top + 19], fill=OUTLINE)
-    d.ellipse([cx - 10, body_top, cx + 10, body_top + 18], fill=p["fur"])
+    d.ellipse([cx - 11, body_top - 1, cx + 11, body_top + body_h + 1], fill=OUTLINE)
+    d.ellipse([cx - 10, body_top, cx + 10, body_top + body_h], fill=p["fur"])
     if direction == 0:
-        d.ellipse([cx - 6, body_top + 4, cx + 6, body_top + 17], fill=p["muzzle"])
+        top, bottom = L["belly"]
+        d.ellipse([cx - 6, body_top + top, cx + 6, body_top + bottom], fill=p["muzzle"])
 
     # Лапки.
     swing = {1: 2, 3: -2}.get(frame, 0)
     if direction in (0, 3):
         for side in (-1, 1):
             ax = cx + side * 10
-            ay = body_top + 7 + side * swing // 2
+            ay = body_top + L["arm"] + side * swing // 2
             d.ellipse([ax - 3, ay - 2, ax + 3, ay + 6], fill=OUTLINE)
             d.ellipse([ax - 2, ay - 1, ax + 2, ay + 5], fill=p["fur_dark"])
     else:
         ax = cx - 1 + swing
-        d.ellipse([ax - 3, body_top + 6, ax + 3, body_top + 14], fill=OUTLINE)
-        d.ellipse([ax - 2, body_top + 7, ax + 2, body_top + 13], fill=p["fur_dark"])
+        top, bottom = L["side_arm"]
+        d.ellipse([ax - 3, body_top + top, ax + 3, body_top + bottom], fill=OUTLINE)
+        d.ellipse([ax - 2, body_top + top + 1, ax + 2, body_top + bottom - 1], fill=p["fur_dark"])
 
     # Шарф.
     d.rectangle([cx - 9, body_top - 1, cx + 9, body_top + 3], fill=p["scarf"])
@@ -726,7 +740,8 @@ def draw_critter(p, direction, frame):
         d.rectangle([cx + 2, body_top + 3, cx + 6, body_top + 10], fill=p["scarf"])
 
     # Голова.
-    head_top = 10 + bob
+    head_top = L["head"] + bob
+    head_h = L["head_h"]
     hx = cx - 2 if direction == 1 else cx
     # Уши.
     for side in (-1, 1):
@@ -737,32 +752,33 @@ def draw_critter(p, direction, frame):
         d.polygon([(x, y) for x, y in ear], fill=OUTLINE)
         inner = [(ex - 3, head_top + 7), (ex + side, head_top), (ex + 3, head_top + 7)]
         d.polygon(inner, fill=p["ear_inner"] if direction != 3 else p["fur_dark"])
-    d.ellipse([hx - 15, head_top + 1, hx + 15, head_top + 27], fill=OUTLINE)
-    d.ellipse([hx - 14, head_top + 2, hx + 14, head_top + 26], fill=p["fur"])
+    d.ellipse([hx - 15, head_top + 1, hx + 15, head_top + head_h], fill=OUTLINE)
+    d.ellipse([hx - 14, head_top + 2, hx + 14, head_top + head_h - 1], fill=p["fur"])
     d.ellipse([hx - 10, head_top + 3, hx + 6, head_top + 10], fill=p["fur_light"])  # блик
 
-    eye_y = head_top + 13
+    eye_y = head_top + L["eye"]
     if direction == 0:
         if p["mask"]:
             d.ellipse([hx - 13, eye_y - 4, hx - 1, eye_y + 5], fill=p["mask"])
             d.ellipse([hx + 1, eye_y - 4, hx + 13, eye_y + 5], fill=p["mask"])
-        d.ellipse([hx - 8, eye_y + 2, hx + 8, head_top + 26], fill=p["muzzle"])
+        d.ellipse([hx - 8, eye_y + 2, hx + 8, head_top + head_h - 1], fill=p["muzzle"])
         for ex in (hx - 7, hx + 4):
             d.rectangle([ex, eye_y - 1, ex + 3, eye_y + 3], fill=(16, 14, 20, 255))
             d.point([ex + 1, eye_y], fill=(255, 255, 255, 255))
         d.rectangle([hx - 2, eye_y + 5, hx + 1, eye_y + 7], fill=(24, 20, 28, 255))
-        d.line([hx - 3, eye_y + 10, hx + 2, eye_y + 10], fill=(90, 70, 70, 255))
+        mouth = eye_y + head_h - 17
+        d.line([hx - 3, mouth, hx + 2, mouth], fill=(90, 70, 70, 255))
     elif direction == 1:
         if p["mask"]:
             d.ellipse([hx - 14, eye_y - 4, hx + 2, eye_y + 5], fill=p["mask"])
-        d.ellipse([hx - 19, eye_y + 1, hx - 4, head_top + 24], fill=OUTLINE)
-        d.ellipse([hx - 18, eye_y + 2, hx - 5, head_top + 23], fill=p["muzzle"])
+        d.ellipse([hx - 19, eye_y + 1, hx - 4, head_top + head_h - 3], fill=OUTLINE)
+        d.ellipse([hx - 18, eye_y + 2, hx - 5, head_top + head_h - 4], fill=p["muzzle"])
         d.rectangle([hx - 20, eye_y + 3, hx - 17, eye_y + 6], fill=(24, 20, 28, 255))
         d.rectangle([hx - 8, eye_y - 1, hx - 5, eye_y + 3], fill=(16, 14, 20, 255))
         d.point([hx - 7, eye_y], fill=(255, 255, 255, 255))
     else:  # спиной: полоски по шее
-        d.ellipse([hx - 9, head_top + 16, hx + 9, head_top + 26], fill=p["fur_dark"])
-        draw_tail(d, p, cx + 3, body_top + 17, side=1, up=0.6)
+        d.ellipse([hx - 9, head_top + head_h - 11, hx + 9, head_top + head_h - 1], fill=p["fur_dark"])
+        draw_tail(d, p, cx + 3, body_top + L["tail_back"], side=1, up=0.6)
     return img
 
 
@@ -780,37 +796,37 @@ def make_character(palette):
 
 
 def draw_chest(opened):
-    """Сундук 48×64 (как кадр персонажа, опора — низ): закрытый или открытый."""
+    """Сундук 48×48 (кадр персонажа — клетка): закрытый или открытый."""
     img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
     d = ImageDraw.Draw(img)
     wood, wood_dark, wood_light = (150, 96, 52, 255), (104, 62, 32, 255), (186, 128, 74, 255)
     metal, metal_dark = (214, 186, 92, 255), (150, 120, 50, 255)
-    d.ellipse([6, 54, 42, 63], fill=(0, 0, 0, 72))  # тень
+    d.ellipse([6, 38, 42, 47], fill=(0, 0, 0, 72))  # тень
     # Корпус.
-    d.rectangle([7, 38, 40, 59], fill=OUTLINE)
-    d.rectangle([8, 39, 39, 58], fill=wood)
-    for y in (45, 52):
+    d.rectangle([7, 22, 40, 43], fill=OUTLINE)
+    d.rectangle([8, 23, 39, 42], fill=wood)
+    for y in (29, 36):
         d.line([9, y, 38, y], fill=wood_dark)
-    d.line([9, 39, 38, 39], fill=wood_light)
+    d.line([9, 23, 38, 23], fill=wood_light)
     for x in (8, 37):
-        d.rectangle([x, 39, x + 2, 58], fill=metal_dark)
+        d.rectangle([x, 23, x + 2, 42], fill=metal_dark)
     if opened:
         # Крышка откинута назад, видно тёмное нутро и блеск внутри.
-        d.rectangle([7, 22, 40, 39], fill=OUTLINE)
-        d.rectangle([8, 23, 39, 31], fill=wood_dark)
-        d.line([9, 24, 38, 24], fill=wood)
-        d.rectangle([9, 32, 38, 38], fill=(48, 30, 18, 255))
-        d.ellipse([20, 33, 27, 37], fill=(250, 230, 140, 255))
+        d.rectangle([7, 6, 40, 23], fill=OUTLINE)
+        d.rectangle([8, 7, 39, 15], fill=wood_dark)
+        d.line([9, 8, 38, 8], fill=wood)
+        d.rectangle([9, 16, 38, 22], fill=(48, 30, 18, 255))
+        d.ellipse([20, 17, 27, 21], fill=(250, 230, 140, 255))
     else:
         # Крышка с полукруглым верхом, железная полоса и замок.
-        d.rounded_rectangle([7, 26, 40, 41], radius=6, fill=OUTLINE)
-        d.rounded_rectangle([8, 27, 39, 40], radius=5, fill=wood)
-        d.line([12, 29, 35, 29], fill=wood_light)
-        d.line([8, 37, 39, 37], fill=metal)
-        d.line([8, 38, 39, 38], fill=metal_dark)
-        d.rectangle([21, 35, 26, 43], fill=OUTLINE)
-        d.rectangle([22, 36, 25, 42], fill=metal)
-        d.point((23, 39), fill=OUTLINE)
+        d.rounded_rectangle([7, 10, 40, 25], radius=6, fill=OUTLINE)
+        d.rounded_rectangle([8, 11, 39, 24], radius=5, fill=wood)
+        d.line([12, 13, 35, 13], fill=wood_light)
+        d.line([8, 21, 39, 21], fill=metal)
+        d.line([8, 22, 39, 22], fill=metal_dark)
+        d.rectangle([21, 19, 26, 27], fill=OUTLINE)
+        d.rectangle([22, 20, 25, 26], fill=metal)
+        d.point((23, 23), fill=OUTLINE)
     return img
 
 
@@ -1133,7 +1149,7 @@ def make_portrait(palette, top, bottom):
     mask = Image.new("L", (PORTRAIT, PORTRAIT), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, PORTRAIT - 1, PORTRAIT - 1], radius=28, fill=255)
     img.putalpha(mask)
-    critter = draw_critter(palette, 0, 0).crop((0, 2, FRAME_W, 2 + 48))
+    critter = draw_critter(palette, 0, 0, CRITTER_TALL).crop((0, 2, FRAME_W, 2 + 48))
     critter = critter.resize((PORTRAIT, PORTRAIT), Image.NEAREST)
     img.alpha_composite(critter, (0, 12))
     img.putalpha(Image.composite(img.getchannel("A"), Image.new("L", img.size, 0), mask))
@@ -1167,7 +1183,7 @@ def make_game_icon():
     d.ellipse([round(-size * 0.25), horizon - round(size * 0.07), round(size * 0.75), horizon + round(size * 0.35)],
               fill=(112, 186, 82, 255))
     scale = 9
-    critter = draw_critter(RACCOON, 0, 0).crop((0, 2, FRAME_W, 2 + 48))
+    critter = draw_critter(RACCOON, 0, 0, CRITTER_TALL).crop((0, 2, FRAME_W, 2 + 48))
     critter = critter.resize((FRAME_W * scale, 48 * scale), Image.NEAREST)
     img.alpha_composite(critter, ((size - critter.width) // 2, size - critter.height + 8))
     mask = Image.new("L", (size, size), 0)
@@ -1246,8 +1262,9 @@ def make_title(tileset):
     # Енот и Енотёнок на тропе слева — вдвое крупнее, как на обложке (середину внизу занимают
     # команды титула).
     for palette, frame, x in ((RACCOON, 0, 150), (KIT, 2, 250)):
-        sprite = draw_critter(palette, 0, frame).resize((FRAME_W * 2, FRAME_H * 2), Image.NEAREST)
-        img.alpha_composite(sprite, (x, horizon + path_row * TILE - FRAME_H * 2 + TILE + 6))
+        tall = CRITTER_TALL["height"]
+        sprite = draw_critter(palette, 0, frame, CRITTER_TALL).resize((FRAME_W * 2, tall * 2), Image.NEAREST)
+        img.alpha_composite(sprite, (x, horizon + path_row * TILE - tall * 2 + TILE + 6))
     return img
 
 
@@ -1259,15 +1276,15 @@ CROW = {"body": (56, 58, 78, 255), "dark": (30, 30, 44, 255), "light": (112, 118
 
 
 def draw_slime_frame(direction, frame):
-    """Слайм на карте 48×64: капля, которая дышит (сжимается и вытягивается по кадрам)."""
+    """Слайм на карте 48×48: капля, которая дышит (сжимается и вытягивается по кадрам)."""
     img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
     d = ImageDraw.Draw(img)
     squash = [0, 2, 0, -2][frame]
-    d.ellipse([10, 56, 38, 63], fill=(0, 0, 0, 72))  # тень
-    top = 36 + squash
-    d.rounded_rectangle([8 - squash // 2, top, 40 + squash // 2, 60], radius=12, fill=OUTLINE)
-    d.rounded_rectangle([9 - squash // 2, top + 1, 39 + squash // 2, 59], radius=11, fill=SLIME["body"])
-    d.rounded_rectangle([11, 52, 37, 58], radius=4, fill=SLIME["dark"])
+    d.ellipse([10, 40, 38, 47], fill=(0, 0, 0, 72))  # тень
+    top = 20 + squash
+    d.rounded_rectangle([8 - squash // 2, top, 40 + squash // 2, 44], radius=12, fill=OUTLINE)
+    d.rounded_rectangle([9 - squash // 2, top + 1, 39 + squash // 2, 43], radius=11, fill=SLIME["body"])
+    d.rounded_rectangle([11, 36, 37, 42], radius=4, fill=SLIME["dark"])
     d.ellipse([13, top + 4, 21, top + 9], fill=SLIME["light"])  # блик
     if direction != 3:  # глаза — кроме вида со спины
         shift = {0: 0, 1: -5, 2: 5}[direction]
@@ -1278,32 +1295,32 @@ def draw_slime_frame(direction, frame):
 
 
 def draw_crow_frame(direction, frame):
-    """Ворона на карте 48×64: сидит, переминаясь; клюв смотрит в сторону взгляда."""
+    """Ворона на карте 48×48: сидит, переминаясь; клюв смотрит в сторону взгляда."""
     img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
     d = ImageDraw.Draw(img)
     bob = [0, -1, 0, 1][frame]
-    d.ellipse([12, 56, 36, 63], fill=(0, 0, 0, 72))
+    d.ellipse([12, 40, 36, 47], fill=(0, 0, 0, 72))
     # Лапы.
     for fx in (19, 27):
-        d.line([fx, 52, fx, 59], fill=CROW["beak_dark"], width=2)
+        d.line([fx, 36, fx, 43], fill=CROW["beak_dark"], width=2)
     # Туловище и хвост.
-    d.ellipse([11, 30 + bob, 37, 56 + bob], fill=OUTLINE)
-    d.ellipse([12, 31 + bob, 36, 55 + bob], fill=CROW["body"])
-    d.polygon([(16, 50 + bob), (32, 50 + bob), (24, 60 + bob)], fill=CROW["dark"])
-    d.arc([14, 35 + bob, 34, 53 + bob], 200, 330, fill=CROW["light"], width=2)  # крыло
+    d.ellipse([11, 14 + bob, 37, 40 + bob], fill=OUTLINE)
+    d.ellipse([12, 15 + bob, 36, 39 + bob], fill=CROW["body"])
+    d.polygon([(16, 34 + bob), (32, 34 + bob), (24, 44 + bob)], fill=CROW["dark"])
+    d.arc([14, 19 + bob, 34, 37 + bob], 200, 330, fill=CROW["light"], width=2)  # крыло
     # Голова.
     hx = {0: 24, 1: 20, 2: 28, 3: 24}[direction]
-    d.ellipse([hx - 9, 18 + bob, hx + 9, 36 + bob], fill=OUTLINE)
-    d.ellipse([hx - 8, 19 + bob, hx + 8, 35 + bob], fill=CROW["body"])
+    d.ellipse([hx - 9, 2 + bob, hx + 9, 20 + bob], fill=OUTLINE)
+    d.ellipse([hx - 8, 3 + bob, hx + 8, 19 + bob], fill=CROW["body"])
     if direction == 0:
-        d.polygon([(hx - 3, 28 + bob), (hx + 3, 28 + bob), (hx, 34 + bob)], fill=CROW["beak"])
+        d.polygon([(hx - 3, 12 + bob), (hx + 3, 12 + bob), (hx, 18 + bob)], fill=CROW["beak"])
         for ex in (hx - 4, hx + 4):
-            d.rectangle([ex - 1, 24 + bob, ex, 26 + bob], fill=(250, 240, 200, 255))
+            d.rectangle([ex - 1, 8 + bob, ex, 10 + bob], fill=(250, 240, 200, 255))
     elif direction in (1, 2):
         sign = -1 if direction == 1 else 1
-        d.polygon([(hx + 6 * sign, 25 + bob), (hx + 14 * sign, 28 + bob), (hx + 6 * sign, 30 + bob)],
+        d.polygon([(hx + 6 * sign, 9 + bob), (hx + 14 * sign, 12 + bob), (hx + 6 * sign, 14 + bob)],
                   fill=CROW["beak"])
-        d.rectangle([hx + 2 * sign - 1, 23 + bob, hx + 2 * sign, 25 + bob], fill=(250, 240, 200, 255))
+        d.rectangle([hx + 2 * sign - 1, 7 + bob, hx + 2 * sign, 9 + bob], fill=(250, 240, 200, 255))
     return img
 
 

@@ -12,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -177,6 +178,8 @@ public:
     }
     [[nodiscard]] Cell eventCell(int eventId) const { return cellOf(m_scene->eventEntity(eventId)); }
     [[nodiscard]] Cell heroCell() const { return cellOf(m_scene->player()); }
+    // Рендерер запоминает спрайты (sprites): что и где нарисовала сцена.
+    [[nodiscard]] FakeRenderer& renderer() noexcept { return m_renderer; }
 
     input::Input input;
     GameState state;
@@ -184,7 +187,7 @@ public:
 
 private:
     TempFolder m_folder; // первое из своих полей: удаляется после них
-    FakeRenderer m_renderer;
+    FakeRenderer m_renderer{1280, 720, true};
     std::optional<GameData> m_game;
     std::unique_ptr<ResourceCache> m_resources;
     std::unique_ptr<MapContext> m_context;
@@ -896,4 +899,24 @@ TEST_CASE("Картинки 2048 px по стороне (план M9): лист 
     std::filesystem::copy_file(folder / "assets/characters/wide.png", folder / "assets/characters/over.png");
     const auto over = resources.characterSheet("over");
     CHECK(over.error.find("2064") != std::string::npos);
+}
+
+TEST_CASE("Персонаж 48×48 без опоры стоит в своей клетке целиком (план M9)") {
+    Lab lab("rccfrg-scene-cell", R"([ { "id": 1, "name": "Житель", "x": 2, "y": 1, "pages": [
+        { "graphic": { "sheet": "villager", "direction": "down" } } ] } ])");
+    MapScene& scene = lab.open(4, 3);
+    FakeRenderer& renderer = lab.renderer();
+    renderer.sprites.clear();
+    scene.draw(renderer, 1.0);
+    // Кадр листа 48×48 (лист демо) — ровно в клетку: левый верхний угол клетки, размер тайла.
+    const auto drawnInCell = [&](Cell cell) {
+        return std::any_of(renderer.sprites.begin(), renderer.sprites.end(), [&](const FakeRenderer::Sprite& sprite) {
+            return sprite.source.width == 48.0f && sprite.source.height == 48.0f &&
+                   sprite.target.x == static_cast<float>(cell.x * 48) &&
+                   sprite.target.y == static_cast<float>(cell.y * 48) && sprite.target.width == 48.0f &&
+                   sprite.target.height == 48.0f;
+        });
+    };
+    CHECK(drawnInCell({2, 1})); // житель
+    CHECK(drawnInCell({4, 3})); // герой
 }
