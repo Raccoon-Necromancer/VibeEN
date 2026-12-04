@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include <SDL3/SDL_events.h>
@@ -27,24 +28,37 @@ enum class Action : std::uint8_t {
 
 inline constexpr std::size_t kActionCount = static_cast<std::size_t>(Action::Count);
 
-// Устройство, которым игрок пользовался последним (для подсказок на экране).
-enum class Device : std::uint8_t { Keyboard, Mouse, Touch, Gamepad };
+// Устройство, которым игрок пользовался последним (для подсказок на экране). Touch — экранный геймпад.
+enum class Device : std::uint8_t { Keyboard, Gamepad, Touch };
 
 struct Vec2 {
     float x = 0.0f;
     float y = 0.0f;
 };
 
-// Указатель: мышь или основной палец. Координаты — в физических пикселях окна.
-struct PointerState {
-    bool pressed = false; // кнопка мыши или палец сейчас нажаты (или было короткое нажатие за этот шаг)
-    bool triggered = false; // нажатие началось в этом шаге
-    bool released = false; // нажатие закончилось в этом шаге
+// Элементы экранного геймпада (M8): крестовина, кнопки «действие», «отмена», «бег» и «≡» (меню).
+enum class PadElement : std::uint8_t { DPad, Ok, Cancel, Dash, Menu, Count };
+
+inline constexpr std::size_t kPadElementCount = static_cast<std::size_t>(PadElement::Count);
+
+// Круг элемента экранного геймпада: середина и радиус в физических пикселях окна. radius == 0 —
+// элемента сейчас нет на экране (например, «≡», когда меню не открыть).
+struct PadCircle {
     float x = 0.0f;
     float y = 0.0f;
-    Device device = Device::Mouse;
-    // Колесо мыши за шаг, в «щелчках»: больше нуля — от себя (прокрутка вверх).
-    float wheel = 0.0f;
+    float radius = 0.0f;
+};
+
+using PadLayout = std::array<PadCircle, kPadElementCount>;
+
+// Касание при правке расположения экранного геймпада: первый палец (на компьютере — мышь).
+// Координаты — в физических пикселях окна.
+struct EditTouch {
+    bool pressed = false; // палец на экране (или было короткое касание за этот шаг)
+    bool triggered = false; // касание началось в этом шаге
+    bool released = false; // касание закончилось в этом шаге
+    float x = 0.0f;
+    float y = 0.0f;
 };
 
 struct RepeatSettings {
@@ -52,12 +66,19 @@ struct RepeatSettings {
     int intervalSteps = 6; // интервал автоповтора
 };
 
-// Ввод с клавиатуры, мыши, касаний и геймпадов.
+namespace detail {
+class VirtualPad;
+}
+
+// Ввод с клавиатуры, геймпадов и экранного геймпада.
 //
 // Порядок работы: все события SDL передаются в handleEvent(), а в начале каждого
 // логического шага вызывается beginStep(). После этого состояние действий одинаково
 // для всех систем шага. Короткое нажатие, начавшееся и закончившееся между двумя
 // шагами, не теряется: в шаге оно видно как triggered и pressed.
+//
+// Мышь и касания нажимают только кнопки экранного геймпада (он включён на телефоне и с флагом
+// плеера --virtual-gamepad); без него игра их не видит.
 class Input {
 public:
     Input();
@@ -82,7 +103,6 @@ public:
     // Длина вектора не больше 1.
     [[nodiscard]] Vec2 moveVector() const noexcept { return m_moveVector; }
 
-    [[nodiscard]] const PointerState& pointer() const noexcept { return m_pointer; }
     [[nodiscard]] Device lastDevice() const noexcept { return m_lastDevice; }
     [[nodiscard]] int connectedGamepads() const noexcept { return static_cast<int>(m_gamepads.size()); }
 
@@ -93,12 +113,28 @@ public:
     // Отпустить всё (например, при потере фокуса окна), чтобы клавиши не «залипали».
     void releaseAll() noexcept;
 
-    // Автоматический ввод (проверки без человека, плеер --press): короткое нажатие действия
-    // и короткое касание в точке окна (физические пиксели). Видны в следующем шаге.
+    // --- экранный геймпад ---
+    // Есть ли он вообще (телефон, --virtual-gamepad). Выключенный не видит касаний и мыши.
+    void setVirtualPadEnabled(bool enabled) noexcept;
+    [[nodiscard]] bool virtualPadEnabled() const noexcept { return m_padEnabled; }
+    // Виден ли: прячется от клавиши или кнопки геймпада (и когда геймпад подключили), появляется от
+    // касания экрана — это касание ничего не нажимает.
+    [[nodiscard]] bool virtualPadVisible() const noexcept { return m_padEnabled && m_padVisible; }
+    // Где элементы: раскладку считает интерфейс (миллиметры, вырез камеры, настройки игрока).
+    void setVirtualPadLayout(const PadLayout& layout) noexcept;
+    [[nodiscard]] const PadLayout& virtualPadLayout() const noexcept;
+    // Для рисования: нажат ли элемент сейчас и куда нажата крестовина (-1, 0 или 1 по осям).
+    [[nodiscard]] bool virtualPadPressed(PadElement element) const noexcept;
+    [[nodiscard]] Vec2 virtualPadDirection() const noexcept;
+    // Правка расположения: касания не нажимают кнопки, первый палец приходит в editTouch().
+    void setVirtualPadEditing(bool editing) noexcept;
+    [[nodiscard]] bool virtualPadEditing() const noexcept { return m_padEditing; }
+    [[nodiscard]] const EditTouch& editTouch() const noexcept { return m_editTouch; }
+
+    // Автоматический ввод (проверки без человека, плеер --press): короткое нажатие действия и
+    // короткое касание экрана в точке окна (физические пиксели). Видны в следующем шаге.
     void injectPress(Action action) noexcept;
-    void injectTap(float x, float y) noexcept;
-    // Поворот колеса мыши (щелчки, больше нуля — от себя) в точке окна.
-    void injectWheel(float x, float y, float clicks) noexcept;
+    void injectTouch(float x, float y);
 
 private:
     struct Gamepad {
@@ -118,16 +154,16 @@ private:
         int heldSteps = 0;
     };
 
-    struct PointerRaw {
+    // Палец правки расположения (как прежний указатель: нажатие между шагами не теряется).
+    struct EditRaw {
+        bool active = false;
+        std::uint64_t touch = 0;
+        std::uint64_t finger = 0;
         bool down = false;
         bool pendingPress = false;
         bool pendingRelease = false;
         float x = 0.0f;
         float y = 0.0f;
-        Device device = Device::Mouse;
-        SDL_FingerID finger = 0;
-        bool fingerActive = false;
-        float wheel = 0.0f;
     };
 
     void onKey(SDL_Scancode scancode, bool down, bool repeat);
@@ -135,13 +171,19 @@ private:
     void onGamepadAxis(SDL_JoystickID id, int axis, std::int16_t value);
     void onGamepadAdded(SDL_JoystickID id);
     void onGamepadRemoved(SDL_JoystickID id);
+    void onFingerDown(std::uint64_t touch, std::uint64_t finger, float x, float y);
+    void onFingerMove(std::uint64_t touch, std::uint64_t finger, float x, float y);
+    void onFingerUp(std::uint64_t touch, std::uint64_t finger, float x, float y);
+    void hideVirtualPad() noexcept;
     void notePress(Action action) noexcept;
+    void notePresses(std::uint32_t actions) noexcept;
     Gamepad& gamepad(SDL_JoystickID id);
 
     [[nodiscard]] bool keyboardHeld(Action action) const noexcept;
     [[nodiscard]] bool gamepadButtonHeld(Action action) const noexcept;
     [[nodiscard]] bool stickHeld(Action action) const noexcept;
-    [[nodiscard]] bool digitalHeld(Action action) const noexcept; // клавиатура или кнопки геймпада
+    // Клавиатура, кнопки геймпада или экранный геймпад.
+    [[nodiscard]] bool digitalHeld(Action action) const noexcept;
     [[nodiscard]] Vec2 stickVector() const noexcept;
 
     std::array<bool, SDL_SCANCODE_COUNT> m_keys{};
@@ -151,8 +193,14 @@ private:
     RepeatSettings m_repeat;
     Vec2 m_moveVector;
 
-    PointerRaw m_pointerRaw;
-    PointerState m_pointer;
+    std::unique_ptr<detail::VirtualPad> m_pad;
+    bool m_padEnabled = false;
+    bool m_padVisible = true;
+    bool m_padEditing = false;
+    EditRaw m_editRaw;
+    EditTouch m_editTouch;
+    bool m_mouseDown = false; // левая кнопка мыши — палец экранного геймпада
+    std::uint64_t m_injectedTouches = 0;
 
     int m_pixelWidth = 1;
     int m_pixelHeight = 1;
@@ -161,8 +209,8 @@ private:
 };
 
 // Раскладка клавиатуры по умолчанию: стрелки и WASD, Enter/Пробел/Z — ok, Esc/X/Backspace — отмена,
-// Esc/Tab/M — меню (Esc — и то и другое: на карте открывает меню, в окнах отменяет), Shift — бег,
-// F3 — панель отладки…
+// Esc/Tab/M/Menu — меню (Esc — и то и другое: на карте открывает меню, в окнах отменяет), Shift — бег,
+// F3 — панель отладки. На Android «Назад» — отмена, центр крестовины пульта — Enter.
 void applyDefaultKeyBindings(Input& input);
 
 } // namespace rccfrg::input

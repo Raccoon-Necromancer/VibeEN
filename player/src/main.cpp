@@ -11,7 +11,7 @@
 //   --screenshot PATH   сохранить последний кадр в PNG (вместе с --frames, --seconds или --steps)
 //   --press LIST        автоматический ввод по логическим шагам, через запятую: действие@шаг
 //                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown, debug)
-//                       или касание tap:X:Y@шаг (физические пиксели окна),
+//                       или касание экрана tap:X:Y@шаг (физические пиксели окна; нажимает экранный геймпад),
 //                       например --press right@10,ok@90,down@150,tap:900:500@200
 //   --validation        включить слой проверки Vulkan (по умолчанию включён в отладочной сборке)
 //   --no-validation     выключить слой проверки Vulkan
@@ -376,10 +376,8 @@ const char* deviceName(input::Device device) {
     switch (device) {
     case input::Device::Keyboard:
         return "клавиатура";
-    case input::Device::Mouse:
-        return "мышь";
     case input::Device::Touch:
-        return "касание";
+        return "экранный геймпад";
     case input::Device::Gamepad:
         return "геймпад";
     }
@@ -1006,7 +1004,7 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 if (press.tap) {
-                    input.injectTap(press.x, press.y);
+                    input.injectTouch(press.x, press.y);
                 } else {
                     input.injectPress(press.action);
                 }
