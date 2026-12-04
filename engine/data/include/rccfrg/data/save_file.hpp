@@ -4,6 +4,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -55,11 +56,39 @@ struct SaveData {
 //   { "format": "rccfrg.settings", "version": 1,
 //     "volume": { "master": 100, "music": 80, "sound": 100 },
 //     "alwaysDash": false, "uiScale": "auto" | 1.2, "showDebug": false,
-//     "battleSpeed": 1, "autoBattle": false }
+//     "battleSpeed": 1, "autoBattle": false,
+//     "virtualGamepad": { "size": 1.0, "transparency": 50,
+//                         "elements": { "ok": { "x": 0.9, "y": 0.8, "scale": 1.2 }, … } } }
 //
 // Громкость — проценты 0…100; "uiScale" — "auto" (по плотности экрана) или 1.0…1.5.
 // "battleSpeed" — скорость боя ×1…×3 (журнал, анимации, цифры), "autoBattle" — партия в бою
-// действует сама (решение 3 M4c).
+// действует сама (решение 3 M4c). "virtualGamepad" — экранный геймпад (решение 6 M8): размер всего
+// геймпада ×0,8…×1,4, прозрачность 10…90 %; у элемента (dpad, ok, cancel, dash, menu) — середина в
+// долях экрана (0…1) и размер ×0,6…×1,6. Элемента нет в "elements" или у него нет "x" и "y" — он на
+// месте по умолчанию.
+
+// Элементы экранного геймпада по порядку input::PadElement: крестовина, «действие», «отмена», «бег», «≡».
+inline constexpr std::size_t kPadElementCount = 5;
+inline constexpr std::array<std::string_view, kPadElementCount> kPadElementKeys = {"dpad", "ok", "cancel", "dash",
+                                                                                   "menu"};
+
+struct PadPlacement {
+    double x = -1.0; // середина — доля ширины экрана; меньше нуля — место по умолчанию
+    double y = -1.0; // доля высоты экрана
+    double scale = 1.0;
+
+    [[nodiscard]] bool placed() const noexcept { return x >= 0.0 && y >= 0.0; }
+    friend bool operator==(const PadPlacement&, const PadPlacement&) = default;
+};
+
+struct VirtualGamepadSettings {
+    double size = 1.0;
+    int transparency = 50; // проценты
+    std::array<PadPlacement, kPadElementCount> elements{};
+
+    friend bool operator==(const VirtualGamepadSettings&, const VirtualGamepadSettings&) = default;
+};
+
 struct Settings {
     int masterVolume = 100;
     int musicVolume = 100;
@@ -69,6 +98,7 @@ struct Settings {
     bool showDebug = false;
     int battleSpeed = 1;
     bool autoBattle = false;
+    VirtualGamepadSettings virtualGamepad;
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };

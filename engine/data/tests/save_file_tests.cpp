@@ -104,6 +104,49 @@ TEST_CASE("CRC-32 — как в zip") {
     CHECK(crc32({}) == 0u);
 }
 
+TEST_CASE("Настройки: экранный геймпад — размер, прозрачность, место и размер элементов") {
+    const auto parsed = parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1,
+      "virtualGamepad": { "size": 1.2, "transparency": 30,
+        "elements": { "ok": { "x": 0.9, "y": 0.8, "scale": 1.5 }, "menu": { "scale": 0.7 } } } })"),
+                                      "settings.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    const VirtualGamepadSettings& pad = parsed.value->virtualGamepad;
+    CHECK(pad.size == doctest::Approx(1.2));
+    CHECK(pad.transparency == 30);
+    const PadPlacement& ok = pad.elements[1];
+    CHECK(ok.placed());
+    CHECK(ok.x == doctest::Approx(0.9));
+    CHECK(ok.y == doctest::Approx(0.8));
+    CHECK(ok.scale == doctest::Approx(1.5));
+    CHECK_FALSE(pad.elements[4].placed()); // «≡» — на своём месте, только меньше
+    CHECK(pad.elements[4].scale == doctest::Approx(0.7));
+    CHECK(pad.elements[0] == PadPlacement{});
+
+    const auto again = parseSettings(bytes(serializeSettings(*parsed.value)), "settings.json");
+    REQUIRE_MESSAGE(again.ok(), again.error);
+    CHECK(again.value->virtualGamepad == pad);
+
+    // Без поля — всё по умолчанию.
+    const auto plain = parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1 })"), "s.json");
+    REQUIRE(plain.ok());
+    CHECK(plain.value->virtualGamepad == VirtualGamepadSettings{});
+
+    const auto error = [](const char* json) { return parseSettings(bytes(json), "s.json").error; };
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "virtualGamepad": { "size": 2 } })"),
+                   "«virtualGamepad.size»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "virtualGamepad": { "transparency": 95 } })"),
+                   "«virtualGamepad.transparency»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1,
+      "virtualGamepad": { "elements": { "dpad": { "x": 0.5 } } } })"),
+                   "«virtualGamepad.elements.dpad»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1,
+      "virtualGamepad": { "elements": { "dash": { "x": 0.5, "y": 1.5 } } } })"),
+                   "«virtualGamepad.elements.dash.y»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1,
+      "virtualGamepad": { "elements": { "cancel": { "scale": 3 } } } })"),
+                   "«virtualGamepad.elements.cancel.scale»"));
+}
+
 TEST_CASE("Настройки: разбор, запись, ошибки") {
     const auto parsed = parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1,
       "volume": { "master": 80, "music": 50 }, "alwaysDash": true, "uiScale": 1.3, "showDebug": true,

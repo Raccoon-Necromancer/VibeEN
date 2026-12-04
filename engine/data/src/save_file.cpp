@@ -193,6 +193,81 @@ LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::st
     return Result::success(std::move(data));
 }
 
+namespace {
+
+// Число в пределах [low, high] (с допуском на округление при записи).
+double numberInRange(const Json& value, const std::string& path, double low, double high, const char* expected) {
+    const double number = detail::asNumber(value, path);
+    if (number < low - 1e-9 || number > high + 1e-9) {
+        detail::fail(path, expected);
+    }
+    return std::clamp(number, low, high);
+}
+
+VirtualGamepadSettings parseVirtualGamepad(const Json& object) {
+    using namespace detail;
+    const std::string path = "virtualGamepad";
+    requireObject(object, path);
+    VirtualGamepadSettings pad;
+    if (const Json* size = optionalField(object, "size")) {
+        pad.size = numberInRange(*size, child(path, "size"), 0.8, 1.4, "ожидалось число от 0.8 до 1.4");
+    }
+    if (const Json* transparency = optionalField(object, "transparency")) {
+        pad.transparency = asIntInRange(*transparency, child(path, "transparency"), 10, 90);
+    }
+    const Json* elements = optionalField(object, "elements");
+    if (elements == nullptr) {
+        return pad;
+    }
+    const std::string elementsPath = child(path, "elements");
+    requireObject(*elements, elementsPath);
+    for (std::size_t i = 0; i < kPadElementCount; ++i) {
+        const Json* element = optionalField(*elements, kPadElementKeys[i]);
+        if (element == nullptr) {
+            continue;
+        }
+        const std::string elementPath = child(elementsPath, kPadElementKeys[i]);
+        requireObject(*element, elementPath);
+        PadPlacement& placement = pad.elements[i];
+        const Json* x = optionalField(*element, "x");
+        const Json* y = optionalField(*element, "y");
+        if ((x == nullptr) != (y == nullptr)) {
+            fail(elementPath, "нужны оба поля «x» и «y» или ни одного");
+        }
+        if (x != nullptr) {
+            placement.x = numberInRange(*x, child(elementPath, "x"), 0.0, 1.0, "ожидалось число от 0 до 1");
+            placement.y = numberInRange(*y, child(elementPath, "y"), 0.0, 1.0, "ожидалось число от 0 до 1");
+        }
+        if (const Json* scale = optionalField(*element, "scale")) {
+            placement.scale =
+                numberInRange(*scale, child(elementPath, "scale"), 0.6, 1.6, "ожидалось число от 0.6 до 1.6");
+        }
+    }
+    return pad;
+}
+
+Json serializeVirtualGamepad(const VirtualGamepadSettings& pad) {
+    // Деление на целое, а не умножение на долю: 0.9 записывается как 0.9, а не 0.9000000000000001.
+    const auto round = [](double value, double perUnit) { return std::round(value * perUnit) / perUnit; };
+    Json elements = Json::object();
+    for (std::size_t i = 0; i < kPadElementCount; ++i) {
+        const PadPlacement& placement = pad.elements[i];
+        if (placement == PadPlacement{}) {
+            continue;
+        }
+        Json element = Json::object();
+        if (placement.placed()) {
+            element["x"] = round(placement.x, 10000.0);
+            element["y"] = round(placement.y, 10000.0);
+        }
+        element["scale"] = round(placement.scale, 100.0);
+        elements[std::string(kPadElementKeys[i])] = std::move(element);
+    }
+    return {{"size", round(pad.size, 100.0)}, {"transparency", pad.transparency}, {"elements", std::move(elements)}};
+}
+
+} // namespace
+
 LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     using namespace detail;
     return guard<Settings>(sourceName, [&] {
@@ -225,6 +300,9 @@ LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::str
                 settings.uiScale = value;
             }
         }
+        if (const Json* pad = optionalField(document, "virtualGamepad")) {
+            settings.virtualGamepad = parseVirtualGamepad(*pad);
+        }
         return settings;
     });
 }
@@ -238,7 +316,8 @@ std::string serializeSettings(const Settings& settings) {
         {"alwaysDash", settings.alwaysDash},
         {"showDebug", settings.showDebug},
         {"battleSpeed", settings.battleSpeed},
-        {"autoBattle", settings.autoBattle}};
+        {"autoBattle", settings.autoBattle},
+        {"virtualGamepad", serializeVirtualGamepad(settings.virtualGamepad)}};
     if (settings.uiScale > 0.0) {
         document["uiScale"] = std::round(settings.uiScale * 100.0) / 100.0;
     } else {
