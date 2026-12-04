@@ -23,6 +23,8 @@ class ProjectPaths;
 // выражения JavaScript: компилирует их Логика (gameplay::compileDatabaseFormulas) при загрузке.
 
 inline constexpr int kMaxRecordId = 9999;
+// Наибольший номер иконки: лист 2048×2048 с клетками 8 px — 65 536 иконок (план M9).
+inline constexpr int kMaxIcon = 65535;
 // Больше уровня персонаж не растёт, сколько бы опыта ни набрал.
 inline constexpr int kMaxLevel = 99;
 // Сколько одного предмета или снаряжения помещается в инвентарь.

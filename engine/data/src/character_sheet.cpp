@@ -81,8 +81,8 @@ LoadResult<CharacterSheetDef> parseCharacterSheet(std::span<const std::uint8_t> 
         const Json document = parseDocument(bytes, "rccfrg.character");
         CharacterSheetDef sheet;
         const Json& frame = requireObject(field(document, "frame", {}), "frame");
-        sheet.frameWidth = asIntInRange(field(frame, "width", "frame"), "frame.width", 1, 1024);
-        sheet.frameHeight = asIntInRange(field(frame, "height", "frame"), "frame.height", 1, 1024);
+        sheet.frameWidth = asIntInRange(field(frame, "width", "frame"), "frame.width", 1, kMaxFrameSide);
+        sheet.frameHeight = asIntInRange(field(frame, "height", "frame"), "frame.height", 1, kMaxFrameSide);
         sheet.anchorX = sheet.frameWidth / 2;
         sheet.anchorY = sheet.frameHeight;
         if (const Json* anchor = optionalField(document, "anchor")) {

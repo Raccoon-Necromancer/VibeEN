@@ -173,6 +173,17 @@ TEST_CASE("Ошибки разбора называют поле") {
         REQUIRE_FALSE(result.ok());
         CHECK(contains(result.error, "items[0].effects[0].type"));
     }
+    SUBCASE("номер иконки — до kMaxIcon (лист 2048×2048 с клетками 8 px, план M9)") {
+        const auto icon = [](int number) {
+            return parseItems(bytes(R"({ "format": "rccfrg.items", "version": 1, "items": [
+                { "id": 1, "name": "a", "icon": )" +
+                                    std::to_string(number) + " } ] }"),
+                              "items.json");
+        };
+        REQUIRE(icon(kMaxIcon).ok());
+        CHECK(icon(kMaxIcon).value->front().icon == 65535);
+        CHECK(contains(icon(kMaxIcon + 1).error, "items[0].icon"));
+    }
     SUBCASE("начальный уровень выше максимального") {
         const auto result = parseActors(bytes(R"({ "format": "rccfrg.actors", "version": 1, "actors": [
             { "id": 1, "name": "a", "class": 1, "level": 10, "maxLevel": 5 } ] })"),
@@ -738,6 +749,9 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
         "«animations[0].events[0].color»"));
     CHECK(contains(animationError(R"({ "id": 1, "frames": [ [ { "x": 4 } ] ] })"),
                    "«animations[0].frames[0][0].cell»: обязательное"));
+    // Номер клетки — до kMaxAnimationCell: лист 2048×2048 с клетками 8 px (план M9).
+    CHECK(animationError(R"({ "id": 1, "frames": [ 65535, [ { "cell": 16383 } ] ] })").empty());
+    CHECK(contains(animationError(R"({ "id": 1, "frames": [ 65536 ] })"), "«animations[0].frames[0]»"));
 
     // Музыка, фанфары и звуки боя.
     const auto system = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {

@@ -519,6 +519,32 @@ TEST_CASE("Лист персонажа") {
     CHECK(contains(badEvent.error, "«clips.idle.events.4»"));
 }
 
+TEST_CASE("Лист персонажа (M9): кадр размером с клетку без опоры, своя опора, крупный кадр") {
+    const auto sheet = [](std::string_view frame, std::string_view extra = {}) {
+        return parseCharacterSheet(bytes(std::string(R"({"format": "rccfrg.character", "version": 1, "frame": )") +
+                                         std::string(frame) + std::string(extra) +
+                                         R"(, "clips": {"idle": {"frames": [0]}}})"),
+                                   "x.meta.json");
+    };
+    // Без опоры — середина нижнего края кадра: кадр 48×48 стоит на клетке 48 целиком.
+    const auto cell = sheet(R"({"width": 48, "height": 48})");
+    REQUIRE_MESSAGE(cell.ok(), cell.error);
+    CHECK(cell.value->anchorX == 24);
+    CHECK(cell.value->anchorY == 48);
+    // Своя опора — необязательная (решение 2 плана M9).
+    const auto own = sheet(R"({"width": 96, "height": 96})", R"(, "anchor": {"x": 40, "y": 90})");
+    REQUIRE_MESSAGE(own.ok(), own.error);
+    CHECK(own.value->anchorX == 40);
+    CHECK(own.value->anchorY == 90);
+    CHECK(contains(sheet(R"({"width": 48, "height": 48})", R"(, "anchor": {"x": 49, "y": 0})").error, "«anchor.x»"));
+    // Картинка 2048×2048 одним кадром (раньше кадр — до 1024); больше kMaxFrameSide — ошибка.
+    const auto whole = sheet(R"({"width": 2048, "height": 2048})");
+    REQUIRE_MESSAGE(whole.ok(), whole.error);
+    CHECK(whole.value->frameWidth == 2048);
+    CHECK(sheet(R"({"width": 4096, "height": 1})").ok());
+    CHECK(contains(sheet(R"({"width": 4097, "height": 48})").error, "«frame.width»"));
+}
+
 TEST_CASE("Цвет \"#rrggbb\" и \"#rrggbbaa\"") {
     CHECK(parseHexColor("#ffcc00") == Rgba8{255, 204, 0, 255});
     CHECK(parseHexColor("#FFCC0080") == Rgba8{255, 204, 0, 128});

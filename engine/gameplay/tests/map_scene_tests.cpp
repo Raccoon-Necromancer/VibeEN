@@ -26,6 +26,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 using namespace rccfrg;
 using namespace rccfrg::gameplay;
@@ -851,4 +852,48 @@ TEST_CASE("Касание под героем срабатывает, когда
     lab.run(30);
     CHECK(lab.heroCell() == Cell{3, 3});
     CHECK(lab.state.variable(20) == 1);
+}
+
+TEST_CASE("Картинки 2048 px по стороне (план M9): лист 42 кадра в ширину и картинка 2048×2048 одним кадром") {
+    const TempFolder folder("rccfrg-images-2048");
+    std::filesystem::create_directories(folder / "assets/characters");
+    const auto writePng = [&](const std::string& path, int width, int height) {
+        render::Image image;
+        image.width = width;
+        image.height = height;
+        image.pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u, 0x80);
+        const std::vector<std::uint8_t> png = render::encodePng(image);
+        REQUIRE_FALSE(png.empty());
+        std::ofstream(folder / path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    };
+    const auto writeText = [&](const std::string& path, std::string_view text) {
+        std::ofstream(folder / path, std::ios::binary) << text;
+    };
+    // Лист 2048×192: 42 кадра 48×48 в строке, кадр 41 — последний целый (2016 px).
+    writePng("assets/characters/wide.png", 2048, 192);
+    writeText("assets/characters/wide.meta.json", R"({"format": "rccfrg.character", "version": 1,
+        "frame": {"width": 48, "height": 48},
+        "clips": {"idle": {"frames": [0]}, "walk": {"frames": [38, 39, 40, 41]}}})");
+    // Картинка 2048×2048 — один кадр (раньше кадр больше 1024 не разбирался).
+    writePng("assets/characters/giant.png", 2048, 2048);
+    writeText("assets/characters/giant.meta.json", R"({"format": "rccfrg.character", "version": 1,
+        "frame": {"width": 2048, "height": 2048}, "directions": ["down"], "clips": {"idle": {"frames": [0]}}})");
+
+    FakeRenderer renderer;
+    ResourceCache resources(renderer, data::ProjectPaths(folder.path().string() + "/"), render::TextureFilter::Nearest);
+    const auto wide = resources.characterSheet("wide");
+    REQUIRE_MESSAGE(wide.ok(), wide.error);
+    CHECK((*wide.value)->texture.width == 2048);
+    const auto giant = resources.characterSheet("giant");
+    REQUIRE_MESSAGE(giant.ok(), giant.error);
+    CHECK((*giant.value)->texture.height == 2048);
+    CHECK((*giant.value)->def.frameWidth == 2048);
+
+    // Кадр 42 уже не помещается — понятная ошибка, а не кадр за краем картинки.
+    writeText("assets/characters/over.meta.json", R"({"format": "rccfrg.character", "version": 1,
+        "frame": {"width": 48, "height": 48}, "clips": {"idle": {"frames": [42]}}})");
+    std::filesystem::copy_file(folder / "assets/characters/wide.png", folder / "assets/characters/over.png");
+    const auto over = resources.characterSheet("over");
+    CHECK(over.error.find("2064") != std::string::npos);
 }

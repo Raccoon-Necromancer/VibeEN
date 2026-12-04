@@ -29,15 +29,19 @@ struct ClipDef {
 // Метаданные листа персонажа (<имя>.meta.json рядом с <имя>.png), см. docs/architecture/06-animation.md:
 //
 //   { "format": "rccfrg.character", "version": 1,
-//     "frame": { "width": 48, "height": 64 },
-//     "anchor": { "x": 24, "y": 60 },
+//     "frame": { "width": 48, "height": 48 },
 //     "directions": ["down", "left", "right", "up"],
 //     "clips": { "idle": { "frames": [0], "loop": true },
 //                "walk": { "frames": [0, 1, 2, 3], "frameTime": 8, "loop": true, "events": { "1": "footstep" } } } }
 //
 // Один персонаж на файл. Строка листа — направление (в порядке "directions"), столбец — кадр.
-// anchor — точка кадра, которая стоит на земле посередине нижнего края клетки персонажа
-// (по умолчанию — середина нижнего края кадра). "loop": true | false | "pingpong".
+// anchor (необязательная) — точка кадра, которая стоит на земле посередине нижнего края клетки персонажа;
+// по умолчанию — середина нижнего края кадра, и кадр размером с клетку занимает её целиком (решение 2
+// плана M9). "loop": true | false | "pingpong".
+//
+// Сторона кадра — до kMaxFrameSide: лист-картинка 2048×2048 может быть и одним кадром (план M9).
+inline constexpr int kMaxFrameSide = 4096;
+
 struct CharacterSheetDef {
     int frameWidth = 0;
     int frameHeight = 0;

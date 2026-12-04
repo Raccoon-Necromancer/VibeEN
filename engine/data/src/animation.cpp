@@ -15,7 +15,7 @@ using namespace detail;
 
 namespace {
 
-constexpr int kMaxCell = 9999;
+constexpr int kMaxCell = kMaxAnimationCell;
 constexpr int kMaxOffset = 4096;
 constexpr int kMaxSteps = 600;
 

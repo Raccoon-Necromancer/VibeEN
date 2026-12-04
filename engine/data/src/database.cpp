@@ -61,7 +61,7 @@ int recordId(const Json& object, const std::string& path) {
 
 int iconField(const Json& object, const std::string& path) {
     const Json* icon = optionalField(object, "icon");
-    return icon == nullptr ? -1 : asIntInRange(*icon, child(path, "icon"), -1, 9999);
+    return icon == nullptr ? -1 : asIntInRange(*icon, child(path, "icon"), -1, kMaxIcon);
 }
 
 int priceField(const Json& object, const std::string& path) {
