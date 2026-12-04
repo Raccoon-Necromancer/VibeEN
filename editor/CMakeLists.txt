@@ -43,7 +43,9 @@ if(TARGET rccfrg_editor_core_tests)
     target_compile_definitions(rccfrg_editor_core_tests PRIVATE
         RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
         RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template"
+        RCCFRG_PLUGIN_TEMPLATE_EN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template-en"
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts"
+        RCCFRG_API_DTS_EN="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.en.d.ts"
         RCCFRG_LANG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/lang")
 endif()
 
@@ -165,18 +167,25 @@ rccfrg_precompile_headers(rccfrg_editor ${RCCFRG_PCH_ENTT} <imgui.h>)
 add_dependencies(rccfrg_editor rccfrg_build_cli)
 
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
-# (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо), шаблон нового плагина
-# (plugin-template/ и описание API engine/script/rccfrg.d.ts), лицензии библиотек движка (licenses/) и
-# значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры других ОС и шаблон
-# APK (players/windows, players/linux, players/android) кладёт в пакет редактора CI.
+# (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо; template-en/ — файлы
+# английского проекта поверх него), шаблон нового плагина (plugin-template/ и описание API
+# engine/script/rccfrg.d.ts; plugin-template-en/ — английский, с rccfrg.en.d.ts), лицензии библиотек
+# движка (licenses/) и значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры
+# других ОС и шаблон APK (players/windows, players/linux, players/android) кладёт в пакет редактора CI.
 add_custom_command(TARGET rccfrg_editor POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:rccfrg_editor>/editor
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:rccfrg_editor>/editor/lang
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/template $<TARGET_FILE_DIR:rccfrg_editor>/editor/template
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/template-en
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template-en
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/plugin-template
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template
     COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template/rccfrg.d.ts
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/plugin-template-en
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template-en
+    COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/engine/script/rccfrg.en.d.ts
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/plugin-template-en/rccfrg.d.ts
     COMMAND ${CMAKE_COMMAND} -E make_directory
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/fonts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/fonts

@@ -1693,13 +1693,11 @@ std::string BattleManager::describe(const Event& event) const {
         if (!message.empty()) {
             return fill(text(message), "target", nameOf(event.target));
         }
-        const std::string_view key = event.kind == EventKind::StateAdded     ? "battle.stateAdded"
-                                     : event.kind == EventKind::StateRemoved ? "battle.stateRemoved"
-                                                                             : "battle.statePersist";
-        const std::string_view fallback = event.kind == EventKind::StateAdded ? "{target}: {state}!"
-                                          : event.kind == EventKind::StateRemoved ? "{target}: «{state}» прошло."
-                                                                                  : "{target} не может действовать.";
-        return fill(fill(term(key, fallback), "target", nameOf(event.target)), "state", stateName(event.id));
+        const std::string pattern =
+            event.kind == EventKind::StateAdded     ? term("battle.stateAdded", "{target}: {state}!")
+            : event.kind == EventKind::StateRemoved ? term("battle.stateRemoved", "{target}: «{state}» прошло.")
+                                                    : term("battle.statePersist", "{target} не может действовать.");
+        return fill(fill(pattern, "target", nameOf(event.target)), "state", stateName(event.id));
     }
     case EventKind::Buff:
         line = event.value > 0 ? term("battle.buff", "{target}: {param} растёт!")

@@ -610,9 +610,19 @@ bool EditorApp::createPlugin() {
     NewPluginDialog& dialog = m_newPlugin;
     const std::string name = dialog.name.empty() ? dialog.id : dialog.name;
     const std::filesystem::path templateDir = core::fsPath(m_resourceDir) / "plugin-template";
+    // Комментарии и подписи нового плагина и описание API — на языке редактора (решение 7 плана M7).
+    std::error_code dirError;
+    std::filesystem::path localizedDir = core::fsPath(m_resourceDir) / ("plugin-template-" + currentLanguage());
+    if (currentLanguage() == "ru" || !std::filesystem::is_directory(localizedDir, dirError)) {
+        localizedDir.clear();
+    }
+    const std::filesystem::path dts =
+        !localizedDir.empty() && std::filesystem::is_regular_file(localizedDir / "rccfrg.d.ts", dirError)
+            ? localizedDir / "rccfrg.d.ts"
+            : templateDir / "rccfrg.d.ts";
     std::string error;
     const std::vector<NewPluginFile> files =
-        newPluginFiles(templateDir, templateDir / "rccfrg.d.ts", dialog.id, name, dialog.author, error);
+        newPluginFiles(templateDir, localizedDir, dts, dialog.id, name, dialog.author, error);
     if (files.empty()) {
         dialog.error = error;
         return false;

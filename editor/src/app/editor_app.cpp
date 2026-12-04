@@ -967,6 +967,18 @@ bool EditorApp::createProject(const std::string& folder) {
     const std::filesystem::path source = core::fsPath(m_resourceDir) / "template";
     std::filesystem::copy(source, target,
                           std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing, ec);
+    // Новый проект — на языке редактора (решение 7 плана M7): поверх русского шаблона — файлы шаблона языка
+    // (template-<язык>/: название, герой, класс, валюта, "language" и тексты интерфейса игры
+    // data/strings/<язык>.json); русская таблица строк такому проекту не нужна.
+    const std::filesystem::path localized = core::fsPath(m_resourceDir) / ("template-" + currentLanguage());
+    if (!ec && currentLanguage() != "ru" && std::filesystem::is_directory(localized, ec)) {
+        std::filesystem::copy(
+            localized, target,
+            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+        if (!ec) {
+            std::filesystem::remove(target / "data" / "strings" / "ru.json", ec);
+        }
+    }
     if (ec) {
         showError(trf("error.createProject", folder, ec.message()));
         return false;

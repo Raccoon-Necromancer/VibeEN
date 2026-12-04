@@ -1,0 +1,12 @@
+{
+  "format": "rccfrg.project",
+  "version": 1,
+  "id": "new-game",
+  "title": "New Game",
+  "language": "en",
+  "tileSize": 48,
+  "filter": "pixel-art",
+  "start": { "map": "map001", "x": 9, "y": 7, "direction": "down" },
+  "player": { "sheet": "hero" },
+  "font": "assets/fonts/Inter-Regular.ttf"
+}

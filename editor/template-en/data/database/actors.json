@@ -1,0 +1,13 @@
+{
+  "format": "rccfrg.actors",
+  "version": 1,
+  "actors": [
+    {
+      "id": 1,
+      "name": "Hero",
+      "class": 1,
+      "level": 1,
+      "sheet": "hero"
+    }
+  ]
+}

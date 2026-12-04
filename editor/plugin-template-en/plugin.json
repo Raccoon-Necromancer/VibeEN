@@ -1,0 +1,33 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 2,
+  "id": "{{id}}",
+  "name": "{{name}}",
+  "description": "A new plugin: a sample parameter and event command.",
+  "pluginVersion": "0.1.0",
+  "author": "{{author}}",
+  "api": 2,
+  "engine": ">=0.1",
+  "main": "main.js",
+  "permissions": ["state"],
+  "params": [
+    {
+      "id": "greeting",
+      "type": "text",
+      "default": "Hello",
+      "label": "Greeting",
+      "description": "What the message of the “Hello” command starts with."
+    }
+  ],
+  "commands": [
+    {
+      "id": "{{id}}.hello",
+      "label": "Hello",
+      "description": "A greeting message; how many times the command ran is kept in a variable.",
+      "args": [
+        { "id": "who", "type": "text", "default": "world", "label": "Whom" },
+        { "id": "counter", "type": "variable", "default": 1, "label": "Counter" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+// Raccoon RPG Forge plugin API declarations for autocompletion in code editors (VS Code and others) and
+// TypeScript. The "rccfrg" module is the engine API; every plugin gets its own: params and storage belong
+// to this plugin, and the set of functions follows the API level written in plugin.json ("api").
+//
+// API levels (docs/architecture/04-gameplay-scripting.md, "Plugin API levels"):
+//   1 — M2c–M6b: commands, events (frame, mapEnter), state, storage, log;
+//   2 — M6c: params, inventory, party, markup, events battleStart, battleEnd, damage, permissions.
+// A function that lacks a permission from the manifest's "permissions" writes an error to the log and
+// returns undefined; the game goes on.
+// IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
+// except add and remove, may also be 0: the whole party) or a string of digits 0–9 only with that value ("6",
+// "06": a markup tag argument, a key from Object.keys(state.items())). Anything else is a RangeError, although
+// in M6 (API 2) JS_ToInt32 made a number out of it: a fraction, NaN, a string with a space, sign, dot or
+// exponent (" 6", "+6", "6.0", "6e0"), new String("6"), true, 6n, an object with valueOf.
+// API groups (state, inventory…) are objects without a prototype: they have no then, toJSON, toString,
+// hasOwnProperty from Object.prototype; String(state) is a TypeError. API functions keep only call, apply,
+// bind and toString from Function.prototype. This way a getter that another plugin put on Object.prototype
+// or Function.prototype does not get the API group or function itself.
+// But built-in objects (Object.prototype, Array.prototype, Object.keys, Promise…) are shared by all plugins,
+// and an API function works with the permissions of its own plugin, whoever calls it. An API group or
+// function put into a plain object or array or passed to a built-in function (for…of over an array,
+// Object.keys, returning { state } from an async function) can be taken by a plugin that replaced those
+// built-ins. Permissions do not protect against such a plugin: enable only plugins you trust.
+// Error.prepareStackTrace and Error.stackTraceLimit do not change (undefined and 10): assigning is a TypeError.
+// Error.captureStackTrace with a proxy is a TypeError.
+// Plugins have no DisposableStack and AsyncDisposableStack: their dispose bypassed the call time limit.
+// No FinalizationRegistry either: its cleanup would run inside another plugin's call, on its behalf.
+// using and await using work. Interruption by the time limit in dispose, as everywhere, is not caught by
+// try/catch: the other variables of the block are not disposed, the call ends.
+// The call time limit is checked between operations: on an API call — every time, on entering a function and
+// on a loop step — once per hundred. A long built-in operation — a BigInt with hundreds of thousands of digits,
+// replace or split of a huge string — is not interrupted itself, and with it on every loop step the call goes
+// on after the limit for up to a hundred more steps, and the error's toString and stack getter, which the
+// engine calls for the log, for up to a hundred more (once per call): a call may exceed the limit by a couple
+// of hundred such operations. Promise jobs not done by the limit are dropped.
+// A module whose evaluation was interrupted by the limit is not evaluated again until the game restarts or
+// plugins are hot-reloaded: its import() — and every later import() of the same file — never settles (neither
+// then nor catch), and the error is in the log once, at the call that imported the module first.
+//
+// The file is made by the engine (engine/script/rccfrg.en.d.ts, English; the Russian one is rccfrg.d.ts);
+// the editor puts it into a new plugin's folder as rccfrg.d.ts.
+
+declare module "rccfrg" {
+    /** Where the command was called: map and event (0 — a common event). */
+    export interface CommandContext {
+        mapId: string;
+        eventId: number;
+    }
+
+    /** Event commands "Plugin Command". @since API 1 */
+    export const commands: {
+        /**
+         * Register a command. ID is "<plugin id>.<name>", as in the manifest's "commands".
+         * A string returned by the handler is shown as a message (a "str:…" key works too).
+         * @since API 1
+         */
+        register(id: string, handler: (args: Record<string, any>, context: CommandContext) => string | void): void;
+    };
+
+    export interface FrameInfo {
+        frame: number;
+        mapId: string;
+        playerX: number;
+        playerY: number;
+    }
+
+    export interface BattleStartInfo {
+        troopId: number;
+        canEscape: boolean;
+        canLose: boolean;
+    }
+
+    export interface BattleEndInfo {
+        troopId: number;
+        outcome: "win" | "escape" | "lose";
+        /** Battle rounds. */
+        turns: number;
+        /** How many times party members were knocked out. */
+        partyKnockouts: number;
+        exp: number;
+        gold: number;
+    }
+
+    export interface DamageBattler {
+        side: "party" | "enemy";
+        index: number;
+        /** Database actor or enemy. */
+        id: number;
+        name: string;
+    }
+
+    export interface DamageInfo {
+        user: DamageBattler;
+        target: DamageBattler;
+        skill: number;
+        item: number;
+        type: "hp-damage" | "hp-recover" | "mp-damage" | "mp-recover";
+        critical: boolean;
+        /** Value after the formula, elements, critical hit, variance and guard (and earlier handlers). */
+        value: number;
+    }
+
+    /** Game events. @since API 1 */
+    export const events: {
+        /** Every logic tick of the map (60 per second). @since API 1 */
+        on(name: "frame", handler: (frame: FrameInfo) => void): void;
+        /** The player entered a map. @since API 1 */
+        on(name: "mapEnter", handler: (mapId: string) => void): void;
+        /** Battle start. Permission battle. @since API 2 */
+        on(name: "battleStart", handler: (battle: BattleStartInfo) => void): void;
+        /** Battle end: outcome, rewards, losses. Permission battle. @since API 2 */
+        on(name: "battleEnd", handler: (battle: BattleEndInfo) => void): void;
+        /**
+         * Damage and healing of a skill on one target: return the new value (at least 0) or nothing.
+         * Handlers of different plugins run in load order. Permission battle. @since API 2
+         */
+        on(name: "damage", handler: (info: DamageInfo) => number | void): void;
+    };
+
+    export interface PartyMember {
+        id: number;
+        level: number;
+        exp: number;
+        hp: number;
+        mp: number;
+        /** State IDs. */
+        states: number[];
+        /** Slot → ID of the equipped item. */
+        equipment: Record<string, number>;
+    }
+
+    /** Game state: reading — always, writing switches and variables — permission state. @since API 1 */
+    export const state: {
+        /** @since API 1 */
+        getSwitch(id: number): boolean;
+        /** Permission state. @since API 1 */
+        setSwitch(id: number, value: boolean): void;
+        /** @since API 1 */
+        getVariable(id: number): number;
+        /** Integer: a fraction is rounded toward zero. Permission state. @since API 1 */
+        setVariable(id: number, value: number): void;
+        /** @since API 1 */
+        gold(): number;
+        /** Item ID → count. @since API 1 */
+        items(): Record<number, number>;
+        /** @since API 1 */
+        weapons(): Record<number, number>;
+        /** @since API 1 */
+        armors(): Record<number, number>;
+        /** @since API 1 */
+        accessories(): Record<number, number>;
+        /** The party in order. @since API 1 */
+        party(): PartyMember[];
+    };
+
+    /** The plugin's own data in the save (JSON-compatible). Writing — permission storage. @since API 1 */
+    export const storage: {
+        /** @since API 1 */
+        get(key: string): unknown;
+        /** undefined — forget. Permission storage. @since API 1 */
+        set(key: string, value: unknown): void;
+    };
+
+    /** A line to the log (the playtest console in the editor). @since API 1 */
+    export function log(...values: unknown[]): void;
+
+    /**
+     * Plugin parameters: values from the project ("Plugins" in the editor), otherwise the manifest's "default".
+     * Read only. @since API 2
+     */
+    export const params: Readonly<Record<string, number | boolean | string>>;
+
+    /** Gold and items. Permission inventory. @since API 2 */
+    export const inventory: {
+        /** Add (subtract) gold. @since API 2 */
+        changeGold(delta: number): void;
+        /** Add (subtract) items of kind kind. @since API 2 */
+        change(kind: "item" | "weapon" | "armor" | "accessory", id: number, delta: number): void;
+    };
+
+    /** The party. actorId 0 — the whole party (where allowed). Permission party. @since API 2 */
+    export const party: {
+        /** Add an actor to the party; false — already in the party or no such actor. @since API 2 */
+        add(actorId: number): boolean;
+        /** Remove from the party (level and equipment are kept). @since API 2 */
+        remove(actorId: number): boolean;
+        /** Change HP; without canKnockOut damage leaves 1 HP. Knocked-out actors are not touched. @since API 2 */
+        changeHp(actorId: number, delta: number, canKnockOut?: boolean): void;
+        /** @since API 2 */
+        changeMp(actorId: number, delta: number): void;
+        /** @since API 2 */
+        addState(actorId: number, stateId: number): boolean;
+        /** @since API 2 */
+        removeState(actorId: number, stateId: number): boolean;
+        /** @since API 2 */
+        changeLevel(actorId: number, delta: number): void;
+    };
+
+    /** Markup tags of message text. @since API 2 */
+    export const markup: {
+        /** {p:name} or {p:name:arg} in a message text — whatever the handler returns. @since API 2 */
+        register(name: string, handler: (arg: string) => string | number): void;
+    };
+}
+
+/** Code of the "JavaScript Code" event command (game author): the same API, everything allowed. */
+declare const rccfrg: typeof import("rccfrg");

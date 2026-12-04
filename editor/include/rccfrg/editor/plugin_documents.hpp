@@ -79,9 +79,12 @@ struct NewPluginFile {
     std::string content; // текст файла
 };
 // Файлы нового плагина из шаблона редактора templateDir (plugin.json, main.js, jsconfig.json с
-// подстановкой {{id}}, {{name}}, {{author}}) и описания API dtsPath (rccfrg.d.ts). JSON — в стабильном
-// виде проекта (как при сохранении). Пусто и текст в error — шаблон не читается.
+// подстановкой {{id}}, {{name}}, {{author}}) и описания API dtsPath (rccfrg.d.ts). Файл, который есть в
+// localizedDir (шаблон языка редактора, решение 7 плана M7: plugin-template-en), берётся оттуда; пусто —
+// только templateDir. JSON — в стабильном виде проекта (как при сохранении). Пусто и текст в error —
+// шаблон не читается.
 [[nodiscard]] std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateDir,
+                                                        const std::filesystem::path& localizedDir,
                                                         const std::filesystem::path& dtsPath, std::string_view id,
                                                         std::string_view name, std::string_view author,
                                                         std::string& error);

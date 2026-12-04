@@ -124,8 +124,8 @@ TEST_CASE("Новый плагин из шаблона редактора: ма�
     CHECK(newPluginIdProblem("battle-reward", {"chatter"}).empty());
 
     std::string error;
-    const std::vector<NewPluginFile> files = newPluginFiles(RCCFRG_PLUGIN_TEMPLATE_DIR, RCCFRG_API_DTS, "battle-reward",
-                                                            "Награда \"за бой\"", "Енот", error);
+    const std::vector<NewPluginFile> files = newPluginFiles(RCCFRG_PLUGIN_TEMPLATE_DIR, {}, RCCFRG_API_DTS,
+                                                            "battle-reward", "Награда \"за бой\"", "Енот", error);
     INFO(error);
     REQUIRE(files.size() == 4);
     CHECK(files[0].path == "plugins/battle-reward/plugin.json");
@@ -147,6 +147,105 @@ TEST_CASE("Новый плагин из шаблона редактора: ма�
         {reinterpret_cast<const std::uint8_t*>(files[0].content.data()), files[0].content.size()}, parseError);
     REQUIRE(document);
     CHECK(data::writeJson(*document, data::jsonStyleForPath(files[0].path)) == files[0].content);
+}
+
+namespace {
+
+std::string readFile(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+bool hasCyrillic(std::string_view text) {
+    for (const char c : text) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte >= 0xD0 && byte <= 0xD3) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Объявления TypeScript без комментариев (// и /** */) и пустых строк — у русского и английского описания
+// API они одинаковые.
+std::string declarations(const std::string& dts) {
+    std::string code;
+    for (std::size_t i = 0; i < dts.size();) {
+        if (dts.compare(i, 2, "//") == 0) {
+            i = std::min(dts.find('\n', i), dts.size());
+        } else if (dts.compare(i, 2, "/*") == 0) {
+            const std::size_t end = dts.find("*/", i + 2);
+            i = end == std::string::npos ? dts.size() : end + 2;
+        } else {
+            code += dts[i++];
+        }
+    }
+    std::string result;
+    std::size_t begin = 0;
+    while (begin < code.size()) {
+        const std::size_t end = std::min(code.find('\n', begin), code.size());
+        std::string line = code.substr(begin, end - begin);
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) {
+            line.pop_back();
+        }
+        if (line.find_first_not_of(' ') != std::string::npos) {
+            result += line + "\n";
+        }
+        begin = end + 1;
+    }
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("Новый плагин в английском редакторе: английские подписи и комментарии, тот же манифест") {
+    std::string error;
+    const std::vector<NewPluginFile> russian =
+        newPluginFiles(RCCFRG_PLUGIN_TEMPLATE_DIR, {}, RCCFRG_API_DTS, "greeter", "Greeter", "Raccoon", error);
+    const std::vector<NewPluginFile> english =
+        newPluginFiles(RCCFRG_PLUGIN_TEMPLATE_DIR, RCCFRG_PLUGIN_TEMPLATE_EN_DIR, RCCFRG_API_DTS_EN, "greeter",
+                       "Greeter", "Raccoon", error);
+    INFO(error);
+    REQUIRE(russian.size() == 4);
+    REQUIRE(english.size() == 4);
+    for (std::size_t i = 0; i < english.size(); ++i) {
+        CAPTURE(english[i].path);
+        CHECK(english[i].path == russian[i].path);
+        CHECK_FALSE(hasCyrillic(english[i].content));
+    }
+    // Манифест — тот же, кроме текстов: параметры, команды и аргументы с теми же ID, видами и числами.
+    const data::PluginDef ru = manifest(russian[0].content);
+    const data::PluginDef en = manifest(english[0].content);
+    CHECK(en.id == ru.id);
+    CHECK(en.api == ru.api);
+    CHECK(en.permissions == ru.permissions);
+    REQUIRE(en.params.size() == ru.params.size());
+    for (std::size_t i = 0; i < en.params.size(); ++i) {
+        CHECK(en.params[i].id == ru.params[i].id);
+        CHECK(en.params[i].type == ru.params[i].type);
+    }
+    REQUIRE(en.commands.size() == ru.commands.size());
+    for (std::size_t i = 0; i < en.commands.size(); ++i) {
+        CHECK(en.commands[i].id == ru.commands[i].id);
+        REQUIRE(en.commands[i].args.size() == ru.commands[i].args.size());
+        for (std::size_t a = 0; a < en.commands[i].args.size(); ++a) {
+            CHECK(en.commands[i].args[a].id == ru.commands[i].args[a].id);
+            CHECK(en.commands[i].args[a].type == ru.commands[i].args[a].type);
+        }
+    }
+    CHECK(english[1].content.find("commands.register(\"greeter.hello\"") != std::string::npos);
+    CHECK(english[2].content == russian[2].content); // jsconfig.json — общий
+}
+
+TEST_CASE("Описание API по-английски (rccfrg.en.d.ts) — те же объявления, что по-русски") {
+    const std::string russian = readFile(RCCFRG_API_DTS);
+    const std::string english = readFile(RCCFRG_API_DTS_EN);
+    REQUIRE_FALSE(russian.empty());
+    REQUIRE_FALSE(english.empty());
+    CHECK_FALSE(hasCyrillic(english));
+    const std::string code = declarations(russian);
+    CHECK(code.find("declare module \"rccfrg\"") != std::string::npos);
+    CHECK(declarations(english) == code);
 }
 
 TEST_CASE("Демо: плагины версии 2, описание API у плагина из шаблона — как у движка") {

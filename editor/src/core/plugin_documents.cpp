@@ -327,12 +327,17 @@ std::string newPluginIdProblem(std::string_view id, const std::vector<std::strin
 }
 
 std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateDir,
+                                          const std::filesystem::path& localizedDir,
                                           const std::filesystem::path& dtsPath, std::string_view id,
                                           std::string_view name, std::string_view author, std::string& error) {
     std::vector<NewPluginFile> files;
     const std::string dir = "plugins/" + std::string(id) + "/";
     for (const char* file : {"plugin.json", "main.js", "jsconfig.json"}) {
-        std::string text = readText(templateDir / file, error);
+        std::error_code ec;
+        const std::filesystem::path source =
+            !localizedDir.empty() && std::filesystem::is_regular_file(localizedDir / file, ec) ? localizedDir / file
+                                                                                               : templateDir / file;
+        std::string text = readText(source, error);
         if (!error.empty()) {
             return {};
         }
@@ -346,7 +351,7 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
             const std::optional<JsonDocument> document =
                 data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, parseError);
             if (!document) {
-                error = core::utf8Path(templateDir / file) + ": " + parseError;
+                error = core::utf8Path(source) + ": " + parseError;
                 return {};
             }
             text = data::writeJson(*document, data::jsonStyleForPath(path));
