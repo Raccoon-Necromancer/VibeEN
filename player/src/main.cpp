@@ -37,6 +37,9 @@
 //                       из редактора — панель «Профайлер»; проверки CI)
 //   --stdin-commands    читать команды редактора из ввода процесса: "reload<TAB>файл…" — горячая
 //                       перезагрузка данных на карте вне события, боя и меню (плейтест, проверки CI)
+//
+// С --frames, --seconds, --steps, --screenshot, --press или --test-battle (и с переменной окружения
+// RCCFRG_NO_DIALOGS=1) ошибка запуска пишется только в лог, без системного окна, и плеер выходит с кодом 1.
 
 #include "command_input.hpp"
 #include "game_flow.hpp"
@@ -127,6 +130,12 @@ struct Options {
     bool profile = false; // сводка профайлера в лог ("##profile")
     bool stdinCommands = false; // команды редактора через ввод процесса (горячая перезагрузка)
     std::optional<data::FilterMode> filter; // пусто — как в проекте
+
+    // Автоматический запуск: плеер закроется сам, а исход — в логе (проверки CI; тестовый бой из редактора —
+    // его вывод в консоли редактора). Окна фатальной ошибки здесь нет: нажать «OK» некому.
+    [[nodiscard]] bool automated() const noexcept {
+        return frames > 0 || steps > 0 || seconds > 0.0 || !screenshot.empty() || !presses.empty() || testBattle > 0;
+    }
 };
 
 std::optional<input::Action> actionByName(std::string_view name) {
@@ -489,6 +498,8 @@ int main(int argc, char** argv) {
     const auto launchTime = core::monotonicTime();
     const Options options = parseOptions(argc, argv);
     core::setTimingLog(options.profile); // время запуска, загрузки карт и сохранений — "##time" (замеры M7b)
+    // Ошибка запуска в автоматическом режиме — только в лог и код выхода 1, без окна, которое ждёт «OK».
+    core::setFatalErrorDialogs(!options.automated());
 
     // Игра загружается до окна: название окна, ID программы и значок — из проекта.
     const GameLocation location = locateGame(options);

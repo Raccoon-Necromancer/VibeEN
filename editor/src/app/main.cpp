@@ -30,6 +30,9 @@
 //   --resave            открыть проект, записать все файлы JSON в стабильном виде и закрыться
 //                       (проверка «загрузить → сохранить → те же файлы»)
 //   --validation / --no-validation  слой проверки Vulkan (по умолчанию включён в отладочной сборке)
+//
+// С --frames, --screenshot, --resave, --check или --migrate (и с переменной окружения RCCFRG_NO_DIALOGS=1)
+// ошибка запуска окна или Vulkan пишется только в лог, без системного окна, и редактор выходит с кодом 1.
 
 #include "editor_app.hpp"
 
@@ -63,6 +66,12 @@ constexpr std::uint8_t kWindowIconPng[] = {
 #include "editor_icon.png.inc"
 };
 #endif
+
+// Автоматический запуск (проверки CI): редактор закроется сам, а исход — в выводе. Окна фатальной ошибки
+// здесь нет: нажать «OK» некому, и редактор под Xvfb висел бы до тайм-аута задачи.
+bool automatedRun(const editor::EditorOptions& options) {
+    return options.frames > 0 || !options.screenshot.empty() || options.resave || options.check || options.migrate;
+}
 
 } // namespace
 
@@ -135,6 +144,8 @@ int main(int argc, char** argv) {
     }
 
     core::setTimingLog(options.profile);
+    // Ошибка запуска окна или Vulkan в автоматическом режиме — только в лог и код выхода 1.
+    core::setFatalErrorDialogs(!automatedRun(options));
     // Язык — сразу: на нём и вывод командной строки, и ошибки запуска окна (окно загружает его снова).
     {
         const char* base = SDL_GetBasePath();

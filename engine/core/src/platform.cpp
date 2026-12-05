@@ -4,7 +4,9 @@
 
 #include <SDL3/SDL.h>
 
+#include <atomic>
 #include <cmath>
+#include <string_view>
 
 namespace rccfrg::core {
 
@@ -51,8 +53,31 @@ std::chrono::nanoseconds monotonicTime() noexcept {
     return std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(SDL_GetTicksNS())};
 }
 
+namespace {
+
+// Атомарный, как журнал времени (profiler.cpp): ставится в main до окна, читается при фатальной ошибке.
+std::atomic<bool> g_fatalErrorDialogs{true};
+
+} // namespace
+
+void setFatalErrorDialogs(bool enabled) noexcept {
+    g_fatalErrorDialogs.store(enabled, std::memory_order_relaxed);
+}
+
+bool fatalErrorDialogs() noexcept {
+    if (const char* env = SDL_getenv("RCCFRG_NO_DIALOGS");
+        env != nullptr && *env != '\0' && std::string_view(env) != "0") {
+        return false;
+    }
+    return g_fatalErrorDialogs.load(std::memory_order_relaxed);
+}
+
 void showFatalError(const std::string& title, const std::string& message) {
-    RCCFRG_LOG_ERROR("core", "%s: %s", title.c_str(), message.c_str());
+    // Текст целиком (log() обрезает его до 2 КБ): без окна лог — единственное место, где видна причина.
+    logText(LogLevel::Error, "core", title + ": " + message);
+    if (!fatalErrorDialogs()) {
+        return;
+    }
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
 }
 

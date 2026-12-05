@@ -19,6 +19,7 @@ rccfrg_add_module(core
         tests/fixed_step_clock_tests.cpp
         tests/message_tests.cpp
         tests/pak_tests.cpp
+        tests/platform_tests.cpp
         tests/profiler_tests.cpp
         tests/random_tests.cpp
         tests/version_tests.cpp)
