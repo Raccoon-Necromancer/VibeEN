@@ -94,11 +94,10 @@ void StateBase::markReady() {
 
 namespace {
 
-// Поток ввода-вывода (одна очередь с приоритетами) и фоновые потоки (общая очередь). Запускаются с первой работой.
+// Поток ввода-вывода (одна очередь с приоритетами; запускается с первым чтением) и очередь колбэков главного потока.
+// Фоновая работа — задачи планировщика (core/jobs.hpp).
 class Runtime {
 public:
-    static constexpr int kWorkers = 2;
-
     Runtime() = default;
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
@@ -111,15 +110,6 @@ public:
             (priority == ReadPriority::Now ? m_ioNow : m_ioLater).push_back(std::move(job));
         }
         m_ioWake.notify_one();
-    }
-
-    void submitWork(std::function<void()> job) {
-        {
-            const std::lock_guard lock(m_mutex);
-            startLocked();
-            m_work.push_back(std::move(job));
-        }
-        m_workWake.notify_one();
     }
 
     void postToMain(std::function<void()> callback) {
@@ -175,7 +165,6 @@ public:
         AsyncStats result;
         const std::lock_guard lock(m_mutex);
         result.ioQueued = m_ioNow.size() + m_ioLater.size();
-        result.workQueued = m_work.size();
         result.busy = m_busy;
         result.reads = m_reads;
         return result;
@@ -208,12 +197,10 @@ private:
             m_stopping = true;
             m_ioNow.clear();
             m_ioLater.clear();
-            m_work.clear();
             threads = std::move(m_threads);
             m_threads.clear();
         }
         m_ioWake.notify_all();
-        m_workWake.notify_all();
         for (std::thread& thread : threads) {
             thread.join();
         }
@@ -228,9 +215,6 @@ private:
         }
         m_started = true;
         m_threads.emplace_back([this] { ioLoop(); });
-        for (int i = 0; i < kWorkers; ++i) {
-            m_threads.emplace_back([this, i] { workLoop(i + 1); });
-        }
     }
 
     void ioLoop() {
@@ -254,32 +238,10 @@ private:
         }
     }
 
-    void workLoop(int index) {
-        const FileThreadScope fileThread; // разбор может читать файлы (fileExists при проверке проекта)
-        setLogThreadName("bg" + std::to_string(index));
-        std::unique_lock lock(m_mutex);
-        for (;;) {
-            m_workWake.wait(lock, [this] { return m_stopping || !m_work.empty(); });
-            if (m_stopping) {
-                return;
-            }
-            std::function<void()> job = std::move(m_work.front());
-            m_work.pop_front();
-            ++m_busy;
-            lock.unlock();
-            job();
-            job = nullptr;
-            lock.lock();
-            --m_busy;
-        }
-    }
-
     std::mutex m_mutex;
     std::condition_variable m_ioWake;
-    std::condition_variable m_workWake;
     std::deque<std::function<void()>> m_ioNow;
     std::deque<std::function<void()>> m_ioLater;
-    std::deque<std::function<void()>> m_work;
     std::vector<std::thread> m_threads;
     std::size_t m_busy = 0;
     std::uint64_t m_reads = 0;
@@ -309,8 +271,8 @@ void submitIo(ReadPriority priority, std::function<void()> job) {
     runtime().submitIo(priority, std::move(job));
 }
 
-void submitWork(std::function<void()> job) {
-    runtime().submitWork(std::move(job));
+void submitWork(std::function<void()> job, JobPriority priority) {
+    (void)jobs().schedule(std::move(job), {}, priority);
 }
 
 std::uint64_t readySignals() {
@@ -373,11 +335,14 @@ Future<StampedBytes> readStampedFileAsync(std::string path, ReadPriority priorit
 }
 
 AsyncStats asyncStats() {
-    return runtime().stats();
+    AsyncStats stats = runtime().stats();
+    stats.workQueued = jobs().stats().queued;
+    return stats;
 }
 
 void stopAsync() {
     runtime().stop();
+    jobs().stop();
 }
 
 } // namespace rccfrg::core

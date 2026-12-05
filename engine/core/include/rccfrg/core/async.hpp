@@ -10,13 +10,16 @@
 //       .then([](core::Future<Map>& parsed) { … });
 //
 // Чтение идёт в одном потоке ввода-вывода (диск всё равно читает по очереди): запросы «нужно сейчас» — впереди
-// предзагрузки. Разбор JSON и декодирование картинок — runInBackground на одном из двух фоновых потоков: функция
-// работает только с копиями данных (игровое состояние и JavaScript — только в главном потоке). В M12d эта работа
-// переходит на систему задач.
+// предзагрузки. Разбор JSON и декодирование картинок — runInBackground: задача планировщика (core/jobs.hpp, с M12d;
+// до него — два фоновых потока), приоритет «кадр» или «фон». Функция работает только с копиями данных (игровое
+// состояние и JavaScript — только в главном потоке). Чтение с диска остаётся на потоке ввода-вывода: блокирующее
+// чтение на рабочем потоке остановило бы кражу задач.
 //
 // Колбэки then вызываются в главном потоке — в pumpCompletions() в начале кадра плеера и редактора (там, где кадра
 // нет — тесты, командная строка, — Future::wait). Брошенное обещание (Future удалён, не дождавшись результата)
 // отменяет запрос: работа, которая ещё не началась, не идёт, а результат пропадает — колбэк не вызывается.
+
+#include <rccfrg/core/jobs.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -51,9 +54,9 @@ namespace detail {
 void postToMain(std::function<void()> callback);
 // Пришёл результат без колбэка: разбудить Future::wait.
 void signalReady();
-// Работа в потоке ввода-вывода и на фоновых потоках.
+// Работа в потоке ввода-вывода и задачей планировщика.
 void submitIo(ReadPriority priority, std::function<void()> job);
-void submitWork(std::function<void()> job);
+void submitWork(std::function<void()> job, JobPriority priority);
 // Счётчик сигналов главному потоку: растёт, когда приходит результат или колбэк (Future::wait).
 [[nodiscard]] std::uint64_t readySignals();
 // Подождать не дольше timeoutMs, пока счётчик сигналов не уйдёт от seen (seen — до проверки результата: сигнал
@@ -310,22 +313,26 @@ struct StampedBytes {
 };
 [[nodiscard]] Future<StampedBytes> readStampedFileAsync(std::string path, ReadPriority priority = ReadPriority::Now);
 
-// Выполнить fn() на фоновом потоке. Исключение из fn — ошибка обещания (текст — what()).
-template <typename F> [[nodiscard]] auto runInBackground(F&& fn) -> Future<std::invoke_result_t<F>> {
+// Выполнить fn() задачей планировщика (рабочий поток). Исключение из fn — ошибка обещания (текст — what()).
+template <typename F>
+[[nodiscard]] auto runInBackground(F&& fn,
+                                   JobPriority priority = JobPriority::Frame) -> Future<std::invoke_result_t<F>> {
     using R = std::invoke_result_t<F>;
     auto state = std::make_shared<detail::State<R>>();
     std::weak_ptr<detail::State<R>> weak = state;
-    detail::submitWork([weak, fn = std::forward<F>(fn)]() mutable {
-        std::shared_ptr<detail::State<R>> target = weak.lock();
-        if (target == nullptr || target->cancelled()) {
-            return; // обещание брошено — работа не нужна
-        }
-        try {
-            target->resolve(fn());
-        } catch (const std::exception& e) {
-            target->reject(e.what());
-        }
-    });
+    detail::submitWork(
+        [weak, fn = std::forward<F>(fn)]() mutable {
+            std::shared_ptr<detail::State<R>> target = weak.lock();
+            if (target == nullptr || target->cancelled()) {
+                return; // обещание брошено — работа не нужна
+            }
+            try {
+                target->resolve(fn());
+            } catch (const std::exception& e) {
+                target->reject(e.what());
+            }
+        },
+        priority);
     return Future<R>(std::move(state));
 }
 
@@ -383,14 +390,14 @@ template <typename T> [[nodiscard]] Future<std::vector<T>> whenAll(std::vector<F
 // Сколько работы ждёт и идёт (для панели отладки и тестов).
 struct AsyncStats {
     std::size_t ioQueued = 0; // чтений в очереди
-    std::size_t workQueued = 0; // фоновой работы в очереди
-    std::size_t busy = 0; // потоков, которые сейчас работают
+    std::size_t workQueued = 0; // задач планировщика в очередях
+    std::size_t busy = 0; // поток ввода-вывода сейчас читает (0 или 1)
     std::uint64_t reads = 0; // прочитано файлов с запуска
 };
 [[nodiscard]] AsyncStats asyncStats();
 
-// Остановить поток ввода-вывода и фоновые потоки, дождавшись начатой работы (очередь пропадает). Плеер и редактор
-// вызывают её при выходе; следующий запрос запустит потоки снова.
+// Остановить поток ввода-вывода и рабочие потоки планировщика, дождавшись начатой работы (очереди пропадают). Плеер
+// и редактор вызывают её при выходе; следующий запрос запустит потоки снова.
 void stopAsync();
 
 } // namespace rccfrg::core
