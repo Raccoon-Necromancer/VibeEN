@@ -26,6 +26,7 @@
 // жив ресурс: у хэндла — всегда, без хэндла — до следующего update.
 
 #include <rccfrg/core/async.hpp>
+#include <rccfrg/core/pool.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -198,19 +199,18 @@ public:
     void reset() noexcept;
 
     friend bool operator==(const ResourceRef& a, const ResourceRef& b) noexcept {
-        return a.m_owner == b.m_owner && a.m_index == b.m_index && a.m_generation == b.m_generation;
+        return a.m_owner == b.m_owner && a.m_key == b.m_key;
     }
 
 protected:
     friend class Resources;
-    // Новая ссылка на слот index реестра owner.
-    ResourceRef(Resources* owner, std::uint32_t index) noexcept;
+    // Новая ссылка на ресурс key реестра owner.
+    ResourceRef(Resources* owner, SlotKey key) noexcept;
     [[nodiscard]] const void* object() const noexcept;
 
 private:
     Resources* m_owner = nullptr;
-    std::uint32_t m_index = 0;
-    std::uint32_t m_generation = 0;
+    SlotKey m_key;
 };
 
 template <typename T> class Handle : public ResourceRef {
@@ -224,7 +224,7 @@ public:
 
 private:
     friend class Resources;
-    Handle(Resources* owner, std::uint32_t index) noexcept : ResourceRef(owner, index) {}
+    Handle(Resources* owner, SlotKey key) noexcept : ResourceRef(owner, key) {}
 };
 
 class Resources {
@@ -334,42 +334,43 @@ private:
     template <typename T> [[nodiscard]] std::uint16_t typeOf() const;
     [[nodiscard]] std::uint16_t addType(std::type_index type, std::unique_ptr<detail::ResourceTypeRecord> record);
 
-    // Слот по ключу или новый (status Loading); created — новый ли.
-    std::uint32_t acquireSlot(std::uint16_t type, std::string_view path, std::uint32_t variant, bool& created);
-    void startLoad(std::uint32_t index, ReadPriority priority);
+    // Ресурс по ключу или новый (status Loading); created — новый ли.
+    SlotKey acquireSlot(std::uint16_t type, std::string_view path, std::uint32_t variant, bool& created);
+    void startLoad(SlotKey slotKey, ReadPriority priority);
     // Прочитать, разобрать и создать (или заменить на месте) сейчас. false — ошибка (у загруженного — в лог,
     // остаётся прежний объект).
-    bool loadSync(std::uint32_t index);
+    bool loadSync(SlotKey index);
     // Разобранное — в слот: замена на месте (replace), новый объект или ошибка. false — ошибка.
-    bool installDecoded(std::uint32_t index, const std::shared_ptr<void>& decoded, std::optional<std::int64_t> modified,
+    bool installDecoded(SlotKey index, const std::shared_ptr<void>& decoded, std::optional<std::int64_t> modified,
                         std::string error);
-    void finishLoad(std::uint32_t index, std::uint32_t generation, std::uint32_t request, Future<DecodedFile>& done);
+    void finishLoad(SlotKey index, std::uint32_t request, Future<DecodedFile>& done);
     // Объект готов (первая загрузка или замена на месте; box == nullptr — объект слота уже заменён replace).
-    void install(std::uint32_t index, std::unique_ptr<detail::ResourceBox> box, std::optional<std::int64_t> modified);
-    void fail(std::uint32_t index, std::string error);
-    void startCompose(std::uint32_t index, Future<std::unique_ptr<detail::ResourceBox>> build);
-    void unload(std::uint32_t index);
-    void notifyWaiters(std::uint32_t index);
-    void notifyReload(std::uint32_t index);
+    void install(SlotKey index, std::unique_ptr<detail::ResourceBox> box, std::optional<std::int64_t> modified);
+    void fail(SlotKey index, std::string error);
+    void startCompose(SlotKey index, Future<std::unique_ptr<detail::ResourceBox>> build);
+    void unload(SlotKey index);
+    void notifyWaiters(SlotKey index);
+    void notifyReload(SlotKey index);
 
-    void installNow(std::uint32_t index, std::unique_ptr<detail::ResourceBox> box);
+    void installNow(SlotKey index, std::unique_ptr<detail::ResourceBox> box);
     // Колбэк, когда ресурс перестанет грузиться (готов или ошибка) — whenLoaded.
-    void onSettled(std::uint32_t index, std::function<void()> callback);
+    void onSettled(SlotKey index, std::function<void()> callback);
 
-    void addRef(std::uint32_t index) noexcept;
-    void release(std::uint32_t index) noexcept;
+    void addRef(SlotKey index) noexcept;
+    void release(SlotKey index) noexcept;
     [[nodiscard]] const Slot* slotOf(const ResourceRef& ref) const noexcept;
-    [[nodiscard]] static std::uint32_t indexOf(const ResourceRef& ref) noexcept { return ref.m_index; }
+    [[nodiscard]] static SlotKey keyOf(const ResourceRef& ref) noexcept { return ref.m_key; }
 
     // Опрос файлов: файл слота прочитан — в список опроса (с временем изменения при чтении); выгружен — из списка.
-    void watchSlot(std::uint32_t index, std::optional<std::int64_t> modified);
+    void watchSlot(SlotKey index, std::optional<std::int64_t> modified);
     void unwatchFile(const std::string& path);
 
     std::vector<std::unique_ptr<detail::ResourceTypeRecord>> m_types;
     std::map<std::type_index, std::uint16_t> m_typeIds;
-    std::vector<std::unique_ptr<Slot>> m_slots;
-    std::vector<std::uint32_t> m_free;
-    std::map<Key, std::uint32_t, KeyLess> m_index;
+    // Ресурсы подряд (плотный массив, M12d): хэндл — индекс слота и поколение. Ссылка на Slot верна до следующей
+    // вставки или выгрузки — функции берут слот заново по ключу после всего, что может загрузить или выгрузить.
+    SlotMap<Slot> m_slots;
+    std::map<Key, SlotKey, KeyLess> m_index;
     std::size_t m_budget = 0;
     std::uint64_t m_bytes = 0;
     std::uint64_t m_clock = 0; // часы «последнего использования» (кто дольше без ссылок — выгружается первым)
@@ -458,10 +459,10 @@ template <typename T> Handle<T> Resources::load(std::string_view path, std::uint
         throw std::logic_error("составной ресурс собирается через compose");
     }
     bool created = false;
-    const std::uint32_t index = acquireSlot(type, path, variant, created);
-    Handle<T> handle(this, index);
+    const SlotKey key = acquireSlot(type, path, variant, created);
+    Handle<T> handle(this, key);
     if (created) {
-        startLoad(index, priority);
+        startLoad(key, priority);
     }
     return handle;
 }
@@ -472,10 +473,10 @@ template <typename T> Handle<T> Resources::loadNow(std::string_view path, std::u
         throw std::logic_error("составной ресурс собирается через compose");
     }
     bool created = false;
-    const std::uint32_t index = acquireSlot(type, path, variant, created);
-    Handle<T> handle(this, index);
+    const SlotKey key = acquireSlot(type, path, variant, created);
+    Handle<T> handle(this, key);
     if (!handle.ready() && !handle.failed()) {
-        (void)loadSync(index);
+        (void)loadSync(key);
     }
     return handle;
 }
@@ -496,10 +497,10 @@ Handle<T> Resources::compose(std::string_view name, const std::function<Future<T
         throw std::logic_error("файловый ресурс грузится через load");
     }
     bool created = false;
-    const std::uint32_t index = acquireSlot(type, name, variant, created);
-    Handle<T> handle(this, index);
+    const SlotKey key = acquireSlot(type, name, variant, created);
+    Handle<T> handle(this, key);
     if (created) {
-        startCompose(index, build().then([](Future<T>& done) -> std::unique_ptr<detail::ResourceBox> {
+        startCompose(key, build().then([](Future<T>& done) -> std::unique_ptr<detail::ResourceBox> {
             if (done.failed()) {
                 throw std::runtime_error(done.error());
             }
@@ -516,17 +517,17 @@ Handle<T> Resources::composeNow(std::string_view name, const std::function<T()>&
         throw std::logic_error("файловый ресурс грузится через load");
     }
     bool created = false;
-    const std::uint32_t index = acquireSlot(type, name, variant, created);
-    Handle<T> handle(this, index);
+    const SlotKey key = acquireSlot(type, name, variant, created);
+    Handle<T> handle(this, key);
     if (!handle.ready() && !handle.failed()) {
         std::unique_ptr<detail::ResourceBox> box;
         try {
             box = std::make_unique<detail::TypedBox<T>>(buildNow());
         } catch (const std::exception& e) {
-            fail(index, e.what());
+            fail(key, e.what());
             return handle;
         }
-        installNow(index, std::move(box));
+        installNow(key, std::move(box));
     }
     return handle;
 }
@@ -535,7 +536,7 @@ template <typename T> void Resources::recompose(const Handle<T>& handle, Future<
     if (slotOf(handle) == nullptr) {
         return;
     }
-    startCompose(indexOf(handle), rebuilt.then([](Future<T>& done) -> std::unique_ptr<detail::ResourceBox> {
+    startCompose(keyOf(handle), rebuilt.then([](Future<T>& done) -> std::unique_ptr<detail::ResourceBox> {
         if (done.failed()) {
             throw std::runtime_error(done.error());
         }
@@ -555,7 +556,7 @@ template <typename T> Future<Handle<T>> Resources::whenLoaded(const Handle<T>& h
     }
     Promise<Handle<T>> promise;
     Future<Handle<T>> result = promise.future();
-    onSettled(indexOf(handle), [promise, handle]() mutable {
+    onSettled(keyOf(handle), [promise, handle]() mutable {
         if (handle.ready()) {
             promise.resolve(handle);
         } else {
