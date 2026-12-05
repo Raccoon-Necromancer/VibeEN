@@ -54,14 +54,19 @@ struct MapParseKey {
 
 class EditorProject {
 public:
-    // projectFile — путь к файлу *.rccfrg. Проект открывается и с ошибками в данных (решение 4 плана
+    // projectFile — путь к файлу *.rccfrg на диске. Проект открывается и с ошибками в данных (решение 4 плана
     // M5c): каждый файл разбирается отдельно, разобравшееся используется, ошибки — issues(). Не
-    // открывается, только если файла проекта нет или в нём не JSON.
+    // открывается, только если файла проекта нет или в нём не JSON. Схему project:// (шаг M12b) open монтирует в
+    // папку проекта, пути документов — "project://…" (paths()): открытый проект — один, следующий open
+    // перемонтирует схему.
     [[nodiscard]] static data::LoadResult<std::unique_ptr<EditorProject>> open(const std::string& projectFile);
     ~EditorProject(); // дожидается фоновой проверки
     EditorProject(const EditorProject&) = delete;
     EditorProject& operator=(const EditorProject&) = delete;
 
+    // Смонтировать схему project:// в папку проекта снова (другой проект не открылся, а этот остаётся).
+    void mount() const;
+    // Файл проекта на диске — для других программ (плейтест, сборка).
     [[nodiscard]] const std::string& projectFile() const noexcept { return m_projectFile; }
     // Путь файла проекта от корня ("game.rccfrg").
     [[nodiscard]] const std::string& projectFileName() const noexcept { return m_projectFileName; }
@@ -252,6 +257,7 @@ private:
 
     std::string m_projectFile;
     std::string m_projectFileName;
+    std::string m_checkFile; // "project://<файл проекта>" — для проверки
     gameplay::GameData m_game;
     std::vector<gameplay::ProjectIssue> m_issues;
     data::TilemapDatabase m_tilemaps;

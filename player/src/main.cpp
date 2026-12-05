@@ -453,7 +453,8 @@ constexpr std::uint8_t kWindowIconPng[] = {
 
 // Где игра (решение 4 плана M6d): --project — файл *.rccfrg, архив *.rccpak или папка (с game.rccfrg
 // или game.rccpak); без него — game.rccpak рядом с программой (на Android — в ресурсах APK), иначе
-// assets/game.rccfrg (копия демо у плеера разработчика).
+// assets/game.rccfrg (копия демо у плеера разработчика; на Android демо — в корне ресурсов APK). Схема project://
+// (шаг M12b) монтируется туда, где игра; файл проекта — "project://<имя>.rccfrg".
 struct GameLocation {
     std::string projectFile;
     bool archive = false; // игра из архива .rccpak (собранная)
@@ -468,6 +469,11 @@ GameLocation mountGame(const std::string& archive) {
     return location;
 }
 
+GameLocation mountFolder(const std::string& folder, const std::string& projectName) {
+    core::mountDirectory(core::kProjectScheme, folder);
+    return {"project://" + projectName, false, {}};
+}
+
 GameLocation locateGame(const Options& options) {
     if (!options.project.empty()) {
         std::string path = options.project;
@@ -475,7 +481,9 @@ GameLocation locateGame(const Options& options) {
             return mountGame(path);
         }
         if (path.ends_with(".rccfrg")) {
-            return {path, false, {}};
+            const std::size_t slash = path.find_last_of("/\\");
+            return slash == std::string::npos ? mountFolder(".", path)
+                                              : mountFolder(path.substr(0, slash + 1), path.substr(slash + 1));
         }
         if (!path.ends_with('/') && !path.ends_with('\\')) {
             path += '/';
@@ -483,29 +491,51 @@ GameLocation locateGame(const Options& options) {
         if (!core::fileExists(path + "game.rccfrg") && core::fileExists(path + "game.rccpak")) {
             return mountGame(path + "game.rccpak");
         }
-        return {path + "game.rccfrg", false, {}};
+        return mountFolder(path, "game.rccfrg");
+    }
+    // Собранная игра: архив рядом с программой (engine://), на Android — в ресурсах APK.
+    if (core::fileExists("engine://game.rccpak")) {
+#if defined(SDL_PLATFORM_ANDROID)
+        return mountGame("game.rccpak");
+#else
+        return mountGame(core::realPath("engine://game.rccpak"));
+#endif
     }
 #if defined(SDL_PLATFORM_ANDROID)
-    const std::string archive = "game.rccpak";
+    core::mountPackage(core::kProjectScheme, "");
+    return {"project://game.rccfrg", false, {}};
 #else
-    const char* base = SDL_GetBasePath();
-    const std::string archive = std::string(base != nullptr ? base : "") + "game.rccpak";
+    return mountFolder(core::realPath("engine://assets/"), "game.rccfrg");
 #endif
-    if (core::fileExists(archive)) {
-        return mountGame(archive);
-    }
-    return {core::assetPath("game.rccfrg"), false, {}};
 }
 
-// Лог в файл (шаг M12a): --log-dir; иначе logs/ в папке сохранений (--save-dir) или в папке данных игры —
-// там же, где её сохранения; на Android — во внешней папке приложения. Не открылся — игра идёт без файла.
-void openPlayerLog(const Options& options, const std::string& projectId, int argc, char** argv) {
-    std::string directory = options.logDir;
-    if (directory.empty() && !options.saveDir.empty()) {
-        directory = options.saveDir + "/logs";
+// Схема user:// (шаг M12b) — папка сохранений и настроек: --save-dir или папка данных пользователя по ID проекта
+// (решение M3: SDL_GetPrefPath) — сохранения прежних версий на месте. Пусто — папки нет.
+std::string mountUserData(const Options& options, const std::string& projectId) {
+    std::string directory = options.saveDir;
+    if (directory.empty()) {
+        directory = core::userDataPath("RaccoonRPGForge", projectId.empty() ? "game" : projectId);
     }
     if (directory.empty()) {
+        return {};
+    }
+    core::mountDirectory(core::kUserScheme, directory);
+    return directory;
+}
+
+// Лог в файл (шаг M12a): --log-dir; иначе user://logs/ — там же, где сохранения игры; на Android — во внешней
+// папке приложения (её видно с компьютера по USB). Не открылся — игра идёт без файла.
+void openPlayerLog(const Options& options, const std::string& projectId, int argc, char** argv) {
+    std::string directory = options.logDir;
+#if defined(SDL_PLATFORM_ANDROID)
+    if (directory.empty() && options.saveDir.empty()) {
         directory = core::logDirectory("RaccoonRPGForge", projectId.empty() ? "game" : projectId);
+    }
+#else
+    (void)projectId;
+#endif
+    if (directory.empty() && core::mountInfo(core::kUserScheme)) {
+        directory = "user://logs/";
     }
     if (directory.empty()) {
         return;
@@ -518,9 +548,19 @@ void openPlayerLog(const Options& options, const std::string& projectId, int arg
     core::LogFileOptions logOptions;
     logOptions.header.push_back(std::move(command));
     std::string error;
-    if (core::openLogFile(directory, "player", logOptions, error)) {
+    if (core::openLogFile(core::realPath(directory), "player", logOptions, error)) {
         RCCFRG_LOG_INFO("player", "Лог: %s", core::logFilePath().c_str());
     }
+}
+
+// engine:// — папка программы (на Android — ресурсы APK): копия демо у плеера разработчика, архив собранной игры.
+void mountEngine() {
+#if defined(SDL_PLATFORM_ANDROID)
+    core::mountPackage(core::kEngineScheme, "");
+#else
+    const char* base = SDL_GetBasePath();
+    core::mountDirectory(core::kEngineScheme, base != nullptr ? base : "./");
+#endif
 }
 
 } // namespace
@@ -536,8 +576,10 @@ int main(int argc, char** argv) {
     core::setTimingLog(options.profile); // время запуска, загрузки карт и сохранений — "##time" (замеры M7b)
 
     // Игра загружается до окна: название окна, ID программы и значок — из проекта.
+    mountEngine();
     const GameLocation location = locateGame(options);
     if (!location.error.empty()) {
+        (void)mountUserData(options, {});
         openPlayerLog(options, {}, argc, argv);
         core::showFatalError("Raccoon RPG Forge", "Не удалось открыть архив игры.\n\n" + location.error);
         return 1;
@@ -547,6 +589,7 @@ int main(int argc, char** argv) {
         const core::ScopedTiming timing("game-data");
         return gameplay::loadGameData(gameFile);
     }();
+    const std::string saveDir = mountUserData(options, game ? game.value->project.id : std::string());
     openPlayerLog(options, game ? game.value->project.id : std::string(), argc, argv);
     if (!game) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
@@ -625,8 +668,10 @@ int main(int argc, char** argv) {
         RCCFRG_LOG_INFO("player", "Старт с карты \"%s\", клетка (%d, %d)", start.startMap.c_str(), start.startX,
                         start.startY);
     }
-    RCCFRG_LOG_INFO("player", "Игра «%s»: %s%s", gameTitle.c_str(), gameFile.c_str(),
-                    location.archive ? " (архив)" : "");
+    const std::optional<core::MountInfo> projectMount = core::mountInfo(core::kProjectScheme);
+    RCCFRG_LOG_INFO("player", "Игра «%s»: %s%s — %s", gameTitle.c_str(), gameFile.c_str(),
+                    location.archive ? " (архив)" : "",
+                    projectMount && !projectMount->source.empty() ? projectMount->source.c_str() : "ресурсы программы");
 
     input::Input input;
     input::applyDefaultKeyBindings(input);
@@ -754,14 +799,9 @@ int main(int argc, char** argv) {
     }
     // Курсор мыши над окном прячется, пока играют клавиатурой или геймпадом (решение 2 M8).
     bool cursorShown = true;
-    // Ход игры: титул, сохранения, настройки. Папка — из --save-dir или папка данных пользователя
-    // по ID проекта (решение M3: SDL_GetPrefPath).
+    // Ход игры: титул, сохранения, настройки — в user:// (папка — mountUserData).
     scene::SceneManager scenes;
     bool running = true;
-    std::string saveDir = options.saveDir;
-    if (saveDir.empty()) {
-        saveDir = core::userDataPath("RaccoonRPGForge", project.id.empty() ? "game" : project.id);
-    }
     player::PlayerFlow flow({.scenes = scenes,
                              .map = mapContext,
                              .state = gameState,
@@ -769,7 +809,7 @@ int main(int argc, char** argv) {
                              .game = gameData,
                              .audio = audio.get(),
                              .running = running},
-                            saveDir);
+                            saveDir.empty() ? std::string() : std::string("user://"));
     if (options.showDebug) {
         mapContext.showDebug = true;
     }

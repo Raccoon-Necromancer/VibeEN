@@ -39,6 +39,7 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/project.hpp>
@@ -162,20 +163,23 @@ int main(int argc, char** argv) {
     }
 
     core::setTimingLog(options.profile);
-    if (logDir.empty()) {
-        if (const std::string settings = editor::settingsDirectory(options.settingsDir); !settings.empty()) {
-            logDir = settings + "logs";
+    // Схемы путей (шаг M12b): engine:// — ресурсы редактора (editor/ рядом с программой: шаблоны, значки, язык,
+    // шрифт), user:// — папка настроек редактора; project:// монтирует открытый проект (EditorProject::open).
+    {
+        const char* base = SDL_GetBasePath();
+        core::mountDirectory(core::kEngineScheme, std::string(base != nullptr ? base : "") + "editor/");
+    }
+    if (const std::string settings = editor::settingsDirectory(options.settingsDir); !settings.empty()) {
+        core::mountDirectory(core::kUserScheme, settings);
+        if (logDir.empty()) {
+            logDir = core::realPath("user://logs");
         }
     }
     if (!logDir.empty()) {
         openEditorLog(logDir, argc, argv);
     }
     // Язык — сразу: на нём и вывод командной строки, и ошибки запуска окна (окно загружает его снова).
-    {
-        const char* base = SDL_GetBasePath();
-        (void)editor::loadLanguage(std::string(base != nullptr ? base : "") + "editor/lang/",
-                                   editor::editorLanguage(options));
-    }
+    (void)editor::loadLanguage("engine://lang/", editor::editorLanguage(options));
     // Проверка и перевод проекта из командной строки (CI): без окна и графики.
     if (options.check || options.migrate) {
         std::string project = options.project;

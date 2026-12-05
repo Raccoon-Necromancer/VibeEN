@@ -98,9 +98,4 @@ bool createDirectories(const std::string& path);
 // пусто — не удалось.
 [[nodiscard]] std::string logDirectory(const std::string& organization, const std::string& application);
 
-// Путь к ресурсу игры.
-// Десктоп: папка assets рядом с исполняемым файлом. Android: путь внутри ресурсов APK.
-// Это временная замена виртуальной файловой системы (VFS) из docs/architecture/01-core.md.
-[[nodiscard]] std::string assetPath(std::string_view relative);
-
 } // namespace rccfrg::core

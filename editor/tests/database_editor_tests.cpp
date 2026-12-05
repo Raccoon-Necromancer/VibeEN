@@ -431,7 +431,7 @@ TEST_CASE("ключ строки: места использования и пе�
     // Сохранение: в таблице ключ на прежнем месте (вторая строка таблицы после названия игры…).
     std::string saveError;
     REQUIRE(project->save(saveError));
-    const std::string strings = readText(std::filesystem::path(project->paths().root()) / "data/strings/ru.json");
+    const std::string strings = readText(core::fsPath(project->paths().resolve("data/strings/ru.json")));
     CHECK(strings.find("\"npc.garden_lady\": \"Огородница\"") != std::string::npos);
     CHECK(strings.find("npc.gardener") == std::string::npos);
 }

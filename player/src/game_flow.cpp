@@ -3,6 +3,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <SDL3/SDL_time.h>
@@ -27,7 +28,9 @@ PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
     if (!m_directory.empty() && !m_directory.ends_with('/') && !m_directory.ends_with('\\')) {
         m_directory += '/';
     }
-    RCCFRG_LOG_INFO("save", "Папка сохранений: %s", m_directory.c_str());
+    const std::string real = core::realPath(m_directory);
+    RCCFRG_LOG_INFO("save", "Папка сохранений: %s%s%s", m_directory.c_str(), real == m_directory ? "" : " — ",
+                    real == m_directory ? "" : real.c_str());
     loadSettings();
 }
 

@@ -414,18 +414,6 @@ std::string logDirectory(const std::string& organization, const std::string& app
     return base.empty() ? std::string() : base + "logs/";
 }
 
-std::string assetPath(std::string_view relative) {
-#if defined(SDL_PLATFORM_ANDROID)
-    return std::string(relative);
-#else
-    const char* base = SDL_GetBasePath();
-    std::string path = base != nullptr ? base : "";
-    path += "assets/";
-    path += relative;
-    return path;
-#endif
-}
-
 std::size_t readStandardInput(char* buffer, std::size_t size) {
 #if defined(_WIN32)
     DWORD read = 0;

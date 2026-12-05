@@ -4,6 +4,7 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL.h>
@@ -206,8 +207,7 @@ std::string editorLanguage(const EditorOptions& options) {
 EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOptions options)
     : m_window(window), m_renderer(renderer), m_options(std::move(options)) {
     m_console.captureLog();
-    const char* base = SDL_GetBasePath();
-    m_resourceDir = std::string(base != nullptr ? base : "") + "editor/";
+    m_resourceDir = "engine://"; // ресурсы редактора — схема engine:// (main.cpp)
     m_settingsDir = settingsDirectory(m_options.settingsDir);
     core::createDirectories(m_settingsDir);
     m_settings = loadSettings(m_settingsDir);
@@ -233,7 +233,7 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         SDL_GetWindowDisplayScale(window.handle()) > 0.0f ? SDL_GetWindowDisplayScale(window.handle()) : 1.0f;
     applyStyle(scale);
     ImGui::GetStyle().FontSizeBase = 16.0f;
-    const std::string fontPath = m_resourceDir + "fonts/Inter-Regular.ttf";
+    const std::string fontPath = core::realPath(m_resourceDir + "fonts/Inter-Regular.ttf"); // ImGui читает файл сам
     if (core::fileExists(fontPath) && io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 16.0f) != nullptr) {
         RCCFRG_LOG_INFO("editor", "Шрифт интерфейса: %s", fontPath.c_str());
     } else {
@@ -1198,6 +1198,9 @@ bool EditorApp::openProject(const std::string& path) {
         return EditorProject::open(path);
     }();
     if (!opened) {
+        if (m_project) {
+            m_project->mount(); // открытый проект остаётся — его схема тоже
+        }
         showError(trf("error.openProject", path, opened.error));
         m_settings.removeRecent(path);
         return false;

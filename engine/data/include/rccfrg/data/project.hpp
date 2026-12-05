@@ -124,7 +124,8 @@ struct ProjectDef {
 // sourceName — имя файла для сообщений об ошибках.
 [[nodiscard]] LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 
-// Пути внутри проекта. Корень — папка с файлом *.rccfrg (на Android — путь внутри ресурсов APK).
+// Пути внутри проекта. Корень — папка с файлом *.rccfrg: у игры и редактора — схема "project://" (шаг M12b, папка
+// проекта, архив игры или ресурсы APK — core/vfs.hpp), у сборщика и тестов — и путь диска.
 class ProjectPaths {
 public:
     ProjectPaths() = default;

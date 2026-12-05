@@ -20,9 +20,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-fs::path fsPath(const std::string& utf8) {
-    return fs::path(std::u8string(utf8.begin(), utf8.end()));
-}
+// Пути UTF-8 и виртуальные (project://…, шаг M12b) — через core::fsPath.
+using core::fsPath;
 
 std::string utf8(const fs::path& path) {
     const std::u8string text = path.generic_u8string();

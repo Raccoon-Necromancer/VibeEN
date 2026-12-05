@@ -322,7 +322,7 @@ void EditorApp::drawAssetDetails(const std::string& path) {
         return;
     }
     std::error_code ec;
-    const auto bytes = std::filesystem::file_size(std::filesystem::path(std::u8string(full.begin(), full.end())), ec);
+    const auto bytes = std::filesystem::file_size(core::fsPath(full), ec);
     ImGui::TextUnformatted(path.c_str());
     ImGui::SameLine();
     ImGui::TextDisabled("· %s", ec ? "?" : sizeText(bytes).c_str());

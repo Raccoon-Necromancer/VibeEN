@@ -8,6 +8,7 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
@@ -58,7 +59,10 @@ data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::
     project->m_projectFile = projectFile;
     const std::size_t slash = projectFile.find_last_of("/\\");
     project->m_projectFileName = slash == std::string::npos ? projectFile : projectFile.substr(slash + 1);
-    project->m_game.paths = data::ProjectPaths::fromProjectFile(projectFile);
+    // Схема project:// (шаг M12b) — папка этого проекта; пути документов — "project://…".
+    project->mount();
+    project->m_checkFile = "project://" + project->m_projectFileName;
+    project->m_game.paths = data::ProjectPaths("project://");
     // Файл проекта — корень всего остального: без JSON в нём проект не открыть.
     std::string error;
     if (project->document(project->m_projectFileName, &error) == nullptr) {
@@ -70,6 +74,11 @@ data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::
         RCCFRG_LOG_INFO("editor", "Ошибок в данных: %zu (панель «Проверка»)", project->m_issues.size());
     }
     return Result::success(std::move(project));
+}
+
+void EditorProject::mount() const {
+    const std::size_t slash = m_projectFile.find_last_of("/\\");
+    core::mountDirectory(core::kProjectScheme, slash == std::string::npos ? "." : m_projectFile.substr(0, slash + 1));
 }
 
 EditorProject::~EditorProject() {
@@ -100,7 +109,7 @@ void EditorProject::refresh() {
         m_pendingCheck = {};
     }
     const core::ScopedTiming timing("project-check");
-    CheckResult result{gameplay::checkProject(m_projectFile, files(), checkFormulas, &m_game), m_editCount,
+    CheckResult result{gameplay::checkProject(m_checkFile, files(), checkFormulas, &m_game), m_editCount,
                        databaseRevision(), nullptr};
     applyCheck(std::move(result));
 }
@@ -113,7 +122,7 @@ bool EditorProject::startCheck() {
     // потока.
     std::shared_ptr<SnapshotTexts> texts;
     gameplay::ProjectFiles files = snapshotFiles(true, &texts);
-    m_pendingCheck = std::async(std::launch::async, [projectFile = m_projectFile, files = std::move(files),
+    m_pendingCheck = std::async(std::launch::async, [projectFile = m_checkFile, files = std::move(files),
                                                      texts = std::move(texts), previous = &m_game, edit = m_editCount,
                                                      database = databaseRevision()] {
         const core::FileThreadScope fileThread; // проверка ищет файлы ресурсов (fileExists) — это поток не SDL

@@ -742,7 +742,7 @@ private:
     } m_build;
     std::string m_settingsDir;
     std::string m_iniPath;
-    std::string m_resourceDir; // папка editor/ рядом с программой
+    std::string m_resourceDir; // "engine://" — папка editor/ рядом с программой (шаг M12b)
     EditorSettings m_settings;
 
     std::unique_ptr<EditorProject> m_project;
