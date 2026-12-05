@@ -1,6 +1,7 @@
 rccfrg_add_module(core
     LAYER 0
     SOURCES
+        src/async.cpp
         src/file.cpp
         src/fixed_step_clock.cpp
         src/log.cpp
@@ -16,6 +17,7 @@ rccfrg_add_module(core
     PRIVATE_LIBS
         rccfrg::zstd # архив .rccpak
     TESTS
+        tests/async_tests.cpp
         tests/file_tests.cpp
         tests/fixed_step_clock_tests.cpp
         tests/log_tests.cpp

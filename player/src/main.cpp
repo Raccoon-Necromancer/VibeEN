@@ -45,6 +45,7 @@
 #include "game_flow.hpp"
 
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/fixed_step_clock.hpp>
 #include <rccfrg/core/log.hpp>
@@ -1027,6 +1028,11 @@ int main(int argc, char** argv) {
         if (!running) {
             break;
         }
+        {
+            // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Колбэки чтения");
+            (void)core::pumpCompletions();
+        }
 
         if (commands) {
             for (const std::string& line : commands->take()) {
@@ -1304,6 +1310,9 @@ int main(int argc, char** argv) {
     }
 
     SDL_RemoveEventWatch(onAppLifecycle, &lifecycle);
+    // Фоновое чтение и разбор (шаг M12b) останавливаются до удаления сцен и данных игры: работа на фоновых потоках
+    // читает их (база данных при разборе карты).
+    core::stopAsync();
     RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
     // Файл лога закрывается при выходе из программы — после деструкторов: рендер пишет снимок кадра в своём.
     return 0;

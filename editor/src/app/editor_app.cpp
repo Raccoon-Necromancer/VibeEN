@@ -1,5 +1,6 @@
 #include "editor_app.hpp"
 
+#include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
@@ -332,6 +333,8 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
 }
 
 EditorApp::~EditorApp() {
+    // Фоновое чтение и разбор (шаг M12b) — до удаления проекта и ресурсов: работа на фоновых потоках читает их.
+    core::stopAsync();
     m_playtest.stop();
     m_audio.reset();
     m_preview.reset();
@@ -376,6 +379,11 @@ int EditorApp::run() {
             }
             m_playtest.poll();
             processDialogResults();
+        }
+        {
+            // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Колбэки чтения");
+            (void)core::pumpCompletions();
         }
         if (m_audio) {
             m_audio->update();
