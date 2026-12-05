@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/frame_arena.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/resources.hpp>
@@ -563,6 +564,7 @@ struct ScriptEngine::Impl {
     }
 
     JSValue call(const Handler& handler, int argc, JSValueConst* argv, std::string_view where) {
+        core::assertMainThread(); // JavaScript — только в главном потоке (M12d)
         const int previous = currentSlot;
         currentSlot = handler.slot;
         const bool profiled = core::profiler().enabled();
@@ -1606,6 +1608,7 @@ std::vector<std::string> ScriptEngine::unimplementedApi() {
 
 bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& moduleName, const std::string& source,
                               const data::PluginDef* manifest, const std::string& paramsJson) {
+    core::assertMainThread();
     if (m_impl->context == nullptr) {
         return false;
     }
@@ -1803,6 +1806,7 @@ std::optional<std::string> ScriptEngine::runCommand(const std::string& id, const
 }
 
 void ScriptEngine::runScript(const std::string& code, const gameplay::PluginCallContext& callContext) {
+    core::assertMainThread();
     Impl& impl = *m_impl;
     if (impl.context == nullptr) {
         return;

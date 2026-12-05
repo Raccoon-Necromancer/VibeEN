@@ -1,6 +1,7 @@
 #include <rccfrg/core/resources.hpp>
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
 
@@ -240,6 +241,7 @@ void Resources::release(SlotKey index) noexcept {
 }
 
 SlotKey Resources::acquireSlot(std::uint16_t type, std::string_view path, std::uint32_t variant, bool& created) {
+    assertMainThread(); // реестр — только в главном потоке: разбор и декодирование идут задачами с копиями данных
     if (const auto it = m_index.find(KeyView{type, variant, path}); it != m_index.end()) {
         created = false;
         return it->second;
@@ -486,6 +488,7 @@ void Resources::unload(SlotKey index) {
 }
 
 void Resources::update() {
+    assertMainThread();
     if (m_watcher) {
         std::vector<std::string> changed;
         {
@@ -537,6 +540,7 @@ void Resources::update() {
 }
 
 std::size_t Resources::collect(std::string_view type) {
+    assertMainThread();
     std::size_t removed = 0;
     // Составной ресурс держит исходники: после его выгрузки они могут стать неиспользуемыми — ещё круг.
     for (bool again = true; again;) {
