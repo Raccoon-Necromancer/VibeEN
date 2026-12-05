@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/frame_arena.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
@@ -402,6 +403,7 @@ int EditorApp::run() {
     profiler.setEnabled(m_options.profile);
     while (m_running) {
         profiler.frameBoundary();
+        core::frameArena().reset(); // временная память прошлого кадра (M12d)
         trackOpenFrames();
         if (std::optional<core::ProfileSummary> summary = profiler.takeSummary(); summary && m_options.profile) {
             core::logText(core::LogLevel::Info, "editor", "##profile " + core::profileSummaryJson(*summary));

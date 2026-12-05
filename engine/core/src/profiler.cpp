@@ -1,10 +1,14 @@
 #include <rccfrg/core/profiler.hpp>
 
+#include <rccfrg/core/frame_arena.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <limits>
+#include <tuple>
 
 namespace rccfrg::core {
 
@@ -18,6 +22,9 @@ constexpr std::array<std::string_view, kProfilePhaseCount> kPhaseLabels = {"вв
 // Ожидание кадра — тёмное: при вертикальной синхронизации оно занимает почти весь кадр.
 constexpr std::array<std::uint32_t, kProfilePhaseCount> kPhaseColors = {0x8ab4f8, 0x81c995, 0xfdd663, 0xf28b82,
                                                                         0xc58af9, 0x78d9ec, 0x4a4f57};
+
+// Кадров за секунду бывает больше — тогда массив вырастет один раз.
+constexpr std::size_t kFramesReserved = 1024;
 
 double milliseconds(Profiler::Clock::duration duration) {
     return std::chrono::duration<double, std::milli>(duration).count();
@@ -121,12 +128,36 @@ Profiler& profiler() noexcept {
     return instance;
 }
 
+void FrameHistory::push(const FrameSample& sample) noexcept {
+    if (m_size < kFrames) {
+        m_frames[(m_start + m_size) % kFrames] = sample;
+        ++m_size;
+    } else {
+        m_frames[m_start] = sample;
+        m_start = (m_start + 1) % kFrames;
+    }
+}
+
+void FrameHistory::clear() noexcept {
+    m_start = 0;
+    m_size = 0;
+}
+
+bool Profiler::SourceLess::operator()(const ProfileSourceRef& a, const ProfileSourceRef& b) const noexcept {
+    // Тот же порядок, что у ProfileSource::operator<=> (поля по порядку).
+    return std::tie(a.kind, a.map, a.id, a.page, a.plugin, a.what) <
+           std::tie(b.kind, b.map, b.id, b.page, b.plugin, b.what);
+}
+
 void Profiler::setEnabled(bool enabled) {
     if (m_enabled == enabled) {
         return;
     }
     reset();
     m_enabled = enabled;
+    if (enabled) {
+        m_frameAllocations.reserve(kFramesReserved);
+    }
 }
 
 void Profiler::reset() {
@@ -143,6 +174,10 @@ void Profiler::reset() {
     m_gpuFrames = 0;
     m_counters = {};
     m_slow.clear();
+    m_frameAllocations.clear();
+    m_allocationMark = 0;
+    m_frameBytes = 0;
+    m_haveJobs = false;
     m_summary = {};
     m_summaryReady = false;
 }
@@ -155,13 +190,16 @@ void Profiler::frameBoundary(Clock::time_point now) {
         m_origin = now;
         m_secondStart = now;
         m_haveOrigin = true;
+        ProfileSummary start;
+        finishJobs(start, 0.0); // счётчики задач на начало первой секунды
     }
     if (m_inFrame) {
         m_frame.totalMs = static_cast<float>(milliseconds(now - m_frameStart));
-        m_history.push_back(m_frame);
-        while (m_history.size() > kHistoryFrames) {
-            m_history.pop_front();
-        }
+        m_history.push(m_frame);
+        const std::uint64_t allocations = threadAllocations();
+        m_frameAllocations.push_back(static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(allocations - m_allocationMark, std::numeric_limits<std::uint32_t>::max())));
+        m_frameBytes = std::max(m_frameBytes, frameArena().framePeak());
         ++m_frames;
         m_totalMs += m_frame.totalMs;
         m_maxMs = std::max(m_maxMs, static_cast<double>(m_frame.totalMs));
@@ -181,6 +219,56 @@ void Profiler::frameBoundary(Clock::time_point now) {
     if (now - m_secondStart >= std::chrono::seconds{1}) {
         finishSecond(now);
     }
+    // Свои выделения сводки профайлер не считает: отсчёт кадра — отсюда.
+    m_allocationMark = threadAllocations();
+}
+
+void Profiler::finishMemory(ProfileSummary& summary) {
+    MemorySummary memory;
+    memory.counting = allocationCounting();
+    if (!m_frameAllocations.empty()) {
+        std::uint64_t total = 0;
+        for (const std::uint32_t count : m_frameAllocations) {
+            total += count;
+            memory.allocationsMax = std::max(memory.allocationsMax, count);
+        }
+        memory.allocationsTotal = total;
+        const auto middle = m_frameAllocations.begin() + static_cast<std::ptrdiff_t>(m_frameAllocations.size() / 2);
+        std::nth_element(m_frameAllocations.begin(), middle, m_frameAllocations.end());
+        memory.allocations = *middle;
+    }
+    memory.frameBytes = m_frameBytes;
+    memory.stats = memoryStats();
+    memory.pools = poolList();
+    summary.memory = std::move(memory);
+    m_frameAllocations.clear();
+    m_frameBytes = 0;
+}
+
+void Profiler::finishJobs(ProfileSummary& summary, double seconds) {
+    const JobStats stats = jobs().stats();
+    if (m_haveJobs && seconds > 0.0) {
+        JobSummary result;
+        result.workers = stats.workers;
+        // Счётчики растут с запуска; планировщик перезапущен (stop) — они могли начаться заново.
+        const auto delta = [](std::uint64_t now, std::uint64_t before) { return now >= before ? now - before : now; };
+        const int frames = std::max(summary.frames, 1);
+        result.perFrame = static_cast<double>(delta(stats.executed, m_jobsExecuted)) / frames;
+        result.stolen = delta(stats.stolen, m_jobsStolen);
+        result.waitMs = static_cast<double>(delta(stats.waitNs, m_jobsWaitNs)) / 1e6 / frames;
+        result.load.reserve(stats.busyNs.size());
+        for (std::size_t i = 0; i < stats.busyNs.size(); ++i) {
+            const std::uint64_t before = i < m_jobsBusyNs.size() ? m_jobsBusyNs[i] : 0;
+            result.load.push_back(
+                std::clamp(static_cast<double>(delta(stats.busyNs[i], before)) / 1e9 / seconds, 0.0, 1.0));
+        }
+        summary.jobs = std::move(result);
+    }
+    m_haveJobs = true;
+    m_jobsExecuted = stats.executed;
+    m_jobsStolen = stats.stolen;
+    m_jobsWaitNs = stats.waitNs;
+    m_jobsBusyNs = stats.busyNs;
 }
 
 void Profiler::finishSecond(Clock::time_point now) {
@@ -200,8 +288,17 @@ void Profiler::finishSecond(Clock::time_point now) {
     summary.counters = m_counters;
     summary.counters.gpuMs = m_gpuFrames > 0 ? m_gpuMs / m_gpuFrames : -1.0;
     summary.slow.reserve(m_slow.size());
-    for (auto& [source, slow] : m_slow) {
-        summary.slow.push_back(std::move(slow));
+    for (auto it = m_slow.begin(); it != m_slow.end();) {
+        ProfileSlow& slow = it->second;
+        if (slow.calls == 0) {
+            it = m_slow.erase(it); // за секунду не вызывался
+            continue;
+        }
+        summary.slow.push_back(slow);
+        slow.totalMs = 0.0;
+        slow.maxMs = 0.0;
+        slow.calls = 0;
+        ++it;
     }
     std::sort(summary.slow.begin(), summary.slow.end(), [](const ProfileSlow& a, const ProfileSlow& b) {
         return a.totalMs != b.totalMs ? a.totalMs > b.totalMs : a.source < b.source;
@@ -209,6 +306,8 @@ void Profiler::finishSecond(Clock::time_point now) {
     if (summary.slow.size() > kMaxSlow) {
         summary.slow.resize(kMaxSlow);
     }
+    finishMemory(summary);
+    finishJobs(summary, std::chrono::duration<double>(now - m_secondStart).count());
     m_summary = std::move(summary);
     m_summaryReady = true;
 
@@ -219,7 +318,6 @@ void Profiler::finishSecond(Clock::time_point now) {
     m_phaseMs = {};
     m_gpuMs = 0.0;
     m_gpuFrames = 0;
-    m_slow.clear();
 }
 
 void Profiler::beginZone(ProfilePhase phase, Clock::time_point now) {
@@ -243,13 +341,17 @@ void Profiler::endZone(Clock::time_point now) {
     }
 }
 
-void Profiler::addSlow(const ProfileSource& source, double milliseconds) {
+void Profiler::addSlow(const ProfileSourceRef& source, double milliseconds) {
     if (!m_enabled) {
         return;
     }
     auto it = m_slow.find(source);
     if (it == m_slow.end()) {
-        it = m_slow.emplace(source, ProfileSlow{source, 0.0, 0.0, 0}).first;
+        // Новый источник: строки копируются один раз.
+        ProfileSource owned{source.kind, std::string(source.map),    source.id,
+                            source.page, std::string(source.plugin), std::string(source.what)};
+        ProfileSlow slow{owned, 0.0, 0.0, 0};
+        it = m_slow.emplace(std::move(owned), std::move(slow)).first;
     }
     ProfileSlow& slow = it->second;
     slow.totalMs += milliseconds;
@@ -352,6 +454,41 @@ std::string profileSummaryJson(const ProfileSummary& summary) {
                    ",\"version\":" + std::to_string(info.version) + "}";
         }
         out += "]";
+    }
+    if (summary.memory) {
+        const MemorySummary& m = *summary.memory;
+        out += ",\"memory\":{\"counting\":";
+        out += m.counting ? "true" : "false";
+        out += ",\"allocs\":" + std::to_string(m.allocations) + ",\"allocsMax\":" + std::to_string(m.allocationsMax) +
+               ",\"allocsTotal\":" + std::to_string(m.allocationsTotal) +
+               ",\"frameBytes\":" + std::to_string(m.frameBytes) +
+               ",\"poolBlocks\":" + std::to_string(m.stats.poolBlocksUsed) +
+               ",\"poolCapacity\":" + std::to_string(m.stats.poolBlocks) +
+               ",\"poolBytes\":" + std::to_string(m.stats.poolBytes) + ",\"arenas\":" + std::to_string(m.stats.arenas) +
+               ",\"arenaBytes\":" + std::to_string(m.stats.arenaBytes) + ",\"pools\":[";
+        for (std::size_t i = 0; i < m.pools.size(); ++i) {
+            const PoolInfo& pool = m.pools[i];
+            out += i == 0 ? "{\"name\":" : ",{\"name\":";
+            appendString(out, pool.name);
+            out += ",\"block\":" + std::to_string(pool.blockSize) + ",\"used\":" + std::to_string(pool.used) +
+                   ",\"capacity\":" + std::to_string(pool.capacity) + ",\"peak\":" + std::to_string(pool.peak) + "}";
+        }
+        out += "]}";
+    }
+    if (summary.jobs) {
+        const JobSummary& j = *summary.jobs;
+        out += ",\"jobs\":{\"workers\":" + std::to_string(j.workers) + ",\"perFrame\":";
+        appendNumber(out, j.perFrame);
+        out += ",\"stolen\":" + std::to_string(j.stolen) + ",\"waitMs\":";
+        appendNumber(out, j.waitMs);
+        out += ",\"load\":[";
+        for (std::size_t i = 0; i < j.load.size(); ++i) {
+            if (i > 0) {
+                out += ',';
+            }
+            appendNumber(out, j.load[i]);
+        }
+        out += "]}";
     }
     out += "}";
     return out;

@@ -48,6 +48,8 @@
 #include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/fixed_step_clock.hpp>
+#include <rccfrg/core/frame_arena.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/platform.hpp>
@@ -394,6 +396,44 @@ std::string profileLines(const core::ProfileSummary& summary) {
     return text;
 }
 
+// «14 КБ» или «1.2 МБ».
+std::string memorySize(std::uint64_t bytes) {
+    if (bytes < 1024 * 1024) {
+        return std::to_string((bytes + 512) / 1024) + " КБ";
+    }
+    return megabytes(bytes);
+}
+
+// Строки «Память» и «Задачи» панели отладки (F3, шаг M12d).
+std::string memoryLines(const core::ProfileSummary& summary) {
+    std::string text;
+    char line[256];
+    if (summary.memory) {
+        const core::MemorySummary& m = *summary.memory;
+        std::string allocations;
+        if (m.counting) {
+            allocations = "выделений за кадр " + std::to_string(m.allocations);
+            if (m.allocationsMax > m.allocations) {
+                allocations += " (больше всего " + std::to_string(m.allocationsMax) + ")";
+            }
+        } else {
+            allocations = "выделения не считаются (сборка с санитайзером)";
+        }
+        std::snprintf(line, sizeof(line), "Память: кадр %s · %s · пулы %zu/%zu (%s) · арены %zu (%s)",
+                      memorySize(m.frameBytes).c_str(), allocations.c_str(), m.stats.poolBlocksUsed, m.stats.poolBlocks,
+                      memorySize(m.stats.poolBytes).c_str(), m.stats.arenas, memorySize(m.stats.arenaBytes).c_str());
+        text += line;
+    }
+    if (summary.jobs) {
+        const core::JobSummary& j = *summary.jobs;
+        std::snprintf(line, sizeof(line), "%sЗадачи: %d потоков · за кадр %.1f · украдено %llu · ожидание %.2f мс",
+                      text.empty() ? "" : "\n", j.workers, j.perFrame, static_cast<unsigned long long>(j.stolen),
+                      j.waitMs);
+        text += line;
+    }
+    return text;
+}
+
 // Строка «Ресурсы» панели отладки (F3): реестр ресурсов по группам и загрузки с запуска.
 std::string resourceLine(const core::ResourceStats& stats) {
     const gameplay::ResourceOverview r = gameplay::resourceOverview(stats);
@@ -613,6 +653,8 @@ void drawLoading(render::Renderer& renderer, render::TextRenderer& text, const r
 
 int main(int argc, char** argv) {
     const auto launchTime = core::monotonicTime();
+    // Игровое состояние, JavaScript и реестр ресурсов — только в этом потоке (отладочная сборка проверяет, M12d).
+    core::setMainThread();
     // Папка лога известна после загрузки игры (ID проекта), строки до неё ждут в памяти (M12a).
     core::bufferLogUntilFileOpens();
     const Options options = parseOptions(argc, argv);
@@ -1032,6 +1074,8 @@ int main(int argc, char** argv) {
     std::optional<std::uint64_t> sentResourceList;
     while (running) {
         profiler.frameBoundary();
+        // Временная память прошлого кадра (M12d) — после границы: профайлер уже посчитал её.
+        core::frameArena().reset();
         RCCFRG_PROFILE_FRAME();
         if (std::optional<core::ProfileSummary> summary = profiler.takeSummary()) {
             // Реестр ресурсов — раз в секунду, вместе со сводкой: строка F3 и "##profile" (список — когда изменился).
@@ -1363,6 +1407,9 @@ int main(int argc, char** argv) {
                 state += " · команд: " + std::to_string(scripts.commandIds().size());
             }
             std::string profileText = profileLines(profiler.lastSummary());
+            if (const std::string memory = memoryLines(profiler.lastSummary()); !memory.empty()) {
+                profileText += (profileText.empty() ? "" : "\n") + memory;
+            }
             profileText += (profileText.empty() ? "" : "\n") + resourceLine(resourceStats);
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());

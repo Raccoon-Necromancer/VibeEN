@@ -34,5 +34,7 @@ if(WIN32)
 endif()
 
 target_link_libraries(${PLAYER_TARGET} PRIVATE rccfrg::core rccfrg::render rccfrg::input rccfrg::scene rccfrg::audio rccfrg::gameplay rccfrg::ui rccfrg::script)
+# Счётчик выделений памяти (M12d): строка «Память» панели отладки и сводка профайлера.
+target_link_libraries(${PLAYER_TARGET} PRIVATE rccfrg::core_alloc_counter)
 target_compile_features(${PLAYER_TARGET} PRIVATE cxx_std_20)
 rccfrg_set_warnings(${PLAYER_TARGET})

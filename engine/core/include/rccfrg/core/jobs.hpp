@@ -61,7 +61,7 @@ struct JobStats {
     std::uint64_t stolen = 0; // из них украдено у других рабочих потоков
     std::uint64_t waitNs = 0; // главный поток ждал задач (wait, parallelFor), с запуска
     std::size_t queued = 0; // задач в очередях сейчас
-    std::vector<std::uint64_t> busyNs; // время работы каждого рабочего потока с запуска
+    std::vector<std::uint64_t> busyNs; // время работы каждого рабочего потока с запуска (по одному на поток)
 };
 
 class Jobs {

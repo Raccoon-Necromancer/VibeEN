@@ -2,6 +2,7 @@
 
 #include <atomic>
 
+#include <rccfrg/core/frame_arena.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
@@ -103,7 +104,9 @@ void EventInterpreter::update() {
         step();
         return;
     }
-    const core::ProfileSource source = m_source; // событие может закончиться и запустить другое
+    // Событие может закончиться и запустить другое: имя карты — копией в кадровой арене (без выделения памяти).
+    const core::FrameString map(m_source.map, &core::frameArena());
+    const core::ProfileSourceRef source(m_source.kind, map, m_source.id, m_source.page, m_source.plugin, m_source.what);
     const auto started = core::Profiler::Clock::now();
     {
         RCCFRG_PROFILE_ZONE(core::ProfilePhase::Events, "Событие");

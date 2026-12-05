@@ -80,7 +80,7 @@ void registerArena(const FrameArena* arena);
 void unregisterArena(const FrameArena* arena) noexcept;
 } // namespace detail
 
-// Все память ядра по категориям.
+// Вся память ядра по категориям.
 struct MemoryStats {
     bool allocationCounting = false;
     std::uint64_t allocations = 0; // обычных выделений с запуска (все потоки)

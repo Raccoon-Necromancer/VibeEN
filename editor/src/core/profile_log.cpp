@@ -108,6 +108,47 @@ std::optional<core::ProfileSummary> parseProfileLine(std::string_view line) {
         }
         summary.resources = std::move(stats);
     }
+    if (const auto memory = document.find("memory"); memory != document.end() && memory->is_object()) {
+        core::MemorySummary m;
+        const auto counting = memory->find("counting");
+        m.counting = counting != memory->end() && counting->is_boolean() && counting->get<bool>();
+        m.allocations = integer<std::uint32_t>(*memory, "allocs");
+        m.allocationsMax = integer<std::uint32_t>(*memory, "allocsMax");
+        m.allocationsTotal = integer<std::uint64_t>(*memory, "allocsTotal");
+        m.frameBytes = integer<std::size_t>(*memory, "frameBytes");
+        m.stats.allocationCounting = m.counting;
+        m.stats.poolBlocksUsed = integer<std::size_t>(*memory, "poolBlocks");
+        m.stats.poolBlocks = integer<std::size_t>(*memory, "poolCapacity");
+        m.stats.poolBytes = integer<std::uint64_t>(*memory, "poolBytes");
+        m.stats.arenas = integer<std::size_t>(*memory, "arenas");
+        m.stats.arenaBytes = integer<std::uint64_t>(*memory, "arenaBytes");
+        if (const auto pools = memory->find("pools"); pools != memory->end() && pools->is_array()) {
+            for (const JsonDocument& entry : *pools) {
+                if (entry.is_object()) {
+                    m.pools.push_back({.name = text(entry, "name"),
+                                       .blockSize = integer<std::size_t>(entry, "block"),
+                                       .used = integer<std::size_t>(entry, "used"),
+                                       .capacity = integer<std::size_t>(entry, "capacity"),
+                                       .peak = integer<std::size_t>(entry, "peak")});
+                }
+            }
+        }
+        m.stats.pools = m.pools.size();
+        summary.memory = std::move(m);
+    }
+    if (const auto jobs = document.find("jobs"); jobs != document.end() && jobs->is_object()) {
+        core::JobSummary j;
+        j.workers = integer<int>(*jobs, "workers");
+        j.perFrame = number(*jobs, "perFrame");
+        j.stolen = integer<std::uint64_t>(*jobs, "stolen");
+        j.waitMs = number(*jobs, "waitMs");
+        if (const auto load = jobs->find("load"); load != jobs->end() && load->is_array()) {
+            for (const JsonDocument& value : *load) {
+                j.load.push_back(value.is_number() ? std::clamp(value.get<double>(), 0.0, 1.0) : 0.0);
+            }
+        }
+        summary.jobs = std::move(j);
+    }
     if (const auto list = document.find("resourceList"); list != document.end() && list->is_array()) {
         std::vector<core::ResourceInfo> resources;
         for (const JsonDocument& entry : *list) {

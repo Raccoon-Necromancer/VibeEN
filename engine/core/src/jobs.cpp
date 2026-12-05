@@ -442,6 +442,8 @@ JobStats Jobs::stats() const {
     for (const auto& busy : m_impl->busy) {
         stats.busyNs.push_back(busy->load(std::memory_order_relaxed));
     }
+    // Потоки ещё не запущены (запускает первая задача) — по нулю на каждый.
+    stats.busyNs.resize(std::max(stats.busyNs.size(), static_cast<std::size_t>(stats.workers)), 0);
     return stats;
 }
 

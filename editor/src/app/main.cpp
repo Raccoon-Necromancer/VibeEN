@@ -37,6 +37,7 @@
 #include "editor_app.hpp"
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/profiler.hpp>
@@ -84,6 +85,7 @@ void openEditorLog(const std::string& directory, int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+    core::setMainThread(); // проект, интерфейс и реестр ресурсов — только в этом потоке (отладочная сборка проверяет)
     core::bufferLogUntilFileOpens(); // предупреждения разбора параметров — тоже в файл
     editor::EditorOptions options;
     int width = 1600;

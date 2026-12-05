@@ -35,7 +35,18 @@ Registry& registry() {
 } // namespace
 
 bool allocationCounting() noexcept {
-    return g_counting.load(std::memory_order_relaxed);
+    if (!g_counting.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    // Замена есть, но выделения могли пойти мимо неё (другая библиотека C++) — проверка одним выделением.
+    // Прямой вызов operator new компилятор не убирает (в отличие от выражения new).
+    static const bool works = [] {
+        const std::uint64_t before = t_allocations;
+        void* probe = ::operator new(16);
+        ::operator delete(probe);
+        return t_allocations != before;
+    }();
+    return works;
 }
 
 std::uint64_t threadAllocations() noexcept {

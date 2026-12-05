@@ -2,7 +2,9 @@
 // график кадров за последние 30 с по фазам (столбик — секунда: среднее время кадра по фазам, засечка —
 // самый долгий кадр), счётчики последней секунды, таблица самых медленных событий и обработчиков
 // плагинов с «Открыть» (событие — в панели «Событие», плагин — в «Плагинах»); «Пауза», «Сбросить».
-// С M12c — реестр ресурсов плеера: строка, как «Ресурсы» на F3, и список ресурсов с числом ссылок.
+// С M12c — реестр ресурсов плеера: строка, как «Ресурсы» на F3, и список ресурсов с числом ссылок. С M12d — память
+// (выделения за кадр, кадровая арена, пулы) и задачи с загрузкой рабочих потоков — как строки «Память» и «Задачи» на
+// F3.
 
 #include "editor_app.hpp"
 
@@ -210,6 +212,49 @@ void EditorApp::drawProfilerPanel() {
                                      megabytes(last.resources->bytes), megabytes(last.resources->budget))
                                      .c_str());
         ImGui::PopStyleColor();
+    }
+    // Память и задачи (M12d) — те же числа, что в строках «Память» и «Задачи» на F3.
+    if (last.memory) {
+        const core::MemorySummary& m = *last.memory;
+        ImGui::TextWrapped("%s", m.counting ? trf("profiler.frameMemory", kilobytes(m.frameBytes),
+                                                  std::to_string(m.allocations), std::to_string(m.allocationsMax))
+                                                  .c_str()
+                                            : trf("profiler.frameMemoryNoCount", kilobytes(m.frameBytes)).c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", trf("profiler.pools", std::to_string(m.stats.poolBlocksUsed),
+                                     std::to_string(m.stats.poolBlocks), kilobytes(m.stats.poolBytes),
+                                     std::to_string(m.stats.arenas), kilobytes(m.stats.arenaBytes))
+                                     .c_str());
+        ImGui::PopStyleColor();
+        if (!m.pools.empty() && ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            for (const core::PoolInfo& pool : m.pools) {
+                ImGui::TextUnformatted(trf("profiler.poolLine", pool.name, std::to_string(pool.used),
+                                           std::to_string(pool.capacity), std::to_string(pool.blockSize),
+                                           std::to_string(pool.peak))
+                                           .c_str());
+            }
+            ImGui::EndTooltip();
+        }
+    }
+    if (last.jobs) {
+        const core::JobSummary& j = *last.jobs;
+        char perFrame[32];
+        std::snprintf(perFrame, sizeof(perFrame), "%.1f", j.perFrame);
+        ImGui::TextWrapped(
+            "%s",
+            trf("profiler.jobs", std::to_string(j.workers), perFrame, std::to_string(j.stolen), ms(j.waitMs)).c_str());
+        if (!j.load.empty()) {
+            ImGui::TextDisabled("%s", tr("profiler.threadLoad"));
+            const float barWidth = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 16.0f);
+            for (std::size_t i = 0; i < j.load.size(); ++i) {
+                char percent[32];
+                std::snprintf(percent, sizeof(percent), "%.0f%%", j.load[i] * 100.0);
+                ImGui::TextUnformatted(trf("profiler.worker", std::to_string(i + 1)).c_str());
+                ImGui::SameLine(ImGui::GetFontSize() * 5.0f);
+                ImGui::ProgressBar(static_cast<float>(j.load[i]), ImVec2(barWidth, 0.0f), percent);
+            }
+        }
     }
     if (columns) {
         ImGui::EndChild();

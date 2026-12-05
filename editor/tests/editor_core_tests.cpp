@@ -499,6 +499,54 @@ TEST_CASE("Профайлер плейтеста: строка ##profile раз�
     CHECK(slow[1].maxMs == doctest::Approx(0.125));
 }
 
+TEST_CASE("Профайлер плейтеста: память и задачи из ##profile (M12d)") {
+    core::ProfileSummary summary;
+    summary.frames = 60;
+    core::MemorySummary memory;
+    memory.counting = true;
+    memory.allocations = 0;
+    memory.allocationsMax = 58;
+    memory.allocationsTotal = 120;
+    memory.frameBytes = 49688;
+    memory.stats.poolBlocksUsed = 3;
+    memory.stats.poolBlocks = 40;
+    memory.stats.poolBytes = 40 * 256;
+    memory.stats.arenas = 4;
+    memory.stats.arenaBytes = 262144;
+    memory.pools.push_back({.name = "audio.voices", .blockSize = 256, .used = 3, .capacity = 40, .peak = 5});
+    summary.memory = memory;
+    summary.jobs =
+        core::JobSummary{.workers = 3, .perFrame = 1.5, .stolen = 2, .waitMs = 0.25, .load = {0.5, 0.0, 1.0}};
+    const std::optional<core::ProfileSummary> parsed =
+        parseProfileLine("INFO: [player] ##profile " + core::profileSummaryJson(summary));
+    REQUIRE(parsed.has_value());
+    REQUIRE(parsed->memory.has_value());
+    CHECK(parsed->memory->counting);
+    CHECK(parsed->memory->allocations == 0);
+    CHECK(parsed->memory->allocationsMax == 58);
+    CHECK(parsed->memory->allocationsTotal == 120);
+    CHECK(parsed->memory->frameBytes == 49688);
+    CHECK(parsed->memory->stats.poolBlocks == 40);
+    CHECK(parsed->memory->stats.arenaBytes == 262144);
+    REQUIRE(parsed->memory->pools.size() == 1);
+    CHECK(parsed->memory->pools[0].name == "audio.voices");
+    CHECK(parsed->memory->pools[0].peak == 5);
+    REQUIRE(parsed->jobs.has_value());
+    CHECK(parsed->jobs->workers == 3);
+    CHECK(parsed->jobs->perFrame == doctest::Approx(1.5));
+    CHECK(parsed->jobs->stolen == 2);
+    CHECK(parsed->jobs->waitMs == doctest::Approx(0.25));
+    CHECK(parsed->jobs->load == std::vector<double>{0.5, 0.0, 1.0});
+    // Старый плеер (до M12d) памяти и задач не пишет.
+    core::ProfileSummary old;
+    old.frames = 60;
+    const std::optional<core::ProfileSummary> oldParsed =
+        parseProfileLine("INFO: [player] ##profile " + core::profileSummaryJson(old));
+    REQUIRE(oldParsed.has_value());
+    CHECK_FALSE(oldParsed->memory.has_value());
+    CHECK_FALSE(oldParsed->jobs.has_value());
+}
+
 TEST_CASE("Профайлер плейтеста: ресурсы из ##profile — числа по типам и список, который приходит, когда изменился") {
     core::ProfileSummary summary;
     summary.frames = 60;

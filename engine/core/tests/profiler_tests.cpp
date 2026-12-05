@@ -1,6 +1,11 @@
+#include <rccfrg/core/frame_arena.hpp>
+#include <rccfrg/core/jobs.hpp>
+#include <rccfrg/core/memory.hpp>
 #include <rccfrg/core/profiler.hpp>
 
 #include <doctest/doctest.h>
+
+#include <vector>
 
 using rccfrg::core::FrameCounters;
 using rccfrg::core::ProfilePhase;
@@ -125,4 +130,97 @@ TEST_CASE("Профайлер: выключенный ничего не копи
               "\"name\":\"texture\",\"count\":2,\"unused\":1,\"bytes\":4096,\"loads\":3,\"reloads\":1}]},"
               "\"resourceList\":[{\"type\":\"texture\",\"path\":\"project://a.png\",\"status\":\"ready\",\"refs\":2,"
               "\"bytes\":4096,\"version\":1}]}") != std::string::npos);
+}
+
+TEST_CASE("Профайлер: история кадров — кольцо") {
+    rccfrg::core::FrameHistory history;
+    CHECK(history.empty());
+    for (int i = 0; i < 130; ++i) {
+        history.push({static_cast<float>(i), {}});
+    }
+    REQUIRE(history.size() == rccfrg::core::FrameHistory::kFrames);
+    CHECK(history[0].totalMs == doctest::Approx(10.0)); // самые старые 10 кадров ушли
+    CHECK(history.back().totalMs == doctest::Approx(129.0));
+    float previous = -1.0f;
+    std::size_t count = 0;
+    for (const rccfrg::core::FrameSample& sample : history) {
+        CHECK(sample.totalMs > previous);
+        previous = sample.totalMs;
+        ++count;
+    }
+    CHECK(count == history.size());
+    history.clear();
+    CHECK(history.empty());
+}
+
+TEST_CASE("Профайлер: память за кадр — медиана выделений, арена; задачи") {
+    Profiler profiler;
+    profiler.setEnabled(true);
+    Clock::time_point t{};
+    std::vector<int*> kept;
+    kept.reserve(64);
+    // 10 кадров по 100 мс: в одном — 5 выделений, в остальных — ни одного; в арене — 4 КБ за кадр.
+    for (int frame = 0; frame < 10; ++frame) {
+        profiler.frameBoundary(t);
+        rccfrg::core::frameArena().reset();
+        (void)rccfrg::core::frameArena().allocate(4096, 8);
+        if (frame == 3) {
+            for (int i = 0; i < 5; ++i) {
+                kept.push_back(new int(i)); // NOLINT(cppcoreguidelines-owning-memory)
+            }
+        }
+        profiler.addSlow({ProfileSource::Kind::Plugin, {}, 0, -1, "chatter", "событие frame — длинное имя"}, 0.1);
+        t += milliseconds(100);
+    }
+    profiler.frameBoundary(t);
+    rccfrg::core::frameArena().reset();
+    for (int* value : kept) {
+        delete value; // NOLINT(cppcoreguidelines-owning-memory)
+    }
+    const auto summary = profiler.takeSummary();
+    REQUIRE(summary.has_value());
+    REQUIRE(summary->memory.has_value());
+    const rccfrg::core::MemorySummary& memory = *summary->memory;
+    CHECK(memory.counting == rccfrg::core::allocationCounting());
+    CHECK(memory.allocations == 0);
+    if (memory.counting) {
+        CHECK(memory.allocationsMax >= 5);
+        CHECK(memory.allocationsTotal >= 5);
+    }
+    CHECK(memory.frameBytes >= 4096);
+    CHECK(memory.stats.arenas >= 1);
+    REQUIRE(summary->jobs.has_value());
+    CHECK(summary->jobs->workers == rccfrg::core::jobs().stats().workers);
+    CHECK(summary->jobs->load.size() == static_cast<std::size_t>(summary->jobs->workers));
+    REQUIRE(summary->slow.size() == 1);
+    CHECK(summary->slow[0].calls == 10);
+    const std::string json = rccfrg::core::profileSummaryJson(*summary);
+    CHECK(json.find(",\"memory\":{\"counting\":") != std::string::npos);
+    CHECK(json.find("\"allocs\":0,") != std::string::npos);
+    CHECK(json.find(",\"jobs\":{\"workers\":") != std::string::npos);
+
+    // Ещё две секунды с тем же источником: вторая — без выделений (первую начинают проверки выше). Профайлер за
+    // кадр памяти не выделяет: строки источника скопированы в первую секунду.
+    for (int frame = 0; frame < 20; ++frame) {
+        profiler.frameBoundary(t);
+        profiler.addSlow({ProfileSource::Kind::Plugin, {}, 0, -1, "chatter", "событие frame — длинное имя"}, 0.1);
+        t += milliseconds(100);
+    }
+    profiler.frameBoundary(t);
+    const auto steady = profiler.takeSummary();
+    REQUIRE(steady.has_value());
+    REQUIRE(steady->slow.size() == 1);
+    CHECK(steady->slow[0].calls == 10);
+    if (steady->memory->counting) {
+        CHECK(steady->memory->allocationsMax == 0);
+    }
+    // Секунда без вызовов — источник уходит из таблицы.
+    for (int frame = 0; frame < 10; ++frame) {
+        profiler.frameBoundary(t);
+        t += milliseconds(100);
+    }
+    profiler.frameBoundary(t);
+    const auto quiet = profiler.takeSummary();
+    REQUIRE(quiet.has_value());
+    CHECK(quiet->slow.empty());
 }
