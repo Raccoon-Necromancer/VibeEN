@@ -895,9 +895,9 @@ int main(int argc, char** argv) {
         flow.showTitle();
     }
 
-    // Надпись при долгой загрузке — из таблицы строк игры ("system.loading"), иначе по-русски.
+    // Надпись при долгой загрузке — из таблицы строк игры ("term.loading"), иначе по-русски.
     const std::string loadingLabel =
-        gameData.strings.has("system.loading") ? gameData.text("str:system.loading") : "Загрузка…";
+        gameData.strings.has("term.loading") ? gameData.text("str:term.loading") : "Загрузка…";
 
     core::FixedStepClock clock;
     auto lastTime = core::monotonicTime();
