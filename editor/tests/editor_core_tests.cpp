@@ -510,7 +510,7 @@ TEST_CASE("Профайлер плейтеста: память и задачи �
     memory.frameBytes = 49688;
     memory.stats.poolBlocksUsed = 3;
     memory.stats.poolBlocks = 40;
-    memory.stats.poolBytes = 40 * 256;
+    memory.stats.poolBytes = std::uint64_t{40} * 256;
     memory.stats.arenas = 4;
     memory.stats.arenaBytes = 262144;
     memory.pools.push_back({.name = "audio.voices", .blockSize = 256, .used = 3, .capacity = 40, .peak = 5});

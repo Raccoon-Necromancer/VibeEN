@@ -398,7 +398,7 @@ std::string profileLines(const core::ProfileSummary& summary) {
 
 // «14 КБ» или «1.2 МБ».
 std::string memorySize(std::uint64_t bytes) {
-    if (bytes < 1024 * 1024) {
+    if (bytes < std::uint64_t{1024} * 1024) {
         return std::to_string((bytes + 512) / 1024) + " КБ";
     }
     return megabytes(bytes);
