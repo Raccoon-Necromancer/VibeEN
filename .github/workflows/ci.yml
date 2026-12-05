@@ -184,6 +184,46 @@ jobs:
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1
           fi
+      - name: Ошибка запуска в проверках — в лог и код 1, без окна сообщения (Xvfb)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Окно фатальной ошибки ждёт «OK»; под Xvfb его некому нажать, и шаг висел бы до тайм-аута задачи.
+          # С --steps, --frames, --screenshot… и с RCCFRG_NO_DIALOGS=1 окна нет: причина — в логе, код выхода 1.
+          # timeout — на случай, если окно вернётся: тогда шаг падает за минуту, а не висит.
+          expect_failure() { # лог, строка ошибки в логе, команда…
+            local log=$1 line=$2 code=0
+            shift 2
+            timeout -k 10 60 xvfb-run -a -s "-screen 0 1920x1080x24" "$@" > "$log" 2>&1 || code=$?
+            cat "$log"
+            if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+              echo "::error::$log: программа не закрылась за 60 с — показала окно ошибки?"
+              exit 1
+            fi
+            if [ "$code" -ne 1 ]; then
+              echo "::error::$log: код выхода $code вместо 1"
+              exit 1
+            fi
+            if ! grep -qF "$line" "$log"; then
+              echo "::error::$log: нет строки «$line»"
+              exit 1
+            fi
+          }
+          rm -rf no-game no-game.png && mkdir no-game
+          # Папка без данных игры (как устаревшая копия демо в папке сборки).
+          expect_failure no-game.log "Raccoon RPG Forge: Не удалось загрузить игру." \
+            build/${{ matrix.preset }}/player/rccfrg-player --no-audio --project no-game --save-dir saves-no-game \
+            --steps 10 --screenshot no-game.png
+          test ! -e no-game.png
+          # Обычный запуск без параметров проверок, окно выключено переменной окружения.
+          expect_failure no-game-env.log "Raccoon RPG Forge: Не удалось загрузить игру." \
+            env RCCFRG_NO_DIALOGS=1 build/${{ matrix.preset }}/player/rccfrg-player --no-audio --project no-game \
+            --save-dir saves-no-game
+          # Редактор: окно Vulkan не создаётся — загрузчику Vulkan не дан ни один драйвер.
+          expect_failure no-vulkan-editor.log "Raccoon RPG Forge: Не удалось создать окно" \
+            env VK_DRIVER_FILES=/nonexistent/none.json VK_ICD_FILENAMES=/nonexistent/none.json \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --project samples/demo \
+            --settings-dir editor-settings-no-vulkan --frames 5
       - name: Редактор — снимок окна с демо и открытым событием (Xvfb + слой проверки)
         shell: bash
         run: |
