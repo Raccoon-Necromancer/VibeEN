@@ -156,8 +156,8 @@ TEST_CASE("Команды событий меняют партию, услови
     MessageModel messages;
     EventInterpreter interpreter(state, messages, nullptr, &db);
 
-    const std::string text = R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 1, "height": 1,
-      "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
+    const std::string text = R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1, "height": 1,
+      "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
       "events": [ { "id": 1, "x": 0, "y": 0, "pages": [
         { "commands": [
           { "cmd": "change-gold", "op": "-", "amount": 10 },
@@ -204,8 +204,8 @@ TEST_CASE("Без базы данных команды персонажей пр
     GameState state;
     MessageModel messages;
     EventInterpreter interpreter(state, messages);
-    const std::string text = R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 1, "height": 1,
-      "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
+    const std::string text = R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1, "height": 1,
+      "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
       "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [
           { "cmd": "change-party", "actor": 2 }, { "cmd": "change-exp", "actor": 2, "amount": 5 },
           { "cmd": "change-gold", "amount": 7 }, { "cmd": "change-items", "item": 4 } ] } ] } ] })";
@@ -442,8 +442,8 @@ TEST_CASE("Команды shop, open-menu, menu-access: событие ждёт 
     MessageModel messages;
     ShopHost host;
     EventInterpreter interpreter(state, messages, &host, &db);
-    const std::string text = R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 1, "height": 1,
-      "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
+    const std::string text = R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1, "height": 1,
+      "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
       "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [
           { "cmd": "menu-access", "enabled": false },
           { "cmd": "shop", "goods": [ { "item": 1 }, { "armor": 2 } ] },

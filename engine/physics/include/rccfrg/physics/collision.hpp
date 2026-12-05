@@ -8,7 +8,7 @@
 
 namespace rccfrg::data {
 struct MapDef;
-struct TilesetDef;
+class MapTileTable;
 } // namespace rccfrg::data
 
 namespace rccfrg::physics {
@@ -26,7 +26,8 @@ struct Cell {
     return {cell.x + data::directionDx(direction), cell.y + data::directionDy(direction)};
 }
 
-// Проходимость клеток карты по свойствам тайлов (docs/architecture/03-physics.md, 3.1).
+// Проходимость клеток карты по свойствам тайлов (docs/architecture/03-physics.md, 3.1). Свойства клетки —
+// свойства её тайла палитры, автотайла или анитайла по таблице тайлов карты (data/tile_table.hpp, M11a).
 //
 // Решает верхний непустой тайл, не помеченный «над персонажем»: стена закрывает клетку со всех
 // сторон, проходимый тайл может закрывать отдельные стороны. Клетка, где решающего тайла нет
@@ -36,7 +37,7 @@ public:
     PassabilityGrid() = default;
     PassabilityGrid(int width, int height); // все клетки проходимы — для тестов и генераторов
 
-    [[nodiscard]] static PassabilityGrid build(const data::MapDef& map, const data::TilesetDef& tileset);
+    [[nodiscard]] static PassabilityGrid build(const data::MapDef& map, const data::MapTileTable& table);
 
     [[nodiscard]] int width() const noexcept { return m_width; }
     [[nodiscard]] int height() const noexcept { return m_height; }
@@ -54,7 +55,7 @@ public:
 
     void setCell(Cell cell, data::SideMask blockedSides, int terrainTag = 0);
     // Пересчитать клетку после смены тайла (например, событием).
-    void rebuildCell(const data::MapDef& map, const data::TilesetDef& tileset, Cell cell);
+    void rebuildCell(const data::MapDef& map, const data::MapTileTable& table, Cell cell);
 
 private:
     struct CellInfo {

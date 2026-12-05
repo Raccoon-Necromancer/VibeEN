@@ -38,10 +38,6 @@ std::string mapIdMismatch(const std::string& fileId, const std::string& indexId)
     return core::msg("check.mapId", "\"{0}\", а в дереве карт — \"{1}\"", fileId, indexId);
 }
 
-std::string noTileset(const std::string& tileset) {
-    return core::msg("check.noTileset", "тайлсета \"{0}\" нет в data/database/tilesets.json", tileset);
-}
-
 std::string noCommonEvent(int id) {
     return core::msg("check.noCommonEvent", "общего события {0} нет в data/common-events", id);
 }
@@ -62,15 +58,8 @@ data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view ma
     if (map.value->id != entry->id) {
         return Result::failure(data::fieldIssue(path, "id", mapIdMismatch(map.value->id, entry->id)));
     }
-    const data::TilesetDef* tileset = game.tilesets.find(map.value->tileset);
-    if (tileset == nullptr) {
-        return Result::failure(data::fieldIssue(path, "tileset", noTileset(map.value->tileset)));
-    }
-    if (std::string error = data::validateMapTiles(*map.value, *tileset); !error.empty()) {
+    if (std::string error = data::validateMapTiles(*map.value, game.tilemaps); !error.empty()) {
         return Result::failure(data::fieldIssue(path, {}, error));
-    }
-    if (map.value->width * tileset->tileSize > (1 << 16) || map.value->height * tileset->tileSize > (1 << 16)) {
-        return Result::failure(data::fieldIssue(path, {}, core::msg("check.mapTooBig", "карта слишком большая")));
     }
     return map;
 }
@@ -80,6 +69,9 @@ ResourceCache::ResourceCache(render::Renderer& renderer, data::ProjectPaths path
 
 ResourceCache::~ResourceCache() {
     m_sheets.clear();
+    for (auto& [id, atlas] : m_atlases) {
+        destroyTileAtlas(m_renderer, atlas);
+    }
     for (auto& [path, cached] : m_textures) {
         m_renderer.destroyTexture(cached.texture);
     }
@@ -87,6 +79,10 @@ ResourceCache::~ResourceCache() {
 
 int ResourceCache::refresh() {
     m_sheets.clear();
+    for (auto& [id, atlas] : m_atlases) {
+        destroyTileAtlas(m_renderer, atlas);
+    }
+    m_atlases.clear();
     int removed = 0;
     for (auto it = m_textures.begin(); it != m_textures.end();) {
         if (core::fileModifiedTime(m_paths.resolve(it->first)) == it->second.modified && it->second.modified) {
@@ -124,6 +120,74 @@ data::LoadResult<render::Texture> ResourceCache::texture(const std::string& rela
     m_textures.emplace(relativePath, CachedTexture{created, modified});
     RCCFRG_LOG_DEBUG("game", "Текстура %s: %d×%d", relativePath.c_str(), created.width, created.height);
     return Result::success(created);
+}
+
+data::LoadResult<const TileAtlas*> ResourceCache::tileAtlas(const data::MapDef& map, const data::MapTileTable& table) {
+    using Result = data::LoadResult<const TileAtlas*>;
+    if (const auto it = m_atlases.find(map.id); it != m_atlases.end()) {
+        return Result::success(&it->second);
+    }
+    std::vector<render::Image> decoded;
+    decoded.reserve(table.images().size());
+    for (const data::MasterImage& image : table.images()) {
+        const std::string path = m_paths.resolve(image.path);
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        if (!data::readDataFile(path, bytes, error)) {
+            return Result::failure(error);
+        }
+        std::optional<render::Image> png = render::decodePng(bytes);
+        if (!png) {
+            return Result::failure(core::msg("game.pngDecode", "{0}: не удалось декодировать PNG", path));
+        }
+        decoded.push_back(std::move(*png));
+    }
+    std::vector<const render::Image*> images;
+    images.reserve(decoded.size());
+    for (const render::Image& image : decoded) {
+        images.push_back(&image);
+    }
+    TileAtlasImage built = gameplay::buildTileAtlas(table, images);
+    if (!built.errors.empty()) {
+        return Result::failure(core::msg("game.atlas", "карта \"{0}\": {1}", map.id, built.errors.front()));
+    }
+    decoded.clear();
+    TileAtlas atlas = uploadTileAtlas(m_renderer, built, m_filter);
+    for (const render::Texture& page : atlas.pages) {
+        if (!page.valid()) {
+            destroyTileAtlas(m_renderer, atlas);
+            return Result::failure(
+                core::msg("game.atlasTexture", "карта \"{0}\": не удалось создать текстуру атласа", map.id));
+        }
+    }
+    RCCFRG_LOG_DEBUG("game", "Атлас карты %s: ячеек %zu, страниц %zu", map.id.c_str(), table.cells().size(),
+                     atlas.pages.size());
+    const auto [it, added] = m_atlases.emplace(map.id, std::move(atlas));
+    return Result::success(&it->second);
+}
+
+TileAtlas ResourceCache::buildTileAtlas(const data::MapTileTable& table, std::vector<std::string>& warnings) {
+    std::vector<std::optional<render::Image>> decoded;
+    decoded.reserve(table.images().size());
+    for (const data::MasterImage& image : table.images()) {
+        const std::string path = m_paths.resolve(image.path);
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        if (!data::readDataFile(path, bytes, error)) {
+            decoded.emplace_back();
+            continue; // о пропущенном изображении скажет атлас (atlas.noImage)
+        }
+        decoded.push_back(render::decodePng(bytes));
+    }
+    std::vector<const render::Image*> images;
+    images.reserve(decoded.size());
+    for (const std::optional<render::Image>& image : decoded) {
+        images.push_back(image ? &*image : nullptr);
+    }
+    TileAtlasImage built = gameplay::buildTileAtlas(table, images);
+    warnings = std::move(built.errors);
+    decoded.clear();
+    return uploadTileAtlas(m_renderer, built, m_filter);
 }
 
 data::LoadResult<const CharacterSheet*> ResourceCache::characterSheet(const std::string& name) {

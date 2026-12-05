@@ -94,29 +94,33 @@ TEST_CASE("Кадры листа и анимированные тайлы") {
     CHECK(frame.width == 48);
     CHECK(frame.height == 64);
 
-    data::TileProps water;
-    water.animation = {3, 20};
-    CHECK(anim::animatedTile(8, water, 0) == 8);
-    CHECK(anim::animatedTile(8, water, 19) == 8);
-    CHECK(anim::animatedTile(8, water, 20) == 9);
-    CHECK(anim::animatedTile(8, water, 59) == 10);
-    CHECK(anim::animatedTile(8, water, 60) == 8);
-    CHECK(anim::animatedTile(8, data::TileProps{}, 1000) == 8);
+    CHECK(anim::animationFrame(3, 20, 0) == 0);
+    CHECK(anim::animationFrame(3, 20, 19) == 0);
+    CHECK(anim::animationFrame(3, 20, 20) == 1);
+    CHECK(anim::animationFrame(3, 20, 59) == 2);
+    CHECK(anim::animationFrame(3, 20, 60) == 0);
+    CHECK(anim::animationFrame(1, 20, 1000) == 0);
 
-    data::TilesetDef tileset;
-    tileset.tileSize = 48;
-    tileset.columns = 8;
-    tileset.rows = 4;
-    const anim::FrameRect tile = anim::tileRect(tileset, 10);
+    data::MasterImage image;
+    const anim::FrameRect tile = anim::masterCellRect(image, 2, 1);
     CHECK(tile.x == 96);
     CHECK(tile.y == 48);
+    CHECK(tile.width == 48);
 
-    tileset.margin = 1;
-    tileset.spacing = 2;
-    const anim::FrameRect padded = anim::tileRect(tileset, 10);
+    image.margin = 1;
+    image.spacing = 2;
+    const anim::FrameRect padded = anim::masterCellRect(image, 2, 1);
     CHECK(padded.x == 1 + 2 * 50);
     CHECK(padded.y == 1 + 50);
     CHECK(padded.width == 48);
+    CHECK(data::masterColumns(image, 400) == 8); // field.png демо: 1 + 8 · 50 - 2 + 1 = 400
+    CHECK(data::masterRows(image, 350) == 7);
+    CHECK(data::masterColumns(image, 399) == 7);
+
+    const anim::FrameRect quarter = anim::quarterInCell(padded, {3, 5});
+    CHECK(quarter.x == padded.x + 24);
+    CHECK(quarter.y == padded.y + 24);
+    CHECK(quarter.width == 24);
 }
 
 namespace {

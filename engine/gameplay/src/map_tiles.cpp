@@ -1,18 +1,11 @@
 #include <rccfrg/gameplay/map_tiles.hpp>
 
-#include <rccfrg/anim/sprite_sheet.hpp>
-
 #include <algorithm>
 #include <array>
 
 namespace rccfrg::gameplay {
 
 namespace {
-
-render::RectF toRect(const anim::FrameRect& rect) {
-    return {static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.width),
-            static_cast<float>(rect.height)};
-}
 
 bool inside(const render::CellRange& cells, int x, int y) {
     return x >= cells.firstX && x <= cells.lastX && y >= cells.firstY && y <= cells.lastY;
@@ -24,66 +17,75 @@ constexpr float kQuarterInset = 0.01f;
 
 } // namespace
 
-void MapTileGraphics::addQuarters(render::TileCell& cell, const data::AutotileDef& autotile, int frame,
-                                  std::uint8_t neighbors) const {
+render::TileCell MapTileGraphics::pieces(const data::TableTile& tile, int frame, std::uint8_t neighbors,
+                                         int page) const {
+    render::TileCell cell;
+    if (tile.kind != data::CellKind::Autotile) {
+        const int source = tile.frameCell(frame);
+        if (source >= 0 && (page < 0 || m_atlas->pageOf(source) == page)) {
+            cell.add(m_atlas->cellRect(source), {0.0f, 0.0f, 1.0f, 1.0f});
+        }
+        return cell;
+    }
     const std::array<data::AutotileQuarter, 4> quarters = data::autotileQuarters(neighbors);
     for (int q = 0; q < 4; ++q) {
-        render::RectF rect =
-            toRect(anim::autotileQuarterRect(m_tileset, autotile, frame, quarters[static_cast<std::size_t>(q)]));
-        rect = {rect.x + kQuarterInset, rect.y + kQuarterInset, rect.width - 2.0f * kQuarterInset,
-                rect.height - 2.0f * kQuarterInset};
+        const data::AutotileQuarter quarter = quarters[static_cast<std::size_t>(q)];
+        const int source = tile.blockCell(frame, quarter.x / 2, quarter.y / 2);
+        if (source < 0 || (page >= 0 && m_atlas->pageOf(source) != page)) {
+            continue;
+        }
+        const render::RectF whole = m_atlas->cellRect(source);
+        const float half = whole.width * 0.5f;
+        const render::RectF rect{whole.x + static_cast<float>(quarter.x % 2) * half + kQuarterInset,
+                                 whole.y + static_cast<float>(quarter.y % 2) * half + kQuarterInset,
+                                 half - 2.0f * kQuarterInset, half - 2.0f * kQuarterInset};
         cell.add(rect, {static_cast<float>(q % 2) * 0.5f, static_cast<float>(q / 2) * 0.5f, 0.5f, 0.5f});
     }
+    return cell;
 }
 
-render::TileSource MapTileGraphics::source(const data::MapDef& map, std::size_t layer, int pass) {
+render::TileSource MapTileGraphics::source(const data::MapDef& map, std::size_t layer, int pass, int page) {
     const bool above = pass == 1;
-    std::vector<AnimatedCell>& animated = m_layers[layer].animated[pass];
-    return [this, &map, layer, above, &animated](int x, int y) -> render::TileCell {
-        const int index = map.tileAt(layer, x, y);
-        if (index == data::kNoTile || index >= m_tileset.tileCount()) {
+    // Анимированные клетки собирает только меш первой страницы: рисуются они отдельно, со всех страниц.
+    std::vector<AnimatedCell>* animated = page == 0 ? &m_layers[layer].animated[pass] : nullptr;
+    return [this, &map, layer, above, animated, page](int x, int y) -> render::TileCell {
+        const int code = map.tileAt(layer, x, y);
+        const int index = m_table->tileOf(layer, code);
+        const data::TableTile* tile = m_table->tile(index);
+        if (tile == nullptr || (tile->props.passage == data::Passage::Above) != above) {
             return {};
         }
-        const data::AutotileDef* autotile =
-            data::isAutotileCode(index) ? m_tileset.autotile(data::autotileIdOf(index)) : nullptr;
-        if (data::isAutotileCode(index) && autotile == nullptr) {
-            return {}; // набора нет в тайлсете — ошибку показывает проверка карты
-        }
-        const data::TileProps& props = m_tileset.props(index);
-        if ((props.passage == data::Passage::Above) != above) {
-            return {};
-        }
-        if (autotile != nullptr) {
-            const std::uint8_t neighbors = data::autotileNeighbors(map, layer, x, y);
-            if (autotile->frames > 1) {
-                animated.push_back({x, y, index, neighbors});
-                return {};
+        const std::uint8_t neighbors =
+            tile->kind == data::CellKind::Autotile ? data::autotileNeighbors(map, layer, x, y) : std::uint8_t{0};
+        if (tile->frames > 1) {
+            if (animated != nullptr) {
+                animated->push_back({x, y, index, neighbors});
             }
-            render::TileCell cell;
-            addQuarters(cell, *autotile, 0, neighbors);
-            return cell;
-        }
-        if (props.animation.frames > 1) {
-            animated.push_back({x, y, index, 0});
             return {};
         }
-        return render::TileCell::whole(toRect(anim::tileRect(m_tileset, index)));
+        return pieces(*tile, 0, neighbors, page);
     };
 }
 
-void MapTileGraphics::build(render::Renderer& renderer, const render::Texture& tileset, const data::MapDef& map,
-                            const data::TilesetDef& tilesetDef, float tileSize) {
+void MapTileGraphics::build(render::Renderer& renderer, const TileAtlas& atlas, const data::MapDef& map,
+                            const data::MapTileTable& table, float tileSize) {
     clear();
-    m_texture = tileset;
-    m_tileset = tilesetDef;
+    m_atlas = &atlas;
+    m_table = &table;
     m_tileSize = tileSize;
     m_width = map.width;
     m_height = map.height;
     m_layers.resize(map.layers.size());
+    const std::size_t pages = std::max<std::size_t>(atlas.pages.size(), 1);
     for (std::size_t layer = 0; layer < map.layers.size(); ++layer) {
         for (int pass = 0; pass < 2; ++pass) {
-            m_layers[layer].chunks[pass].build(renderer, m_texture, map.width, map.height, tileSize,
-                                               source(map, layer, pass));
+            std::vector<render::ChunkedTileLayer>& chunks = m_layers[layer].chunks[pass];
+            chunks.resize(pages);
+            for (std::size_t page = 0; page < pages; ++page) {
+                const render::Texture texture = page < atlas.pages.size() ? atlas.pages[page] : render::Texture{};
+                chunks[page].build(renderer, texture, map.width, map.height, tileSize,
+                                   source(map, layer, pass, static_cast<int>(page)));
+            }
         }
     }
 }
@@ -107,14 +109,18 @@ void MapTileGraphics::rebuild(const data::MapDef& map, const render::CellRange& 
             animated.erase(std::remove_if(animated.begin(), animated.end(),
                                           [&](const AnimatedCell& cell) { return inside(chunkCells, cell.x, cell.y); }),
                            animated.end());
-            m_layers[layer].chunks[pass].rebuild(chunkCells, source(map, layer, pass));
+            std::vector<render::ChunkedTileLayer>& chunks = m_layers[layer].chunks[pass];
+            for (std::size_t page = 0; page < chunks.size(); ++page) {
+                chunks[page].rebuild(chunkCells, source(map, layer, pass, static_cast<int>(page)));
+            }
         }
     }
 }
 
 void MapTileGraphics::clear() {
     m_layers.clear();
-    m_texture = {};
+    m_atlas = nullptr;
+    m_table = nullptr;
     m_width = 0;
     m_height = 0;
 }
@@ -129,30 +135,26 @@ void MapTileGraphics::draw(render::Renderer& renderer, const render::RectF& view
             continue;
         }
         const Layer& graphics = m_layers[index];
-        graphics.chunks[pass].draw(renderer, view);
+        for (const render::ChunkedTileLayer& chunks : graphics.chunks[pass]) {
+            chunks.draw(renderer, view);
+        }
         for (const AnimatedCell& cell : graphics.animated[pass]) {
-            if (!inside(cells, cell.x, cell.y)) {
+            const data::TableTile* tile = m_table == nullptr ? nullptr : m_table->tile(cell.tile);
+            if (tile == nullptr || !inside(cells, cell.x, cell.y)) {
                 continue;
             }
             const float x = static_cast<float>(cell.x) * m_tileSize;
             const float y = static_cast<float>(cell.y) * m_tileSize;
-            if (data::isAutotileCode(cell.tile)) {
-                const data::AutotileDef* autotile = m_tileset.autotile(data::autotileIdOf(cell.tile));
-                if (autotile == nullptr) {
-                    continue;
-                }
-                render::TileCell pieces;
-                addQuarters(pieces, *autotile, anim::autotileFrame(*autotile, time), cell.neighbors);
-                for (int i = 0; i < pieces.count; ++i) {
-                    const render::TilePiece& piece = pieces.pieces[static_cast<std::size_t>(i)];
-                    renderer.drawSprite(m_texture, piece.source,
+            const int frame = tile->frameAt(time);
+            for (std::size_t page = 0; page < m_atlas->pages.size(); ++page) {
+                const render::TileCell parts = pieces(*tile, frame, cell.neighbors, static_cast<int>(page));
+                for (int i = 0; i < parts.count; ++i) {
+                    const render::TilePiece& piece = parts.pieces[static_cast<std::size_t>(i)];
+                    renderer.drawSprite(m_atlas->pages[page], piece.source,
                                         {x + piece.place.x * m_tileSize, y + piece.place.y * m_tileSize,
                                          piece.place.width * m_tileSize, piece.place.height * m_tileSize});
                 }
-                continue;
             }
-            const int frame = anim::animatedTile(cell.tile, m_tileset.props(cell.tile), time);
-            renderer.drawSprite(m_texture, toRect(anim::tileRect(m_tileset, frame)), {x, y, m_tileSize, m_tileSize});
         }
     }
 }
@@ -160,7 +162,11 @@ void MapTileGraphics::draw(render::Renderer& renderer, const render::RectF& view
 int MapTileGraphics::meshCount() const noexcept {
     int count = 0;
     for (const Layer& layer : m_layers) {
-        count += layer.chunks[0].meshCount() + layer.chunks[1].meshCount();
+        for (const std::vector<render::ChunkedTileLayer>& pass : layer.chunks) {
+            for (const render::ChunkedTileLayer& chunks : pass) {
+                count += chunks.meshCount();
+            }
+        }
     }
     return count;
 }

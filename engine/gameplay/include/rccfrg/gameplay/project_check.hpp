@@ -51,7 +51,7 @@ using FormulaCheck = std::function<data::DataIssue(const data::Database& databas
 [[nodiscard]] ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& files,
                                           const GameData* previous = nullptr);
 
-// Карты дерева: разбор с базой данных, ID как в дереве, тайлсет, тайлы, размер. Ошибки — в issues.
+// Карты дерева: разбор с базой данных, ID как в дереве, тайлмапы и назначения слоёв. Ошибки — в issues.
 void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<ProjectIssue>& list);
 
 // Плагины (план M6c): манифесты из списка проекта (ошибка разбора — у файла манифеста), модуль "main",

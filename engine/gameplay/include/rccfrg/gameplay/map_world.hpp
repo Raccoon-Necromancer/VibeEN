@@ -3,7 +3,7 @@
 #include <rccfrg/anim/clip_player.hpp>
 #include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/map.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/physics/collision.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/components.hpp>
@@ -45,10 +45,10 @@ struct Body {
     bool through = false; // как у тела в мире столкновений (MapWorld::setThrough меняет оба)
 };
 
-// Вид персонажа: лист персонажа или тайл тайлсета карты (графика страницы { "tile": N }).
+// Вид персонажа: лист персонажа или тайл (графика страницы { "tile": { ... } }).
 struct CharacterGraphic {
     const CharacterSheet* sheet = nullptr;
-    int tile = -1; // тайл вместо листа; -1 — нет
+    int tile = -1; // тайл таблицы тайлов карты вместо листа; -1 — нет
     anim::ClipPlayer clip;
     data::EventPriority priority = data::EventPriority::Same;
 
@@ -91,14 +91,16 @@ struct DrawKey {
 // Работает без окна и рендера, поэтому его логика покрыта модульными тестами.
 class MapWorld {
 public:
-    MapWorld(data::MapDef map, const data::TilesetDef& tileset);
+    // Таблица тайлов карты строится по tilemaps (тайлмапы проекта): Used — только нарисованное (игра).
+    MapWorld(data::MapDef map, const data::TilemapDatabase& tilemaps,
+             data::MapTileTable::Scope scope = data::MapTileTable::Scope::Used);
 
     MapWorld(const MapWorld&) = delete;
     MapWorld& operator=(const MapWorld&) = delete;
 
     [[nodiscard]] const data::MapDef& map() const noexcept { return m_map; }
-    [[nodiscard]] const data::TilesetDef& tileset() const noexcept { return m_tileset; }
-    [[nodiscard]] int tileSize() const noexcept { return m_tileset.tileSize; }
+    [[nodiscard]] const data::MapTileTable& tileTable() const noexcept { return m_table; }
+    [[nodiscard]] static constexpr int tileSize() noexcept { return data::kTileSize; }
     [[nodiscard]] float pixelWidth() const noexcept { return static_cast<float>(m_map.width * tileSize()); }
     [[nodiscard]] float pixelHeight() const noexcept { return static_cast<float>(m_map.height * tileSize()); }
 
@@ -144,7 +146,7 @@ public:
 
 private:
     data::MapDef m_map;
-    data::TilesetDef m_tileset;
+    data::MapTileTable m_table;
     scene::World m_registry;
     physics::CollisionWorld m_collision;
     std::uint64_t m_time = 0;

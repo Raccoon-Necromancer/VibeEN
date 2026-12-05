@@ -16,6 +16,7 @@ rccfrg_add_module(gameplay
         src/party.cpp
         src/project_check.cpp
         src/save_game.cpp
+        src/tile_atlas.cpp
         src/traits.cpp
     PCH ${RCCFRG_PCH_ENTT}
     TESTS

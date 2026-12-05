@@ -1,8 +1,13 @@
 #include <rccfrg/data/map.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/physics/collision.hpp>
 
 #include <doctest/doctest.h>
+
+#include <initializer_list>
+#include <string>
+#include <vector>
 
 using namespace rccfrg;
 using data::Direction;
@@ -13,17 +18,46 @@ using physics::PassabilityGrid;
 
 namespace {
 
-// Тайлы: 0 трава, 1 стена, 2 крона «над персонажем», 3 забор по нижнему краю, 4 тег местности.
-data::TilesetDef makeTileset() {
-    data::TilesetDef tileset;
-    tileset.id = "test";
-    tileset.columns = 5;
-    tileset.rows = 1;
-    tileset.tiles[1].passage = data::Passage::Blocked;
-    tileset.tiles[2].passage = data::Passage::Above;
-    tileset.tiles[3].blockedSides = data::sideBit(Direction::Down);
-    tileset.tiles[4].terrainTag = 7;
-    return tileset;
+// Тайлмап "test": тайлсет 1 — ячейки строки 0: 0 трава, 1 стена, 2 крона «над персонажем», 3 забор по
+// нижнему краю, 4 тег местности; автотайл 1 — вода (непроходима, тег 3); анитайл 1 — огонь (стена).
+data::TilemapDatabase makeTilemaps() {
+    data::TilemapDef tilemap;
+    tilemap.id = "test";
+    tilemap.images.push_back({"assets/tilesets/test.png", 0, 0});
+    data::TilesetDef& tileset = tilemap.tilesets.emplace_back();
+    tileset.id = 1;
+    tileset.resize(5, 1);
+    for (int column = 0; column < 5; ++column) {
+        *tileset.at(column, 0) = {true, {0, column, 0}, {}};
+    }
+    tileset.at(1, 0)->props.passage = data::Passage::Blocked;
+    tileset.at(2, 0)->props.passage = data::Passage::Above;
+    tileset.at(3, 0)->props.blockedSides = data::sideBit(Direction::Down);
+    tileset.at(4, 0)->props.terrainTag = 7;
+    data::AutotileDef& water = tilemap.autotiles.emplace_back();
+    water.id = 1;
+    water.src = {0, 0, 1};
+    water.props.passage = data::Passage::Blocked;
+    water.props.terrainTag = 3;
+    data::AnitileDef& fire = tilemap.anitiles.emplace_back();
+    fire.id = 1;
+    fire.frames = {{0, 0, 4}, {0, 1, 4}};
+    fire.props.passage = data::Passage::Blocked;
+    data::TilemapDatabase tilemaps;
+    tilemaps.tilemaps.push_back(std::move(tilemap));
+    return tilemaps;
+}
+
+// Слой с назначениями тайлсета 1, автотайла 1 и анитайла 1 тайлмапа "test": коды тайлов строки 0 — номера
+// ячеек 0–4.
+data::TileLayerDef layer(std::string name, std::initializer_list<int> tiles) {
+    data::TileLayerDef result;
+    result.name = std::move(name);
+    result.tilesets = {{"test", 1}};
+    result.autotiles = {{"test", 1}};
+    result.anitiles = {{"test", 1}};
+    result.tiles = tiles;
+    return result;
 }
 
 // Карта 4×3 из двух слоёв. Буквами — нижний слой, цифрами в комментариях — верхний.
@@ -32,22 +66,25 @@ data::MapDef makeMap() {
     map.id = "test";
     map.width = 4;
     map.height = 3;
-    map.layers.push_back({"ground",
-                          {0, 0, 1, 0, //
-                           0, 1, 0, 4, //
-                           -1, 0, 0, 0}});
-    map.layers.push_back({"decor",
-                          {-1, 2, -1, -1, //
-                           -1, 2, -1, 3, //
-                           -1, -1, 0, -1}});
+    map.tilemaps = {"test"};
+    map.layers.push_back(layer("ground", {0, 0, 1, 0, //
+                                          0, 1, 0, 4, //
+                                          -1, 0, 0, 0}));
+    map.layers.push_back(layer("decor", {-1, 2, -1, -1, //
+                                         -1, 2, -1, 3, //
+                                         -1, -1, 0, -1}));
     return map;
+}
+
+PassabilityGrid build(const data::MapDef& map) {
+    const data::TilemapDatabase tilemaps = makeTilemaps();
+    return PassabilityGrid::build(map, data::MapTileTable(map, tilemaps, data::MapTileTable::Scope::Used));
 }
 
 } // namespace
 
 TEST_CASE("Проходимость: решает верхний тайл не «над персонажем»") {
-    const data::TilesetDef tileset = makeTileset();
-    const PassabilityGrid grid = PassabilityGrid::build(makeMap(), tileset);
+    const PassabilityGrid grid = build(makeMap());
 
     CHECK(grid.blockedSides({0, 0}) == 0);
     CHECK(grid.blockedSides({2, 0}) == physics::kAllSides); // стена
@@ -60,7 +97,7 @@ TEST_CASE("Проходимость: решает верхний тайл не �
 }
 
 TEST_CASE("Шаг между клетками") {
-    const PassabilityGrid grid = PassabilityGrid::build(makeMap(), makeTileset());
+    const PassabilityGrid grid = build(makeMap());
 
     CHECK(grid.canStep({0, 0}, Direction::Right));
     CHECK_FALSE(grid.canStep({1, 0}, Direction::Right)); // в стену
@@ -76,32 +113,39 @@ TEST_CASE("Шаг между клетками") {
 
 TEST_CASE("Пересчёт клетки после смены тайла") {
     data::MapDef map = makeMap();
-    const data::TilesetDef tileset = makeTileset();
-    PassabilityGrid grid = PassabilityGrid::build(map, tileset);
+    const data::TilemapDatabase tilemaps = makeTilemaps();
+    // Таблица — по назначениям (Assigned): тайл 4 в ней есть, хотя в (2, 0) его ещё нет.
+    const data::MapTileTable table(map, tilemaps, data::MapTileTable::Scope::Assigned);
+    PassabilityGrid grid = PassabilityGrid::build(map, table);
     map.layers[0].tiles[2] = 4; // стену в (2, 0) заменили на проходимый тайл
-    grid.rebuildCell(map, tileset, {2, 0});
+    grid.rebuildCell(map, table, {2, 0});
     CHECK(grid.blockedSides({2, 0}) == 0);
     CHECK(grid.terrainTag({2, 0}) == 7);
 }
 
-TEST_CASE("Клетка набора автотайлов: проходимость и тег — от тайла набора, мост поверх воды проходим") {
-    data::TilesetDef tileset = makeTileset();
-    tileset.columns = 4;
-    tileset.rows = 3;
-    tileset.autotiles.push_back({1, "Вода", 0, data::AutotileLayout::Quarters, 1, 20});
-    tileset.tiles[0].passage = data::Passage::Blocked; // тайл набора — вода непроходима
-    tileset.tiles[0].terrainTag = 3;
-    tileset.tiles[4] = {}; // мост
-    const int water = data::autotileCode(1);
+TEST_CASE("Автотайл и анитайл: проходимость и тег — свои, мост поверх воды проходим") {
+    const int water = data::autotileCode(0);
+    const int fire = data::anitileCode(0);
     data::MapDef map;
-    map.width = 3;
+    map.width = 4;
     map.height = 1;
-    map.layers.push_back({"ground", {water, water, water}});
-    map.layers.push_back({"decor", {-1, 4, -1}});
-    const PassabilityGrid grid = PassabilityGrid::build(map, tileset);
+    map.tilemaps = {"test"};
+    map.layers.push_back(layer("ground", {water, water, water, 0}));
+    map.layers.push_back(layer("decor", {-1, 4, -1, fire}));
+    const PassabilityGrid grid = build(map);
     CHECK(grid.blockedSides({0, 0}) == physics::kAllSides);
     CHECK(grid.terrainTag({0, 0}) == 3);
     CHECK(grid.blockedSides({1, 0}) == 0); // мост на верхнем слое
+    CHECK(grid.terrainTag({1, 0}) == 7);
+    CHECK(grid.blockedSides({3, 0}) == physics::kAllSides); // огонь в камине
+}
+
+TEST_CASE("Назначения нет в тайлмапах — клетка пуста и непроходима") {
+    data::MapDef map = makeMap();
+    map.layers[0].tilesets = {{"test", 2}};
+    map.layers[1].tilesets = {{"test", 2}};
+    const PassabilityGrid grid = build(map);
+    CHECK(grid.blockedSides({0, 0}) == physics::kAllSides);
 }
 
 TEST_CASE("Тела: персонажи не проходят друг через друга") {

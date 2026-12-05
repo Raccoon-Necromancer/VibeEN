@@ -61,14 +61,15 @@ private:
     std::uint64_t m_seen = 0;
 };
 
-// Карта 9×5 из пола дома демо (тайл 22 проходим); события — из теста.
+// Карта 9×5 из пола дома демо (ячейка 6, 2 тайлсета «field» проходима, код 134); события — из теста.
 std::string labMap(std::string_view events) {
     std::string tiles;
     for (int i = 0; i < 9 * 5; ++i) {
-        tiles += i == 0 ? "22" : ", 22";
+        tiles += i == 0 ? "134" : ", 134";
     }
-    return R"({ "format": "rccfrg.map", "version": 2, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5,
-  "tileset": "field", "layers": [ { "name": "ground", "tiles": [ )" +
+    return R"({ "format": "rccfrg.map", "version": 3, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5,
+  "tilemaps": ["field"], "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
+  "tiles": [ )" +
            tiles + R"( ] } ], "events": )" + std::string(events) + " }";
 }
 

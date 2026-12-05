@@ -37,7 +37,16 @@ TEST_CASE("демо: правка документа карты — разбор
         data::parseJsonDocument(bytesOf(readText(root / "data/maps/house.json")), error);
     INFO(error);
     REQUIRE(document);
-    (*document)["layers"][1]["tiles"][0] = 29;
+    // В клетку (0, 0) слоя decor — код его первой непустой клетки (назначение у слоя есть).
+    int code = data::kNoTile;
+    for (const data::JsonDocument& value : (*document)["layers"][1]["tiles"]) {
+        if (value.get<int>() != data::kNoTile) {
+            code = value.get<int>();
+            break;
+        }
+    }
+    REQUIRE(code != data::kNoTile);
+    (*document)["layers"][1]["tiles"][0] = code;
     (*document)["name"] = "Дом";
     const std::string written = data::writeJson(*document, data::JsonStyle::Map);
 
@@ -45,8 +54,8 @@ TEST_CASE("демо: правка документа карты — разбор
     INFO(map.error);
     REQUIRE(map);
     CHECK(map.value->name == "Дом");
-    CHECK(map.value->tileAt(1, 0, 0) == 29);
-    CHECK(data::validateMapTiles(*map.value, *game.value->tilesets.find(map.value->tileset)).empty());
+    CHECK(map.value->tileAt(1, 0, 0) == code);
+    CHECK(data::validateMapTiles(*map.value, game.value->tilemaps).empty());
 }
 
 TEST_CASE("демо (план M9): кадр листов персонажей — клетка карты, без опоры") {

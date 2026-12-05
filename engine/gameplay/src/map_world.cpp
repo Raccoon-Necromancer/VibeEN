@@ -11,8 +11,9 @@ bool operator<(const DrawKey& a, const DrawKey& b) noexcept {
     return std::tie(a.priority, a.groundY, a.stableId) < std::tie(b.priority, b.groundY, b.stableId);
 }
 
-MapWorld::MapWorld(data::MapDef map, const data::TilesetDef& tileset)
-    : m_map(std::move(map)), m_tileset(tileset), m_collision(physics::PassabilityGrid::build(m_map, m_tileset)) {}
+MapWorld::MapWorld(data::MapDef map, const data::TilemapDatabase& tilemaps, data::MapTileTable::Scope scope)
+    : m_map(std::move(map)), m_table(m_map, tilemaps, scope),
+      m_collision(physics::PassabilityGrid::build(m_map, m_table)) {}
 
 scene::Entity MapWorld::spawnCharacter(const CharacterSpawn& spawn) {
     const scene::Entity entity = m_registry.create();

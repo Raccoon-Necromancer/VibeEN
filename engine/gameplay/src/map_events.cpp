@@ -178,7 +178,8 @@ void MapScene::applyPage(std::size_t index, int page) {
         const auto found = m_sheets.find(current->graphic.sheet);
         sheet = found == m_sheets.end() ? nullptr : found->second;
     }
-    m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through, current->graphic.tile);
+    m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through,
+                                  m_world->tileTable().eventTile(current->graphic.tile));
     // Направление меняется, только если у новой страницы оно другое: житель, у которого
     // посреди разговора сменилась страница, продолжает смотреть на героя.
     if (previous == nullptr || previous->graphic.direction != current->graphic.direction) {

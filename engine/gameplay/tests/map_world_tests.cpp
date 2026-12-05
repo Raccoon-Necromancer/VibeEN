@@ -13,19 +13,24 @@ using gameplay::StepIntent;
 
 namespace {
 
-// Карта 6×4, тайл 48. 0 — трава, 1 — стена.
+// Карта 6×4, тайл 48. 0 — трава, 1 — стена (ячейки (0, 0) и (1, 0) тайлсета 1 тайлмапа "t").
 //   . . . . . .
 //   . . # . . .
 //   . . . . . .
 //   . . . . . .
-data::TilesetDef makeTileset() {
-    data::TilesetDef tileset;
-    tileset.id = "t";
-    tileset.tileSize = 48;
-    tileset.columns = 2;
-    tileset.rows = 1;
-    tileset.tiles[1].passage = data::Passage::Blocked;
-    return tileset;
+data::TilemapDatabase makeTilemaps() {
+    data::TilemapDef tilemap;
+    tilemap.id = "t";
+    tilemap.images.push_back({"assets/tilesets/t.png", 0, 0});
+    data::TilesetDef& tileset = tilemap.tilesets.emplace_back();
+    tileset.id = 1;
+    tileset.resize(2, 1);
+    *tileset.at(0, 0) = {true, {0, 0, 0}, {}};
+    *tileset.at(1, 0) = {true, {0, 1, 0}, {}};
+    tileset.at(1, 0)->props.passage = data::Passage::Blocked;
+    data::TilemapDatabase tilemaps;
+    tilemaps.tilemaps.push_back(std::move(tilemap));
+    return tilemaps;
 }
 
 data::MapDef makeMap() {
@@ -33,9 +38,12 @@ data::MapDef makeMap() {
     map.id = "m";
     map.width = 6;
     map.height = 4;
-    map.tileset = "t";
-    map.layers.push_back({"ground", std::vector<int>(24, 0)});
-    map.layers[0].tiles[1 * 6 + 2] = 1;
+    map.tilemaps = {"t"};
+    data::TileLayerDef& ground = map.layers.emplace_back();
+    ground.name = "ground";
+    ground.tilesets = {{"t", 1}};
+    ground.tiles.assign(24, data::tileCode(0, 0, 0));
+    ground.tiles[1 * 6 + 2] = data::tileCode(0, 1, 0);
     return map;
 }
 
@@ -51,7 +59,7 @@ CharacterSheet makeSheet() {
 
 struct Fixture {
     CharacterSheet sheet = makeSheet();
-    MapWorld world{makeMap(), makeTileset()};
+    MapWorld world{makeMap(), makeTilemaps()};
     scene::Entity hero = world.spawnCharacter({1, 2, Direction::Down, &sheet, data::EventPriority::Same, false, 0});
 
     // Один логический шаг, как в MapScene::update.

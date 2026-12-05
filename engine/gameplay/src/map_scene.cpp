@@ -35,22 +35,6 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     if (!map) {
         return Result::failure(map.error);
     }
-    const data::TilesetDef& tileset = *game.tilesets.find(map.value->tileset);
-
-    auto tilesetTexture = resources.texture(tileset.image);
-    if (!tilesetTexture) {
-        return Result::failure(tilesetTexture.error);
-    }
-    const int step = tileset.tileSize + tileset.spacing;
-    const int needWidth = tileset.margin * 2 + tileset.columns * step - tileset.spacing;
-    const int needHeight = tileset.margin * 2 + tileset.rows * step - tileset.spacing;
-    if (tilesetTexture.value->width < needWidth || tilesetTexture.value->height < needHeight) {
-        return Result::failure(game.paths.resolve(tileset.image) + ": для тайлсета \"" + tileset.id + "\" (" +
-                               std::to_string(tileset.columns) + "×" + std::to_string(tileset.rows) +
-                               " тайлов) изображение должно быть не меньше " + std::to_string(needWidth) + "×" +
-                               std::to_string(needHeight));
-    }
-
     if (!map.value->contains(start.x, start.y)) {
         return Result::failure("Стартовая клетка (" + std::to_string(start.x) + ", " + std::to_string(start.y) +
                                ") за пределами карты \"" + start.mapId + "\"");
@@ -72,7 +56,11 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         }
     }
 
-    auto world = std::make_unique<MapWorld>(std::move(*map.value), tileset);
+    auto world = std::make_unique<MapWorld>(std::move(*map.value), game.tilemaps);
+    auto atlas = resources.tileAtlas(world->map(), world->tileTable());
+    if (!atlas) {
+        return Result::failure(atlas.error);
+    }
 
     auto playerSheet = resources.characterSheet(game.project.playerSheet);
     if (!playerSheet) {
@@ -83,8 +71,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     }
 
     std::string mapName = game.text(world->map().name);
-    auto scene =
-        std::unique_ptr<MapScene>(new MapScene(context, std::move(world), *tilesetTexture.value, std::move(mapName)));
+    auto scene = std::unique_ptr<MapScene>(new MapScene(context, std::move(world), **atlas.value, std::move(mapName)));
     scene->m_sheets = std::move(sheets);
     // Якорь кадра — внутри кадра: спрайт выходит за клетку не дальше размера кадра.
     const auto widenMargin = [&scene](const CharacterSheet& sheet) {
@@ -155,8 +142,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     return Result::success(std::move(scene));
 }
 
-MapScene::MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName)
-    : m_context(context), m_world(std::move(world)), m_tilesetTexture(tileset), m_mapName(std::move(mapName)),
+MapScene::MapScene(MapContext& context, std::unique_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName)
+    : m_context(context), m_world(std::move(world)), m_atlas(atlas), m_mapName(std::move(mapName)),
       m_interpreter(context.state, m_messages, this, &context.game.database) {}
 
 void MapScene::start() {
@@ -390,8 +377,7 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
 }
 
 void MapScene::buildTileLayers(render::Renderer& renderer) {
-    m_tiles.build(renderer, m_tilesetTexture, m_world->map(), m_world->tileset(),
-                  static_cast<float>(m_world->tileSize()));
+    m_tiles.build(renderer, m_atlas, m_world->map(), m_world->tileTable(), static_cast<float>(m_world->tileSize()));
     RCCFRG_LOG_INFO("game", "Тайлы карты: чанков %d, анимированных клеток %zu", m_tiles.meshCount(),
                     m_tiles.animatedCount());
 }
@@ -407,12 +393,17 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
         const auto& motion = registry.get<scene::Motion>(entity);
         const auto& grid = registry.get<scene::GridPosition>(entity);
         if (graphic.sheet == nullptr) {
-            // Тайл тайлсета карты в клетке события (с анимацией тайла, как на карте).
-            const data::TilesetDef& tileset = m_world->tileset();
-            const int frameTile = anim::animatedTile(graphic.tile, tileset.props(graphic.tile), m_world->time());
+            // Тайл в клетке события (анитайл — с анимацией, как на карте).
+            const data::TableTile* tileDef = m_world->tileTable().tile(graphic.tile);
+            const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(tileDef->frameAt(m_world->time()));
+            const int page = m_atlas.pageOf(cell);
+            if (page < 0) {
+                continue;
+            }
             const float left = render::snapToPixels(motion.interpolatedX(alpha), scale);
             const float top = render::snapToPixels(motion.interpolatedY(alpha), scale);
-            renderer.drawSprite(m_tilesetTexture, toRect(anim::tileRect(tileset, frameTile)), {left, top, tile, tile});
+            renderer.drawSprite(m_atlas.pages[static_cast<std::size_t>(page)], m_atlas.cellRect(cell),
+                                {left, top, tile, tile});
             continue;
         }
         const data::CharacterSheetDef& sheet = graphic.sheet->def;

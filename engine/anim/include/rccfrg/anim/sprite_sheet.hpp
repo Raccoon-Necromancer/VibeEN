@@ -1,7 +1,7 @@
 #pragma once
 
 #include <rccfrg/data/character_sheet.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tilemap.hpp>
 
 #include <cstdint>
 
@@ -19,22 +19,14 @@ struct FrameRect {
 [[nodiscard]] FrameRect characterFrame(const data::CharacterSheetDef& sheet, data::Direction direction,
                                        int column) noexcept;
 
-// Тайл с учётом анимации: кадры — тайлы подряд, переключаются по общему таймеру time
-// (в логических шагах), поэтому вся вода на карте анимируется синхронно и без перестройки карты.
-[[nodiscard]] int animatedTile(int tile, const data::TileProps& props, std::uint64_t time) noexcept;
+// Кадр анимации по общему таймеру time (в логических шагах): 0 … frames - 1. Вся вода на карте
+// анимируется синхронно и без перестройки карты.
+[[nodiscard]] int animationFrame(int frames, int frameTime, std::uint64_t time) noexcept;
 
-// Положение тайла в изображении тайлсета.
-[[nodiscard]] FrameRect tileRect(const data::TilesetDef& tileset, int tile) noexcept;
+// Ячейка мастер-файла (сетка data::kTileSize с полем и промежутком) в пикселях изображения.
+[[nodiscard]] FrameRect masterCellRect(const data::MasterImage& image, int column, int row) noexcept;
 
-// Кадр набора автотайлов по общему таймеру (как у анимированных тайлов): 0 … frames - 1.
-[[nodiscard]] int autotileFrame(const data::AutotileDef& autotile, std::uint64_t time) noexcept;
-
-// Тайл блока набора: столбец 0–1 и строка 0–2 блока кадра frame (кадр — блок правее на 2·frame столбцов).
-[[nodiscard]] int autotileBlockTile(const data::TilesetDef& tileset, const data::AutotileDef& autotile, int frame,
-                                    int column, int row) noexcept;
-
-// Четвертинка набора в изображении тайлсета (кадр frame).
-[[nodiscard]] FrameRect autotileQuarterRect(const data::TilesetDef& tileset, const data::AutotileDef& autotile,
-                                            int frame, data::AutotileQuarter quarter) noexcept;
+// Четвертинка автотайла внутри ячейки cell (блок 2×3 ячеек — 4×6 четвертинок; ячейка — 2×2 из них).
+[[nodiscard]] FrameRect quarterInCell(const FrameRect& cell, data::AutotileQuarter quarter) noexcept;
 
 } // namespace rccfrg::anim

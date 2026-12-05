@@ -272,6 +272,118 @@ void checkCommonCalls(const data::CommandList& list, const GameData& game, const
     });
 }
 
+// Тайлмапы (M11a): список data/tilemaps/index.json и файл каждого. Проект старого формата (есть
+// data/database/tilesets.json) — одна ошибка: «откройте его в редакторе».
+void loadTilemaps(GameData& game, const ProjectFiles& files, Issues& issues, const GameData* previous) {
+    const std::string legacy = "data/database/tilesets.json";
+    if (files(legacy)) {
+        issues.file(legacy, data::legacyProjectMessage());
+        return;
+    }
+    data::TilemapIndex index;
+    const data::TilemapIndex* fallbackIndex = nullptr;
+    data::TilemapIndex previousIndex;
+    if (previous != nullptr) {
+        for (const data::TilemapDef& tilemap : previous->tilemaps.tilemaps) {
+            previousIndex.tilemaps.push_back(tilemap.id);
+        }
+        fallbackIndex = &previousIndex;
+    }
+    section(files, issues, "data/tilemaps/index.json", data::parseTilemapIndex, index, fallbackIndex, true);
+    for (const std::string& id : index.tilemaps) {
+        const std::string path = "data/tilemaps/" + id + ".json";
+        const data::TilemapDef* fallback = previous != nullptr ? previous->tilemaps.find(id) : nullptr;
+        data::TilemapDef tilemap;
+        if (!section(files, issues, path, data::parseTilemap, tilemap, fallback, true)) {
+            if (fallback != nullptr) {
+                game.tilemaps.tilemaps.push_back(*fallback);
+            }
+            continue;
+        }
+        if (tilemap.id != id) {
+            issues.field(path, "id",
+                         core::msg("check.tilemapId", "\"{0}\", а в списке тайлмапов — \"{1}\"", tilemap.id, id));
+            continue;
+        }
+        game.tilemaps.tilemaps.push_back(std::move(tilemap));
+    }
+}
+
+// Ширина и высота PNG по заголовку (IHDR); nullopt — не PNG.
+std::optional<std::pair<int, int>> pngSize(const std::vector<std::uint8_t>& bytes) {
+    constexpr std::uint8_t kSignature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    if (bytes.size() < 24 || !std::equal(std::begin(kSignature), std::end(kSignature), bytes.begin()) ||
+        std::string_view(reinterpret_cast<const char*>(&bytes[12]), 4) != "IHDR") {
+        return std::nullopt;
+    }
+    const auto be32 = [&bytes](std::size_t at) {
+        return static_cast<int>(
+            (static_cast<std::uint32_t>(bytes[at]) << 24U) | (static_cast<std::uint32_t>(bytes[at + 1]) << 16U) |
+            (static_cast<std::uint32_t>(bytes[at + 2]) << 8U) | static_cast<std::uint32_t>(bytes[at + 3]));
+    };
+    return std::pair{be32(16), be32(20)};
+}
+
+// Ячейки мастер-файлов тайлмапов — внутри изображений (сетка 48×48 с полем и промежутком).
+void checkTilemapImages(const GameData& game, const ProjectFiles& files, Issues& issues) {
+    for (const data::TilemapDef& tilemap : game.tilemaps.tilemaps) {
+        const std::string path = "data/tilemaps/" + tilemap.id + ".json";
+        std::vector<std::pair<int, int>> grids; // столбцов и строк сетки; -1 — изображение не прочитано
+        for (std::size_t i = 0; i < tilemap.images.size(); ++i) {
+            const data::MasterImage& image = tilemap.images[i];
+            const std::optional<std::vector<std::uint8_t>> bytes = files(image.path);
+            const std::optional<std::pair<int, int>> size = bytes ? pngSize(*bytes) : std::nullopt;
+            if (!size) {
+                grids.emplace_back(-1, -1); // нет файла — ошибку покажет проверка ссылок на ресурсы
+                continue;
+            }
+            grids.emplace_back(data::masterColumns(image, size->first), data::masterRows(image, size->second));
+            if (grids.back().first == 0 || grids.back().second == 0) {
+                issues.field(path, "images[" + std::to_string(i) + "]",
+                             core::msg("check.masterTooSmall", "{0}: в изображении {1}×{2} нет ни одной ячейки {3}×{3}",
+                                       image.path, size->first, size->second, data::kTileSize));
+            }
+        }
+        const auto outside = [&](const data::ImageCell& cell) {
+            const auto image = static_cast<std::size_t>(cell.image);
+            return image < grids.size() && grids[image].first >= 0 &&
+                   (cell.column >= grids[image].first || cell.row >= grids[image].second);
+        };
+        const auto report = [&](const std::string& field, const data::ImageCell& cell) {
+            const data::MasterImage& image = tilemap.images[static_cast<std::size_t>(cell.image)];
+            const std::pair<int, int>& grid = grids[static_cast<std::size_t>(cell.image)];
+            issues.field(path, field,
+                         core::msg("check.masterCell", "ячейки ({0}, {1}) нет в {2}: в нём {3}×{4} ячеек", cell.column,
+                                   cell.row, image.path, grid.first, grid.second));
+        };
+        for (std::size_t t = 0; t < tilemap.tilesets.size(); ++t) {
+            const data::TilesetDef& tileset = tilemap.tilesets[t];
+            for (const data::PaletteCell& cell : tileset.cells) {
+                if (cell.filled && outside(cell.src)) {
+                    report("tilesets[" + std::to_string(t) + "]", cell.src);
+                    break;
+                }
+            }
+        }
+        for (std::size_t a = 0; a < tilemap.autotiles.size(); ++a) {
+            const data::AutotileDef& autotile = tilemap.autotiles[a];
+            const data::ImageCell last =
+                autotile.blockCell(autotile.frames - 1, data::kAutotileBlockColumns - 1, data::kAutotileBlockRows - 1);
+            if (outside(last)) {
+                report("autotiles.items[" + std::to_string(a) + "]", last);
+            }
+        }
+        for (std::size_t a = 0; a < tilemap.anitiles.size(); ++a) {
+            for (const data::ImageCell& frame : tilemap.anitiles[a].frames) {
+                if (outside(frame)) {
+                    report("anitiles.items[" + std::to_string(a) + "].frames", frame);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 ProjectFiles diskFiles(const data::ProjectPaths& paths) {
@@ -294,8 +406,7 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
     section(files, issues, projectName, data::parseProject, game.project, member(previous, &GameData::project), true);
     section(files, issues, "data/strings/" + game.project.language + ".json", data::parseStrings, game.strings,
             member(previous, &GameData::strings), true);
-    section(files, issues, "data/database/tilesets.json", data::parseTilesets, game.tilesets,
-            member(previous, &GameData::tilesets), true);
+    loadTilemaps(game, files, issues, previous);
 
     // База данных — по разделам, в том же порядке, что loadDatabase: враги и группы — последними
     // (в них имена переключателей и ссылки на персонажей, предметы и состояния).
@@ -455,17 +566,9 @@ void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<Proj
             issues.field(path, "id", mapIdMismatch(map.value->id, entry.id));
             continue;
         }
-        const data::TilesetDef* tileset = game.tilesets.find(map.value->tileset);
-        if (tileset == nullptr) {
-            issues.field(path, "tileset", noTileset(map.value->tileset));
-            continue;
-        }
-        if (std::string error = data::validateMapTiles(*map.value, *tileset); !error.empty()) {
+        if (std::string error = data::validateMapTiles(*map.value, game.tilemaps); !error.empty()) {
             issues.file(path, error);
             continue;
-        }
-        if (map.value->width * tileset->tileSize > (1 << 16) || map.value->height * tileset->tileSize > (1 << 16)) {
-            issues.file(path, core::msg("check.mapTooBig", "карта слишком большая"));
         }
         for (const data::MapEventDef& event : map.value->events) {
             for (std::size_t p = 0; p < event.pages.size(); ++p) {
@@ -597,6 +700,10 @@ ProjectData checkProject(const std::string& projectFile, const ProjectFiles& pro
     };
     ProjectData result = loadProjectData(projectFile, files, previous);
     checkMaps(result.game, files, result.issues);
+    {
+        Issues issues(result.issues);
+        checkTilemapImages(result.game, files, issues);
+    }
     checkPlugins(result.game, projectFile, files, result.issues);
     checkAssetRefs(result.game, collectAssetRefs(result.game, files, fileName(projectFile)), result.issues);
     if (formulas) {

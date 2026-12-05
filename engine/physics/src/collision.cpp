@@ -1,7 +1,7 @@
 #include <rccfrg/physics/collision.hpp>
 
 #include <rccfrg/data/map.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -12,27 +12,27 @@ PassabilityGrid::PassabilityGrid(int width, int height)
     : m_width(std::max(width, 0)), m_height(std::max(height, 0)),
       m_cells(static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height)) {}
 
-PassabilityGrid PassabilityGrid::build(const data::MapDef& map, const data::TilesetDef& tileset) {
+PassabilityGrid PassabilityGrid::build(const data::MapDef& map, const data::MapTileTable& table) {
     PassabilityGrid grid(map.width, map.height);
     for (int y = 0; y < map.height; ++y) {
         for (int x = 0; x < map.width; ++x) {
-            grid.rebuildCell(map, tileset, {x, y});
+            grid.rebuildCell(map, table, {x, y});
         }
     }
     return grid;
 }
 
-void PassabilityGrid::rebuildCell(const data::MapDef& map, const data::TilesetDef& tileset, Cell cell) {
+void PassabilityGrid::rebuildCell(const data::MapDef& map, const data::MapTileTable& table, Cell cell) {
     if (!contains(cell)) {
         return;
     }
     CellInfo info{kAllSides, 0}; // пустота
     for (std::size_t layer = map.layers.size(); layer-- > 0;) {
-        const int tile = map.tileAt(layer, cell.x, cell.y);
-        if (tile == data::kNoTile) {
+        const data::TableTile* tile = table.tile(layer, map.tileAt(layer, cell.x, cell.y));
+        if (tile == nullptr) {
             continue;
         }
-        const data::TileProps& props = tileset.props(tile);
+        const data::TileProps& props = tile->props;
         if (props.passage == data::Passage::Above) {
             continue;
         }

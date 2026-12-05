@@ -13,10 +13,10 @@ using namespace rccfrg::gameplay;
 
 namespace {
 
-// Событие из JSON страниц: разбирается как часть карты версии 2.
+// Событие из JSON страниц: разбирается как часть карты версии 3.
 data::MapEventDef eventFrom(std::string_view pages) {
-    const std::string text = std::string(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 2,
-        "height": 1, "tileset": "t", "layers": [ { "name": "g", "tiles": [0, 0] } ],
+    const std::string text = std::string(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 2,
+        "height": 1, "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1, -1] } ],
         "events": [ { "id": 7, "x": 0, "y": 0, "pages": )") +
                              std::string(pages) + " } ] }";
     const auto map = data::parseMap({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, "test");

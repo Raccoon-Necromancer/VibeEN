@@ -183,7 +183,7 @@ private:
         std::unique_ptr<EventInterpreter> interpreter;
     };
 
-    MapScene(MapContext& context, std::unique_ptr<MapWorld> world, render::Texture tileset, std::string mapName);
+    MapScene(MapContext& context, std::unique_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName);
 
     // --- события (map_events.cpp) ---
     void refreshPages(bool force);
@@ -267,7 +267,7 @@ private:
 
     MapContext& m_context;
     std::unique_ptr<MapWorld> m_world;
-    render::Texture m_tilesetTexture;
+    const TileAtlas& m_atlas; // в кэше ресурсов (ResourceCache::tileAtlas)
 
     MapTileGraphics m_tiles;
     scene::Entity m_player = scene::kNoEntity;

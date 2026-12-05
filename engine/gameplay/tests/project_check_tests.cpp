@@ -300,7 +300,7 @@ TEST_CASE("ссылки на файлы (M6d): все поля демо с ме�
     CHECK(has("assets/system/window.png", "assets/system/window.meta.json", "image"));
     CHECK(has("assets/audio/music/house.ogg", "data/maps/house.json", "music"));
     CHECK(has("assets/system/icons.png", "data/database/system.json", "icons.image"));
-    CHECK(has("assets/tilesets/field.png", "data/database/tilesets.json", "tilesets[0].image"));
+    CHECK(has("assets/tilesets/field.png", "data/tilemaps/field.json", "images[0].path"));
     // Звук события анимации и графика страницы события карты — с путём до поля.
     CHECK(std::any_of(refs.begin(), refs.end(), [](const gameplay::AssetRef& ref) {
         return ref.file == "data/database/animations.json" && ref.field.find(".events[") != std::string::npos &&

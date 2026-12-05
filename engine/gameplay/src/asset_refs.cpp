@@ -351,9 +351,11 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
             }
         }
     }
-    const std::string tilesets = "data/database/tilesets.json";
-    for (std::size_t i = 0; i < game.tilesets.tilesets.size(); ++i) {
-        c.add(game.tilesets.tilesets[i].image, AssetKind::Image, tilesets, at("tilesets", i) + ".image");
+    for (const data::TilemapDef& tilemap : game.tilemaps.tilemaps) {
+        const std::string path = "data/tilemaps/" + tilemap.id + ".json";
+        for (std::size_t i = 0; i < tilemap.images.size(); ++i) {
+            c.add(tilemap.images[i].path, AssetKind::Image, path, at("images", i) + ".path");
+        }
     }
 
     // Карты и общие события.
