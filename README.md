@@ -104,7 +104,7 @@ rccfrg-build --project samples/demo --platform windows --platform linux --platfo
 - `tools/check_lang.py` — таблицы языка редактора (`editor/lang/*.json`): те же ключи и подстановки, что у русской, сообщения `core::msg` из кода, тексты игры английского шаблона (`--missing en` — чего нет в переводе); шаг CI.
 - `tools/compile_shaders.py` — встроенные шейдеры GLSL в SPIR-V (нужен `glslangValidator`; `--check` — шаг CI).
 - `tools/make_demo_assets.py` — графика демо-проекта (мастер-файлы тайлмапов, персонажи, враги, иконки, портреты, скин окна); карты, тайлмапы, события и базу данных демо правит редактор.
-- `tools/make_app_icons.py` — значки редактора и плеера из `appicons/` для окон, меню Linux и APK ([`appicons/README.md`](appicons/README.md)).
+- `tools/make_app_icons.py` — значки редактора, плеера и сборщика из `appicons/` для окон, меню Linux и APK ([`appicons/README.md`](appicons/README.md)).
 - `tools/make_stress_project.py` — большой проект из копии демо для замеров: карта 256×256 в трёх слоях, 2000 событий, по 1000 записей в разделах базы данных, событие из 2000 команд.
 - `tools/make_big_images_project.py` — копия демо с картинками 2048×2048: тайлмап с мастер-файлом 2048×2048 (тайлсет 42×42 тайла) и карта на нём, лист персонажа с кадром 512×512, иконки, листы анимаций, фон боя и враг (шаг CI «Картинки 2048×2048»).
 - `tools/measure.py` — замеры плеера, редактора и правки большого проекта (Release, Xvfb): таблица Markdown, `--json` — записать замер, `--compare` — таблица «до / после»: `python3 tools/measure.py --build build/linux-release --compare before.json`.

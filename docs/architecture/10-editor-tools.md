@@ -111,7 +111,7 @@
 - **Linux:** папка с плеером, `game.rccpak`, значками, ярлыком `.desktop` и `install.sh`. Позже — AppImage.
 - **Android:** шаблон APK из CI с готовым плеером (arm64-v8a, по флажку — и x86_64). Сборщик пишет ID пакета, название и версию в двоичный манифест (`axml.hpp`, `arsc.hpp`), кладёт значки и архив, выравнивает и подписывает `apksigner` из Android SDK Build-Tools (нужен JDK 17+). Позже — AAB для Google Play.
 - Шейдеры движка уже в SPIR-V (`tools/compile_shaders.py`, `.spv.inc` в репозитории) — сборке игры компилятор шейдеров не нужен. Позже — атласы и шифрование архива.
-- Пакеты редактора и плеера собирает CI: значки — из `appicons/` скриптом `tools/make_app_icons.py`, ярлыки и `install.sh` — из `packaging/linux/`.
+- Пакеты редактора и плеера собирает CI: значки — из `appicons/` скриптом `tools/make_app_icons.py` (у сборщика — значок `rccfrg-build.exe` и шапка окна «Собрать игру…»), ярлыки и `install.sh` — из `packaging/linux/`.
 
 ### 10.10 Языки редактора
 
