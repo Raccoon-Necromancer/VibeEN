@@ -10,6 +10,7 @@ rccfrg_add_module(core
         src/platform.cpp
         src/profiler.cpp
         src/random.cpp
+        src/resources.cpp
         src/version.cpp
         src/vfs.cpp
     LIBS
@@ -25,6 +26,7 @@ rccfrg_add_module(core
         tests/pak_tests.cpp
         tests/profiler_tests.cpp
         tests/random_tests.cpp
+        tests/resources_tests.cpp
         tests/version_tests.cpp
         tests/vfs_tests.cpp)
 

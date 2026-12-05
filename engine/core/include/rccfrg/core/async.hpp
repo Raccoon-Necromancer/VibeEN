@@ -302,6 +302,14 @@ private:
 // в лог не пишется: сообщение собирает тот, кто ждёт результата.
 [[nodiscard]] Future<Bytes> readFileAsync(std::string path, ReadPriority priority = ReadPriority::Now);
 
+// Файл и время его изменения (core::fileModifiedTime) — до чтения: изменение во время чтения не теряется (опрос
+// файлов реестра ресурсов, шаг M12c).
+struct StampedBytes {
+    Bytes bytes;
+    std::optional<std::int64_t> modified;
+};
+[[nodiscard]] Future<StampedBytes> readStampedFileAsync(std::string path, ReadPriority priority = ReadPriority::Now);
+
 // Выполнить fn() на фоновом потоке. Исключение из fn — ошибка обещания (текст — what()).
 template <typename F> [[nodiscard]] auto runInBackground(F&& fn) -> Future<std::invoke_result_t<F>> {
     using R = std::invoke_result_t<F>;

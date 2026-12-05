@@ -187,6 +187,18 @@ public:
     }
 
     void stop() {
+        stopThreads();
+        // Колбэки, которые не успели выполниться, — тоже: в них могут быть хэндлы ресурсов (реестр удаляется после
+        // stopAsync, а очередь главного потока — только при выходе из программы).
+        std::deque<std::function<void()>> dropped;
+        {
+            const std::lock_guard lock(m_mainMutex);
+            dropped.swap(m_main);
+        }
+    }
+
+private:
+    void stopThreads() {
         std::vector<std::thread> threads;
         {
             const std::lock_guard lock(m_mutex);
@@ -210,7 +222,6 @@ public:
         m_stopping = false;
     }
 
-private:
     void startLocked() {
         if (m_started) {
             return;
@@ -338,6 +349,27 @@ Future<Bytes> readFileAsync(std::string path, ReadPriority priority) {
         }
     });
     return Future<Bytes>(std::move(state));
+}
+
+Future<StampedBytes> readStampedFileAsync(std::string path, ReadPriority priority) {
+    auto state = std::make_shared<detail::State<StampedBytes>>();
+    std::weak_ptr<detail::State<StampedBytes>> weak = state;
+    detail::submitIo(priority, [weak, path = std::move(path)] {
+        std::shared_ptr<detail::State<StampedBytes>> target = weak.lock();
+        if (target == nullptr || target->cancelled()) {
+            return;
+        }
+        const std::optional<std::int64_t> modified = fileModifiedTime(path);
+        std::string error;
+        std::optional<Bytes> bytes = readFile(path, error);
+        runtime().countRead();
+        if (bytes) {
+            target->resolve(StampedBytes{std::move(*bytes), modified});
+        } else {
+            target->reject(path + ": " + error);
+        }
+    });
+    return Future<StampedBytes>(std::move(state));
 }
 
 AsyncStats asyncStats() {
