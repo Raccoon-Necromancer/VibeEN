@@ -93,6 +93,39 @@ TEST_CASE("Архив .rccpak: запись, чтение, сжатие") {
     archive.reset(); // на Windows открытый файл не удалить
 }
 
+TEST_CASE("Архив .rccpak: файлы, подготовленные заранее (параллельно), — тот же архив") {
+    const TempFolder folder("rccfrg_pak_prepared");
+    const std::filesystem::path& dir = folder.path();
+    std::filesystem::create_directories(dir);
+    std::string json = "{\"items\": [";
+    for (int i = 0; i < 100; ++i) {
+        json += "{\"id\": " + std::to_string(i) + "},";
+    }
+    json += "{}]}";
+    const std::vector<std::uint8_t> png = {0x89, 'P', 'N', 'G', 1, 2, 3, 4};
+    const auto build = [&](const std::string& name, bool prepared) {
+        const std::string path = (dir / name).string();
+        PakWriter writer;
+        REQUIRE(writer.open(path));
+        if (prepared) {
+            REQUIRE(writer.add(PakWriter::prepare("data/items.json", bytes(json))));
+            REQUIRE(writer.add(PakWriter::prepare("assets/a.png", png)));
+            CHECK_FALSE(writer.add(PakWriter::prepare("assets/a.png", png))); // повтор пути
+        } else {
+            REQUIRE(writer.add("data/items.json", bytes(json)));
+            REQUIRE(writer.add("assets/a.png", png));
+        }
+        REQUIRE(writer.finish());
+        return fileBytes(path);
+    };
+    const PakPreparedFile file = PakWriter::prepare("data/items.json", bytes(json));
+    CHECK(file.method == PakMethod::Zstd);
+    CHECK(file.packed.size() < file.bytes.size());
+    CHECK(file.crc == crc32(bytes(json)));
+    CHECK(PakWriter::prepare("assets/a.png", png).method == PakMethod::Store);
+    CHECK(build("prepared.rccpak", true) == build("direct.rccpak", false));
+}
+
 TEST_CASE("Архив .rccpak: повреждения и чужие файлы") {
     const TempFolder folder("rccfrg_pak_broken");
     const std::filesystem::path& dir = folder.path();

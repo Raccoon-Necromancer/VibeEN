@@ -151,7 +151,47 @@ bool PakWriter::open(const std::string& path) {
     return write(placeholder);
 }
 
-bool PakWriter::add(std::string_view path, std::span<const std::uint8_t> bytes, PakCompression mode) {
+namespace {
+
+// Сжать bytes (zstd), если это нужно и помогает: true — packed и есть данные файла в архиве.
+bool compress(std::string_view path, std::span<const std::uint8_t> bytes, PakCompression mode,
+              std::vector<std::uint8_t>& packed, std::string& error) {
+    const bool tryZstd = mode == PakCompression::Zstd || (mode == PakCompression::Auto && !alreadyCompressed(path));
+    if (!tryZstd || bytes.empty()) {
+        return false;
+    }
+    packed.resize(ZSTD_compressBound(bytes.size()));
+    const std::size_t result =
+        ZSTD_compress(packed.data(), packed.size(), bytes.data(), bytes.size(), kCompressionLevel);
+    if (ZSTD_isError(result) != 0) {
+        error = std::string("zstd: ") + ZSTD_getErrorName(result);
+        packed.clear();
+        return false;
+    }
+    packed.resize(result);
+    // Auto: сжатие должно дать хотя бы 10 %.
+    if (mode == PakCompression::Zstd || packed.size() * 10 <= bytes.size() * 9) {
+        return true;
+    }
+    packed.clear();
+    packed.shrink_to_fit();
+    return false;
+}
+
+} // namespace
+
+PakPreparedFile PakWriter::prepare(std::string path, std::vector<std::uint8_t> bytes, PakCompression mode) {
+    PakPreparedFile file;
+    file.crc = crc32(bytes);
+    if (compress(path, bytes, mode, file.packed, file.error)) {
+        file.method = PakMethod::Zstd;
+    }
+    file.path = std::move(path);
+    file.bytes = std::move(bytes);
+    return file;
+}
+
+bool PakWriter::accept(std::string_view path, std::uint64_t size) {
     if (m_stream == nullptr) {
         return fail("архив не открыт");
     }
@@ -161,32 +201,53 @@ bool PakWriter::add(std::string_view path, std::span<const std::uint8_t> bytes, 
     if (std::any_of(m_entries.begin(), m_entries.end(), [&](const PakEntry& e) { return e.path == path; })) {
         return fail("файл \"" + std::string(path) + "\" уже есть в архиве");
     }
-    if (bytes.size() > kMaxFileSize) {
+    if (size > kMaxFileSize) {
         return fail("файл \"" + std::string(path) + "\" больше 2 ГБ");
+    }
+    return true;
+}
+
+bool PakWriter::add(std::string_view path, std::span<const std::uint8_t> bytes, PakCompression mode) {
+    if (!accept(path, bytes.size())) {
+        return false;
     }
     PakEntry entry;
     entry.path = std::string(path);
     entry.offset = m_offset;
     entry.size = bytes.size();
     entry.crc = crc32(bytes);
-
     std::vector<std::uint8_t> packed;
-    const bool tryZstd = mode == PakCompression::Zstd || (mode == PakCompression::Auto && !alreadyCompressed(path));
-    if (tryZstd && !bytes.empty()) {
-        packed.resize(ZSTD_compressBound(bytes.size()));
-        const std::size_t result =
-            ZSTD_compress(packed.data(), packed.size(), bytes.data(), bytes.size(), kCompressionLevel);
-        if (ZSTD_isError(result) != 0) {
-            return fail(std::string("zstd: ") + ZSTD_getErrorName(result));
-        }
-        packed.resize(result);
-        // Auto: сжатие должно дать хотя бы 10 %.
-        if (mode == PakCompression::Zstd || packed.size() * 10 <= bytes.size() * 9) {
-            entry.method = PakMethod::Zstd;
-        }
+    std::string error;
+    if (compress(path, bytes, mode, packed, error)) {
+        entry.method = PakMethod::Zstd;
+    } else if (!error.empty()) {
+        return fail(error);
     }
     const std::span<const std::uint8_t> data =
         entry.method == PakMethod::Zstd ? std::span<const std::uint8_t>(packed) : bytes;
+    entry.packedSize = data.size();
+    if (!write(data)) {
+        return false;
+    }
+    m_entries.push_back(std::move(entry));
+    return true;
+}
+
+bool PakWriter::add(const PakPreparedFile& file) {
+    if (!file.error.empty()) {
+        return fail(file.error);
+    }
+    if (!accept(file.path, file.bytes.size())) {
+        return false;
+    }
+    PakEntry entry;
+    entry.path = file.path;
+    entry.offset = m_offset;
+    entry.size = file.bytes.size();
+    entry.crc = file.crc;
+    entry.method = file.method;
+    const std::span<const std::uint8_t> data =
+        file.method == PakMethod::Zstd ? std::span<const std::uint8_t>(file.packed) : file.bytes;
     entry.packedSize = data.size();
     if (!write(data)) {
         return false;

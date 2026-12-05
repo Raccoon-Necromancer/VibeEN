@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -16,7 +17,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace rccfrg::player {
@@ -111,30 +111,33 @@ private:
     const ui::ScreenEnv* m_env = nullptr;
     bool m_fatalError = false;
 
-    // Снимок для кодирования в фоновом потоке: копия состояния, заголовок — на момент снимка.
+    // Снимок для кодирования фоновой задачей: копия состояния, заголовок — на момент снимка.
     struct SnapshotJob {
         gameplay::SaveHeader header;
         gameplay::GameSnapshot snapshot;
         std::uint64_t generation = 0;
-        // Автосохранение после перехода на карту (её ID): поток кодирования и пишет его (шаг M12b — главный поток
+        // Автосохранение после перехода на карту (её ID): задача кодирования и пишет его (шаг M12b — главный поток
         // не ждёт ни кодирования, ни диска). Пусто — снимок только для ухода в фон.
         std::string autosaveMap;
     };
     [[nodiscard]] SnapshotJob takeSnapshot(const gameplay::MapScene& map) const;
-    // Отдать снимок потоку кодирования (запускается с первым снимком).
+    // Отдать снимок на кодирование: фоновая задача планировщика (M12d; до M12d — свой поток) кодирует снимки, пока
+    // они приходят.
     void queueSnapshot(SnapshotJob job);
-    void encoderLoop();
+    void encodePending();
+    // Закодировать снимок и записать автосохранение перехода (если оно в снимке); байты — пустые при ошибке.
+    std::vector<std::uint8_t> encodeSnapshot(const SnapshotJob& job);
 
     // Всё ниже — под m_backgroundMutex.
     std::mutex m_backgroundMutex;
     std::vector<std::uint8_t> m_backgroundSave; // готовое автосохранение для ухода в фон
     std::optional<SnapshotJob> m_pendingSnapshot; // ждёт кодирования (новый заменяет неначатый)
     bool m_encoding = false;
+    bool m_encoderRunning = false; // задача кодирования поставлена и ещё не закончила
     bool m_stopEncoder = false;
     std::uint64_t m_generation = 0; // растёт, когда снимок сброшен (титул): закодированный раньше не вернётся
-    std::condition_variable m_encoderWake; // новый снимок или остановка
     std::condition_variable m_encoderIdle; // снимок закодирован
-    std::thread m_encoder; // запускается с первым снимком, останавливается в деструкторе
+    core::TaskHandle m_encoderTask; // задача кодирования; выполнена — новый снимок ставит новую
 };
 
 } // namespace rccfrg::player

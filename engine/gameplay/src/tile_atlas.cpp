@@ -1,5 +1,6 @@
 #include <rccfrg/gameplay/tile_atlas.hpp>
 
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/message.hpp>
 
 #include <algorithm>
@@ -43,6 +44,17 @@ TileAtlasImage buildTileAtlas(const data::MapTileTable& table, std::span<const r
     }
     std::vector<bool> reported(table.images().size(), false);
     atlas.slots.reserve(cells.size());
+    // Ячейки проверяются по порядку (ошибки — в порядке ячеек), а копируются параллельно (M12d): каждая — в своё
+    // место страницы.
+    struct Copy {
+        const render::Image* source = nullptr;
+        int x = 0;
+        int y = 0;
+        int page = 0;
+        AtlasSlot slot;
+    };
+    std::vector<Copy> copies;
+    copies.reserve(cells.size());
     for (int index = 0; index < count; ++index) {
         const int pageIndex = index / perPage;
         const int onPage = index % perPage;
@@ -71,9 +83,16 @@ TileAtlasImage buildTileAtlas(const data::MapTileTable& table, std::span<const r
                 master.path, cell.column, cell.row, columnsInImage, rowsInImage, data::kTileSize));
             continue;
         }
-        copyCell(*source, data::masterCellX(master, cell.column), data::masterCellY(master, cell.row),
-                 atlas.pages[static_cast<std::size_t>(pageIndex)], slot.x, slot.y);
+        copies.push_back(
+            {source, data::masterCellX(master, cell.column), data::masterCellY(master, cell.row), pageIndex, slot});
     }
+    core::jobs().parallelFor(copies.size(), 256, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            const Copy& copy = copies[index];
+            copyCell(*copy.source, copy.x, copy.y, atlas.pages[static_cast<std::size_t>(copy.page)], copy.slot.x,
+                     copy.slot.y);
+        }
+    });
     return atlas;
 }
 

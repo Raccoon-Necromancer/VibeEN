@@ -10,6 +10,7 @@
 #include <rccfrg/build/pe_resources.hpp>
 #include <rccfrg/build/zip.hpp>
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
@@ -418,30 +419,51 @@ bool Builder::pack() {
         m_error = writer.error();
         return false;
     }
-    const auto add = [&](const std::string& inner, const std::string& source) {
-        const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(source);
-        if (!bytes) {
-            m_error = core::msg("build.readFailed", "не удалось прочитать {0}", source);
-            return false;
-        }
-        m_archiveRawSize += bytes->size();
-        if (!writer.add(inner, *bytes)) {
-            m_error = writer.error();
-            return false;
-        }
-        return true;
-    };
-    if (!add("game.rccfrg", m_options.projectFile)) {
-        return false;
-    }
+    // Файлы архива по порядку: путь внутри архива и откуда читать.
+    std::vector<std::pair<std::string, std::string>> inputs;
+    inputs.reserve(1 + m_files.files.size() + m_licenses.files.size());
+    inputs.emplace_back("game.rccfrg", m_options.projectFile);
     for (const std::string& file : m_files.files) {
-        if (!add(file, m_root + file)) {
-            return false;
-        }
+        inputs.emplace_back(file, m_root + file);
     }
     for (const auto& [target, source] : m_licenses.files) {
-        if (!add("licenses/" + target, source)) {
-            return false;
+        inputs.emplace_back("licenses/" + target, source);
+    }
+    // Пачками (до 64 файлов или 64 МБ): чтение по порядку, сжатие — задачами на всех ядрах (M12d), запись — по
+    // порядку. Архив тот же, что при сжатии по одному.
+    constexpr std::size_t kBatchFiles = 64;
+    constexpr std::uint64_t kBatchBytes = std::uint64_t{64} * 1024 * 1024;
+    std::vector<core::PakPreparedFile> batch;
+    for (std::size_t next = 0; next < inputs.size();) {
+        batch.clear();
+        std::uint64_t batchBytes = 0;
+        while (next < inputs.size() && batch.size() < kBatchFiles && batchBytes < kBatchBytes) {
+            const auto& [inner, source] = inputs[next++];
+            std::optional<std::vector<std::uint8_t>> bytes = core::readFile(source);
+            if (!bytes) {
+                m_error = core::msg("build.readFailed", "не удалось прочитать {0}", source);
+                return false;
+            }
+            m_archiveRawSize += bytes->size();
+            batchBytes += bytes->size();
+            core::PakPreparedFile file;
+            file.path = inner;
+            file.bytes = std::move(*bytes);
+            batch.push_back(std::move(file));
+        }
+        core::jobs().parallelFor(
+            batch.size(), 1,
+            [&batch](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) {
+                    batch[i] = core::PakWriter::prepare(std::move(batch[i].path), std::move(batch[i].bytes));
+                }
+            },
+            core::JobPriority::Background);
+        for (const core::PakPreparedFile& file : batch) {
+            if (!writer.add(file)) {
+                m_error = writer.error();
+                return false;
+            }
         }
     }
     if (!writer.finish()) {

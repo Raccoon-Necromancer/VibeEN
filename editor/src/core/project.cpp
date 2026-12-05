@@ -5,6 +5,7 @@
 #include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/core/profiler.hpp>
@@ -173,31 +174,65 @@ core::Future<std::unique_ptr<EditorProject>> EditorProject::openAsync(const std:
                     }
                     return core::readFile(full);
                 };
-                OpenedProject opened;
-                {
-                    const core::ScopedTiming timing("project-check");
-                    opened.data = gameplay::checkProject(checkFile, source, checkFormulas, nullptr);
-                }
-                // Документы: всё, кроме карт; из карт — дерево и стартовая (её окно карты покажет сразу).
-                std::string startMap;
-                const gameplay::GameData& game = opened.data.game;
-                if (const data::MapIndexEntry* entry = game.maps.find(game.project.startMap); entry != nullptr) {
-                    startMap = std::string(kMapsDir) + entry->file;
-                }
-                for (const auto& [path, bytes] : *files) {
-                    if (path.starts_with(kMapsDir) && path != kMapIndexPath && path != startMap) {
-                        continue;
-                    }
+                // Документ файла (JSON) и текст карты — окно карты разбирает его сразу (на главном потоке — 200 мс
+                // у карты 256×256 в отладочной сборке).
+                const auto parse = [](const std::string& path, const core::Bytes& bytes) {
+                    std::optional<OpenedDocument> result;
                     std::string error;
                     if (std::optional<JsonDocument> document = data::parseJsonDocument(bytes, error)) {
-                        // Текст карты — здесь же: окно карты разбирает его сразу (на главном потоке — 200 мс у карты
-                        // 256×256 в отладочной сборке).
                         std::shared_ptr<const std::string> text;
                         if (data::jsonStyleForPath(path) == data::JsonStyle::Map) {
                             text =
                                 std::make_shared<const std::string>(data::writeJson(*document, data::JsonStyle::Map));
                         }
-                        opened.documents.push_back({path, std::move(*document), std::move(text)});
+                        result = OpenedDocument{path, std::move(*document), std::move(text)};
+                    }
+                    return result;
+                };
+                // Документы: всё, кроме карт; из карт — дерево и стартовая (её окно карты покажет сразу). Всё, кроме
+                // стартовой карты (её знает только проверка), разбирается параллельно с проверкой (M12d): задачи
+                // по нескольку файлов на рабочих потоках.
+                std::vector<std::pair<const std::string*, const core::Bytes*>> listed;
+                for (const auto& [path, bytes] : *files) {
+                    if (!path.starts_with(kMapsDir) || path == kMapIndexPath) {
+                        listed.emplace_back(&path, &bytes);
+                    }
+                }
+                std::vector<std::optional<OpenedDocument>> parsed(listed.size());
+                const core::TaskHandle parsing = core::jobs().schedule([&] {
+                    core::jobs().parallelFor(listed.size(), 4, [&](std::size_t begin, std::size_t end) {
+                        for (std::size_t i = begin; i < end; ++i) {
+                            parsed[i] = parse(*listed[i].first, *listed[i].second);
+                        }
+                    });
+                });
+                // Задача читает listed и parsed: дождаться её и при исключении проверки.
+                struct WaitParsing {
+                    const core::TaskHandle& task;
+                    explicit WaitParsing(const core::TaskHandle& waited) : task(waited) {}
+                    WaitParsing(const WaitParsing&) = delete;
+                    WaitParsing& operator=(const WaitParsing&) = delete;
+                    ~WaitParsing() { core::jobs().wait(task); } // ждущий разбирает файлы сам
+                };
+                OpenedProject opened;
+                {
+                    const WaitParsing waitParsing{parsing};
+                    const core::ScopedTiming timing("project-check");
+                    opened.data = gameplay::checkProject(checkFile, source, checkFormulas, nullptr);
+                }
+                opened.documents.reserve(parsed.size() + 1);
+                for (std::optional<OpenedDocument>& document : parsed) {
+                    if (document) {
+                        opened.documents.push_back(std::move(*document));
+                    }
+                }
+                const gameplay::GameData& game = opened.data.game;
+                if (const data::MapIndexEntry* entry = game.maps.find(game.project.startMap); entry != nullptr) {
+                    const std::string startMap = std::string(kMapsDir) + entry->file;
+                    if (const auto it = files->find(startMap); it != files->end()) {
+                        if (std::optional<OpenedDocument> document = parse(it->first, it->second)) {
+                            opened.documents.push_back(std::move(*document));
+                        }
                     }
                 }
                 return opened;
@@ -242,8 +277,8 @@ void EditorProject::mount() const {
 }
 
 EditorProject::~EditorProject() {
-    if (m_pendingCheck.valid()) {
-        m_pendingCheck.wait();
+    if (m_pendingCheck) {
+        core::jobs().wait(m_pendingCheck->task); // задача читает m_game
     }
 }
 
@@ -264,9 +299,9 @@ data::DataIssue checkFormulas(const data::Database& database) {
 } // namespace
 
 void EditorProject::refresh() {
-    if (m_pendingCheck.valid()) {
-        m_pendingCheck.wait(); // её снимок старше: итог не нужен
-        m_pendingCheck = {};
+    if (m_pendingCheck) {
+        core::jobs().wait(m_pendingCheck->task); // её снимок старше: итог не нужен
+        m_pendingCheck.reset();
     }
     const core::ScopedTiming timing("project-check");
     CheckResult result{gameplay::checkProject(m_checkFile, files(), checkFormulas, &m_game), m_editCount,
@@ -275,28 +310,36 @@ void EditorProject::refresh() {
 }
 
 bool EditorProject::startCheck() {
-    if (m_pendingCheck.valid()) {
+    if (m_pendingCheck) {
         return false;
     }
-    // Поток читает m_game (прошлые данные), пока главный только читает его же: меняется он в applyCheck, после
-    // потока.
+    // Задача читает m_game (прошлые данные), пока главный поток только читает его же: меняется он в applyCheck,
+    // после задачи.
     std::shared_ptr<SnapshotTexts> texts;
     gameplay::ProjectFiles files = snapshotFiles(true, &texts);
-    m_pendingCheck = std::async(std::launch::async, [projectFile = m_checkFile, files = std::move(files),
-                                                     texts = std::move(texts), previous = &m_game, edit = m_editCount,
-                                                     database = databaseRevision()] {
-        const core::FileThreadScope fileThread; // проверка ищет файлы ресурсов (fileExists) — это поток не SDL
-        const core::ScopedTiming timing("project-check");
-        return CheckResult{gameplay::checkProject(projectFile, files, checkFormulas, previous), edit, database, texts};
-    });
+    auto result = std::make_shared<std::optional<CheckResult>>();
+    core::TaskHandle task = core::jobs().schedule(
+        [result, projectFile = m_checkFile, files = std::move(files), texts = std::move(texts), previous = &m_game,
+         edit = m_editCount, database = databaseRevision()] {
+            const core::ScopedTiming timing("project-check");
+            *result =
+                CheckResult{gameplay::checkProject(projectFile, files, checkFormulas, previous), edit, database, texts};
+        },
+        {}, core::JobPriority::Background);
+    m_pendingCheck = PendingCheck{std::move(task), std::move(result)};
     return true;
 }
 
 bool EditorProject::finishCheck() {
-    if (!m_pendingCheck.valid() || m_pendingCheck.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    if (!m_pendingCheck || !m_pendingCheck->task.done()) {
         return false;
     }
-    applyCheck(m_pendingCheck.get());
+    std::shared_ptr<std::optional<CheckResult>> result = std::move(m_pendingCheck->result);
+    m_pendingCheck.reset();
+    if (!*result) {
+        return false; // задачу отбросила остановка планировщика (выход)
+    }
+    applyCheck(std::move(**result));
     return true;
 }
 
@@ -690,7 +733,7 @@ bool EditorProject::save(std::string& error) {
     RCCFRG_LOG_INFO("editor", "Сохранено: файлов записано %d, удалено %d", written, removed);
     // Запись документов не меняет: проверка — только если их правили после последней (или она ещё идёт). Раньше
     // проверка шла всегда, и большой проект замирал при каждом сохранении (M7b).
-    if (m_checkedEdit != m_editCount || m_pendingCheck.valid()) {
+    if (m_checkedEdit != m_editCount || m_pendingCheck) {
         refresh();
     }
     return true;

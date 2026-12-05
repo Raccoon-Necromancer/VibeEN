@@ -338,33 +338,35 @@ void PlayerFlow::queueSnapshot(SnapshotJob job) {
         job.autosaveMap = std::move(m_pendingSnapshot->autosaveMap);
     }
     m_pendingSnapshot = std::move(job);
-    if (!m_encoder.joinable()) {
-        m_encoder = std::thread([this] { encoderLoop(); });
+    // Задача кодирования берёт снимки, пока они есть: идёт — новый снимок она возьмёт сама (признак меняется под
+    // блокировкой: задача, которая уже решила закончить, его снимает).
+    if (!m_encoderRunning) {
+        m_encoderRunning = true;
+        m_encoderTask = core::jobs().schedule([this] { encodePending(); }, {}, core::JobPriority::Background);
     }
-    m_encoderWake.notify_one();
 }
 
-void PlayerFlow::encoderLoop() {
-    const core::FileThreadScope fileThread; // поток пишет автосохранение перехода
+std::vector<std::uint8_t> PlayerFlow::encodeSnapshot(const SnapshotJob& job) {
+    std::vector<std::uint8_t> bytes = [&] {
+        const core::ScopedTiming timing("save-snapshot-encode");
+        return gameplay::encodeSave(job.header, job.snapshot);
+    }();
+    // Пока m_encoding, запись при уходе в фон ждёт: файл автосохранения пишет кто-то один.
+    if (!job.autosaveMap.empty() && !bytes.empty() && m_saves.write(gameplay::SaveStore::kAutosave, bytes)) {
+        RCCFRG_LOG_INFO("save", "Автосохранение: переход на карту \"%s\"", job.autosaveMap.c_str());
+    }
+    return bytes;
+}
+
+void PlayerFlow::encodePending() {
     std::unique_lock lock(m_backgroundMutex);
-    for (;;) {
-        m_encoderWake.wait(lock, [this] { return m_stopEncoder || m_pendingSnapshot.has_value(); });
-        // Остановка: неначатое автосохранение перехода всё же пишется — иначе выход сразу после перехода его терял бы.
-        if (!m_pendingSnapshot || (m_stopEncoder && m_pendingSnapshot->autosaveMap.empty())) {
-            return;
-        }
+    // Остановка: неначатое автосохранение перехода всё же пишется — иначе выход сразу после перехода его терял бы.
+    while (m_pendingSnapshot && (!m_stopEncoder || !m_pendingSnapshot->autosaveMap.empty())) {
         SnapshotJob job = std::move(*m_pendingSnapshot);
         m_pendingSnapshot.reset();
         m_encoding = true;
         lock.unlock();
-        std::vector<std::uint8_t> bytes = [&] {
-            const core::ScopedTiming timing("save-snapshot-encode");
-            return gameplay::encodeSave(job.header, job.snapshot);
-        }();
-        // Пока m_encoding, запись при уходе в фон ждёт: файл автосохранения пишет один поток.
-        if (!job.autosaveMap.empty() && !bytes.empty() && m_saves.write(gameplay::SaveStore::kAutosave, bytes)) {
-            RCCFRG_LOG_INFO("save", "Автосохранение: переход на карту \"%s\"", job.autosaveMap.c_str());
-        }
+        std::vector<std::uint8_t> bytes = encodeSnapshot(job);
         lock.lock();
         m_encoding = false;
         if (!bytes.empty() && job.generation == m_generation) {
@@ -372,22 +374,39 @@ void PlayerFlow::encoderLoop() {
         }
         m_encoderIdle.notify_all();
     }
+    m_encoderRunning = false;
+    m_encoderIdle.notify_all();
 }
 
 PlayerFlow::~PlayerFlow() {
+    core::TaskHandle task;
     {
         const std::lock_guard lock(m_backgroundMutex);
         m_stopEncoder = true;
+        task = m_encoderTask;
     }
-    m_encoderWake.notify_one();
-    if (m_encoder.joinable()) {
-        m_encoder.join();
+    core::jobs().wait(task); // ждущий помогает; после остановки планировщика (stopAsync) не ждёт
+    // Задачу отбросила остановка планировщика — неначатое автосохранение перехода пишется здесь.
+    std::optional<SnapshotJob> left;
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        left = std::move(m_pendingSnapshot);
+        m_pendingSnapshot.reset();
+    }
+    if (left && !left->autosaveMap.empty()) {
+        (void)encodeSnapshot(*left);
     }
 }
 
 void PlayerFlow::writeBackgroundSave() {
+    core::TaskHandle task;
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        task = m_encoderTask;
+    }
+    // Последний снимок ещё кодируется или ждёт рабочего потока — дождаться (ждущий выполняет задачи сам).
+    core::jobs().wait(task);
     std::unique_lock lock(m_backgroundMutex);
-    // Последний снимок ещё кодируется — дождаться его (поток кодирования главного не ждёт).
     m_encoderIdle.wait(lock, [this] { return m_stopEncoder || (!m_encoding && !m_pendingSnapshot); });
     if (m_backgroundSave.empty()) {
         return;

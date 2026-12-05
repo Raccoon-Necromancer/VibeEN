@@ -5,6 +5,7 @@
 // Сохраняются только изменённые файлы, в стабильном виде (data/json_writer.hpp).
 
 #include <rccfrg/core/async.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/map.hpp>
@@ -13,7 +14,6 @@
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <cstdint>
-#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -98,7 +98,7 @@ public:
     // Фоновая проверка закончилась — её данные игры и ошибки становятся текущими (true). Вызывать в начале
     // кадра: game() и issues() меняются.
     bool finishCheck();
-    [[nodiscard]] bool checking() const noexcept { return m_pendingCheck.valid(); }
+    [[nodiscard]] bool checking() const noexcept { return m_pendingCheck.has_value(); }
     // Сколько раз проект проверялся: данные игры (game()) сменились — карты разбираются заново.
     [[nodiscard]] std::uint64_t checkCount() const noexcept { return m_checkCount; }
     // Номер правки, по которому сделана последняя проверка (сравнивать с editCount()).
@@ -299,9 +299,13 @@ private:
     std::map<std::string, Failure, std::less<>> m_failures;
     std::uint64_t m_nextRevision = 1;
     std::vector<std::pair<std::string, JsonDocument>> m_spareCopies; // keepSpareCopies
-    // Фоновая проверка (startCheck): читает m_game (прошлые данные — для разделов с ошибкой), поэтому m_game
-    // меняется только после неё. Последнее поле: удаляется первым — дожидается потока.
-    std::future<CheckResult> m_pendingCheck;
+    // Фоновая проверка (startCheck) — задача планировщика с приоритетом «фон» (M12d; до M12d — std::async): читает
+    // m_game (прошлые данные — для разделов с ошибкой), поэтому m_game меняется только после неё.
+    struct PendingCheck {
+        core::TaskHandle task;
+        std::shared_ptr<std::optional<CheckResult>> result; // заполняет задача
+    };
+    std::optional<PendingCheck> m_pendingCheck;
 };
 
 // Записать ли ошибку разбора карты в консоль (окно карты): да, если до разбора показывалась другая карта

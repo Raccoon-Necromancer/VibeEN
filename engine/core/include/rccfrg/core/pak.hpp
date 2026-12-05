@@ -45,9 +45,24 @@ struct PakEntry {
 // их Auto кладёт как есть, не пробуя).
 enum class PakCompression : std::uint8_t { Auto, Store, Zstd };
 
+// Файл, подготовленный к записи в архив: CRC и сжатие посчитаны без архива — подготовку файлов можно делать
+// задачами параллельно (сборка игры, M12d), а записывать по порядку.
+struct PakPreparedFile {
+    std::string path;
+    std::vector<std::uint8_t> bytes; // исходные (лежат в архиве, если сжатие не помогло)
+    std::vector<std::uint8_t> packed; // сжатые — у method == Zstd
+    PakMethod method = PakMethod::Store;
+    std::uint32_t crc = 0;
+    std::string error; // сжатие не удалось
+};
+
 // Запись архива: open → add … → finish. Ошибка — false и текст в error().
 class PakWriter {
 public:
+    // CRC и сжатие файла — без архива и без общего состояния (из любого потока).
+    [[nodiscard]] static PakPreparedFile prepare(std::string path, std::vector<std::uint8_t> bytes,
+                                                 PakCompression mode = PakCompression::Auto);
+
     PakWriter() = default;
     ~PakWriter();
     PakWriter(const PakWriter&) = delete;
@@ -56,6 +71,8 @@ public:
     bool open(const std::string& path);
     // path — путь внутри архива ("data/maps/meadow.json"); повтор пути — ошибка.
     bool add(std::string_view path, std::span<const std::uint8_t> bytes, PakCompression mode = PakCompression::Auto);
+    // Записать подготовленный файл (prepare).
+    bool add(const PakPreparedFile& file);
     bool finish();
 
     [[nodiscard]] const std::string& error() const noexcept { return m_error; }
@@ -64,6 +81,8 @@ public:
     [[nodiscard]] std::uint64_t size() const noexcept { return m_offset; }
 
 private:
+    // Проверить путь и размер нового файла.
+    bool accept(std::string_view path, std::uint64_t size);
     bool write(std::span<const std::uint8_t> bytes);
     bool fail(std::string message);
 
