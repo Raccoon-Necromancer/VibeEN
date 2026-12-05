@@ -258,6 +258,9 @@ EditorApp::~EditorApp() {
     m_miniMap = {};
     m_map = {};
     destroyRetiredTextures();
+    if (m_build.icon.valid()) {
+        m_renderer.destroyTexture(m_build.icon);
+    }
     m_resources.reset();
     m_imguiRenderer.reset();
     ImGui_ImplSDL3_Shutdown();

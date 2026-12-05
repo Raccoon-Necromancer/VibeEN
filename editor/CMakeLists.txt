@@ -83,6 +83,13 @@ set_target_properties(rccfrg_build_cli PROPERTIES
     OUTPUT_NAME rccfrg-build
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/player)
 target_link_libraries(rccfrg_build_cli PRIVATE rccfrg::build rccfrg::editor_core)
+# Значок сборщика: res/build.rc — значок rccfrg-build.exe на Windows (appicons/BuilderIconWindows.ico); его PNG
+# (res/build_icon.png.inc) показывает окно «Собрать игру…» редактора. Делает их tools/make_app_icons.py.
+if(WIN32)
+    set(RCCFRG_BUILD_ICON "${PROJECT_SOURCE_DIR}/appicons/BuilderIconWindows.ico")
+    configure_file(res/build.rc.in ${CMAKE_CURRENT_BINARY_DIR}/build.rc @ONLY)
+    target_sources(rccfrg_build_cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/build.rc)
+endif()
 target_compile_features(rccfrg_build_cli PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_build_cli)
 

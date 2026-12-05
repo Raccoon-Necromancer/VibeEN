@@ -3,6 +3,7 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
+#include "imgui_backend.hpp"
 
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/build/pipeline.hpp>
@@ -16,11 +17,18 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 
 namespace rccfrg::editor {
 
 namespace {
+
+// Значок сборщика rccfrg-build: PNG 128 из appicons/BuilderIconLinux.png (tools/make_app_icons.py). На Windows тот
+// же значок (BuilderIconWindows.ico) — у rccfrg-build.exe; у консольной программы Linux значка нет, поэтому он — здесь.
+constexpr std::uint8_t kBuilderIconPng[] = {
+#include "build_icon.png.inc"
+};
 
 const ImVec4 kErrorColor(1.0f, 0.51f, 0.45f, 1.0f);
 const ImVec4 kWarningColor(1.0f, 0.82f, 0.4f, 1.0f);
@@ -126,6 +134,26 @@ void EditorApp::startBuild() {
     m_buildRunner.start(args, env);
 }
 
+void EditorApp::drawBuilderHeader() {
+    // Текстура значка — при первом показе окна; удаляет её ~EditorApp.
+    if (!m_build.iconLoaded) {
+        m_build.iconLoaded = true;
+        if (const std::optional<render::Image> image = render::decodePng(kBuilderIconPng)) {
+            m_build.icon = m_renderer.createTexture(*image, render::TextureFilter::Linear);
+        }
+    }
+    const float side = ImGui::GetFontSize() * 3.5f;
+    if (m_build.icon.valid()) {
+        ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(m_build.icon))),
+                     ImVec2(side, side));
+        ImGui::SameLine();
+    }
+    ImGui::BeginGroup();
+    ImGui::TextUnformatted(tr("build.builder"));
+    hintText(tr("build.builderHint"));
+    ImGui::EndGroup();
+}
+
 void EditorApp::drawBuildWindow() {
     if (!m_build.show || !m_project) {
         m_build.badVersion.clear();
@@ -142,6 +170,7 @@ void EditorApp::drawBuildWindow() {
         ImGui::End();
         return;
     }
+    drawBuilderHeader();
     const gameplay::GameData& game = m_project->game();
     const data::ProjectDef& project = game.project;
     const std::string label = tr("history.buildSettings");

@@ -7,13 +7,17 @@
     appicons/PlayerIconWindows.ico  — значок rccfrg-player.exe
     appicons/EditorIconLinux.png    — из него: значок окна редактора и значки Linux 16…512
     appicons/PlayerIconLinux.png    — из него: значок окна плеера, значки Linux и значок APK
+    appicons/BuilderIconWindows.ico — значок rccfrg-build.exe (сборщик игры, консольная программа)
+    appicons/BuilderIconLinux.png   — из него: значок сборщика в окне «Собрать игру…» редактора и значки Linux
 
 Скрипт пишет (всё лежит в репозитории, сборке Pillow не нужен):
 
     editor/res/editor_icon.png.inc, player/res/player_icon.png.inc
         PNG 256×256 байтами через запятую — значок окна (core::Window::setIcon; на Windows значок
         окна SDL берёт из ресурса программы);
-    packaging/linux/icons/hicolor/<N>x<N>/apps/rccfrg-editor.png, rccfrg-player.png
+    editor/res/build_icon.png.inc
+        PNG 128×128 — значок сборщика в окне «Собрать игру…» редактора (на всех ОС);
+    packaging/linux/icons/hicolor/<N>x<N>/apps/rccfrg-editor.png, rccfrg-player.png, rccfrg-build.png
         значки для меню приложений Linux (N = 16, 24, 32, 48, 64, 128, 256, 512);
     android/app/src/main/res/mipmap-*/ic_launcher*.png, mipmap-anydpi-v26/ic_launcher*.xml,
     values/ic_launcher_background.xml
@@ -36,6 +40,7 @@ SOURCES = ROOT / "appicons"
 
 LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512]
 WINDOW_ICON_SIZE = 256
+BUILDER_ICON_SIZE = 128  # значок в окне «Собрать игру…»: около 3,5 строки шрифта, с запасом на экраны 2×
 BYTES_PER_LINE = 16
 
 # Плотности Android: обычный значок 48 dp, слой адаптивного — 108 dp.
@@ -180,16 +185,17 @@ def android_icons(image: Image.Image) -> None:
 
 def main() -> int:
     apps = [
-        ("editor", "EditorIconLinux.png", ROOT / "editor" / "res" / "editor_icon.png.inc"),
-        ("player", "PlayerIconLinux.png", ROOT / "player" / "res" / "player_icon.png.inc"),
+        ("editor", "EditorIconLinux.png", ROOT / "editor" / "res" / "editor_icon.png.inc", WINDOW_ICON_SIZE),
+        ("player", "PlayerIconLinux.png", ROOT / "player" / "res" / "player_icon.png.inc", WINDOW_ICON_SIZE),
+        ("build", "BuilderIconLinux.png", ROOT / "editor" / "res" / "build_icon.png.inc", BUILDER_ICON_SIZE),
     ]
-    for app, source, inc in apps:
+    for app, source, inc, inc_size in apps:
         image = load(source)
-        write_inc(resized(image, WINDOW_ICON_SIZE), inc, source)
+        write_inc(resized(image, inc_size), inc, source)
         for size in LINUX_SIZES:
             write_png(resized(image, size),
                       ROOT / "packaging" / "linux" / "icons" / "hicolor" / f"{size}x{size}" / "apps" / f"rccfrg-{app}.png")
-        print(f"{app}: {source} {image.width}x{image.height} → окно {WINDOW_ICON_SIZE}, Linux {LINUX_SIZES}")
+        print(f"{app}: {source} {image.width}x{image.height} → {inc.name} {inc_size}, Linux {LINUX_SIZES}")
         if app == "player":
             android_icons(image)
     return 0

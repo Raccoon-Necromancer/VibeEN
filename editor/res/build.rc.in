@@ -1,0 +1,3 @@
+// Ресурсы rccfrg-build.exe (Windows): значок сборщика игры — в Проводнике и в заголовке окна консоли.
+// Путь подставляет CMake (configure_file).
+1 ICON "@RCCFRG_BUILD_ICON@"

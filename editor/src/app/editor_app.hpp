@@ -362,6 +362,7 @@ private:
     // --- сборка игры (build_window.cpp, план M6d)
     void openBuildWindow();
     void drawBuildWindow();
+    void drawBuilderHeader(); // значок сборщика и строка о нём — шапка окна «Собрать игру…»
     void startBuild();
     void drawCreateKeyModal();
     [[nodiscard]] EditorSettings::BuildPrefs& buildPrefs();
@@ -730,6 +731,8 @@ private:
         std::string badAppId;
         bool scroll = false;
         CreateKeyDialog createKey;
+        render::Texture icon; // значок сборщика в шапке окна (создаётся при первом показе)
+        bool iconLoaded = false;
     } m_build;
     std::string m_settingsDir;
     std::string m_iniPath;

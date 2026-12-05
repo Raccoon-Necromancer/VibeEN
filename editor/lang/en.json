@@ -123,6 +123,8 @@
     "build.auto": "detect automatically",
     "build.badAppId": "ID “{0}” rejected, kept {1}. A package ID is dot-separated parts (at least two); each part starts with a Latin letter, followed by letters, digits and “_”.",
     "build.badVersion": "Version “{0}” rejected, kept {1}. A version is one to three numbers from 0 to 65535 separated by dots, e.g. 1.0.0.",
+    "build.builder": "Game builder rccfrg-build",
+    "build.builderHint": "A separate program next to the editor: builds the game for the chosen platforms. Progress and the report are at the bottom of the window.",
     "build.consoleStart": "Building game: {0}",
     "build.create": "Create",
     "build.createKey": "Create key…",

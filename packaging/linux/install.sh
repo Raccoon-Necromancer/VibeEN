@@ -1,7 +1,8 @@
 #!/bin/sh
 # Добавить редактор и плеер Raccoon RPG Forge в меню приложений текущего пользователя (решение 2
 # плана M6): значки — в ~/.local/share/icons/hicolor, ярлыки — в ~/.local/share/applications. Ярлыки
-# ведут на программы в этой папке: если папку перенести, запустите скрипт снова.
+# ведут на программы в этой папке: если папку перенести, запустите скрипт снова. Сборщик rccfrg-build —
+# консольная программа без ярлыка; его значок (rccfrg-build) ставится в ту же тему значков — для своих ярлыков.
 #
 #     ./install.sh               установить
 #     ./install.sh --uninstall   убрать из меню
@@ -29,6 +30,7 @@ if [ "${1:-}" = "--uninstall" ]; then
         rm -f "$APPS/dev.raccoonforge.$app.desktop"
         rm -f "$ICONS"/*/apps/rccfrg-$app.png
     done
+    rm -f "$ICONS"/*/apps/rccfrg-build.png
     refresh
     echo "Raccoon RPG Forge убран из меню приложений."
     exit 0
@@ -49,6 +51,12 @@ for app in editor player; do
     done
     sed "s|@DIR@|$ESCAPED|g" "$DIR/rccfrg-$app.desktop" > "$APPS/dev.raccoonforge.$app.desktop"
     chmod 644 "$APPS/dev.raccoonforge.$app.desktop"
+done
+for icon in "$DIR"/icons/hicolor/*/apps/rccfrg-build.png; do
+    [ -f "$icon" ] || continue
+    size=$(basename "$(dirname "$(dirname "$icon")")")
+    mkdir -p "$ICONS/$size/apps"
+    cp "$icon" "$ICONS/$size/apps/rccfrg-build.png"
 done
 refresh
 echo "Редактор и плеер добавлены в меню приложений (ярлыки — в $APPS)."
