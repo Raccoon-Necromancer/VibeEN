@@ -9,14 +9,16 @@
 
 Скрипт пишет в samples/demo/ только изображения и скин окна с метаданными. Карты и события на них
 (с M5a), общие события (с M5b) и база данных (с M5c, решение 10 плана M5c) правятся редактором
-(rccfrg-editor) — скрипт их не трогает. Файлы проекта, тайлсетов, строк и метаданные листов правятся
-руками или редактором; номера тайлов в картах должны совпадать с раскладкой тайлсета ниже (TILES) и
-со свойствами в data/database/tilesets.json, номера иконок в базе данных — с листом иконок (ICON_*).
+(rccfrg-editor) — скрипт их не трогает. Файлы проекта, тайлмапов (data/tilemaps/, с M11a — окно
+«Тайлмаппер»), строк и метаданные листов правятся руками или редактором; ячейки мастер-файлов в
+тайлмапах должны совпадать с раскладкой изображений ниже, номера иконок в базе данных — с листом
+иконок (ICON_*).
 
-Тайлсет field.png: 8 столбцов × 7 строк по 48 px, поле 1 px по краю (margin) и 2 px между
+Мастер-файл field.png: 8 столбцов × 7 строк по 48 px, поле 1 px по краю (margin) и 2 px между
 тайлами (spacing), поля заполнены копией крайних пикселей. Строки 4–6 — наборы автотайлов (M5e,
 раскладка «четвертинки»: блок 2×3 тайла — значок, внутренние углы, рамка 2×2): дорожка от тайла 32,
-вода от тайла 34 — три кадра анимации блоками правее (34, 36, 38).
+вода от тайла 34 — три кадра анимации блоками правее (34, 36, 38). Мастер-файлы interior.png и
+flowers.png (M11a) — сетка 48 без зазоров, кадры анитайлов подряд (раздел «мастер-файлы M11a»).
 """
 
 import json
@@ -435,6 +437,160 @@ def signpost():
         d.line([11, y, 36 - (y % 8), y], fill=(96, 62, 36, 255), width=2)
     d.line([8, 9, 39, 9], fill=(206, 154, 98, 255))
     return tile
+
+
+# --------------------------------------------------------------------------- мастер-файлы M11a
+#
+# Сетка 48 × 48 без поля и промежутков. Кадры анитайлов (анимированных тайлов) — ячейки подряд; какие
+# ячейки берёт анитайл и с какой скоростью, задаётся в окне «Тайлмаппер» редактора (data/tilemaps/*.json).
+
+ANIM_FRAMES = 4   # кадров огня, свечи и цветов: полный цикл, кадры идут по кругу 0, 1, 2, 3
+# interior.png — 4 × 3: строка 0 — огонь в камине, строка 1 — свеча на столе, строка 2 — картина,
+# часы, полка с горшками и холодный камин.
+INTERIOR_COLUMNS = 4
+INTERIOR_ROWS = 3
+# flowers.png — 4 × 2: строка 0 — ромашки, строка 1 — колокольчики; кадры — наклон на ветру.
+FLOWERS_COLUMNS = 4
+FLOWERS_ROWS = 2
+
+
+def fireplace(frame):
+    """Камин в стене (кладка во всю клетку), огонь кадра frame; frame None — холодный камин."""
+    tile = Image.new("RGBA", (TILE, TILE), (124, 70, 54, 255))
+    d = ImageDraw.Draw(tile)
+    for row, y in enumerate(range(0, TILE, 6)):  # кирпичи
+        shift = 0 if row % 2 else 6
+        d.line([0, y, TILE - 1, y], fill=(96, 52, 40, 255))
+        for x in range(shift, TILE, 12):
+            d.line([x, y, x, y + 5], fill=(96, 52, 40, 255))
+    d.rectangle([0, 4, TILE - 1, 9], fill=(88, 58, 40, 255))  # полка
+    d.line([0, 4, TILE - 1, 4], fill=(132, 92, 60, 255))
+    d.rounded_rectangle([9, 18, 38, TILE + 6], 9, fill=(36, 26, 26, 255))  # топка
+    d.rectangle([9, 42, 38, TILE - 1], fill=(58, 46, 42, 255))
+    d.line([12, 41, 35, 37], fill=(92, 56, 34, 255), width=4)  # поленья
+    d.line([12, 37, 35, 41], fill=(110, 68, 40, 255), width=4)
+    if frame is None:
+        return tile
+    # Языки пламени: высота и наклон каждого — своя фаза полного цикла (кадр 4 = кадр 0).
+    phase = frame / ANIM_FRAMES * 2 * math.pi
+    glow = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    ImageDraw.Draw(glow).ellipse([8, 22, 39, 50], fill=(255, 140, 40, 70 + int(20 * math.sin(phase))))
+    tile.alpha_composite(glow)
+    for i, (x, height, colour) in enumerate([(15, 14, (226, 92, 34)), (24, 19, (240, 120, 40)),
+                                             (32, 13, (226, 92, 34)), (20, 11, (252, 196, 72)),
+                                             (28, 10, (252, 196, 72)), (24, 6, (255, 244, 190))]):
+        top = 39 - height - 3 * math.sin(phase + i * 1.7)
+        lean = 2.5 * math.sin(phase + i * 2.3)
+        half = 3 + height // 6
+        d.polygon([(x - half, 40), (x + half, 40), (x + lean, top)], fill=colour + (255,))
+    return tile
+
+
+def table_candle(frame):
+    """Свеча в подсвечнике (прозрачный фон): стоит на столе слоя ниже — рядом с чашкой тайла стола."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    phase = frame / ANIM_FRAMES * 2 * math.pi
+    glow = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    radius = 9 + math.sin(phase)
+    ImageDraw.Draw(glow).ellipse([36 - radius, 6 - radius, 36 + radius, 6 + radius],
+                                 fill=(255, 220, 120, 60))
+    tile.alpha_composite(glow)
+    d.ellipse([31, 19, 41, 23], fill=(176, 140, 60, 255))  # блюдце подсвечника
+    d.rectangle([34, 8, 38, 20], fill=(246, 240, 220, 255))  # свеча
+    d.line([34, 8, 34, 20], fill=(255, 255, 248, 255))
+    lean = round(1.2 * math.sin(phase))
+    height = 6 + round(1.5 * math.sin(phase * 2 + 0.6))
+    d.polygon([(34, 7), (38, 7), (36 + lean, 7 - height)], fill=(250, 168, 52, 255))
+    d.polygon([(35, 7), (37, 7), (36 + lean, 9 - height)], fill=(255, 240, 170, 255))
+    return tile
+
+
+def wall_picture():
+    """Картина на стене (прозрачный фон поверх тайла стены)."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.rectangle([8, 4, 39, 26], fill=(128, 86, 44, 255))
+    d.rectangle([11, 7, 36, 23], fill=(150, 196, 230, 255))  # небо
+    d.polygon([(11, 23), (19, 13), (26, 23)], fill=(92, 140, 96, 255))  # холмы
+    d.polygon([(20, 23), (29, 11), (36, 23)], fill=(74, 120, 82, 255))
+    d.ellipse([29, 9, 33, 13], fill=(252, 226, 120, 255))  # солнце
+    return tile
+
+
+def wall_clock():
+    """Часы с маятником на стене (прозрачный фон)."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.rounded_rectangle([15, 2, 32, 28], 3, fill=(110, 70, 40, 255))
+    d.ellipse([17, 4, 30, 17], fill=(244, 236, 214, 255))
+    d.line([23, 10, 23, 6], fill=(40, 34, 30, 255))
+    d.line([23, 10, 27, 11], fill=(40, 34, 30, 255))
+    d.line([23, 18, 23, 25], fill=(214, 178, 70, 255))
+    d.ellipse([21, 23, 25, 27], fill=(214, 178, 70, 255))
+    return tile
+
+
+def pot_shelf():
+    """Полка с горшками на стене (прозрачный фон)."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.rectangle([4, 20, 43, 23], fill=(110, 70, 40, 255))
+    d.polygon([(8, 20), (12, 26), (14, 23)], fill=(92, 58, 34, 255))
+    d.polygon([(39, 20), (35, 26), (33, 23)], fill=(92, 58, 34, 255))
+    for x, colour in ((8, (176, 96, 60)), (20, (90, 120, 170)), (32, (190, 150, 80))):
+        d.rounded_rectangle([x, 9, x + 8, 19], 3, fill=colour + (255,))
+        d.rectangle([x + 1, 8, x + 7, 10], fill=tuple(min(255, c + 30) for c in colour) + (255,))
+    return tile
+
+
+def make_interior():
+    tiles = [fireplace(frame) for frame in range(ANIM_FRAMES)]
+    tiles += [table_candle(frame) for frame in range(ANIM_FRAMES)]
+    tiles += [wall_picture(), wall_clock(), pot_shelf(), fireplace(None)]
+    image = Image.new("RGBA", (INTERIOR_COLUMNS * TILE, INTERIOR_ROWS * TILE), TRANSPARENT)
+    for index, tile in enumerate(tiles):
+        image.paste(tile, ((index % INTERIOR_COLUMNS) * TILE, (index // INTERIOR_COLUMNS) * TILE))
+    return image
+
+
+def swaying_flowers(frame, colours, centre, shape):
+    """Куст цветов (прозрачный фон) на ветру: стебли гнутся от основания, верх уходит на lean пикселей."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    rng = random.Random(41 if shape == "daisy" else 57)  # одно зерно на все кадры — меняется только наклон
+    wind = math.sin(frame / ANIM_FRAMES * 2 * math.pi)
+    for i in range(7):
+        base_x = 6 + i * 6 + rng.randrange(-1, 2)
+        base_y = 44 - rng.randrange(0, 6)
+        height = rng.randrange(16, 26)
+        lean = wind * (2.5 + height / 10) + rng.uniform(-0.5, 0.5)
+        top_x = base_x + lean
+        top_y = base_y - height
+        mid_x = base_x + lean * 0.35
+        d.line([base_x, base_y, mid_x, (base_y + top_y) / 2, top_x, top_y], fill=(54, 120, 50, 255))
+        d.line([mid_x, (base_y + top_y) / 2 + 3, mid_x - 3, (base_y + top_y) / 2], fill=(70, 140, 60, 255))
+        colour = colours[i % len(colours)]
+        if shape == "daisy":
+            for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2)):
+                d.ellipse([top_x + dx - 1.5, top_y + dy - 1.5, top_x + dx + 1.5, top_y + dy + 1.5], fill=colour)
+            d.point([round(top_x), round(top_y)], fill=centre)
+        else:  # колокольчик: чашечка вниз от изгиба стебля
+            d.polygon([(top_x - 3, top_y + 4), (top_x + 3, top_y + 4), (top_x, top_y - 1)], fill=colour)
+            d.point([round(top_x), round(top_y + 4)], fill=centre)
+    return tile
+
+
+def make_flowers():
+    rows = [
+        ([(250, 250, 240, 255), (250, 214, 80, 255), (240, 128, 160, 255)], (240, 180, 40, 255), "daisy"),
+        ([(120, 120, 232, 255), (150, 140, 246, 255), (104, 150, 236, 255)], (240, 240, 255, 255), "bell"),
+    ]
+    image = Image.new("RGBA", (FLOWERS_COLUMNS * TILE, FLOWERS_ROWS * TILE), TRANSPARENT)
+    for row, (colours, centre, shape) in enumerate(rows):
+        for frame in range(ANIM_FRAMES):
+            image.paste(swaying_flowers(frame, colours, centre, shape), (frame * TILE, row * TILE))
+    return image
 
 
 # --------------------------------------------------------------------------- автотайлы (M5e)
@@ -1795,6 +1951,10 @@ def main():
     tileset.parent.mkdir(parents=True, exist_ok=True)
     make_tileset().save(tileset, optimize=True)
     outputs.append(tileset)
+    for name, make in (("interior", make_interior), ("flowers", make_flowers)):
+        path = tileset.parent / f"{name}.png"
+        make().save(path, optimize=True)
+        outputs.append(path)
 
     characters = SAMPLE / "assets" / "characters"
     characters.mkdir(parents=True, exist_ok=True)

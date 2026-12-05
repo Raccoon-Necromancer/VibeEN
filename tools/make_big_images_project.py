@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Проект с картинками 2048×2048 (шаг M9a): копия демо samples/demo, в которой
 
-- тайлсет «big» — 2048×2048, тайл 48: 42×42 = 1764 тайла. Первые 56 — тайлы «field» под теми же
-  номерами (с их свойствами), блоки автотайлов «Вода» и «Дорожка» — в строках 10–12, остальные —
-  цветные с номером. Карта «big» 24×16 на нём (дочерняя у «meadow»): трава, пруд, дорожка, тайлы
-  с края картинки, событие-тайл 1763 (последний);
+- тайлмап «big» (M11a) с мастер-файлом 2048×2048, тайл 48: 42×42 = 1764 ячейки — и тайлсет 42×42 на
+  нём. Первые 56 ячеек — тайлы «field» по порядку номеров прежнего тайлсета (номер i — ячейка
+  i % 42, i // 42; с их свойствами), блоки автотайлов «Вода» и «Дорожка» — в строках 10–12, анитайл
+  «Вода без берега» — с кадрами в ячейках 5–7, остальные ячейки — цветные с номером. Карта «big» 24×16
+  на нём (дочерняя у «meadow»): трава, пруд, дорожка, тайлы с края картинки, событие с последним
+  тайлом (ячейка 41, 41);
 - лист персонажа «big» — 2048×2048, кадр 512×512 (слайм ×10); событие с ним стоит на карте «big»;
 - лист иконок — 2048×2048, иконка 64: 32×32 = 1024 иконки (иконки демо — под теми же номерами);
 - листы анимаций — 2048×2048, клетка 192×192: 10×10 (клетки демо — под теми же номерами), так что любой
@@ -36,6 +38,8 @@ FIELD_COLUMNS = 8
 FIELD_ROWS = 7
 AUTOTILE_ROW = 10  # строки 4–6 «field» (блоки наборов) — в строках 10–12 «big»
 LAST_TILE = BIG_COLUMNS * BIG_COLUMNS - 1
+AUTOTILE = 65536  # код клетки карты версии 3: автотайл слота 0 слоя (data/map.hpp)
+ANITILE = 65552
 
 FRAME = 512  # кадр листа «big»
 SLIME_FRAME = 48
@@ -60,75 +64,109 @@ def numbered(size, index, columns, alpha=255):
     return cell
 
 
-def make_tileset(out: Path):
-    tilesets_path = out / "data/database/tilesets.json"
-    tilesets = read_json(tilesets_path)
-    field = tilesets["tilesets"][0]
-    assert field["id"] == "field" and field["columns"] == FIELD_COLUMNS and field["rows"] == FIELD_ROWS
-    source = Image.open(out / field["image"]).convert("RGBA")
-    step = field["tileSize"] + field["spacing"]
+def big_cell(index):
+    """Ячейка (столбец, строка) мастер-файла и тайлсета «big» прежнего номера тайла index."""
+    return index % BIG_COLUMNS, index // BIG_COLUMNS
+
+
+def tile_code(index):
+    """Код клетки слоя (тайлсет слота 0 — «big») прежнего номера тайла index."""
+    column, row = big_cell(index)
+    return row * 64 + column
+
+
+def make_tilemap(out: Path):
+    field = read_json(out / "data/tilemaps/field.json")
+    master = field["images"][0]
+    palette = field["tilesets"][0]
+    assert master["path"] == "assets/tilesets/field.png"
+    assert palette["columns"] == FIELD_COLUMNS and palette["rows"] == FIELD_ROWS
+    source = Image.open(out / master["path"]).convert("RGBA")
+    step = TILE + master.get("spacing", 0)
+    margin = master.get("margin", 0)
 
     def field_tile(column, row):
-        x = field["margin"] + column * step
-        y = field["margin"] + row * step
+        x = margin + column * step
+        y = margin + row * step
         return source.crop((x, y, x + TILE, y + TILE))
+
+    def moved(column, row):
+        """Ячейка «big» ячейки «field»: строки 0–3 — по номеру тайла, блоки автотайлов (4–6) — в строки 10–12."""
+        if row >= 4:
+            return column, AUTOTILE_ROW + row - 4
+        return big_cell(row * FIELD_COLUMNS + column)
 
     image = Image.new("RGBA", (SIDE, SIDE), (0, 0, 0, 0))
     taken = set()
-    # Тайлы «field» — под теми же номерами (номер i — клетка i % 42, i // 42 «big»).
-    for index in range(FIELD_COLUMNS * FIELD_ROWS):
-        position = (index % BIG_COLUMNS, index // BIG_COLUMNS)
-        image.paste(field_tile(index % FIELD_COLUMNS, index // FIELD_COLUMNS), (position[0] * TILE, position[1] * TILE))
-        taken.add(position)
-    # Блоки наборов (строки 4–6 «field») — целиком в строки 10–12: блок — 2×3 тайла на кадр.
-    for row in range(4, FIELD_ROWS):
+    for row in range(FIELD_ROWS):
         for column in range(FIELD_COLUMNS):
-            position = (column, AUTOTILE_ROW + row - 4)
+            position = moved(column, row)
             image.paste(field_tile(column, row), (position[0] * TILE, position[1] * TILE))
             taken.add(position)
     for index in range(BIG_COLUMNS * BIG_COLUMNS):
-        position = (index % BIG_COLUMNS, index // BIG_COLUMNS)
+        position = big_cell(index)
         if position not in taken:
             image.paste(numbered(TILE, index, BIG_COLUMNS), (position[0] * TILE, position[1] * TILE))
     image.save(out / "assets/tilesets/big.png")
 
+    # Тайлсет 42×42: все ячейки мастер-файла на своих местах, свойства — от тайлов «field».
+    props = {}
+    for cell in palette["cells"]:
+        props[moved(*cell["at"])] = {key: value for key, value in cell.items() if key not in ("at", "src")}
+    props[big_cell(LAST_TILE)] = {"passage": "blocked"}
+    cells = []
+    for row in range(BIG_COLUMNS):
+        for column in range(BIG_COLUMNS):
+            cells.append({"at": [column, row], "src": [0, column, row], **props.get((column, row), {})})
+
+    def moved_src(src):
+        assert src[0] == 0, "кадры из field.png"
+        return [0, *moved(src[1], src[2])]
+
     autotiles = []
-    for autotile in field["autotiles"]:
+    for autotile in field["autotiles"]["items"]:
         copy = dict(autotile)
-        column = autotile["tile"] % FIELD_COLUMNS
-        row = autotile["tile"] // FIELD_COLUMNS
-        assert row >= 4, "блоки наборов «field» — в строках 4–6"
-        copy["tile"] = (AUTOTILE_ROW + row - 4) * BIG_COLUMNS + column
+        assert autotile["src"][2] >= 4, "блоки автотайлов «field» — в строках 4–6"
+        copy["src"] = moved_src(autotile["src"])
         autotiles.append(copy)
-    tiles = {key: value for key, value in field["tiles"].items() if int(key) < FIELD_COLUMNS * FIELD_ROWS}
-    tiles[str(LAST_TILE)] = {"passage": "blocked"}
-    tilesets["tilesets"].append({
+    anitiles = []
+    for anitile in field["anitiles"]["items"]:
+        if all(frame[0] == 0 for frame in anitile["frames"]):  # кадры только из field.png
+            anitiles.append(dict(anitile, frames=[moved_src(frame) for frame in anitile["frames"]]))
+    write_json(out / "data/tilemaps/big.json", {
+        "format": "rccfrg.tilemap",
+        "version": 1,
         "id": "big",
-        "name": "Тайлсет 2048×2048",
-        "image": "assets/tilesets/big.png",
-        "tileSize": TILE,
-        "columns": BIG_COLUMNS,
-        "rows": BIG_COLUMNS,
-        "autotiles": autotiles,
-        "tiles": tiles,
+        "name": "Тайлмап 2048×2048",
+        "images": [{"path": "assets/tilesets/big.png"}],
+        "tilesets": [{"id": 1, "name": "Тайлсет 2048×2048", "columns": BIG_COLUMNS, "rows": BIG_COLUMNS,
+                      "cells": cells}],
+        "autotiles": dict(field["autotiles"], items=autotiles),
+        "anitiles": dict(field["anitiles"], items=anitiles),
     })
-    write_json(tilesets_path, tilesets)
+    index = read_json(out / "data/tilemaps/index.json")
+    index["tilemaps"].append("big")
+    write_json(out / "data/tilemaps/index.json", index)
+    return field
 
 
-def make_map(out: Path):
+def make_map(out: Path, field):
     width, height = 24, 16
-    ground = [(x * 7 + y * 3) % 3 for y in range(height) for x in range(width)]  # трава 0–2
+    ground = [tile_code((x * 7 + y * 3) % 3) for y in range(height) for x in range(width)]  # трава 0–2
     decor = [-1] * (width * height)
+    # Автотайлы слоя земли — как у тайлмапа «field»: слот 0 — «Вода», слот 1 — «Дорожка».
+    names = {autotile["name"]: autotile["id"] for autotile in field["autotiles"]["items"]}
     for y in range(3, 7):
         for x in range(3, 9):
-            ground[y * width + x] = -2  # набор 1 «Вода»
+            ground[y * width + x] = AUTOTILE + 0
     for x in range(width):
-        ground[10 * width + x] = -3  # набор 2 «Дорожка»
+        ground[10 * width + x] = AUTOTILE + 1
     # Тайлы с краёв картинки 2048×2048: последний столбец первой строки, первый столбец последней,
-    # середина, последний тайл.
+    # середина, последний тайл; анитайл «Вода без берега» — рядом.
     for x, tile in ((19, BIG_COLUMNS - 1), (20, LAST_TILE - BIG_COLUMNS + 1), (21, BIG_COLUMNS * 21 + 21),
                     (22, LAST_TILE)):
-        decor[4 * width + x] = tile
+        decor[4 * width + x] = tile_code(tile)
+    decor[5 * width + 19] = ANITILE
     events = [
         {
             "id": 1,
@@ -145,19 +183,27 @@ def make_map(out: Path):
             "name": "Тайл 1763",
             "x": 14,
             "y": 12,
-            "pages": [{"graphic": {"tile": LAST_TILE}, "directionFix": True}],
+            "pages": [{"graphic": {"tile": {"tilemap": "big", "tileset": 1, "at": list(big_cell(LAST_TILE))}},
+                       "directionFix": True}],
         },
     ]
     write_json(out / "data/maps/big.json", {
         "format": "rccfrg.map",
-        "version": 2,
+        "version": 3,
         "id": "big",
         "name": "Картинки 2048×2048",
         "width": width,
         "height": height,
-        "tileset": "big",
+        "tilemaps": ["big"],
         "music": "assets/audio/music/meadow.ogg",
-        "layers": [{"name": "ground", "tiles": ground}, {"name": "decor", "tiles": decor}],
+        "layers": [
+            {"name": "ground", "tilesets": [{"tilemap": "big", "tileset": 1}],
+             "autotiles": [{"tilemap": "big", "autotile": names["Вода"]},
+                           {"tilemap": "big", "autotile": names["Дорожка"]}],
+             "tiles": ground},
+            {"name": "decor", "tilesets": [{"tilemap": "big", "tileset": 1}],
+             "anitiles": [{"tilemap": "big", "anitile": 1}], "tiles": decor},
+        ],
         "events": events,
     })
     index = read_json(out / "data/maps/index.json")
@@ -213,8 +259,8 @@ def main():
         shutil.rmtree(out)
     shutil.copytree(DEMO, out)
 
-    make_tileset(out)
-    make_map(out)
+    field = make_tilemap(out)
+    make_map(out, field)
     make_character(out)
 
     database = out / "data/database"
@@ -244,7 +290,7 @@ def main():
     project["id"] = "big-images-demo"
     write_json(out / "game.rccfrg", project)
 
-    print(f"{out}: тайлсет «big» {BIG_COLUMNS}×{BIG_COLUMNS} тайлов и карта «big», лист «big» (кадр {FRAME}), "
+    print(f"{out}: тайлмап «big» (тайлсет {BIG_COLUMNS}×{BIG_COLUMNS}) и карта «big», лист «big» (кадр {FRAME}), "
           f"иконок {icon_count} (из них демо — {icons}), листов анимаций {len(sheets)}, фон боя и враг 1 — "
           f"2048 точек")
 

@@ -238,6 +238,52 @@ jobs:
             echo "::error::Ошибки в окнах «Свойства карты» или «Общие события»"
             exit 1
           fi
+      - name: Редактор — окно «Тайлмаппер» (M11a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Окно «Тайлмаппер» строки окон: тайлмап «house» демо — мастер-файлы interior.png и field.png (с полем
+          # и промежутком), тайлсет «Интерьер», анитайлы «Камин» и «Свеча». Второй снимок — тайлмап «field».
+          for id in house field; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo \
+              --settings-dir editor-settings-tilemapper --size 1600x900 --frames 60 --tilemapper $id \
+              --screenshot editor-tilemapper-$id-${{ matrix.preset }}.png 2>&1 | tee -a editor-tilemapper.log
+          done
+          test "$(grep -c "Снимок кадра сохранён" editor-tilemapper.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-tilemapper.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-tilemapper.log; then
+            echo "::error::Ошибки в окне «Тайлмаппер»"
+            exit 1
+          fi
+      - name: Перевод старого проекта — тайлсеты базы данных в тайлмапы (M11a)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Демо в формате до M11a: тайлсеты в data/database/tilesets.json, карты версии 2 (копия — в данных
+          # тестов редактора). --migrate переводит их в тайлмапы и карты версии 3; переведённый проект — без ошибок,
+          # второй --migrate ничего не меняет, плеер запускает переведённое демо.
+          rm -rf demo-legacy saves-legacy && cp -r samples/demo demo-legacy
+          rm -rf demo-legacy/data/tilemaps demo-legacy/data/maps/house.json demo-legacy/data/maps/meadow.json
+          cp -r editor/tests/data/legacy-tilesets/. demo-legacy/data/
+          mv demo-legacy/data/tilesets.json demo-legacy/data/database/tilesets.json
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --check 2>&1 | tee legacy.log || true
+          grep -q "проект старого формата (тайлсеты до M11)" legacy.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --migrate 2>&1 | tee -a legacy.log
+          test -f demo-legacy/data/tilemaps/field.json
+          test ! -e demo-legacy/data/database/tilesets.json
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --check 2>&1 | tee legacy-check.log
+          grep -q "Проверка проекта: ошибок 0" legacy-check.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --migrate 2>&1 | tee -a legacy.log
+          grep -q "Перевод не нужен" legacy.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project demo-legacy --validation --no-audio --size 1920x1080 \
+            --save-dir saves-legacy --start-map meadow --start-pos 26,13 --steps 60 \
+            --screenshot legacy-${{ matrix.preset }}.png 2>&1 | tee legacy-player.log
+          grep -q "Снимок кадра сохранён" legacy-player.log
+          if grep -q "\[vulkan\]" legacy-player.log || grep -E "^(WARNING|ERROR): \[(player|game|map|render)\]" legacy-player.log; then
+            echo "::error::Ошибки в переведённом проекте"
+            exit 1
+          fi
       - name: Редактор по-английски — смена языка без перезапуска, снимки (M7c, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -939,13 +985,13 @@ jobs:
               exit 1
             fi
           done
-      - name: Картинки 2048×2048 — тайлсет, лист персонажа, иконки, анимации, фон боя и враг (M9a, Xvfb + слой проверки)
+      - name: Картинки 2048×2048 — мастер-файл, лист персонажа, иконки, анимации, фон боя и враг (M9a, M11a, Xvfb + слой проверки)
         shell: bash
         run: |
           set -o pipefail
           # Копия демо с картинками 2048×2048 (tools/make_big_images_project.py) проходит проверку. Плеер: карта «big»
-          # на тайлсете 42×42 тайла (наборы, тайлы с краёв картинки) с персонажем в кадре 512×512; тестовый бой
-          # с автобоем — фон боя и враг 2048, анимации с листов 2048. Редактор: палитра, форма тайлсета с наборами,
+          # на тайлмапе с тайлсетом 42×42 тайла (автотайлы, тайлы с краёв картинки) с персонажем в кадре 512×512;
+          # тестовый бой с автобоем — фон боя и враг 2048, анимации с листов 2048. Редактор: палитра, Тайлмаппер,
           # форма листа (крупный кадр), сетка листа анимации, иконки — без ошибок и предупреждений.
           python3 tools/make_big_images_project.py big-images
           build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project big-images --check 2>&1 | tee big-check.log
@@ -967,7 +1013,7 @@ jobs:
             fi
           done
           test "$(grep -c "Снимок кадра сохранён" big-player.log)" -eq 2
-          for target in "map:--map big" "tileset:--database tilesets:big" "sheet:--asset assets/characters/big.meta.json" \
+          for target in "map:--map big" "tilemapper:--tilemapper big" "sheet:--asset assets/characters/big.meta.json" \
                         "animation:--database animations:1" "icons:--database items:1"; do
             name=${target%%:*}
             xvfb-run -a -s "-screen 0 1920x1080x24" \
@@ -1003,7 +1049,7 @@ jobs:
           width = data["width"]
           for y in range(19, 22):
               for x in range(22, 25):
-                  data["layers"][0]["tiles"][y * width + x] = -3  # набор «дорожка»
+                  data["layers"][0]["tiles"][y * width + x] = 65536  # автотайл слота 0 слоя — «Дорожка»
           json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           PY
           printf 'reload\tdata/maps/meadow.json\n' >&3
@@ -1106,6 +1152,12 @@ jobs:
             editor-properties-${{ matrix.preset }}.png
             editor-common-${{ matrix.preset }}.png
             editor-m10.log
+            editor-tilemapper-*-${{ matrix.preset }}.png
+            editor-tilemapper.log
+            legacy-${{ matrix.preset }}.png
+            legacy.log
+            legacy-check.log
+            legacy-player.log
             editor-en-${{ matrix.preset }}.png
             editor-en.log
             editor-en-build-${{ matrix.preset }}.png

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Большой проект для замеров (решение 4 плана M7): копия демо samples/demo и к ней —
 
-- карта «stress» 256×256 в три слоя (земля с водой и дорожками, деревья и цветы, кроны), с регионами;
+- карта «stress» 256×256 в три слоя (земля с водой и дорожками, деревья и цветы — и на ветру, кроны),
+  с регионами;
 - 2000 событий на ней: жители со случайным ходом и маршрутами, неподвижные, таблички;
 - событие из 2000 команд (последнее событие карты, рядом со стартом героя);
 - по 1000 записей в каждом разделе базы данных со списком (персонажи, классы, предметы, оружие,
@@ -46,15 +47,29 @@ LIST_SECTIONS = {
     "animations.json": "animations",
 }
 
-# Тайлсет «field» демо: коды клеток (tools/make_demo_assets.py). Отрицательный код — набор автотайлов:
-# -(ID набора + 1); -1 — пусто.
-GRASS = [0, 0, 0, 0, 1, 1, 2]
-WATER = -2  # набор 1 «Вода»
-PATH = -3  # набор 2 «Дорожка»
+# Тайлмап «field» демо: коды клеток карты версии 3 (engine/data/include/rccfrg/data/map.hpp). Тайл —
+# строка × 64 + столбец ячейки тайлсета слота 0 (тайлсет 1 «field»); автотайл — 65536 + слот, анитайл —
+# 65552 + слот из назначений слоя (LAYER_SLOTS); -1 — пусто.
+def tile(column, row):
+    return row * 64 + column
+
+
+GRASS = [tile(0, 0)] * 4 + [tile(1, 0)] * 2 + [tile(2, 0)]
+WATER = 65536  # автотайл слота 0 земли — «Вода»
+PATH = 65537  # слот 1 — «Дорожка»
 EMPTY = -1
-TREES = [9, 10, 11]  # непроходимые
-FLOWERS = [4, 20, 21, 25]
-CROWN = 16  # над героем
+TREES = [tile(1, 1), tile(2, 1), tile(3, 1)]  # непроходимые
+FLOWERS = [tile(4, 0), tile(4, 2), tile(5, 2), tile(1, 3), 65552, 65553]  # два последних — анитайлы на ветру
+CROWN = tile(0, 2)  # над героем
+FIELD_TILESET = [{"tilemap": "field", "tileset": 1}]
+LAYER_SLOTS = {
+    "ground": {"tilesets": FIELD_TILESET,
+               "autotiles": [{"tilemap": "field", "autotile": 1}, {"tilemap": "field", "autotile": 2}]},
+    "decor": {"tilesets": FIELD_TILESET,
+              "anitiles": [{"tilemap": "field", "anitile": 2}, {"tilemap": "field", "anitile": 3}]},
+    "over": {"tilesets": FIELD_TILESET},
+}
+SIGNPOST = {"tilemap": "field", "tileset": 1, "at": [7, 3]}  # табличка — графика события
 
 SHEETS = ["villager", "hero", "squirrel", "slime", "crow"]
 DIRECTIONS = ["down", "left", "right", "up"]
@@ -139,7 +154,7 @@ def make_map(rng: random.Random, size: int, event_count: int, command_count: int
             route.append({"wait": rng.randint(30, 90)})
             page["movement"] = {"type": "route", "speed": 2, "route": route}
         elif kind == 3:
-            page = {"graphic": {"tile": 31}, "directionFix": True}
+            page = {"graphic": {"tile": SIGNPOST}, "directionFix": True}
         page["commands"] = [
             {"cmd": "set-var", "id": name_ref("var", event_id, records), "op": "+=", "value": 1},
             {"cmd": "text", "speaker": f"Житель {event_id}", "text": f"Я житель {event_id}. Клетка ({x}, {y})."},
@@ -168,17 +183,17 @@ def make_map(rng: random.Random, size: int, event_count: int, command_count: int
 
     return {
         "format": "rccfrg.map",
-        "version": 2,
+        "version": 3,
         "id": "stress",
         "name": "Большая карта",
         "width": size,
         "height": size,
-        "tileset": "field",
+        "tilemaps": ["field"],
         "music": "assets/audio/music/meadow.ogg",
         "layers": [
-            {"name": "ground", "tiles": ground},
-            {"name": "decor", "tiles": decor},
-            {"name": "over", "tiles": over},
+            {"name": "ground", **LAYER_SLOTS["ground"], "tiles": ground},
+            {"name": "decor", **LAYER_SLOTS["decor"], "tiles": decor},
+            {"name": "over", **LAYER_SLOTS["over"], "tiles": over},
         ],
         "regions": regions,
         "events": events,
