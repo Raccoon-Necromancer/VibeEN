@@ -1045,6 +1045,41 @@ jobs:
             echo "::error::Ошибки или предупреждения с картинками 2048×2048"
             exit 1
           fi
+      - name: Большой проект — редактор открывает его в фоне, плеер переходит на большую карту (M12b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Большой проект (tools/make_stress_project.py): карта 256×256, 2000 жителей, по 1000 записей в разделах БД.
+          # Редактор открывает его в фоне: окно рисуется, пока файлы читаются и проект проверяется (кадров за время
+          # открытия — больше одного), затем большая карта разбирается в фоне. Плеер: с луга шаг влево — событие-переход
+          # на большую карту; карта, её атлас и листы персонажей готовятся в фоне, пока экран тёмный.
+          python3 tools/make_stress_project.py stress-project
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project stress-project \
+            --settings-dir editor-settings-stress --size 1600x900 --frames 30 --map stress \
+            --screenshot editor-stress-${{ matrix.preset }}.png 2>&1 | tee stress-editor.log
+          grep -q "Снимок кадра сохранён" stress-editor.log
+          frames=$(sed -n 's/.*кадров за время открытия \([0-9]*\).*/\1/p' stress-editor.log)
+          if [ -z "$frames" ] || [ "$frames" -lt 2 ]; then
+            echo "::error::Редактор не рисовал окно, пока открывал большой проект (кадров: ${frames:-нет строки})"
+            exit 1
+          fi
+          rm -rf saves-stress && mkdir -p saves-stress
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project stress-project --validation --no-audio \
+            --size 1920x1080 --save-dir saves-stress --start-map meadow --start-pos 20,18 --press left@10 --steps 120 \
+            --screenshot stress-transfer-${{ matrix.preset }}.png 2>&1 | tee stress-player.log
+          for line in 'Перенос: "meadow" → "stress"' 'Карта "stress" 256×256' "Снимок кадра сохранён"; do
+            if ! grep -q "$line" stress-player.log; then
+              echo "::error::Нет строки «$line» в логе плеера с большим проектом"
+              exit 1
+            fi
+          done
+          if grep -q "\[vulkan\]" stress-editor.log stress-player.log ||
+             grep -E "^(WARNING|ERROR): \[(editor|ui|player|game|map|event|render)\]" stress-editor.log stress-player.log; then
+            echo "::error::Ошибки или предупреждения с большим проектом"
+            exit 1
+          fi
       - name: Горячая перезагрузка — тайл карты, ошибка в данных, герой на месте (M6e)
         shell: bash
         run: |
@@ -1156,6 +1191,13 @@ jobs:
           name: big-images-project
           path: big-images
           retention-days: 3
+      # Большой проект из шага «Большой проект» — для проверки пользователем: открытие в фоне, переход (M12b).
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'linux-debug'
+        with:
+          name: stress-project
+          path: stress-project
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -1250,6 +1292,10 @@ jobs:
             big-player.log
             editor-big-*-${{ matrix.preset }}.png
             big-editor.log
+            editor-stress-${{ matrix.preset }}.png
+            stress-editor.log
+            stress-transfer-${{ matrix.preset }}.png
+            stress-player.log
             reload-${{ matrix.preset }}.png
             reload.log
           if-no-files-found: ignore

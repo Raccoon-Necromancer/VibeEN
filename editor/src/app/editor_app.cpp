@@ -378,6 +378,7 @@ int EditorApp::run() {
     profiler.setEnabled(m_options.profile);
     while (m_running) {
         profiler.frameBoundary();
+        trackOpenFrames();
         if (std::optional<core::ProfileSummary> summary = profiler.takeSummary(); summary && m_options.profile) {
             core::logText(core::LogLevel::Info, "editor", "##profile " + core::profileSummaryJson(*summary));
         }
@@ -1259,11 +1260,34 @@ void EditorApp::openProject(const std::string& path, bool startup) {
     opening.project = EditorProject::openAsync(path, opening.progress);
     RCCFRG_LOG_INFO("editor", "Открытие проекта: %s", path.c_str());
     m_opening = std::move(opening);
+    m_openFrames = OpenFrames{};
+    m_openFrames.active = true;
 }
 
 bool EditorApp::openProjectNow(const std::string& path) {
     openProject(path);
     return finishOpen(true);
+}
+
+void EditorApp::trackOpenFrames() {
+    if (!m_openFrames.active) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    // Первый кадр программы (окно, шрифты) — не в счёт: он был бы таким и без проекта.
+    if (m_openFrames.frames >= 2) {
+        m_openFrames.maxMs =
+            std::max(m_openFrames.maxMs, std::chrono::duration<double, std::milli>(now - m_openFrames.last).count());
+    }
+    m_openFrames.last = now;
+    ++m_openFrames.frames;
+    // Открылся и карта показана — или не открылся (отмена, ошибка).
+    if (!m_opening && (!m_project || !loadingInBackground())) {
+        m_openFrames.active = false;
+        if (m_project && core::timingLog()) {
+            core::logTiming("open-frame-max", m_openFrames.maxMs);
+        }
+    }
 }
 
 void EditorApp::cancelOpen() {

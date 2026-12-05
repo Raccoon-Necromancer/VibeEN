@@ -55,6 +55,10 @@ PLAYER_SCENARIOS = [
     ("save", "Сохранение и загрузка", "demo", ["--new-game", "--press", SAVE_LOAD, "--steps", "520"]),
     ("house", "Переход в дом", "demo", ["--new-game", "--press", HOUSE, "--steps", "560"]),
     ("stress", "Большая карта (2000 жителей)", "stress", ["--new-game", "--press", STROLL, "--steps", "420"]),
+    # Переход с луга на большую карту (M12b): шаг влево — на событие-переход большого проекта, через 2 с после запуска
+    # (первая секунда в сводки не идёт).
+    ("transfer", "Переход на большую карту", "stress",
+     ["--start-map", "meadow", "--start-pos", "20,18", "--press", "left@120", "--steps", "600"]),
 ]
 
 EDITOR_SCENARIOS = [
@@ -173,6 +177,10 @@ def measure_editor(args, paths, work):
             if code != 0:
                 print(f"редактор, «{label}»: код {code}\n{log[-2000:]}", file=sys.stderr)
             profiles, times, _ = parse_log(log)
+            # Самый долгий кадр от начала открытия проекта до показа карты (M12b). До M12b проект открывался и карта
+            # разбиралась до первого кадра: главный поток стоял всё это время.
+            if "open-frame-max" not in times and "project-open" in times:
+                times["open-frame-max"] = [times["project-open"][0] + times.get("map-reload", [0.0])[0]]
             summaries.append(summarize(profiles))
             timings.append(times)
         results[key] = {"label": label, "frame": median_dicts([s for s in summaries if s]),
@@ -256,6 +264,8 @@ def table(results, before=None):
     add("Плеер · загрузка данных игры (большой проект), мс", ["player", "stress", "time", "game-data"])
     add("Плеер · загрузка большой карты, мс", ["player", "stress", "time", "map-load"])
     add("Плеер · переход в дом, мс", ["player", "house", "timeLast", "map-load"])
+    add("Плеер · переход на большую карту, мс", ["player", "transfer", "timeLast", "map-load"])
+    add("Плеер · самый долгий кадр при переходе на большую карту, мс", ["player", "transfer", "frame", "frameMax"])
     add("Плеер · начало боя, мс", ["player", "battle", "time", "battle-start"])
     add("Плеер · запись сохранения (демо), мс", ["player", "save", "time", "save-write"], 2)
     add("Плеер · чтение сохранения (демо), мс", ["player", "save", "time", "save-read"], 2)
@@ -273,6 +283,7 @@ def table(results, before=None):
     add("Редактор · открытие демо, мс", ["editor", "demo", "time", "project-open"])
     add("Редактор · открытие большого проекта, мс", ["editor", "stress-map", "time", "project-open"])
     add("Редактор · разбор и показ большой карты, мс", ["editor", "stress-map", "time", "map-reload"])
+    add("Редактор · самый долгий кадр при открытии большого проекта, мс", ["editor", "stress-map", "time", "open-frame-max"])
     add("Редактор · сохранение всего большого проекта, мс", ["editor", "resave", "time", "project-save"])
     add("Правка · «Проверка» большого проекта, мс", ["core", "stress", "time", "project-check"])
     add("Правка · проверка после мазка (большой проект), мс", ["core", "stress", "time", "project-check-after-edit"])

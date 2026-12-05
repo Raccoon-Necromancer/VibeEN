@@ -44,6 +44,7 @@
 #include <imgui.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -735,6 +736,15 @@ private:
         long frames = 0; // кадров нарисовано за время открытия
     };
     std::optional<Opening> m_opening;
+    // Самый долгий кадр от начала открытия проекта до показа его карты (замеры M12b, "##time open-frame-max").
+    struct OpenFrames {
+        bool active = false;
+        int frames = 0;
+        double maxMs = 0.0;
+        std::chrono::steady_clock::time_point last;
+    };
+    OpenFrames m_openFrames;
+    void trackOpenFrames();
     std::unique_ptr<ImGuiRenderer> m_imguiRenderer;
     // Значки строк system и engineer (editor/icons/menu.png): загружаются при первом кадре; нет атласа — строки
     // меню текстом.
