@@ -1,0 +1,43 @@
+{
+  "format": "rccfrg.armors",
+  "version": 1,
+  "armors": [
+    {
+      "id": 2,
+      "name": "str:equip.straw_hat",
+      "description": "str:equip.straw_hat.desc",
+      "icon": 9,
+      "price": 20,
+      "slot": "head",
+      "params": {
+        "defense": 2,
+        "luck": 1
+      },
+      "traits": [
+        {
+          "type": "state-rate",
+          "state": 3,
+          "percent": 50
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "str:equip.leaf_cloak",
+      "description": "str:equip.leaf_cloak.desc",
+      "icon": 10,
+      "price": 25,
+      "slot": "body",
+      "params": {
+        "defense": 3,
+        "agility": 1
+      },
+      "traits": [
+        {
+          "type": "evasion",
+          "value": 5
+        }
+      ]
+    }
+  ]
+}

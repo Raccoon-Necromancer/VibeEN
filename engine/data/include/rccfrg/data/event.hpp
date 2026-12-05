@@ -1,0 +1,523 @@
+#pragma once
+
+#include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/load_result.hpp>
+
+#include <array>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace rccfrg::data {
+
+struct Database;
+
+// События карты: страницы с условиями и команды-деревья (docs/architecture/04-gameplay-scripting.md).
+// Команды — вложенные списки JSON, а не плоский список с отступами (ADR-0003):
+//
+//   [ { "cmd": "text", "speaker": "str:npc.gardener", "text": "str:gardener.hello" },
+//     { "cmd": "choice", "options": ["str:yes", "str:no"], "cancel": 1,
+//       "branches": [ [ { "cmd": "set-var", "id": 1, "op": "=", "value": 1 } ],
+//                     [ { "cmd": "text", "text": "str:gardener.sad" } ] ] },
+//     { "cmd": "if", "cond": { "variable": { "id": 1, "op": "==", "value": 1 } },
+//       "then": [ ... ], "else": [ ... ] } ]
+//
+// Переключатели и переменные задаются числовым ID или именем из data/database/names.json:
+// "id": 1 и "id": "garden_answer" — одно и то же. Имена раскрываются при разборе, дальше — только ID.
+// Персонажи, предметы и снаряжение — по ID записи БД; если база данных передана в разбор, ссылки
+// проверяются сразу (ошибка называет поле).
+
+inline constexpr int kMaxSwitchId = 9999;
+inline constexpr int kMaxVariableId = 9999;
+// Локальные переключатели события: буквы A–D.
+inline constexpr char kSelfSwitchFirst = 'A';
+inline constexpr char kSelfSwitchLast = 'D';
+// Больше вариантов выбора не помещается в окно на телефоне.
+inline constexpr int kMaxChoiceOptions = 6;
+
+enum class CompareOp : std::uint8_t { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual };
+enum class AssignOp : std::uint8_t { Set, Add, Subtract, Multiply, Divide, Modulo };
+
+[[nodiscard]] bool compare(int left, CompareOp op, int right) noexcept;
+// Деление и остаток на 0 оставляют значение как есть.
+[[nodiscard]] int assign(int current, AssignOp op, int operand) noexcept;
+
+struct SwitchCondition {
+    int id = 0;
+    bool value = true;
+};
+
+struct VariableCondition {
+    int id = 0;
+    CompareOp op = CompareOp::GreaterEqual;
+    int value = 0;
+};
+
+struct SelfSwitchCondition {
+    char letter = kSelfSwitchFirst;
+    bool value = true;
+};
+
+// Вид вещи: предмет или снаряжение одного из трёх видов (решение 2 плана M5d) — у каждого свой файл
+// и свои ID: items.json, weapons.json, armors.json, accessories.json. В данных вид — ключ поля:
+// "item", "weapon", "armor", "accessory".
+enum class ItemKind : std::uint8_t { Item, Weapon, Armor, Accessory };
+
+inline constexpr std::size_t kItemKindCount = 4;
+inline constexpr ItemKind kEquipmentKinds[] = {ItemKind::Weapon, ItemKind::Armor, ItemKind::Accessory};
+
+[[nodiscard]] constexpr bool isEquipment(ItemKind kind) noexcept {
+    return kind != ItemKind::Item;
+}
+// "item", "weapon", "armor", "accessory".
+[[nodiscard]] std::string_view itemKindKey(ItemKind kind) noexcept;
+[[nodiscard]] std::optional<ItemKind> itemKindByKey(std::string_view key) noexcept;
+// Файл раздела вида: "items.json", "weapons.json", "armors.json", "accessories.json".
+[[nodiscard]] std::string_view itemKindFile(ItemKind kind) noexcept;
+
+// Вещь: вид и ID в файле вида.
+struct ItemRef {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+
+    friend bool operator==(const ItemRef&, const ItemRef&) = default;
+    friend auto operator<=>(const ItemRef&, const ItemRef&) = default;
+};
+
+// "item": 3 или { "id": 3, "count": 2 } — в инвентаре не меньше count.
+// "weapon": 1 (так же "armor", "accessory") или { "id": 1, "count": 1, "includeEquipped": false } —
+// снаряжение в инвентаре; надетое на персонажей партии по умолчанию тоже считается.
+struct ItemCondition {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+    int count = 1;
+    bool includeEquipped = true;
+};
+
+// "gold": 100 (не меньше 100) или { "op": "<", "value": 50 }.
+struct GoldCondition {
+    CompareOp op = CompareOp::GreaterEqual;
+    int value = 0;
+};
+
+// "actor": 2 — персонаж в партии; { "id": 2, "inParty": false } — не в партии.
+struct ActorCondition {
+    int id = 0;
+    bool inParty = true;
+};
+
+// Условие страницы или команды "if": выполнено, когда выполнены все заданные части.
+//
+//   { "switch": 3, "variable": { "id": 2, "op": ">=", "value": 1 }, "selfSwitch": "A" }
+//
+// Переключатель можно проверить и на «выключен»: "switch": { "id": 3, "value": false },
+// локальный — так же: "selfSwitch": { "id": "A", "value": false }. Ещё части: "item", "weapon",
+// "armor", "accessory", "gold", "actor" (см. выше).
+struct Condition {
+    std::optional<SwitchCondition> switchCheck;
+    std::optional<VariableCondition> variable;
+    std::optional<SelfSwitchCondition> selfSwitch;
+    // Части «вещь в инвентаре» — по виду (ItemKind): предмет, оружие, экипировка, аксессуар.
+    std::array<std::optional<ItemCondition>, kItemKindCount> items;
+    std::optional<GoldCondition> gold;
+    std::optional<ActorCondition> actor;
+
+    [[nodiscard]] const std::optional<ItemCondition>& item(ItemKind kind) const noexcept {
+        return items[static_cast<std::size_t>(kind)];
+    }
+    [[nodiscard]] bool empty() const noexcept {
+        bool anyItem = false;
+        for (const std::optional<ItemCondition>& part : items) {
+            anyItem = anyItem || part.has_value();
+        }
+        return !switchCheck && !variable && !selfSwitch && !anyItem && !gold && !actor;
+    }
+};
+
+struct EventCommand;
+using CommandList = std::vector<EventCommand>;
+
+// { "cmd": "text", "speaker": "str:npc.gardener", "text": "str:gardener.hello" }
+struct TextCommand {
+    std::string speaker; // пусто — без имени
+    std::string text; // с разметкой (docs/architecture/11-ui.md, 11.4)
+};
+
+// { "cmd": "choice", "options": [...], "cancel": 1, "branches": [[...], [...]] }
+// Ветвей столько же, сколько вариантов. "cancel" — какой вариант выбирает отмена;
+// без него отменить выбор нельзя.
+struct ChoiceCommand {
+    std::vector<std::string> options;
+    int cancel = -1;
+    std::vector<CommandList> branches;
+};
+
+// { "cmd": "if", "cond": { ... }, "then": [...], "else": [...] }
+struct IfCommand {
+    Condition condition;
+    CommandList thenBranch;
+    CommandList elseBranch;
+};
+
+// { "cmd": "set-switch", "id": 3, "value": true }
+struct SetSwitchCommand {
+    int id = 0;
+    bool value = true;
+};
+
+// { "cmd": "set-var", "id": 1, "op": "+=", "value": 5 }
+struct SetVariableCommand {
+    int id = 0;
+    AssignOp op = AssignOp::Set;
+    int value = 0;
+};
+
+// { "cmd": "self-switch", "id": "A", "value": true }
+struct SelfSwitchCommand {
+    char letter = kSelfSwitchFirst;
+    bool value = true;
+};
+
+// { "cmd": "wait", "frames": 30 } — пауза в логических шагах (1/60 с).
+struct WaitCommand {
+    int frames = 0;
+};
+
+// { "cmd": "comment", "text": "…" } — заметка автора, ничего не делает.
+struct CommentCommand {
+    std::string text;
+};
+
+// { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "direction": "up", "fade": true }
+// Перенос героя на карту (можно на ту же). Без "direction" герой смотрит, куда смотрел.
+struct TransferCommand {
+    std::string map;
+    int x = 0;
+    int y = 0;
+    std::optional<Direction> direction;
+    bool fade = true;
+};
+
+// Шаг маршрута движения — объект с одним полем:
+//   { "move": "down" | "left" | "right" | "up" | "forward" | "random" | "toward-player" | "away-from-player" }
+//   { "turn": то же, что у "move" }   { "wait": 30 }   { "speed": 4 }   { "through": true }
+enum class RouteStepKind : std::uint8_t { Move, Turn, Wait, Speed, Through };
+enum class RouteDirection : std::uint8_t { Down, Left, Right, Up, Forward, Random, TowardPlayer, AwayFromPlayer };
+
+struct RouteStep {
+    RouteStepKind kind = RouteStepKind::Move;
+    RouteDirection direction = RouteDirection::Down; // для Move и Turn
+    int value = 0; // шаги для Wait, 1…6 для Speed, 0/1 для Through
+};
+
+// Маршрут: "repeat" — по кругу; "skip" — шаг, которому мешают, пропускается (иначе персонаж ждёт).
+struct MoveRoute {
+    std::vector<RouteStep> steps;
+    bool repeat = false;
+    bool skip = true;
+};
+
+// Кому задают маршрут: герой, само событие или событие карты по ID.
+inline constexpr int kRoutePlayer = -1;
+inline constexpr int kRouteThisEvent = 0;
+
+// { "cmd": "move-route", "target": "player" | "this" | 3, "route": [ … ], "repeat": false,
+//   "skip": true, "wait": true } — "wait": ждать конца маршрута (у повторяющегося — не ждать).
+struct MoveRouteCommand {
+    int target = kRouteThisEvent;
+    MoveRoute route;
+    bool wait = true;
+};
+
+// { "cmd": "call-common", "id": 1 } — выполнить общее событие и вернуться.
+struct CallCommonCommand {
+    int id = 0;
+};
+
+// { "cmd": "loop", "commands": [ … ] } — повторять, пока не встретится "break".
+struct LoopCommand {
+    CommandList body;
+};
+
+// { "cmd": "break" } — выйти из ближайшего "loop". Вне цикла — ошибка разбора.
+struct BreakCommand {};
+
+// { "cmd": "play-music", "file": "assets/audio/music/meadow.ogg", "volume": 80, "fade": 60 }
+// Без "file" (или пустой) — музыка затихает. "volume" — проценты, "fade" — шаги (60 = 1 с).
+struct PlayMusicCommand {
+    std::string file;
+    int volume = 100;
+    int fadeFrames = 60;
+};
+
+// { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 100, "pitch": 100 }
+struct PlaySoundCommand {
+    std::string file;
+    int volume = 100;
+    int pitch = 100;
+};
+
+// { "cmd": "plugin", "id": "chatter.phrase", "args": { … }, "speaker": "str:npc.traveler" }
+// Вызвать команду, которую зарегистрировал плагин JavaScript. "args" — любой JSON, его получает
+// обработчик. Если обработчик вернул строку, она показывается как сообщение (с "speaker").
+struct PluginCommand {
+    std::string id;
+    std::string argsJson = "null";
+    std::string speaker;
+};
+
+// { "cmd": "script", "code": "rccfrg.state.setVariable(6, 1)" } — выполнить код JavaScript.
+// Объект rccfrg — тот же API, что у плагинов.
+struct ScriptCommand {
+    std::string code;
+};
+
+// Кому адресована команда партии: персонаж по ID или вся партия ("actor": "party").
+inline constexpr int kWholeParty = 0;
+
+// { "cmd": "change-gold", "op": "+", "amount": 50 } — "op": "+" (по умолчанию) или "-".
+// Золото не уходит ниже 0 и выше kMaxGold.
+struct ChangeGoldCommand {
+    int delta = 0;
+};
+
+// { "cmd": "change-items", "item": 3, "op": "+", "amount": 2 }
+// { "cmd": "change-items", "weapon": 1, "op": "-" } — "amount" по умолчанию 1; вместо "item" —
+// "weapon", "armor" или "accessory".
+// Количество не уходит ниже 0 и выше kMaxItemCount; надетое снаряжение не снимается.
+struct ChangeItemsCommand {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+    int delta = 0;
+};
+
+// { "cmd": "change-party", "actor": 2, "op": "add", "initialize": false } — "op": "add" или "remove".
+// "initialize": true — персонаж приходит как в начале игры (уровень, снаряжение, полные HP и MP).
+struct ChangePartyCommand {
+    int actor = 0;
+    bool add = true;
+    bool initialize = false;
+};
+
+// { "cmd": "change-exp", "actor": 1 | "party", "op": "+", "amount": 30 }
+// { "cmd": "change-level", "actor": "party", "op": "+", "amount": 1 }
+// Опыт и уровень меняются вместе: новый опыт даёт уровни, новый уровень — опыт его начала.
+struct ChangeExpCommand {
+    int actor = kWholeParty;
+    int delta = 0;
+};
+
+struct ChangeLevelCommand {
+    int actor = kWholeParty;
+    int delta = 0;
+};
+
+// { "cmd": "recover-all", "actor": "party" } — полные HP и MP (без "actor" — вся партия).
+struct RecoverAllCommand {
+    int actor = kWholeParty;
+};
+
+// Товар магазина: предмет или снаряжение (вид — ключ поля); price < 0 — цена из БД.
+struct ShopGood {
+    ItemKind kind = ItemKind::Item;
+    int id = 0;
+    int price = -1;
+
+    friend bool operator==(const ShopGood&, const ShopGood&) = default;
+};
+
+// { "cmd": "shop", "goods": [ { "item": 1 }, { "item": 2, "price": 25 }, { "weapon": 1 }, { "armor": 2 } ],
+//   "purchaseOnly": false }
+// Открыть магазин; событие ждёт, пока игрок из него не выйдет. "purchaseOnly": true — только
+// покупка. Продаётся за половину цены из БД (вниз); с ценой 0 — не продаётся.
+struct ShopCommand {
+    std::vector<ShopGood> goods;
+    bool purchaseOnly = false;
+};
+
+// { "cmd": "open-menu" } — открыть главное меню; событие ждёт его закрытия.
+struct OpenMenuCommand {};
+
+// { "cmd": "menu-access", "enabled": false } — запретить (или снова разрешить) открывать меню
+// игроку. Команда "open-menu" работает и при запрете.
+struct MenuAccessCommand {
+    bool enabled = true;
+};
+
+// { "cmd": "save-menu" } — открыть экран сохранения (и при запрете сохранения в меню); событие
+// ждёт его закрытия. После загрузки такого сохранения событие не продолжается.
+struct SaveMenuCommand {};
+
+// { "cmd": "save-access", "enabled": false } — запретить (или снова разрешить) сохранение из меню.
+// Команда "save-menu" работает и при запрете.
+struct SaveAccessCommand {
+    bool enabled = true;
+};
+
+// { "cmd": "battle", "troop": 1, "canEscape": true, "canLose": false,
+//   "win": [ … ], "escape": [ … ], "lose": [ … ] }
+// Бой с группой врагов (troops.json); событие ждёт его конца и продолжает ветвью по исходу.
+// "canEscape" (по умолчанию true) — в бою есть команда «Побег»; "canLose" (по умолчанию false) —
+// поражение не заканчивает игру: выполняется ветвь "lose", партия остаётся с 1 HP. Без "canLose"
+// поражение открывает окно «Поражение» (последнее сохранение или титул). Ветви необязательны;
+// "escape" без "canEscape" и "lose" без "canLose" — ошибка разбора (они никогда не выполнятся).
+struct BattleCommand {
+    int troop = 0;
+    bool canEscape = true;
+    bool canLose = false;
+    CommandList win;
+    CommandList escape;
+    CommandList lose;
+};
+
+// Кому адресована команда «HP» или «состояние»: персонаж (ID или вся партия) или враг текущего
+// боя (номер в группе с 0 или все враги — kAllEnemies).
+inline constexpr int kAllEnemies = -1;
+struct BattlerTarget {
+    bool enemy = false;
+    int id = kWholeParty; // персонаж: ID или kWholeParty; враг: номер или kAllEnemies
+};
+
+// { "cmd": "change-hp", "actor": 1 | "party", "op": "-", "amount": 20, "canKnockOut": false }
+// { "cmd": "change-hp", "enemy": 0 | "all", "op": "-", "amount": 50 } — только в бою.
+// Без "canKnockOut" урон оставляет хотя бы 1 HP; с ним персонаж может стать «Без сил».
+struct ChangeHpCommand {
+    BattlerTarget target;
+    int delta = 0;
+    bool canKnockOut = false;
+};
+
+// { "cmd": "change-state", "actor": "party", "op": "add" | "remove", "state": 2 }
+// { "cmd": "change-state", "enemy": "all", "op": "add", "state": 3 } — враги — только в бою.
+struct ChangeStateCommand {
+    BattlerTarget target;
+    bool add = true;
+    int state = 0;
+};
+
+// { "cmd": "enemy-escape", "enemy": 0 | "all" } — враг сбегает из боя (вне боя — ничего).
+struct EnemyEscapeCommand {
+    int enemy = kAllEnemies;
+};
+
+struct EventCommand {
+    std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
+                 WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
+                 BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
+                 ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
+                 ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
+                 ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand>
+        body;
+};
+
+// Когда запускается страница события.
+enum class EventTrigger : std::uint8_t {
+    Action, // кнопка действия рядом и лицом к событию (или тап по нему)
+    Touch, // игрок наступил на событие или упёрся в него
+    EventTouch, // событие коснулось героя (шагнуло в него) или герой упёрся в событие
+    Autorun, // запускается само и останавливает игру, пока идёт; повторяется, пока страница активна
+    Parallel // идёт параллельно с игрой, по кругу, пока страница активна
+};
+
+// Как событие расположено относительно персонажей.
+enum class EventPriority : std::uint8_t {
+    Below, // ниже персонажей, не мешает ходить (люк, надпись на полу)
+    Same, // на уровне персонажей, сталкивается с ними
+    Above // выше персонажей, не мешает ходить
+};
+
+enum class MovementType : std::uint8_t { Fixed, Random, TowardPlayer, AwayFromPlayer, Route };
+
+// Самостоятельное движение события:
+//   { "type": "random", "speed": 3, "frequency": 3 }
+//   { "type": "route", "route": [ { "move": "left" }, { "wait": 30 } ], "repeat": true, "skip": true }
+// "speed" 1…6 (4 — как герой шагом), "frequency" 1…5 (5 — без пауз между шагами).
+struct MovementDef {
+    MovementType type = MovementType::Fixed;
+    int speed = 3;
+    int frequency = 3;
+    MoveRoute route; // для Route; repeat по умолчанию true
+};
+
+// Общее событие (data/common-events/<id>.json):
+//
+//   { "format": "rccfrg.common-event", "version": 1, "id": 1, "name": "Часы",
+//     "trigger": "none" | "autorun" | "parallel", "switch": 5, "commands": [ … ] }
+//
+// "none" — только через команду "call-common"; "autorun" и "parallel" работают, пока включён
+// переключатель "switch" (для них он обязателен). Список общих событий —
+// data/common-events/index.json: { "format": "rccfrg.common-events", "version": 1, "events": [1, 2] }.
+enum class CommonTrigger : std::uint8_t { None, Autorun, Parallel };
+
+struct CommonEventDef {
+    int id = 0;
+    std::string name;
+    CommonTrigger trigger = CommonTrigger::None;
+    int switchId = 0;
+    CommandList commands;
+};
+
+// Тайл графики события (M11a): ячейка палитры тайлсета или анитайл одного из тайлмапов карты.
+//   { "tilemap": "field", "tileset": 1, "at": [7, 3] } — тайл; { "tilemap": "house", "anitile": 2 } — анитайл.
+struct EventTileRef {
+    std::string tilemap; // пусто — нет тайла
+    int tileset = 0; // ID тайлсета; 0 — анитайл
+    int column = 0;
+    int row = 0;
+    int anitile = 0; // ID анитайла
+
+    [[nodiscard]] bool empty() const noexcept { return tilemap.empty(); }
+    friend bool operator==(const EventTileRef&, const EventTileRef&) = default;
+};
+
+// Графика страницы: лист персонажа ("sheet" и "direction") или тайл ("tile" — табличка, рычаг, открытая
+// дверь; рисуется в клетке события, анитайл — с анимацией). Оба сразу — ошибка разбора; ни одного —
+// событие невидимо.
+struct EventGraphic {
+    std::string sheet; // лист персонажа; пусто — без графики
+    Direction direction = Direction::Down;
+    EventTileRef tile;
+
+    [[nodiscard]] bool empty() const noexcept { return sheet.empty() && tile.empty(); }
+};
+
+// Страница события:
+//
+//   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" } (или { "tile": { ... } }),
+//     "trigger": "action", "priority": "same", "through": false, "directionFix": false,
+//     "movement": { "type": "fixed", "speed": 3, "frequency": 3 },
+//     "commands": [ ... ] }
+//
+// Все поля необязательны. "directionFix": true — событие не поворачивается к герою при разговоре
+// (сундук, табличка: направление листа — это их вид, например закрытый и открытый сундук).
+struct EventPage {
+    Condition conditions;
+    EventGraphic graphic;
+    EventTrigger trigger = EventTrigger::Action;
+    EventPriority priority = EventPriority::Same;
+    bool through = false;
+    bool directionFix = false;
+    MovementDef movement;
+    CommandList commands;
+};
+
+// database — для имён переменных и проверки ссылок на персонажей и предметы; без неё имена
+// не раскрываются (ошибка), а ссылки не проверяются.
+[[nodiscard]] LoadResult<CommonEventDef>
+parseCommonEvent(std::span<const std::uint8_t> bytes, std::string_view sourceName, const Database* database = nullptr);
+// Список ID общих событий из data/common-events/index.json.
+[[nodiscard]] LoadResult<std::vector<int>> parseCommonEventIndex(std::span<const std::uint8_t> bytes,
+                                                                 std::string_view sourceName);
+
+// Шагов на клетку для скорости движения 1…6 (4 — 12 шагов, как герой шагом).
+[[nodiscard]] int stepTicksForSpeed(int speed) noexcept;
+// Пауза между шагами для частоты 1…5 (5 — без паузы).
+[[nodiscard]] int idleTicksForFrequency(int frequency) noexcept;
+
+} // namespace rccfrg::data

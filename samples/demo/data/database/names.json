@@ -1,0 +1,15 @@
+{
+  "format": "rccfrg.names",
+  "version": 1,
+  "variables": {
+    "1": "garden_answer",
+    "2": "neighbor_talks",
+    "3": "house_seconds",
+    "4": "next_story",
+    "5": "hero_steps",
+    "6": "fisher_talks"
+  },
+  "switches": {
+    "1": "clock"
+  }
+}

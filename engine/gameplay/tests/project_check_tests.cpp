@@ -1,0 +1,380 @@
+// Проверка проекта по файлам (M5c): исправное демо — без ошибок; ошибка в одном файле находится с
+// путём до поля, остальное разбирается; раздел с ошибкой берётся из прошлой загрузки.
+
+#include <rccfrg/core/message.hpp>
+#include <rccfrg/data/json_writer.hpp>
+#include <rccfrg/data/plugin.hpp>
+#include <rccfrg/gameplay/asset_refs.hpp>
+#include <rccfrg/gameplay/project_check.hpp>
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <string>
+
+using namespace rccfrg;
+
+namespace {
+
+const std::string kProject = std::string(RCCFRG_DEMO_DIR) + "/game.rccfrg";
+
+std::vector<std::uint8_t> bytesOf(const std::string& text) {
+    return {text.begin(), text.end()};
+}
+
+// Файлы демо с диска, кроме подменённых (nullopt — файла нет).
+struct DemoFiles {
+    std::map<std::string, std::optional<std::string>> overrides;
+
+    [[nodiscard]] gameplay::ProjectFiles source() const {
+        const gameplay::ProjectFiles disk = gameplay::diskFiles(data::ProjectPaths::fromProjectFile(kProject));
+        return [this, disk](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
+            if (const auto it = overrides.find(path); it != overrides.end()) {
+                if (!it->second) {
+                    return std::nullopt;
+                }
+                return bytesOf(*it->second);
+            }
+            return disk(path);
+        };
+    }
+
+    // Документ файла демо, правка change и подмена.
+    template <typename Change> void edit(const std::string& path, Change&& change) {
+        const gameplay::ProjectFiles disk = gameplay::diskFiles(data::ProjectPaths::fromProjectFile(kProject));
+        const std::optional<std::vector<std::uint8_t>> bytes = disk(path);
+        REQUIRE(bytes);
+        std::string error;
+        std::optional<data::JsonDocument> document = data::parseJsonDocument(*bytes, error);
+        REQUIRE_MESSAGE(document, error);
+        change(*document);
+        overrides[path] = data::writeJson(*document, data::jsonStyleForPath(path));
+    }
+};
+
+std::string describe(const std::vector<gameplay::ProjectIssue>& issues) {
+    std::string text;
+    for (const gameplay::ProjectIssue& issue : issues) {
+        text += issue.message + "\n";
+    }
+    return text;
+}
+
+} // namespace
+
+TEST_CASE("проверка проекта: демо без ошибок, всё загружено") {
+    const DemoFiles files;
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    CHECK(data.issues.empty());
+    CHECK(!data.game.database.actors.empty());
+    CHECK(!data.game.maps.maps.empty());
+    CHECK(!data.game.commonEvents.empty());
+}
+
+TEST_CASE("проверка проекта: путь до поля — отдельно от текста, и с таблицей сообщений на другом языке") {
+    DemoFiles files;
+    files.edit("data/database/items.json",
+               [](data::JsonDocument& items) { items["items"][1]["effects"][0]["type"] = "fly-away"; });
+    auto table = std::make_shared<core::MessageTable>();
+    (*table)["data.inFileField"] = "{0}: field \"{1}\": {2}";
+    (*table)["db.effectType"] = "expected one of: {0}";
+    core::setMessageTable(table);
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    core::setMessageTable(nullptr);
+    REQUIRE(!data.issues.empty());
+    const gameplay::ProjectIssue& issue = data.issues.front();
+    CHECK(issue.file == "data/database/items.json");
+    CHECK(issue.field == "items[1].effects[0].type");
+    CHECK(issue.message.starts_with("data/database/items.json: field \"items[1].effects[0].type\": expected one of: "));
+}
+
+TEST_CASE("проверка проекта: ошибка раздела БД — с путём, остальные разделы на месте") {
+    DemoFiles files;
+    files.edit("data/database/items.json",
+               [](data::JsonDocument& items) { items["items"][1]["effects"][0]["type"] = "fly-away"; });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() >= 1);
+    const gameplay::ProjectIssue& issue = data.issues.front();
+    CHECK(issue.file == "data/database/items.json");
+    CHECK(issue.field == "items[1].effects[0].type");
+    CHECK(issue.message.starts_with("data/database/items.json: поле «items[1].effects[0].type»"));
+    // Раздел с ошибкой пуст, остальные загружены.
+    CHECK(data.game.database.items.empty());
+    CHECK(!data.game.database.actors.empty());
+    CHECK(!data.game.database.skills.empty());
+
+    SUBCASE("раздел с ошибкой — из прошлой загрузки") {
+        const gameplay::ProjectData clean = gameplay::checkProject(kProject, DemoFiles{}.source());
+        const gameplay::ProjectData again = gameplay::checkProject(kProject, files.source(), {}, &clean.game);
+        CHECK(again.game.database.items.size() == clean.game.database.items.size());
+        CHECK(!again.issues.empty());
+    }
+}
+
+TEST_CASE("проверка проекта: ошибка команды события карты — путь до команды") {
+    DemoFiles files;
+    files.edit("data/maps/meadow.json", [](data::JsonDocument& map) {
+        map["events"][0]["pages"][0]["commands"].push_back(
+            data::JsonDocument::parse(R"({ "cmd": "change-items", "item": 999 })"));
+    });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 1);
+    const gameplay::ProjectIssue& issue = data.issues.front();
+    CHECK(issue.file == "data/maps/meadow.json");
+    CHECK(issue.field.starts_with("events[0].pages[0].commands["));
+    // Карта не мешает остальному: база данных и другие карты в порядке.
+    CHECK(!data.game.database.items.empty());
+}
+
+TEST_CASE("проверка проекта: ссылки на общие события — у навыков и в командах call-common (M7a)") {
+    DemoFiles files;
+    files.edit("data/maps/meadow.json", [](data::JsonDocument& map) {
+        map["events"][0]["pages"][0]["commands"].push_back(
+            data::JsonDocument::parse(R"({ "cmd": "if", "cond": { "switch": 1 },
+                "then": [ { "cmd": "call-common", "id": 77 } ] })"));
+    });
+    files.edit("data/database/skills.json", [](data::JsonDocument& skills) {
+        skills["skills"][0]["effects"] = data::JsonDocument::parse(R"([ { "type": "common-event", "id": 78 } ])");
+    });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    const std::string text = describe(data.issues);
+    INFO(text);
+    CHECK(text.find("call-common — общего события 77 нет") != std::string::npos);
+    CHECK(text.find("skills[0].effects[0].id»: общего события 78 нет") != std::string::npos);
+}
+
+TEST_CASE("проверка проекта: плагины — манифест, зависимости, параметры, аргументы команд (M6c)") {
+    DemoFiles files;
+    files.overrides["plugins/chatter/plugin.json"] = R"({ "format": "rccfrg.plugin", "version": 2, "id": "chatter",
+        "name": "Болтовня", "pluginVersion": "2.0.0", "api": 2,
+        "params": [ { "id": "stepsVariable", "type": "variable", "default": 5 },
+                    { "id": "hero", "type": "record", "record": "actor" } ],
+        "commands": [ { "id": "chatter.phrase", "label": "Фраза",
+                        "args": [ { "id": "topic", "type": "choice", "values": ["any", "pond"] } ] } ] })";
+    files.overrides["plugins/reward/plugin.json"] = R"({ "format": "rccfrg.plugin", "version": 2, "id": "reward",
+        "name": "Награда", "pluginVersion": "1.0.0", "requires": [ { "id": "chatter", "version": ">=2" } ] })";
+    files.overrides["plugins/reward/main.js"] = "";
+    const auto setPlugins = [&](const char* json) {
+        files.edit("game.rccfrg",
+                   [json](data::JsonDocument& project) { project["plugins"] = data::JsonDocument::parse(json); });
+    };
+
+    SUBCASE("всё в порядке") {
+        setPlugins(R"(["chatter", { "id": "reward", "enabled": true }])");
+        const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        INFO(describe(data.issues));
+        CHECK(data.issues.empty());
+        REQUIRE(data.game.plugin("chatter") != nullptr);
+        CHECK(data.game.plugin("chatter")->version == "2.0.0");
+    }
+    SUBCASE("зависимость выключена и загружается позже") {
+        setPlugins(R"([{ "id": "reward" }, { "id": "chatter", "enabled": false }])");
+        gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        INFO(describe(data.issues));
+        REQUIRE(!data.issues.empty());
+        CHECK(data.issues.front().field == "plugins[0]");
+        CHECK(data.issues.front().message.find("выключен") != std::string::npos);
+        setPlugins(R"([{ "id": "reward" }, "chatter"])");
+        data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(!data.issues.empty());
+        CHECK(data.issues.front().message.find("загружается позже") != std::string::npos);
+    }
+    SUBCASE("параметры: неверное значение и записи БД нет") {
+        setPlugins(R"([{ "id": "chatter", "params": { "stepsVariable": 0 } }])");
+        gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().field == "plugins[0].params");
+        setPlugins(R"([{ "id": "chatter", "params": { "hero": 99 } }])");
+        data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().message.find("записи 99 нет") != std::string::npos);
+    }
+    SUBCASE("команда плагина: аргумент и выключенный плагин — с местом команды") {
+        setPlugins(R"(["chatter"])");
+        files.edit("data/maps/meadow.json", [](data::JsonDocument& map) {
+            map["events"][0]["pages"][0]["commands"].push_back(data::JsonDocument::parse(
+                R"({ "cmd": "plugin", "id": "chatter.phrase", "args": { "topic": "moon" } })"));
+        });
+        gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        INFO(describe(data.issues));
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().file == "data/maps/meadow.json");
+        CHECK(data.issues.front().field.starts_with("events[0].pages[0].commands["));
+        CHECK(data.issues.front().message.find("moon") == std::string::npos);
+        CHECK(data.issues.front().message.find("одно из значений: any, pond") != std::string::npos);
+        setPlugins(R"([{ "id": "chatter", "enabled": false }])");
+        data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(!data.issues.empty());
+        CHECK(data.issues.front().message.find("выключен") != std::string::npos);
+    }
+    SUBCASE("плагина нет в папке plugins") {
+        setPlugins(R"(["chatter", "ghost"])");
+        const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        REQUIRE(data.issues.size() == 1);
+        CHECK(data.issues.front().field == "plugins[1]");
+    }
+}
+
+TEST_CASE("проверка проекта: ссылки между разделами (validateDatabase) и ошибка JSON") {
+    DemoFiles files;
+    files.edit("data/database/actors.json", [](data::JsonDocument& actors) { actors["actors"][0]["class"] = 77; });
+    files.overrides["data/database/troops.json"] = std::string("{ \"format\": ");
+    gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    // Пока группы не разбираются, ссылки между разделами не проверяются (иначе посыпались бы
+    // ошибки ссылок на пустой раздел); карта со встречами ссылается на пустой раздел — тоже ошибка.
+    REQUIRE(data.issues.size() == 2);
+    CHECK(data.issues[0].file == "data/database/troops.json");
+    CHECK(data.issues[0].field.empty());
+    CHECK(data.issues[1].file == "data/maps/meadow.json");
+
+    SUBCASE("с прошлой загрузкой раздел групп — последний исправный, карта в порядке") {
+        const gameplay::ProjectData clean = gameplay::checkProject(kProject, DemoFiles{}.source());
+        DemoFiles broken;
+        broken.overrides["data/database/troops.json"] = std::string("{ \"format\": ");
+        const gameplay::ProjectData again = gameplay::checkProject(kProject, broken.source(), {}, &clean.game);
+        REQUIRE(again.issues.size() == 1);
+        CHECK(again.issues[0].file == "data/database/troops.json");
+    }
+
+    files.overrides.erase("data/database/troops.json");
+    data = gameplay::checkProject(kProject, files.source());
+    REQUIRE(data.issues.size() == 1);
+    CHECK(data.issues[0].file == "data/database/actors.json");
+    CHECK(data.issues[0].field == "actors[0].class");
+    CHECK(data.game.database.actors.front().classId == 77); // данные раздела есть — их правит редактор
+}
+
+TEST_CASE("проверка проекта: нет обязательного файла, стартовой карты, файла карты") {
+    DemoFiles files;
+    files.overrides["data/strings/ru.json"] = std::nullopt;
+    files.edit("game.rccfrg", [](data::JsonDocument& project) { project["start"]["map"] = "nowhere"; });
+    files.edit("data/maps/index.json", [](data::JsonDocument& index) {
+        index["maps"].push_back(data::JsonDocument::parse(R"({ "id": "ghost", "file": "ghost.json" })"));
+    });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 3);
+    CHECK(data.issues[0].file == "data/strings/ru.json");
+    CHECK(data.issues[1].file == "game.rccfrg");
+    CHECK(data.issues[1].field == "start.map");
+    CHECK(data.issues[2].file == "data/maps/ghost.json");
+}
+
+TEST_CASE("проверка проекта: формулы — через проверку модуля script") {
+    const DemoFiles files;
+    const gameplay::ProjectData data =
+        gameplay::checkProject(kProject, files.source(), [](const data::Database& database) {
+            CHECK(!database.skills.empty());
+            return data::fieldIssue("data/database/skills.json", "skills[0].damage.formula", "ошибка");
+        });
+    REQUIRE(data.issues.size() == 1);
+    CHECK(data.issues[0].file == "data/database/skills.json");
+    CHECK(data.issues[0].field == "skills[0].damage.formula");
+}
+
+TEST_CASE("loadGameData: демо загружается через проверку по файлам") {
+    const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(kProject);
+    INFO(game.error);
+    CHECK(game.ok());
+}
+
+TEST_CASE("ссылки на файлы (M6d): все поля демо с местом, проверка без ошибок") {
+    const DemoFiles files;
+    const gameplay::ProjectData data = gameplay::loadProjectData(kProject, files.source());
+    REQUIRE(data.issues.empty());
+    const std::vector<gameplay::AssetRef> refs = gameplay::collectAssetRefs(data.game, files.source());
+    const auto has = [&](const std::string& path, const std::string& file, const std::string& field) {
+        return std::any_of(refs.begin(), refs.end(), [&](const gameplay::AssetRef& ref) {
+            return ref.path == path && ref.file == file && ref.field == field;
+        });
+    };
+    CHECK(has("assets/fonts/Inter-Regular.ttf", "game.rccfrg", "font"));
+    CHECK(has("assets/characters/hero.png", "game.rccfrg", "player.sheet"));
+    CHECK(has("assets/characters/hero.meta.json", "game.rccfrg", "player.sheet"));
+    CHECK(has("assets/system/window.png", "assets/system/window.meta.json", "image"));
+    CHECK(has("assets/audio/music/house.ogg", "data/maps/house.json", "music"));
+    CHECK(has("assets/system/icons.png", "data/database/system.json", "icons.image"));
+    CHECK(has("assets/tilesets/field.png", "data/tilemaps/field.json", "images[0].path"));
+    // Звук события анимации и графика страницы события карты — с путём до поля.
+    CHECK(std::any_of(refs.begin(), refs.end(), [](const gameplay::AssetRef& ref) {
+        return ref.file == "data/database/animations.json" && ref.field.find(".events[") != std::string::npos &&
+               ref.kind == gameplay::AssetKind::Audio;
+    }));
+    CHECK(std::any_of(refs.begin(), refs.end(), [](const gameplay::AssetRef& ref) {
+        return ref.file == "data/maps/meadow.json" && ref.field.ends_with(".graphic.sheet");
+    }));
+    std::vector<gameplay::ProjectIssue> issues;
+    gameplay::checkAssetRefs(data.game, refs, issues);
+    CHECK_MESSAGE(issues.empty(), describe(issues));
+
+    CHECK(gameplay::validAssetPath("assets/system/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("/assets/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("assets\\icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("assets/../icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("./assets/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("C:/icon.png"));
+    CHECK_FALSE(gameplay::validAssetPath("assets/"));
+}
+
+TEST_CASE("ссылки на файлы (M6d): нет файла, другой регистр, не тот вид, команда события") {
+    DemoFiles files;
+    files.edit("data/database/enemies.json", [](data::JsonDocument& db) {
+        db["enemies"][0]["image"] = "assets/enemies/nope.png";
+        db["enemies"][1]["image"] = "assets/Enemies/" + db["enemies"][1]["image"].get<std::string>().substr(15);
+        db["enemies"][2]["image"] = "assets/audio/sounds/ok.ogg";
+    });
+    files.edit("data/maps/house.json", [](data::JsonDocument& map) {
+        map["events"][0]["pages"][0]["commands"].push_back(
+            data::JsonDocument::parse(R"({ "cmd": "play-sound", "file": "assets/audio/sounds/missing.ogg" })"));
+    });
+    files.edit("game.rccfrg", [](data::JsonDocument& project) { project["icon"] = "assets\\system\\title.png"; });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 5);
+    const auto find = [&](const std::string& field) -> const gameplay::ProjectIssue* {
+        for (const gameplay::ProjectIssue& issue : data.issues) {
+            if (issue.field == field) {
+                return &issue;
+            }
+        }
+        return nullptr;
+    };
+    const gameplay::ProjectIssue* missing = find("enemies[0].image");
+    REQUIRE(missing != nullptr);
+    CHECK(missing->file == "data/database/enemies.json");
+    CHECK(missing->message.find("файла assets/enemies/nope.png нет") != std::string::npos);
+    const gameplay::ProjectIssue* wrongCase = find("enemies[1].image");
+    REQUIRE(wrongCase != nullptr);
+    CHECK(wrongCase->message.find("есть assets/enemies/") != std::string::npos);
+    CHECK(wrongCase->message.find("регистр букв") != std::string::npos);
+    const gameplay::ProjectIssue* wrongKind = find("enemies[2].image");
+    REQUIRE(wrongKind != nullptr);
+    CHECK(wrongKind->message.find("не картинка PNG") != std::string::npos);
+    const gameplay::ProjectIssue* icon = find("icon");
+    REQUIRE(icon != nullptr);
+    CHECK(icon->file == "game.rccfrg");
+    CHECK(icon->message.find("не от корня проекта") != std::string::npos);
+    bool command = false;
+    for (const gameplay::ProjectIssue& issue : data.issues) {
+        if (issue.file == "data/maps/house.json") {
+            command = issue.field.starts_with("events[0].pages[0].commands[") && issue.field.ends_with("].file");
+        }
+    }
+    CHECK(command);
+}
+
+TEST_CASE("ссылки на файлы (M6d): нет листа персонажа — одна ошибка на поле") {
+    DemoFiles files;
+    files.edit("data/database/actors.json", [](data::JsonDocument& db) { db["actors"][0]["sheet"] = "ghost"; });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 1); // нет ни .png, ни .meta.json — ошибка одна
+    CHECK(data.issues.front().field == "actors[0].sheet");
+    CHECK(data.issues.front().message.find("assets/characters/ghost.png") != std::string::npos);
+}

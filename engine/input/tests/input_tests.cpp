@@ -1,0 +1,489 @@
+// Тесты ввода на синтетических событиях SDL: SDL_Init не нужен.
+
+#include <rccfrg/input/input.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+using rccfrg::input::Action;
+using rccfrg::input::Device;
+using rccfrg::input::Input;
+using rccfrg::input::PadElement;
+using rccfrg::input::PadLayout;
+
+namespace {
+
+SDL_Event key(SDL_Scancode scancode, bool down, bool repeat = false) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    event.key.scancode = scancode;
+    event.key.down = down;
+    event.key.repeat = repeat;
+    return event;
+}
+
+SDL_Event padButton(SDL_JoystickID pad, SDL_GamepadButton button, bool down) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+    event.gbutton.which = pad;
+    event.gbutton.button = static_cast<Uint8>(button);
+    event.gbutton.down = down;
+    return event;
+}
+
+SDL_Event padAxis(SDL_JoystickID pad, SDL_GamepadAxis axis, Sint16 value) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    event.gaxis.which = pad;
+    event.gaxis.axis = static_cast<Uint8>(axis);
+    event.gaxis.value = value;
+    return event;
+}
+
+SDL_Event mouseButton(float x, float y, bool down, SDL_MouseID which = 1) {
+    SDL_Event event{};
+    event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.which = which;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.down = down;
+    event.button.x = x;
+    event.button.y = y;
+    return event;
+}
+
+// Окно телефона 2400×1080: палец — в пикселях окна (событие несёт доли окна).
+constexpr float kWidth = 2400.0f;
+constexpr float kHeight = 1080.0f;
+
+SDL_Event finger(SDL_EventType type, SDL_FingerID id, float x, float y, SDL_TouchID touch = 7) {
+    SDL_Event event{};
+    event.type = type;
+    event.tfinger.touchID = touch;
+    event.tfinger.fingerID = id;
+    event.tfinger.x = x / kWidth;
+    event.tfinger.y = y / kHeight;
+    return event;
+}
+
+// Крестовина слева внизу, три кнопки справа внизу, «≡» слева вверху.
+PadLayout padLayout() {
+    PadLayout layout{};
+    layout[static_cast<std::size_t>(PadElement::DPad)] = {300.0f, 800.0f, 150.0f};
+    layout[static_cast<std::size_t>(PadElement::Ok)] = {2100.0f, 900.0f, 70.0f};
+    layout[static_cast<std::size_t>(PadElement::Cancel)] = {2250.0f, 750.0f, 70.0f};
+    layout[static_cast<std::size_t>(PadElement::Dash)] = {1950.0f, 750.0f, 70.0f};
+    layout[static_cast<std::size_t>(PadElement::Menu)] = {100.0f, 100.0f, 50.0f};
+    return layout;
+}
+
+// Ввод с экранным геймпадом, как на телефоне.
+void enablePad(Input& input) {
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.setWindowMetrics(static_cast<int>(kWidth), static_cast<int>(kHeight), 1.0f);
+    input.setVirtualPadEnabled(true);
+    input.setVirtualPadLayout(padLayout());
+}
+
+} // namespace
+
+TEST_CASE("клавиша: triggered в первом шаге, pressed пока удерживается, released после отпускания") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+
+    input.handleEvent(key(SDL_SCANCODE_Z, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    CHECK(input.isPressed(Action::Ok));
+    CHECK(input.lastDevice() == Device::Keyboard);
+
+    input.beginStep();
+    CHECK_FALSE(input.isTriggered(Action::Ok));
+    CHECK(input.isPressed(Action::Ok));
+
+    input.handleEvent(key(SDL_SCANCODE_Z, false));
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    CHECK(input.isReleased(Action::Ok));
+
+    input.beginStep();
+    CHECK_FALSE(input.isReleased(Action::Ok));
+}
+
+TEST_CASE("короткое нажатие между шагами не теряется") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+
+    input.handleEvent(key(SDL_SCANCODE_RETURN, true));
+    input.handleEvent(key(SDL_SCANCODE_RETURN, false));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    CHECK(input.isPressed(Action::Ok));
+
+    input.beginStep();
+    CHECK(input.isReleased(Action::Ok));
+    CHECK_FALSE(input.isPressed(Action::Ok));
+}
+
+TEST_CASE("повторное нажатие за один шаг при удержании другой клавиши того же действия") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+
+    input.handleEvent(key(SDL_SCANCODE_Z, true));
+    input.beginStep();
+    REQUIRE(input.isTriggered(Action::Ok));
+
+    // Z держим, Enter нажали — это новое нажатие действия Ok.
+    input.handleEvent(key(SDL_SCANCODE_RETURN, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+}
+
+TEST_CASE("автоповтор ОС игнорируется, автоповтор движка идёт по шагам") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.setRepeatSettings({.firstDelaySteps = 3, .intervalSteps = 2});
+
+    input.handleEvent(key(SDL_SCANCODE_DOWN, true));
+    int repeats = 0;
+    int triggers = 0;
+    for (int step = 0; step < 10; ++step) {
+        input.handleEvent(key(SDL_SCANCODE_DOWN, true, /*repeat=*/true));
+        input.beginStep();
+        triggers += input.isTriggered(Action::Down) ? 1 : 0;
+        repeats += input.isRepeated(Action::Down) ? 1 : 0;
+    }
+    CHECK(triggers == 1);
+    // Шаги 0 (нажатие), 3, 5, 7, 9.
+    CHECK(repeats == 5);
+}
+
+TEST_CASE("направление с клавиатуры: 8 направлений, вектор нормирован") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, true));
+    input.handleEvent(key(SDL_SCANCODE_W, true));
+    input.beginStep();
+    const auto v = input.moveVector();
+    CHECK(v.x == doctest::Approx(std::sqrt(0.5f)));
+    CHECK(v.y == doctest::Approx(-std::sqrt(0.5f)));
+}
+
+TEST_CASE("геймпад: кнопки дают действия, стик — аналоговое направление с мёртвой зоной") {
+    Input input;
+
+    input.handleEvent(padButton(42, SDL_GAMEPAD_BUTTON_SOUTH, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    CHECK(input.lastDevice() == Device::Gamepad);
+
+    input.handleEvent(padButton(42, SDL_GAMEPAD_BUTTON_SOUTH, false));
+    input.handleEvent(padAxis(42, SDL_GAMEPAD_AXIS_LEFTX, 3000)); // в мёртвой зоне
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(0.0f));
+
+    input.handleEvent(padAxis(42, SDL_GAMEPAD_AXIS_LEFTX, 32767));
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(1.0f));
+    CHECK(input.isPressed(Action::Right)); // стик нажимает направление для меню
+
+    input.handleEvent(padAxis(42, SDL_GAMEPAD_AXIS_LEFTX, 16000));
+    input.beginStep();
+    CHECK(input.moveVector().x > 0.3f);
+    CHECK(input.moveVector().x < 0.7f);
+    CHECK_FALSE(input.isPressed(Action::Right));
+}
+
+TEST_CASE("крестовина важнее стика") {
+    Input input;
+    input.handleEvent(padAxis(1, SDL_GAMEPAD_AXIS_LEFTX, 32767));
+    input.handleEvent(padButton(1, SDL_GAMEPAD_BUTTON_DPAD_UP, true));
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(0.0f));
+    CHECK(input.moveVector().y == doctest::Approx(-1.0f));
+}
+
+TEST_CASE("экранный геймпад выключен: касания и мышь ничего не делают") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.setWindowMetrics(static_cast<int>(kWidth), static_cast<int>(kHeight), 1.0f);
+    input.setVirtualPadLayout(padLayout());
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 2100.0f, 900.0f));
+    input.handleEvent(mouseButton(2100.0f, 900.0f, true));
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    CHECK(input.lastDevice() == Device::Keyboard);
+    CHECK_FALSE(input.virtualPadVisible());
+}
+
+TEST_CASE("экранный геймпад: несколько пальцев сразу — бег держат, «действие» нажимают") {
+    Input input;
+    enablePad(input);
+    REQUIRE(input.virtualPadVisible());
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 1960.0f, 740.0f)); // «бег»
+    input.beginStep();
+    CHECK(input.isPressed(Action::Dash));
+    CHECK(input.lastDevice() == Device::Touch);
+    CHECK(input.virtualPadPressed(PadElement::Dash));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 2, 2100.0f, 900.0f)); // «действие»
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    CHECK(input.isPressed(Action::Dash));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 2, 2100.0f, 900.0f));
+    input.beginStep();
+    CHECK(input.isReleased(Action::Ok));
+    CHECK(input.isPressed(Action::Dash));
+    CHECK_FALSE(input.virtualPadPressed(PadElement::Ok));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 1, 1960.0f, 740.0f));
+    input.beginStep();
+    CHECK(input.isReleased(Action::Dash));
+}
+
+TEST_CASE("экранный геймпад: палец ведут по крестовине — восемь направлений, середина — ничего") {
+    Input input;
+    enablePad(input);
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 400.0f, 800.0f)); // вправо
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Right));
+    CHECK(input.moveVector().x == doctest::Approx(1.0f));
+    CHECK(input.virtualPadDirection().x == doctest::Approx(1.0f));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 230.0f, 730.0f)); // влево-вверх
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Up));
+    CHECK(input.isTriggered(Action::Left));
+    CHECK(input.isReleased(Action::Right));
+    CHECK(input.moveVector().x == doctest::Approx(-std::sqrt(0.5f)));
+    CHECK(input.moveVector().y == doctest::Approx(-std::sqrt(0.5f)));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 310.0f, 790.0f)); // у середины
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(0.0f));
+    CHECK(input.moveVector().y == doctest::Approx(0.0f));
+    CHECK(input.virtualPadPressed(PadElement::DPad) == false);
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 20.0f, 810.0f)); // далеко за левым краем
+    input.beginStep();
+    CHECK(input.isPressed(Action::Left));
+    CHECK_FALSE(input.isPressed(Action::Up));
+    CHECK_FALSE(input.isPressed(Action::Down));
+
+    // Короткий тап по стрелке между шагами — направление на шаг.
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 1, 20.0f, 810.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 2, 300.0f, 900.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 2, 300.0f, 900.0f));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Down));
+    CHECK(input.moveVector().y == doctest::Approx(1.0f));
+}
+
+TEST_CASE("экранный геймпад: палец ушёл с кнопки — отпустил, вернулся — нажал снова") {
+    Input input;
+    enablePad(input);
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 2100.0f, 900.0f));
+    input.beginStep();
+    REQUIRE(input.isPressed(Action::Ok));
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 2150.0f, 900.0f)); // чуть съехал — держит
+    input.beginStep();
+    CHECK(input.isPressed(Action::Ok));
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 1800.0f, 500.0f));
+    input.beginStep();
+    CHECK(input.isReleased(Action::Ok));
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 1955.0f, 750.0f)); // на «бег» — его не нажимает
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Dash));
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 2090.0f, 910.0f));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+}
+
+TEST_CASE("экранный геймпад: мимо кнопок и «≡», которой нет, — ничего") {
+    Input input;
+    enablePad(input);
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 1200.0f, 500.0f));
+    input.beginStep();
+    for (std::size_t i = 0; i < rccfrg::input::kActionCount; ++i) {
+        CHECK_FALSE(input.isPressed(static_cast<Action>(i)));
+    }
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 1, 1200.0f, 500.0f));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 2, 100.0f, 100.0f));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Menu));
+    // «≡» пропала с экрана (событие началось): палец на её месте её больше не держит.
+    PadLayout layout = padLayout();
+    layout[static_cast<std::size_t>(PadElement::Menu)].radius = 0.0f;
+    input.setVirtualPadLayout(layout);
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Menu));
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 2, 100.0f, 100.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 3, 100.0f, 100.0f));
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Menu));
+}
+
+TEST_CASE("экранный геймпад прячется от клавиши и геймпада, появляется от касания, которое ничего не нажимает") {
+    Input input;
+    enablePad(input);
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 1960.0f, 740.0f)); // держим «бег»
+    input.beginStep();
+    REQUIRE(input.isPressed(Action::Dash));
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, true));
+    input.beginStep();
+    CHECK_FALSE(input.virtualPadVisible());
+    CHECK_FALSE(input.isPressed(Action::Dash)); // спрятанный геймпад ничего не держит
+    CHECK(input.isPressed(Action::Right));
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, false));
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 1, 1960.0f, 740.0f));
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 2, 2100.0f, 900.0f)); // по месту «действия»
+    input.beginStep();
+    CHECK(input.virtualPadVisible());
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 2, 2100.0f, 900.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 3, 2100.0f, 900.0f));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok)); // следующее — уже нажимает
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 3, 2100.0f, 900.0f));
+
+    // «Назад» на Android — жест телефона: геймпад остаётся.
+    input.handleEvent(key(SDL_SCANCODE_AC_BACK, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Cancel));
+    CHECK(input.virtualPadVisible());
+    // Кнопка геймпада и подключение геймпада прячут.
+    input.handleEvent(padButton(4, SDL_GAMEPAD_BUTTON_EAST, true));
+    input.beginStep();
+    CHECK_FALSE(input.virtualPadVisible());
+    input.injectTouch(1200.0f, 500.0f);
+    input.beginStep();
+    REQUIRE(input.virtualPadVisible());
+    SDL_Event added{};
+    added.type = SDL_EVENT_GAMEPAD_ADDED;
+    added.gdevice.which = 5;
+    input.handleEvent(added);
+    CHECK_FALSE(input.virtualPadVisible());
+}
+
+TEST_CASE("экранный геймпад: правка расположения — касание первого пальца, кнопки не нажимаются") {
+    Input input;
+    enablePad(input);
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 2100.0f, 900.0f)); // «действие» открыло правку
+    input.beginStep();
+    REQUIRE(input.isTriggered(Action::Ok));
+    input.setVirtualPadEditing(true);
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 1, 2100.0f, 900.0f)); // этот палец правку не трогает
+    input.beginStep();
+    CHECK_FALSE(input.editTouch().released);
+
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 2, 300.0f, 800.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 3, 2100.0f, 900.0f)); // второй палец не считается
+    input.beginStep();
+    CHECK(input.editTouch().triggered);
+    CHECK(input.editTouch().pressed);
+    CHECK(input.editTouch().x == doctest::Approx(300.0f));
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    CHECK_FALSE(input.isPressed(Action::Right));
+    input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 2, 500.0f, 700.0f));
+    input.beginStep();
+    CHECK_FALSE(input.editTouch().triggered);
+    CHECK(input.editTouch().x == doctest::Approx(500.0f));
+    CHECK(input.editTouch().y == doctest::Approx(700.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 2, 500.0f, 700.0f));
+    input.beginStep();
+    CHECK(input.editTouch().released);
+    CHECK_FALSE(input.editTouch().pressed);
+
+    // Короткое касание между шагами не теряется.
+    input.injectTouch(40.0f, 50.0f);
+    input.beginStep();
+    CHECK(input.editTouch().triggered);
+    CHECK(input.editTouch().released);
+    CHECK(input.editTouch().x == doctest::Approx(40.0f));
+
+    input.setVirtualPadEditing(false);
+    input.handleEvent(finger(SDL_EVENT_FINGER_UP, 3, 2100.0f, 900.0f));
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 4, 2100.0f, 900.0f));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+}
+
+TEST_CASE("экранный геймпад: мышь — палец (с учётом плотности), синтетические события игнорируются") {
+    Input input;
+    enablePad(input);
+    input.setWindowMetrics(static_cast<int>(kWidth), static_cast<int>(kHeight), 2.0f);
+    input.handleEvent(mouseButton(1050.0f, 450.0f, true)); // 2100×900 в пикселях
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    input.handleEvent(mouseButton(1050.0f, 450.0f, false));
+    input.beginStep();
+    CHECK(input.isReleased(Action::Ok));
+
+    input.handleEvent(mouseButton(1050.0f, 450.0f, true, SDL_TOUCH_MOUSEID));
+    input.handleEvent(finger(SDL_EVENT_FINGER_DOWN, 1, 2100.0f, 900.0f, SDL_MOUSE_TOUCHID));
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+}
+
+TEST_CASE("потеря фокуса отпускает клавиши") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.handleEvent(key(SDL_SCANCODE_LEFT, true));
+    input.beginStep();
+    REQUIRE(input.isPressed(Action::Left));
+
+    SDL_Event focusLost{};
+    focusLost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    input.handleEvent(focusLost);
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Left));
+    CHECK(input.isReleased(Action::Left));
+}
+
+TEST_CASE("клавиши Android: «Назад» — отмена, Menu — меню, центр крестовины пульта (Enter) — действие") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.handleEvent(key(SDL_SCANCODE_AC_BACK, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Cancel));
+    input.handleEvent(key(SDL_SCANCODE_MENU, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Menu));
+    input.handleEvent(key(SDL_SCANCODE_RETURN, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+}
+
+TEST_CASE("короткое нажатие стрелки между шагами даёт направление на один шаг") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, true));
+    input.handleEvent(key(SDL_SCANCODE_RIGHT, false));
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(1.0f));
+    input.beginStep();
+    CHECK(input.moveVector().x == doctest::Approx(0.0f));
+}
+
+TEST_CASE("автоматический ввод: нажатие действия и касание экранного геймпада на один шаг") {
+    Input input;
+    enablePad(input);
+    input.injectPress(Action::Down);
+    input.injectTouch(1950.0f, 750.0f); // «бег»
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Dash));
+    CHECK(input.isPressed(Action::Dash));
+    CHECK(input.moveVector().y == doctest::Approx(1.0f));
+    CHECK(input.lastDevice() == Device::Touch);
+
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Dash));
+    CHECK(input.isReleased(Action::Dash));
+    CHECK(input.moveVector().y == doctest::Approx(0.0f));
+}

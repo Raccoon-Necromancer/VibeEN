@@ -1,0 +1,213 @@
+{
+  "format": "rccfrg.skills",
+  "version": 1,
+  "skills": [
+    {
+      "id": 1,
+      "name": "str:skill.attack",
+      "description": "str:skill.attack.desc",
+      "scope": "enemy",
+      "hitType": "physical",
+      "successRate": 95,
+      "message": "str:skill.attack.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.atk * 4 - target.def * 2",
+        "variance": 20,
+        "critical": true,
+        "element": "attack"
+      },
+      "animation": -1
+    },
+    {
+      "id": 2,
+      "name": "str:skill.tail",
+      "description": "str:skill.tail.desc",
+      "icon": 4,
+      "mpCost": 4,
+      "scope": "enemy",
+      "hitType": "physical",
+      "message": "str:skill.tail.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.atk * 5 - target.def * 2",
+        "variance": 15,
+        "critical": true
+      },
+      "animation": 2
+    },
+    {
+      "id": 3,
+      "name": "str:skill.song",
+      "description": "str:skill.song.desc",
+      "icon": 5,
+      "mpCost": 5,
+      "scope": "ally",
+      "occasion": "always",
+      "message": "str:skill.song.message",
+      "damage": {
+        "type": "hp-recover",
+        "formula": "user.mat * 3 + 15",
+        "variance": 10
+      },
+      "animation": 3
+    },
+    {
+      "id": 4,
+      "name": "str:skill.spit",
+      "scope": "enemy",
+      "hitType": "physical",
+      "successRate": 90,
+      "message": "str:skill.spit.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.atk * 3 - target.def",
+        "variance": 20
+      },
+      "animation": 6
+    },
+    {
+      "id": 5,
+      "name": "str:skill.peck",
+      "scope": "enemy",
+      "hitType": "physical",
+      "successRate": 95,
+      "message": "str:skill.peck.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.atk * 4 - target.def * 2",
+        "variance": 20,
+        "critical": true
+      },
+      "animation": 7
+    },
+    {
+      "id": 6,
+      "name": "str:skill.caw",
+      "mpCost": 6,
+      "scope": "all-enemies",
+      "hitType": "magical",
+      "message": "str:skill.caw.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.mat * 2 + 10 - target.mdf",
+        "variance": 20
+      },
+      "animation": 8
+    },
+    {
+      "id": 7,
+      "name": "str:skill.lullaby",
+      "description": "str:skill.lullaby.desc",
+      "icon": 6,
+      "mpCost": 6,
+      "scope": "all-enemies",
+      "hitType": "magical",
+      "message": "str:skill.lullaby.message",
+      "effects": [
+        {
+          "type": "add-state",
+          "state": 3,
+          "chance": 70
+        }
+      ],
+      "animation": 4
+    },
+    {
+      "id": 8,
+      "name": "str:skill.thorns",
+      "description": "str:skill.thorns.desc",
+      "icon": 7,
+      "mpCost": 5,
+      "scope": "enemy",
+      "hitType": "magical",
+      "message": "str:skill.thorns.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.mat * 3 + 10 - target.mdf",
+        "variance": 15,
+        "element": "nature"
+      },
+      "animation": 5
+    },
+    {
+      "id": 9,
+      "name": "str:skill.cheer",
+      "description": "str:skill.cheer.desc",
+      "icon": 15,
+      "mpCost": 5,
+      "scope": "user",
+      "message": "str:skill.cheer.message",
+      "effects": [
+        {
+          "type": "add-state",
+          "state": 5
+        }
+      ],
+      "animation": 9
+    },
+    {
+      "id": 10,
+      "name": "str:skill.bite",
+      "scope": "enemy",
+      "hitType": "physical",
+      "successRate": 90,
+      "message": "str:skill.bite.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.atk * 3 - target.def",
+        "variance": 20
+      },
+      "effects": [
+        {
+          "type": "add-state",
+          "state": 2,
+          "chance": 60
+        }
+      ],
+      "animation": 10
+    },
+    {
+      "id": 11,
+      "name": "str:skill.stunPeck",
+      "scope": "enemy",
+      "hitType": "physical",
+      "successRate": 90,
+      "message": "str:skill.stunPeck.message",
+      "damage": {
+        "type": "hp-damage",
+        "formula": "user.atk * 2 - target.def",
+        "variance": 20
+      },
+      "effects": [
+        {
+          "type": "add-state",
+          "state": 4,
+          "chance": 80
+        }
+      ],
+      "animation": 12
+    },
+    {
+      "id": 12,
+      "name": "str:skill.rouse",
+      "description": "str:skill.rouse.desc",
+      "icon": 16,
+      "mpCost": 6,
+      "scope": "dead-ally",
+      "occasion": "always",
+      "message": "str:skill.rouse.message",
+      "effects": [
+        {
+          "type": "remove-state",
+          "state": 1
+        },
+        {
+          "type": "recover-hp",
+          "percent": 25
+        }
+      ],
+      "animation": 11
+    }
+  ]
+}

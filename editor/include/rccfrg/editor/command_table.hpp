@@ -1,0 +1,151 @@
+#pragma once
+
+// Таблица описаний команд событий (решение 3 плана M5b): ID, группа, поля с видами. Из неё
+// редактор строит формы, палитру с поиском, команду по умолчанию и строку-сводку в списке.
+// Формат команд — engine/data/include/rccfrg/data/event.hpp; тест сверяет таблицу с разборщиком
+// движка (каждая команда по умолчанию разбирается, все команды движка описаны).
+//
+// Надписи — ключи терминов редактора (editor/lang/<язык>.json): "cmd.<id>" — название команды,
+// "cmdgroup.<группа>" — группа палитры, "field.<label>" — подпись поля, "value.<label>.<значение>" —
+// значение поля-выбора.
+
+#include <rccfrg/editor/json_utils.hpp>
+
+#include <rccfrg/data/event.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace rccfrg::gameplay {
+struct GameData;
+}
+
+namespace rccfrg::editor {
+
+enum class FieldKind : std::uint8_t {
+    Text, // строка в одну строку; ключ "str:…" правится в таблице строк
+    Multiline, // текст в несколько строк (заметка)
+    Markup, // текст сообщения с разметкой (несколько строк)
+    Int, // целое в пределах [min, max]
+    Bool, // флажок
+    Choice, // одно из значений values (строки)
+    Switch, // переключатель: ID или имя из names.json
+    Variable, // переменная: ID или имя
+    SelfSwitch, // локальный переключатель A–D
+    Actor, // персонаж БД
+    ActorOrParty, // персонаж или вся партия ("party")
+    ItemOrEquipment, // вещь: одно из полей "item", "weapon", "armor", "accessory" (вид — ключ поля)
+    BattlerTarget, // "actor": ID | "party" или "enemy": номер | "all" — одно из двух
+    Enemy, // враг группы: номер с 0 или "all"
+    Troop, // группа врагов
+    State, // состояние
+    CommonEvent, // общее событие
+    Map, // карта проекта
+    Direction, // направление: down, left, right, up; пусто — поле убирается
+    Music, // файл музыки (пусто — тишина)
+    Sound, // файл звука
+    Code, // код JavaScript
+    Json, // любой JSON (аргументы плагина)
+};
+
+struct FieldDesc {
+    std::string_view key;
+    FieldKind kind = FieldKind::Text;
+    std::string_view label; // термин "field.<label>"
+    int min = 0; // для Int
+    int max = 0;
+    std::string_view values; // для Choice: значения через '|'
+    bool removeWhenEmpty = false; // пустое значение — поле убирается из данных (необязательное поле)
+};
+
+enum class CommandGroup : std::uint8_t { Message, Flow, Variables, Party, Map, Screens, Battle, Audio, Advanced };
+inline constexpr std::string_view kCommandGroupNames[] = {"message", "flow",   "variables", "party",   "map",
+                                                          "screens", "battle", "audio",     "advanced"};
+
+// Свои формы у сложных команд; у остальных форма строится по полям.
+enum class CustomForm : std::uint8_t { None, Text, Choice, If, Transfer, MoveRoute, Shop };
+
+struct CommandDesc {
+    std::string_view id;
+    CommandGroup group = CommandGroup::Flow;
+    std::span<const FieldDesc> fields;
+    CustomForm form = CustomForm::None;
+    bool loopOnly = false; // только внутри "loop" ("break")
+    // Ключи команды в привычном порядке (для новых полей, json_utils.hpp: setOrdered).
+    std::span<const std::string_view> keyOrder;
+
+    [[nodiscard]] bool hasForm() const noexcept { return form != CustomForm::None || !fields.empty(); }
+};
+
+[[nodiscard]] std::span<const CommandDesc> commandTable();
+[[nodiscard]] const CommandDesc* findCommand(std::string_view id);
+// Значения поля-выбора: "a|b|c" → ["a", "b", "c"].
+[[nodiscard]] std::vector<std::string_view> choiceValues(const FieldDesc& field);
+
+// Ветви команды — вложенные списки команд, как они показываются в списке: ключ (или путь от команды,
+// "branches/1"), термин строки ветви и признак «ветвь показывается всегда» (иначе — только когда
+// ключ есть в данных).
+struct BranchDesc {
+    std::string path;
+    std::string term;
+    bool always = true;
+    std::string label; // текст строки ветви (вариант выбора)
+};
+// Ветви команды command. headerBranch — ветвь, которую открывает сама строка команды (then у "if",
+// commands у "loop"); у остальных первая ветвь — отдельной строкой.
+[[nodiscard]] std::vector<BranchDesc> commandBranches(const JsonDocument& command, bool& headerBranch);
+// Термин строки конца блока ("end.if", "end.choice"…); пусто — у команды нет блока.
+[[nodiscard]] std::string_view blockEndTerm(std::string_view id);
+
+// Значения для команды по умолчанию: ссылки — на первые записи проекта.
+struct CommandDefaults {
+    std::string map = "map001"; // текущая карта (перенос)
+    int actor = 1;
+    int item = 1;
+    int troop = 1;
+    int state = 1;
+    int commonEvent = 1;
+    std::string sound = "assets/audio/sounds/ok.ogg";
+    // Тексты по умолчанию (варианты выбора): термин → надпись. Пусто — ключ термина.
+    std::function<std::string(std::string_view)> term;
+};
+[[nodiscard]] CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
+                                              std::function<std::string(std::string_view)> term);
+[[nodiscard]] JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults);
+
+// Чем раскрывать ссылки в строках-сводках.
+struct SummaryContext {
+    std::function<std::string(std::string_view)> term; // ключ термина → надпись
+    std::function<std::string(std::string_view)> text; // поле текста ("str:…" или сам текст) → текст
+    const gameplay::GameData* game = nullptr; // имена записей БД и переменных; nullptr — номера
+    std::function<std::string(std::string_view)> mapName; // ID карты → имя; пусто — ID
+};
+
+// Команда ничего не делает в бою — боевые события группы её пропускают (решение 3 плана M6b): перенос,
+// маршрут движения, магазин, меню, экран сохранения, бой, команда плагина, код JavaScript. Палитра
+// боевых событий её не предлагает, в списке она бледная.
+[[nodiscard]] bool skippedInBattle(std::string_view id) noexcept;
+
+// Строка команды в списке: «Название: подробности».
+[[nodiscard]] std::string commandSummary(const JsonDocument& command, const SummaryContext& context);
+// Вид вещи в объекте команды, товара или условия — по ключу поля ("item", "weapon", "armor",
+// "accessory"); нет ни одного — предмет.
+[[nodiscard]] data::ItemKind itemKindOf(const JsonDocument& object);
+// «#3 Морковка» — вещь вида kind.
+[[nodiscard]] std::string itemLabel(data::ItemKind kind, int id, const SummaryContext& context);
+// Условие страницы или команды "if": части через «и».
+[[nodiscard]] std::string conditionSummary(const JsonDocument& condition, const SummaryContext& context);
+// Шаг маршрута движения.
+[[nodiscard]] std::string routeStepSummary(const JsonDocument& step, const SummaryContext& context);
+// Имена ссылок (для форм и сводок): «#3 clock», «#2 Слайм»…
+[[nodiscard]] std::string switchLabel(const JsonDocument& id, const SummaryContext& context);
+[[nodiscard]] std::string variableLabel(const JsonDocument& id, const SummaryContext& context);
+[[nodiscard]] std::string recordLabel(FieldKind kind, int id, const SummaryContext& context);
+
+// Подстановка {0}, {1}… в термин.
+[[nodiscard]] std::string formatTerm(std::string_view pattern, std::span<const std::string> args);
+
+} // namespace rccfrg::editor

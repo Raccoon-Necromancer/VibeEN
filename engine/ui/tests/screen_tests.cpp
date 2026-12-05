@@ -1,0 +1,291 @@
+// Экраны меню и магазина без окна и GPU: демо-проект (только чтение), окно 1280×720 с рендерером-заглушкой,
+// ввод — синтетические нажатия действий.
+
+#include <rccfrg/data/event.hpp>
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/input/input.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/test/fake_renderer.hpp>
+#include <rccfrg/ui/screens.hpp>
+#include <rccfrg/ui/virtual_gamepad.hpp>
+
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <initializer_list>
+#include <map>
+#include <memory>
+#include <optional>
+#include <random>
+#include <span>
+#include <string>
+#include <utility>
+
+using namespace rccfrg;
+using input::Action;
+
+namespace {
+
+using rccfrg::test::FakeRenderer;
+
+constexpr int kWindowWidth = 1280;
+constexpr int kWindowHeight = 720;
+
+// Папка сохранений, которой нет: её никто не создаёт. Имя — своё у каждого процесса, со случайным суффиксом: папка с
+// общим именем, оставленная кем-то другим, подсунула бы экранам сохранения.
+std::string missingSaveFolder() {
+    std::random_device random;
+    const std::string name =
+        "rccfrg-ui-screens-no-saves-" + std::to_string((std::uint64_t{random()} << 32U) | random());
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
+// Ход игры: сохранений нет, «На титул» только считается.
+class FakeFlow final : public ui::GameFlow {
+public:
+    void newGame() override {}
+    bool loadGame(int /*slot*/) override { return false; }
+    bool saveGame(int /*slot*/) override { return false; }
+    void toTitle() override { ++toTitleCalls; }
+    void quit() override {}
+    [[nodiscard]] const gameplay::SaveStore& saves() const override { return m_saves; }
+    [[nodiscard]] data::Settings& settings() override { return m_settings; }
+    void applySettings() override {}
+    void storeSettings() override {}
+
+    int toTitleCalls = 0;
+
+private:
+    gameplay::SaveStore m_saves{missingSaveFolder(), 3};
+    data::Settings m_settings;
+};
+
+// Демо-проект и всё, что нужно экранам; масштаб интерфейса — как в настройках плеера.
+class ScreenLab {
+public:
+    explicit ScreenLab(double uiScale) {
+        auto loaded = gameplay::loadGameData(RCCFRG_DEMO_DIR "/game.rccfrg");
+        REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+        m_game.emplace(std::move(*loaded.value));
+        party().setupNewGame();
+        m_metrics.scale = uiScale;
+        input.setWindowMetrics(kWindowWidth, kWindowHeight, 1.0f);
+        input::applyDefaultKeyBindings(input);
+    }
+
+    [[nodiscard]] gameplay::Party party() { return {state, m_game->database}; }
+    [[nodiscard]] data::Database& database() { return m_game->database; }
+
+    // Инвентарь — ровно эти предметы (ID → количество), без снаряжения.
+    void setItems(std::initializer_list<std::pair<int, int>> items) {
+        for (const data::ItemKind kind :
+             {data::ItemKind::Item, data::ItemKind::Weapon, data::ItemKind::Armor, data::ItemKind::Accessory}) {
+            const std::map<int, int> owned = state.items(kind);
+            for (const auto& [id, count] : owned) {
+                party().changeItems(kind, id, -count);
+            }
+        }
+        for (const auto& [id, count] : items) {
+            party().changeItems(data::ItemKind::Item, id, count);
+        }
+    }
+    [[nodiscard]] int count(int itemId) const { return state.itemCount(data::ItemKind::Item, itemId); }
+
+    [[nodiscard]] ui::ScreenEnv env() {
+        return {.game = *m_game,
+                .state = state,
+                .ui = m_ui,
+                .image = {},
+                .reservedCommonEvents = nullptr,
+                .flow = &flow,
+                .formulas = nullptr,
+                .messages = nullptr,
+                .plugins = nullptr};
+    }
+
+    void open(std::unique_ptr<scene::Scene> scene) {
+        m_scenes.push(std::move(scene));
+        step(); // раскладка экранов известна после первой отрисовки
+    }
+
+    // Шаг игры и кадр, как в плеере: экраны раскладываются и в update, и в draw.
+    void step() {
+        input.beginStep();
+        m_scenes.update();
+        m_scenes.draw(m_renderer, 0.0);
+    }
+
+    void press(Action action) {
+        input.injectPress(action);
+        step();
+    }
+
+    // Экранный геймпад, как на телефоне: окно — экран высотой 66 мм.
+    void enableVirtualGamepad() {
+        input.setVirtualPadEnabled(true);
+        pad.setScreen({.bounds = {0, 0, kWindowWidth, kWindowHeight},
+                       .deviceSafeArea = std::nullopt,
+                       .pixelsPerMm = kWindowHeight / ui::kDesktopPadScreenMm,
+                       .menuX = 12.0f,
+                       .menuY = 12.0f});
+        m_ui.virtualGamepad = &pad;
+    }
+
+    // Палец на экране (пиксели окна): коснулся, провёл за несколько шагов, поднял.
+    void finger(SDL_EventType type, float x, float y) {
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.touchID = 7;
+        event.tfinger.fingerID = 1;
+        event.tfinger.x = x / static_cast<float>(kWindowWidth);
+        event.tfinger.y = y / static_cast<float>(kWindowHeight);
+        input.handleEvent(event);
+    }
+    void drag(float fromX, float fromY, float toX, float toY) {
+        finger(SDL_EVENT_FINGER_DOWN, fromX, fromY);
+        step();
+        constexpr int kMoves = 4;
+        for (int i = 1; i <= kMoves; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(kMoves);
+            finger(SDL_EVENT_FINGER_MOTION, fromX + (toX - fromX) * t, fromY + (toY - fromY) * t);
+            step();
+        }
+        finger(SDL_EVENT_FINGER_UP, toX, toY);
+        step();
+    }
+    void touch(float x, float y) {
+        input.injectTouch(x, y);
+        step();
+    }
+
+    input::Input input;
+    gameplay::GameState state;
+    FakeFlow flow;
+    ui::VirtualGamepad pad;
+
+private:
+    std::optional<gameplay::GameData> m_game;
+    render::UiMetrics m_metrics;
+    ui::UiContext m_ui{.input = input,
+                       .text = nullptr,
+                       .skin = nullptr,
+                       .audio = nullptr,
+                       .metrics = &m_metrics,
+                       .icons = nullptr,
+                       .sounds = {}};
+    FakeRenderer m_renderer;
+    scene::SceneManager m_scenes;
+};
+
+// Предметы демо — на всю партию и всегда к месту («рост» атаки): применяются сразу, без выбора персонажа.
+void usableOnParty(data::Database& database) {
+    data::ItemEffect grow;
+    grow.type = data::EffectType::Grow;
+    grow.param = data::Param::Attack;
+    grow.value = 1;
+    for (data::ItemDef& item : database.items) {
+        item.scope = data::ItemScope::Party;
+        item.effects = {grow};
+    }
+}
+
+data::ShopCommand carrotShop() {
+    data::ShopCommand command;
+    command.goods.push_back({data::ItemKind::Item, 1, -1});
+    return command;
+}
+
+} // namespace
+
+TEST_CASE("Главное меню на масштабе 1,5: с первой команды «вверх» — на последнюю, «На титул»") {
+    // Масштаб интерфейса 1,5 (телефон): из восьми команд видно шесть, список прокручивается за курсором.
+    ScreenLab lab(1.5);
+    lab.open(ui::createMenuScene(lab.env()));
+    lab.press(Action::Up); // с «Предметов» — на последнюю команду
+    lab.press(Action::Ok);
+    lab.press(Action::Left); // в вопросе — «Да»
+    lab.press(Action::Ok);
+    CHECK(lab.flow.toTitleCalls == 1);
+}
+
+TEST_CASE("Предметы: вещь кончилась — курсор на вещи, что встала на её место") {
+    ScreenLab lab(1.0);
+    usableOnParty(lab.database());
+    lab.setItems({{1, 1}, {2, 2}});
+    lab.open(ui::createMenuScene(lab.env()));
+    lab.press(Action::Ok); // «Предметы»
+    lab.press(Action::Ok); // из вкладок — в список
+    lab.press(Action::Ok); // морковка — последняя
+    REQUIRE(lab.count(1) == 0);
+    lab.press(Action::Ok); // пирожок на её месте
+    CHECK(lab.count(2) == 1);
+    lab.press(Action::Ok);
+    CHECK(lab.count(2) == 0);
+}
+
+TEST_CASE("Магазин: продажа клавишами, количество ←/→, вещь кончилась — на её месте следующая") {
+    ScreenLab lab(1.0);
+    lab.setItems({{1, 1}, {2, 3}});
+    lab.open(ui::createShopScene(lab.env(), carrotShop()));
+    lab.press(Action::Right); // «Продать»
+    lab.press(Action::Ok);
+    lab.press(Action::Ok); // морковка: окно количества
+    lab.press(Action::Right); // больше, чем есть, — нельзя
+    lab.press(Action::Ok); // продать одну — последнюю
+    REQUIRE(lab.count(1) == 0);
+
+    lab.press(Action::Ok); // пирожок на её месте: окно количества
+    lab.press(Action::Right);
+    lab.press(Action::Ok); // продать два
+    CHECK(lab.count(2) == 1);
+    lab.press(Action::Ok);
+    lab.press(Action::Cancel); // передумал
+    CHECK(lab.count(2) == 1);
+}
+
+TEST_CASE("Настройки: экранный геймпад — размер, прозрачность и правка расположения пальцем") {
+    ScreenLab lab(1.0);
+    lab.enableVirtualGamepad();
+    lab.open(ui::createMenuScene(lab.env()));
+    for (int i = 0; i < 6; ++i) {
+        lab.press(Action::Down); // «Настройки»
+    }
+    lab.press(Action::Ok);
+    for (int i = 0; i < 7; ++i) {
+        lab.press(Action::Down); // «Экранный геймпад: размер»
+    }
+    lab.press(Action::Right);
+    lab.press(Action::Right);
+    data::VirtualGamepadSettings& pad = lab.flow.settings().virtualGamepad;
+    CHECK(pad.size == doctest::Approx(1.2));
+    lab.press(Action::Down); // прозрачность
+    lab.press(Action::Left);
+    CHECK(pad.transparency == 40);
+    pad.size = 1.0;
+
+    lab.press(Action::Down); // расположение
+    lab.press(Action::Ok);
+    lab.step(); // правка включается шагом позже: нажатие, которое её открыло, ей не принадлежит
+    REQUIRE(lab.input.virtualPadEditing());
+
+    // «Действие» — с нижней кнопки ромба на середину верхней половины экрана.
+    const input::PadCircle ok = ui::defaultPadCircle(lab.pad.screen(), pad, input::PadElement::Ok);
+    lab.drag(ok.x, ok.y, 640.0f, 200.0f);
+    const data::PadPlacement& placed = pad.elements[static_cast<std::size_t>(input::PadElement::Ok)];
+    REQUIRE(placed.placed());
+    CHECK(placed.x == doctest::Approx(0.5).epsilon(0.01));
+    CHECK(placed.y == doctest::Approx(200.0 / 720.0).epsilon(0.01));
+    CHECK_FALSE(lab.input.isPressed(Action::Ok)); // в правке кнопки не нажимаются
+
+    // Окно правки — посередине (1280×720, поля окна 20 × 14 лп): «+» — размер выбранной, «Сбросить» —
+    // всё на места, «Готово» — закрыть.
+    lab.touch(495.0f, 388.0f);
+    CHECK(placed.scale == doctest::Approx(1.1));
+    lab.touch(685.0f, 388.0f);
+    CHECK(pad.elements[static_cast<std::size_t>(input::PadElement::Ok)] == data::PadPlacement{});
+    lab.touch(926.0f, 388.0f);
+    CHECK_FALSE(lab.input.virtualPadEditing());
+}

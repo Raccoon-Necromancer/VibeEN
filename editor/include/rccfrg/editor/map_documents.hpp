@@ -1,0 +1,53 @@
+#pragma once
+
+// Правки документов карт и дерева карт: создание, размер, слои, дерево. Документы — JSON
+// (project.hpp); после правки их проверяет разборщик движка.
+
+#include <rccfrg/editor/project.hpp>
+#include <rccfrg/editor/tilemap_documents.hpp>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rccfrg::editor {
+
+// Новая карта: тайлмапы tilemaps, слои "ground" (заполнен кодом fillTile) и "decor" (пустой) с назначениями
+// slots, без событий.
+[[nodiscard]] JsonDocument newMapDocument(const std::string& id, const std::string& name, int width, int height,
+                                          const std::vector<std::string>& tilemaps, const SlotLists& slots,
+                                          int fillTile);
+
+// Изменить размер: левый верхний угол на месте, новые клетки слоёв пусты, регионов — 0. События
+// за новым краем переносятся на край. Возвращает число перенесённых событий.
+int resizeMapDocument(JsonDocument& map, int width, int height);
+
+// Клетки слоя (или регионов, layer = kRegionsLayer) как числа; нет регионов — нули.
+inline constexpr int kRegionsLayer = -1;
+[[nodiscard]] std::vector<int> mapCells(const JsonDocument& map, int layer);
+// Записать клетки из прямоугольника [x, x+w) × [y, y+h) в документ.
+void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, int x, int y, int w, int h);
+
+// Слои.
+// Новый слой сверху с назначениями slots (решение плана M11: новый слой получает назначения текущего).
+void addMapLayer(JsonDocument& map, const std::string& name, const SlotLists& slots = {});
+void removeMapLayer(JsonDocument& map, int layer);
+void moveMapLayer(JsonDocument& map, int layer, int delta);
+// Имя слоя, которого ещё нет: base, base 2, base 3…
+[[nodiscard]] std::string uniqueLayerName(const JsonDocument& map, const std::string& base);
+
+// Дерево карт (data/maps/index.json).
+// Новый ID карты: map001, map002…
+[[nodiscard]] std::string uniqueMapId(const JsonDocument& index);
+// То же, и файла data/maps/<ID>.json в проекте нет: файл без записи в дереве (дерево правлено вручную) новая
+// карта не затирает.
+[[nodiscard]] std::string uniqueMapId(const JsonDocument& index, EditorProject& project);
+void addMapEntry(JsonDocument& index, const std::string& id, const std::string& file, const std::string& parent);
+// Удалить карту из дерева; её дочерние карты переходят к её родителю. Возвращает имя файла карты.
+std::string removeMapEntry(JsonDocument& index, const std::string& id);
+// Сменить родителя; false — карта стала бы потомком самой себя.
+bool setMapParent(JsonDocument& index, const std::string& id, const std::string& parent);
+[[nodiscard]] std::string mapParent(const JsonDocument& index, const std::string& id);
+
+} // namespace rccfrg::editor

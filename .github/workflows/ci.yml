@@ -1,0 +1,1576 @@
+name: CI
+
+on:
+  push:
+    branches: [main, source]
+  pull_request:
+  workflow_dispatch:
+
+# Одна очередь на ветку: пуш в ветку и пул-реквест из неё (head_ref) — одна группа, поэтому CI не
+# идёт дважды на один и тот же коммит; новый пуш отменяет прогон предыдущего.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  # Заголовки, без которых SDL3 соберётся без поддержки X11/Wayland и не сможет открыть окно.
+  LINUX_SDL_DEPS: >-
+    ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev
+    libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev
+    libudev-dev libdbus-1-dev
+
+jobs:
+  checks:
+    name: Проверки исходников
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install glslang, clang-format
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools clang-format-18
+      - name: Сгенерированные шейдеры актуальны
+        run: python3 tools/compile_shaders.py --check
+      - name: Формат кода (clang-format 18, решение 3 плана M7)
+        run: git ls-files '*.c' '*.cpp' '*.hpp' '*.h' | xargs clang-format-18 --dry-run -Werror
+      - name: Таблицы языка редактора — ключи, подстановки, сообщения из кода (M7c)
+        run: python3 tools/check_lang.py
+      - name: Документы — ссылки между файлами и якоря заголовков (M7d)
+        run: python3 tools/check_docs.py
+
+  # Санитайзеры (решение 2 плана M7): ASan + UBSan на тестах (с LSan) и на всех Linux-сценариях задачи
+  # linux (tools/run_ci_steps.py), утечки плеера и редактора, фаззинг читателей файлов по 30 с на цель.
+  linux-asan:
+    name: Linux · ASan + UBSan, фаззинг
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-yaml \
+            python3-pil
+          # Библиотеки санитайзеров — той же версии, что clang по умолчанию.
+          version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
+          sudo apt-get install -y "libclang-rt-$version-dev"
+      - name: Configure
+        run: cmake --preset linux-asan -DRCCFRG_WARNINGS_AS_ERRORS=ON -DRCCFRG_FUZZ=ON
+      - name: Build
+        run: cmake --build --preset linux-asan
+      - name: Test (ASan, UBSan, LSan)
+        run: ctest --preset linux-asan
+      - name: Сценарии задачи linux под санитайзерами
+        # Утечки сценариев не проверяются: в них участвуют X11 и драйвер Vulkan; утечки — следующий шаг.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: python3 tools/run_ci_steps.py --preset linux-asan
+      - name: Утечки плеера и редактора (LSan)
+        shell: bash
+        run: |
+          set -o pipefail
+          export LSAN_OPTIONS="suppressions=$PWD/tools/lsan.supp"
+          # Драйвер Vulkan держится загруженным до выхода (tools/lsan.supp) — только в наших программах.
+          lvp=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
+          bin=build/linux-asan/player
+          xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-player --validation --new-game \
+            --save-dir saves-lsan --steps 200 --size 1280x720 2>&1 | tail -n 20
+          xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-player --validation \
+            --test-battle 1 --save-dir saves-lsan --steps 400 --size 1280x720 2>&1 | tail -n 20
+          for args in "--event 10" "--database animations:1" "--plugins battle-reward" "--build-game"; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-editor --lang ru --validation \
+              --project samples/demo --settings-dir editor-lsan --size 1600x900 --frames 60 $args 2>&1 | tail -n 20
+          done
+      - name: Фаззинг читателей файлов (по 30 с на цель)
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p fuzz/data-seed fuzz/markup-seed fuzz/save-seed fuzz/image-seed fuzz/pak-seed fuzz/artifacts
+          build/linux-asan/tests/fuzz/rccfrg_fuzz_pak --make-seed=fuzz/pak-seed/seed.rccpak
+          n=0
+          for f in $(git ls-files 'samples/demo/*.json' 'samples/demo/*.rccfrg' 'editor/template/*'); do
+            n=$((n + 1)); cp "$f" "fuzz/data-seed/$n.json"; cp "$f" "fuzz/markup-seed/$n.txt"
+          done
+          for f in $(git ls-files 'samples/demo/*.png'); do n=$((n + 1)); cp "$f" "fuzz/image-seed/$n.png"; done
+          # Сохранения из сценариев выше (tests/fuzz/fuzz_save.cpp): первый байт 0 — «файл сохранения целиком»,
+          # байт 1 — тело снимка, байт 3 — заголовок слота из того же сохранения (ветка снимка: файл целиком
+          # фаззер почти всегда ломает на CRC или zstd).
+          for f in $(find build/ci-steps-linux-asan -name '*.rccsave'); do
+            n=$((n + 1)); { printf '\0'; cat "$f"; } > "fuzz/save-seed/$n"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_save --make-seed="fuzz/save-seed/$n-snapshot" "$f"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_save --make-header-seed="fuzz/save-seed/$n-header" "$f"
+          done
+          for target in data save pak markup image; do
+            seed=fuzz/$target-seed; mkdir -p "$seed" "fuzz/$target-corpus"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_$target -max_total_time=30 -timeout=10 -rss_limit_mb=4096 \
+              -artifact_prefix=fuzz/artifacts/$target- "fuzz/$target-corpus" "$seed" 2>&1 | tail -n 5
+          done
+      - name: Входы, на которых упал фаззер
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+
+  # clang-tidy по всему коду (решение 2 плана M7): проверки — .clang-tidy в корне.
+  clang-tidy:
+    name: clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_SDL_DEPS clang-tidy-18
+          # Рантаймы compiler-rt: с RCCFRG_FUZZ настройка проверяет, что код с покрытием libFuzzer линкуется.
+          version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
+          sudo apt-get install -y "libclang-rt-$version-dev"
+      - name: Configure
+        # RCCFRG_FUZZ — чтобы в compile_commands.json попали и цели фаззинга (tests/fuzz); сборки здесь нет, но
+        # настройка с RCCFRG_FUZZ проверяет линковку кода с покрытием без санитайзера (CMakeLists.txt).
+        # Без предкомпилированных заголовков (M7b): их файлов без сборки нет, и каждый файл разбирается как есть —
+        # забытый #include, который заголовок цели скрыл бы в сборке, здесь даст ошибку.
+        run: cmake --preset linux-clang-debug -DRCCFRG_FUZZ=ON -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+      - name: clang-tidy
+        run: run-clang-tidy-18 -p build/linux-clang-debug -j 4 -quiet "^$PWD/(engine|editor|player|tests)/"
+
+  linux:
+    name: Linux · ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-debug, linux-clang-debug]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-pil
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DRCCFRG_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+      - name: Java-обвязка SDL совпадает с версией SDL
+        run: python3 tools/sync_sdl_android.py --check --sdl build/${{ matrix.preset }}/_deps/sdl3-src
+      - name: Запуск плеера (программный Vulkan + Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --simulate-background --show-debug --save-dir saves \
+            --seconds 4 --screenshot screenshot-${{ matrix.preset }}.png 2>&1 | tee player.log
+          grep -q "Снимок кадра сохранён" player.log
+          # Лог в файл (M12a): logs/ в папке сохранений — шапка запуска, строки консоли и строка выхода.
+          logs=(saves/logs/player_*.log)
+          if [ ${#logs[@]} -ne 1 ] || [ ! -f "${logs[0]}" ]; then
+            echo "::error::Нет файла лога плеера в saves/logs"
+            ls -la saves/logs || true
+            exit 1
+          fi
+          if ! head -1 "${logs[0]}" | grep -q " I \[core\] main: Raccoon RPG Forge .*, player; "; then
+            echo "::error::Файл лога начинается не с шапки запуска"
+            head -3 "${logs[0]}"
+            exit 1
+          fi
+          if ! grep -q "I \[player\] main: Завершение, отрисовано кадров" "${logs[0]}" || \
+             ! grep -q "I \[render\] main: Снимок кадра сохранён" "${logs[0]}"; then
+            echo "::error::В файле лога нет строк консоли или строки выхода"
+            tail -5 "${logs[0]}"
+            exit 1
+          fi
+          # Плагины демо загрузились без ошибок (M6c: манифест версии 2, уровень API 2).
+          for line in "Плагин chatter («Болтовня» 2.0.0, API 2) загружен" \
+                      "Плагин battle-reward («Награда за бой» 1.0.0, API 2) загружен"; do
+            if ! grep -q "$line" player.log; then
+              echo "::error::Нет строки «$line»: плагин демо не загрузился"
+              exit 1
+            fi
+          done
+          if grep -q "^ERROR: \[plugin\]" player.log; then
+            echo "::error::Ошибки плагинов демо"
+            exit 1
+          fi
+          # Звук замолкает до того, как главный поток «заблокирован» уходом в фон (как на Android).
+          if ! grep -q "Имитация фона: главный поток заблокирован, звук на паузе" player.log; then
+            echo "::error::При уходе в фон звук не встал на паузу вовремя"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" player.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+      - name: Редактор — снимок окна с демо и открытым событием (Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Открыто событие 10 (Пчеловод): окно «Событие» со страницами и списком команд с выбором.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings \
+            --size 1600x900 --frames 60 --event 10 --screenshot editor-${{ matrix.preset }}.png 2>&1 | tee editor.log
+          grep -q "Снимок кадра сохранён" editor.log
+          grep -q "Проект открыт" editor.log
+          if grep -q "\[vulkan\]" editor.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor.log; then
+            echo "::error::Предупреждения при запуске редактора"
+            exit 1
+          fi
+      - name: Редактор — снимок окна с открытой записью базы данных (Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Окно «База данных», набор «Лесной наряд» (M5d): вещи набора из «Экипировки» и
+          # «Аксессуаров», бонус к параметрам и особенность.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-db \
+            --size 1600x900 --frames 60 --database sets:1 --screenshot editor-db-${{ matrix.preset }}.png 2>&1 | tee editor-db.log
+          grep -q "Снимок кадра сохранён" editor-db.log
+          if grep -q "\[vulkan\]" editor-db.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-db.log; then
+            echo "::error::Предупреждения при запуске редактора с базой данных"
+            exit 1
+          fi
+      - name: Редактор — окна «Свойства карты» и «Общие события» базы данных (M10a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Главное окно M10: слева «Карты», посередине карта, справа «Тайлы» и «Слои», строка окон под меню,
+          # внизу — плавающий док «Консоль», «Проверка», «Профайлер». Поверх — «Свойства карты» выбранной карты.
+          # Второй снимок — окно «База данных», раздел «Общие события» с формой события «Часы».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m10 \
+            --size 1600x900 --frames 60 --map-properties --screenshot editor-properties-${{ matrix.preset }}.png 2>&1 | tee editor-m10.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m10 \
+            --size 1600x900 --frames 60 --database common-events:1 --screenshot editor-common-${{ matrix.preset }}.png 2>&1 | tee -a editor-m10.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m10.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-m10.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-m10.log; then
+            echo "::error::Ошибки в окнах «Свойства карты» или «Общие события»"
+            exit 1
+          fi
+      - name: Редактор — окно «Тайлмаппер» (M11a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Окно «Тайлмаппер» строки окон: тайлмап «house» демо — мастер-файлы interior.png и field.png (с полем
+          # и промежутком), тайлсет «Интерьер», анитайлы «Камин» и «Свеча». Второй снимок — тайлмап «field».
+          for id in house field; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo \
+              --settings-dir editor-settings-tilemapper --size 1600x900 --frames 60 --tilemapper $id \
+              --screenshot editor-tilemapper-$id-${{ matrix.preset }}.png 2>&1 | tee -a editor-tilemapper.log
+          done
+          test "$(grep -c "Снимок кадра сохранён" editor-tilemapper.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-tilemapper.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-tilemapper.log; then
+            echo "::error::Ошибки в окне «Тайлмаппер»"
+            exit 1
+          fi
+      - name: Перевод старого проекта — тайлсеты базы данных в тайлмапы (M11a)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Демо в формате до M11a: тайлсеты в data/database/tilesets.json, карты версии 2 (копия — в данных
+          # тестов редактора). --migrate переводит их в тайлмапы и карты версии 3; переведённый проект — без ошибок,
+          # второй --migrate ничего не меняет, плеер запускает переведённое демо.
+          rm -rf demo-legacy saves-legacy && cp -r samples/demo demo-legacy
+          rm -rf demo-legacy/data/tilemaps demo-legacy/data/maps/house.json demo-legacy/data/maps/meadow.json
+          cp -r editor/tests/data/legacy-tilesets/. demo-legacy/data/
+          mv demo-legacy/data/tilesets.json demo-legacy/data/database/tilesets.json
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --check 2>&1 | tee legacy.log || true
+          grep -q "проект старого формата (тайлсеты до M11)" legacy.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --migrate 2>&1 | tee -a legacy.log
+          test -f demo-legacy/data/tilemaps/field.json
+          test ! -e demo-legacy/data/database/tilesets.json
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --check 2>&1 | tee legacy-check.log
+          grep -q "Проверка проекта: ошибок 0" legacy-check.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --migrate 2>&1 | tee -a legacy.log
+          grep -q "Перевод не нужен" legacy.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project demo-legacy --validation --no-audio --size 1920x1080 \
+            --save-dir saves-legacy --start-map meadow --start-pos 26,13 --steps 60 \
+            --screenshot legacy-${{ matrix.preset }}.png 2>&1 | tee legacy-player.log
+          grep -q "Снимок кадра сохранён" legacy-player.log
+          if grep -q "\[vulkan\]" legacy-player.log || grep -E "^(WARNING|ERROR): \[(player|game|map|render)\]" legacy-player.log; then
+            echo "::error::Ошибки в переведённом проекте"
+            exit 1
+          fi
+      - name: Редактор по-английски — смена языка без перезапуска, снимки (M7c, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Русский редактор с событием 10, на 10-м кадре — «Вид → Язык → English» (--switch-lang): снимок —
+          # по-английски, язык запомнен в настройках. Второй запуск — без --lang: английский из настроек,
+          # окно «Собрать игру…».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-en \
+            --size 1600x900 --frames 60 --event 10 --switch-lang en --screenshot editor-en-${{ matrix.preset }}.png 2>&1 | tee editor-en.log
+          grep -q "Язык редактора сменён: en" editor-en.log
+          grep -q '"language": "en"' editor-settings-en/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --validation --project samples/demo --settings-dir editor-settings-en \
+            --size 1600x900 --frames 30 --build-game --screenshot editor-en-build-${{ matrix.preset }}.png 2>&1 | tee editor-en-build.log
+          grep -q "Язык редактора: en" editor-en-build.log
+          grep -q "Снимок кадра сохранён" editor-en-build.log
+          if grep -q "\[vulkan\]" editor-en.log editor-en-build.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в английском редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-en.log editor-en-build.log; then
+            echo "::error::Предупреждения в английском редакторе"
+            exit 1
+          fi
+      - name: Редактор — проверка проекта (--check)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Демо — без ошибок (код 0).
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project samples/demo --check 2>&1 | tee check.log
+          grep -q "Проверка проекта: ошибок 0" check.log
+          # Копия с удалённым предметом 1: ошибка с путём до поля и код 1.
+          rm -rf demo-broken && cp -r samples/demo demo-broken
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path("demo-broken/data/database/items.json")
+          items = json.loads(path.read_text(encoding="utf-8"))
+          items["items"] = [item for item in items["items"] if item["id"] != 1]
+          path.write_text(json.dumps(items, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-broken --check > check-broken.log 2>&1; then
+            cat check-broken.log
+            echo "::error::--check не нашёл ошибку в копии демо без предмета 1"
+            exit 1
+          fi
+          cat check-broken.log
+          grep -q "data/database/enemies.json: поле «enemies\[0\].drops\[0\].item»: предмета 1 нет" check-broken.log
+          grep -q "data/maps/meadow.json: поле «events\[" check-broken.log
+          # По-английски (M7c): те же ошибки и путь до поля — сообщения из таблицы editor/lang/en.json.
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang en --project demo-broken --check > check-broken-en.log 2>&1; then
+            cat check-broken-en.log
+            echo "::error::--check --lang en не нашёл ошибку в копии демо без предмета 1"
+            exit 1
+          fi
+          cat check-broken-en.log
+          grep -q "data/database/enemies.json: field “enemies\[0\].drops\[0\].item”: item 1 is not in" check-broken-en.log
+          grep -q "Project check: 2 error(s)" check-broken-en.log
+      - name: Проверка ссылок на файлы ресурсов (M6d)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо: враг ссылается на файл, которого нет, лист героя — в другом регистре букв.
+          rm -rf demo-assets && cp -r samples/demo demo-assets
+          mv demo-assets/assets/characters/hero.png demo-assets/assets/characters/Hero.png
+          python3 - <<'PY'
+          import json, pathlib
+          path = pathlib.Path("demo-assets/data/database/enemies.json")
+          enemies = json.loads(path.read_text(encoding="utf-8"))
+          enemies["enemies"][0]["image"] = "assets/enemies/nope.png"
+          path.write_text(json.dumps(enemies, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-assets --check > check-assets.log 2>&1; then
+            cat check-assets.log
+            echo "::error::--check не нашёл сломанные ссылки на файлы"
+            exit 1
+          fi
+          cat check-assets.log
+          grep -q "data/database/enemies.json: поле «enemies\[0\].image»: файла assets/enemies/nope.png нет" check-assets.log
+          grep -q "game.rccfrg: поле «player.sheet»: файла assets/characters/hero.png нет, есть assets/characters/Hero.png" check-assets.log
+          # Сборщик с такими ошибками игру не собирает.
+          if build/${{ matrix.preset }}/player/rccfrg-build --lang ru --project demo-assets --platform linux --out demo-assets-build \
+              > build-broken.log 2>&1; then
+            cat build-broken.log
+            echo "::error::rccfrg-build собрал проект с ошибками"
+            exit 1
+          fi
+          grep -q "сборка не начата" build-broken.log
+      - name: Сборка демо rccfrg-build под Linux, игра из архива (M6d, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf demo-build
+          build/${{ matrix.preset }}/player/rccfrg-build --lang ru --project samples/demo --platform linux --out demo-build 2>&1 \
+            | tee build-game.log
+          grep -q "^Готово:" build-game.log
+          test -x demo-build/meadow-demo-linux/meadow-demo
+          test -f demo-build/meadow-demo-linux/game.rccpak
+          test -f demo-build/meadow-demo-linux/licenses/engine/FreeType-FTL.txt
+          test -f demo-build/meadow-demo-linux/licenses/assets/fonts/OFL.txt
+          test -f demo-build/meadow-demo-linux/icons/hicolor/256x256/apps/dev.raccoonforge.game.meadow_demo.png
+          grep -q "Неиспользуемые файлы" demo-build/build-report.md
+          # Собранная игра — сценарий «Диалог с выбором»: файлы игры — из архива рядом с программой.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,down@660"
+          (cd demo-build/meadow-demo-linux && xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ./meadow-demo --validation --size 1920x1080 --new-game --save-dir ../../saves-built --press "$PRESS" \
+            --steps 680 --screenshot ../../built-game-${{ matrix.preset }}.png) 2>&1 | tee built-game.log
+          grep -q "Снимок кадра сохранён" built-game.log
+          grep -q "(архив)" built-game.log
+          if grep -q "\[vulkan\]" built-game.log || grep -E "^(WARNING|ERROR): \[(ui|event|player|core|game|plugin)\]" built-game.log; then
+            echo "::error::Ошибки в собранной игре"
+            exit 1
+          fi
+      - name: Редактор — загрузить → сохранить → те же файлы
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf demo-resave && cp -r samples/demo demo-resave
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --project demo-resave \
+            --settings-dir editor-settings --resave 2>&1 | tee resave.log
+          grep -q -e "--resave: записано файлов" resave.log
+          if ! diff -r samples/demo demo-resave; then
+            echo "::error::Редактор записал файлы демо не так, как они лежат в репозитории"
+            exit 1
+          fi
+      - name: Редактор — новый проект из шаблона (русский и английский), плеер его запускает
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf new-project
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --new-project new-project \
+            --settings-dir editor-settings --frames 5 2>&1 | tee new-project.log
+          grep -q "Новый проект" new-project.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --project new-project --new-game \
+            --save-dir saves-new --steps 30 --screenshot new-project-${{ matrix.preset }}.png 2>&1 | tee new-game.log
+          grep -q 'Карта "map001" 20×15' new-game.log
+          grep -q "Снимок кадра сохранён" new-game.log
+          if grep -q "\[vulkan\]" new-game.log || grep -E "^(WARNING|ERROR): \[(game|player|map)\]" new-game.log; then
+            echo "::error::Ошибки в игре из нового проекта"
+            exit 1
+          fi
+          # Новый проект в английском редакторе (M7c): английский шаблон, проверка без ошибок, титул игры.
+          rm -rf new-project-en
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang en --no-validation --new-project new-project-en \
+            --settings-dir editor-settings-new-en --frames 5 2>&1 | tee new-project-en.log
+          grep -q '"language": "en"' new-project-en/game.rccfrg
+          test -f new-project-en/data/strings/en.json
+          test ! -e new-project-en/data/strings/ru.json
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang en --project new-project-en --check 2>&1 | tee -a new-project-en.log
+          grep -q "Project check: 0 error(s)" new-project-en.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --project new-project-en \
+            --save-dir saves-new-en --steps 30 --screenshot new-project-en-${{ matrix.preset }}.png 2>&1 | tee new-game-en.log
+          grep -q "Игра «New Game»" new-game-en.log
+          grep -q "Снимок кадра сохранён" new-game-en.log
+          if grep -q "\[vulkan\]" new-game-en.log || grep -E "^(WARNING|ERROR): \[(game|player|map)\]" new-game-en.log; then
+            echo "::error::Ошибки в игре из нового английского проекта"
+            exit 1
+          fi
+      - name: Плейтест с выбранной карты и клетки (--start-map, --start-pos)
+        shell: bash
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves \
+            --start-map house --start-pos 5,6 --steps 60 --screenshot start-${{ matrix.preset }}.png 2>&1 | tee start.log
+          grep -q 'Старт с карты "house", клетка (5, 6)' start.log
+          grep -q 'Карта "house"' start.log
+          grep -q "Снимок кадра сохранён" start.log
+      - name: Автотайлы — пруд и дорожки луга (M5e)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра у пруда: берега, внешние и внутренние углы, перекрёсток дорожек и мост над
+          # живой водой — клетки наборов автотайлов собираются из четвертинок по соседям.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves-autotiles \
+            --start-map meadow --start-pos 26,13 --steps 60 --screenshot autotiles-${{ matrix.preset }}.png 2>&1 | tee autotiles.log
+          grep -q 'Старт с карты "meadow", клетка (26, 13)' autotiles.log
+          grep -q "Снимок кадра сохранён" autotiles.log
+          if grep -q "\[vulkan\]" autotiles.log || grep -E "^(WARNING|ERROR): \[(game|player|map|render)\]" autotiles.log; then
+            echo "::error::Ошибки при отрисовке карты с автотайлами"
+            exit 1
+          fi
+      - name: Редактор — формы боя, группа и анимация (M6a, M6b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Группа «Жук и два слайма» (M6b): враги на фоне боя тем же размером, что в бою, список врагов,
+          # сводка боевых событий. Анимация «Оглушающий клевок»: таймлайн, ячейки, события, предпросмотр.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
+            --size 1600x900 --frames 60 --database troops:5 --screenshot editor-troop-${{ matrix.preset }}.png 2>&1 | tee editor-battle.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
+            --size 1600x900 --frames 60 --database animations:12 --screenshot editor-animation-${{ matrix.preset }}.png 2>&1 | tee -a editor-battle.log
+          test "$(grep -c "Снимок кадра сохранён" editor-battle.log)" -eq 2
+          # Навык «Атака» (урон с «Проверкой»), состояние «Яд», ворона (M6a) и боевые события вороны в окне
+          # «Событие» открываются без ошибок; ни одна форма не меняет запись при показе (иначе — предупреждение).
+          for record in skills:1 states:2 enemies:2 troops:2 animations:2; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-battle \
+              --size 1600x900 --frames 30 --database $record 2>&1 | tee -a editor-battle.log
+          done
+          if grep -q "\[vulkan\]" editor-battle.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|formula)\]" editor-battle.log; then
+            echo "::error::Ошибки в формах боя редактора"
+            exit 1
+          fi
+      - name: Редактор — окно «Плагины» (M6c, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # «Награда за бой»: версия, автор, уровень API, разрешения battle и inventory, зависимость от
+          # «Болтовни», форма параметра «Золото за победу без потерь». Открытие окна ничего не правит.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-plugins \
+            --size 1600x900 --frames 60 --plugins battle-reward --screenshot editor-plugins-${{ matrix.preset }}.png 2>&1 | tee editor-plugins.log
+          grep -q "Снимок кадра сохранён" editor-plugins.log
+          if grep -q "\[vulkan\]" editor-plugins.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-plugins.log; then
+            echo "::error::Ошибки в окне «Плагины»"
+            exit 1
+          fi
+      - name: Редактор — окно «Собрать игру…» (M6d, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Значок демо, версия, файлы игры, платформы (Windows и шаблона APK в сборке из исходников нет —
+          # они бледные с подсказкой), папка сборки. Открытие окна ничего не правит и сборку не начинает.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-build \
+            --size 1600x900 --frames 60 --build-game --screenshot editor-build-${{ matrix.preset }}.png 2>&1 | tee editor-build.log
+          grep -q "Снимок кадра сохранён" editor-build.log
+          if grep -q "\[vulkan\]" editor-build.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-build.log; then
+            echo "::error::Ошибки в окне «Собрать игру…»"
+            exit 1
+          fi
+      - name: Редактор — сборка из окна «Собрать игру…» сборщиком rccfrg-build (M12b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Как кнопка «Собрать»: редактор запускает сборщик отдельной программой и ждёт его конца. Папку сборки
+          # он передаёт путём на диске — схема project:// есть только в редакторе. Копия демо: сборка ложится в
+          # build/ в папке проекта.
+          rm -rf demo-editor-build && cp -r samples/demo demo-editor-build
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project demo-editor-build \
+            --settings-dir editor-settings-build-run --size 1600x900 --frames 30 --build-game run \
+            --screenshot editor-build-run-${{ matrix.preset }}.png 2>&1 | tee editor-build-run.log
+          grep -q "Сборка из окна «Собрать игру…» закончена, код 0" editor-build-run.log
+          test -x demo-editor-build/build/meadow-demo-linux/meadow-demo
+          test -f demo-editor-build/build/meadow-demo-linux/game.rccpak
+          test -f demo-editor-build/build/build-report.md
+          if grep -q "\[vulkan\]" editor-build-run.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-build-run.log; then
+            echo "::error::Ошибки при сборке из окна «Собрать игру…»"
+            exit 1
+          fi
+      - name: Тестовый бой плеера (--test-battle, --test-party)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Как из окна «Тестовый бой» редактора: жук, партия Енот 5-го уровня и Енотёнок 4-го — сразу бой.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves-test \
+            --test-battle 3 --test-party 1:5,2:4 --steps 200 --screenshot test-battle-${{ matrix.preset }}.png 2>&1 | tee test-battle.log
+          grep -q "Тестовый бой: группа 3, партия 1:5, 2:4" test-battle.log
+          grep -q "Экран боя (вид спереди)" test-battle.log
+          grep -q "Снимок кадра сохранён" test-battle.log
+          # Группа «Жук и два слайма» (M6b): трое врагов, на первом ходу — реплика жука (боевое событие).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --save-dir saves-test5 \
+            --test-battle 5 --test-party 1:5,2:4 --steps 260 --screenshot test-battle-troop-${{ matrix.preset }}.png 2>&1 | tee -a test-battle.log
+          grep -q "Начало боя: группа 5, врагов 3" test-battle.log
+          grep -q "Боевое событие: группа 5, страница 0 (ход 1)" test-battle.log
+          if grep -q "\[vulkan\]" test-battle.log || grep -E "^(WARNING|ERROR): \[(ui|player|game|battle|formula)\]" test-battle.log; then
+            echo "::error::Ошибки в тестовом бою"
+            exit 1
+          fi
+      - name: Диалог с выбором (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Герой идёт на перекрёсток (событие «касание»), закрывает сообщение, идёт к Огороднице
+          # и заговаривает с ней; снимок — когда на экране вопрос и выбор вариантов.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,down@660"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 680 --screenshot dialog-${{ matrix.preset }}.png 2>&1 | tee dialog.log
+          grep -q "Снимок кадра сохранён" dialog.log
+          if grep -q "\[vulkan\]" dialog.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^WARNING: \[(ui|event|player)\]" dialog.log; then
+            echo "::error::Предупреждения в диалоге демо"
+            exit 1
+          fi
+      - name: Переход в дом и автозапуск (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Герой идёт к двери дома Соседа, событие «касание» переносит его в дом с затемнением,
+          # там автозапуск: Хозяйка подходит по маршруту и здоровается. Снимок — с её сообщением.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 560 --screenshot house-${{ matrix.preset }}.png 2>&1 | tee house.log
+          grep -q "Снимок кадра сохранён" house.log
+          grep -q 'Перенос: "meadow" → "house"' house.log
+          if grep -q "\[vulkan\]" house.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game)\]" house.log; then
+            echo "::error::Предупреждения при переходе в дом"
+            exit 1
+          fi
+      - name: Табличка и Пчеловод — события из редактора (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Табличка у старта — графика страницы «тайл» (M5b); герой читает её, идёт к Пчеловоду
+          # (событие, созданное в редакторе: реплики текстом в данных), выбирает «Хочу!».
+          # Снимок — с ответом Пчеловода.
+          PRESS="up@10,right@30,ok@50,ok@160,ok@175"
+          for k in $(seq 0 6); do PRESS="$PRESS,down@$((190 + 14 * k))"; done
+          for k in $(seq 0 13); do PRESS="$PRESS,right@$((290 + 14 * k))"; done
+          PRESS="$PRESS,ok@500,ok@600,ok@615"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-bee --press "$PRESS" \
+            --steps 680 --screenshot bee-${{ matrix.preset }}.png 2>&1 | tee bee.log
+          grep -q "Снимок кадра сохранён" bee.log
+          if grep -q "\[vulkan\]" bee.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game)\]" bee.log; then
+            echo "::error::Предупреждения в сценарии с табличкой и Пчеловодом"
+            exit 1
+          fi
+      - name: Сундук и Енотёнок в партии (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # В доме Соседа: к сундуку — открыть (деревянный меч), к Хозяйке — истории («Хватит»), она
+          # отпускает Енотёнка в партию. Снимок — с панелью отладки.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210,ok@570,right@600,up@614,up@628,up@642,up@656,right@670,up@684,ok@700,ok@900"
+          PRESS="$PRESS,left@1000,left@1014,left@1028,down@1042,down@1056,down@1070,down@1084,left@1098,ok@1112"
+          PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --show-debug \
+            --press "$PRESS" --steps 1900 --screenshot party-${{ matrix.preset }}.png 2>&1 | tee party.log
+          grep -q "Снимок кадра сохранён" party.log
+          if ! grep -q "\[party\] Партия: 1, 2" party.log; then
+            echo "::error::Енотёнок не присоединился к партии"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" party.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party)\]" party.log; then
+            echo "::error::Предупреждения в сценарии с партией"
+            exit 1
+          fi
+      - name: Меню — морковка из предметов (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Огородница дарит морковку и опыт (HP после нового уровня не полное); меню → Предметы →
+          # Морковка → Енот. Снимок — окно выбора персонажа после использования.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          PRESS="$PRESS,menu@1150,ok@1180,ok@1210,ok@1240,ok@1270"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1300 --screenshot menu-${{ matrix.preset }}.png 2>&1 | tee menu.log
+          if ! grep -q "\[party\] Использован предмет 1 (на 1)" menu.log; then
+            echo "::error::Морковка из меню не использована"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" menu.log
+          if grep -q "\[vulkan\]" menu.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map)\]" menu.log; then
+            echo "::error::Предупреждения в сценарии «Меню»"
+            exit 1
+          fi
+      - name: Меню — навыки (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Огородница дарит опыт — Енот 2-го уровня изучает «Растормошить»; меню → Навыки → Енот.
+          # Снимок — экран навыков: «Удар хвостом» серый (только в бою), «Растормошить» доступен.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          PRESS="$PRESS,menu@1150,down@1180,ok@1195,ok@1210"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1260 --screenshot skills-${{ matrix.preset }}.png 2>&1 | tee skills.log
+          if ! grep -q "\[ui\] Навыки: Енот" skills.log; then
+            echo "::error::Экран навыков не открылся"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" skills.log
+          if grep -q "\[vulkan\]" skills.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map)\]" skills.log; then
+            echo "::error::Предупреждения в сценарии «Меню — навыки»"
+            exit 1
+          fi
+      - name: Снаряжение — деревянный меч (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Сценарий «Сундук и Енотёнок», затем меню → Снаряжение (третья команда) → Енот → Оружие →
+          # Деревянный меч.
+          # Снимок — экран снаряжения с надетым мечом.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210,ok@570,right@600,up@614,up@628,up@642,up@656,right@670,up@684,ok@700,ok@900"
+          PRESS="$PRESS,left@1000,left@1014,left@1028,down@1042,down@1056,down@1070,down@1084,left@1098,ok@1112"
+          PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
+          PRESS="$PRESS,menu@1850,down@1862,down@1870,ok@1880,ok@1890,ok@1900,down@1910,ok@1925"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1950 --screenshot equip-${{ matrix.preset }}.png 2>&1 | tee equip.log
+          if ! grep -q "\[party\] Снаряжение: персонаж 1, слот weapon — 1" equip.log; then
+            echo "::error::Меч не надет"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" equip.log
+          if grep -q "\[vulkan\]" equip.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map)\]" equip.log; then
+            echo "::error::Предупреждения в сценарии «Снаряжение»"
+            exit 1
+          fi
+      - name: Магазин — покупка у белки (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Подарок Огородницы (30 желудей), путь к лавке, разговор с белкой-лавочницей, «Купить» →
+          # Пирожок → количество 1 → купить. Снимок — магазин после покупки (желудей 0).
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+          PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          for k in $(seq 0 8); do PRESS="$PRESS,down@$((1100 + 14 * k))"; done
+          for k in $(seq 0 7); do PRESS="$PRESS,right@$((1226 + 14 * k))"; done
+          PRESS="$PRESS,ok@1340,ok@1520,ok@1545,down@1555,ok@1565,ok@1580"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1600 --screenshot shop-${{ matrix.preset }}.png 2>&1 | tee shop.log
+          if ! grep -q "\[shop\] Куплено: предмет 2 ×1 за 30" shop.log; then
+            echo "::error::Покупка в магазине не прошла"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" shop.log
+          if grep -q "\[vulkan\]" shop.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map)\]" shop.log; then
+            echo "::error::Предупреждения в сценарии «Магазин»"
+            exit 1
+          fi
+      - name: Бой со слаймами (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра: вправо по строке 18 и вверх к слаймам у пруда — герой упирается в них, бой.
+          # «Действие» каждые 25 шагов: ускоряет журнал, выбирает «Атаку» и первую цель. Первый
+          # запуск — снимок окна наград; второй — бой до конца, окно закрыто.
+          WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          PRESS="$WALK"
+          for k in $(seq 0 30); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1600 --screenshot battle-${{ matrix.preset }}.png 2>&1 | tee battle.log
+          PRESS="$WALK"
+          for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 1400 2>&1 | tee battle-end.log
+          for line in "\[battle\] Броски d20:" "\[battle\] Очередь:" "\[battle\] Победа!" "\[battle\] Опыт: +30" \
+                      "уровень повышен" "\[battle\] Окно наград"; do
+            if ! grep -q "$line" battle.log; then
+              echo "::error::Нет строки «$line» в логе боя"
+              exit 1
+            fi
+          done
+          if ! grep -q "\[battle\] Экран боя закрыт: победа" battle-end.log; then
+            echo "::error::Экран боя не закрылся после победы"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" battle.log
+          if grep -q "\[vulkan\]" battle.log battle-end.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula)\]" battle.log battle-end.log; then
+            echo "::error::Предупреждения в сценарии «Бой со слаймами»"
+            exit 1
+          fi
+      - name: Анимации и автобой (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Настройки игрока: автобой (партия ходит сама). Новая игра, путь к слаймам — переход
+          # «встреча» (вспышки, наезд), бой без ввода. Первый запуск — снимок кадра с анимацией
+          # плевка слизью по Еноту и цифрой урона; второй — скорость ×3 до окна наград.
+          WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          rm -rf saves-auto saves-fast && mkdir -p saves-auto saves-fast
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 1 }' > saves-auto/settings.json
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 3 }' > saves-fast/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-auto \
+            --press "$WALK" --steps 474 --screenshot effect-${{ matrix.preset }}.png 2>&1 | tee effect.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-fast \
+            --press "$WALK" --steps 700 2>&1 | tee auto.log
+          for line in "\[map\] Бой с группой 1" "\[battle\] Слайм A атакует!" "\[battle\] Енот получает 12 урона"; do
+            if ! grep -q "$line" effect.log; then
+              echo "::error::Нет строки «$line» в логе анимаций"
+              exit 1
+            fi
+          done
+          # Победа без потерь — плагин «Награда за бой» (хук battleEnd, M6c) добавляет золото сверх награды.
+          for line in "\[battle\] Автобой: Енот" "\[battle\] Победа!" "\[battle\] Окно наград" \
+                      "\[battle-reward\] победа без потерь над группой 1: +20 золота"; do
+            if ! grep -q "$line" auto.log; then
+              echo "::error::Нет строки «$line» в логе автобоя на скорости ×3"
+              exit 1
+            fi
+          done
+          grep -q "Снимок кадра сохранён" effect.log
+          if grep -q "\[vulkan\]" effect.log auto.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula|audio)\]" effect.log auto.log; then
+            echo "::error::Предупреждения в сценарии «Анимации и автобой»"
+            exit 1
+          fi
+      - name: Случайная встреча в траве (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра: путь к высокой траве у пруда (регион 1) в обход перекрёстка, шаги туда-обратно
+          # по траве — случайная встреча с жуком-вонючкой. Снимок — экран боя (иконки состояний, журнал).
+          PRESS="right@10,right@24,up@38,up@52,up@66"
+          for k in $(seq 0 8); do PRESS="$PRESS,right@$((80 + 14 * k))"; done
+          for k in $(seq 0 20); do PRESS="$PRESS,right@$((230 + 28 * k)),left@$((244 + 28 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --press "$PRESS" \
+            --steps 900 --screenshot encounter-${{ matrix.preset }}.png 2>&1 | tee encounter.log
+          for line in "\[map\] Случайная встреча: группа" "\[battle\] Начало боя: группа"; do
+            if ! grep -q "$line" encounter.log; then
+              echo "::error::Нет строки «$line» в логе случайной встречи"
+              exit 1
+            fi
+          done
+          grep -q "Снимок кадра сохранён" encounter.log
+          if grep -q "\[vulkan\]" encounter.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula)\]" encounter.log; then
+            echo "::error::Предупреждения в сценарии «Случайная встреча»"
+            exit 1
+          fi
+      - name: Экранный геймпад — разговор и меню касаниями (M8a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Сценарий «Меню — морковка из предметов» в «телефонном» окне 2400×1080 с --virtual-gamepad:
+          # каждое нажатие — касание tap:X:Y по кнопке экранного геймпада. Окно — экран высотой 66 мм
+          # (16,4 пикселя на мм): крестовина ⌀20 мм — с центром (229, 851), «действие» ⌀10 мм —
+          # (2081, 933), «≡» ⌀9 мм — (332, 92) в углу области интерфейса 1920×1080 посередине окна.
+          # Снимок — геймпад поверх меню.
+          KEYS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
+          for k in $(seq 0 11); do KEYS="$KEYS,left@$((230 + 14 * k))"; done
+          KEYS="$KEYS,up@400,up@414,up@428,up@442,up@460,ok@470,ok@580,ok@700,ok@820,ok@940,ok@1060"
+          KEYS="$KEYS,menu@1150,ok@1180,ok@1210,ok@1240,ok@1270"
+          PRESS=$(echo "$KEYS" | sed -e 's/up@/tap:229:760@/g' -e 's/down@/tap:229:940@/g' \
+            -e 's/left@/tap:140:851@/g' -e 's/right@/tap:318:851@/g' -e 's/ok@/tap:2081:933@/g' -e 's/menu@/tap:332:92@/g')
+          if echo "$PRESS" | grep -qE "(^|,)[a-z]+@"; then
+            echo "::error::В сценарии экранного геймпада осталось нажатие без касания"
+            exit 1
+          fi
+          xvfb-run -a -s "-screen 0 2400x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 2400x1080 --virtual-gamepad --new-game \
+            --save-dir saves-pad --press "$PRESS" --steps 1300 --screenshot pad-${{ matrix.preset }}.png 2>&1 | tee pad.log
+          if ! grep -q "\[party\] Использован предмет 1 (на 1)" pad.log; then
+            echo "::error::Морковка из меню не использована касаниями экранного геймпада"
+            exit 1
+          fi
+          grep -q "Снимок кадра сохранён" pad.log
+          if grep -q "\[vulkan\]" pad.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|input)\]" pad.log; then
+            echo "::error::Предупреждения в сценарии «Экранный геймпад»"
+            exit 1
+          fi
+      - name: Сохранение и загрузка (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-cycle
+          # Новая игра: два шага на перекрёсток (плагин считает шаги в переменной), уход в фон —
+          # автосохранение; меню → Сохранить → слот 1; меню → На титул → «Да»; титул → Продолжить.
+          PRESS="up@10,up@24,ok@160,menu@200,down@206,down@214,down@222,down@230,down@238,ok@250,ok@270"
+          PRESS="$PRESS,cancel@290,down@300,down@310,ok@320,left@330,ok@340,ok@420"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game \
+            --save-dir saves-cycle --simulate-background --show-debug --press "$PRESS" \
+            --steps 520 --screenshot load-${{ matrix.preset }}.png 2>&1 | tee load.log
+          for line in "Автосохранение: уход в фон" "Сохранено: слот 1" "Выход на титул" "Загружено: слот 1"; do
+            if ! grep -q "$line" load.log; then
+              echo "::error::Нет строки «$line» в логе сохранения и загрузки"
+              exit 1
+            fi
+          done
+          test -f saves-cycle/slot01.rccsave
+          test -f saves-cycle/auto.rccsave
+          grep -q "Снимок кадра сохранён" load.log
+          if grep -q "\[vulkan\]" load.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map|save)\]" load.log; then
+            echo "::error::Предупреждения в сценарии «Сохранение и загрузка»"
+            exit 1
+          fi
+      - name: "Профайлер — сводки ##profile в логе плеера, панель отладки с графиком (M6e)"
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра с панелью отладки (F3): строки профайлера и график кадров по фазам за 2 с; раз в
+          # секунду — служебная строка ##profile (её разбирает панель «Профайлер» редактора).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --new-game \
+            --save-dir saves-profile --show-debug --profile --press "right@30,right@60,up@90" --seconds 7 \
+            --screenshot profile-${{ matrix.preset }}.png 2>&1 | tee profile.log
+          grep -q "Снимок кадра сохранён" profile.log
+          python3 - <<'PY'
+          import json, sys
+          summaries = [json.loads(line.split("##profile ", 1)[1]) for line in open("profile.log", encoding="utf-8")
+                       if "##profile " in line]
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+          if len(summaries) < 3:
+              fail(f"Сводок ##profile {len(summaries)}, нужно не меньше 3")
+          phases = ["input", "logic", "events", "plugins", "draw", "submit", "wait"]
+          for s in summaries:
+              avg, peak = s["frame"]["avg"], s["frame"]["max"]
+              if s["frames"] <= 0 or avg <= 0 or peak + 0.01 < avg:
+                  fail(f"Время кадра без смысла: {s}")
+              if sorted(s["phases"]) != sorted(phases) or min(s["phases"].values()) < 0:
+                  fail(f"Фазы кадра: {s['phases']}")
+              total = sum(s["phases"].values()) + s["other"]
+              if abs(total - avg) > 0.02 + avg * 0.01:
+                  fail(f"Фазы ({total:.3f} мс) не сходятся со временем кадра ({avg:.3f} мс)")
+              c = s["counters"]
+              if min(c["drawCalls"], c["vertices"], c["textures"], c["textureBytes"], c["bufferBytes"], c["entities"]) <= 0:
+                  fail(f"Счётчики кадра: {c}")
+              for entry in s["slow"]:
+                  if entry["kind"] not in ("event", "common", "troop", "plugin") or entry["calls"] <= 0 or entry["total"] < 0:
+                      fail(f"Строка медленного: {entry}")
+          # Обработчик «кадр» плагина chatter работает каждый шаг — он в таблице медленного.
+          if not any(e["kind"] == "plugin" and e["plugin"] == "chatter" for s in summaries for e in s["slow"]):
+              fail("Плагина chatter нет в таблице медленного")
+          print(f"Сводок ##profile: {len(summaries)}, последняя: {summaries[-1]['frames']} кадров, "
+                f"{summaries[-1]['frame']['avg']} мс в среднем")
+          PY
+          if grep -q "\[vulkan\]" profile.log || grep -E "^(WARNING|ERROR): \[(game|player|map|render|plugin)\]" profile.log; then
+            echo "::error::Ошибки в сценарии профайлера"
+            exit 1
+          fi
+      - name: Редактор — окна «Ресурсы» (лист героя, метаданные) и «Профайлер» (лог плейтеста) (M6e)
+        shell: bash
+        run: |
+          set -o pipefail
+          # «Ресурсы»: лист героя, вкладка «Метаданные листа» — предпросмотр клипов в четырёх направлениях,
+          # кадр, опора, направления, клипы. «Профайлер»: сводки из записанного лога предыдущего шага.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-assets \
+            --size 1920x1080 --frames 60 --asset assets/characters/hero.meta.json \
+            --screenshot editor-assets-${{ matrix.preset }}.png 2>&1 | tee editor-assets.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-profiler \
+            --size 1920x1080 --frames 60 --profile-log profile.log \
+            --screenshot editor-profiler-${{ matrix.preset }}.png 2>&1 | tee editor-profiler.log
+          grep -q "Снимок кадра сохранён" editor-assets.log
+          grep -q "Снимок кадра сохранён" editor-profiler.log
+          grep -q "Профайлер: сводок из profile.log" editor-profiler.log
+          for log in editor-assets.log editor-profiler.log; do
+            if grep -q "\[vulkan\]" $log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" $log; then
+              echo "::error::Ошибки или предупреждения в $log"
+              exit 1
+            fi
+          done
+      - name: Картинки 2048×2048 — мастер-файл, лист персонажа, иконки, анимации, фон боя и враг (M9a, M11a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо с картинками 2048×2048 (tools/make_big_images_project.py) проходит проверку. Плеер: карта «big»
+          # на тайлмапе с тайлсетом 42×42 тайла (автотайлы, тайлы с краёв картинки) с персонажем в кадре 512×512;
+          # тестовый бой с автобоем — фон боя и враг 2048, анимации с листов 2048. Редактор: палитра, Тайлмаппер,
+          # форма листа (крупный кадр), сетка листа анимации, иконки — без ошибок и предупреждений.
+          python3 tools/make_big_images_project.py big-images
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project big-images --check 2>&1 | tee big-check.log
+          grep -q "Проверка проекта: ошибок 0" big-check.log
+          rm -rf saves-big saves-big-battle && mkdir -p saves-big saves-big-battle
+          echo '{ "format": "rccfrg.settings", "version": 1, "autoBattle": true, "battleSpeed": 1 }' > saves-big-battle/settings.json
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project big-images --validation --no-audio --size 1920x1080 \
+            --save-dir saves-big --start-map big --start-pos 12,12 --steps 60 \
+            --screenshot big-map-${{ matrix.preset }}.png 2>&1 | tee big-player.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project big-images --validation --no-audio --size 1920x1080 \
+            --save-dir saves-big-battle --test-battle 1 --test-party 1:5 --steps 270 \
+            --screenshot big-battle-${{ matrix.preset }}.png 2>&1 | tee -a big-player.log
+          for line in 'Старт с карты "big", клетка (12, 12)' "\[battle\] Автобой: Енот" "\[battle\] Слайм A получает"; do
+            if ! grep -q "$line" big-player.log; then
+              echo "::error::Нет строки «$line» в логе плеера с картинками 2048×2048"
+              exit 1
+            fi
+          done
+          test "$(grep -c "Снимок кадра сохранён" big-player.log)" -eq 2
+          for target in "map:--map big" "tilemapper:--tilemapper big" "sheet:--asset assets/characters/big.meta.json" \
+                        "animation:--database animations:1" "icons:--database items:1"; do
+            name=${target%%:*}
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project big-images \
+              --settings-dir editor-settings-big-$name --size 1600x900 --frames 60 ${target#*:} \
+              --screenshot editor-big-$name-${{ matrix.preset }}.png 2>&1 | tee -a big-editor.log
+          done
+          test "$(grep -c "Снимок кадра сохранён" big-editor.log)" -eq 5
+          if grep -q "\[vulkan\]" big-player.log big-editor.log ||
+             grep -E "^(WARNING|ERROR): \[(editor|ui|player|game|map|battle|render)\]" big-player.log big-editor.log; then
+            echo "::error::Ошибки или предупреждения с картинками 2048×2048"
+            exit 1
+          fi
+      - name: Большой проект — редактор открывает его в фоне, плеер переходит на большую карту (M12b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Большой проект (tools/make_stress_project.py): карта 256×256, 2000 жителей, по 1000 записей в разделах БД.
+          # Редактор открывает его в фоне: окно рисуется, пока файлы читаются и проект проверяется (кадров за время
+          # открытия — больше одного), затем большая карта разбирается в фоне. Плеер: с луга шаг влево — событие-переход
+          # на большую карту; карта, её атлас и листы персонажей готовятся в фоне, пока экран тёмный.
+          python3 tools/make_stress_project.py stress-project
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project stress-project \
+            --settings-dir editor-settings-stress --size 1600x900 --frames 30 --map stress \
+            --screenshot editor-stress-${{ matrix.preset }}.png 2>&1 | tee stress-editor.log
+          grep -q "Снимок кадра сохранён" stress-editor.log
+          frames=$(sed -n 's/.*кадров за время открытия \([0-9]*\).*/\1/p' stress-editor.log)
+          if [ -z "$frames" ] || [ "$frames" -lt 2 ]; then
+            echo "::error::Редактор не рисовал окно, пока открывал большой проект (кадров: ${frames:-нет строки})"
+            exit 1
+          fi
+          rm -rf saves-stress && mkdir -p saves-stress
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --project stress-project --validation --no-audio \
+            --size 1920x1080 --save-dir saves-stress --start-map meadow --start-pos 20,18 --press left@10 --steps 120 \
+            --screenshot stress-transfer-${{ matrix.preset }}.png 2>&1 | tee stress-player.log
+          for line in 'Перенос: "meadow" → "stress"' 'Карта "stress" 256×256' "Снимок кадра сохранён"; do
+            if ! grep -q "$line" stress-player.log; then
+              echo "::error::Нет строки «$line» в логе плеера с большим проектом"
+              exit 1
+            fi
+          done
+          if grep -q "\[vulkan\]" stress-editor.log stress-player.log ||
+             grep -E "^(WARNING|ERROR): \[(editor|ui|player|game|map|event|render)\]" stress-editor.log stress-player.log; then
+            echo "::error::Ошибки или предупреждения с большим проектом"
+            exit 1
+          fi
+      - name: Горячая перезагрузка — тайл карты, ошибка в данных, герой на месте (M6e)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Плеер читает команды редактора из ввода процесса (здесь — из именованного канала). Герой делает два
+          # шага вправо; в копии демо на карте появляется квадрат дорожки 3×3, команда reload — карта заново,
+          # герой в той же клетке. Потом items.json ломается: перезагрузка отказывается, игра идёт дальше.
+          rm -rf demo-reload saves-reload reload.fifo && cp -r samples/demo demo-reload && mkfifo reload.fifo
+          exec 3<>reload.fifo
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --project demo-reload \
+            --new-game --save-dir saves-reload --stdin-commands --press "right@30,right@60" --seconds 18 \
+            --screenshot reload-${{ matrix.preset }}.png <&3 > reload.log 2>&1 &
+          player=$!
+          sleep 6
+          python3 - <<'PY'
+          import json
+          path = "demo-reload/data/maps/meadow.json"
+          data = json.load(open(path, encoding="utf-8"))
+          width = data["width"]
+          for y in range(19, 22):
+              for x in range(22, 25):
+                  data["layers"][0]["tiles"][y * width + x] = 65536  # автотайл слота 0 слоя — «Дорожка»
+          json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+          printf 'reload\tdata/maps/meadow.json\n' >&3
+          for i in $(seq 1 40); do grep -q "Перезагрузка: 1 файл" reload.log && break; sleep 0.5; done
+          printf '}}' >> demo-reload/data/database/items.json
+          printf 'reload\tdata/database/items.json\n' >&3
+          wait $player
+          exec 3>&-
+          cat reload.log
+          grep -q "Перезагрузка: 1 файл, карта meadow заново, герой (22, 18)" reload.log
+          grep -q "Перезагрузка не удалась — игра идёт со старыми данными: data/database/items.json" reload.log
+          grep -q "Снимок кадра сохранён" reload.log
+          # На снимке — новый тайл: середина квадрата дорожки (клетка 23, 20) — цвета дорожки, не травы.
+          python3 - reload-${{ matrix.preset }}.png <<'PY'
+          import struct, sys, zlib
+          data = open(sys.argv[1], "rb").read()
+          chunks, pos = {}, 8
+          while pos < len(data):
+              length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+              chunks.setdefault(kind, b"")
+              chunks[kind] += data[pos + 8:pos + 8 + length]
+              pos += 12 + length
+          width, height, depth, color = struct.unpack(">IIBB", chunks[b"IHDR"][:10])
+          channels = {2: 3, 6: 4}[color]
+          raw, stride = zlib.decompress(chunks[b"IDAT"]), width * channels
+          rows, previous = [], bytearray(stride)
+          for y in range(height):
+              kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+              for i in range(stride):
+                  left = line[i - channels] if i >= channels else 0
+                  up, corner = previous[i], previous[i - channels] if i >= channels else 0
+                  if kind == 1: line[i] = (line[i] + left) & 255
+                  elif kind == 2: line[i] = (line[i] + up) & 255
+                  elif kind == 3: line[i] = (line[i] + (left + up) // 2) & 255
+                  elif kind == 4:
+                      p = left + up - corner
+                      pa, pb, pc = abs(p - left), abs(p - up), abs(p - corner)
+                      line[i] = (line[i] + (left if pa <= pb and pa <= pc else up if pb <= pc else corner)) & 255
+              rows.append(line)
+              previous = line
+          r = g = b = 0
+          for y in range(679, 688):
+              for x in range(1028, 1037):
+                  r += rows[y][x * channels]; g += rows[y][x * channels + 1]; b += rows[y][x * channels + 2]
+          r, g, b = r // 81, g // 81, b // 81
+          print(f"Середина квадрата дорожки: RGB {r}, {g}, {b}")
+          if not (r > g and r - b > 50):
+              print("::error::На снимке после перезагрузки нет нового тайла дорожки")
+              sys.exit(1)
+          PY
+          if grep -q "\[vulkan\]" reload.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+      - name: Плеер собирается с Tracy (-DRCCFRG_TRACY=ON, M6e)
+        if: matrix.preset == 'linux-debug'
+        run: |
+          cmake -S . -B build/tracy -G Ninja -DCMAKE_BUILD_TYPE=Debug -DRCCFRG_TRACY=ON -DRCCFRG_BUILD_EDITOR=OFF \
+            -DRCCFRG_BUILD_TESTS=OFF -DRCCFRG_WARNINGS_AS_ERRORS=ON
+          cmake --build build/tracy --target rccfrg_player
+      - name: Сборка Release для артефакта (редактор, плеер, сборщик)
+        if: matrix.preset == 'linux-debug'
+        run: |
+          cmake --preset linux-release -DRCCFRG_BUILD_TESTS=OFF
+          cmake --build --preset linux-release --target rccfrg_player rccfrg_editor
+          mkdir -p rccfrg-linux
+          cp -r build/linux-release/player/rccfrg-player build/linux-release/player/rccfrg-editor \
+            build/linux-release/player/rccfrg-build build/linux-release/player/assets build/linux-release/player/editor \
+            rccfrg-linux/
+          # Значки 16…512, ярлыки .desktop и install.sh — редактор и плеер в меню приложений (M6a).
+          cp -r packaging/linux/icons packaging/linux/rccfrg-editor.desktop packaging/linux/rccfrg-player.desktop \
+            packaging/linux/install.sh rccfrg-linux/
+          # tar сохраняет права «исполняемый»; пакет rccfrg-linux (с плеером Windows и шаблоном APK) собирает
+          # задача «Пакеты».
+          tar -cf linux-release.tar rccfrg-linux
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'linux-debug'
+        with:
+          name: linux-release
+          path: linux-release.tar
+          retention-days: 3
+      # Проект с картинками 2048×2048 из шага «Картинки 2048×2048» — для проверки пользователем в редакторе (M9a).
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'linux-debug'
+        with:
+          name: big-images-project
+          path: big-images
+          retention-days: 3
+      # Большой проект из шага «Большой проект» — для проверки пользователем: открытие в фоне, переход (M12b).
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'linux-debug'
+        with:
+          name: stress-project
+          path: stress-project
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-${{ matrix.preset }}-screenshot
+          path: |
+            screenshot-${{ matrix.preset }}.png
+            player.log
+            editor-${{ matrix.preset }}.png
+            editor.log
+            editor-db-${{ matrix.preset }}.png
+            editor-db.log
+            editor-properties-${{ matrix.preset }}.png
+            editor-common-${{ matrix.preset }}.png
+            editor-m10.log
+            editor-tilemapper-*-${{ matrix.preset }}.png
+            editor-tilemapper.log
+            legacy-${{ matrix.preset }}.png
+            legacy.log
+            legacy-check.log
+            legacy-player.log
+            editor-en-${{ matrix.preset }}.png
+            editor-en.log
+            editor-en-build-${{ matrix.preset }}.png
+            editor-en-build.log
+            check.log
+            check-broken.log
+            check-broken-en.log
+            check-assets.log
+            build-broken.log
+            build-game.log
+            built-game.log
+            built-game-${{ matrix.preset }}.png
+            demo-build/build-report.md
+            resave.log
+            new-project.log
+            new-game.log
+            new-project-${{ matrix.preset }}.png
+            new-project-en.log
+            new-game-en.log
+            new-project-en-${{ matrix.preset }}.png
+            test-battle-${{ matrix.preset }}.png
+            test-battle-troop-${{ matrix.preset }}.png
+            test-battle.log
+            start-${{ matrix.preset }}.png
+            start.log
+            autotiles-${{ matrix.preset }}.png
+            autotiles.log
+            editor-troop-${{ matrix.preset }}.png
+            editor-animation-${{ matrix.preset }}.png
+            editor-plugins-${{ matrix.preset }}.png
+            editor-plugins.log
+            editor-build-${{ matrix.preset }}.png
+            editor-build.log
+            editor-build-run-${{ matrix.preset }}.png
+            editor-build-run.log
+            editor-battle.log
+            dialog-${{ matrix.preset }}.png
+            dialog.log
+            house-${{ matrix.preset }}.png
+            house.log
+            bee-${{ matrix.preset }}.png
+            bee.log
+            party-${{ matrix.preset }}.png
+            party.log
+            menu-${{ matrix.preset }}.png
+            menu.log
+            skills-${{ matrix.preset }}.png
+            skills.log
+            equip-${{ matrix.preset }}.png
+            equip.log
+            shop-${{ matrix.preset }}.png
+            shop.log
+            load-${{ matrix.preset }}.png
+            load.log
+            battle-${{ matrix.preset }}.png
+            battle.log
+            battle-end.log
+            encounter-${{ matrix.preset }}.png
+            encounter.log
+            pad-${{ matrix.preset }}.png
+            pad.log
+            effect-${{ matrix.preset }}.png
+            effect.log
+            auto.log
+            profile-${{ matrix.preset }}.png
+            profile.log
+            editor-assets-${{ matrix.preset }}.png
+            editor-assets.log
+            editor-profiler-${{ matrix.preset }}.png
+            editor-profiler.log
+            big-check.log
+            big-map-${{ matrix.preset }}.png
+            big-battle-${{ matrix.preset }}.png
+            big-player.log
+            editor-big-*-${{ matrix.preset }}.png
+            big-editor.log
+            editor-stress-${{ matrix.preset }}.png
+            stress-editor.log
+            stress-transfer-${{ matrix.preset }}.png
+            stress-player.log
+            reload-${{ matrix.preset }}.png
+            reload.log
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows · MSVC
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        run: cmake --preset windows-msvc -DRCCFRG_WARNINGS_AS_ERRORS=ON
+      - name: Build (Debug)
+        run: cmake --build --preset windows-msvc-debug
+      - name: Test
+        run: ctest --preset windows-msvc-debug
+      - name: Build (Release)
+        run: cmake --build --preset windows-msvc-release
+      - name: Сборка демо rccfrg-build под Windows (M6d)
+        shell: pwsh
+        run: |
+          build/windows-msvc/player/Release/rccfrg-build.exe --lang ru --project samples/demo --platform windows --out demo-build
+          if ($LASTEXITCODE -ne 0) { Write-Error "rccfrg-build не собрал демо"; exit 1 }
+          $exe = "demo-build/meadow-demo-windows/meadow-demo.exe"
+          $info = (Get-Item $exe).VersionInfo
+          Write-Host "FileDescription: $($info.FileDescription); FileVersion: $($info.FileVersion); ProductName: $($info.ProductName)"
+          if ($info.FileDescription -ne "Енот на лугу" -or $info.FileVersion -ne "1.0.0.0") {
+            Write-Error "В собранном .exe нет названия и версии игры (VERSIONINFO)"
+            exit 1
+          }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $exe).Path)
+          if ($null -eq $icon) { Write-Error "У собранного .exe нет значка"; exit 1 }
+          $bitmap = $icon.ToBitmap()
+          $center = $bitmap.GetPixel([int]($bitmap.Width / 2), [int]($bitmap.Height / 2))
+          Write-Host "Значок .exe: $($bitmap.Width)x$($bitmap.Height), середина — $center"
+          foreach ($file in "game.rccpak", "licenses/LICENSES.md", "licenses/engine/README.md") {
+            if (-not (Test-Path "demo-build/meadow-demo-windows/$file")) { Write-Error "Нет $file"; exit 1 }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-release
+          retention-days: 3
+          path: |
+            build/windows-msvc/player/Release/rccfrg-player.exe
+            build/windows-msvc/player/Release/rccfrg-editor.exe
+            build/windows-msvc/player/Release/rccfrg-build.exe
+            build/windows-msvc/player/Release/assets/
+            build/windows-msvc/player/Release/editor/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: meadow-demo-windows
+          path: |
+            demo-build/meadow-demo-windows/
+            demo-build/build-report.md
+
+  android:
+    name: Android · APK
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      # Кэш Gradle — открытая реализация (basic, MIT; enhanced — закрытая библиотека со своими условиями
+      # использования). Кэш пишут и прогоны ветки source и пул-реквеста из неё, а не только ветки по умолчанию
+      # (master, там прогонов почти нет): иначе зависимости качались из Maven Central каждый раз, и он отвечал
+      # 429 (Too Many Requests). Ключ — хеш файлов Gradle: шаблон APK берёт кэш, который сохранила эта задача.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build APK
+        working-directory: android
+        run: |
+          NDK_VERSION="$(basename "$ANDROID_NDK_LATEST_HOME")"
+          CMAKE_BIN="$(command -v cmake)"
+          CMAKE_VERSION="$(cmake --version | head -1 | awk '{print $3}')"
+          echo "NDK $NDK_VERSION, CMake $CMAKE_VERSION ($CMAKE_BIN)"
+          echo "cmake.dir=$(dirname "$(dirname "$CMAKE_BIN")")" > local.properties
+          ./gradlew --no-daemon assembleDebug \
+            -Prccfrg.ndkVersion="$NDK_VERSION" -Prccfrg.cmakeVersion="$CMAKE_VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rccfrg-player-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  android-template:
+    name: Android · шаблон APK для сборщика игры
+    # После APK плеера: зависимости Gradle — из кэша, который тот сохранил, а не вторая загрузка из Maven Central
+    # одновременно с ним (429). Пакеты всё равно ждут Linux дольше — прогон не удлиняется.
+    needs: android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/wrapper-validation@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      # Кэш Gradle — как у задачи APK плеера (там же — почему так).
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Build template APK
+        working-directory: android
+        run: |
+          NDK_VERSION="$(basename "$ANDROID_NDK_LATEST_HOME")"
+          CMAKE_BIN="$(command -v cmake)"
+          CMAKE_VERSION="$(cmake --version | head -1 | awk '{print $3}')"
+          echo "cmake.dir=$(dirname "$(dirname "$CMAKE_BIN")")" > local.properties
+          ./gradlew --no-daemon assembleTemplate \
+            -Prccfrg.ndkVersion="$NDK_VERSION" -Prccfrg.cmakeVersion="$CMAKE_VERSION"
+          cp app/build/outputs/apk/template/app-template-unsigned.apk ../player-template.apk
+          unzip -l ../player-template.apk | grep -E "AndroidManifest|lib/|assets/" || true
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-template
+          path: player-template.apk
+          retention-days: 3
+
+  package:
+    name: Пакеты — редактор с плеерами всех платформ, демо для Android
+    needs: [linux, windows, android-template]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-release
+          path: dl
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-release
+          path: dl/windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-template
+          path: dl
+      - name: Пакеты редактора — плееры всех платформ и шаблон APK (решение 4 (б) плана M6d)
+        run: |
+          tar -xf dl/linux-release.tar
+          mkdir -p rccfrg-linux/editor/players/windows rccfrg-linux/editor/players/android
+          cp dl/windows/rccfrg-player.exe rccfrg-linux/editor/players/windows/
+          cp dl/player-template.apk rccfrg-linux/editor/players/android/
+          tar -czf rccfrg-linux.tar.gz rccfrg-linux
+          mkdir -p rccfrg-windows
+          cp -r dl/windows/. rccfrg-windows/
+          mkdir -p rccfrg-windows/editor/players/linux rccfrg-windows/editor/players/android
+          cp rccfrg-linux/rccfrg-player rccfrg-windows/editor/players/linux/
+          cp dl/player-template.apk rccfrg-windows/editor/players/android/
+      - name: Демо для Android и Windows — сборщиком Linux
+        shell: bash
+        run: |
+          set -o pipefail
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          rccfrg-linux/rccfrg-build --lang ru --project samples/demo --platform android --platform windows --out demo-build 2>&1 \
+            | tee build-android.log
+          grep -q "^Готово:" build-android.log
+          APK=demo-build/meadow-demo-1.0.0.apk
+          "$BT/aapt2" dump badging "$APK" | tee badging.txt
+          grep -q "package: name='dev.raccoonforge.game.meadow_demo' versionCode='1' versionName='1.0.0'" badging.txt
+          grep -q "application-label:'Енот на лугу'" badging.txt
+          if grep -q "x86_64" badging.txt; then
+            echo "::error::В APK библиотеки x86_64, а флажка не было"
+            exit 1
+          fi
+          "$BT/zipalign" -c -P 16 -v 4 "$APK" > zipalign.txt || { tail -20 zipalign.txt; echo "::error::APK не выровнен"; exit 1; }
+          "$BT/apksigner" verify --print-certs "$APK"
+          unzip -l "$APK" | grep -E "assets/game.rccpak|ic_launcher"
+          python3 -m pip install --quiet pefile
+          python3 - <<'PY'
+          import pefile
+          pe = pefile.PE("demo-build/meadow-demo-windows/meadow-demo.exe")
+          assert pe.OPTIONAL_HEADER.CheckSum == pe.generate_checksum(), "контрольная сумма PE"
+          strings = {}
+          for info in pe.FileInfo[0]:
+              if info.Key == b"StringFileInfo":
+                  for table in info.StringTable:
+                      strings.update({k.decode(): v.decode() for k, v in table.entries.items()})
+          print(strings)
+          assert strings["FileDescription"] == "Енот на лугу", strings
+          groups = [e for e in pe.DIRECTORY_ENTRY_RESOURCE.entries if e.id == 14]
+          assert groups, "нет значка"
+          print("Windows .exe, собранный на Linux: версия и значок на месте")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rccfrg-windows
+          path: rccfrg-windows/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rccfrg-linux
+          path: rccfrg-linux.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: meadow-demo-android
+          path: |
+            demo-build/meadow-demo-1.0.0.apk
+            demo-build/build-report.md
+            badging.txt
+
+  android-emulator:
+    name: Android · запуск в эмуляторе (эксперимент)
+    needs: android
+    runs-on: ubuntu-24.04
+    # Эксперимент: на стандартных раннерах эмулятор пока не загружается (таймаут ожидания adb),
+    # поэтому задача запускается только вручную (Actions → CI → Run workflow) и не блокирует PR.
+    if: github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rccfrg-player-android
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run in emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            adb install -r app-debug.apk
+            adb logcat -c
+            adb shell am start -n dev.raccoonforge.player/.PlayerActivity
+            sleep 20
+            adb exec-out screencap -p > android-screenshot.png
+            adb logcat -d > logcat.txt
+            grep -E "\[(core|render|input|player)\]" logcat.txt || true
+            grep -q "Swapchain" logcat.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-emulator-result
+          path: |
+            android-screenshot.png
+            logcat.txt
+          if-no-files-found: ignore

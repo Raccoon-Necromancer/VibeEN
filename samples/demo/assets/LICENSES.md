@@ -1,0 +1,72 @@
+# Сторонние ресурсы демо-проекта
+
+Здесь перечислены все ресурсы, которые сделаны не в проекте. Графику (тайлсет, листы персонажей, скин окна, лист иконок, портреты, фон титула, врагов, фон боя, листы эффектов боя и значок игры) рисует скрипт [`tools/make_demo_assets.py`](../../../tools/make_demo_assets.py) — это собственная работа проекта, в этом списке её нет.
+
+Ресурсы RPG Maker не используются ни в каком виде ([ADR-0003](../../../docs/decisions/0003-own-formats-no-mz.md)).
+
+## Шрифт
+
+| Файл | Название | Автор | Источник | Лицензия |
+|---|---|---|---|---|
+| `fonts/Inter-Regular.ttf` | Inter 4.1 | The Inter Project Authors | https://github.com/rsms/inter | SIL Open Font License 1.1 (текст — `fonts/OFL.txt`) |
+
+## Музыка и звуки
+
+Вся музыка и все звуки — CC0 (общественное достояние): их можно использовать, менять и распространять без указания автора, в том числе в коммерческих играх. Лицензия проверена на странице каждого файла 28.11.2026, а у звуков меню, музыки титула, музыки боя, фанфар и звуков боя — 29.11.2026. Авторы указаны из уважения к их работе.
+
+| Файл | Название | Автор | Источник | Лицензия | Что изменено |
+|---|---|---|---|---|---|
+| `audio/music/meadow.ogg` | Exploration1 — Grasslands (из «JRPG Music Pack #1 [Exploration]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-1-exploration | CC0 1.0 | перекодировано в Ogg Vorbis, качество 1 |
+| `audio/music/title.ogg` | Exploration4 — Prairie Nights (из «JRPG Music Pack #1 [Exploration]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-1-exploration | CC0 1.0 | перекодировано в Ogg Vorbis, качество 1 (музыка титула) |
+| `audio/music/house.ogg` | The Old Tower Inn (версия-петля) | RandomMind | https://opengameart.org/content/medieval-the-old-tower-inn | CC0 1.0 | из `Loop_The_Old_Tower_Inn.wav` в Ogg Vorbis, качество 1 |
+| `audio/sounds/cursor.ogg` | beep-03 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | моно, первые 0,2 с с затуханием, Ogg Vorbis |
+| `audio/sounds/cancel.ogg` | beep-01 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | моно, первые 0,22 с с затуханием, Ogg Vorbis |
+| `audio/sounds/ok.ogg` | 8bit Menu Select | Fupi | https://opengameart.org/content/8bit-menu-select | CC0 1.0 | моно, первые 0,3 с с затуханием, Ogg Vorbis |
+| `audio/sounds/buy.ogg` | item_coins_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, затухание с 0,3 с, Ogg Vorbis |
+| `audio/sounds/use.ogg` | item_gem_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis |
+| `audio/sounds/equip.ogg` | metal_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, затухание с 0,33 с, Ogg Vorbis |
+| `audio/sounds/error.ogg` | beep-00 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | первые 0,09 с на октаву ниже и громче, дважды с паузой — «нельзя», моно, Ogg Vorbis |
+| `audio/music/battle.ogg` | Action3 — Preparing For Battle (из «JRPG Music Pack #5 [Action]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-5-action | CC0 1.0 | 44,1 кГц, Ogg Vorbis, качество 1 (музыка боя по умолчанию) |
+| `audio/music/boss.ogg` | Action1 — Encounter With The Witches (из «JRPG Music Pack #5 [Action]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-5-action | CC0 1.0 | 44,1 кГц, Ogg Vorbis, качество 1 (бой с вороной) |
+| `audio/music/defeat.ogg` | Medieval Defeat Theme (`defeat.wav`) | RandomMind | https://opengameart.org/content/medieval-defeat-theme | CC0 1.0 | из WAV в Ogg Vorbis, качество 1 (музыка окна «Поражение»; лицензия проверена 29.11.2026) |
+| `audio/music/victory.ogg` | Victory Fanfare Short (`Heavy_ConceptB.wav`) | cynicmusic | https://opengameart.org/content/victory-fanfare-short | CC0 1.0 | из WAV в Ogg Vorbis, качество 2 (фанфары победы) |
+| `audio/sounds/slash.ogg` | blade_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (анимация «Удар») |
+| `audio/sounds/thump.ogg` | wood_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Удар хвостом») |
+| `audio/sounds/heal.ogg` | spell_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Исцеление») |
+| `audio/sounds/lullaby.ogg` | spell_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Колыбельная») |
+| `audio/sounds/thorns.ogg` | stones_04 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Шипы») |
+| `audio/sounds/splash.ogg` | creature_slime_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Слизь») |
+| `audio/sounds/peck.ogg` | wood_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Клевок») |
+| `audio/sounds/caw.ogg` | creature_roar_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Карканье») |
+| `audio/sounds/cheer.ogg` | item_gem_04 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Клич») |
+| `audio/sounds/bite.ogg` | creature_monster_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Укус») |
+| `audio/sounds/dew.ogg` | item_gem_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Роса») |
+| `audio/sounds/encounter.ogg` | blade_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (встреча с врагом) |
+| `audio/sounds/enemy_damage.ogg` | creature_hurt_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (враг получил урон) |
+| `audio/sounds/actor_damage.ogg` | creature_hurt_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (боец партии получил урон) |
+| `audio/sounds/enemy_collapse.ogg` | creature_die_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (враг повержен) |
+| `audio/sounds/actor_collapse.ogg` | creature_misc_05 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (боец без сил) |
+| `audio/sounds/recovery.ogg` | item_gem_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (лечение) |
+| `audio/sounds/miss.ogg` | blade_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (промах и уклонение) |
+| `audio/sounds/escape.ogg` | wood_04 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (побег) |
+
+Перекодирование (ffmpeg и oggenc из vorbis-tools):
+
+```bash
+ffmpeg -i "Exploration1 - Grasslands.ogg" -f wav - | oggenc -q 1 -o music/meadow.ogg -
+ffmpeg -i Loop_The_Old_Tower_Inn.wav -f wav - | oggenc -q 1 -o music/house.ogg -
+ffmpeg -i "Exploration4 - Prairie Nights.ogg" -f wav - | oggenc -q 1 -o music/title.ogg -
+ffmpeg -i beep-03.wav -ac 1 -t 0.2 -af "afade=t=out:st=0.12:d=0.08" -f wav - | oggenc -q 3 -o sounds/cursor.ogg -
+ffmpeg -i beep-01.wav -ac 1 -t 0.22 -af "afade=t=out:st=0.14:d=0.08" -f wav - | oggenc -q 3 -o sounds/cancel.ogg -
+ffmpeg -i vgmenuselect_0.ogg -ac 1 -t 0.3 -af "afade=t=out:st=0.2:d=0.1" -f wav - | oggenc -q 3 -o sounds/ok.ogg -
+ffmpeg -i item_coins_01.ogg -ac 1 -ar 44100 -af "afade=t=out:st=0.3:d=0.1" -f wav - | oggenc -q 3 -o sounds/buy.ogg -
+ffmpeg -i item_gem_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/use.ogg -
+ffmpeg -i metal_03.ogg -ac 1 -ar 44100 -af "afade=t=out:st=0.33:d=0.09" -f wav - | oggenc -q 3 -o sounds/equip.ogg -
+ffmpeg -i "Action3 - Preparing For Battle.ogg" -ar 44100 -f wav - | oggenc -q 1 -o music/battle.ogg -
+ffmpeg -i "Action1 - Encounter With The Witches.ogg" -ar 44100 -f wav - | oggenc -q 1 -o music/boss.ogg -
+ffmpeg -i Heavy_ConceptB.wav -ar 44100 -f wav - | oggenc -q 2 -o music/victory.ogg -
+ffmpeg -i defeat.wav -ar 44100 -f wav - | oggenc -q 1 -o music/defeat.ogg -
+# звуки боя из «80 CC0 RPG SFX»: slash ← blade_01, thump ← wood_01, heal ← spell_01 … (см. таблицу)
+ffmpeg -i blade_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/slash.ogg -
+ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.09,asetrate=44100*0.5,aresample=44100,volume=1.6,afade=t=out:st=0.12:d=0.06,asplit[b][c];[c]adelay=200[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0,alimiter=limit=0.95" -f wav - | oggenc -q 3 -o sounds/error.ogg -
+```

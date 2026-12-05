@@ -1,0 +1,15 @@
+rccfrg_add_module(audio
+    LAYER 1
+    DEPENDS core
+    SOURCES
+        src/audio.cpp
+    PRIVATE_LIBS
+        rccfrg::miniaudio
+    TESTS
+        tests/audio_tests.cpp)
+
+# Тесты разбирают звуки демо-проекта (Ogg Vorbis через stb_vorbis).
+if(TARGET rccfrg_audio_tests)
+    target_compile_definitions(rccfrg_audio_tests PRIVATE
+        RCCFRG_TEST_AUDIO_DIR="${PROJECT_SOURCE_DIR}/samples/demo/assets/audio")
+endif()

@@ -1,0 +1,80 @@
+{
+  "format": "rccfrg.items",
+  "version": 1,
+  "items": [
+    {
+      "id": 1,
+      "name": "str:item.carrot",
+      "description": "str:item.carrot.desc",
+      "icon": 0,
+      "price": 10,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "value": 40
+        }
+      ],
+      "animation": 3
+    },
+    {
+      "id": 2,
+      "name": "str:item.pie",
+      "description": "str:item.pie.desc",
+      "icon": 1,
+      "price": 30,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "percent": 50
+        },
+        {
+          "type": "recover-mp",
+          "value": 10
+        }
+      ],
+      "animation": 3
+    },
+    {
+      "id": 3,
+      "name": "str:item.dew",
+      "description": "str:item.dew.desc",
+      "icon": 2,
+      "price": 20,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "percent": 50
+        }
+      ],
+      "animation": 11
+    },
+    {
+      "id": 4,
+      "name": "str:item.chamomile",
+      "description": "str:item.chamomile.desc",
+      "icon": 3,
+      "price": 15,
+      "effects": [
+        {
+          "type": "remove-state",
+          "state": 2
+        }
+      ],
+      "animation": 3
+    },
+    {
+      "id": 5,
+      "name": "Соты",
+      "description": "Медовые соты от Пчеловода. Восстанавливают 60 HP.",
+      "icon": 17,
+      "price": 24,
+      "effects": [
+        {
+          "type": "recover-hp",
+          "value": 60
+        }
+      ],
+      "animation": 3
+    }
+  ]
+}

@@ -1,0 +1,566 @@
+#include <rccfrg/gameplay/save_game.hpp>
+
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/data/save_file.hpp>
+
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_timer.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <limits>
+#include <string_view>
+
+namespace rccfrg::gameplay {
+
+using Json = nlohmann::json;
+
+namespace {
+
+// Ошибка разбора снимка: текст для LoadResult.
+struct SnapshotError {
+    std::string message;
+};
+
+[[noreturn]] void broken(const std::string& what) {
+    throw SnapshotError{what};
+}
+
+const Json& need(const Json& object, const char* key) {
+    if (!object.is_object() || !object.contains(key)) {
+        broken(std::string("нет поля «") + key + "»");
+    }
+    return object.at(key);
+}
+
+int intOf(const Json& value, const char* what) {
+    if (!value.is_number_integer()) {
+        broken(std::string("поле «") + what + "» — не целое число");
+    }
+    return value.get<int>();
+}
+
+bool boolOf(const Json& value, const char* what) {
+    if (!value.is_boolean()) {
+        broken(std::string("поле «") + what + "» — не true или false");
+    }
+    return value.get<bool>();
+}
+
+std::uint64_t u64Of(const Json& value, const char* what) {
+    if (!value.is_number_unsigned() && !(value.is_number_integer() && value.get<std::int64_t>() >= 0)) {
+        broken(std::string("поле «") + what + "» — не неотрицательное число");
+    }
+    return value.get<std::uint64_t>();
+}
+
+// Время записи слота («savedAt»): целые секунды с 1970 года в пределах SDL_Time (наносекунды в int64), то есть
+// от -9223372036 до 9223372036 (1677–2262 годы). Движок пишет его из SDL_GetCurrentTime — всегда в этих пределах.
+// Список слотов показывает его датой (formatSavedAt, engine/ui/src/save_screens.cpp): секунды × 10^9, и за
+// пределами это умножение — переполнение int64, неопределённое поведение. Целое длиннее 64 бит JSON читает как
+// число с точкой, и get<std::int64_t>() такого числа — тоже (нашёл фаззер rccfrg_fuzz_save под UBSan).
+std::int64_t savedAtOf(const Json& value) {
+    constexpr std::int64_t kMax = SDL_MAX_TIME / SDL_NS_PER_SECOND;
+    constexpr std::int64_t kMin = SDL_MIN_TIME / SDL_NS_PER_SECOND;
+    bool inRange = false;
+    if (value.is_number_unsigned()) {
+        // Неотрицательное целое из текста JSON хранится без знака: сравнение без знака, иначе 2^63 и больше стали
+        // бы отрицательными.
+        inRange = value.get<std::uint64_t>() <= static_cast<std::uint64_t>(kMax);
+    } else if (value.is_number_integer()) {
+        const auto seconds = value.get<std::int64_t>();
+        inRange = seconds >= kMin && seconds <= kMax;
+    }
+    if (!inRange) {
+        broken("поле «savedAt» — не целое число секунд от " + std::to_string(kMin) + " до " + std::to_string(kMax));
+    }
+    return value.get<std::int64_t>();
+}
+
+std::string stringOf(const Json& value, const char* what) {
+    if (!value.is_string()) {
+        broken(std::string("поле «") + what + "» — не строка");
+    }
+    return value.get<std::string>();
+}
+
+int keyToInt(const std::string& key) {
+    int id = 0;
+    const char* end = key.data() + key.size();
+    if (const auto [at, error] = std::from_chars(key.data(), end, id); error != std::errc{} || at != end) {
+        broken("ключ «" + key + "» — не число");
+    }
+    return id;
+}
+
+Direction directionOf(const Json& value) {
+    const auto parsed = data::parseDirection(stringOf(value, "direction"));
+    if (!parsed) {
+        broken("неизвестное направление");
+    }
+    return *parsed;
+}
+
+Json intMap(const std::map<int, int>& values) {
+    Json object = Json::object();
+    for (const auto& [id, value] : values) {
+        object[std::to_string(id)] = value;
+    }
+    return object;
+}
+
+Json stateToJson(const GameState& state) {
+    Json switches = Json::array();
+    for (const auto& [id, on] : state.switches()) {
+        if (on) {
+            switches.push_back(id);
+        }
+    }
+    Json selfSwitches = Json::array();
+    for (const auto& [mapId, eventId, letter] : state.selfSwitches()) {
+        selfSwitches.push_back(Json::array({mapId, eventId, std::string(1, letter)}));
+    }
+    Json actors = Json::array();
+    for (const auto& [id, actor] : state.actors()) {
+        // Надетое: { "слот": { "armor": 2 } } (с версии 2 снимка — вид и ID).
+        Json equipment = Json::object();
+        for (const auto& [slot, item] : actor.equipment) {
+            equipment[slot] = Json::object({{std::string(data::itemKindKey(item.kind)), item.id}});
+        }
+        Json states = Json::array();
+        for (const StateInstance& instance : actor.states) {
+            states.push_back(Json::array({instance.id, instance.turns, instance.steps}));
+        }
+        actors.push_back({{"id", actor.id},
+                          {"level", actor.level},
+                          {"exp", actor.exp},
+                          {"hp", actor.hp},
+                          {"mp", actor.mp},
+                          {"equipment", equipment},
+                          {"states", states},
+                          {"skills", actor.skills},
+                          {"growth", actor.growth}});
+    }
+    return {{"switches", switches},
+            {"variables", intMap(state.variables())},
+            {"selfSwitches", selfSwitches},
+            {"gold", state.gold()},
+            {"items", intMap(state.items(data::ItemKind::Item))},
+            {"weapons", intMap(state.items(data::ItemKind::Weapon))},
+            {"armors", intMap(state.items(data::ItemKind::Armor))},
+            {"accessories", intMap(state.items(data::ItemKind::Accessory))},
+            {"party", state.party()},
+            {"actors", actors},
+            {"menuEnabled", state.menuEnabled()},
+            {"saveEnabled", state.saveEnabled()},
+            {"playFrames", state.playFrames()},
+            {"steps", state.steps()},
+            {"battles", state.battleCount()}};
+}
+
+// legacy — снаряжение инвентаря сохранения версии 1 (один вид, ID → количество): вид по ID узнаёт
+// Party::restoreEquipmentKinds по базе данных.
+GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
+    GameState state;
+    for (const Json& id : need(object, "switches")) {
+        state.setSwitch(intOf(id, "switches"), true);
+    }
+    for (const auto& [key, value] : need(object, "variables").items()) {
+        state.setVariable(keyToInt(key), intOf(value, "variables"));
+    }
+    for (const Json& entry : need(object, "selfSwitches")) {
+        if (!entry.is_array() || entry.size() != 3) {
+            broken("неверный локальный переключатель");
+        }
+        const std::string letter = stringOf(entry[2], "selfSwitches");
+        if (letter.size() != 1) {
+            broken("неверная буква локального переключателя");
+        }
+        state.setSelfSwitch(stringOf(entry[0], "selfSwitches"), intOf(entry[1], "selfSwitches"), letter[0], true);
+    }
+    state.setGold(intOf(need(object, "gold"), "gold"));
+    for (const auto& [key, value] : need(object, "items").items()) {
+        state.setItemCount(data::ItemKind::Item, keyToInt(key), intOf(value, "items"));
+    }
+    if (const auto old = object.find("equipment"); old != object.end()) {
+        for (const auto& [key, value] : old->items()) {
+            legacy[keyToInt(key)] = intOf(value, "equipment");
+        }
+    } else {
+        constexpr std::pair<data::ItemKind, const char*> kLists[] = {{data::ItemKind::Weapon, "weapons"},
+                                                                     {data::ItemKind::Armor, "armors"},
+                                                                     {data::ItemKind::Accessory, "accessories"}};
+        for (const auto& [kind, key] : kLists) {
+            for (const auto& [id, value] : need(object, key).items()) {
+                state.setItemCount(kind, keyToInt(id), intOf(value, key));
+            }
+        }
+    }
+    for (const Json& entry : need(object, "actors")) {
+        ActorState actor;
+        actor.id = intOf(need(entry, "id"), "actors.id");
+        actor.level = intOf(need(entry, "level"), "actors.level");
+        actor.exp = intOf(need(entry, "exp"), "actors.exp");
+        actor.hp = intOf(need(entry, "hp"), "actors.hp");
+        actor.mp = intOf(need(entry, "mp"), "actors.mp");
+        for (const auto& [slot, value] : need(entry, "equipment").items()) {
+            if (value.is_object() && value.size() == 1) {
+                const std::optional<data::ItemKind> kind = data::itemKindByKey(value.begin().key());
+                if (!kind || !data::isEquipment(*kind)) {
+                    broken("неверный вид надетой вещи");
+                }
+                actor.equipment.emplace(slot, data::ItemRef{*kind, intOf(value.begin().value(), "actors.equipment")});
+            } else {
+                // Версия 1: только ID — вид уточнит Party::restoreEquipmentKinds по виду слота.
+                actor.equipment.emplace(slot,
+                                        data::ItemRef{data::defaultSlotKind(slot), intOf(value, "actors.equipment")});
+            }
+        }
+        // Состояния, навыки и рост — с M4b; в старых сохранениях их нет (навыки восстановит
+        // Party::restoreSkills при загрузке).
+        if (const auto states = entry.find("states"); states != entry.end()) {
+            for (const Json& item : *states) {
+                if (!item.is_array() || item.size() != 3) {
+                    broken("неверное состояние персонажа");
+                }
+                actor.states.push_back({intOf(item[0], "actors.states"), intOf(item[1], "actors.states"),
+                                        intOf(item[2], "actors.states")});
+            }
+        }
+        if (const auto skills = entry.find("skills"); skills != entry.end()) {
+            for (const Json& id : *skills) {
+                actor.skills.push_back(intOf(id, "actors.skills"));
+            }
+        }
+        if (const auto growth = entry.find("growth"); growth != entry.end()) {
+            if (!growth->is_array() || growth->size() != actor.growth.size()) {
+                broken("неверный рост параметров персонажа");
+            }
+            for (std::size_t i = 0; i < actor.growth.size(); ++i) {
+                actor.growth[i] = intOf((*growth)[i], "actors.growth");
+            }
+        }
+        state.setActor(std::move(actor));
+    }
+    std::vector<int> party;
+    for (const Json& id : need(object, "party")) {
+        party.push_back(intOf(id, "party"));
+    }
+    state.setParty(std::move(party));
+    state.setMenuEnabled(need(object, "menuEnabled").get<bool>());
+    state.setSaveEnabled(need(object, "saveEnabled").get<bool>());
+    state.setPlayFrames(u64Of(need(object, "playFrames"), "playFrames"));
+    state.setSteps(u64Of(need(object, "steps"), "steps"));
+    // Счётчик боёв — с M4a; в сохранениях M3 его нет.
+    if (const auto battles = object.find("battles"); battles != object.end()) {
+        state.setBattleCount(intOf(*battles, "battles"));
+    }
+    return state;
+}
+
+Json headerToJson(const SaveHeader& header) {
+    return {{"version", kSnapshotVersion}, {"mapName", header.mapName}, {"playFrames", header.playFrames},
+            {"party", header.party},       {"levels", header.levels},   {"savedAt", header.savedAt}};
+}
+
+SaveHeader headerFromJson(const Json& object) {
+    SaveHeader header;
+    header.mapName = stringOf(need(object, "mapName"), "mapName");
+    header.playFrames = u64Of(need(object, "playFrames"), "playFrames");
+    for (const Json& id : need(object, "party")) {
+        header.party.push_back(intOf(id, "party"));
+    }
+    for (const Json& level : need(object, "levels")) {
+        header.levels.push_back(intOf(level, "levels"));
+    }
+    header.savedAt = savedAtOf(need(object, "savedAt"));
+    return header;
+}
+
+void checkVersion(const Json& object) {
+    const int version = intOf(need(object, "version"), "version");
+    if (version > kSnapshotVersion) {
+        broken("сохранение сделано более новой версией игры (формат " + std::to_string(version) + ")");
+    }
+}
+
+} // namespace
+
+std::uint32_t routeFingerprint(const data::MoveRoute& route) {
+    // FNV-1a по числам маршрута, каждое — 4 байта от младшего: от порядка байтов платформы не зависит.
+    std::uint32_t hash = 2166136261U;
+    const auto mix = [&hash](std::uint32_t value) {
+        for (int byte = 0; byte < 4; ++byte) {
+            hash ^= (value >> (8 * byte)) & 0xFFU;
+            hash *= 16777619U;
+        }
+    };
+    mix(route.repeat ? 1U : 0U);
+    mix(static_cast<std::uint32_t>(route.steps.size()));
+    for (const data::RouteStep& step : route.steps) {
+        mix(static_cast<std::uint32_t>(step.kind));
+        // У шага и поворота — направление, у остальных — число; второе поле шага не используется и не входит.
+        const bool directed = step.kind == data::RouteStepKind::Move || step.kind == data::RouteStepKind::Turn;
+        mix(directed ? static_cast<std::uint32_t>(step.direction) : static_cast<std::uint32_t>(step.value));
+    }
+    return hash;
+}
+
+SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt) {
+    SaveHeader header;
+    header.mapName = std::move(mapName);
+    header.playFrames = snapshot.state.playFrames();
+    header.party = snapshot.state.party();
+    for (const int id : header.party) {
+        const ActorState* actor = snapshot.state.actor(id);
+        header.levels.push_back(actor != nullptr ? actor->level : 1);
+    }
+    header.savedAt = savedAt;
+    return header;
+}
+
+std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapshot& snapshot) {
+    Json events = Json::array();
+    for (const SavedEvent& event : snapshot.events) {
+        Json saved = {{"id", event.id},
+                      {"x", event.x},
+                      {"y", event.y},
+                      {"direction", data::directionName(event.direction)},
+                      {"routeDone", event.routeDone},
+                      {"routeStep", event.routeStep},
+                      {"routeWait", event.routeWait}};
+        if (event.page) {
+            saved["page"] = *event.page;
+        }
+        if (event.routeStepTicks) {
+            saved["routeStepTicks"] = *event.routeStepTicks;
+        }
+        if (event.through) {
+            saved["through"] = *event.through;
+        }
+        if (event.routeHash) {
+            saved["routeHash"] = *event.routeHash;
+        }
+        if (event.routeThrough) {
+            saved["routeThrough"] = *event.routeThrough;
+        }
+        events.push_back(std::move(saved));
+    }
+    Json plugins;
+    try {
+        plugins = Json::parse(snapshot.pluginData);
+    } catch (const Json::exception&) {
+        RCCFRG_LOG_WARN("save", "Данные плагинов — не JSON, сохраняются пустыми");
+        plugins = Json::object();
+    }
+    // Тело — сразу документом, без копий: список событий на большой карте — тысячи объектов.
+    Json body = Json::object();
+    body["version"] = kSnapshotVersion;
+    body["state"] = stateToJson(snapshot.state);
+    body["map"] = snapshot.mapId;
+    body["x"] = snapshot.x;
+    body["y"] = snapshot.y;
+    body["direction"] = data::directionName(snapshot.direction);
+    body["events"] = std::move(events);
+    body["music"] = snapshot.music;
+    body["plugins"] = std::move(plugins);
+    return data::encodeSaveDocuments(headerToJson(header), body);
+}
+
+data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+    using Result = data::LoadResult<LoadedSave>;
+    auto container = data::decodeSaveFile(bytes, sourceName);
+    if (!container) {
+        return Result::failure(container.error);
+    }
+    try {
+        const Json header = Json::parse(container.value->header);
+        const Json body = Json::parse(container.value->body);
+        checkVersion(header);
+        checkVersion(body);
+        LoadedSave loaded;
+        loaded.header = headerFromJson(header);
+        GameSnapshot& snapshot = loaded.snapshot;
+        snapshot.state = stateFromJson(need(body, "state"), snapshot.legacyEquipment);
+        snapshot.mapId = stringOf(need(body, "map"), "map");
+        snapshot.x = intOf(need(body, "x"), "x");
+        snapshot.y = intOf(need(body, "y"), "y");
+        snapshot.direction = directionOf(need(body, "direction"));
+        for (const Json& event : need(body, "events")) {
+            SavedEvent& saved = snapshot.events.emplace_back();
+            saved.id = intOf(need(event, "id"), "events.id");
+            saved.x = intOf(need(event, "x"), "events.x");
+            saved.y = intOf(need(event, "y"), "events.y");
+            saved.direction = directionOf(need(event, "direction"));
+            // С версии 3 (M7a); в старых сохранениях маршрут страницы не пройден и идёт с первого шага.
+            if (const auto routeDone = event.find("routeDone"); routeDone != event.end()) {
+                saved.routeDone = boolOf(*routeDone, "events.routeDone");
+            }
+            if (const auto routeStep = event.find("routeStep"); routeStep != event.end()) {
+                saved.routeStep = intOf(*routeStep, "events.routeStep");
+                if (saved.routeStep < 0) {
+                    broken("поле «events.routeStep» — отрицательное");
+                }
+            }
+            if (const auto routeWait = event.find("routeWait"); routeWait != event.end()) {
+                saved.routeWait = intOf(*routeWait, "events.routeWait");
+                if (saved.routeWait < 0) {
+                    broken("поле «events.routeWait» — отрицательное");
+                }
+            }
+            if (const auto page = event.find("page"); page != event.end()) {
+                saved.page = intOf(*page, "events.page");
+                if (*saved.page < -1) {
+                    broken("поле «events.page» — меньше -1");
+                }
+            }
+            if (const auto stepTicks = event.find("routeStepTicks"); stepTicks != event.end()) {
+                saved.routeStepTicks = intOf(*stepTicks, "events.routeStepTicks");
+                if (*saved.routeStepTicks <= 0) {
+                    broken("поле «events.routeStepTicks» — не больше нуля");
+                }
+            }
+            if (const auto through = event.find("through"); through != event.end()) {
+                saved.through = boolOf(*through, "events.through");
+            }
+            if (const auto hash = event.find("routeHash"); hash != event.end()) {
+                const std::uint64_t value = u64Of(*hash, "events.routeHash");
+                if (value > std::numeric_limits<std::uint32_t>::max()) {
+                    broken("поле «events.routeHash» — больше 4294967295");
+                }
+                saved.routeHash = static_cast<std::uint32_t>(value);
+            }
+            if (const auto through = event.find("routeThrough"); through != event.end()) {
+                saved.routeThrough = boolOf(*through, "events.routeThrough");
+            }
+        }
+        snapshot.music = stringOf(need(body, "music"), "music");
+        snapshot.pluginData = need(body, "plugins").dump();
+        return Result::success(std::move(loaded));
+    } catch (const SnapshotError& error) {
+        return Result::failure(std::string(sourceName) + ": снимок повреждён: " + error.message);
+    } catch (const Json::exception& error) {
+        return Result::failure(std::string(sourceName) + ": снимок повреждён: " + error.what());
+    }
+}
+
+data::LoadResult<SaveHeader> decodeSaveHeader(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
+    using Result = data::LoadResult<SaveHeader>;
+    auto container = data::decodeSaveFile(bytes, sourceName, false);
+    if (!container) {
+        return Result::failure(container.error);
+    }
+    try {
+        const Json header = Json::parse(container.value->header);
+        checkVersion(header);
+        return Result::success(headerFromJson(header));
+    } catch (const SnapshotError& error) {
+        return Result::failure(std::string(sourceName) + ": заголовок повреждён: " + error.message);
+    } catch (const Json::exception& error) {
+        return Result::failure(std::string(sourceName) + ": заголовок повреждён: " + error.what());
+    }
+}
+
+SaveStore::SaveStore(std::string directory, int slots) : m_directory(std::move(directory)), m_slots(slots) {
+    if (!m_directory.empty() && !m_directory.ends_with('/') && !m_directory.ends_with('\\')) {
+        m_directory += '/';
+    }
+}
+
+std::string SaveStore::path(int slot) const {
+    if (slot == kAutosave) {
+        return m_directory + "auto.rccsave";
+    }
+    char name[32];
+    std::snprintf(name, sizeof(name), "slot%02d.rccsave", slot);
+    return m_directory + name;
+}
+
+bool SaveStore::exists(int slot) const {
+    return core::fileModifiedTime(path(slot)).has_value() || core::fileModifiedTime(path(slot) + ".bak").has_value();
+}
+
+bool SaveStore::write(int slot, std::span<const std::uint8_t> bytes) {
+    if (bytes.empty() || slot < 0 || slot > m_slots) {
+        return false;
+    }
+    core::createDirectories(m_directory);
+    if (!core::writeFileAtomic(path(slot), bytes, true)) {
+        return false;
+    }
+    RCCFRG_LOG_INFO("save", "Сохранено: слот %d (%zu байт)", slot, bytes.size());
+    return true;
+}
+
+bool SaveStore::write(int slot, const SaveHeader& header, const GameSnapshot& snapshot) {
+    return write(slot, encodeSave(header, snapshot));
+}
+
+data::LoadResult<LoadedSave> SaveStore::read(int slot) const {
+    using Result = data::LoadResult<LoadedSave>;
+    const std::string main = path(slot);
+    std::string error;
+    for (const std::string& candidate : {main, main + ".bak"}) {
+        if (!core::fileModifiedTime(candidate)) {
+            continue;
+        }
+        const auto bytes = core::readFile(candidate);
+        if (!bytes) {
+            continue;
+        }
+        auto loaded = decodeSave(*bytes, candidate);
+        if (loaded) {
+            if (candidate != main) {
+                RCCFRG_LOG_WARN("save", "Слот %d повреждён — загружена резервная копия: %s", slot, error.c_str());
+            }
+            return loaded;
+        }
+        error = loaded.error;
+    }
+    return Result::failure(error.empty() ? "Слот " + std::to_string(slot) + " пуст" : error);
+}
+
+std::optional<SaveHeader> SaveStore::header(int slot) const {
+    const std::string main = path(slot);
+    for (const std::string& candidate : {main, main + ".bak"}) {
+        if (!core::fileModifiedTime(candidate)) {
+            continue;
+        }
+        const auto bytes = core::readFile(candidate);
+        if (!bytes) {
+            continue;
+        }
+        auto header = decodeSaveHeader(*bytes, candidate);
+        if (header) {
+            return std::move(header.value);
+        }
+        RCCFRG_LOG_WARN("save", "%s", header.error.c_str());
+    }
+    return std::nullopt;
+}
+
+std::optional<int> SaveStore::latest() const {
+    std::optional<int> best;
+    std::int64_t bestTime = 0;
+    for (int slot = 0; slot <= m_slots; ++slot) {
+        const auto time = core::fileModifiedTime(path(slot));
+        if (time && (!best || *time > bestTime)) {
+            best = slot;
+            bestTime = *time;
+        }
+    }
+    return best;
+}
+
+std::string formatPlayTime(std::uint64_t frames) {
+    const std::uint64_t seconds = frames / 60;
+    char text[32];
+    std::snprintf(text, sizeof(text), "%llu:%02llu:%02llu", static_cast<unsigned long long>(seconds / 3600),
+                  static_cast<unsigned long long>(seconds / 60 % 60), static_cast<unsigned long long>(seconds % 60));
+    return text;
+}
+
+} // namespace rccfrg::gameplay

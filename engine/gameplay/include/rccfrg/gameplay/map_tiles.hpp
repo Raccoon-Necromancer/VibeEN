@@ -1,0 +1,65 @@
+#pragma once
+
+#include <rccfrg/data/map.hpp>
+#include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/gameplay/tile_atlas.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/tilemap.hpp>
+
+#include <cstdint>
+#include <vector>
+
+namespace rccfrg::gameplay {
+
+// Графика слоёв тайлов карты — общая для игры (MapScene) и окна карты редактора: статичные тайлы —
+// чанками в памяти GPU (меш на страницу атласа), анимированные (автотайлы и анитайлы с кадрами) — списком
+// клеток, они рисуются каждый кадр поверх чанков своего слоя. Тайлы «над персонажами» (Passage::Above) —
+// отдельным проходом. Клетка автотайла (M5e) собирается из четырёх четвертинок по соседям того же
+// автотайла на том же слое (data/autotile.hpp); правка клетки перестраивает и её соседей.
+class MapTileGraphics {
+public:
+    // tileSize — размер клетки в логических пикселях мира. Рендерер, атлас и таблица тайлов должны жить
+    // дольше графики (таблица и атлас — те, из которых построена графика).
+    void build(render::Renderer& renderer, const TileAtlas& atlas, const data::MapDef& map,
+               const data::MapTileTable& table, float tileSize);
+    // Перестроить клетки cells после правки карты (размер, слои и таблица — те же, что при build) — вместе с
+    // соседями: у них может поменяться форма автотайла.
+    void rebuild(const data::MapDef& map, const render::CellRange& cells);
+    void clear();
+
+    // Слои под персонажами (above = false) или над ними; layer < 0 — все слои, иначе только этот.
+    // view — видимая область мира в логических пикселях, time — время карты в логических шагах.
+    void draw(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time,
+              int layer = -1) const;
+
+    [[nodiscard]] int meshCount() const noexcept;
+    [[nodiscard]] std::size_t animatedCount() const noexcept;
+    [[nodiscard]] bool empty() const noexcept { return m_layers.empty(); }
+
+private:
+    struct AnimatedCell {
+        int x = 0;
+        int y = 0;
+        int tile = 0; // тайл таблицы
+        std::uint8_t neighbors = 0; // соседи клетки автотайла (форма)
+    };
+    struct Layer {
+        // [проход][страница атласа]; проход 0 — под персонажами, 1 — над ними
+        std::vector<render::ChunkedTileLayer> chunks[2];
+        std::vector<AnimatedCell> animated[2];
+    };
+
+    [[nodiscard]] render::TileSource source(const data::MapDef& map, std::size_t layer, int pass, int page);
+    // Части клетки тайла tile (кадр frame; neighbors — форма автотайла); page < 0 — со всех страниц.
+    [[nodiscard]] render::TileCell pieces(const data::TableTile& tile, int frame, std::uint8_t neighbors,
+                                          int page) const;
+
+    const TileAtlas* m_atlas = nullptr;
+    const data::MapTileTable* m_table = nullptr;
+    float m_tileSize = 0.0f;
+    int m_width = 0;
+    int m_height = 0;
+    std::vector<Layer> m_layers;
+};
+
+} // namespace rccfrg::gameplay

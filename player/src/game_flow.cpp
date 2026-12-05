@@ -1,0 +1,437 @@
+#include "game_flow.hpp"
+
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/vfs.hpp>
+#include <rccfrg/gameplay/party.hpp>
+
+#include <SDL3/SDL_time.h>
+#include <SDL3/SDL_timer.h>
+
+#include <chrono>
+#include <stdexcept>
+#include <utility>
+
+namespace rccfrg::player {
+
+namespace {
+
+std::int64_t nowSeconds() {
+    SDL_Time now = 0;
+    if (!SDL_GetCurrentTime(&now)) {
+        return 0;
+    }
+    return static_cast<std::int64_t>(now / SDL_NS_PER_SECOND);
+}
+
+} // namespace
+
+PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
+    : m_deps(deps), m_directory(std::move(saveDirectory)), m_saves(m_directory, deps.game.database.system.saveSlots) {
+    if (!m_directory.empty() && !m_directory.ends_with('/') && !m_directory.ends_with('\\')) {
+        m_directory += '/';
+    }
+    const std::string real = core::realPath(m_directory);
+    RCCFRG_LOG_INFO("save", "Папка сохранений: %s%s%s", m_directory.c_str(), real == m_directory ? "" : " — ",
+                    real == m_directory ? "" : real.c_str());
+    loadSettings();
+}
+
+double PlayerFlow::uiScale(double automatic) const noexcept {
+    return m_settings.uiScale > 0.0 ? m_settings.uiScale : automatic;
+}
+
+gameplay::MapScene* PlayerFlow::currentMap() const {
+    // Карта — нижняя сцена: над ней может быть меню или экран сохранения.
+    return dynamic_cast<gameplay::MapScene*>(m_deps.scenes.bottom());
+}
+
+PlayerFlow::SnapshotJob PlayerFlow::takeSnapshot(const gameplay::MapScene& map) const {
+    SnapshotJob job;
+    job.snapshot = map.snapshot();
+    job.snapshot.pluginData = m_deps.scripts.saveData(); // движок скриптов — только в главном потоке
+    job.header = gameplay::makeSaveHeader(job.snapshot, map.mapName(), nowSeconds());
+    return job;
+}
+
+std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) const {
+    gameplay::GameSnapshot snapshot = map.snapshot();
+    snapshot.pluginData = m_deps.scripts.saveData();
+    return gameplay::encodeSave(gameplay::makeSaveHeader(snapshot, map.mapName(), nowSeconds()), snapshot);
+}
+
+data::LoadResult<std::unique_ptr<gameplay::MapScene>> PlayerFlow::createMap(const gameplay::MapScene::Start& start,
+                                                                            std::shared_ptr<gameplay::MapWorld> world) {
+    auto reserved = std::move(m_deps.map.reservedCommonEvents);
+    m_deps.map.reservedCommonEvents.clear();
+    auto map = gameplay::MapScene::create(m_deps.map, start, std::move(world));
+    if (!map) {
+        m_deps.map.reservedCommonEvents = std::move(reserved); // карта не загрузилась — игра идёт, как шла
+        return map;
+    }
+    m_deps.map.autosave = [this](const gameplay::MapScene& entered) {
+        SnapshotJob job = [&] {
+            const core::ScopedTiming timing("save-snapshot");
+            return takeSnapshot(entered);
+        }();
+        job.autosaveMap = entered.world().map().id;
+        queueSnapshot(std::move(job));
+    };
+    return map;
+}
+
+gameplay::MapScene* PlayerFlow::idleMap() const {
+    // Отложенная смена сцены (бой из случайной встречи — push в этом кадре) — карта уже не «свободна»:
+    // replaceNow при горячей перезагрузке молча отменил бы её.
+    if (m_deps.scenes.depth() != 1 || m_deps.scenes.isTransitioning() || m_deps.scenes.hasPending()) {
+        return nullptr;
+    }
+    gameplay::MapScene* map = currentMap();
+    return map != nullptr && map->idle() ? map : nullptr;
+}
+
+bool PlayerFlow::reenterMap(const std::string& mapId, int x, int y, data::Direction direction) {
+    gameplay::MapScene::Start start{mapId, x, y, direction};
+    const data::LoadResult<data::MapDef> map = gameplay::loadMap(m_deps.game, mapId);
+    if (!map || !map.value->contains(x, y)) {
+        const data::ProjectDef& project = m_deps.game.project;
+        RCCFRG_LOG_WARN("player", "Перезагрузка: %s — герой в стартовой точке проекта",
+                        map ? "клетка героя за краем карты" : map.error.c_str());
+        start = {project.startMap, project.startX, project.startY, project.startDirection};
+    }
+    m_deps.map.reservedCommonEvents.clear();
+    auto scene = gameplay::MapScene::create(m_deps.map, start);
+    if (!scene) {
+        RCCFRG_LOG_ERROR("player", "Перезагрузка: не удалось загрузить карту: %s", scene.error.c_str());
+        return false;
+    }
+    m_deps.scenes.replaceNow(std::move(*scene.value));
+    return true;
+}
+
+void PlayerFlow::showTitle() {
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        m_backgroundSave.clear(); // на титуле автосохранять нечего
+        m_pendingSnapshot.reset();
+        ++m_generation;
+    }
+    if (m_env == nullptr) {
+        startNewGame(); // без шрифта титула нет — сразу игра
+        return;
+    }
+    m_deps.scenes.goTo(ui::createTitleScene(*m_env));
+}
+
+void PlayerFlow::newGame() {
+    startNewGame();
+}
+
+void PlayerFlow::startNewGame() {
+    using core::Future;
+    using SceneResult = std::unique_ptr<scene::Scene>;
+    const data::ProjectDef& project = m_deps.game.project;
+    const gameplay::MapScene::Start start{project.startMap, project.startX, project.startY, project.startDirection};
+    RCCFRG_LOG_INFO("player", "Новая игра");
+    // Состояние новой игры — когда карта готова: до этого на экране гаснет титул.
+    const auto began = core::Profiler::Clock::now();
+    Future<SceneResult> scene =
+        gameplay::MapScene::prepare(m_deps.map, start.mapId)
+            .then([this, start, began](Future<std::shared_ptr<gameplay::MapWorld>>& done) {
+                if (done.failed()) {
+                    return Future<SceneResult>::failure(done.error());
+                }
+                // Время загрузки карты целиком, как у перехода (MapScene::load).
+                if (core::timingLog()) {
+                    core::logTiming(
+                        "map-load",
+                        std::chrono::duration<double, std::milli>(core::Profiler::Clock::now() - began).count());
+                }
+                m_deps.state = gameplay::GameState{};
+                gameplay::Party(m_deps.state, m_deps.game.database).setupNewGame();
+                m_deps.scripts.loadData("{}");
+                m_deps.map.music.clear();
+                auto map = createMap(start, done.take());
+                return map ? Future<SceneResult>::resolved(std::move(*map.value))
+                           : Future<SceneResult>::failure(map.error);
+            });
+    m_deps.scenes.goTo(std::move(scene), true, [this](const std::string& error) {
+        RCCFRG_LOG_ERROR("player", "Не удалось загрузить карту: %s", error.c_str());
+        if (m_deps.scenes.depth() == 0) {
+            // --new-game: показывать нечего.
+            m_fatalError = true;
+            m_deps.running = false;
+            core::showFatalError("Raccoon RPG Forge",
+                                 "Не удалось загрузить стартовую карту.\n\n" + error + "\n\nПодробности — в логе.");
+        }
+    });
+}
+
+std::string PlayerFlow::startTestBattle(int troop, const std::vector<TestMember>& party,
+                                        const std::string& background) {
+    const data::Database& db = m_deps.game.database;
+    const data::TroopDef* troopDef = db.troop(troop);
+    if (troopDef == nullptr) {
+        return "группы врагов " + std::to_string(troop) + " нет в data/database/troops.json";
+    }
+    if (m_env == nullptr) {
+        return "экранов нет (нет шрифта)";
+    }
+    m_deps.state = gameplay::GameState{};
+    gameplay::Party rules(m_deps.state, db);
+    rules.setupNewGame();
+    m_deps.scripts.loadData("{}");
+    if (!party.empty()) {
+        for (const int id : std::vector<int>(m_deps.state.party())) {
+            rules.remove(id);
+        }
+        for (const TestMember& member : party) {
+            const data::ActorDef* actor = db.actor(member.actor);
+            if (actor == nullptr) {
+                return "персонажа " + std::to_string(member.actor) + " нет в data/database/actors.json";
+            }
+            rules.add(member.actor, true);
+            const gameplay::ActorState* state = m_deps.state.actor(member.actor);
+            if (member.level > 0 && state != nullptr && member.level != state->level) {
+                rules.changeLevel(member.actor, member.level - state->level);
+            }
+            rules.recoverAll(member.actor);
+        }
+    }
+    std::string members;
+    for (const int id : m_deps.state.party()) {
+        const gameplay::ActorState* state = m_deps.state.actor(id);
+        members += (members.empty() ? "" : ", ") + std::to_string(id) + ":" +
+                   std::to_string(state != nullptr ? state->level : 0);
+    }
+    RCCFRG_LOG_INFO("player", "Тестовый бой: группа %d, партия %s", troop, members.c_str());
+
+    // Музыка боя — как при встрече на карте: у группы, иначе из system.json.
+    const std::string& music = !troopDef->music.empty() ? troopDef->music : db.system.battle.music;
+    if (m_deps.audio != nullptr && !music.empty()) {
+        m_deps.audio->playMusic(m_deps.game.paths.resolve(music), 1.0f, 0.2f);
+    }
+    data::BattleCommand command;
+    command.troop = troop;
+    command.canEscape = true;
+    command.canLose = true; // поражение — тоже исход: без окна «Поражение» и титула
+    bool& running = m_deps.running;
+    m_deps.scenes.goTo(ui::createBattleScene(
+        *m_env, std::move(command),
+        [&running](gameplay::BattleOutcome outcome) {
+            constexpr const char* kNames[] = {"победа", "побег", "поражение"};
+            RCCFRG_LOG_INFO("player", "Тестовый бой окончен: %s", kNames[static_cast<int>(outcome)]);
+            running = false;
+        },
+        background));
+    return {};
+}
+
+bool PlayerFlow::loadGame(int slot) {
+    using core::Future;
+    using SceneResult = std::unique_ptr<scene::Scene>;
+    using Save = std::shared_ptr<gameplay::LoadedSave>;
+    using World = std::shared_ptr<gameplay::MapWorld>;
+    if (!m_saves.exists(slot)) {
+        RCCFRG_LOG_ERROR("save", "Загрузка не удалась: слот %d пуст", slot);
+        return false;
+    }
+    // Чтение и разбор (zstd, CBOR) — на фоновом потоке; файл с ошибкой — резервная копия, как у SaveStore::read.
+    Future<Save> read = core::runInBackground([store = m_saves, slot] {
+        const core::ScopedTiming timing("save-read");
+        auto loaded = store.read(slot);
+        if (!loaded) {
+            throw std::runtime_error(loaded.error);
+        }
+        return std::make_shared<gameplay::LoadedSave>(std::move(*loaded.value));
+    });
+    // Затем карта сохранения; состояние игры меняется, только когда готово всё.
+    Future<SceneResult> scene =
+        read.then([this](Future<Save>& done) {
+                if (done.failed()) {
+                    return Future<std::pair<Save, World>>::failure(done.error());
+                }
+                Save save = done.take();
+                return gameplay::MapScene::prepare(m_deps.map, save->snapshot.mapId).then([save](Future<World>& world) {
+                    return world.failed() ? Future<std::pair<Save, World>>::failure(world.error())
+                                          : Future<std::pair<Save, World>>::resolved({save, world.take()});
+                });
+            })
+            .then([this, slot](Future<std::pair<Save, World>>& done) {
+                if (done.failed()) {
+                    return Future<SceneResult>::failure(done.error());
+                }
+                auto [save, world] = done.take();
+                const gameplay::GameSnapshot& snapshot = save->snapshot;
+                const gameplay::GameState previous = m_deps.state;
+                m_deps.state = snapshot.state;
+                gameplay::Party restored(m_deps.state, m_deps.game.database);
+                restored.restoreSkills();
+                restored.restoreEquipmentKinds(snapshot.legacyEquipment); // сохранения до M5d — снаряжение одним видом
+                // Данные плагинов — как и состояние: загрузка не удалась (карту сохранения удалили) — прежние, иначе
+                // текущая игра шла бы дальше с хранилищем плагинов из другого сохранения.
+                const std::string previousPlugins = m_deps.scripts.saveData();
+                m_deps.scripts.loadData(snapshot.pluginData);
+                gameplay::MapScene::Start start{snapshot.mapId, snapshot.x, snapshot.y, snapshot.direction};
+                start.restore = &snapshot;
+                auto map = createMap(start, std::move(world));
+                if (!map) {
+                    m_deps.state = previous;
+                    m_deps.scripts.loadData(previousPlugins);
+                    return Future<SceneResult>::failure(map.error);
+                }
+                RCCFRG_LOG_INFO("save", "Загружено: слот %d (карта \"%s\", время %s)", slot, snapshot.mapId.c_str(),
+                                gameplay::formatPlayTime(snapshot.state.playFrames()).c_str());
+                return Future<SceneResult>::resolved(std::move(*map.value));
+            });
+    m_deps.scenes.goTo(std::move(scene), true, [this](const std::string& error) {
+        RCCFRG_LOG_ERROR("save", "Загрузка не удалась: %s", error.c_str());
+        if (m_env != nullptr) {
+            const ui::UiContext& ui = m_env->ui;
+            ui.play(!ui.sounds.error.empty() ? ui.sounds.error : ui.sounds.cancel);
+        }
+        if (m_deps.scenes.depth() == 0) {
+            showTitle(); // --load-slot: другого экрана нет
+        }
+    });
+    return true;
+}
+
+bool PlayerFlow::saveGame(int slot) {
+    const gameplay::MapScene* map = currentMap();
+    if (map == nullptr) {
+        return false;
+    }
+    const core::ScopedTiming timing("save-write");
+    return m_saves.write(slot, encode(*map));
+}
+
+void PlayerFlow::toTitle() {
+    RCCFRG_LOG_INFO("player", "Выход на титул");
+    showTitle();
+}
+
+void PlayerFlow::quit() {
+    RCCFRG_LOG_INFO("player", "Выход из игры");
+    m_deps.running = false;
+}
+
+void PlayerFlow::prepareBackgroundSave() {
+    const gameplay::MapScene* map = currentMap();
+    if (map == nullptr || !map->canSnapshot()) {
+        return; // посреди события — остаётся прежний снимок
+    }
+    SnapshotJob job = [&] {
+        const core::ScopedTiming timing("save-snapshot");
+        return takeSnapshot(*map);
+    }();
+    queueSnapshot(std::move(job));
+}
+
+void PlayerFlow::queueSnapshot(SnapshotJob job) {
+    const std::lock_guard lock(m_backgroundMutex);
+    job.generation = m_generation;
+    // Новый снимок заменяет неначатый; автосохранение перехода, которое тот вёз, пишет новый (состояние новее).
+    if (m_pendingSnapshot && job.autosaveMap.empty()) {
+        job.autosaveMap = std::move(m_pendingSnapshot->autosaveMap);
+    }
+    m_pendingSnapshot = std::move(job);
+    if (!m_encoder.joinable()) {
+        m_encoder = std::thread([this] { encoderLoop(); });
+    }
+    m_encoderWake.notify_one();
+}
+
+void PlayerFlow::encoderLoop() {
+    const core::FileThreadScope fileThread; // поток пишет автосохранение перехода
+    std::unique_lock lock(m_backgroundMutex);
+    for (;;) {
+        m_encoderWake.wait(lock, [this] { return m_stopEncoder || m_pendingSnapshot.has_value(); });
+        // Остановка: неначатое автосохранение перехода всё же пишется — иначе выход сразу после перехода его терял бы.
+        if (!m_pendingSnapshot || (m_stopEncoder && m_pendingSnapshot->autosaveMap.empty())) {
+            return;
+        }
+        SnapshotJob job = std::move(*m_pendingSnapshot);
+        m_pendingSnapshot.reset();
+        m_encoding = true;
+        lock.unlock();
+        std::vector<std::uint8_t> bytes = [&] {
+            const core::ScopedTiming timing("save-snapshot-encode");
+            return gameplay::encodeSave(job.header, job.snapshot);
+        }();
+        // Пока m_encoding, запись при уходе в фон ждёт: файл автосохранения пишет один поток.
+        if (!job.autosaveMap.empty() && !bytes.empty() && m_saves.write(gameplay::SaveStore::kAutosave, bytes)) {
+            RCCFRG_LOG_INFO("save", "Автосохранение: переход на карту \"%s\"", job.autosaveMap.c_str());
+        }
+        lock.lock();
+        m_encoding = false;
+        if (!bytes.empty() && job.generation == m_generation) {
+            m_backgroundSave = std::move(bytes);
+        }
+        m_encoderIdle.notify_all();
+    }
+}
+
+PlayerFlow::~PlayerFlow() {
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        m_stopEncoder = true;
+    }
+    m_encoderWake.notify_one();
+    if (m_encoder.joinable()) {
+        m_encoder.join();
+    }
+}
+
+void PlayerFlow::writeBackgroundSave() {
+    std::unique_lock lock(m_backgroundMutex);
+    // Последний снимок ещё кодируется — дождаться его (поток кодирования главного не ждёт).
+    m_encoderIdle.wait(lock, [this] { return m_stopEncoder || (!m_encoding && !m_pendingSnapshot); });
+    if (m_backgroundSave.empty()) {
+        return;
+    }
+    if (m_saves.write(gameplay::SaveStore::kAutosave, m_backgroundSave)) {
+        RCCFRG_LOG_INFO("save", "Автосохранение: уход в фон");
+    }
+}
+
+void PlayerFlow::loadSettings() {
+    const std::string path = m_directory + "settings.json";
+    if (!core::fileModifiedTime(path)) {
+        applySettings();
+        return;
+    }
+    const auto bytes = core::readFile(path);
+    if (bytes) {
+        auto parsed = data::parseSettings(*bytes, path);
+        if (parsed) {
+            m_settings = *parsed.value;
+        } else {
+            RCCFRG_LOG_WARN("save", "Настройки не прочитаны (%s) — по умолчанию", parsed.error.c_str());
+        }
+    }
+    applySettings();
+}
+
+void PlayerFlow::applySettings() {
+    if (m_deps.audio != nullptr) {
+        m_deps.audio->setVolume(audio::Bus::Master, static_cast<float>(m_settings.masterVolume) / 100.0f);
+        m_deps.audio->setVolume(audio::Bus::Music, static_cast<float>(m_settings.musicVolume) / 100.0f);
+        m_deps.audio->setVolume(audio::Bus::Sound, static_cast<float>(m_settings.soundVolume) / 100.0f);
+    }
+    m_deps.map.alwaysDash = m_settings.alwaysDash;
+    m_deps.map.showDebug = m_settings.showDebug;
+}
+
+void PlayerFlow::storeSettings() {
+    core::createDirectories(m_directory);
+    const std::string text = data::serializeSettings(m_settings);
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(text.data());
+    if (core::writeFileAtomic(m_directory + "settings.json", {bytes, text.size()})) {
+        RCCFRG_LOG_INFO("save", "Настройки сохранены");
+    }
+}
+
+} // namespace rccfrg::player

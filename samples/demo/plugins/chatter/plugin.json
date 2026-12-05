@@ -1,0 +1,67 @@
+{
+  "format": "rccfrg.plugin",
+  "version": 2,
+  "id": "chatter",
+  "name": "Болтовня",
+  "main": "main.js",
+  "description": "Случайные фразы для жителей (команда «Фраза» с темой), счётчик шагов героя и тег {p:steps} — «123 шага» с правильным окончанием.",
+  "pluginVersion": "2.0.0",
+  "author": "Raccoon RPG Forge",
+  "api": 2,
+  "engine": ">=0.1",
+  "permissions": [
+    "state"
+  ],
+  "params": [
+    {
+      "id": "stepsVariable",
+      "type": "variable",
+      "default": 5,
+      "label": "Переменная шагов",
+      "description": "Сюда плагин считает шаги героя по карте."
+    },
+    {
+      "id": "noRepeat",
+      "type": "bool",
+      "default": true,
+      "label": "Без повторов подряд",
+      "description": "Одна и та же фраза не звучит два раза подряд."
+    }
+  ],
+  "commands": [
+    {
+      "id": "chatter.phrase",
+      "label": "Фраза",
+      "description": "Житель говорит случайную фразу на тему (сообщением; «Говорящий» — имя над окном).",
+      "args": [
+        {
+          "id": "topic",
+          "type": "choice",
+          "label": "Тема",
+          "values": [
+            {
+              "value": "any",
+              "label": "любая"
+            },
+            {
+              "value": "weather",
+              "label": "погода"
+            },
+            {
+              "value": "pond",
+              "label": "пруд"
+            },
+            {
+              "value": "garden",
+              "label": "сад"
+            },
+            {
+              "value": "house",
+              "label": "дом"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

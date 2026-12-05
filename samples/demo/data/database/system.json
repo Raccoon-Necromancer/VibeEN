@@ -1,0 +1,136 @@
+{
+  "format": "rccfrg.system",
+  "version": 1,
+  "party": [
+    1
+  ],
+  "gold": 0,
+  "currency": "str:term.currency",
+  "equipSlots": [
+    {
+      "id": "weapon",
+      "name": "str:slot.weapon",
+      "kind": "weapon"
+    },
+    {
+      "id": "shield",
+      "name": "str:slot.shield",
+      "kind": "armor"
+    },
+    {
+      "id": "head",
+      "name": "str:slot.head",
+      "kind": "armor"
+    },
+    {
+      "id": "body",
+      "name": "str:slot.body",
+      "kind": "armor"
+    },
+    {
+      "id": "accessory",
+      "name": "str:slot.accessory",
+      "kind": "accessory"
+    }
+  ],
+  "sounds": {
+    "buy": "assets/audio/sounds/buy.ogg",
+    "use": "assets/audio/sounds/use.ogg",
+    "equip": "assets/audio/sounds/equip.ogg",
+    "error": "assets/audio/sounds/error.ogg"
+  },
+  "icons": {
+    "image": "assets/system/icons.png",
+    "size": 64
+  },
+  "saveSlots": 8,
+  "saveInMenu": true,
+  "battle": {
+    "view": "front",
+    "turnOrder": "d20",
+    "attackSkill": 1,
+    "criticalRate": 5,
+    "background": "assets/battlebacks/meadow.png",
+    "knockoutState": 1,
+    "slipDeathOnMap": false,
+    "params": [
+      {
+        "key": "mhp",
+        "stat": "maxHp",
+        "name": "str:param.maxHp"
+      },
+      {
+        "key": "mmp",
+        "stat": "maxMp",
+        "name": "str:param.maxMp"
+      },
+      {
+        "key": "atk",
+        "stat": "attack",
+        "name": "str:param.attack"
+      },
+      {
+        "key": "def",
+        "stat": "defense",
+        "name": "str:param.defense"
+      },
+      {
+        "key": "mat",
+        "stat": "magicAttack",
+        "name": "str:param.magicAttack"
+      },
+      {
+        "key": "mdf",
+        "stat": "magicDefense",
+        "name": "str:param.magicDefense"
+      },
+      {
+        "key": "agi",
+        "stat": "agility",
+        "name": "str:param.agility"
+      },
+      {
+        "key": "luk",
+        "stat": "luck",
+        "name": "str:param.luck"
+      },
+      {
+        "key": "hp",
+        "stat": "hp"
+      },
+      {
+        "key": "mp",
+        "stat": "mp"
+      },
+      {
+        "key": "level",
+        "stat": "level"
+      }
+    ],
+    "attackAnimation": 1,
+    "music": "assets/audio/music/battle.ogg",
+    "victoryMusic": "assets/audio/music/victory.ogg",
+    "defeatMusic": "assets/audio/music/defeat.ogg",
+    "sounds": {
+      "start": "assets/audio/sounds/encounter.ogg",
+      "enemyDamage": "assets/audio/sounds/enemy_damage.ogg",
+      "enemyCollapse": "assets/audio/sounds/enemy_collapse.ogg",
+      "actorDamage": "assets/audio/sounds/actor_damage.ogg",
+      "actorCollapse": "assets/audio/sounds/actor_collapse.ogg",
+      "recovery": "assets/audio/sounds/recovery.ogg",
+      "miss": "assets/audio/sounds/miss.ogg",
+      "evade": "assets/audio/sounds/miss.ogg",
+      "escape": "assets/audio/sounds/escape.ogg"
+    }
+  },
+  "elements": [
+    {
+      "id": "physical",
+      "name": "str:element.physical"
+    },
+    {
+      "id": "nature",
+      "name": "str:element.nature"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+# Подавления LeakSanitizer для запуска плеера и редактора под пресетом linux-asan (решение 2
+# плана M7): утечки системных библиотек, не движка. Тесты (ctest) идут без подавлений.
+#   LSAN_OPTIONS=suppressions=tools/lsan.supp
+# Драйвер Vulkan (lavapipe в CI) загрузчик выгружает раньше, чем LSan ищет утечки, и кадры его
+# потоков остаются без имён — поэтому драйвер держат загруженным:
+#   LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so
+#
+# libdbus: буфер соединения, которое SDL открывает в SDL_DBus_Init и не закрывает до выхода.
+leak:libdbus-1.so
+# libX11 (SDL загружает её сам и выгружает в SDL_Quit, кадры внутри неё — без имён): база
+# ресурсов Xrm, метод ввода XIM, перекодировка заголовка окна.
+leak:X11_InitIM
+leak:X11_GetGlobalContentScale
+leak:SDL_X11_SetWindowTitle

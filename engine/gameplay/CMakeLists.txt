@@ -1,0 +1,37 @@
+rccfrg_add_module(gameplay
+    LAYER 3
+    DEPENDS core render input audio data scene physics anim ai
+    SOURCES
+        src/asset_refs.cpp
+        src/battle/battle.cpp
+        src/event_interpreter.cpp
+        src/formula.cpp
+        src/game_data.cpp
+        src/game_state.cpp
+        src/map_events.cpp
+        src/map_movement.cpp
+        src/map_scene.cpp
+        src/map_tiles.cpp
+        src/map_world.cpp
+        src/party.cpp
+        src/project_check.cpp
+        src/save_game.cpp
+        src/tile_atlas.cpp
+        src/traits.cpp
+    PCH ${RCCFRG_PCH_ENTT}
+    TESTS
+        tests/battle_tests.cpp
+        tests/demo_project_tests.cpp
+        tests/event_tests.cpp
+        tests/map_scene_tests.cpp
+        tests/map_world_tests.cpp
+        tests/party_tests.cpp
+        tests/project_check_tests.cpp
+        tests/save_tests.cpp)
+
+target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)
+
+# Тесты на демо-проекте: правка документов редактора и разбор движком.
+if(TARGET rccfrg_gameplay_tests)
+    target_compile_definitions(rccfrg_gameplay_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+endif()

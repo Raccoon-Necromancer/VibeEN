@@ -1,0 +1,736 @@
+#include <rccfrg/gameplay/map_scene.hpp>
+
+#include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/core/profiler.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+namespace rccfrg::gameplay {
+
+namespace {
+
+using render::RectF;
+
+constexpr float kSafeWidth = 1280.0f;
+constexpr float kSafeHeight = 720.0f;
+
+std::string startOutside(const MapScene::Start& start) {
+    return "Стартовая клетка (" + std::to_string(start.x) + ", " + std::to_string(start.y) + ") за пределами карты \"" +
+           start.mapId + "\"";
+}
+
+RectF toRect(const anim::FrameRect& rect) {
+    return {static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.width),
+            static_cast<float>(rect.height)};
+}
+
+} // namespace
+
+data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context, const Start& start) {
+    using Result = data::LoadResult<std::unique_ptr<MapScene>>;
+    const core::ScopedTiming timing("map-load");
+    auto map = loadMap(context.game, start.mapId);
+    if (!map) {
+        return Result::failure(map.error);
+    }
+    if (!map.value->contains(start.x, start.y)) {
+        return Result::failure(startOutside(start));
+    }
+    return create(context, start, std::make_shared<MapWorld>(std::move(*map.value), context.game.tilemaps));
+}
+
+core::Future<std::shared_ptr<MapWorld>> MapScene::prepare(MapContext& context, const std::string& mapId) {
+    using core::Future;
+    using World = std::shared_ptr<MapWorld>;
+    const GameData* game = &context.game;
+    const data::MapIndexEntry* entry = game->maps.find(mapId);
+    if (entry == nullptr) {
+        return Future<World>::failure(noMap(mapId));
+    }
+    ResourceCache* resources = &context.resources;
+    // Разбор и мир карты — в фоне: данные игры только читаются (горячая перезагрузка ждёт конца перехода).
+    return core::readFileAsync(game->paths.map(entry->file))
+        .then([game, entry = *entry](Future<core::Bytes>& done) {
+            if (done.failed()) {
+                return Future<World>::failure(done.error());
+            }
+            return core::runInBackground([game, entry, bytes = done.take()] {
+                auto map = parseMapFile(*game, entry, bytes);
+                if (!map) {
+                    throw std::runtime_error(map.error);
+                }
+                return std::make_shared<MapWorld>(std::move(*map.value), game->tilemaps);
+            });
+        })
+        .then([game, resources](Future<World>& done) {
+            if (done.failed()) {
+                return Future<World>::failure(done.error());
+            }
+            World world = done.take();
+            // Листы всех страниц событий и героя, атлас тайлов — по таблице тайлов мира (её держит и сборка атласа).
+            std::vector<std::string> sheets;
+            for (const data::MapEventDef& event : world->map().events) {
+                for (const data::EventPage& page : event.pages) {
+                    sheets.push_back(page.graphic.sheet);
+                }
+            }
+            sheets.push_back(game->project.playerSheet);
+            std::vector<Future<core::Done>> parts;
+            parts.push_back(resources->preloadSheets(sheets));
+            parts.push_back(resources->preloadTileAtlas(
+                world->map().id, std::shared_ptr<const data::MapTileTable>(world, &world->tileTable())));
+            return core::whenAll(std::move(parts)).then([world](Future<std::vector<core::Done>>& ready) {
+                return ready.failed() ? Future<World>::failure(ready.error()) : Future<World>::resolved(world);
+            });
+        });
+}
+
+core::Future<std::unique_ptr<scene::Scene>> MapScene::load(MapContext& context, const Start& start) {
+    using core::Future;
+    using Scene = std::unique_ptr<scene::Scene>;
+    const auto began = core::Profiler::Clock::now();
+    return prepare(context, start.mapId).then([&context, start, began](Future<std::shared_ptr<MapWorld>>& done) {
+        if (done.failed()) {
+            return Future<Scene>::failure(done.error());
+        }
+        auto scene = create(context, start, done.take());
+        if (!scene) {
+            return Future<Scene>::failure(scene.error);
+        }
+        // Время перехода целиком: от запроса до готовой сцены (главный поток всё это время рисует кадры).
+        if (core::timingLog()) {
+            core::logTiming("map-load",
+                            std::chrono::duration<double, std::milli>(core::Profiler::Clock::now() - began).count());
+        }
+        return Future<Scene>::resolved(std::move(*scene.value));
+    });
+}
+
+data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context, const Start& start,
+                                                             std::shared_ptr<MapWorld> world) {
+    using Result = data::LoadResult<std::unique_ptr<MapScene>>;
+    const core::ScopedTiming timing("map-create");
+    const GameData& game = context.game;
+    ResourceCache& resources = context.resources;
+    if (!world->map().contains(start.x, start.y)) {
+        return Result::failure(startOutside(start));
+    }
+
+    // Листы персонажей всех страниц грузятся сразу: смена страницы не обращается к диску (после prepare они уже
+    // в кэше).
+    std::map<std::string, const CharacterSheet*, std::less<>> sheets;
+    for (const data::MapEventDef& event : world->map().events) {
+        for (const data::EventPage& page : event.pages) {
+            const std::string& name = page.graphic.sheet;
+            if (name.empty() || sheets.contains(name)) {
+                continue;
+            }
+            auto loaded = resources.characterSheet(name);
+            if (!loaded) {
+                return Result::failure(loaded.error);
+            }
+            sheets.emplace(name, *loaded.value);
+        }
+    }
+
+    auto atlas = resources.tileAtlas(world->map(), world->tileTable());
+    if (!atlas) {
+        return Result::failure(atlas.error);
+    }
+
+    auto playerSheet = resources.characterSheet(game.project.playerSheet);
+    if (!playerSheet) {
+        return Result::failure(playerSheet.error);
+    }
+    if (world->collision().grid().blockedSides({start.x, start.y}) == physics::kAllSides) {
+        RCCFRG_LOG_WARN("game", "Стартовая клетка (%d, %d) непроходима", start.x, start.y);
+    }
+
+    std::string mapName = game.text(world->map().name);
+    auto scene = std::unique_ptr<MapScene>(new MapScene(context, std::move(world), **atlas.value, std::move(mapName)));
+    scene->m_sheets = std::move(sheets);
+    // Якорь кадра — внутри кадра: спрайт выходит за клетку не дальше размера кадра.
+    const auto widenMargin = [&scene](const CharacterSheet& sheet) {
+        scene->m_spriteMargin = std::max({scene->m_spriteMargin, static_cast<float>(sheet.def.frameWidth),
+                                          static_cast<float>(sheet.def.frameHeight)});
+    };
+    scene->m_spriteMargin = static_cast<float>(scene->m_world->tileSize());
+    widenMargin(**playerSheet.value);
+    for (const auto& [name, sheet] : scene->m_sheets) {
+        widenMargin(*sheet);
+    }
+
+    // События появляются без страницы, затем получают активную по состоянию игры.
+    MapWorld& sceneWorld = *scene->m_world;
+    for (const data::MapEventDef& event : sceneWorld.map().events) {
+        EventSlot slot;
+        slot.entity = sceneWorld.spawnCharacter({event.x, event.y, Direction::Down, nullptr, data::EventPriority::Below,
+                                                 true, static_cast<std::uint32_t>(event.id)});
+        scene->m_events.push_back(std::move(slot));
+    }
+
+    // ID 0 — герой: у событий карты ID начинаются с 1.
+    scene->m_player = sceneWorld.spawnCharacter(
+        {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
+    sceneWorld.registry().emplace<PlayerTag>(scene->m_player);
+    scene->refreshPages(true);
+    scene->m_autosaveOnEnter = start.autosave;
+    if (start.restore != nullptr) {
+        // Загрузка: события стоят там, где были при сохранении (сохранённое посреди шага — в клетке, куда шло:
+        // остаток шага теряется); маршрут страницы идёт дальше с сохранённого шага, с той же скоростью и «сквозь»,
+        // пройденный без повтора заново не начинается (если у активной страницы тот же маршрут), «сквозь» из
+        // маршрута команды — как при сохранении (restorePageState).
+        for (const SavedEvent& saved : start.restore->events) {
+            const auto index = scene->eventIndex(saved.id);
+            if (!index) {
+                continue;
+            }
+            const scene::Entity entity = scene->m_events[*index].entity;
+            if (sceneWorld.map().contains(saved.x, saved.y)) {
+                sceneWorld.teleport(entity, saved.x, saved.y, saved.direction);
+            }
+            scene->restorePageState(*index, saved);
+        }
+        scene->m_restoredMusic = start.restore->music;
+    }
+    scene->buildTileLayers(resources.renderer());
+
+    // Параллельные общие события живут вместе с картой.
+    for (const auto& [id, common] : game.commonEvents) {
+        if (common.trigger == data::CommonTrigger::Parallel) {
+            CommonRunner runner;
+            runner.def = &common;
+            runner.interpreter = std::make_unique<EventInterpreter>(
+                context.state, scene->m_messages, static_cast<EventHost*>(scene.get()), &game.database);
+            scene->m_commonParallel.push_back(std::move(runner));
+        }
+    }
+
+    // Зерно встреч — от ID карты и числа шагов (FNV-1a: одинаково на всех платформах).
+    std::uint32_t seed = 2166136261u;
+    for (const char c : sceneWorld.map().id) {
+        seed = (seed ^ static_cast<std::uint8_t>(c)) * 16777619u;
+    }
+    scene->m_encounterRandom = core::Random(seed ^ static_cast<std::uint32_t>(context.state.steps()));
+
+    RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", sceneWorld.map().id.c_str(), sceneWorld.map().width,
+                    sceneWorld.map().height, sceneWorld.map().events.size());
+    return Result::success(std::move(scene));
+}
+
+MapScene::MapScene(MapContext& context, std::shared_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName)
+    : m_context(context), m_world(std::move(world)), m_atlas(atlas), m_mapName(std::move(mapName)),
+      m_interpreter(context.state, m_messages, this, &context.game.database) {}
+
+void MapScene::start() {
+    m_covered = false;
+    m_battleRunning = m_encounterBattle != nullptr || m_encounterStep >= 0; // вернулись — бой закончен
+    if (m_entered) {
+        // Возврат из меню или магазина: событие, которое его открыло, идёт дальше.
+        m_screenOpen = false;
+        // После боя музыка карты продолжается с того места, где её прервал бой.
+        if (m_mapMusic && m_context.audio != nullptr) {
+            m_context.audio->resumeMusic(*m_mapMusic, 1.0f);
+        }
+        m_mapMusic.reset();
+        return;
+    }
+    m_entered = true;
+    if (m_context.plugins != nullptr) {
+        m_context.plugins->onMapEnter(m_world->map().id);
+    }
+    // Музыка карты: если у карты её нет, продолжает играть прежняя. После загрузки — та, что
+    // играла при сохранении.
+    const std::string music = m_restoredMusic.value_or(m_world->map().music);
+    if (m_restoredMusic || !music.empty()) {
+        m_context.music = music;
+        if (m_context.audio != nullptr) {
+            if (music.empty()) {
+                m_context.audio->stopMusic(1.0f);
+            } else {
+                m_context.audio->playMusic(m_context.game.paths.resolve(music));
+            }
+        }
+    }
+    if (m_autosaveOnEnter && m_context.autosave) {
+        m_context.autosave(*this);
+    }
+}
+
+GameSnapshot MapScene::snapshot() const {
+    GameSnapshot snapshot;
+    snapshot.state = m_context.state;
+    const auto& registry = m_world->registry();
+    const auto& hero = registry.get<scene::GridPosition>(m_player);
+    snapshot.mapId = m_world->map().id;
+    snapshot.x = hero.x;
+    snapshot.y = hero.y;
+    snapshot.direction = hero.direction;
+    const data::MapDef& map = m_world->map();
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const EventSlot& slot = m_events[i];
+        const auto& grid = registry.get<scene::GridPosition>(slot.entity);
+        SavedEvent& saved = snapshot.events.emplace_back();
+        saved.id = map.events[i].id;
+        saved.x = grid.x;
+        saved.y = grid.y;
+        // Направление до разговора, а не «лицом к герою».
+        saved.direction = slot.prelockDirection.value_or(grid.direction);
+        saved.routeDone = slot.pageRouteDone;
+        saved.page = slot.page;
+        if (const data::EventPage* page = activePageOf(i); page != nullptr) {
+            // «Сквозь», которое включил или выключил шаг маршрута, — до смены страницы. Из маршрута страницы — часть
+            // его состояния (после загрузки — только с тем же маршрутом), из команды — само по себе.
+            if (const bool through = m_world->isThrough(slot.entity); through != page->through) {
+                (slot.pageRouteThrough ? saved.routeThrough : saved.through) = through;
+            }
+            // По отпечатку после загрузки состояние маршрута узнаёт свою страницу.
+            if (page->movement.type == data::MovementType::Route) {
+                saved.routeHash = routeFingerprint(page->movement.route);
+            }
+        }
+        // Маршрут страницы — идущий или прерванный маршрутом из команды. Последний шаг маршрута без повтора уже
+        // начат — маршрут пройден: иначе после загрузки он шёл бы заново от своей последней клетки.
+        const RouteRunner* pageRoute = nullptr;
+        if (slot.route && !slot.route->forced) {
+            pageRoute = &*slot.route;
+        } else if (slot.suspendedRoute) {
+            pageRoute = &*slot.suspendedRoute;
+        }
+        if (pageRoute != nullptr) {
+            const bool atEnd = pageRoute->index >= pageRoute->route.steps.size();
+            if (atEnd && !pageRoute->route.repeat) {
+                saved.routeDone = true;
+            } else {
+                // Маршрут с повтором в конце идёт снова с первого шага (runRoute переходит к нему сам).
+                saved.routeStep = atEnd ? 0 : static_cast<int>(pageRoute->index);
+                // Шаг "wait" перед ним уже пройден, а его кадры ещё идут: без остатка после загрузки житель
+                // шагал бы сразу.
+                saved.routeWait = pageRoute->wait;
+                // Скорость из шага "speed" — она держится и в следующих кругах маршрута с повтором.
+                if (pageRoute->stepTicks != slot.stepTicks) {
+                    saved.routeStepTicks = pageRoute->stepTicks;
+                }
+            }
+        }
+    }
+    snapshot.music = m_context.music;
+    return snapshot;
+}
+
+bool MapScene::canSnapshot() const noexcept {
+    // Бой поверх карты: фоновое автосохранение (уход в фон на телефоне) записало бы боевые HP, состояния
+    // и потраченные предметы, как будто бой уже был.
+    return !m_interpreter.running() && !m_pendingTransfer && !m_transferring && !m_battleRunning;
+}
+
+bool MapScene::idle() const noexcept {
+    return canSnapshot() && !m_messages.isOpen() && m_encounterStep < 0 && !m_encounterBattle && !m_screenOpen &&
+           !m_covered && m_context.reservedCommonEvents.empty();
+}
+
+void MapScene::stop() {
+    m_covered = true;
+}
+
+std::uint32_t MapScene::entityCount() const noexcept {
+    const auto* entities = std::as_const(m_world->registry()).storage<scene::Entity>();
+    return entities != nullptr ? static_cast<std::uint32_t>(entities->free_list()) : 0u;
+}
+
+std::string MapScene::statusText() const {
+    const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+    return m_mapName + " (" + std::to_string(grid.x) + ", " + std::to_string(grid.y) + ")";
+}
+
+void MapScene::update() {
+    if (m_transferring) {
+        return; // ждём затемнения: сцена вот-вот сменится
+    }
+    if (m_encounterStep >= 0) {
+        updateEncounter(); // переход к бою: карта стоит
+        return;
+    }
+    // Событие, которое шло в начале шага, забирает ввод на весь шаг: кнопка, закрывшая последнее
+    // сообщение, не должна тут же начать разговор заново.
+    const bool eventBusy = m_interpreter.running() || m_playerRoute.has_value();
+    // Окно сообщения параллельного события — тоже: иначе ↑/↓ двигали и курсор выбора, и героя, а «действие»
+    // отвечало и сразу начинало разговор. Оно забирает только ввод: клетку, на которую пришёл герой,
+    // controlPlayer проверяет и при нём.
+    const bool messageBusy = m_messages.busy();
+    if (m_context.input.isTriggered(input::Action::Debug)) {
+        m_context.showDebug = !m_context.showDebug;
+    }
+    if (!eventBusy && !messageBusy) {
+        if (m_context.input.isTriggered(input::Action::Menu) && !m_pendingTransfer) {
+            if (!m_context.state.menuEnabled()) {
+                RCCFRG_LOG_INFO("map", "Меню запрещено (menu-access)");
+            } else if (m_context.screens != nullptr) {
+                // Меню, открытое игроком, никто не ждёт.
+                openMenu();
+                m_screenOpen = false;
+                return;
+            }
+        }
+    }
+
+    ++m_context.frame;
+    m_context.state.addPlayFrame();
+    if (m_context.plugins != nullptr) {
+        const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
+        m_context.plugins->onFrame({m_context.frame, m_world->map().id, grid.x, grid.y});
+    }
+
+    m_world->beginStep();
+    const bool playerWasMoving = m_world->isMoving(m_player);
+    m_world->advanceMovement();
+
+    if (m_context.messageView != nullptr) {
+        m_context.messageView->update(m_messages);
+    } else if (m_messages.isOpen()) {
+        m_messages.answer(m_messages.request().hasChoices() ? 0 : -1);
+    }
+    m_interpreter.update();
+    if (m_runningEvent && !m_interpreter.running()) {
+        finishEvent();
+    }
+    updateParallel();
+    refreshPages(false);
+    if (!m_interpreter.running() && !m_pendingTransfer) {
+        startReservedCommon();
+    }
+    if (!m_interpreter.running() && !m_pendingTransfer) {
+        startAutorun();
+    }
+    updateMovement(m_interpreter.running());
+
+    if (!eventBusy && !m_pendingTransfer && !m_interpreter.running()) {
+        controlPlayer(playerWasMoving && !m_world->isMoving(m_player), messageBusy);
+    }
+    m_world->updateAnimations();
+    if (playerWasMoving && !m_world->isMoving(m_player)) {
+        m_context.state.addStep();
+        afterHeroStep();
+    }
+    if (m_flash > 0) {
+        --m_flash;
+    }
+
+    if (m_pendingTransfer) {
+        performTransfer();
+    }
+}
+
+void MapScene::draw(render::Renderer& renderer, double alpha) {
+    const render::Viewport& viewport = renderer.viewport();
+    const auto visibleWidth = static_cast<float>(viewport.visibleWidth);
+    const auto visibleHeight = static_cast<float>(viewport.visibleHeight);
+    const auto tile = static_cast<float>(m_world->tileSize());
+
+    // Камера следует за серединой клетки героя (с интерполяцией между логическими шагами).
+    const auto& motion = m_world->registry().get<scene::Motion>(m_player);
+    const float heroX = motion.interpolatedX(alpha) + tile / 2.0f;
+    const float heroY = motion.interpolatedY(alpha) + tile / 2.0f;
+    // Сетка привязки — пиксели промежуточной текстуры мира (или экрана в гладком режиме).
+    const double snapScale = renderer.worldSnapScale();
+    const render::Camera2D camera = render::followCamera(heroX, heroY, visibleWidth, visibleHeight,
+                                                         m_world->pixelWidth(), m_world->pixelHeight(), snapScale);
+    RectF view{camera.x, camera.y, visibleWidth, visibleHeight};
+    // Переход к бою: вид сужается к герою — он остаётся на месте, мир вокруг приближается.
+    if (const float zoom = encounterZoom(); zoom > 1.0f) {
+        view = {heroX - (heroX - camera.x) / zoom, heroY - (heroY - camera.y) / zoom, visibleWidth / zoom,
+                visibleHeight / zoom};
+    }
+    renderer.setView(view);
+
+    // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
+    m_tiles.draw(renderer, view, false, m_world->time());
+    drawCharacters(renderer, view, alpha, snapScale);
+    m_tiles.draw(renderer, view, true, m_world->time());
+
+    renderer.beginUi();
+    drawUi(renderer, alpha);
+}
+
+void MapScene::buildTileLayers(render::Renderer& renderer) {
+    m_tiles.build(renderer, m_atlas, m_world->map(), m_world->tileTable(), static_cast<float>(m_world->tileSize()));
+    RCCFRG_LOG_INFO("game", "Тайлы карты: чанков %d, анимированных клеток %zu", m_tiles.meshCount(),
+                    m_tiles.animatedCount());
+}
+
+void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, double alpha, double scale) {
+    const scene::World& registry = m_world->registry();
+    const auto tile = static_cast<float>(m_world->tileSize());
+    // Только у видимой области (M7b): на большой карте рисовались все жители — вызов рисования на каждого.
+    const float margin = m_spriteMargin;
+    const RectF area{view.x - margin, view.y - margin, view.width + 2.0f * margin, view.height + 2.0f * margin};
+    for (const scene::Entity entity : m_world->charactersInDrawOrder(alpha, &area)) {
+        const auto& graphic = registry.get<CharacterGraphic>(entity);
+        const auto& motion = registry.get<scene::Motion>(entity);
+        const auto& grid = registry.get<scene::GridPosition>(entity);
+        if (graphic.sheet == nullptr) {
+            // Тайл в клетке события (анитайл — с анимацией, как на карте).
+            const data::TableTile* tileDef = m_world->tileTable().tile(graphic.tile);
+            const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(tileDef->frameAt(m_world->time()));
+            const int page = m_atlas.pageOf(cell);
+            if (page < 0) {
+                continue;
+            }
+            const float left = render::snapToPixels(motion.interpolatedX(alpha), scale);
+            const float top = render::snapToPixels(motion.interpolatedY(alpha), scale);
+            renderer.drawSprite(m_atlas.pages[static_cast<std::size_t>(page)], m_atlas.cellRect(cell),
+                                {left, top, tile, tile});
+            continue;
+        }
+        const data::CharacterSheetDef& sheet = graphic.sheet->def;
+
+        // Точка на земле — середина нижнего края клетки; в ней стоит якорь кадра.
+        const float groundX = motion.interpolatedX(alpha) + tile / 2.0f;
+        const float groundY = motion.interpolatedY(alpha) + tile;
+        // Привязка к сетке физических пикселей: пиксель-арт не «дрожит» при движении.
+        const float left = render::snapToPixels(groundX - static_cast<float>(sheet.anchorX), scale);
+        const float top = render::snapToPixels(groundY - static_cast<float>(sheet.anchorY), scale);
+        const anim::FrameRect frame = anim::characterFrame(sheet, grid.direction, graphic.clip.frame());
+        renderer.drawSprite(graphic.sheet->texture, toRect(frame),
+                            {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)});
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Интерфейс: координаты — физические пиксели области вывода, размеры задаются в логических
+// пикселях и умножаются на масштаб, поэтому текст чёткий и одного видимого размера на любом экране.
+
+// ---------------------------------------------------------------------------------------------
+// Интерфейс: координаты — физические пиксели области вывода, размеры задаются в логических
+// пикселях и умножаются на масштаб, поэтому текст чёткий и одного видимого размера на любом экране.
+
+void MapScene::drawUi(render::Renderer& renderer, double alpha) {
+    if (m_context.showDebug) {
+        drawSafeArea(renderer);
+    }
+    if (!m_covered) {
+        drawMapBanner(renderer);
+    }
+    // Под меню и магазином окно сообщений не рисуется: карта стоит, и закрывающееся окно
+    // замерло бы на экране.
+    if (m_context.messageView != nullptr && !m_covered) {
+        m_context.messageView->draw(renderer, m_messages, alpha);
+    }
+    if (m_context.showDebug) {
+        drawDebugPanel(renderer);
+    }
+    if (m_covered) {
+        return; // сверху меню или магазин
+    }
+    drawFlash(renderer);
+    drawEncounter(renderer);
+}
+
+void MapScene::drawFlash(render::Renderer& renderer) {
+    if (m_flash <= 0) {
+        return;
+    }
+    // Урон «каждый ход» (яд): экран коротко вспыхивает красным.
+    const render::Viewport& viewport = renderer.viewport();
+    const float strength = static_cast<float>(m_flash) / static_cast<float>(kFlashSteps);
+    renderer.drawRect(
+        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
+        {0.85f, 0.15f, 0.25f, 0.4f * strength});
+}
+
+void MapScene::drawMapBanner(render::Renderer& renderer) {
+    if (m_context.text == nullptr || m_mapName.empty()) {
+        return;
+    }
+    // Название карты при входе: появляется за 0,3 с, держится 2,5 с, гаснет за 0,5 с.
+    constexpr double kFadeIn = 18.0;
+    constexpr double kHoldEnd = 168.0;
+    constexpr double kFadeOutEnd = 198.0;
+    const auto time = static_cast<double>(m_world->time());
+    if (time >= kFadeOutEnd) {
+        return;
+    }
+    double opacity = 1.0;
+    if (time < kFadeIn) {
+        opacity = time / kFadeIn;
+    } else if (time > kHoldEnd) {
+        opacity = (kFadeOutEnd - time) / (kFadeOutEnd - kHoldEnd);
+    }
+    const auto alpha = static_cast<float>(opacity);
+
+    const render::Viewport& viewport = renderer.viewport();
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+    const float centerX = static_cast<float>(viewport.output.width) / 2.0f;
+    // Верх безопасной области + отступ.
+    const float top = px((viewport.visibleHeight - kSafeHeight) / 2.0 + 28.0);
+
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(30.0f, scale);
+    style.align = render::TextAlign::Center;
+    style.color = {1.0f, 1.0f, 1.0f, alpha};
+    style.shadow = true;
+    style.shadowColor = {0.0f, 0.0f, 0.0f, 0.5f * alpha};
+    const render::TextSize size = m_context.text->measure(m_mapName, style.pixelSize);
+
+    const float padX = px(28.0);
+    const float padY = px(10.0);
+    const RectF plate{std::round(centerX - size.width / 2.0f - padX), top, std::round(size.width + padX * 2.0f),
+                      std::round(size.height + padY * 2.0f)};
+    renderer.drawRect(plate, {0.08f, 0.1f, 0.14f, 0.6f * alpha});
+    const float line = std::max(1.0f, px(2.0));
+    const render::Color accent{1.0f, 0.86f, 0.3f, 0.9f * alpha};
+    renderer.drawRect({plate.x + padX / 2.0f, plate.y + plate.height - line * 2.0f, plate.width - padX, line}, accent);
+    m_context.text->draw(m_mapName, centerX, top + padY, style);
+}
+
+void MapScene::drawSafeArea(render::Renderer& renderer) {
+    const render::Viewport& viewport = renderer.viewport();
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+    const auto outW = static_cast<float>(viewport.output.width);
+    const auto outH = static_cast<float>(viewport.output.height);
+    const float x = px((viewport.visibleWidth - kSafeWidth) / 2.0);
+    const float y = px((viewport.visibleHeight - kSafeHeight) / 2.0);
+    const float w = px(kSafeWidth);
+    const float h = px(kSafeHeight);
+
+    // Затемнение того, что видно сверх безопасной области.
+    const render::Color outside{0.0f, 0.0f, 0.0f, 0.25f};
+    renderer.drawRect({0.0f, 0.0f, outW, y}, outside);
+    renderer.drawRect({0.0f, y + h, outW, outH - y - h}, outside);
+    renderer.drawRect({0.0f, y, x, h}, outside);
+    renderer.drawRect({x + w, y, outW - x - w, h}, outside);
+
+    const float thickness = std::max(2.0f, px(3.0));
+    const render::Color frameColor{1.0f, 0.86f, 0.3f, 0.85f};
+    renderer.drawRect({x, y, w, thickness}, frameColor);
+    renderer.drawRect({x, y + h - thickness, w, thickness}, frameColor);
+    renderer.drawRect({x, y, thickness, h}, frameColor);
+    renderer.drawRect({x + w - thickness, y, thickness, h}, frameColor);
+
+    if (m_context.text != nullptr) {
+        render::TextStyle style;
+        style.pixelSize = render::TextRenderer::pixelSizeFor(16.0f, scale);
+        style.align = render::TextAlign::Right;
+        style.color = frameColor;
+        style.shadow = true;
+        const std::string_view label = "Безопасная область 1280×720 лп";
+        const render::TextSize size = m_context.text->measure(label, style.pixelSize);
+        const float pad = px(6.0);
+        const float right = x + w - thickness - px(8.0);
+        const float bottom = y + h - thickness - px(8.0);
+        renderer.drawRect({std::round(right - size.width - pad * 2.0f), std::round(bottom - size.height - pad * 2.0f),
+                           std::round(size.width + pad * 2.0f), std::round(size.height + pad * 2.0f)},
+                          {0.05f, 0.06f, 0.09f, 0.6f});
+        m_context.text->draw(label, right - pad, bottom - pad - size.height, style);
+    }
+}
+
+void MapScene::drawDebugPanel(render::Renderer& renderer) {
+    if (m_context.text == nullptr || m_context.debugText.empty()) {
+        return;
+    }
+    const render::Viewport& viewport = renderer.viewport();
+    const double scale = viewport.scale;
+    const auto px = [scale](double logical) { return static_cast<float>(std::round(logical * scale)); };
+
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(16.0f, scale);
+    style.color = {0.95f, 0.97f, 1.0f, 1.0f};
+    const render::TextSize size = m_context.text->measure(m_context.debugText, style.pixelSize);
+    const float pad = px(10.0);
+    // Под строками — график кадров за 2 с по фазам (профайлер), если он считает.
+    const bool graph = !core::profiler().history().empty();
+    const float graphWidth = std::max(std::round(size.width), px(360.0));
+    const float graphHeight = graph ? px(72.0) : 0.0f;
+    const float legendHeight = graph ? std::round(static_cast<float>(style.pixelSize) * 1.4f) : 0.0f;
+    const float panelWidth = graph ? graphWidth : std::round(size.width);
+    const float panelHeight = std::round(size.height) + (graph ? pad + graphHeight + pad + legendHeight : 0.0f);
+    // Левый верхний угол безопасной области — панель видна на любом экране; с кнопкой «≡» экранного
+    // геймпада — правее неё.
+    float x = px((viewport.visibleWidth - kSafeWidth) / 2.0 + 16.0);
+    if (const std::optional<RectF>& button = m_context.menuButton; button && button->y < px(kSafeHeight / 2.0)) {
+        x = std::max(x, button->x + button->width + px(12.0));
+    }
+    const float y = px((viewport.visibleHeight - kSafeHeight) / 2.0 + 16.0);
+    renderer.drawRect({x, y, panelWidth + pad * 2.0f, panelHeight + pad * 2.0f}, {0.05f, 0.06f, 0.09f, 0.75f});
+    m_context.text->draw(m_context.debugText, x + pad, y + pad, style);
+    if (!graph) {
+        return;
+    }
+    const float graphY = y + pad + std::round(size.height) + pad;
+    drawProfileGraph(renderer, x + pad, graphY, graphWidth, graphHeight, scale);
+    // Подписи фаз их цветами.
+    render::TextStyle legend = style;
+    float legendX = x + pad;
+    const float legendY = graphY + graphHeight + pad;
+    const float square = std::round(static_cast<float>(style.pixelSize) * 0.6f);
+    for (std::size_t i = 0; i <= core::kProfilePhaseCount; ++i) {
+        const bool other = i == core::kProfilePhaseCount;
+        const std::uint32_t rgb =
+            other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(i));
+        const render::Color color = render::Color::rgba8(
+            static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff), static_cast<int>(rgb & 0xff));
+        const std::string label(other ? std::string_view("прочее")
+                                      : core::profilePhaseLabel(static_cast<core::ProfilePhase>(i)));
+        renderer.drawRect({legendX, legendY + std::round((legendHeight - square) / 2.0f), square, square}, color);
+        legendX += square + px(4.0);
+        legend.color = {0.85f, 0.88f, 0.92f, 1.0f};
+        m_context.text->draw(label, legendX, legendY, legend);
+        legendX += std::round(m_context.text->measure(label, legend.pixelSize).width) + px(10.0);
+    }
+}
+
+void MapScene::drawProfileGraph(render::Renderer& renderer, float x, float y, float width, float height, double scale) {
+    const auto& history = core::profiler().history();
+    // Высота графика — 33,3 мс (два кадра при 60 в секунду); линия — 16,7 мс. Дольше — столбик до верха, красный.
+    constexpr float kTopMs = 1000.0f / 30.0f;
+    renderer.drawRect({x, y, width, height}, {0.0f, 0.0f, 0.0f, 0.35f});
+    const float barWidth = width / static_cast<float>(core::Profiler::kHistoryFrames);
+    const float start = x + width - barWidth * static_cast<float>(history.size()); // новые кадры — справа
+    const auto colorOf = [](std::uint32_t rgb) {
+        return render::Color::rgba8(static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff),
+                                    static_cast<int>(rgb & 0xff));
+    };
+    std::size_t index = 0;
+    for (const core::FrameSample& sample : history) {
+        const float left = std::round(start + barWidth * static_cast<float>(index));
+        const float right = std::round(start + barWidth * static_cast<float>(index + 1));
+        ++index;
+        const float barW = std::max(1.0f, right - left - (barWidth >= 3.0f ? 1.0f : 0.0f));
+        float bottom = y + height;
+        float phases = 0.0f;
+        const auto stack = [&](float ms, render::Color color) {
+            const float h = std::min(bottom - y, ms / kTopMs * height);
+            if (h > 0.0f) {
+                renderer.drawRect({left, bottom - h, barW, h}, color);
+                bottom -= h;
+            }
+        };
+        for (std::size_t phase = 0; phase < core::kProfilePhaseCount; ++phase) {
+            stack(sample.phaseMs[phase], colorOf(core::profilePhaseColor(static_cast<core::ProfilePhase>(phase))));
+            phases += sample.phaseMs[phase];
+        }
+        stack(std::max(0.0f, sample.totalMs - phases), colorOf(core::kProfileOtherColor));
+        if (sample.totalMs > kTopMs) {
+            renderer.drawRect({left, y, barW, std::max(1.0f, std::round(static_cast<float>(2.0 * scale)))},
+                              {0.95f, 0.3f, 0.25f, 1.0f});
+        }
+    }
+    const float line = std::max(1.0f, std::round(static_cast<float>(scale)));
+    renderer.drawRect({x, std::round(y + height / 2.0f), width, line}, {1.0f, 1.0f, 1.0f, 0.45f});
+}
+
+bool MapScene::acceptsMenu() const {
+    return m_context.screens != nullptr && m_context.state.menuEnabled() && !m_interpreter.running() &&
+           !m_messages.isOpen() && !m_transferring && !m_pendingTransfer && m_encounterStep < 0;
+}
+
+} // namespace rccfrg::gameplay

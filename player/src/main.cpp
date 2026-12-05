@@ -1,0 +1,1350 @@
+// Плеер Raccoon RPG Forge: окно, Vulkan, ввод и игровой цикл. Загружает проект игры — собранную игру
+// game.rccpak рядом с программой (на Android — в ресурсах APK), иначе assets/game.rccfrg (демо-проект
+// samples/demo) — и показывает титул.
+//
+// Параметры командной строки (десктоп):
+//   --project PATH      файл проекта *.rccfrg, архив игры *.rccpak или папка с game.rccfrg (game.rccpak)
+//   --size WxH          размер окна (по умолчанию 1280x720)
+//   --frames N          закрыться после N отрисованных кадров (для автоматических проверок)
+//   --seconds S         закрыться через S секунд
+//   --steps N           закрыться после N логических шагов (1/60 с; вместе с --press — повторяемо)
+//   --screenshot PATH   сохранить последний кадр в PNG (вместе с --frames, --seconds или --steps)
+//   --press LIST        автоматический ввод по логическим шагам, через запятую: действие@шаг
+//                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown, debug)
+//                       или касание экрана tap:X:Y@шаг (физические пиксели окна; нажимает экранный геймпад),
+//                       например --press right@10,ok@90,down@150,tap:900:500@200
+//   --validation        включить слой проверки Vulkan (по умолчанию включён в отладочной сборке)
+//   --no-validation     выключить слой проверки Vulkan
+//   --no-vsync          без вертикальной синхронизации
+//   --filter MODE       вывод мира: pixel-art или smooth (по умолчанию — как в проекте)
+//   --show-debug        сразу показать рамку безопасной области и панель отладки (F3 — показать и скрыть)
+//   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
+//   --virtual-gamepad   экранный геймпад, как на телефоне (окно — экран высотой 66 мм; мышь — палец)
+//   --new-game          сразу новая игра, без титула (автоматические проверки)
+//   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
+//   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте, на другой карте — её середина)
+//   --load-slot N       сразу загрузить слот N (0 — автосохранение)
+//   --test-battle ID    тестовый бой с группой врагов ID (из редактора): сразу экран боя, после боя —
+//                       выход с исходом в логе
+//   --test-party LIST   партия тестового боя: ID:уровень через запятую, например 1:5,2:4 (по умолчанию —
+//                       начальная партия из system.json)
+//   --test-background PATH  фон тестового боя (по умолчанию — у группы, иначе "battle.background")
+//   --save-dir PATH     папка сохранений и настроек (по умолчанию — папка данных пользователя)
+//   --log-dir PATH      папка файлов лога (по умолчанию — logs/ в папке сохранений; на Android — во внешней
+//                       папке приложения, её видно с компьютера по USB)
+//   --log-level LEVEL   самый низкий уровень лога: debug, info (по умолчанию), warning, error
+//   --no-audio          без звука (не открывать устройство вывода)
+//   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
+//                       и вернуться — проверка пути Android на десктопе
+//   --profile           раз в секунду писать сводку профайлера служебной строкой "##profile {…}" (плейтест
+//                       из редактора — панель «Профайлер»; проверки CI)
+//   --stdin-commands    читать команды редактора из ввода процесса: "reload<TAB>файл…" — горячая
+//                       перезагрузка данных на карте вне события, боя и меню (плейтест, проверки CI)
+
+#include "command_input.hpp"
+#include "game_flow.hpp"
+
+#include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/async.hpp>
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/fixed_step_clock.hpp>
+#include <rccfrg/core/log.hpp>
+#include <rccfrg/core/pak.hpp>
+#include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/version.hpp>
+#include <rccfrg/core/vfs.hpp>
+#include <rccfrg/gameplay/formula.hpp>
+#include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/map_scene.hpp>
+#include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/input/input.hpp>
+#include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/text.hpp>
+#include <rccfrg/scene/components.hpp>
+#include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/script/expression_engine.hpp>
+#include <rccfrg/script/script_engine.hpp>
+#include <rccfrg/ui/message_window.hpp>
+#include <rccfrg/ui/screens.hpp>
+#include <rccfrg/ui/ui_kit.hpp>
+#include <rccfrg/ui/virtual_gamepad.hpp>
+#include <rccfrg/ui/window_skin.hpp>
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+using namespace rccfrg;
+
+namespace {
+
+// Одно нажатие автоматического ввода (--press).
+struct ScriptedInput {
+    long step = 0;
+    bool tap = false;
+    input::Action action = input::Action::Ok;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct Options {
+    int width = 1280;
+    int height = 720;
+    long frames = 0;
+    long steps = 0;
+    std::vector<ScriptedInput> presses;
+    double seconds = 0.0;
+    std::string screenshot;
+    std::string project;
+    bool validation =
+#ifdef NDEBUG
+        false;
+#else
+        true;
+#endif
+    bool vsync = true;
+    bool simulateBackground = false;
+    bool showDebug = false;
+    bool virtualGamepad = false;
+    double uiScale = 0.0; // 0 — по умолчанию
+    bool newGame = false;
+    std::string startMap;
+    std::optional<std::pair<int, int>> startPos;
+    int loadSlot = -1;
+    int testBattle = 0;
+    std::vector<player::TestMember> testParty;
+    std::string testBackground;
+    std::string saveDir;
+    std::string logDir; // пусто — по умолчанию (playerLogDirectory)
+    std::optional<core::LogLevel> logLevel;
+    bool audio = true;
+    bool profile = false; // сводка профайлера в лог ("##profile")
+    bool stdinCommands = false; // команды редактора через ввод процесса (горячая перезагрузка)
+    std::optional<data::FilterMode> filter; // пусто — как в проекте
+};
+
+std::optional<input::Action> actionByName(std::string_view name) {
+    constexpr std::pair<std::string_view, input::Action> kNames[] = {
+        {"up", input::Action::Up},         {"down", input::Action::Down},
+        {"left", input::Action::Left},     {"right", input::Action::Right},
+        {"ok", input::Action::Ok},         {"cancel", input::Action::Cancel},
+        {"menu", input::Action::Menu},     {"dash", input::Action::Dash},
+        {"pageup", input::Action::PageUp}, {"pagedown", input::Action::PageDown},
+        {"debug", input::Action::Debug},
+    };
+    for (const auto& [key, action] : kNames) {
+        if (key == name) {
+            return action;
+        }
+    }
+    return std::nullopt;
+}
+
+// "ok@90,down@150,tap:640:600@180"
+std::vector<ScriptedInput> parsePresses(std::string_view list) {
+    std::vector<ScriptedInput> presses;
+    while (!list.empty()) {
+        const std::size_t comma = list.find(',');
+        const std::string entry(list.substr(0, comma));
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+        const std::size_t at = entry.rfind('@');
+        if (at == std::string::npos) {
+            RCCFRG_LOG_WARN("player", "--press: нет номера шага в «%s»", entry.c_str());
+            continue;
+        }
+        ScriptedInput press;
+        press.step = std::strtol(entry.c_str() + at + 1, nullptr, 10);
+        const std::string name = entry.substr(0, at);
+        if (name.starts_with("tap:")) {
+            press.tap = true;
+            if (std::sscanf(name.c_str(), "tap:%f:%f", &press.x, &press.y) != 2) {
+                RCCFRG_LOG_WARN("player", "--press: касание пишется как tap:X:Y@шаг, а не «%s»", entry.c_str());
+                continue;
+            }
+        } else if (const auto action = actionByName(name)) {
+            press.action = *action;
+        } else {
+            RCCFRG_LOG_WARN("player", "--press: неизвестное действие «%s»", name.c_str());
+            continue;
+        }
+        presses.push_back(press);
+    }
+    return presses;
+}
+
+// "1:5,2:4" — персонажи и уровни тестового боя.
+std::vector<player::TestMember> parseTestParty(std::string_view list) {
+    std::vector<player::TestMember> members;
+    while (!list.empty()) {
+        const std::size_t comma = list.find(',');
+        const std::string entry(list.substr(0, comma));
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+        player::TestMember member;
+        if (std::sscanf(entry.c_str(), "%d:%d", &member.actor, &member.level) == 2 ||
+            std::sscanf(entry.c_str(), "%d", &member.actor) == 1) {
+            members.push_back(member);
+        } else {
+            RCCFRG_LOG_WARN("player", "--test-party: персонаж пишется как ID:уровень, а не «%s»", entry.c_str());
+        }
+    }
+    return members;
+}
+
+Options parseOptions(int argc, char** argv) {
+    Options options;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        const bool hasValue = i + 1 < argc;
+        if (arg == "--size" && hasValue) {
+            std::sscanf(argv[++i], "%dx%d", &options.width, &options.height);
+        } else if (arg == "--frames" && hasValue) {
+            options.frames = std::strtol(argv[++i], nullptr, 10);
+        } else if (arg == "--steps" && hasValue) {
+            options.steps = std::strtol(argv[++i], nullptr, 10);
+        } else if (arg == "--press" && hasValue) {
+            const std::vector<ScriptedInput> more = parsePresses(argv[++i]);
+            options.presses.insert(options.presses.end(), more.begin(), more.end());
+        } else if (arg == "--seconds" && hasValue) {
+            options.seconds = std::strtod(argv[++i], nullptr);
+        } else if (arg == "--project" && hasValue) {
+            options.project = argv[++i];
+        } else if (arg == "--screenshot" && hasValue) {
+            options.screenshot = argv[++i];
+        } else if (arg == "--validation") {
+            options.validation = true;
+        } else if (arg == "--no-validation") {
+            options.validation = false;
+        } else if (arg == "--no-vsync") {
+            options.vsync = false;
+        } else if (arg == "--simulate-background") {
+            options.simulateBackground = true;
+        } else if (arg == "--virtual-gamepad") {
+            options.virtualGamepad = true;
+        } else if (arg == "--show-debug") {
+            options.showDebug = true;
+        } else if (arg == "--ui-scale" && hasValue) {
+            options.uiScale = std::strtod(argv[++i], nullptr);
+        } else if (arg == "--new-game") {
+            options.newGame = true;
+        } else if (arg == "--start-map" && hasValue) {
+            options.startMap = argv[++i];
+            options.newGame = true;
+        } else if (arg == "--start-pos" && hasValue) {
+            int x = 0;
+            int y = 0;
+            if (std::sscanf(argv[++i], "%d,%d", &x, &y) == 2) {
+                options.startPos = std::make_pair(x, y);
+            } else {
+                RCCFRG_LOG_WARN("player", "--start-pos пишется как X,Y, а не «%s»", argv[i]);
+            }
+        } else if (arg == "--load-slot" && hasValue) {
+            options.loadSlot = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
+        } else if (arg == "--test-battle" && hasValue) {
+            options.testBattle = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
+        } else if (arg == "--test-party" && hasValue) {
+            options.testParty = parseTestParty(argv[++i]);
+        } else if (arg == "--test-background" && hasValue) {
+            options.testBackground = argv[++i];
+        } else if (arg == "--save-dir" && hasValue) {
+            options.saveDir = argv[++i];
+        } else if (arg == "--log-dir" && hasValue) {
+            options.logDir = argv[++i];
+        } else if (arg == "--log-level" && hasValue) {
+            options.logLevel = core::parseLogLevel(argv[++i]);
+            if (!options.logLevel) {
+                RCCFRG_LOG_WARN("player", "--log-level: нужно debug, info, warning или error, а не «%s»", argv[i]);
+            }
+        } else if (arg == "--no-audio") {
+            options.audio = false;
+        } else if (arg == "--profile") {
+            options.profile = true;
+        } else if (arg == "--stdin-commands") {
+            options.stdinCommands = true;
+        } else if (arg == "--filter" && hasValue) {
+            const std::string_view mode = argv[++i];
+            if (mode == "pixel-art") {
+                options.filter = data::FilterMode::PixelArt;
+            } else if (mode == "smooth") {
+                options.filter = data::FilterMode::Smooth;
+            }
+        }
+    }
+    if (const char* env = SDL_getenv("RCCFRG_VALIDATION")) {
+        options.validation = std::string_view(env) != "0";
+    }
+    return options;
+}
+
+// Формулы урона: движок выражений заменяется при горячей перезагрузке (таблица "battle.params" могла
+// измениться), а ссылку на эти формулы держат экраны боя.
+class ReloadableFormulas final : public gameplay::FormulaEngine {
+public:
+    explicit ReloadableFormulas(std::unique_ptr<script::ExpressionEngine> engine) : m_engine(std::move(engine)) {}
+    void reset(std::unique_ptr<script::ExpressionEngine> engine) { m_engine = std::move(engine); }
+    [[nodiscard]] std::string compile(const std::string& source) override { return m_engine->compile(source); }
+    [[nodiscard]] std::optional<double> evaluate(const std::string& source,
+                                                 const gameplay::FormulaScope& scope) override {
+        return m_engine->evaluate(source, scope);
+    }
+
+private:
+    std::unique_ptr<script::ExpressionEngine> m_engine;
+};
+
+// Движок формул базы данных со всеми формулами; пустой — ошибка (текст — в error).
+std::unique_ptr<script::ExpressionEngine> compileFormulas(const gameplay::GameData& game, std::string& error) {
+    std::vector<std::string> keys;
+    keys.reserve(game.database.system.battle.params.size());
+    for (const data::FormulaParam& param : game.database.system.battle.params) {
+        keys.push_back(param.key);
+    }
+    auto engine = std::make_unique<script::ExpressionEngine>(std::move(keys));
+    error = gameplay::compileDatabaseFormulas(*engine, game.database, game.paths.database("skills.json")).message;
+    return error.empty() ? std::move(engine) : nullptr;
+}
+
+// «3 файла» — число с существительным в нужной форме.
+std::string countFiles(std::size_t count) {
+    const std::size_t tens = count % 100;
+    const std::size_t ones = count % 10;
+    const char* word = (tens >= 11 && tens <= 14) || ones == 0 || ones >= 5 ? "файлов" : ones == 1 ? "файл" : "файла";
+    return std::to_string(count) + " " + word;
+}
+
+// «3.2 МБ» — память для панели отладки.
+std::string megabytes(std::uint64_t bytes) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.1f МБ", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+
+// Строки профайлера для панели отладки (F3): время кадра и фазы, счётчики, самое медленное.
+std::string profileLines(const core::ProfileSummary& summary) {
+    if (summary.frames == 0) {
+        return {};
+    }
+    char line[512];
+    std::string text;
+    if (summary.counters.gpuMs >= 0.0) {
+        std::snprintf(line, sizeof(line), "Кадр %.2f мс (самый долгий %.2f) · GPU %.2f мс", summary.avgFrameMs,
+                      summary.maxFrameMs, summary.counters.gpuMs);
+    } else {
+        std::snprintf(line, sizeof(line), "Кадр %.2f мс (самый долгий %.2f) · GPU — нет меток времени",
+                      summary.avgFrameMs, summary.maxFrameMs);
+    }
+    text += line;
+    text += "\n";
+    for (std::size_t i = 0; i < core::kProfilePhaseCount; ++i) {
+        std::snprintf(line, sizeof(line), "%s%s %.2f", i == 0 ? "" : " · ",
+                      std::string(core::profilePhaseLabel(static_cast<core::ProfilePhase>(i))).c_str(),
+                      summary.phaseMs[i]);
+        text += line;
+    }
+    std::snprintf(line, sizeof(line), " · прочее %.2f мс", summary.otherMs);
+    text += line;
+    const core::FrameCounters& c = summary.counters;
+    std::snprintf(line, sizeof(line), "\nОтрисовок %u · вершин %u · текстур %u (%s) · буферы %s · сущностей %u",
+                  c.drawCalls, c.vertices, c.textures, megabytes(c.textureBytes).c_str(),
+                  megabytes(c.bufferBytes).c_str(), c.entities);
+    text += line;
+    std::string slow;
+    for (std::size_t i = 0; i < summary.slow.size() && i < 3; ++i) {
+        const core::ProfileSlow& entry = summary.slow[i];
+        const core::ProfileSource& s = entry.source;
+        std::string who;
+        switch (s.kind) {
+        case core::ProfileSource::Kind::MapEvent:
+            who = "карта " + s.map + " · событие " + std::to_string(s.id);
+            if (s.page >= 0) {
+                who += " стр. " + std::to_string(s.page + 1);
+            }
+            break;
+        case core::ProfileSource::Kind::CommonEvent:
+            who = "общее событие " + std::to_string(s.id);
+            break;
+        case core::ProfileSource::Kind::TroopEvent:
+            who = "группа " + std::to_string(s.id) + " · стр. " + std::to_string(s.page + 1);
+            break;
+        case core::ProfileSource::Kind::Plugin:
+            who = "плагин " + s.plugin + " · " + s.what;
+            break;
+        }
+        std::snprintf(line, sizeof(line), "%s%s %.2f мс", slow.empty() ? "" : "; ", who.c_str(), entry.totalMs);
+        slow += line;
+    }
+    if (!slow.empty()) {
+        text += "\nМедленнее всего за секунду: " + slow;
+    }
+    return text;
+}
+
+const char* deviceName(input::Device device) {
+    switch (device) {
+    case input::Device::Keyboard:
+        return "клавиатура";
+    case input::Device::Touch:
+        return "экранный геймпад";
+    case input::Device::Gamepad:
+        return "геймпад";
+    }
+    return "?";
+}
+
+struct LifecycleWatch {
+    audio::AudioSystem* audio = nullptr;
+    player::PlayerFlow* flow = nullptr;
+};
+
+// Наблюдатель событий SDL: при уходе в фон — пауза звука, автосохранение и сброс лога на диск (в фоне
+// Android может убить процесс без выхода из main), при возврате — продолжение звука. Вызывается в момент
+// постановки события в очередь (на Android — из потока Java, пока главный поток вот-вот заблокируется).
+bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
+    auto* watch = static_cast<LifecycleWatch*>(userdata);
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        watch->audio->pause();
+        if (watch->flow != nullptr) {
+            watch->flow->writeBackgroundSave();
+        }
+        core::flushLog();
+    } else if (event->type == SDL_EVENT_TERMINATING || event->type == SDL_EVENT_LOW_MEMORY) {
+        core::flushLog();
+    } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        watch->audio->resume();
+    }
+    return true;
+}
+
+// Изображение интерфейса (иконки, портреты) с линейной фильтрацией: оно рисуется с дробным
+// масштабом в физических пикселях. Ошибка — в лог, результат пустой.
+render::Texture loadUiTexture(render::Renderer& renderer, const data::ProjectPaths& paths, const std::string& file) {
+    const std::string path = paths.resolve(file);
+    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path);
+    if (!bytes) {
+        RCCFRG_LOG_WARN("player", "Не удалось прочитать %s", path.c_str());
+        return {};
+    }
+    const std::optional<render::Image> image = render::decodePng(*bytes);
+    if (!image) {
+        RCCFRG_LOG_WARN("player", "%s: не удалось декодировать PNG", path.c_str());
+        return {};
+    }
+    return renderer.createTexture(*image, render::TextureFilter::Linear);
+}
+
+#if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
+// Значок окна (решение 2 плана M6): PNG 256 из appicons/PlayerIconLinux.png (tools/make_app_icons.py).
+// На Windows значок окна — из ресурса программы (res/player.rc), на Android — значок APK.
+constexpr std::uint8_t kWindowIconPng[] = {
+#include "player_icon.png.inc"
+};
+#endif
+
+// Где игра (решение 4 плана M6d): --project — файл *.rccfrg, архив *.rccpak или папка (с game.rccfrg
+// или game.rccpak); без него — game.rccpak рядом с программой (на Android — в ресурсах APK), иначе
+// assets/game.rccfrg (копия демо у плеера разработчика; на Android демо — в корне ресурсов APK). Схема project://
+// (шаг M12b) монтируется туда, где игра; файл проекта — "project://<имя>.rccfrg".
+struct GameLocation {
+    std::string projectFile;
+    bool archive = false; // игра из архива .rccpak (собранная)
+    std::string error; // архив не открылся
+};
+
+GameLocation mountGame(const std::string& archive) {
+    GameLocation location;
+    location.archive = true;
+    location.projectFile = "project://game.rccfrg";
+    (void)core::mountArchive(core::kProjectScheme, archive, location.error);
+    return location;
+}
+
+GameLocation mountFolder(const std::string& folder, const std::string& projectName) {
+    core::mountDirectory(core::kProjectScheme, folder);
+    return {"project://" + projectName, false, {}};
+}
+
+GameLocation locateGame(const Options& options) {
+    if (!options.project.empty()) {
+        std::string path = options.project;
+        if (path.ends_with(".rccpak")) {
+            return mountGame(path);
+        }
+        if (path.ends_with(".rccfrg")) {
+            const std::size_t slash = path.find_last_of("/\\");
+            return slash == std::string::npos ? mountFolder(".", path)
+                                              : mountFolder(path.substr(0, slash + 1), path.substr(slash + 1));
+        }
+        if (!path.ends_with('/') && !path.ends_with('\\')) {
+            path += '/';
+        }
+        if (!core::fileExists(path + "game.rccfrg") && core::fileExists(path + "game.rccpak")) {
+            return mountGame(path + "game.rccpak");
+        }
+        return mountFolder(path, "game.rccfrg");
+    }
+    // Собранная игра: архив рядом с программой (engine://), на Android — в ресурсах APK.
+    if (core::fileExists("engine://game.rccpak")) {
+#if defined(SDL_PLATFORM_ANDROID)
+        return mountGame("game.rccpak");
+#else
+        return mountGame(core::realPath("engine://game.rccpak"));
+#endif
+    }
+#if defined(SDL_PLATFORM_ANDROID)
+    core::mountPackage(core::kProjectScheme, "");
+    return {"project://game.rccfrg", false, {}};
+#else
+    return mountFolder(core::realPath("engine://assets/"), "game.rccfrg");
+#endif
+}
+
+// Схема user:// (шаг M12b) — папка сохранений и настроек: --save-dir или папка данных пользователя по ID проекта
+// (решение M3: SDL_GetPrefPath) — сохранения прежних версий на месте. Пусто — папки нет.
+std::string mountUserData(const Options& options, const std::string& projectId) {
+    std::string directory = options.saveDir;
+    if (directory.empty()) {
+        directory = core::userDataPath("RaccoonRPGForge", projectId.empty() ? "game" : projectId);
+    }
+    if (directory.empty()) {
+        return {};
+    }
+    core::mountDirectory(core::kUserScheme, directory);
+    return directory;
+}
+
+// Лог в файл (шаг M12a): --log-dir; иначе user://logs/ — там же, где сохранения игры; на Android — во внешней
+// папке приложения (её видно с компьютера по USB). Не открылся — игра идёт без файла.
+void openPlayerLog(const Options& options, const std::string& projectId, int argc, char** argv) {
+    std::string directory = options.logDir;
+#if defined(SDL_PLATFORM_ANDROID)
+    if (directory.empty() && options.saveDir.empty()) {
+        directory = core::logDirectory("RaccoonRPGForge", projectId.empty() ? "game" : projectId);
+    }
+#else
+    (void)projectId;
+#endif
+    if (directory.empty() && core::mountInfo(core::kUserScheme)) {
+        directory = "user://logs/";
+    }
+    if (directory.empty()) {
+        return;
+    }
+    std::string command = "Запуск:";
+    for (int i = 0; i < argc; ++i) {
+        command += ' ';
+        command += argv[i];
+    }
+    core::LogFileOptions logOptions;
+    logOptions.header.push_back(std::move(command));
+    std::string error;
+    if (core::openLogFile(core::realPath(directory), "player", logOptions, error)) {
+        RCCFRG_LOG_INFO("player", "Лог: %s", core::logFilePath().c_str());
+    }
+}
+
+// engine:// — папка программы (на Android — ресурсы APK): копия демо у плеера разработчика, архив собранной игры.
+void mountEngine() {
+#if defined(SDL_PLATFORM_ANDROID)
+    core::mountPackage(core::kEngineScheme, "");
+#else
+    const char* base = SDL_GetBasePath();
+    core::mountDirectory(core::kEngineScheme, base != nullptr ? base : "./");
+#endif
+}
+
+// «Загрузка…» в правом нижнем углу области интерфейса: сцена из фона (переход на карту, загрузка сохранения —
+// шаг M12b) готовится дольше полусекунды после затемнения. waited — шагов ожидания, надпись проявляется за 0,25 с.
+void drawLoading(render::Renderer& renderer, render::TextRenderer& text, const render::UiMetrics& metrics,
+                 const std::string& label, int waited) {
+    constexpr int kDelaySteps = 30; // 0,5 с
+    constexpr float kFadeSteps = 15.0f;
+    if (waited < kDelaySteps) {
+        return;
+    }
+    const float alpha = std::min(1.0f, static_cast<float>(waited - kDelaySteps + 1) / kFadeSteps);
+    const render::Viewport& viewport = renderer.viewport();
+    const render::UiArea area = render::computeUiArea(viewport, metrics);
+    renderer.beginUi();
+    renderer.resetClip();
+    renderer.setView(
+        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)});
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(26.0f, area.unit);
+    style.align = render::TextAlign::Right;
+    style.color = {1.0f, 1.0f, 1.0f, 0.85f * alpha};
+    style.shadow = true;
+    style.shadowColor = {0.0f, 0.0f, 0.0f, 0.6f * alpha};
+    const render::TextSize size = text.measure(label, style.pixelSize);
+    text.draw(label, area.x + area.width - area.px(32.0f), area.y + area.height - area.px(28.0f) - size.height, style);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    const auto launchTime = core::monotonicTime();
+    // Папка лога известна после загрузки игры (ID проекта), строки до неё ждут в памяти (M12a).
+    core::bufferLogUntilFileOpens();
+    const Options options = parseOptions(argc, argv);
+    if (options.logLevel) {
+        core::setLogLevel(*options.logLevel);
+    }
+    core::setTimingLog(options.profile); // время запуска, загрузки карт и сохранений — "##time" (замеры M7b)
+
+    // Игра загружается до окна: название окна, ID программы и значок — из проекта.
+    mountEngine();
+    const GameLocation location = locateGame(options);
+    if (!location.error.empty()) {
+        (void)mountUserData(options, {});
+        openPlayerLog(options, {}, argc, argv);
+        core::showFatalError("Raccoon RPG Forge", "Не удалось открыть архив игры.\n\n" + location.error);
+        return 1;
+    }
+    const std::string& gameFile = location.projectFile;
+    data::LoadResult<gameplay::GameData> game = [&] {
+        const core::ScopedTiming timing("game-data");
+        return gameplay::loadGameData(gameFile);
+    }();
+    const std::string saveDir = mountUserData(options, game ? game.value->project.id : std::string());
+    openPlayerLog(options, game ? game.value->project.id : std::string(), argc, argv);
+    if (!game) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
+        return 1;
+    }
+    const std::string gameTitle = game.value->text(game.value->project.title);
+    // ID программы игры (класс окна X11 и app_id Wayland — по нему меню Linux находит ярлык со значком) —
+    // только у собранной игры; плеер разработчика и плейтест остаются плеером.
+    const std::string appId = location.archive ? game.value->project.appId() : core::kPlayerAppId;
+
+    core::Platform platform(gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle.c_str(), appId.c_str());
+    if (!platform.ok()) {
+        core::showFatalError("Raccoon RPG Forge",
+                             std::string("Не удалось инициализировать платформу: ") + SDL_GetError());
+        return 1;
+    }
+
+    auto window = core::Window::create({.title = gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle,
+                                        .width = options.width,
+                                        .height = options.height});
+    if (!window) {
+        core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
+        return 1;
+    }
+#if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
+    // Значок окна: "icon" проекта, без него — значок плеера. На Windows значок окна — из ресурса
+    // программы (у собранной игры его заменил сборщик), на Android — значок APK.
+    std::optional<render::Image> icon;
+    if (const std::string& iconFile = game.value->project.icon; !iconFile.empty()) {
+        if (const auto bytes = core::readFile(game.value->paths.resolve(iconFile))) {
+            icon = render::decodePng(*bytes);
+        }
+        if (!icon) {
+            RCCFRG_LOG_WARN("player", "Значок игры %s не прочитался — у окна значок плеера", iconFile.c_str());
+        }
+    }
+    if (!icon) {
+        icon = render::decodePng(kWindowIconPng);
+    }
+    if (icon) {
+        (void)window->setIcon(icon->width, icon->height, icon->pixels);
+    }
+#endif
+
+    std::string error;
+    auto renderer = render::Renderer::create(
+        window->handle(), {.validation = options.validation, .vsync = options.vsync, .viewport = {}}, error);
+    if (!renderer) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось запустить графику Vulkan.\n\n" + error);
+        return 1;
+    }
+
+    // Плейтест из редактора: новая игра с выбранной карты и клетки.
+    if (!options.startMap.empty() || options.startPos) {
+        data::ProjectDef& start = game.value->project;
+        if (!options.startMap.empty()) {
+            if (game.value->maps.find(options.startMap) == nullptr) {
+                core::showFatalError("Raccoon RPG Forge",
+                                     "Карты \"" + options.startMap + "\" нет в дереве карт (data/maps/index.json).");
+                return 1;
+            }
+            // Другая карта без --start-pos: стартовая клетка проекта может быть за её краем — середина карты.
+            if (!options.startPos && options.startMap != start.startMap) {
+                const data::LoadResult<data::MapDef> map = gameplay::loadMap(*game.value, options.startMap);
+                if (map) {
+                    start.startX = map.value->width / 2;
+                    start.startY = map.value->height / 2;
+                }
+            }
+            start.startMap = options.startMap;
+        }
+        if (options.startPos) {
+            start.startX = options.startPos->first;
+            start.startY = options.startPos->second;
+        }
+        RCCFRG_LOG_INFO("player", "Старт с карты \"%s\", клетка (%d, %d)", start.startMap.c_str(), start.startX,
+                        start.startY);
+    }
+    const std::optional<core::MountInfo> projectMount = core::mountInfo(core::kProjectScheme);
+    RCCFRG_LOG_INFO("player", "Игра «%s»: %s%s — %s", gameTitle.c_str(), gameFile.c_str(),
+                    location.archive ? " (архив)" : "",
+                    projectMount && !projectMount->source.empty() ? projectMount->source.c_str() : "ресурсы программы");
+
+    input::Input input;
+    input::applyDefaultKeyBindings(input);
+
+    const data::FilterMode filterMode = options.filter.value_or(game.value->project.filter);
+    const bool pixelArt = filterMode == data::FilterMode::PixelArt;
+    renderer->setWorldScaling(pixelArt ? render::WorldScaling::PixelArt : render::WorldScaling::Smooth);
+    const render::TextureFilter filter = pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear;
+    gameplay::ResourceCache resources(*renderer, game.value->paths, filter);
+
+    const data::ProjectDef& project = game.value->project;
+
+    // Шрифт интерфейса. Без него игра идёт, но без надписей.
+    std::unique_ptr<render::TextRenderer> text;
+    if (project.font.empty()) {
+        RCCFRG_LOG_WARN("player", "В проекте не указан шрифт (поле \"font\"): надписи не рисуются");
+    } else {
+        const std::string fontPath = game.value->paths.resolve(project.font);
+        std::string fontError;
+        std::unique_ptr<render::Font> font;
+        if (auto bytes = core::readFile(fontPath)) {
+            font = render::Font::load(std::move(*bytes), fontError);
+        } else {
+            fontError = "не удалось прочитать файл";
+        }
+        if (font) {
+            RCCFRG_LOG_INFO("player", "Шрифт: %s", font->familyName().c_str());
+            text = std::make_unique<render::TextRenderer>(*renderer, std::move(font));
+        } else {
+            RCCFRG_LOG_WARN("player", "Шрифт %s: %s — надписи не рисуются", fontPath.c_str(), fontError.c_str());
+        }
+    }
+
+    // Звук. Без устройства вывода (или с --no-audio) игра идёт молча.
+    std::unique_ptr<audio::AudioSystem> audio = audio::AudioSystem::create({.device = options.audio});
+
+    // Скин окон и окно сообщений. Без шрифта окна нет: сообщения пропускаются, в выборе — первый вариант.
+    std::optional<ui::WindowSkin> windowSkin;
+    if (!project.windowSkin.empty()) {
+        auto skin = ui::loadWindowSkin(*renderer, game.value->paths, project.windowSkin);
+        if (skin) {
+            windowSkin = std::move(*skin.value);
+        } else {
+            RCCFRG_LOG_WARN("player", "Скин окна: %s — окна рисуются без скина", skin.error.c_str());
+        }
+    }
+
+    // Состояние игры (переключатели, переменные) и всё, что общее у карт, живёт дольше карт.
+    // Новую игру или загрузку начинает PlayerFlow (титул, --new-game, --load-slot).
+    gameplay::GameState gameState;
+    const gameplay::GameData& gameData = *game.value;
+
+    // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
+    script::ScriptEngine scripts(gameState, {}, &gameData.database);
+    scripts.loadPlugins(gameData.paths, project.plugins);
+
+    // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
+    std::string formulaError;
+    std::unique_ptr<script::ExpressionEngine> compiledFormulas = compileFormulas(gameData, formulaError);
+    if (!compiledFormulas) {
+        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + formulaError);
+        return 1;
+    }
+    ReloadableFormulas formulas(std::move(compiledFormulas));
+    // Масштаб интерфейса и вырез камеры — пересчитываются каждый кадр (поворот, смена окна).
+    render::UiMetrics uiMetrics;
+
+    gameplay::MapContext mapContext{.game = gameData,
+                                    .resources = resources,
+                                    .input = input,
+                                    .state = gameState,
+                                    .text = text.get(),
+                                    .messageView = nullptr,
+                                    .audio = audio.get(),
+                                    .plugins = &scripts,
+                                    .frame = 0,
+                                    .screens = nullptr,
+                                    .reservedCommonEvents = {},
+                                    .music = {},
+                                    .alwaysDash = false,
+                                    .autosave = {},
+                                    .showDebug = options.showDebug,
+                                    .menuButton = {},
+                                    .debugText = {}};
+
+    // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).
+    const auto soundPath = [&gameData](const std::string& file) {
+        return file.empty() ? std::string() : gameData.paths.resolve(file);
+    };
+    const data::SystemDef& system = gameData.database.system;
+
+    // Иконки предметов и портреты персонажей.
+    std::optional<ui::IconSheet> icons;
+    if (!system.icons.image.empty()) {
+        const render::Texture texture = loadUiTexture(*renderer, gameData.paths, system.icons.image);
+        if (texture.valid()) {
+            icons = ui::IconSheet{texture, system.icons.size};
+        }
+    }
+    std::map<std::string, render::Texture, std::less<>> portraits;
+    const auto portrait = [&](const std::string& file) -> const render::Texture* {
+        auto it = portraits.find(file);
+        if (it == portraits.end()) {
+            it = portraits.emplace(file, loadUiTexture(*renderer, gameData.paths, file)).first;
+        }
+        return it->second.valid() ? &it->second : nullptr;
+    };
+
+    ui::UiContext uiContext{.input = input,
+                            .text = text.get(),
+                            .skin = windowSkin ? &*windowSkin : nullptr,
+                            .audio = audio.get(),
+                            .metrics = &uiMetrics,
+                            .icons = icons ? &*icons : nullptr,
+                            .sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                       soundPath(project.sounds.cancel), soundPath(system.sounds.error),
+                                       soundPath(system.sounds.buy), soundPath(system.sounds.use),
+                                       soundPath(system.sounds.equip)}};
+    // Экранный геймпад: на телефоне всегда, на компьютере — с --virtual-gamepad (решение 5 M8).
+    std::unique_ptr<ui::VirtualGamepad> virtualGamepad;
+    if (options.virtualGamepad || core::Platform::isMobile()) {
+        virtualGamepad = std::make_unique<ui::VirtualGamepad>();
+        input.setVirtualPadEnabled(true);
+        uiContext.virtualGamepad = virtualGamepad.get();
+    }
+    // Курсор мыши над окном прячется, пока играют клавиатурой или геймпадом (решение 2 M8).
+    bool cursorShown = true;
+    // Ход игры: титул, сохранения, настройки — в user:// (папка — mountUserData).
+    scene::SceneManager scenes;
+    bool running = true;
+    player::PlayerFlow flow({.scenes = scenes,
+                             .map = mapContext,
+                             .state = gameState,
+                             .scripts = scripts,
+                             .game = gameData,
+                             .audio = audio.get(),
+                             .running = running},
+                            saveDir.empty() ? std::string() : std::string("user://"));
+    if (options.showDebug) {
+        mapContext.showDebug = true;
+    }
+
+    std::unique_ptr<ui::MessageWindow> messageWindow;
+    if (text) {
+        const ui::WindowSkin* skin = windowSkin ? &*windowSkin : nullptr;
+        messageWindow = std::make_unique<ui::MessageWindow>(
+            input, *text, skin, ui::makeMarkupContext(gameData, gameState, skin, &scripts),
+            [&gameData](std::string_view key) { return gameData.text(key); });
+        messageWindow->setMetrics(&uiMetrics);
+        messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                               soundPath(project.sounds.cancel)});
+        mapContext.messageView = messageWindow.get();
+    } else {
+        RCCFRG_LOG_WARN("player", "Без шрифта окна сообщений не показываются");
+    }
+
+    const ui::ScreenEnv screenEnv{.game = gameData,
+                                  .state = gameState,
+                                  .ui = uiContext,
+                                  .image = portrait,
+                                  .reservedCommonEvents = &mapContext.reservedCommonEvents,
+                                  .flow = &flow,
+                                  .formulas = &formulas,
+                                  .messages = messageWindow.get(),
+                                  .plugins = &scripts};
+    std::unique_ptr<ui::Screens> screens;
+    if (text) {
+        screens = std::make_unique<ui::Screens>(screenEnv);
+        mapContext.screens = screens.get();
+        flow.setScreenEnv(screenEnv);
+    } else {
+        RCCFRG_LOG_WARN("player", "Без шрифта меню, магазина и титула нет");
+    }
+
+    // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot), или
+    // тестовый бой (--test-battle).
+    if (options.testBattle > 0) {
+        if (!screens) {
+            core::showFatalError("Raccoon RPG Forge", "Тестовый бой: без шрифта экрана боя нет.");
+            return 1;
+        }
+        if (std::string testError = flow.startTestBattle(options.testBattle, options.testParty, options.testBackground);
+            !testError.empty()) {
+            core::showFatalError("Raccoon RPG Forge", "Тестовый бой: " + testError);
+            return 1;
+        }
+    } else if (options.newGame) {
+        flow.startNewGame(); // карта — в фоне: не загрузилась — окно ошибки и выход (flow.fatalError())
+    } else if (options.loadSlot >= 0) {
+        if (!flow.loadGame(options.loadSlot)) {
+            flow.showTitle();
+        }
+    } else {
+        flow.showTitle();
+    }
+
+    // Надпись при долгой загрузке — из таблицы строк игры ("term.loading"), иначе по-русски.
+    const std::string loadingLabel =
+        gameData.strings.has("term.loading") ? gameData.text("str:term.loading") : "Загрузка…";
+
+    core::FixedStepClock clock;
+    auto lastTime = core::monotonicTime();
+    auto fpsTime = lastTime;
+    int fpsFrames = 0;
+    long renderedFrames = 0;
+    long logicSteps = 0; // номер следующего логического шага (для --press и --steps)
+    const auto startTime = lastTime;
+    bool lastFrame = false; // следующий отрисованный кадр — последний (--frames / --seconds)
+    bool inBackground = false;
+    bool simulatedBackground = false;
+    double reportedUiScale = 0.0;
+
+    // Звук при уходе в фон: наблюдатель событий вызывается в момент постановки события в очередь.
+    // На Android главный поток блокируется сразу после этого, и в цикле событий пауза пришла бы
+    // только после возврата — вместе с продолжением, а в фоне звук продолжал бы играть.
+    LifecycleWatch lifecycle{audio.get(), &flow};
+    SDL_AddEventWatch(onAppLifecycle, &lifecycle);
+
+    // Профайлер (решение 1 плана M6e) считает всегда: его строки и график — в панели отладки (F3).
+    core::Profiler& profiler = core::profiler();
+    profiler.setEnabled(true);
+
+    // Горячая перезагрузка плейтеста (решение 4 плана M6e): команда приходит через ввод процесса и
+    // выполняется, когда на карте ничего не идёт (нет события, боя, меню, затемнения).
+    std::unique_ptr<player::CommandInput> commands;
+    if (options.stdinCommands) {
+        commands = std::make_unique<player::CommandInput>();
+    }
+    std::optional<std::vector<std::string>> pendingReload; // изменённые файлы (могут прийти несколькими командами)
+    bool reloadWaitLogged = false;
+    const auto reloadGame = [&](const std::vector<std::string>& files, const gameplay::MapScene& map) {
+        const gameplay::GameSnapshot at = map.snapshot();
+        // Новые данные проверяются целиком до замены: с ошибкой игра идёт со старыми.
+        data::LoadResult<gameplay::GameData> fresh = gameplay::loadGameData(gameFile);
+        std::string reloadError = fresh ? std::string() : fresh.error;
+        std::unique_ptr<script::ExpressionEngine> freshFormulas;
+        if (fresh) {
+            freshFormulas = compileFormulas(*fresh.value, reloadError);
+        }
+        if (!reloadError.empty()) {
+            RCCFRG_LOG_ERROR("player", "Перезагрузка не удалась — игра идёт со старыми данными: %s",
+                             reloadError.c_str());
+            return;
+        }
+        const std::string font = project.font;
+        // Старые сцены держат указатели на старые данные — их нет до замены.
+        scenes.replaceNow(nullptr);
+        mapContext.reservedCommonEvents.clear();
+        *game.value = std::move(*fresh.value); // тот же объект: ссылки на данные игры остаются верными
+        formulas.reset(std::move(freshFormulas));
+
+        // Картинки и звуки, изменённые на диске, перечитываются.
+        const int images = resources.refresh();
+        for (auto& [file, texture] : portraits) {
+            renderer->destroyTexture(texture);
+        }
+        portraits.clear();
+        if (icons && !system.icons.image.empty()) {
+            const render::Texture texture = loadUiTexture(*renderer, gameData.paths, system.icons.image);
+            if (texture.valid()) {
+                renderer->destroyTexture(icons->texture);
+                *icons = ui::IconSheet{texture, system.icons.size};
+            }
+        }
+        if (windowSkin && !project.windowSkin.empty()) {
+            if (auto skin = ui::loadWindowSkin(*renderer, gameData.paths, project.windowSkin)) {
+                renderer->destroyTexture(windowSkin->texture);
+                *windowSkin = std::move(*skin.value);
+            } else {
+                RCCFRG_LOG_WARN("player", "Перезагрузка: скин окна: %s — остаётся прежний", skin.error.c_str());
+            }
+        }
+        if (project.font != font) {
+            RCCFRG_LOG_WARN("player", "Перезагрузка: шрифт сменится после перезапуска игры");
+        }
+        audio->forgetFiles();
+        uiContext.sounds = {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                            soundPath(project.sounds.cancel), soundPath(system.sounds.error),
+                            soundPath(system.sounds.buy),     soundPath(system.sounds.use),
+                            soundPath(system.sounds.equip)};
+        if (messageWindow) {
+            messageWindow->setSounds(audio.get(), {soundPath(project.sounds.cursor), soundPath(project.sounds.ok),
+                                                   soundPath(project.sounds.cancel)});
+        }
+
+        // Плагины — новым контекстом, их хранилище остаётся. Партия — по новой базе данных.
+        scripts.restart(gameData.paths, project.plugins);
+        const int removed = gameplay::Party(gameState, gameData.database).reconcile();
+
+        if (!flow.reenterMap(at.mapId, at.x, at.y, at.direction)) {
+            flow.showTitle();
+            return;
+        }
+        const auto* entered = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
+        const scene::GridPosition* hero =
+            entered != nullptr ? entered->world().registry().try_get<scene::GridPosition>(entered->player()) : nullptr;
+        RCCFRG_LOG_INFO("player", "Перезагрузка: %s, карта %s заново, герой (%d, %d); изображений перечитано %d%s",
+                        files.empty() ? "данные проекта" : countFiles(files.size()).c_str(),
+                        entered != nullptr ? entered->world().map().id.c_str() : "?", hero != nullptr ? hero->x : -1,
+                        hero != nullptr ? hero->y : -1, images,
+                        removed > 0 ? (", из партии убрано: " + std::to_string(removed)).c_str() : "");
+    };
+
+    while (running) {
+        profiler.frameBoundary();
+        RCCFRG_PROFILE_FRAME();
+        if (std::optional<core::ProfileSummary> summary = profiler.takeSummary(); summary && options.profile) {
+            core::logText(core::LogLevel::Info, "player", "##profile " + core::profileSummaryJson(*summary));
+        }
+        SDL_Event event;
+        std::optional<core::ProfileZone> inputZone(std::in_place, core::ProfilePhase::Input);
+        while (SDL_PollEvent(&event)) {
+            input.handleEvent(event);
+            switch (event.type) {
+            case SDL_EVENT_MOUSE_MOTION:
+                if (!cursorShown && event.motion.which != SDL_TOUCH_MOUSEID) {
+                    cursorShown = SDL_ShowCursor();
+                }
+                break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+                if (cursorShown && !core::Platform::isMobile()) {
+                    cursorShown = !SDL_HideCursor();
+                }
+                break;
+            case SDL_EVENT_QUIT:
+            case SDL_EVENT_TERMINATING:
+                running = false;
+                break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                renderer->onWindowResized();
+                break;
+            case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                if (!inBackground) {
+                    inBackground = true;
+                    renderer->onSurfaceLost();
+                }
+                break;
+            case SDL_EVENT_DID_ENTER_FOREGROUND:
+                if (inBackground) {
+                    inBackground = false;
+                    renderer->onSurfaceRestored();
+                    clock.resetAccumulator();
+                    lastTime = core::monotonicTime();
+                }
+                break;
+            default:
+                break;
+            }
+        }
+        inputZone.reset();
+        if (!running) {
+            break;
+        }
+        {
+            // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Колбэки чтения");
+            (void)core::pumpCompletions();
+        }
+
+        if (commands) {
+            for (const std::string& line : commands->take()) {
+                if (const std::optional<player::PlayerCommand> command = player::parsePlayerCommand(line)) {
+                    std::vector<std::string>& files = pendingReload ? *pendingReload : pendingReload.emplace();
+                    for (const std::string& file : command->files) {
+                        if (std::find(files.begin(), files.end(), file) == files.end()) {
+                            files.push_back(file);
+                        }
+                    }
+                }
+            }
+        }
+        if (pendingReload) {
+            if (const gameplay::MapScene* map = flow.idleMap()) {
+                const std::vector<std::string> files = std::move(*pendingReload);
+                pendingReload.reset();
+                reloadWaitLogged = false;
+                reloadGame(files, *map);
+            } else if (!reloadWaitLogged) {
+                reloadWaitLogged = true;
+                RCCFRG_LOG_INFO("player", "Перезагрузка — когда на карте закончатся событие, бой или меню");
+            }
+        }
+
+        if (options.simulateBackground && !simulatedBackground &&
+            std::chrono::duration<double>(core::monotonicTime() - startTime).count() >= 1.0) {
+            // Как на Android: событие ухода в фон ставится в очередь, и главный поток сразу
+            // блокируется до возврата — до цикла событий оба события доходят только после него.
+            // Звук должен замолчать ещё до блокировки (его ставит на паузу наблюдатель событий).
+            simulatedBackground = true;
+            SDL_Event fake{};
+            fake.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
+            SDL_PushEvent(&fake);
+            RCCFRG_LOG_INFO("player", "Имитация фона: главный поток заблокирован, звук %s",
+                            audio->paused() ? "на паузе" : "ИГРАЕТ");
+            SDL_Delay(500);
+            fake.type = SDL_EVENT_DID_ENTER_FOREGROUND;
+            SDL_PushEvent(&fake);
+        }
+
+        const core::PixelSize size = window->pixelSize();
+        input.setWindowMetrics(size.width, size.height, window->pixelDensity());
+        // Масштаб интерфейса: из --ui-scale, на телефоне — чтобы пункты были не меньше 7 мм.
+        const std::optional<render::PixelRect> previousSafe = uiMetrics.deviceSafeArea;
+        if (const std::optional<core::PixelBounds> safe = window->safeArea()) {
+            uiMetrics.deviceSafeArea = render::PixelRect{safe->x, safe->y, safe->width, safe->height};
+        } else {
+            uiMetrics.deviceSafeArea.reset();
+        }
+        if (uiMetrics.deviceSafeArea != previousSafe && uiMetrics.deviceSafeArea) {
+            const render::PixelRect& safe = *uiMetrics.deviceSafeArea;
+            RCCFRG_LOG_INFO("player", "Системная безопасная область: %d,%d %d×%d (окно %d×%d)", safe.x, safe.y,
+                            safe.width, safe.height, size.width, size.height);
+        }
+        double automaticScale = 1.0;
+        if (options.uiScale > 0.0) {
+            automaticScale = options.uiScale;
+        } else if (core::Platform::isMobile()) {
+            automaticScale =
+                render::defaultUiScale(render::computeViewport(size.width, size.height).scale, window->estimatedDpi());
+        }
+        // Настройка игрока важнее; флаг --ui-scale — важнее всего (проверки).
+        uiMetrics.scale = options.uiScale > 0.0 ? options.uiScale : flow.uiScale(automaticScale);
+        if (uiMetrics.scale != reportedUiScale) {
+            reportedUiScale = uiMetrics.scale;
+            RCCFRG_LOG_INFO("player", "Масштаб интерфейса ×%.2f (плотность ≈%.0f dpi)", uiMetrics.scale,
+                            window->estimatedDpi());
+        }
+
+        if (virtualGamepad) {
+            // Раскладка экранного геймпада: миллиметры экрана, вырез камеры, настройки игрока; «≡» —
+            // когда «меню» что-то делает (открывает меню на карте, закрывает его).
+            const render::Viewport view = render::computeViewport(size.width, size.height);
+            const render::UiArea area = render::computeUiArea(view, uiMetrics);
+            const double dpi = window->estimatedDpi();
+            const double pixelsPerMm = options.virtualGamepad || dpi <= 0.0
+                                           ? static_cast<double>(size.height) / ui::kDesktopPadScreenMm
+                                           : dpi / 25.4;
+            constexpr float kMenuMargin = 12.0f; // лп интерфейса — как у прежней кнопки «≡»
+            virtualGamepad->setScreen({.bounds = view.output,
+                                       .deviceSafeArea = uiMetrics.deviceSafeArea,
+                                       .pixelsPerMm = pixelsPerMm,
+                                       .menuX = static_cast<float>(view.output.x) + area.x + area.px(kMenuMargin),
+                                       .menuY = static_cast<float>(view.output.y) + area.y + area.px(kMenuMargin)});
+            input::PadLayout layout = virtualGamepad->layout(flow.settings().virtualGamepad);
+            input::PadCircle& menu = layout[static_cast<std::size_t>(input::PadElement::Menu)];
+            const scene::Scene* top = scenes.top();
+            if (top == nullptr || !top->acceptsMenu()) {
+                menu.radius = 0.0f;
+            }
+            input.setVirtualPadLayout(layout);
+            // Карта: панель отладки — правее «≡» (проход UI — от угла области вывода).
+            if (input.virtualPadVisible() && menu.radius > 0.0f) {
+                mapContext.menuButton = render::RectF{menu.x - menu.radius - static_cast<float>(view.output.x),
+                                                      menu.y - menu.radius - static_cast<float>(view.output.y),
+                                                      menu.radius * 2.0f, menu.radius * 2.0f};
+            } else {
+                mapContext.menuButton.reset();
+            }
+        }
+
+        const auto now = core::monotonicTime();
+        const core::FrameTick tick = clock.advance(now - lastTime);
+        lastTime = now;
+
+        if (inBackground) {
+            SDL_Delay(50);
+            continue;
+        }
+
+        std::optional<core::ProfileZone> logicZone(std::in_place, core::ProfilePhase::Logic);
+        for (int step = 0; step < tick.steps; ++step) {
+            if (options.steps > 0 && logicSteps >= options.steps) {
+                break; // дальше не считаем: снимок — ровно после заданного шага
+            }
+            for (const ScriptedInput& press : options.presses) {
+                if (press.step != logicSteps) {
+                    continue;
+                }
+                if (press.tap) {
+                    input.injectTouch(press.x, press.y);
+                } else {
+                    input.injectPress(press.action);
+                }
+            }
+            input.beginStep();
+            scenes.update();
+            if (scenes.loading()) {
+                continue; // шаг ушёл на ожидание сцены из фона — не считается (--press и --steps не сдвигаются)
+            }
+            ++logicSteps;
+            // Раз в секунду — снимок для автосохранения при уходе в фон (первый — через 0,5 с).
+            if (logicSteps % 60 == 30) {
+                flow.prepareBackgroundSave();
+            }
+        }
+        logicZone.reset();
+
+        if (!lastFrame &&
+            ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
+             (options.steps > 0 && logicSteps >= options.steps) ||
+             (options.seconds > 0.0 && std::chrono::duration<double>(now - startTime).count() >= options.seconds))) {
+            lastFrame = true;
+            if (!options.screenshot.empty()) {
+                renderer->requestScreenshot(options.screenshot);
+            }
+        }
+        bool frameBegun = false;
+        {
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Wait, "Ожидание кадра");
+            frameBegun = renderer->beginFrame({0.0f, 0.0f, 0.0f, 1.0f});
+        }
+        if (frameBegun) {
+            {
+                RCCFRG_PROFILE_ZONE(core::ProfilePhase::Draw, "Кадр");
+                scenes.draw(*renderer, tick.alpha);
+                if (text && scenes.loadingSteps() > 0) {
+                    drawLoading(*renderer, *text, uiMetrics, loadingLabel, scenes.loadingSteps());
+                }
+                if (virtualGamepad) {
+                    virtualGamepad->draw(*renderer, input, flow.settings().virtualGamepad.transparency);
+                }
+            }
+            {
+                RCCFRG_PROFILE_ZONE(core::ProfilePhase::Submit, "Отправка");
+                renderer->endFrame();
+            }
+            const render::FrameStats stats = renderer->frameStats();
+            const auto* shownMap = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
+            profiler.setCounters({.drawCalls = stats.drawCalls,
+                                  .vertices = stats.vertices,
+                                  .textures = stats.textures,
+                                  .textureBytes = stats.textureBytes,
+                                  .bufferBytes = stats.bufferBytes,
+                                  .gpuMs = stats.gpuMs,
+                                  .entities = shownMap != nullptr ? shownMap->entityCount() : 0u});
+            ++renderedFrames;
+            ++fpsFrames;
+            if (renderedFrames == 1) {
+                core::logTiming("startup",
+                                std::chrono::duration<double, std::milli>(core::monotonicTime() - launchTime).count());
+            }
+            if (lastFrame) {
+                running = false;
+            }
+        } else {
+            SDL_Delay(16); // окно свёрнуто — не крутим цикл впустую
+        }
+
+        audio->update();
+
+        // Текущая карта — нижняя сцена (над ней может быть меню): после переноса это уже другая карта.
+        const auto* currentMap = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
+        if (currentMap != nullptr && now - fpsTime >= std::chrono::seconds{1}) {
+            const render::Viewport& vp = renderer->viewport();
+            char debug[512];
+            const bool pixelArtWorld = renderer->worldScaling() == render::WorldScaling::PixelArt;
+            std::snprintf(debug, sizeof(debug),
+                          "%s\nЭкран %d×%d · масштаб ×%.2f · видно %.0f×%.0f лп\nМир: %s, сетка ×%.2f\n%d FPS · ввод: "
+                          "%s\n%s",
+                          currentMap->statusText().c_str(), vp.output.width, vp.output.height, vp.scale,
+                          vp.visibleWidth, vp.visibleHeight, pixelArtWorld ? "пиксель-арт" : "гладкий",
+                          renderer->worldSnapScale(), fpsFrames, deviceName(input.lastDevice()),
+                          renderer->deviceName().c_str());
+            // Состояние игры: переменные и включённые переключатели.
+            std::string state = "Переменные:";
+            // Имя из names.json, если есть, иначе номер.
+            const auto label = [](const std::map<int, std::string>& names, int id) {
+                const auto it = names.find(id);
+                return it != names.end() ? it->second : std::to_string(id);
+            };
+            for (const auto& [id, value] : gameState.variables()) {
+                state += " " + label(gameData.database.names.variables, id) + "=" + std::to_string(value);
+            }
+            state += " · переключатели:";
+            for (const auto& [id, on] : gameState.switches()) {
+                state += " " + label(gameData.database.names.switches, id);
+            }
+            // Партия, золото и инвентарь.
+            const gameplay::Party party(gameState, gameData.database);
+            if (gameState.party().empty()) {
+                state += "\nПартия пуста";
+            }
+            for (const int id : gameState.party()) {
+                const data::ActorDef* def = gameData.database.actor(id);
+                const gameplay::ActorState* actor = gameState.actor(id);
+                if (def == nullptr || actor == nullptr) {
+                    continue;
+                }
+                char member[256];
+                std::snprintf(member, sizeof(member), "\n%s · ур. %d (опыт %d) · HP %d/%d · MP %d/%d",
+                              gameData.text(def->name).c_str(), actor->level, actor->exp, actor->hp,
+                              party.maxHp(*actor), actor->mp, party.maxMp(*actor));
+                state += member;
+                for (const auto& [slot, worn] : actor->equipment) {
+                    if (const data::EquipmentDef* equipment = gameData.database.equipmentDef(worn.kind, worn.id)) {
+                        state += " · " + gameData.text(equipment->name);
+                    }
+                }
+            }
+            state += "\nЗолото: " + std::to_string(gameState.gold()) + " · предметы:";
+            for (const auto& [id, count] : gameState.items()) {
+                const data::ItemDef* item = gameData.database.item(id);
+                state += " " + (item != nullptr ? gameData.text(item->name) : "#" + std::to_string(id)) + "×" +
+                         std::to_string(count);
+            }
+            for (const data::ItemKind kind : data::kEquipmentKinds) {
+                for (const auto& [id, count] : gameState.items(kind)) {
+                    const data::EquipmentDef* equipment = gameData.database.equipmentDef(kind, id);
+                    state += " " + (equipment != nullptr ? gameData.text(equipment->name) : "#" + std::to_string(id)) +
+                             "×" + std::to_string(count);
+                }
+            }
+            if (!scripts.plugins().empty()) {
+                state += "\nПлагины:";
+                for (const script::PluginInfo& plugin : scripts.plugins()) {
+                    state += " " + plugin.id + (plugin.loaded ? "" : " (ошибка)");
+                }
+                state += " · команд: " + std::to_string(scripts.commandIds().size());
+            }
+            const std::string profileText = profileLines(profiler.lastSummary());
+            if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
+                state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
+            }
+            mapContext.debugText = std::string(debug) + "\n" + (profileText.empty() ? "" : profileText + "\n") + state;
+
+            char title[512];
+            std::snprintf(title, sizeof(title),
+                          "%s · %s · Raccoon RPG Forge %s · %dx%d · ×%.2f · %.0fx%.0f лп · %d FPS · %s",
+                          gameTitle.c_str(), currentMap->statusText().c_str(), core::versionString(), vp.output.width,
+                          vp.output.height, vp.scale, vp.visibleWidth, vp.visibleHeight, fpsFrames,
+                          deviceName(input.lastDevice()));
+            window->setTitle(title);
+            if (core::Platform::isMobile()) {
+                RCCFRG_LOG_INFO("player", "%s", title);
+            }
+            fpsFrames = 0;
+            fpsTime = now;
+        }
+    }
+
+    SDL_RemoveEventWatch(onAppLifecycle, &lifecycle);
+    // Фоновое чтение и разбор (шаг M12b) останавливаются до удаления сцен и данных игры: работа на фоновых потоках
+    // читает их (база данных при разборе карты).
+    core::stopAsync();
+    RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
+    // Файл лога закрывается при выходе из программы — после деструкторов: рендер пишет снимок кадра в своём.
+    return flow.fatalError() ? 1 : 0;
+}

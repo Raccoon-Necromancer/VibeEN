@@ -1,0 +1,49 @@
+{
+  "format": "rccfrg.classes",
+  "version": 1,
+  "classes": [
+    {
+      "id": 1,
+      "name": "Traveler",
+      "exp": {
+        "base": 30,
+        "growth": 20
+      },
+      "params": {
+        "maxHp": {
+          "base": 120,
+          "growth": 18
+        },
+        "maxMp": {
+          "base": 20,
+          "growth": 4
+        },
+        "attack": {
+          "base": 12,
+          "growth": 2.5
+        },
+        "defense": {
+          "base": 10,
+          "growth": 2
+        },
+        "magicAttack": {
+          "base": 8,
+          "growth": 1.5
+        },
+        "magicDefense": {
+          "base": 8,
+          "growth": 1.5
+        },
+        "agility": {
+          "base": 11,
+          "growth": 1.5
+        },
+        "luck": {
+          "base": 10,
+          "growth": 1
+        }
+      },
+      "learnings": []
+    }
+  ]
+}

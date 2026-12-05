@@ -1,0 +1,32 @@
+{
+  "format": "rccfrg.sets",
+  "version": 1,
+  "sets": [
+    {
+      "id": 1,
+      "name": "Лесной наряд",
+      "description": "Соломенная шляпа, плащ из листьев и желудёвый оберег: лес бережёт своего.",
+      "items": [
+        {
+          "armor": 2
+        },
+        {
+          "armor": 3
+        },
+        {
+          "accessory": 1
+        }
+      ],
+      "params": {
+        "defense": 4
+      },
+      "traits": [
+        {
+          "type": "param-rate",
+          "param": "maxHp",
+          "percent": 110
+        }
+      ]
+    }
+  ]
+}

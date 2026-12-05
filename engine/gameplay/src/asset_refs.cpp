@@ -1,0 +1,440 @@
+#include <rccfrg/gameplay/asset_refs.hpp>
+
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/message.hpp>
+#include <rccfrg/data/character_sheet.hpp>
+#include <rccfrg/data/json_writer.hpp>
+#include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/window_skin.hpp>
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <map>
+#include <set>
+#include <utility>
+
+namespace rccfrg::gameplay {
+
+namespace {
+
+std::string at(std::string_view path, std::size_t index) {
+    return std::string(path) + "[" + std::to_string(index) + "]";
+}
+
+std::string childPath(const std::string& path, std::string_view key) {
+    return path.empty() ? std::string(key) : path + "." + std::string(key);
+}
+
+// Вид файла по расширению — для аргументов плагинов (у них в манифесте только папка).
+AssetKind kindByExtension(std::string_view path) {
+    const std::size_t dot = path.rfind('.');
+    std::string ext = dot == std::string_view::npos ? std::string() : std::string(path.substr(dot + 1));
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return static_cast<char>(SDL_tolower(c)); });
+    if (ext == "png") {
+        return AssetKind::Image;
+    }
+    if (ext == "ogg" || ext == "wav") {
+        return AssetKind::Audio;
+    }
+    if (ext == "ttf" || ext == "otf") {
+        return AssetKind::Font;
+    }
+    return AssetKind::Any;
+}
+
+class Collector {
+public:
+    Collector(const GameData& game, const ProjectFiles& files, std::vector<AssetRef>& out)
+        : m_game(game), m_files(files), m_out(out) {}
+
+    void add(const std::string& path, AssetKind kind, const std::string& file, const std::string& field) {
+        if (!path.empty()) {
+            m_out.push_back({path, kind, file, field});
+        }
+    }
+
+    void sheet(const std::string& sheet, const std::string& file, const std::string& field) {
+        if (sheet.empty()) {
+            return;
+        }
+        add("assets/characters/" + sheet + ".png", AssetKind::Image, file, field);
+        add("assets/characters/" + sheet + ".meta.json", AssetKind::CharacterMeta, file, field);
+    }
+
+    // Значения параметров или аргументов плагина вида file (с подстановкой значений по умолчанию).
+    void pluginFiles(const std::vector<data::PluginField>& fields, const data::JsonDocument& values,
+                     const std::string& file, const std::string& field) {
+        for (const data::PluginField& def : fields) {
+            if (def.type != data::PluginValueType::File) {
+                continue;
+            }
+            const auto it = values.is_object() ? values.find(def.id) : values.end();
+            const data::JsonDocument value = it != values.end() ? *it : data::defaultPluginValue(def);
+            if (value.is_string()) {
+                const std::string path = value.get<std::string>();
+                add(path, kindByExtension(path), file, childPath(field, def.id));
+            }
+        }
+    }
+
+    // Команды событий в документе (карта, общее событие, группы): «Музыка», «Звук», команды плагинов,
+    // графика страниц.
+    void walkEvents(const data::JsonDocument& value, const std::string& path, const std::string& file) {
+        if (value.is_object()) {
+            const auto cmd = value.find("cmd");
+            if (cmd != value.end() && cmd->is_string()) {
+                const std::string name = cmd->get<std::string>();
+                if (name == "play-music" || name == "play-sound") {
+                    const auto target = value.find("file");
+                    if (target != value.end() && target->is_string()) {
+                        add(target->get<std::string>(), AssetKind::Audio, file, childPath(path, "file"));
+                    }
+                } else if (name == "plugin") {
+                    pluginCommand(value, path, file);
+                }
+            }
+            const auto graphic = value.find("graphic");
+            if (graphic != value.end() && graphic->is_object()) {
+                const auto sheetName = graphic->find("sheet");
+                if (sheetName != graphic->end() && sheetName->is_string()) {
+                    sheet(sheetName->get<std::string>(), file, childPath(childPath(path, "graphic"), "sheet"));
+                }
+            }
+            for (const auto& [key, member] : value.items()) {
+                if (member.is_structured()) {
+                    walkEvents(member, childPath(path, key), file);
+                }
+            }
+        } else if (value.is_array()) {
+            for (std::size_t i = 0; i < value.size(); ++i) {
+                if (value[i].is_structured()) {
+                    walkEvents(value[i], at(path, i), file);
+                }
+            }
+        }
+    }
+
+    std::optional<data::JsonDocument> document(const std::string& path) {
+        const std::optional<std::vector<std::uint8_t>> bytes = m_files(path);
+        if (!bytes) {
+            return std::nullopt;
+        }
+        std::string error;
+        return data::parseJsonDocument(*bytes, error);
+    }
+
+private:
+    void pluginCommand(const data::JsonDocument& command, const std::string& path, const std::string& file) {
+        const auto id = command.find("id");
+        if (id == command.end() || !id->is_string()) {
+            return;
+        }
+        const std::string commandId = id->get<std::string>();
+        const std::string owner = data::pluginOfCommand(commandId);
+        const auto& list = m_game.project.plugins;
+        const auto entry =
+            std::find_if(list.begin(), list.end(), [&](const data::ProjectPlugin& p) { return p.id == owner; });
+        const data::PluginDef* plugin = m_game.plugin(owner);
+        if (entry == list.end() || !entry->enabled || plugin == nullptr) {
+            return;
+        }
+        const data::PluginCommandDef* def = plugin->command(commandId);
+        if (def == nullptr) {
+            return;
+        }
+        const auto args = command.find("args");
+        pluginFiles(def->args, args != command.end() ? *args : data::JsonDocument::object(), file,
+                    childPath(path, "args"));
+    }
+
+    const GameData& m_game;
+    const ProjectFiles& m_files;
+    std::vector<AssetRef>& m_out;
+};
+
+// Сигнатура файла по его первым байтам.
+bool hasSignature(const std::vector<std::uint8_t>& head, std::size_t offset, std::string_view signature) {
+    return head.size() >= offset + signature.size() &&
+           std::memcmp(head.data() + offset, signature.data(), signature.size()) == 0;
+}
+
+std::string kindProblem(AssetKind kind, const std::vector<std::uint8_t>& head) {
+    using namespace std::string_view_literals;
+    switch (kind) {
+    case AssetKind::Image:
+        return hasSignature(head, 0, "\x89PNG\r\n\x1a\n"sv) ? std::string()
+                                                            : core::msg("assets.notPng", "не картинка PNG");
+    case AssetKind::Audio:
+        return hasSignature(head, 0, "OggS"sv) || (hasSignature(head, 0, "RIFF"sv) && hasSignature(head, 8, "WAVE"sv))
+                   ? std::string()
+                   : core::msg("assets.notAudio", "не звук Ogg Vorbis или WAV");
+    case AssetKind::Font:
+        return hasSignature(head, 0, "\x00\x01\x00\x00"sv) || hasSignature(head, 0, "OTTO"sv) ||
+                       hasSignature(head, 0, "true"sv) || hasSignature(head, 0, "ttcf"sv)
+                   ? std::string()
+                   : core::msg("assets.notFont", "не шрифт TTF или OTF");
+    case AssetKind::CharacterMeta:
+    case AssetKind::WindowSkinMeta:
+    case AssetKind::Any:
+        return {};
+    }
+    return {};
+}
+
+bool sameIgnoringCase(const std::string& a, const std::string& b) {
+    return SDL_strcasecmp(a.c_str(), b.c_str()) == 0;
+}
+
+// Файлы на диске: имена в папках (с точным регистром), чтобы не перечитывать одну папку много раз.
+class DiskIndex {
+public:
+    explicit DiskIndex(std::string root) : m_root(std::move(root)) {}
+
+    // Нет файла — пусто и в actual — путь с настоящим регистром, если файл есть в другом регистре.
+    bool exists(const std::string& path, std::string& actual) {
+        std::string real;
+        std::size_t start = 0;
+        bool exact = true;
+        while (start < path.size()) {
+            const std::size_t slash = path.find('/', start);
+            const std::string part = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+            const std::vector<std::string>& names = list(real);
+            if (std::binary_search(names.begin(), names.end(), part)) {
+                real += (real.empty() ? "" : "/") + part;
+            } else {
+                const auto other = std::find_if(names.begin(), names.end(),
+                                                [&](const std::string& name) { return sameIgnoringCase(name, part); });
+                if (other == names.end()) {
+                    actual.clear();
+                    return false;
+                }
+                exact = false;
+                real += (real.empty() ? "" : "/") + *other;
+            }
+            if (slash == std::string::npos) {
+                break;
+            }
+            start = slash + 1;
+        }
+        actual = exact ? std::string() : real;
+        return exact;
+    }
+
+    [[nodiscard]] std::string full(const std::string& path) const { return m_root + path; }
+
+private:
+    const std::vector<std::string>& list(const std::string& relative) {
+        const auto it = m_dirs.find(relative);
+        if (it != m_dirs.end()) {
+            return it->second;
+        }
+        const std::string full = relative.empty() ? (m_root.empty() ? std::string(".") : m_root) : m_root + relative;
+        return m_dirs.emplace(relative, core::listDirectory(full)).first->second;
+    }
+
+    std::string m_root;
+    std::map<std::string, std::vector<std::string>> m_dirs;
+};
+
+} // namespace
+
+bool validAssetPath(std::string_view path) noexcept {
+    if (path.empty() || path.front() == '/' || path.find('\\') != std::string_view::npos ||
+        path.find(':') != std::string_view::npos || path.back() == '/') {
+        return false;
+    }
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        const std::size_t slash = path.find('/', start);
+        const std::string_view part =
+            path.substr(start, slash == std::string_view::npos ? std::string_view::npos : slash - start);
+        if (part.empty() || part == "." || part == "..") {
+            return false;
+        }
+        if (slash == std::string_view::npos) {
+            break;
+        }
+        start = slash + 1;
+    }
+    return true;
+}
+
+std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles& files,
+                                       std::string_view projectFileName) {
+    std::vector<AssetRef> refs;
+    Collector c(game, files, refs);
+
+    // Файл проекта.
+    const data::ProjectDef& project = game.project;
+    const std::string pf(projectFileName);
+    c.add(project.font, AssetKind::Font, pf, "font");
+    c.add(project.windowSkin, AssetKind::WindowSkinMeta, pf, "windowSkin");
+    if (!project.windowSkin.empty()) {
+        if (const std::optional<std::vector<std::uint8_t>> bytes = files(project.windowSkin)) {
+            if (const data::LoadResult<data::WindowSkinDef> skin = data::parseWindowSkin(*bytes, project.windowSkin)) {
+                c.add(skin.value->image, AssetKind::Image, project.windowSkin, "image");
+            }
+        }
+    }
+    c.add(project.titleScreen.image, AssetKind::Image, pf, "titleScreen.image");
+    c.add(project.titleScreen.music, AssetKind::Audio, pf, "titleScreen.music");
+    c.add(project.sounds.cursor, AssetKind::Audio, pf, "sounds.cursor");
+    c.add(project.sounds.ok, AssetKind::Audio, pf, "sounds.ok");
+    c.add(project.sounds.cancel, AssetKind::Audio, pf, "sounds.cancel");
+    c.sheet(project.playerSheet, pf, "player.sheet");
+    c.add(project.icon, AssetKind::Image, pf, "icon");
+    for (std::size_t i = 0; i < project.plugins.size(); ++i) {
+        const data::ProjectPlugin& entry = project.plugins[i];
+        const data::PluginDef* plugin = game.plugin(entry.id);
+        if (!entry.enabled || plugin == nullptr) {
+            continue;
+        }
+        const data::JsonDocument values = data::JsonDocument::parse(entry.paramsJson, nullptr, false);
+        c.pluginFiles(plugin->params, values, pf, at("plugins", i) + ".params");
+    }
+
+    // База данных.
+    const data::Database& db = game.database;
+    const std::string system = "data/database/system.json";
+    c.add(db.system.sounds.buy, AssetKind::Audio, system, "sounds.buy");
+    c.add(db.system.sounds.use, AssetKind::Audio, system, "sounds.use");
+    c.add(db.system.sounds.equip, AssetKind::Audio, system, "sounds.equip");
+    c.add(db.system.sounds.error, AssetKind::Audio, system, "sounds.error");
+    c.add(db.system.icons.image, AssetKind::Image, system, "icons.image");
+    const data::BattleSystemDef& battle = db.system.battle;
+    c.add(battle.background, AssetKind::Image, system, "battle.background");
+    c.add(battle.music, AssetKind::Audio, system, "battle.music");
+    c.add(battle.victoryMusic, AssetKind::Audio, system, "battle.victoryMusic");
+    c.add(battle.defeatMusic, AssetKind::Audio, system, "battle.defeatMusic");
+    const std::pair<const std::string*, const char*> battleSounds[] = {
+        {&battle.sounds.start, "start"},
+        {&battle.sounds.enemyDamage, "enemyDamage"},
+        {&battle.sounds.enemyCollapse, "enemyCollapse"},
+        {&battle.sounds.actorDamage, "actorDamage"},
+        {&battle.sounds.actorCollapse, "actorCollapse"},
+        {&battle.sounds.recovery, "recovery"},
+        {&battle.sounds.miss, "miss"},
+        {&battle.sounds.evade, "evade"},
+        {&battle.sounds.escape, "escape"},
+    };
+    for (const auto& [value, key] : battleSounds) {
+        c.add(*value, AssetKind::Audio, system, std::string("battle.sounds.") + key);
+    }
+    const std::string actors = "data/database/actors.json";
+    for (std::size_t i = 0; i < db.actors.size(); ++i) {
+        c.sheet(db.actors[i].sheet, actors, at("actors", i) + ".sheet");
+        c.add(db.actors[i].portrait, AssetKind::Image, actors, at("actors", i) + ".portrait");
+    }
+    const std::string enemies = "data/database/enemies.json";
+    for (std::size_t i = 0; i < db.enemies.size(); ++i) {
+        c.add(db.enemies[i].image, AssetKind::Image, enemies, at("enemies", i) + ".image");
+    }
+    const std::string troops = "data/database/troops.json";
+    for (std::size_t i = 0; i < db.troops.size(); ++i) {
+        c.add(db.troops[i].background, AssetKind::Image, troops, at("troops", i) + ".background");
+        c.add(db.troops[i].music, AssetKind::Audio, troops, at("troops", i) + ".music");
+    }
+    if (const std::optional<data::JsonDocument> document = c.document(troops)) {
+        c.walkEvents(*document, {}, troops);
+    }
+    const std::string animations = "data/database/animations.json";
+    for (std::size_t i = 0; i < db.animations.size(); ++i) {
+        const data::AnimationDef& animation = db.animations[i];
+        c.add(animation.image, AssetKind::Image, animations, at("animations", i) + ".image");
+        for (std::size_t e = 0; e < animation.events.size(); ++e) {
+            if (animation.events[e].type == data::AnimationEventType::Sound) {
+                c.add(animation.events[e].file, AssetKind::Audio, animations,
+                      at(at("animations", i) + ".events", e) + ".file");
+            }
+        }
+    }
+    for (const data::TilemapDef& tilemap : game.tilemaps.tilemaps) {
+        const std::string path = "data/tilemaps/" + tilemap.id + ".json";
+        for (std::size_t i = 0; i < tilemap.images.size(); ++i) {
+            c.add(tilemap.images[i].path, AssetKind::Image, path, at("images", i) + ".path");
+        }
+    }
+
+    // Карты и общие события.
+    for (const data::MapIndexEntry& entry : game.maps.maps) {
+        const std::string path = "data/maps/" + entry.file;
+        const std::optional<data::JsonDocument> document = c.document(path);
+        if (!document || !document->is_object()) {
+            continue;
+        }
+        for (const auto& [key, kind] :
+             {std::pair{"music", AssetKind::Audio}, std::pair{"battleBackground", AssetKind::Image}}) {
+            const auto value = document->find(key);
+            if (value != document->end() && value->is_string()) {
+                c.add(value->get<std::string>(), kind, path, key);
+            }
+        }
+        c.walkEvents(*document, {}, path);
+    }
+    for (const auto& [id, event] : game.commonEvents) {
+        const std::string path = "data/common-events/" + std::to_string(id) + ".json";
+        if (const std::optional<data::JsonDocument> document = c.document(path)) {
+            c.walkEvents(*document, {}, path);
+        }
+    }
+    return refs;
+}
+
+void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues) {
+    DiskIndex disk(game.paths.root());
+    std::set<std::pair<std::string, std::string>> reported; // файл данных — путь ресурса
+    std::set<std::pair<std::string, std::string>> fields; // файл данных — поле с ошибкой
+    for (const AssetRef& ref : refs) {
+        if (reported.contains({ref.file, ref.path}) || (!ref.field.empty() && fields.contains({ref.file, ref.field}))) {
+            continue;
+        }
+        reported.insert({ref.file, ref.path});
+        std::string problem;
+        std::string actual;
+        if (!validAssetPath(ref.path)) {
+            problem = core::msg("assets.badPath",
+                                "путь «{0}» — не от корня проекта: нужен путь через «/» без «..» и «\\», например "
+                                "assets/system/icon.png",
+                                ref.path);
+        } else if (!disk.exists(ref.path, actual)) {
+            problem = actual.empty()
+                          ? core::msg("assets.noFile", "файла {0} нет", ref.path)
+                          : core::msg("assets.fileCase",
+                                      "файла {0} нет, есть {1} — регистр букв отличается: Windows его не различает, а "
+                                      "собранная игра, Linux и Android различают",
+                                      ref.path, actual);
+        } else if (ref.kind == AssetKind::CharacterMeta || ref.kind == AssetKind::WindowSkinMeta) {
+            const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(ref.path));
+            if (!bytes) {
+                problem = core::msg("assets.readFailed", "не удалось прочитать файл {0}", ref.path);
+            } else {
+                data::DataIssue error = ref.kind == AssetKind::CharacterMeta
+                                            ? data::parseCharacterSheet(*bytes, ref.path).issue()
+                                            : data::parseWindowSkin(*bytes, ref.path).issue();
+                if (!error.empty()) {
+                    // Ошибка — в самом файле метаданных: показываем её у него.
+                    if (reported.insert({ref.path, ref.path}).second) {
+                        issues.push_back({ref.path, std::move(error.field), std::move(error.message)});
+                    }
+                    continue;
+                }
+            }
+        } else if (ref.kind != AssetKind::Any) {
+            const std::optional<std::vector<std::uint8_t>> head = core::readFileHead(disk.full(ref.path), 16);
+            if (std::string kind = kindProblem(ref.kind, head.value_or(std::vector<std::uint8_t>{})); !kind.empty()) {
+                problem = core::msg("assets.wrongKind", "{0} — {1}", ref.path, kind);
+            }
+        }
+        if (problem.empty()) {
+            continue;
+        }
+        fields.insert({ref.file, ref.field});
+        data::DataIssue issue = data::fieldIssue(ref.file, ref.field, problem);
+        issues.push_back({ref.file, std::move(issue.field), std::move(issue.message)});
+    }
+}
+
+} // namespace rccfrg::gameplay
