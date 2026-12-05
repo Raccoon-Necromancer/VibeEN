@@ -13,7 +13,7 @@
 namespace rccfrg::editor {
 
 MessagePreview::MessagePreview(render::Renderer& renderer, core::Resources& resources, const gameplay::GameData& game)
-    : m_renderer(renderer), m_game(game) {
+    : m_game(game) {
     const data::ProjectDef& project = game.project;
     if (project.font.empty()) {
         m_error = "font";

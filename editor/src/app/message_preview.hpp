@@ -61,7 +61,6 @@ private:
     static void callback(const ImDrawList* list, const ImDrawCmd* cmd);
     void render(const ImDrawCmd& cmd);
 
-    render::Renderer& m_renderer;
     const gameplay::GameData& m_game;
     input::Input m_input;
     std::unique_ptr<render::TextRenderer> m_text;
