@@ -106,4 +106,23 @@ TEST_CASE("Профайлер: выключенный ничего не копи
           "\"drawCalls\":3,\"vertices\":12,\"textures\":2,\"textureBytes\":64,\"bufferBytes\":128,\"entities\":5},"
           "\"slow\":[{\"kind\":\"common\",\"id\":3,\"total\":1.5,\"max\":1.5,\"calls\":1},{\"kind\":\"plugin\","
           "\"plugin\":\"chat\\\"ter\",\"what\":\"команда a.b\",\"total\":0.25,\"max\":0.125,\"calls\":2}]}");
+
+    // Реестр ресурсов (M12c): числа по типам и список — только когда они есть в сводке.
+    summary.slow.clear();
+    summary.resources =
+        rccfrg::core::ResourceStats{.count = 2, .unused = 1, .bytes = 4096, .budget = 8192, .types = {}};
+    summary.resources->types.push_back(
+        {.name = "texture", .count = 2, .unused = 1, .bytes = 4096, .loads = 3, .reloads = 1});
+    summary.resourceList = std::vector<rccfrg::core::ResourceInfo>{{.type = "texture",
+                                                                    .path = "project://a.png",
+                                                                    .status = rccfrg::core::ResourceStatus::Ready,
+                                                                    .refs = 2,
+                                                                    .bytes = 4096,
+                                                                    .version = 1}};
+    const std::string withResources = rccfrg::core::profileSummaryJson(summary);
+    CHECK(withResources.find(
+              "\"slow\":[],\"resources\":{\"count\":2,\"unused\":1,\"bytes\":4096,\"budget\":8192,\"types\":[{"
+              "\"name\":\"texture\",\"count\":2,\"unused\":1,\"bytes\":4096,\"loads\":3,\"reloads\":1}]},"
+              "\"resourceList\":[{\"type\":\"texture\",\"path\":\"project://a.png\",\"status\":\"ready\",\"refs\":2,"
+              "\"bytes\":4096,\"version\":1}]}") != std::string::npos);
 }

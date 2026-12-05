@@ -458,4 +458,28 @@ void ResourceCache::onReload(const core::ResourceReload& reload) {
     }
 }
 
+ResourceOverview resourceOverview(const core::ResourceStats& stats) {
+    ResourceOverview overview;
+    overview.count = stats.count;
+    overview.unused = stats.unused;
+    for (const core::ResourceTypeStats& type : stats.types) {
+        overview.loads += type.loads;
+        overview.reloads += type.reloads;
+        if (type.name == "texture" || type.name == "atlas") {
+            overview.textures += type.count;
+            overview.textureBytes += type.bytes;
+            if (type.name == "texture") {
+                overview.textureLoads += type.loads;
+            }
+        } else if (type.name == "sound") {
+            overview.sounds += type.count;
+            overview.soundBytes += type.bytes;
+        } else {
+            overview.data += type.count;
+            overview.dataBytes += type.bytes;
+        }
+    }
+    return overview;
+}
+
 } // namespace rccfrg::gameplay

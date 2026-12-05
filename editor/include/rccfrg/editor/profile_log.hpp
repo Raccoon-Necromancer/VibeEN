@@ -26,16 +26,23 @@ class ProfileHistory {
 public:
     static constexpr std::size_t kSeconds = 30;
 
+    // Список ресурсов из сводки (он приходит, только когда изменился) запоминается до следующего.
     void add(core::ProfileSummary summary);
-    void clear() { m_seconds.clear(); }
+    void clear() {
+        m_seconds.clear();
+        m_resources.clear();
+    }
     [[nodiscard]] const std::deque<core::ProfileSummary>& seconds() const noexcept { return m_seconds; }
     [[nodiscard]] bool empty() const noexcept { return m_seconds.empty(); }
 
     // Медленное за все хранимые секунды: время сложено, самый долгий вызов — наибольший, по убыванию времени.
     [[nodiscard]] std::vector<core::ProfileSlow> slowest() const;
+    // Последний присланный список ресурсов плейтеста (M12c): по типу, затем по пути.
+    [[nodiscard]] const std::vector<core::ResourceInfo>& resources() const noexcept { return m_resources; }
 
 private:
     std::deque<core::ProfileSummary> m_seconds;
+    std::vector<core::ResourceInfo> m_resources;
 };
 
 } // namespace rccfrg::editor

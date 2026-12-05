@@ -87,10 +87,53 @@ std::optional<core::ProfileSummary> parseProfileLine(std::string_view line) {
             summary.slow.push_back(std::move(item));
         }
     }
+    if (const auto resources = document.find("resources"); resources != document.end() && resources->is_object()) {
+        core::ResourceStats stats;
+        stats.count = integer<std::size_t>(*resources, "count");
+        stats.unused = integer<std::size_t>(*resources, "unused");
+        stats.bytes = integer<std::uint64_t>(*resources, "bytes");
+        stats.budget = integer<std::uint64_t>(*resources, "budget");
+        if (const auto types = resources->find("types"); types != resources->end() && types->is_array()) {
+            for (const JsonDocument& entry : *types) {
+                if (!entry.is_object()) {
+                    continue;
+                }
+                stats.types.push_back({.name = text(entry, "name"),
+                                       .count = integer<std::size_t>(entry, "count"),
+                                       .unused = integer<std::size_t>(entry, "unused"),
+                                       .bytes = integer<std::uint64_t>(entry, "bytes"),
+                                       .loads = integer<std::uint64_t>(entry, "loads"),
+                                       .reloads = integer<std::uint64_t>(entry, "reloads")});
+            }
+        }
+        summary.resources = std::move(stats);
+    }
+    if (const auto list = document.find("resourceList"); list != document.end() && list->is_array()) {
+        std::vector<core::ResourceInfo> resources;
+        for (const JsonDocument& entry : *list) {
+            if (!entry.is_object()) {
+                continue;
+            }
+            const std::string status = text(entry, "status");
+            resources.push_back({.type = text(entry, "type"),
+                                 .path = text(entry, "path"),
+                                 .status = status == "loading"  ? core::ResourceStatus::Loading
+                                           : status == "failed" ? core::ResourceStatus::Failed
+                                                                : core::ResourceStatus::Ready,
+                                 .refs = integer<std::uint32_t>(entry, "refs"),
+                                 .bytes = integer<std::uint64_t>(entry, "bytes"),
+                                 .version = integer<std::uint32_t>(entry, "version")});
+        }
+        summary.resourceList = std::move(resources);
+    }
     return summary;
 }
 
 void ProfileHistory::add(core::ProfileSummary summary) {
+    if (summary.resourceList) {
+        m_resources = std::move(*summary.resourceList);
+        summary.resourceList.reset();
+    }
     m_seconds.push_back(std::move(summary));
     while (m_seconds.size() > kSeconds) {
         m_seconds.pop_front();

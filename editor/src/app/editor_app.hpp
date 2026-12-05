@@ -488,6 +488,7 @@ private:
 
     // --- панель «Профайлер» и горячая перезагрузка плейтеста (profiler_panel.cpp, план M6e)
     void drawProfilerPanel();
+    void drawProfilerResources(const std::vector<core::ResourceInfo>& resources);
     // «Игра → Обновить запущенную игру» (F6): сохранить изменённое и отправить плееру команду перезагрузки.
     void reloadPlaytest();
 

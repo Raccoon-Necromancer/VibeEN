@@ -6,6 +6,7 @@
 #include <rccfrg/editor/profile_log.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
+#include <rccfrg/gameplay/resource_cache.hpp>
 #include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
@@ -496,6 +497,58 @@ TEST_CASE("Профайлер плейтеста: строка ##profile раз�
     CHECK(slow[0].totalMs == doctest::Approx(3.5 * 30));
     CHECK(slow[0].calls == 30);
     CHECK(slow[1].maxMs == doctest::Approx(0.125));
+}
+
+TEST_CASE("Профайлер плейтеста: ресурсы из ##profile — числа по типам и список, который приходит, когда изменился") {
+    core::ProfileSummary summary;
+    summary.frames = 60;
+    summary.resources = core::ResourceStats{.count = 3, .unused = 1, .bytes = 5000, .budget = 1 << 20, .types = {}};
+    summary.resources->types.push_back(
+        {.name = "texture", .count = 2, .unused = 1, .bytes = 4096, .loads = 4, .reloads = 1});
+    summary.resources->types.push_back(
+        {.name = "sound", .count = 1, .unused = 0, .bytes = 904, .loads = 1, .reloads = 0});
+    summary.resourceList = std::vector<core::ResourceInfo>{{.type = "sound",
+                                                            .path = "project://assets/audio/cursor.wav",
+                                                            .status = core::ResourceStatus::Ready,
+                                                            .refs = 1,
+                                                            .bytes = 904,
+                                                            .version = 0},
+                                                           {.type = "texture",
+                                                            .path = "project://assets/characters/hero.png",
+                                                            .status = core::ResourceStatus::Failed,
+                                                            .refs = 0,
+                                                            .bytes = 0,
+                                                            .version = 2}};
+    const std::optional<core::ProfileSummary> parsed =
+        parseProfileLine("INFO: [player] ##profile " + core::profileSummaryJson(summary));
+    REQUIRE(parsed.has_value());
+    REQUIRE(parsed->resources.has_value());
+    CHECK(parsed->resources->count == 3);
+    CHECK(parsed->resources->budget == (1 << 20));
+    REQUIRE(parsed->resources->types.size() == 2);
+    CHECK(parsed->resources->types[0].loads == 4);
+    CHECK(parsed->resources->type("sound")->bytes == 904);
+    REQUIRE(parsed->resourceList.has_value());
+    CHECK(*parsed->resourceList == *summary.resourceList);
+
+    const gameplay::ResourceOverview overview = gameplay::resourceOverview(*parsed->resources);
+    CHECK(overview.textures == 2);
+    CHECK(overview.sounds == 1);
+    CHECK(overview.data == 0);
+    CHECK(overview.unused == 1);
+    CHECK(overview.textureLoads == 4);
+    CHECK(overview.loads == 5);
+
+    // Список запоминается до следующего; сводки без списка его не стирают.
+    ProfileHistory history;
+    history.add(*parsed);
+    CHECK(history.resources().size() == 2);
+    CHECK_FALSE(history.seconds().back().resourceList.has_value());
+    summary.resourceList.reset();
+    history.add(*parseProfileLine("##profile " + core::profileSummaryJson(summary)));
+    CHECK(history.resources().size() == 2);
+    history.clear();
+    CHECK(history.resources().empty());
 }
 
 TEST_CASE("Недавние проекты (M7a): записи в одном виде пути, без повторов") {

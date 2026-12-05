@@ -294,8 +294,9 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
                     m_playtest.profile().add(std::move(*summary));
                 }
             }
-            RCCFRG_LOG_INFO("editor", "Профайлер: сводок из %s — %zu", m_options.profileLog.c_str(),
-                            m_playtest.profile().seconds().size());
+            RCCFRG_LOG_INFO("editor", "Профайлер: сводок из %s — %zu, ресурсов в списке — %zu",
+                            m_options.profileLog.c_str(), m_playtest.profile().seconds().size(),
+                            m_playtest.profile().resources().size());
         } else {
             RCCFRG_LOG_WARN("editor", "Не удалось прочитать %s", m_options.profileLog.c_str());
         }

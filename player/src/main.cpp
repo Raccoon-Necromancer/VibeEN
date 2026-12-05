@@ -84,6 +84,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -393,6 +394,21 @@ std::string profileLines(const core::ProfileSummary& summary) {
     return text;
 }
 
+// Строка «Ресурсы» панели отладки (F3): реестр ресурсов по группам и загрузки с запуска.
+std::string resourceLine(const core::ResourceStats& stats) {
+    const gameplay::ResourceOverview r = gameplay::resourceOverview(stats);
+    char line[256];
+    std::snprintf(line, sizeof(line),
+                  "Ресурсы: %zu · текстуры %zu (%s) · звуки %zu (%s) · данные %zu · без ссылок %zu · загрузок %llu",
+                  r.count, r.textures, megabytes(r.textureBytes).c_str(), r.sounds, megabytes(r.soundBytes).c_str(),
+                  r.data, r.unused, static_cast<unsigned long long>(r.loads));
+    std::string text = line;
+    if (r.reloads > 0) {
+        text += ", перезагрузок " + std::to_string(r.reloads);
+    }
+    return text;
+}
+
 const char* deviceName(input::Device device) {
     switch (device) {
     case input::Device::Keyboard:
@@ -433,8 +449,14 @@ bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
 // масштабом в физических пикселях. Ошибка — в лог, хэндл с ошибкой.
 core::Handle<render::Texture> loadUiTexture(core::Resources& registry, const data::ProjectPaths& paths,
                                             const std::string& file) {
-    core::Handle<render::Texture> image =
-        registry.loadNow<render::Texture>(paths.resolve(file), render::textureVariant(render::TextureFilter::Linear));
+    core::Handle<render::Texture> image;
+    try {
+        image = registry.loadNow<render::Texture>(paths.resolve(file),
+                                                  render::textureVariant(render::TextureFilter::Linear));
+    } catch (const std::logic_error& error) { // тип «texture» не зарегистрирован — ошибка программы
+        RCCFRG_LOG_ERROR("player", "%s: %s", file.c_str(), error.what());
+        return image;
+    }
     if (!image.ready()) {
         RCCFRG_LOG_WARN("player", "%s", image.error().c_str());
     }
@@ -1006,11 +1028,22 @@ int main(int argc, char** argv) {
                         removed > 0 ? (", из партии убрано: " + std::to_string(removed)).c_str() : "");
     };
 
+    core::ResourceStats resourceStats = registry.stats();
+    std::optional<std::uint64_t> sentResourceList;
     while (running) {
         profiler.frameBoundary();
         RCCFRG_PROFILE_FRAME();
-        if (std::optional<core::ProfileSummary> summary = profiler.takeSummary(); summary && options.profile) {
-            core::logText(core::LogLevel::Info, "player", "##profile " + core::profileSummaryJson(*summary));
+        if (std::optional<core::ProfileSummary> summary = profiler.takeSummary()) {
+            // Реестр ресурсов — раз в секунду, вместе со сводкой: строка F3 и "##profile" (список — когда изменился).
+            resourceStats = registry.stats();
+            if (options.profile) {
+                summary->resources = resourceStats;
+                if (sentResourceList != registry.listChanges()) {
+                    sentResourceList = registry.listChanges();
+                    summary->resourceList = registry.list();
+                }
+                core::logText(core::LogLevel::Info, "player", "##profile " + core::profileSummaryJson(*summary));
+            }
         }
         SDL_Event event;
         std::optional<core::ProfileZone> inputZone(std::in_place, core::ProfilePhase::Input);
@@ -1329,7 +1362,8 @@ int main(int argc, char** argv) {
                 }
                 state += " · команд: " + std::to_string(scripts.commandIds().size());
             }
-            const std::string profileText = profileLines(profiler.lastSummary());
+            std::string profileText = profileLines(profiler.lastSummary());
+            profileText += (profileText.empty() ? "" : "\n") + resourceLine(resourceStats);
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
             }

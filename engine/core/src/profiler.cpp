@@ -76,6 +76,18 @@ void appendString(std::string& out, std::string_view text) {
     out += '"';
 }
 
+std::string_view resourceStatusKey(ResourceStatus status) {
+    switch (status) {
+    case ResourceStatus::Loading:
+        return "loading";
+    case ResourceStatus::Ready:
+        return "ready";
+    case ResourceStatus::Failed:
+        return "failed";
+    }
+    return "ready";
+}
+
 std::string_view kindKey(ProfileSource::Kind kind) {
     switch (kind) {
     case ProfileSource::Kind::MapEvent:
@@ -311,7 +323,37 @@ std::string profileSummaryJson(const ProfileSummary& summary) {
         appendNumber(out, slow.maxMs);
         out += ",\"calls\":" + std::to_string(slow.calls) + "}";
     }
-    out += "]}";
+    out += "]";
+    if (summary.resources) {
+        const ResourceStats& r = *summary.resources;
+        out += ",\"resources\":{\"count\":" + std::to_string(r.count) + ",\"unused\":" + std::to_string(r.unused) +
+               ",\"bytes\":" + std::to_string(r.bytes) + ",\"budget\":" + std::to_string(r.budget) + ",\"types\":[";
+        for (std::size_t i = 0; i < r.types.size(); ++i) {
+            const ResourceTypeStats& type = r.types[i];
+            out += i == 0 ? "{\"name\":" : ",{\"name\":";
+            appendString(out, type.name);
+            out += ",\"count\":" + std::to_string(type.count) + ",\"unused\":" + std::to_string(type.unused) +
+                   ",\"bytes\":" + std::to_string(type.bytes) + ",\"loads\":" + std::to_string(type.loads) +
+                   ",\"reloads\":" + std::to_string(type.reloads) + "}";
+        }
+        out += "]}";
+    }
+    if (summary.resourceList) {
+        out += ",\"resourceList\":[";
+        for (std::size_t i = 0; i < summary.resourceList->size(); ++i) {
+            const ResourceInfo& info = (*summary.resourceList)[i];
+            out += i == 0 ? "{\"type\":" : ",{\"type\":";
+            appendString(out, info.type);
+            out += ",\"path\":";
+            appendString(out, info.path);
+            out += ",\"status\":";
+            appendString(out, resourceStatusKey(info.status));
+            out += ",\"refs\":" + std::to_string(info.refs) + ",\"bytes\":" + std::to_string(info.bytes) +
+                   ",\"version\":" + std::to_string(info.version) + "}";
+        }
+        out += "]";
+    }
+    out += "}";
     return out;
 }
 

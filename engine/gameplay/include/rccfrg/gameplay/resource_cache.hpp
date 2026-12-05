@@ -143,4 +143,22 @@ private:
     std::map<std::string, core::Handle<CharacterSheet>, std::less<>> m_heldSheets;
 };
 
+// Ресурсы реестра по группам — строка «Ресурсы» панели отладки (F3) и профайлера редактора: текстуры — текстуры
+// и атласы карт (память GPU), звуки, данные — остальное (картинки в памяти, листы персонажей, карты, скрипты).
+struct ResourceOverview {
+    std::size_t count = 0;
+    std::size_t unused = 0; // без ссылок
+    std::size_t textures = 0;
+    std::uint64_t textureBytes = 0;
+    std::size_t sounds = 0;
+    std::uint64_t soundBytes = 0;
+    std::size_t data = 0;
+    std::uint64_t dataBytes = 0;
+    std::uint64_t loads = 0; // загрузок с запуска, всех типов
+    std::uint64_t textureLoads = 0; // из них текстур (шаг CI: после перехода в дом и обратно не растёт)
+    std::uint64_t reloads = 0;
+};
+
+[[nodiscard]] ResourceOverview resourceOverview(const core::ResourceStats& stats);
+
 } // namespace rccfrg::gameplay

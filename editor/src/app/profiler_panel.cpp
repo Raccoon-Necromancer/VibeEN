@@ -2,10 +2,12 @@
 // график кадров за последние 30 с по фазам (столбик — секунда: среднее время кадра по фазам, засечка —
 // самый долгий кадр), счётчики последней секунды, таблица самых медленных событий и обработчиков
 // плагинов с «Открыть» (событие — в панели «Событие», плагин — в «Плагинах»); «Пауза», «Сбросить».
+// С M12c — реестр ресурсов плеера: строка, как «Ресурсы» на F3, и список ресурсов с числом ссылок.
 
 #include "editor_app.hpp"
 
 #include <rccfrg/editor/terms.hpp>
+#include <rccfrg/gameplay/resource_cache.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -39,6 +41,15 @@ std::string phaseLabel(std::size_t phase) {
 std::string megabytes(std::uint64_t bytes) {
     char text[32];
     std::snprintf(text, sizeof(text), "%.1f", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    return text;
+}
+
+std::string kilobytes(std::uint64_t bytes) {
+    if (bytes == 0) {
+        return "—";
+    }
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.0f", std::max(1.0, static_cast<double>(bytes) / 1024.0));
     return text;
 }
 
@@ -187,6 +198,19 @@ void EditorApp::drawProfilerPanel() {
     ImGui::TextUnformatted(
         trf("profiler.memory", megabytes(c.textureBytes), megabytes(c.bufferBytes), std::to_string(c.entities))
             .c_str());
+    // Реестр ресурсов плеера (M12c) — те же числа, что в строке «Ресурсы» на F3.
+    if (last.resources) {
+        const gameplay::ResourceOverview r = gameplay::resourceOverview(*last.resources);
+        ImGui::TextWrapped("%s", trf("profiler.resources", std::to_string(r.count), std::to_string(r.textures),
+                                     megabytes(r.textureBytes), std::to_string(r.sounds), megabytes(r.soundBytes),
+                                     std::to_string(r.data), std::to_string(r.unused))
+                                     .c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", trf("profiler.resourceLoads", std::to_string(r.loads), std::to_string(r.reloads),
+                                     megabytes(last.resources->bytes), megabytes(last.resources->budget))
+                                     .c_str());
+        ImGui::PopStyleColor();
+    }
     if (columns) {
         ImGui::EndChild();
         ImGui::SameLine();
@@ -199,9 +223,13 @@ void EditorApp::drawProfilerPanel() {
     if (slowest.empty()) {
         ImGui::TextDisabled("%s", tr("profiler.noSlow"));
     }
+    // Под списком ресурсов — вторая половина высоты.
+    const std::vector<core::ResourceInfo>& resources = history.resources();
+    const float slowHeight = resources.empty() ? 0.0f : ImGui::GetContentRegionAvail().y * 0.45f;
     if (!slowest.empty() && ImGui::BeginTable("slow", 5,
                                               ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
-                                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp)) {
+                                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
+                                              ImVec2(0.0f, slowHeight))) {
         ImGui::TableSetupColumn(tr("profiler.colWhat"), ImGuiTableColumnFlags_WidthStretch, 4.0f);
         ImGui::TableSetupColumn(tr("profiler.colTotal"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn(tr("profiler.colMax"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -274,10 +302,67 @@ void EditorApp::drawProfilerPanel() {
         }
         ImGui::EndTable();
     }
+    drawProfilerResources(resources);
     if (columns) {
         ImGui::EndChild();
     }
     ImGui::End();
+}
+
+// Список ресурсов плейтеста: тип, файл (у составного — имя), ссылок, размер, версия (растёт с перезагрузкой).
+void EditorApp::drawProfilerResources(const std::vector<core::ResourceInfo>& resources) {
+    if (resources.empty()) {
+        return;
+    }
+    ImGui::SeparatorText(trf("profiler.resourcesTitle", std::to_string(resources.size())).c_str());
+    if (!ImGui::BeginTable("resources", 5,
+                           ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY)) {
+        return;
+    }
+    // Узкие столбцы — по ширине заголовка (или значения), файл — всё остальное.
+    const auto fixed = [](const char* label, const char* sample) {
+        ImGui::TableSetupColumn(label, ImGuiTableColumnFlags_WidthFixed,
+                                std::max(ImGui::CalcTextSize(label).x, ImGui::CalcTextSize(sample).x));
+    };
+    fixed(tr("profiler.colType"), "texture");
+    ImGui::TableSetupColumn(tr("profiler.colFile"), ImGuiTableColumnFlags_WidthStretch);
+    fixed(tr("profiler.colRefs"), "00");
+    fixed(tr("profiler.colSize"), "00000");
+    fixed(tr("profiler.colVersion"), "00");
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(resources.size()));
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const core::ResourceInfo& info = resources[static_cast<std::size_t>(row)];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(info.type.c_str());
+            ImGui::TableNextColumn();
+            if (info.status == core::ResourceStatus::Ready) {
+                ImGui::TextUnformatted(info.path.c_str());
+            } else {
+                ImGui::TextDisabled("%s (%s)", info.path.c_str(),
+                                    tr(info.status == core::ResourceStatus::Loading ? "profiler.resourceLoading"
+                                                                                    : "profiler.resourceFailed"));
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", info.path.c_str());
+            }
+            ImGui::TableNextColumn();
+            if (info.refs == 0) {
+                ImGui::TextDisabled("0");
+            } else {
+                ImGui::Text("%u", info.refs);
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(kilobytes(info.bytes).c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%u", info.version);
+        }
+    }
+    ImGui::EndTable();
 }
 
 void EditorApp::reloadPlaytest() {
