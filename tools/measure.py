@@ -5,7 +5,8 @@
 а время долгих операций — "##time {…}" (запуск, загрузка карты, сохранения, открытие и проверка проекта,
 разбор карты). Правку большого проекта меряет замер-тест набора editor_core
 (editor/tests/measure_tests.cpp): мазки, отмена, проверка после правки, поиск мест использования, память
-шага истории. Большой проект — tools/make_stress_project.py (создаётся, если его нет).
+шага истории. Сборку игры под Linux (rccfrg-build) меряет время работы сборщика. Большой проект —
+tools/make_stress_project.py (создаётся, если его нет).
 
     python3 tools/measure.py --build build/linux-release --json before.json
     python3 tools/measure.py --build build/linux-release --compare before.json
@@ -24,6 +25,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -105,6 +107,12 @@ def summarize(profiles, skip_first=True):
         "textureMB": max(s["counters"]["textureBytes"] for s in seconds) / 2**20,
         "bufferMB": max(s["counters"]["bufferBytes"] for s in seconds) / 2**20,
     }
+    # Выделения памяти за кадр (M12d): медиана по кадрам секунды — средняя по секундам, больше всего за кадр.
+    counted = [s["memory"] for s in seconds if s.get("memory", {}).get("counting")]
+    if counted:
+        result["allocs"] = statistics.mean(m["allocs"] for m in counted)
+        result["allocsMax"] = max(m["allocsMax"] for m in counted)
+        result["frameKB"] = max(m["frameBytes"] for m in counted) / 1024
     return result
 
 
@@ -205,6 +213,30 @@ def measure_editor(args, paths, work):
     return results
 
 
+def measure_build(args, paths, work):
+    """Сборка игры под Linux сборщиком rccfrg-build (M12d: файлы архива сжимаются параллельно)."""
+    builder = Path(args.build) / "player" / "rccfrg-build"
+    results = {}
+    for key in ("demo", "stress"):
+        if args.only and f"build-{key}" not in args.only:
+            continue
+        timings = []
+        for attempt in range(args.runs):
+            out = work / f"build-{key}-{attempt}"
+            shutil.rmtree(out, ignore_errors=True)
+            start = time.monotonic()
+            code, log = run([str(builder), "--lang", "ru", "--project", str(paths[key]), "--platform", "linux", "--out",
+                             str(out)])
+            elapsed = (time.monotonic() - start) * 1000.0
+            if code != 0:
+                print(f"сборка ({key}): код {code}\n{log[-2000:]}", file=sys.stderr)
+                continue
+            timings.append({"build-linux": [elapsed]})
+            shutil.rmtree(out, ignore_errors=True)
+        results[key] = {"time": median_times(timings)}
+    return results
+
+
 def measure_core(args, paths):
     tests = Path(args.build) / "editor" / "rccfrg_editor_core_tests"
     results = {}
@@ -257,6 +289,10 @@ def table(results, before=None):
     for key, label, *_ in PLAYER_SCENARIOS:
         add(f"Плеер · {label}: ЦП кадра, мс", ["player", key, "frame", "cpu"], 2)
         add(f"Плеер · {label}: вызовов рисования", ["player", key, "frame", "drawCalls"], 0)
+    # С M12d: выделения памяти за кадр (медиана кадров секунды, среднее по секундам) и больше всего за кадр.
+    for key, label, *_ in PLAYER_SCENARIOS:
+        add(f"Плеер · {label}: выделений за кадр", ["player", key, "frame", "allocs"], 1)
+        add(f"Плеер · {label}: выделений за кадр, больше всего", ["player", key, "frame", "allocsMax"], 0)
     add("Плеер · запуск до первого кадра (демо), мс", ["player", "map", "time", "startup"])
     add("Плеер · загрузка данных игры (демо), мс", ["player", "map", "time", "game-data"])
     add("Плеер · загрузка карты луга, мс", ["player", "map", "time", "map-load"])
@@ -301,6 +337,8 @@ def table(results, before=None):
     add("Правка · поиск мест использования переменной, мс", ["core", "stress", "time", "find-uses-name"])
     add("Правка · число мест у всех имён переменных (раздел «Имена»), мс", ["core", "stress", "time", "name-use-counts"])
     add("Редактор · раздел «Имена»: подсчёт мест в окне, мс", ["editor", "stress-names", "time", "name-use-counts"])
+    add("Сборка игры под Linux (демо), мс", ["build", "demo", "time", "build-linux"], 0)
+    add("Сборка игры под Linux (большой проект), мс", ["build", "stress", "time", "build-linux"], 0)
     rows_memory = [
         ("Правка · память шага истории (мазок по большой карте), КБ", ["core", "stress", "memory", "history-step"]),
         ("Правка · память шага истории (мазок по карте луга), КБ", ["core", "demo", "memory", "history-step"]),
@@ -334,7 +372,7 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--editor-frames", type=int, default=300)
     parser.add_argument("--only", action="append", help="только эти сценарии (ключи) — можно несколько раз")
-    parser.add_argument("--part", action="append", choices=["player", "editor", "core"],
+    parser.add_argument("--part", action="append", choices=["player", "editor", "core", "build"],
                         help="только эти части — можно несколько раз")
     parser.add_argument("--json", help="записать результаты в файл JSON")
     parser.add_argument("--compare", help="файл JSON прошлого замера — таблица «до / после»")
@@ -343,7 +381,7 @@ def main():
     if shutil.which("xvfb-run") is None:
         sys.exit("Нужен xvfb-run (пакет xvfb)")
     paths = projects(args)
-    parts = args.part or ["player", "editor", "core"]
+    parts = args.part or ["player", "editor", "core", "build"]
     results = {}
     with tempfile.TemporaryDirectory(prefix="rccfrg-measure-") as temp:
         work = Path(temp)
@@ -353,6 +391,8 @@ def main():
             results["editor"] = measure_editor(args, paths, work)
         if "core" in parts:
             results["core"] = measure_core(args, paths)
+        if "build" in parts:
+            results["build"] = measure_build(args, paths, work)
     if args.json:
         Path(args.json).write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     before = json.loads(Path(args.compare).read_text(encoding="utf-8")) if args.compare else None

@@ -111,6 +111,53 @@ jobs:
           path: fuzz/artifacts/
           if-no-files-found: ignore
 
+  # ThreadSanitizer (M12d): гонки данных между главным потоком, рабочими потоками планировщика задач
+  # (core/jobs.hpp), потоком ввода-вывода и потоком звука — на тестах и на сценариях, где работают задачи:
+  # плеер (загрузка в фоне, переход в дом, автосохранение — фоновая задача), «Проверка» проекта (разбор
+  # документов параллельно) и сборка демо (сжатие файлов параллельно). Подавления — только чужой код
+  # (tools/tsan.supp).
+  linux-tsan:
+    name: Linux · TSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers xvfb xauth
+          version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
+          sudo apt-get install -y "libclang-rt-$version-dev"
+          # TSan в clang 18 не работает с 32 битами случайности адресов mmap (ядро раннера ставит больше).
+          sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: cmake --preset linux-tsan -DRCCFRG_WARNINGS_AS_ERRORS=ON
+      - name: Build
+        run: cmake --build --preset linux-tsan
+      - name: Test (TSan)
+        env:
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/tsan.supp halt_on_error=1 second_deadlock_stack=1
+        run: ctest --preset linux-tsan
+      - name: Плеер, «Проверка» и сборка демо под TSan
+        shell: bash
+        run: |
+          set -o pipefail
+          export TSAN_OPTIONS="suppressions=$PWD/tools/tsan.supp halt_on_error=1 second_deadlock_stack=1"
+          bin=build/linux-tsan/player
+          # Переход в дом (шаг «Переход в дом и автозапуск» задачи linux): ресурсы дома грузятся в фоне,
+          # снимок автосохранения кодируется фоновой задачей.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210"
+          xvfb-run -a -s "-screen 0 1920x1080x24" $bin/rccfrg-player --no-validation --size 1280x720 --new-game \
+            --save-dir saves-tsan --show-debug --profile --press "$PRESS" --steps 560 2>&1 | tee tsan-player.log
+          grep -q 'Перенос: "meadow" → "house"' tsan-player.log
+          $bin/rccfrg-editor --lang ru --project samples/demo --check 2>&1 | tee tsan-check.log
+          $bin/rccfrg-build --lang ru --project samples/demo --platform linux --out demo-build-tsan 2>&1 | tee tsan-build.log
+          if grep -q "ThreadSanitizer" tsan-player.log tsan-check.log tsan-build.log; then
+            echo "::error::ThreadSanitizer нашёл гонку"
+            exit 1
+          fi
+
   # clang-tidy по всему коду (решение 2 плана M7): проверки — .clang-tidy в корне.
   clang-tidy:
     name: clang-tidy
@@ -1031,6 +1078,48 @@ jobs:
           PY
           if grep -q "\[vulkan\]" profile.log || grep -E "^(WARNING|ERROR): \[(game|player|map|render|plugin)\]" profile.log; then
             echo "::error::Ошибки в сценарии профайлера"
+            exit 1
+          fi
+      - name: Карта луга — ноль выделений за кадр, планировщик задач (M12d)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Новая игра на лугу с панелью отладки (F3) и профайлером — без слоя проверки Vulkan: его выделения идут
+          # через тот же operator new. В сводке ##profile за последнюю секунду выделений за кадр (медиана) — 0:
+          # временная память кадра — в кадровой арене (core/frame_arena.hpp). Рабочих потоков планировщика
+          # задач — ядра − 1, не больше 8. В сборке с санитайзером выделения не считаются — проверка пропускается.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --no-validation --size 1920x1080 --new-game \
+            --save-dir saves-alloc --show-debug --profile --press "right@30,right@60,up@90" --steps 600 2>&1 | tee alloc.log
+          python3 - <<'PY'
+          import json, os, sys
+          summaries = [json.loads(line.split("##profile ", 1)[1]) for line in open("alloc.log", encoding="utf-8")
+                       if "##profile " in line]
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+          if len(summaries) < 3:
+              fail(f"Сводок ##profile {len(summaries)}, нужно не меньше 3")
+          last = summaries[-1]
+          memory, jobs = last.get("memory"), last.get("jobs")
+          if not memory or not jobs:
+              fail(f"В сводке нет памяти или задач: {last}")
+          workers = min(max((os.cpu_count() or 1) - 1, 1), 8)
+          if jobs["workers"] != workers or len(jobs["load"]) != workers:
+              fail(f"Рабочих потоков {jobs['workers']} (загрузка {jobs['load']}), ожидалось {workers}")
+          if memory["arenas"] < 1 or memory["arenaBytes"] <= 0 or memory["frameBytes"] <= 0:
+              fail(f"Кадровая арена в сводке: {memory}")
+          if memory["counting"]:
+              if memory["allocs"] != 0:
+                  fail(f"На карте {memory['allocs']} выделений за кадр (медиана последней секунды), нужно 0")
+              print(f"Выделений за кадр: {memory['allocs']} (больше всего {memory['allocsMax']}, "
+                    f"за секунду {memory['allocsTotal']}), память кадра {memory['frameBytes']} байт")
+          else:
+              print("Выделения не считаются (сборка с санитайзером) — проверка нуля пропущена")
+          print(f"Задачи: {jobs['workers']} потоков, за кадр {jobs['perFrame']}")
+          PY
+          if grep -E "^(WARNING|ERROR): \[(game|player|map|render|plugin)\]" alloc.log; then
+            echo "::error::Ошибки в сценарии карты луга"
             exit 1
           fi
       - name: Редактор — окна «Ресурсы» (лист героя, метаданные) и «Профайлер» (лог плейтеста) (M6e)
