@@ -250,13 +250,14 @@ editor/                             10 · редактор rccfrg-editor и сб
   src/core/, src/build/             библиотеки editor_core (проект и правки без окна) и build (конвейер сборки)
   src/app/, src/build_cli/          программы: окно редактора и консольный сборщик
   lang/                             термины и сообщения интерфейса: ru.json, en.json
+  icons/                            значки строк меню (атлас из appicons/EditorMenuIcons.webp)
   template/, template-en/           шаблон нового проекта (английский — файлы поверх русского)
   plugin-template/, plugin-template-en/
                                     шаблон нового плагина
   tests/                            тесты editor_core и build
 android/                            Gradle-проект плеера: APK с демо и шаблон APK для сборщика игры
 packaging/                          лицензии библиотек движка для собранной игры, файлы Linux (значки, .desktop, install.sh)
-appicons/                           исходные значки редактора, плеера и сборщика
+appicons/                           исходные значки редактора, плеера, сборщика и строк меню редактора
 tests/                              общее для тестов (main для doctest, рендерер без GPU, временная папка), цели фаззинга
 third_party/                        реализации header-only библиотек; список библиотек — README.md
 tools/                              скрипты: шейдеры, графика демо, значки, большой проект и замеры, проверки (документы,
