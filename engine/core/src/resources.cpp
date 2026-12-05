@@ -13,7 +13,7 @@ namespace rccfrg::core {
 
 namespace {
 
-constexpr std::size_t kMiB = 1024u * 1024u;
+constexpr std::size_t kMiB = std::size_t{1024} * 1024;
 
 const std::string& emptyText() {
     static const std::string text;
@@ -241,7 +241,11 @@ void Resources::release(std::uint32_t index) noexcept {
         return;
     }
     Slot& slot = *m_slots[index];
-    if (slot.refs > 0 && --slot.refs == 0) {
+    if (slot.refs == 0) {
+        return;
+    }
+    --slot.refs;
+    if (slot.refs == 0) {
         slot.lastUsed = ++m_clock;
         ++m_listChanges;
     }
@@ -312,7 +316,7 @@ bool Resources::loadSync(std::uint32_t index) {
     } catch (const std::exception& e) {
         return installDecoded(index, nullptr, modified, e.what());
     }
-    return installDecoded(index, std::move(decoded), modified, {});
+    return installDecoded(index, decoded, modified, {});
 }
 
 void Resources::finishLoad(std::uint32_t index, std::uint32_t generation, std::uint32_t request,
@@ -329,11 +333,11 @@ void Resources::finishLoad(std::uint32_t index, std::uint32_t generation, std::u
         return;
     }
     DecodedFile& file = done.get();
-    installDecoded(index, std::move(file.decoded), file.modified, {});
+    installDecoded(index, file.decoded, file.modified, {});
 }
 
-bool Resources::installDecoded(std::uint32_t index, std::shared_ptr<void> decoded, std::optional<std::int64_t> modified,
-                               std::string error) {
+bool Resources::installDecoded(std::uint32_t index, const std::shared_ptr<void>& decoded,
+                               std::optional<std::int64_t> modified, std::string error) {
     Slot& slot = *m_slots[index];
     const detail::ResourceTypeRecord& type = *m_types[slot.type];
     const ResourceKey key{slot.path, slot.variant};
@@ -341,9 +345,9 @@ bool Resources::installDecoded(std::uint32_t index, std::shared_ptr<void> decode
     if (error.empty()) {
         try {
             if (slot.box && type.replace) {
-                type.replace(*slot.box, std::move(decoded), key); // на месте: install без нового объекта
+                type.replace(*slot.box, decoded, key); // на месте: install без нового объекта
             } else {
-                box = type.create(std::move(decoded), key);
+                box = type.create(decoded, key);
             }
         } catch (const std::exception& e) {
             error = e.what();

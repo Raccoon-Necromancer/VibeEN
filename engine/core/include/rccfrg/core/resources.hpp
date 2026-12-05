@@ -162,11 +162,11 @@ struct ResourceTypeRecord {
     // Фон: байты → разобранное (std::shared_ptr<void> держит Decoded).
     std::function<std::shared_ptr<void>(Bytes&&, const ResourceKey&)> decode;
     // Главный поток: разобранное → объект.
-    std::function<std::unique_ptr<ResourceBox>(std::shared_ptr<void>, const ResourceKey&)> create;
+    std::function<std::unique_ptr<ResourceBox>(const std::shared_ptr<void>&, const ResourceKey&)> create;
     // Значение fresh — в box (прежнее удалено destroy заранее).
     std::function<void(ResourceBox& box, ResourceBox& fresh)> assign;
     // Перезагрузка на месте (ResourceLoader::replace); пусто — create, destroy и assign.
-    std::function<void(ResourceBox& box, std::shared_ptr<void>, const ResourceKey&)> replace;
+    std::function<void(ResourceBox& box, const std::shared_ptr<void>&, const ResourceKey&)> replace;
     std::function<void(ResourceBox& box)> destroy;
     std::function<std::size_t(const ResourceBox& box)> memory;
 };
@@ -341,7 +341,7 @@ private:
     // остаётся прежний объект).
     bool loadSync(std::uint32_t index);
     // Разобранное — в слот: замена на месте (replace), новый объект или ошибка. false — ошибка.
-    bool installDecoded(std::uint32_t index, std::shared_ptr<void> decoded, std::optional<std::int64_t> modified,
+    bool installDecoded(std::uint32_t index, const std::shared_ptr<void>& decoded, std::optional<std::int64_t> modified,
                         std::string error);
     void finishLoad(std::uint32_t index, std::uint32_t generation, std::uint32_t request, Future<DecodedFile>& done);
     // Объект готов (первая загрузка или замена на месте; box == nullptr — объект слота уже заменён replace).
@@ -401,7 +401,7 @@ template <typename T, typename Decoded> void Resources::registerType(ResourceLoa
         return std::make_shared<Decoded>(decode(std::move(bytes), key));
     };
     record->create = [create =
-                          std::move(loader.create)](std::shared_ptr<void> decoded,
+                          std::move(loader.create)](const std::shared_ptr<void>& decoded,
                                                     const ResourceKey& key) -> std::unique_ptr<detail::ResourceBox> {
         Decoded& value = *static_cast<Decoded*>(decoded.get());
         if (create) {
@@ -422,8 +422,8 @@ template <typename T, typename Decoded> void Resources::registerType(ResourceLoa
         }
     };
     if (loader.replace) {
-        record->replace = [replace = std::move(loader.replace)](detail::ResourceBox& box, std::shared_ptr<void> decoded,
-                                                                const ResourceKey& key) {
+        record->replace = [replace = std::move(loader.replace)](
+                              detail::ResourceBox& box, const std::shared_ptr<void>& decoded, const ResourceKey& key) {
             replace(static_cast<detail::TypedBox<T>&>(box).value, std::move(*static_cast<Decoded*>(decoded.get())),
                     key);
         };
