@@ -98,7 +98,8 @@ void EditorApp::startBuild() {
     // Язык сборки — язык редактора: ход сборки и отчёт на нём (решение 6 плана M7).
     std::vector<std::string> args = {BuildRunner::toolPath(), "--lang", currentLanguage(), "--project",
                                      m_project->projectFile()};
-    m_build.outDir = prefs.outDir.empty() ? m_project->paths().resolve("build") : prefs.outDir;
+    // Сборщику — путь на диске: схемы project:// в нём нет.
+    m_build.outDir = build::buildOutDir(m_project->paths(), prefs.outDir);
     args.insert(args.end(), {"--out", m_build.outDir});
     // Лог сборки — в папку логов редактора (M12a), рядом с его собственным.
     if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
@@ -378,7 +379,7 @@ void EditorApp::drawBuildWindow() {
 
     // Папка сборки и запуск.
     ImGui::SeparatorText(tr("build.output"));
-    ImGui::InputTextWithHint(tr("build.outDir"), m_project->paths().resolve("build").c_str(), &prefs.outDir);
+    ImGui::InputTextWithHint(tr("build.outDir"), build::buildOutDir(m_project->paths(), {}).c_str(), &prefs.outDir);
     ImGui::EndDisabled();
     const bool keyMissing =
         std::find(prefs.platforms.begin(), prefs.platforms.end(), "android") != prefs.platforms.end() && prefs.ownKey &&
@@ -400,9 +401,8 @@ void EditorApp::drawBuildWindow() {
             ImGui::TextColored(kWarningColor, "%s", tr("build.keyMissing"));
         }
     }
-    const std::string outDir = m_build.outDir.empty()
-                                   ? (prefs.outDir.empty() ? m_project->paths().resolve("build") : prefs.outDir)
-                                   : m_build.outDir;
+    const std::string outDir =
+        m_build.outDir.empty() ? build::buildOutDir(m_project->paths(), prefs.outDir) : m_build.outDir;
     ImGui::SameLine();
     if (ImGui::Button(tr("build.openFolder"))) {
         (void)core::createDirectories(outDir);

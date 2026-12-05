@@ -10,6 +10,7 @@
 //   <id>-<версия>.apk
 //   build-report.md
 
+#include <rccfrg/data/project.hpp>
 #include <rccfrg/gameplay/asset_refs.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 
@@ -70,6 +71,11 @@ struct BuildResult {
 };
 
 [[nodiscard]] BuildResult buildGame(const BuildOptions& options, const BuildLog& log);
+
+// Папка сборки для окна «Собрать игру…» редактора: выбранная (chosen) или build/ в папке проекта — путем на
+// диске. Сборщик — отдельная программа, схема project:// в ней не смонтирована: виртуальный путь переводится
+// в путь на диске (core::realPath).
+[[nodiscard]] std::string buildOutDir(const data::ProjectPaths& paths, const std::string& chosen);
 
 // --- части конвейера (открыты для тестов) ------------------------------------------------------------
 

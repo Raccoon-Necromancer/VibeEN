@@ -12,6 +12,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
@@ -902,6 +903,12 @@ BuildResources defaultBuildResources() {
     resources.engineLicenses = base + "editor/licenses";
     resources.playerIcon = players + "player-icon.png";
     return resources;
+}
+
+std::string buildOutDir(const data::ProjectPaths& paths, const std::string& chosen) {
+    const std::string dir = chosen.empty() ? paths.resolve("build") : chosen;
+    std::string disk = core::realPath(dir);
+    return disk.empty() ? dir : disk;
 }
 
 std::string gameFileName(const data::ProjectDef& project) {

@@ -14,6 +14,7 @@
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
+#include <rccfrg/test/temp_folder.hpp>
 
 #include <doctest/doctest.h>
 
@@ -860,4 +861,20 @@ TEST_CASE("Сборка демо под Windows и Linux: архив загру�
     log.clear();
     CHECK_FALSE(build::buildGame(options, [&](const std::string& line) { log.push_back(line); }).ok);
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Папка сборки для редактора — путь на диске, а не project:// (сборщик — отдельная программа)") {
+    const test::TempFolder folder("rccfrg-build-outdir");
+    std::filesystem::create_directories(folder.path());
+    REQUIRE(core::mountDirectory("project", core::utf8Path(folder.path())));
+    const data::ProjectPaths paths("project://");
+    // По умолчанию — build/ в папке проекта; в схеме project:// сборщик её не нашёл бы.
+    const std::string dir = build::buildOutDir(paths, {});
+    CHECK_FALSE(core::isVirtualPath(dir));
+    CHECK(core::fsPath(dir).lexically_normal() == (folder.path() / "build").lexically_normal());
+    // Выбранная папка — как есть; виртуальная — тоже путем на диске.
+    CHECK(build::buildOutDir(paths, "D:/games/out") == "D:/games/out");
+    CHECK(build::buildOutDir(paths, "project://out") == core::realPath("project://out"));
+    CHECK_FALSE(core::isVirtualPath(build::buildOutDir(paths, "project://out")));
+    core::unmount("project");
 }
