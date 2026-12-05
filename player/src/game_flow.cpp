@@ -10,6 +10,7 @@
 #include <SDL3/SDL_time.h>
 #include <SDL3/SDL_timer.h>
 
+#include <chrono>
 #include <stdexcept>
 #include <utility>
 
@@ -135,19 +136,27 @@ void PlayerFlow::startNewGame() {
     const gameplay::MapScene::Start start{project.startMap, project.startX, project.startY, project.startDirection};
     RCCFRG_LOG_INFO("player", "Новая игра");
     // Состояние новой игры — когда карта готова: до этого на экране гаснет титул.
-    Future<SceneResult> scene = gameplay::MapScene::prepare(m_deps.map, start.mapId)
-                                    .then([this, start](Future<std::shared_ptr<gameplay::MapWorld>>& done) {
-                                        if (done.failed()) {
-                                            return Future<SceneResult>::failure(done.error());
-                                        }
-                                        m_deps.state = gameplay::GameState{};
-                                        gameplay::Party(m_deps.state, m_deps.game.database).setupNewGame();
-                                        m_deps.scripts.loadData("{}");
-                                        m_deps.map.music.clear();
-                                        auto map = createMap(start, done.take());
-                                        return map ? Future<SceneResult>::resolved(std::move(*map.value))
-                                                   : Future<SceneResult>::failure(map.error);
-                                    });
+    const auto began = core::Profiler::Clock::now();
+    Future<SceneResult> scene =
+        gameplay::MapScene::prepare(m_deps.map, start.mapId)
+            .then([this, start, began](Future<std::shared_ptr<gameplay::MapWorld>>& done) {
+                if (done.failed()) {
+                    return Future<SceneResult>::failure(done.error());
+                }
+                // Время загрузки карты целиком, как у перехода (MapScene::load).
+                if (core::timingLog()) {
+                    core::logTiming(
+                        "map-load",
+                        std::chrono::duration<double, std::milli>(core::Profiler::Clock::now() - began).count());
+                }
+                m_deps.state = gameplay::GameState{};
+                gameplay::Party(m_deps.state, m_deps.game.database).setupNewGame();
+                m_deps.scripts.loadData("{}");
+                m_deps.map.music.clear();
+                auto map = createMap(start, done.take());
+                return map ? Future<SceneResult>::resolved(std::move(*map.value))
+                           : Future<SceneResult>::failure(map.error);
+            });
     m_deps.scenes.goTo(std::move(scene), true, [this](const std::string& error) {
         RCCFRG_LOG_ERROR("player", "Не удалось загрузить карту: %s", error.c_str());
         if (m_deps.scenes.depth() == 0) {

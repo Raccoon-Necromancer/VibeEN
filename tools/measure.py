@@ -264,7 +264,10 @@ def table(results, before=None):
     add("Плеер · загрузка данных игры (большой проект), мс", ["player", "stress", "time", "game-data"])
     add("Плеер · загрузка большой карты, мс", ["player", "stress", "time", "map-load"])
     add("Плеер · переход в дом, мс", ["player", "house", "timeLast", "map-load"])
+    # С M12b карта готовится в фоне: «загрузка» и «переход» — время целиком, от запроса до готовой сцены (главный
+    # поток всё это время рисует кадры), а в главном потоке — только сборка сцены (map-create).
     add("Плеер · переход на большую карту, мс", ["player", "transfer", "timeLast", "map-load"])
+    add("Плеер · сборка сцены большой карты в главном потоке, мс", ["player", "transfer", "timeLast", "map-create"])
     add("Плеер · самый долгий кадр при переходе на большую карту, мс", ["player", "transfer", "frame", "frameMax"])
     add("Плеер · начало боя, мс", ["player", "battle", "time", "battle-start"])
     add("Плеер · запись сохранения (демо), мс", ["player", "save", "time", "save-write"], 2)
