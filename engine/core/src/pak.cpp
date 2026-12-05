@@ -103,17 +103,6 @@ bool readAt(SDL_IOStream* stream, std::uint64_t offset, void* out, std::size_t s
     return SDL_ReadIO(stream, out, size) == size;
 }
 
-struct Mount {
-    std::string root;
-    std::unique_ptr<PakArchive> archive;
-};
-
-std::mutex g_mountMutex;
-std::vector<Mount>& mounts() {
-    static std::vector<Mount> list;
-    return list;
-}
-
 } // namespace
 
 std::uint32_t crc32(std::span<const std::uint8_t> bytes, std::uint32_t previous) noexcept {
@@ -365,47 +354,5 @@ std::optional<std::vector<std::uint8_t>> PakArchive::read(const PakEntry& entry,
     }
     return bytes;
 }
-
-// --- монтирование ---------------------------------------------------------------------------------
-
-bool mountArchive(const std::string& archivePath, const std::string& mountRoot, std::string& error) {
-    std::unique_ptr<PakArchive> archive = PakArchive::open(archivePath, error);
-    if (!archive) {
-        return false;
-    }
-    std::string root = mountRoot;
-    if (!root.empty() && root.back() != '/') {
-        root += '/';
-    }
-    RCCFRG_LOG_INFO("core", "Архив %s: %zu файлов", archivePath.c_str(), archive->entries().size());
-    const std::lock_guard lock(g_mountMutex);
-    std::vector<Mount>& list = mounts();
-    std::erase_if(list, [&](const Mount& mount) { return mount.root == root; });
-    list.push_back({std::move(root), std::move(archive)});
-    return true;
-}
-
-void unmountArchives() {
-    const std::lock_guard lock(g_mountMutex);
-    mounts().clear();
-}
-
-namespace detail {
-
-std::optional<MountedLookup> lookupMounted(std::string_view path) {
-    const std::lock_guard lock(g_mountMutex);
-    for (const Mount& mount : mounts()) {
-        if (path.size() >= mount.root.size() && path.substr(0, mount.root.size()) == mount.root) {
-            std::string_view inner = path.substr(mount.root.size());
-            while (inner.starts_with("./")) {
-                inner.remove_prefix(2);
-            }
-            return MountedLookup{mount.archive.get(), mount.archive->find(inner)};
-        }
-    }
-    return std::nullopt;
-}
-
-} // namespace detail
 
 } // namespace rccfrg::core

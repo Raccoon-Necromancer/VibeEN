@@ -52,6 +52,7 @@
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -462,10 +463,8 @@ struct GameLocation {
 GameLocation mountGame(const std::string& archive) {
     GameLocation location;
     location.archive = true;
-    location.projectFile = archive + "/game.rccfrg";
-    if (!core::mountArchive(archive, archive + "/", location.error)) {
-        return location;
-    }
+    location.projectFile = "project://game.rccfrg";
+    (void)core::mountArchive(core::kProjectScheme, archive, location.error);
     return location;
 }
 

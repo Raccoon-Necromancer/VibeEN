@@ -11,9 +11,8 @@
 //               от корня проекта), способ u8 (0 — как есть, 1 — zstd), смещение u64, размер в архиве u64,
 //               исходный размер u64, CRC-32 исходных байт u32; в конце — CRC-32 оглавления u32.
 //
-// Монтирование: mountArchive("…/game.rccpak", "…/game.rccpak/") — после него readFile и fileExists
-// (file.hpp) берут пути, которые начинаются с корня, из архива. Так ProjectPaths с корнем
-// "…/game.rccpak/" читает игру из архива теми же путями, что из папки проекта.
+// Монтирование — схемой виртуальной файловой системы (vfs.hpp, шаг M12b): mountArchive("project", "…/game.rccpak")
+// — после него readFile и fileExists (file.hpp) читают пути "project://…" из архива.
 
 #include <cstdint>
 #include <memory>
@@ -99,21 +98,5 @@ private:
     std::vector<PakEntry> m_entries; // по пути (для поиска делением пополам)
     mutable std::mutex m_mutex;
 };
-
-// Смонтировать архив: пути, которые начинаются с mountRoot (с "/" на конце), читаются из него.
-// false — архив не открылся (причина — в error).
-bool mountArchive(const std::string& archivePath, const std::string& mountRoot, std::string& error);
-// Убрать все смонтированные архивы (тесты, смена игры).
-void unmountArchives();
-
-namespace detail {
-// Для file.cpp: файл смонтированного архива по полному пути. Путь не под корнем архива — nullopt;
-// под корнем, но такого файла в архиве нет — значение с entry = nullptr.
-struct MountedLookup {
-    const PakArchive* archive = nullptr;
-    const PakEntry* entry = nullptr;
-};
-[[nodiscard]] std::optional<MountedLookup> lookupMounted(std::string_view path);
-} // namespace detail
 
 } // namespace rccfrg::core

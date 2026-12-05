@@ -137,35 +137,6 @@ TEST_CASE("Архив .rccpak: повреждения и чужие файлы")
     }
 }
 
-TEST_CASE("Смонтированный архив: readFile и fileExists читают из него") {
-    const TempFolder folder("rccfrg_pak_mount");
-    const std::filesystem::path& dir = folder.path();
-    std::filesystem::create_directories(dir);
-    const std::string path = (dir / "game.rccpak").string();
-    {
-        PakWriter writer;
-        REQUIRE(writer.open(path));
-        REQUIRE(writer.add("game.rccfrg", bytes("{}")));
-        REQUIRE(writer.add("data/maps/index.json", bytes("[1, 2, 3]")));
-        REQUIRE(writer.finish());
-    }
-    std::string error;
-    CHECK_FALSE(mountArchive((dir / "missing.rccpak").string(), path + "/", error));
-    REQUIRE(mountArchive(path, path + "/", error));
-    const std::string root = path + "/";
-    CHECK(fileExists(root + "game.rccfrg"));
-    CHECK(fileExists(root + "./data/maps/index.json"));
-    CHECK_FALSE(fileExists(root + "data/maps/other.json"));
-    CHECK_FALSE(fileExists(root + "Game.rccfrg"));
-    const auto data = readFile(root + "data/maps/index.json");
-    REQUIRE(data.has_value());
-    CHECK(std::string(data->begin(), data->end()) == "[1, 2, 3]");
-    CHECK_FALSE(readFile(root + "nope.json").has_value());
-    CHECK(fileExists(path)); // сам архив — обычный файл на диске
-    unmountArchives();
-    CHECK_FALSE(fileExists(root + "game.rccfrg"));
-}
-
 TEST_CASE("Список файлов папки — с точным регистром, без папок") {
     const TempFolder folder("rccfrg_list_files");
     const std::filesystem::path& dir = folder.path();

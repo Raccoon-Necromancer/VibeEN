@@ -1,6 +1,8 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/core/pak.hpp>
+#include <rccfrg/core/vfs.hpp>
 
 #include <SDL3/SDL.h>
 
@@ -21,23 +23,57 @@
 
 namespace rccfrg::core {
 
-std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
-    if (const std::optional<detail::MountedLookup> mounted = detail::lookupMounted(path)) {
-        if (mounted->entry == nullptr) {
-            RCCFRG_LOG_ERROR("core", "Не удалось прочитать '%s': такого файла нет в архиве игры", path.c_str());
-            return std::nullopt;
-        }
-        std::string error;
-        std::optional<std::vector<std::uint8_t>> bytes = mounted->archive->read(*mounted->entry, error);
-        if (!bytes) {
-            RCCFRG_LOG_ERROR("core", "%s", error.c_str());
-        }
-        return bytes;
+namespace {
+
+using detail::ResolvedPath;
+
+// Файл из архива схемы: nullopt — нет файла или он не читается (текст в error).
+std::optional<std::vector<std::uint8_t>> readArchived(const ResolvedPath& resolved, std::string& error) {
+    const PakEntry* entry = resolved.archive->find(resolved.path);
+    if (entry == nullptr) {
+        error = core::msg("vfs.noArchiveFile", "такого файла нет в архиве игры");
+        return std::nullopt;
+    }
+    return resolved.archive->read(*entry, error);
+}
+
+// Путь на диске для записи: только обычный путь или схема в папке; иначе — nullopt и текст в error.
+std::optional<std::string> writablePath(const std::string& path, std::string& error) {
+    ResolvedPath resolved = detail::resolvePath(path);
+    switch (resolved.kind) {
+    case ResolvedPath::Kind::Plain:
+    case ResolvedPath::Kind::Disk:
+        return std::move(resolved.path);
+    case ResolvedPath::Kind::Archive:
+    case ResolvedPath::Kind::Package:
+        error = core::msg("vfs.readOnly", "схема смонтирована в архив или ресурсы программы — запись только в папку");
+        return std::nullopt;
+    case ResolvedPath::Kind::Error:
+        error = std::move(resolved.error);
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<std::vector<std::uint8_t>> readFile(const std::string& path, std::string& error) {
+    const ResolvedPath resolved = detail::resolvePath(path);
+    switch (resolved.kind) {
+    case ResolvedPath::Kind::Error:
+        error = resolved.error;
+        return std::nullopt;
+    case ResolvedPath::Kind::Archive:
+        return readArchived(resolved, error);
+    case ResolvedPath::Kind::Plain:
+    case ResolvedPath::Kind::Disk:
+    case ResolvedPath::Kind::Package:
+        break;
     }
     std::size_t size = 0;
-    void* data = SDL_LoadFile(path.c_str(), &size);
+    void* data = SDL_LoadFile(resolved.path.c_str(), &size);
     if (data == nullptr) {
-        RCCFRG_LOG_ERROR("core", "Не удалось прочитать '%s': %s", path.c_str(), SDL_GetError());
+        error = SDL_GetError();
         return std::nullopt;
     }
     const auto* bytes = static_cast<const std::uint8_t*>(data);
@@ -46,12 +82,29 @@ std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
     return result;
 }
 
+std::optional<std::vector<std::uint8_t>> readFile(const std::string& path) {
+    std::string error;
+    std::optional<std::vector<std::uint8_t>> bytes = readFile(path, error);
+    if (!bytes) {
+        RCCFRG_LOG_ERROR("core", "Не удалось прочитать '%s': %s", path.c_str(), error.c_str());
+    }
+    return bytes;
+}
+
 bool fileExists(const std::string& path) {
-    if (const std::optional<detail::MountedLookup> mounted = detail::lookupMounted(path)) {
-        return mounted->entry != nullptr;
+    const ResolvedPath resolved = detail::resolvePath(path);
+    switch (resolved.kind) {
+    case ResolvedPath::Kind::Error:
+        return false;
+    case ResolvedPath::Kind::Archive:
+        return resolved.archive->find(resolved.path) != nullptr;
+    case ResolvedPath::Kind::Plain:
+    case ResolvedPath::Kind::Disk:
+    case ResolvedPath::Kind::Package:
+        break;
     }
     // SDL_IOFromFile читает и ресурсы APK на Android, поэтому проверка одна для всех платформ.
-    SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "rb");
+    SDL_IOStream* stream = SDL_IOFromFile(resolved.path.c_str(), "rb");
     if (stream == nullptr) {
         return false;
     }
@@ -64,6 +117,13 @@ FileThreadScope::~FileThreadScope() {
 }
 
 std::filesystem::path fsPath(std::string_view utf8) {
+    if (isVirtualPath(utf8)) {
+        // Схема в папке — путь на диске; в архиве, в APK или не смонтирована — путь как есть (на диске его нет).
+        const ResolvedPath resolved = detail::resolvePath(utf8);
+        if (resolved.kind == ResolvedPath::Kind::Disk) {
+            return std::filesystem::path(std::u8string(resolved.path.begin(), resolved.path.end()));
+        }
+    }
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
@@ -92,6 +152,10 @@ std::string fileUrl(std::string_view absolutePath, bool windowsShell) {
 }
 
 bool openInSystem(const std::string& path) {
+    if (isVirtualPath(path) && realPath(path).empty()) {
+        RCCFRG_LOG_WARN("core", "Не удалось открыть %s: этого пути нет на диске", path.c_str());
+        return false;
+    }
     std::error_code ec;
     const std::string absolute = utf8Path(std::filesystem::absolute(fsPath(path), ec));
 #if defined(_WIN32)
@@ -107,7 +171,13 @@ bool openInSystem(const std::string& path) {
 }
 
 bool writeFile(const std::string& path, std::span<const std::uint8_t> data) {
-    if (!SDL_SaveFile(path.c_str(), data.data(), data.size())) {
+    std::string error;
+    const std::optional<std::string> disk = writablePath(path, error);
+    if (!disk) {
+        RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", path.c_str(), error.c_str());
+        return false;
+    }
+    if (!SDL_SaveFile(disk->c_str(), data.data(), data.size())) {
         RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", path.c_str(), SDL_GetError());
         return false;
     }
@@ -131,7 +201,14 @@ bool writeFileDurable(const std::string& path, std::span<const std::uint8_t> dat
 
 } // namespace
 
-bool writeFileAtomic(const std::string& path, std::span<const std::uint8_t> data, bool keepBackup) {
+bool writeFileAtomic(const std::string& virtualPath, std::span<const std::uint8_t> data, bool keepBackup) {
+    std::string error;
+    const std::optional<std::string> disk = writablePath(virtualPath, error);
+    if (!disk) {
+        RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", virtualPath.c_str(), error.c_str());
+        return false;
+    }
+    const std::string& path = *disk;
     const std::string temporary = path + ".tmp";
     if (!writeFileDurable(temporary, data)) {
         RCCFRG_LOG_ERROR("core", "Не удалось записать '%s': %s", temporary.c_str(), SDL_GetError());
@@ -155,15 +232,27 @@ bool writeFileAtomic(const std::string& path, std::span<const std::uint8_t> data
 }
 
 bool removeFile(const std::string& path) {
+    std::string error;
+    const std::optional<std::string> disk = writablePath(path, error);
+    if (!disk) {
+        RCCFRG_LOG_ERROR("core", "Не удалось удалить '%s': %s", path.c_str(), error.c_str());
+        return false;
+    }
     SDL_PathInfo info{};
-    if (!SDL_GetPathInfo(path.c_str(), &info)) {
+    if (!SDL_GetPathInfo(disk->c_str(), &info)) {
         return true;
     }
-    return SDL_RemovePath(path.c_str());
+    return SDL_RemovePath(disk->c_str());
 }
 
 bool createDirectories(const std::string& path) {
-    if (!SDL_CreateDirectory(path.c_str())) {
+    std::string error;
+    const std::optional<std::string> disk = writablePath(path, error);
+    if (!disk) {
+        RCCFRG_LOG_ERROR("core", "Не удалось создать папку '%s': %s", path.c_str(), error.c_str());
+        return false;
+    }
+    if (!SDL_CreateDirectory(disk->c_str())) {
         RCCFRG_LOG_ERROR("core", "Не удалось создать папку '%s': %s", path.c_str(), SDL_GetError());
         return false;
     }
@@ -171,14 +260,60 @@ bool createDirectories(const std::string& path) {
 }
 
 std::optional<std::int64_t> fileModifiedTime(const std::string& path) {
+    const ResolvedPath resolved = detail::resolvePath(path);
+    if (resolved.kind == ResolvedPath::Kind::Archive || resolved.kind == ResolvedPath::Kind::Error) {
+        return std::nullopt; // у файлов архива времени нет: архив не меняется, пока игра идёт
+    }
     SDL_PathInfo info{};
-    if (!SDL_GetPathInfo(path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE) {
+    if (!SDL_GetPathInfo(resolved.path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE) {
         return std::nullopt;
     }
     return static_cast<std::int64_t>(info.modify_time);
 }
 
-std::vector<std::string> listFiles(const std::string& directory) {
+namespace {
+
+// Файлы (subtree) или имена в папке (!subtree) архива: prefix — папка внутри архива ("" — корень).
+std::vector<std::string> listArchive(const PakArchive& archive, std::string prefix, bool subtree) {
+    if (!prefix.empty() && !prefix.ends_with('/')) {
+        prefix += '/';
+    }
+    std::vector<std::string> names;
+    for (const PakEntry& entry : archive.entries()) {
+        if (!entry.path.starts_with(prefix)) {
+            continue;
+        }
+        std::string rest = entry.path.substr(prefix.size());
+        if (!subtree) {
+            if (const std::size_t slash = rest.find('/'); slash != std::string::npos) {
+                rest.resize(slash);
+            }
+            if (!names.empty() && names.back() == rest) {
+                continue; // оглавление по алфавиту: файлы одной папки идут подряд
+            }
+        }
+        names.push_back(std::move(rest));
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+} // namespace
+
+std::vector<std::string> listFiles(const std::string& virtualDirectory) {
+    const ResolvedPath resolved = detail::resolvePath(virtualDirectory);
+    switch (resolved.kind) {
+    case ResolvedPath::Kind::Archive:
+        return listArchive(*resolved.archive, resolved.path, true);
+    case ResolvedPath::Kind::Package:
+    case ResolvedPath::Kind::Error:
+        return {};
+    case ResolvedPath::Kind::Plain:
+    case ResolvedPath::Kind::Disk:
+        break;
+    }
+    const std::string& directory = resolved.path;
     std::vector<std::string> files;
     int count = 0;
     char** entries = SDL_GlobDirectory(directory.c_str(), nullptr, 0, &count);
@@ -202,7 +337,19 @@ std::vector<std::string> listFiles(const std::string& directory) {
     return files;
 }
 
-std::vector<std::string> listDirectory(const std::string& directory) {
+std::vector<std::string> listDirectory(const std::string& virtualDirectory) {
+    const ResolvedPath resolved = detail::resolvePath(virtualDirectory);
+    switch (resolved.kind) {
+    case ResolvedPath::Kind::Archive:
+        return listArchive(*resolved.archive, resolved.path, false);
+    case ResolvedPath::Kind::Package:
+    case ResolvedPath::Kind::Error:
+        return {};
+    case ResolvedPath::Kind::Plain:
+    case ResolvedPath::Kind::Disk:
+        break;
+    }
+    const std::string& directory = resolved.path;
     std::vector<std::string> names;
     const auto collect = [](void* userdata, const char*, const char* name) -> SDL_EnumerationResult {
         static_cast<std::vector<std::string>*>(userdata)->emplace_back(name);
@@ -216,18 +363,24 @@ std::vector<std::string> listDirectory(const std::string& directory) {
 }
 
 std::optional<std::vector<std::uint8_t>> readFileHead(const std::string& path, std::size_t count) {
-    if (const std::optional<detail::MountedLookup> mounted = detail::lookupMounted(path)) {
-        if (mounted->entry == nullptr) {
-            return std::nullopt;
-        }
+    const ResolvedPath resolved = detail::resolvePath(path);
+    switch (resolved.kind) {
+    case ResolvedPath::Kind::Error:
+        return std::nullopt;
+    case ResolvedPath::Kind::Archive: {
         std::string error;
-        std::optional<std::vector<std::uint8_t>> bytes = mounted->archive->read(*mounted->entry, error);
+        std::optional<std::vector<std::uint8_t>> bytes = readArchived(resolved, error);
         if (bytes && bytes->size() > count) {
             bytes->resize(count);
         }
         return bytes;
     }
-    SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "rb");
+    case ResolvedPath::Kind::Plain:
+    case ResolvedPath::Kind::Disk:
+    case ResolvedPath::Kind::Package:
+        break;
+    }
+    SDL_IOStream* stream = SDL_IOFromFile(resolved.path.c_str(), "rb");
     if (stream == nullptr) {
         return std::nullopt;
     }

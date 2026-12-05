@@ -11,6 +11,7 @@
 #include <rccfrg/build/zip.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
 
@@ -845,14 +846,14 @@ TEST_CASE("Сборка демо под Windows и Linux: архив загру�
         CHECK(pak->find("licenses/LICENSES.md") != nullptr);
         CHECK(pak->find("plugins/chatter/rccfrg.d.ts") == nullptr);
     } // на Windows открытый файл не удалить
-    REQUIRE(core::mountArchive(archive, archive + "/", error));
-    const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData(archive + "/game.rccfrg");
+    REQUIRE(core::mountArchive("project", archive, error));
+    const data::LoadResult<gameplay::GameData> game = gameplay::loadGameData("project://game.rccfrg");
     CHECK_MESSAGE(game.ok(), game.error);
     if (game) {
         CHECK(game.value->text(game.value->project.title) == "Енот на лугу");
         CHECK(gameplay::loadMap(*game.value, game.value->project.startMap).ok());
     }
-    core::unmountArchives();
+    core::unmount("project");
 
     // Папка сборки внутри проекта не попадает в «весь проект»; сама папка проекта — нельзя.
     options.outDir = kDemo;

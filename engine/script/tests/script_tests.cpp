@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
@@ -746,9 +747,8 @@ TEST_CASE("Папка плагина — как её пишет проект: «
     CHECK(run(data::ProjectPaths::fromProjectFile((root / "x" / ".." / "." / "game.rccfrg").generic_string())) ==
           "14,точка");
 
-    // Архив собранной игры: файлы под корнем монтирования читаются по тексту пути, а корень — как его написал
-    // плеер ("./out/…/game.rccpak/" из --project, "C:\…\game.rccpak/" из SDL_GetBasePath на Windows). Имя
-    // модуля, сведённое целиком к пути без "." и "\", с корнем не совпадало: импорт "./util.js" — «модуль не
+    // Архив собранной игры — схема project:// (M12b): имена модулей — от корня "project://" по тексту пути. Имя
+    // модуля, сведённое целиком к пути без "." и "\", с корнем не совпадало бы: импорт "./util.js" — «модуль не
     // найден», и плагин не загружался. "main": "./main.js" в архиве не находился и до M7a.
     const std::string archive = (root / "game.rccpak").string();
     core::PakWriter writer;
@@ -757,14 +757,14 @@ TEST_CASE("Папка плагина — как её пишет проект: «
         REQUIRE(writer.add(path, {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}));
     }
     REQUIRE_MESSAGE(writer.finish(), writer.error());
-    for (const std::string mountRoot :
-         {"./rccfrg-script-spelling/game.rccpak/", "rccfrg-script-spelling//game.rccpak/",
-          "rccfrg-script-spelling/x/../game.rccpak/", "C:\\rccfrg-script-spelling\\game.rccpak/"}) {
-        std::string error;
-        REQUIRE_MESSAGE(core::mountArchive(archive, mountRoot, error), error);
-        CHECK_MESSAGE(run(data::ProjectPaths(mountRoot)) == "14,точка", mountRoot);
-        core::unmountArchives();
-    }
+    std::string error;
+    REQUIRE_MESSAGE(core::mountArchive("project", archive, error), error);
+    CHECK(run(data::ProjectPaths("project://")) == "14,точка");
+    CHECK(run(data::ProjectPaths::fromProjectFile("project://game.rccfrg")) == "14,точка");
+    // Та же папка схемой в папку проекта.
+    REQUIRE(core::mountDirectory("project", root.generic_string()));
+    CHECK(run(data::ProjectPaths("project://")) == "14,точка");
+    core::unmount("project");
 }
 
 TEST_CASE("API плагинов (M7a): ID — целое в пределах, хранилище — только то, что сохранится") {
