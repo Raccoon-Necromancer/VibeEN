@@ -84,6 +84,11 @@ bool createDirectories(const std::string& path);
 // пусто — не удалось.
 [[nodiscard]] std::string userDataPath(const std::string& organization, const std::string& application);
 
+// Папка логов программы (шаг M12a): logs/ в папке данных пользователя; на Android — во внешней папке приложения
+// (Android/data/<пакет>/files/logs/ — её видно с компьютера по USB; нет её — во внутренней). С '/' на конце;
+// пусто — не удалось.
+[[nodiscard]] std::string logDirectory(const std::string& organization, const std::string& application);
+
 // Путь к ресурсу игры.
 // Десктоп: папка assets рядом с исполняемым файлом. Android: путь внутри ресурсов APK.
 // Это временная замена виртуальной файловой системы (VFS) из docs/architecture/01-core.md.

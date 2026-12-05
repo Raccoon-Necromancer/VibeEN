@@ -249,6 +249,18 @@ std::string userDataPath(const std::string& organization, const std::string& app
     return result;
 }
 
+std::string logDirectory(const std::string& organization, const std::string& application) {
+#if defined(SDL_PLATFORM_ANDROID)
+    if ((SDL_GetAndroidExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE) != 0) {
+        if (const char* external = SDL_GetAndroidExternalStoragePath(); external != nullptr && *external != '\0') {
+            return std::string(external) + "/logs/";
+        }
+    }
+#endif
+    const std::string base = userDataPath(organization, application);
+    return base.empty() ? std::string() : base + "logs/";
+}
+
 std::string assetPath(std::string_view relative) {
 #if defined(SDL_PLATFORM_ANDROID)
     return std::string(relative);

@@ -30,6 +30,9 @@
 //                       начальная партия из system.json)
 //   --test-background PATH  фон тестового боя (по умолчанию — у группы, иначе "battle.background")
 //   --save-dir PATH     папка сохранений и настроек (по умолчанию — папка данных пользователя)
+//   --log-dir PATH      папка файлов лога (по умолчанию — logs/ в папке сохранений; на Android — во внешней
+//                       папке приложения, её видно с компьютера по USB)
+//   --log-level LEVEL   самый низкий уровень лога: debug, info (по умолчанию), warning, error
 //   --no-audio          без звука (не открывать устройство вывода)
 //   --simulate-background  через 1 с «уйти в фон» на 0,5 с, не опрашивая события (как блокирует Android),
 //                       и вернуться — проверка пути Android на десктопе
@@ -123,6 +126,8 @@ struct Options {
     std::vector<player::TestMember> testParty;
     std::string testBackground;
     std::string saveDir;
+    std::string logDir; // пусто — по умолчанию (playerLogDirectory)
+    std::optional<core::LogLevel> logLevel;
     bool audio = true;
     bool profile = false; // сводка профайлера в лог ("##profile")
     bool stdinCommands = false; // команды редактора через ввод процесса (горячая перезагрузка)
@@ -253,6 +258,13 @@ Options parseOptions(int argc, char** argv) {
             options.testBackground = argv[++i];
         } else if (arg == "--save-dir" && hasValue) {
             options.saveDir = argv[++i];
+        } else if (arg == "--log-dir" && hasValue) {
+            options.logDir = argv[++i];
+        } else if (arg == "--log-level" && hasValue) {
+            options.logLevel = core::parseLogLevel(argv[++i]);
+            if (!options.logLevel) {
+                RCCFRG_LOG_WARN("player", "--log-level: нужно debug, info, warning или error, а не «%s»", argv[i]);
+            }
         } else if (arg == "--no-audio") {
             options.audio = false;
         } else if (arg == "--profile") {
@@ -394,9 +406,9 @@ struct LifecycleWatch {
     player::PlayerFlow* flow = nullptr;
 };
 
-// Наблюдатель событий SDL: при уходе в фон — пауза звука и автосохранение, при возврате —
-// продолжение звука. Вызывается в момент постановки события в очередь (на Android — из потока
-// Java, пока главный поток вот-вот заблокируется).
+// Наблюдатель событий SDL: при уходе в фон — пауза звука, автосохранение и сброс лога на диск (в фоне
+// Android может убить процесс без выхода из main), при возврате — продолжение звука. Вызывается в момент
+// постановки события в очередь (на Android — из потока Java, пока главный поток вот-вот заблокируется).
 bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
     auto* watch = static_cast<LifecycleWatch*>(userdata);
     if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
@@ -404,6 +416,9 @@ bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
         if (watch->flow != nullptr) {
             watch->flow->writeBackgroundSave();
         }
+        core::flushLog();
+    } else if (event->type == SDL_EVENT_TERMINATING || event->type == SDL_EVENT_LOW_MEMORY) {
+        core::flushLog();
     } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
         watch->audio->resume();
     }
@@ -483,16 +498,48 @@ GameLocation locateGame(const Options& options) {
     return {core::assetPath("game.rccfrg"), false, {}};
 }
 
+// Лог в файл (шаг M12a): --log-dir; иначе logs/ в папке сохранений (--save-dir) или в папке данных игры —
+// там же, где её сохранения; на Android — во внешней папке приложения. Не открылся — игра идёт без файла.
+void openPlayerLog(const Options& options, const std::string& projectId, int argc, char** argv) {
+    std::string directory = options.logDir;
+    if (directory.empty() && !options.saveDir.empty()) {
+        directory = options.saveDir + "/logs";
+    }
+    if (directory.empty()) {
+        directory = core::logDirectory("RaccoonRPGForge", projectId.empty() ? "game" : projectId);
+    }
+    if (directory.empty()) {
+        return;
+    }
+    std::string command = "Запуск:";
+    for (int i = 0; i < argc; ++i) {
+        command += ' ';
+        command += argv[i];
+    }
+    core::LogFileOptions logOptions;
+    logOptions.header.push_back(std::move(command));
+    std::string error;
+    if (core::openLogFile(directory, "player", logOptions, error)) {
+        RCCFRG_LOG_INFO("player", "Лог: %s", core::logFilePath().c_str());
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const auto launchTime = core::monotonicTime();
+    // Папка лога известна после загрузки игры (ID проекта), строки до неё ждут в памяти (M12a).
+    core::bufferLogUntilFileOpens();
     const Options options = parseOptions(argc, argv);
+    if (options.logLevel) {
+        core::setLogLevel(*options.logLevel);
+    }
     core::setTimingLog(options.profile); // время запуска, загрузки карт и сохранений — "##time" (замеры M7b)
 
     // Игра загружается до окна: название окна, ID программы и значок — из проекта.
     const GameLocation location = locateGame(options);
     if (!location.error.empty()) {
+        openPlayerLog(options, {}, argc, argv);
         core::showFatalError("Raccoon RPG Forge", "Не удалось открыть архив игры.\n\n" + location.error);
         return 1;
     }
@@ -501,6 +548,7 @@ int main(int argc, char** argv) {
         const core::ScopedTiming timing("game-data");
         return gameplay::loadGameData(gameFile);
     }();
+    openPlayerLog(options, game ? game.value->project.id : std::string(), argc, argv);
     if (!game) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
         return 1;
@@ -1196,6 +1244,9 @@ int main(int argc, char** argv) {
                 state += " · команд: " + std::to_string(scripts.commandIds().size());
             }
             const std::string profileText = profileLines(profiler.lastSummary());
+            if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
+                state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
+            }
             mapContext.debugText = std::string(debug) + "\n" + (profileText.empty() ? "" : profileText + "\n") + state;
 
             char title[512];
@@ -1215,5 +1266,6 @@ int main(int argc, char** argv) {
 
     SDL_RemoveEventWatch(onAppLifecycle, &lifecycle);
     RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
+    // Файл лога закрывается при выходе из программы — после деструкторов: рендер пишет снимок кадра в своём.
     return 0;
 }

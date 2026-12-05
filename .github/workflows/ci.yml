@@ -163,6 +163,24 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-player --validation --simulate-background --show-debug --save-dir saves \
             --seconds 4 --screenshot screenshot-${{ matrix.preset }}.png 2>&1 | tee player.log
           grep -q "Снимок кадра сохранён" player.log
+          # Лог в файл (M12a): logs/ в папке сохранений — шапка запуска, строки консоли и строка выхода.
+          logs=(saves/logs/player_*.log)
+          if [ ${#logs[@]} -ne 1 ] || [ ! -f "${logs[0]}" ]; then
+            echo "::error::Нет файла лога плеера в saves/logs"
+            ls -la saves/logs || true
+            exit 1
+          fi
+          if ! head -1 "${logs[0]}" | grep -q " I \[core\] main: Raccoon RPG Forge .*, player; "; then
+            echo "::error::Файл лога начинается не с шапки запуска"
+            head -3 "${logs[0]}"
+            exit 1
+          fi
+          if ! grep -q "I \[player\] main: Завершение, отрисовано кадров" "${logs[0]}" || \
+             ! grep -q "I \[render\] main: Снимок кадра сохранён" "${logs[0]}"; then
+            echo "::error::В файле лога нет строк консоли или строки выхода"
+            tail -5 "${logs[0]}"
+            exit 1
+          fi
           # Плагины демо загрузились без ошибок (M6c: манифест версии 2, уровень API 2).
           for line in "Плагин chatter («Болтовня» 2.0.0, API 2) загружен" \
                       "Плагин battle-reward («Награда за бой» 1.0.0, API 2) загружен"; do
