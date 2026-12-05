@@ -396,7 +396,7 @@ bool EditorApp::drawTextField(const char* label, JsonDocument& object, std::stri
 
 void EditorApp::drawMessagePreview(const gameplay::MessageRequest& request) {
     if (!m_preview) {
-        m_preview = std::make_unique<MessagePreview>(m_renderer, m_project->game());
+        m_preview = std::make_unique<MessagePreview>(m_renderer, *m_registry, m_project->game());
     }
     ImGui::SeparatorText(tr("form.preview"));
     if (!m_preview->ready()) {

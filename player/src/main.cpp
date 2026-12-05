@@ -52,6 +52,7 @@
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/gameplay/formula.hpp>
@@ -61,6 +62,7 @@
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/resources.hpp>
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/scene/components.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
@@ -427,21 +429,16 @@ bool SDLCALL onAppLifecycle(void* userdata, SDL_Event* event) {
     return true;
 }
 
-// Изображение интерфейса (иконки, портреты) с линейной фильтрацией: оно рисуется с дробным
-// масштабом в физических пикселях. Ошибка — в лог, результат пустой.
-render::Texture loadUiTexture(render::Renderer& renderer, const data::ProjectPaths& paths, const std::string& file) {
-    const std::string path = paths.resolve(file);
-    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path);
-    if (!bytes) {
-        RCCFRG_LOG_WARN("player", "Не удалось прочитать %s", path.c_str());
-        return {};
+// Изображение интерфейса (иконки, портреты) из реестра ресурсов с линейной фильтрацией: оно рисуется с дробным
+// масштабом в физических пикселях. Ошибка — в лог, хэндл с ошибкой.
+core::Handle<render::Texture> loadUiTexture(core::Resources& registry, const data::ProjectPaths& paths,
+                                            const std::string& file) {
+    core::Handle<render::Texture> image =
+        registry.loadNow<render::Texture>(paths.resolve(file), render::textureVariant(render::TextureFilter::Linear));
+    if (!image.ready()) {
+        RCCFRG_LOG_WARN("player", "%s", image.error().c_str());
     }
-    const std::optional<render::Image> image = render::decodePng(*bytes);
-    if (!image) {
-        RCCFRG_LOG_WARN("player", "%s: не удалось декодировать PNG", path.c_str());
-        return {};
-    }
-    return renderer.createTexture(*image, render::TextureFilter::Linear);
+    return image;
 }
 
 #if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
@@ -707,7 +704,16 @@ int main(int argc, char** argv) {
     const bool pixelArt = filterMode == data::FilterMode::PixelArt;
     renderer->setWorldScaling(pixelArt ? render::WorldScaling::PixelArt : render::WorldScaling::Smooth);
     const render::TextureFilter filter = pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear;
-    gameplay::ResourceCache resources(*renderer, game.value->paths, filter);
+    // Реестр ресурсов (шаг M12c): текстуры, звуки, исходники плагинов, листы, атласы и документы карт. Объявлен после
+    // рендерера и данных игры и раньше всего, что держит его хэндлы: удаляется после них и до рендерера.
+    core::Resources registry;
+    render::registerResourceTypes(registry, *renderer);
+    audio::registerSoundResource(registry);
+    script::registerScriptResource(registry);
+    // Горячая перезагрузка (решение 6): игра из папки на компьютере — изменённые картинки и звуки подхватываются
+    // примерно через секунду (на телефоне реестр её не включает).
+    registry.setHotReload(!location.archive);
+    gameplay::ResourceCache resources(registry, *renderer, *game.value, filter);
 
     const data::ProjectDef& project = game.value->project;
 
@@ -734,11 +740,12 @@ int main(int argc, char** argv) {
 
     // Звук. Без устройства вывода (или с --no-audio) игра идёт молча.
     std::unique_ptr<audio::AudioSystem> audio = audio::AudioSystem::create({.device = options.audio});
+    audio->setResources(&registry);
 
     // Скин окон и окно сообщений. Без шрифта окна нет: сообщения пропускаются, в выборе — первый вариант.
     std::optional<ui::WindowSkin> windowSkin;
     if (!project.windowSkin.empty()) {
-        auto skin = ui::loadWindowSkin(*renderer, game.value->paths, project.windowSkin);
+        auto skin = ui::loadWindowSkin(registry, game.value->paths, project.windowSkin);
         if (skin) {
             windowSkin = std::move(*skin.value);
         } else {
@@ -753,6 +760,7 @@ int main(int argc, char** argv) {
 
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState, {}, &gameData.database);
+    scripts.setResources(&registry);
     scripts.loadPlugins(gameData.paths, project.plugins);
 
     // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
@@ -793,18 +801,18 @@ int main(int argc, char** argv) {
     // Иконки предметов и портреты персонажей.
     std::optional<ui::IconSheet> icons;
     if (!system.icons.image.empty()) {
-        const render::Texture texture = loadUiTexture(*renderer, gameData.paths, system.icons.image);
-        if (texture.valid()) {
-            icons = ui::IconSheet{texture, system.icons.size};
+        if (core::Handle<render::Texture> image = loadUiTexture(registry, gameData.paths, system.icons.image);
+            image.ready()) {
+            icons = ui::IconSheet{std::move(image), system.icons.size};
         }
     }
-    std::map<std::string, render::Texture, std::less<>> portraits;
+    std::map<std::string, core::Handle<render::Texture>, std::less<>> portraits;
     const auto portrait = [&](const std::string& file) -> const render::Texture* {
         auto it = portraits.find(file);
         if (it == portraits.end()) {
-            it = portraits.emplace(file, loadUiTexture(*renderer, gameData.paths, file)).first;
+            it = portraits.emplace(file, loadUiTexture(registry, gameData.paths, file)).first;
         }
-        return it->second.valid() ? &it->second : nullptr;
+        return it->second.get();
     };
 
     ui::UiContext uiContext{.input = input,
@@ -950,22 +958,18 @@ int main(int argc, char** argv) {
         *game.value = std::move(*fresh.value); // тот же объект: ссылки на данные игры остаются верными
         formulas.reset(std::move(freshFormulas));
 
-        // Картинки и звуки, изменённые на диске, перечитываются.
+        // Картинки, звуки и исходники плагинов, изменённые на диске, перечитываются (реестр ресурсов): текстуры — на
+        // месте прежних; листы, атласы и документы карт собираются заново.
         const int images = resources.refresh();
-        for (auto& [file, texture] : portraits) {
-            renderer->destroyTexture(texture);
-        }
         portraits.clear();
         if (icons && !system.icons.image.empty()) {
-            const render::Texture texture = loadUiTexture(*renderer, gameData.paths, system.icons.image);
-            if (texture.valid()) {
-                renderer->destroyTexture(icons->texture);
-                *icons = ui::IconSheet{texture, system.icons.size};
+            if (core::Handle<render::Texture> image = loadUiTexture(registry, gameData.paths, system.icons.image);
+                image.ready()) {
+                *icons = ui::IconSheet{std::move(image), system.icons.size};
             }
         }
         if (windowSkin && !project.windowSkin.empty()) {
-            if (auto skin = ui::loadWindowSkin(*renderer, gameData.paths, project.windowSkin)) {
-                renderer->destroyTexture(windowSkin->texture);
+            if (auto skin = ui::loadWindowSkin(registry, gameData.paths, project.windowSkin)) {
                 *windowSkin = std::move(*skin.value);
             } else {
                 RCCFRG_LOG_WARN("player", "Перезагрузка: скин окна: %s — остаётся прежний", skin.error.c_str());
@@ -995,7 +999,7 @@ int main(int argc, char** argv) {
         const auto* entered = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
         const scene::GridPosition* hero =
             entered != nullptr ? entered->world().registry().try_get<scene::GridPosition>(entered->player()) : nullptr;
-        RCCFRG_LOG_INFO("player", "Перезагрузка: %s, карта %s заново, герой (%d, %d); изображений перечитано %d%s",
+        RCCFRG_LOG_INFO("player", "Перезагрузка: %s, карта %s заново, герой (%d, %d); файлов ресурсов перечитано %d%s",
                         files.empty() ? "данные проекта" : countFiles(files.size()).c_str(),
                         entered != nullptr ? entered->world().map().id.c_str() : "?", hero != nullptr ? hero->x : -1,
                         hero != nullptr ? hero->y : -1, images,
@@ -1057,6 +1061,12 @@ int main(int argc, char** argv) {
             // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
             RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Колбэки чтения");
             (void)core::pumpCompletions();
+        }
+        {
+            // Между кадрами: изменённые на диске файлы — перечитать, неиспользуемые ресурсы сверх бюджета — выгрузить
+            // (шаг M12c). Прежние объекты уже никто не рисует.
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Ресурсы");
+            registry.update();
         }
 
         if (commands) {

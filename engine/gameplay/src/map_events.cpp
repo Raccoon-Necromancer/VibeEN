@@ -176,7 +176,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     const CharacterSheet* sheet = nullptr;
     if (!current->graphic.sheet.empty()) {
         const auto found = m_sheets.find(current->graphic.sheet);
-        sheet = found == m_sheets.end() ? nullptr : found->second;
+        sheet = found == m_sheets.end() ? nullptr : found->second.get();
     }
     m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through,
                                   m_world->tileTable().eventTile(current->graphic.tile));

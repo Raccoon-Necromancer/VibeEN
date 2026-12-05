@@ -33,8 +33,13 @@ struct UiSounds {
 
 // Лист иконок предметов: квадратные клетки size пикселей, номер — слева направо, сверху вниз.
 struct IconSheet {
-    render::Texture texture;
+    core::Handle<render::Texture> image; // в реестре ресурсов (M12c)
     int size = 64;
+
+    [[nodiscard]] render::Texture texture() const noexcept {
+        const render::Texture* loaded = image.get();
+        return loaded != nullptr ? *loaded : render::Texture{};
+    }
 };
 
 // Всё, что нужно окнам интерфейса (меню, магазин). Принадлежит плееру; ссылки живут дольше окон.

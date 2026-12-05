@@ -269,7 +269,7 @@ void MessageWindow::computeLayout(const render::Viewport& viewport) {
 
 void MessageWindow::drawFrame(render::Renderer& renderer, const render::RectF& rect, float opacity) {
     if (m_skin != nullptr) {
-        drawNineSlice(renderer, m_skin->texture, m_skin->def.frame, rect,
+        drawNineSlice(renderer, m_skin->texture(), m_skin->def.frame, rect,
                       m_layout.scale / static_cast<float>(m_skin->def.scale), withOpacity({}, opacity));
         return;
     }
@@ -348,7 +348,7 @@ void MessageWindow::drawChoices(render::Renderer& renderer, float opacity) {
             // Курсор мягко «дышит», чтобы было видно, какой пункт выбран.
             const float pulse = 0.8f + 0.2f * static_cast<float>(std::sin(static_cast<double>(m_ticks) * 0.12));
             if (m_skin != nullptr) {
-                drawNineSlice(renderer, m_skin->texture, m_skin->def.cursor, item,
+                drawNineSlice(renderer, m_skin->texture(), m_skin->def.cursor, item,
                               l.scale / static_cast<float>(m_skin->def.scale), withOpacity({}, opacity * pulse));
             } else {
                 renderer.drawRect(item, {1.0f, 0.9f, 0.5f, 0.25f * opacity * pulse});
@@ -375,7 +375,7 @@ void MessageWindow::drawNextArrow(render::Renderer& renderer, float opacity, dou
         const float h = std::round(static_cast<float>(arrow.height) * k);
         const float x = std::round(l.window.x + (l.window.width - w) / 2.0f);
         const float y = std::round(l.window.y + l.window.height - h - l.padY / 3.0f) + bob;
-        renderer.drawSprite(m_skin->texture,
+        renderer.drawSprite(m_skin->texture(),
                             {static_cast<float>(arrow.x), static_cast<float>(arrow.y), static_cast<float>(arrow.width),
                              static_cast<float>(arrow.height)},
                             {x, y, w, h}, withOpacity({}, opacity));

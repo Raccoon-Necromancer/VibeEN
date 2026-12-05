@@ -7,6 +7,7 @@
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/editor/terms.hpp>
+#include <rccfrg/render/resources.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -234,6 +235,23 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     const float scale =
         SDL_GetWindowDisplayScale(window.handle()) > 0.0f ? SDL_GetWindowDisplayScale(window.handle()) : 1.0f;
     applyStyle(scale);
+
+    // Реестр ресурсов (шаг M12c): картинки проекта, изображения мастер-файлов, листы персонажей. Изменённые на диске
+    // файлы опрашиваются раз в секунду: текстуры встают на место прежних (окна видят новые сразу), а изменённый
+    // мастер-файл карты — карта и мини-карта собираются заново.
+    m_registry = std::make_unique<core::Resources>();
+    render::registerResourceTypes(*m_registry, m_renderer);
+    m_registry->setHotReload(true);
+    m_reloadListener = m_registry->addReloadListener([this](const core::ResourceReload& reload) {
+        if (reload.type != "image") {
+            return;
+        }
+        if (std::any_of(m_map.masters.begin(), m_map.masters.end(),
+                        [&](const core::ResourceRef& master) { return master.path() == reload.path; })) {
+            m_map.stale = true;
+        }
+        m_miniMap = {};
+    });
     ImGui::GetStyle().FontSizeBase = 16.0f;
     const std::string fontPath = core::realPath(m_resourceDir + "fonts/Inter-Regular.ttf"); // ImGui читает файл сам
     if (core::fileExists(fontPath) && io.Fonts->AddFontFromFileTTF(fontPath.c_str(), 16.0f) != nullptr) {
@@ -356,6 +374,8 @@ EditorApp::~EditorApp() {
         m_renderer.destroyTexture(m_build.icon);
     }
     m_resources.reset();
+    m_registry->removeReloadListener(m_reloadListener);
+    m_registry.reset(); // текстуры удаляет рендерер — до него и до ImGui
     m_imguiRenderer.reset();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -401,6 +421,11 @@ int EditorApp::run() {
             if (m_opening && m_opening->project.ready()) {
                 (void)finishOpen(false);
             }
+        }
+        {
+            // Между кадрами: изменённые на диске файлы — перечитать, неиспользуемые сверх бюджета — выгрузить (M12c).
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Ресурсы");
+            m_registry->update();
         }
         if (m_audio) {
             m_audio->update();
@@ -558,7 +583,7 @@ void EditorApp::prepareFrame() {
         m_miniMap = {};
         const int refreshed = m_resources->refresh();
         if (refreshed > 0) {
-            RCCFRG_LOG_INFO("editor", "Изображений перечитано: %d", refreshed);
+            RCCFRG_LOG_INFO("editor", "Файлов ресурсов перечитано: %d", refreshed);
         }
     }
 }
@@ -1337,8 +1362,9 @@ bool EditorApp::finishOpen(bool wait) {
     RCCFRG_LOG_INFO("editor", "Открытие проекта: файлов %zu, кадров за время открытия %ld", opening.progress->total,
                     opening.frames);
     const bool pixelArt = m_project->game().project.filter == data::FilterMode::PixelArt;
-    m_resources = std::make_unique<gameplay::ResourceCache>(
-        m_renderer, m_project->paths(), pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear);
+    m_resources = std::make_unique<gameplay::ResourceCache>(*m_registry, m_renderer, m_project->paths(),
+                                                            pixelArt ? render::TextureFilter::Nearest
+                                                                     : render::TextureFilter::Linear);
     std::error_code ec;
     const std::string absolute =
         core::utf8Path(std::filesystem::absolute(core::fsPath(opening.path), ec).lexically_normal());
@@ -1474,6 +1500,9 @@ void EditorApp::closeProject() {
     m_clipboardRegions = false;
     m_replaceTile = {};
     m_resources.reset();
+    // Ресурсы закрытого проекта никто не держит — выгрузить все (пути project:// нового проекта те же).
+    const std::size_t unloaded = m_registry->collect();
+    RCCFRG_LOG_DEBUG("editor", "Ресурсов закрытого проекта выгружено: %zu", unloaded);
     m_project.reset();
     m_indexStamp.reset();
     m_dbRecordCache = {};

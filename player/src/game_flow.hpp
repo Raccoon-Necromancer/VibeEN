@@ -101,7 +101,7 @@ private:
     // Сцена карты из подготовленного мира (MapScene::prepare) для новой игры и загрузки: общие события, отложенные
     // меню, достаются новой карте, автосохранение — после следующих переходов. Ошибка — в тексте.
     [[nodiscard]] data::LoadResult<std::unique_ptr<gameplay::MapScene>>
-    createMap(const gameplay::MapScene::Start& start, std::shared_ptr<gameplay::MapWorld> world);
+    createMap(const gameplay::MapScene::Start& start, gameplay::PreparedMap prepared);
     void loadSettings();
 
     Deps m_deps;

@@ -203,12 +203,14 @@ void EditorApp::reloadMap(MapLoad* prepared) {
     std::vector<std::string> warnings;
     if (prepared != nullptr && prepared->atlas.ok()) {
         session.table = *prepared->table;
-        gameplay::TileAtlasImage& built = prepared->atlas.get();
-        session.atlas = OwnedAtlas(m_resources->uploadAtlas(built), &m_retiredTextures);
-        warnings = std::move(built.errors);
+        gameplay::BuiltAtlas& built = prepared->atlas.get();
+        session.atlas = OwnedAtlas(m_resources->uploadAtlas(built.image), &m_retiredTextures);
+        warnings = std::move(built.image.errors);
+        session.masters = std::move(built.masters);
     } else {
         session.table = data::MapTileTable(def, m_project->tilemaps(), data::MapTileTable::Scope::Assigned);
-        session.atlas = OwnedAtlas(m_resources->buildTileAtlas(session.table, warnings), &m_retiredTextures);
+        session.atlas =
+            OwnedAtlas(m_resources->buildTileAtlas(session.table, warnings, &session.masters), &m_retiredTextures);
     }
     // Ячейки за краем мастер-файла и непрочитанные файлы — прозрачны; в консоль — один раз на карту и текст.
     if (!warnings.empty() && reportMapError(m_map.id, m_atlasWarning, session.id, warnings.front())) {
@@ -694,7 +696,7 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
         const anim::FrameRect frame = anim::characterFrame(sheet, event.direction, 0);
         const float groundX = static_cast<float>(event.x) * tile + tile / 2.0f;
         const float groundY = static_cast<float>(event.y) * tile + tile;
-        renderer.drawSprite(event.sheet->texture, toRect(frame),
+        renderer.drawSprite(event.sheet->texture(), toRect(frame),
                             {groundX - static_cast<float>(sheet.anchorX), groundY - static_cast<float>(sheet.anchorY),
                              static_cast<float>(frame.width), static_cast<float>(frame.height)});
     }

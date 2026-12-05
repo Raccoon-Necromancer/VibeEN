@@ -15,6 +15,7 @@ rccfrg_add_module(gameplay
         src/map_world.cpp
         src/party.cpp
         src/project_check.cpp
+        src/resource_cache.cpp
         src/save_game.cpp
         src/tile_atlas.cpp
         src/traits.cpp

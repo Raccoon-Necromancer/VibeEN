@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+namespace rccfrg::core {
+class Resources;
+}
+
 namespace rccfrg::data {
 struct PluginDef;
 }
@@ -52,6 +56,14 @@ struct PluginInfo {
 // от плагина, который их подменил, разрешения других не защищают (rccfrg.d.ts). Исключение
 // пишется в лог со стеком и не роняет игру; у памяти и у каждого вызова есть предел (ScriptLimits):
 // бесконечный цикл прерывается. Вызывать — только из главного потока.
+// Исходник модуля плагина в реестре ресурсов (тип "script", шаг M12c).
+struct ScriptSource {
+    std::string text;
+};
+
+// Зарегистрировать тип "script" в реестре.
+void registerScriptResource(core::Resources& resources);
+
 class ScriptEngine final : public gameplay::PluginHost {
 public:
     // database — для party.* и inventory.* (без неё они ничего не делают, ошибка в логе).
@@ -67,6 +79,9 @@ public:
     // (причина — в логе и в plugins()), остальные загружаются. Неверные значения параметров — по умолчанию,
     // с предупреждением.
     void loadPlugins(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& list);
+    // Исходники плагинов — из реестра ресурсов (тип "script", registerScriptResource); nullptr — с диска. Реестр
+    // должен жить, пока он задан.
+    void setResources(core::Resources* resources);
     // Горячая перезагрузка (решение 4 плана M6e): новый контекст JS и заново — плагины списка (с диска);
     // хранилище плагинов (rccfrg.storage) остаётся как было. Обработчики и команды старого контекста
     // пропадают — звать вне событий и вызовов плагинов.

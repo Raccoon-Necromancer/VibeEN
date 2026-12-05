@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/resources.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/window_skin.hpp>
@@ -9,15 +10,21 @@
 
 namespace rccfrg::ui {
 
-// Скин окна: метаданные и текстура (docs/architecture/11-ui.md, 11.1).
+// Скин окна: метаданные и текстура (docs/architecture/11-ui.md, 11.1). Текстура — хэндл реестра ресурсов (M12c):
+// перезагрузка картинки подменяет её на месте.
 struct WindowSkin {
     data::WindowSkinDef def;
-    render::Texture texture;
+    core::Handle<render::Texture> image;
+
+    [[nodiscard]] render::Texture texture() const noexcept {
+        const render::Texture* loaded = image.get();
+        return loaded != nullptr ? *loaded : render::Texture{};
+    }
 };
 
-// Загрузить скин по пути к метаданным от корня проекта. Текстура фильтруется линейно:
-// скин рисуется в физических пикселях с дробным масштабом.
-[[nodiscard]] data::LoadResult<WindowSkin> loadWindowSkin(render::Renderer& renderer, const data::ProjectPaths& paths,
+// Загрузить скин по пути к метаданным от корня проекта; картинка — из реестра (тип "texture", render/resources.hpp)
+// сейчас. Текстура фильтруется линейно: скин рисуется в физических пикселях с дробным масштабом.
+[[nodiscard]] data::LoadResult<WindowSkin> loadWindowSkin(core::Resources& resources, const data::ProjectPaths& paths,
                                                           const std::string& metaPath);
 
 [[nodiscard]] render::Color toColor(data::Rgba8 color) noexcept;

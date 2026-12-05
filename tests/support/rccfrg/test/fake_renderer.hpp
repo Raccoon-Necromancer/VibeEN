@@ -28,6 +28,7 @@ public:
     std::vector<Sprite> sprites;
     int textureUpdates = 0;
     int destroyedTextures = 0;
+    int replacedTextures = 0;
     render::Viewport vp;
 
     render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
@@ -37,6 +38,13 @@ public:
                        const render::Image& /*region*/) override {
         ++textureUpdates;
         return true;
+    }
+    bool replaceTexture(render::Texture& texture, const render::Image& image,
+                        render::TextureFilter /*filter*/) override {
+        ++replacedTextures;
+        texture.width = image.width;
+        texture.height = image.height;
+        return texture.valid();
     }
     render::Texture whiteTexture() const override { return {1000, 1, 1}; }
     void destroyTexture(render::Texture& texture) override {

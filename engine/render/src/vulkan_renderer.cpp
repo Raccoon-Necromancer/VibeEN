@@ -228,6 +228,7 @@ public:
 
     Texture createTexture(const Image& image, TextureFilter filter) override;
     bool updateTexture(const Texture& texture, int x, int y, const Image& region) override;
+    bool replaceTexture(Texture& texture, const Image& image, TextureFilter filter) override;
     Texture whiteTexture() const override { return m_white; }
     void destroyTexture(Texture& texture) override;
 
@@ -285,6 +286,10 @@ private:
     void destroyRetired(std::vector<Buffer>& buffers);
     void destroyBuffer(Buffer& buffer);
     bool immediateSubmit(const std::function<void(VkCommandBuffer)>& record);
+    // Изображение в памяти GPU: картинка, вид и память (texture.image, view, allocation, width, height, bytes); набор
+    // дескрипторов не трогается. false — ошибка (в лог), ничего не создано.
+    bool createImage(const Image& image, TextureResource& texture);
+    void writeDescriptor(VkDescriptorSet descriptor, VkImageView view, TextureFilter filter);
     void beginSwapchainPass();
     void pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight, const RectF& source,
                   const RectF& target, Color tint);
@@ -1538,11 +1543,11 @@ bool VulkanRenderer::immediateSubmit(const std::function<void(VkCommandBuffer)>&
     return ok;
 }
 
-Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) {
+bool VulkanRenderer::createImage(const Image& image, TextureResource& texture) {
     const std::size_t bytes = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4u;
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() != bytes) {
         RCCFRG_LOG_ERROR("render", "Некорректное изображение %dx%d", image.width, image.height);
-        return {};
+        return false;
     }
     // Больше предела GPU (на телефонах бывает 4096 или 8192) — недопустимый вызов Vulkan: драйвер мог бы
     // вернуть ошибку, мусор или упасть. Понятная ошибка — лучше.
@@ -1550,33 +1555,19 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     if (static_cast<std::uint32_t>(image.width) > maxSide || static_cast<std::uint32_t>(image.height) > maxSide) {
         RCCFRG_LOG_ERROR("render", "Изображение %dx%d больше, чем позволяет GPU (%u по стороне)", image.width,
                          image.height, maxSide);
-        return {};
+        return false;
     }
-    // Свободное место после destroyTexture: его набор дескрипторов используется снова.
-    const auto freeSlot = std::find_if(m_textures.begin(), m_textures.end(),
-                                       [](const TextureResource& t) { return t.image == VK_NULL_HANDLE; });
-    if (freeSlot == m_textures.end() && m_textures.size() >= kMaxTextures) {
-        RCCFRG_LOG_ERROR("render", "Превышен лимит текстур (%u)", kMaxTextures);
-        return {};
-    }
-    const std::size_t slot =
-        freeSlot == m_textures.end() ? m_textures.size() : static_cast<std::size_t>(freeSlot - m_textures.begin());
 
     Buffer staging;
     if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
                       staging)) {
-        return {};
+        return false;
     }
     std::memcpy(staging.mapped, image.pixels.data(), bytes);
     vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
 
-    TextureResource texture;
     texture.width = image.width;
     texture.height = image.height;
-    if (slot < m_textures.size()) {
-        texture.descriptor = m_textures[slot].descriptor;
-    }
-
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
@@ -1594,7 +1585,7 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     if (!check(vmaCreateImage(m_allocator, &info, &allocation, &texture.image, &texture.allocation, &details),
                "vmaCreateImage")) {
         destroyBuffer(staging);
-        return {};
+        return false;
     }
     texture.bytes = details.size;
 
@@ -1634,34 +1625,61 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     view.format = VK_FORMAT_R8G8B8A8_UNORM;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
-    VkDescriptorSetAllocateInfo setAlloc{};
-    setAlloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    setAlloc.descriptorPool = m_descriptorPool;
-    setAlloc.descriptorSetCount = 1;
-    setAlloc.pSetLayouts = &m_setLayout;
-
-    if (!uploaded || !check(vkCreateImageView(m_device, &view, nullptr, &texture.view), "vkCreateImageView") ||
-        (texture.descriptor == VK_NULL_HANDLE &&
-         !check(vkAllocateDescriptorSets(m_device, &setAlloc, &texture.descriptor), "vkAllocateDescriptorSets"))) {
-        if (texture.view != VK_NULL_HANDLE) {
-            vkDestroyImageView(m_device, texture.view, nullptr);
-        }
+    if (!uploaded || !check(vkCreateImageView(m_device, &view, nullptr, &texture.view), "vkCreateImageView")) {
         vmaDestroyImage(m_allocator, texture.image, texture.allocation);
-        return {};
+        texture.image = VK_NULL_HANDLE;
+        texture.allocation = nullptr;
+        texture.view = VK_NULL_HANDLE;
+        return false;
     }
+    return true;
+}
 
+void VulkanRenderer::writeDescriptor(VkDescriptorSet descriptor, VkImageView view, TextureFilter filter) {
     VkDescriptorImageInfo imageInfo{};
     imageInfo.sampler = m_samplers[filter == TextureFilter::Nearest ? 0 : 1];
-    imageInfo.imageView = texture.view;
+    imageInfo.imageView = view;
     imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    write.dstSet = texture.descriptor;
+    write.dstSet = descriptor;
     write.dstBinding = 0;
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &imageInfo;
     vkUpdateDescriptorSets(m_device, 1, &write, 0, nullptr);
+}
+
+Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) {
+    // Свободное место после destroyTexture: его набор дескрипторов используется снова.
+    const auto freeSlot = std::find_if(m_textures.begin(), m_textures.end(),
+                                       [](const TextureResource& t) { return t.image == VK_NULL_HANDLE; });
+    if (freeSlot == m_textures.end() && m_textures.size() >= kMaxTextures) {
+        RCCFRG_LOG_ERROR("render", "Превышен лимит текстур (%u)", kMaxTextures);
+        return {};
+    }
+    const std::size_t slot =
+        freeSlot == m_textures.end() ? m_textures.size() : static_cast<std::size_t>(freeSlot - m_textures.begin());
+
+    TextureResource texture;
+    if (!createImage(image, texture)) {
+        return {};
+    }
+    if (slot < m_textures.size()) {
+        texture.descriptor = m_textures[slot].descriptor;
+    }
+    VkDescriptorSetAllocateInfo setAlloc{};
+    setAlloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    setAlloc.descriptorPool = m_descriptorPool;
+    setAlloc.descriptorSetCount = 1;
+    setAlloc.pSetLayouts = &m_setLayout;
+    if (texture.descriptor == VK_NULL_HANDLE &&
+        !check(vkAllocateDescriptorSets(m_device, &setAlloc, &texture.descriptor), "vkAllocateDescriptorSets")) {
+        vkDestroyImageView(m_device, texture.view, nullptr);
+        vmaDestroyImage(m_allocator, texture.image, texture.allocation);
+        return {};
+    }
+    writeDescriptor(texture.descriptor, texture.view, filter);
 
     if (slot < m_textures.size()) {
         m_textures[slot] = texture;
@@ -1670,6 +1688,30 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     }
     m_textureBytes += texture.bytes;
     return {static_cast<std::uint32_t>(slot + 1), image.width, image.height};
+}
+
+bool VulkanRenderer::replaceTexture(Texture& texture, const Image& image, TextureFilter filter) {
+    if (!texture.valid() || texture.id > m_textures.size() || texture.id == m_white.id ||
+        m_textures[texture.id - 1].image == VK_NULL_HANDLE) {
+        return false;
+    }
+    TextureResource fresh;
+    if (!createImage(image, fresh)) {
+        return false;
+    }
+    // Набор дескрипторов прежний (его держат меши): новое изображение — в него, когда кадры в полёте его не читают.
+    vkDeviceWaitIdle(m_device);
+    TextureResource& resource = m_textures[texture.id - 1];
+    fresh.descriptor = resource.descriptor;
+    writeDescriptor(fresh.descriptor, fresh.view, filter);
+    vkDestroyImageView(m_device, resource.view, nullptr);
+    vmaDestroyImage(m_allocator, resource.image, resource.allocation);
+    m_textureBytes -= std::min<std::uint64_t>(m_textureBytes, resource.bytes);
+    m_textureBytes += fresh.bytes;
+    resource = fresh;
+    texture.width = image.width;
+    texture.height = image.height;
+    return true;
 }
 
 void VulkanRenderer::replaceFrameSync(FrameResources& frame) {

@@ -35,59 +35,96 @@ RectF toRect(const anim::FrameRect& rect) {
 data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context, const Start& start) {
     using Result = data::LoadResult<std::unique_ptr<MapScene>>;
     const core::ScopedTiming timing("map-load");
-    auto map = loadMap(context.game, start.mapId);
-    if (!map) {
-        return Result::failure(map.error);
+    const data::MapIndexEntry* entry = context.game.maps.find(start.mapId);
+    if (entry == nullptr) {
+        return Result::failure(noMap(start.mapId));
     }
-    if (!map.value->contains(start.x, start.y)) {
+    PreparedMap prepared;
+    prepared.document = context.resources.mapNow(*entry);
+    if (std::string error = context.resources.mapDocumentError(prepared.document, *entry); !error.empty()) {
+        return Result::failure(std::move(error));
+    }
+    const data::MapDef& map = *prepared.document->def;
+    if (!map.contains(start.x, start.y)) {
         return Result::failure(startOutside(start));
     }
-    return create(context, start, std::make_shared<MapWorld>(std::move(*map.value), context.game.tilemaps));
+    prepared.world = std::make_shared<MapWorld>(data::MapDef(map), context.game.tilemaps);
+    return create(context, start, std::move(prepared));
 }
 
-core::Future<std::shared_ptr<MapWorld>> MapScene::prepare(MapContext& context, const std::string& mapId) {
+namespace {
+
+// Лист персонажа или атлас готов — готово; ошибка — его текст.
+template <typename T> core::Future<core::Done> settled(core::Future<core::Handle<T>> loaded) {
+    return loaded.then([](core::Future<core::Handle<T>>& done) {
+        if (done.failed()) {
+            throw std::runtime_error(done.error());
+        }
+    });
+}
+
+// Листы всех страниц событий карты и героя.
+std::vector<std::string> sheetsOf(const MapWorld& world, const GameData& game) {
+    std::vector<std::string> names;
+    for (const data::MapEventDef& event : world.map().events) {
+        for (const data::EventPage& page : event.pages) {
+            if (!page.graphic.sheet.empty()) {
+                names.push_back(page.graphic.sheet);
+            }
+        }
+    }
+    names.push_back(game.project.playerSheet);
+    return names;
+}
+
+} // namespace
+
+core::Future<PreparedMap> MapScene::prepare(MapContext& context, const std::string& mapId) {
     using core::Future;
-    using World = std::shared_ptr<MapWorld>;
     const GameData* game = &context.game;
     const data::MapIndexEntry* entry = game->maps.find(mapId);
     if (entry == nullptr) {
-        return Future<World>::failure(noMap(mapId));
+        return Future<PreparedMap>::failure(noMap(mapId));
     }
     ResourceCache* resources = &context.resources;
-    // Разбор и мир карты — в фоне: данные игры только читаются (горячая перезагрузка ждёт конца перехода).
-    return core::readFileAsync(game->paths.map(entry->file))
-        .then([game, entry = *entry](Future<core::Bytes>& done) {
-            if (done.failed()) {
-                return Future<World>::failure(done.error());
+    PreparedMap prepared;
+    prepared.document = resources->map(*entry);
+    return resources->registry()
+        .whenLoaded(prepared.document)
+        .then([game, resources, entry = *entry, prepared](Future<core::Handle<MapDocument>>& loaded) mutable {
+            const std::string error =
+                loaded.failed() ? loaded.error() : resources->mapDocumentError(prepared.document, entry);
+            if (!error.empty()) {
+                return Future<PreparedMap>::failure(error);
             }
-            return core::runInBackground([game, entry, bytes = done.take()] {
-                auto map = parseMapFile(*game, entry, bytes);
-                if (!map) {
-                    throw std::runtime_error(map.error);
-                }
-                return std::make_shared<MapWorld>(std::move(*map.value), game->tilemaps);
-            });
-        })
-        .then([game, resources](Future<World>& done) {
-            if (done.failed()) {
-                return Future<World>::failure(done.error());
-            }
-            World world = done.take();
-            // Листы всех страниц событий и героя, атлас тайлов — по таблице тайлов мира (её держит и сборка атласа).
-            std::vector<std::string> sheets;
-            for (const data::MapEventDef& event : world->map().events) {
-                for (const data::EventPage& page : event.pages) {
-                    sheets.push_back(page.graphic.sheet);
-                }
-            }
-            sheets.push_back(game->project.playerSheet);
-            std::vector<Future<core::Done>> parts;
-            parts.push_back(resources->preloadSheets(sheets));
-            parts.push_back(resources->preloadTileAtlas(
-                world->map().id, std::shared_ptr<const data::MapTileTable>(world, &world->tileTable())));
-            return core::whenAll(std::move(parts)).then([world](Future<std::vector<core::Done>>& ready) {
-                return ready.failed() ? Future<World>::failure(ready.error()) : Future<World>::resolved(world);
-            });
+            // Мир карты — в фоне: документ — общим указателем, данные игры только читаются (горячая перезагрузка ждёт
+            // конца перехода).
+            return core::runInBackground([game, def = prepared.document->def] {
+                       return std::make_shared<MapWorld>(data::MapDef(*def), game->tilemaps);
+                   })
+                .then([game, resources, prepared](Future<std::shared_ptr<MapWorld>>& done) mutable {
+                    if (done.failed()) {
+                        return Future<PreparedMap>::failure(done.error());
+                    }
+                    prepared.world = done.take();
+                    // Листы и атлас — в реестре (атлас — по таблице тайлов мира: её держит и сборка атласа).
+                    std::vector<Future<core::Done>> parts;
+                    for (const std::string& name : sheetsOf(*prepared.world, *game)) {
+                        if (!prepared.sheets.contains(name)) {
+                            core::Handle<CharacterSheet> sheet = resources->sheet(name);
+                            parts.push_back(settled(resources->registry().whenLoaded(sheet)));
+                            prepared.sheets.emplace(name, std::move(sheet));
+                        }
+                    }
+                    const std::shared_ptr<MapWorld>& world = prepared.world;
+                    prepared.atlas = resources->tileAtlas(
+                        world->map().id, std::shared_ptr<const data::MapTileTable>(world, &world->tileTable()));
+                    parts.push_back(settled(resources->registry().whenLoaded(prepared.atlas)));
+                    return core::whenAll(std::move(parts)).then([prepared](Future<std::vector<core::Done>>& ready) {
+                        return ready.failed() ? Future<PreparedMap>::failure(ready.error())
+                                              : Future<PreparedMap>::resolved(prepared);
+                    });
+                });
         });
 }
 
@@ -95,7 +132,7 @@ core::Future<std::unique_ptr<scene::Scene>> MapScene::load(MapContext& context, 
     using core::Future;
     using Scene = std::unique_ptr<scene::Scene>;
     const auto began = core::Profiler::Clock::now();
-    return prepare(context, start.mapId).then([&context, start, began](Future<std::shared_ptr<MapWorld>>& done) {
+    return prepare(context, start.mapId).then([&context, start, began](Future<PreparedMap>& done) {
         if (done.failed()) {
             return Future<Scene>::failure(done.error());
         }
@@ -113,47 +150,45 @@ core::Future<std::unique_ptr<scene::Scene>> MapScene::load(MapContext& context, 
 }
 
 data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context, const Start& start,
-                                                             std::shared_ptr<MapWorld> world) {
+                                                             PreparedMap prepared) {
     using Result = data::LoadResult<std::unique_ptr<MapScene>>;
     const core::ScopedTiming timing("map-create");
     const GameData& game = context.game;
     ResourceCache& resources = context.resources;
+    std::shared_ptr<MapWorld> world = std::move(prepared.world);
     if (!world->map().contains(start.x, start.y)) {
         return Result::failure(startOutside(start));
     }
 
-    // Листы персонажей всех страниц грузятся сразу: смена страницы не обращается к диску (после prepare они уже
-    // в кэше).
-    std::map<std::string, const CharacterSheet*, std::less<>> sheets;
-    for (const data::MapEventDef& event : world->map().events) {
-        for (const data::EventPage& page : event.pages) {
-            const std::string& name = page.graphic.sheet;
-            if (name.empty() || sheets.contains(name)) {
-                continue;
-            }
-            auto loaded = resources.characterSheet(name);
-            if (!loaded) {
-                return Result::failure(loaded.error);
-            }
-            sheets.emplace(name, *loaded.value);
+    // Листы персонажей всех страниц и героя — сразу: смена страницы не обращается к диску (после prepare они уже
+    // готовы).
+    std::map<std::string, core::Handle<CharacterSheet>, std::less<>> sheets = std::move(prepared.sheets);
+    for (const std::string& name : sheetsOf(*world, game)) {
+        core::Handle<CharacterSheet>& sheet = sheets[name];
+        if (!sheet.ready()) {
+            sheet = resources.sheetNow(name);
+        }
+        if (!sheet.ready()) {
+            return Result::failure(sheet.error());
         }
     }
 
-    auto atlas = resources.tileAtlas(world->map(), world->tileTable());
-    if (!atlas) {
-        return Result::failure(atlas.error);
+    core::Handle<MapAtlas> atlas = std::move(prepared.atlas);
+    if (!atlas.ready()) {
+        atlas = resources.tileAtlasNow(world->map().id, world->tileTable());
     }
-
-    auto playerSheet = resources.characterSheet(game.project.playerSheet);
-    if (!playerSheet) {
-        return Result::failure(playerSheet.error);
+    if (!atlas.ready()) {
+        return Result::failure(atlas.error());
     }
+    const CharacterSheet* playerSheet = sheets.at(game.project.playerSheet).get();
     if (world->collision().grid().blockedSides({start.x, start.y}) == physics::kAllSides) {
         RCCFRG_LOG_WARN("game", "Стартовая клетка (%d, %d) непроходима", start.x, start.y);
     }
 
     std::string mapName = game.text(world->map().name);
-    auto scene = std::unique_ptr<MapScene>(new MapScene(context, std::move(world), **atlas.value, std::move(mapName)));
+    auto scene =
+        std::unique_ptr<MapScene>(new MapScene(context, std::move(world), std::move(atlas), std::move(mapName)));
+    scene->m_document = std::move(prepared.document);
     scene->m_sheets = std::move(sheets);
     // Якорь кадра — внутри кадра: спрайт выходит за клетку не дальше размера кадра.
     const auto widenMargin = [&scene](const CharacterSheet& sheet) {
@@ -161,7 +196,6 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
                                           static_cast<float>(sheet.def.frameHeight)});
     };
     scene->m_spriteMargin = static_cast<float>(scene->m_world->tileSize());
-    widenMargin(**playerSheet.value);
     for (const auto& [name, sheet] : scene->m_sheets) {
         widenMargin(*sheet);
     }
@@ -177,7 +211,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
 
     // ID 0 — герой: у событий карты ID начинаются с 1.
     scene->m_player = sceneWorld.spawnCharacter(
-        {start.x, start.y, start.direction, *playerSheet.value, data::EventPriority::Same, false, 0});
+        {start.x, start.y, start.direction, playerSheet, data::EventPriority::Same, false, 0});
     sceneWorld.registry().emplace<PlayerTag>(scene->m_player);
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
@@ -224,8 +258,9 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     return Result::success(std::move(scene));
 }
 
-MapScene::MapScene(MapContext& context, std::shared_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName)
-    : m_context(context), m_world(std::move(world)), m_atlas(atlas), m_mapName(std::move(mapName)),
+MapScene::MapScene(MapContext& context, std::shared_ptr<MapWorld> world, core::Handle<MapAtlas> atlas,
+                   std::string mapName)
+    : m_context(context), m_world(std::move(world)), m_atlas(std::move(atlas)), m_mapName(std::move(mapName)),
       m_interpreter(context.state, m_messages, this, &context.game.database) {}
 
 void MapScene::start() {
@@ -449,6 +484,10 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     }
     renderer.setView(view);
 
+    // Атлас пересобран (мастер-файл изменился, горячая перезагрузка): меши слоёв ссылались на прежние страницы.
+    if (m_atlas.version() != m_atlasVersion) {
+        buildTileLayers(renderer);
+    }
     // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
     m_tiles.draw(renderer, view, false, m_world->time());
     drawCharacters(renderer, view, alpha, snapScale);
@@ -459,7 +498,9 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
 }
 
 void MapScene::buildTileLayers(render::Renderer& renderer) {
-    m_tiles.build(renderer, m_atlas, m_world->map(), m_world->tileTable(), static_cast<float>(m_world->tileSize()));
+    m_atlasVersion = m_atlas.version();
+    m_tiles.build(renderer, m_atlas->atlas, m_world->map(), m_world->tileTable(),
+                  static_cast<float>(m_world->tileSize()));
     RCCFRG_LOG_INFO("game", "Тайлы карты: чанков %d, анимированных клеток %zu", m_tiles.meshCount(),
                     m_tiles.animatedCount());
 }
@@ -478,13 +519,14 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
             // Тайл в клетке события (анитайл — с анимацией, как на карте).
             const data::TableTile* tileDef = m_world->tileTable().tile(graphic.tile);
             const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(tileDef->frameAt(m_world->time()));
-            const int page = m_atlas.pageOf(cell);
+            const TileAtlas& atlas = m_atlas->atlas;
+            const int page = atlas.pageOf(cell);
             if (page < 0) {
                 continue;
             }
             const float left = render::snapToPixels(motion.interpolatedX(alpha), scale);
             const float top = render::snapToPixels(motion.interpolatedY(alpha), scale);
-            renderer.drawSprite(m_atlas.pages[static_cast<std::size_t>(page)], m_atlas.cellRect(cell),
+            renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),
                                 {left, top, tile, tile});
             continue;
         }
@@ -497,7 +539,7 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
         const float left = render::snapToPixels(groundX - static_cast<float>(sheet.anchorX), scale);
         const float top = render::snapToPixels(groundY - static_cast<float>(sheet.anchorY), scale);
         const anim::FrameRect frame = anim::characterFrame(sheet, grid.direction, graphic.clip.frame());
-        renderer.drawSprite(graphic.sheet->texture, toRect(frame),
+        renderer.drawSprite(graphic.sheet->texture(), toRect(frame),
                             {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)});
     }
 }

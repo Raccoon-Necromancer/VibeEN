@@ -3,6 +3,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/party.hpp>
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -214,12 +216,23 @@ bool insideOnDisk(const std::string& file, const std::string& folder) {
 
 } // namespace
 
+// Исходник модуля плагина: из реестра (прочитанный не читается снова) или с диска. nullopt — не прочитан.
+static std::optional<std::string> readSource(core::Resources* resources, const std::string& path) {
+    if (resources != nullptr) {
+        const core::Handle<ScriptSource> source = resources->loadNow<ScriptSource>(path);
+        return source.ready() ? std::optional<std::string>(source->text) : std::nullopt;
+    }
+    const auto bytes = core::readFile(path);
+    return bytes ? std::optional<std::string>(std::string(bytes->begin(), bytes->end())) : std::nullopt;
+}
+
 struct ScriptEngine::Impl {
     using ApiFunction = JSValue (*)(Impl& self, JSContext* ctx, int argc, JSValueConst* argv);
 
     gameplay::GameState& state;
     ScriptLimits limits;
     const data::Database* database = nullptr;
+    core::Resources* resources = nullptr; // исходники плагинов (тип "script"); nullptr — с диска
     JSRuntime* runtime = nullptr;
     JSContext* context = nullptr;
 
@@ -1378,14 +1391,13 @@ struct ScriptEngine::Impl {
                                    name);
             return nullptr;
         }
-        const auto bytes = core::readFile(path);
-        if (!bytes) {
+        const std::optional<std::string> source = readSource(self.resources, path);
+        if (!source) {
             JS_ThrowReferenceError(ctx, "не удалось прочитать модуль \"%s\"", name);
             return nullptr;
         }
-        const std::string source(bytes->begin(), bytes->end());
         JSValue compiled =
-            JS_Eval(ctx, source.c_str(), source.size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+            JS_Eval(ctx, source->c_str(), source->size(), name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(compiled)) {
             return nullptr;
         }
@@ -1618,6 +1630,24 @@ bool ScriptEngine::loadModule(const std::string& pluginId, const std::string& mo
     return m_impl->evalModule(slot, name, source);
 }
 
+void ScriptEngine::setResources(core::Resources* resources) {
+    m_impl->resources = resources;
+}
+
+void registerScriptResource(core::Resources& resources) {
+    resources.registerType(core::ResourceLoader<ScriptSource>{
+        .name = "script",
+        .decode = [](core::Bytes&& bytes,
+                     const core::ResourceKey&) { return ScriptSource{std::string(bytes.begin(), bytes.end())}; },
+        .create = {},
+        .destroy = {},
+        .memory = [](const ScriptSource& source) { return source.text.size(); },
+        .replace = {},
+        // Плагины перезапускаются целиком по списку файлов от редактора (restart): исходники перечитывает
+        // Resources::reloadChanged.
+        .watch = false});
+}
+
 void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins) {
     const std::string storage = saveData();
     auto fresh = std::make_unique<Impl>(m_impl->state, m_impl->limits, m_impl->database);
@@ -1689,10 +1719,9 @@ void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vecto
                 info.error = folder + def->main + ": \"main\" — не файл в папке плагина";
             } else if (!insideOnDisk(mainPath, folder)) {
                 info.error = mainPath + ": на диске файл вне папки плагина (символьная ссылка)";
-            } else if (const auto source = core::readFile(mainPath); !source) {
+            } else if (const std::optional<std::string> source = readSource(m_impl->resources, mainPath); !source) {
                 info.error = mainPath + ": не удалось прочитать файл";
-            } else if (!loadModule(entry.id, mainPath, std::string(source->begin(), source->end()), def,
-                                   entry.paramsJson)) {
+            } else if (!loadModule(entry.id, mainPath, *source, def, entry.paramsJson)) {
                 info.error = mainPath + ": ошибка при загрузке (подробности — выше в логе)";
             } else {
                 info.loaded = true;

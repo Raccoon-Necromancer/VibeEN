@@ -1,27 +1,23 @@
 #include <rccfrg/ui/window_skin.hpp>
 
-#include <rccfrg/core/file.hpp>
+#include <rccfrg/render/resources.hpp>
 
 #include <algorithm>
 #include <cmath>
 
 namespace rccfrg::ui {
 
-data::LoadResult<WindowSkin> loadWindowSkin(render::Renderer& renderer, const data::ProjectPaths& paths,
+data::LoadResult<WindowSkin> loadWindowSkin(core::Resources& resources, const data::ProjectPaths& paths,
                                             const std::string& metaPath) {
     using Result = data::LoadResult<WindowSkin>;
     auto def = data::loadFile(paths.resolve(metaPath), data::parseWindowSkin);
     if (!def) {
         return Result::failure(def.error);
     }
-    const std::string imagePath = paths.resolve(def.value->image);
-    const auto bytes = core::readFile(imagePath);
-    if (!bytes) {
-        return Result::failure(imagePath + ": не удалось прочитать файл");
-    }
-    const auto image = render::decodePng(*bytes);
-    if (!image) {
-        return Result::failure(imagePath + ": не удалось разобрать PNG");
+    core::Handle<render::Texture> image = resources.loadNow<render::Texture>(
+        paths.resolve(def.value->image), render::textureVariant(render::TextureFilter::Linear));
+    if (!image.ready()) {
+        return Result::failure(image.error());
     }
     const auto fits = [&](const data::SkinRect& rect) {
         return rect.x + rect.width <= image->width && rect.y + rect.height <= image->height;
@@ -30,11 +26,7 @@ data::LoadResult<WindowSkin> loadWindowSkin(render::Renderer& renderer, const da
         return Result::failure(paths.resolve(metaPath) + ": части скина выходят за изображение " +
                                std::to_string(image->width) + "×" + std::to_string(image->height));
     }
-    const render::Texture texture = renderer.createTexture(*image, render::TextureFilter::Linear);
-    if (!texture.valid()) {
-        return Result::failure(imagePath + ": не удалось создать текстуру");
-    }
-    return Result::success({std::move(*def.value), texture});
+    return Result::success({std::move(*def.value), std::move(image)});
 }
 
 render::Color toColor(data::Rgba8 color) noexcept {

@@ -3,6 +3,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/resources.hpp>
 
 #include <miniaudio.h>
 
@@ -126,6 +127,7 @@ public:
     void resume() override { m_paused = false; }
     bool paused() const override { return m_paused; }
     void update() override {}
+    void setResources(core::Resources*) override {}
     void forgetFiles() override {}
 
 private:
@@ -327,12 +329,28 @@ private:
         m_fading.push_back(std::move(m_music));
     }
 
+    void setResources(core::Resources* resources) override {
+        m_resources = resources;
+        m_files.clear();
+    }
+
     void forgetFiles() override {
         m_files.clear();
         m_missing.clear();
     }
 
     Bytes load(const std::string& path) {
+        if (m_resources != nullptr) {
+            // Небольшие файлы, нужные в этом кадре: прочитанный реестром — сразу, без диска.
+            const core::Handle<SoundData> sound = m_resources->loadNow<SoundData>(path);
+            if (!sound.ready()) {
+                if (m_missing.insert(path).second) {
+                    RCCFRG_LOG_WARN("audio", "Не удалось прочитать звук %s", sound.error().c_str());
+                }
+                return nullptr;
+            }
+            return sound->bytes;
+        }
         if (const auto it = m_files.find(path); it != m_files.end()) {
             return it->second;
         }
@@ -389,7 +407,8 @@ private:
     std::atomic<bool> m_paused{false};
     float m_volumes[3] = {1.0f, 1.0f, 1.0f};
 
-    std::map<std::string, Bytes, std::less<>> m_files;
+    core::Resources* m_resources = nullptr;
+    std::map<std::string, Bytes, std::less<>> m_files; // без реестра
     std::set<std::string, std::less<>> m_missing; // о каких файлах уже предупредили
     std::string m_musicPath;
     float m_musicVolume = 1.0f;
@@ -410,6 +429,20 @@ std::unique_ptr<AudioSystem> AudioSystem::create(const AudioConfig& config) {
         RCCFRG_LOG_WARN("audio", "Устройство вывода звука недоступно: игра идёт без звука");
     }
     return std::make_unique<SilentAudio>();
+}
+
+void registerSoundResource(core::Resources& resources) {
+    resources.registerType(core::ResourceLoader<SoundData>{
+        .name = "sound",
+        .decode =
+            [](core::Bytes&& bytes, const core::ResourceKey&) {
+                return SoundData{std::make_shared<const std::vector<std::uint8_t>>(std::move(bytes))};
+            },
+        .create = {},
+        .destroy = {},
+        .memory = [](const SoundData& sound) { return sound.bytes ? sound.bytes->size() : std::size_t{0}; },
+        .replace = {},
+        .watch = true});
 }
 
 std::optional<SoundInfo> probeSound(std::span<const std::uint8_t> bytes) {

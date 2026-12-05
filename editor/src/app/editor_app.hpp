@@ -22,6 +22,7 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/core/platform.hpp>
+#include <rccfrg/core/resources.hpp>
 #include <rccfrg/editor/assets.hpp>
 #include <rccfrg/editor/command_list.hpp>
 #include <rccfrg/editor/command_table.hpp>
@@ -213,6 +214,8 @@ struct MapSession {
     // неё (M11a). Графика tiles держит указатели на них — она строится, когда сессия уже на месте (reloadMap).
     data::MapTileTable table;
     OwnedAtlas atlas;
+    // Изображения мастер-файлов атласа (реестр ресурсов): изменённый на диске — карта собирается заново.
+    std::vector<core::Handle<render::ImageData>> masters;
     gameplay::MapTileGraphics tiles;
     std::optional<physics::PassabilityGrid> passability; // строится по запросу
 
@@ -790,6 +793,10 @@ private:
 
     std::unique_ptr<EditorProject> m_project;
     History m_history;
+    // Реестр ресурсов (шаг M12c) — на всё время работы редактора, раньше кэша проекта: тот удаляется первым.
+    // Опрос файлов включён: изменённые картинки подхватывают «Тайлмаппер», «Ресурсы» и карта.
+    std::unique_ptr<core::Resources> m_registry;
+    int m_reloadListener = 0;
     std::unique_ptr<gameplay::ResourceCache> m_resources;
     // Атласы окон, которые сменились, — удалить до следующего кадра (OwnedAtlas). Объявлен до карты и мини-карты:
     // их атласы уходят сюда при разрушении.
@@ -809,7 +816,7 @@ private:
         core::Future<EditorProject::ParsedMap> parse;
         std::optional<EditorProject::ParsedMap> parsed;
         std::shared_ptr<const data::MapTileTable> table;
-        core::Future<gameplay::TileAtlasImage> atlas;
+        core::Future<gameplay::BuiltAtlas> atlas;
         core::Future<core::Done> sheets;
     };
     std::optional<MapLoad> m_mapLoad;

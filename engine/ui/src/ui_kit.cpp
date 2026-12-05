@@ -51,7 +51,7 @@ RectF UiPainter::toPixels(const RectF& logical) const noexcept {
 
 void UiPainter::frame(const RectF& rect) const {
     if (const WindowSkin* skin = m_context.skin) {
-        drawNineSlice(m_renderer, skin->texture, skin->def.frame, rect,
+        drawNineSlice(m_renderer, skin->texture(), skin->def.frame, rect,
                       m_area.unit / static_cast<float>(skin->def.scale), withOpacity({}, m_opacity));
         return;
     }
@@ -67,7 +67,7 @@ void UiPainter::frame(const RectF& rect) const {
 void UiPainter::cursor(const RectF& rect, float pulse, bool dim) const {
     const float strength = (dim ? 0.45f : 0.8f + 0.2f * std::clamp(pulse, 0.0f, 1.0f)) * m_opacity;
     if (const WindowSkin* skin = m_context.skin) {
-        drawNineSlice(m_renderer, skin->texture, skin->def.cursor, rect,
+        drawNineSlice(m_renderer, skin->texture(), skin->def.cursor, rect,
                       m_area.unit / static_cast<float>(skin->def.scale), withOpacity({}, strength));
         return;
     }
@@ -80,19 +80,19 @@ void UiPainter::fill(const RectF& rect, Color color) const {
 
 void UiPainter::icon(int index, float x, float y, float sizeLogical) const {
     const IconSheet* icons = m_context.icons;
-    if (icons == nullptr || index < 0 || !icons->texture.valid() || icons->size <= 0) {
+    const render::Texture texture = icons != nullptr ? icons->texture() : render::Texture{};
+    if (icons == nullptr || index < 0 || !texture.valid() || icons->size <= 0) {
         return;
     }
-    const int columns = std::max(1, icons->texture.width / icons->size);
+    const int columns = std::max(1, texture.width / icons->size);
     const int column = index % columns;
     const int row = index / columns;
-    if ((row + 1) * icons->size > icons->texture.height) {
+    if ((row + 1) * icons->size > texture.height) {
         return;
     }
     const auto size = static_cast<float>(icons->size);
     const float target = px(sizeLogical);
-    m_renderer.drawSprite(icons->texture,
-                          {static_cast<float>(column) * size, static_cast<float>(row) * size, size, size},
+    m_renderer.drawSprite(texture, {static_cast<float>(column) * size, static_cast<float>(row) * size, size, size},
                           {std::round(x), std::round(y), target, target}, withOpacity({}, m_opacity));
 }
 

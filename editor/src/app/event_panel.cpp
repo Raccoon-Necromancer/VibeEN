@@ -579,12 +579,12 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
                                         : direction == "up"    ? data::Direction::Up
                                                                : data::Direction::Down;
             const anim::FrameRect frame = anim::characterFrame(character.def, dir, 0);
-            const auto w = static_cast<float>(character.texture.width);
-            const auto h = static_cast<float>(character.texture.height);
+            const auto w = static_cast<float>(character.texture().width);
+            const auto h = static_cast<float>(character.texture().height);
             const float scale =
                 std::max(1.0f, std::floor(64.0f / static_cast<float>(std::max(frame.width, frame.height)) + 0.5f));
             ImGui::Image(
-                ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(character.texture))),
+                ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(character.texture()))),
                 ImVec2(static_cast<float>(frame.width) * scale, static_cast<float>(frame.height) * scale),
                 ImVec2(static_cast<float>(frame.x) / w, static_cast<float>(frame.y) / h),
                 ImVec2(static_cast<float>(frame.x + frame.width) / w, static_cast<float>(frame.y + frame.height) / h));

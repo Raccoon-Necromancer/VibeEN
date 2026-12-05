@@ -5,6 +5,7 @@ rccfrg_add_module(render
         src/camera.cpp
         src/font.cpp
         src/image.cpp
+        src/resources.cpp
         src/text.cpp
         src/tilemap.cpp
         src/viewport.cpp

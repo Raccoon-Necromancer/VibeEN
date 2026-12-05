@@ -52,6 +52,15 @@ public:
 
 class MapScene;
 
+// Карта, подготовленная в фоне (MapScene::prepare): мир карты и хэндлы её ресурсов — документа, атласа тайлов и
+// листов персонажей всех страниц событий и героя. Пока он жив, ресурсы не выгружаются.
+struct PreparedMap {
+    std::shared_ptr<MapWorld> world;
+    core::Handle<MapDocument> document;
+    core::Handle<MapAtlas> atlas;
+    std::map<std::string, core::Handle<CharacterSheet>, std::less<>> sheets;
+};
+
 // Всё, что карта берёт у игры и что переживает переход между картами. Принадлежит плееру;
 // карта держит ссылку. text, messageView, audio, screens и uiMetrics могут быть nullptr.
 struct MapContext {
@@ -117,13 +126,13 @@ public:
     // Ошибка загрузки — в тексте результата. context должен жить дольше сцены. Файлы читаются здесь же — для тестов,
     // горячей перезагрузки и проверок; игра идёт на карту через prepare или load.
     [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start);
-    // Подготовить карту mapId в фоне (шаг M12b): файл карты читается и разбирается, мир карты и таблица тайлов
-    // строятся, листы персонажей и атлас тайлов готовятся в кэше ресурсов (ResourceCache::preload…) — главный поток
-    // не ждёт диска. Результат — мир карты для create; context должен жить, пока обещание не готово или не брошено.
-    [[nodiscard]] static core::Future<std::shared_ptr<MapWorld>> prepare(MapContext& context, const std::string& mapId);
-    // Сцена из подготовленного мира: листы и атлас уже в кэше — без диска.
+    // Подготовить карту mapId в фоне (шаги M12b, M12c): документ карты читается и разбирается, мир карты и таблица
+    // тайлов строятся, листы персонажей и атлас тайлов готовятся в реестре ресурсов — главный поток не ждёт диска.
+    // Результат — для create; context должен жить, пока обещание не готово или не брошено.
+    [[nodiscard]] static core::Future<PreparedMap> prepare(MapContext& context, const std::string& mapId);
+    // Сцена из подготовленной карты: листы и атлас уже готовы — без диска (каких нет, грузятся сейчас).
     [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start,
-                                                                            std::shared_ptr<MapWorld> world);
+                                                                            PreparedMap prepared);
     // prepare, затем create — сцена для SceneManager::goTo с обещанием (переход на карту). start.restore должен
     // жить, пока обещание не готово.
     [[nodiscard]] static core::Future<std::unique_ptr<scene::Scene>> load(MapContext& context, const Start& start);
@@ -194,7 +203,7 @@ private:
         std::unique_ptr<EventInterpreter> interpreter;
     };
 
-    MapScene(MapContext& context, std::shared_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName);
+    MapScene(MapContext& context, std::shared_ptr<MapWorld> world, core::Handle<MapAtlas> atlas, std::string mapName);
 
     // --- события (map_events.cpp) ---
     void refreshPages(bool force);
@@ -279,7 +288,11 @@ private:
     MapContext& m_context;
     // Общий с подготовкой в фоне (prepare): атлас тайлов собирается по таблице тайлов мира.
     std::shared_ptr<MapWorld> m_world;
-    const TileAtlas& m_atlas; // в кэше ресурсов (ResourceCache::tileAtlas)
+    core::Handle<MapDocument> m_document;
+    // Атлас в реестре ресурсов: пересобран (изменился мастер-файл, горячая перезагрузка) — версия другая, меши слоёв
+    // строятся заново.
+    core::Handle<MapAtlas> m_atlas;
+    std::uint32_t m_atlasVersion = 0;
 
     MapTileGraphics m_tiles;
     scene::Entity m_player = scene::kNoEntity;
@@ -291,7 +304,7 @@ private:
     // События: слоты по порядку map().events, листы персонажей всех страниц (загружены заранее).
     std::vector<EventSlot> m_events;
     std::vector<CommonRunner> m_commonParallel;
-    std::map<std::string, const CharacterSheet*, std::less<>> m_sheets;
+    std::map<std::string, core::Handle<CharacterSheet>, std::less<>> m_sheets; // и лист героя
     // Запас вокруг видимой области для персонажей (drawCharacters): самый большой кадр листов карты и героя —
     // спрайт выше или шире клетки виден раньше неё.
     float m_spriteMargin = 0.0f;

@@ -2,11 +2,13 @@
 // ввод — синтетические события SDL, окно сообщений — заглушка, которая держит сообщение открытым, пока
 // тест не разрешит ответить.
 
+#include <rccfrg/core/resources.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/resources.hpp>
 #include <rccfrg/test/fake_renderer.hpp>
 #include <rccfrg/test/temp_folder.hpp>
 
@@ -93,7 +95,8 @@ public:
         REQUIRE_MESSAGE(loaded.ok(), loaded.error);
         m_game.emplace(std::move(*loaded.value));
         m_game->maps.maps.push_back({"lab", "lab.json", ""});
-        m_resources = std::make_unique<ResourceCache>(m_renderer, m_game->paths, render::TextureFilter::Nearest);
+        render::registerResourceTypes(m_registry, m_renderer);
+        m_resources = std::make_unique<ResourceCache>(m_registry, m_renderer, *m_game, render::TextureFilter::Nearest);
         input::applyDefaultKeyBindings(input);
         m_context = std::make_unique<MapContext>(MapContext{.game = *m_game,
                                                             .resources = *m_resources,
@@ -115,10 +118,11 @@ public:
     }
 
     ~Lab() {
-        // Сцена и ресурсы — до папки проекта (её удаляет m_folder).
+        // Сцена и ресурсы — до папки проекта (её удаляет m_folder); колбэки, которые держат хэндлы, — до реестра.
         m_scene.reset();
         m_context.reset();
         m_resources.reset();
+        core::stopAsync();
     }
 
     Lab(const Lab&) = delete;
@@ -133,6 +137,8 @@ public:
     // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
     MapScene& open(int x, int y, const GameSnapshot* restore = nullptr) {
         m_scene.reset();
+        // Как плеер при горячей перезагрузке: документ карты без ссылок забывается и читается заново.
+        (void)m_resources->refresh();
         if (restore != nullptr) {
             state = restore->state;
         }
@@ -190,6 +196,7 @@ private:
     TempFolder m_folder; // первое из своих полей: удаляется после них
     FakeRenderer m_renderer{1280, 720, true};
     std::optional<GameData> m_game;
+    core::Resources m_registry; // после рендерера и данных игры: удаляется раньше них
     std::unique_ptr<ResourceCache> m_resources;
     std::unique_ptr<MapContext> m_context;
     std::unique_ptr<MapScene> m_scene;
@@ -885,13 +892,16 @@ TEST_CASE("Картинки 2048 px по стороне (план M9): лист 
         "frame": {"width": 2048, "height": 2048}, "directions": ["down"], "clips": {"idle": {"frames": [0]}}})");
 
     FakeRenderer renderer;
-    ResourceCache resources(renderer, data::ProjectPaths(folder.path().string() + "/"), render::TextureFilter::Nearest);
+    core::Resources registry;
+    render::registerResourceTypes(registry, renderer);
+    ResourceCache resources(registry, renderer, data::ProjectPaths(folder.path().string() + "/"),
+                            render::TextureFilter::Nearest);
     const auto wide = resources.characterSheet("wide");
     REQUIRE_MESSAGE(wide.ok(), wide.error);
-    CHECK((*wide.value)->texture.width == 2048);
+    CHECK((*wide.value)->texture().width == 2048);
     const auto giant = resources.characterSheet("giant");
     REQUIRE_MESSAGE(giant.ok(), giant.error);
-    CHECK((*giant.value)->texture.height == 2048);
+    CHECK((*giant.value)->texture().height == 2048);
     CHECK((*giant.value)->def.frameWidth == 2048);
 
     // Кадр 42 уже не помещается — понятная ошибка, а не кадр за краем картинки.

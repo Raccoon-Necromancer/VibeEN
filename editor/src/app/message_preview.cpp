@@ -12,7 +12,7 @@
 
 namespace rccfrg::editor {
 
-MessagePreview::MessagePreview(render::Renderer& renderer, const gameplay::GameData& game)
+MessagePreview::MessagePreview(render::Renderer& renderer, core::Resources& resources, const gameplay::GameData& game)
     : m_renderer(renderer), m_game(game) {
     const data::ProjectDef& project = game.project;
     if (project.font.empty()) {
@@ -32,7 +32,7 @@ MessagePreview::MessagePreview(render::Renderer& renderer, const gameplay::GameD
     }
     m_text = std::make_unique<render::TextRenderer>(renderer, std::move(font));
     if (!project.windowSkin.empty()) {
-        auto skin = ui::loadWindowSkin(renderer, game.paths, project.windowSkin);
+        auto skin = ui::loadWindowSkin(resources, game.paths, project.windowSkin);
         if (skin) {
             m_skin = std::move(*skin.value);
         } else {
@@ -49,9 +49,6 @@ MessagePreview::MessagePreview(render::Renderer& renderer, const gameplay::GameD
 MessagePreview::~MessagePreview() {
     m_window.reset();
     m_text.reset();
-    if (m_skin) {
-        m_renderer.destroyTexture(m_skin->texture);
-    }
 }
 
 void MessagePreview::draw(ImDrawList& list, float minX, float minY, float maxX, float maxY,

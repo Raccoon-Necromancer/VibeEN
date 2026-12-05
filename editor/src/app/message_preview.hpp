@@ -25,8 +25,9 @@ namespace rccfrg::editor {
 
 class MessagePreview {
 public:
-    // game должен жить дольше предпросмотра (данные проекта в редакторе). Шрифт и скин — из проекта.
-    MessagePreview(render::Renderer& renderer, const gameplay::GameData& game);
+    // game и resources должны жить дольше предпросмотра (данные проекта и реестр ресурсов редактора). Шрифт и скин —
+    // из проекта, картинка скина — из реестра.
+    MessagePreview(render::Renderer& renderer, core::Resources& resources, const gameplay::GameData& game);
     ~MessagePreview();
     MessagePreview(const MessagePreview&) = delete;
     MessagePreview& operator=(const MessagePreview&) = delete;

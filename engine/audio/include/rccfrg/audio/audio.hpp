@@ -1,7 +1,13 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
+
+namespace rccfrg::core {
+class Resources;
+}
 
 namespace rccfrg::audio {
 
@@ -28,6 +34,15 @@ struct MusicState {
     float volume = 1.0f;
     double seconds = 0.0;
 };
+
+// Звук в реестре ресурсов (тип "sound", шаг M12c): байты файла. Звучащий голос держит их сам — перезагрузка и
+// выгрузка звука из реестра его не обрывают.
+struct SoundData {
+    std::shared_ptr<const std::vector<std::uint8_t>> bytes;
+};
+
+// Зарегистрировать тип "sound" в реестре.
+void registerSoundResource(core::Resources& resources);
 
 class AudioSystem {
 public:
@@ -72,8 +87,14 @@ public:
     // Раз в кадр: убрать закончившиеся звуки и затихшую музыку.
     virtual void update() = 0;
 
+    // Файлы звуков — из реестра ресурсов (тип "sound", registerSoundResource): звук читается один раз и ждёт там,
+    // пока его не выгрузят; изменённый на диске перечитывается (горячая перезагрузка). nullptr — свой кэш файлов
+    // (тесты). Реестр должен жить, пока он задан.
+    virtual void setResources(core::Resources* resources) = 0;
+
     // Забыть прочитанные файлы: следующий звук читается с диска (горячая перезагрузка плейтеста,
-    // решение 4 плана M6e). Звучащее доигрывает.
+    // решение 4 плана M6e). С реестром — только предупреждения о непрочитанных: изменённые файлы перечитывает
+    // реестр (Resources::reloadChanged). Звучащее доигрывает.
     virtual void forgetFiles() = 0;
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rccfrg/anim/clip_player.hpp>
+#include <rccfrg/core/resources.hpp>
 #include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
@@ -20,10 +21,16 @@ using data::Direction;
 inline constexpr int kWalkStepTicks = 12; // 5 клеток в секунду
 inline constexpr int kDashStepTicks = 6; // бег вдвое быстрее
 
-// Лист персонажа вместе с текстурой (текстуры нет в тестах без рендера).
+// Лист персонажа вместе с текстурой (текстуры нет в тестах без рендера). Текстура — хэндл реестра ресурсов
+// (M12c): лист держит её, а перезагрузка картинки подменяет её на месте.
 struct CharacterSheet {
     data::CharacterSheetDef def;
-    render::Texture texture;
+    core::Handle<render::Texture> image;
+
+    [[nodiscard]] render::Texture texture() const noexcept {
+        const render::Texture* loaded = image.get();
+        return loaded != nullptr ? *loaded : render::Texture{};
+    }
 };
 
 // --- компоненты, которые нужны геймплею ----------------------------------------

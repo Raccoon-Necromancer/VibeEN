@@ -63,10 +63,10 @@ std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) cons
 }
 
 data::LoadResult<std::unique_ptr<gameplay::MapScene>> PlayerFlow::createMap(const gameplay::MapScene::Start& start,
-                                                                            std::shared_ptr<gameplay::MapWorld> world) {
+                                                                            gameplay::PreparedMap prepared) {
     auto reserved = std::move(m_deps.map.reservedCommonEvents);
     m_deps.map.reservedCommonEvents.clear();
-    auto map = gameplay::MapScene::create(m_deps.map, start, std::move(world));
+    auto map = gameplay::MapScene::create(m_deps.map, start, std::move(prepared));
     if (!map) {
         m_deps.map.reservedCommonEvents = std::move(reserved); // карта не загрузилась — игра идёт, как шла
         return map;
@@ -139,7 +139,7 @@ void PlayerFlow::startNewGame() {
     const auto began = core::Profiler::Clock::now();
     Future<SceneResult> scene =
         gameplay::MapScene::prepare(m_deps.map, start.mapId)
-            .then([this, start, began](Future<std::shared_ptr<gameplay::MapWorld>>& done) {
+            .then([this, start, began](Future<gameplay::PreparedMap>& done) {
                 if (done.failed()) {
                     return Future<SceneResult>::failure(done.error());
                 }
@@ -233,7 +233,7 @@ bool PlayerFlow::loadGame(int slot) {
     using core::Future;
     using SceneResult = std::unique_ptr<scene::Scene>;
     using Save = std::shared_ptr<gameplay::LoadedSave>;
-    using World = std::shared_ptr<gameplay::MapWorld>;
+    using World = gameplay::PreparedMap;
     if (!m_saves.exists(slot)) {
         RCCFRG_LOG_ERROR("save", "Загрузка не удалась: слот %d пуст", slot);
         return false;

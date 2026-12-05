@@ -149,6 +149,10 @@ public:
     // Заменить часть текстуры (x, y — левый верхний угол области). Ждёт завершения работы GPU,
     // поэтому годится для редких обновлений (атлас глифов), а не для каждого кадра.
     virtual bool updateTexture(const Texture& texture, int x, int y, const Image& region) = 0;
+    // Заменить изображение текстуры целиком (горячая перезагрузка, M12c): номер текстуры прежний — меши и копии
+    // Texture рисуют новое изображение; размер может стать другим (width и height texture обновляются). Ждёт
+    // завершения работы GPU. false — ошибка, текстура прежняя.
+    virtual bool replaceTexture(Texture& texture, const Image& image, TextureFilter filter) = 0;
     // Белая текстура 1×1 для заливки прямоугольников цветом.
     [[nodiscard]] virtual Texture whiteTexture() const = 0;
     // Удалить текстуру (её номер может достаться следующей). Ждёт завершения работы GPU, поэтому
