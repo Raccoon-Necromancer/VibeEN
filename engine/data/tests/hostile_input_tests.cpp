@@ -4,7 +4,7 @@
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/save_file.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tilemap.hpp>
 
 #include <doctest/doctest.h>
 
@@ -121,12 +121,34 @@ TEST_CASE("Ключи-номера пишутся без нулей вперед
                                   "names.json");
     REQUIRE_FALSE(names.ok());
     CHECK(contains(names.error, "«variables.01»"));
-    const auto tilesets = parseTilesets(bytes(R"({"format": "rccfrg.tilesets", "version": 1, "tilesets": [
-        {"id": "field", "image": "assets/tilesets/field.png", "tileSize": 48, "columns": 8, "rows": 8,
-         "tiles": {"12": {"passage": "blocked"}, "012": {"passage": "above"}}}]})"),
-                                        "tilesets.json");
-    REQUIRE_FALSE(tilesets.ok());
-    CHECK(contains(tilesets.error, "без нулей впереди"));
+}
+
+TEST_CASE("Тайлмап (M11a): пределы палитр, кадров и мастер-файлов — ошибка разбора, а не память") {
+    const auto tilemapError = [](std::string_view body) {
+        return parseTilemap(bytes(std::string(R"({"format": "rccfrg.tilemap", "version": 1, "id": "t",
+            "images": [{"path": "a.png"}], )") +
+                                  std::string(body) + "}"),
+                            "t.json")
+            .error;
+    };
+    CHECK(contains(tilemapError(R"("tilesets": [{"id": 1, "columns": 65, "rows": 1}])"), "«tilesets[0].columns»"));
+    CHECK(contains(tilemapError(R"("tilesets": [{"id": 1, "columns": 64, "rows": 1000000}])"), "«tilesets[0].rows»"));
+    CHECK(contains(tilemapError(R"("autotiles": {"columns": 64, "rows": 64, "items": []})"), "«autotiles»"));
+    std::string frames;
+    for (int i = 0; i < 33; ++i) {
+        frames += std::string(i == 0 ? "" : ", ") + "[0, 0, 0]";
+    }
+    CHECK(
+        contains(tilemapError(R"("anitiles": {"columns": 8, "rows": 1, "items": [{"id": 1, "at": [0, 0], "frames": [)" +
+                              frames + "]}]}"),
+                 "«anitiles.items[0].frames»"));
+    CHECK(contains(tilemapError(R"("tilesets": [{"id": 1, "columns": 1, "rows": 1,
+        "cells": [{"at": [0, 0], "src": [0, 2147483647, 0]}]}])"),
+                   "«tilesets[0].cells[0].src"));
+    const auto images = parseTilemap(bytes(R"({"format": "rccfrg.tilemap", "version": 1, "id": "t",
+        "images": [{"path": "a"}, {"path": "b"}, {"path": "c"}, {"path": "d"}, {"path": "e"}, {"path": "f"}]})"),
+                                     "t.json");
+    CHECK(contains(images.error, "«images»"));
 }
 
 TEST_CASE("Дерево карт без циклов: карта не может быть сама себе родителем") {

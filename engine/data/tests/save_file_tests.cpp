@@ -210,8 +210,8 @@ TEST_CASE("Проект: id и титул; система: слоты сохра
 }
 
 TEST_CASE("Команды save-menu и save-access") {
-    const auto map = parseMap(bytes(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 1, "height": 1,
-      "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
+    const auto map = parseMap(bytes(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1, "height": 1,
+      "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
       "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [
         { "cmd": "save-menu" }, { "cmd": "save-access", "enabled": false } ] } ] } ] })"),
                               "m.json");

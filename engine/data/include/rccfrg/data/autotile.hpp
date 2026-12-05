@@ -2,20 +2,19 @@
 
 // Автотайлы (M5e): набор — вода, дорожка, обрыв — рисуется одной кистью, а форма каждой клетки
 // (середина, край, внешний и внутренний угол) подбирается по соседям при построении слоя — в игре и
-// в окне карты редактора одинаково (решение 1 плана M5e). В клетке слоя карты хранится код набора,
-// а не номер тайла.
+// в окне карты редактора одинаково (решение 1 плана M5e). В клетке слоя карты хранится код автотайла
+// (номер его назначения слою, map.hpp), а не номер тайла. С M11 автотайлы — раздел тайлмапа (tilemap.hpp).
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <string>
 
 namespace rccfrg::data {
 
 struct MapDef;
 
-// Раскладка набора в изображении тайлсета (решение 2 плана M5e).
+// Раскладка автотайла в мастер-файле (решение 2 плана M5e).
 enum class AutotileLayout : std::uint8_t {
     // Четвертинки: блок 2×3 тайла —
     //   строка 0: значок набора (палитра) | внутренние углы (четыре четвертинки);
@@ -24,39 +23,13 @@ enum class AutotileLayout : std::uint8_t {
     Quarters
 };
 
-// Набор автотайлов — элемент "autotiles" записи тайлсета (data/database/tilesets.json):
-//
-//   "autotiles": [ { "id": 1, "name": "Вода", "tile": 32, "layout": "quarters", "frames": 3, "frameTime": 20 } ]
-//
-// tile — левый верхний тайл блока; кадры анимации — такие же блоки правее (кадр k — через 2·k столбцов).
-// Проходимость, закрытые стороны и terrain-тег клетки набора — свойства тайла tile ("tiles" тайлсета).
-// Размер тайла тайлсета с наборами — чётный.
-struct AutotileDef {
-    int id = 0;
-    std::string name;
-    int tile = 0;
-    AutotileLayout layout = AutotileLayout::Quarters;
-    int frames = 1;
-    // Длительность кадра в логических шагах (60 в секунду).
-    int frameTime = 20;
-};
-
+// Блок автотайла в мастер-файле: 2×3 ячейки, кадры анимации — такие же блоки правее (кадр k — через 2·k
+// столбцов). Сам автотайл — элемент раздела "autotiles" тайлмапа (AutotileDef в tilemap.hpp).
 inline constexpr int kAutotileBlockColumns = 2;
 inline constexpr int kAutotileBlockRows = 3;
 inline constexpr int kMaxAutotileId = 999;
 
-// Код набора в клетке слоя карты: -1 - ID (-2 — набор 1, -3 — набор 2, …); -1 (kNoTile) — пусто.
-[[nodiscard]] constexpr int autotileCode(int id) noexcept {
-    return -1 - id;
-}
-[[nodiscard]] constexpr bool isAutotileCode(int value) noexcept {
-    return value <= -2;
-}
-[[nodiscard]] constexpr int autotileIdOf(int code) noexcept {
-    return -1 - code;
-}
-
-// Соседи клетки — биты маски. Бит стоит, если в соседней клетке тот же набор на том же слое или
+// Соседи клетки — биты маски. Бит стоит, если в соседней клетке тот же автотайл на том же слое или
 // соседняя клетка за краем карты (решение 3 плана M5e: вода у края карты не рисует берег).
 inline constexpr std::uint8_t kNeighborUp = 1U << 0U;
 inline constexpr std::uint8_t kNeighborUpRight = 1U << 1U;

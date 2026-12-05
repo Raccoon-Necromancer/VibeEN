@@ -15,7 +15,8 @@ rccfrg_add_module(data
         src/project.cpp
         src/save_file.cpp
         src/strings.cpp
-        src/tileset.cpp
+        src/tile_table.cpp
+        src/tilemap.cpp
         src/window_skin.cpp
     LIBS
         rccfrg::json # документы JSON для редактора (json_writer.hpp)

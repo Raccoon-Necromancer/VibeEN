@@ -463,20 +463,33 @@ struct CommonEventDef {
     CommandList commands;
 };
 
-// Графика страницы: лист персонажа ("sheet" и "direction") или тайл тайлсета карты ("tile": 21 —
-// табличка, рычаг, открытая дверь; рисуется в клетке события, с анимацией тайла). Оба сразу — ошибка
-// разбора; ни одного — событие невидимо.
+// Тайл графики события (M11a): ячейка палитры тайлсета или анитайл одного из тайлмапов карты.
+//   { "tilemap": "field", "tileset": 1, "at": [7, 3] } — тайл; { "tilemap": "house", "anitile": 2 } — анитайл.
+struct EventTileRef {
+    std::string tilemap; // пусто — нет тайла
+    int tileset = 0; // ID тайлсета; 0 — анитайл
+    int column = 0;
+    int row = 0;
+    int anitile = 0; // ID анитайла
+
+    [[nodiscard]] bool empty() const noexcept { return tilemap.empty(); }
+    friend bool operator==(const EventTileRef&, const EventTileRef&) = default;
+};
+
+// Графика страницы: лист персонажа ("sheet" и "direction") или тайл ("tile" — табличка, рычаг, открытая
+// дверь; рисуется в клетке события, анитайл — с анимацией). Оба сразу — ошибка разбора; ни одного —
+// событие невидимо.
 struct EventGraphic {
     std::string sheet; // лист персонажа; пусто — без графики
     Direction direction = Direction::Down;
-    int tile = -1; // номер тайла в тайлсете карты; -1 — нет
+    EventTileRef tile;
 
-    [[nodiscard]] bool empty() const noexcept { return sheet.empty() && tile < 0; }
+    [[nodiscard]] bool empty() const noexcept { return sheet.empty() && tile.empty(); }
 };
 
 // Страница события:
 //
-//   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" } (или { "tile": 21 }),
+//   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" } (или { "tile": { ... } }),
 //     "trigger": "action", "priority": "same", "through": false, "directionFix": false,
 //     "movement": { "type": "fixed", "speed": 3, "frequency": 3 },
 //     "commands": [ ... ] }

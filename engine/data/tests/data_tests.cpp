@@ -5,7 +5,8 @@
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/strings.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/data/window_skin.hpp>
 
 #include <doctest/doctest.h>
@@ -36,24 +37,39 @@ constexpr std::string_view kProject = R"({
   "font": "assets/fonts/main.ttf"
 })";
 
-constexpr std::string_view kTilesets = R"({
-  "format": "rccfrg.tilesets", "version": 1,
-  "tilesets": [ { "id": "field", "image": "assets/tilesets/field.png", "tileSize": 48, "columns": 4, "rows": 2,
-                  "margin": 1, "spacing": 2,
-                  "tiles": { "1": { "passage": "blocked" },
-                             "2": { "passage": "above" },
-                             "3": { "blockedSides": ["down", "right"], "terrainTag": 5 },
-                             "4": { "animation": { "frames": 3, "frameTime": 20 } } } } ]
+// Тайлмап: тайлсет 4×2 (ячейки строки 0 — проходимая, стена, «над героем», закрытые стороны; строка 1 —
+// пустая) и анитайл 1 из трёх кадров.
+constexpr std::string_view kTilemap = R"({
+  "format": "rccfrg.tilemap", "version": 1, "id": "field",
+  "images": [ { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 } ],
+  "tilesets": [ { "id": 1, "name": "Луг", "columns": 4, "rows": 2,
+                  "cells": [ { "at": [0, 0], "src": [0, 0, 0] },
+                             { "at": [1, 0], "src": [0, 1, 0], "passage": "blocked" },
+                             { "at": [2, 0], "src": [0, 2, 0], "passage": "above" },
+                             { "at": [3, 0], "src": [0, 3, 0], "blockedSides": ["down", "right"], "terrainTag": 5 } ] } ],
+  "anitiles": { "columns": 8, "rows": 1,
+                "items": [ { "id": 1, "at": [0, 0], "name": "Вода", "frameTime": 20,
+                             "frames": [ [0, 0, 1], [0, 1, 1], [0, 2, 1] ] } ] }
 })";
 
 constexpr std::string_view kMap = R"({
-  "format": "rccfrg.map", "version": 1, "id": "meadow", "name": "str:map.meadow",
-  "width": 3, "height": 2, "tileset": "field",
-  "layers": [ { "name": "ground", "tiles": [0, 0, 0, 0, 1, 0] },
-              { "name": "decor",  "tiles": [-1, 2, -1, -1, -1, 3] } ],
-  "events": [ { "id": 1, "name": "Житель", "x": 2, "y": 0, "direction": "up", "sheet": "villager" },
-              { "id": 2, "x": 0, "y": 1, "through": true, "priority": "below" } ]
+  "format": "rccfrg.map", "version": 3, "id": "meadow", "name": "str:map.meadow",
+  "width": 3, "height": 2, "tilemaps": ["field"],
+  "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ], "tiles": [0, 0, 0, 0, 1, 0] },
+              { "name": "decor", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
+                "anitiles": [ { "tilemap": "field", "anitile": 1 } ], "tiles": [-1, 2, -1, 65552, -1, 3] } ],
+  "events": [ { "id": 1, "name": "Житель", "x": 2, "y": 0,
+                "pages": [ { "graphic": { "sheet": "villager", "direction": "up" } } ] },
+              { "id": 2, "x": 0, "y": 1, "pages": [ { "through": true, "priority": "below" } ] } ]
 })";
+
+TilemapDatabase fieldTilemaps() {
+    auto parsed = parseTilemap(bytes(kTilemap), "field.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    TilemapDatabase tilemaps;
+    tilemaps.tilemaps.push_back(std::move(*parsed.value));
+    return tilemaps;
+}
 
 } // namespace
 
@@ -181,44 +197,68 @@ TEST_CASE("Пути внутри проекта") {
     CHECK(paths.strings("ru") == "games/demo/data/strings/ru.json");
     CHECK(paths.characterImage("hero") == "games/demo/assets/characters/hero.png");
     CHECK(paths.characterMeta("hero") == "games/demo/assets/characters/hero.meta.json");
-    CHECK(ProjectPaths::fromProjectFile("game.rccfrg").tilesets() == "data/database/tilesets.json");
+    CHECK(ProjectPaths::fromProjectFile("game.rccfrg").tilemap("field") == "data/tilemaps/field.json");
+    CHECK(ProjectPaths::fromProjectFile("game.rccfrg").legacyTilesets() == "data/database/tilesets.json");
     CHECK(ProjectPaths("C:\\Games\\Demo").resolve("x") == "C:\\Games\\Demo/x");
 }
 
-TEST_CASE("Тайлсет: проходимость, стороны, анимация") {
-    const auto result = parseTilesets(bytes(kTilesets), "tilesets.json");
+TEST_CASE("Тайлмап: ячейки палитры, свойства, анитайл") {
+    const auto result = parseTilemap(bytes(kTilemap), "field.json");
     REQUIRE_MESSAGE(result.ok(), result.error);
-    const TilesetDef* tileset = result.value->find("field");
+    const TilemapDef& tilemap = *result.value;
+    CHECK(tilemap.name == "field");
+    REQUIRE(tilemap.images.size() == 1);
+    CHECK(tilemap.images[0].margin == 1);
+    CHECK(tilemap.images[0].spacing == 2);
+    const TilesetDef* tileset = tilemap.tileset(1);
     REQUIRE(tileset != nullptr);
-    CHECK(tileset->tileCount() == 8);
-    CHECK(tileset->margin == 1);
-    CHECK(tileset->spacing == 2);
-    CHECK(tileset->name == "field");
-    CHECK(tileset->props(0).passage == Passage::Passable);
-    CHECK(tileset->props(1).passage == Passage::Blocked);
-    CHECK(tileset->props(2).passage == Passage::Above);
-    CHECK(tileset->props(3).blockedSides == (sideBit(Direction::Down) | sideBit(Direction::Right)));
-    CHECK(tileset->props(3).terrainTag == 5);
-    CHECK(tileset->props(4).animation.frames == 3);
-    CHECK(tileset->props(4).animation.frameTime == 20);
-    CHECK(result.value->find("forest") == nullptr);
+    CHECK(tileset->name == "Луг");
+    REQUIRE(tileset->cell(0, 0) != nullptr);
+    CHECK(tileset->cell(0, 0)->props.passage == Passage::Passable);
+    CHECK(tileset->cell(1, 0)->props.passage == Passage::Blocked);
+    CHECK(tileset->cell(2, 0)->props.passage == Passage::Above);
+    CHECK(tileset->cell(3, 0)->props.blockedSides == (sideBit(Direction::Down) | sideBit(Direction::Right)));
+    CHECK(tileset->cell(3, 0)->props.terrainTag == 5);
+    CHECK(tileset->cell(3, 0)->src == ImageCell{0, 3, 0});
+    CHECK(tileset->cell(0, 1) == nullptr); // пустая
+    CHECK(tileset->cell(4, 0) == nullptr); // за краем
+    const AnitileDef* water = tilemap.anitile(1);
+    REQUIRE(water != nullptr);
+    CHECK(water->frames.size() == 3);
+    CHECK(water->frameTime == 20);
+    CHECK(tilemap.tileset(2) == nullptr);
+    CHECK(tilemap.anitile(2) == nullptr);
+    // Поле и промежуток: ячейка (1, 0) — с 1 + 50 пикселя, в картинке 150×100 — 2×2 ячейки.
+    CHECK(masterCellX(tilemap.images[0], 1) == 51);
+    CHECK(masterColumns(tilemap.images[0], 150) == 3);
+    CHECK(masterRows(tilemap.images[0], 100) == 2);
 }
 
-TEST_CASE("Тайлсет: ошибки") {
-    std::string outOfRange(kTilesets);
-    outOfRange.replace(outOfRange.find(R"("1": {)"), 6, R"("9": {)");
-    CHECK(contains(parseTilesets(bytes(outOfRange), "t").error, "«tilesets[0].tiles.9»"));
-
-    std::string badAnimation(kTilesets);
-    badAnimation.replace(badAnimation.find(R"("frames": 3)"), 11, R"("frames": 5)");
-    CHECK(contains(parseTilesets(bytes(badAnimation), "t").error, "выходят за пределы"));
-
-    std::string badPassage(kTilesets);
-    badPassage.replace(badPassage.find(R"("blocked")"), 9, R"("wall")");
-    CHECK(contains(parseTilesets(bytes(badPassage), "t").error, "«tilesets[0].tiles.1.passage»"));
+TEST_CASE("Тайлмап: ошибки") {
+    const auto check = [](std::string_view from, std::string_view to, std::string_view part) {
+        std::string text(kTilemap);
+        const std::size_t at = text.find(from);
+        REQUIRE_MESSAGE(at != std::string::npos, std::string(from));
+        text.replace(at, from.size(), to);
+        const std::string error = parseTilemap(bytes(text), "t").error;
+        INFO(error);
+        CHECK(contains(error, part));
+    };
+    check(R"("at": [1, 0])", R"("at": [0, 0])", "«tilesets[0].cells[1].at»: ячейка палитры (0, 0) уже занята");
+    check(R"("at": [1, 0])", R"("at": [4, 0])", "«tilesets[0].cells[1].at");
+    check(R"("passage": "blocked")", R"("passage": "wall")", "«tilesets[0].cells[1].passage»");
+    check(R"("src": [0, 1, 0])", R"("src": [1, 1, 0])", "«tilesets[0].cells[1].src");
+    check(R"("frames": [ [0, 0, 1], [0, 1, 1], [0, 2, 1] ])", R"("frames": [])", "«anitiles.items[0].frames»");
+    // ID тайлмапа — имя файла: проверяет список тайлмапов.
+    const auto index = parseTilemapIndex(
+        bytes(R"({ "format": "rccfrg.tilemap-index", "version": 1, "tilemaps": ["field", "поле"] })"), "index.json");
+    CHECK(contains(index.error, "«tilemaps[1]»"));
+    const auto twice = parseTilemapIndex(
+        bytes(R"({ "format": "rccfrg.tilemap-index", "version": 1, "tilemaps": ["field", "field"] })"), "index.json");
+    CHECK(contains(twice.error, "«tilemaps[1]»"));
 }
 
-TEST_CASE("Карта версии 1: событие без страниц — одна страница без команд") {
+TEST_CASE("Карта версии 3: тайлмапы, назначения слоёв, коды клеток") {
     const auto result = parseMap(bytes(kMap), "meadow.json");
     REQUIRE_MESSAGE(result.ok(), result.error);
     const MapDef& map = *result.value;
@@ -226,9 +266,14 @@ TEST_CASE("Карта версии 1: событие без страниц — �
     CHECK(map.width == 3);
     CHECK(map.height == 2);
     REQUIRE(map.layers.size() == 2);
-    CHECK(map.tileAt(0, 1, 1) == 1);
+    CHECK(map.tilemaps == std::vector<std::string>{"field"});
+    CHECK(map.tileAt(0, 1, 1) == tileCode(0, 1, 0));
     CHECK(map.tileAt(1, 0, 0) == kNoTile);
-    CHECK(map.tileAt(1, 1, 0) == 2);
+    CHECK(map.tileAt(1, 1, 0) == tileCode(0, 2, 0));
+    CHECK(map.tileAt(1, 0, 1) == anitileCode(0));
+    CHECK(cellKind(map.tileAt(1, 0, 1)) == CellKind::Anitile);
+    REQUIRE(map.layers[1].anitiles.size() == 1);
+    CHECK(map.layers[1].anitiles[0] == LayerSlot{"field", 1});
     CHECK(map.tileAt(0, 3, 0) == kNoTile); // за краем
     CHECK(map.tileAt(5, 0, 0) == kNoTile); // нет слоя
     REQUIRE(map.events.size() == 2);
@@ -245,9 +290,7 @@ TEST_CASE("Карта версии 1: событие без страниц — �
     CHECK(map.events[1].pages[0].through);
     CHECK(map.events[1].pages[0].priority == EventPriority::Below);
 
-    const auto tilesets = parseTilesets(bytes(kTilesets), "t");
-    REQUIRE(tilesets.ok());
-    CHECK(validateMapTiles(map, *tilesets.value->find("field")).empty());
+    CHECK(validateMapTiles(map, fieldTilemaps()).empty());
 }
 
 TEST_CASE("Карта: ошибки") {
@@ -264,21 +307,38 @@ TEST_CASE("Карта: ошибки") {
     duplicate.replace(duplicate.find(R"("id": 2)"), 7, R"("id": 1)");
     CHECK(contains(parseMap(bytes(duplicate), "m").error, "уже есть"));
 
-    std::string bigTile(kMap);
-    bigTile.replace(bigTile.find("[0, 0, 0, 0, 1, 0]"), 18, "[0, 0, 0, 0, 8, 0]");
-    const auto map = parseMap(bytes(bigTile), "m");
-    REQUIRE(map.ok());
-    const auto tilesets = parseTilesets(bytes(kTilesets), "t");
-    const std::string error = validateMapTiles(*map.value, *tilesets.value->find("field"));
-    CHECK(contains(error, "клетка (1, 1): тайла 8 нет"));
+    // Код клетки ссылается на назначение, которого у слоя нет, — ошибка разбора.
+    std::string noSlot(kMap);
+    noSlot.replace(noSlot.find("[0, 0, 0, 0, 1, 0]"), 18, "[0, 0, 0, 0, 65536, 0]");
+    CHECK(contains(parseMap(bytes(noSlot), "m").error, "«layers[0].tiles[4]»: клетка (1, 1): код 65536"));
+    // Тайлмапа нет в списке карты.
+    std::string otherTilemap(kMap);
+    otherTilemap.replace(otherTilemap.find(R"("tilemap": "field", "tileset": 1 } ], "tiles": [0)"), 18,
+                         R"("tilemap": "house")");
+    CHECK(contains(parseMap(bytes(otherTilemap), "m").error, "«layers[0].tilesets[0].tilemap»"));
+    // Старая версия — сообщение о переводе в редакторе.
+    std::string legacy(kMap);
+    legacy.replace(legacy.find(R"("version": 3)"), 12, R"("version": 2)");
+    CHECK(contains(parseMap(bytes(legacy), "m").error, "проект старого формата"));
+    CHECK(isLegacyMapDocument(bytes(legacy)));
+    CHECK_FALSE(isLegacyMapDocument(bytes(kMap)));
+
+    // Пустая ячейка палитры — ошибка сверки с тайлмапами.
+    std::string emptyCell(kMap);
+    emptyCell.replace(emptyCell.find("[0, 0, 0, 0, 1, 0]"), 18, "[0, 0, 0, 0, 64, 0]");
+    const auto map = parseMap(bytes(emptyCell), "m");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    CHECK(contains(validateMapTiles(*map.value, fieldTilemaps()), "клетка (1, 1): ячейка (0, 1) тайлсета 1"));
+    CHECK(contains(validateMapTiles(*map.value, TilemapDatabase{}), "тайлмапа \"field\" нет"));
 }
 
 namespace {
 
-// Карта версии 2 с одним событием; events — содержимое массива "events".
-std::string mapV2(std::string_view events) {
-    return std::string(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 4, "height": 4,
-        "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0] } ],
+// Карта версии 3 с одним событием; events — содержимое массива "events".
+std::string mapV3(std::string_view events) {
+    return std::string(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 4, "height": 4,
+        "tilemaps": ["field"], "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
+                                             "tiles": [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0] } ],
         "events": [ )") +
            std::string(events) + " ] }";
 }
@@ -302,8 +362,8 @@ constexpr std::string_view kGardener = R"({ "id": 1, "name": "Огородниц
 
 } // namespace
 
-TEST_CASE("Карта версии 2: страницы событий и дерево команд") {
-    const auto result = parseMap(bytes(mapV2(kGardener)), "m.json");
+TEST_CASE("Карта: страницы событий и дерево команд") {
+    const auto result = parseMap(bytes(mapV3(kGardener)), "m.json");
     REQUIRE_MESSAGE(result.ok(), result.error);
     REQUIRE(result.value->events.size() == 1);
     const MapEventDef& event = result.value->events[0];
@@ -359,13 +419,13 @@ TEST_CASE("Карта версии 2: страницы событий и дер�
     CHECK(std::get<TextCommand>(ifCommand.elseBranch[0].body).text == "b");
 }
 
-TEST_CASE("Карта версии 2: ошибки в командах с путём до поля") {
+TEST_CASE("Карта: ошибки в командах с путём до поля") {
     const auto errorFor = [](std::string_view from, std::string_view to) {
         std::string events(kGardener);
         const std::size_t at = events.find(from);
         REQUIRE_MESSAGE(at != std::string::npos, std::string(from)); // string_view doctest на MSVC не печатает
         events.replace(at, from.size(), to);
-        const auto result = parseMap(bytes(mapV2(events)), "m.json");
+        const auto result = parseMap(bytes(mapV3(events)), "m.json");
         CHECK_FALSE(result.ok());
         return result.error;
     };
@@ -401,47 +461,115 @@ TEST_CASE("Карта версии 2: ошибки в командах с пут
     }
     SUBCASE("ID переключателя вне диапазона, нет страниц") {
         CHECK(contains(errorFor(R"("switch": 3)", R"("switch": 0)"), "«events[0].pages[1].conditions.switch»"));
-        const auto empty = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [] })")), "m.json");
+        const auto empty = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [] })")), "m.json");
         CHECK(contains(empty.error, "«events[0].pages»: у события должна быть хотя бы одна страница"));
     }
-    SUBCASE("версия 3 не поддерживается") {
-        std::string text = mapV2("");
-        text.replace(text.find(R"("version": 2)"), 12, R"("version": 3)");
-        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 2"));
+    SUBCASE("версия 4 не поддерживается") {
+        std::string text = mapV3("");
+        text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");
+        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 3"));
     }
 }
 
-TEST_CASE("Графика страницы — тайл тайлсета карты") {
-    const auto result = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [
-        { "graphic": { "tile": 2 } }, { "graphic": { "sheet": "villager" } }, {} ] })")),
+TEST_CASE("Графика страницы — тайл тайлсета или анитайл тайлмапа карты") {
+    const auto result = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [
+        { "graphic": { "tile": { "tilemap": "field", "tileset": 1, "at": [2, 0] } } },
+        { "graphic": { "tile": { "tilemap": "field", "anitile": 1 } } },
+        { "graphic": { "sheet": "villager" } }, {} ] })")),
                                  "m");
     REQUIRE_MESSAGE(result.ok(), result.error);
     const MapEventDef& event = result.value->events[0];
-    CHECK(event.pages[0].graphic.tile == 2);
+    CHECK(event.pages[0].graphic.tile == EventTileRef{"field", 1, 2, 0, 0});
     CHECK(event.pages[0].graphic.sheet.empty());
     CHECK_FALSE(event.pages[0].graphic.empty());
-    CHECK(event.pages[1].graphic.tile == -1);
-    CHECK(event.pages[2].graphic.empty());
+    CHECK(event.pages[1].graphic.tile == EventTileRef{"field", 0, 0, 0, 1});
+    CHECK(event.pages[2].graphic.tile.empty());
+    CHECK(event.pages[3].graphic.empty());
+    const TilemapDatabase tilemaps = fieldTilemaps();
+    CHECK(validateMapTiles(*result.value, tilemaps).empty());
+    // Тайлы событий — в таблице карты (и Used: нужны для отрисовки).
+    const MapTileTable table(*result.value, tilemaps, MapTileTable::Scope::Used);
+    const TableTile* above = table.tile(table.eventTile(event.pages[0].graphic.tile));
+    REQUIRE(above != nullptr);
+    CHECK(above->props.passage == Passage::Above);
+    const TableTile* water = table.tile(table.eventTile(event.pages[1].graphic.tile));
+    REQUIRE(water != nullptr);
+    CHECK(water->kind == CellKind::Anitile);
+    CHECK(water->frames == 3);
 
-    const auto tilesets = parseTilesets(bytes(kTilesets), "t");
-    REQUIRE(tilesets.ok());
-    const TilesetDef& field = *tilesets.value->find("field");
-    CHECK(validateMapTiles(*result.value, field).empty());
+    // Пустая ячейка или нет анитайла — ошибка называет событие и страницу.
+    const auto missing = parseMap(bytes(mapV3(R"({ "id": 3, "x": 0, "y": 0, "pages": [ {},
+        { "graphic": { "tile": { "tilemap": "field", "tileset": 1, "at": [0, 1] } } } ] })")),
+                                  "m");
+    REQUIRE_MESSAGE(missing.ok(), missing.error);
+    CHECK(contains(validateMapTiles(*missing.value, tilemaps), "событие 3, страница 2: тайла нет в тайлмапе"));
+    const auto noAnitile = parseMap(
+        bytes(mapV3(
+            R"({ "id": 3, "x": 0, "y": 0, "pages": [ { "graphic": { "tile": { "tilemap": "field", "anitile": 9 } } } ] })")),
+        "m");
+    REQUIRE(noAnitile.ok());
+    CHECK(contains(validateMapTiles(*noAnitile.value, tilemaps), "событие 3, страница 1"));
 
-    // Тайла нет в тайлсете — ошибка называет событие и страницу.
-    const auto big =
-        parseMap(bytes(mapV2(R"({ "id": 3, "x": 0, "y": 0, "pages": [ {}, { "graphic": { "tile": 99 } } ] })")), "m");
-    REQUIRE(big.ok());
-    CHECK(contains(validateMapTiles(*big.value, field), "событие 3, страница 2: тайла 99 нет"));
-
-    // Лист и тайл сразу — ошибка разбора.
-    const auto both = parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [
-        { "graphic": { "sheet": "villager", "tile": 1 } } ] })")),
+    // Лист и тайл сразу, тайл и анитайл сразу, тайлмап не из списка карты — ошибки разбора.
+    const auto both = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [
+        { "graphic": { "sheet": "villager", "tile": { "tilemap": "field", "anitile": 1 } } } ] })")),
                                "m");
     CHECK(contains(both.error, "«events[0].pages[0].graphic»: графика страницы — лист персонажа"));
-    const auto negative =
-        parseMap(bytes(mapV2(R"({ "id": 1, "x": 0, "y": 0, "pages": [ { "graphic": { "tile": -1 } } ] })")), "m");
-    CHECK(contains(negative.error, "«events[0].pages[0].graphic.tile»"));
+    const auto kinds = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [
+        { "graphic": { "tile": { "tilemap": "field", "anitile": 1, "tileset": 1 } } } ] })")),
+                                "m");
+    CHECK(contains(kinds.error, "«events[0].pages[0].graphic.tile»"));
+    const auto foreign = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [
+        { "graphic": { "tile": { "tilemap": "house", "anitile": 1 } } } ] })")),
+                                  "m");
+    CHECK(contains(foreign.error, "«events[0].pages[0].graphic.tile»: тайлмапа \"house\" нет"));
+    const auto number =
+        parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [ { "graphic": { "tile": 2 } } ] })")), "m");
+    CHECK(contains(number.error, "«events[0].pages[0].graphic.tile»"));
+}
+
+TEST_CASE("Таблица тайлов карты: тайлы, анитайл, ячейки без повторов") {
+    const auto map = parseMap(bytes(kMap), "meadow.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    const TilemapDatabase tilemaps = fieldTilemaps();
+    const MapTileTable used(*map.value, tilemaps, MapTileTable::Scope::Used);
+    // Нарисованы тайлы (0, 0), (1, 0), (2, 0), (3, 0) и анитайл; ячейки: 4 тайла + 3 кадра.
+    CHECK(used.tiles().size() == 5);
+    CHECK(used.cells().size() == 7);
+    REQUIRE(used.images().size() == 1);
+    CHECK(used.images()[0].path == "assets/tilesets/field.png");
+    const TableTile* wall = used.tile(0, tileCode(0, 1, 0));
+    REQUIRE(wall != nullptr);
+    CHECK(wall->kind == CellKind::Tile);
+    CHECK(wall->props.passage == Passage::Blocked);
+    CHECK(used.cells()[static_cast<std::size_t>(wall->frameCell(0))] == ImageCell{0, 1, 0});
+    CHECK(used.tileOf(0, tileCode(0, 2, 0)) == -1); // на ground не нарисован
+    const TableTile* water = used.tile(1, anitileCode(0));
+    REQUIRE(water != nullptr);
+    CHECK(water->kind == CellKind::Anitile);
+    CHECK(water->frames == 3);
+    CHECK(water->frameAt(0) == 0);
+    CHECK(water->frameAt(20) == 1);
+    CHECK(water->frameAt(60) == 0);
+    CHECK(used.cells()[static_cast<std::size_t>(water->frameCell(2))] == ImageCell{0, 2, 1});
+    CHECK(used.tileOf(0, kNoTile) == -1);
+    CHECK(used.tileOf(0, anitileCode(0)) == -1); // у слоя ground нет анитайлов
+    CHECK(used.eventTile(EventTileRef{}) == -1);
+    // Один и тот же тайл на двух слоях — один тайл таблицы.
+    const MapTileTable all(*map.value, tilemaps, MapTileTable::Scope::Assigned);
+    CHECK(all.tileOf(0, tileCode(0, 2, 0)) >= 0);
+    CHECK(all.tileOf(0, tileCode(0, 2, 0)) == all.tileOf(1, tileCode(0, 2, 0)));
+
+    // Assigned — всё назначенное: все заполненные ячейки тайлсета, даже не нарисованные.
+    std::string sparse(kMap);
+    sparse.replace(sparse.find("[0, 0, 0, 0, 1, 0]"), 18, "[0, 0, 0, 0, 0, 0]");
+    const auto sparseMap = parseMap(bytes(sparse), "m");
+    REQUIRE(sparseMap.ok());
+    const MapTileTable usedOnly(*sparseMap.value, tilemaps, MapTileTable::Scope::Used);
+    const MapTileTable assigned(*sparseMap.value, tilemaps, MapTileTable::Scope::Assigned);
+    CHECK(usedOnly.tileOf(0, tileCode(0, 1, 0)) == -1);
+    CHECK(assigned.tileOf(0, tileCode(0, 1, 0)) >= 0);
+    CHECK(assigned.tileOf(0, tileCode(0, 0, 1)) == -1); // пустая ячейка
 }
 
 TEST_CASE("Сравнение и присваивание переменных") {
@@ -588,7 +716,7 @@ namespace {
 
 // Карта версии 2 с одним событием, у страницы которого заданы команды и движение.
 std::string mapWithPage(std::string_view page) {
-    return mapV2(std::string(R"({ "id": 1, "x": 0, "y": 0, "pages": [ )") + std::string(page) + " ] }");
+    return mapV3(std::string(R"({ "id": 1, "x": 0, "y": 0, "pages": [ )") + std::string(page) + " ] }");
 }
 
 } // namespace
@@ -703,9 +831,10 @@ TEST_CASE("Скорость и частота движения") {
 }
 
 TEST_CASE("Музыка карты") {
-    std::string text = mapV2("");
-    const std::string_view tileset = R"("tileset": "field")";
-    text.replace(text.find(tileset), tileset.size(), R"("tileset": "field", "music": "assets/audio/music/meadow.ogg")");
+    std::string text = mapV3("");
+    const std::string_view tilemaps = R"("tilemaps": ["field"])";
+    text.replace(text.find(tilemaps), tilemaps.size(),
+                 R"("tilemaps": ["field"], "music": "assets/audio/music/meadow.ogg")");
     const auto map = parseMap(bytes(text), "m.json");
     REQUIRE_MESSAGE(map.ok(), map.error);
     CHECK(map.value->music == "assets/audio/music/meadow.ogg");
@@ -1016,8 +1145,8 @@ TEST_CASE("Регионы и случайные встречи на карте")
     db.troops.resize(2);
     db.troops[0].id = 3;
     db.troops[1].id = 4;
-    const std::string map = R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 3, "height": 2,
-        "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0, 0,0,0] } ],
+    const std::string map = R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 3, "height": 2,
+        "tilemaps": [], "layers": [ { "name": "ground", "tiles": [-1,-1,-1, -1,-1,-1] } ],
         "regions": [0, 1, 1, 0, 2, 255],
         "encounters": { "steps": 25, "troops": [ { "troop": 3, "weight": 20, "regions": [1, 2] }, { "troop": 4 } ] } })";
     const auto result = parseMap(bytes(map), "m.json", &db);
@@ -1037,8 +1166,8 @@ TEST_CASE("Регионы и случайные встречи на карте")
     CHECK(def.encounters[1].regions.empty());
 
     const auto errorOf = [&db](std::string_view extra) {
-        return parseMap(bytes(std::string(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 3, "height": 2,
-            "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0, 0,0,0] } ], )") +
+        return parseMap(bytes(std::string(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 3, "height": 2,
+            "tilemaps": [], "layers": [ { "name": "ground", "tiles": [-1,-1,-1, -1,-1,-1] } ], )") +
                               std::string(extra) + " }"),
                         "m.json", &db)
             .error;

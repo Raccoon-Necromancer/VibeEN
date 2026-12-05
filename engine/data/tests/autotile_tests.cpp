@@ -1,6 +1,7 @@
 #include <rccfrg/data/autotile.hpp>
 #include <rccfrg/data/map.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/data/tilemap.hpp>
 
 #include <doctest/doctest.h>
 
@@ -24,13 +25,15 @@ bool contains(const std::string& text, std::string_view part) {
     return text.find(part) != std::string::npos;
 }
 
-// Тайлсет 8×7: вода — блок от тайла 34 (строка 4, столбец 2) с тремя кадрами, дорожка — от тайла 32.
-constexpr std::string_view kTilesets = R"({
-  "format": "rccfrg.tilesets", "version": 1,
-  "tilesets": [ { "id": "field", "image": "assets/tilesets/field.png", "tileSize": 48, "columns": 8, "rows": 7,
-                  "tiles": { "34": { "passage": "blocked", "terrainTag": 1 }, "32": { "terrainTag": 2 } },
-                  "autotiles": [ { "id": 1, "name": "Дорожка", "tile": 32, "layout": "quarters" },
-                                 { "id": 2, "name": "Вода", "tile": 34, "frames": 3, "frameTime": 20 } ] } ]
+// Тайлмап с двумя автотайлами (M11a): дорожка — блок от ячейки (0, 4), вода — от (2, 4), три кадра.
+constexpr std::string_view kTilemap = R"({
+  "format": "rccfrg.tilemap", "version": 1, "id": "field",
+  "images": [ { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 } ],
+  "autotiles": { "columns": 8, "rows": 1,
+                 "items": [ { "id": 1, "at": [0, 0], "name": "Дорожка", "src": [0, 0, 4], "layout": "quarters",
+                              "terrainTag": 2 },
+                            { "id": 2, "at": [1, 0], "name": "Вода", "src": [0, 2, 4], "frames": 3, "frameTime": 20,
+                              "passage": "blocked", "terrainTag": 1 } ] }
 })";
 
 std::string replaced(std::string_view text, std::string_view from, std::string_view to) {
@@ -43,74 +46,87 @@ std::string replaced(std::string_view text, std::string_view from, std::string_v
 
 } // namespace
 
-TEST_CASE("Автотайлы: наборы в тайлсете и свойства клетки набора") {
-    const auto result = parseTilesets(bytes(kTilesets), "tilesets.json");
+TEST_CASE("Автотайлы: раздел тайлмапа, блок кадра и свойства") {
+    const auto result = parseTilemap(bytes(kTilemap), "field.json");
     REQUIRE_MESSAGE(result.ok(), result.error);
-    const TilesetDef& tileset = result.value->tilesets.front();
-    REQUIRE(tileset.autotiles.size() == 2);
-    const AutotileDef* path = tileset.autotile(1);
+    const TilemapDef& tilemap = *result.value;
+    REQUIRE(tilemap.autotiles.size() == 2);
+    CHECK(tilemap.autotilePalette == PaletteSize{8, 1});
+    const AutotileDef* path = tilemap.autotile(1);
     REQUIRE(path != nullptr);
     CHECK(path->name == "Дорожка");
-    CHECK(path->tile == 32);
+    CHECK(path->src == ImageCell{0, 0, 4});
     CHECK(path->layout == AutotileLayout::Quarters);
     CHECK(path->frames == 1);
-    const AutotileDef* water = tileset.autotile(2);
+    CHECK(path->props.terrainTag == 2);
+    CHECK(path->props.passage == Passage::Passable);
+    const AutotileDef* water = tilemap.autotile(2);
     REQUIRE(water != nullptr);
+    CHECK(water->x == 1);
     CHECK(water->frames == 3);
     CHECK(water->frameTime == 20);
-    CHECK(tileset.autotile(3) == nullptr);
+    CHECK(water->props.passage == Passage::Blocked);
+    // Кадр k — блок через 2·k столбцов.
+    CHECK(water->blockCell(0, 1, 2) == ImageCell{0, 3, 6});
+    CHECK(water->blockCell(2, 0, 0) == ImageCell{0, 6, 4});
+    CHECK(tilemap.autotile(3) == nullptr);
 
-    // Код набора: -1 - ID; свойства клетки — свойства тайла tile набора.
-    CHECK(autotileCode(1) == -2);
-    CHECK(autotileIdOf(-3) == 2);
+    CHECK(cellKind(autotileCode(1)) == CellKind::Autotile);
+    CHECK(cellSlot(autotileCode(1)) == 1);
     CHECK_FALSE(isAutotileCode(kNoTile));
-    CHECK(tileset.props(autotileCode(2)).passage == Passage::Blocked);
-    CHECK(tileset.props(autotileCode(2)).terrainTag == 1);
-    CHECK(tileset.props(autotileCode(1)).terrainTag == 2);
-    CHECK(tileset.props(autotileCode(7)).passage == Passage::Passable); // набора нет
+    CHECK_FALSE(isAutotileCode(anitileCode(0)));
 }
 
 TEST_CASE("Автотайлы: ошибки с путём до поля") {
-    const auto error = [](const std::string& text) { return parseTilesets(bytes(text), "t").error; };
-    CHECK(contains(error(replaced(kTilesets, R"("id": 2)", R"("id": 1)")),
-                   "«tilesets[0].autotiles[1].id»: набор с ID 1 уже есть"));
-    // Блок 2×3 от тайла 54 (строка 6) не помещается по высоте.
-    CHECK(contains(error(replaced(kTilesets, R"("tile": 34)", R"("tile": 54)")),
-                   "«tilesets[0].autotiles[1].tile»: блок набора"));
-    // Блок от столбца 7 не помещается по ширине.
-    CHECK(contains(error(replaced(kTilesets, R"("tile": 32)", R"("tile": 39)")), "«tilesets[0].autotiles[0].tile»"));
-    // Четыре кадра от столбца 2: 2 + 4·2 > 8.
-    CHECK(
-        contains(error(replaced(kTilesets, R"("frames": 3)", R"("frames": 4)")), "«tilesets[0].autotiles[1].frames»"));
-    CHECK(contains(error(replaced(kTilesets, R"("layout": "quarters")", R"("layout": "blob")")),
-                   "«tilesets[0].autotiles[0].layout»"));
-    CHECK(contains(error(replaced(kTilesets, R"("tileSize": 48)", R"("tileSize": 47)")),
-                   "«tilesets[0].tileSize»: у тайлсета с автотайлами размер тайла должен быть чётным"));
-    CHECK(contains(error(replaced(kTilesets, R"("tile": 32)", R"("tile": 56)")), "«tilesets[0].autotiles[0].tile»"));
+    const auto check = [](std::string_view from, std::string_view to, std::string_view part) {
+        const std::string error = parseTilemap(bytes(replaced(kTilemap, from, to)), "t").error;
+        INFO(error);
+        CHECK(contains(error, part));
+    };
+    check(R"("id": 2)", R"("id": 1)", "«autotiles.items[1].id»");
+    check(R"("at": [1, 0])", R"("at": [0, 0])", "«autotiles.items[1].at»");
+    check(R"("at": [1, 0])", R"("at": [8, 0])", "«autotiles.items[1].at");
+    check(R"("frames": 3)", R"("frames": 17)", "«autotiles.items[1].frames»");
+    check(R"("layout": "quarters")", R"("layout": "blob")", "«autotiles.items[0].layout»");
+    check(R"("src": [0, 0, 4])", R"("src": [1, 0, 4])", "«autotiles.items[0].src[0]»");
 }
 
-TEST_CASE("Автотайлы: коды наборов в слоях карты") {
+TEST_CASE("Автотайлы: коды в слоях карты, таблица — шесть ячеек на кадр") {
     constexpr std::string_view kMap = R"({
-      "format": "rccfrg.map", "version": 2, "id": "pond", "width": 3, "height": 2, "tileset": "field",
-      "layers": [ { "name": "ground", "tiles": [0, -3, -3, -2, -3, -1] } ] })";
+      "format": "rccfrg.map", "version": 3, "id": "pond", "width": 3, "height": 2, "tilemaps": ["field"],
+      "layers": [ { "name": "ground",
+                    "autotiles": [ { "tilemap": "field", "autotile": 2 }, { "tilemap": "field", "autotile": 1 } ],
+                    "tiles": [-1, 65536, 65536, 65537, 65536, -1] } ] })";
     const auto map = parseMap(bytes(kMap), "pond.json");
     REQUIRE_MESSAGE(map.ok(), map.error);
-    CHECK(map.value->tileAt(0, 1, 0) == autotileCode(2));
+    CHECK(map.value->tileAt(0, 1, 0) == autotileCode(0));
     CHECK(map.value->tileAt(0, 0, 1) == autotileCode(1));
 
-    const auto tilesets = parseTilesets(bytes(kTilesets), "t");
-    REQUIRE(tilesets.ok());
-    CHECK(validateMapTiles(*map.value, tilesets.value->tilesets.front()).empty());
+    const auto tilemap = parseTilemap(bytes(kTilemap), "t");
+    REQUIRE(tilemap.ok());
+    TilemapDatabase tilemaps;
+    tilemaps.tilemaps.push_back(*tilemap.value);
+    CHECK(validateMapTiles(*map.value, tilemaps).empty());
 
-    // Набора 3 в тайлсете нет — ошибка с клеткой.
-    const auto missing = parseMap(bytes(replaced(kMap, "-2, -3, -1", "-4, -3, -1")), "pond.json");
-    REQUIRE(missing.ok());
-    const std::string error = validateMapTiles(*missing.value, tilesets.value->tilesets.front());
-    CHECK(contains(error, "клетка (0, 1): набора автотайлов 3 (код -4) нет в тайлсете \"field\""));
+    const MapTileTable table(*map.value, tilemaps, MapTileTable::Scope::Used);
+    const TableTile* water = table.tile(0, autotileCode(0));
+    REQUIRE(water != nullptr);
+    CHECK(water->kind == CellKind::Autotile);
+    CHECK(water->frames == 3);
+    CHECK(water->cells.size() == 18);
+    CHECK(water->props.passage == Passage::Blocked);
+    CHECK(table.cells()[static_cast<std::size_t>(water->blockCell(1, 1, 2))] == ImageCell{0, 5, 6});
+    const TableTile* path = table.tile(0, autotileCode(1));
+    REQUIRE(path != nullptr);
+    CHECK(path->cells.size() == 6);
 
-    // Код меньше допустимого — ошибка разбора.
-    const auto tooSmall = parseMap(bytes(replaced(kMap, "-2, -3, -1", "-5000, -3, -1")), "pond.json");
-    CHECK(contains(tooSmall.error, "«layers[0].tiles[3]»"));
+    // Автотайла 2 в тайлмапе нет — ошибка сверки называет назначение слоя.
+    tilemaps.tilemaps.front().autotiles.pop_back();
+    CHECK(contains(validateMapTiles(*map.value, tilemaps), "автотайла 2 нет в тайлмапе \"field\""));
+
+    // Номер назначения за списком слоя — ошибка разбора.
+    const auto tooBig = parseMap(bytes(replaced(kMap, "65537, 65536, -1", "65538, 65536, -1")), "pond.json");
+    CHECK(contains(tooBig.error, "«layers[0].tiles[3]»"));
 }
 
 TEST_CASE("Автотайлы: соседи клетки, за краем — свои") {

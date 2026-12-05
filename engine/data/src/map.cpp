@@ -1,18 +1,19 @@
 #include <rccfrg/data/map.hpp>
 
 #include <rccfrg/core/message.hpp>
-#include <rccfrg/data/tileset.hpp>
 
 #include "event_reader.hpp"
 #include "json_reader.hpp"
 
 #include <rccfrg/data/database.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::data {
@@ -23,45 +24,78 @@ namespace {
 
 constexpr int kMaxMapSide = 1024;
 
-TileLayerDef parseLayer(const Json& object, const std::string& path, int width, int height) {
+// Назначения слоя одного вида: key — "tilesets", "autotiles" или "anitiles", idKey — "tileset",
+// "autotile" или "anitile".
+std::vector<LayerSlot> parseSlots(const Json& object, const std::string& path, std::string_view key,
+                                  std::string_view idKey, int maxId, const std::vector<std::string>& tilemaps) {
+    std::vector<LayerSlot> slots;
+    const Json* list = optionalField(object, key);
+    if (list == nullptr) {
+        return slots;
+    }
+    const std::string listPath = child(path, key);
+    requireArray(*list, listPath);
+    if (list->size() > static_cast<std::size_t>(kMaxLayerSlots)) {
+        fail(listPath, core::msg("map.slotCount", "у слоя больше {0} назначений ({1})", kMaxLayerSlots, list->size()));
+    }
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        const std::string slotPath = element(listPath, i);
+        const Json& item = requireObject((*list)[i], slotPath);
+        LayerSlot slot;
+        slot.tilemap = asNonEmptyString(field(item, "tilemap", slotPath), child(slotPath, "tilemap"));
+        if (std::find(tilemaps.begin(), tilemaps.end(), slot.tilemap) == tilemaps.end()) {
+            fail(child(slotPath, "tilemap"),
+                 core::msg("map.slotTilemap", "тайлмапа \"{0}\" нет в \"tilemaps\" карты", slot.tilemap));
+        }
+        slot.id = asIntInRange(field(item, idKey, slotPath), child(slotPath, idKey), 1, maxId);
+        if (std::find(slots.begin(), slots.end(), slot) != slots.end()) {
+            fail(slotPath, core::msg("map.slotTaken", "это назначение у слоя уже есть"));
+        }
+        slots.push_back(std::move(slot));
+    }
+    return slots;
+}
+
+TileLayerDef parseLayer(const Json& object, const std::string& path, const MapDef& map) {
     requireObject(object, path);
     TileLayerDef layer;
     layer.name = asNonEmptyString(field(object, "name", path), child(path, "name"));
+    layer.tilesets = parseSlots(object, path, "tilesets", "tileset", kMaxTilemapTilesets, map.tilemaps);
+    layer.autotiles = parseSlots(object, path, "autotiles", "autotile", kMaxAutotileId, map.tilemaps);
+    layer.anitiles = parseSlots(object, path, "anitiles", "anitile", kMaxTilemapItemId, map.tilemaps);
     const std::string tilesPath = child(path, "tiles");
     const Json& tiles = requireArray(field(object, "tiles", path), tilesPath);
-    const auto expected = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    const auto expected = static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height);
     if (tiles.size() != expected) {
         fail(tilesPath, core::msg("map.tileCount", "ожидалось {0} чисел (ширина × высота), а в файле {1}", expected,
                                   tiles.size()));
     }
     layer.tiles.reserve(expected);
     for (std::size_t i = 0; i < tiles.size(); ++i) {
-        layer.tiles.push_back(asIntElementInRange(tiles, i, tilesPath, autotileCode(kMaxAutotileId), 1 << 16));
+        const int code = asIntElementInRange(tiles, i, tilesPath, kNoTile, kCellCodeEnd - 1);
+        const CellKind kind = cellKind(code);
+        if (kind != CellKind::Empty && cellSlot(code) >= static_cast<int>(layer.slots(kind).size())) {
+            const auto width = static_cast<std::size_t>(map.width);
+            fail(element(tilesPath, i),
+                 core::msg("map.cellSlot",
+                           "клетка ({0}, {1}): код {2} ссылается на назначение {3}, а у слоя назначено {4} ({5})",
+                           i % width, i / width, code, cellSlot(code) + 1, layer.slots(kind).size(),
+                           kind == CellKind::Tile       ? "tilesets"
+                           : kind == CellKind::Autotile ? "autotiles"
+                                                        : "anitiles"));
+        }
+        layer.tiles.push_back(code);
     }
     return layer;
 }
 
-MapEventDef parseEvent(const Json& object, const std::string& path, int width, int height, int version,
-                       const Database* database) {
+MapEventDef parseEvent(const Json& object, const std::string& path, int width, int height, const Database* database) {
     requireObject(object, path);
     MapEventDef event;
     event.id = asIntInRange(field(object, "id", path), child(path, "id"), 1, 1 << 20);
     event.name = stringField(object, "name", path, {});
     event.x = asIntInRange(field(object, "x", path), child(path, "x"), 0, width - 1);
     event.y = asIntInRange(field(object, "y", path), child(path, "y"), 0, height - 1);
-
-    if (version == 1) {
-        // Версия 1: событие без страниц — неподвижный объект с графикой.
-        EventPage page;
-        page.graphic.direction = directionField(object, "direction", path, Direction::Down);
-        page.graphic.sheet = stringField(object, "sheet", path, {});
-        page.through = boolField(object, "through", path, false);
-        if (const Json* priority = optionalField(object, "priority")) {
-            page.priority = parsePriority(*priority, child(path, "priority"));
-        }
-        event.pages.push_back(std::move(page));
-        return event;
-    }
 
     const std::string pagesPath = child(path, "pages");
     const Json& pages = requireArray(field(object, "pages", path), pagesPath);
@@ -117,13 +151,26 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                             const Database* database) {
     return guard<MapDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.map", kMapFormatVersion);
-        const int version = document["version"].get<int>();
+        if (const int version = document["version"].get<int>(); version < kMapFormatVersion) {
+            fail("version", legacyProjectMessage());
+        }
         MapDef map;
         map.id = asNonEmptyString(field(document, "id", {}), "id");
         map.name = stringField(document, "name", {}, map.id);
         map.width = asIntInRange(field(document, "width", {}), "width", 1, kMaxMapSide);
         map.height = asIntInRange(field(document, "height", {}), "height", 1, kMaxMapSide);
-        map.tileset = asNonEmptyString(field(document, "tileset", {}), "tileset");
+        const Json& tilemaps = requireArray(field(document, "tilemaps", {}), "tilemaps");
+        if (tilemaps.size() > static_cast<std::size_t>(kMaxMapTilemaps)) {
+            fail("tilemaps", core::msg("map.tilemapCount", "у карты может быть не больше {0} тайлмапов, а их {1}",
+                                       kMaxMapTilemaps, tilemaps.size()));
+        }
+        for (std::size_t i = 0; i < tilemaps.size(); ++i) {
+            std::string id = asNonEmptyString(tilemaps[i], element("tilemaps", i));
+            if (std::find(map.tilemaps.begin(), map.tilemaps.end(), id) != map.tilemaps.end()) {
+                fail(element("tilemaps", i), core::msg("map.tilemapTaken", "тайлмап \"{0}\" уже есть в списке", id));
+            }
+            map.tilemaps.push_back(std::move(id));
+        }
         map.music = stringField(document, "music", {}, {});
         map.battleBackground = stringField(document, "battleBackground", {}, {});
 
@@ -134,7 +181,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         std::unordered_set<std::string> layerNames;
         for (std::size_t i = 0; i < layers.size(); ++i) {
             const std::string path = element("layers", i);
-            TileLayerDef layer = parseLayer(layers[i], path, map.width, map.height);
+            TileLayerDef layer = parseLayer(layers[i], path, map);
             if (!layerNames.insert(layer.name).second) {
                 fail(child(path, "name"), core::msg("map.layerTaken", "слой \"{0}\" уже есть", layer.name));
             }
@@ -169,9 +216,17 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
             std::unordered_set<int> ids;
             for (std::size_t i = 0; i < events->size(); ++i) {
                 const std::string path = element("events", i);
-                MapEventDef event = parseEvent((*events)[i], path, map.width, map.height, version, database);
+                MapEventDef event = parseEvent((*events)[i], path, map.width, map.height, database);
                 if (!ids.insert(event.id).second) {
                     fail(child(path, "id"), core::msg("map.eventTaken", "событие с ID {0} уже есть", event.id));
+                }
+                for (std::size_t page = 0; page < event.pages.size(); ++page) {
+                    const std::string& tilemap = event.pages[page].graphic.tile.tilemap;
+                    if (!tilemap.empty() &&
+                        std::find(map.tilemaps.begin(), map.tilemaps.end(), tilemap) == map.tilemaps.end()) {
+                        fail(child(child(element(child(path, "pages"), page), "graphic"), "tile"),
+                             core::msg("map.slotTilemap", "тайлмапа \"{0}\" нет в \"tilemaps\" карты", tilemap));
+                    }
                 }
                 map.events.push_back(std::move(event));
             }
@@ -180,33 +235,111 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
     });
 }
 
-std::string validateMapTiles(const MapDef& map, const TilesetDef& tileset) {
+const std::vector<LayerSlot>& TileLayerDef::slots(CellKind kind) const noexcept {
+    switch (kind) {
+    case CellKind::Autotile:
+        return autotiles;
+    case CellKind::Anitile:
+        return anitiles;
+    case CellKind::Tile:
+    case CellKind::Empty:
+        break;
+    }
+    return tilesets;
+}
+
+std::vector<LayerSlot>& TileLayerDef::slots(CellKind kind) noexcept {
+    return const_cast<std::vector<LayerSlot>&>(std::as_const(*this).slots(kind));
+}
+
+std::string legacyProjectMessage() {
+    return core::msg("map.legacy", "проект старого формата (тайлсеты до M11): откройте его в редакторе — он "
+                                   "переведёт тайлсеты в тайлмапы");
+}
+
+bool isLegacyMapDocument(std::span<const std::uint8_t> bytes) noexcept {
+    try {
+        const Json document = Json::parse(bytes.begin(), bytes.end(), nullptr, false);
+        if (!document.is_object()) {
+            return false;
+        }
+        const auto version = document.find("version");
+        return document.value("format", std::string{}) == "rccfrg.map" && version != document.end() &&
+               version->is_number_integer() && version->get<long long>() >= 1 &&
+               version->get<long long>() < kMapFormatVersion;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+std::string validateMapTiles(const MapDef& map, const TilemapDatabase& tilemaps) {
+    for (const std::string& id : map.tilemaps) {
+        if (tilemaps.find(id) == nullptr) {
+            return core::msg("map.noTilemap", "карта \"{0}\": тайлмапа \"{1}\" нет в data/tilemaps/", map.id, id);
+        }
+    }
+    const auto width = static_cast<std::size_t>(map.width);
     for (const TileLayerDef& layer : map.layers) {
-        for (std::size_t i = 0; i < layer.tiles.size(); ++i) {
-            const int tile = layer.tiles[i];
-            const auto width = static_cast<std::size_t>(map.width);
-            const auto cell = [&] {
-                return core::msg("map.cell", "карта \"{0}\", слой \"{1}\", клетка ({2}, {3}): ", map.id, layer.name,
-                                 i % width, i / width);
-            };
-            if (tile >= tileset.tileCount()) {
-                return core::msg("map.noTile", "{0}тайла {1} нет в тайлсете \"{2}\" (в нём {3} тайлов)", cell(), tile,
-                                 tileset.id, tileset.tileCount());
+        const auto where = [&](std::string_view kind, std::size_t slot) {
+            return core::msg("map.slotWhere", "карта \"{0}\", слой \"{1}\", {2}[{3}]: ", map.id, layer.name, kind,
+                             slot);
+        };
+        for (std::size_t i = 0; i < layer.tilesets.size(); ++i) {
+            const TilemapDef* tilemap = tilemaps.find(layer.tilesets[i].tilemap);
+            if (tilemap != nullptr && tilemap->tileset(layer.tilesets[i].id) == nullptr) {
+                return core::msg("map.noSlotTileset", "{0}тайлсета {1} нет в тайлмапе \"{2}\"", where("tilesets", i),
+                                 layer.tilesets[i].id, tilemap->id);
             }
-            if (isAutotileCode(tile) && tileset.autotile(autotileIdOf(tile)) == nullptr) {
-                return core::msg("map.noAutotile", "{0}набора автотайлов {1} (код {2}) нет в тайлсете \"{3}\"", cell(),
-                                 autotileIdOf(tile), tile, tileset.id);
+        }
+        for (std::size_t i = 0; i < layer.autotiles.size(); ++i) {
+            const TilemapDef* tilemap = tilemaps.find(layer.autotiles[i].tilemap);
+            if (tilemap != nullptr && tilemap->autotile(layer.autotiles[i].id) == nullptr) {
+                return core::msg("map.noSlotAutotile", "{0}автотайла {1} нет в тайлмапе \"{2}\"", where("autotiles", i),
+                                 layer.autotiles[i].id, tilemap->id);
+            }
+        }
+        for (std::size_t i = 0; i < layer.anitiles.size(); ++i) {
+            const TilemapDef* tilemap = tilemaps.find(layer.anitiles[i].tilemap);
+            if (tilemap != nullptr && tilemap->anitile(layer.anitiles[i].id) == nullptr) {
+                return core::msg("map.noSlotAnitile", "{0}анитайла {1} нет в тайлмапе \"{2}\"", where("anitiles", i),
+                                 layer.anitiles[i].id, tilemap->id);
+            }
+        }
+        for (std::size_t i = 0; i < layer.tiles.size(); ++i) {
+            const int code = layer.tiles[i];
+            if (cellKind(code) != CellKind::Tile) {
+                continue;
+            }
+            const LayerSlot& slot = layer.tilesets[static_cast<std::size_t>(cellSlot(code))];
+            const TilemapDef* tilemap = tilemaps.find(slot.tilemap);
+            const TilesetDef* tileset = tilemap == nullptr ? nullptr : tilemap->tileset(slot.id);
+            if (tileset != nullptr && tileset->cell(tileColumn(code), tileRow(code)) == nullptr) {
+                return core::msg("map.emptyPaletteCell",
+                                 "карта \"{0}\", слой \"{1}\", клетка ({2}, {3}): ячейка ({4}, {5}) тайлсета {6} "
+                                 "тайлмапа \"{7}\" пуста или за краем палитры",
+                                 map.id, layer.name, i % width, i / width, tileColumn(code), tileRow(code), slot.id,
+                                 slot.tilemap);
             }
         }
     }
     for (const MapEventDef& event : map.events) {
         for (std::size_t page = 0; page < event.pages.size(); ++page) {
-            const int tile = event.pages[page].graphic.tile;
-            if (tile >= tileset.tileCount()) {
-                return core::msg(
-                    "map.eventNoTile",
-                    "карта \"{0}\", событие {1}, страница {2}: тайла {3} нет в тайлсете \"{4}\" (в нём {5} тайлов)",
-                    map.id, event.id, page + 1, tile, tileset.id, tileset.tileCount());
+            const EventTileRef& ref = event.pages[page].graphic.tile;
+            if (ref.empty()) {
+                continue;
+            }
+            const TilemapDef* tilemap = tilemaps.find(ref.tilemap);
+            if (tilemap == nullptr) {
+                continue; // тайлмапа нет — сказано выше
+            }
+            const bool found = ref.anitile > 0
+                                   ? tilemap->anitile(ref.anitile) != nullptr
+                                   : tilemap->tileset(ref.tileset) != nullptr &&
+                                         tilemap->tileset(ref.tileset)->cell(ref.column, ref.row) != nullptr;
+            if (!found) {
+                return core::msg("map.eventNoTile",
+                                 "карта \"{0}\", событие {1}, страница {2}: тайла нет в тайлмапе \"{3}\"", map.id,
+                                 event.id, page + 1, ref.tilemap);
             }
         }
     }

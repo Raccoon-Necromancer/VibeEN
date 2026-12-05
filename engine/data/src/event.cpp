@@ -3,6 +3,7 @@
 #include <rccfrg/core/message.hpp>
 
 #include <rccfrg/data/database.hpp>
+#include <rccfrg/data/tilemap.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -364,7 +365,27 @@ EventGraphic parseGraphic(const Json& object, const std::string& path) {
     graphic.sheet = stringField(object, "sheet", path, {});
     graphic.direction = directionField(object, "direction", path, Direction::Down);
     if (const Json* tile = optionalField(object, "tile")) {
-        graphic.tile = asIntInRange(*tile, child(path, "tile"), 0, 1 << 16);
+        const std::string tilePath = child(path, "tile");
+        requireObject(*tile, tilePath);
+        EventTileRef& ref = graphic.tile;
+        ref.tilemap = asNonEmptyString(field(*tile, "tilemap", tilePath), child(tilePath, "tilemap"));
+        if (const Json* anitile = optionalField(*tile, "anitile")) {
+            ref.anitile = asIntInRange(*anitile, child(tilePath, "anitile"), 1, kMaxTilemapItemId);
+            if (optionalField(*tile, "tileset") != nullptr) {
+                fail(tilePath, core::msg("event.tileKind", "тайл события — ячейка тайлсета (\"tileset\" и \"at\") "
+                                                           "или анитайл (\"anitile\"), не оба сразу"));
+            }
+        } else {
+            ref.tileset =
+                asIntInRange(field(*tile, "tileset", tilePath), child(tilePath, "tileset"), 1, kMaxTilemapTilesets);
+            const std::string atPath = child(tilePath, "at");
+            const Json& at = requireArray(field(*tile, "at", tilePath), atPath);
+            if (at.size() != 2) {
+                fail(atPath, core::msg("tilemap.place", "ожидалось [столбец, строка]"));
+            }
+            ref.column = asIntInRange(at[0], element(atPath, 0), 0, kMaxPaletteSide - 1);
+            ref.row = asIntInRange(at[1], element(atPath, 1), 0, kMaxPaletteSide - 1);
+        }
         if (!graphic.sheet.empty()) {
             fail(path, core::msg("event.pageGraphic",
                                  "графика страницы — лист персонажа (\"sheet\") или тайл (\"tile\"), не оба сразу"));

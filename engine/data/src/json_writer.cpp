@@ -19,7 +19,12 @@ constexpr std::size_t kCompactLineLimit = 120;
 
 // Поля заголовка карты в порядке записи (как в tools/make_demo_assets.py, write_map).
 constexpr std::array<std::string_view, 9> kMapHeader = {
-    "format", "version", "id", "name", "width", "height", "tileset", "music", "battleBackground"};
+    "format", "version", "id", "name", "width", "height", "tilemaps", "music", "battleBackground"};
+
+// Назначения слоя (M11a) — каждое на своей строке слоя.
+bool isLayerSlots(std::string_view name) {
+    return name == "tilesets" || name == "autotiles" || name == "anitiles";
+}
 
 bool isContainer(const JsonDocument& value) {
     return value.is_object() || value.is_array();
@@ -268,7 +273,11 @@ std::string writeMapDocument(const JsonDocument& document) {
             if (name == "name" || name == "tiles") {
                 continue;
             }
-            layerText += firstField ? " " : ", ";
+            if (isLayerSlots(name)) {
+                layerText += firstField ? " " : ",\n      ";
+            } else {
+                layerText += firstField ? " " : ", ";
+            }
             firstField = false;
             layerText += key(name) + ": ";
             writeLine(layerText, value);
@@ -335,8 +344,10 @@ JsonStyle jsonStyleForPath(std::string_view relativePath) {
         }
     }
     const auto endsWith = [&path](std::string_view tail) { return path == tail.substr(1) || path.ends_with(tail); };
-    // Файлы, которые пишут вручную: проект, дерево карт, тайлсеты, листы персонажей.
-    if (path.ends_with(".rccfrg") || endsWith("/data/maps/index.json") || endsWith("/data/database/tilesets.json") ||
+    // Файлы, которые пишут вручную: проект, дерево карт, тайлмапы, листы персонажей.
+    if (path.ends_with(".rccfrg") || endsWith("/data/maps/index.json") ||
+        ((path.starts_with("data/tilemaps/") || path.find("/data/tilemaps/") != std::string::npos) &&
+         path.ends_with(".json")) ||
         ((path.starts_with("assets/characters/") || path.find("/assets/characters/") != std::string::npos) &&
          path.ends_with(".meta.json"))) {
         return JsonStyle::Compact;

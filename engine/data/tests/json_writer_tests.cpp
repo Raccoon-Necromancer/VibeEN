@@ -38,7 +38,8 @@ TEST_CASE("стиль записи — по пути файла") {
     CHECK(jsonStyleForPath("data/maps/meadow.json") == JsonStyle::Map);
     CHECK(jsonStyleForPath("data\\maps\\house.json") == JsonStyle::Map);
     CHECK(jsonStyleForPath("data/database/items.json") == JsonStyle::Expanded);
-    CHECK(jsonStyleForPath("data/database/tilesets.json") == JsonStyle::Compact);
+    CHECK(jsonStyleForPath("data/tilemaps/field.json") == JsonStyle::Compact);
+    CHECK(jsonStyleForPath("data/tilemaps/index.json") == JsonStyle::Compact);
     CHECK(jsonStyleForPath("assets/characters/hero.meta.json") == JsonStyle::Compact);
     CHECK(jsonStyleForPath("assets/system/window.meta.json") == JsonStyle::Expanded);
     CHECK(jsonStyleForPath("data/strings/ru.json") == JsonStyle::Expanded);
@@ -66,14 +67,16 @@ TEST_CASE("Compact — короткие объекты из значений в 
 }
 
 TEST_CASE("карта — строка тайлов на строку файла, незнакомые поля не теряются") {
-    const JsonDocument document = parse(R"({"format": "rccfrg.map", "version": 2, "id": "m", "width": 2, "height": 2,
-        "tileset": "t", "plugin.weather": {"rain": true},
-        "layers": [{"name": "g", "tiles": [0, 1, 12, -1]}], "regions": [0, 1, 0, 0],
+    const JsonDocument document = parse(R"({"format": "rccfrg.map", "version": 3, "id": "m", "width": 2, "height": 2,
+        "tilemaps": ["t"], "plugin.weather": {"rain": true},
+        "layers": [{"name": "g", "tilesets": [{"tilemap": "t", "tileset": 1}], "tiles": [0, 1, 65, -1]}],
+        "regions": [0, 1, 0, 0],
         "encounters": {"steps": 5, "troops": [{"troop": 1}]}, "events": []})");
     CHECK(writeJson(document, JsonStyle::Map) ==
-          "{\n  \"format\": \"rccfrg.map\",\n  \"version\": 2,\n  \"id\": \"m\",\n  \"width\": 2,\n  \"height\": 2,\n"
-          "  \"tileset\": \"t\",\n  \"plugin.weather\": {\n    \"rain\": true\n  },\n  \"layers\": [\n"
-          "    { \"name\": \"g\", \"tiles\": [\n       0,  1,\n      12, -1\n    ] }\n  ],\n"
+          "{\n  \"format\": \"rccfrg.map\",\n  \"version\": 3,\n  \"id\": \"m\",\n  \"width\": 2,\n  \"height\": 2,\n"
+          "  \"tilemaps\": [\"t\"],\n  \"plugin.weather\": {\n    \"rain\": true\n  },\n  \"layers\": [\n"
+          "    { \"name\": \"g\",\n      \"tilesets\": [{\"tilemap\": \"t\", \"tileset\": 1}], \"tiles\": [\n"
+          "       0,  1,\n      65, -1\n    ] }\n  ],\n"
           "  \"regions\": [\n    0, 1,\n    0, 0\n  ],\n"
           "  \"encounters\": {\"steps\": 5, \"troops\": [{\"troop\": 1}]},\n  \"events\": []\n}\n");
 }

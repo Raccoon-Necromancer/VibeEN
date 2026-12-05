@@ -147,7 +147,12 @@ public:
     [[nodiscard]] std::string commonEvent(int id) const {
         return resolve("data/common-events/" + std::to_string(id) + ".json");
     }
-    [[nodiscard]] std::string tilesets() const { return resolve("data/database/tilesets.json"); }
+    [[nodiscard]] std::string tilemapIndex() const { return resolve("data/tilemaps/index.json"); }
+    [[nodiscard]] std::string tilemap(std::string_view id) const {
+        return resolve("data/tilemaps/" + std::string(id) + ".json");
+    }
+    // Тайлсеты до M11 — признак проекта старого формата.
+    [[nodiscard]] std::string legacyTilesets() const { return resolve("data/database/tilesets.json"); }
     // Раздел базы данных: data/database/<file>, например "actors.json".
     [[nodiscard]] std::string database(std::string_view file) const {
         return resolve("data/database/" + std::string(file));
@@ -164,7 +169,7 @@ private:
 [[nodiscard]] bool readDataFile(const std::string& path, std::vector<std::uint8_t>& bytes, std::string& error);
 
 // Прочитать файл и разобрать его функцией parse(bytes, path), например:
-//   loadFile(paths.tilesets(), parseTilesets)
+//   loadFile(paths.tilemapIndex(), parseTilemapIndex)
 template <typename Parse>
 auto loadFile(const std::string& path, Parse parse) -> decltype(parse(std::span<const std::uint8_t>{}, path)) {
     using Result = decltype(parse(std::span<const std::uint8_t>{}, path));
