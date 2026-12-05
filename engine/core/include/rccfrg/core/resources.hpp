@@ -127,7 +127,7 @@ struct ResourceInfo {
     friend bool operator==(const ResourceInfo&, const ResourceInfo&) = default;
 };
 
-// Ресурс перезагружен (слушатели реестра; в M12g — событие шины).
+// Ресурс перезагружен (слушатели реестра; в M12e — событие шины).
 struct ResourceReload {
     std::string_view type;
     const std::string& path;
