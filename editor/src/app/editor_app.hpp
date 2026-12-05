@@ -78,6 +78,7 @@ struct EditorOptions {
     std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста
     std::string plugins; // открыть окно «Плагины» ("*") и выбрать плагин (ID)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
+    bool buildGameRun = false; // и начать сборку, как кнопкой «Собрать»; кадры до её конца не считаются (M12b)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
     bool migrate = false; // перевести проект в новый формат (снаряжение, тайлмапы), сохранить и закрыться
     long frames = 0; // закрыться после N кадров
@@ -753,6 +754,7 @@ private:
     Console m_console;
     Playtest m_playtest{m_console};
     BuildRunner m_buildRunner{m_console};
+    bool m_buildRunReported = false; // --build-game run: итог сборки записан в лог
     struct CreateKeyDialog {
         bool open = false;
         std::string path;

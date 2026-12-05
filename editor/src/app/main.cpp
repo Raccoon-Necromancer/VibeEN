@@ -15,7 +15,8 @@
 //   --profile           раз в секунду писать сводку времени кадра редактора ("##profile {…}", как у плеера), а
 //                       время долгих операций — открытия, проверки и сохранения проекта, разбора карты, отмены
 //                       ("##time {…}") — замеры M7b, tools/measure.py
-//   --build-game        открыть окно «Собрать игру…» (снимки проверок; сборку не начинает)
+//   --build-game [run]  открыть окно «Собрать игру…» (снимки проверок; сборку не начинает); с run — начать
+//                       сборку, как кнопкой «Собрать», и закрыться не раньше её конца (ход и итог — в лог)
 //   --check             проверить проект (как панель «Проверка»), вывести ошибки и закрыться: код 0 —
 //                       ошибок нет, 1 — есть (окно не создаётся)
 //   --size WxH          размер окна (по умолчанию 1600x900)
@@ -114,6 +115,10 @@ int main(int argc, char** argv) {
             options.plugins = hasValue && argv[i + 1][0] != '-' ? argv[++i] : "*";
         } else if (arg == "--build-game") {
             options.buildGame = true;
+            if (hasValue && std::string_view(argv[i + 1]) == "run") {
+                options.buildGameRun = true;
+                ++i;
+            }
         } else if (arg == "--asset" && hasValue) {
             options.asset = argv[++i];
         } else if (arg == "--profile-log" && hasValue) {

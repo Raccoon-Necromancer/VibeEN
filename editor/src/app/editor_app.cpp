@@ -320,6 +320,9 @@ void EditorApp::applyStartupOptions() {
     }
     if (m_options.buildGame && m_project) {
         openBuildWindow(); // проверки CI: окно «Собрать игру…»
+        if (m_options.buildGameRun) {
+            startBuild(); // проверки CI: сборка из окна — сборщик отдельной программой, как кнопкой «Собрать»
+        }
     }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
@@ -423,9 +426,9 @@ int EditorApp::run() {
             m_imguiRenderer->updateTextures(drawData);
         }
 
-        // Пока что-то читается в фоне (проект, карта, картинки), кадры не считаются для --frames: снимок — с открытым
-        // проектом и прочитанными картинками, как бы долго ни читался диск.
-        const bool loading = loadingInBackground();
+        // Пока что-то читается в фоне (проект, карта, картинки) или идёт сборка, кадры не считаются для --frames:
+        // снимок — с открытым проектом, прочитанными картинками и итогом сборки, как бы долго ни шли диск и сборка.
+        const bool loading = loadingInBackground() || m_buildRunner.running();
         const bool lastFrame = !loading && m_options.frames > 0 && m_frameCount >= m_options.frames - 1;
         if (lastFrame && !m_options.screenshot.empty()) {
             m_renderer.requestScreenshot(m_options.screenshot);
@@ -619,6 +622,14 @@ void EditorApp::frame() {
     // Процесс сборки читается каждый кадр — и без открытого проекта: иначе его вывод не забирался бы,
     // и сборщик мог встать на полном канале.
     m_buildRunner.poll();
+    if (m_options.buildGameRun && m_buildRunner.finished() && !m_buildRunReported) {
+        // Проверки CI (--build-game run): ход сборки и итог — в лог редактора.
+        m_buildRunReported = true;
+        for (const std::string& line : m_buildRunner.lines()) {
+            RCCFRG_LOG_INFO("build", "%s", line.c_str());
+        }
+        RCCFRG_LOG_INFO("editor", "Сборка из окна «Собрать игру…» закончена, код %d", m_buildRunner.exitCode());
+    }
     // Док инструментов — и без проекта, все три вкладки (решение 4 плана M10): одно окно в плавающем доке
     // ImGui показывает без дока, в углу и по размеру содержимого. «Консоль» — последней: новое окно получает
     // фокус, а вкладка окна с фокусом в доке выбрана.

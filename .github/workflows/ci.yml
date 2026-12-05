@@ -541,6 +541,26 @@ jobs:
             echo "::error::Ошибки в окне «Собрать игру…»"
             exit 1
           fi
+      - name: Редактор — сборка из окна «Собрать игру…» сборщиком rccfrg-build (M12b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Как кнопка «Собрать»: редактор запускает сборщик отдельной программой и ждёт его конца. Папку сборки
+          # он передаёт путём на диске — схема project:// есть только в редакторе. Копия демо: сборка ложится в
+          # build/ в папке проекта.
+          rm -rf demo-editor-build && cp -r samples/demo demo-editor-build
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project demo-editor-build \
+            --settings-dir editor-settings-build-run --size 1600x900 --frames 30 --build-game run \
+            --screenshot editor-build-run-${{ matrix.preset }}.png 2>&1 | tee editor-build-run.log
+          grep -q "Сборка из окна «Собрать игру…» закончена, код 0" editor-build-run.log
+          test -x demo-editor-build/build/meadow-demo-linux/meadow-demo
+          test -f demo-editor-build/build/meadow-demo-linux/game.rccpak
+          test -f demo-editor-build/build/build-report.md
+          if grep -q "\[vulkan\]" editor-build-run.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-build-run.log; then
+            echo "::error::Ошибки при сборке из окна «Собрать игру…»"
+            exit 1
+          fi
       - name: Тестовый бой плеера (--test-battle, --test-party)
         shell: bash
         run: |
@@ -1251,6 +1271,8 @@ jobs:
             editor-plugins.log
             editor-build-${{ matrix.preset }}.png
             editor-build.log
+            editor-build-run-${{ matrix.preset }}.png
+            editor-build-run.log
             editor-battle.log
             dialog-${{ matrix.preset }}.png
             dialog.log
