@@ -625,6 +625,30 @@ jobs:
             echo "::error::Предупреждения при переходе в дом"
             exit 1
           fi
+      - name: Ресурсы — в дом и обратно дважды, второй раз ничего не грузится (M12c, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Герой входит в дом Соседа, слушает Хозяйку, выходит на луг, снова входит и выходит. Ресурсы дома и
+          # луга без ссылок остаются в реестре (в пределах бюджета памяти), поэтому второй круг не читает диск:
+          # загрузки в сводке ##profile перед вторым входом и в конце одинаковы (tools/check_resource_loads.py).
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210,ok@420,ok@440,ok@460,down@500,up@650,down@760"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --new-game \
+            --save-dir saves-resources --profile --show-debug --press "$PRESS" --steps 950 \
+            --screenshot resources-${{ matrix.preset }}.png 2>&1 | tee resources.log
+          grep -q "Снимок кадра сохранён" resources.log
+          python3 tools/check_resource_loads.py resources.log
+          if grep -q "\[vulkan\]" resources.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|resources)\]" resources.log; then
+            echo "::error::Предупреждения при переходах"
+            exit 1
+          fi
       - name: Табличка и Пчеловод — события из редактора (автоматический ввод --press)
         shell: bash
         run: |
@@ -993,6 +1017,15 @@ jobs:
           # Обработчик «кадр» плагина chatter работает каждый шаг — он в таблице медленного.
           if not any(e["kind"] == "plugin" and e["plugin"] == "chatter" for s in summaries for e in s["slow"]):
               fail("Плагина chatter нет в таблице медленного")
+          # Реестр ресурсов (M12c): в каждой сводке — числа по типам, в первой — список ресурсов с числом ссылок.
+          for s in summaries:
+              r = s.get("resources")
+              if not r or r["count"] <= 0 or not any(t["name"] == "texture" and t["count"] > 0 and t["loads"] > 0
+                                                     for t in r["types"]):
+                  fail(f"Ресурсы в сводке: {r}")
+          first = summaries[0].get("resourceList", [])
+          if not any(e["type"] == "texture" and e["path"].endswith("/hero.png") and e["refs"] > 0 for e in first):
+              fail("В первой сводке нет списка ресурсов с текстурой героя")
           print(f"Сводок ##profile: {len(summaries)}, последняя: {summaries[-1]['frames']} кадров, "
                 f"{summaries[-1]['frame']['avg']} мс в среднем")
           PY
@@ -1016,7 +1049,7 @@ jobs:
             --screenshot editor-profiler-${{ matrix.preset }}.png 2>&1 | tee editor-profiler.log
           grep -q "Снимок кадра сохранён" editor-assets.log
           grep -q "Снимок кадра сохранён" editor-profiler.log
-          grep -q "Профайлер: сводок из profile.log" editor-profiler.log
+          grep -qE "Профайлер: сводок из profile.log — [0-9]+, ресурсов в списке — [1-9]" editor-profiler.log
           for log in editor-assets.log editor-profiler.log; do
             if grep -q "\[vulkan\]" $log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" $log; then
               echo "::error::Ошибки или предупреждения в $log"
@@ -1177,6 +1210,45 @@ jobs:
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1
           fi
+      - name: Горячая перезагрузка картинок — лист героя и мастер-файл тайлмапа на лету (M12c, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Плеер с папкой проекта раз в секунду опрашивает время изменения загруженных файлов. Через 4 с в копии
+          # демо картинка героя заменяется картинкой слайма, а мастер-файл луга «трогается»: плеер перечитывает
+          # их без перезапуска — текстура героя встаёт под тот же номер, атлас луга собирается заново.
+          rm -rf demo-hot saves-hot && cp -r samples/demo demo-hot
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --project demo-hot \
+            --new-game --save-dir saves-hot --profile --seconds 9 --screenshot hot-${{ matrix.preset }}.png \
+            > hot.log 2>&1 &
+          player=$!
+          sleep 4
+          cp demo-hot/assets/characters/slime.png demo-hot/assets/characters/hero.png
+          touch demo-hot/assets/tilesets/field.png
+          wait $player
+          cat hot.log
+          grep -q "Снимок кадра сохранён" hot.log
+          grep -q "Ресурс перезагружен: project://assets/characters/hero.png (texture, версия 1)" hot.log
+          grep -q "атлас карты meadow собирается заново" hot.log
+          grep -q "Ресурс перезагружен: atlas:meadow (atlas, версия 1)" hot.log
+          # В последней сводке ##profile — перезагрузки, а в списке ресурсов у текстуры героя версия 1.
+          python3 - <<'PY'
+          import json, sys
+          summaries = [json.loads(line.split("##profile ", 1)[1]) for line in open("hot.log", encoding="utf-8")
+                       if "##profile " in line]
+          types = {t["name"]: t for t in summaries[-1]["resources"]["types"]}
+          lists = [s["resourceList"] for s in summaries if "resourceList" in s]
+          hero = [e for e in lists[-1] if e["path"].endswith("/hero.png")] if lists else []
+          if types["texture"]["reloads"] < 1 or types["atlas"]["reloads"] < 1 or not hero or hero[0]["version"] != 1:
+              print(f"::error::Перезагрузка не видна в сводке ##profile: {types}, {hero}")
+              sys.exit(1)
+          print(f"Перезагрузок: текстур {types['texture']['reloads']}, атласов {types['atlas']['reloads']}")
+          PY
+          if grep -q "\[vulkan\]" hot.log || grep -E "^(WARNING|ERROR): \[(game|player|render|resources)\]" hot.log; then
+            echo "::error::Ошибки или предупреждения при перезагрузке"
+            exit 1
+          fi
       - name: Плеер собирается с Tracy (-DRCCFRG_TRACY=ON, M6e)
         if: matrix.preset == 'linux-debug'
         run: |
@@ -1278,6 +1350,10 @@ jobs:
             dialog.log
             house-${{ matrix.preset }}.png
             house.log
+            resources-${{ matrix.preset }}.png
+            resources.log
+            hot-${{ matrix.preset }}.png
+            hot.log
             bee-${{ matrix.preset }}.png
             bee.log
             party-${{ matrix.preset }}.png
