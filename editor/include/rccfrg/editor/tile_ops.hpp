@@ -4,6 +4,7 @@
 // Инструменты редактора карт — карандаш, прямоугольник, заливка, выделение — сводятся к ним.
 
 #include <rccfrg/data/map.hpp>
+#include <rccfrg/data/tile_table.hpp>
 
 #include <optional>
 #include <vector>
@@ -62,22 +63,16 @@ CellRect fillRect(GridRef grid, const TileBlock& stamp, const CellRect& area);
 // привязанным к (x, y).
 CellRect floodFill(GridRef grid, const TileBlock& stamp, int x, int y);
 
-// Штамп можно рисовать на слое тайлов карты с этим тайлсетом: в нём только пустые клетки (kNoTile), тайлы
-// тайлсета и его наборы автотайлов. Иное записалось бы в слой, и карта перестала бы разбираться
-// (data::validateMapTiles) до отмены.
-[[nodiscard]] bool stampFitsTileset(const TileBlock& stamp, const data::TilesetDef& tileset);
+// Штамп можно рисовать на слое layer карты с таблицей тайлов table (data/tile_table.hpp): в нём только
+// пустые клетки (kNoTile) и коды, у которых на этом слое есть тайл. Иное записалось бы в слой, и карта
+// перестала бы разбираться (data::validateMapTiles) до отмены.
+[[nodiscard]] bool stampFitsLayer(const TileBlock& stamp, const data::MapTileTable& table, std::size_t layer);
 
 // Штамп мазка (карандаш, прямоугольник, заливка): на слое регионов — номер региона region, на слое тайлов —
-// кисть brush, если она подходит тайлсету карты (stampFitsTileset). nullopt — мазка нет: кисть собрана не
-// для этой карты (вставка буфера, снятого с другой карты, смена тайлсета), её надо сбросить.
+// кисть brush, если она подходит слою (stampFitsLayer). nullopt — мазка нет: кисть собрана не для этого
+// слоя, её надо перевести или сбросить.
 [[nodiscard]] std::optional<TileBlock> strokeStamp(const TileBlock& brush, bool regionsLayer, int region,
-                                                   const data::TilesetDef& tileset);
-
-// Буфер обмена карты можно взять в кисть слоя тайлов: он не пуст, снят со слоя тайлов (регионы 0…255 —
-// не тайлы, хотя малые номера и есть в тайлсете: кисть записала бы их в слой тайлов) и подходит тайлсету
-// карты (stampFitsTileset).
-[[nodiscard]] bool clipboardFitsTileLayer(const TileBlock& clipboard, bool fromRegions,
-                                          const data::TilesetDef& tileset);
+                                                   const data::MapTileTable& table, std::size_t layer);
 
 // Копия прямоугольника; за краем карты — kNoTile.
 [[nodiscard]] TileBlock copyBlock(const std::vector<int>& cells, int width, int height, const CellRect& area);

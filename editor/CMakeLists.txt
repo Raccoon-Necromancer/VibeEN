@@ -25,11 +25,11 @@ rccfrg_add_module(editor_core
         src/core/references.cpp
         src/core/tile_ops.cpp
         src/core/terms.cpp
-        src/core/tileset_documents.cpp
+        src/core/tilemap_documents.cpp
+        src/core/tilemap_migration.cpp
     PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/assets_editor_tests.cpp
-        tests/autotile_editor_tests.cpp
         tests/battle_editor_tests.cpp
         tests/database_editor_tests.cpp
         tests/editor_core_tests.cpp
@@ -37,7 +37,8 @@ rccfrg_add_module(editor_core
         tests/formula_check_tests.cpp
         tests/measure_tests.cpp
         tests/plugin_editor_tests.cpp
-        tests/terms_tests.cpp)
+        tests/terms_tests.cpp
+        tests/tilemap_editor_tests.cpp)
 
 if(TARGET rccfrg_editor_core_tests)
     target_compile_definitions(rccfrg_editor_core_tests PRIVATE
@@ -46,7 +47,8 @@ if(TARGET rccfrg_editor_core_tests)
         RCCFRG_PLUGIN_TEMPLATE_EN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template-en"
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts"
         RCCFRG_API_DTS_EN="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.en.d.ts"
-        RCCFRG_LANG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/lang")
+        RCCFRG_LANG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/lang"
+        RCCFRG_EDITOR_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 endif()
 
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
@@ -113,7 +115,6 @@ add_executable(rccfrg_editor
     src/app/animation_panel.cpp
     src/app/asset_widgets.cpp
     src/app/assets_panel.cpp
-    src/app/autotile_panel.cpp
     src/app/battle_fields.cpp
     src/app/build_runner.cpp
     src/app/build_window.cpp
@@ -142,7 +143,8 @@ add_executable(rccfrg_editor
     src/app/strings_panel.cpp
     src/app/test_battle.cpp
     src/app/tile_images.cpp
-    src/app/tileset_panel.cpp
+    src/app/tile_palette.cpp
+    src/app/tilemapper_panel.cpp
     src/app/troop_panel.cpp)
 # Рядом с плеером: плейтест запускает rccfrg-player из той же папки.
 set_target_properties(rccfrg_editor PROPERTIES

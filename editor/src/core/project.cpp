@@ -2,13 +2,13 @@
 
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/history.hpp>
-#include <rccfrg/editor/tileset_documents.hpp>
+#include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/core/profiler.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/script/expression_engine.hpp>
 
@@ -690,37 +690,56 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     if (!parsed) {
         return parsed;
     }
-    const data::TilesetDef* tileset = tilesets().find(parsed.value->tileset);
-    if (tileset == nullptr) {
-        return Result::failure(data::fieldIssue(path, "tileset", gameplay::noTileset(parsed.value->tileset)));
-    }
-    if (std::string tilesError = data::validateMapTiles(*parsed.value, *tileset); !tilesError.empty()) {
+    if (std::string tilesError = data::validateMapTiles(*parsed.value, tilemaps()); !tilesError.empty()) {
         return Result::failure(data::fieldIssue(path, {}, tilesError));
     }
     return parsed;
 }
 
 MapParseKey EditorProject::mapParseKey(std::string_view path) const {
-    return {stamp(path), revision(kTilesetsPath), m_databaseCheck};
+    return {stamp(path), tilemapsRevision(), m_databaseCheck};
 }
 
-const data::TilesetDatabase& EditorProject::tilesets() {
-    const std::string path(kTilesetsPath);
-    const JsonDocument* document = this->document(path);
-    const std::uint64_t current = revision(path);
-    if (current != m_tilesetsRevision) {
-        if (m_tilesetsRevision == 0) {
-            m_tilesets = m_game.tilesets;
-        }
-        m_tilesetsRevision = current;
-        if (document != nullptr) {
-            const std::string text = data::writeJson(*document, data::JsonStyle::Compact);
-            if (data::LoadResult<data::TilesetDatabase> parsed = data::parseTilesets(bytesOf(text), path)) {
-                m_tilesets = std::move(*parsed.value);
-            }
+std::uint64_t EditorProject::tilemapsRevision() const {
+    std::uint64_t latest = 0;
+    for (auto it = m_files.lower_bound(kTilemapsDir); it != m_files.end() && it->first.starts_with(kTilemapsDir);
+         ++it) {
+        latest = std::max(latest, it->second.revision);
+    }
+    for (auto it = m_moveRevisions.lower_bound(kTilemapsDir);
+         it != m_moveRevisions.end() && it->first.starts_with(kTilemapsDir); ++it) {
+        latest = std::max(latest, it->second);
+    }
+    return latest;
+}
+
+const data::TilemapDatabase& EditorProject::tilemaps() {
+    // Перечитать список (index.json читается в документ, если ещё не), затем — номер правки всех файлов.
+    const std::vector<std::string> ids = tilemapIds(*this);
+    for (const std::string& id : ids) {
+        (void)document(tilemapPath(id));
+    }
+    const std::uint64_t current = tilemapsRevision() + 1; // 0 — ещё не разбирались
+    if (current == m_tilemapsRevision) {
+        return m_tilemaps;
+    }
+    if (m_tilemapsRevision == 0) {
+        m_tilemaps = m_game.tilemaps;
+    }
+    m_tilemapsRevision = current;
+    data::TilemapDatabase parsed;
+    for (const std::string& id : ids) {
+        const std::string path = tilemapPath(id);
+        const JsonDocument* file = document(path);
+        std::optional<data::TilemapDef> tilemap = file == nullptr ? std::nullopt : tilemapOf(*file);
+        if (tilemap && tilemap->id == id) {
+            parsed.tilemaps.push_back(std::move(*tilemap));
+        } else if (const data::TilemapDef* previous = m_tilemaps.find(id)) {
+            parsed.tilemaps.push_back(*previous);
         }
     }
-    return m_tilesets;
+    m_tilemaps = std::move(parsed);
+    return m_tilemaps;
 }
 
 std::string EditorProject::stringsPath() const {

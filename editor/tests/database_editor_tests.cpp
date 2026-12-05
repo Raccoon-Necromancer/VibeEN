@@ -8,7 +8,6 @@
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/references.hpp>
-#include <rccfrg/editor/tileset_documents.hpp>
 #include <rccfrg/test/temp_folder.hpp>
 
 #include <rccfrg/gameplay/project_check.hpp>
@@ -447,47 +446,6 @@ TEST_CASE("строки: термины движка и ключи плагин�
     CHECK(!plugin.contains("npc.gardener"));
 }
 
-TEST_CASE("тайлсет: свойства тайлов правятся, файл разбирается, лишнее не пишется") {
-    auto project = openDemo("rccfrg-db-tileset");
-    const JsonDocument* current = project->document(kTilesetsPath);
-    REQUIRE(current != nullptr);
-    const std::string before = data::writeJson(*current, data::JsonStyle::Compact);
-    JsonDocument document = *current;
-    const int index = tilesetIndex(document, "field");
-    REQUIRE(index == 0);
-    JsonDocument& tileset = document["tilesets"][0];
-
-    setTilePassage(tileset, 0, data::Passage::Blocked);
-    setTileSide(tileset, 1, data::Direction::Left, true);
-    setTileSide(tileset, 1, data::Direction::Up, true);
-    setTileTerrain(tileset, 2, 3);
-    setTileAnimation(tileset, 3, 2, 15);
-    CHECK(checkTilesets(document).empty());
-    CHECK(tileProps(tileset, 0).passage == data::Passage::Blocked);
-    CHECK(tileProps(tileset, 1).blockedSides ==
-          (data::sideBit(data::Direction::Left) | data::sideBit(data::Direction::Up)));
-    CHECK(tileProps(tileset, 2).terrainTag == 3);
-    CHECK(tileProps(tileset, 3).animation.frames == 2);
-    // Ключи тайлов — по возрастанию номера, стороны — в порядке up, down, left, right.
-    const std::string written = data::writeJson(document, data::JsonStyle::Compact);
-    CHECK(written.find("\"1\": { \"blockedSides\": [\"up\", \"left\"] }") != std::string::npos);
-    CHECK(written.find("\"0\": { \"passage\": \"blocked\" }") < written.find("\"4\": { \"terrainTag\": 2 }"));
-
-    // Вернуть как было — файл побайтно прежний (тайлы без свойств убираются).
-    setTilePassage(tileset, 0, data::Passage::Passable);
-    setTileSide(tileset, 1, data::Direction::Left, false);
-    setTileSide(tileset, 1, data::Direction::Up, false);
-    setTileTerrain(tileset, 2, 0);
-    setTileAnimation(tileset, 3, 1, 1);
-    CHECK(data::writeJson(document, data::JsonStyle::Compact) == before);
-
-    // Новый тайлсет по образцу.
-    const std::string id = uniqueTilesetId(document);
-    CHECK(id == "tileset2");
-    document["tilesets"].push_back(newTileset(id, "Второй", &document["tilesets"][0]));
-    CHECK(checkTilesets(document).empty());
-}
-
 TEST_CASE("проект с ошибками открывается: ошибки по файлам, правка их убирает") {
     const test::TempFolder dir = copyDemo("rccfrg-db-broken");
     {
@@ -863,7 +821,8 @@ TEST_CASE("Дерево карт (M7a): новая карта не затира�
     CHECK(uniqueMapId(*index) == "map001");
     CHECK(uniqueMapId(*index, *project) == "map002");
     std::string error;
-    CHECK_FALSE(project->createDocument(orphanPath, newMapDocument("map001", "Карта", 20, 15, "field", 0), error));
+    CHECK_FALSE(project->createDocument(
+        orphanPath, newMapDocument("map001", "Карта", 20, 15, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0), error));
     REQUIRE(project->save(error));
     CHECK(readText(dir / orphanPath) == orphanText);
 }

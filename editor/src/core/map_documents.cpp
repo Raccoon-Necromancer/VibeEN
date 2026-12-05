@@ -52,7 +52,7 @@ template <typename Taken> std::string freeMapId(const JsonDocument& index, const
 } // namespace
 
 JsonDocument newMapDocument(const std::string& id, const std::string& name, int width, int height,
-                            const std::string& tileset, int fillTile) {
+                            const std::vector<std::string>& tilemaps, const SlotLists& slots, int fillTile) {
     const auto cells = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     JsonDocument map = JsonDocument::object();
     map["format"] = "rccfrg.map";
@@ -61,7 +61,11 @@ JsonDocument newMapDocument(const std::string& id, const std::string& name, int 
     map["name"] = name;
     map["width"] = width;
     map["height"] = height;
-    map["tileset"] = tileset;
+    JsonDocument tilemapList = JsonDocument::array();
+    for (const std::string& tilemap : tilemaps) {
+        tilemapList.push_back(tilemap);
+    }
+    map["tilemaps"] = std::move(tilemapList);
     JsonDocument ground = JsonDocument::object();
     ground["name"] = "ground";
     ground["tiles"] = numbers(std::vector<int>(cells, fillTile));
@@ -69,6 +73,8 @@ JsonDocument newMapDocument(const std::string& id, const std::string& name, int 
     decor["name"] = "decor";
     decor["tiles"] = numbers(std::vector<int>(cells, data::kNoTile));
     map["layers"] = JsonDocument::array({ground, decor});
+    setLayerSlots(map, 0, slots);
+    setLayerSlots(map, 1, slots);
     map["events"] = JsonDocument::array();
     return map;
 }
@@ -183,79 +189,14 @@ std::string uniqueLayerName(const JsonDocument& map, const std::string& base) {
     }
 }
 
-int replaceMapCells(JsonDocument& map, std::optional<int> layer, int from, int to) {
-    if (!map.contains("layers") || !map["layers"].is_array() || from == to) {
-        return 0;
-    }
-    int count = 0;
-    JsonDocument& layers = map["layers"];
-    for (std::size_t i = 0; i < layers.size(); ++i) {
-        if (layer && static_cast<std::size_t>(*layer) != i) {
-            continue;
-        }
-        if (!layers[i].is_object() || !layers[i].contains("tiles") || !layers[i]["tiles"].is_array()) {
-            continue;
-        }
-        for (JsonDocument& cell : layers[i]["tiles"]) {
-            if (cell.is_number_integer() && cell.get<int>() == from) {
-                cell = to;
-                ++count;
-            }
-        }
-    }
-    return count;
-}
-
-int countMapCells(const JsonDocument& map, std::optional<int> layer, int value) {
-    const JsonDocument* layers = fieldOf(map, "layers");
-    if (layers == nullptr || !layers->is_array()) {
-        return 0;
-    }
-    int count = 0;
-    for (std::size_t i = 0; i < layers->size(); ++i) {
-        if (layer && static_cast<std::size_t>(*layer) != i) {
-            continue;
-        }
-        const JsonDocument* tiles = fieldOf((*layers)[i], "tiles");
-        if (tiles == nullptr || !tiles->is_array()) {
-            continue;
-        }
-        for (const JsonDocument& cell : *tiles) {
-            if (cell.is_number_integer() && cell.get<int>() == value) {
-                ++count;
-            }
-        }
-    }
-    return count;
-}
-
-std::vector<AutotileUse> autotileUses(EditorProject& project, std::string_view tileset, int autotileId) {
-    std::vector<AutotileUse> uses;
-    const JsonDocument* index = project.document(kMapIndexPath);
-    const JsonDocument* maps = index != nullptr ? fieldOf(*index, "maps") : nullptr;
-    if (maps == nullptr || !maps->is_array()) {
-        return uses;
-    }
-    for (const JsonDocument& entry : *maps) {
-        const std::string path = std::string(kMapsDir) + stringOr(entry, "file");
-        const JsonDocument* map = project.document(path);
-        if (map == nullptr || stringOr(*map, "tileset") != tileset) {
-            continue;
-        }
-        if (const int cells = countMapCells(*map, std::nullopt, data::autotileCode(autotileId)); cells > 0) {
-            uses.push_back(AutotileUse{stringOr(entry, "id"), path, cells});
-        }
-    }
-    return uses;
-}
-
-void addMapLayer(JsonDocument& map, const std::string& name) {
+void addMapLayer(JsonDocument& map, const std::string& name, const SlotLists& slots) {
     const auto count = static_cast<std::size_t>(std::max(0, intOr(map, "width", 0))) *
                        static_cast<std::size_t>(std::max(0, intOr(map, "height", 0)));
     JsonDocument layer = JsonDocument::object();
     layer["name"] = name;
     layer["tiles"] = numbers(std::vector<int>(count, data::kNoTile));
     map["layers"].push_back(std::move(layer));
+    setLayerSlots(map, static_cast<int>(map["layers"].size()) - 1, slots);
 }
 
 void removeMapLayer(JsonDocument& map, int layer) {

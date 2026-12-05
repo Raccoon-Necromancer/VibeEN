@@ -29,8 +29,10 @@ const gameplay::GameData& demo() {
 
 // Карта 4×4 демо-тайлсета с одним событием, у страницы которого команды commands.
 JsonDocument mapWith(const JsonDocument& commands) {
-    JsonDocument map = JsonDocument::parse(R"({ "format": "rccfrg.map", "version": 2, "id": "m", "width": 4,
-        "height": 4, "tileset": "field", "layers": [ { "name": "ground", "tiles": [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0] } ],
+    JsonDocument map = JsonDocument::parse(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 4,
+        "height": 4, "tilemaps": ["field"],
+        "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
+                      "tiles": [0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0] } ],
         "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [] } ] } ] })");
     map["events"][0]["pages"][0]["commands"] = commands;
     return map;
@@ -253,29 +255,35 @@ TEST_CASE("события: новый ID, копия получает новый
     CHECK(parse(map, nullptr).ok());
 }
 
-TEST_CASE("вставка событий (M7a): тайла графики нет в тайлсете карты — графика снимается, карта разбирается") {
-    // Событие с графикой-тайлом 400 — с карты с большим тайлсетом (в демо-тайлсете "field" 56 тайлов).
+TEST_CASE("вставка событий (M7a, M11a): тайла графики нет в тайлмапах карты — графика снимается, карта разбирается") {
+    // Событие скопировано с другой карты: ячейка за краем палитры тайлсета, анитайл чужого тайлмапа и ячейка
+    // тайлсета "field", которая есть.
     const JsonDocument items = JsonDocument::parse(R"([
-      { "id": 7, "name": "Сундук", "x": 5, "y": 5, "pages": [ { "graphic": { "tile": 400 } }, { "graphic": { "tile": 21 } } ] },
+      { "id": 7, "name": "Сундук", "x": 5, "y": 5, "pages": [
+          { "graphic": { "tile": { "tilemap": "field", "tileset": 1, "at": [40, 40] } } },
+          { "graphic": { "tile": { "tilemap": "field", "tileset": 1, "at": [5, 2] } } },
+          { "graphic": { "tile": { "tilemap": "forest", "anitile": 1 } } } ] },
       { "id": 8, "name": "Куст", "x": 6, "y": 5, "pages": [ { "graphic": { "sheet": "squirrel", "direction": "left" } } ] } ])");
     JsonDocument map = mapWith(JsonDocument::array());
-    const data::TilesetDef& field = *demo().tilesets.find("field");
-    const PastedEvents pasted = pasteEvents(map, items, 3, 1, 4, 4, field.tileCount());
+    const data::TilemapDatabase& tilemaps = demo().tilemaps;
+    const PastedEvents pasted = pasteEvents(map, items, 3, 1, 4, 4, tilemaps);
     CHECK(pasted.first == 2);
-    CHECK(pasted.droppedTiles == 1);
+    CHECK(pasted.droppedTiles == 2);
     CHECK(map["events"][1]["x"] == 3);
     CHECK(map["events"][1]["y"] == 1);
     CHECK(map["events"][2]["x"] == 3); // правее края карты — у края
     CHECK(eventAt(map, 3, 1) == 3);
     const data::LoadResult<data::MapDef> parsed = parse(map, nullptr);
     REQUIRE_MESSAGE(parsed.ok(), parsed.error);
-    // Раньше тайл 400 вставлялся как есть, и карта переставала разбираться до отмены.
-    CHECK_MESSAGE(data::validateMapTiles(*parsed.value, field).empty(), data::validateMapTiles(*parsed.value, field));
+    // Раньше чужой тайл вставлялся как есть, и карта переставала разбираться до отмены.
+    CHECK_MESSAGE(data::validateMapTiles(*parsed.value, tilemaps).empty(),
+                  data::validateMapTiles(*parsed.value, tilemaps));
     const JsonDocument& pages = map["events"][1]["pages"];
     CHECK_FALSE(pages[0]["graphic"].contains("tile"));
-    CHECK(pages[1]["graphic"]["tile"] == 21); // тайл из тайлсета остаётся
+    CHECK(pages[1]["graphic"]["tile"]["at"] == JsonDocument::array({5, 2})); // тайл из тайлмапа остаётся
+    CHECK_FALSE(pages[2]["graphic"].contains("tile"));
     CHECK(map["events"][2]["pages"][0]["graphic"]["sheet"] == "squirrel");
-    CHECK(pasteEvents(map, JsonDocument::array(), 0, 0, 4, 4, field.tileCount()).first == 0);
+    CHECK(pasteEvents(map, JsonDocument::array(), 0, 0, 4, 4, tilemaps).first == 0);
 }
 
 TEST_CASE("страницы: вставка, перестановка, последняя не удаляется") {

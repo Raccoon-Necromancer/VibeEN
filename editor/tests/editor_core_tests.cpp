@@ -1,5 +1,6 @@
 #include <rccfrg/data/autotile.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/profile_log.hpp>
@@ -75,55 +76,73 @@ TEST_CASE("копия блока и новый размер слоя") {
     CHECK(resizeCells(cells, 3, 2, 2, 3, -1) == grid({1, 2, 4, 5, -1, -1}));
 }
 
-TEST_CASE("кисть (M7a): только тайлы и наборы автотайлов тайлсета карты") {
-    data::TilesetDef tileset;
-    tileset.columns = 8;
-    tileset.rows = 7; // 56 тайлов, как в демо
-    data::AutotileDef water;
-    water.id = 1;
-    water.tile = 32;
-    tileset.autotiles.push_back(water);
-    CHECK(stampFitsTileset(TileBlock::single(0), tileset));
-    CHECK(stampFitsTileset(TileBlock{2, 1, {55, data::kNoTile}}, tileset));
-    CHECK(stampFitsTileset(TileBlock::single(data::autotileCode(1)), tileset));
-    CHECK(stampFitsTileset(TileBlock{}, tileset));
-    // Тайл с карты с большим тайлсетом, регион 200 со слоя регионов, набора нет.
-    CHECK_FALSE(stampFitsTileset(TileBlock{2, 1, {3, 400}}, tileset));
-    CHECK_FALSE(stampFitsTileset(TileBlock::single(200), tileset));
-    CHECK_FALSE(stampFitsTileset(TileBlock::single(56), tileset));
-    CHECK_FALSE(stampFitsTileset(TileBlock::single(data::autotileCode(2)), tileset));
-    CHECK_FALSE(stampFitsTileset(TileBlock::single(0), data::TilesetDef{}));
+namespace {
+
+// Тайлмап "field": тайлсет 1 — палитра 8×7 (заполнена строка 0), автотайл 1. Карта 2×1, слой 0 — с
+// назначениями тайлсета 1 и автотайла 1, слой 1 — без назначений.
+struct BrushFixture {
+    data::TilemapDatabase tilemaps;
+    data::MapDef map;
+
+    BrushFixture() {
+        data::TilemapDef tilemap;
+        tilemap.id = "field";
+        tilemap.images.push_back({"assets/tilesets/field.png", 0, 0});
+        data::TilesetDef& tileset = tilemap.tilesets.emplace_back();
+        tileset.id = 1;
+        tileset.resize(8, 7);
+        for (int column = 0; column < 8; ++column) {
+            *tileset.at(column, 0) = {true, {0, column, 0}, {}};
+        }
+        data::AutotileDef& water = tilemap.autotiles.emplace_back();
+        water.id = 1;
+        water.src = {0, 2, 4};
+        tilemaps.tilemaps.push_back(std::move(tilemap));
+        map.id = "m";
+        map.width = 2;
+        map.height = 1;
+        map.tilemaps = {"field"};
+        data::TileLayerDef& ground = map.layers.emplace_back();
+        ground.name = "ground";
+        ground.tilesets = {{"field", 1}};
+        ground.autotiles = {{"field", 1}};
+        ground.tiles = {data::kNoTile, data::kNoTile};
+        data::TileLayerDef& decor = map.layers.emplace_back();
+        decor.name = "decor";
+        decor.tiles = {data::kNoTile, data::kNoTile};
+    }
+};
+
+} // namespace
+
+TEST_CASE("кисть (M7a, M11a): только тайлы, у которых на слое есть назначение") {
+    const BrushFixture fixture;
+    const data::MapTileTable table(fixture.map, fixture.tilemaps, data::MapTileTable::Scope::Assigned);
+    CHECK(stampFitsLayer(TileBlock::single(data::tileCode(0, 0, 0)), table, 0));
+    CHECK(stampFitsLayer(TileBlock{2, 1, {data::tileCode(0, 7, 0), data::kNoTile}}, table, 0));
+    CHECK(stampFitsLayer(TileBlock::single(data::autotileCode(0)), table, 0));
+    CHECK(stampFitsLayer(TileBlock{}, table, 0));
+    // Пустая ячейка палитры, назначения нет, на другом слое назначений нет.
+    CHECK_FALSE(stampFitsLayer(TileBlock{2, 1, {data::tileCode(0, 3, 0), data::tileCode(0, 0, 1)}}, table, 0));
+    CHECK_FALSE(stampFitsLayer(TileBlock::single(data::tileCode(1, 0, 0)), table, 0));
+    CHECK_FALSE(stampFitsLayer(TileBlock::single(data::autotileCode(1)), table, 0));
+    CHECK_FALSE(stampFitsLayer(TileBlock::single(data::anitileCode(0)), table, 0));
+    CHECK_FALSE(stampFitsLayer(TileBlock::single(data::tileCode(0, 0, 0)), table, 1));
 }
 
-TEST_CASE("мазок и вставка буфера (M7a): кисть и буфер — только из тайлсета карты, регионы — не тайлы") {
-    data::TilesetDef tileset;
-    tileset.columns = 8;
-    tileset.rows = 7; // 56 тайлов, как у тайлсета поля в демо
-    data::AutotileDef water;
-    water.id = 1;
-    water.tile = 32;
-    tileset.autotiles.push_back(water);
-    // Мазок на слое тайлов — кистью, если она из тайлсета; иначе мазка нет (кисть сбрасывается).
-    const TileBlock brush{2, 1, {5, data::autotileCode(1)}};
-    REQUIRE(strokeStamp(brush, false, 7, tileset).has_value());
-    CHECK(strokeStamp(brush, false, 7, tileset)->cells == brush.cells);
-    CHECK_FALSE(strokeStamp(TileBlock::single(400), false, 7, tileset).has_value());
-    CHECK_FALSE(strokeStamp(TileBlock::single(data::autotileCode(3)), false, 7, tileset).has_value());
+TEST_CASE("мазок (M7a, M11a): кисть — только подходящая слою, регионы — не тайлы") {
+    const BrushFixture fixture;
+    const data::MapTileTable table(fixture.map, fixture.tilemaps, data::MapTileTable::Scope::Assigned);
+    // Мазок на слое тайлов — кистью, если она подходит слою; иначе мазка нет (кисть переводится или сбрасывается).
+    const TileBlock brush{2, 1, {data::tileCode(0, 5, 0), data::autotileCode(0)}};
+    REQUIRE(strokeStamp(brush, false, 7, table, 0).has_value());
+    CHECK(strokeStamp(brush, false, 7, table, 0)->cells == brush.cells);
+    CHECK_FALSE(strokeStamp(brush, false, 7, table, 1).has_value());
+    CHECK_FALSE(strokeStamp(TileBlock::single(data::autotileCode(3)), false, 7, table, 0).has_value());
     // На слое регионов — номер региона, какой бы ни была кисть тайлов.
-    const std::optional<TileBlock> region = strokeStamp(TileBlock::single(400), true, 7, tileset);
+    const std::optional<TileBlock> region = strokeStamp(TileBlock::single(400), true, 7, table, 0);
     REQUIRE(region.has_value());
     CHECK(region->cells == std::vector<int>{7});
-
-    // Буфер с карты с большим тайлсетом (тайл 400) — не вставляется.
-    CHECK_FALSE(clipboardFitsTileLayer(TileBlock::single(400), false, tileset));
-    // Регионы со слоя регионов — не вставляются, хотя номер 5 есть и среди тайлов: кисть тайлов записала
-    // бы их в слой тайлов.
-    CHECK(stampFitsTileset(TileBlock::single(5), tileset));
-    CHECK_FALSE(clipboardFitsTileLayer(TileBlock::single(5), true, tileset));
-    // Тайлы этого тайлсета — вставляются; пустой буфер — нет.
-    CHECK(clipboardFitsTileLayer(TileBlock::single(5), false, tileset));
-    CHECK(clipboardFitsTileLayer(brush, false, tileset));
-    CHECK_FALSE(clipboardFitsTileLayer(TileBlock{}, false, tileset));
 }
 
 TEST_CASE("дерево карт: добавление, удаление, смена родителя без циклов") {
@@ -141,7 +160,9 @@ TEST_CASE("дерево карт: добавление, удаление, сме
 }
 
 TEST_CASE("документ карты: размер, слои, клетки") {
-    JsonDocument map = newMapDocument("m", "Карта", 3, 2, "field", 0);
+    JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0);
+    CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});
+    CHECK(layerSlots(map, 0).tilesets == std::vector<data::LayerSlot>{{"field", 1}});
     writeMapCells(map, 1, {9, 9, 9, 9, 9, 9}, 1, 0, 1, 2);
     CHECK(mapCells(map, 1) == grid({-1, 9, -1, -1, 9, -1}));
     writeMapCells(map, kRegionsLayer, {0, 0, 3, 0, 0, 0}, 2, 0, 1, 1);
@@ -398,7 +419,9 @@ TEST_CASE("проект: правка, отмена и повтор, сохра�
     Transaction create(project, "Новая карта", {std::string(kMapIndexPath), "data/maps/map002.json"});
     JsonDocument* index = project.edit(kMapIndexPath);
     addMapEntry(*index, "map002", "map002.json", "map001");
-    project.setDocument("data/maps/map002.json", newMapDocument("map002", "Вторая", 5, 5, "field", 1));
+    project.setDocument("data/maps/map002.json",
+                        newMapDocument("map002", "Вторая", 5, 5, {"field"}, SlotLists{{{"field", 1}}, {}, {}},
+                                       data::tileCode(0, 1, 0)));
     CHECK(create.commit(history));
     CHECK(project.parseMap("map002"));
 
@@ -608,7 +631,7 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
     writeMap(mapText);
     CHECK(project.mapParseKey(mapPath) != checked);
     REQUIRE(project.parseMap("map001"));
-    // Документ в памяти: ключ — по номеру правки, диск больше не спрашивается; правка карты или тайлсетов меняет
+    // Документ в памяти: ключ — по номеру правки, диск больше не спрашивается; правка карты или тайлмапов меняет
     // его.
     const MapParseKey loaded = project.mapParseKey(mapPath);
     CHECK(loaded.file.revision != 0);
@@ -618,6 +641,6 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
     REQUIRE(project.edit(mapPath) != nullptr);
     const MapParseKey edited = project.mapParseKey(mapPath);
     CHECK(edited != loaded);
-    REQUIRE(project.edit("data/database/tilesets.json") != nullptr);
+    REQUIRE(project.edit("data/tilemaps/field.json") != nullptr);
     CHECK(project.mapParseKey(mapPath) != edited);
 }

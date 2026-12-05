@@ -118,9 +118,41 @@ int addEvent(JsonDocument& map, JsonDocument event, int x, int y) {
     return id;
 }
 
+namespace {
+
+// Тайл графики события ("tilemap" и "tileset" с "at" или "anitile") есть в тайлмапах карты mapTilemaps.
+bool eventTileAvailable(const JsonDocument& tile, const JsonDocument& mapTilemaps,
+                        const data::TilemapDatabase& tilemaps) {
+    if (!tile.is_object()) {
+        return false;
+    }
+    const std::string id = stringOr(tile, "tilemap");
+    const bool onMap =
+        mapTilemaps.is_array() && std::any_of(mapTilemaps.begin(), mapTilemaps.end(), [&](const JsonDocument& entry) {
+            return entry.is_string() && entry.get<std::string>() == id;
+        });
+    const data::TilemapDef* tilemap = onMap ? tilemaps.find(id) : nullptr;
+    if (tilemap == nullptr) {
+        return false;
+    }
+    if (tile.contains("anitile")) {
+        return tilemap->anitile(intOr(tile, "anitile", 0)) != nullptr;
+    }
+    const data::TilesetDef* tileset = tilemap->tileset(intOr(tile, "tileset", 0));
+    const JsonDocument* at = tile.contains("at") ? &tile["at"] : nullptr;
+    if (tileset == nullptr || at == nullptr || !at->is_array() || at->size() != 2 || !(*at)[0].is_number_integer() ||
+        !(*at)[1].is_number_integer()) {
+        return false;
+    }
+    return tileset->cell((*at)[0].get<int>(), (*at)[1].get<int>()) != nullptr;
+}
+
+} // namespace
+
 PastedEvents pasteEvents(JsonDocument& map, const JsonDocument& items, int x, int y, int width, int height,
-                         int tileCount) {
+                         const data::TilemapDatabase& tilemaps) {
     PastedEvents result;
+    const JsonDocument mapTilemaps = map.contains("tilemaps") ? map["tilemaps"] : JsonDocument::array();
     if (!items.is_array() || items.empty() || width <= 0 || height <= 0) {
         return result;
     }
@@ -135,8 +167,7 @@ PastedEvents pasteEvents(JsonDocument& map, const JsonDocument& items, int x, in
                     continue;
                 }
                 JsonDocument& graphic = page["graphic"];
-                if (graphic.contains("tile") && graphic["tile"].is_number_integer() &&
-                    graphic["tile"].get<std::int64_t>() >= tileCount) {
+                if (graphic.contains("tile") && !eventTileAvailable(graphic["tile"], mapTilemaps, tilemaps)) {
                     graphic.erase("tile");
                     ++result.droppedTiles;
                 }

@@ -4,6 +4,7 @@
 // (project.hpp); после правки их проверяет разборщик движка.
 
 #include <rccfrg/editor/project.hpp>
+#include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <optional>
 #include <string>
@@ -12,9 +13,11 @@
 
 namespace rccfrg::editor {
 
-// Новая карта: слои "ground" (заполнен fillTile) и "decor" (пустой), без событий.
+// Новая карта: тайлмапы tilemaps, слои "ground" (заполнен кодом fillTile) и "decor" (пустой) с назначениями
+// slots, без событий.
 [[nodiscard]] JsonDocument newMapDocument(const std::string& id, const std::string& name, int width, int height,
-                                          const std::string& tileset, int fillTile);
+                                          const std::vector<std::string>& tilemaps, const SlotLists& slots,
+                                          int fillTile);
 
 // Изменить размер: левый верхний угол на месте, новые клетки слоёв пусты, регионов — 0. События
 // за новым краем переносятся на край. Возвращает число перенесённых событий.
@@ -26,22 +29,9 @@ inline constexpr int kRegionsLayer = -1;
 // Записать клетки из прямоугольника [x, x+w) × [y, y+h) в документ.
 void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, int x, int y, int w, int h);
 
-// Заменить значение клеток from на to (тайл, код набора автотайлов или пусто) на слое layer или, без
-// него, на всех слоях тайлов («Карта → Заменить тайл…», M5e). Возвращает число заменённых клеток.
-int replaceMapCells(JsonDocument& map, std::optional<int> layer, int from, int to);
-// Число клеток со значением value на слое layer или на всех слоях тайлов.
-[[nodiscard]] int countMapCells(const JsonDocument& map, std::optional<int> layer, int value);
-
-// Где используется набор автотайлов: карты проекта с тайлсетом tileset и число клеток набора на них.
-struct AutotileUse {
-    std::string map; // ID карты
-    std::string path; // файл от корня проекта
-    int cells = 0;
-};
-[[nodiscard]] std::vector<AutotileUse> autotileUses(EditorProject& project, std::string_view tileset, int autotileId);
-
 // Слои.
-void addMapLayer(JsonDocument& map, const std::string& name);
+// Новый слой сверху с назначениями slots (решение плана M11: новый слой получает назначения текущего).
+void addMapLayer(JsonDocument& map, const std::string& name, const SlotLists& slots = {});
 void removeMapLayer(JsonDocument& map, int layer);
 void moveMapLayer(JsonDocument& map, int layer, int delta);
 // Имя слоя, которого ещё нет: base, base 2, base 3…

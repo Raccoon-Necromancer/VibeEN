@@ -4,6 +4,7 @@
 // страницы; буфер обмена событий и команд (решение 8 плана M5b). Документы — JSON (project.hpp),
 // после правки их проверяет разборщик движка.
 
+#include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
 #include <map>
@@ -41,11 +42,11 @@ struct PastedEvents {
     int droppedTiles = 0; // страниц, у которых снята графика-тайл
 };
 // Вставить события буфера обмена (items — массив событий) вокруг клетки (x, y) так же, как они стояли
-// относительно первого; клетки — в пределах карты width × height. Графика-тайл, которого нет в тайлсете
-// карты (tileCount тайлов; событие скопировано с карты с другим тайлсетом), снимается: иначе карта перестала
-// бы разбираться до отмены.
+// относительно первого; клетки — в пределах карты width × height. Графика-тайл, которого нет в тайлмапах
+// карты (список "tilemaps" документа map, описания — tilemaps; событие скопировано с карты с другими
+// тайлмапами), снимается: иначе карта перестала бы разбираться до отмены.
 PastedEvents pasteEvents(JsonDocument& map, const JsonDocument& items, int x, int y, int width, int height,
-                         int tileCount);
+                         const data::TilemapDatabase& tilemaps);
 bool moveEvent(JsonDocument& map, int id, int x, int y);
 bool removeEvent(JsonDocument& map, int id);
 

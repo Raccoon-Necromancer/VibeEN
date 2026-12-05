@@ -1,7 +1,7 @@
 #include <rccfrg/editor/tile_ops.hpp>
 
 #include <rccfrg/data/autotile.hpp>
-#include <rccfrg/data/tileset.hpp>
+#include <rccfrg/data/tile_table.hpp>
 
 #include <algorithm>
 
@@ -151,31 +151,20 @@ CellRect floodFill(GridRef grid, const TileBlock& stamp, int x, int y) {
     return bounds.rect();
 }
 
-bool stampFitsTileset(const TileBlock& stamp, const data::TilesetDef& tileset) {
-    return std::all_of(stamp.cells.begin(), stamp.cells.end(), [&](int cell) {
-        if (cell == data::kNoTile) {
-            return true;
-        }
-        if (data::isAutotileCode(cell)) {
-            return tileset.autotile(data::autotileIdOf(cell)) != nullptr;
-        }
-        return cell >= 0 && cell < tileset.tileCount();
-    });
+bool stampFitsLayer(const TileBlock& stamp, const data::MapTileTable& table, std::size_t layer) {
+    return std::all_of(stamp.cells.begin(), stamp.cells.end(),
+                       [&](int cell) { return cell == data::kNoTile || table.tileOf(layer, cell) >= 0; });
 }
 
 std::optional<TileBlock> strokeStamp(const TileBlock& brush, bool regionsLayer, int region,
-                                     const data::TilesetDef& tileset) {
+                                     const data::MapTileTable& table, std::size_t layer) {
     if (regionsLayer) {
         return TileBlock::single(region);
     }
-    if (!stampFitsTileset(brush, tileset)) {
+    if (!stampFitsLayer(brush, table, layer)) {
         return std::nullopt;
     }
     return brush;
-}
-
-bool clipboardFitsTileLayer(const TileBlock& clipboard, bool fromRegions, const data::TilesetDef& tileset) {
-    return !clipboard.empty() && !fromRegions && stampFitsTileset(clipboard, tileset);
 }
 
 TileBlock copyBlock(const std::vector<int>& cells, int width, int height, const CellRect& area) {

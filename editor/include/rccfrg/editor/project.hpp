@@ -44,7 +44,7 @@ struct FileStamp {
 // разбирать карту заново не нужно.
 struct MapParseKey {
     FileStamp file; // файл карты
-    std::uint64_t tilesets = 0; // номер правки data/database/tilesets.json (проходимость, проверка тайлов)
+    std::uint64_t tilemaps = 0; // номер последней правки файлов data/tilemaps/ (проходимость, графика, проверка)
     // Номер проверки, с которой база данных (ссылки и имена при разборе) такая, как сейчас: проверка без правок
     // базы данных его не меняет. Раньше здесь был номер любой проверки — и карта 256×256 разбиралась заново
     // (около 180 мс) после каждой проверки, то есть после каждой паузы в рисовании (M7b).
@@ -66,7 +66,7 @@ public:
     // Путь файла проекта от корня ("game.rccfrg").
     [[nodiscard]] const std::string& projectFileName() const noexcept { return m_projectFileName; }
     [[nodiscard]] const data::ProjectPaths& paths() const noexcept { return m_game.paths; }
-    // Данные игры из документов (с несохранёнными правками) на момент последней проверки: тайлсеты,
+    // Данные игры из документов (с несохранёнными правками) на момент последней проверки: тайлмапы,
     // база данных, строки. Раздел с ошибкой — последний исправный (или пустой).
     [[nodiscard]] const gameplay::GameData& game() const noexcept { return m_game; }
     // Ошибки проекта на момент последней проверки (решение 5 плана M5c): по одной на файл.
@@ -176,17 +176,19 @@ public:
     [[nodiscard]] data::MapIndex mapIndex();
     // Путь файла карты от корня; пусто — карты нет в дереве.
     [[nodiscard]] std::string mapPath(std::string_view mapId);
-    // Разобрать карту движком (с базой данных — для имён переменных и ссылок) и проверить по тайлсету.
+    // Разобрать карту движком (с базой данных — для имён переменных и ссылок) и проверить по тайлмапам.
     [[nodiscard]] data::LoadResult<data::MapDef> parseMap(std::string_view mapId);
     // Ключ разбора карты с файлом path (от корня) сейчас: окно карты разбирает карту заново, только когда он
-    // сменился — правка карты или тайлсетов, проверка проекта, правка файла карты вне редактора. Файл карты с
+    // сменился — правка карты или тайлмапов, проверка проекта, правка файла карты вне редактора. Файл карты с
     // ошибкой JSON — по времени изменения и размеру (stamp): его номер правки не растёт, и окно, которое
     // сверялось с номером, разбирало такую карту заново дважды за кадр (M7a). Файл не читается.
     [[nodiscard]] MapParseKey mapParseKey(std::string_view path) const;
 
-    // Тайлсеты, какими они сейчас в редакторе: файл разбирается заново после каждой правки (карта
-    // сразу показывает новую проходимость); файл с ошибкой — последние разобранные.
-    [[nodiscard]] const data::TilesetDatabase& tilesets();
+    // Тайлмапы, какими они сейчас в редакторе (M11a): файлы разбираются заново после каждой их правки (карта
+    // сразу показывает новую графику и проходимость); файл с ошибкой — последний разобранный.
+    [[nodiscard]] const data::TilemapDatabase& tilemaps();
+    // Номер последней правки файлов data/tilemaps/ (сравнивать между кадрами: сменился — тайлмапы другие).
+    [[nodiscard]] std::uint64_t tilemapsRevision() const;
 
     // Путь таблицы строк языка проекта ("data/strings/ru.json").
     [[nodiscard]] std::string stringsPath() const;
@@ -252,8 +254,8 @@ private:
     std::string m_projectFileName;
     gameplay::GameData m_game;
     std::vector<gameplay::ProjectIssue> m_issues;
-    data::TilesetDatabase m_tilesets;
-    std::uint64_t m_tilesetsRevision = 0;
+    data::TilemapDatabase m_tilemaps;
+    std::uint64_t m_tilemapsRevision = 0;
     std::uint64_t m_editCount = 0;
     std::uint64_t m_checkedEdit = 0;
     std::uint64_t m_checkCount = 0;

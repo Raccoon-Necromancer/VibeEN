@@ -1,6 +1,8 @@
 #pragma once
 
-// Перевод проекта в новый формат данных. Пока один перевод — снаряжение по видам (M5d): до M5d
+// Перевод проекта в новый формат данных: снаряжение по видам (M5d) и тайлсеты в тайлмапы (M11a, ниже).
+//
+// Снаряжение по видам (M5d): до M5d
 // снаряжение лежало одним файлом data/database/equipment.json с общими ID, ссылки на него —
 // "equipment": N, в текстах — {equip:N}. Теперь это три файла с отдельными ID (weapons.json,
 // armors.json, accessories.json), вид у слота (equipSlots[].kind), ссылки — "weapon", "armor",
@@ -13,6 +15,9 @@
 #include <rccfrg/editor/history.hpp>
 
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/tilemap.hpp>
+
+#include <map>
 
 #include <span>
 #include <string>
@@ -56,5 +61,41 @@ struct EquipmentSplit {
 // Перевести снаряжение: виды слотов — slots (по ID; слот, которого нет в списке, — экипировка).
 // Все файлы меняются в транзакции edit (отмена — одним шагом). Без equipment.json ничего не делает.
 EquipmentSplit splitLegacyEquipment(EditorProject& project, Transaction& edit, std::span<const LegacySlot> slots);
+
+// --- тайлсеты в тайлмапы (M11a, решение 10 плана M11)
+//
+// До M11 тайлсеты лежали в data/database/tilesets.json, карта (версии 1–2) ссылалась на один тайлсет
+// ("tileset"), в клетке — номер тайла или код набора автотайлов (-2 — набор 1…), тайл события — номер тайла.
+// Перевод: каждый тайлсет → тайлмап с тем же ID (мастер-файл — его изображение с полем и промежутком;
+// тайлсеты — сетка изображения кусками до 64×64 со свойствами тайлов; наборы автотайлов → автотайлы со
+// свойствами своего тайла; анимированные тайлы → анитайлы); карта → версия 3 с одним тайлмапом, слою —
+// нарисованные на нём тайлсеты, автотайлы и анитайлы; тайл события — ссылкой. Изображения не меняются.
+
+inline constexpr std::string_view kLegacyTilesetsPath = "data/database/tilesets.json";
+
+// В проекте тайлсеты старого формата: есть data/database/tilesets.json.
+[[nodiscard]] bool hasLegacyTilesets(EditorProject& project);
+
+struct TilesetMigration {
+    int tilemaps = 0; // тайлмапов создано
+    int anitiles = 0; // анимированных тайлов стало анитайлами
+    int maps = 0; // карт переведено
+    std::vector<std::string> files; // изменённые файлы (в том числе новые и удалённый tilesets.json)
+    // Не переведено, ничего не изменено: размер тайла не 48, тайлсет больше 10 кусков 64×64, на слое больше
+    // 16 назначений, файл не разбирается…
+    std::string error;
+};
+// Перевести тайлсеты и карты; всё — в транзакции edit (отмена — одним шагом). Без tilesets.json ничего не делает.
+TilesetMigration migrateLegacyTilesets(EditorProject& project, Transaction& edit);
+
+// Части перевода (для тестов): тайлмап из записи старого тайлсета и карта старого формата в версию 3 по
+// переведённым тайлсетам. Пустая строка — без ошибок.
+struct LegacyTileset {
+    data::TilemapDef tilemap;
+    std::map<int, data::EventTileRef> tiles; // номер старого тайла → тайл (ячейка тайлсета или анитайл)
+    std::map<int, int> autotiles; // ID старого набора → ID автотайла (тот же)
+};
+[[nodiscard]] std::string convertLegacyTileset(const JsonDocument& tileset, LegacyTileset& out);
+[[nodiscard]] std::string convertLegacyMap(JsonDocument& map, const std::map<std::string, LegacyTileset>& tilesets);
 
 } // namespace rccfrg::editor
