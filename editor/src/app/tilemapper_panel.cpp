@@ -24,10 +24,19 @@ namespace {
 
 constexpr const char* kPassages[] = {"passable", "blocked", "above"};
 
+// Текст с переносом по видимой ширине окна. TextWrapped в окне с прокруткой вбок переносит по ширине содержимого:
+// длинная строка сама держала бы эту ширину и уходила вправо.
+void textWrapped(const char* text) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() +
+                           std::max(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 10.0f));
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+}
+
 // Подсказка серым с переносом по ширине окна (длинные подсказки не обрезаются краем).
 void hintWrapped(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("%s", text);
+    textWrapped(text);
     ImGui::PopStyleColor();
 }
 
@@ -159,6 +168,31 @@ GridState drawGrid(const char* id, int columns, int rows, float cell,
     return state;
 }
 
+// Высота палитры и мастер-файла раздела: остаток окна, но не меньше шести ячеек — в низком окне правая часть
+// Тайлмаппера прокручивается целиком.
+float sectionHeight() {
+    return std::max(ImGui::GetContentRegionAvail().y, static_cast<float>(data::kTileSize) * 6.0f);
+}
+
+// Ширина мастер-файла раздела (справа от палитры): остаток строки, но не меньше 28 строк шрифта — в узком окне
+// правая часть Тайлмаппера прокручивается вбок, а поля ячейки не обрезаются.
+float masterMinWidth() {
+    return ImGui::GetFontSize() * 28.0f;
+}
+
+float masterWidth() {
+    return std::max(ImGui::GetContentRegionAvail().x, masterMinWidth());
+}
+
+// Ширина палитры раздела: половина строки; в узком окне она сужается первой (до четырёх ячеек), чтобы мастер-файлу
+// хватило места.
+float paletteWidth() {
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    return std::max(static_cast<float>(data::kTileSize) * 4.0f,
+                    std::min(avail * 0.5f - spacing, avail - masterMinWidth() - spacing));
+}
+
 ImVec2 cellCorner(const GridState& grid, int column, int row) {
     return {grid.origin.x + static_cast<float>(column) * grid.cell,
             grid.origin.y + static_cast<float>(row) * grid.cell};
@@ -262,11 +296,12 @@ void EditorApp::drawTilemapper() {
     drawTilemapperList();
     ImGui::EndChild();
     ImGui::SameLine();
-    ImGui::BeginChild("tilemap", ImVec2(0.0f, 0.0f));
+    // Правая часть прокручивается в обе стороны: в небольшом окне поля и палитры не сжимаются и не обрезаются.
+    ImGui::BeginChild("tilemap", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     // Копия тайлмапа на кадр: правка разбирает тайлмапы заново, а палитры кадра рисуются по этой копии.
     const data::TilemapDef* found = m_project->tilemaps().find(m_tilemapper.id);
     if (found == nullptr) {
-        ImGui::TextWrapped("%s", tr(m_project->tilemaps().tilemaps.empty() ? "tilemapper.none" : "tilemapper.pick"));
+        textWrapped(tr(m_project->tilemaps().tilemaps.empty() ? "tilemapper.none" : "tilemapper.pick"));
     } else {
         const data::TilemapDef tilemap = *found;
         // Ошибка файла (правили вне редактора): тайлмап показан по последнему исправному разбору.
@@ -280,7 +315,7 @@ void EditorApp::drawTilemapper() {
         }
         if (!m_tilemapper.error.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 130, 115, 255));
-            ImGui::TextWrapped("%s", m_tilemapper.error.c_str());
+            textWrapped(m_tilemapper.error.c_str());
             ImGui::PopStyleColor();
         }
         drawTilemapperFields(tilemap);
@@ -540,15 +575,10 @@ void EditorApp::drawPropsBrushes() {
     m_tilemapper.brush = static_cast<TileBrush>(brush);
     switch (m_tilemapper.brush) {
     case TileBrush::Passage:
-        for (int i = 0; i < 3; ++i) {
-            ImGui::SameLine();
-            const std::string key = std::string("palette.") + kPassages[i];
-            ImGui::RadioButton(tr(key.c_str()), &m_tilemapper.brushPassage, i);
-        }
+        hintWrapped(tr("palette.passageHint")); // строкой ниже кистей: справа от них подсказке тесно
         break;
     case TileBrush::Sides:
-        ImGui::SameLine();
-        hintWrapped(tr("palette.sidesHint"));
+        hintWrapped(tr("palette.sidesHint")); // строкой ниже кистей: справа от них подсказке тесно
         break;
     case TileBrush::Terrain:
         ImGui::SameLine();
@@ -603,11 +633,15 @@ bool EditorApp::drawTileProps(data::TileProps& props) {
 
 namespace {
 
-// Кисть свойств по ячейке: props — свойства ячейки, fraction — место щелчка внутри (для сторон). true —
-// изменились.
-bool applyBrush(data::TileProps& props, int brush, int passage, int terrain, ImVec2 fraction, bool click) {
+// Кисть свойств по ячейке: props — свойства ячейки, fraction — место щелчка внутри (для сторон). passage —
+// проходимость мазка: -1 — ещё нет, тогда первая ячейка мазка берёт следующую по кругу (проходим → стена →
+// над персонажами → проходим), а остальные — ту же. true — изменились.
+bool applyBrush(data::TileProps& props, int brush, int& passage, int terrain, ImVec2 fraction, bool click) {
     switch (brush) {
     case 0: { // проходимость
+        if (passage < 0) {
+            passage = (passageIndex(props.passage) + 1) % 3;
+        }
         const data::Passage value = passageOf(passage);
         if (props.passage == value) {
             return false;
@@ -639,9 +673,9 @@ bool applyBrush(data::TileProps& props, int brush, int passage, int terrain, ImV
 
 // Палитра раздела в режиме «Свойства»: кисть по ячейкам, мазок — один шаг истории. propsAt(after, c, r) —
 // свойства ячейки в рабочей копии (nullptr — пусто). brush: 0 — проходимость, 1 — стороны, 2 — terrain-тег,
-// 3 — выбор (не красит).
+// 3 — выбор (не красит); passage — проходимость мазка (applyBrush).
 template <class PropsAt>
-void paintProps(const data::TilemapDef& tilemap, const GridState& grid, PropsAt&& propsAt, int brush, int passage,
+void paintProps(const data::TilemapDef& tilemap, const GridState& grid, PropsAt&& propsAt, int brush, int& passage,
                 int terrain, Transaction& stroke, std::set<std::pair<int, int>>& cells,
                 const std::function<void(const data::TilemapDef&)>& commit, const std::function<Transaction()>& begin) {
     if (!grid.hovered || brush == 3) {
@@ -651,6 +685,7 @@ void paintProps(const data::TilemapDef& tilemap, const GridState& grid, PropsAt&
     if (click && !stroke.active()) {
         stroke = begin();
         cells.clear();
+        passage = -1;
     }
     if (!stroke.active() || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         return;
@@ -705,7 +740,7 @@ void EditorApp::drawTilesetSection(const data::TilemapDef& tilemap, const Master
     }
     const data::TilesetDef* tileset = tilemap.tileset(state.tileset);
     if (tileset == nullptr) {
-        ImGui::TextWrapped("%s", tr("tilemapper.noTilesets"));
+        textWrapped(tr("tilemapper.noTilesets"));
         return;
     }
     // Поля тайлсета.
@@ -768,8 +803,10 @@ void EditorApp::drawTilesetSection(const data::TilemapDef& tilemap, const Master
     const int tilesetId = state.tileset;
     const float cell = static_cast<float>(data::kTileSize);
     // Палитра слева, мастер-файл справа.
-    const float half = std::max(cell * 4.0f, ImGui::GetContentRegionAvail().x * 0.5f - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::BeginChild("palette", ImVec2(half, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    const float half = paletteWidth();
+    const float sectionSize = sectionHeight();
+    ImGui::BeginChild("palette", ImVec2(half, sectionSize), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     const GridState grid = drawGrid("grid", tileset->columns, tileset->rows, cell,
                                     [&](ImDrawList& list, int column, int row, ImVec2 a, ImVec2 b) {
                                         const data::PaletteCell* paletteCell = tileset->cell(column, row);
@@ -821,7 +858,8 @@ void EditorApp::drawTilesetSection(const data::TilemapDef& tilemap, const Master
     }
     ImGui::EndChild();
     ImGui::SameLine();
-    ImGui::BeginChild("master", ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("master", ImVec2(masterWidth(), sectionSize), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     if (const data::PaletteCell* selected = tileset->cell(state.column, state.row)) {
         // Поля выбранной ячейки — над мастер-файлом.
         ImGui::TextUnformatted(trf("tilemapper.cellFields", std::to_string(state.column), std::to_string(state.row),
@@ -895,7 +933,9 @@ EditorApp::drawMasterImage(const data::TilemapDef& tilemap, const MasterSet& mas
         return std::nullopt;
     }
     hintWrapped(tr(rect ? "tilemapper.pickRectHint" : "tilemapper.pickHint"));
-    ImGui::BeginChild("image", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+    // Мастер-файл — не ниже четырёх ячеек: поля ячейки над ним прокручиваются вместе с ним.
+    const float imageHeight = std::max(ImGui::GetContentRegionAvail().y, static_cast<float>(data::kTileSize) * 4.0f);
+    ImGui::BeginChild("image", ImVec2(0.0f, imageHeight), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     const int imageIndex = state.image;
     const GridState grid = drawGrid("grid", columns, rows, static_cast<float>(data::kTileSize),
                                     [&](ImDrawList& list, int column, int row, ImVec2 a, ImVec2 b) {
@@ -970,8 +1010,10 @@ void EditorApp::drawAutotileSection(const data::TilemapDef& tilemap, const Maste
     const int column = state.column;
     const int row = state.row;
     const float cell = static_cast<float>(data::kTileSize);
-    const float half = std::max(cell * 4.0f, ImGui::GetContentRegionAvail().x * 0.5f - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::BeginChild("palette", ImVec2(half, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    const float half = paletteWidth();
+    const float sectionSize = sectionHeight();
+    ImGui::BeginChild("palette", ImVec2(half, sectionSize), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     const GridState grid =
         drawGrid("grid", palette.columns, palette.rows, cell, [&](ImDrawList& list, int c, int r, ImVec2 a, ImVec2 b) {
             if (const data::AutotileDef* autotile = itemAt(tilemap.autotiles, c, r)) {
@@ -1013,7 +1055,8 @@ void EditorApp::drawAutotileSection(const data::TilemapDef& tilemap, const Maste
     }
     ImGui::EndChild();
     ImGui::SameLine();
-    ImGui::BeginChild("master", ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("master", ImVec2(masterWidth(), sectionSize), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     const data::AutotileDef* selected = itemAt(tilemap.autotiles, column, row);
     if (selected != nullptr) {
         const int id = selected->id;
@@ -1075,7 +1118,7 @@ void EditorApp::drawAutotileSection(const data::TilemapDef& tilemap, const Maste
         list.AddRectFilled(at, ImVec2(at.x + size.x, at.y + size.y), IM_COL32(60, 90, 60, 255));
         drawAutotilePreview(list, masters, *selected, cells, kPreviewWidth, kPreviewHeight, at, previewCell, m_time);
     } else {
-        ImGui::TextWrapped("%s", trf("tilemapper.autotileEmpty", std::to_string(column), std::to_string(row)).c_str());
+        textWrapped(trf("tilemapper.autotileEmpty", std::to_string(column), std::to_string(row)).c_str());
     }
     ImGui::Separator();
     // Мастер-файл: блоки автотайлов этого файла (выбранный — со всеми кадрами).
@@ -1153,8 +1196,10 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
     const int column = state.column;
     const int row = state.row;
     const float cell = static_cast<float>(data::kTileSize);
-    const float half = std::max(cell * 4.0f, ImGui::GetContentRegionAvail().x * 0.5f - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::BeginChild("palette", ImVec2(half, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
+    const float half = paletteWidth();
+    const float sectionSize = sectionHeight();
+    ImGui::BeginChild("palette", ImVec2(half, sectionSize), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     const GridState grid =
         drawGrid("grid", palette.columns, palette.rows, cell, [&](ImDrawList& list, int c, int r, ImVec2 a, ImVec2 b) {
             if (const data::AnitileDef* anitile = itemAt(tilemap.anitiles, c, r)) {
@@ -1201,7 +1246,8 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
     }
     ImGui::EndChild();
     ImGui::SameLine();
-    ImGui::BeginChild("master", ImVec2(0.0f, 0.0f));
+    ImGui::BeginChild("master", ImVec2(masterWidth(), sectionSize), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_HorizontalScrollbar);
     const data::AnitileDef* selected = itemAt(tilemap.anitiles, column, row);
     if (selected != nullptr) {
         const int id = selected->id;
@@ -1303,7 +1349,7 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
         }
         ImGui::EndDisabled();
     } else {
-        ImGui::TextWrapped("%s", trf("tilemapper.anitileEmpty", std::to_string(column), std::to_string(row)).c_str());
+        textWrapped(trf("tilemapper.anitileEmpty", std::to_string(column), std::to_string(row)).c_str());
     }
     ImGui::Separator();
     const int imageIndex = std::clamp(state.image, 0, std::max(0, static_cast<int>(tilemap.images.size()) - 1));

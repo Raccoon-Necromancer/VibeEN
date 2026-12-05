@@ -1048,7 +1048,7 @@ private:
         int image = 0; // вкладка мастер-файла
         bool properties = false; // режим «Свойства» (кисти), иначе «Вставка»
         TileBrush brush = TileBrush::Passage;
-        int brushPassage = 1;
+        int brushPassage = -1; // проходимость мазка: её берёт по кругу первая ячейка мазка (-1 — ещё нет)
         int brushTerrain = 1;
         int column = 0; // выбранная ячейка палитры раздела
         int row = 0;

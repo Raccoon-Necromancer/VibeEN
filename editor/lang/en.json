@@ -1025,6 +1025,7 @@
     "palette.noTilesets": "No tilesets are assigned to the layer. Assign them in the Layers window (from the map's tilemaps, see Map Properties).",
     "palette.passable": "passable",
     "palette.passage": "Passability",
+    "palette.passageHint": "Click a cell for the next passability in turn: passable → wall → above characters; drag to give the same to other cells.",
     "palette.region": "Region",
     "palette.regionsHint": "Region layer: a number 1–255 in a cell (0 — no region). Enemy encounters can be limited to regions.",
     "palette.search": "Search commands…",
