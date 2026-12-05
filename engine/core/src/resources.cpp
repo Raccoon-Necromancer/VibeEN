@@ -179,16 +179,7 @@ Resources::Resources(std::size_t budget) : m_budget(budget) {}
 
 Resources::~Resources() {
     setHotReload(false);
-    m_destroying = true; // хэндлы внутри объектов (лист персонажа держит текстуру) больше не считаются
-    std::size_t held = 0;
-    for (const std::unique_ptr<Slot>& slot : m_slots) {
-        if (slot->live && slot->refs > 0) {
-            ++held;
-        }
-    }
-    if (held > 0) {
-        RCCFRG_LOG_WARN("resources", "Реестр ресурсов удаляется, а ссылки на ресурсы остались: %zu", held);
-    }
+    // Сначала объекты: составной ресурс держит хэндлы других (лист — текстуру), они отпускаются здесь.
     for (const std::unique_ptr<Slot>& slot : m_slots) {
         if (!slot->live) {
             continue;
@@ -200,6 +191,17 @@ Resources::~Resources() {
             slot->box.reset();
         }
     }
+    // Ссылки, что остались, — снаружи: хэндлы пережили реестр (ошибка программы).
+    std::size_t held = 0;
+    for (const std::unique_ptr<Slot>& slot : m_slots) {
+        if (slot->live && slot->refs > 0) {
+            ++held;
+        }
+    }
+    if (held > 0) {
+        RCCFRG_LOG_WARN("resources", "Реестр ресурсов удаляется, а ссылки на ресурсы остались: %zu", held);
+    }
+    m_destroying = true;
 }
 
 std::uint16_t Resources::addType(std::type_index type, std::unique_ptr<detail::ResourceTypeRecord> record) {
@@ -292,7 +294,7 @@ void Resources::startLoad(std::uint32_t index, ReadPriority priority) {
                        });
 }
 
-void Resources::loadSync(std::uint32_t index) {
+bool Resources::loadSync(std::uint32_t index) {
     Slot& slot = *m_slots[index];
     ++slot.request; // результат чтения в фоне (если оно идёт) уже не нужен
     slot.pending = {};
@@ -302,17 +304,15 @@ void Resources::loadSync(std::uint32_t index) {
     std::string error;
     std::optional<Bytes> bytes = readFile(key.path, error);
     if (!bytes) {
-        fail(index, key.path + ": " + error);
-        return;
+        return installDecoded(index, nullptr, modified, key.path + ": " + error);
     }
-    std::unique_ptr<detail::ResourceBox> box;
+    std::shared_ptr<void> decoded;
     try {
-        box = type.create(type.decode(std::move(*bytes), key), key);
+        decoded = type.decode(std::move(*bytes), key);
     } catch (const std::exception& e) {
-        fail(index, e.what());
-        return;
+        return installDecoded(index, nullptr, modified, e.what());
     }
-    install(index, std::move(box), modified);
+    return installDecoded(index, std::move(decoded), modified, {});
 }
 
 void Resources::finishLoad(std::uint32_t index, std::uint32_t generation, std::uint32_t request,
@@ -320,50 +320,70 @@ void Resources::finishLoad(std::uint32_t index, std::uint32_t generation, std::u
     if (index >= m_slots.size()) {
         return;
     }
-    Slot& slot = *m_slots[index];
+    const Slot& slot = *m_slots[index];
     if (!slot.live || slot.generation != generation || slot.request != request) {
         return; // ресурс выгружен или запрошен заново
     }
+    if (done.failed()) {
+        installDecoded(index, nullptr, std::nullopt, done.error());
+        return;
+    }
+    DecodedFile& file = done.get();
+    installDecoded(index, std::move(file.decoded), file.modified, {});
+}
+
+bool Resources::installDecoded(std::uint32_t index, std::shared_ptr<void> decoded, std::optional<std::int64_t> modified,
+                               std::string error) {
+    Slot& slot = *m_slots[index];
+    const detail::ResourceTypeRecord& type = *m_types[slot.type];
     const ResourceKey key{slot.path, slot.variant};
     std::unique_ptr<detail::ResourceBox> box;
-    std::string error;
-    if (done.failed()) {
-        error = done.error();
-    } else {
+    if (error.empty()) {
         try {
-            box = m_types[slot.type]->create(std::move(done.get().decoded), key);
+            if (slot.box && type.replace) {
+                type.replace(*slot.box, std::move(decoded), key); // на месте: install без нового объекта
+            } else {
+                box = type.create(std::move(decoded), key);
+            }
         } catch (const std::exception& e) {
             error = e.what();
         }
     }
     if (!error.empty()) {
-        if (slot.status == ResourceStatus::Ready) {
+        if (slot.box) {
             RCCFRG_LOG_WARN("resources", "Перезагрузка не удалась — остаётся прежний ресурс: %s", error.c_str());
+            slot.modified = modified; // тот же файл не перечитывается снова, пока его не изменят ещё раз
+            if (!type.composed && type.watch) {
+                watchSlot(index, modified);
+            }
         } else {
             fail(index, std::move(error));
         }
-        return;
+        return false;
     }
-    install(index, std::move(box), done.get().modified);
+    install(index, std::move(box), modified);
+    return true;
 }
 
 void Resources::install(std::uint32_t index, std::unique_ptr<detail::ResourceBox> box,
                         std::optional<std::int64_t> modified) {
     Slot& slot = *m_slots[index];
     const detail::ResourceTypeRecord& type = *m_types[slot.type];
-    const std::uint64_t bytes = type.memory(*box);
     const bool replaced = slot.box != nullptr;
     if (replaced) {
         // Замена на месте: адрес объекта прежний — хэндлы и указатели get() остаются верными.
-        type.destroy(*slot.box);
-        type.assign(*slot.box, *box);
-        box.reset();
+        if (box) {
+            type.destroy(*slot.box);
+            type.assign(*slot.box, *box);
+            box.reset();
+        }
         ++slot.version;
         ++m_reloads[slot.type];
     } else {
         slot.box = std::move(box);
         ++m_loads[slot.type];
     }
+    const std::uint64_t bytes = type.memory(*slot.box);
     m_bytes = m_bytes - slot.bytes + bytes;
     slot.bytes = bytes;
     slot.status = ResourceStatus::Ready;
@@ -517,7 +537,8 @@ void Resources::update() {
     std::vector<std::uint32_t> unused;
     for (std::uint32_t index = 0; index < m_slots.size(); ++index) {
         const Slot& slot = *m_slots[index];
-        if (slot.live && slot.refs == 0 && slot.status != ResourceStatus::Loading && slot.bytes > 0) {
+        // И без памяти: составной ресурс (лист персонажа) держит исходники, пока его не выгрузят.
+        if (slot.live && slot.refs == 0 && slot.status != ResourceStatus::Loading) {
             unused.push_back(index);
         }
     }
@@ -537,14 +558,15 @@ void Resources::update() {
     }
 }
 
-std::size_t Resources::collect() {
+std::size_t Resources::collect(std::string_view type) {
     std::size_t removed = 0;
     // Составной ресурс держит исходники: после его выгрузки они могут стать неиспользуемыми — ещё круг.
     for (bool again = true; again;) {
         again = false;
         for (std::uint32_t index = 0; index < m_slots.size(); ++index) {
             const Slot& slot = *m_slots[index];
-            if (slot.live && slot.refs == 0 && slot.status != ResourceStatus::Loading) {
+            if (slot.live && slot.refs == 0 && slot.status != ResourceStatus::Loading &&
+                (type.empty() || m_types[slot.type]->name == type)) {
                 unload(index);
                 ++removed;
                 again = true;
@@ -555,28 +577,32 @@ std::size_t Resources::collect() {
 }
 
 std::size_t Resources::reloadChanged() {
-    std::size_t started = 0;
+    std::size_t reloaded = 0;
     for (std::uint32_t index = 0; index < m_slots.size(); ++index) {
         Slot& slot = *m_slots[index];
-        if (!slot.live || m_types[slot.type]->composed || slot.status == ResourceStatus::Loading) {
+        if (!slot.live || m_types[slot.type]->composed) {
             continue;
         }
         if (slot.status == ResourceStatus::Failed) {
             if (slot.refs == 0) {
                 unload(index); // ошибка забывается: следующий load попробует снова
-            } else {
-                startLoad(index, ReadPriority::Now);
-                ++started;
+            } else if (loadSync(index)) {
+                ++reloaded;
             }
+            continue;
+        }
+        // Грузится впервые — прочитает файл, какой он сейчас. Перезагрузка в фоне (опрос) — заменяется этой.
+        if (slot.status == ResourceStatus::Loading) {
             continue;
         }
         if (fileModifiedTime(slot.path) != slot.modified) {
             RCCFRG_LOG_INFO("resources", "Файл изменился: %s — перечитывается", slot.path.c_str());
-            startLoad(index, ReadPriority::Now);
-            ++started;
+            if (loadSync(index)) {
+                ++reloaded;
+            }
         }
     }
-    return started;
+    return reloaded;
 }
 
 void Resources::setHotReload(bool enabled, std::chrono::milliseconds interval) {

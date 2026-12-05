@@ -72,6 +72,10 @@ template <typename T, typename Decoded = T> struct ResourceLoader {
     std::function<T(Decoded&& decoded, const ResourceKey& key)> create;
     std::function<void(T& object)> destroy; // главный поток; пусто — объект удаляется сам
     std::function<std::size_t(const T& object)> memory; // байт; пусто — 0
+    // Главный поток, перезагрузка: разобранное — в прежний объект на месте (текстура: новое изображение под тем же
+    // номером — меши и копии render::Texture остаются верными). Пусто — create нового объекта и destroy прежнего.
+    // Ошибка — исключение (остаётся прежний объект).
+    std::function<void(T& object, Decoded&& decoded, const ResourceKey& key)> replace;
     // Горячая перезагрузка файлов этого типа. Данные, которые перечитываются целиком по команде редактора
     // (карта, исходник плагина), — false.
     bool watch = true;
@@ -161,6 +165,8 @@ struct ResourceTypeRecord {
     std::function<std::unique_ptr<ResourceBox>(std::shared_ptr<void>, const ResourceKey&)> create;
     // Значение fresh — в box (прежнее удалено destroy заранее).
     std::function<void(ResourceBox& box, ResourceBox& fresh)> assign;
+    // Перезагрузка на месте (ResourceLoader::replace); пусто — create, destroy и assign.
+    std::function<void(ResourceBox& box, std::shared_ptr<void>, const ResourceKey&)> replace;
     std::function<void(ResourceBox& box)> destroy;
     std::function<std::size_t(const ResourceBox& box)> memory;
 };
@@ -267,10 +273,12 @@ public:
     // Раз в кадр, в главном потоке, когда на прежние объекты уже никто не ссылается (в начале кадра после
     // pumpCompletions): изменённые на диске файлы (опрос) — перечитать; неиспользуемые сверх бюджета — выгрузить.
     void update();
-    // Выгрузить все неиспользуемые ресурсы (и запомненные ошибки) сейчас. Сколько выгружено.
-    std::size_t collect();
-    // Сравнить время изменения всех загруженных файлов (и тех типов, что не опрашиваются) с прочитанным и начать
-    // перезагрузку изменённых; запомненные ошибки забыть. Сразу, без опроса (команда редактора). Сколько начато.
+    // Выгрузить все неиспользуемые ресурсы (и запомненные ошибки) сейчас; type — только ресурсы типа с этим именем
+    // ("atlas"). Сколько выгружено.
+    std::size_t collect(std::string_view type = {});
+    // Сравнить время изменения всех загруженных файлов (и тех типов, что не опрашиваются) с прочитанным и перечитать
+    // изменённые; запомненные ошибки забыть. Сразу, в главном потоке, без опроса (команда перезагрузки: после неё
+    // load и loadNow дают новые объекты). Сколько перечитано.
     std::size_t reloadChanged();
 
     void setBudget(std::size_t bytes) noexcept { m_budget = bytes; }
@@ -329,9 +337,14 @@ private:
     // Слот по ключу или новый (status Loading); created — новый ли.
     std::uint32_t acquireSlot(std::uint16_t type, std::string_view path, std::uint32_t variant, bool& created);
     void startLoad(std::uint32_t index, ReadPriority priority);
-    void loadSync(std::uint32_t index);
+    // Прочитать, разобрать и создать (или заменить на месте) сейчас. false — ошибка (у загруженного — в лог,
+    // остаётся прежний объект).
+    bool loadSync(std::uint32_t index);
+    // Разобранное — в слот: замена на месте (replace), новый объект или ошибка. false — ошибка.
+    bool installDecoded(std::uint32_t index, std::shared_ptr<void> decoded, std::optional<std::int64_t> modified,
+                        std::string error);
     void finishLoad(std::uint32_t index, std::uint32_t generation, std::uint32_t request, Future<DecodedFile>& done);
-    // Объект готов (первая загрузка или замена на месте).
+    // Объект готов (первая загрузка или замена на месте; box == nullptr — объект слота уже заменён replace).
     void install(std::uint32_t index, std::unique_ptr<detail::ResourceBox> box, std::optional<std::int64_t> modified);
     void fail(std::uint32_t index, std::string error);
     void startCompose(std::uint32_t index, Future<std::unique_ptr<detail::ResourceBox>> build);
@@ -408,6 +421,13 @@ template <typename T, typename Decoded> void Resources::registerType(ResourceLoa
             destroy(static_cast<detail::TypedBox<T>&>(box).value);
         }
     };
+    if (loader.replace) {
+        record->replace = [replace = std::move(loader.replace)](detail::ResourceBox& box, std::shared_ptr<void> decoded,
+                                                                const ResourceKey& key) {
+            replace(static_cast<detail::TypedBox<T>&>(box).value, std::move(*static_cast<Decoded*>(decoded.get())),
+                    key);
+        };
+    }
     record->memory = [memory = std::move(loader.memory)](const detail::ResourceBox& box) -> std::size_t {
         return memory ? memory(static_cast<const detail::TypedBox<T>&>(box).value) : 0;
     };
@@ -455,7 +475,7 @@ template <typename T> Handle<T> Resources::loadNow(std::string_view path, std::u
     const std::uint32_t index = acquireSlot(type, path, variant, created);
     Handle<T> handle(this, index);
     if (!handle.ready() && !handle.failed()) {
-        loadSync(index);
+        (void)loadSync(index);
     }
     return handle;
 }

@@ -75,6 +75,7 @@ struct TextType {
             .create = {},
             .destroy = [destroyed = destroyed](std::string& text) { destroyed->push_back(text); },
             .memory = [](const std::string& text) { return text.size(); },
+            .replace = {},
             .watch = watch});
     }
 };
@@ -232,9 +233,8 @@ TEST_CASE("Реестр: перезагрузка подменяет объек�
     CHECK(resources.reloadChanged() == 0); // файл не менялся
 
     rewrite(file, "новое", 5);
-    CHECK(resources.reloadChanged() == 1);
-    CHECK(*handle == "старое"); // пока перечитывается — прежний объект
-    REQUIRE(pumpUntil([&] { return handle.version() == 1; }));
+    CHECK(resources.reloadChanged() == 1); // сразу: после команды — новый объект
+    CHECK(handle.version() == 1);
     CHECK(handle.get() == address);
     CHECK(*handle == "новое");
     CHECK(*text.destroyed == std::vector<std::string>{"старое"});
@@ -243,15 +243,58 @@ TEST_CASE("Реестр: перезагрузка подменяет объек�
 
     // Перезагрузка с ошибкой — прежний объект остаётся.
     rewrite(file, "ERR", 10);
-    CHECK(resources.reloadChanged() == 1);
-    const int decodes = *text.decodes;
-    REQUIRE(pumpUntil([&] { return *text.decodes > decodes; }));
-    pumpUntil([] { return false; }); // результат разбора — в главный поток
+    CHECK(resources.reloadChanged() == 0);
     CHECK(handle.ready());
     CHECK(*handle == "новое");
     CHECK(handle.version() == 1);
 
     resources.removeReloadListener(listener);
+}
+
+TEST_CASE("Реестр: загрузчик с replace перезагружает объект сам — без нового объекта и удаления прежнего") {
+    const TempFolder folder("rccfrg_resources_replace");
+    const std::filesystem::path file = folder / "t.txt";
+    const std::string path = writeText(file, "один");
+    Resources resources;
+    const DropPendingCallbacks drop;
+    // Объект — «номер» (как текстура в GPU) и текст; replace меняет текст, номер остаётся.
+    struct Numbered {
+        int id = 0;
+        std::string text;
+    };
+    auto created = std::make_shared<int>(0);
+    auto destroyed = std::make_shared<int>(0);
+    resources.registerType(ResourceLoader<Numbered, std::string>{
+        .name = "numbered",
+        .decode = [](Bytes&& bytes, const ResourceKey&) { return std::string(bytes.begin(), bytes.end()); },
+        .create = [created](std::string&& text, const ResourceKey&) { return Numbered{++*created, std::move(text)}; },
+        .destroy = [destroyed](Numbered&) { ++*destroyed; },
+        .memory = [](const Numbered& object) { return object.text.size(); },
+        .replace =
+            [](Numbered& object, std::string&& text, const ResourceKey&) {
+                if (text == "ERR") {
+                    throw std::runtime_error("плохой текст");
+                }
+                object.text = std::move(text);
+            },
+        .watch = true});
+
+    const Handle<Numbered> handle = resources.loadNow<Numbered>(path);
+    REQUIRE(handle.ready());
+    CHECK(handle->id == 1);
+    rewrite(file, "два", 5);
+    CHECK(resources.reloadChanged() == 1);
+    CHECK(handle->id == 1);
+    CHECK(handle->text == "два");
+    CHECK(handle.version() == 1);
+    CHECK(*created == 1);
+    CHECK(*destroyed == 0);
+    CHECK(resources.stats().bytes == std::string("два").size());
+
+    rewrite(file, "ERR", 10);
+    CHECK(resources.reloadChanged() == 0);
+    CHECK(handle->text == "два");
+    CHECK(resources.reloadChanged() == 0); // время запомнено — тот же файл снова не читается
 }
 
 TEST_CASE("Реестр: опрос файлов в фоне — изменённый файл перечитывается сам; типы без опроса — нет") {
@@ -293,7 +336,7 @@ TEST_CASE("Реестр: опрос файлов в фоне — изменён�
     pumpUntil([] { return false; }, &quiet);
     CHECK(doc.version() == 0);
     CHECK(quiet.reloadChanged() == 1); // команда редактора перечитывает и такие
-    REQUIRE(pumpUntil([&] { return doc.version() == 1; }));
+    CHECK(doc.version() == 1);
     CHECK(*doc == "b");
 }
 
