@@ -938,6 +938,7 @@
     "menu.project": "Проект",
     "menu.project.build": "Собрать игру…",
     "menu.project.close": "Закрыть проект",
+    "menu.project.logs": "Открыть папку логов",
     "menu.project.migrate": "Перевести старый проект…",
     "menu.project.new": "Новый проект…",
     "menu.project.open": "Открыть проект…",

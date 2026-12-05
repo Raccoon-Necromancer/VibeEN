@@ -675,6 +675,11 @@ void EditorApp::drawMenuBar() {
             requestPending(Pending::Close);
         }
         ImGui::Separator();
+        // Папка файлов лога редактора (шаг M12a): лог нужен, когда что-то пошло не так.
+        const std::string logFile = core::logFilePath();
+        if (ImGui::MenuItem(tr("menu.project.logs"), nullptr, false, !logFile.empty())) {
+            (void)core::openInSystem(core::utf8Path(core::fsPath(logFile).parent_path()));
+        }
         if (ImGui::MenuItem(tr("menu.project.quit"), "Alt+F4")) {
             requestPending(Pending::Quit);
         }

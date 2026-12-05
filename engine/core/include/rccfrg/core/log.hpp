@@ -21,6 +21,8 @@ enum class LogLevel { Debug, Info, Warning, Error };
 void log(LogLevel level, const char* channel, const char* format, ...) RCCFRG_PRINTF_LIKE(3, 4);
 // Готовый текст любой длины (log() обрезает сообщение до 2 КБ): сводка профайлера и т.п.
 void logText(LogLevel level, const char* channel, std::string_view text);
+// Только в файл лога, не в консоль: вывод программы, который и так идёт в stdout (ход сборки rccfrg-build).
+void logFileOnly(LogLevel level, const char* channel, std::string_view text);
 
 // Самый низкий уровень, который пишется (в консоль и в файл); по умолчанию Info. Можно из любого потока.
 void setLogLevel(LogLevel minimum) noexcept;

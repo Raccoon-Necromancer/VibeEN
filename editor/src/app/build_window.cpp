@@ -100,6 +100,10 @@ void EditorApp::startBuild() {
                                      m_project->projectFile()};
     m_build.outDir = prefs.outDir.empty() ? m_project->paths().resolve("build") : prefs.outDir;
     args.insert(args.end(), {"--out", m_build.outDir});
+    // Лог сборки — в папку логов редактора (M12a), рядом с его собственным.
+    if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
+        args.insert(args.end(), {"--log-dir", core::utf8Path(core::fsPath(logFile).parent_path())});
+    }
     for (const std::string& platform : prefs.platforms) {
         args.insert(args.end(), {"--platform", platform});
     }

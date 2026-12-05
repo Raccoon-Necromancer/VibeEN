@@ -492,6 +492,12 @@ void logText(LogLevel level, const char* channel, std::string_view text) {
     write(level, channel, message.c_str());
 }
 
+void logFileOnly(LogLevel level, const char* channel, std::string_view text) {
+    if (level >= g_minimum.load(std::memory_order_relaxed)) {
+        fileLog().append(level, channel, text);
+    }
+}
+
 void setLogLevel(LogLevel minimum) noexcept {
     g_minimum.store(minimum);
     SDL_SetLogPriority(SDL_LOG_CATEGORY_APPLICATION, toSdlPriority(minimum));

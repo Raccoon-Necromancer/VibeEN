@@ -938,6 +938,7 @@
     "menu.project": "Project",
     "menu.project.build": "Build Game…",
     "menu.project.close": "Close Project",
+    "menu.project.logs": "Open Logs Folder",
     "menu.project.migrate": "Migrate Old Project…",
     "menu.project.new": "New Project…",
     "menu.project.open": "Open Project…",

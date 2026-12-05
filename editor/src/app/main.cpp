@@ -22,6 +22,8 @@
 //   --frames N          закрыться после N кадров (автоматические проверки)
 //   --screenshot PATH   снимок окна последнего кадра в PNG (вместе с --frames)
 //   --settings-dir PATH папка настроек и раскладки панелей (по умолчанию — папка данных пользователя)
+//   --log-dir PATH      папка файлов лога (по умолчанию — logs/ в папке настроек; «Проект → Открыть папку логов»)
+//   --log-level LEVEL   самый низкий уровень лога: debug, info (по умолчанию), warning, error
 //   --lang ru|en        язык редактора на этот запуск (по умолчанию — выбранный в «Вид → Язык», при первом
 //                       запуске — язык системы); проверки CI — с --lang ru
 //   --switch-lang ru|en сменить язык на 10-м кадре, как пункт «Вид → Язык» (проверка смены без перезапуска)
@@ -64,9 +66,23 @@ constexpr std::uint8_t kWindowIconPng[] = {
 };
 #endif
 
+// Лог в файл (шаг M12a): editor_<дата>_<время>.log; не открылся — редактор работает без файла.
+void openEditorLog(const std::string& directory, int argc, char** argv) {
+    std::string command = "Запуск:";
+    for (int i = 0; i < argc; ++i) {
+        command += ' ';
+        command += argv[i];
+    }
+    core::LogFileOptions logOptions;
+    logOptions.header.push_back(std::move(command));
+    std::string error;
+    (void)core::openLogFile(directory, "editor", logOptions, error);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    core::bufferLogUntilFileOpens(); // предупреждения разбора параметров — тоже в файл
     editor::EditorOptions options;
     int width = 1600;
     int height = 900;
@@ -75,6 +91,7 @@ int main(int argc, char** argv) {
 #else
     bool validation = true;
 #endif
+    std::string logDir;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         const bool hasValue = i + 1 < argc;
@@ -114,6 +131,14 @@ int main(int argc, char** argv) {
             options.screenshot = argv[++i];
         } else if (arg == "--settings-dir" && hasValue) {
             options.settingsDir = argv[++i];
+        } else if (arg == "--log-dir" && hasValue) {
+            logDir = argv[++i];
+        } else if (arg == "--log-level" && hasValue) {
+            if (const auto level = core::parseLogLevel(argv[++i])) {
+                core::setLogLevel(*level);
+            } else {
+                RCCFRG_LOG_WARN("editor", "--log-level: нужно debug, info, warning или error, а не «%s»", argv[i]);
+            }
         } else if (arg == "--switch-lang" && hasValue) {
             options.switchLanguage = argv[++i];
         } else if (arg == "--lang" && hasValue) {
@@ -137,6 +162,14 @@ int main(int argc, char** argv) {
     }
 
     core::setTimingLog(options.profile);
+    if (logDir.empty()) {
+        if (const std::string settings = editor::settingsDirectory(options.settingsDir); !settings.empty()) {
+            logDir = settings + "logs";
+        }
+    }
+    if (!logDir.empty()) {
+        openEditorLog(logDir, argc, argv);
+    }
     // Язык — сразу: на нём и вывод командной строки, и ошибки запуска окна (окно загружает его снова).
     {
         const char* base = SDL_GetBasePath();

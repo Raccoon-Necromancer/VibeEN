@@ -21,11 +21,15 @@
 //   --android-tools         показать найденные JDK и Android SDK Build-Tools и закрыться
 //   --lang ru|en            язык сообщений и отчёта (по умолчанию — язык системы: русский или английский);
 //                           окно сборки редактора передаёт язык редактора, CI — --lang ru
+//   --log-dir PATH          папка файлов лога build_….log (по умолчанию — logs/ в папке данных редактора; окно
+//                           сборки передаёт папку логов редактора)
 //
 // Код выхода: 0 — собрано, 1 — ошибка (причина — в выводе), 2 — неверные параметры.
 
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/build/pipeline.hpp>
+#include <rccfrg/core/file.hpp>
+#include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/editor/terms.hpp>
 
@@ -45,10 +49,28 @@ using namespace rccfrg;
 
 namespace {
 
+// Строка хода сборки: в вывод (его читает окно «Собрать игру…») и в файл лога.
 void print(const std::string& line) {
     std::fwrite(line.data(), 1, line.size(), stdout);
     std::fputc('\n', stdout);
     std::fflush(stdout);
+    core::logFileOnly(core::LogLevel::Info, "build", line);
+}
+
+// Лог в файл (шаг M12a): build_<дата>_<время>.log; не открылся — сборка идёт без файла.
+void openBuildLog(const std::string& directory, int argc, char** argv) {
+    if (directory.empty()) {
+        return;
+    }
+    std::string command = "Запуск:";
+    for (int i = 0; i < argc; ++i) {
+        command += ' ';
+        command += argv[i];
+    }
+    core::LogFileOptions logOptions;
+    logOptions.header.push_back(std::move(command));
+    std::string error;
+    (void)core::openLogFile(directory, "build", logOptions, error);
 }
 
 int usage(const std::string& problem) {
@@ -75,16 +97,21 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
 #endif
+    core::bufferLogUntilFileOpens();
     build::BuildOptions options;
     options.resources = build::defaultBuildResources();
     bool showTools = false;
     // Язык — до разбора параметров: сообщения о неверных параметрах уже на нём.
     std::string language;
+    std::string logDir;
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::string_view(argv[i]) == "--lang") {
             language = argv[i + 1];
+        } else if (std::string_view(argv[i]) == "--log-dir") {
+            logDir = argv[i + 1];
         }
     }
+    openBuildLog(logDir.empty() ? core::logDirectory("RaccoonRPGForge", "editor") : logDir, argc, argv);
     const bool knownLanguage = language.empty() || editor::knownLanguage(language);
     const char* basePath = SDL_GetBasePath();
     (void)editor::loadLanguage(std::string(basePath != nullptr ? basePath : "") + "editor/lang/",
@@ -95,7 +122,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg = argv[i];
         const bool hasValue = i + 1 < argc;
-        if (arg == "--lang" && hasValue) {
+        if ((arg == "--lang" || arg == "--log-dir") && hasValue) {
             ++i; // уже разобран
         } else if (arg == "--project" && hasValue) {
             options.projectFile = projectFile(argv[++i]);
