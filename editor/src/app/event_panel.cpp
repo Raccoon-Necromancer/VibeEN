@@ -568,8 +568,11 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
             setGraphic(value);
         }
         // Кадр листа в выбранном направлении.
-        data::LoadResult<const gameplay::CharacterSheet*> loaded = m_resources->characterSheet(sheet);
-        if (loaded) {
+        bool loading = false;
+        data::LoadResult<const gameplay::CharacterSheet*> loaded = sheetFor(sheet, &loading);
+        if (loading) {
+            drawLoadingFrame(ImVec2(64.0f, 64.0f));
+        } else if (loaded) {
             const gameplay::CharacterSheet& character = **loaded.value;
             const data::Direction dir = direction == "left"    ? data::Direction::Left
                                         : direction == "right" ? data::Direction::Right

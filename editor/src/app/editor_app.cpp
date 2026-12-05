@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <system_error>
 
@@ -258,8 +259,34 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         }
     }
     if (!project.empty() && m_options.newProject.empty()) {
-        openProject(projectFilePath(project));
+        openProject(projectFilePath(project), true); // окна из командной строки — когда откроется
+    } else {
+        applyStartupOptions();
     }
+    if (!m_options.profileLog.empty()) {
+        // Проверки CI: сводки профайлера из записанного лога плейтеста.
+        if (const auto bytes = core::readFile(m_options.profileLog)) {
+            const std::string text(bytes->begin(), bytes->end());
+            std::size_t start = 0;
+            while (start < text.size()) {
+                const std::size_t end = text.find('\n', start);
+                const std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+                start = end == std::string::npos ? text.size() : end + 1;
+                if (std::optional<core::ProfileSummary> summary = parseProfileLine(line)) {
+                    m_playtest.profile().add(std::move(*summary));
+                }
+            }
+            RCCFRG_LOG_INFO("editor", "Профайлер: сводок из %s — %zu", m_options.profileLog.c_str(),
+                            m_playtest.profile().seconds().size());
+        } else {
+            RCCFRG_LOG_WARN("editor", "Не удалось прочитать %s", m_options.profileLog.c_str());
+        }
+        m_showProfiler = true;
+        m_focusProfiler = 3;
+    }
+}
+
+void EditorApp::applyStartupOptions() {
     if (!m_options.map.empty() && m_project) {
         selectMap(m_options.map);
     }
@@ -297,27 +324,6 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
-    if (!m_options.profileLog.empty()) {
-        // Проверки CI: сводки профайлера из записанного лога плейтеста.
-        if (const auto bytes = core::readFile(m_options.profileLog)) {
-            const std::string text(bytes->begin(), bytes->end());
-            std::size_t start = 0;
-            while (start < text.size()) {
-                const std::size_t end = text.find('\n', start);
-                const std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
-                start = end == std::string::npos ? text.size() : end + 1;
-                if (std::optional<core::ProfileSummary> summary = parseProfileLine(line)) {
-                    m_playtest.profile().add(std::move(*summary));
-                }
-            }
-            RCCFRG_LOG_INFO("editor", "Профайлер: сводок из %s — %zu", m_options.profileLog.c_str(),
-                            m_playtest.profile().seconds().size());
-        } else {
-            RCCFRG_LOG_WARN("editor", "Не удалось прочитать %s", m_options.profileLog.c_str());
-        }
-        m_showProfiler = true;
-        m_focusProfiler = 3;
-    }
     if (m_options.event > 0 && m_project && !m_currentMap.empty()) {
         // Проверки CI: событие текущей карты открыто в окне, слой событий выбран.
         m_event = {EventTarget::Kind::Map, m_currentMap, m_options.event, 0};
@@ -339,6 +345,7 @@ EditorApp::~EditorApp() {
     m_audio.reset();
     m_preview.reset();
     m_miniMap = {};
+    m_mapLoad.reset();
     m_map = {};
     destroyRetiredTextures();
     m_menuIcons.destroy(m_renderer);
@@ -355,6 +362,9 @@ EditorApp::~EditorApp() {
 
 int EditorApp::run() {
     if (m_options.resave) {
+        if (m_opening) {
+            (void)finishOpen(true);
+        }
         if (!m_project) {
             RCCFRG_LOG_ERROR("editor", "--resave: проект не открыт");
             return 1;
@@ -384,6 +394,9 @@ int EditorApp::run() {
             // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
             RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Колбэки чтения");
             (void)core::pumpCompletions();
+            if (m_opening && m_opening->project.ready()) {
+                (void)finishOpen(false);
+            }
         }
         if (m_audio) {
             m_audio->update();
@@ -409,7 +422,10 @@ int EditorApp::run() {
             m_imguiRenderer->updateTextures(drawData);
         }
 
-        const bool lastFrame = m_options.frames > 0 && m_frameCount >= m_options.frames - 1;
+        // Пока что-то читается в фоне (проект, карта, картинки), кадры не считаются для --frames: снимок — с открытым
+        // проектом и прочитанными картинками, как бы долго ни читался диск.
+        const bool loading = loadingInBackground();
+        const bool lastFrame = !loading && m_options.frames > 0 && m_frameCount >= m_options.frames - 1;
         if (lastFrame && !m_options.screenshot.empty()) {
             m_renderer.requestScreenshot(m_options.screenshot);
         }
@@ -434,7 +450,12 @@ int EditorApp::run() {
                                       .bufferBytes = stats.bufferBytes,
                                       .gpuMs = stats.gpuMs});
             }
-            ++m_frameCount;
+            if (m_opening) {
+                ++m_opening->frames;
+            }
+            if (!loading) {
+                ++m_frameCount;
+            }
             if (lastFrame) {
                 m_running = false;
                 // Автоматический прогон (--frames) ничего не правит: если в истории появилась правка,
@@ -507,13 +528,19 @@ void EditorApp::prepareFrame() {
         applyLanguage(std::exchange(m_pendingLanguage, {}));
     }
     // Шрифт для превью в панели «Ресурсы»: атлас ImGui растёт по требованию (бэкенд обновляет текстуры).
-    if (!m_assets.fontRequest.empty() && m_project) {
-        const std::string path = std::exchange(m_assets.fontRequest, {});
-        const std::string full = m_project->paths().resolve(path);
-        ImFontConfig config;
-        config.FontDataOwnedByAtlas = true;
-        ImFont* font =
-            core::fileExists(full) ? ImGui::GetIO().Fonts->AddFontFromFileTTF(full.c_str(), 24.0f, &config) : nullptr;
+    if (m_assets.fontBytes.ready() && m_project) {
+        const std::string path = std::exchange(m_assets.fontRead, {});
+        ImFont* font = nullptr;
+        if (m_assets.fontBytes.ok() && !m_assets.fontBytes.get().empty()) {
+            // Атлас ImGui владеет копией данных (освобождает её сам).
+            const core::Bytes& bytes = m_assets.fontBytes.get();
+            void* data = IM_ALLOC(bytes.size());
+            std::memcpy(data, bytes.data(), bytes.size());
+            ImFontConfig config;
+            config.FontDataOwnedByAtlas = true;
+            font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(data, static_cast<int>(bytes.size()), 24.0f, &config);
+        }
+        m_assets.fontBytes = {};
         m_assets.fonts[path] = font;
     }
     // Файлы ресурсов изменились на диске: изменённые текстуры удаляются до кадра (на них ещё не ссылается
@@ -928,6 +955,27 @@ void EditorApp::drawWelcome() {
         requestOpenDialog();
     }
     ImGui::Spacing();
+    if (m_opening) {
+        // Проект открывается в фоне (шаг M12b): ход по файлам, затем проверка; окно при этом рисуется.
+        const EditorProject::OpenProgress& progress = *m_opening->progress;
+        ImGui::SeparatorText(tr("welcome.opening"));
+        ImGui::TextWrapped("%s", m_opening->path.c_str());
+        const float width = ImGui::GetFontSize() * 24.0f;
+        if (progress.total == 0) {
+            ImGui::ProgressBar(0.0f, ImVec2(width, 0.0f), tr("welcome.listing"));
+        } else if (progress.read < progress.total) {
+            ImGui::ProgressBar(static_cast<float>(progress.read) / static_cast<float>(progress.total),
+                               ImVec2(width, 0.0f), trf("welcome.openingFiles", progress.read, progress.total).c_str());
+        } else {
+            ImGui::ProgressBar(-0.3f * static_cast<float>(ImGui::GetTime()), ImVec2(width, 0.0f),
+                               tr("welcome.checking"));
+        }
+        if (ImGui::Button(tr("modal.cancel"))) {
+            cancelOpen();
+        }
+        ImGui::End();
+        return;
+    }
     ImGui::SeparatorText(tr("menu.project.recent"));
     if (m_settings.recentProjects.empty()) {
         ImGui::TextDisabled("%s", tr("welcome.noRecent"));
@@ -1200,27 +1248,66 @@ void EditorApp::runPending() {
     }
 }
 
-bool EditorApp::openProject(const std::string& path) {
-    data::LoadResult<std::unique_ptr<EditorProject>> opened = [&] {
-        const core::ScopedTiming timing("project-open");
-        return EditorProject::open(path);
-    }();
-    if (!opened) {
-        if (m_project) {
-            m_project->mount(); // открытый проект остаётся — его схема тоже
-        }
-        showError(trf("error.openProject", path, opened.error));
-        m_settings.removeRecent(path);
+void EditorApp::openProject(const std::string& path, bool startup) {
+    cancelOpen();
+    // Схема project:// — одна: проект, который открывается, монтирует её сразу, и прежний закрывается до этого.
+    closeProject();
+    Opening opening;
+    opening.path = path;
+    opening.progress = std::make_shared<EditorProject::OpenProgress>();
+    opening.startup = startup;
+    opening.project = EditorProject::openAsync(path, opening.progress);
+    RCCFRG_LOG_INFO("editor", "Открытие проекта: %s", path.c_str());
+    m_opening = std::move(opening);
+}
+
+bool EditorApp::openProjectNow(const std::string& path) {
+    openProject(path);
+    return finishOpen(true);
+}
+
+void EditorApp::cancelOpen() {
+    if (!m_opening) {
+        return;
+    }
+    RCCFRG_LOG_INFO("editor", "Открытие проекта отменено: %s", m_opening->path.c_str());
+    const bool startup = m_opening->startup;
+    m_opening.reset(); // брошенное обещание отменяет чтение и разбор, которые ещё не начались
+    if (startup) {
+        applyStartupOptions();
+    }
+}
+
+bool EditorApp::finishOpen(bool wait) {
+    if (!m_opening) {
+        return m_project != nullptr;
+    }
+    if (wait) {
+        m_opening->project.wait();
+    }
+    if (!m_opening->project.ready()) {
         return false;
     }
-    closeProject();
-    m_project = std::move(*opened.value);
+    Opening opening = std::move(*m_opening);
+    m_opening.reset();
+    if (opening.project.failed()) {
+        showError(trf("error.openProject", opening.path, opening.project.error()));
+        m_settings.removeRecent(opening.path);
+        if (opening.startup) {
+            applyStartupOptions();
+        }
+        return false;
+    }
+    m_project = opening.project.take();
+    RCCFRG_LOG_INFO("editor", "Открытие проекта: файлов %zu, кадров за время открытия %ld", opening.progress->total,
+                    opening.frames);
     const bool pixelArt = m_project->game().project.filter == data::FilterMode::PixelArt;
     m_resources = std::make_unique<gameplay::ResourceCache>(
         m_renderer, m_project->paths(), pixelArt ? render::TextureFilter::Nearest : render::TextureFilter::Linear);
     std::error_code ec;
-    const std::string absolute = core::utf8Path(std::filesystem::absolute(core::fsPath(path), ec).lexically_normal());
-    m_settings.addRecent(ec ? path : absolute);
+    const std::string absolute =
+        core::utf8Path(std::filesystem::absolute(core::fsPath(opening.path), ec).lexically_normal());
+    m_settings.addRecent(ec ? opening.path : absolute);
     saveSettings(m_settingsDir, m_settings);
     const data::MapIndex& index = mapIndex();
     const std::string& start = m_project->game().project.startMap;
@@ -1228,6 +1315,9 @@ bool EditorApp::openProject(const std::string& path) {
     // Проект в старом формате (тайлсеты до M11, снаряжение до M5d) — предложить перевод.
     if (!m_options.resave) {
         openMigration();
+    }
+    if (opening.startup) {
+        applyStartupOptions();
     }
     return true;
 }
@@ -1259,7 +1349,7 @@ bool EditorApp::createProject(const std::string& folder) {
         return false;
     }
     const std::string projectFile = core::utf8Path(target / "game.rccfrg");
-    if (!openProject(projectFile)) {
+    if (!openProjectNow(projectFile)) {
         return false;
     }
     // ID проекта — по имени папки (латиница, цифры, «-» и «_»): по нему — папка сохранений игры.
@@ -1339,6 +1429,7 @@ void EditorApp::closeProject() {
     m_build.badVersion.clear();
     m_build.badAppId.clear();
     m_build.include.clear();
+    m_mapLoad.reset(); // его колбэки обращаются к проекту и кэшу ресурсов
     m_map = {};
     m_currentMap.clear();
     m_history.clear();

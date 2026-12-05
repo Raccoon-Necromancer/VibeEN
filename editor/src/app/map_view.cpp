@@ -83,6 +83,7 @@ render::RectF toRect(const anim::FrameRect& rect) {
 
 void EditorApp::syncMap() {
     if (!m_project || m_currentMap.empty()) {
+        m_mapLoad.reset();
         if (!m_map.id.empty()) {
             m_map = {};
         }
@@ -91,6 +92,7 @@ void EditorApp::syncMap() {
     const data::MapIndexEntry* entry = mapIndex().find(m_currentMap);
     if (entry == nullptr) {
         m_currentMap.clear();
+        m_mapLoad.reset();
         m_map = {};
         return;
     }
@@ -101,17 +103,74 @@ void EditorApp::syncMap() {
         if (m_stroke.active()) {
             endStroke();
         }
-        reloadMap();
+        // Та же карта (правка, новая графика тайлмапов) — сразу: документ уже в памяти, и окно показывает правку в
+        // том же кадре. Другая карта — в фоне (шаг M12b): файл читается, карта разбирается, атлас собирается, пока
+        // окно рисуется.
+        if (m_map.id == m_currentMap && m_map.path == path && m_map.def) {
+            m_mapLoad.reset();
+            reloadMap();
+            return;
+        }
+        if (!m_mapLoad || m_mapLoad->id != m_currentMap || m_mapLoad->path != path) {
+            m_map = {};
+            m_mapLoad.emplace();
+            m_mapLoad->id = m_currentMap;
+            m_mapLoad->path = path;
+            m_mapLoad->parse = m_project->parseMapAsync(m_currentMap);
+        }
+        if (advanceMapLoad()) {
+            MapLoad load = std::move(*m_mapLoad);
+            m_mapLoad.reset();
+            reloadMap(&load);
+        }
     }
 }
 
-void EditorApp::reloadMap() {
+bool EditorApp::advanceMapLoad() {
+    MapLoad& load = *m_mapLoad;
+    if (!load.parsed) {
+        if (!load.parse.ready()) {
+            return false;
+        }
+        load.parsed = load.parse.failed()
+                          ? EditorProject::ParsedMap{data::LoadResult<data::MapDef>::failure(load.parse.error()), {}}
+                          : load.parse.take();
+        if (!load.parsed->map) {
+            return true; // ошибку покажет reloadMap
+        }
+        // Таблица — сразу (по тайлмапам, какие они сейчас), атлас и листы персонажей событий — в фоне.
+        const data::MapDef& def = *load.parsed->map.value;
+        load.table =
+            std::make_shared<const data::MapTileTable>(def, m_project->tilemaps(), data::MapTileTable::Scope::Assigned);
+        load.atlas = m_resources->buildTileAtlasAsync(load.table);
+        std::vector<std::string> sheets;
+        for (const data::MapEventDef& event : def.events) {
+            if (!event.pages.front().graphic.sheet.empty()) {
+                sheets.push_back(event.pages.front().graphic.sheet);
+            }
+        }
+        load.sheets = m_resources->preloadSheets(sheets);
+    }
+    return load.atlas.ready() && load.sheets.ready();
+}
+
+bool EditorApp::loadingInBackground() {
+    const auto pending = [](const auto& future) { return future.valid() && !future.ready(); };
+    return m_opening || m_mapLoad || (m_resources && m_resources->loading()) || pending(m_assets.fontBytes) ||
+           pending(m_assets.textBytes) ||
+           std::any_of(m_assets.durationReads.begin(), m_assets.durationReads.end(),
+                       [&](const auto& read) { return pending(read.second); });
+}
+
+void EditorApp::reloadMap(MapLoad* prepared) {
     const core::ScopedTiming timing("map-reload");
     MapSession session;
     session.id = m_currentMap;
     session.path = m_project->mapPath(m_currentMap);
-    data::LoadResult<data::MapDef> parsed = m_project->parseMap(m_currentMap);
-    session.key = m_project->mapParseKey(session.path); // после разбора: он мог прочитать документ в память
+    data::LoadResult<data::MapDef> parsed =
+        prepared != nullptr ? std::move(prepared->parsed->map) : m_project->parseMap(m_currentMap);
+    // После разбора: он мог прочитать документ в память.
+    session.key = prepared != nullptr ? prepared->parsed->key : m_project->mapParseKey(session.path);
     const bool sameMap = m_map.id == session.id;
     if (!parsed) {
         // Та же ошибка той же карты (разбор заново после проверки проекта, правки тайлсета) — в консоль только
@@ -139,10 +198,18 @@ void EditorApp::reloadMap() {
     }
     session.def = std::move(*parsed.value);
     const data::MapDef& def = *session.def;
-    // Таблица — по назначениям слоёв (рисование кистью её не перестраивает), атлас — из неё (M11a).
-    session.table = data::MapTileTable(def, m_project->tilemaps(), data::MapTileTable::Scope::Assigned);
+    // Таблица — по назначениям слоёв (рисование кистью её не перестраивает), атлас — из неё (M11a). Карта из фона
+    // приходит с ними.
     std::vector<std::string> warnings;
-    session.atlas = OwnedAtlas(m_resources->buildTileAtlas(session.table, warnings), &m_retiredTextures);
+    if (prepared != nullptr && prepared->atlas.ok()) {
+        session.table = *prepared->table;
+        gameplay::TileAtlasImage& built = prepared->atlas.get();
+        session.atlas = OwnedAtlas(m_resources->uploadAtlas(built), &m_retiredTextures);
+        warnings = std::move(built.errors);
+    } else {
+        session.table = data::MapTileTable(def, m_project->tilemaps(), data::MapTileTable::Scope::Assigned);
+        session.atlas = OwnedAtlas(m_resources->buildTileAtlas(session.table, warnings), &m_retiredTextures);
+    }
     // Ячейки за краем мастер-файла и непрочитанные файлы — прозрачны; в консоль — один раз на карту и текст.
     if (!warnings.empty() && reportMapError(m_map.id, m_atlasWarning, session.id, warnings.front())) {
         for (const std::string& warning : warnings) {
@@ -454,6 +521,8 @@ void EditorApp::drawMapWindow() {
             ImGui::TextWrapped("%s", m_map.error.c_str());
             ImGui::PopStyleColor();
             ImGui::TextDisabled("%s", tr("map.errorHint"));
+        } else if (m_mapLoad) {
+            drawLoadingFrame(ImGui::GetContentRegionAvail(), tr("map.loading"));
         } else {
             ImGui::TextDisabled("%s", tr("map.none"));
         }

@@ -110,7 +110,7 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
         background = m_project->game().database.system.battle.background;
     }
     if (!background.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(background); texture) {
+        if (const data::LoadResult<render::Texture> texture = textureFor(background); texture) {
             const auto w = static_cast<float>(texture.value->width);
             const auto h = static_cast<float>(texture.value->height);
             if (w > 0.0f && h > 0.0f) {
@@ -146,7 +146,7 @@ bool EditorApp::drawTroopMembers(JsonDocument& troop, const std::string& key, st
         int w = 0;
         int h = 0;
         if (const std::string image = enemyImageOf(intOr(members[i], "enemy", 0)); !image.empty()) {
-            if (const data::LoadResult<render::Texture> texture = m_resources->texture(image); texture) {
+            if (const data::LoadResult<render::Texture> texture = textureFor(image); texture) {
                 textures[i] = *texture.value;
                 p.texture = &textures[i];
                 w = texture.value->width;

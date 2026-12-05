@@ -183,9 +183,12 @@ bool EditorApp::imageCombo(const char* label, const std::string& folder, std::st
                 changed = true;
             }
             ImGui::SetCursorPos(start);
-            if (const data::LoadResult<render::Texture> texture = m_resources->texture(candidate); texture) {
+            bool loading = false;
+            if (const data::LoadResult<render::Texture> texture = textureFor(candidate, &loading); texture) {
                 ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))),
                              fitSize(*texture.value, thumb));
+            } else if (loading) {
+                drawLoadingFrame(ImVec2(thumb, thumb));
             } else {
                 ImGui::Dummy(ImVec2(thumb, thumb));
             }
@@ -214,11 +217,14 @@ bool EditorApp::imageCombo(const char* label, const std::string& folder, std::st
     }
     // Превью выбранной картинки.
     if (preview && !file.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(file); texture) {
+        bool loading = false;
+        if (const data::LoadResult<render::Texture> texture = textureFor(file, &loading); texture) {
             ImGui::Image(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))),
                          fitSize(*texture.value, ImGui::GetFontSize() * 6.0f));
             ImGui::SameLine();
             ImGui::TextDisabled("%d×%d", texture.value->width, texture.value->height);
+        } else if (loading) {
+            drawLoadingFrame(ImVec2(ImGui::GetFontSize() * 6.0f, ImGui::GetFontSize() * 6.0f), tr("image.loading"));
         } else {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", texture.error.c_str());
         }
@@ -246,7 +252,12 @@ const std::vector<std::string>& EditorApp::sheetNames() {
 }
 
 void EditorApp::drawSheetFrame(const std::string& sheet, data::Direction direction, float side) {
-    const data::LoadResult<const gameplay::CharacterSheet*> loaded = m_resources->characterSheet(sheet);
+    bool loading = false;
+    const data::LoadResult<const gameplay::CharacterSheet*> loaded = sheetFor(sheet, &loading);
+    if (loading) {
+        drawLoadingFrame(ImVec2(side, side));
+        return;
+    }
     if (!loaded) {
         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", loaded.error.c_str());
         return;
@@ -294,9 +305,10 @@ bool EditorApp::iconPicker(const char* label, int& icon) {
             size = intOr(*icons, "size", 64);
         }
     }
+    bool iconsLoading = false; // лист читается в фоне: пока кнопки с номерами
     data::LoadResult<render::Texture> texture =
         image.empty() ? data::LoadResult<render::Texture>::failure(tr("asset.noIconSheet"))
-                      : m_resources->texture(image);
+                      : textureFor(image, &iconsLoading);
     bool changed = false;
     ImGui::PushID(label);
     const float side = ImGui::GetFontSize() * 2.0f;
@@ -322,7 +334,7 @@ bool EditorApp::iconPicker(const char* label, int& icon) {
     ImGui::TextUnformatted(label);
     ImGui::SameLine();
     ImGui::TextDisabled("%s", icon < 0 ? tr("asset.noIcon") : std::to_string(icon).c_str());
-    if (!texture) {
+    if (!texture && !iconsLoading) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.4f, 1.0f), "%s", texture.error.c_str());
     }

@@ -15,6 +15,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -98,6 +99,22 @@ public:
     // удаляет его вызывающий (destroyTileAtlas). Изображения, которые не прочитаны, и ячейки за их краем не
     // мешают: такие ячейки прозрачны, тексты ошибок — в warnings.
     [[nodiscard]] TileAtlas buildTileAtlas(const data::MapTileTable& table, std::vector<std::string>& warnings);
+    // То же в фоне (карта, которую открывает редактор, шаг M12b): мастер-файлы читает поток ввода-вывода, декодирование
+    // и сборка — на фоновых потоках. Ошибок у обещания нет: непрочитанные изображения — в errors изображения атласа.
+    // В GPU его отдаёт uploadAtlas.
+    [[nodiscard]] core::Future<TileAtlasImage> buildTileAtlasAsync(std::shared_ptr<const data::MapTileTable> table);
+    [[nodiscard]] TileAtlas uploadAtlas(const TileAtlasImage& built);
+
+    // Картинка без ожидания диска (окна редактора, шаг M12b): в кэше — она; нет — чтение и декодирование идут в фоне,
+    // а пока — nullopt (на её месте окно рисует рамку-заглушку). Ошибка запоминается до refresh. Колбэки фонового
+    // чтения обращаются к кэшу: брошенные вместе с ним, они не вызываются.
+    [[nodiscard]] std::optional<data::LoadResult<render::Texture>> textureAsync(const std::string& relativePath);
+    // Лист персонажа так же: в кэше — он, нет — метаданные и изображение читаются в фоне (preloadSheets), а пока
+    // nullopt.
+    [[nodiscard]] std::optional<data::LoadResult<const CharacterSheet*>> characterSheetAsync(const std::string& name);
+    // Картинки и листы ещё читаются в фоне (textureAsync, characterSheetAsync). Редактор не считает такие кадры для
+    // --frames: снимок — с прочитанными картинками.
+    [[nodiscard]] bool loading();
 
     // Горячая перезагрузка (решение 4 плана M6e): удалить текстуры, файлы которых изменились или пропали
     // с тех пор, как их прочитали (следующее обращение читает их заново), все листы персонажей
@@ -127,6 +144,10 @@ private:
     std::map<std::string, CachedTexture, std::less<>> m_textures;
     std::map<std::string, std::unique_ptr<CharacterSheet>, std::less<>> m_sheets;
     std::map<std::string, TileAtlas, std::less<>> m_atlases; // по ID карты
+    // Чтение в фоне (textureAsync, characterSheetAsync): результат колбэк кладёт в кэш или в ошибки, готовые обещания
+    // убирает следующее обращение. Ключ листа — "sheet:<имя>".
+    std::map<std::string, core::Future<core::Done>, std::less<>> m_pending;
+    std::map<std::string, std::string, std::less<>> m_failed;
 };
 
 } // namespace rccfrg::gameplay

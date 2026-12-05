@@ -24,6 +24,27 @@ void drawTextureRect(ImDrawList& list, const render::Texture& texture, const ani
         ImVec2(static_cast<float>(source.x + source.width) / w, static_cast<float>(source.y + source.height) / h));
 }
 
+void drawLoadingRect(ImDrawList& list, ImVec2 a, ImVec2 b) {
+    list.AddRect(a, b, IM_COL32(150, 150, 160, 110));
+}
+
+void drawLoadingFrame(ImVec2 size, const char* label) {
+    size.x = std::max(size.x, 4.0f);
+    size.y = std::max(size.y, 4.0f);
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const ImVec2 b(a.x + size.x, a.y + size.y);
+    ImDrawList& list = *ImGui::GetWindowDrawList();
+    drawLoadingRect(list, a, b);
+    if (label != nullptr) {
+        const ImVec2 text = ImGui::CalcTextSize(label);
+        list.PushClipRect(a, b, true);
+        list.AddText(ImVec2(a.x + std::max(2.0f, (size.x - text.x) * 0.5f), a.y + (size.y - text.y) * 0.5f),
+                     ImGui::GetColorU32(ImGuiCol_TextDisabled), label);
+        list.PopClipRect();
+    }
+    ImGui::Dummy(size);
+}
+
 namespace {
 
 void drawAtlasRect(ImDrawList& list, const gameplay::TileAtlas& atlas, int cell, const render::RectF& part, ImVec2 a,
@@ -49,6 +70,9 @@ void drawAtlasRect(ImDrawList& list, const gameplay::TileAtlas& atlas, int cell,
 
 void MasterSet::draw(ImDrawList& list, const data::ImageCell& cell, ImVec2 a, ImVec2 b) const {
     if (!has(cell.image)) {
+        if (isLoading(cell.image)) {
+            drawLoadingRect(list, a, b);
+        }
         return;
     }
     const auto index = static_cast<std::size_t>(cell.image);
@@ -59,6 +83,9 @@ void MasterSet::drawQuarter(ImDrawList& list, const data::AutotileDef& autotile,
                             data::AutotileQuarter quarter, ImVec2 a, ImVec2 b) const {
     const data::ImageCell cell = autotile.blockCell(frame, quarter.x / 2, quarter.y / 2);
     if (!has(cell.image)) {
+        if (isLoading(cell.image)) {
+            drawLoadingRect(list, a, b);
+        }
         return;
     }
     const auto index = static_cast<std::size_t>(cell.image);

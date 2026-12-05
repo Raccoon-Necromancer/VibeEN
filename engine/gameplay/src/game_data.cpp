@@ -129,6 +129,7 @@ ResourceCache::~ResourceCache() {
 }
 
 int ResourceCache::refresh() {
+    m_failed.clear(); // файлы могли появиться или исправиться
     m_sheets.clear();
     for (auto& [id, atlas] : m_atlases) {
         destroyTileAtlas(m_renderer, atlas);
@@ -304,6 +305,115 @@ TileAtlas ResourceCache::buildTileAtlas(const data::MapTileTable& table, std::ve
     warnings = std::move(built.errors);
     decoded.clear();
     return uploadTileAtlas(m_renderer, built, m_filter);
+}
+
+core::Future<TileAtlasImage> ResourceCache::buildTileAtlasAsync(std::shared_ptr<const data::MapTileTable> table) {
+    using core::Future;
+    // Изображение, которое не прочиталось или не декодировалось, — пустое: его ячейки прозрачны, как у buildTileAtlas.
+    std::vector<Future<std::optional<render::Image>>> images;
+    images.reserve(table->images().size());
+    for (const data::MasterImage& image : table->images()) {
+        images.push_back(core::readFileAsync(m_paths.resolve(image.path)).then([](Future<core::Bytes>& done) {
+            if (done.failed()) {
+                return Future<std::optional<render::Image>>::resolved(std::nullopt);
+            }
+            return core::runInBackground([bytes = done.take()] { return render::decodePng(bytes); });
+        }));
+    }
+    return core::whenAll(std::move(images)).then([table = std::move(table)](auto& done) {
+        if (done.failed()) {
+            return Future<TileAtlasImage>::failure(done.error());
+        }
+        return core::runInBackground([table, decoded = done.take()] {
+            std::vector<const render::Image*> pointers;
+            pointers.reserve(decoded.size());
+            for (const std::optional<render::Image>& image : decoded) {
+                pointers.push_back(image ? &*image : nullptr);
+            }
+            return gameplay::buildTileAtlas(*table, pointers);
+        });
+    });
+}
+
+TileAtlas ResourceCache::uploadAtlas(const TileAtlasImage& built) {
+    return uploadTileAtlas(m_renderer, built, m_filter);
+}
+
+std::optional<data::LoadResult<render::Texture>> ResourceCache::textureAsync(const std::string& relativePath) {
+    using Result = data::LoadResult<render::Texture>;
+    using core::Future;
+    if (const auto it = m_textures.find(relativePath); it != m_textures.end()) {
+        return Result::success(it->second.texture);
+    }
+    if (const auto it = m_failed.find(relativePath); it != m_failed.end()) {
+        return Result::failure(it->second);
+    }
+    if (const auto it = m_pending.find(relativePath); it != m_pending.end()) {
+        if (!it->second.ready()) {
+            return std::nullopt;
+        }
+        m_pending.erase(it); // колбэк уже положил текстуру в кэш или ошибку в m_failed
+        return textureAsync(relativePath);
+    }
+    struct Decoded {
+        render::Image image;
+        std::optional<std::int64_t> modified;
+    };
+    std::string path = m_paths.resolve(relativePath);
+    m_pending.emplace(relativePath, core::readFileAsync(path, core::ReadPriority::Prefetch)
+                                        .then([path](Future<core::Bytes>& done) {
+                                            if (done.failed()) {
+                                                return Future<Decoded>::failure(done.error());
+                                            }
+                                            return core::runInBackground([path, bytes = done.take()] {
+                                                std::optional<render::Image> png = render::decodePng(bytes);
+                                                if (!png) {
+                                                    throw std::runtime_error(pngDecodeFailed(path));
+                                                }
+                                                return Decoded{std::move(*png), core::fileModifiedTime(path)};
+                                            });
+                                        })
+                                        .then([this, relativePath](Future<Decoded>& done) {
+                                            if (done.failed()) {
+                                                m_failed.insert_or_assign(relativePath, done.error());
+                                                return;
+                                            }
+                                            const Result added =
+                                                addTexture(relativePath, done.get().image, done.get().modified);
+                                            if (!added) {
+                                                m_failed.insert_or_assign(relativePath, added.error);
+                                            }
+                                        }));
+    return std::nullopt;
+}
+
+std::optional<data::LoadResult<const CharacterSheet*>> ResourceCache::characterSheetAsync(const std::string& name) {
+    using Result = data::LoadResult<const CharacterSheet*>;
+    if (const auto it = m_sheets.find(name); it != m_sheets.end()) {
+        return Result::success(it->second.get());
+    }
+    const std::string key = "sheet:" + name;
+    if (const auto it = m_failed.find(key); it != m_failed.end()) {
+        return Result::failure(it->second);
+    }
+    if (const auto it = m_pending.find(key); it != m_pending.end()) {
+        if (!it->second.ready()) {
+            return std::nullopt;
+        }
+        m_pending.erase(it);
+        return characterSheetAsync(name);
+    }
+    m_pending.emplace(key, preloadSheets({name}).then([this, key](core::Future<core::Done>& done) {
+        if (done.failed()) {
+            m_failed.insert_or_assign(key, done.error());
+        }
+    }));
+    return std::nullopt;
+}
+
+bool ResourceCache::loading() {
+    std::erase_if(m_pending, [](const auto& entry) { return entry.second.ready(); });
+    return !m_pending.empty();
 }
 
 data::LoadResult<const CharacterSheet*> ResourceCache::characterSheet(const std::string& name) {

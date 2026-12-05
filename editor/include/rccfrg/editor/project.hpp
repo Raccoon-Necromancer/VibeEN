@@ -4,6 +4,7 @@
 // как дерево JSON (порядок ключей и незнакомые поля сохраняются) и проверяет разборщиками движка.
 // Сохраняются только изменённые файлы, в стабильном виде (data/json_writer.hpp).
 
+#include <rccfrg/core/async.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/map.hpp>
@@ -60,6 +61,17 @@ public:
     // папку проекта, пути документов — "project://…" (paths()): открытый проект — один, следующий open
     // перемонтирует схему.
     [[nodiscard]] static data::LoadResult<std::unique_ptr<EditorProject>> open(const std::string& projectFile);
+    // Ход открытия в фоне (openAsync): сколько файлов прочитано из скольких. Все прочитаны — идёт проверка.
+    struct OpenProgress {
+        std::size_t read = 0;
+        std::size_t total = 0; // 0 — список файлов ещё собирается
+    };
+    // Открыть проект в фоне (шаг M12b) — как open, но главный поток не ждёт диска: список файлов данных и разбор с
+    // проверкой — на фоновых потоках, чтение — в потоке ввода-вывода (progress меняется в колбэках главного потока).
+    // Документы сразу в памяти, кроме карт, — карты, кроме стартовой, окно карты читает при выборе. Брошенное
+    // обещание отменяет открытие. Схема project:// монтируется сразу.
+    [[nodiscard]] static core::Future<std::unique_ptr<EditorProject>>
+    openAsync(const std::string& projectFile, const std::shared_ptr<OpenProgress>& progress);
     ~EditorProject(); // дожидается фоновой проверки
     EditorProject(const EditorProject&) = delete;
     EditorProject& operator=(const EditorProject&) = delete;
@@ -183,6 +195,16 @@ public:
     [[nodiscard]] std::string mapPath(std::string_view mapId);
     // Разобрать карту движком (с базой данных — для имён переменных и ссылок) и проверить по тайлмапам.
     [[nodiscard]] data::LoadResult<data::MapDef> parseMap(std::string_view mapId);
+    // Карта, разобранная в фоне (parseMapAsync), и ключ разбора (mapParseKey), по которому она разобрана.
+    struct ParsedMap {
+        data::LoadResult<data::MapDef> map;
+        MapParseKey key;
+    };
+    // То же в фоне (окно карты открывает другую карту, шаг M12b): файл, которого нет в памяти, читает поток
+    // ввода-вывода, JSON и карта разбираются на фоновом потоке (с копией базы данных), проверка по тайлмапам — в
+    // главном потоке. После него документ карты в памяти, как после parseMap. Файл с ошибкой JSON или без файла —
+    // сразу, как parseMap. Колбэки обращаются к проекту: обещание бросают до его удаления.
+    [[nodiscard]] core::Future<ParsedMap> parseMapAsync(std::string_view mapId);
     // Ключ разбора карты с файлом path (от корня) сейчас: окно карты разбирает карту заново, только когда он
     // сменился — правка карты или тайлмапов, проверка проекта, правка файла карты вне редактора. Файл карты с
     // ошибкой JSON — по времени изменения и размеру (stamp): его номер правки не растёт, и окно, которое
@@ -247,6 +269,9 @@ private:
     File* load(std::string_view path, std::string* error);
     // Текст документа файла (кэш по номеру правки); nullptr — документа нет.
     std::shared_ptr<const std::string> textOf(File& file);
+    // Проверить разобранную карту path по тайлмапам (parseMap, parseMapAsync).
+    [[nodiscard]] data::LoadResult<data::MapDef> checkMapTiles(data::LoadResult<data::MapDef> parsed,
+                                                               const std::string& path);
     [[nodiscard]] DatabaseRevision databaseRevision() const;
     // Снимок файлов (files): deferText — устаревшие тексты документов не пишутся сейчас, в снимок идут копии
     // документов (M7b: текст карты 256×256 — 25 мс главного потока, копия — 5); texts — тексты снимка.

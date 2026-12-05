@@ -679,7 +679,7 @@ void EditorApp::drawBattlePreview(const std::string& image) {
     // Фон — как в бою: заполняет кадр, лишнее по краям обрезается.
     const std::string& background = m_project->game().database.system.battle.background;
     if (!background.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(background); texture) {
+        if (const data::LoadResult<render::Texture> texture = textureFor(background); texture) {
             const auto w = static_cast<float>(texture.value->width);
             const auto h = static_cast<float>(texture.value->height);
             if (w > 0.0f && h > 0.0f) {
@@ -698,7 +698,7 @@ void EditorApp::drawBattlePreview(const std::string& image) {
                  IM_COL32(255, 255, 255, 40));
     std::string sizeText;
     if (!image.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(image); texture) {
+        if (const data::LoadResult<render::Texture> texture = textureFor(image); texture) {
             const render::RectF rect =
                 ui::battleEnemyRect(field, kFrameHeight, 0.5, 0.85, texture.value->width, texture.value->height);
             draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(*texture.value))),

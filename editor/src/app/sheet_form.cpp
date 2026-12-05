@@ -67,7 +67,7 @@ int loopIndex(const JsonDocument& clip) {
 void EditorApp::drawSheetMetaForm(const std::string& sheet) {
     const std::string metaPath = sheetMetaPath(sheet);
     const std::string imagePath = std::string(kCharactersDir) + sheet + ".png";
-    const data::LoadResult<render::Texture> texture = m_resources->texture(imagePath);
+    const data::LoadResult<render::Texture> texture = textureFor(imagePath);
     if (!texture) {
         ImGui::TextColored(kErrorColor, "%s", texture.error.c_str());
         return;

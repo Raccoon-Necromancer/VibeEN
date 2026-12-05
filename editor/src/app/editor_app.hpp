@@ -282,7 +282,17 @@ private:
     // Действие, которое теряет несохранённые изменения: сначала вопрос «Сохранить?».
     void requestPending(Pending action, std::string path = {});
     void runPending();
-    bool openProject(const std::string& path);
+    // Открыть проект в фоне (шаг M12b): текущий закрывается сразу, «Начало» показывает ход и «Отмена»; готовый
+    // проект принимает finishOpen в начале кадра. startup — открытие при запуске: после него — окна из командной
+    // строки (--map, --database…).
+    void openProject(const std::string& path, bool startup = false);
+    // Открыть и дождаться (новый проект из шаблона, --resave). false — не открылся (ошибка показана).
+    bool openProjectNow(const std::string& path);
+    // Открытие закончилось (или его ждут — wait): проект становится текущим или показывается ошибка.
+    bool finishOpen(bool wait);
+    void cancelOpen();
+    // Окна и выбор из командной строки (проверки CI) — после открытия проекта при запуске.
+    void applyStartupOptions();
     bool createProject(const std::string& folder);
     void closeProject();
     bool save();
@@ -297,7 +307,14 @@ private:
 
     // --- карта (map_view.cpp)
     void syncMap();
-    void reloadMap();
+    struct MapLoad;
+    // Разобрать карту и построить её сессию; prepared — карта, подготовленная в фоне (m_mapLoad): разбор, таблица и
+    // атлас уже есть.
+    void reloadMap(MapLoad* prepared = nullptr);
+    // Следующая стадия фоновой загрузки карты: true — всё готово (reloadMap с ней).
+    [[nodiscard]] bool advanceMapLoad();
+    // Что-то читается в фоне: проект, карта, картинки. Такие кадры не считаются для --frames.
+    [[nodiscard]] bool loadingInBackground();
     void drawMapWindow();
     void drawMapToolbar();
     void drawMapCanvas();
@@ -619,8 +636,13 @@ private:
     [[nodiscard]] std::string tileRefLabel(const TileRef& ref);
     // Нарисовать источник ref (тайлмапы проекта, мастер-файлы — текстурами кэша) в квадрате [a, a + size).
     void drawTileRef(ImDrawList& list, const TileRef& ref, ImVec2 a, float size);
-    // Мастер-файлы тайлмапа: текстуры из кэша ресурсов по порядку "images".
+    // Мастер-файлы тайлмапа: текстуры из кэша ресурсов по порядку "images" (непрочитанные читаются в фоне).
     [[nodiscard]] MasterSet masterSet(const data::TilemapDef& tilemap);
+    // Картинка и лист персонажа для окон без ожидания диска (шаг M12b): в кэше — они; нет — читаются в фоне, а пока —
+    // ошибка «Чтение картинки…» и loading = true (окно рисует на их месте рамку-заглушку или ничего).
+    [[nodiscard]] data::LoadResult<render::Texture> textureFor(const std::string& path, bool* loading = nullptr);
+    [[nodiscard]] data::LoadResult<const gameplay::CharacterSheet*> sheetFor(const std::string& name,
+                                                                             bool* loading = nullptr);
 
     // --- окно «Тайлмаппер» (tilemapper_panel.cpp, M11a)
     void openTilemapper(const std::string& id);
@@ -704,6 +726,15 @@ private:
     core::Window& m_window;
     render::Renderer& m_renderer;
     EditorOptions m_options;
+    // Проект, который открывается в фоне (openProject).
+    struct Opening {
+        std::string path;
+        core::Future<std::unique_ptr<EditorProject>> project;
+        std::shared_ptr<EditorProject::OpenProgress> progress;
+        bool startup = false;
+        long frames = 0; // кадров нарисовано за время открытия
+    };
+    std::optional<Opening> m_opening;
     std::unique_ptr<ImGuiRenderer> m_imguiRenderer;
     // Значки строк system и engineer (editor/icons/menu.png): загружаются при первом кадре; нет атласа — строки
     // меню текстом.
@@ -758,6 +789,18 @@ private:
     // Карта
     std::string m_currentMap;
     MapSession m_map;
+    // Карта, которую окно открывает в фоне (шаг M12b): разбор, затем атлас тайлов и листы персонажей событий. Пока
+    // она не готова, m_map пуст, а окно карты пишет «Загрузка карты…».
+    struct MapLoad {
+        std::string id;
+        std::string path;
+        core::Future<EditorProject::ParsedMap> parse;
+        std::optional<EditorProject::ParsedMap> parsed;
+        std::shared_ptr<const data::MapTileTable> table;
+        core::Future<gameplay::TileAtlasImage> atlas;
+        core::Future<core::Done> sheets;
+    };
+    std::optional<MapLoad> m_mapLoad;
     std::string m_atlasWarning; // первая ошибка атласа открытой карты (в консоль — один раз)
     Tool m_tool = Tool::Pencil;
     int m_layer = 0; // текущий слой; kRegionsLayer — регионы
@@ -995,11 +1038,16 @@ private:
         std::string licenseFor; // файл, строку которого правят
         std::optional<LicenseEntry> licenseEdit;
         float zoom = 0.0f; // масштаб превью картинки; 0 — вписать
+        // Превью шрифтов, длина звука и текст файла — без ожидания диска (шаг M12b): файл читается в фоне, пока окно
+        // пишет «Чтение файла…».
         std::map<std::string, ImFont*, std::less<>> fonts;
-        std::string fontRequest; // шрифт для превью — загрузить до следующего кадра
+        std::string fontRead; // шрифт для превью, который читается: в атлас ImGui — до следующего кадра после чтения
+        core::Future<core::Bytes> fontBytes;
         std::map<std::string, double, std::less<>> durations; // длина звука, с
+        std::map<std::string, core::Future<double>, std::less<>> durationReads;
         std::string textFor;
         std::string text; // превью текста или JSON
+        core::Future<core::Bytes> textBytes; // текст textFor, который читается
         bool renameOpen = false;
         bool renameFocus = false;
         std::string renameFrom;

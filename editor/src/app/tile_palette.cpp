@@ -31,16 +31,37 @@ const char* passageKey(data::Passage passage) {
 MasterSet EditorApp::masterSet(const data::TilemapDef& tilemap) {
     MasterSet set;
     set.images = tilemap.images;
+    // Картинки — без ожидания диска (шаг M12b): непрочитанная читается в фоне, на месте её ячеек — рамка-заглушка.
     for (const data::MasterImage& image : tilemap.images) {
         render::Texture texture;
+        bool loading = false;
         if (m_resources) {
-            if (const data::LoadResult<render::Texture> loaded = m_resources->texture(image.path); loaded) {
-                texture = *loaded.value;
+            const std::optional<data::LoadResult<render::Texture>> loaded = m_resources->textureAsync(image.path);
+            loading = !loaded;
+            if (loaded && *loaded) {
+                texture = *loaded->value;
             }
         }
         set.textures.push_back(texture);
+        set.loading.push_back(loading);
     }
     return set;
+}
+
+data::LoadResult<render::Texture> EditorApp::textureFor(const std::string& path, bool* loading) {
+    std::optional<data::LoadResult<render::Texture>> texture = m_resources->textureAsync(path);
+    if (loading != nullptr) {
+        *loading = !texture;
+    }
+    return texture ? std::move(*texture) : data::LoadResult<render::Texture>::failure(tr("image.loading"));
+}
+
+data::LoadResult<const gameplay::CharacterSheet*> EditorApp::sheetFor(const std::string& name, bool* loading) {
+    std::optional<data::LoadResult<const gameplay::CharacterSheet*>> sheet = m_resources->characterSheetAsync(name);
+    if (loading != nullptr) {
+        *loading = !sheet;
+    }
+    return sheet ? std::move(*sheet) : data::LoadResult<const gameplay::CharacterSheet*>::failure(tr("image.loading"));
 }
 
 std::string EditorApp::tileRefLabel(const TileRef& ref) {

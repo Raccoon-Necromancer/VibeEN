@@ -495,12 +495,16 @@ void EditorApp::drawTilemapperFields(const data::TilemapDef& tilemap) {
             label = trf("history.removeMasterImage", image.path);
         }
         ImGui::EndDisabled();
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(image.path); texture) {
+        bool loading = false;
+        if (const data::LoadResult<render::Texture> texture = textureFor(image.path, &loading); texture) {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", trf("tilemapper.imageGrid",
                                           std::to_string(data::masterColumns(image, texture.value->width)),
                                           std::to_string(data::masterRows(image, texture.value->height)))
                                           .c_str());
+        } else if (loading) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", tr("image.loading"));
         } else {
             ImGui::SameLine();
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", tr("tilemapper.imageMissing"));
@@ -919,6 +923,11 @@ EditorApp::drawMasterImage(const data::TilemapDef& tilemap, const MasterSet& mas
             }
         }
         ImGui::EndTabBar();
+    }
+    if (masters.isLoading(state.image)) {
+        drawLoadingFrame(ImVec2(std::max(32.0f, ImGui::GetContentRegionAvail().x), ImGui::GetFontSize() * 10.0f),
+                         tr("image.loading"));
+        return std::nullopt;
     }
     if (!masters.has(state.image)) {
         ImGui::TextDisabled("%s", tr("tilemapper.imageMissing"));

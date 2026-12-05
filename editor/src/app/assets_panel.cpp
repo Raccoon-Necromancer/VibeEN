@@ -10,6 +10,7 @@
 
 #include <rccfrg/audio/decode.hpp>
 #include <rccfrg/build/pipeline.hpp>
+#include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/editor/terms.hpp>
@@ -104,6 +105,7 @@ void EditorApp::assetsChanged() {
     m_assets.refreshResources = true;
     m_assets.textFor.clear();
     m_assets.durations.clear();
+    m_assets.durationReads.clear();
     m_sheetsScanned = false;
 }
 
@@ -469,7 +471,14 @@ void EditorApp::drawAssetPreview(const std::string& path) {
     const std::string full = m_project->paths().resolve(path);
     switch (assetTypeOf(path)) {
     case AssetType::Image: {
-        const data::LoadResult<render::Texture> texture = m_resources->texture(path);
+        bool loading = false;
+        const data::LoadResult<render::Texture> texture = textureFor(path, &loading);
+        if (loading) {
+            drawLoadingFrame(
+                ImVec2(std::max(32.0f, ImGui::GetContentRegionAvail().x - 8.0f), ImGui::GetFontSize() * 8.0f),
+                tr("image.loading"));
+            return;
+        }
         if (!texture) {
             ImGui::TextColored(kErrorColor, "%s", texture.error.c_str());
             return;
@@ -536,13 +545,26 @@ void EditorApp::drawAssetPreview(const std::string& path) {
     }
     case AssetType::Audio: {
         if (!m_assets.durations.contains(path)) {
-            double seconds = -1.0;
-            if (const auto bytes = core::readFile(full)) {
-                if (const std::optional<audio::SoundInfo> info = audio::probeSound(*bytes)) {
-                    seconds = info->seconds();
-                }
+            auto read = m_assets.durationReads.find(path);
+            if (read == m_assets.durationReads.end()) {
+                read = m_assets.durationReads
+                           .emplace(path, core::readFileAsync(full, core::ReadPriority::Prefetch)
+                                              .then([](core::Future<core::Bytes>& done) {
+                                                  if (done.failed()) {
+                                                      return core::Future<double>::resolved(-1.0);
+                                                  }
+                                                  return core::runInBackground([bytes = done.take()] {
+                                                      const std::optional<audio::SoundInfo> info =
+                                                          audio::probeSound(bytes);
+                                                      return info ? info->seconds() : -1.0;
+                                                  });
+                                              }))
+                           .first;
             }
-            m_assets.durations[path] = seconds;
+            if (read->second.ready()) {
+                m_assets.durations[path] = read->second.ok() ? read->second.get() : -1.0;
+                m_assets.durationReads.erase(read);
+            }
         }
         const bool music = path.find("/music/") != std::string::npos;
         const bool playing = m_audio && m_audio->currentMusic() == full;
@@ -563,8 +585,11 @@ void EditorApp::drawAssetPreview(const std::string& path) {
             m_audio->stopMusic(0.2f);
         }
         ImGui::SameLine();
-        const double seconds = m_assets.durations[path];
-        if (seconds >= 0.0) {
+        const auto duration = m_assets.durations.find(path);
+        const double seconds = duration != m_assets.durations.end() ? duration->second : -1.0;
+        if (duration == m_assets.durations.end()) {
+            ImGui::TextDisabled("%s", tr("assets.reading"));
+        } else if (seconds >= 0.0) {
             ImGui::Text("%s", trf("assets.duration", std::to_string(static_cast<int>(seconds) / 60) + ":" +
                                                          (static_cast<int>(seconds) % 60 < 10 ? "0" : "") +
                                                          std::to_string(static_cast<int>(seconds) % 60) + "." +
@@ -578,7 +603,11 @@ void EditorApp::drawAssetPreview(const std::string& path) {
     case AssetType::Font: {
         const auto it = m_assets.fonts.find(path);
         if (it == m_assets.fonts.end()) {
-            m_assets.fontRequest = path; // загрузится до следующего кадра
+            if (m_assets.fontRead != path) {
+                // Шрифт читается в фоне, в атлас — до кадра после чтения (prepareFrame).
+                m_assets.fontRead = path;
+                m_assets.fontBytes = core::readFileAsync(full, core::ReadPriority::Prefetch);
+            }
             ImGui::TextDisabled("%s", tr("assets.fontLoading"));
             break;
         }
@@ -603,13 +632,22 @@ void EditorApp::drawAssetPreview(const std::string& path) {
         if (m_assets.textFor != path) {
             m_assets.textFor = path;
             m_assets.text.clear();
-            if (const auto bytes = core::readFile(full)) {
-                const std::size_t limit = std::min<std::size_t>(bytes->size(), std::size_t{64} * 1024);
-                m_assets.text.assign(bytes->begin(), bytes->begin() + static_cast<std::ptrdiff_t>(limit));
-                if (limit < bytes->size()) {
+            m_assets.textBytes = core::readFileAsync(full, core::ReadPriority::Prefetch);
+        }
+        if (m_assets.textBytes.valid()) {
+            if (!m_assets.textBytes.ready()) {
+                ImGui::TextDisabled("%s", tr("assets.reading"));
+                break;
+            }
+            if (m_assets.textBytes.ok()) {
+                const core::Bytes& bytes = m_assets.textBytes.get();
+                const std::size_t limit = std::min<std::size_t>(bytes.size(), std::size_t{64} * 1024);
+                m_assets.text.assign(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(limit));
+                if (limit < bytes.size()) {
                     m_assets.text += "\n…";
                 }
             }
+            m_assets.textBytes = {};
         }
         ImGui::InputTextMultiline("##text", &m_assets.text, ImVec2(-1.0f, -1.0f), ImGuiInputTextFlags_ReadOnly);
         break;

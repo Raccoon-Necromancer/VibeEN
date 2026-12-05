@@ -79,6 +79,7 @@
     "assets.openFolder": "Открыть папку",
     "assets.ownWork": "Работа автора игры: файла нет в assets/LICENSES.md.",
     "assets.pick": "Выберите файл слева.",
+    "assets.reading": "Чтение файла…",
     "assets.rename": "Переименовать…",
     "assets.renameHint": "Новый путь от корня проекта (можно перенести в другую папку assets/). Ссылки в данных и строка LICENSES.md поменяются сами; Ctrl+Z вернёт всё.",
     "assets.renameMissed": "Не переписано {0} (значения по умолчанию плагинов) — поправьте их сами.",
@@ -867,6 +868,7 @@
     "history.tileProps": "Свойства тайлов тайлмапа {0}",
     "history.trashAsset": "Удаление {0}",
     "history.troopEvents": "Боевые события группы {0}",
+    "image.loading": "Чтение картинки…",
     "layers.add": "Добавить",
     "layers.anitiles": "Анитайлы ({0} из {1})",
     "layers.autotiles": "Автотайлы ({0} из {1})",
@@ -888,6 +890,7 @@
     "map.eventTooltip": "Событие #{0} · {1}",
     "map.fit": "Вся карта",
     "map.grid": "Сетка",
+    "map.loading": "Загрузка карты…",
     "map.menu.copyEvent": "Копировать событие",
     "map.menu.deleteEvent": "Удалить событие",
     "map.menu.editEvent": "Открыть событие",
@@ -1465,7 +1468,11 @@
     "value.trigger.event-touch": "Касание события",
     "value.trigger.parallel": "Параллельно",
     "value.trigger.touch": "Касание героя",
+    "welcome.checking": "Проверка проекта…",
+    "welcome.listing": "Список файлов…",
     "welcome.noRecent": "Пока нет",
+    "welcome.opening": "Открытие проекта",
+    "welcome.openingFiles": "Открытие проекта… {0} из {1} файлов",
     "welcome.subtitle": "Откройте проект или создайте новый."
   }
 }

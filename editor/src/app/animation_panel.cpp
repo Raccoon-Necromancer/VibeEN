@@ -163,8 +163,7 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
     draw.PushClipRect(origin, end, true);
     draw.AddRectFilled(origin, end, IM_COL32(10, 13, 20, 255));
     if (!db.system.battle.background.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(db.system.battle.background);
-            texture) {
+        if (const data::LoadResult<render::Texture> texture = textureFor(db.system.battle.background); texture) {
             const auto w = static_cast<float>(texture.value->width);
             const auto h = static_cast<float>(texture.value->height);
             if (w > 0.0f && h > 0.0f) {
@@ -185,7 +184,7 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
         int h = 0;
         std::optional<render::Texture> image;
         if (const std::string file = enemyImageOf(enemy); !file.empty()) {
-            if (const data::LoadResult<render::Texture> texture = m_resources->texture(file); texture) {
+            if (const data::LoadResult<render::Texture> texture = textureFor(file); texture) {
                 image = *texture.value;
                 w = image->width;
                 h = image->height;
@@ -221,7 +220,7 @@ bool EditorApp::drawAnimationPreview(JsonDocument& animation) {
     // Ячейки текущего кадра — на точке привязки, как в бою.
     bool changed = false;
     if (p.def && !p.def->image.empty()) {
-        if (const data::LoadResult<render::Texture> sheet = m_resources->texture(p.def->image); sheet) {
+        if (const data::LoadResult<render::Texture> sheet = textureFor(p.def->image); sheet) {
             const ui::EffectAnchor anchor =
                 p.def->position == data::AnimationPosition::Screen
                     ? ui::battleEffectAnchor(ui::EffectAnchorKind::Field, field)
@@ -468,7 +467,7 @@ bool EditorApp::drawAnimationFrames(JsonDocument& animation, std::span<const std
     const JsonDocument* events = fieldOf(animation, "events");
     std::optional<render::Texture> sheet;
     if (const std::string image = stringOr(animation, "image"); !image.empty()) {
-        if (const data::LoadResult<render::Texture> texture = m_resources->texture(image); texture) {
+        if (const data::LoadResult<render::Texture> texture = textureFor(image); texture) {
             sheet = *texture.value;
         }
     }

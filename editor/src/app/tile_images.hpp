@@ -25,14 +25,25 @@ namespace rccfrg::editor {
 void drawTextureRect(ImDrawList& list, const render::Texture& texture, const anim::FrameRect& source, ImVec2 a,
                      ImVec2 b);
 
+// Рамка-заглушка на месте картинки, которая ещё читается в фоне (шаг M12b): контур размера size с подписью label
+// (nullptr — без подписи) посередине. Занимает место в окне, как картинка.
+void drawLoadingFrame(ImVec2 size, const char* label = nullptr);
+// То же в прямоугольнике [a, b) списка отрисовки (клетки сеток).
+void drawLoadingRect(ImDrawList& list, ImVec2 a, ImVec2 b);
+
 // Мастер-файлы тайлмапа: поля сетки ("images") и текстуры по тому же порядку (невалидная — не прочитано).
 struct MasterSet {
     std::vector<data::MasterImage> images;
     std::vector<render::Texture> textures;
+    std::vector<bool> loading; // по тому же порядку: картинка ещё читается в фоне — на месте ячеек рамка-заглушка
 
     [[nodiscard]] bool has(int image) const noexcept {
         return image >= 0 && static_cast<std::size_t>(image) < images.size() &&
                static_cast<std::size_t>(image) < textures.size() && textures[static_cast<std::size_t>(image)].valid();
+    }
+    [[nodiscard]] bool isLoading(int image) const noexcept {
+        return image >= 0 && static_cast<std::size_t>(image) < loading.size() &&
+               loading[static_cast<std::size_t>(image)];
     }
     // Ячейка мастер-файла в [a, b).
     void draw(ImDrawList& list, const data::ImageCell& cell, ImVec2 a, ImVec2 b) const;

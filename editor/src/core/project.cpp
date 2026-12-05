@@ -18,6 +18,7 @@
 #include <exception>
 #include <filesystem>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 
 namespace rccfrg::editor {
@@ -74,6 +75,170 @@ data::LoadResult<std::unique_ptr<EditorProject>> EditorProject::open(const std::
         RCCFRG_LOG_INFO("editor", "Ошибок в данных: %zu (панель «Проверка»)", project->m_issues.size());
     }
     return Result::success(std::move(project));
+}
+
+namespace {
+
+data::DataIssue checkFormulas(const data::Database& database);
+
+// Открытие в фоне: данные проекта после проверки и документы, которые сразу в памяти.
+struct OpenedDocument {
+    std::string path;
+    JsonDocument document;
+    std::shared_ptr<const std::string> text; // у файлов в виде карты — текст в стабильном виде (textOf), иначе nullptr
+};
+struct OpenedProject {
+    gameplay::ProjectData data;
+    std::vector<OpenedDocument> documents;
+};
+
+using ReadFile = std::pair<std::string, std::optional<core::Bytes>>;
+
+} // namespace
+
+core::Future<std::unique_ptr<EditorProject>> EditorProject::openAsync(const std::string& projectFile,
+                                                                      const std::shared_ptr<OpenProgress>& progress) {
+    using core::Future;
+    using Result = std::unique_ptr<EditorProject>;
+    if (!core::fileExists(projectFile)) {
+        return Future<Result>::failure(
+            data::fieldIssue(projectFile, {}, core::msg("check.noFile", "файла нет")).message);
+    }
+    // Проект — в главном потоке; фоновая работа берёт только копии путей.
+    auto holder = std::make_shared<Result>(new EditorProject());
+    EditorProject& project = **holder;
+    project.m_projectFile = projectFile;
+    const std::size_t slash = projectFile.find_last_of("/\\");
+    project.m_projectFileName = slash == std::string::npos ? projectFile : projectFile.substr(slash + 1);
+    project.mount();
+    project.m_checkFile = "project://" + project.m_projectFileName;
+    project.m_game.paths = data::ProjectPaths("project://");
+    const auto began = std::chrono::steady_clock::now();
+
+    // Список файлов: файл проекта, данные (data/…/*.json) и манифесты плагинов.
+    return core::runInBackground([name = project.m_projectFileName] {
+               std::vector<std::string> list{name};
+               for (const std::string& file : core::listFiles("project://data/")) {
+                   if (file.ends_with(".json")) {
+                       list.push_back("data/" + file);
+                   }
+               }
+               for (const std::string& entry : core::listDirectory("project://plugins/")) {
+                   list.push_back("plugins/" + entry + "/plugin.json");
+               }
+               return list;
+           })
+        .then([progress](Future<std::vector<std::string>>& listed) {
+            if (listed.failed()) {
+                return Future<std::vector<ReadFile>>::failure(listed.error());
+            }
+            const std::vector<std::string> list = listed.take();
+            progress->total = list.size();
+            std::vector<Future<ReadFile>> reads;
+            reads.reserve(list.size());
+            for (const std::string& path : list) {
+                // Предзагрузка: чтение, которое нужно сейчас (картинка окна), идёт раньше.
+                reads.push_back(core::readFileAsync("project://" + path, core::ReadPriority::Prefetch)
+                                    .then([progress, path](Future<core::Bytes>& read) {
+                                        ++progress->read;
+                                        return ReadFile{path, read.ok() ? std::optional(read.take()) : std::nullopt};
+                                    }));
+            }
+            return core::whenAll(std::move(reads));
+        })
+        .then([checkFile = project.m_checkFile, name = project.m_projectFileName](Future<std::vector<ReadFile>>& done) {
+            if (done.failed()) {
+                return Future<OpenedProject>::failure(done.error());
+            }
+            auto files = std::make_shared<std::map<std::string, core::Bytes, std::less<>>>();
+            for (ReadFile& file : done.get()) {
+                if (file.second) {
+                    files->emplace(std::move(file.first), std::move(*file.second));
+                }
+            }
+            return core::runInBackground([files, checkFile, name] {
+                // Файл проекта — корень всего остального: без JSON в нём проект не открыть.
+                const auto projectBytes = files->find(name);
+                if (projectBytes == files->end()) {
+                    throw std::runtime_error(core::msg("data.readFailed", "{0}: не удалось прочитать файл", checkFile));
+                }
+                std::string parseError;
+                if (!data::parseJsonDocument(projectBytes->second, parseError)) {
+                    throw std::runtime_error(checkFile + ": " + parseError);
+                }
+                const data::ProjectPaths paths("project://");
+                const gameplay::ProjectFiles source =
+                    [files, paths](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
+                    if (const auto it = files->find(path); it != files->end()) {
+                        return it->second;
+                    }
+                    const std::string full = paths.resolve(path);
+                    if (!core::fileExists(full)) {
+                        return std::nullopt;
+                    }
+                    return core::readFile(full);
+                };
+                OpenedProject opened;
+                {
+                    const core::ScopedTiming timing("project-check");
+                    opened.data = gameplay::checkProject(checkFile, source, checkFormulas, nullptr);
+                }
+                // Документы: всё, кроме карт; из карт — дерево и стартовая (её окно карты покажет сразу).
+                std::string startMap;
+                const gameplay::GameData& game = opened.data.game;
+                if (const data::MapIndexEntry* entry = game.maps.find(game.project.startMap); entry != nullptr) {
+                    startMap = std::string(kMapsDir) + entry->file;
+                }
+                for (const auto& [path, bytes] : *files) {
+                    if (path.starts_with(kMapsDir) && path != kMapIndexPath && path != startMap) {
+                        continue;
+                    }
+                    std::string error;
+                    if (std::optional<JsonDocument> document = data::parseJsonDocument(bytes, error)) {
+                        // Текст карты — здесь же: окно карты разбирает его сразу (на главном потоке — 200 мс у карты
+                        // 256×256 в отладочной сборке).
+                        std::shared_ptr<const std::string> text;
+                        if (data::jsonStyleForPath(path) == data::JsonStyle::Map) {
+                            text =
+                                std::make_shared<const std::string>(data::writeJson(*document, data::JsonStyle::Map));
+                        }
+                        opened.documents.push_back({path, std::move(*document), std::move(text)});
+                    }
+                }
+                return opened;
+            });
+        })
+        .then([holder, began](Future<OpenedProject>& done) {
+            if (done.failed()) {
+                return Future<Result>::failure(done.error());
+            }
+            EditorProject& opened = **holder;
+            OpenedProject result = done.take();
+            for (OpenedDocument& document : result.documents) {
+                File file;
+                file.style = data::jsonStyleForPath(document.path);
+                file.onDisk = true;
+                file.document = std::move(document.document);
+                file.revision = opened.m_nextRevision++;
+                if (document.text) {
+                    file.text = std::move(document.text);
+                    file.textRevision = file.revision;
+                }
+                opened.m_files.insert_or_assign(document.path, std::move(file));
+            }
+            opened.applyCheck(
+                CheckResult{std::move(result.data), opened.m_editCount, opened.databaseRevision(), nullptr});
+            if (core::timingLog()) {
+                core::logTiming(
+                    "project-open",
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+            }
+            RCCFRG_LOG_INFO("editor", "Проект открыт: %s", opened.m_projectFile.c_str());
+            if (!opened.m_issues.empty()) {
+                RCCFRG_LOG_INFO("editor", "Ошибок в данных: %zu (панель «Проверка»)", opened.m_issues.size());
+            }
+            return Future<Result>::resolved(std::move(*holder));
+        });
 }
 
 void EditorProject::mount() const {
@@ -695,12 +860,112 @@ data::LoadResult<data::MapDef> EditorProject::parseMap(std::string_view mapId) {
     } else {
         text = std::make_shared<const std::string>(data::writeJson(*map, data::JsonStyle::Map));
     }
-    Result parsed = data::parseMap(bytesOf(*text), path, &m_game.database);
+    return checkMapTiles(data::parseMap(bytesOf(*text), path, &m_game.database), path);
+}
+
+core::Future<EditorProject::ParsedMap> EditorProject::parseMapAsync(std::string_view mapId) {
+    using core::Future;
+    using Result = data::LoadResult<data::MapDef>;
+    const std::string path = mapPath(mapId);
+    const auto now = [&] {
+        Result map = parseMap(mapId);
+        return Future<ParsedMap>::resolved(ParsedMap{std::move(map), mapParseKey(path)});
+    };
+    if (path.empty() || m_failures.contains(path)) {
+        return now();
+    }
+    // Ключ — на момент запроса: правка карты, тайлмапов или базы данных за время разбора его сменит, и окно карты
+    // разберёт её заново.
+    const MapParseKey key = mapParseKey(path);
+    auto database = std::make_shared<const data::Database>(m_game.database);
+    std::string id(mapId);
+    if (const auto it = m_files.find(path); it != m_files.end()) {
+        if (!it->second.document) {
+            return now();
+        }
+        // Текст — из кэша, если файл пишется в виде карты (так у файлов карт), как у parseMap. Устаревший пишется в
+        // фоне из копии документа (текст карты 256×256 — 25 мс главного потока, копия — 5, M7b) и возвращается в кэш.
+        File& file = it->second;
+        const bool mapStyle = file.style == data::JsonStyle::Map;
+        std::shared_ptr<const std::string> text =
+            mapStyle && file.text && file.textRevision == file.revision ? file.text : nullptr;
+        std::shared_ptr<const JsonDocument> copy =
+            text ? nullptr : std::make_shared<const JsonDocument>(*file.document);
+        struct Parsed {
+            std::shared_ptr<const std::string> text;
+            Result map;
+        };
+        return core::runInBackground([text, copy, path, database] {
+                   Parsed parsed{text, {}};
+                   if (!parsed.text) {
+                       parsed.text = std::make_shared<const std::string>(data::writeJson(*copy, data::JsonStyle::Map));
+                   }
+                   parsed.map = data::parseMap(bytesOf(*parsed.text), path, database.get());
+                   return parsed;
+               })
+            .then([this, path, key, mapStyle, revision = file.revision](Future<Parsed>& done) {
+                if (done.failed()) {
+                    return ParsedMap{Result::failure(done.error()), key};
+                }
+                Parsed& parsed = done.get();
+                if (const auto cached = m_files.find(path); mapStyle && cached != m_files.end() &&
+                                                            cached->second.revision == revision &&
+                                                            cached->second.textRevision != revision) {
+                    cached->second.text = parsed.text;
+                    cached->second.textRevision = revision;
+                }
+                return ParsedMap{checkMapTiles(std::move(parsed.map), path), key};
+            });
+    }
+    if (!core::fileExists(paths().resolve(path))) {
+        return now();
+    }
+    struct Loaded {
+        std::optional<JsonDocument> document;
+        Result map;
+    };
+    return core::readFileAsync(paths().resolve(path))
+        .then([path, database](Future<core::Bytes>& read) {
+            if (read.failed()) {
+                return Future<Loaded>::failure(read.error());
+            }
+            return core::runInBackground([path, database, bytes = read.take()] {
+                Loaded loaded;
+                std::string error;
+                loaded.document = data::parseJsonDocument(bytes, error);
+                if (loaded.document) {
+                    loaded.map = data::parseMap(bytes, path, database.get());
+                }
+                return loaded;
+            });
+        })
+        .then([this, id, path, key](Future<Loaded>& done) {
+            // Не прочиталась, не JSON или документ за это время уже в памяти (его могли и править) — как parseMap: он
+            // запомнит ошибку JSON, как load, а документ в памяти разберёт заново.
+            if (done.failed() || !done.get().document || m_files.contains(path)) {
+                Result map = parseMap(id);
+                return ParsedMap{std::move(map), mapParseKey(path)};
+            }
+            Loaded& loaded = done.get();
+            File file;
+            file.style = data::jsonStyleForPath(path);
+            file.onDisk = true;
+            file.document = std::move(loaded.document);
+            file.revision = m_nextRevision++;
+            m_files.emplace(path, std::move(file));
+            MapParseKey parsedKey = key;
+            parsedKey.file = stamp(path); // документ теперь в памяти: номер правки вместо времени изменения файла
+            return ParsedMap{checkMapTiles(std::move(loaded.map), path), parsedKey};
+        });
+}
+
+data::LoadResult<data::MapDef> EditorProject::checkMapTiles(data::LoadResult<data::MapDef> parsed,
+                                                            const std::string& path) {
     if (!parsed) {
         return parsed;
     }
     if (std::string tilesError = data::validateMapTiles(*parsed.value, tilemaps()); !tilesError.empty()) {
-        return Result::failure(data::fieldIssue(path, {}, tilesError));
+        return data::LoadResult<data::MapDef>::failure(data::fieldIssue(path, {}, tilesError));
     }
     return parsed;
 }
