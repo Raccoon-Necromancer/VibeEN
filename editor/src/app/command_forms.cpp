@@ -804,20 +804,23 @@ void EditorApp::drawMiniMap(const std::string& mapId, int& x, int& y) {
     if (path.empty()) {
         return;
     }
-    if (m_miniMap.id != mapId || m_miniMap.revision != m_project->revision(path)) {
+    // Карта, её таблица тайлов (только нарисованное) и атлас — заново при правке карты или тайлмапов.
+    if (m_miniMap.id != mapId || m_miniMap.revision != m_project->revision(path) ||
+        m_miniMap.tilemaps != m_project->tilemapsRevision()) {
         m_miniMap = {};
         m_miniMap.id = mapId;
         m_miniMap.revision = m_project->revision(path);
+        m_miniMap.tilemaps = m_project->tilemapsRevision();
         data::LoadResult<data::MapDef> parsed = m_project->parseMap(mapId);
         if (parsed) {
             m_miniMap.def = std::move(*parsed.value);
-            m_miniMap.tileset = *m_project->game().tilesets.find(m_miniMap.def->tileset);
-            if (auto texture = m_resources->texture(m_miniMap.tileset.image)) {
-                m_miniMap.texture = *texture.value;
-            }
+            m_miniMap.table =
+                data::MapTileTable(*m_miniMap.def, m_project->tilemaps(), data::MapTileTable::Scope::Used);
+            std::vector<std::string> warnings; // их показывает окно карты и проверка проекта
+            m_miniMap.atlas = OwnedAtlas(m_resources->buildTileAtlas(m_miniMap.table, warnings), &m_retiredTextures);
         }
     }
-    if (!m_miniMap.def || !m_miniMap.texture.valid()) {
+    if (!m_miniMap.def) {
         ImGui::TextDisabled("%s", tr("form.miniMapError"));
         return;
     }
@@ -843,14 +846,16 @@ void EditorApp::drawMiniMap(const std::string& mapId, int& x, int& y) {
     for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
         for (int cy = y0; cy <= y1; ++cy) {
             for (int cx = x0; cx <= x1; ++cx) {
-                const int tile = def.tileAt(layer, cx, cy);
-                if (tile == data::kNoTile || tile >= m_miniMap.tileset.tileCount()) {
+                const int code = def.tileAt(layer, cx, cy);
+                const int tile = m_miniMap.table.tileOf(layer, code);
+                if (tile < 0) {
                     continue;
                 }
-                // Тайл или клетка набора автотайлов по соседям (M5e).
-                drawCellValue(
-                    list, m_miniMap.texture, m_miniMap.tileset, tile,
-                    data::isAutotileCode(tile) ? data::autotileNeighbors(def, layer, cx, cy) : std::uint8_t{0},
+                // Тайл, анитайл или клетка автотайла по соседям.
+                drawTableTile(
+                    list, m_miniMap.atlas.get(), m_miniMap.table, tile,
+                    data::cellKind(code) == data::CellKind::Autotile ? data::autotileNeighbors(def, layer, cx, cy)
+                                                                     : std::uint8_t{0},
                     ImVec2(origin.x + static_cast<float>(cx) * cell, origin.y + static_cast<float>(cy) * cell), cell,
                     m_time);
             }

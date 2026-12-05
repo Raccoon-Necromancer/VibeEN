@@ -79,11 +79,11 @@ void EditorApp::pasteMapEvents(int x, int y) {
     const data::MapDef& def = *m_map.def;
     PastedEvents pasted;
     editDocument(m_map.path, tr("history.pasteEvent"), [&](JsonDocument& map) {
-        pasted = pasteEvents(map, content->items, x, y, def.width, def.height, m_map.tileset.tileCount());
+        pasted = pasteEvents(map, content->items, x, y, def.width, def.height, m_project->tilemaps());
     });
     if (pasted.droppedTiles > 0) {
-        RCCFRG_LOG_WARN("editor", "Вставка событий: графика-тайл снята на страницах (%d) — тайла нет в тайлсете \"%s\"",
-                        pasted.droppedTiles, m_map.tileset.id.c_str());
+        RCCFRG_LOG_WARN("editor", "Вставка событий: графика-тайл снята на страницах (%d) — тайла нет в тайлмапах карты",
+                        pasted.droppedTiles);
     }
     m_selectedEvent = pasted.first;
 }

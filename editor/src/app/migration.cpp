@@ -1,6 +1,8 @@
-// Перевод проекта в новый формат (editor_core: migrations.hpp). Снаряжение одним файлом (до M5d):
-// окно со слотами и видом каждого (догадка по ID и имени, можно поменять), «Перевести» — все файлы
-// одним шагом истории; сохраняет автор (Ctrl+S), до сохранения перевод отменяется Ctrl+Z.
+// Перевод проекта в новый формат (editor_core: migrations.hpp). Тайлсеты до M11 — окно с объяснением,
+// «Перевести» — тайлмапы и карты (решение 10 плана M11). Снаряжение одним файлом (до M5d): окно со слотами и
+// видом каждого (догадка по ID и имени, можно поменять). Каждый перевод — все файлы одним шагом истории;
+// сохраняет автор (Ctrl+S), до сохранения перевод отменяется Ctrl+Z. Тайлсеты — первыми: проект с ними не
+// разбирается.
 
 #include "editor_app.hpp"
 
@@ -12,15 +14,59 @@
 namespace rccfrg::editor {
 
 void EditorApp::openMigration() {
-    if (!m_project || !hasLegacyEquipment(*m_project)) {
+    if (!m_project) {
         return;
     }
     m_migration = {};
+    if (hasLegacyTilesets(*m_project)) {
+        m_migration.tilesets = true;
+        return;
+    }
+    if (!hasLegacyEquipment(*m_project)) {
+        return;
+    }
     m_migration.open = true;
     m_migration.slots = legacySlots(*m_project);
 }
 
+void EditorApp::drawTilesetMigrationModal() {
+    if (m_migration.tilesets) {
+        ImGui::OpenPopup(tr("modal.migrateTilesets.title"));
+        m_migration.tilesets = false;
+    }
+    if (!ImGui::BeginPopupModal(tr("modal.migrateTilesets.title"), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 36.0f);
+    ImGui::TextUnformatted(tr("modal.migrateTilesets.text"));
+    ImGui::Spacing();
+    ImGui::TextDisabled("%s", tr("modal.migrateTilesets.hint"));
+    ImGui::PopTextWrapPos();
+    if (ImGui::Button(tr("modal.migrate.apply"))) {
+        Transaction edit(*m_project, tr("history.migrateTilesets"), {});
+        const TilesetMigration migration = migrateLegacyTilesets(*m_project, edit);
+        ImGui::CloseCurrentPopup();
+        if (!migration.error.empty()) {
+            edit.cancel();
+            showError(migration.error);
+        } else {
+            edit.commit(m_history);
+            RCCFRG_LOG_INFO("editor", "Тайлсеты переведены в тайлмапы: тайлмапов %d, карт %d, анитайлов %d; файлов %zu",
+                            migration.tilemaps, migration.maps, migration.anitiles, migration.files.size());
+            m_project->refresh();
+            m_map.stale = true;
+            openMigration(); // снаряжение старого формата — следующим окном
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(tr("modal.migrate.later")) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void EditorApp::drawMigrationModal() {
+    drawTilesetMigrationModal();
     if (m_migration.open) {
         ImGui::OpenPopup(tr("modal.migrate.title"));
         m_migration.open = false;

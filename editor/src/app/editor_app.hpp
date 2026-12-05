@@ -14,6 +14,7 @@
 #include "message_preview.hpp"
 #include "playtest.hpp"
 #include "settings.hpp"
+#include "tile_images.hpp"
 
 #include <rccfrg/anim/clip_player.hpp>
 #include <rccfrg/anim/effect_player.hpp>
@@ -32,8 +33,10 @@
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/references.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
+#include <rccfrg/editor/tilemap_documents.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
+#include <rccfrg/gameplay/tile_atlas.hpp>
 #include <rccfrg/physics/collision.hpp>
 #include <rccfrg/render/renderer.hpp>
 
@@ -68,12 +71,13 @@ struct EditorOptions {
     int event = 0; // открыть событие текущей карты в окне «Событие»
     bool mapProperties = false; // открыть окно «Свойства карты» (снимки проверок, M10)
     std::string database; // открыть раздел БД "items" или запись "items:3" в окне «База данных»
+    std::string tilemapper; // открыть окно «Тайлмаппер» с тайлмапом (ID; "*" — первый), M11a
     std::string asset; // открыть файл в окне «Ресурсы» (путь от корня проекта)
     std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста
     std::string plugins; // открыть окно «Плагины» ("*") и выбрать плагин (ID)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
-    bool migrate = false; // перевести проект в новый формат (снаряжение по видам), сохранить и закрыться
+    bool migrate = false; // перевести проект в новый формат (снаряжение, тайлмапы), сохранить и закрыться
     long frames = 0; // закрыться после N кадров
     bool resave = false; // открыть проект, записать все файлы JSON и закрыться
     bool profile = false; // сводки времени кадра ("##profile") и время долгих операций ("##time") в лог
@@ -147,13 +151,37 @@ enum class Record { Actor, Item, Weapon, Armor, Accessory, Troop, State, CommonE
     return Record::Item;
 }
 
-// Мини-карта в форме переноса: разобранная карта и её тайлсет.
+// Атлас тайлов окна (карта, мини-карта; M11a). Текстуры атласа не удаляются сразу: кадр ImGui мог уже
+// сослаться на них. Они уходят в список retired и удаляются до следующего кадра (EditorApp::prepareFrame).
+// Графика карты держит указатель на атлас — его не перемещают после построения графики.
+class OwnedAtlas {
+public:
+    OwnedAtlas() = default;
+    OwnedAtlas(gameplay::TileAtlas atlas, std::vector<render::Texture>* retired) noexcept
+        : m_atlas(std::move(atlas)), m_retired(retired) {}
+    OwnedAtlas(OwnedAtlas&& other) noexcept;
+    OwnedAtlas& operator=(OwnedAtlas&& other) noexcept;
+    OwnedAtlas(const OwnedAtlas&) = delete;
+    OwnedAtlas& operator=(const OwnedAtlas&) = delete;
+    ~OwnedAtlas() { retire(); }
+
+    [[nodiscard]] const gameplay::TileAtlas& get() const noexcept { return m_atlas; }
+
+private:
+    void retire() noexcept;
+
+    gameplay::TileAtlas m_atlas;
+    std::vector<render::Texture>* m_retired = nullptr;
+};
+
+// Мини-карта в форме переноса: разобранная карта, её таблица тайлов и атлас.
 struct MiniMap {
     std::string id;
     std::uint64_t revision = 0;
+    std::uint64_t tilemaps = 0; // EditorProject::tilemapsRevision() при сборке
     std::optional<data::MapDef> def;
-    data::TilesetDef tileset;
-    render::Texture texture;
+    data::MapTileTable table;
+    OwnedAtlas atlas;
 };
 
 // Окно маршрута движения страницы ("movement" с типом "route").
@@ -169,8 +197,8 @@ struct RouteForm {
 struct MapSession {
     std::string id;
     std::string path;
-    // Ключ разбора (EditorProject::mapParseKey), по которому построено всё ниже: файл карты, тайлсеты (новая
-    // проходимость — сразу), проверка проекта (ссылки на БД). У карты, которая не разбирается как JSON, номер
+    // Ключ разбора (EditorProject::mapParseKey), по которому построено всё ниже: файл карты, тайлмапы (новая
+    // графика и проходимость — сразу), проверка проекта (ссылки на БД). У карты, которая не разбирается как JSON, номер
     // правки не растёт (0): раньше окно сверялось с ним и разбирало такую карту заново при каждой сверке — дважды
     // за кадр, с предупреждением в консоли каждый раз.
     MapParseKey key;
@@ -178,8 +206,10 @@ struct MapSession {
     std::optional<data::MapDef> def;
     std::string error; // карта не разбирается — текст ошибки
     std::string errorField; // путь до поля ошибки ("events[2].pages[0].commands[3]"); пусто — не известен
-    data::TilesetDef tileset;
-    render::Texture tilesetTexture;
+    // Таблица тайлов по назначениям слоёв (Scope::Assigned: рисование кистью её не перестраивает) и атлас из
+    // неё (M11a). Графика tiles держит указатели на них — она строится, когда сессия уже на месте (reloadMap).
+    data::MapTileTable table;
+    OwnedAtlas atlas;
     gameplay::MapTileGraphics tiles;
     std::optional<physics::PassabilityGrid> passability; // строится по запросу
 
@@ -189,12 +219,18 @@ struct MapSession {
         int y = 0;
         std::string name;
         const gameplay::CharacterSheet* sheet = nullptr; // nullptr — без листа
-        int tile = -1; // тайл вместо листа
+        int tile = -1; // тайл таблицы вместо листа
         data::Direction direction = data::Direction::Down;
     };
     std::vector<EventSprite> events;
 
-    [[nodiscard]] float tileSize() const noexcept { return static_cast<float>(tileset.tileSize); }
+    [[nodiscard]] static float tileSize() noexcept { return static_cast<float>(data::kTileSize); }
+    // Слой тайлов с этим номером (nullptr — регионы, события или номера нет).
+    [[nodiscard]] const data::TileLayerDef* layer(int index) const noexcept {
+        return def && index >= 0 && static_cast<std::size_t>(index) < def->layers.size()
+                   ? &def->layers[static_cast<std::size_t>(index)]
+                   : nullptr;
+    }
 };
 
 class EditorApp {
@@ -210,16 +246,19 @@ public:
 private:
     enum class Pending { None, Quit, Open, New, Close };
     enum class DialogKind { OpenProject, NewProjectFolder, AddAsset, ImportAssets };
-    // Разделы «Тайлсеты» и «Общие события» (M10) в окне «База данных» (номера вне DbSection).
-    static constexpr int kTilesetsSection = 100;
+    // Раздел «Общие события» (M10) в окне «База данных» (номер вне DbSection).
     static constexpr int kCommonEventsSection = 101;
-    enum class PaletteMode { Tiles, Autotiles, Properties };
+    // Вкладки палитры «Тайлы» (M11a): то, что назначено выбранному слою.
+    enum class PaletteTab { Tilesets, Autotiles, Anitiles };
+    // Кисти свойств в окне «Тайлмаппер».
     enum class TileBrush { Passage, Sides, Terrain, Select };
 
     // --- оболочка (editor_app.cpp)
     void handleEvent(const SDL_Event& event);
     // До кадра ImGui: шрифты превью, перечитать изменённые файлы ресурсов (текстуры удаляются вне кадра).
     void prepareFrame();
+    // Удалить текстуры атласов, которые ушли в m_retiredTextures (OwnedAtlas).
+    void destroyRetiredTextures();
     // Сменить язык редактора (меню «Вид → Язык»): между кадрами — указатели tr() прежнего языка после
     // смены недействительны. Готовые сообщения на прежнем языке (проверка проекта, ошибка карты, манифесты
     // плагинов, разбор анимации) собираются заново.
@@ -276,13 +315,21 @@ private:
     void beginStroke(const char* label);
     void endStroke();
     [[nodiscard]] TileBlock currentStamp() const;
-    // Штамп мазка (карандаш, прямоугольник, заливка): на слое регионов — номер региона, на слое тайлов —
-    // кисть, если все её клетки есть в тайлсете карты; иначе кисть сбрасывается и мазка нет (nullopt).
+    // Штамп мазка (карандаш, прямоугольник, заливка), вызывается внутри мазка (m_stroke): на слое регионов —
+    // номер региона, на слое тайлов — кисть в кодах этого слоя. Кисть, собранную на другом слое или карте,
+    // переводит по источнику (решение 8 плана M11): недостающие назначения добавляются слою тем же шагом
+    // истории; клетки, которым места не хватило или источника нет в тайлмапах карты, пропускаются (в консоль).
+    // nullopt — мазка нет.
     [[nodiscard]] std::optional<TileBlock> paintStamp();
+    // Источник клетки ref есть в тайлмапах открытой карты (тайлмап в её списке, тайлсет и ячейка палитры,
+    // автотайл или анитайл — на месте).
+    [[nodiscard]] bool refAvailable(const TileRef& ref);
+    // Кисть — блок кодов слоя со списками slots.
+    void setStamp(TileBlock stamp, SlotLists slots);
     void pick(int x, int y);
     void copySelection(bool cut);
     void deleteSelection();
-    // Буфер вставляется кистью слоя тайлов: тайлы (не регионы), и все — из тайлсета открытой карты.
+    // Буфер вставляется кистью слоя тайлов: тайлы (не регионы).
     [[nodiscard]] bool canPasteClipboard() const;
     void pasteClipboard();
     void setStart(int x, int y);
@@ -555,22 +602,50 @@ private:
     void animationSeek(int step);
     void animationTick(bool sound);
 
-    // --- тайлсеты (tileset_panel.cpp)
-    void drawTilesetList();
-    void drawTilesetForm();
-    // --- автотайлы (autotile_panel.cpp, M5e)
-    void drawAutotilePalette();
-    // Раздел «Наборы автотайлов» формы тайлсета: правит рабочую копию записи; true — изменилась.
-    bool drawAutotileSection(JsonDocument& tileset);
+    // --- палитра «Тайлы» и «Заменить тайл…» (tile_palette.cpp, M11a)
+    void drawTilesetTab(const data::TileLayerDef& layer);
+    void drawItemTab(const data::TileLayerDef& layer, data::CellKind kind);
     void openReplaceTile();
-    // Значения окна «Заменить тайл…», которых нет в тайлсете открытой карты, — заново (карта сменилась).
+    // Значения окна «Заменить тайл…», которых нет в тайлмапах открытой карты, — заново (карта сменилась).
     void fitReplaceTile();
     void drawReplaceTileWindow();
-    // Кнопка со значением клетки (тайл, набор или пусто) и окно выбора; true — выбрали другое.
-    bool tileValuePicker(const char* id, int& value);
-    // Правка записи тайлсета текущей карты (в мазке кисти — без отдельного шага истории).
-    void editTileset(const std::function<void(JsonDocument& tileset)>& change);
-    void drawTileProperties();
+    // Кнопка с источником клетки (тайл, автотайл, анитайл или пусто) и окно выбора из тайлмапов карты; anitiles —
+    // и анитайлы, autotiles — и автотайлы. true — выбрали другое.
+    bool tileRefPicker(const char* id, TileRef& value, bool autotiles, bool anitiles);
+    // Подпись источника: «тайл «Луг» (3, 2)», «автотайл «Вода»», «анитайл «Цветы»», «пусто».
+    [[nodiscard]] std::string tileRefLabel(const TileRef& ref);
+    // Нарисовать источник ref (тайлмапы проекта, мастер-файлы — текстурами кэша) в квадрате [a, a + size).
+    void drawTileRef(ImDrawList& list, const TileRef& ref, ImVec2 a, float size);
+    // Мастер-файлы тайлмапа: текстуры из кэша ресурсов по порядку "images".
+    [[nodiscard]] MasterSet masterSet(const data::TilemapDef& tilemap);
+
+    // --- окно «Тайлмаппер» (tilemapper_panel.cpp, M11a)
+    void openTilemapper(const std::string& id);
+    void drawTilemapper();
+    void drawTilemapperList();
+    void drawTilemapperFields(const data::TilemapDef& tilemap);
+    void drawTilemapperSection(const data::TilemapDef& tilemap);
+    void drawTilesetSection(const data::TilemapDef& tilemap, const MasterSet& masters);
+    void drawAutotileSection(const data::TilemapDef& tilemap, const MasterSet& masters);
+    void drawAnitileSection(const data::TilemapDef& tilemap, const MasterSet& masters);
+    // Мастер-файл с сеткой 48×48: щелчок (и рамка — rect) по ячейке; возвращает выбранную ячейку или nullopt.
+    // highlight(column, row) — подсветка ячеек (занятые блоки автотайлов, кадры анитайла).
+    struct MasterPick {
+        data::ImageCell first;
+        data::ImageCell last; // конец рамки (включительно)
+        bool shift = false;
+    };
+    std::optional<MasterPick> drawMasterImage(const data::TilemapDef& tilemap, const MasterSet& masters, bool rect,
+                                              const std::function<ImU32(int column, int row)>& highlight);
+    // Кисти свойств и поля выбранного (режим «Свойства»): палитра columns × rows, props(column, row) — свойства
+    // ячейки (nullptr — пусто), set(column, row, props) — записать.
+    void drawPropsBrushes();
+    // Записать тайлмап after одним шагом истории; если правка отнимает у карт нарисованное (решение 4 плана
+    // M11) — сначала вопрос.
+    void commitTilemap(const data::TilemapDef& after, const std::string& label);
+    void drawTilemapLossModal();
+    // Поля свойств тайла (проходимость, стороны, terrain-тег); true — изменились.
+    bool drawTileProps(data::TileProps& props);
 
     // --- строки проекта (strings_panel.cpp)
     void openStrings(const std::string& key);
@@ -595,9 +670,10 @@ private:
     // --- тестовый бой (test_battle.cpp)
     void openTestBattle(int troop);
     void drawTestBattle();
-    // Перевод проекта в новый формат (снаряжение по видам, M5d).
+    // Перевод проекта в новый формат (тайлсеты в тайлмапы, M11a; снаряжение по видам, M5d).
     void openMigration();
     void drawMigrationModal();
+    void drawTilesetMigrationModal();
 
     // --- панели (panels.cpp)
     void drawMapTree();
@@ -607,6 +683,10 @@ private:
     void drawMapProperties();
     void drawTilePalette();
     void drawLayers();
+    // «Тайлмапы» окна «Свойства карты» и назначения выбранного слоя в окне «Слои» (M11a).
+    void drawMapTilemaps(const JsonDocument& map);
+    void drawLayerSlots(const data::TileLayerDef& layer);
+    [[nodiscard]] std::string slotLabel(data::CellKind kind, const data::LayerSlot& slot);
     void createMap(const std::string& parent);
     void deleteMap(const std::string& id);
     void selectMap(const std::string& id);
@@ -659,6 +739,9 @@ private:
     std::unique_ptr<EditorProject> m_project;
     History m_history;
     std::unique_ptr<gameplay::ResourceCache> m_resources;
+    // Атласы окон, которые сменились, — удалить до следующего кадра (OwnedAtlas). Объявлен до карты и мини-карты:
+    // их атласы уходят сюда при разрушении.
+    std::vector<render::Texture> m_retiredTextures;
     // Дерево карт (mapIndex) и отметка data/maps/index.json, по которой оно разобрано; nullopt — не разобрано.
     std::optional<FileStamp> m_indexStamp;
     data::MapIndex m_indexCache;
@@ -666,11 +749,17 @@ private:
     // Карта
     std::string m_currentMap;
     MapSession m_map;
+    std::string m_atlasWarning; // первая ошибка атласа открытой карты (в консоль — один раз)
     Tool m_tool = Tool::Pencil;
     int m_layer = 0; // текущий слой; kRegionsLayer — регионы
     std::vector<bool> m_layerHidden;
-    TileBlock m_stamp = TileBlock::single(0);
-    std::optional<CellRect> m_paletteSelection; // штамп выбран в палитре
+    TileBlock m_stamp = TileBlock::single(data::kNoTile);
+    SlotLists m_stampSlots; // назначения слоя, на котором собрана кисть (коды m_stamp — по ним)
+    std::optional<CellRect> m_paletteSelection; // штамп выбран в палитре (вкладка тайлсета m_paletteSlot)
+    PaletteTab m_paletteTab = PaletteTab::Tilesets;
+    bool m_selectPaletteTab = false; // выбрать вкладку m_paletteTab (сменилась пипеткой, а не щелчком)
+    int m_paletteSlot = 0; // назначение тайлсета на вкладке палитры
+    std::optional<std::pair<int, int>> m_paletteDrag; // начало рамки по палитре
     int m_region = 1;
     float m_zoom = 1.0f;
     ImVec2 m_scroll{0.0f, 0.0f}; // мировые пиксели в левом верхнем углу окна карты
@@ -698,6 +787,7 @@ private:
     bool m_moving = false;
     TileBlock m_moveBlock;
     TileBlock m_clipboard;
+    SlotLists m_clipboardSlots; // назначения слоя, с которого снят буфер
     bool m_clipboardRegions = false; // буфер снят со слоя регионов
     std::pair<int, int> m_menuCell{0, 0};
 
@@ -740,9 +830,8 @@ private:
 
     // База данных (окно открывается строкой окон)
     bool m_showDatabase = false;
-    int m_dbSection = 0; // DbSection или kTilesetsSection
+    int m_dbSection = 0; // DbSection или kCommonEventsSection
     int m_dbRecord = 0;
-    std::string m_dbTileset;
     std::string m_dbSearch;
     struct DbRecordCache {
         bool valid = false;
@@ -927,24 +1016,55 @@ private:
         int dragX = 0;
         int dragY = 0;
     } m_sheetForm;
-    // Палитра: режим «Свойства» тайлсета
-    PaletteMode m_paletteMode = PaletteMode::Tiles;
-    TileBrush m_tileBrush = TileBrush::Passage;
-    int m_brushPassage = 1;
-    int m_brushTerrain = 1;
-    int m_propTile = 0;
-    Transaction m_tilesetStroke;
-    // Автотайлы: набор в форме тайлсета и окно «Заменить тайл…»
-    int m_dbAutotile = 0;
+    // Вопросы «убрать тайлмап карты» и «снять назначение слоя», когда от них что-то нарисовано.
+    struct RemoveTilemapAsk {
+        bool open = false;
+        std::string id;
+        int uses = 0;
+    } m_removeTilemap;
+    struct RemoveSlotAsk {
+        bool open = false;
+        data::CellKind kind = data::CellKind::Tile;
+        int slot = 0;
+        int uses = 0;
+    } m_removeSlot;
+    // Окно «Заменить тайл…»
     struct ReplaceTileState {
         bool open = false;
-        int from = 0;
-        int to = -1;
+        TileRef from;
+        TileRef to;
         bool allLayers = false;
         std::string result; // «Заменено клеток: N»
         std::uint64_t resultRevision = 0; // правка карты, после которой показана надпись
     } m_replaceTile;
-    std::set<int> m_strokeTiles;
+    // Окно «Тайлмаппер» (строка окон, M11a)
+    bool m_showTilemapper = false;
+    int m_focusTilemapper = 0;
+    struct TilemapperState {
+        std::string id; // выбранный тайлмап
+        int section = 0; // 0 — тайлсеты, 1 — автотайлы, 2 — анитайлы
+        bool selectSection = false; // выбрать вкладку section (сменилась не щелчком)
+        int tileset = 1; // ID тайлсета на вкладке
+        int image = 0; // вкладка мастер-файла
+        bool properties = false; // режим «Свойства» (кисти), иначе «Вставка»
+        TileBrush brush = TileBrush::Passage;
+        int brushPassage = 1;
+        int brushTerrain = 1;
+        int column = 0; // выбранная ячейка палитры раздела
+        int row = 0;
+        int frame = -1; // выбранный кадр анитайла
+        std::optional<data::ImageCell> drag; // начало рамки по мастер-файлу
+        Transaction stroke; // мазок кистью свойств — один шаг истории
+        std::set<std::pair<int, int>> strokeCells;
+        std::string newId; // поле «ID» (переименование)
+        // Вопрос «правка отнимет у карт нарисованное»
+        bool ask = false;
+        std::optional<data::TilemapDef> pending;
+        std::string pendingLabel;
+        std::vector<TileLoss> losses;
+        std::uint64_t errorRevision = 0; // правка файла, для которой разобрана ошибка
+        std::string error;
+    } m_tilemapper;
     // Строки проекта (окно открывается строкой окон)
     bool m_showStrings = false;
     int m_focusStrings = 0;
@@ -988,6 +1108,7 @@ private:
     struct MigrationWindow {
         bool open = false;
         std::vector<LegacySlot> slots;
+        bool tilesets = false; // открыть окно перевода тайлсетов (M11a)
     } m_migration;
 
     // Панели главного окна и отдельные окна: «Событие» и «Свойства карты» открываются, когда нужны.

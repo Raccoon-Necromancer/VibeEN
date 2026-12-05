@@ -66,7 +66,7 @@ void applyStyle(float scale) {
 
 // Плавающие окна (решение 2 плана M10): «Раскладка по умолчанию» стирает их место и размер — при следующем
 // показе действует defaultWindowRect. «Консоль», «Проверка» и «Профайлер» — в плавающем доке раскладки.
-constexpr const char* kFloatingWindows[] = {"###database", "###strings",    "###assets",
+constexpr const char* kFloatingWindows[] = {"###database", "###tilemapper", "###strings", "###assets",
                                             "###plugins",  "###properties", "###event"};
 
 // Рабочая область главного окна в этом кадре — под строкой меню и строкой окон. WorkPos и WorkSize окна ImGui
@@ -188,14 +188,6 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
         const std::size_t colon = request.find(':');
         const std::string sectionId = request.substr(0, colon);
         const int id = colon == std::string::npos ? 0 : std::atoi(request.c_str() + colon + 1);
-        if (sectionId == "tilesets") {
-            m_dbSection = kTilesetsSection;
-            m_showDatabase = true;
-            m_focusDatabase = 3;
-            if (colon != std::string::npos) {
-                m_dbTileset = request.substr(colon + 1); // tilesets:ID — тайлсет по строковому ID
-            }
-        }
         if (sectionId == "common-events") {
             openCommonEventRecord(id); // общие события (M10): раздел базы данных
         }
@@ -204,6 +196,11 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
                 openDatabase(desc.section, id);
             }
         }
+    }
+    if (!m_options.tilemapper.empty() && m_project) {
+        // Проверки CI: окно «Тайлмаппер» с тайлмапом ("*" — первым в списке).
+        const std::vector<std::string> ids = tilemapIds(*m_project);
+        openTilemapper(m_options.tilemapper != "*" ? m_options.tilemapper : ids.empty() ? std::string() : ids.front());
     }
     if (!m_options.plugins.empty() && m_project) {
         // Проверки CI: окно «Плагины», выбранный плагин.
@@ -260,6 +257,7 @@ EditorApp::~EditorApp() {
     m_preview.reset();
     m_miniMap = {};
     m_map = {};
+    destroyRetiredTextures();
     m_resources.reset();
     m_imguiRenderer.reset();
     ImGui_ImplSDL3_Shutdown();
@@ -377,7 +375,39 @@ void EditorApp::handleEvent(const SDL_Event& event) {
     }
 }
 
+OwnedAtlas::OwnedAtlas(OwnedAtlas&& other) noexcept
+    : m_atlas(std::exchange(other.m_atlas, {})), m_retired(other.m_retired) {}
+
+OwnedAtlas& OwnedAtlas::operator=(OwnedAtlas&& other) noexcept {
+    if (this != &other) {
+        retire();
+        m_atlas = std::exchange(other.m_atlas, {});
+        m_retired = other.m_retired;
+    }
+    return *this;
+}
+
+void OwnedAtlas::retire() noexcept {
+    if (m_retired != nullptr) {
+        for (const render::Texture& page : m_atlas.pages) {
+            if (page.valid()) {
+                m_retired->push_back(page);
+            }
+        }
+    }
+    m_atlas = {};
+}
+
+void EditorApp::destroyRetiredTextures() {
+    for (render::Texture& texture : m_retiredTextures) {
+        m_renderer.destroyTexture(texture);
+    }
+    m_retiredTextures.clear();
+}
+
 void EditorApp::prepareFrame() {
+    // Атласы, которые сменились в прошлом кадре (на них ещё ссылались списки отрисовки).
+    destroyRetiredTextures();
     if (!m_options.switchLanguage.empty() && m_frameCount == 10) {
         m_pendingLanguage = std::exchange(m_options.switchLanguage, {});
     }
@@ -400,7 +430,7 @@ void EditorApp::prepareFrame() {
         m_assets.refreshResources = false;
         m_map.tiles.clear();
         m_map.events.clear();
-        m_map.tilesetTexture = {};
+        m_map.atlas = {};
         m_map.stale = true;
         m_miniMap = {};
         const int refreshed = m_resources->refresh();
@@ -437,6 +467,9 @@ void EditorApp::frame() {
         drawMapWindow();
         if (m_showDatabase) {
             drawDatabasePanel();
+        }
+        if (m_showTilemapper) {
+            drawTilemapper();
         }
         if (m_showStrings) {
             drawStringsPanel();
@@ -519,7 +552,8 @@ void EditorApp::drawMenuBar() {
         if (ImGui::MenuItem(tr("menu.project.build"), "Ctrl+Shift+B", false, m_project != nullptr)) {
             openBuildWindow();
         }
-        if (m_project && hasLegacyEquipment(*m_project) && ImGui::MenuItem(tr("menu.project.migrate"))) {
+        if (m_project && (hasLegacyEquipment(*m_project) || hasLegacyTilesets(*m_project)) &&
+            ImGui::MenuItem(tr("menu.project.migrate"))) {
             openMigration();
         }
         if (ImGui::MenuItem(tr("menu.project.close"), nullptr, false, m_project != nullptr)) {
@@ -675,6 +709,7 @@ void EditorApp::drawWindowBar() {
             }
         };
         item("panel.database", m_showDatabase, m_focusDatabase);
+        item("panel.tilemapper", m_showTilemapper, m_focusTilemapper);
         item("panel.strings", m_showStrings, m_focusStrings);
         item("panel.assets", m_showAssets, m_focusAssets);
         item("panel.plugins", m_showPlugins, m_focusPlugins);
@@ -1042,7 +1077,7 @@ bool EditorApp::openProject(const std::string& path) {
     const data::MapIndex& index = mapIndex();
     const std::string& start = m_project->game().project.startMap;
     selectMap(index.find(start) != nullptr ? start : (index.maps.empty() ? std::string() : index.maps.front().id));
-    // Проект в старом формате снаряжения (до M5d) — предложить перевод.
+    // Проект в старом формате (тайлсеты до M11, снаряжение до M5d) — предложить перевод.
     if (!m_options.resave) {
         openMigration();
     }
@@ -1096,16 +1131,16 @@ bool EditorApp::createProject(const std::string& folder) {
 
 void EditorApp::closeProject() {
     m_playtest.stop();
-    if (m_tilesetStroke.active()) {
-        m_tilesetStroke.cancel();
+    if (m_tilemapper.stroke.active()) {
+        m_tilemapper.stroke.cancel();
     }
-    m_tilesetStroke = {};
+    m_tilemapper = {};
+    m_replaceTile = {};
     if (m_audio) {
         m_audio->stopMusic(0.0f);
     }
     m_dbJson = {};
     m_dbRecord = 0;
-    m_dbTileset.clear();
     m_dbFocusField.clear();
     m_dbTextWrites.clear();
     m_deleteRecord = {};
@@ -1208,7 +1243,7 @@ void EditorApp::resaveAll() {
 void EditorApp::undo() {
     // Пока открыта форма, она правит копию: отмена под ней сделала бы её устаревшей. Посреди штриха
     // (кисть карты или свойств тайлсета) — тоже: «до» штриха содержало бы отменённую правку.
-    if (m_stroke.active() || m_tilesetStroke.active() || !m_project || m_form.open || m_routeForm.open) {
+    if (m_stroke.active() || m_tilemapper.stroke.active() || !m_project || m_form.open || m_routeForm.open) {
         return;
     }
     m_history.undo(*m_project);
@@ -1219,7 +1254,7 @@ void EditorApp::undo() {
 }
 
 void EditorApp::redo() {
-    if (m_stroke.active() || m_tilesetStroke.active() || !m_project || m_form.open || m_routeForm.open) {
+    if (m_stroke.active() || m_tilemapper.stroke.active() || !m_project || m_form.open || m_routeForm.open) {
         return;
     }
     m_history.redo(*m_project);

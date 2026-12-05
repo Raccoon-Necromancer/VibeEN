@@ -579,9 +579,18 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
         }
     }
 
-    // Клетки тайлсета текущей карты (тайл 0), иначе шахматка; персонаж — опорой на середину нижнего края.
-    const bool tiles = m_map.def.has_value() && m_map.tilesetTexture.valid();
-    const float tile = (tiles ? m_map.tileSize() : 48.0f) * scale;
+    // Земля — первый тайл тайлсета из таблицы текущей карты, иначе зелёная клетка; персонаж — опорой на
+    // середину нижнего края.
+    int groundTile = -1;
+    if (m_map.def) {
+        const std::vector<data::TableTile>& tableTiles = m_map.table.tiles();
+        for (std::size_t i = 0; i < tableTiles.size() && groundTile < 0; ++i) {
+            if (tableTiles[i].kind == data::CellKind::Tile) {
+                groundTile = static_cast<int>(i);
+            }
+        }
+    }
+    const float tile = MapSession::tileSize() * scale;
     const float above = std::max(0.0f, static_cast<float>(def.anchorY) * scale - tile);
     const float gap = font;
     // Шаг между направлениями — по клетке или по кадру, что шире (кадр стоит опорой на середине клетки).
@@ -593,15 +602,8 @@ void EditorApp::drawSheetPreview(const data::CharacterSheetDef& def, const rende
     const auto th = static_cast<float>(texture.height);
     for (int i = 0; i < 4; ++i) {
         const ImVec2 cell(origin.x + static_cast<float>(i) * (column + gap) + (column - tile) / 2.0f, origin.y + above);
-        if (tiles) {
-            const anim::FrameRect ground = anim::tileRect(m_map.tileset, 0);
-            const auto gw = static_cast<float>(m_map.tilesetTexture.width);
-            const auto gh = static_cast<float>(m_map.tilesetTexture.height);
-            draw.AddImage(ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(m_map.tilesetTexture))), cell,
-                          ImVec2(cell.x + tile, cell.y + tile),
-                          ImVec2(static_cast<float>(ground.x) / gw, static_cast<float>(ground.y) / gh),
-                          ImVec2(static_cast<float>(ground.x + ground.width) / gw,
-                                 static_cast<float>(ground.y + ground.height) / gh));
+        if (groundTile >= 0) {
+            drawTableTile(draw, m_map.atlas.get(), m_map.table, groundTile, 0, cell, tile, m_time);
         } else {
             draw.AddRectFilled(cell, ImVec2(cell.x + tile, cell.y + tile), IM_COL32(70, 110, 70, 255));
         }

@@ -6,6 +6,7 @@
 
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/terms.hpp>
+#include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -266,23 +267,36 @@ void EditorApp::createMap(const std::string& parent) {
     const std::string id = uniqueMapId(*index, *m_project);
     const std::string file = id + ".json";
     const std::string path = std::string(kMapsDir) + file;
-    // Тайлсет — как у родительской (или текущей) карты, иначе первый в проекте.
-    std::string tileset;
-    if (m_map.def) {
-        tileset = m_map.def->tileset;
-    } else if (!m_project->game().tilesets.tilesets.empty()) {
-        tileset = m_project->game().tilesets.tilesets.front().id;
+    // Тайлмапы и назначения слоёв — как у текущей карты (её нижнего слоя), иначе первый тайлмап проекта и его
+    // первый тайлсет. Нижний слой заполнен ячейкой (0, 0) первого тайлсета, если она есть.
+    std::vector<std::string> tilemaps;
+    SlotLists slots;
+    if (m_map.def && !m_map.def->layers.empty()) {
+        tilemaps = m_map.def->tilemaps;
+        slots = slotsOf(m_map.def->layers.front());
+    } else if (const data::TilemapDatabase& all = m_project->tilemaps(); !all.tilemaps.empty()) {
+        const data::TilemapDef& first = all.tilemaps.front();
+        tilemaps.push_back(first.id);
+        if (!first.tilesets.empty()) {
+            slots.tilesets.push_back({first.id, first.tilesets.front().id});
+        }
     }
-    if (tileset.empty()) {
-        showError(tr("error.noTileset"));
-        return;
+    int fill = data::kNoTile;
+    if (!slots.tilesets.empty()) {
+        const TileRef corner{data::CellKind::Tile, slots.tilesets.front(), 0, 0};
+        const data::TilemapDef* tilemap = m_project->tilemaps().find(corner.slot.tilemap);
+        const data::TilesetDef* tileset = tilemap != nullptr ? tilemap->tileset(corner.slot.id) : nullptr;
+        if (tileset != nullptr && tileset->cell(0, 0) != nullptr) {
+            fill = data::tileCode(0, 0, 0);
+        }
     }
     Transaction create(*m_project, trf("history.newMap", id), {std::string(kMapIndexPath), path});
     addMapEntry(*m_project->edit(kMapIndexPath), id, file, parent);
     const int number = static_cast<int>(mapIndex().maps.size());
     std::string error;
     if (!m_project->createDocument(
-            path, newMapDocument(id, trf("maps.defaultName", std::to_string(number)), 20, 15, tileset, 0), error)) {
+            path, newMapDocument(id, trf("maps.defaultName", std::to_string(number)), 20, 15, tilemaps, slots, fill),
+            error)) {
         create.cancel();
         showError(error);
         return;
@@ -360,17 +374,10 @@ void EditorApp::drawMapProperties() {
         editMap(tr("history.resizeMap"), [&](JsonDocument& document) { resizeMapDocument(document, width, value); });
     }
 
+    ImGui::SeparatorText(tr("props.tilemaps"));
+    drawMapTilemaps(*map);
+
     ImGui::SeparatorText(tr("props.look"));
-    const std::string tileset = stringOr(*map, "tileset");
-    if (ImGui::BeginCombo(tr("props.tileset"), tileset.c_str())) {
-        for (const data::TilesetDef& def : game.tilesets.tilesets) {
-            const std::string label = m_project->text(def.name) + " (" + def.id + ")";
-            if (ImGui::Selectable(label.c_str(), def.id == tileset) && def.id != tileset) {
-                editMap(tr("history.mapProperty"), [&](JsonDocument& document) { document["tileset"] = def.id; });
-            }
-        }
-        ImGui::EndCombo();
-    }
     // Необязательные поля: пусто — поле убирается из файла.
     const auto optionalText = [&](const char* label, const char* key) {
         std::string result;
@@ -469,151 +476,6 @@ void EditorApp::drawMapProperties() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Палитра тайлов
-
-void EditorApp::drawTilePalette() {
-    if (!ImGui::Begin(windowTitle("panel.palette", "palette").c_str(), &m_showPalette)) {
-        ImGui::End();
-        return;
-    }
-    if (!m_map.def || !m_map.tilesetTexture.valid()) {
-        ImGui::TextDisabled("%s", tr("map.none"));
-        ImGui::End();
-        return;
-    }
-    // Режим: тайлы или наборы автотайлов (M5e) для кисти карты, свойства тайлсета (решение 9 плана M5c).
-    int mode = static_cast<int>(m_paletteMode);
-    ImGui::RadioButton(tr("palette.modeTiles"), &mode, static_cast<int>(PaletteMode::Tiles));
-    ImGui::SameLine();
-    ImGui::RadioButton(tr("palette.modeAutotiles"), &mode, static_cast<int>(PaletteMode::Autotiles));
-    ImGui::SameLine();
-    ImGui::RadioButton(tr("palette.modeProperties"), &mode, static_cast<int>(PaletteMode::Properties));
-    m_paletteMode = static_cast<PaletteMode>(mode);
-    if (m_paletteMode == PaletteMode::Properties) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", (m_project->text(m_map.tileset.name) + " (" + m_map.tileset.id + ")").c_str());
-        drawTileProperties();
-        ImGui::End();
-        return;
-    }
-
-    if (m_layer == kEventsLayer) {
-        ImGui::TextWrapped("%s", tr("palette.eventsHint"));
-        ImGui::End();
-        return;
-    }
-    if (m_layer == kRegionsLayer) {
-        ImGui::TextWrapped("%s", tr("palette.regionsHint"));
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
-        if (ImGui::InputInt(tr("palette.region"), &m_region)) {
-            m_region = std::clamp(m_region, 0, 255);
-        }
-        const float button = ImGui::GetFontSize() * 2.0f;
-        for (int region = 0; region < 32; ++region) {
-            if (region % 8 != 0) {
-                ImGui::SameLine();
-            }
-            ImGui::PushID(region);
-            const ImU32 color = region == 0 ? IM_COL32(60, 60, 60, 255) : 0;
-            ImVec4 colorVec = ImGui::ColorConvertU32ToFloat4(color);
-            if (region != 0) {
-                float r = 0.0f;
-                float g = 0.0f;
-                float b = 0.0f;
-                ImGui::ColorConvertHSVtoRGB(std::fmod(static_cast<float>(region) * 0.618034f, 1.0f), 0.65f, 0.95f, r, g,
-                                            b);
-                colorVec = ImVec4(r, g, b, 1.0f);
-            }
-            ImGui::PushStyleColor(ImGuiCol_Button, colorVec);
-            if (ImGui::Button(std::to_string(region).c_str(), ImVec2(button, button))) {
-                m_region = region;
-            }
-            ImGui::PopStyleColor();
-            if (region == m_region) {
-                ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                    IM_COL32(255, 255, 255, 255), 0.0f, 2.0f);
-            }
-            ImGui::PopID();
-        }
-        ImGui::End();
-        return;
-    }
-
-    if (m_paletteMode == PaletteMode::Autotiles) {
-        drawAutotilePalette();
-        ImGui::End();
-        return;
-    }
-
-    const data::TilesetDef& tileset = m_map.tileset;
-    if (ImGui::Button(tr("palette.eraser"))) {
-        m_stamp = TileBlock::single(data::kNoTile);
-        m_paletteSelection.reset();
-        m_tool = m_tool == Tool::Eyedropper ? Tool::Pencil : m_tool;
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s",
-                        trf("palette.stamp", std::to_string(m_stamp.width), std::to_string(m_stamp.height)).c_str());
-    ImGui::Separator();
-
-    ImGui::BeginChild("tiles", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-    const float available = ImGui::GetContentRegionAvail().x;
-    const float natural = static_cast<float>(tileset.tileSize);
-    const float cell = fitCell(available, tileset.columns, 16.0f, natural);
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
-    const ImVec2 size(cell * static_cast<float>(tileset.columns), cell * static_cast<float>(tileset.rows));
-    ImGui::InvisibleButton("palette", size);
-    const bool hovered = ImGui::IsItemHovered();
-    ImDrawList& drawList = *ImGui::GetWindowDrawList();
-    drawList.AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(20, 20, 24, 255));
-    drawTileGrid(drawList, m_map.tilesetTexture, tileset, origin, cell);
-    // Выбор прямоугольником: штамп из нескольких тайлов.
-    static std::optional<std::pair<int, int>> dragStart;
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
-    const int column = std::clamp(static_cast<int>((mouse.x - origin.x) / cell), 0, tileset.columns - 1);
-    const int row = std::clamp(static_cast<int>((mouse.y - origin.y) / cell), 0, tileset.rows - 1);
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        dragStart = std::make_pair(column, row);
-    }
-    if (dragStart && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        m_paletteSelection = CellRect::fromCorners(dragStart->first, dragStart->second, column, row);
-    }
-    if (dragStart && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        dragStart.reset();
-        if (m_paletteSelection) {
-            const CellRect area = *m_paletteSelection;
-            TileBlock stamp{area.width, area.height, {}};
-            for (int y = 0; y < area.height; ++y) {
-                for (int x = 0; x < area.width; ++x) {
-                    stamp.cells.push_back((area.y + y) * tileset.columns + area.x + x);
-                }
-            }
-            m_stamp = std::move(stamp);
-            if (m_tool == Tool::Eyedropper || m_tool == Tool::Select) {
-                m_tool = Tool::Pencil;
-            }
-        }
-    }
-    if (m_paletteSelection) {
-        const CellRect& area = *m_paletteSelection;
-        const ImVec2 a(origin.x + static_cast<float>(area.x) * cell, origin.y + static_cast<float>(area.y) * cell);
-        drawList.AddRect(
-            a, ImVec2(a.x + static_cast<float>(area.width) * cell, a.y + static_cast<float>(area.height) * cell),
-            IM_COL32(255, 230, 90, 255), 0.0f, 2.0f);
-    }
-    if (hovered) {
-        const int tile = row * tileset.columns + column;
-        const data::TileProps& props = tileset.props(tile);
-        const char* passage = props.passage == data::Passage::Blocked ? tr("palette.blocked")
-                              : props.passage == data::Passage::Above ? tr("palette.above")
-                                                                      : tr("palette.passable");
-        ImGui::SetTooltip("%s", trf("palette.tooltip", std::to_string(tile), passage).c_str());
-    }
-    ImGui::EndChild();
-    ImGui::End();
-}
-
-// ---------------------------------------------------------------------------------------------
 // Слои
 
 void EditorApp::drawLayers() {
@@ -657,8 +519,11 @@ void EditorApp::drawLayers() {
 
     if (ImGui::Button(tr("layers.add"))) {
         const int count = static_cast<int>(def.layers.size());
+        // Новый слой получает назначения текущего (план M11).
+        const data::TileLayerDef* current = m_map.layer(m_layer);
+        const SlotLists slots = current != nullptr ? slotsOf(*current) : SlotLists{};
         editMap(tr("history.addLayer"), [&](JsonDocument& document) {
-            addMapLayer(document, uniqueLayerName(document, tr("layers.defaultName")));
+            addMapLayer(document, uniqueLayerName(document, tr("layers.defaultName")), slots);
         });
         m_layer = count;
     }
@@ -693,8 +558,216 @@ void EditorApp::drawLayers() {
                 document["layers"][static_cast<std::size_t>(layer)]["name"] = name;
             });
         }
+        if (const data::TileLayerDef* layer = m_map.layer(m_layer)) {
+            drawLayerSlots(*layer);
+        }
     }
     ImGui::End();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Тайлмапы карты и назначения слоёв (M11a)
+
+void EditorApp::drawMapTilemaps(const JsonDocument& map) {
+    const std::vector<std::string> tilemaps = mapTilemaps(map);
+    std::optional<std::size_t> remove;
+    for (std::size_t i = 0; i < tilemaps.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        const data::TilemapDef* tilemap = m_project->tilemaps().find(tilemaps[i]);
+        const std::string label =
+            tilemap != nullptr ? m_project->text(tilemap->name) + " (" + tilemaps[i] + ")" : tilemaps[i] + " (?)";
+        if (ImGui::ArrowButton("##up", ImGuiDir_Up) && i > 0) {
+            editMap(tr("history.mapTilemaps"),
+                    [&](JsonDocument& document) { moveMapTilemap(document, static_cast<int>(i), -1); });
+        }
+        ImGui::SameLine();
+        if (ImGui::ArrowButton("##down", ImGuiDir_Down) && i + 1 < tilemaps.size()) {
+            editMap(tr("history.mapTilemaps"),
+                    [&](JsonDocument& document) { moveMapTilemap(document, static_cast<int>(i), 1); });
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("props.removeTilemap"))) {
+            remove = i;
+        }
+        ImGui::SameLine();
+        if (ImGui::Selectable(label.c_str(), false)) {
+            openTilemapper(tilemaps[i]);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("props.tilemapHint"));
+        }
+        ImGui::PopID();
+    }
+    if (remove) {
+        // Убрать тайлмап — со всем, что на карте от него (решение 4 плана M11): сначала вопрос, если что-то есть.
+        const std::string& id = tilemaps[*remove];
+        const int uses = mapTilemapUses(map, id);
+        if (uses == 0) {
+            editMap(tr("history.mapTilemaps"), [&](JsonDocument& document) { (void)removeMapTilemap(document, id); });
+        } else {
+            m_removeTilemap = {true, id, uses};
+            ImGui::OpenPopup("###removetilemap");
+        }
+    }
+    if (ImGui::BeginPopupModal((std::string(tr("props.removeTilemapTitle")) + "###removetilemap").c_str(), nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped(
+            "%s", trf("props.removeTilemapAsk", m_removeTilemap.id, std::to_string(m_removeTilemap.uses)).c_str());
+        if (ImGui::Button(tr("props.removeTilemapApply"))) {
+            const std::string id = m_removeTilemap.id;
+            editMap(tr("history.mapTilemaps"), [&](JsonDocument& document) { (void)removeMapTilemap(document, id); });
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("modal.cancel"))) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    // Добавить: тайлмапы проекта, которых у карты ещё нет.
+    ImGui::BeginDisabled(tilemaps.size() >= static_cast<std::size_t>(data::kMaxMapTilemaps));
+    if (ImGui::BeginCombo("##addTilemap", tr("props.addTilemap"))) {
+        for (const data::TilemapDef& tilemap : m_project->tilemaps().tilemaps) {
+            if (std::find(tilemaps.begin(), tilemaps.end(), tilemap.id) != tilemaps.end()) {
+                continue;
+            }
+            const std::string label = m_project->text(tilemap.name) + " (" + tilemap.id + ")";
+            if (ImGui::Selectable(label.c_str())) {
+                editMap(tr("history.mapTilemaps"),
+                        [&](JsonDocument& document) { addMapTilemap(document, tilemap.id); });
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    ImGui::TextDisabled(
+        "%s",
+        trf("props.tilemapCount", std::to_string(tilemaps.size()), std::to_string(data::kMaxMapTilemaps)).c_str());
+}
+
+void EditorApp::drawLayerSlots(const data::TileLayerDef& layer) {
+    const int currentLayer = m_layer;
+    const auto section = [&](const char* key, data::CellKind kind) {
+        const std::vector<data::LayerSlot>& slots = layer.slots(kind);
+        ImGui::PushID(key);
+        ImGui::SeparatorText(trf(key, std::to_string(slots.size()), std::to_string(data::kMaxLayerSlots)).c_str());
+        std::optional<int> remove;
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            const TileRef ref{kind, slots[i], 0, 0};
+            const float side = ImGui::GetFrameHeight();
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(side, side));
+            drawTileRef(*ImGui::GetWindowDrawList(), ref, at, side); // у тайлсета — его ячейка (0, 0)
+            ImGui::SameLine();
+            if (ImGui::SmallButton("×")) {
+                remove = static_cast<int>(i);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", tr("layers.removeSlot"));
+            }
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted((slotLabel(kind, slots[i]) + "  · " + slots[i].tilemap).c_str());
+            ImGui::PopID();
+        }
+        if (remove) {
+            const JsonDocument* document = m_project->document(m_map.path);
+            const int uses = document != nullptr ? layerSlotUses(*document, currentLayer, kind, *remove) : 0;
+            const int slot = *remove;
+            if (uses == 0) {
+                editMap(tr("history.layerSlots"),
+                        [&](JsonDocument& target) { (void)removeLayerSlot(target, currentLayer, kind, slot); });
+            } else {
+                m_removeSlot = {true, kind, slot, uses}; // вопрос — вне ID раздела (ниже)
+            }
+        }
+        // «+» — тайлсеты, автотайлы или анитайлы тайлмапов карты, которых у слоя ещё нет.
+        ImGui::BeginDisabled(slots.size() >= static_cast<std::size_t>(data::kMaxLayerSlots));
+        if (ImGui::BeginCombo("##add", "+", ImGuiComboFlags_NoArrowButton)) {
+            for (const std::string& tilemapId : m_map.def->tilemaps) {
+                const data::TilemapDef* tilemap = m_project->tilemaps().find(tilemapId);
+                if (tilemap == nullptr) {
+                    continue;
+                }
+                ImGui::SeparatorText((m_project->text(tilemap->name) + " (" + tilemapId + ")").c_str());
+                const auto option = [&](int id, const std::string& name) {
+                    const data::LayerSlot slot{tilemapId, id};
+                    if (std::find(slots.begin(), slots.end(), slot) != slots.end()) {
+                        return;
+                    }
+                    ImGui::PushID(id);
+                    if (ImGui::Selectable(name.c_str())) {
+                        editMap(tr("history.layerSlots"),
+                                [&](JsonDocument& target) { (void)addLayerSlot(target, currentLayer, kind, slot); });
+                    }
+                    ImGui::PopID();
+                };
+                ImGui::PushID(tilemapId.c_str());
+                if (kind == data::CellKind::Tile) {
+                    for (const data::TilesetDef& tileset : tilemap->tilesets) {
+                        option(tileset.id, m_project->text(tileset.name));
+                    }
+                } else if (kind == data::CellKind::Autotile) {
+                    for (const data::AutotileDef& autotile : tilemap->autotiles) {
+                        option(autotile.id, m_project->text(autotile.name));
+                    }
+                } else {
+                    for (const data::AnitileDef& anitile : tilemap->anitiles) {
+                        option(anitile.id, m_project->text(anitile.name));
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    };
+    section("layers.tilesets", data::CellKind::Tile);
+    section("layers.autotiles", data::CellKind::Autotile);
+    section("layers.anitiles", data::CellKind::Anitile);
+    if (m_map.def->tilemaps.empty()) {
+        ImGui::TextWrapped("%s", tr("layers.noTilemaps"));
+    }
+    if (m_removeSlot.open) {
+        m_removeSlot.open = false;
+        ImGui::OpenPopup("###removeslot");
+    }
+    if (ImGui::BeginPopupModal((std::string(tr("layers.removeSlotTitle")) + "###removeslot").c_str(), nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("%s", trf("layers.removeSlotAsk", std::to_string(m_removeSlot.uses)).c_str());
+        if (ImGui::Button(tr("layers.removeSlotApply"))) {
+            const data::CellKind kind = m_removeSlot.kind;
+            const int slot = m_removeSlot.slot;
+            editMap(tr("history.layerSlots"),
+                    [&](JsonDocument& target) { (void)removeLayerSlot(target, currentLayer, kind, slot); });
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr("modal.cancel"))) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+std::string EditorApp::slotLabel(data::CellKind kind, const data::LayerSlot& slot) {
+    const data::TilemapDef* tilemap = m_project->tilemaps().find(slot.tilemap);
+    if (tilemap != nullptr) {
+        if (kind == data::CellKind::Tile) {
+            if (const data::TilesetDef* tileset = tilemap->tileset(slot.id)) {
+                return m_project->text(tileset->name);
+            }
+        } else if (kind == data::CellKind::Autotile) {
+            if (const data::AutotileDef* autotile = tilemap->autotile(slot.id)) {
+                return m_project->text(autotile->name);
+            }
+        } else if (const data::AnitileDef* anitile = tilemap->anitile(slot.id)) {
+            return m_project->text(anitile->name);
+        }
+    }
+    return "#" + std::to_string(slot.id) + " (" + tr("tileref.missing") + ")";
 }
 
 } // namespace rccfrg::editor

@@ -7,8 +7,8 @@
 //   --map ID            открыть карту
 //   --event ID          открыть событие текущей карты в окне «Событие» (снимки проверок)
 //   --map-properties    открыть окно «Свойства карты» текущей карты (снимки проверок)
-//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, tilesets, common-events…) и
-//                       запись ID (у тайлсетов ID — строковый: tilesets:field)
+//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, common-events…) и запись ID
+//   --tilemapper [ID]   открыть окно «Тайлмаппер» (и тайлмап ID; без него — первый в списке)
 //   --plugins [ID]      открыть окно «Плагины» (и выбрать плагин ID)
 //   --asset PATH        открыть файл в окне «Ресурсы» (путь от корня проекта; …meta.json листа — с формой метаданных)
 //   --profile-log PATH  окно «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
@@ -25,8 +25,8 @@
 //   --lang ru|en        язык редактора на этот запуск (по умолчанию — выбранный в «Вид → Язык», при первом
 //                       запуске — язык системы); проверки CI — с --lang ru
 //   --switch-lang ru|en сменить язык на 10-м кадре, как пункт «Вид → Язык» (проверка смены без перезапуска)
-//   --migrate           перевести проект в новый формат (снаряжение до M5d — по видам; вид слота —
-//                       по ID и имени), сохранить, проверить и закрыться (окно не создаётся)
+//   --migrate           перевести проект в новый формат (снаряжение до M5d — по видам, вид слота — по ID и имени;
+//                       тайлсеты до M11 — в тайлмапы), сохранить, проверить и закрыться (окно не создаётся)
 //   --resave            открыть проект, записать все файлы JSON в стабильном виде и закрыться
 //                       (проверка «загрузить → сохранить → те же файлы»)
 //   --validation / --no-validation  слой проверки Vulkan (по умолчанию включён в отладочной сборке)
@@ -90,6 +90,8 @@ int main(int argc, char** argv) {
             options.mapProperties = true;
         } else if (arg == "--database" && hasValue) {
             options.database = argv[++i];
+        } else if (arg == "--tilemapper") {
+            options.tilemapper = hasValue && argv[i + 1][0] != '-' ? argv[++i] : "*";
         } else if (arg == "--plugins") {
             options.plugins = hasValue && argv[i + 1][0] != '-' ? argv[++i] : "*";
         } else if (arg == "--build-game") {
@@ -154,9 +156,33 @@ int main(int argc, char** argv) {
         }
         editor::EditorProject& editorProject = **opened.value;
         if (options.migrate) {
-            if (!editor::hasLegacyEquipment(editorProject)) {
+            const bool equipment = editor::hasLegacyEquipment(editorProject);
+            const bool tilesets = editor::hasLegacyTilesets(editorProject);
+            if (!equipment && !tilesets) {
                 std::printf("%s\n", editor::tr("cli.migrateNotNeeded"));
-            } else {
+            }
+            if (tilesets) {
+                // Тайлсеты в тайлмапы (M11a) — раньше снаряжения: проект с ними не разбирается.
+                editor::History history;
+                editor::Transaction edit(editorProject, editor::tr("history.migrateTilesets"), {});
+                const editor::TilesetMigration migration = editor::migrateLegacyTilesets(editorProject, edit);
+                if (!migration.error.empty()) {
+                    edit.cancel();
+                    std::fprintf(stderr, "%s\n", editor::trf("cli.migrateTilesetsFailed", migration.error).c_str());
+                    return 1;
+                }
+                edit.commit(history);
+                std::string error;
+                if (!editorProject.save(error)) {
+                    std::fprintf(stderr, "%s\n", error.c_str());
+                    return 1;
+                }
+                editorProject.refresh();
+                std::printf("%s\n", editor::trf("cli.migrateTilesetsDone", migration.tilemaps, migration.maps,
+                                                migration.anitiles, migration.files.size())
+                                        .c_str());
+            }
+            if (equipment) {
                 const std::vector<editor::LegacySlot> slots = editor::legacySlots(editorProject);
                 for (const editor::LegacySlot& slot : slots) {
                     std::printf(

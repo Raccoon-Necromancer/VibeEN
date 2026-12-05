@@ -139,7 +139,8 @@ void EditorApp::drawDatabasePanel() {
     }
     const float left = ImGui::GetFontSize() * 15.0f;
     ImGui::BeginChild("sections", ImVec2(left, 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
-    // «Тайлсеты» и «Общие события» — после записей, перед «Системой» и «Именами переменных».
+    // «Общие события» — после записей, перед «Системой» и «Именами переменных». Тайлсеты — в окне «Тайлмаппер»
+    // (M11a).
     const auto ownSection = [&](const char* key, int section) {
         if (ImGui::Selectable(tr(key), m_dbSection == section)) {
             m_dbSection = section;
@@ -147,7 +148,6 @@ void EditorApp::drawDatabasePanel() {
     };
     for (const DbSectionDesc& desc : databaseSections()) {
         if (desc.section == DbSection::System) {
-            ownSection("db.section.tilesets", kTilesetsSection);
             ownSection("db.section.commonEvents", kCommonEventsSection);
         }
         const std::string key = "db.section." + std::string(desc.id);
@@ -157,9 +157,7 @@ void EditorApp::drawDatabasePanel() {
         }
     }
     ImGui::Separator();
-    if (m_dbSection == kTilesetsSection) {
-        drawTilesetList();
-    } else if (m_dbSection == kCommonEventsSection) {
+    if (m_dbSection == kCommonEventsSection) {
         drawCommonEventList();
     } else {
         const DbSection section = static_cast<DbSection>(m_dbSection);
@@ -170,9 +168,7 @@ void EditorApp::drawDatabasePanel() {
     ImGui::EndChild();
     ImGui::SameLine();
     beginScrollArea("form", ImVec2(0.0f, 0.0f));
-    if (m_dbSection == kTilesetsSection) {
-        drawTilesetForm();
-    } else if (m_dbSection == kCommonEventsSection) {
+    if (m_dbSection == kCommonEventsSection) {
         drawCommonEventForm();
     } else {
         const DbSection section = static_cast<DbSection>(m_dbSection);

@@ -8,7 +8,7 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/editor/terms.hpp>
-#include <rccfrg/editor/tileset_documents.hpp>
+#include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -69,7 +69,7 @@ void EditorApp::checkAfterEdits() {
     }
     // Пока идёт мазок, данные проверяются позже: проверка перечитывает всё. Проверка — в фоне (M7b): после её
     // конца правки, сделанные во время неё, проверит следующая.
-    if (now - m_lastEditTime >= 400 && !m_stroke.active() && !m_tilesetStroke.active()) {
+    if (now - m_lastEditTime >= 400 && !m_stroke.active() && !m_tilemapper.stroke.active()) {
         (void)m_project->startCheck();
     }
 }
@@ -204,15 +204,22 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
         openDatabase(*section, id, enginePath(pointer));
         return;
     }
-    if (file == kTilesetsPath) {
-        m_showDatabase = true;
-        m_dbSection = kTilesetsSection;
-        if (tokens.size() >= 2 && tokens[0] == "tilesets" && document != nullptr) {
-            if (const JsonDocument* tileset = resolve(*document, pointerFromTokens(std::span(tokens).first(2)))) {
-                m_dbTileset = stringOr(*tileset, "id");
+    if (file.starts_with(kTilemapsDir) && file.ends_with(".json")) {
+        // Тайлмап (M11a): окно «Тайлмаппер», раздел ошибки (тайлсет — его вкладка).
+        const std::string id = file == kTilemapIndexPath
+                                   ? std::string()
+                                   : file.substr(kTilemapsDir.size(), file.size() - kTilemapsDir.size() - 5);
+        openTilemapper(id);
+        if (!tokens.empty()) {
+            const int section = tokens[0] == "autotiles" ? 1 : tokens[0] == "anitiles" ? 2 : 0;
+            m_tilemapper.section = section;
+            m_tilemapper.selectSection = true;
+            if (section == 0 && tokens[0] == "tilesets" && tokens.size() >= 2 && document != nullptr) {
+                if (const JsonDocument* tileset = resolve(*document, pointerFromTokens(std::span(tokens).first(2)))) {
+                    m_tilemapper.tileset = intOr(*tileset, "id", m_tilemapper.tileset);
+                }
             }
         }
-        m_focusDatabase = 3;
         return;
     }
     if (file.starts_with("data/strings/")) {
@@ -223,8 +230,10 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
 }
 
 void EditorApp::openIssue(const gameplay::ProjectIssue& issue) {
-    // Снаряжение в старом формате — окно перевода.
-    if (issue.file == kLegacyEquipmentPath) {
+    // Снаряжение и тайлсеты в старом формате — окно перевода.
+    if (issue.file == kLegacyEquipmentPath || issue.file == kLegacyTilesetsPath ||
+        (m_project != nullptr && hasLegacyTilesets(*m_project) &&
+         issue.message.find(data::legacyProjectMessage()) != std::string::npos)) {
         openMigration();
         return;
     }

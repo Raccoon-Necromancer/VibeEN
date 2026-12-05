@@ -139,14 +139,17 @@ void EditorApp::reloadMap() {
     }
     session.def = std::move(*parsed.value);
     const data::MapDef& def = *session.def;
-    session.tileset = *m_project->tilesets().find(def.tileset);
-    data::LoadResult<render::Texture> texture = m_resources->texture(session.tileset.image);
-    if (!texture) {
-        session.error = texture.error;
-    } else {
-        session.tilesetTexture = *texture.value;
-        session.tiles.build(m_renderer, session.tilesetTexture, def, session.tileset, session.tileSize());
+    // Таблица — по назначениям слоёв (рисование кистью её не перестраивает), атлас — из неё (M11a).
+    session.table = data::MapTileTable(def, m_project->tilemaps(), data::MapTileTable::Scope::Assigned);
+    std::vector<std::string> warnings;
+    session.atlas = OwnedAtlas(m_resources->buildTileAtlas(session.table, warnings), &m_retiredTextures);
+    // Ячейки за краем мастер-файла и непрочитанные файлы — прозрачны; в консоль — один раз на карту и текст.
+    if (!warnings.empty() && reportMapError(m_map.id, m_atlasWarning, session.id, warnings.front())) {
+        for (const std::string& warning : warnings) {
+            RCCFRG_LOG_WARN("editor", "%s", warning.c_str());
+        }
     }
+    m_atlasWarning = warnings.empty() ? std::string() : warnings.front();
     for (const data::MapEventDef& event : def.events) {
         MapSession::EventSprite sprite;
         sprite.id = event.id;
@@ -154,7 +157,7 @@ void EditorApp::reloadMap() {
         sprite.y = event.y;
         sprite.name = event.name;
         const data::EventGraphic& graphic = event.pages.front().graphic;
-        sprite.tile = graphic.tile;
+        sprite.tile = graphic.tile.empty() ? -1 : session.table.eventTile(graphic.tile);
         if (!graphic.sheet.empty()) {
             data::LoadResult<const gameplay::CharacterSheet*> sheet = m_resources->characterSheet(graphic.sheet);
             if (sheet) {
@@ -168,13 +171,9 @@ void EditorApp::reloadMap() {
     }
     const int layers = static_cast<int>(def.layers.size());
     m_map = std::move(session);
-    // Кисть — от прежнего тайлсета (другая карта или правка тайлсета): тайл за пределами нового или
-    // набор, которого в нём нет, записался бы в карту, и она перестала бы разбираться до отмены. Перед
-    // мазком кисть сверяется ещё раз (paintStamp).
-    if (!stampFitsTileset(m_stamp, m_map.tileset)) {
-        m_stamp = TileBlock::single(0);
-        m_paletteSelection.reset();
-    }
+    // Графика — когда сессия уже на месте: она держит указатели на таблицу и атлас сессии.
+    m_map.tiles.build(m_renderer, m_map.atlas.get(), *m_map.def, m_map.table, MapSession::tileSize());
+    // Кисть хранит назначения слоя, на котором собрана, и переводится на слой мазка (paintStamp).
     fitReplaceTile();
     if (!sameMap) {
         m_fitPending = true;
@@ -260,17 +259,88 @@ TileBlock EditorApp::currentStamp() const {
 }
 
 std::optional<TileBlock> EditorApp::paintStamp() {
-    // Кисть сверяется с тайлсетом перед каждым мазком, а не только при смене карты (reloadMap): её могли
-    // собрать и после — вставкой буфера, снятого с другой карты или в другом проекте. Решение — в ядре
-    // (strokeStamp, его проверяет тест); здесь — только сброс кисти.
-    std::optional<TileBlock> stamp = strokeStamp(m_stamp, m_layer == kRegionsLayer, m_region, m_map.tileset);
-    if (!stamp) {
-        RCCFRG_LOG_WARN("editor", "В кисти есть тайлы, которых нет в тайлсете \"%s\", — кисть сброшена",
-                        m_map.tileset.id.c_str());
-        m_stamp = TileBlock::single(0);
-        m_paletteSelection.reset();
+    if (m_layer == kRegionsLayer) {
+        return TileBlock::single(m_region);
     }
-    return stamp;
+    const data::TileLayerDef* layer = m_map.layer(m_layer);
+    if (layer == nullptr) {
+        return std::nullopt;
+    }
+    const SlotLists current = slotsOf(*layer);
+    if (m_stampSlots == current) {
+        // Кисть собрана на этом слое. Сверка с таблицей — на случай правки тайлмапа после сборки кисти.
+        std::optional<TileBlock> stamp =
+            strokeStamp(m_stamp, false, m_region, m_map.table, static_cast<std::size_t>(m_layer));
+        if (!stamp) {
+            RCCFRG_LOG_WARN("editor", "В кисти есть тайлы, которых больше нет в тайлмапах карты, — кисть сброшена");
+            setStamp(TileBlock::single(data::kNoTile), current);
+        }
+        return stamp;
+    }
+    // Кисть с другого слоя или карты: перевести по источнику (решение 8 плана M11). Источники, которых нет в
+    // тайлмапах карты, пропускаются — иначе слой получил бы назначение без цели.
+    int skipped = 0;
+    TileBlock filtered = m_stamp;
+    for (int& value : filtered.cells) {
+        if (value != data::kNoTile && !refAvailable(tileRefOf(m_stampSlots, value))) {
+            value = data::kNoTile;
+            ++skipped;
+        }
+    }
+    SlotLists target = current;
+    TileBlock translated = translateBlock(filtered, m_stampSlots, target, skipped);
+    if (skipped > 0) {
+        RCCFRG_LOG_WARN("editor",
+                        "Кисть: клеток пропущено — %d (источника нет в тайлмапах карты или у слоя нет места "
+                        "для назначения)",
+                        skipped);
+    }
+    if (target != current) {
+        // Новые назначения слоя — тем же шагом истории, что и мазок; таблица и атлас — заново.
+        JsonDocument* document = m_project->edit(m_map.path);
+        if (document == nullptr) {
+            return std::nullopt;
+        }
+        setLayerSlots(*document, m_layer, target);
+        reloadMap();
+        if (!m_map.def || !m_map.error.empty()) {
+            return std::nullopt;
+        }
+    }
+    setStamp(std::move(translated), target);
+    return m_stamp;
+}
+
+bool EditorApp::refAvailable(const TileRef& ref) {
+    if (ref.kind == data::CellKind::Empty || !m_map.def) {
+        return false;
+    }
+    const std::vector<std::string>& tilemaps = m_map.def->tilemaps;
+    if (std::find(tilemaps.begin(), tilemaps.end(), ref.slot.tilemap) == tilemaps.end()) {
+        return false;
+    }
+    const data::TilemapDef* tilemap = m_project->tilemaps().find(ref.slot.tilemap);
+    if (tilemap == nullptr) {
+        return false;
+    }
+    switch (ref.kind) {
+    case data::CellKind::Tile: {
+        const data::TilesetDef* tileset = tilemap->tileset(ref.slot.id);
+        return tileset != nullptr && tileset->cell(ref.column, ref.row) != nullptr;
+    }
+    case data::CellKind::Autotile:
+        return tilemap->autotile(ref.slot.id) != nullptr;
+    case data::CellKind::Anitile:
+        return tilemap->anitile(ref.slot.id) != nullptr;
+    case data::CellKind::Empty:
+        break;
+    }
+    return false;
+}
+
+void EditorApp::setStamp(TileBlock stamp, SlotLists slots) {
+    m_stamp = std::move(stamp);
+    m_stampSlots = std::move(slots);
 }
 
 void EditorApp::pick(int x, int y) {
@@ -284,17 +354,28 @@ void EditorApp::pick(int x, int y) {
         m_region = value;
         return;
     }
-    m_stamp = TileBlock::single(value);
-    if (value >= 0 && m_map.tileset.columns > 0) {
-        m_paletteSelection = CellRect{value % m_map.tileset.columns, value / m_map.tileset.columns, 1, 1};
-        if (m_paletteMode == PaletteMode::Autotiles) {
-            m_paletteMode = PaletteMode::Tiles;
-        }
-    } else {
-        m_paletteSelection.reset();
-        if (data::isAutotileCode(value) && m_paletteMode == PaletteMode::Tiles) {
-            m_paletteMode = PaletteMode::Autotiles; // набор взят пипеткой — палитра показывает наборы
-        }
+    const data::TileLayerDef* layer = m_map.layer(m_layer);
+    if (layer == nullptr) {
+        return;
+    }
+    setStamp(TileBlock::single(value), slotsOf(*layer));
+    m_paletteSelection.reset();
+    m_selectPaletteTab = value != data::kNoTile;
+    // Палитра показывает то, что взято пипеткой: вкладку вида и, у тайла, — тайлсет и ячейку.
+    switch (data::cellKind(value)) {
+    case data::CellKind::Tile:
+        m_paletteTab = PaletteTab::Tilesets;
+        m_paletteSlot = data::cellSlot(value);
+        m_paletteSelection = CellRect{data::tileColumn(value), data::tileRow(value), 1, 1};
+        break;
+    case data::CellKind::Autotile:
+        m_paletteTab = PaletteTab::Autotiles;
+        break;
+    case data::CellKind::Anitile:
+        m_paletteTab = PaletteTab::Anitiles;
+        break;
+    case data::CellKind::Empty:
+        break;
     }
 }
 
@@ -304,6 +385,8 @@ void EditorApp::copySelection(bool cut) {
     }
     m_clipboard = copyBlock(layerCells(), m_map.def->width, m_map.def->height, *m_selection);
     m_clipboardRegions = m_layer == kRegionsLayer;
+    const data::TileLayerDef* layer = m_map.layer(m_layer);
+    m_clipboardSlots = layer != nullptr ? slotsOf(*layer) : SlotLists{};
     if (cut) {
         deleteSelection();
     }
@@ -321,22 +404,19 @@ void EditorApp::deleteSelection() {
 }
 
 bool EditorApp::canPasteClipboard() const {
-    // Регионы (0…255) в кисть тайлов не берутся (кисть слоя регионов — один номер); тайлы, которых нет в
-    // тайлсете карты (буфер снят с другой карты), — тоже: кисть записала бы их в слой. Решение — в ядре
-    // (clipboardFitsTileLayer, его проверяет тест).
-    return m_map.def && clipboardFitsTileLayer(m_clipboard, m_clipboardRegions, m_map.tileset);
+    // Регионы (0…255) в кисть тайлов не берутся (кисть слоя регионов — один номер). Тайлы с другого слоя или
+    // карты кисть переводит на слой мазка по источнику (paintStamp).
+    return m_map.def && !m_clipboard.empty() && !m_clipboardRegions;
 }
 
 void EditorApp::pasteClipboard() {
     if (!canPasteClipboard()) {
         if (!m_clipboard.empty()) {
-            RCCFRG_LOG_WARN("editor", "Вставка: %s",
-                            m_clipboardRegions ? "в буфере регионы, а не тайлы"
-                                               : "в буфере тайлы, которых нет в тайлсете карты");
+            RCCFRG_LOG_WARN("editor", "Вставка: в буфере регионы, а не тайлы");
         }
         return;
     }
-    m_stamp = m_clipboard;
+    setStamp(m_clipboard, m_clipboardSlots);
     m_paletteSelection.reset();
     m_tool = Tool::Pencil;
     m_selection.reset();
@@ -525,10 +605,17 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
         }
     }
     for (const MapSession::EventSprite& event : m_map.events) {
-        if (event.sheet == nullptr && event.tile >= 0 && event.tile < m_map.tileset.tileCount()) {
-            const int frameTile = anim::animatedTile(event.tile, m_map.tileset.props(event.tile), m_time);
-            renderer.drawSprite(m_map.tilesetTexture, toRect(anim::tileRect(m_map.tileset, frameTile)),
-                                {static_cast<float>(event.x) * tile, static_cast<float>(event.y) * tile, tile, tile});
+        if (event.sheet == nullptr && event.tile >= 0) {
+            // Тайл события — из атласа карты (анитайл — с кадром по времени).
+            const data::TableTile* tableTile = m_map.table.tile(event.tile);
+            const gameplay::TileAtlas& atlas = m_map.atlas.get();
+            const int cell = tableTile != nullptr ? tableTile->frameCell(tableTile->frameAt(m_time)) : -1;
+            const int page = atlas.pageOf(cell);
+            if (page >= 0 && static_cast<std::size_t>(page) < atlas.pages.size()) {
+                renderer.drawSprite(
+                    atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),
+                    {static_cast<float>(event.x) * tile, static_cast<float>(event.y) * tile, tile, tile});
+            }
             continue;
         }
         if (event.sheet == nullptr) {
@@ -584,8 +671,9 @@ void EditorApp::drawMapCanvas() {
     if (m_hoverCell && def.contains(m_hoverCell->first, m_hoverCell->second)) {
         const auto [x, y] = *m_hoverCell;
         status += " · " + trf("map.status.cell", std::to_string(x), std::to_string(y));
-        if (m_layer >= 0) {
-            status += " · " + cellValueLabel(m_map.tileset, def.tileAt(static_cast<std::size_t>(m_layer), x, y));
+        if (const data::TileLayerDef* layer = m_map.layer(m_layer)) {
+            status +=
+                " · " + tileRefLabel(tileRefOf(slotsOf(*layer), def.tileAt(static_cast<std::size_t>(m_layer), x, y)));
         }
         if (const int region = def.regionAt(x, y); region != 0) {
             status += " · " + trf("map.status.region", std::to_string(region));
@@ -683,7 +771,7 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
 
     if (m_showPassability) {
         if (!m_map.passability) {
-            m_map.passability = physics::PassabilityGrid::build(def, m_map.tileset);
+            m_map.passability = physics::PassabilityGrid::build(def, m_map.table);
         }
         const ImU32 red = IM_COL32(255, 70, 60, 220);
         const float thickness = std::max(1.5f, cell / 16.0f);
@@ -933,21 +1021,24 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
         m_lastCell = *cell;
         switch (m_tool) {
         case Tool::Pencil:
+            // Мазок — до штампа: перевод кисти на слой может добавить ему назначения тем же шагом истории.
+            beginStroke(tr("tool.pencil"));
             if (const std::optional<TileBlock> stamp = paintStamp()) {
-                beginStroke(tr("tool.pencil"));
                 paint([&](GridRef grid) { return applyStamp(grid, *stamp, x, y); });
                 m_painting = true;
+            } else {
+                endStroke();
             }
             break;
         case Tool::Rectangle:
             m_painting = true;
             break;
         case Tool::Fill:
+            beginStroke(tr("tool.fill"));
             if (const std::optional<TileBlock> stamp = paintStamp()) {
-                beginStroke(tr("tool.fill"));
                 paint([&](GridRef grid) { return floodFill(grid, *stamp, x, y); });
-                endStroke();
             }
+            endStroke();
             break;
         case Tool::Eyedropper:
             pick(x, y);
@@ -993,12 +1084,12 @@ void EditorApp::handleCanvasInput(const ImVec2& origin, bool hovered) {
         if (m_tool == Tool::Pencil) {
             endStroke();
         } else if (m_tool == Tool::Rectangle) {
+            beginStroke(tr("tool.rectangle"));
             if (const std::optional<TileBlock> stamp = paintStamp()) {
-                beginStroke(tr("tool.rectangle"));
                 const CellRect area = CellRect::fromCorners(m_dragStart.first, m_dragStart.second, x, y);
                 paint([&](GridRef grid) { return fillRect(grid, *stamp, area); });
-                endStroke();
             }
+            endStroke();
         } else if (m_tool == Tool::Select && m_moving) {
             m_moving = false;
             const int dx = x - m_dragStart.first;

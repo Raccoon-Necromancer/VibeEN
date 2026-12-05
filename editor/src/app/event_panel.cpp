@@ -49,6 +49,70 @@ bool termCombo(const char* label, const char* prefix, std::span<const char* cons
     return changed;
 }
 
+// Тайл графики события ("tile": {"tilemap", "tileset", "at"} или {"tilemap", "anitile"}) как источник
+// клетки — для выбора тайла тем же окном, что и в «Заменить тайл…». Нет тайла — пусто.
+TileRef graphicTile(const JsonDocument& graphic) {
+    TileRef ref;
+    const JsonDocument tile = valueOr(graphic, "tile", JsonDocument::object());
+    const std::string tilemap = tile.is_object() ? stringOr(tile, "tilemap") : std::string();
+    if (tilemap.empty()) {
+        return ref;
+    }
+    ref.slot.tilemap = tilemap;
+    if (const int anitile = intOr(tile, "anitile", 0); anitile > 0) {
+        ref.kind = data::CellKind::Anitile;
+        ref.slot.id = anitile;
+        return ref;
+    }
+    ref.kind = data::CellKind::Tile;
+    ref.slot.id = intOr(tile, "tileset", 0);
+    const JsonDocument at = valueOr(tile, "at", JsonDocument::array());
+    if (at.is_array() && at.size() == 2 && at[0].is_number_integer() && at[1].is_number_integer()) {
+        ref.column = at[0].get<int>();
+        ref.row = at[1].get<int>();
+    }
+    return ref;
+}
+
+JsonDocument graphicTileJson(const TileRef& ref) {
+    JsonDocument tile = JsonDocument::object();
+    tile["tilemap"] = ref.slot.tilemap;
+    if (ref.kind == data::CellKind::Anitile) {
+        tile["anitile"] = ref.slot.id;
+    } else {
+        tile["tileset"] = ref.slot.id;
+        tile["at"] = JsonDocument::array({ref.column, ref.row});
+    }
+    return JsonDocument::object({{"tile", std::move(tile)}});
+}
+
+// Тайл по умолчанию для графики «Тайл»: первая заполненная ячейка первого тайлсета тайлмапов карты, иначе
+// первый анитайл; нет ни того, ни другого — пусто.
+TileRef firstEventTile(EditorProject& project, std::span<const std::string> tilemaps) {
+    for (const std::string& id : tilemaps) {
+        const data::TilemapDef* tilemap = project.tilemaps().find(id);
+        if (tilemap == nullptr) {
+            continue;
+        }
+        for (const data::TilesetDef& tileset : tilemap->tilesets) {
+            for (int row = 0; row < tileset.rows; ++row) {
+                for (int column = 0; column < tileset.columns; ++column) {
+                    if (tileset.cell(column, row) != nullptr) {
+                        return TileRef{data::CellKind::Tile, {tilemap->id, tileset.id}, column, row};
+                    }
+                }
+            }
+        }
+    }
+    for (const std::string& id : tilemaps) {
+        if (const data::TilemapDef* tilemap = project.tilemaps().find(id);
+            tilemap != nullptr && !tilemap->anitiles.empty()) {
+            return TileRef{data::CellKind::Anitile, {tilemap->id, tilemap->anitiles.front().id}, 0, 0};
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 bool EditorApp::eventTarget(std::string& path, JsonPointer& root) {
@@ -429,7 +493,7 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
     const std::string label = trf("history.pageProperty", std::to_string(m_event.id));
     const JsonDocument graphic = valueOr(page, "graphic", JsonDocument::object());
     const std::string sheet = stringOr(graphic, "sheet");
-    const int tile = intOr(graphic, "tile", -1);
+    const TileRef tile = graphicTile(graphic);
     const auto setGraphic = [&](JsonDocument value) {
         editDocument(m_map.path, label, [&](JsonDocument& map) {
             JsonDocument& target = *resolve(map, pagePointer);
@@ -440,13 +504,21 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
             }
         });
     };
-    int kind = !sheet.empty() ? 1 : tile >= 0 ? 2 : 0;
+    int kind = !sheet.empty() ? 1 : graphic.contains("tile") ? 2 : 0;
     const int before = kind;
     ImGui::RadioButton(tr("graphic.none"), &kind, 0);
     ImGui::SameLine();
     ImGui::RadioButton(tr("graphic.sheet"), &kind, 1);
     ImGui::SameLine();
+    // Тайл события — из тайлмапов карты (ячейка тайлсета или анитайл).
+    const TileRef firstTile = m_map.def ? firstEventTile(*m_project, m_map.def->tilemaps) : TileRef{};
+    ImGui::BeginDisabled(kind != 2 && firstTile.kind == data::CellKind::Empty);
     ImGui::RadioButton(tr("graphic.tile"), &kind, 2);
+    ImGui::EndDisabled();
+    if (kind != 2 && firstTile.kind == data::CellKind::Empty &&
+        ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tr("graphic.noTiles"));
+    }
     if (!m_sheetsScanned) {
         m_sheetsScanned = true;
         m_sheetNames.clear();
@@ -473,7 +545,7 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
             value["direction"] = "down";
             setGraphic(value);
         } else {
-            setGraphic(JsonDocument::object({{"tile", 0}}));
+            setGraphic(graphicTileJson(firstTile));
         }
         return;
     }
@@ -516,34 +588,10 @@ void EditorApp::drawPageGraphic(const JsonDocument& page, const JsonPointer& pag
         } else {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.45f, 1.0f), "%s", loaded.error.c_str());
         }
-    } else if (kind == 2 && m_map.tilesetTexture.valid()) {
-        const data::TilesetDef& tileset = m_map.tileset;
-        const auto w = static_cast<float>(m_map.tilesetTexture.width);
-        const auto h = static_cast<float>(m_map.tilesetTexture.height);
-        const auto texture = ImTextureRef(static_cast<ImTextureID>(ImGuiRenderer::textureId(m_map.tilesetTexture)));
-        const auto uv = [&](int index, ImVec2& a, ImVec2& b) {
-            const anim::FrameRect rect = anim::tileRect(tileset, std::clamp(index, 0, tileset.tileCount() - 1));
-            a = ImVec2(static_cast<float>(rect.x) / w, static_cast<float>(rect.y) / h);
-            b = ImVec2(static_cast<float>(rect.x + rect.width) / w, static_cast<float>(rect.y + rect.height) / h);
-        };
-        ImVec2 a;
-        ImVec2 b;
-        uv(tile, a, b);
-        if (ImGui::ImageButton("tile", texture, ImVec2(48.0f, 48.0f), a, b)) {
-            ImGui::OpenPopup("tilePicker");
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", trf("graphic.tileNumber", std::to_string(tile)).c_str());
-        if (ImGui::BeginPopup("tilePicker")) {
-            const int picked = pickImageCell(
-                "grid", m_map.tilesetTexture, tileset.columns, tileset.rows, 32.0f, tile,
-                [&](int index) { return anim::tileRect(tileset, index); },
-                [&](int index) { return cellValueLabel(tileset, index); });
-            if (picked >= 0) {
-                setGraphic(JsonDocument::object({{"tile", picked}}));
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
+    } else if (kind == 2) {
+        TileRef value = tile;
+        if (tileRefPicker("tile", value, false, true)) {
+            setGraphic(value.kind == data::CellKind::Empty ? JsonDocument::object() : graphicTileJson(value));
         }
     }
     ImGui::PopItemWidth();
