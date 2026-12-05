@@ -13,12 +13,92 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <system_error>
 
 namespace rccfrg::editor {
 
 namespace {
+
+// Строка со значками (строки system и engineer): значок — в две строки шрифта (32 точки при обычном масштабе),
+// высота строки — значок и поля сверху и снизу.
+struct IconBar {
+    float side = 0.0f; // сторона значка, точки
+    ImVec2 padding; // FramePadding строки: высота строки — шрифт и 2·padding.y
+    float spacingY = 0.0f; // ItemSpacing.y пункта: подсветка пункта — почти на всю высоту строки
+    std::string spaces; // подпись пункта — пробелы не уже значка; значок рисуется поверх
+    float gap = 0.0f; // зазор между пунктами: подсветки двух открытых окон рядом не сливаются
+};
+
+IconBar iconBar() {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float font = ImGui::GetFontSize();
+    IconBar bar;
+    bar.side = std::round(font * 2.0f);
+    const float inset = std::max(1.0f, std::round(style.FramePadding.y * 0.75f));
+    bar.padding = ImVec2(style.FramePadding.x, std::round((bar.side - font) * 0.5f) + inset);
+    bar.spacingY = std::max(0.0f, 2.0f * (bar.padding.y - 1.0f));
+    const float space = std::max(1.0f, ImGui::CalcTextSize(" ").x);
+    bar.spaces.assign(static_cast<std::size_t>(std::ceil(bar.side / space)), ' ');
+    bar.gap = std::max(2.0f, std::round(style.ItemSpacing.x * 0.25f));
+    return bar;
+}
+
+// Зазор перед пунктом строки со значками (кроме первого).
+void barGap(const IconBar& bar, bool& first) {
+    if (!first) {
+        const ImVec2 cursor = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(cursor.x + bar.gap, cursor.y));
+    }
+    first = false;
+}
+
+// Значок пункта, начатого с курсора start (до BeginMenu или MenuItem): подпись из пробелов начинается через
+// половину ItemSpacing.x, значок — посередине подписи и строки.
+void drawBarIcon(const MenuIcons& icons, const IconBar& bar, ImDrawList& list, MenuIcon icon, ImVec2 start,
+                 float alpha) {
+    const float labelWidth = ImGui::CalcTextSize(bar.spaces.c_str()).x;
+    const float centerX = start.x + std::floor(ImGui::GetStyle().ItemSpacing.x * 0.5f) + labelWidth * 0.5f;
+    const float centerY = start.y + bar.padding.y + ImGui::GetFontSize() * 0.5f;
+    const ImVec2 min(std::floor(centerX - bar.side * 0.5f), std::floor(centerY - bar.side * 0.5f));
+    icons.draw(list, icon, min, ImVec2(min.x + bar.side, min.y + bar.side),
+               bar.side * ImGui::GetIO().DisplayFramebufferScale.x, alpha);
+}
+
+// Меню строки system значком: BeginMenu с подписью из пробелов (поведение меню ImGui — наведение с открытого
+// меню, Alt, подменю — прежнее), поверх — значок, при наведении — название меню.
+bool iconMenu(const MenuIcons& icons, const IconBar& bar, MenuIcon icon, const char* name, const char* id) {
+    ImDrawList& list = *ImGui::GetWindowDrawList(); // строки: открытое меню делает текущим своё окно
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const std::string label = bar.spaces + "###" + id;
+    // FramePadding строки — для места всплывающего меню (под строкой), ItemSpacing.y — для высоты подсветки.
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, bar.padding);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, bar.spacingY));
+    const bool open = ImGui::BeginMenu(label.c_str());
+    ImGui::PopStyleVar(2);
+    if (!open && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", name);
+    }
+    drawBarIcon(icons, bar, list, icon, start, 1.0f);
+    return open;
+}
+
+// Пункт строки engineer значком: MenuItem с подписью из пробелов, поверх — значок; недоступный — бледнее.
+bool iconMenuItem(const MenuIcons& icons, const IconBar& bar, MenuIcon icon, const char* name, const char* id,
+                  bool selected, bool enabled) {
+    ImDrawList& list = *ImGui::GetWindowDrawList();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const std::string label = bar.spaces + "###" + id;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, bar.spacingY));
+    const bool pressed = ImGui::MenuItem(label.c_str(), nullptr, selected, enabled);
+    ImGui::PopStyleVar();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", name);
+    }
+    drawBarIcon(icons, bar, list, icon, start, enabled ? 1.0f : ImGui::GetStyle().DisabledAlpha);
+    return pressed;
+}
 
 // Путь к файлу проекта: файл *.rccfrg или папка с game.rccfrg.
 std::string projectFilePath(std::string path) {
@@ -258,6 +338,7 @@ EditorApp::~EditorApp() {
     m_miniMap = {};
     m_map = {};
     destroyRetiredTextures();
+    m_menuIcons.destroy(m_renderer);
     if (m_build.icon.valid()) {
         m_renderer.destroyTexture(m_build.icon);
     }
@@ -524,11 +605,42 @@ void EditorApp::frame() {
 // ---------------------------------------------------------------------------------------------
 // Меню, раскладка, приветствие
 
-void EditorApp::drawMenuBar() {
-    if (!ImGui::BeginMainMenuBar()) {
+void EditorApp::loadMenuIcons() {
+    if (m_menuIconsTried) {
         return;
     }
-    if (ImGui::BeginMenu(tr("menu.project"))) {
+    m_menuIconsTried = true;
+    const std::string path = m_resourceDir + "icons/menu.png";
+    std::string error;
+    if (!m_menuIcons.load(m_renderer, path, error)) {
+        RCCFRG_LOG_WARN("editor", "Значки строк меню %s: %s — строки меню текстом", path.c_str(), error.c_str());
+    }
+}
+
+void EditorApp::drawMenuBar() {
+    // Строка system: меню значками с подсказками (нет атласа значков — подписями).
+    loadMenuIcons();
+    const bool icons = m_menuIcons.loaded();
+    const IconBar bar = iconBar();
+    if (icons) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, bar.padding); // высота строки — по значку
+    }
+    const bool menuBar = ImGui::BeginMainMenuBar();
+    if (icons) {
+        ImGui::PopStyleVar();
+    }
+    if (!menuBar) {
+        return;
+    }
+    bool first = true;
+    const auto beginMenu = [&](MenuIcon icon, const char* key) {
+        if (!icons) {
+            return ImGui::BeginMenu(tr(key));
+        }
+        barGap(bar, first);
+        return iconMenu(m_menuIcons, bar, icon, tr(key), key);
+    };
+    if (beginMenu(MenuIcon::Project, "menu.project")) {
         if (ImGui::MenuItem(tr("menu.project.new"))) {
             requestNewProjectDialog();
         }
@@ -568,7 +680,7 @@ void EditorApp::drawMenuBar() {
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu(tr("menu.edit"))) {
+    if (beginMenu(MenuIcon::Edit, "menu.edit")) {
         const std::string undoText =
             m_history.canUndo() ? trf("menu.edit.undoWhat", m_history.undoLabel()) : std::string(tr("menu.edit.undo"));
         const std::string redoText =
@@ -617,7 +729,7 @@ void EditorApp::drawMenuBar() {
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu(tr("menu.map"))) {
+    if (beginMenu(MenuIcon::Map, "menu.map")) {
         if (ImGui::MenuItem(tr("menu.map.properties"), nullptr, false, m_project && !m_currentMap.empty())) {
             openMapProperties();
         }
@@ -626,7 +738,7 @@ void EditorApp::drawMenuBar() {
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu(tr("menu.view"))) {
+    if (beginMenu(MenuIcon::View, "menu.view")) {
         // Панели главного окна и окно «Консоль · Проверка · Профайлер»; остальные окна — в строке окон, в меню
         // карты и по событиям (решение 6 плана M10).
         ImGui::MenuItem(tr("panel.maps"), nullptr, &m_showMaps);
@@ -654,7 +766,7 @@ void EditorApp::drawMenuBar() {
         }
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu(tr("menu.game"))) {
+    if (beginMenu(MenuIcon::Game, "menu.game")) {
         if (ImGui::MenuItem(tr("menu.game.playtest"), "F5", false, m_project != nullptr)) {
             startPlaytest({}, std::nullopt);
         }
@@ -691,31 +803,48 @@ void EditorApp::drawMenuBar() {
 }
 
 void EditorApp::drawWindowBar() {
-    // Вторая строка, как строка меню (BeginMainMenuBar): щелчок открывает окно и выводит его вперёд,
-    // открытое окно подсвечено; закрывается окно своим крестиком.
+    // Строка engineer — вторая строка, как строка меню (BeginMainMenuBar): щелчок по значку открывает окно и
+    // выводит его вперёд, открытое окно подсвечено, при наведении — название окна; закрывается окно своим
+    // крестиком. Нет атласа значков — подписи.
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     const ImGuiWindowFlags flags =
         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
-    if (ImGui::BeginViewportSideBar("##WindowBar", viewport, ImGuiDir_Up, ImGui::GetFrameHeight(), flags) &&
-        ImGui::BeginMenuBar()) {
+    const bool icons = m_menuIcons.loaded();
+    const IconBar bar = iconBar();
+    if (icons) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, bar.padding); // высота строки — по значку
+    }
+    const bool sideBar =
+        ImGui::BeginViewportSideBar("##WindowBar", viewport, ImGuiDir_Up, ImGui::GetFrameHeight(), flags);
+    const bool menuBar = sideBar && ImGui::BeginMenuBar();
+    if (icons) {
+        ImGui::PopStyleVar();
+    }
+    if (menuBar) {
         const bool project = m_project != nullptr;
         bool first = true;
-        const auto item = [&](const char* key, bool& show, int& focus) {
+        const auto item = [&](MenuIcon icon, const char* key, bool& show, int& focus) {
             // Зазор между кнопками: подсветки двух открытых окон рядом не сливаются в одну полосу.
-            if (!first) {
-                ImGui::Dummy(ImVec2(ImGui::GetStyle().ItemSpacing.x * 0.5f, 0.0f));
+            if (icons) {
+                barGap(bar, first);
+            } else {
+                if (!first) {
+                    ImGui::Dummy(ImVec2(ImGui::GetStyle().ItemSpacing.x * 0.5f, 0.0f));
+                }
+                first = false;
             }
-            first = false;
-            if (ImGui::MenuItem(tr(key), nullptr, project && show, project)) {
+            const bool pressed = icons ? iconMenuItem(m_menuIcons, bar, icon, tr(key), key, project && show, project)
+                                       : ImGui::MenuItem(tr(key), nullptr, project && show, project);
+            if (pressed) {
                 show = true;
                 focus = 3;
             }
         };
-        item("panel.database", m_showDatabase, m_focusDatabase);
-        item("panel.tilemapper", m_showTilemapper, m_focusTilemapper);
-        item("panel.strings", m_showStrings, m_focusStrings);
-        item("panel.assets", m_showAssets, m_focusAssets);
-        item("panel.plugins", m_showPlugins, m_focusPlugins);
+        item(MenuIcon::Database, "panel.database", m_showDatabase, m_focusDatabase);
+        item(MenuIcon::Tilemapper, "panel.tilemapper", m_showTilemapper, m_focusTilemapper);
+        item(MenuIcon::Strings, "panel.strings", m_showStrings, m_focusStrings);
+        item(MenuIcon::Assets, "panel.assets", m_showAssets, m_focusAssets);
+        item(MenuIcon::Plugins, "panel.plugins", m_showPlugins, m_focusPlugins);
         ImGui::EndMenuBar();
     }
     ImGui::End();

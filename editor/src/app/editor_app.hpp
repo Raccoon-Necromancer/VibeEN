@@ -11,6 +11,7 @@
 #include "build_runner.hpp"
 #include "console.hpp"
 #include "imgui_backend.hpp"
+#include "menu_icons.hpp"
 #include "message_preview.hpp"
 #include "playtest.hpp"
 #include "settings.hpp"
@@ -267,6 +268,7 @@ private:
     void drawMenuBar();
     // Строка окон под меню (решение 6 плана M10): «База данных», «Строки», «Ресурсы», «Плагины».
     void drawWindowBar();
+    void loadMenuIcons();
     void drawDockspace();
     void buildDefaultLayout(unsigned int dockspace);
     void drawWelcome();
@@ -703,6 +705,10 @@ private:
     render::Renderer& m_renderer;
     EditorOptions m_options;
     std::unique_ptr<ImGuiRenderer> m_imguiRenderer;
+    // Значки строк system и engineer (editor/icons/menu.png): загружаются при первом кадре; нет атласа — строки
+    // меню текстом.
+    MenuIcons m_menuIcons;
+    bool m_menuIconsTried = false;
     Console m_console;
     Playtest m_playtest{m_console};
     BuildRunner m_buildRunner{m_console};

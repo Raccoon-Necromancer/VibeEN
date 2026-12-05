@@ -9,6 +9,9 @@
     appicons/PlayerIconLinux.png    — из него: значок окна плеера, значки Linux и значок APK
     appicons/BuilderIconWindows.ico — значок rccfrg-build.exe (сборщик игры, консольная программа)
     appicons/BuilderIconLinux.png   — из него: значок сборщика в окне «Собрать игру…» редактора и значки Linux
+    appicons/EditorMenuIcons.webp   — лист значков строк меню редактора: верхний ряд — 10 значков в рамках
+                                      (Проект, Правка, Карта, Вид, Игра — строка system; База данных, Тайлмаппер,
+                                      Строки, Ресурсы, Плагины — строка engineer)
 
 Скрипт пишет (всё лежит в репозитории, сборке Pillow не нужен):
 
@@ -19,6 +22,9 @@
         PNG 128×128 — значок сборщика в окне «Собрать игру…» редактора (на всех ОС);
     packaging/linux/icons/hicolor/<N>x<N>/apps/rccfrg-editor.png, rccfrg-player.png, rccfrg-build.png
         значки для меню приложений Linux (N = 16, 24, 32, 48, 64, 128, 256, 512);
+    editor/icons/menu.png
+        атлас значков строк меню редактора: строка на каждый размер MENU_ICON_SIZES (сверху вниз), в строке —
+        10 значков в порядке листа, у каждого прозрачная рамка в 1 пиксель; углы за скруглением рамки прозрачны;
     android/app/src/main/res/mipmap-*/ic_launcher*.png, mipmap-anydpi-v26/ic_launcher*.xml,
     values/ic_launcher_background.xml
         значок APK: обычный (48…192 px), круглый и адаптивный — картинка в безопасной зоне
@@ -41,6 +47,13 @@ SOURCES = ROOT / "appicons"
 LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512]
 WINDOW_ICON_SIZE = 256
 BUILDER_ICON_SIZE = 128  # значок в окне «Собрать игру…»: около 3,5 строки шрифта, с запасом на экраны 2×
+
+# Значки строк меню редактора (editor/src/app/menu_icons.cpp — те же размеры, число и порядок): редактор берёт
+# наименьший размер не меньше нужного в пикселях — сторона значка в две строки шрифта при любом масштабе.
+MENU_ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 80, 96, 128]
+MENU_ICON_COUNT = 10
+MENU_ICON_BORDER = 1      # прозрачная рамка вокруг значка в атласе: линейная выборка не берёт соседа
+MENU_ICON_RADIUS = 0.11   # радиус скругления рамки значка — доля стороны
 BYTES_PER_LINE = 16
 
 # Плотности Android: обычный значок 48 dp, слой адаптивного — 108 dp.
@@ -183,7 +196,79 @@ def android_icons(image: Image.Image) -> None:
     print(f"Android: фон {color}, рисунок — {fraction * 100:.0f} % слоя")
 
 
+def is_gold(pixel) -> bool:
+    r, g, b = pixel[:3]
+    return r > 150 and g > 90 and b < 110 and r - b > 70
+
+
+def runs(flags: list[bool], gap: int) -> list[tuple[int, int]]:
+    """Отрезки индексов, где flags истинно; разрывы короче gap не делят отрезок."""
+    result = []
+    start = last = None
+    for i, flag in enumerate(flags):
+        if not flag:
+            continue
+        if start is None or i - last > gap:
+            if start is not None:
+                result.append((start, last))
+            start = i
+        last = i
+    if start is not None:
+        result.append((start, last))
+    return result
+
+
+def menu_icon_frames(sheet: Image.Image) -> list[tuple[int, int, int, int]]:
+    """Квадраты значков верхнего ряда листа — по золотым рамкам (самые крупные значки листа)."""
+    top = sheet.crop((0, 0, sheet.width, sheet.height * 3 // 10))
+    pixels = top.load()
+    w, h = top.size
+    gold = [[is_gold(pixels[x, y]) for x in range(w)] for y in range(h)]
+    columns = [sum(gold[y][x] for y in range(h)) > 2 for x in range(w)]
+    frames = []
+    for x0, x1 in runs(columns, 4):
+        rows = [sum(gold[y][x0:x1 + 1]) > 2 for y in range(h)]
+        spans = runs(rows, 4)
+        y0, y1 = spans[0][0], spans[-1][1]
+        side = max(x1 - x0, y1 - y0) + 1
+        cx, cy = (x0 + x1 + 1) / 2.0, (y0 + y1 + 1) / 2.0
+        frames.append((round(cx - side / 2.0), round(cy - side / 2.0), side, side))
+    if len(frames) != MENU_ICON_COUNT:
+        raise SystemExit(f"EditorMenuIcons.webp: в верхнем ряду найдено значков {len(frames)}, нужно {MENU_ICON_COUNT}")
+    return frames
+
+
+def rounded_mask(side: int, radius: float) -> Image.Image:
+    """Маска скруглённого квадрата со сглаженным краем (рисуется вчетверо крупнее)."""
+    big = side * 4
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=radius * big, fill=255)
+    return mask.resize((side, side), Image.LANCZOS)
+
+
+def menu_icons() -> None:
+    sheet = Image.open(SOURCES / "EditorMenuIcons.webp").convert("RGB")
+    icons = []
+    for x, y, w, h in menu_icon_frames(sheet):
+        icon = sheet.crop((x, y, x + w, y + h)).convert("RGBA")
+        icon.putalpha(rounded_mask(w, MENU_ICON_RADIUS))
+        icons.append(icon.convert("RGBa"))  # уменьшать — с умноженной альфой: прозрачные углы не темнят край
+    cell = max(MENU_ICON_SIZES) + 2 * MENU_ICON_BORDER
+    height = sum(size + 2 * MENU_ICON_BORDER for size in MENU_ICON_SIZES)
+    atlas = Image.new("RGBA", (cell * MENU_ICON_COUNT, height), (0, 0, 0, 0))
+    top = 0
+    for size in MENU_ICON_SIZES:
+        for i, icon in enumerate(icons):
+            small = icon.resize((size, size), Image.LANCZOS).convert("RGBA")
+            atlas.alpha_composite(small, (i * cell + MENU_ICON_BORDER, top + MENU_ICON_BORDER))
+        top += size + 2 * MENU_ICON_BORDER
+    write_png(atlas, ROOT / "editor" / "icons" / "menu.png")
+    print(f"меню редактора: {len(icons)} значков {icons[0].width}×{icons[0].height} → menu.png "
+          f"{atlas.width}×{atlas.height}, размеры {MENU_ICON_SIZES}")
+
+
 def main() -> int:
+    menu_icons()
     apps = [
         ("editor", "EditorIconLinux.png", ROOT / "editor" / "res" / "editor_icon.png.inc", WINDOW_ICON_SIZE),
         ("player", "PlayerIconLinux.png", ROOT / "player" / "res" / "player_icon.png.inc", WINDOW_ICON_SIZE),

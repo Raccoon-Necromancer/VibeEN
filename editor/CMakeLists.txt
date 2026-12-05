@@ -139,6 +139,7 @@ add_executable(rccfrg_editor
     src/app/main.cpp
     src/app/map_events.cpp
     src/app/map_view.cpp
+    src/app/menu_icons.cpp
     src/app/message_preview.cpp
     src/app/migration.cpp
     src/app/panels.cpp
@@ -175,8 +176,8 @@ rccfrg_precompile_headers(rccfrg_editor ${RCCFRG_PCH_ENTT} <imgui.h>)
 # Окно «Собрать игру…» запускает rccfrg-build из той же папки.
 add_dependencies(rccfrg_editor rccfrg_build_cli)
 
-# Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), шрифт
-# (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо; template-en/ — файлы
+# Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), значки строк меню
+# (icons/), шрифт (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо; template-en/ — файлы
 # английского проекта поверх него), шаблон нового плагина (plugin-template/ и описание API
 # engine/script/rccfrg.d.ts; plugin-template-en/ — английский, с rccfrg.en.d.ts), лицензии библиотек
 # движка (licenses/) и значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры
@@ -184,6 +185,7 @@ add_dependencies(rccfrg_editor rccfrg_build_cli)
 add_custom_command(TARGET rccfrg_editor POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E rm -rf $<TARGET_FILE_DIR:rccfrg_editor>/editor
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/lang $<TARGET_FILE_DIR:rccfrg_editor>/editor/lang
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:rccfrg_editor>/editor/icons
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/template $<TARGET_FILE_DIR:rccfrg_editor>/editor/template
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/template-en
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template-en
