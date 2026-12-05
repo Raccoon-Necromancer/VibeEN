@@ -4,6 +4,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
 #include <algorithm>
@@ -911,7 +912,7 @@ std::string readLicenses(const EditorProject& project) {
 
 bool writeLicenses(const EditorProject& project, std::string_view markdown, std::string& error) {
     const std::string path = project.paths().resolve(kLicensesPath);
-    if (!core::createDirectories(parentOf(path)) ||
+    if (!core::createDirectories(core::parentPath(path)) ||
         !core::writeFileAtomic(path, {reinterpret_cast<const std::uint8_t*>(markdown.data()), markdown.size()})) {
         error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", path);
         return false;

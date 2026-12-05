@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <system_error>
 
 using namespace rccfrg;
 using namespace rccfrg::editor;
@@ -120,6 +121,9 @@ TEST_CASE("Ресурсы: переименование звука перепи�
     RenameResult result = renameAsset(*project, history, "assets/audio/sounds/cursor.ogg",
                                       "assets/audio/sounds/menu-cursor.ogg", "Переименовать");
     REQUIRE_MESSAGE(result.ok, result.error);
+    // game.rccfrg в корне проекта записан в папку проекта, а не в папку «project:» текущей (core::parentPath).
+    std::error_code ec;
+    CHECK_FALSE(std::filesystem::exists("project:", ec));
     CHECK(result.rewritten >= 1);
     CHECK(stringAt(*project, "game.rccfrg", "/sounds/cursor") == "assets/audio/sounds/menu-cursor.ogg");
     const std::string licenses = readText(dir / "assets/LICENSES.md");

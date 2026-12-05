@@ -29,11 +29,6 @@ std::span<const std::uint8_t> bytesOf(const std::string& text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
 
-std::string parentDir(const std::string& path) {
-    const std::size_t slash = path.find_last_of("/\\");
-    return slash == std::string::npos ? std::string() : path.substr(0, slash);
-}
-
 // Время изменения и размер файла на диске (файл не читается); файла нет — nullopt и 0.
 struct DiskStamp {
     std::optional<std::int64_t> modified;
@@ -643,7 +638,7 @@ bool EditorProject::saveFiles(const std::vector<std::string>& paths, std::string
             // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
             const std::shared_ptr<const std::string> text = file.document ? textOf(file) : nullptr;
             const std::string& bytes = text != nullptr ? *text : *file.bytes;
-            const std::string dir = parentDir(fullPath);
+            const std::string dir = core::parentPath(fullPath);
             if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(bytes))) {
                 error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", fullPath);
                 return false;
@@ -675,7 +670,7 @@ bool EditorProject::save(std::string& error) {
             // Файл, который не разбирается как JSON (вернула отмена), — его байты как есть.
             const std::shared_ptr<const std::string> text = file.document ? textOf(file) : nullptr;
             const std::string& bytes = text != nullptr ? *text : *file.bytes;
-            const std::string dir = parentDir(fullPath);
+            const std::string dir = core::parentPath(fullPath);
             if ((!dir.empty() && !core::createDirectories(dir)) || !core::writeFileAtomic(fullPath, bytesOf(bytes))) {
                 error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", fullPath);
                 return false;
@@ -763,7 +758,7 @@ bool EditorProject::moveFile(std::string_view from, std::string_view to, std::st
         return false;
     }
     if (onDisk) {
-        const std::string dir = parentDir(toPath);
+        const std::string dir = core::parentPath(toPath);
         if (!dir.empty() && !core::createDirectories(dir)) {
             error = core::msg("editor.mkdirFailed", "{0}: не удалось создать папку", dir);
             return false;

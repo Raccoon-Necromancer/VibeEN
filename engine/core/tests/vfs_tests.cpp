@@ -92,6 +92,15 @@ TEST_CASE("Виртуальный путь: схема, нормализация
     CHECK(joinPath("project://", "data/a.json") == "project://data/a.json");
     CHECK(joinPath("user://logs", "a.log") == "user://logs/a.log");
     CHECK(joinPath("/tmp/x/", "/a") == "/tmp/x/a");
+
+    // Папка пути: у файла в корне схемы — корень схемы, а не "project:/" (папка «project:» в текущей).
+    CHECK(parentPath("project://data/maps/a.json") == "project://data/maps");
+    CHECK(parentPath("project://game.rccfrg") == "project://");
+    CHECK(parentPath("project://") == "project://");
+    CHECK(parentPath("user://saves/") == "user://saves");
+    CHECK(parentPath("assets/a.png") == "assets");
+    CHECK(parentPath("a.png").empty());
+    CHECK(parentPath("C:\\games\\demo\\game.rccfrg") == "C:\\games\\demo");
 }
 
 TEST_CASE("Схема в папке: чтение, запись, список, путь на диске") {
@@ -99,7 +108,8 @@ TEST_CASE("Схема в папке: чтение, запись, список, �
     const TempFolder folder("rccfrg_vfs_dir");
     const std::filesystem::path& dir = folder.path();
     writeText(dir / "data" / "maps" / "index.json", "[1]");
-    writeText(dir / "Игра" / "файл.txt", "буквы");
+    // Имена не ASCII — через fsPath: std::filesystem::path("…") на Windows читает байты в кодовой странице ANSI.
+    writeText(dir / fsPath("Игра/файл.txt"), "буквы");
 
     CHECK_FALSE(fileExists("project://data/maps/index.json")); // не смонтирована
     std::string error;

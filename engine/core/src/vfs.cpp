@@ -214,6 +214,15 @@ std::string joinPath(std::string_view base, std::string_view name) {
     return result;
 }
 
+std::string parentPath(std::string_view path) {
+    const std::size_t root = isVirtualPath(path) ? path.find("://") + 3 : 0;
+    const std::size_t slash = path.find_last_of("/\\");
+    if (slash == std::string_view::npos || slash < root) {
+        return std::string(path.substr(0, root));
+    }
+    return std::string(path.substr(0, slash));
+}
+
 namespace detail {
 
 ResolvedPath resolvePath(std::string_view path) {

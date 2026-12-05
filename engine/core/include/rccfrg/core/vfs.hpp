@@ -84,6 +84,11 @@ struct VirtualPath {
 // "a/b" + "c.json" → "a/b/c.json" ("/" между ними — один); подходит и для "project://" + "data/…".
 [[nodiscard]] std::string joinPath(std::string_view base, std::string_view name);
 
+// Папка пути: "a/b/c.json" → "a/b", "project://data/x.json" → "project://data", "c.json" → "". У файла в корне
+// схемы — корень схемы: "project://game.rccfrg" → "project://". Отрезать по последней «/» нельзя: "project:/" —
+// не виртуальный путь, а папка «project:» в текущей (на Windows — ошибка имени).
+[[nodiscard]] std::string parentPath(std::string_view path);
+
 namespace detail {
 
 // Куда ведёт путь (для file.cpp и async.cpp).
