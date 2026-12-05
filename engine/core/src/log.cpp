@@ -3,7 +3,6 @@
 #include <rccfrg/core/version.hpp>
 
 #include <SDL3/SDL_cpuinfo.h>
-#include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_locale.h>
 #include <SDL3/SDL_log.h>
 #include <SDL3/SDL_platform.h>
@@ -25,6 +24,13 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#include <io.h>
+#include <share.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace rccfrg::core {
 
@@ -194,6 +200,28 @@ std::string systemSummary(std::string_view program) {
 
 // Файл лога: буфер строк под m_mutex, запись — под m_fileMutex (всегда раньше m_mutex: так куски буфера
 // ложатся в файл по порядку, кто бы их ни писал — поток записи или поток, сбросивший ошибку).
+// Файл лога открыт на запись, но читать его можно и другим: блокноту, tail -f, тесту. SDL_IOFromFile так не
+// умеет — на Windows он открывает файл на запись без общего доступа.
+std::FILE* openSharedFile(const std::string& path) {
+#if defined(_WIN32)
+    return _wfsopen(fsPath(path).c_str(), L"wb", _SH_DENYWR);
+#else
+    return std::fopen(path.c_str(), "wb");
+#endif
+}
+
+// Буфер stdio — в ОС, а из ОС — на диск: строка ошибки переживёт и падение программы, и сбой питания.
+void syncFile(std::FILE* file) {
+    std::fflush(file);
+#if defined(_WIN32)
+    _commit(_fileno(file));
+#elif defined(__APPLE__)
+    fsync(fileno(file));
+#else
+    fdatasync(fileno(file));
+#endif
+}
+
 class FileLog {
 public:
     FileLog() = default;
@@ -258,8 +286,11 @@ public:
         }
         flush(true);
         const std::lock_guard fileLock(m_fileMutex);
-        SDL_CloseIO(m_stream);
-        m_stream = nullptr;
+        if (m_stream != nullptr) {
+            syncFile(m_stream);
+            std::fclose(m_stream);
+            m_stream = nullptr;
+        }
         m_path.clear();
     }
 
@@ -304,8 +335,13 @@ public:
             return;
         }
         write(chunk);
+        if (m_stream == nullptr) {
+            return; // следующая часть не открылась
+        }
         if (toDisk) {
-            SDL_FlushIO(m_stream);
+            syncFile(m_stream);
+        } else {
+            std::fflush(m_stream);
         }
     }
 
@@ -325,7 +361,9 @@ public:
         }
         if (m_stream != nullptr) {
             write(chunk);
-            SDL_FlushIO(m_stream);
+        }
+        if (m_stream != nullptr) {
+            syncFile(m_stream);
         }
     }
 
@@ -357,7 +395,7 @@ private:
     // Под m_fileMutex.
     bool openPart(int part) {
         std::string path = part == 1 ? m_base + ".log" : m_base + "_" + std::to_string(part) + ".log";
-        SDL_IOStream* stream = SDL_IOFromFile(path.c_str(), "wb");
+        std::FILE* stream = openSharedFile(path);
         if (stream == nullptr) {
             return false;
         }
@@ -372,7 +410,7 @@ private:
     // kTailReserve — строке «продолжение — в …» в конце части.
     void write(std::string_view chunk) {
         const std::uint64_t limit = m_maxBytes - kTailReserve;
-        while (!chunk.empty()) {
+        while (!chunk.empty() && m_stream != nullptr) {
             std::size_t take = chunk.size();
             if (m_written + take > limit) {
                 // Целые строки, которые ещё помещаются; ни одна — переход к следующей части (строка длиннее
@@ -390,7 +428,7 @@ private:
                     take = chunk.size();
                 }
             }
-            if (SDL_WriteIO(m_stream, chunk.data(), take) != take) {
+            if (std::fwrite(chunk.data(), 1, take, m_stream) != take) {
                 return; // диск полон или файл пропал — строки теряются, программа работает дальше
             }
             m_written += take;
@@ -403,15 +441,15 @@ private:
         const std::string next = m_base + "_" + std::to_string(m_part + 1) + ".log";
         const std::string tail =
             formatLine(LogLevel::Info, "core", "продолжение — в " + utf8Path(fsPath(next).filename()));
-        SDL_WriteIO(m_stream, tail.data(), tail.size());
-        SDL_CloseIO(m_stream);
+        std::fwrite(tail.data(), 1, tail.size(), m_stream);
+        std::fclose(m_stream);
         m_stream = nullptr;
         if (!openPart(m_part + 1)) {
             return;
         }
         const std::string head =
             formatLine(LogLevel::Info, "core", "начало — в " + utf8Path(fsPath(previous).filename()));
-        SDL_WriteIO(m_stream, head.data(), head.size());
+        std::fwrite(head.data(), 1, head.size(), m_stream);
         m_written = head.size();
     }
 
@@ -424,7 +462,7 @@ private:
     std::atomic<bool> m_open{false};
 
     std::mutex m_fileMutex;
-    SDL_IOStream* m_stream = nullptr;
+    std::FILE* m_stream = nullptr;
     std::string m_base; // путь без «.log»
     std::string m_path;
     std::uint64_t m_maxBytes = 0;
