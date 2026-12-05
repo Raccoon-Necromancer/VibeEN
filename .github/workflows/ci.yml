@@ -1214,16 +1214,21 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Плеер с папкой проекта раз в секунду опрашивает время изменения загруженных файлов. Через 4 с в копии
-          # демо картинка героя заменяется картинкой слайма, а мастер-файл луга «трогается»: плеер перечитывает
-          # их без перезапуска — текстура героя встаёт под тот же номер, атлас луга собирается заново.
+          # Плеер с папкой проекта раз в секунду опрашивает время изменения загруженных файлов. Когда текстура героя
+          # загружена (она — в списке ресурсов сводки ##profile), в копии демо картинка героя заменяется картинкой
+          # слайма, а мастер-файл луга «трогается»: плеер перечитывает их без перезапуска — текстура героя встаёт
+          # под тот же номер, атлас луга собирается заново.
           rm -rf demo-hot saves-hot && cp -r samples/demo demo-hot
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --no-audio --size 1920x1080 --project demo-hot \
-            --new-game --save-dir saves-hot --profile --seconds 9 --screenshot hot-${{ matrix.preset }}.png \
+            --new-game --save-dir saves-hot --profile --seconds 14 --screenshot hot-${{ matrix.preset }}.png \
             > hot.log 2>&1 &
           player=$!
-          sleep 4
+          for i in $(seq 1 60); do
+            grep -q '"path":"project://assets/characters/hero.png","status":"ready"' hot.log && break
+            sleep 0.5
+          done
+          sleep 1
           cp demo-hot/assets/characters/slime.png demo-hot/assets/characters/hero.png
           touch demo-hot/assets/tilesets/field.png
           wait $player
