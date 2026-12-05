@@ -150,7 +150,7 @@ TEST_CASE("Реестр: loadNow грузит сразу; find не грузит
     CHECK(*now == "есть");
     CHECK(resources.find<std::string>(good) == now);
 
-    Handle<std::string> missing = resources.loadNow<std::string>(utf8Path(folder / "нет.txt"));
+    Handle<std::string> missing = resources.loadNow<std::string>(utf8Path(folder / fsPath("нет.txt")));
     CHECK(missing.failed());
     CHECK(missing.error().find("нет.txt") != std::string::npos);
     CHECK(missing.get() == nullptr);
@@ -382,8 +382,8 @@ TEST_CASE("Реестр: составной ресурс держит исход
     CHECK(resources.stats().type("text")->unused == 2);
 
     // Сборка с ошибкой — ошибка ресурса.
-    Handle<Joined> broken =
-        resources.compose<Joined>("joined:bad", [&] { return join(resources, a, utf8Path(folder / "нет.txt")); });
+    Handle<Joined> broken = resources.compose<Joined>(
+        "joined:bad", [&] { return join(resources, a, utf8Path(folder / fsPath("нет.txt"))); });
     REQUIRE(pumpUntil([&] { return !broken.loading(); }));
     CHECK(broken.failed());
     CHECK(broken.error().find("нет.txt") != std::string::npos);
