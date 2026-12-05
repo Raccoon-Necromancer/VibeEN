@@ -3,6 +3,7 @@
 #include <rccfrg/data/load_result.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,8 +36,14 @@ public:
 private:
     friend LoadResult<StringTable> parseStrings(std::span<const std::uint8_t>, std::string_view);
 
+    // Поиск по string_view без копии ключа (M12d: тексты окон — каждый кадр).
+    struct KeyHash {
+        using is_transparent = void;
+        std::size_t operator()(std::string_view key) const noexcept { return std::hash<std::string_view>{}(key); }
+    };
+
     std::string m_language;
-    std::unordered_map<std::string, std::string> m_strings;
+    std::unordered_map<std::string, std::string, KeyHash, std::equal_to<>> m_strings;
 };
 
 inline constexpr std::string_view kStringKeyPrefix = "str:";

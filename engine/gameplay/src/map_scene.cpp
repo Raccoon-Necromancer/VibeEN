@@ -720,8 +720,8 @@ void MapScene::drawDebugPanel(render::Renderer& renderer) {
             other ? core::kProfileOtherColor : core::profilePhaseColor(static_cast<core::ProfilePhase>(i));
         const render::Color color = render::Color::rgba8(
             static_cast<int>(rgb >> 16), static_cast<int>((rgb >> 8) & 0xff), static_cast<int>(rgb & 0xff));
-        const std::string label(other ? std::string_view("прочее")
-                                      : core::profilePhaseLabel(static_cast<core::ProfilePhase>(i)));
+        const std::string_view label =
+            other ? std::string_view("прочее") : core::profilePhaseLabel(static_cast<core::ProfilePhase>(i));
         renderer.drawRect({legendX, legendY + std::round((legendHeight - square) / 2.0f), square, square}, color);
         legendX += square + px(4.0);
         legend.color = {0.85f, 0.88f, 0.92f, 1.0f};

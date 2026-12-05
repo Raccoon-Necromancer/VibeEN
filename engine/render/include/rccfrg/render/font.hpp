@@ -2,9 +2,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <memory_resource>
 #include <string>
 #include <string_view>
 #include <vector>
+
+struct hb_buffer_t;
 
 namespace rccfrg::render {
 
@@ -17,7 +20,7 @@ struct ShapedGlyph {
 };
 
 struct ShapedLine {
-    std::vector<ShapedGlyph> glyphs;
+    std::pmr::vector<ShapedGlyph> glyphs;
     float width = 0.0f; // сумма продвижений, в пикселях
 };
 
@@ -50,8 +53,12 @@ public:
     Font(const Font&) = delete;
     Font& operator=(const Font&) = delete;
 
-    // Собрать одну строку текста (UTF-8, без переводов строки) для размера pixelSize.
-    [[nodiscard]] ShapedLine shape(std::string_view utf8, int pixelSize);
+    // Собрать одну строку текста (UTF-8, без переводов строки) для размера pixelSize. memory — откуда память под
+    // глифы: текст кадра берёт её из кадровой арены (core/frame_arena.hpp, M12d).
+    [[nodiscard]] ShapedLine shape(std::string_view utf8, int pixelSize,
+                                   std::pmr::memory_resource* memory = std::pmr::get_default_resource());
+    // Только ширина строки (сумма продвижений) — без списка глифов и без выделения памяти.
+    [[nodiscard]] float width(std::string_view utf8, int pixelSize);
     [[nodiscard]] FontMetrics metrics(int pixelSize);
     // false — глиф не удалось растеризовать. Пустой растр (пробел) — не ошибка.
     [[nodiscard]] bool rasterize(std::uint32_t glyph, int pixelSize, GlyphBitmap& out);
@@ -60,6 +67,8 @@ public:
 
 private:
     struct Impl;
+    // Собрать строку в буфер HarfBuzz шрифта; nullptr — пусто или размер не подошёл.
+    hb_buffer_t* shapeBuffer(std::string_view utf8, int pixelSize);
     explicit Font(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m_impl;
 };

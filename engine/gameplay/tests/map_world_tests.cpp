@@ -13,6 +13,12 @@ using gameplay::StepIntent;
 
 namespace {
 
+// Порядок отрисовки обычным массивом (сам список — в кадровой арене).
+std::vector<scene::Entity> drawOrder(const MapWorld& world, double alpha, const render::RectF* area = nullptr) {
+    const core::FrameVector<scene::Entity> order = world.charactersInDrawOrder(alpha, area);
+    return {order.begin(), order.end()};
+}
+
 // Карта 6×4, тайл 48. 0 — трава, 1 — стена (ячейки (0, 0) и (1, 0) тайлсета 1 тайлмапа "t").
 //   . . . . . .
 //   . . # . . .
@@ -220,24 +226,24 @@ TEST_CASE("Порядок отрисовки: по приоритету, зат�
         f.world.spawnCharacter({0, 3, Direction::Down, &f.sheet, data::EventPriority::Below, false, 7});
     const scene::Entity bird =
         f.world.spawnCharacter({0, 0, Direction::Down, &f.sheet, data::EventPriority::Above, false, 8});
-    const std::vector<scene::Entity> order = f.world.charactersInDrawOrder(0.0);
+    const std::vector<scene::Entity> order = drawOrder(f.world, 0.0);
     CHECK(order == std::vector<scene::Entity>{rug, back, f.hero, front, bird});
 
     // Графика-тайл (табличка) рисуется, как персонаж; без листа и тайла — невидим.
     f.world.reconfigureCharacter(rug, nullptr, data::EventPriority::Below, false, 3);
     CHECK(f.world.registry().get<CharacterGraphic>(rug).tile == 3);
-    CHECK(f.world.charactersInDrawOrder(0.0) == std::vector<scene::Entity>{rug, back, f.hero, front, bird});
+    CHECK(drawOrder(f.world, 0.0) == std::vector<scene::Entity>{rug, back, f.hero, front, bird});
     f.world.reconfigureCharacter(rug, nullptr, data::EventPriority::Below, false);
-    CHECK(f.world.charactersInDrawOrder(0.0) == std::vector<scene::Entity>{back, f.hero, front, bird});
+    CHECK(drawOrder(f.world, 0.0) == std::vector<scene::Entity>{back, f.hero, front, bird});
     // Лист важнее тайла.
     f.world.reconfigureCharacter(rug, &f.sheet, data::EventPriority::Below, false, 3);
     CHECK(f.world.registry().get<CharacterGraphic>(rug).tile == -1);
 
     // С областью (M7b) — только персонажи, чья клетка её задевает; порядок тот же. Клетки — по 48 пикселей.
     const render::RectF left{0.0f, 0.0f, 100.0f, 200.0f}; // клетки x 0…2
-    CHECK(f.world.charactersInDrawOrder(0.0, &left) == std::vector<scene::Entity>{rug, f.hero, bird});
+    CHECK(drawOrder(f.world, 0.0, &left) == std::vector<scene::Entity>{rug, f.hero, bird});
     const render::RectF edge{4.0f * 48.0f, 3.0f * 48.0f, 1.0f, 1.0f}; // угол клетки (4,3)
-    CHECK(f.world.charactersInDrawOrder(0.0, &edge) == std::vector<scene::Entity>{front});
+    CHECK(drawOrder(f.world, 0.0, &edge) == std::vector<scene::Entity>{front});
     const render::RectF touching{0.0f, 0.0f, 4.0f * 48.0f, 48.0f}; // правый край касается клетки (4,0)
-    CHECK(f.world.charactersInDrawOrder(0.0, &touching) == std::vector<scene::Entity>{bird});
+    CHECK(drawOrder(f.world, 0.0, &touching) == std::vector<scene::Entity>{bird});
 }

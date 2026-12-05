@@ -1,8 +1,11 @@
 #include <rccfrg/ai/pathfinding.hpp>
 
+#include <rccfrg/core/frame_arena.hpp>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <memory_resource>
 #include <queue>
 #include <unordered_map>
 
@@ -49,8 +52,12 @@ Path findPath(const physics::CollisionWorld& world, physics::BodyId body, Cell f
     const int width = world.grid().width();
     const auto key = [width](Cell cell) { return cell.y * width + cell.x; };
 
-    std::priority_queue<Node, std::vector<Node>, NodeOrder> open;
-    std::unordered_map<int, Visit> visits;
+    // Открытый список и посещённые клетки — в кадровой арене потока (M12d), после поиска она откатывается.
+    const core::FrameArenaScope scratch;
+    std::pmr::memory_resource* memory = &core::frameArena();
+    std::priority_queue<Node, std::pmr::vector<Node>, NodeOrder> open{NodeOrder{}, std::pmr::vector<Node>(memory)};
+    std::pmr::unordered_map<int, Visit> visits(memory);
+    visits.reserve(static_cast<std::size_t>(std::clamp(options.maxNodes, 16, 4096)));
     std::uint32_t order = 0;
     visits[key(from)] = {0, from, Direction::Down, true};
     open.push({from, 0, distance(from, goal), order++});

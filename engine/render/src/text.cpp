@@ -1,5 +1,6 @@
 #include <rccfrg/render/text.hpp>
 
+#include <rccfrg/core/frame_arena.hpp>
 #include <rccfrg/core/log.hpp>
 
 #include <algorithm>
@@ -104,7 +105,7 @@ std::size_t utf8Length(unsigned char lead) noexcept {
 void wrapParagraph(Font& font, std::string_view text, std::size_t begin, std::size_t end, int pixelSize, float maxWidth,
                    std::vector<TextLineRange>& lines) {
     const auto width = [&](std::size_t from, std::size_t to) {
-        return font.shape(text.substr(from, to - from), pixelSize).width;
+        return font.width(text.substr(from, to - from), pixelSize);
     };
     std::size_t lineStart = begin;
     std::size_t lineEnd = begin; // конец последнего слова, уже принятого в строку
@@ -209,7 +210,7 @@ TextSize TextRenderer::measure(std::string_view utf8, int pixelSize) {
     const FontMetrics metrics = m_font->metrics(pixelSize);
     int lines = 0;
     forEachLine(utf8, [&](std::string_view line) {
-        size.width = std::max(size.width, m_font->shape(line, pixelSize).width);
+        size.width = std::max(size.width, m_font->width(line, pixelSize));
         ++lines;
     });
     size.height = metrics.ascender + metrics.descender + metrics.lineHeight * static_cast<float>(lines - 1);
@@ -298,14 +299,16 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
         float x;
         float y;
     };
-    std::vector<Placed> placed;
+    // Глифы и их места — в кадровой арене (M12d): текст рисуется каждый кадр без выделений памяти.
+    core::FrameVector<Placed> placed(&core::frameArena());
+    placed.reserve(utf8.size()); // глифов не больше, чем байт
     const auto layout = [&] {
         placed.clear();
         size = {};
         float baseline = std::round(y + metrics.ascender);
         int lines = 0;
         forEachLine(utf8, [&](std::string_view text) {
-            const ShapedLine line = m_font->shape(text, pixelSize);
+            const ShapedLine line = m_font->shape(text, pixelSize, &core::frameArena());
             size.width = std::max(size.width, line.width);
             float left = x;
             if (style.align == TextAlign::Center) {

@@ -136,21 +136,30 @@ public:
 
     std::size_t pump() {
         std::size_t done = 0;
+        // Пачка — массив, который живёт между кадрами (M12d): обмен с очередью и очистка без выделений памяти.
+        // Колбэк может ждать обещание (Future::wait) — вложенный вызов берёт свою пачку.
+        std::vector<std::function<void()>> nested;
+        std::vector<std::function<void()>>& batch = m_pumping ? nested : m_batch;
+        const bool outer = !m_pumping;
+        m_pumping = true;
         // Колбэк может поставить новые (цепочка then): они выполняются в том же вызове, но не дольше
         // ограничения — бесконечная цепочка не останавливает кадр навсегда.
         for (int round = 0; round < 64; ++round) {
-            std::deque<std::function<void()>> batch;
             {
                 const std::lock_guard lock(m_mainMutex);
+                if (m_main.empty()) {
+                    break;
+                }
                 batch.swap(m_main);
-            }
-            if (batch.empty()) {
-                break;
             }
             for (std::function<void()>& callback : batch) {
                 callback();
                 ++done;
             }
+            batch.clear();
+        }
+        if (outer) {
+            m_pumping = false;
         }
         return done;
     }
@@ -179,7 +188,7 @@ public:
         stopThreads();
         // Колбэки, которые не успели выполниться, — тоже: в них могут быть хэндлы ресурсов (реестр удаляется после
         // stopAsync, а очередь главного потока — только при выходе из программы).
-        std::deque<std::function<void()>> dropped;
+        std::vector<std::function<void()>> dropped;
         {
             const std::lock_guard lock(m_mainMutex);
             dropped.swap(m_main);
@@ -250,7 +259,9 @@ private:
 
     std::mutex m_mainMutex;
     std::condition_variable m_mainWake;
-    std::deque<std::function<void()>> m_main;
+    std::vector<std::function<void()>> m_main;
+    std::vector<std::function<void()>> m_batch; // пачка pump (только главный поток)
+    bool m_pumping = false;
     std::uint64_t m_signals = 0; // результаты и колбэки — для Future::wait
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rccfrg/anim/clip_player.hpp>
+#include <rccfrg/core/frame_arena.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/map.hpp>
@@ -147,9 +148,10 @@ public:
     [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
 
     // Персонажи с графикой в порядке отрисовки; area — только те, чья клетка (с интерполяцией) задевает эту область
-    // мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b).
-    [[nodiscard]] std::vector<scene::Entity> charactersInDrawOrder(double alpha,
-                                                                   const render::RectF* area = nullptr) const;
+    // мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b). Список —
+    // в кадровой арене (M12d): он верен до конца кадра.
+    [[nodiscard]] core::FrameVector<scene::Entity> charactersInDrawOrder(double alpha,
+                                                                         const render::RectF* area = nullptr) const;
 
 private:
     data::MapDef m_map;

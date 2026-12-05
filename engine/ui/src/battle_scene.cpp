@@ -1184,8 +1184,16 @@ private:
         if (m_mode == Mode::Skills || m_mode == Mode::Items) {
             lines = screen.wrapText(listDescription(screen), width, kLogFont);
         } else {
-            for (const std::string& entry : m_log) {
-                for (std::string& line : screen.wrapText(entry, width, kLogFont)) {
+            // Видно только последние строки: переносятся записи с конца, пока их хватает на экран (раньше — весь
+            // журнал каждый кадр).
+            std::size_t from = m_log.size();
+            std::size_t wrapped = 0;
+            while (from > 0 && wrapped < static_cast<std::size_t>(kLogLines)) {
+                --from;
+                wrapped += screen.wrapText(m_log[from], width, kLogFont).size();
+            }
+            for (std::size_t i = from; i < m_log.size(); ++i) {
+                for (std::string& line : screen.wrapText(m_log[i], width, kLogFont)) {
                     lines.push_back(std::move(line));
                 }
             }

@@ -1,6 +1,7 @@
 #include <rccfrg/script/script_engine.hpp>
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/frame_arena.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/resources.hpp>
@@ -425,7 +426,7 @@ struct ScriptEngine::Impl {
 
     // Исключение — в лог: сообщение и стек JS. Игра продолжается. В среде ничего не остаётся: ни
     // исключение из toString, ни из геттера stack (их код — плагина), ни оставленное ими (stale).
-    void report(const std::string& where, JSValue exception) {
+    void report(std::string_view where, JSValue exception) {
         relax();
         std::string message = toString(exception);
         if (JS_IsError(exception)) {
@@ -443,10 +444,11 @@ struct ScriptEngine::Impl {
         }
         grace = false; // не понадобилась — не достанется и коду плагина дальше
         JS_FreeValue(context, exception);
-        RCCFRG_LOG_ERROR("plugin", "[%s] %s: %s", slotName(currentSlot).c_str(), where.c_str(), message.c_str());
+        RCCFRG_LOG_ERROR("plugin", "[%s] %s: %s", slotName(currentSlot).c_str(), std::string(where).c_str(),
+                         message.c_str());
     }
 
-    void reportPending(const std::string& where) {
+    void reportPending(std::string_view where) {
         report(where, JS_GetException(context));
         JS_ResetUncatchableError(context);
     }
@@ -461,14 +463,14 @@ struct ScriptEngine::Impl {
     // дольше лимита. Задача, вернувшаяся без ошибки, но с исключением в среде (stale), — ошибка. В лог —
     // первые kMaxJobReports ошибок за вызов, остальные — одной строкой с числом: задач с ошибкой до лимита
     // бывают тысячи.
-    bool runJobs(const std::string& where) {
+    bool runJobs(std::string_view where) {
         bool ok = true;
         std::size_t hidden = 0;
         while (JS_IsJobPending(runtime)) {
             if (Clock::now() > deadline) {
                 const std::size_t dropped = rccfrg_JS_DropPendingJobs(runtime);
                 RCCFRG_LOG_ERROR("plugin", "[%s] %s: ещё %zu задач обещаний не выполнено — время вызова вышло",
-                                 slotName(currentSlot).c_str(), where.c_str(), dropped);
+                                 slotName(currentSlot).c_str(), std::string(where).c_str(), dropped);
                 ok = false;
                 break;
             }
@@ -487,7 +489,7 @@ struct ScriptEngine::Impl {
         }
         if (hidden > 0) {
             RCCFRG_LOG_ERROR("plugin", "[%s] %s: ещё %zu ошибок в задачах обещаний", slotName(currentSlot).c_str(),
-                             where.c_str(), hidden);
+                             std::string(where).c_str(), hidden);
         }
         return ok;
     }
@@ -548,7 +550,7 @@ struct ScriptEngine::Impl {
     }
 
     // Результат вызова: исключение (и оставленное в среде — stale) — в лог и undefined.
-    JSValue finish(JSValue result, const std::string& where) {
+    JSValue finish(JSValue result, std::string_view where) {
         if (JS_IsException(result) || stale()) {
             JS_FreeValue(context, result);
             reportPending(where);
@@ -560,7 +562,7 @@ struct ScriptEngine::Impl {
         return result;
     }
 
-    JSValue call(const Handler& handler, int argc, JSValueConst* argv, const std::string& where) {
+    JSValue call(const Handler& handler, int argc, JSValueConst* argv, std::string_view where) {
         const int previous = currentSlot;
         currentSlot = handler.slot;
         const bool profiled = core::profiler().enabled();
@@ -581,7 +583,11 @@ struct ScriptEngine::Impl {
     }
 
     // Обработчики события: своя копия списка (обработчик может подписать новый).
-    std::vector<Handler> hookHandlers(Hook hook) const { return hooks[static_cast<std::size_t>(hook)]; }
+    // Копия — в кадровой арене (M12d): хук кадра каждый кадр без выделений памяти.
+    core::FrameVector<Handler> hookHandlers(Hook hook) const {
+        const std::vector<Handler>& list = hooks[static_cast<std::size_t>(hook)];
+        return core::FrameVector<Handler>(list.begin(), list.end(), &core::frameArena());
+    }
 
     // --- API rccfrg: общий вход ----------------------------------------------------------
 

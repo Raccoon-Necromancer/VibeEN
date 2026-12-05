@@ -10,7 +10,7 @@ std::string StringTable::text(std::string_view keyOrText) const {
     if (!keyOrText.starts_with(kStringKeyPrefix)) {
         return std::string(keyOrText);
     }
-    const auto it = m_strings.find(std::string(keyOrText.substr(kStringKeyPrefix.size())));
+    const auto it = m_strings.find(keyOrText.substr(kStringKeyPrefix.size()));
     return it == m_strings.end() ? std::string(keyOrText) : it->second;
 }
 
@@ -18,7 +18,7 @@ bool StringTable::has(std::string_view key) const {
     if (key.starts_with(kStringKeyPrefix)) {
         key.remove_prefix(kStringKeyPrefix.size());
     }
-    return m_strings.contains(std::string(key));
+    return m_strings.contains(key);
 }
 
 void StringTable::set(std::string key, std::string value) {

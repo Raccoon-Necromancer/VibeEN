@@ -204,8 +204,10 @@ bool MapWorld::isMoving(scene::Entity entity) const {
     return step != nullptr && step->moving;
 }
 
-std::vector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha, const render::RectF* area) const {
-    std::vector<std::pair<DrawKey, scene::Entity>> items;
+core::FrameVector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha, const render::RectF* area) const {
+    // Списки — в кадровой арене (M12d): отрисовка карты каждый кадр без выделений памяти.
+    core::FrameVector<std::pair<DrawKey, scene::Entity>> items(&core::frameArena());
+    items.reserve(m_registry.view<CharacterGraphic>().size());
     const auto view = m_registry.view<scene::Motion, CharacterGraphic, scene::StableId>();
     const auto tile = static_cast<float>(tileSize());
     for (auto [entity, motion, graphic, id] : view.each()) {
@@ -224,7 +226,7 @@ std::vector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha, const r
         items.push_back({DrawKey{graphic.priority, y, id.value}, entity});
     }
     std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::vector<scene::Entity> result;
+    core::FrameVector<scene::Entity> result(&core::frameArena());
     result.reserve(items.size());
     for (const auto& item : items) {
         result.push_back(item.second);

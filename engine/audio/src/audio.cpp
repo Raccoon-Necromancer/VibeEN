@@ -3,6 +3,7 @@
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/pool.hpp>
 #include <rccfrg/core/resources.hpp>
 
 #include <miniaudio.h>
@@ -73,7 +74,7 @@ const ma_data_source_vtable kVoiceSource = {sourceRead, sourceSeek, sourceFormat
                                             nullptr,    0};
 
 // Звук, который сейчас играет: байты файла, декодер из памяти и сам звук miniaudio.
-// Адрес не должен меняться (miniaudio хранит указатели), поэтому живёт в unique_ptr.
+// Адрес не должен меняться (miniaudio хранит указатели): голос живёт в блоке пула (M12d) — звук без выделения памяти.
 struct Voice {
     Bytes bytes;
     ma_decoder decoder{};
@@ -137,6 +138,15 @@ private:
 };
 
 class MiniaudioSystem final : public AudioSystem {
+    using VoicePtr = core::Pool<Voice>::Ptr;
+    static constexpr std::size_t kMaxSounds = 32; // звуков сразу
+
+    static std::vector<VoicePtr> reserved(std::size_t count) {
+        std::vector<VoicePtr> list;
+        list.reserve(count);
+        return list;
+    }
+
 public:
     ~MiniaudioSystem() override {
         m_sounds.clear();
@@ -227,8 +237,7 @@ public:
     }
 
     void playSound(const std::string& path, float volume, float pitch) override {
-        // Предохранитель: десятки одинаковых звуков в одном кадре только искажают звук.
-        constexpr std::size_t kMaxSounds = 32;
+        // Предохранитель: десятки одинаковых звуков в одном кадре только искажают звук (kMaxSounds).
         if (m_sounds.size() >= kMaxSounds) {
             return;
         }
@@ -279,7 +288,7 @@ public:
     bool paused() const override { return m_paused; }
 
     void update() override {
-        const auto finished = [](const std::unique_ptr<Voice>& voice) {
+        const auto finished = [](const VoicePtr& voice) {
             return !ma_sound_is_playing(&voice->sound) || ma_sound_at_end(&voice->sound);
         };
         if (!m_paused) {
@@ -366,12 +375,12 @@ private:
         return shared;
     }
 
-    std::unique_ptr<Voice> makeVoice(const std::string& path, ma_sound_group* group) {
+    VoicePtr makeVoice(const std::string& path, ma_sound_group* group) {
         Bytes bytes = load(path);
         if (!bytes) {
             return nullptr;
         }
-        auto voice = std::make_unique<Voice>();
+        VoicePtr voice = m_voices.make();
         voice->bytes = std::move(bytes);
         const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
         if (ma_decoder_init_memory(voice->bytes->data(), voice->bytes->size(), &config, &voice->decoder) !=
@@ -413,9 +422,11 @@ private:
     std::string m_musicPath;
     float m_musicVolume = 1.0f;
     bool m_musicLoops = true;
-    std::unique_ptr<Voice> m_music;
-    std::vector<std::unique_ptr<Voice>> m_fading; // прежняя музыка затихает
-    std::vector<std::unique_ptr<Voice>> m_sounds;
+    // Пул голосов — раньше голосов: удаляется после них.
+    core::Pool<Voice> m_voices{"audio.voices", kMaxSounds + 8};
+    VoicePtr m_music;
+    std::vector<VoicePtr> m_fading; // прежняя музыка затихает
+    std::vector<VoicePtr> m_sounds = reserved(kMaxSounds);
 };
 
 } // namespace

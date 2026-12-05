@@ -98,17 +98,38 @@ std::unique_ptr<Font> Font::load(std::vector<std::uint8_t> bytes, std::string& e
     return std::unique_ptr<Font>(new Font(std::move(impl)));
 }
 
-ShapedLine Font::shape(std::string_view utf8, int pixelSize) {
-    ShapedLine line;
+hb_buffer_t* Font::shapeBuffer(std::string_view utf8, int pixelSize) {
     if (utf8.empty() || pixelSize <= 0 || !m_impl->setSize(pixelSize)) {
-        return line;
+        return nullptr;
     }
     hb_buffer_t* buffer = m_impl->buffer;
     hb_buffer_reset(buffer);
     hb_buffer_add_utf8(buffer, utf8.data(), static_cast<int>(utf8.size()), 0, static_cast<int>(utf8.size()));
     hb_buffer_guess_segment_properties(buffer);
     hb_shape(m_impl->hbFont, buffer, nullptr, 0);
+    return buffer;
+}
 
+float Font::width(std::string_view utf8, int pixelSize) {
+    hb_buffer_t* buffer = shapeBuffer(utf8, pixelSize);
+    if (buffer == nullptr) {
+        return 0.0f;
+    }
+    unsigned int count = 0;
+    const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);
+    float penX = 0.0f;
+    for (unsigned int i = 0; i < count; ++i) {
+        penX += static_cast<float>(positions[i].x_advance) / kFixed26_6;
+    }
+    return penX;
+}
+
+ShapedLine Font::shape(std::string_view utf8, int pixelSize, std::pmr::memory_resource* memory) {
+    ShapedLine line{std::pmr::vector<ShapedGlyph>(memory), 0.0f};
+    hb_buffer_t* buffer = shapeBuffer(utf8, pixelSize);
+    if (buffer == nullptr) {
+        return line;
+    }
     unsigned int count = 0;
     const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
     const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);

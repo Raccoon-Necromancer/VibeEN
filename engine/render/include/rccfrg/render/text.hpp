@@ -87,7 +87,7 @@ public:
 
     [[nodiscard]] TextSize measure(std::string_view utf8, int pixelSize);
     // Ширина одной строки (без '\n') в пикселях.
-    [[nodiscard]] float lineWidth(std::string_view utf8, int pixelSize) { return m_font->shape(utf8, pixelSize).width; }
+    [[nodiscard]] float lineWidth(std::string_view utf8, int pixelSize) { return m_font->width(utf8, pixelSize); }
     [[nodiscard]] std::vector<TextLineRange> wrap(std::string_view utf8, int pixelSize, float maxWidth) {
         return wrapText(*m_font, utf8, pixelSize, maxWidth);
     }
