@@ -564,6 +564,32 @@ void mountEngine() {
 #endif
 }
 
+// «Загрузка…» в правом нижнем углу области интерфейса: сцена из фона (переход на карту, загрузка сохранения —
+// шаг M12b) готовится дольше полусекунды после затемнения. waited — шагов ожидания, надпись проявляется за 0,25 с.
+void drawLoading(render::Renderer& renderer, render::TextRenderer& text, const render::UiMetrics& metrics,
+                 const std::string& label, int waited) {
+    constexpr int kDelaySteps = 30; // 0,5 с
+    constexpr float kFadeSteps = 15.0f;
+    if (waited < kDelaySteps) {
+        return;
+    }
+    const float alpha = std::min(1.0f, static_cast<float>(waited - kDelaySteps + 1) / kFadeSteps);
+    const render::Viewport& viewport = renderer.viewport();
+    const render::UiArea area = render::computeUiArea(viewport, metrics);
+    renderer.beginUi();
+    renderer.resetClip();
+    renderer.setView(
+        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)});
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(26.0f, area.unit);
+    style.align = render::TextAlign::Right;
+    style.color = {1.0f, 1.0f, 1.0f, 0.85f * alpha};
+    style.shadow = true;
+    style.shadowColor = {0.0f, 0.0f, 0.0f, 0.6f * alpha};
+    const render::TextSize size = text.measure(label, style.pixelSize);
+    text.draw(label, area.x + area.width - area.px(32.0f), area.y + area.height - area.px(28.0f) - size.height, style);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -849,7 +875,6 @@ int main(int argc, char** argv) {
 
     // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot), или
     // тестовый бой (--test-battle).
-    bool started = true;
     if (options.testBattle > 0) {
         if (!screens) {
             core::showFatalError("Raccoon RPG Forge", "Тестовый бой: без шрифта экрана боя нет.");
@@ -861,7 +886,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     } else if (options.newGame) {
-        started = flow.startNewGame();
+        flow.startNewGame(); // карта — в фоне: не загрузилась — окно ошибки и выход (flow.fatalError())
     } else if (options.loadSlot >= 0) {
         if (!flow.loadGame(options.loadSlot)) {
             flow.showTitle();
@@ -869,10 +894,10 @@ int main(int argc, char** argv) {
     } else {
         flow.showTitle();
     }
-    if (!started) {
-        core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить стартовую карту (подробности — в логе).");
-        return 1;
-    }
+
+    // Надпись при долгой загрузке — из таблицы строк игры ("system.loading"), иначе по-русски.
+    const std::string loadingLabel =
+        gameData.strings.has("system.loading") ? gameData.text("str:system.loading") : "Загрузка…";
 
     core::FixedStepClock clock;
     auto lastTime = core::monotonicTime();
@@ -1161,6 +1186,9 @@ int main(int argc, char** argv) {
             }
             input.beginStep();
             scenes.update();
+            if (scenes.loading()) {
+                continue; // шаг ушёл на ожидание сцены из фона — не считается (--press и --steps не сдвигаются)
+            }
             ++logicSteps;
             // Раз в секунду — снимок для автосохранения при уходе в фон (первый — через 0,5 с).
             if (logicSteps % 60 == 30) {
@@ -1187,6 +1215,9 @@ int main(int argc, char** argv) {
             {
                 RCCFRG_PROFILE_ZONE(core::ProfilePhase::Draw, "Кадр");
                 scenes.draw(*renderer, tick.alpha);
+                if (text && scenes.loadingSteps() > 0) {
+                    drawLoading(*renderer, *text, uiMetrics, loadingLabel, scenes.loadingSteps());
+                }
                 if (virtualGamepad) {
                     virtualGamepad->draw(*renderer, input, flow.settings().virtualGamepad.transparency);
                 }
@@ -1315,5 +1346,5 @@ int main(int argc, char** argv) {
     core::stopAsync();
     RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
     // Файл лога закрывается при выходе из программы — после деструкторов: рендер пишет снимок кадра в своём.
-    return 0;
+    return flow.fatalError() ? 1 : 0;
 }

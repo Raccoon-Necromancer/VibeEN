@@ -10,7 +10,9 @@
   переменных и переключателей.
 
 Новые записи — копии записей демо с новыми ID и именами «… N». Проект проходит проверку редактора
-(rccfrg-editor --project OUT --check). Карта «stress» — дочерняя у «meadow»; старт игры — на ней.
+(rccfrg-editor --project OUT --check). Карта «stress» — дочерняя у «meadow»; старт игры — на ней. На лугу слева
+от старта демо (клетка 19, 18) — касание с переходом на «stress»: замер перехода на большую карту (шаг M12b,
+rccfrg-player --project OUT --start-map meadow --start-pos 20,18 --press left@10).
 
     python3 tools/make_stress_project.py build/stress
     rccfrg-editor --project build/stress --map stress
@@ -58,6 +60,8 @@ GRASS = [tile(0, 0)] * 4 + [tile(1, 0)] * 2 + [tile(2, 0)]
 WATER = 65536  # автотайл слота 0 земли — «Вода»
 PATH = 65537  # слот 1 — «Дорожка»
 EMPTY = -1
+# Клетка луга с переходом на большую карту: слева от старта демо (20, 18).
+PORTAL = (19, 18)
 TREES = [tile(1, 1), tile(2, 1), tile(3, 1)]  # непроходимые
 FLOWERS = [tile(4, 0), tile(4, 2), tile(5, 2), tile(1, 3), 65552, 65553]  # два последних — анитайлы на ветру
 CROWN = tile(0, 2)  # над героем
@@ -278,6 +282,14 @@ def main():
     index = read_json(out / "data/maps/index.json")
     index["maps"].append({"id": "stress", "file": "stress.json", "parent": "meadow"})
     write_json(out / "data/maps/index.json", index)
+    # Переход на большую карту (шаг M12b): на лугу слева от старта демо — касание переносит героя на «stress».
+    meadow = read_json(out / "data/maps/meadow.json")
+    meadow["events"].append({
+        "id": max(event["id"] for event in meadow["events"]) + 1, "name": "На большую карту",
+        "x": PORTAL[0], "y": PORTAL[1],
+        "pages": [{"trigger": "touch", "priority": "below", "commands": [
+            {"cmd": "transfer", "map": "stress", "x": start[0], "y": start[1], "direction": "down"}]}]})
+    write_json(out / "data/maps/meadow.json", meadow)
 
     project = read_json(out / "game.rccfrg")
     project["id"] = "stress-demo"

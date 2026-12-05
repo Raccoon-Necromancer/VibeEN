@@ -208,15 +208,15 @@ void MapScene::performTransfer() {
 
     Start start{command.map, command.x, command.y, facing};
     start.autosave = true;
-    auto next = create(m_context, start);
-    if (!next) {
-        RCCFRG_LOG_ERROR("event", "Перенос на карту \"%s\" не удался: %s", command.map.c_str(), next.error.c_str());
-        return;
-    }
     RCCFRG_LOG_INFO("event", "Перенос: \"%s\" → \"%s\" (%d, %d)", m_world->map().id.c_str(), command.map.c_str(),
                     command.x, command.y);
+    // Новая карта готовится в фоне, пока экран гаснет (шаг M12b); эта карта стоит до замены. Не вышло — экран
+    // проявляется на этой карте, событие идёт дальше.
     m_transferring = true;
-    scenes().goTo(std::move(*next.value), command.fade);
+    scenes().goTo(load(m_context, start), command.fade, [this, map = command.map](const std::string& error) {
+        RCCFRG_LOG_ERROR("event", "Перенос на карту \"%s\" не удался: %s", map.c_str(), error.c_str());
+        m_transferring = false;
+    });
 }
 
 // ---------------------------------------------------------------------------------------------

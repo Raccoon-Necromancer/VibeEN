@@ -85,6 +85,8 @@ void StateBase::markReady() {
     }
     if (continuation) {
         postToMain(std::move(continuation));
+    } else {
+        signalReady(); // результат без колбэка — его может ждать Future::wait
     }
 }
 
@@ -124,8 +126,22 @@ public:
         {
             const std::lock_guard lock(m_mainMutex);
             m_main.push_back(std::move(callback));
+            ++m_signals;
         }
         m_mainWake.notify_all();
+    }
+
+    void signalReady() {
+        {
+            const std::lock_guard lock(m_mainMutex);
+            ++m_signals;
+        }
+        m_mainWake.notify_all();
+    }
+
+    std::uint64_t signals() {
+        const std::lock_guard lock(m_mainMutex);
+        return m_signals;
     }
 
     std::size_t pump() {
@@ -149,9 +165,10 @@ public:
         return done;
     }
 
-    void waitForMain(int timeoutMs) {
+    void waitForMain(std::uint64_t seen, int timeoutMs) {
         std::unique_lock lock(m_mainMutex);
-        m_mainWake.wait_for(lock, std::chrono::milliseconds(timeoutMs), [this] { return !m_main.empty(); });
+        m_mainWake.wait_for(lock, std::chrono::milliseconds(timeoutMs),
+                            [this, seen] { return !m_main.empty() || m_signals != seen; });
     }
 
     AsyncStats stats() {
@@ -261,6 +278,7 @@ private:
     std::mutex m_mainMutex;
     std::condition_variable m_mainWake;
     std::deque<std::function<void()>> m_main;
+    std::uint64_t m_signals = 0; // результаты и колбэки — для Future::wait
 };
 
 Runtime& runtime() {
@@ -284,8 +302,16 @@ void submitWork(std::function<void()> job) {
     runtime().submitWork(std::move(job));
 }
 
-void waitForMainWork(int timeoutMs) {
-    runtime().waitForMain(timeoutMs);
+std::uint64_t readySignals() {
+    return runtime().signals();
+}
+
+void waitForMainWork(std::uint64_t seen, int timeoutMs) {
+    runtime().waitForMain(seen, timeoutMs);
+}
+
+void signalReady() {
+    runtime().signalReady();
 }
 
 } // namespace detail

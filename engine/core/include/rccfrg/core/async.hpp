@@ -49,11 +49,16 @@ namespace detail {
 
 // Поставить колбэк в очередь главного потока (выполнит pumpCompletions).
 void postToMain(std::function<void()> callback);
+// Пришёл результат без колбэка: разбудить Future::wait.
+void signalReady();
 // Работа в потоке ввода-вывода и на фоновых потоках.
 void submitIo(ReadPriority priority, std::function<void()> job);
 void submitWork(std::function<void()> job);
-// Подождать новых колбэков главного потока не дольше timeoutMs (Future::wait).
-void waitForMainWork(int timeoutMs);
+// Счётчик сигналов главному потоку: растёт, когда приходит результат или колбэк (Future::wait).
+[[nodiscard]] std::uint64_t readySignals();
+// Подождать не дольше timeoutMs, пока счётчик сигналов не уйдёт от seen (seen — до проверки результата: сигнал
+// между проверкой и ожиданием не теряется).
+void waitForMainWork(std::uint64_t seen, int timeoutMs);
 
 class StateBase {
 public:
@@ -179,8 +184,9 @@ public:
     void wait() {
         while (m_state != nullptr && !m_state->ready()) {
             pumpCompletionsImpl();
+            const std::uint64_t seen = detail::readySignals();
             if (!m_state->ready()) {
-                detail::waitForMainWork(10);
+                detail::waitForMainWork(seen, 10);
             }
         }
     }
@@ -275,6 +281,22 @@ std::size_t pumpCompletions();
 template <typename T> void Future<T>::pumpCompletionsImpl() {
     (void)pumpCompletions();
 }
+
+// Обещание, которое выполняет сам вызывающий, а не чтение или фоновая работа: результат, который собирается по
+// частям в главном потоке, тесты. future() — один раз; resolve или reject — один раз, из любого потока.
+template <typename T> class Promise {
+public:
+    Promise() : m_state(std::make_shared<detail::State<T>>()) {}
+
+    [[nodiscard]] Future<T> future() { return Future<T>(m_state); }
+    void resolve(T value) { m_state->resolve(std::move(value)); }
+    void reject(std::string error) { m_state->reject(std::move(error)); }
+    // Обещание брошено: результат уже никому не нужен.
+    [[nodiscard]] bool cancelled() const noexcept { return m_state->cancelled(); }
+
+private:
+    std::shared_ptr<detail::State<T>> m_state;
+};
 
 // Прочитать файл (виртуальный путь или путь диска) в потоке ввода-вывода. Ошибка — failed() и текст в error(),
 // в лог не пишется: сообщение собирает тот, кто ждёт результата.

@@ -396,6 +396,38 @@ ProjectFiles diskFiles(const data::ProjectPaths& paths) {
     };
 }
 
+ProjectFiles prefetchedFiles(const std::string& projectFile) {
+    const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile(projectFile);
+    // Обещание на каждый файл; взятое — забывается (второе обращение читает диск).
+    using Reads = std::map<std::string, core::Future<core::Bytes>, std::less<>>;
+    auto reads = std::make_shared<Reads>();
+    const auto prefetch = [&paths, &reads](const std::string& relative) {
+        reads->emplace(relative, core::readFileAsync(paths.resolve(relative)));
+    };
+    prefetch(fileName(projectFile));
+    for (const char* folder : {"data/strings/", "data/tilemaps/", "data/database/", "data/common-events/"}) {
+        for (const std::string& file : core::listFiles(paths.resolve(folder))) {
+            if (file.ends_with(".json") && file.find('/') == std::string::npos) {
+                prefetch(folder + file);
+            }
+        }
+    }
+    prefetch("data/maps/index.json");
+    return [reads, disk = diskFiles(paths)](const std::string& path) -> std::optional<std::vector<std::uint8_t>> {
+        const auto it = reads->find(path);
+        if (it == reads->end()) {
+            return disk(path);
+        }
+        core::Future<core::Bytes> read = std::move(it->second);
+        reads->erase(it);
+        read.wait();
+        if (read.failed()) {
+            return std::nullopt; // файла нет — как у diskFiles
+        }
+        return read.take();
+    };
+}
+
 ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& files, const GameData* previous) {
     ProjectData result;
     GameData& game = result.game;

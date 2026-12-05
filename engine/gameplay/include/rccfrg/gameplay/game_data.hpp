@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/async.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
@@ -14,7 +15,9 @@
 
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace rccfrg::data {
 struct PluginDef;
@@ -56,6 +59,12 @@ struct GameData {
 
 // Загрузить карту по ID из дерева карт и проверить её по тайлмапам.
 [[nodiscard]] data::LoadResult<data::MapDef> loadMap(const GameData& game, std::string_view mapId);
+// Карты mapId нет в дереве карт — текст ошибки.
+[[nodiscard]] std::string noMap(std::string_view mapId);
+// Разобрать уже прочитанный файл карты entry и проверить его, как loadMap. game только читается — можно в фоновом
+// потоке (переход на карту, шаг M12b).
+[[nodiscard]] data::LoadResult<data::MapDef> parseMapFile(const GameData& game, const data::MapIndexEntry& entry,
+                                                          std::span<const std::uint8_t> bytes);
 
 // Текстуры и листы персонажей проекта. Каждый файл загружается один раз. Текстуры удаляются вместе
 // с кэшем (редактор открывает другой проект), поэтому рендерер должен жить дольше кэша.
@@ -77,6 +86,14 @@ public:
     // по ID карты. Мастер-файлы читаются только для сборки и в кэше не остаются.
     [[nodiscard]] data::LoadResult<const TileAtlas*> tileAtlas(const data::MapDef& map,
                                                                const data::MapTileTable& table);
+    // Подготовить в фоне (переход на карту, шаг M12b) листы персонажей names и атлас тайлов карты mapId по её таблице
+    // table: файлы читает поток ввода-вывода, метаданные и PNG разбираются и атлас собирается на фоновых потоках,
+    // текстуры создаёт главный поток в колбэке. Готово — всё в кэше, и characterSheet и tileAtlas уже не читают
+    // диск; что уже в кэше, пропускается. Ошибка — текст первой, как у characterSheet и tileAtlas. Колбэки
+    // обращаются к кэшу: он должен жить, пока обещание не готово или не брошено.
+    [[nodiscard]] core::Future<core::Done> preloadSheets(const std::vector<std::string>& names);
+    [[nodiscard]] core::Future<core::Done> preloadTileAtlas(const std::string& mapId,
+                                                            const std::shared_ptr<const data::MapTileTable>& table);
     // Атлас по таблице table без кэша — для окна карты редактора: он строится заново после правки тайлмапов,
     // удаляет его вызывающий (destroyTileAtlas). Изображения, которые не прочитаны, и ячейки за их краем не
     // мешают: такие ячейки прозрачны, тексты ошибок — в warnings.
@@ -93,6 +110,16 @@ private:
         render::Texture texture;
         std::optional<std::int64_t> modified; // время изменения файла при чтении
     };
+
+    // Текстура из декодированного изображения — в кэш под relativePath (если её там ещё нет).
+    data::LoadResult<render::Texture> addTexture(const std::string& relativePath, const render::Image& image,
+                                                 std::optional<std::int64_t> modified);
+    // Лист персонажа из метаданных и текстуры — проверка размера и в кэш.
+    data::LoadResult<const CharacterSheet*> addSheet(const std::string& name, data::CharacterSheetDef def,
+                                                     render::Texture texture);
+    // Атлас из собранного изображения — в GPU и в кэш.
+    data::LoadResult<const TileAtlas*> addTileAtlas(const std::string& mapId, const TileAtlasImage& built,
+                                                    std::size_t cells);
 
     render::Renderer& m_renderer;
     data::ProjectPaths m_paths;

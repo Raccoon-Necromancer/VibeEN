@@ -26,6 +26,11 @@ using ProjectFiles = std::function<std::optional<std::vector<std::uint8_t>>(cons
 
 // Файлы проекта на диске (корень — paths.root()).
 [[nodiscard]] ProjectFiles diskFiles(const data::ProjectPaths& paths);
+// Файлы проекта projectFile на диске, данные игры — заранее (шаг M12b): файл проекта, строки, тайлмапы, база
+// данных, дерево карт и общие события сразу ставятся в очередь потока ввода-вывода, и разбор первых идёт, пока
+// читаются следующие. Остальные (манифесты плагинов, проверка ссылок) читаются при обращении, как у diskFiles.
+// Обращаться — из главного потока.
+[[nodiscard]] ProjectFiles prefetchedFiles(const std::string& projectFile);
 
 struct ProjectIssue {
     std::string file; // путь от корня проекта

@@ -114,8 +114,19 @@ public:
         bool autosave = false;
     };
 
-    // Ошибка загрузки — в тексте результата. context должен жить дольше сцены.
+    // Ошибка загрузки — в тексте результата. context должен жить дольше сцены. Файлы читаются здесь же — для тестов,
+    // горячей перезагрузки и проверок; игра идёт на карту через prepare или load.
     [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start);
+    // Подготовить карту mapId в фоне (шаг M12b): файл карты читается и разбирается, мир карты и таблица тайлов
+    // строятся, листы персонажей и атлас тайлов готовятся в кэше ресурсов (ResourceCache::preload…) — главный поток
+    // не ждёт диска. Результат — мир карты для create; context должен жить, пока обещание не готово или не брошено.
+    [[nodiscard]] static core::Future<std::shared_ptr<MapWorld>> prepare(MapContext& context, const std::string& mapId);
+    // Сцена из подготовленного мира: листы и атлас уже в кэше — без диска.
+    [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start,
+                                                                            std::shared_ptr<MapWorld> world);
+    // prepare, затем create — сцена для SceneManager::goTo с обещанием (переход на карту). start.restore должен
+    // жить, пока обещание не готово.
+    [[nodiscard]] static core::Future<std::unique_ptr<scene::Scene>> load(MapContext& context, const Start& start);
 
     void start() override;
     void stop() override;
@@ -183,7 +194,7 @@ private:
         std::unique_ptr<EventInterpreter> interpreter;
     };
 
-    MapScene(MapContext& context, std::unique_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName);
+    MapScene(MapContext& context, std::shared_ptr<MapWorld> world, const TileAtlas& atlas, std::string mapName);
 
     // --- события (map_events.cpp) ---
     void refreshPages(bool force);
@@ -266,7 +277,8 @@ private:
     void drawFlash(render::Renderer& renderer);
 
     MapContext& m_context;
-    std::unique_ptr<MapWorld> m_world;
+    // Общий с подготовкой в фоне (prepare): атлас тайлов собирается по таблице тайлов мира.
+    std::shared_ptr<MapWorld> m_world;
     const TileAtlas& m_atlas; // в кэше ресурсов (ResourceCache::tileAtlas)
 
     MapTileGraphics m_tiles;

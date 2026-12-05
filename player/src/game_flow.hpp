@@ -50,8 +50,11 @@ public:
     // Экраны титула и сохранения берут из этого окружения шрифт, скин, звуки и т.д.
     void setScreenEnv(const ui::ScreenEnv& env) { m_env = &env; }
     void showTitle();
-    // Новая игра; false — стартовая карта не загрузилась (причина в логе).
-    bool startNewGame();
+    // Новая игра: стартовая карта готовится в фоне (шаг M12b), пока гаснет экран. Не загрузилась — причина в логе;
+    // если других сцен нет (--new-game), — окно ошибки, и плеер закрывается (fatalError()).
+    void startNewGame();
+    // Игра не началась: стартовая карта --new-game не загрузилась — код выхода 1.
+    [[nodiscard]] bool fatalError() const noexcept { return m_fatalError; }
     // Тестовый бой из редактора (решение 8 плана M5c): новая игра с этой партией (пусто — начальная
     // из system.json; снаряжение — начальное, HP и MP полные) и сразу экран боя с группой troop.
     // После боя плеер закрывается, исход — в логе. Ошибка — текст (группы или персонажа нет).
@@ -65,7 +68,8 @@ public:
     // а наблюдатель событий SDL при уходе в фон пишет его — из другого потока, пока главный
     // поток на Android заблокирован. Снимок кодируется (JSON, CBOR, zstd) в своём потоке: главный только
     // копирует состояние — на карте с тысячами событий кодирование занимало треть кадра (M7b); запись
-    // дожидается последнего снимка.
+    // дожидается последнего снимка. Автосохранение после перехода на карту идёт тем же потоком и пишется им же
+    // (M12b); при выходе из игры оно дописывается.
     void prepareBackgroundSave();
     void writeBackgroundSave();
 
@@ -79,6 +83,9 @@ public:
 
     // ui::GameFlow
     void newGame() override;
+    // Загрузка идёт в фоне (шаг M12b): сохранение читается и разбирается, затем готовится его карта, и только тогда
+    // меняется состояние игры. false — слота нет. Не загрузилось — причина в логе, звук ошибки, прежняя сцена
+    // остаётся (если её нет — --load-slot, — титул).
     bool loadGame(int slot) override;
     bool saveGame(int slot) override;
     void toTitle() override;
@@ -91,7 +98,10 @@ public:
 private:
     [[nodiscard]] gameplay::MapScene* currentMap() const;
     [[nodiscard]] std::vector<std::uint8_t> encode(const gameplay::MapScene& map) const;
-    bool enterMap(const gameplay::MapScene::Start& start);
+    // Сцена карты из подготовленного мира (MapScene::prepare) для новой игры и загрузки: общие события, отложенные
+    // меню, достаются новой карте, автосохранение — после следующих переходов. Ошибка — в тексте.
+    [[nodiscard]] data::LoadResult<std::unique_ptr<gameplay::MapScene>>
+    createMap(const gameplay::MapScene::Start& start, std::shared_ptr<gameplay::MapWorld> world);
     void loadSettings();
 
     Deps m_deps;
@@ -99,14 +109,20 @@ private:
     gameplay::SaveStore m_saves;
     data::Settings m_settings;
     const ui::ScreenEnv* m_env = nullptr;
+    bool m_fatalError = false;
 
     // Снимок для кодирования в фоновом потоке: копия состояния, заголовок — на момент снимка.
     struct SnapshotJob {
         gameplay::SaveHeader header;
         gameplay::GameSnapshot snapshot;
         std::uint64_t generation = 0;
+        // Автосохранение после перехода на карту (её ID): поток кодирования и пишет его (шаг M12b — главный поток
+        // не ждёт ни кодирования, ни диска). Пусто — снимок только для ухода в фон.
+        std::string autosaveMap;
     };
     [[nodiscard]] SnapshotJob takeSnapshot(const gameplay::MapScene& map) const;
+    // Отдать снимок потоку кодирования (запускается с первым снимком).
+    void queueSnapshot(SnapshotJob job);
     void encoderLoop();
 
     // Всё ниже — под m_backgroundMutex.

@@ -18,6 +18,16 @@ void SceneManager::goTo(std::unique_ptr<Scene> scene, bool fade) {
     m_pending = Operation::GoTo;
     m_pendingScene = std::move(scene);
     m_pendingFade = fade;
+    m_pendingFuture = {};
+    m_onError = nullptr;
+}
+
+void SceneManager::goTo(core::Future<std::unique_ptr<Scene>> scene, bool fade, LoadError onError) {
+    m_pending = Operation::GoTo;
+    m_pendingScene.reset();
+    m_pendingFade = fade;
+    m_pendingFuture = std::move(scene);
+    m_onError = std::move(onError);
 }
 
 void SceneManager::push(std::unique_ptr<Scene> scene) {
@@ -31,8 +41,7 @@ void SceneManager::pop() {
 }
 
 void SceneManager::replaceNow(std::unique_ptr<Scene> scene) {
-    m_pending = Operation::None;
-    m_pendingScene.reset();
+    clearPending();
     m_phase = Phase::Idle;
     m_phaseStep = 0;
     replaceStack(std::move(scene));
@@ -50,6 +59,42 @@ void SceneManager::replaceStack(std::unique_ptr<Scene> scene) {
     }
 }
 
+void SceneManager::clearPending() {
+    m_pending = Operation::None;
+    m_pendingScene.reset();
+    m_pendingFuture = {}; // не готова — подготовка отменяется
+    m_onError = nullptr;
+}
+
+void SceneManager::finishLoading() {
+    if (m_pendingFuture.valid() && !m_pendingFuture.ready()) {
+        if (m_phase != Phase::Loading) {
+            m_loadingFromIdle = m_phase == Phase::Idle;
+            m_phase = Phase::Loading;
+            m_phaseStep = 0;
+        }
+        return;
+    }
+    const bool fade = m_pendingFade;
+    if (m_pendingFuture.failed()) {
+        // Сцена не готовится: прежние сцены остаются, экран (если гас) проявляется снова.
+        const std::string error = m_pendingFuture.error();
+        const LoadError onError = std::move(m_onError);
+        clearPending();
+        m_phase = fade && !m_stack.empty() ? Phase::FadeIn : Phase::Idle;
+        m_phaseStep = 0;
+        if (onError) {
+            onError(error);
+        }
+        return;
+    }
+    std::unique_ptr<Scene> scene = m_pendingFuture.valid() ? m_pendingFuture.take() : std::move(m_pendingScene);
+    clearPending();
+    replaceStack(std::move(scene));
+    m_phase = fade ? Phase::FadeIn : Phase::Idle;
+    m_phaseStep = 0;
+}
+
 void SceneManager::applyPending() {
     const Operation operation = m_pending;
     m_pending = Operation::None;
@@ -58,15 +103,13 @@ void SceneManager::applyPending() {
     case Operation::None:
         break;
     case Operation::GoTo:
+        m_pending = Operation::GoTo;
         if (m_pendingFade && !m_stack.empty()) {
             // Сначала гасим текущую сцену; сама замена — в конце затемнения.
-            m_pending = Operation::GoTo;
             m_phase = Phase::FadeOut;
             m_phaseStep = 0;
         } else {
-            replaceStack(std::move(m_pendingScene));
-            m_phase = m_pendingFade ? Phase::FadeIn : Phase::Idle;
-            m_phaseStep = 0;
+            finishLoading();
         }
         break;
     case Operation::Push:
@@ -96,12 +139,17 @@ void SceneManager::update() {
     case Phase::FadeOut:
         // Во время затемнения сцены не обновляются, а новые переключения ждут его конца.
         if (++m_phaseStep >= m_fadeSteps) {
-            replaceStack(std::move(m_pendingScene));
-            m_pending = Operation::None;
-            m_phase = Phase::FadeIn;
-            m_phaseStep = 0;
+            finishLoading();
         }
         return;
+    case Phase::Loading:
+        // Сцена из фона ещё готовится (её колбэки — в core::pumpCompletions в начале кадра): сцены стоят.
+        ++m_phaseStep;
+        finishLoading();
+        if (m_phase == Phase::Loading || !m_loadingFromIdle) {
+            return;
+        }
+        break;
     case Phase::FadeIn:
         if (++m_phaseStep >= m_fadeSteps) {
             m_phase = Phase::Idle;
@@ -110,7 +158,7 @@ void SceneManager::update() {
         break;
     case Phase::Idle:
         applyPending();
-        if (m_phase == Phase::FadeOut) {
+        if (m_phase == Phase::FadeOut || m_phase == Phase::Loading) {
             return;
         }
         break;
@@ -126,6 +174,8 @@ float SceneManager::fadeAmount() const noexcept {
     switch (m_phase) {
     case Phase::FadeOut:
         return std::clamp(progress, 0.0f, 1.0f);
+    case Phase::Loading:
+        return m_pendingFade ? 1.0f : 0.0f;
     case Phase::FadeIn:
         return std::clamp(1.0f - progress, 0.0f, 1.0f);
     case Phase::Idle:
