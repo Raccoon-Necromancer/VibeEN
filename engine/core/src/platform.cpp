@@ -1,4 +1,5 @@
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/message.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/version.hpp>
 
@@ -52,8 +53,13 @@ std::chrono::nanoseconds monotonicTime() noexcept {
 }
 
 void showFatalError(const std::string& title, const std::string& message) {
+    // Ошибка в логе сразу сбрасывается на диск: после окна программа завершается.
     RCCFRG_LOG_ERROR("core", "%s: %s", title.c_str(), message.c_str());
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
+    std::string text = message;
+    if (const std::string path = logFilePath(); !path.empty()) {
+        text += "\n\n" + core::msg("core.logFile", "Подробности — в логе:\n{0}", path);
+    }
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr);
 }
 
 std::unique_ptr<Window> Window::create(const WindowConfig& config) {

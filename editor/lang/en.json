@@ -1628,6 +1628,7 @@
     "check.whereCommands": "commands",
     "check.whereEventPage": "event {0}, page {1}",
     "check.whereTroopPage": "troop {0}, page {1}",
+    "core.logFile": "Details are in the log:\n{0}",
     "data.direction": "expected one of: \"down\", \"left\", \"right\", \"up\"",
     "data.emptyString": "the string must not be empty",
     "data.expectedArray": "expected an array",
