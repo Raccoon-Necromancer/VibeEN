@@ -83,7 +83,7 @@
   - `through` — «сквозь» из маршрута команды, если оно не как у страницы.
 
   Состояние получает только активная страница с тем же отпечатком, какой бы ни был её номер; изменённый маршрут идёт с первого шага, «сквозь» из маршрута команды остаётся, только если номер страницы тот же. Продолжение точное, если сохранить между шагами или во время ожидания; сохранённое посреди шага событие после загрузки уже стоит на клетке, куда шло. В старых снимках маршрут идёт с первого шага.
-- Хранилище — папка пользователя `SDL_GetPrefPath("RaccoonRPGForge", ID проекта)`: `%APPDATA%` на Windows, `~/.local/share` на Linux, внутреннее хранилище приложения на Android. Позже — облачные сохранения платформ.
+- Хранилище — папка пользователя `SDL_GetPrefPath("RaccoonRPGForge", ID проекта)`: `%APPDATA%` на Windows, `~/.local/share` на Linux, внутреннее хранилище приложения на Android. С M12b плеер монтирует её в схему `user://` (`user://settings.json`, файлы слотов), файлы — на прежних местах. Позже — облачные сохранения платформ.
 - Надёжность: запись во временный файл с атомарной заменой и резервная копия `.bak`; если основной файл повреждён, читается копия. Это особенно важно на Android, где систему могут закрыть в любой момент.
 
 ### 12.6 Пользовательские настройки
@@ -109,7 +109,7 @@
 ```cpp
 LoadResult<T> { value, error, field };  // ошибка — текст для автора игры и путь до поля
 loadFile("MyGame/game.rccfrg", parseProject) -> LoadResult<ProjectDef>;  // разборщики — parseX(bytes, sourceName)
-ProjectPaths(root) { resolve("data/maps/index.json"); map(file); database("items.json"); strings(language); };
+ProjectPaths("project://") { resolve("data/maps/index.json") → "project://data/maps/index.json"; map(file); database("items.json"); strings(language); };
 parseMap(bytes, sourceName, &database) -> LoadResult<MapDef>; validateMapTiles(map, tilemaps);
 parseTilemap(bytes, sourceName) -> LoadResult<TilemapDef>; MapTileTable(map, tilemaps, Scope::Used).tileOf(layer, code);
 loadDatabase(paths) -> LoadResult<Database>; db.skill(id); db.equipmentDef(ItemKind::Weapon, id); validateDatabase(db);
@@ -147,6 +147,7 @@ parseJsonDocument(bytes, error); writeJson(document, jsonStyleForPath("data/maps
 - **M8a ✅** ([план](../milestones/M8.md#m8a--клавиатура-геймпад-и-экранный-геймпад)): настройки экранного геймпада в `settings.json` — размер, прозрачность, место и размер каждого элемента.
 - **M9a ✅** ([план](../milestones/M9.md#m9a--персонажи-по-клетке-картинки-до-20482048)): пределы под картинки 2048×2048 — кадр листа персонажа до 4096, номера иконок и клеток анимации до 65 535; форматы не менялись.
 - **M11a ✅** ([план](../milestones/M11.md#m11a--тайлмапы)): тайлмапы `data/tilemaps/` вместо тайлсетов базы данных — мастер-файлы, тайлсеты, автотайлы и анитайлы со свойствами тайлов; карта версии 3 — тайлмапы карты, назначения слоёв, код клетки, тайл события `{ "tilemap", "tileset", "at" }` или анитайл; таблица тайлов карты.
+- **M12b ✅** ([план](../milestones/M12.md#m12b--единые-пути-и-асинхронное-чтение)): `data::ProjectPaths` даёт пути `project://…`, сохранения и настройки — в `user://`; сообщения об ошибках называют виртуальный путь.
 - **Позже:** расширение схемы плагинами, выбор языка игроком и инструменты для переводчиков, облачные сохранения.
 
 ## Открытые вопросы
