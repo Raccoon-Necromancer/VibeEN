@@ -426,7 +426,7 @@ std::string memoryLines(const core::ProfileSummary& summary) {
     }
     if (summary.jobs) {
         const core::JobSummary& j = *summary.jobs;
-        std::snprintf(line, sizeof(line), "%sЗадачи: %d потоков · за кадр %.1f · украдено %llu · ожидание %.2f мс",
+        std::snprintf(line, sizeof(line), "%sЗадачи: потоков %d · за кадр %.1f · украдено %llu · ожидание %.2f мс",
                       text.empty() ? "" : "\n", j.workers, j.perFrame, static_cast<unsigned long long>(j.stolen),
                       j.waitMs);
         text += line;

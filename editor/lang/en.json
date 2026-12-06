@@ -1133,7 +1133,7 @@
     "profiler.frameMemoryNoCount": "Memory: frame {0} KB · allocations are not counted (sanitizer build)",
     "profiler.pools": "Pools {0}/{1} blocks ({2} KB) · frame arenas {3} ({4} KB)",
     "profiler.poolLine": "{0}: {1}/{2} blocks of {3} B, peak {4}",
-    "profiler.jobs": "Jobs: {0} threads · per frame {1} · stolen {2} · waiting {3} ms",
+    "profiler.jobs": "Jobs: threads {0} · per frame {1} · stolen {2} · waiting {3} ms",
     "profiler.threadLoad": "Worker thread load over the second:",
     "profiler.worker": "Thread {0}",
     "profiler.msHint": "(ms per frame, last second)",
