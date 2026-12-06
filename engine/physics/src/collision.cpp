@@ -141,22 +141,21 @@ MoveCheck CollisionWorld::canMoveFrom(BodyId body, Cell from, Direction directio
 }
 
 std::vector<BodyId> CollisionWorld::bodiesAt(Cell cell) const {
-    const auto it = m_occupancy.find(cellKey(cell));
-    if (!m_grid.contains(cell) || it == m_occupancy.end()) {
-        return {};
+    std::vector<BodyId> bodies;
+    if (!m_grid.contains(cell)) {
+        return bodies;
     }
-    return it->second;
+    for (BodyId other = firstAt(cell); other != kNoBody; other = m_bodies[other - 1].next) {
+        bodies.push_back(other);
+    }
+    return bodies;
 }
 
 BodyId CollisionWorld::blockerAt(Cell cell, BodyId exclude) const {
     if (!m_grid.contains(cell)) {
         return kNoBody;
     }
-    const auto it = m_occupancy.find(cellKey(cell));
-    if (it == m_occupancy.end()) {
-        return kNoBody;
-    }
-    for (const BodyId other : it->second) {
+    for (BodyId other = firstAt(cell); other != kNoBody; other = m_bodies[other - 1].next) {
         const Body& entry = m_bodies[other - 1];
         if (other != exclude && entry.desc.solid && !entry.desc.through) {
             return other;
@@ -174,19 +173,32 @@ const CollisionWorld::Body* CollisionWorld::find(BodyId body) const noexcept {
 }
 
 void CollisionWorld::link(BodyId body, Cell cell) {
-    if (m_grid.contains(cell)) {
-        m_occupancy[cellKey(cell)].push_back(body);
+    m_bodies[body - 1].next = kNoBody;
+    if (!m_grid.contains(cell)) {
+        return;
     }
+    const std::size_t cells = static_cast<std::size_t>(m_grid.width()) * static_cast<std::size_t>(m_grid.height());
+    if (m_firstInCell.size() != cells) {
+        m_firstInCell.resize(cells, kNoBody); // первое тело на карте (размер карты не меняется)
+    }
+    // В конец списка клетки: тела идут в порядке появления в клетке, как раньше.
+    BodyId* slot = &m_firstInCell[cellKey(cell)];
+    while (*slot != kNoBody) {
+        slot = &m_bodies[*slot - 1].next;
+    }
+    *slot = body;
 }
 
 void CollisionWorld::unlink(BodyId body, Cell cell) {
-    const auto it = m_occupancy.find(cellKey(cell));
-    if (!m_grid.contains(cell) || it == m_occupancy.end()) {
+    if (!m_grid.contains(cell) || cellKey(cell) >= m_firstInCell.size()) {
         return;
     }
-    std::erase(it->second, body);
-    if (it->second.empty()) {
-        m_occupancy.erase(it);
+    for (BodyId* slot = &m_firstInCell[cellKey(cell)]; *slot != kNoBody; slot = &m_bodies[*slot - 1].next) {
+        if (*slot == body) {
+            *slot = m_bodies[body - 1].next;
+            m_bodies[body - 1].next = kNoBody;
+            return;
+        }
     }
 }
 

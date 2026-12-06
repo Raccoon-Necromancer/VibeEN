@@ -1,3 +1,4 @@
+#include <rccfrg/core/memory.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/data/tilemap.hpp>
@@ -178,6 +179,40 @@ TEST_CASE("Тела: персонажи не проходят друг чере�
     CHECK_FALSE(world.exists(npc));
     CHECK(world.bodiesAt({0, 1}).empty());
     CHECK(world.bodiesAt({1, 1}).size() == 1);
+}
+
+TEST_CASE("Тела: несколько в клетке — в порядке появления; шаг не выделяет память (M12d)") {
+    CollisionWorld world(PassabilityGrid(4, 4));
+    const auto a = world.addBody({{1, 1}, false, false});
+    const auto b = world.addBody({{1, 1}, false, false});
+    const auto c = world.addBody({{1, 1}, true, false});
+    const auto hero = world.addBody({{0, 1}, true, false});
+    CHECK(world.bodiesAt({1, 1}) == std::vector<physics::BodyId>{a, b, c});
+    CHECK(world.blockerAt({1, 1}, hero) == c); // первое твёрдое
+
+    world.moveBody(b, {2, 1}); // из середины списка
+    CHECK(world.bodiesAt({1, 1}) == std::vector<physics::BodyId>{a, c});
+    world.moveBody(b, {1, 1}); // вернулось — в конец
+    CHECK(world.bodiesAt({1, 1}) == std::vector<physics::BodyId>{a, c, b});
+    world.removeBody(a); // из начала
+    CHECK(world.bodiesAt({1, 1}) == std::vector<physics::BodyId>{c, b});
+    world.removeBody(b); // из конца
+    CHECK(world.bodiesAt({1, 1}) == std::vector<physics::BodyId>{c});
+    world.moveBody(c, {5, 5}); // за картой: ни в одной клетке
+    CHECK(world.bodiesAt({1, 1}).empty());
+    world.moveBody(c, {3, 3});
+    CHECK(world.bodiesAt({3, 3}) == std::vector<physics::BodyId>{c});
+
+    // Раньше клетка была записью словаря со своим массивом — два выделения на шаг.
+    const bool counting = core::allocationCounting(); // первый вызов сам проверяет счётчик выделением
+    const std::uint64_t before = core::threadAllocations();
+    for (int step = 0; step < 100; ++step) {
+        world.moveBody(hero, {step % 4, 0});
+        (void)world.canMove(hero, Direction::Down);
+    }
+    if (counting) {
+        CHECK(core::threadAllocations() == before);
+    }
 }
 
 TEST_CASE("Тела: стены, край карты и «сквозь стены»") {

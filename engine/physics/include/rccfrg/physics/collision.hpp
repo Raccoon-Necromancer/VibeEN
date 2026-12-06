@@ -2,8 +2,8 @@
 
 #include <rccfrg/data/direction.hpp>
 
+#include <cstddef>
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
 
 namespace rccfrg::data {
@@ -126,16 +126,27 @@ private:
     struct Body {
         BodyDesc desc;
         bool alive = false;
+        BodyId next = kNoBody; // следующее тело в той же клетке
     };
 
     [[nodiscard]] const Body* find(BodyId body) const noexcept;
-    [[nodiscard]] int cellKey(Cell cell) const noexcept { return cell.y * m_grid.width() + cell.x; }
+    [[nodiscard]] std::size_t cellKey(Cell cell) const noexcept {
+        return static_cast<std::size_t>(cell.y) * static_cast<std::size_t>(m_grid.width()) +
+               static_cast<std::size_t>(cell.x);
+    }
+    // Первое тело в клетке (kNoBody — пусто); клетка — внутри карты.
+    [[nodiscard]] BodyId firstAt(Cell cell) const noexcept {
+        const std::size_t key = cellKey(cell);
+        return key < m_firstInCell.size() ? m_firstInCell[key] : kNoBody;
+    }
     void link(BodyId body, Cell cell);
     void unlink(BodyId body, Cell cell);
 
     PassabilityGrid m_grid;
     std::vector<Body> m_bodies; // индекс = id - 1
-    std::unordered_map<int, std::vector<BodyId>> m_occupancy; // клетка → тела
+    // Тела клетки — список через Body::next в порядке появления в клетке. Шаг тела не выделяет память (M12d):
+    // раньше клетка была записью словаря со своим массивом — два выделения на каждый шаг персонажа.
+    std::vector<BodyId> m_firstInCell; // клетка → первое тело
 };
 
 } // namespace rccfrg::physics
