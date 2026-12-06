@@ -4,7 +4,9 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -237,15 +239,16 @@ TEST_CASE("Счётчик выделений: operator new считается в
     }
     const std::uint64_t before = threadAllocations();
     const std::uint64_t total = totalAllocations();
+    // Не std::vector: в отладочной сборке MSVC контейнер выделяет ещё и прокси отладочных итераторов.
     auto* number = new int(5); // NOLINT(cppcoreguidelines-owning-memory): считается именно new
-    std::vector<int> numbers(100);
+    const auto numbers = std::make_unique<std::array<int, 100>>();
     CHECK(threadAllocations() == before + 2);
     CHECK(totalAllocations() >= total + 2);
     delete number; // NOLINT(cppcoreguidelines-owning-memory)
     std::uint64_t other = 0;
     std::thread thread([&other] {
         const std::uint64_t start = threadAllocations();
-        std::vector<int> local(10);
+        const auto local = std::make_unique<std::array<int, 10>>();
         other = threadAllocations() - start;
     });
     const std::uint64_t mine = threadAllocations();

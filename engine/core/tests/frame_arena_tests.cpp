@@ -140,4 +140,5 @@ TEST_CASE("Арена: у каждого потока своя, в учёте п
     }
     mine->reset();
     CHECK(frameVector<int>().get_allocator().resource() == mine);
+    mine->reset(); // в отладочной сборке MSVC пустой вектор взял из арены прокси итераторов
 }

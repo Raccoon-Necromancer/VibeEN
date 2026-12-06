@@ -239,18 +239,20 @@ TEST_CASE("Задачи: parallelFor — все куски, сумма, искл
 }
 
 TEST_CASE("Задачи: арена откатывается после задачи") {
+    // Задачу выполняет рабочий поток или главный, пока ждёт (он помогает), — проверяется арена того, кто выполнил.
+    FrameArena* arena = nullptr;
+    std::size_t usedBefore = 0;
     std::size_t usedInTask = 0;
-    std::size_t usedAfter = 1;
     const TaskHandle task = jobs().schedule([&] {
-        const std::size_t before = frameArena().used();
-        (void)frameArena().allocate(4096, 8);
-        usedInTask = frameArena().used() - before;
+        arena = &frameArena();
+        usedBefore = arena->used();
+        (void)arena->allocate(4096, 8);
+        usedInTask = arena->used() - usedBefore;
     });
     jobs().wait(task);
-    const TaskHandle check = jobs().schedule([&] { usedAfter = frameArena().used(); });
-    jobs().wait(check);
+    REQUIRE(arena != nullptr);
     CHECK(usedInTask >= 4096);
-    CHECK(usedAfter == 0);
+    CHECK(arena->used() == usedBefore);
 }
 
 TEST_CASE("Задачи: runInBackground — задача, результат в главном потоке") {
