@@ -33,8 +33,9 @@ struct Throws {
     }
 };
 
+// Размер равен выравниванию: иначе MSVC предупреждает о добавленных байтах (C4324), а предупреждения — ошибки.
 struct alignas(64) Wide {
-    char bytes[3]{};
+    char bytes[64]{};
 };
 
 } // namespace

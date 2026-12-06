@@ -18,3 +18,8 @@ race:crc32_update
 # спин-блокировкой SDL. Так задумано в SDL: оба значения ведут в одну функцию. В тестах SDL_Init нет,
 # и первым SDL вызывают сразу главный поток и поток ввода-вывода.
 race:initialize_jumptable
+
+# libdbus (её открывает SDL_Init, если есть шина D-Bus, — как на машинах CI): в SDL_Init библиотека берёт свои
+# блокировки в одном порядке, в dbus_connection_close при SDL_Quit — в обратном. Всё в главном потоке, код
+# libdbus не наш, собран без TSan. Локально отчёт виден под dbus-run-session.
+deadlock:libdbus-1.so
