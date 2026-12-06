@@ -20,7 +20,7 @@
 | [M9 · Графика](docs/milestones/M9.md) | Персонажи на карте — кадр 48×48 по клетке тайлсета, опора необязательна; картинки до 2048×2048 в игре и редакторе, горизонтальная прокрутка там, где не влезает | ✅ |
 | [M10 · Окна редактора](docs/milestones/M10.md) | В главном окне редактора — карта, список карт, тайлы и слои; под меню — строка окон «База данных», «Строки», «Ресурсы», «Плагины»; свойства карты, события и «Консоль · Проверка · Профайлер» — отдельными окнами, общие события — раздел базы данных | ✅ |
 | [M11 · Тайлмаппер](docs/milestones/M11.md) | Тайлсеты — из базы данных в окно «Тайлмаппер»: тайлмапы из 1–5 мастер-файлов — тайлсеты, автотайлы и анитайлы (анимированные тайлы) со свойствами тайлов; карта берёт до 10 тайлмапов, слоям назначаются до 16 тайлсетов, автотайлов и анитайлов; старые проекты переводятся | ✅ |
-| [M12 · Ядро](docs/milestones/M12.md) | Лог в файл, единые пути и асинхронное чтение, ресурсный менеджер, пулы и кадровый аллокатор, система задач, рефлексия типов, шина событий | M12a ✅, M12b ✅, M12c ✅ |
+| [M12 · Ядро](docs/milestones/M12.md) | Лог в файл, единые пути и асинхронное чтение, ресурсный менеджер, пулы и кадровый аллокатор, система задач, рефлексия типов, шина событий | M12a ✅, M12b ✅, M12c ✅, M12d ✅ |
 
 Архитектура и модули — в [docs/architecture](docs/architecture/README.md), ключевые решения — в [docs/decisions](docs/decisions/README.md), руководства — [редактор](docs/editor.md) и [плеер](docs/player.md).
 
@@ -108,10 +108,10 @@ rccfrg-build --project samples/demo --platform windows --platform linux --platfo
 - `tools/make_app_icons.py` — значки редактора, плеера и сборщика из `appicons/` для окон, меню Linux и APK, значки строк меню редактора ([`appicons/README.md`](appicons/README.md)).
 - `tools/make_stress_project.py` — большой проект из копии демо для замеров: карта 256×256 в трёх слоях, 2000 событий, по 1000 записей в разделах базы данных, событие из 2000 команд.
 - `tools/make_big_images_project.py` — копия демо с картинками 2048×2048: тайлмап с мастер-файлом 2048×2048 (тайлсет 42×42 тайла) и карта на нём, лист персонажа с кадром 512×512, иконки, листы анимаций, фон боя и враг (шаг CI «Картинки 2048×2048»).
-- `tools/measure.py` — замеры плеера, редактора и правки большого проекта (Release, Xvfb): таблица Markdown, `--json` — записать замер, `--compare` — таблица «до / после»: `python3 tools/measure.py --build build/linux-release --compare before.json`.
+- `tools/measure.py` — замеры плеера, редактора, правки большого проекта и сборки игры (Release, Xvfb): таблица Markdown, `--json` — записать замер, `--compare` — таблица «до / после»: `python3 tools/measure.py --build build/linux-release --compare before.json`.
 - `tools/sync_sdl_android.py` — Java-обвязка SDL в `android/` после обновления SDL.
 - `tools/make_test_exe.sh` — образец программы Windows `editor/tests/data/tiny.exe` для тестов правки ресурсов `.exe` (`clang`, `lld-link`, `llvm-rc`; файл лежит в репозитории).
-- Отладка движка: пресет `linux-asan` (Clang, ASan + UBSan; нужен `libclang-rt-18-dev`), с `-DRCCFRG_FUZZ=ON` — цели фаззинга `build/linux-asan/tests/fuzz/rccfrg_fuzz_*` (данные, сохранения, `.rccpak`, разметка, PNG); подавления утечек и гонок системных библиотек — `tools/lsan.supp`, `tools/tsan.supp`; сборка с Tracy — `-DRCCFRG_TRACY=ON`. Проверки clang-tidy — `.clang-tidy`, формат кода — `.clang-format` (clang-format 18); и то и другое проверяет CI.
+- Отладка движка: пресет `linux-asan` (Clang, ASan + UBSan; нужен `libclang-rt-18-dev`), с `-DRCCFRG_FUZZ=ON` — цели фаззинга `build/linux-asan/tests/fuzz/rccfrg_fuzz_*` (данные, сохранения, `.rccpak`, разметка, PNG); пресет `linux-tsan` (Clang, ThreadSanitizer: гонки между главным потоком, рабочими потоками задач и потоком ввода-вывода; запуск плеера — с `TSAN_OPTIONS="suppressions=$PWD/tools/tsan.supp"`); подавления утечек и гонок системных библиотек — `tools/lsan.supp`, `tools/tsan.supp`; сборка с Tracy — `-DRCCFRG_TRACY=ON`. Проверки clang-tidy — `.clang-tidy`, формат кода — `.clang-format` (clang-format 18); и то и другое проверяет CI.
 
 ## Модули движка
 
