@@ -2,6 +2,7 @@ rccfrg_add_module(core
     LAYER 0
     SOURCES
         src/async.cpp
+        src/event_bus.cpp
         src/file.cpp
         src/fixed_step_clock.cpp
         src/frame_arena.cpp
@@ -24,6 +25,7 @@ rccfrg_add_module(core
         rccfrg::zstd # архив .rccpak
     TESTS
         tests/async_tests.cpp
+        tests/event_bus_tests.cpp
         tests/file_tests.cpp
         tests/fixed_step_clock_tests.cpp
         tests/frame_arena_tests.cpp
