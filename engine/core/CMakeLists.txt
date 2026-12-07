@@ -14,6 +14,7 @@ rccfrg_add_module(core
         src/pool.cpp
         src/profiler.cpp
         src/random.cpp
+        src/reflect.cpp
         src/resources.cpp
         src/version.cpp
         src/vfs.cpp
@@ -33,6 +34,7 @@ rccfrg_add_module(core
         tests/pool_tests.cpp
         tests/profiler_tests.cpp
         tests/random_tests.cpp
+        tests/reflect_tests.cpp
         tests/resources_tests.cpp
         tests/version_tests.cpp
         tests/vfs_tests.cpp)
