@@ -203,6 +203,9 @@
     "battle.debuff": "{target}: {param} падает!",
     "battle.buffEnded": "{target}: {param} — как прежде.",
     "battle.enemyEscape": "{target} убегает!",
-    "battle.learned": "{target} изучает навык «{skill}»!"
+    "battle.learned": "{target} изучает навык «{skill}»!",
+    "npc.chronicler": "Летописец",
+    "chronicler.none": "Я записываю подвиги путников. О тебе в моей книге пока ни строчки — слаймы у пруда ждут.",
+    "chronicler.count": "Ты победил [color=accent]{var:enemies_defeated}[/color] врагов — всё записано в моей книге!"
   }
 }

@@ -5,7 +5,17 @@
 // победу без потерь» (в демо-проекте — 20, по умолчанию 10). Разрешения: battle (хук battleEnd) и
 // inventory (золото). Зависит от «Болтовни» (requires в plugin.json) — пример проверки зависимостей:
 // выключите «Болтовню» в панели «Плагины», и у «Награды» появится ошибка.
-import { events, inventory, params, log } from "rccfrg";
+//
+// С API 3 (шаг M12e) — событие шины enemyKilled: каждый побеждённый враг прибавляет 1 к переменной
+// «Побеждено врагов» (параметр, в демо — переменная 7 enemies_defeated); её называет Летописец на лугу.
+// Разрешение state (запись переменной).
+import { events, inventory, params, state, log } from "rccfrg";
+
+events.on("enemyKilled", (enemy) => {
+    const total = state.getVariable(params.defeatedVariable) + 1;
+    state.setVariable(params.defeatedVariable, total);
+    log(`враг ${enemy.enemyId} побеждён (группа ${enemy.troopId}) — всего ${total}`);
+});
 
 events.on("battleEnd", (battle) => {
     if (battle.outcome !== "win") {

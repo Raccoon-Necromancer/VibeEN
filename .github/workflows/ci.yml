@@ -228,9 +228,9 @@ jobs:
             tail -5 "${logs[0]}"
             exit 1
           fi
-          # Плагины демо загрузились без ошибок (M6c: манифест версии 2, уровень API 2).
-          for line in "Плагин chatter («Болтовня» 2.0.0, API 2) загружен" \
-                      "Плагин battle-reward («Награда за бой» 1.0.0, API 2) загружен"; do
+          # Плагины демо загрузились без ошибок (M6c: манифест версии 2; M12e: уровень API 3).
+          for line in "Плагин chatter («Болтовня» 2.0.0, API 3) загружен" \
+                      "Плагин battle-reward («Награда за бой» 1.1.0, API 3) загружен"; do
             if ! grep -q "$line" player.log; then
               echo "::error::Нет строки «$line»: плагин демо не загрузился"
               exit 1
@@ -893,6 +893,36 @@ jobs:
             echo "::error::Предупреждения в сценарии «Бой со слаймами»"
             exit 1
           fi
+      - name: Летописец — события шины и плагин (автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Шаг M12e: плагин «Награда за бой» считает побеждённых врагов по событию шины enemyKilled
+          # (переменная 7). После боя со слаймами герой поворачивается к Летописцу (справа) и
+          # заговаривает с ним — снимок кадра: «Ты победил 2 врагов».
+          WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          PRESS="$WALK"
+          for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          PRESS="$PRESS,right@1260,ok@1290"
+          rm -rf saves-chronicler && mkdir -p saves-chronicler
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-chronicler --press "$PRESS" \
+            --steps 1420 --screenshot chronicler-${{ matrix.preset }}.png 2>&1 | tee chronicler.log
+          for line in "\[battle-reward\] враг 1 побеждён (группа 1) — всего 2" "\[battle\] Экран боя закрыт: победа" \
+                      "Снимок кадра сохранён"; do
+            if ! grep -q "$line" chronicler.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Летописец»"
+              exit 1
+            fi
+          done
+          if grep -q "\[vulkan\]" chronicler.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula|plugin|events)\]" chronicler.log; then
+            echo "::error::Предупреждения в сценарии «Летописец»"
+            exit 1
+          fi
       - name: Анимации и автобой (автоматический ввод --press)
         shell: bash
         run: |
@@ -1465,6 +1495,8 @@ jobs:
             battle-${{ matrix.preset }}.png
             battle.log
             battle-end.log
+            chronicler-${{ matrix.preset }}.png
+            chronicler.log
             encounter-${{ matrix.preset }}.png
             encounter.log
             pad-${{ matrix.preset }}.png

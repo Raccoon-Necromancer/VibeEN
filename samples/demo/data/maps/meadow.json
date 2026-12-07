@@ -885,6 +885,46 @@
           ]
         }
       ]
+    },
+    {
+      "id": 12,
+      "name": "Летописец",
+      "x": 26,
+      "y": 14,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "villager",
+            "direction": "left"
+          },
+          "commands": [
+            {
+              "cmd": "if",
+              "cond": {
+                "variable": {
+                  "id": "enemies_defeated",
+                  "op": "==",
+                  "value": 0
+                }
+              },
+              "then": [
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.chronicler",
+                  "text": "str:chronicler.none"
+                }
+              ],
+              "else": [
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.chronicler",
+                  "text": "str:chronicler.count"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ]
 }

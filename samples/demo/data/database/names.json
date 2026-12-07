@@ -7,7 +7,8 @@
     "3": "house_seconds",
     "4": "next_story",
     "5": "hero_steps",
-    "6": "fisher_talks"
+    "6": "fisher_talks",
+    "7": "enemies_defeated"
   },
   "switches": {
     "1": "clock"
