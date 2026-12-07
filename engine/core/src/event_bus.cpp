@@ -289,6 +289,11 @@ std::vector<std::string> EventBus::recentEvents() const {
     return result;
 }
 
+bool EventBus::hasSubscribers(const TypeInfo& type) const noexcept {
+    const auto found = m_handlers.find(&type);
+    return found != m_handlers.end() && !found->second.empty();
+}
+
 std::size_t EventBus::subscriptionCount() const noexcept {
     return m_owners.size();
 }

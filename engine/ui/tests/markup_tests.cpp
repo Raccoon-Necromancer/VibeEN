@@ -169,8 +169,6 @@ TEST_CASE("Теги плагинов {p:имя} и {p:имя:аргумент} (
             return std::nullopt;
         }
         void runScript(const std::string&, const gameplay::PluginCallContext&) override {}
-        void onFrame(const gameplay::FrameInfo&) override {}
-        void onMapEnter(const std::string&) override {}
         std::optional<std::string> markupTag(std::string_view name, std::string_view arg) override {
             if (name == "weather") {
                 return arg.empty() ? std::string("ясно") : "завтра " + std::string(arg);

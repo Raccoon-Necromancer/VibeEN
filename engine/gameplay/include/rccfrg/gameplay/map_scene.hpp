@@ -80,8 +80,6 @@ struct MapContext {
     std::string music;
     // «Всегда бежать» (настройка): Shift и кнопка бега тогда переводят на шаг.
     bool alwaysDash = false;
-    // Автосохранение после перехода на другую карту (её первый start()); пусто — нет.
-    std::function<void(const MapScene&)> autosave;
 
     bool showDebug = false; // рамка безопасной области и панель отладки
     // Кнопка «≡» экранного геймпада в физических пикселях области вывода (если видна): панель отладки — правее.
@@ -119,7 +117,7 @@ public:
         Direction direction = Direction::Down;
         // Загрузка сохранения: положения событий и музыка из снимка (остальное — в GameState).
         const GameSnapshot* restore = nullptr;
-        // Карта открыта переходом: после входа — автосохранение (MapContext::autosave).
+        // Карта открыта переходом: событие входа MapEntered — с transfer (по нему плеер делает автосохранение).
         bool autosave = false;
     };
 

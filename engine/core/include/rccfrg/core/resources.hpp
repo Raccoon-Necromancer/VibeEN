@@ -27,6 +27,7 @@
 
 #include <rccfrg/core/async.hpp>
 #include <rccfrg/core/pool.hpp>
+#include <rccfrg/core/reflect.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -128,13 +129,18 @@ struct ResourceInfo {
     friend bool operator==(const ResourceInfo&, const ResourceInfo&) = default;
 };
 
-// Ресурс перезагружен (слушатели реестра; в M12e — событие шины).
-struct ResourceReload {
-    std::string_view type;
-    const std::string& path;
+// Ресурс перезагружен или пересобран — событие шины (core::events(), шаг M12e; главный поток, после замены объекта).
+// registry — Resources::id() реестра: у редактора и плеера свои реестры.
+struct ResourceReloaded {
+    std::string type;
+    std::string path;
     std::uint32_t variant = 0;
     std::uint32_t version = 0;
+    std::uint64_t registry = 0;
 };
+RCCFRG_REFLECT(ResourceReloaded, core::since(3), core::hint("файл ресурса изменился на диске и перечитан"),
+               RCCFRG_FIELD(type), RCCFRG_FIELD(path), RCCFRG_FIELD(variant, core::hidden()), RCCFRG_FIELD(version),
+               RCCFRG_FIELD(registry, core::hidden()))
 
 namespace detail {
 
@@ -287,9 +293,9 @@ public:
     void setHotReload(bool enabled, std::chrono::milliseconds interval = std::chrono::seconds(1));
     [[nodiscard]] bool hotReload() const noexcept;
 
-    // Слушатель перезагрузки и пересборки (главный поток, после замены объекта). Номер — для removeReloadListener.
-    int addReloadListener(std::function<void(const ResourceReload&)> listener);
-    void removeReloadListener(int id);
+    // Номер реестра в событии ResourceReloaded: перезагрузку и пересборку ресурса реестр публикует на шине
+    // (core::events()), подписчик сверяет номер со своим реестром.
+    [[nodiscard]] std::uint64_t id() const noexcept { return m_id; }
 
     // --- показ -----------------------------------------------------------------------------------
     [[nodiscard]] ResourceStats stats() const;
@@ -377,8 +383,7 @@ private:
     std::uint64_t m_listChanges = 0;
     std::vector<std::uint64_t> m_loads; // по типам
     std::vector<std::uint64_t> m_reloads;
-    std::vector<std::pair<int, std::function<void(const ResourceReload&)>>> m_listeners;
-    int m_nextListener = 1;
+    std::uint64_t m_id = 0;
     std::unique_ptr<Watcher> m_watcher;
     bool m_destroying = false;
 };

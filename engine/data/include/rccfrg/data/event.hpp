@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/load_result.hpp>
 
@@ -68,6 +69,8 @@ struct SelfSwitchCondition {
 // и свои ID: items.json, weapons.json, armors.json, accessories.json. В данных вид — ключ поля:
 // "item", "weapon", "armor", "accessory".
 enum class ItemKind : std::uint8_t { Item, Weapon, Armor, Accessory };
+RCCFRG_ENUM(ItemKind, {ItemKind::Item, "item"}, {ItemKind::Weapon, "weapon"}, {ItemKind::Armor, "armor"},
+            {ItemKind::Accessory, "accessory"})
 
 inline constexpr std::size_t kItemKindCount = 4;
 inline constexpr ItemKind kEquipmentKinds[] = {ItemKind::Weapon, ItemKind::Armor, ItemKind::Accessory};
@@ -255,6 +258,7 @@ struct PlayMusicCommand {
     int volume = 100;
     int fadeFrames = 60;
 };
+RCCFRG_REFLECT(PlayMusicCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(fadeFrames))
 
 // { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 100, "pitch": 100 }
 struct PlaySoundCommand {
@@ -262,6 +266,7 @@ struct PlaySoundCommand {
     int volume = 100;
     int pitch = 100;
 };
+RCCFRG_REFLECT(PlaySoundCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(pitch))
 
 // { "cmd": "plugin", "id": "chatter.phrase", "args": { … }, "speaker": "str:npc.traveler" }
 // Вызвать команду, которую зарегистрировал плагин JavaScript. "args" — любой JSON, его получает

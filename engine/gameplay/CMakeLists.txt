@@ -5,6 +5,7 @@ rccfrg_add_module(gameplay
         src/asset_refs.cpp
         src/battle/battle.cpp
         src/event_interpreter.cpp
+        src/events.cpp
         src/formula.cpp
         src/game_data.cpp
         src/game_state.cpp

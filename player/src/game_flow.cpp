@@ -1,10 +1,12 @@
 #include "game_flow.hpp"
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/vfs.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <SDL3/SDL_time.h>
@@ -36,7 +38,29 @@ PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
     const std::string real = core::realPath(m_directory);
     RCCFRG_LOG_INFO("save", "Папка сохранений: %s%s%s", m_directory.c_str(), real == m_directory ? "" : " — ",
                     real == m_directory ? "" : real.c_str());
+    // Подписки на шину (шаг M12e) — до чтения настроек: громкость ставит подписка на SettingsChanged.
+    m_mapEntered = core::events().subscribe<gameplay::MapEntered>(
+        [this](const gameplay::MapEntered& entered) { autosaveAfterTransfer(entered); });
+    m_settingsChanged = core::events().subscribe<gameplay::SettingsChanged>(
+        [this](const gameplay::SettingsChanged&) { applyVolume(); });
+    m_deps.scripts.setSettings(&m_settings);
     loadSettings();
+}
+
+void PlayerFlow::autosaveAfterTransfer(const gameplay::MapEntered& entered) {
+    if (!entered.transfer) {
+        return;
+    }
+    const gameplay::MapScene* map = currentMap();
+    if (map == nullptr || map->world().map().id != entered.mapId) {
+        return; // карта ещё не на экране (такого не бывает: start() — у сцены, уже стоящей в стеке)
+    }
+    SnapshotJob job = [&] {
+        const core::ScopedTiming timing("save-snapshot");
+        return takeSnapshot(*map);
+    }();
+    job.autosaveMap = entered.mapId;
+    queueSnapshot(std::move(job));
 }
 
 double PlayerFlow::uiScale(double automatic) const noexcept {
@@ -71,14 +95,6 @@ data::LoadResult<std::unique_ptr<gameplay::MapScene>> PlayerFlow::createMap(cons
         m_deps.map.reservedCommonEvents = std::move(reserved); // карта не загрузилась — игра идёт, как шла
         return map;
     }
-    m_deps.map.autosave = [this](const gameplay::MapScene& entered) {
-        SnapshotJob job = [&] {
-            const core::ScopedTiming timing("save-snapshot");
-            return takeSnapshot(entered);
-        }();
-        job.autosaveMap = entered.world().map().id;
-        queueSnapshot(std::move(job));
-    };
     return map;
 }
 
@@ -284,6 +300,7 @@ bool PlayerFlow::loadGame(int slot) {
                 }
                 RCCFRG_LOG_INFO("save", "Загружено: слот %d (карта \"%s\", время %s)", slot, snapshot.mapId.c_str(),
                                 gameplay::formatPlayTime(snapshot.state.playFrames()).c_str());
+                core::events().enqueue(gameplay::GameLoaded{slot});
                 return Future<SceneResult>::resolved(std::move(*map.value));
             });
     m_deps.scenes.goTo(std::move(scene), true, [this](const std::string& error) {
@@ -435,13 +452,18 @@ void PlayerFlow::loadSettings() {
 }
 
 void PlayerFlow::applySettings() {
+    m_deps.map.alwaysDash = m_settings.alwaysDash;
+    m_deps.map.showDebug = m_settings.showDebug;
+    // Громкость (подписка выше), плагины (rccfrg.settings — уже новые значения).
+    core::events().publish(gameplay::SettingsChanged{});
+}
+
+void PlayerFlow::applyVolume() {
     if (m_deps.audio != nullptr) {
         m_deps.audio->setVolume(audio::Bus::Master, static_cast<float>(m_settings.masterVolume) / 100.0f);
         m_deps.audio->setVolume(audio::Bus::Music, static_cast<float>(m_settings.musicVolume) / 100.0f);
         m_deps.audio->setVolume(audio::Bus::Sound, static_cast<float>(m_settings.soundVolume) / 100.0f);
     }
-    m_deps.map.alwaysDash = m_settings.alwaysDash;
-    m_deps.map.showDebug = m_settings.showDebug;
 }
 
 void PlayerFlow::storeSettings() {

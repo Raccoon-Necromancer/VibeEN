@@ -111,7 +111,6 @@ public:
                                                             .reservedCommonEvents = {},
                                                             .music = {},
                                                             .alwaysDash = false,
-                                                            .autosave = {},
                                                             .showDebug = false,
                                                             .menuButton = {},
                                                             .debugText = {}});

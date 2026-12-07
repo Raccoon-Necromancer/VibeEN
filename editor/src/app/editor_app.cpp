@@ -243,8 +243,8 @@ EditorApp::EditorApp(core::Window& window, render::Renderer& renderer, EditorOpt
     m_registry = std::make_unique<core::Resources>();
     render::registerResourceTypes(*m_registry, m_renderer);
     m_registry->setHotReload(true);
-    m_reloadListener = m_registry->addReloadListener([this](const core::ResourceReload& reload) {
-        if (reload.type != "image") {
+    m_reloadListener = core::events().subscribe<core::ResourceReloaded>([this](const core::ResourceReloaded& reload) {
+        if (reload.type != "image" || reload.registry != m_registry->id()) {
             return;
         }
         if (std::any_of(m_map.masters.begin(), m_map.masters.end(),
@@ -376,7 +376,7 @@ EditorApp::~EditorApp() {
         m_renderer.destroyTexture(m_build.icon);
     }
     m_resources.reset();
-    m_registry->removeReloadListener(m_reloadListener);
+    m_reloadListener.reset();
     m_registry.reset(); // текстуры удаляет рендерер — до него и до ImGui
     m_imguiRenderer.reset();
     ImGui_ImplSDL3_Shutdown();

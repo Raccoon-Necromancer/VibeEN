@@ -1,4 +1,5 @@
 #include <rccfrg/gameplay/battle/battle.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <doctest/doctest.h>
@@ -268,13 +269,6 @@ TEST_CASE("Хуки плагинов в бою (M6c): начало, урон, к
             return std::nullopt;
         }
         void runScript(const std::string&, const PluginCallContext&) override {}
-        void onFrame(const FrameInfo&) override {}
-        void onMapEnter(const std::string&) override {}
-        void onBattleStart(const BattleStartInfo& info) override {
-            ++starts;
-            CHECK(info.troopId == 2);
-        }
-        void onBattleEnd(const BattleEndInfo& info) override { end = info; }
         int modifyDamage(const DamageInfo& info) override {
             ++damages;
             CHECK(!info.user.name.empty());
@@ -282,8 +276,19 @@ TEST_CASE("Хуки плагинов в бою (M6c): начало, урон, к
             return info.target.enemy ? info.value / 2 : info.value;
         }
     } hooks;
+    // Начало и конец боя — события шины (шаг M12e).
+    const core::Subscription startSubscription =
+        core::events().subscribe<BattleStartInfo>([&](const BattleStartInfo& info) {
+            ++hooks.starts;
+            CHECK(info.troopId == 2);
+        });
+    const core::Subscription endSubscription =
+        core::events().subscribe<BattleEndInfo>([&](const BattleEndInfo& info) { hooks.end = info; });
+    std::vector<EnemyKilled> kills;
+    const core::Subscription killSubscription =
+        core::events().subscribe<EnemyKilled>([&](const EnemyKilled& killed) { kills.push_back(killed); });
     Fixture f;
-    BattleManager manager(f.state, f.db, &f.formulas, {2, true, false, 7}, {}, {}, {nullptr, {}, {}, &hooks});
+    BattleManager manager(f.state, f.db, &f.formulas, {2, true, false, 7}, {}, {}, {nullptr, &hooks});
     manager.start();
     CHECK(hooks.starts == 1);
     std::vector<Event> all;
@@ -301,6 +306,12 @@ TEST_CASE("Хуки плагинов в бою (M6c): начало, урон, к
     CHECK(hooks.end->exp == 30);
     CHECK(hooks.end->partyKnockouts == 0);
     CHECK(hooks.end->turns >= 1);
+    // Каждый враг группы побеждён — по событию на каждого (шаг M12e).
+    REQUIRE_FALSE(kills.empty());
+    for (const EnemyKilled& killed : kills) {
+        CHECK(killed.troopId == 2);
+        CHECK(killed.enemyId > 0);
+    }
 }
 
 TEST_CASE("Выбывший не получает опыта, выбывшая цель заменяется") {

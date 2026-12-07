@@ -165,7 +165,11 @@ ResourceCache::ResourceCache(core::Resources& resources, render::Renderer& rende
         core::ComposedType<MapAtlas>{.name = "atlas",
                                      .destroy = [gpu](MapAtlas& atlas) { destroyTileAtlas(*gpu, atlas.atlas); },
                                      .memory = [](const MapAtlas& atlas) { return atlasBytes(atlas.atlas); }});
-    m_listener = m_registry.addReloadListener([this](const core::ResourceReload& reload) { onReload(reload); });
+    m_listener = core::events().subscribe<core::ResourceReloaded>([this](const core::ResourceReloaded& reload) {
+        if (reload.registry == m_registry.id()) {
+            onReload(reload);
+        }
+    });
 }
 
 ResourceCache::ResourceCache(core::Resources& resources, render::Renderer& renderer, const GameData& game,
@@ -195,9 +199,7 @@ ResourceCache::ResourceCache(core::Resources& resources, render::Renderer& rende
         .watch = false});
 }
 
-ResourceCache::~ResourceCache() {
-    m_registry.removeReloadListener(m_listener);
-}
+ResourceCache::~ResourceCache() = default;
 
 core::Handle<render::Texture> ResourceCache::texture(const std::string& relativePath, core::ReadPriority priority) {
     return m_registry.load<render::Texture>(m_paths.resolve(relativePath), variant(), priority);
@@ -433,7 +435,7 @@ int ResourceCache::refresh() {
     return static_cast<int>(reloaded);
 }
 
-void ResourceCache::onReload(const core::ResourceReload& reload) {
+void ResourceCache::onReload(const core::ResourceReloaded& reload) {
     if (reload.type != "image") {
         return;
     }

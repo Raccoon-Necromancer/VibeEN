@@ -51,8 +51,6 @@ private:
             return std::nullopt;
         }
         void runScript(const std::string&, const gameplay::PluginCallContext&) override {}
-        void onFrame(const gameplay::FrameInfo&) override {}
-        void onMapEnter(const std::string&) override {}
         std::optional<std::string> markupTag(std::string_view name, std::string_view) override {
             return "‹" + std::string(name) + "›";
         }

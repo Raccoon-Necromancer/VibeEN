@@ -19,6 +19,7 @@
 // Сборка в реестре кэш не держит: её колбэки обращаются только к реестру и рендереру.
 
 #include <rccfrg/core/async.hpp>
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/map.hpp>
@@ -129,14 +130,14 @@ private:
     [[nodiscard]] std::uint32_t variant() const noexcept { return render::textureVariant(m_filter); }
     // Изображение мастер-файла в памяти (атласы).
     [[nodiscard]] core::Handle<render::ImageData> masterImage(const std::string& relativePath);
-    void onReload(const core::ResourceReload& reload);
+    void onReload(const core::ResourceReloaded& reload);
 
     core::Resources& m_registry;
     render::Renderer& m_renderer;
     data::ProjectPaths m_paths;
     render::TextureFilter m_filter;
     const GameData* m_game = nullptr;
-    int m_listener = 0;
+    core::Subscription m_listener; // перезагрузка ресурсов реестра — событие шины (M12e)
     std::set<std::string, std::less<>> m_atlases; // ID карт с атласами в реестре (пересборка при перезагрузке)
     // Окна редактора: хэндлы до refresh.
     std::map<std::string, core::Handle<render::Texture>, std::less<>> m_heldTextures;

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/jobs.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
@@ -103,6 +105,10 @@ private:
     [[nodiscard]] data::LoadResult<std::unique_ptr<gameplay::MapScene>>
     createMap(const gameplay::MapScene::Start& start, gameplay::PreparedMap prepared);
     void loadSettings();
+    // Громкость шин звука по настройкам (подписка на SettingsChanged).
+    void applyVolume();
+    // Вход на карту переходом (MapEntered с transfer) — автосохранение: снимок здесь, кодирование и запись — в фоне.
+    void autosaveAfterTransfer(const gameplay::MapEntered& entered);
 
     Deps m_deps;
     std::string m_directory;
@@ -110,6 +116,8 @@ private:
     data::Settings m_settings;
     const ui::ScreenEnv* m_env = nullptr;
     bool m_fatalError = false;
+    core::Subscription m_mapEntered; // автосохранение после перехода
+    core::Subscription m_settingsChanged; // громкость
 
     // Снимок для кодирования фоновой задачей: копия состояния, заголовок — на момент снимка.
     struct SnapshotJob {

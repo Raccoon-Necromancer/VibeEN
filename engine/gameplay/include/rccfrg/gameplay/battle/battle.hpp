@@ -157,12 +157,11 @@ struct BattleSetup {
     std::uint32_t seed = 1;
 };
 
-// Что нужно боевым событиям сверх БД: общие события, звук и музыка; плагины — хуки боя (начало, конец,
-// урон; M6c). Всё необязательно.
+// Что нужно боевым событиям сверх БД: общие события; плагины — хук урона «damage» (M6c). Всё необязательно.
+// Начало и конец боя, побеждённый враг, урон персонажу, звук и музыка боевых событий — события шины
+// (gameplay/events.hpp, шаг M12e).
 struct BattleServices {
     const std::map<int, data::CommonEventDef>* commonEvents = nullptr;
-    std::function<void(const data::PlaySoundCommand&)> playSound;
-    std::function<void(const data::PlayMusicCommand&)> playMusic;
     PluginHost* plugins = nullptr;
 };
 

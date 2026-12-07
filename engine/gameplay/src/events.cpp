@@ -1,0 +1,42 @@
+#include <rccfrg/gameplay/events.hpp>
+
+#include <rccfrg/core/resources.hpp>
+#include <rccfrg/gameplay/game_state.hpp>
+
+#include <array>
+
+namespace rccfrg::gameplay {
+
+std::span<const core::TypeInfo* const> engineEvents() {
+    static const std::array<const core::TypeInfo*, 18> kEvents = {
+        &core::typeInfo<FrameInfo>(),
+        &core::typeInfo<MapEntered>(),
+        &core::typeInfo<MapLeft>(),
+        &core::typeInfo<BattleStartInfo>(),
+        &core::typeInfo<BattleEndInfo>(),
+        &core::typeInfo<EnemyKilled>(),
+        &core::typeInfo<ActorDamaged>(),
+        &core::typeInfo<ItemGained>(),
+        &core::typeInfo<GoldChanged>(),
+        &core::typeInfo<SwitchChanged>(),
+        &core::typeInfo<VariableChanged>(),
+        &core::typeInfo<SettingsChanged>(),
+        &core::typeInfo<GameSaved>(),
+        &core::typeInfo<GameLoaded>(),
+        &core::typeInfo<core::ResourceReloaded>(),
+        &core::typeInfo<WindowResized>(),
+        &core::typeInfo<BattleSound>(),
+        &core::typeInfo<BattleMusic>(),
+    };
+    return kEvents;
+}
+
+void registerEvents(core::EventBus& bus) {
+    for (const core::TypeInfo* type : engineEvents()) {
+        bus.registerEvent(*type);
+        core::types().add(*type);
+    }
+    core::types().add<GameState>();
+}
+
+} // namespace rccfrg::gameplay

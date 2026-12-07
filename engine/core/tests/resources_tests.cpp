@@ -1,3 +1,4 @@
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/test/temp_folder.hpp>
@@ -224,8 +225,10 @@ TEST_CASE("Реестр: перезагрузка подменяет объек�
     TextType text;
     text.registerIn(resources);
     std::vector<std::string> reloaded;
-    const int listener = resources.addReloadListener([&](const ResourceReload& reload) {
-        reloaded.push_back(std::string(reload.type) + " " + reload.path + " " + std::to_string(reload.version));
+    // Перезагрузка — событие шины (M12e) с номером своего реестра.
+    const Subscription listener = events().subscribe<ResourceReloaded>([&](const ResourceReloaded& reload) {
+        CHECK(reload.registry == resources.id());
+        reloaded.push_back(reload.type + " " + reload.path + " " + std::to_string(reload.version));
     });
 
     Handle<std::string> handle = resources.loadNow<std::string>(path);
@@ -247,8 +250,6 @@ TEST_CASE("Реестр: перезагрузка подменяет объек�
     CHECK(handle.ready());
     CHECK(*handle == "новое");
     CHECK(handle.version() == 1);
-
-    resources.removeReloadListener(listener);
 }
 
 TEST_CASE("Реестр: загрузчик с replace перезагружает объект сам — без нового объекта и удаления прежнего") {

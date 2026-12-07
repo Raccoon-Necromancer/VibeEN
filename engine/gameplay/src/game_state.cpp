@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/game_state.hpp>
 
 #include <rccfrg/data/database.hpp>
+#include <rccfrg/gameplay/events.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -22,6 +23,9 @@ void GameState::setSwitch(int id, bool value) {
         m_switches.erase(id);
     }
     ++m_revision;
+    if (m_publish.on) {
+        core::events().enqueue(SwitchChanged{id, value});
+    }
 }
 
 int GameState::variable(int id) const noexcept {
@@ -39,6 +43,9 @@ void GameState::setVariable(int id, int value) {
         m_variables[id] = value;
     }
     ++m_revision;
+    if (m_publish.on) {
+        core::events().enqueue(VariableChanged{id, value});
+    }
 }
 
 bool GameState::selfSwitch(std::string_view mapId, int eventId, char letter) const {
@@ -70,8 +77,12 @@ void GameState::setSaveEnabled(bool enabled) {
 void GameState::setGold(int value) {
     value = std::clamp(value, 0, data::kMaxGold);
     if (value != m_gold) {
+        const int delta = value - m_gold;
         m_gold = value;
         ++m_revision;
+        if (m_publish.on) {
+            core::events().enqueue(GoldChanged{value, delta});
+        }
     }
 }
 
@@ -83,8 +94,12 @@ int GameState::itemCount(data::ItemKind kind, int id) const noexcept {
 
 void GameState::setItemCount(data::ItemKind kind, int id, int count) {
     count = std::clamp(count, 0, data::kMaxItemCount);
-    if (count == itemCount(kind, id)) {
+    const int before = itemCount(kind, id);
+    if (count == before) {
         return;
+    }
+    if (m_publish.on && count > before) {
+        core::events().enqueue(ItemGained{kind, id, count - before, count});
     }
     std::map<int, int>& items = m_inventory[static_cast<std::size_t>(kind)];
     if (count == 0) {

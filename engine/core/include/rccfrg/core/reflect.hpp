@@ -690,7 +690,7 @@ private:
         return ::rccfrg::core::detail::shortName(#Type);                                                               \
     }                                                                                                                  \
     [[maybe_unused]] constexpr auto rccfrgMembers(const Type*) noexcept {                                              \
-        using RccfrgSelf = Type;                                                                                       \
+        using RccfrgSelf [[maybe_unused]] = Type;                                                                      \
         return std::make_tuple(__VA_ARGS__);                                                                           \
     }
 

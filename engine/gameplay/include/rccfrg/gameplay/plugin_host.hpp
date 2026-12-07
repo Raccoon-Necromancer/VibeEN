@@ -13,7 +13,7 @@ struct PluginCallContext {
     int eventId = 0;
 };
 
-// Логический шаг для обработчиков events.on("frame").
+// Логический шаг для обработчиков events.on("frame") — событие шины (gameplay/events.hpp).
 struct FrameInfo {
     std::uint64_t frame = 0; // номер шага с начала игры
     std::string mapId;
@@ -69,16 +69,14 @@ public:
     // Код JavaScript из команды "script".
     virtual void runScript(const std::string& code, const PluginCallContext& context) = 0;
 
-    virtual void onFrame(const FrameInfo& frame) = 0;
-    virtual void onMapEnter(const std::string& mapId) = 0;
     // Данные плагинов для сохранения: JSON-объект «ID плагина → его объект» (rccfrg.storage).
     [[nodiscard]] virtual std::string saveData() const { return "{}"; }
     // Загрузка сохранения или новая игра ("{}"): заменить данные плагинов.
     virtual void loadData(const std::string& /*json*/) {}
 
     // --- уровень API 2 (M6c) ---
-    virtual void onBattleStart(const BattleStartInfo& /*info*/) {}
-    virtual void onBattleEnd(const BattleEndInfo& /*info*/) {}
+    // События frame, mapEnter, battleStart, battleEnd (и остальные события движка) плагины получают с шины событий
+    // (gameplay/events.hpp, шаг M12e), а не через хост. Урон — фильтр: значение возвращается логике боя.
     // Обработчики «damage» по порядку загрузки, каждый получает значение предыдущего; результат —
     // новое значение (не меньше 0).
     [[nodiscard]] virtual int modifyDamage(const DamageInfo& info) { return info.value; }

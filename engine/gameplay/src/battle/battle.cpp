@@ -2,6 +2,7 @@
 
 #include <rccfrg/ai/battle_ai.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <algorithm>
@@ -73,16 +74,9 @@ public:
         const auto it = events->find(id);
         return it != events->end() ? &it->second : nullptr;
     }
-    void playMusic(const data::PlayMusicCommand& command) override {
-        if (m_manager.m_services.playMusic) {
-            m_manager.m_services.playMusic(command);
-        }
-    }
-    void playSound(const data::PlaySoundCommand& command) override {
-        if (m_manager.m_services.playSound) {
-            m_manager.m_services.playSound(command);
-        }
-    }
+    // Звук и музыка боевых событий — событием шины: играет тот, кто подписан (экран боя, шаг M12e).
+    void playMusic(const data::PlayMusicCommand& command) override { core::events().publish(BattleMusic{command}); }
+    void playSound(const data::PlaySoundCommand& command) override { core::events().publish(BattleSound{command}); }
     std::optional<std::string> pluginCommand(const data::PluginCommand& command, int) override {
         RCCFRG_LOG_WARN("battle", "Команда плагина \"%s\" в бою пропущена", command.id.c_str());
         return std::nullopt;
@@ -296,9 +290,7 @@ void BattleManager::start() {
     emit(std::move(appear));
     rollInitiative();
     m_phase = Phase::Turn;
-    if (m_services.plugins != nullptr) {
-        m_services.plugins->onBattleStart({m_setup.troop, m_setup.canEscape, m_setup.canLose});
-    }
+    core::events().publish(BattleStartInfo{m_setup.troop, m_setup.canEscape, m_setup.canLose});
     if (checkEnd()) {
         return;
     }
@@ -930,6 +922,9 @@ void BattleManager::applyDamage(BattlerRef userRef, BattlerRef targetRef, const 
     event.value = amount;
     emit(std::move(event));
     mp ? changeMp(target, -amount) : changeHp(target, -amount);
+    if (targetRef.side == Side::Party) {
+        core::events().publish(ActorDamaged{target.actorId, amount, mp, critical, target.hp});
+    }
 }
 
 void BattleManager::applyEffects(BattlerRef userRef, BattlerRef targetRef,
@@ -1053,6 +1048,9 @@ void BattleManager::knockOut(Battler& target) {
         target.states.clear();
     }
     writeBack(target); // у персонажа — состояние «Без сил»
+    if (target.ref.side == Side::Enemies) {
+        core::events().publish(EnemyKilled{target.enemyId, target.ref.index, m_setup.troop});
+    }
     Event defeated = makeEvent(EventKind::Defeated);
     defeated.target = target.ref;
     emit(std::move(defeated));
@@ -1516,9 +1514,6 @@ void BattleManager::victory() {
 }
 
 void BattleManager::notifyEnd(std::string_view outcome) {
-    if (m_services.plugins == nullptr) {
-        return;
-    }
     BattleEndInfo info;
     info.troopId = m_setup.troop;
     info.outcome = std::string(outcome);
@@ -1526,7 +1521,7 @@ void BattleManager::notifyEnd(std::string_view outcome) {
     info.partyKnockouts = m_partyKnockouts;
     info.exp = m_rewards.exp;
     info.gold = m_rewards.gold;
-    m_services.plugins->onBattleEnd(info);
+    core::events().publish(info);
 }
 
 DamageBattler BattleManager::damageBattler(BattlerRef ref) const {

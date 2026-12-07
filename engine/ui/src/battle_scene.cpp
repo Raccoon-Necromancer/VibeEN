@@ -10,9 +10,11 @@
 
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/gameplay/battle/battle.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/input/input.hpp>
 
 #include <algorithm>
@@ -215,6 +217,7 @@ class BattlePage final : public Page {
 public:
     BattlePage(const ScreenEnv& env, data::BattleCommand command, std::function<void(BattleOutcome)> onFinish)
         : m_command(std::move(command)), m_onFinish(std::move(onFinish)), m_state(env.state),
+          m_soundSubscription(subscribeSound(env)), m_musicSubscription(subscribeMusic(env)),
           m_manager(
               env.state, env.game.database, env.formulas,
               {m_command.troop, m_command.canEscape, m_command.canLose, seedFor(env)},
@@ -294,27 +297,41 @@ public:
     }
 
 private:
-    // Что нужно боевым событиям: общие события проекта, звук и музыка.
+    // Что нужно боевым событиям: общие события проекта и плагины (хук урона).
     static gameplay::battle::BattleServices services(const ScreenEnv& env) {
         gameplay::battle::BattleServices result;
         result.commonEvents = &env.game.commonEvents;
         result.plugins = env.plugins;
-        audio::AudioSystem* audio = env.ui.audio;
-        if (audio != nullptr) {
-            result.playSound = [audio, &env](const data::PlaySoundCommand& command) {
-                audio->playSound(env.game.paths.resolve(command.file), static_cast<float>(command.volume) / 100.0f,
-                                 static_cast<float>(command.pitch) / 100.0f);
-            };
-            result.playMusic = [audio, &env](const data::PlayMusicCommand& command) {
-                if (command.file.empty()) {
-                    audio->stopMusic(static_cast<float>(command.fadeFrames) / 60.0f);
-                } else {
-                    audio->playMusic(env.game.paths.resolve(command.file), static_cast<float>(command.volume) / 100.0f,
-                                     static_cast<float>(command.fadeFrames) / 60.0f);
-                }
-            };
-        }
         return result;
+    }
+
+    // Звук и музыка боевых событий — подпиской на события боя (шаг M12e); подписки живут, пока жив экран боя.
+    static core::Subscription subscribeSound(const ScreenEnv& env) {
+        audio::AudioSystem* audio = env.ui.audio;
+        if (audio == nullptr) {
+            return {};
+        }
+        return core::events().subscribe<gameplay::BattleSound>([audio, &env](const gameplay::BattleSound& sound) {
+            const data::PlaySoundCommand& command = sound.command;
+            audio->playSound(env.game.paths.resolve(command.file), static_cast<float>(command.volume) / 100.0f,
+                             static_cast<float>(command.pitch) / 100.0f);
+        });
+    }
+
+    static core::Subscription subscribeMusic(const ScreenEnv& env) {
+        audio::AudioSystem* audio = env.ui.audio;
+        if (audio == nullptr) {
+            return {};
+        }
+        return core::events().subscribe<gameplay::BattleMusic>([audio, &env](const gameplay::BattleMusic& music) {
+            const data::PlayMusicCommand& command = music.command;
+            if (command.file.empty()) {
+                audio->stopMusic(static_cast<float>(command.fadeFrames) / 60.0f);
+            } else {
+                audio->playMusic(env.game.paths.resolve(command.file), static_cast<float>(command.volume) / 100.0f,
+                                 static_cast<float>(command.fadeFrames) / 60.0f);
+            }
+        });
     }
 
     // Зерно боя: от игрового времени и числа боёв — повторяемо в проверках по шагам (--press).
@@ -1383,6 +1400,8 @@ private:
     data::BattleCommand m_command;
     std::function<void(BattleOutcome)> m_onFinish;
     gameplay::GameState& m_state;
+    core::Subscription m_soundSubscription; // до боя: команды звука в событиях начала боя
+    core::Subscription m_musicSubscription;
     BattleManager m_manager;
     Mode m_mode = Mode::Playing;
     Pending m_pendingAction;

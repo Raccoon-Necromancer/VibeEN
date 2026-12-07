@@ -46,6 +46,7 @@
 
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/async.hpp>
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/fixed_step_clock.hpp>
 #include <rccfrg/core/frame_arena.hpp>
@@ -57,6 +58,8 @@
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
+#include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -771,6 +774,10 @@ int main(int argc, char** argv) {
     // Реестр ресурсов (шаг M12c): текстуры, звуки, исходники плагинов, листы, атласы и документы карт. Объявлен после
     // рендерера и данных игры и раньше всего, что держит его хэндлы: удаляется после них и до рендерера.
     core::Resources registry;
+    // Описания типов и события движка (шаг M12e): по имени — для плагинов (events.on) и панели отладки.
+    gameplay::registerEvents();
+    data::registerTypes();
+    scene::registerTypes();
     render::registerResourceTypes(registry, *renderer);
     audio::registerSoundResource(registry);
     script::registerScriptResource(registry);
@@ -820,6 +827,7 @@ int main(int argc, char** argv) {
     // Состояние игры (переключатели, переменные) и всё, что общее у карт, живёт дольше карт.
     // Новую игру или загрузку начинает PlayerFlow (титул, --new-game, --load-slot).
     gameplay::GameState gameState;
+    gameState.setPublishEvents(true); // золото, вещи, переключатели, переменные — события шины (очередь кадра)
     const gameplay::GameData& gameData = *game.value;
 
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
@@ -851,7 +859,6 @@ int main(int argc, char** argv) {
                                     .reservedCommonEvents = {},
                                     .music = {},
                                     .alwaysDash = false,
-                                    .autosave = {},
                                     .showDebug = options.showDebug,
                                     .menuButton = {},
                                     .debugText = {}};
@@ -1111,6 +1118,7 @@ int main(int argc, char** argv) {
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 renderer->onWindowResized();
+                core::events().publish(gameplay::WindowResized{event.window.data1, event.window.data2});
                 break;
             case SDL_EVENT_WILL_ENTER_BACKGROUND:
                 if (!inBackground) {
@@ -1283,6 +1291,11 @@ int main(int argc, char** argv) {
             }
         }
         logicZone.reset();
+        {
+            // Фаза «Шина»: события, поставленные в очередь за шаги кадра (состояние игры, сохранения, плагины).
+            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Шина");
+            core::events().dispatchQueued();
+        }
 
         if (!lastFrame &&
             ((options.frames > 0 && renderedFrames >= options.frames - 1) ||

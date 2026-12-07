@@ -1,11 +1,13 @@
 #include <rccfrg/core/resources.hpp>
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/platform.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -170,7 +172,10 @@ const void* ResourceRef::object() const noexcept {
 
 // --- Resources ----------------------------------------------------------------------------------
 
-Resources::Resources(std::size_t budget) : m_budget(budget) {}
+Resources::Resources(std::size_t budget) : m_budget(budget) {
+    static std::atomic<std::uint64_t> next{1};
+    m_id = next.fetch_add(1);
+}
 
 Resources::~Resources() {
     setHotReload(false);
@@ -446,16 +451,10 @@ void Resources::notifyWaiters(SlotKey index) {
 }
 
 void Resources::notifyReload(SlotKey index) {
-    if (m_listeners.empty()) {
-        return;
-    }
     const Slot& slot = *m_slots.get(index);
-    const std::string path = slot.path; // слушатель может выгрузить ресурсы
-    const ResourceReload reload{m_types[slot.type]->name, path, slot.variant, slot.version};
-    const auto listeners = m_listeners; // слушатель может добавить или убрать слушателей
-    for (const auto& [id, listener] : listeners) {
-        listener(reload);
-    }
+    // Копия полей: подписчик может выгрузить ресурсы.
+    const ResourceReloaded reload{m_types[slot.type]->name, slot.path, slot.variant, slot.version, m_id};
+    events().publish(reload);
 }
 
 void Resources::unload(SlotKey index) {
@@ -655,16 +654,6 @@ void Resources::unwatchFile(const std::string& path) {
     if (it != m_watcher->files.end() && --it->second.slots <= 0) {
         m_watcher->files.erase(it);
     }
-}
-
-int Resources::addReloadListener(std::function<void(const ResourceReload&)> listener) {
-    const int id = m_nextListener++;
-    m_listeners.emplace_back(id, std::move(listener));
-    return id;
-}
-
-void Resources::removeReloadListener(int id) {
-    std::erase_if(m_listeners, [id](const auto& entry) { return entry.first == id; });
 }
 
 ResourceStats Resources::stats() const {

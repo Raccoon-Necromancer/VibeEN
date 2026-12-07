@@ -81,6 +81,9 @@ public:
     [[nodiscard]] Subscription subscribe(const TypeInfo& type, Handler handler);
 
     template <Reflected E> void publish(const E& event) { publish(typeInfo<E>(), &event); }
+    // Есть ли подписчики: событие каждого кадра не собирается зря.
+    template <Reflected E> [[nodiscard]] bool hasSubscribers() const noexcept { return hasSubscribers(typeInfo<E>()); }
+    [[nodiscard]] bool hasSubscribers(const TypeInfo& type) const noexcept;
     void publish(const TypeInfo& type, const void* event);
 
     template <Reflected E> void enqueue(E event) {

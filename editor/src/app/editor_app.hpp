@@ -21,6 +21,7 @@
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/build/android_tools.hpp>
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/editor/assets.hpp>
@@ -811,7 +812,7 @@ private:
     // Реестр ресурсов (шаг M12c) — на всё время работы редактора, раньше кэша проекта: тот удаляется первым.
     // Опрос файлов включён: изменённые картинки подхватывают «Тайлмаппер», «Ресурсы» и карта.
     std::unique_ptr<core::Resources> m_registry;
-    int m_reloadListener = 0;
+    core::Subscription m_reloadListener; // ResourceReloaded на шине (M12e)
     std::unique_ptr<gameplay::ResourceCache> m_resources;
     // Атласы окон, которые сменились, — удалить до следующего кадра (OwnedAtlas). Объявлен до карты и мини-карты:
     // их атласы уходят сюда при разрушении.

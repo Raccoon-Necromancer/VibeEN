@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 
@@ -141,7 +142,20 @@ public:
     void addBattle() noexcept { ++m_battleCount; }
     void setBattleCount(int count) noexcept { m_battleCount = count; }
 
+    // События шины об изменении золота, вещей, переключателей и переменных (gameplay/events.hpp) — в очередь до
+    // конца кадра. Включает плеер у состояния игры; копия состояния (снимок для сохранения, разбор в фоне) их не
+    // публикует, присваивание не меняет у состояния, в которое присваивают.
+    void setPublishEvents(bool enabled) noexcept { m_publish.on = enabled; }
+
 private:
+    struct PublishFlag {
+        bool on = false;
+        PublishFlag() = default;
+        PublishFlag(const PublishFlag&) noexcept {}
+        PublishFlag& operator=(const PublishFlag&) noexcept { return *this; }
+        ~PublishFlag() = default;
+    };
+
     std::map<int, bool> m_switches;
     std::map<int, int> m_variables;
     std::set<SelfSwitchKey, std::less<>> m_selfSwitches; // включённые
@@ -156,6 +170,19 @@ private:
     std::uint64_t m_steps = 0;
     int m_battleCount = 0;
     std::uint64_t m_revision = 0;
+    PublishFlag m_publish;
 };
+
+// Методы для плагинов (state.* в JavaScript, шаг M12e): имя, разрешение, уровень API, описание для списка API.
+RCCFRG_REFLECT(GameState,
+               RCCFRG_METHOD(switchValue, core::name("getSwitch"), core::idArg(), core::since(1),
+                             core::hint("переключатель")),
+               RCCFRG_METHOD(setSwitch, core::idArg(), core::permission("state"), core::since(1),
+                             core::hint("включить или выключить переключатель")),
+               RCCFRG_METHOD(variable, core::name("getVariable"), core::idArg(), core::since(1),
+                             core::hint("переменная")),
+               RCCFRG_METHOD(setVariable, core::idArg(), core::permission("state"), core::since(1),
+                             core::hint("записать переменную")),
+               RCCFRG_METHOD(gold, core::since(1), core::hint("золото партии")))
 
 } // namespace rccfrg::gameplay

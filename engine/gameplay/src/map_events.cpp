@@ -5,6 +5,7 @@
 
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/gameplay/events.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -210,6 +211,7 @@ void MapScene::performTransfer() {
     start.autosave = true;
     RCCFRG_LOG_INFO("event", "Перенос: \"%s\" → \"%s\" (%d, %d)", m_world->map().id.c_str(), command.map.c_str(),
                     command.x, command.y);
+    core::events().publish(MapLeft{m_world->map().id, command.map});
     // Новая карта готовится в фоне, пока экран гаснет (шаг M12b); эта карта стоит до замены. Не вышло — экран
     // проявляется на этой карте, событие идёт дальше.
     m_transferring = true;

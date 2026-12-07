@@ -4,6 +4,7 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/gameplay/events.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -277,9 +278,9 @@ void MapScene::start() {
         return;
     }
     m_entered = true;
-    if (m_context.plugins != nullptr) {
-        m_context.plugins->onMapEnter(m_world->map().id);
-    }
+    // Плагины (mapEnter), панель отладки; вход переходом — ещё и автосохранение (подписка плеера, шаг M12e).
+    // Музыка карты — до события: подписчик сохраняет снимок с ней.
+    const bool transfer = m_autosaveOnEnter;
     // Музыка карты: если у карты её нет, продолжает играть прежняя. После загрузки — та, что
     // играла при сохранении.
     const std::string music = m_restoredMusic.value_or(m_world->map().music);
@@ -293,9 +294,7 @@ void MapScene::start() {
             }
         }
     }
-    if (m_autosaveOnEnter && m_context.autosave) {
-        m_context.autosave(*this);
-    }
+    core::events().publish(MapEntered{m_world->map().id, transfer});
 }
 
 GameSnapshot MapScene::snapshot() const {
@@ -417,9 +416,10 @@ void MapScene::update() {
 
     ++m_context.frame;
     m_context.state.addPlayFrame();
-    if (m_context.plugins != nullptr) {
+    // Шаг карты — событие шины (обработчики frame плагинов); без подписчиков — без сборки события.
+    if (core::events().hasSubscribers<FrameInfo>()) {
         const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
-        m_context.plugins->onFrame({m_context.frame, m_world->map().id, grid.x, grid.y});
+        core::events().publish(FrameInfo{m_context.frame, m_world->map().id, grid.x, grid.y});
     }
 
     m_world->beginStep();

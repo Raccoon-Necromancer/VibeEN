@@ -1,8 +1,10 @@
 #include <rccfrg/gameplay/save_game.hpp>
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/events.hpp>
 
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_timer.h>
@@ -492,6 +494,8 @@ bool SaveStore::write(int slot, std::span<const std::uint8_t> bytes) {
         return false;
     }
     RCCFRG_LOG_INFO("save", "Сохранено: слот %d (%zu байт)", slot, bytes.size());
+    // В очередь шины: автосохранение пишет фоновая задача.
+    core::events().enqueue(GameSaved{slot});
     return true;
 }
 
