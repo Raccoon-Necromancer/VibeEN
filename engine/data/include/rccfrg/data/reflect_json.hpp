@@ -110,7 +110,7 @@ template <core::Reflected T> Json objectToJson(const T& object) {
 }
 
 template <class M> Json valueToJson(const M& value, const core::Attributes& attributes) {
-    if constexpr (std::is_same_v<M, bool> || std::is_integral_v<M>) {
+    if constexpr (std::is_same_v<M, bool> || std::is_integral_v<M> || std::is_same_v<M, std::string>) {
         return value;
     } else if constexpr (std::is_floating_point_v<M>) {
         const auto number = static_cast<double>(value);
@@ -118,8 +118,6 @@ template <class M> Json valueToJson(const M& value, const core::Attributes& attr
             return std::string(attributes.specialName);
         }
         return roundToStep(number, attributes.step);
-    } else if constexpr (std::is_same_v<M, std::string>) {
-        return value;
     } else if constexpr (core::ReflectedEnum<M>) {
         return std::string(core::enumName(value));
     } else if constexpr (core::Reflected<M>) {

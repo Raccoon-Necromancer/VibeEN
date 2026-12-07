@@ -243,18 +243,37 @@ template <class T, class M> struct IsFieldDesc<FieldDesc<T, M>> : std::true_type
 template <class T> struct IsMethodDesc : std::false_type {};
 template <class T, class F> struct IsMethodDesc<MethodDesc<T, F>> : std::true_type {};
 
-template <class T, class M, Attribute... A>
-constexpr FieldDesc<T, M> makeField(std::string_view name, M T::*member, const A&... attributes) noexcept {
-    FieldDesc<T, M> desc{name, member, {}};
-    (attributes.apply(desc.attributes), ...);
-    return desc;
+// makeField(имя, член)(атрибуты…): атрибуты — вторым вызовом, чтобы макросу не нужен был __VA_OPT__ (его не знает
+// прежний препроцессор MSVC): пустые скобки допустимы при любом.
+template <class T, class M> struct FieldMaker {
+    std::string_view name;
+    M T::*member;
+
+    template <Attribute... A> constexpr FieldDesc<T, M> operator()(const A&... attributes) const noexcept {
+        FieldDesc<T, M> desc{name, member, {}};
+        (attributes.apply(desc.attributes), ...);
+        return desc;
+    }
+};
+
+template <class F> struct MethodMaker {
+    std::string_view name;
+    F function;
+
+    template <Attribute... A>
+    constexpr MethodDesc<std::nullptr_t, F> operator()(const A&... attributes) const noexcept {
+        MethodDesc<std::nullptr_t, F> desc{name, function, {}};
+        (attributes.apply(desc.attributes), ...);
+        return desc;
+    }
+};
+
+template <class T, class M> constexpr FieldMaker<T, M> makeField(std::string_view name, M T::*member) noexcept {
+    return {name, member};
 }
 
-template <class F, Attribute... A>
-constexpr auto makeMethod(std::string_view name, F function, const A&... attributes) noexcept {
-    MethodDesc<std::nullptr_t, F> desc{name, function, {}};
-    (attributes.apply(desc.attributes), ...);
-    return desc;
+template <class F> constexpr MethodMaker<F> makeMethod(std::string_view name, F function) noexcept {
+    return {name, function};
 }
 
 // "data::Settings" → "Settings".
@@ -477,14 +496,12 @@ template <class M> std::optional<M> fromValue(const Value& value) {
 }
 
 template <class M> Value toValue(const M& value) {
-    if constexpr (std::same_as<M, bool>) {
+    if constexpr (std::same_as<M, bool> || std::same_as<M, std::string>) {
         return value;
     } else if constexpr (std::integral<M>) {
         return static_cast<std::int64_t>(value);
     } else if constexpr (std::floating_point<M>) {
         return static_cast<double>(value);
-    } else if constexpr (std::same_as<M, std::string>) {
-        return value;
     } else if constexpr (ReflectedEnum<M>) {
         return std::string(enumName(value));
     } else {
@@ -515,6 +532,8 @@ template <class M> std::string setValue(M& target, const Value& value, const Att
 }
 
 template <class F> struct MethodTraits;
+// QUALIFIERS — квалификаторы метода: скобки вокруг них недопустимы.
+// NOLINTBEGIN(bugprone-macro-parentheses)
 #define RCCFRG_METHOD_TRAITS(QUALIFIERS, CONST)                                                                        \
     template <class R, class C, class... A> struct MethodTraits<R (C::*)(A...) QUALIFIERS> {                           \
         using Result = R;                                                                                              \
@@ -528,6 +547,7 @@ RCCFRG_METHOD_TRAITS(const, true)
 RCCFRG_METHOD_TRAITS(noexcept, false)
 RCCFRG_METHOD_TRAITS(const noexcept, true)
 #undef RCCFRG_METHOD_TRAITS
+// NOLINTEND(bugprone-macro-parentheses)
 
 template <class T, std::size_t I> constexpr auto memberAt() noexcept {
     return std::get<I>(membersOf<T>());
@@ -695,12 +715,10 @@ private:
     }
 
 // Поле field описываемой структуры и его атрибуты.
-#define RCCFRG_FIELD(field, ...)                                                                                       \
-    ::rccfrg::core::detail::makeField(#field, &RccfrgSelf::field __VA_OPT__(, ) __VA_ARGS__)
+#define RCCFRG_FIELD(field, ...) ::rccfrg::core::detail::makeField(#field, &RccfrgSelf::field)(__VA_ARGS__)
 
 // Метод method описываемой структуры и его атрибуты (core::name — имя снаружи).
-#define RCCFRG_METHOD(method, ...)                                                                                     \
-    ::rccfrg::core::detail::makeMethod(#method, &RccfrgSelf::method __VA_OPT__(, ) __VA_ARGS__)
+#define RCCFRG_METHOD(method, ...) ::rccfrg::core::detail::makeMethod(#method, &RccfrgSelf::method)(__VA_ARGS__)
 
 // Имена значений перечисления: RCCFRG_ENUM(Direction, {Direction::Down, "down"}, …).
 #define RCCFRG_ENUM(Type, ...)                                                                                         \

@@ -46,7 +46,9 @@ TEST_CASE("Шина: рассылка по порядку подписки, от
     CHECK(bus.publishedCount() == 2);
 
     Subscription moved = std::move(first);
-    CHECK_FALSE(first.active()); // NOLINT(bugprone-use-after-move): проверка, что подписка перешла
+    // Проверка, что подписка перешла.
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+    CHECK_FALSE(first.active());
     bus.publish(EnemyKilled{5, 1});
     CHECK(calls.back() == "a5");
     moved.reset();

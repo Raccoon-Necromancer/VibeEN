@@ -106,8 +106,8 @@ private:
 BattleManager::BattleManager(GameState& state, const data::Database& database, FormulaEngine* formulas,
                              BattleSetup setup, TextFn text, TermFn term, BattleServices services)
     : m_state(state), m_db(database), m_formulas(formulas), m_setup(setup), m_text(std::move(text)),
-      m_term(std::move(term)), m_services(std::move(services)), m_troop(database.troop(setup.troop)),
-      m_random(setup.seed), m_host(std::make_unique<EventHostImpl>(*this)),
+      m_term(std::move(term)), m_services(services), m_troop(database.troop(setup.troop)), m_random(setup.seed),
+      m_host(std::make_unique<EventHostImpl>(*this)),
       m_interpreter(std::make_unique<EventInterpreter>(state, m_messages, m_host.get(), &database)) {}
 
 BattleManager::~BattleManager() = default;
