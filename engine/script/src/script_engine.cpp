@@ -1,5 +1,6 @@
 #include <rccfrg/script/script_engine.hpp>
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/frame_arena.hpp>
 #include <rccfrg/core/jobs.hpp>
@@ -8,6 +9,8 @@
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 
@@ -50,10 +53,6 @@ constexpr std::size_t kMaxRejectionReports = 10;
 constexpr std::size_t kMaxStorageDepth = 248;
 constexpr std::string_view kApiModulePrefix = "rccfrg@"; // модуль API плагина: "rccfrg@<id>"
 constexpr std::string_view kDeniedModulePrefix = "#denied:"; // импорт, который плагину не положен
-
-// События events.on по порядку (имена — строки Event таблицы API).
-enum class Hook : std::uint8_t { Frame, MapEnter, BattleStart, BattleEnd, Damage, Count };
-constexpr std::string_view kHookNames[] = {"frame", "mapEnter", "battleStart", "battleEnd", "damage"};
 
 struct Handler {
     JSValue function = JS_UNDEFINED;
@@ -241,7 +240,18 @@ struct ScriptEngine::Impl {
     std::vector<Slot> slots;
     std::vector<ApiFunction> functions; // по строкам таблицы API (nullptr — не функция)
     std::map<std::string, Handler, std::less<>> commands;
-    std::array<std::vector<Handler>, static_cast<std::size_t>(Hook::Count)> hooks;
+    std::vector<Handler> damageHandlers; // фильтр «damage» (не событие шины)
+    // События шины (шаг M12e): тип → обработчики плагинов и подписка на шине — одна на тип, пока есть обработчики.
+    struct BusEvent {
+        std::vector<Handler> handlers;
+        core::Subscription subscription;
+        std::string where; // "событие <имя>" — для сообщений и профайлера
+    };
+    std::map<const core::TypeInfo*, BusEvent> busEvents;
+    // Свои события плагинов (events.emit): имя → обработчики; на шине — PluginEvent.
+    std::map<std::string, std::vector<Handler>, std::less<>> pluginEvents;
+    core::Subscription pluginEventSubscription;
+    const data::Settings* settings = nullptr; // rccfrg.settings (nullptr — по умолчанию)
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
@@ -278,7 +288,17 @@ struct ScriptEngine::Impl {
             for (auto& [id, handler] : commands) {
                 JS_FreeValue(context, handler.function);
             }
-            for (auto& list : hooks) {
+            for (Handler& handler : damageHandlers) {
+                JS_FreeValue(context, handler.function);
+            }
+            pluginEventSubscription.reset();
+            for (auto& [type, event] : busEvents) {
+                event.subscription.reset();
+                for (Handler& handler : event.handlers) {
+                    JS_FreeValue(context, handler.function);
+                }
+            }
+            for (auto& [name, list] : pluginEvents) {
                 for (Handler& handler : list) {
                     JS_FreeValue(context, handler.function);
                 }
@@ -585,10 +605,128 @@ struct ScriptEngine::Impl {
     }
 
     // Обработчики события: своя копия списка (обработчик может подписать новый).
-    // Копия — в кадровой арене (M12d): хук кадра каждый кадр без выделений памяти.
-    core::FrameVector<Handler> hookHandlers(Hook hook) const {
-        const std::vector<Handler>& list = hooks[static_cast<std::size_t>(hook)];
+    // Копия — в кадровой арене (M12d): событие кадра каждый кадр без выделений памяти.
+    static core::FrameVector<Handler> copyHandlers(const std::vector<Handler>& list) {
         return core::FrameVector<Handler>(list.begin(), list.end(), &core::frameArena());
+    }
+
+    // --- значения по описанию (шаг M12e) ----------------------------------------------------
+
+    JSValue valueToJs(const core::Value& value, const core::Attributes& attributes) {
+        if (const auto* flag = std::get_if<bool>(&value)) {
+            return JS_NewBool(context, *flag);
+        }
+        if (const auto* number = std::get_if<std::int64_t>(&value)) {
+            return JS_NewInt64(context, *number);
+        }
+        if (const auto* real = std::get_if<double>(&value)) {
+            if (attributes.hasSpecial && *real == attributes.specialValue) {
+                return JS_NewStringLen(context, attributes.specialName.data(), attributes.specialName.size());
+            }
+            return JS_NewFloat64(context, *real);
+        }
+        if (const auto* text = std::get_if<std::string>(&value)) {
+            return JS_NewStringLen(context, text->data(), text->size());
+        }
+        return JS_UNDEFINED;
+    }
+
+    // Поле описанного объекта: скаляр и перечисление (имя значения) — значение, структура — объект; списки — нет
+    // (undefined).
+    JSValue fieldToJs(const core::FieldInfo& field, const void* object, int depth) {
+        if (field.get != nullptr) {
+            return valueToJs(field.get(object), field.attributes);
+        }
+        if (field.nested != nullptr && field.type != nullptr && depth < 4) {
+            return objectToJs(*field.type, field.nested(object), depth + 1);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // Описанный объект — объект JS: поля, кроме скрытых (core::hidden).
+    JSValue objectToJs(const core::TypeInfo& type, const void* object, int depth = 0) {
+        JSValue result = JS_NewObject(context);
+        for (const core::FieldInfo& field : type.fields) {
+            if (field.attributes.hidden) {
+                continue;
+            }
+            JSValue value = fieldToJs(field, object, depth);
+            if (!JS_IsUndefined(value)) {
+                setField(context, result, std::string(field.publicName()).c_str(), value);
+            }
+        }
+        return result;
+    }
+
+    // Событие шины для обработчика: объект по описанию, у события с core::unwrap — значение первого поля
+    // (прежний хук mapEnter получал ID карты).
+    JSValue eventToJs(const core::TypeInfo& type, const void* event) {
+        if (type.attributes.unwrap) {
+            for (const core::FieldInfo& field : type.fields) {
+                if (!field.attributes.hidden) {
+                    return fieldToJs(field, event, 0);
+                }
+            }
+        }
+        return objectToJs(type, event);
+    }
+
+    // --- события шины ---------------------------------------------------------------------
+
+    BusEvent& busEvent(const core::TypeInfo& type) {
+        BusEvent& entry = busEvents[&type];
+        if (!entry.subscription.active()) {
+            entry.where = "событие " + type.eventName();
+            entry.subscription =
+                core::events().subscribe(type, [this, &type](const void* event) { deliver(type, event); });
+        }
+        return entry;
+    }
+
+    // Событие шины — обработчикам плагинов по порядку подписки. Во время вызова плагина (событие опубликовал код,
+    // который вызвал плагин) обработчики не зовутся: код одного плагина не идёт внутри вызова другого. События,
+    // которые меняет сам плагин (переменные, золото), ставятся в очередь кадра — их это не касается.
+    void deliver(const core::TypeInfo& type, const void* event) {
+        const auto found = busEvents.find(&type);
+        if (context == nullptr || found == busEvents.end() || found->second.handlers.empty()) {
+            return;
+        }
+        if (currentSlot >= 0) {
+            RCCFRG_LOG_WARN("plugin", "%s пришло во время вызова плагина [%s] — обработчики плагинов не вызваны",
+                            found->second.where.c_str(), slotName(currentSlot).c_str());
+            return;
+        }
+        const std::string_view where = found->second.where; // строка живёт в busEvents: тип оттуда не удаляется
+        JSValue value = eventToJs(type, event);
+        for (const Handler& handler : copyHandlers(found->second.handlers)) {
+            JSValueConst argv[] = {value};
+            JS_FreeValue(context, call(handler, 1, argv, where));
+        }
+        JS_FreeValue(context, value);
+    }
+
+    void deliverPluginEvent(const PluginEvent& event) {
+        const auto found = pluginEvents.find(event.name);
+        if (context == nullptr || found == pluginEvents.end() || found->second.empty()) {
+            return;
+        }
+        if (currentSlot >= 0) {
+            RCCFRG_LOG_WARN("plugin", "событие %s пришло во время вызова плагина [%s] — обработчики не вызваны",
+                            event.name.c_str(), slotName(currentSlot).c_str());
+            return;
+        }
+        const std::string where = "событие " + event.name;
+        for (const Handler& handler : copyHandlers(found->second)) {
+            // Своё значение каждому обработчику: один не меняет то, что получит следующий.
+            JSValue value = JS_ParseJSON(context, event.json.c_str(), event.json.size(), "событие");
+            if (JS_IsException(value)) {
+                JS_FreeValue(context, JS_GetException(context));
+                value = JS_UNDEFINED;
+            }
+            JSValueConst argv[] = {value};
+            JS_FreeValue(context, call(handler, 1, argv, where));
+            JS_FreeValue(context, value);
+        }
     }
 
     // --- API rccfrg: общий вход ----------------------------------------------------------
@@ -617,7 +755,9 @@ struct ScriptEngine::Impl {
         }
         const int previous = self.callerSlot;
         self.callerSlot = slot;
-        JSValue result = self.functions[static_cast<std::size_t>(magic)](self, ctx, argc, argv);
+        JSValue result = entry.method != nullptr
+                             ? self.callMethod(entry, ctx, argc, argv)
+                             : self.functions[static_cast<std::size_t>(magic)](self, ctx, argc, argv);
         self.callerSlot = previous;
         if (!JS_IsException(result) && JS_HasException(ctx)) {
             JS_FreeValue(ctx, result); // исключение при сборке результата (нехватка памяти) — дальше, в плагин
@@ -627,6 +767,99 @@ struct ScriptEngine::Impl {
     }
 
     [[nodiscard]] Slot& caller() { return slots[static_cast<std::size_t>(callerSlot)]; }
+
+    // Функция API — метод описания (state.getSwitch и др., шаг M12e): аргументы по видам параметров метода, первый —
+    // ID, если у метода core::idArg (как у прежних функций: целое или строка из цифр, 1…9999), целое — с округлением
+    // к нулю и в пределах int; результат — число, логическое, строка или undefined.
+    JSValue callMethod(const PluginApiEntry& entry, JSContext* ctx, int argc, JSValueConst* argv) {
+        const core::MethodInfo& method = *entry.method;
+        constexpr std::size_t kMaxParams = 4;
+        const std::size_t count = method.params.size();
+        if (count > kMaxParams) {
+            return JS_ThrowInternalError(ctx, "%.*s: слишком много параметров", static_cast<int>(entry.name.size()),
+                                         entry.name.data());
+        }
+        if (static_cast<std::size_t>(argc) < count) {
+            std::string signature;
+            for (std::size_t i = 0; i < count; ++i) {
+                signature += (i > 0 ? ", " : "") + std::string(i == 0 && method.attributes.idArg ? "id" : "value");
+            }
+            return JS_ThrowTypeError(ctx, "%.*s(%s)", static_cast<int>(entry.name.size()), entry.name.data(),
+                                     signature.c_str());
+        }
+        std::array<core::Value, kMaxParams> args{};
+        for (std::size_t i = 0; i < count; ++i) {
+            const JSValueConst arg = argv[i];
+            switch (method.params[i]) {
+            case core::ValueKind::Int: {
+                int number = 0;
+                if (i == 0 && method.attributes.idArg ? !readId(ctx, arg, number) : !readInt(ctx, arg, number)) {
+                    return JS_EXCEPTION;
+                }
+                args[i] = std::int64_t{number};
+                break;
+            }
+            case core::ValueKind::Bool: {
+                const int flag = JS_ToBool(ctx, arg);
+                if (flag < 0) {
+                    return JS_EXCEPTION;
+                }
+                args[i] = flag != 0;
+                break;
+            }
+            case core::ValueKind::Double: {
+                double number = 0.0;
+                if (JS_ToFloat64(ctx, &number, arg) < 0) {
+                    return JS_EXCEPTION;
+                }
+                args[i] = number;
+                break;
+            }
+            case core::ValueKind::String:
+            case core::ValueKind::Enum: {
+                std::string text;
+                if (!argString(arg, text)) {
+                    return JS_EXCEPTION;
+                }
+                args[i] = std::move(text);
+                break;
+            }
+            default:
+                return JS_ThrowInternalError(ctx, "%.*s: вид параметра не поддерживается",
+                                             static_cast<int>(entry.name.size()), entry.name.data());
+            }
+        }
+        return valueToJs(method.call(&state, std::span<const core::Value>(args.data(), count)), {});
+    }
+
+    // rccfrg.settings: свойство — чтение поля настроек при каждом обращении (замороженный объект без прототипа).
+    static JSValue settingsGetter(JSContext* ctx, JSValueConst, int, JSValueConst*, int magic, JSValueConst*) {
+        Impl& self = from(ctx);
+        static const data::Settings kDefaults{};
+        const data::Settings& current = self.settings != nullptr ? *self.settings : kDefaults;
+        const std::vector<core::FieldInfo>& fields = core::typeInfo<data::Settings>().fields;
+        return self.fieldToJs(fields[static_cast<std::size_t>(magic)], &current, 0);
+    }
+
+    JSValue settingsObject() {
+        JSValue object = JS_NewObjectProto(context, JS_NULL);
+        const std::vector<core::FieldInfo>& fields = core::typeInfo<data::Settings>().fields;
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            const core::FieldInfo& field = fields[i];
+            if (field.attributes.hidden || (field.get == nullptr && field.nested == nullptr)) {
+                continue;
+            }
+            const std::string name(field.publicName());
+            JSValue getter =
+                JS_NewCFunctionData2(context, settingsGetter, name.c_str(), 0, static_cast<int>(i), 0, nullptr);
+            JS_SetPrototype(context, getter, functionPrototype);
+            const JSAtom atom = JS_NewAtom(context, name.c_str());
+            JS_DefinePropertyGetSet(context, object, atom, getter, JS_UNDEFINED, JS_PROP_ENUMERABLE);
+            JS_FreeAtom(context, atom);
+        }
+        JS_FreezeObject(context, object);
+        return object;
+    }
 
     // Снять всё, что зарегистрировал плагин: команды, хуки, теги. Плагин, упавший при загрузке, иначе
     // продолжал бы работать тем, что успел зарегистрировать, хотя в списке он «не загружен».
@@ -640,7 +873,14 @@ struct ScriptEngine::Impl {
         };
         std::erase_if(commands, [&](auto& entry) { return release(entry.second); });
         std::erase_if(markupTags, [&](auto& entry) { return release(entry.second); });
-        for (std::vector<Handler>& list : hooks) {
+        std::erase_if(damageHandlers, release);
+        for (auto& [type, event] : busEvents) {
+            std::erase_if(event.handlers, release);
+            if (event.handlers.empty()) {
+                event.subscription.reset(); // событие кадра без подписчиков не собирается (hasSubscribers)
+            }
+        }
+        for (auto& [name, list] : pluginEvents) {
             std::erase_if(list, release);
         }
     }
@@ -760,6 +1000,8 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
+    // events.on(name, handler): событие движка (строка Event таблицы API: событие шины или фильтр damage) или,
+    // с уровня 3, своё событие плагина — имя с точкой ("battle-reward.milestone", events.emit).
     static JSValue onEvent(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsFunction(ctx, argv[1])) {
             return JS_ThrowTypeError(ctx, "events.on(name: string, handler: function)");
@@ -768,6 +1010,15 @@ struct ScriptEngine::Impl {
         std::string name;
         if (!self.argString(argv[0], name)) {
             return JS_EXCEPTION;
+        }
+        constexpr int kPluginEventsLevel = 3;
+        if (name.find('.') != std::string::npos && owner.level >= kPluginEventsLevel) {
+            self.pluginEvents[name].push_back({JS_DupValue(ctx, argv[1]), self.callerSlot});
+            if (!self.pluginEventSubscription.active()) {
+                self.pluginEventSubscription = core::events().subscribe<PluginEvent>(
+                    [&self](const PluginEvent& event) { self.deliverPluginEvent(event); });
+            }
+            return JS_UNDEFINED;
         }
         const PluginApiEntry* entry = findPluginApi(name, PluginApiKind::Event);
         if (entry == nullptr || !entry->availableAt(owner.level)) {
@@ -786,12 +1037,48 @@ struct ScriptEngine::Impl {
                 owner.id.c_str(), name.c_str(), static_cast<int>(entry->permission.size()), entry->permission.data());
             return JS_UNDEFINED;
         }
-        const auto hook = static_cast<std::size_t>(std::find(std::begin(kHookNames), std::end(kHookNames), name) -
-                                                   std::begin(kHookNames));
-        if (hook >= self.hooks.size()) {
+        if (entry->type != nullptr) {
+            self.busEvent(*entry->type).handlers.push_back({JS_DupValue(ctx, argv[1]), self.callerSlot});
+        } else if (entry->name == "damage") {
+            self.damageHandlers.push_back({JS_DupValue(ctx, argv[1]), self.callerSlot});
+        } else {
             return JS_ThrowInternalError(ctx, "events.on: событие \"%s\" не реализовано", name.c_str());
         }
-        self.hooks[hook].push_back({JS_DupValue(ctx, argv[1]), self.callerSlot});
+        return JS_UNDEFINED;
+    }
+
+    // events.emit(name, value?): своё событие плагина — в очередь шины до конца кадра; обработчики events.on(name)
+    // других плагинов (и своих) получают копию значения (то, что переживает JSON.stringify). Имя — "<ID
+    // плагина>.<имя>": чужие события и события движка плагин не подделает.
+    static JSValue emitEvent(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 1 || !JS_IsString(argv[0])) {
+            return JS_ThrowTypeError(ctx, "events.emit(name: string, value?)");
+        }
+        std::string name;
+        if (!self.argString(argv[0], name)) {
+            return JS_EXCEPTION;
+        }
+        const std::string prefix = self.caller().id + ".";
+        if (!name.starts_with(prefix) || name.size() == prefix.size() || !validUtf8(name)) {
+            return JS_ThrowTypeError(ctx, "events.emit: имя события — \"%s<имя>\", а не \"%s\"", prefix.c_str(),
+                                     name.c_str());
+        }
+        std::string json = "null";
+        if (argc >= 2 && !JS_IsUndefined(argv[1])) {
+            JSValue text = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
+            if (JS_IsException(text)) {
+                return text;
+            }
+            if (JS_IsUndefined(text)) {
+                return JS_ThrowTypeError(ctx, "events.emit: значение не переводится в JSON");
+            }
+            const bool read = self.argString(text, json);
+            JS_FreeValue(ctx, text);
+            if (!read) {
+                return JS_EXCEPTION;
+            }
+        }
+        core::events().enqueue(PluginEvent{std::move(name), std::move(json)});
         return JS_UNDEFINED;
     }
 
@@ -820,52 +1107,7 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
-    // --- state ---
-
-    static JSValue getSwitch(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
-        int id = 0;
-        if (argc < 1 || !readId(ctx, argv[0], id)) {
-            return argc < 1 ? JS_ThrowTypeError(ctx, "state.getSwitch(id)") : JS_EXCEPTION;
-        }
-        return JS_NewBool(ctx, self.state.switchValue(id));
-    }
-
-    static JSValue setSwitch(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
-        int id = 0;
-        if (argc < 2 || !readId(ctx, argv[0], id)) {
-            return argc < 2 ? JS_ThrowTypeError(ctx, "state.setSwitch(id, value)") : JS_EXCEPTION;
-        }
-        const int value = JS_ToBool(ctx, argv[1]);
-        if (value < 0) {
-            return JS_EXCEPTION;
-        }
-        self.state.setSwitch(id, value != 0);
-        return JS_UNDEFINED;
-    }
-
-    static JSValue getVariable(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
-        int id = 0;
-        if (argc < 1 || !readId(ctx, argv[0], id)) {
-            return argc < 1 ? JS_ThrowTypeError(ctx, "state.getVariable(id)") : JS_EXCEPTION;
-        }
-        return JS_NewInt32(ctx, self.state.variable(id));
-    }
-
-    static JSValue setVariable(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
-        int id = 0;
-        if (argc < 2 || !readId(ctx, argv[0], id)) {
-            return argc < 2 ? JS_ThrowTypeError(ctx, "state.setVariable(id, value)") : JS_EXCEPTION;
-        }
-        // Переменные целые: дробное округляется к нулю, слишком большое — ограничивается.
-        int value = 0;
-        if (!readInt(ctx, argv[1], value)) {
-            return JS_EXCEPTION;
-        }
-        self.state.setVariable(id, value);
-        return JS_UNDEFINED;
-    }
-
-    static JSValue gold(Impl& self, JSContext* ctx, int, JSValueConst*) { return JS_NewInt32(ctx, self.state.gold()); }
+    // --- state (getSwitch, setSwitch, getVariable, setVariable, gold — методы описания GameState: callMethod) ---
 
     // { "1": 2, "3": 1 } — ID → количество.
     static JSValue countsObject(JSContext* ctx, const std::map<int, int>& counts) {
@@ -1154,11 +1396,7 @@ struct ScriptEngine::Impl {
         static const std::map<std::string_view, ApiFunction> kFunctions = {
             {"commands.register", registerCommand},
             {"events.on", onEvent},
-            {"state.getSwitch", getSwitch},
-            {"state.setSwitch", setSwitch},
-            {"state.getVariable", getVariable},
-            {"state.setVariable", setVariable},
-            {"state.gold", gold},
+            {"events.emit", emitEvent},
             {"state.items", items},
             {"state.weapons", weapons},
             {"state.armors", armors},
@@ -1237,10 +1475,12 @@ struct ScriptEngine::Impl {
             if (entry.kind == PluginApiKind::Value) {
                 if (entry.name == "params") {
                     setField(context, api, "params", paramsObject(slot));
+                } else if (entry.name == "settings") {
+                    setField(context, api, "settings", settingsObject());
                 }
                 continue;
             }
-            if (functions[i] == nullptr) {
+            if (functions[i] == nullptr && entry.method == nullptr) {
                 continue;
             }
             const std::string name(entry.name);
@@ -1595,10 +1835,10 @@ std::vector<std::string> ScriptEngine::commandIds() const {
 std::vector<std::string> ScriptEngine::unimplementedApi() {
     std::vector<std::string> missing;
     for (const PluginApiEntry& entry : pluginApi()) {
-        const bool event = entry.kind == PluginApiKind::Event &&
-                           std::find(std::begin(kHookNames), std::end(kHookNames), entry.name) == std::end(kHookNames);
-        const bool function = entry.kind == PluginApiKind::Function && Impl::implementation(entry.name) == nullptr;
-        const bool value = entry.kind == PluginApiKind::Value && entry.name != "params";
+        const bool event = entry.kind == PluginApiKind::Event && entry.type == nullptr && entry.name != "damage";
+        const bool function = entry.kind == PluginApiKind::Function && entry.method == nullptr &&
+                              Impl::implementation(entry.name) == nullptr;
+        const bool value = entry.kind == PluginApiKind::Value && entry.name != "params" && entry.name != "settings";
         if (event || function || value) {
             missing.emplace_back(entry.name);
         }
@@ -1643,6 +1883,10 @@ void ScriptEngine::setResources(core::Resources* resources) {
     m_impl->resources = resources;
 }
 
+void ScriptEngine::setSettings(const data::Settings* settings) {
+    m_impl->settings = settings;
+}
+
 void registerScriptResource(core::Resources& resources) {
     resources.registerType(core::ResourceLoader<ScriptSource>{
         .name = "script",
@@ -1660,6 +1904,7 @@ void registerScriptResource(core::Resources& resources) {
 void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<data::ProjectPlugin>& plugins) {
     const std::string storage = saveData();
     auto fresh = std::make_unique<Impl>(m_impl->state, m_impl->limits, m_impl->database);
+    fresh->settings = m_impl->settings;
     m_impl.reset(); // старый контекст — до нового: среда выполнения QuickJS одна на поток
     m_impl = std::move(fresh);
     if (!m_impl->init()) {
@@ -1841,71 +2086,11 @@ void ScriptEngine::runScript(const std::string& code, const gameplay::PluginCall
     impl.currentSlot = previous;
 }
 
-void ScriptEngine::onFrame(const gameplay::FrameInfo& frame) {
-    Impl& impl = *m_impl;
-    if (impl.hooks[static_cast<std::size_t>(Hook::Frame)].empty()) {
-        return;
-    }
-    JSContext* ctx = impl.context;
-    JSValue info = JS_NewObject(ctx);
-    setField(ctx, info, "frame", JS_NewFloat64(ctx, static_cast<double>(frame.frame)));
-    setField(ctx, info, "mapId", JS_NewString(ctx, frame.mapId.c_str()));
-    setField(ctx, info, "playerX", JS_NewInt32(ctx, frame.playerX));
-    setField(ctx, info, "playerY", JS_NewInt32(ctx, frame.playerY));
-    for (const Handler& handler : impl.hookHandlers(Hook::Frame)) {
-        JSValueConst argv[] = {info};
-        JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие frame"));
-    }
-    JS_FreeValue(ctx, info);
-}
-
-void ScriptEngine::onMapEnter(const std::string& mapId) {
-    Impl& impl = *m_impl;
-    JSContext* ctx = impl.context;
-    for (const Handler& handler : impl.hookHandlers(Hook::MapEnter)) {
-        JSValue name = JS_NewString(ctx, mapId.c_str());
-        JSValueConst argv[] = {name};
-        JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие mapEnter"));
-        JS_FreeValue(ctx, name);
-    }
-}
-
-void ScriptEngine::onBattleStart(const gameplay::BattleStartInfo& start) {
-    Impl& impl = *m_impl;
-    JSContext* ctx = impl.context;
-    for (const Handler& handler : impl.hookHandlers(Hook::BattleStart)) {
-        JSValue info = JS_NewObject(ctx);
-        setField(ctx, info, "troopId", JS_NewInt32(ctx, start.troopId));
-        setField(ctx, info, "canEscape", JS_NewBool(ctx, start.canEscape));
-        setField(ctx, info, "canLose", JS_NewBool(ctx, start.canLose));
-        JSValueConst argv[] = {info};
-        JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие battleStart"));
-        JS_FreeValue(ctx, info);
-    }
-}
-
-void ScriptEngine::onBattleEnd(const gameplay::BattleEndInfo& end) {
-    Impl& impl = *m_impl;
-    JSContext* ctx = impl.context;
-    for (const Handler& handler : impl.hookHandlers(Hook::BattleEnd)) {
-        JSValue info = JS_NewObject(ctx);
-        setField(ctx, info, "troopId", JS_NewInt32(ctx, end.troopId));
-        setField(ctx, info, "outcome", JS_NewString(ctx, end.outcome.c_str()));
-        setField(ctx, info, "turns", JS_NewInt32(ctx, end.turns));
-        setField(ctx, info, "partyKnockouts", JS_NewInt32(ctx, end.partyKnockouts));
-        setField(ctx, info, "exp", JS_NewInt32(ctx, end.exp));
-        setField(ctx, info, "gold", JS_NewInt32(ctx, end.gold));
-        JSValueConst argv[] = {info};
-        JS_FreeValue(ctx, impl.call(handler, 1, argv, "событие battleEnd"));
-        JS_FreeValue(ctx, info);
-    }
-}
-
 int ScriptEngine::modifyDamage(const gameplay::DamageInfo& damage) {
     Impl& impl = *m_impl;
     JSContext* ctx = impl.context;
     int value = damage.value;
-    for (const Handler& handler : impl.hookHandlers(Hook::Damage)) {
+    for (const Handler& handler : Impl::copyHandlers(impl.damageHandlers)) {
         JSValue info = JS_NewObject(ctx);
         setField(ctx, info, "user", impl.battlerObject(damage.user));
         setField(ctx, info, "target", impl.battlerObject(damage.target));

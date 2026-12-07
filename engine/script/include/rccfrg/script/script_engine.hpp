@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -16,7 +17,8 @@ class Resources;
 
 namespace rccfrg::data {
 struct PluginDef;
-}
+struct Settings;
+} // namespace rccfrg::data
 
 namespace rccfrg::script {
 
@@ -42,6 +44,9 @@ struct PluginInfo {
 //   import { commands, events, state, params, inventory, party, markup, storage, log } from "rccfrg";
 //   commands.register("chatter.phrase", (args, context) => "str:chatter.hello");
 //   events.on("frame", (frame) => { … frame.mapId, frame.playerX, frame.playerY … });
+//   events.on("enemyKilled", (e) => { … e.enemyId … });  // любое событие движка на шине (уровень 3)
+//   events.emit("my-plugin.done", { n: 3 });          // своё событие; другие — events.on("my-plugin.done", …)
+//   settings.musicVolume                               // настройки игрока, только чтение (уровень 3)
 //   events.on("mapEnter", (mapId) => log("карта", mapId));
 //   events.on("battleEnd", (battle) => { if (battle.outcome === "win") inventory.changeGold(params.bonus); });
 //   events.on("damage", (info) => info.value * 2); // разрешение battle
@@ -56,10 +61,21 @@ struct PluginInfo {
 // от плагина, который их подменил, разрешения других не защищают (rccfrg.d.ts). Исключение
 // пишется в лог со стеком и не роняет игру; у памяти и у каждого вызова есть предел (ScriptLimits):
 // бесконечный цикл прерывается. Вызывать — только из главного потока.
+// События плагинам — с шины (core::events(), шаг M12e): обработчики events.on подписываются на событие шины по
+// описанию типа (gameplay/events.hpp), объект для обработчика строится по описанию. Свои события плагинов
+// (events.emit) идут по шине как PluginEvent — через очередь кадра (core::EventBus::dispatchQueued).
+//
 // Исходник модуля плагина в реестре ресурсов (тип "script", шаг M12c).
 struct ScriptSource {
     std::string text;
 };
+
+// Своё событие плагина (events.emit) на шине: имя "<ID плагина>.<имя>" и значение JSON.
+struct PluginEvent {
+    std::string name;
+    std::string json;
+};
+RCCFRG_REFLECT(PluginEvent, core::hint("своё событие плагина"), RCCFRG_FIELD(name), RCCFRG_FIELD(json, core::hidden()))
 
 // Зарегистрировать тип "script" в реестре.
 void registerScriptResource(core::Resources& resources);
@@ -82,6 +98,9 @@ public:
     // Исходники плагинов — из реестра ресурсов (тип "script", registerScriptResource); nullptr — с диска. Реестр
     // должен жить, пока он задан.
     void setResources(core::Resources* resources);
+    // Настройки игрока для rccfrg.settings (чтение при каждом обращении); nullptr — по умолчанию. Должны жить, пока
+    // заданы.
+    void setSettings(const data::Settings* settings);
     // Горячая перезагрузка (решение 4 плана M6e): новый контекст JS и заново — плагины списка (с диска);
     // хранилище плагинов (rccfrg.storage) остаётся как было. Обработчики и команды старого контекста
     // пропадают — звать вне событий и вызовов плагинов.
@@ -103,12 +122,8 @@ public:
     std::optional<std::string> runCommand(const std::string& id, const std::string& argsJson,
                                           const gameplay::PluginCallContext& context) override;
     void runScript(const std::string& code, const gameplay::PluginCallContext& context) override;
-    void onFrame(const gameplay::FrameInfo& frame) override;
-    void onMapEnter(const std::string& mapId) override;
     [[nodiscard]] std::string saveData() const override;
     void loadData(const std::string& json) override;
-    void onBattleStart(const gameplay::BattleStartInfo& start) override;
-    void onBattleEnd(const gameplay::BattleEndInfo& end) override;
     [[nodiscard]] int modifyDamage(const gameplay::DamageInfo& damage) override;
     [[nodiscard]] std::optional<std::string> markupTag(std::string_view name, std::string_view arg) override;
 

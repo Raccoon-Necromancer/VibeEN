@@ -1,9 +1,12 @@
 #include <rccfrg/script/script_engine.hpp>
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
@@ -184,12 +187,12 @@ TEST_CASE("События frame и mapEnter, код команды script") {
         });
         events.on("mapEnter", (mapId) => state.setVariable(6, mapId === "house" ? 2 : 1));
     )js"));
-    f.engine.onFrame({1, "meadow", 3, 4});
-    f.engine.onFrame({2, "meadow", 3, 4});
-    f.engine.onFrame({3, "meadow", 4, 4});
-    f.engine.onFrame({4, "meadow", 4, 5});
+    core::events().publish(gameplay::FrameInfo{1, "meadow", 3, 4});
+    core::events().publish(gameplay::FrameInfo{2, "meadow", 3, 4});
+    core::events().publish(gameplay::FrameInfo{3, "meadow", 4, 4});
+    core::events().publish(gameplay::FrameInfo{4, "meadow", 4, 5});
     CHECK(f.state.variable(5) == 2);
-    f.engine.onMapEnter("house");
+    core::events().publish(gameplay::MapEntered{"house"});
     CHECK(f.state.variable(6) == 2);
 
     f.engine.runScript("rccfrg.state.setVariable(7, rccfrg.state.getVariable(5) * 10)", {"meadow", 1});
@@ -423,9 +426,9 @@ TEST_CASE("Хуки боя: battleStart, battleEnd, damage по порядку �
     damage.type = "hp-recover";
     CHECK(f.engine.modifyDamage(damage) == 20);
 
-    f.engine.onBattleStart({5, true, false});
+    core::events().publish(gameplay::BattleStartInfo{5, true, false});
     CHECK(f.state.variable(3) == 5);
-    f.engine.onBattleEnd({5, "win", 4, 1, 30, 50});
+    core::events().publish(gameplay::BattleEndInfo{5, "win", 4, 1, 30, 50});
     CHECK(f.state.variable(2) == 1050);
 }
 
@@ -797,7 +800,7 @@ TEST_CASE("Плагин, упавший при загрузке, не остав
         events.on("frame", () => state.setVariable(4, 1));
         throw new Error("сломался после регистрации");
     )js"));
-    f.engine.onFrame({1, "meadow", 0, 0});
+    core::events().publish(gameplay::FrameInfo{1, "meadow", 0, 0});
     CHECK(f.state.variable(4) == 0);
 
     // Бесконечный toString в аргументе log: прерывание по времени глоталось, и цикл шёл вечно.
@@ -2789,8 +2792,8 @@ TEST_CASE("Ошибка при выводе исключения в лог не 
             });
         )js"));
         REQUIRE(f.loadPlugin(next, nextSource));
-        f.engine.onFrame({1, "meadow", 0, 0});
-        f.engine.onFrame({2, "meadow", 0, 0});
+        core::events().publish(gameplay::FrameInfo{1, "meadow", 0, 0});
+        core::events().publish(gameplay::FrameInfo{2, "meadow", 0, 0});
         CHECK(f.state.variable(3) == 2);
         CHECK(f.state.variable(4) == 0);
     }
@@ -3164,4 +3167,94 @@ TEST_CASE("Хранилище: значение глубже, чем читае�
     const auto loaded = gameplay::decodeSave(bytes, "slot01.rccsave");
     REQUIRE_MESSAGE(loaded.ok(), loaded.error);
     CHECK(loaded.value->snapshot.pluginData == stored);
+}
+
+// --- M12e: уровень API 3 — события шины, свои события, настройки, state по описанию -----------------------------
+
+TEST_CASE("API 3: события движка с шины, свои события плагинов (emit), rccfrg.settings") {
+    Fixture f;
+    f.state.setPublishEvents(true);
+    data::Settings settings;
+    settings.musicVolume = 40;
+    f.engine.setSettings(&settings);
+    REQUIRE(f.load(R"js(
+        import { events, commands, settings, state } from "rccfrg";
+        let kills = 0, last = null;
+        const got = [];
+        events.on("enemyKilled", (e) => { kills += 1; last = e; });
+        events.on("goldChanged", (e) => got.push(`gold ${e.gold} ${e.delta}`));
+        events.on("itemGained", (e) => got.push(`${e.kind} ${e.id} +${e.count}=${e.total}`));
+        events.on("test.ping", (v) => got.push(`ping ${v.n}`));
+        events.on("settingsChanged", () => got.push(`music ${settings.musicVolume}`));
+        commands.register("test.report", () => `${kills} ${last.enemyId} ${last.troopId} | ${got.join(", ")}`);
+        commands.register("test.emit", () => { events.emit("test.ping", { n: 7 }); });
+        commands.register("test.settings", () =>
+            `${settings.musicVolume} ${settings.uiScale} ${settings.virtualGamepad.transparency} ${Object.isFrozen(settings)}`);
+        commands.register("test.gold", () => String(state.gold()));
+    )js"));
+    core::events().publish(gameplay::EnemyKilled{3, 0, 1});
+    core::events().publish(gameplay::EnemyKilled{4, 1, 1});
+    // Золото и вещи — в очередь кадра (GameState), своё событие — тоже.
+    f.state.setGold(25);
+    f.state.setItemCount(data::ItemKind::Weapon, 2, 1);
+    CHECK(f.run("test.emit") == std::nullopt);
+    CHECK(core::events().queued() == 3);
+    core::events().dispatchQueued();
+    CHECK(f.run("test.report") == "2 4 1 | gold 25 25, weapon 2 +1=1, ping 7");
+    CHECK(f.run("test.gold") == "25");
+
+    // Настройки — чтение при каждом обращении; uiScale 0 — "auto".
+    CHECK(f.run("test.settings").value_or("нет") == "40 auto 50 true");
+    settings.musicVolume = 70;
+    settings.uiScale = 1.25;
+    CHECK(f.run("test.settings") == "70 1.25 50 true");
+    core::events().publish(gameplay::SettingsChanged{});
+    CHECK(f.run("test.report")->ends_with("music 70"));
+    f.engine.setSettings(nullptr);
+}
+
+TEST_CASE("API 3: emit — только свои имена; уровень 2 не видит событий шины уровня 3") {
+    Fixture f;
+    LogCapture log;
+    REQUIRE(f.load(R"js(
+        import { events, commands } from "rccfrg";
+        commands.register("test.forge", () => { events.emit("chatter.hello", 1); });
+        commands.register("test.engine", () => { events.emit("enemyKilled", 1); });
+        commands.register("test.fn", () => { events.emit("test.fn", () => 1); });
+    )js"));
+    CHECK(f.run("test.forge") == std::nullopt);
+    CHECK(f.run("test.engine") == std::nullopt);
+    CHECK(f.run("test.fn") == std::nullopt);
+    CHECK(log.errors("events.emit: имя события — \"test.<имя>\"") == 2);
+    CHECK(log.errors("значение не переводится в JSON") == 1);
+    CHECK(core::events().queued() == 0);
+
+    const data::PluginDef old = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "old", "api": 2,
+        "permissions": ["battle"] })");
+    CHECK_FALSE(f.loadPlugin(old, R"js(
+        import { events } from "rccfrg";
+        events.on("enemyKilled", () => {});
+    )js"));
+    CHECK(log.errors("events.on: неизвестное событие \"enemyKilled\" (на уровне API 2") == 1);
+    CHECK_FALSE(f.loadPlugin(old, R"js(import { settings } from "rccfrg";)js"));
+}
+
+TEST_CASE("API 3: событие шины — обработчикам; подписка снимается с плагином, упавшим при загрузке") {
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { events, commands } from "rccfrg";
+        let count = 0;
+        events.on("mapLeft", () => { count += 1; });
+        commands.register("test.count", () => String(count));
+    )js"));
+    core::events().publish(gameplay::MapLeft{"meadow", "house"});
+    CHECK(f.run("test.count") == "1");
+    // Плагин, упавший при загрузке, снимает и подписки на шину: событие кадра без подписчиков не собирается.
+    CHECK_FALSE(core::events().hasSubscribers<gameplay::FrameInfo>());
+    CHECK_FALSE(f.engine.loadModule("broken", "broken/main.js", R"js(
+        import { events } from "rccfrg";
+        events.on("frame", () => {});
+        throw new Error("сломался");
+    )js"));
+    CHECK_FALSE(core::events().hasSubscribers<gameplay::FrameInfo>());
 }

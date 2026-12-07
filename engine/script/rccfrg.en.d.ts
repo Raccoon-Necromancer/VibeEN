@@ -4,7 +4,9 @@
 //
 // API levels (docs/architecture/04-gameplay-scripting.md, "Plugin API levels"):
 //   1 — M2c–M6b: commands, events (frame, mapEnter), state, storage, log;
-//   2 — M6c: params, inventory, party, markup, events battleStart, battleEnd, damage, permissions.
+//   2 — M6c: params, inventory, party, markup, events battleStart, battleEnd, damage, permissions;
+//   3 — M12e: engine events on the event bus (enemyKilled, itemGained, goldChanged…), own events
+//       events.emit, settings.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -100,6 +102,23 @@ declare module "rccfrg" {
         value: number;
     }
 
+    /** A party member took damage in battle (the actorDamaged event). @since API 3 */
+    export interface ActorDamagedInfo {
+        actorId: number;
+        value: number;
+        mp: boolean;
+        critical: boolean;
+        hp: number;
+    }
+
+    /** The inventory got more of something (the itemGained event). @since API 3 */
+    export interface ItemGainedInfo {
+        kind: "item" | "weapon" | "armor" | "accessory";
+        id: number;
+        count: number;
+        total: number;
+    }
+
     /** Game events. @since API 1 */
     export const events: {
         /** Every logic tick of the map (60 per second). @since API 1 */
@@ -115,6 +134,40 @@ declare module "rccfrg" {
          * Handlers of different plugins run in load order. Permission battle. @since API 2
          */
         on(name: "damage", handler: (info: DamageInfo) => number | void): void;
+        /** The player leaves the map through a transfer. @since API 3 */
+        on(name: "mapLeft", handler: (info: { mapId: string; target: string }) => void): void;
+        /** An enemy was defeated in battle (index — its place in the troop). Permission battle. @since API 3 */
+        on(name: "enemyKilled", handler: (info: { enemyId: number; index: number; troopId: number }) => void): void;
+        /** A party member took damage in battle (after damage); hp — HP after it. Permission battle. @since API 3 */
+        on(name: "actorDamaged", handler: (info: ActorDamagedInfo) => void): void;
+        /** The inventory got more of something: count — how many were added, total — how many now. @since API 3 */
+        on(name: "itemGained", handler: (info: ItemGainedInfo) => void): void;
+        /** Gold changed. @since API 3 */
+        on(name: "goldChanged", handler: (info: { gold: number; delta: number }) => void): void;
+        /** A switch changed. @since API 3 */
+        on(name: "switchChanged", handler: (info: { id: number; value: boolean }) => void): void;
+        /** A variable changed. @since API 3 */
+        on(name: "variableChanged", handler: (info: { id: number; value: number }) => void): void;
+        /** The player changed the settings: settings already holds the new values. @since API 3 */
+        on(name: "settingsChanged", handler: (info: {}) => void): void;
+        /** The game was saved (slot 0 — autosave). @since API 3 */
+        on(name: "gameSaved", handler: (info: { slot: number }) => void): void;
+        /** A save was loaded. @since API 3 */
+        on(name: "gameLoaded", handler: (info: { slot: number }) => void): void;
+        /** A resource file changed on disk and was reread (game from a folder). @since API 3 */
+        on(name: "resourceReloaded", handler: (info: { type: string; path: string; version: number }) => void): void;
+        /** The window size changed (physical pixels). @since API 3 */
+        on(name: "windowResized", handler: (info: { width: number; height: number }) => void): void;
+        /**
+         * A plugin's own event: a dotted name, "<plugin ID>.<name>" (events.emit). The handler gets a copy of the
+         * value. @since API 3
+         */
+        on(name: `${string}.${string}`, handler: (value: unknown) => void): void;
+        /**
+         * An own event for other plugins (and own handlers): the name is "<this plugin's ID>.<name>", the value is
+         * whatever survives JSON.stringify. Handlers run at the end of the frame. @since API 3
+         */
+        emit(name: string, value?: unknown): void;
     };
 
     export interface PartyMember {
@@ -197,6 +250,22 @@ declare module "rccfrg" {
     };
 
     /** Markup tags of message text. @since API 2 */
+    /**
+     * Player settings (the Settings menu), read-only: every read gives the current value. uiScale is a number or
+     * "auto". A change is the settingsChanged event. @since API 3
+     */
+    export const settings: Readonly<{
+        masterVolume: number;
+        musicVolume: number;
+        soundVolume: number;
+        alwaysDash: boolean;
+        uiScale: number | "auto";
+        showDebug: boolean;
+        battleSpeed: number;
+        autoBattle: boolean;
+        virtualGamepad: Readonly<{ size: number; transparency: number }>;
+    }>;
+
     export const markup: {
         /** {p:name} or {p:name:arg} in a message text — whatever the handler returns. @since API 2 */
         register(name: string, handler: (arg: string) => string | number): void;

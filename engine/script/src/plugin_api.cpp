@@ -1,6 +1,12 @@
 #include <rccfrg/script/plugin_api.hpp>
 
+#include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/events.hpp>
+#include <rccfrg/gameplay/game_state.hpp>
+
 #include <algorithm>
+#include <deque>
+#include <string>
 
 namespace rccfrg::script {
 
@@ -8,18 +14,13 @@ namespace {
 
 using K = PluginApiKind;
 
-// Порядок — как в rccfrg.d.ts. Разрешения — data::pluginPermissions().
-constexpr PluginApiEntry kApi[] = {
-    // --- уровень 1 (M2c–M6b) ---
+// Строки, написанные руками (у них нет описания). Порядок таблицы — как в rccfrg.d.ts; разрешения —
+// data::pluginPermissions().
+constexpr PluginApiEntry kCommands[] = {
     {"commands.register", K::Function, "", 1, 0, 2, "зарегистрировать команду события «Команда плагина»"},
     {"events.on", K::Function, "", 1, 0, 2, "подписаться на событие игры"},
-    {"frame", K::Event, "", 1, 0, 0, "каждый логический шаг карты (60 в секунду)"},
-    {"mapEnter", K::Event, "", 1, 0, 0, "герой вошёл на карту"},
-    {"state.getSwitch", K::Function, "", 1, 0, 1, "переключатель"},
-    {"state.setSwitch", K::Function, "state", 1, 0, 2, "включить или выключить переключатель"},
-    {"state.getVariable", K::Function, "", 1, 0, 1, "переменная"},
-    {"state.setVariable", K::Function, "state", 1, 0, 2, "записать переменную"},
-    {"state.gold", K::Function, "", 1, 0, 0, "золото партии"},
+};
+constexpr PluginApiEntry kLevel1[] = {
     {"state.items", K::Function, "", 1, 0, 0, "предметы в инвентаре"},
     {"state.weapons", K::Function, "", 1, 0, 0, "оружие в инвентаре"},
     {"state.armors", K::Function, "", 1, 0, 0, "экипировка в инвентаре"},
@@ -28,7 +29,8 @@ constexpr PluginApiEntry kApi[] = {
     {"storage.get", K::Function, "", 1, 0, 1, "свои данные из сохранения"},
     {"storage.set", K::Function, "storage", 1, 0, 2, "запомнить свои данные в сохранении"},
     {"log", K::Function, "", 1, 0, 1, "строка в лог (консоль плейтеста)"},
-    // --- уровень 2 (M6c) ---
+};
+constexpr PluginApiEntry kLevel2[] = {
     {"params", K::Value, "", 2, 0, 0, "параметры плагина из проекта (только чтение)"},
     {"inventory.changeGold", K::Function, "inventory", 2, 0, 1, "прибавить или убавить золото"},
     {"inventory.change", K::Function, "inventory", 2, 0, 3, "прибавить или убавить вещи вида"},
@@ -39,20 +41,80 @@ constexpr PluginApiEntry kApi[] = {
     {"party.addState", K::Function, "party", 2, 0, 2, "наложить состояние"},
     {"party.removeState", K::Function, "party", 2, 0, 2, "снять состояние"},
     {"party.changeLevel", K::Function, "party", 2, 0, 2, "изменить уровень персонажа"},
-    {"battleStart", K::Event, "battle", 2, 0, 0, "начало боя"},
-    {"battleEnd", K::Event, "battle", 2, 0, 0, "конец боя: исход, награды, потери"},
+};
+constexpr PluginApiEntry kLevel2Tail[] = {
+    // Фильтр, а не событие шины: обработчик возвращает новое значение (gameplay::PluginHost::modifyDamage).
     {"damage", K::Event, "battle", 2, 0, 0, "урон и лечение: обработчик возвращает новое значение"},
     {"markup.register", K::Function, "", 2, 0, 2, "тег разметки текста {p:имя}"},
 };
+constexpr PluginApiEntry kLevel3[] = {
+    {"events.emit", K::Function, "", 3, 0, 2, "своё событие для других плагинов: имя «<ID плагина>.<имя>»"},
+};
+
+struct Table {
+    std::deque<std::string> names; // имена строк из описаний (адреса не меняются)
+    std::vector<PluginApiEntry> entries;
+
+    void add(std::span<const PluginApiEntry> rows) { entries.insert(entries.end(), rows.begin(), rows.end()); }
+
+    // События движка уровня level (по порядку gameplay::engineEvents).
+    void addEvents(int level) {
+        for (const core::TypeInfo* type : gameplay::engineEvents()) {
+            if (type->attributes.since != level) {
+                continue;
+            }
+            const std::string& name = names.emplace_back(type->eventName());
+            entries.push_back(
+                {name, K::Event, type->attributes.permission, level, 0, 0, type->attributes.hint, nullptr, type});
+        }
+    }
+
+    // Методы описания GameState уровня level: "state.<имя>".
+    void addStateMethods(int level) {
+        for (const core::MethodInfo& method : core::typeInfo<gameplay::GameState>().methods) {
+            if (method.attributes.since != level) {
+                continue;
+            }
+            const std::string& name = names.emplace_back("state." + std::string(method.name));
+            entries.push_back({name, K::Function, method.attributes.permission, level, 0,
+                               static_cast<int>(method.params.size()), method.attributes.hint, &method, nullptr});
+        }
+    }
+};
+
+Table build() {
+    Table table;
+    // --- уровень 1 (M2c–M6b) ---
+    table.add(kCommands);
+    table.addEvents(1);
+    table.addStateMethods(1);
+    table.add(kLevel1);
+    // --- уровень 2 (M6c) ---
+    table.add(kLevel2);
+    table.addEvents(2);
+    table.add(kLevel2Tail);
+    // --- уровень 3 (M12e) ---
+    table.entries.push_back({"settings", K::Value, "", 3, 0, 0, "настройки игрока (только чтение)", nullptr,
+                             &core::typeInfo<data::Settings>()});
+    table.add(kLevel3);
+    table.addStateMethods(3);
+    table.addEvents(3);
+    return table;
+}
+
+const Table& table() {
+    static const Table kTable = build();
+    return kTable;
+}
 
 } // namespace
 
 std::span<const PluginApiEntry> pluginApi() {
-    return kApi;
+    return table().entries;
 }
 
 const PluginApiEntry* findPluginApi(std::string_view name, PluginApiKind kind) {
-    for (const PluginApiEntry& entry : kApi) {
+    for (const PluginApiEntry& entry : pluginApi()) {
         if (entry.name == name && entry.kind == kind) {
             return &entry;
         }
@@ -62,7 +124,7 @@ const PluginApiEntry* findPluginApi(std::string_view name, PluginApiKind kind) {
 
 std::vector<std::string_view> pluginApiExports(int level) {
     std::vector<std::string_view> names;
-    for (const PluginApiEntry& entry : kApi) {
+    for (const PluginApiEntry& entry : pluginApi()) {
         if (entry.kind == PluginApiKind::Event || !entry.availableAt(level)) {
             continue;
         }

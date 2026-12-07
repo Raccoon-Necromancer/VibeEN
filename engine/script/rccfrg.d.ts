@@ -4,7 +4,9 @@
 //
 // Уровни API (docs/architecture/04-gameplay-scripting.md, «Уровни API плагинов»):
 //   1 — M2c–M6b: commands, events (frame, mapEnter), state, storage, log;
-//   2 — M6c: params, inventory, party, markup, события battleStart, battleEnd, damage, разрешения.
+//   2 — M6c: params, inventory, party, markup, события battleStart, battleEnd, damage, разрешения;
+//   3 — M12e: события движка на шине (enemyKilled, itemGained, goldChanged…), свои события events.emit,
+//       settings.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -99,6 +101,23 @@ declare module "rccfrg" {
         value: number;
     }
 
+    /** Персонаж партии получил урон в бою (событие actorDamaged). @since API 3 */
+    export interface ActorDamagedInfo {
+        actorId: number;
+        value: number;
+        mp: boolean;
+        critical: boolean;
+        hp: number;
+    }
+
+    /** Вещей стало больше (событие itemGained). @since API 3 */
+    export interface ItemGainedInfo {
+        kind: "item" | "weapon" | "armor" | "accessory";
+        id: number;
+        count: number;
+        total: number;
+    }
+
     /** События игры. @since API 1 */
     export const events: {
         /** Каждый логический шаг карты (60 в секунду). @since API 1 */
@@ -114,6 +133,40 @@ declare module "rccfrg" {
          * Обработчики разных плагинов — по порядку загрузки. Разрешение battle. @since API 2
          */
         on(name: "damage", handler: (info: DamageInfo) => number | void): void;
+        /** Герой уходит с карты переходом. @since API 3 */
+        on(name: "mapLeft", handler: (info: { mapId: string; target: string }) => void): void;
+        /** Враг побеждён в бою (index — номер в группе). Разрешение battle. @since API 3 */
+        on(name: "enemyKilled", handler: (info: { enemyId: number; index: number; troopId: number }) => void): void;
+        /** Персонаж партии получил урон в бою (после damage); hp — HP после урона. Разрешение battle. @since API 3 */
+        on(name: "actorDamaged", handler: (info: ActorDamagedInfo) => void): void;
+        /** Вещей в инвентаре стало больше: count — сколько прибавилось, total — сколько теперь. @since API 3 */
+        on(name: "itemGained", handler: (info: ItemGainedInfo) => void): void;
+        /** Золото изменилось. @since API 3 */
+        on(name: "goldChanged", handler: (info: { gold: number; delta: number }) => void): void;
+        /** Переключатель изменился. @since API 3 */
+        on(name: "switchChanged", handler: (info: { id: number; value: boolean }) => void): void;
+        /** Переменная изменилась. @since API 3 */
+        on(name: "variableChanged", handler: (info: { id: number; value: number }) => void): void;
+        /** Игрок изменил настройки: settings — уже новые значения. @since API 3 */
+        on(name: "settingsChanged", handler: (info: {}) => void): void;
+        /** Игра сохранена (слот 0 — автосохранение). @since API 3 */
+        on(name: "gameSaved", handler: (info: { slot: number }) => void): void;
+        /** Сохранение загружено. @since API 3 */
+        on(name: "gameLoaded", handler: (info: { slot: number }) => void): void;
+        /** Файл ресурса изменился на диске и перечитан (игра из папки). @since API 3 */
+        on(name: "resourceReloaded", handler: (info: { type: string; path: string; version: number }) => void): void;
+        /** Размер окна изменился (физические пиксели). @since API 3 */
+        on(name: "windowResized", handler: (info: { width: number; height: number }) => void): void;
+        /**
+         * Своё событие плагина: имя с точкой, "<ID плагина>.<имя>" (events.emit). Обработчик получает копию
+         * значения. @since API 3
+         */
+        on(name: `${string}.${string}`, handler: (value: unknown) => void): void;
+        /**
+         * Своё событие для других плагинов (и своих обработчиков): имя — "<ID этого плагина>.<имя>", значение —
+         * то, что переживает JSON.stringify. Обработчики вызываются в конце кадра. @since API 3
+         */
+        emit(name: string, value?: unknown): void;
     };
 
     export interface PartyMember {
@@ -194,6 +247,22 @@ declare module "rccfrg" {
         /** @since API 2 */
         changeLevel(actorId: number, delta: number): void;
     };
+
+    /**
+     * Настройки игрока (меню «Настройки»), только чтение: каждое чтение — текущее значение. uiScale — число или
+     * "auto". Изменение — событие settingsChanged. @since API 3
+     */
+    export const settings: Readonly<{
+        masterVolume: number;
+        musicVolume: number;
+        soundVolume: number;
+        alwaysDash: boolean;
+        uiScale: number | "auto";
+        showDebug: boolean;
+        battleSpeed: number;
+        autoBattle: boolean;
+        virtualGamepad: Readonly<{ size: number; transparency: number }>;
+    }>;
 
     /** Теги разметки текста сообщений. @since API 2 */
     export const markup: {
