@@ -2,9 +2,14 @@
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/project.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/save_file.hpp>
 
 #include <doctest/doctest.h>
+
+#include <nlohmann/json.hpp>
+
+#include <cmath>
 
 #include <ostream>
 #include <span>
@@ -180,6 +185,99 @@ TEST_CASE("Настройки: разбор, запись, ошибки") {
                                  "s.json")
                        .error,
                    "«volume.music»"));
+}
+
+namespace {
+
+// Запись настроек до M12e (кодом на каждое поле) — образец формата: запись по описанию типов даёт те же байты.
+nlohmann::json legacyPad(const VirtualGamepadSettings& pad) {
+    const auto round = [](double value, double perUnit) { return std::round(value * perUnit) / perUnit; };
+    nlohmann::json elements = nlohmann::json::object();
+    for (std::size_t i = 0; i < kPadElementCount; ++i) {
+        const PadPlacement& placement = pad.elements[i];
+        if (placement == PadPlacement{}) {
+            continue;
+        }
+        nlohmann::json element = nlohmann::json::object();
+        if (placement.placed()) {
+            element["x"] = round(placement.x, 10000.0);
+            element["y"] = round(placement.y, 10000.0);
+        }
+        element["scale"] = round(placement.scale, 100.0);
+        elements[std::string(kPadElementKeys[i])] = std::move(element);
+    }
+    return {{"size", round(pad.size, 100.0)}, {"transparency", pad.transparency}, {"elements", std::move(elements)}};
+}
+
+std::string legacySerializeSettings(const Settings& settings) {
+    nlohmann::json document = {
+        {"format", "rccfrg.settings"},
+        {"version", 1},
+        {"volume",
+         {{"master", settings.masterVolume}, {"music", settings.musicVolume}, {"sound", settings.soundVolume}}},
+        {"alwaysDash", settings.alwaysDash},
+        {"showDebug", settings.showDebug},
+        {"battleSpeed", settings.battleSpeed},
+        {"autoBattle", settings.autoBattle},
+        {"virtualGamepad", legacyPad(settings.virtualGamepad)}};
+    if (settings.uiScale > 0.0) {
+        document["uiScale"] = std::round(settings.uiScale * 100.0) / 100.0;
+    } else {
+        document["uiScale"] = "auto";
+    }
+    return document.dump(2) + "\n";
+}
+
+} // namespace
+
+TEST_CASE("Настройки по описанию типов: запись — как у прежнего кода, файл прежней версии читается (M12e)") {
+    Settings plain;
+    CHECK(serializeSettings(plain) == legacySerializeSettings(plain));
+
+    Settings custom;
+    custom.masterVolume = 35;
+    custom.musicVolume = 0;
+    custom.soundVolume = 99;
+    custom.alwaysDash = true;
+    custom.uiScale = 1.2345;
+    custom.showDebug = true;
+    custom.battleSpeed = 3;
+    custom.autoBattle = true;
+    custom.virtualGamepad.size = 1.17;
+    custom.virtualGamepad.transparency = 15;
+    custom.virtualGamepad.elements[1] = {0.91234567, 0.8, 1.234};
+    custom.virtualGamepad.elements[3] = {-1.0, -1.0, 0.7};
+    const std::string text = serializeSettings(custom);
+    CHECK(text == legacySerializeSettings(custom));
+
+    // Записанное читается обратно (с округлением при записи).
+    const auto back = parseSettings(bytes(text), "settings.json");
+    REQUIRE_MESSAGE(back.ok(), back.error);
+    CHECK(back.value->masterVolume == 35);
+    CHECK(back.value->uiScale == doctest::Approx(1.23));
+    CHECK(back.value->virtualGamepad.elements[1].x == doctest::Approx(0.9123));
+    CHECK(back.value->virtualGamepad.elements[3].scale == doctest::Approx(0.7));
+    CHECK_FALSE(back.value->virtualGamepad.elements[3].placed());
+    CHECK(serializeSettings(*back.value) == text);
+
+    // Файл M8 — тот, что пишет прежняя версия, — читается тем же.
+    const auto old = parseSettings(bytes(legacySerializeSettings(custom)), "settings.json");
+    REQUIRE(old.ok());
+    CHECK(*old.value == *back.value);
+
+    // Ошибки — с путём до поля, как раньше.
+    const auto error = [](const char* json) { return parseSettings(bytes(json), "s.json").error; };
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "volume": 5 })"), "«volume»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "uiScale": "big" })"), "«uiScale»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "battleSpeed": 4 })"), "«battleSpeed»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "alwaysDash": 1 })"), "«alwaysDash»"));
+    CHECK(contains(error(R"({ "format": "rccfrg.settings", "version": 1, "uiScale": 1.6 })"), "auto"));
+
+    // Общий путь: toJson и fromJson без конверта файла.
+    const auto direct = fromJson<Settings>(toJson(custom), "mem");
+    REQUIRE(direct.ok());
+    CHECK(direct.value->battleSpeed == 3);
+    CHECK(contains(fromJson<Settings>(nlohmann::json{{"volume", {{"sound", -1}}}}, "mem").error, "«volume.sound»"));
 }
 
 TEST_CASE("Проект: id и титул; система: слоты сохранений") {

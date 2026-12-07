@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/load_result.hpp>
 
 #include <nlohmann/json_fwd.hpp>
@@ -61,6 +62,7 @@ struct SaveData {
 //                         "elements": { "ok": { "x": 0.9, "y": 0.8, "scale": 1.2 }, … } } }
 //
 // Громкость — проценты 0…100; "uiScale" — "auto" (по плотности экрана) или 1.0…1.5.
+// Формат — по описанию типов (шаг M12e, data/reflect_json.hpp): описания структур — ниже, после них.
 // "battleSpeed" — скорость боя ×1…×3 (журнал, анимации, цифры), "autoBattle" — партия в бою
 // действует сама (решение 3 M4c). "virtualGamepad" — экранный геймпад (решение 6 M8): размер всего
 // геймпада ×0,8…×1,4, прозрачность 10…90 %; у элемента (dpad, ok, cancel, dash, menu) — середина в
@@ -81,6 +83,13 @@ struct PadPlacement {
     friend bool operator==(const PadPlacement&, const PadPlacement&) = default;
 };
 
+RCCFRG_REFLECT(PadPlacement, RCCFRG_FIELD(x, core::range(0.0, 1.0), core::step(0.0001), core::absent(-1.0)),
+               RCCFRG_FIELD(y, core::range(0.0, 1.0), core::step(0.0001), core::absent(-1.0)),
+               RCCFRG_FIELD(scale, core::range(0.6, 1.6), core::step(0.01)))
+
+// Элемент на своём месте или в точке: «x» и «y» вместе.
+[[nodiscard]] std::string rccfrgValidate(const PadPlacement& placement);
+
 struct VirtualGamepadSettings {
     double size = 1.0;
     int transparency = 50; // проценты
@@ -88,6 +97,10 @@ struct VirtualGamepadSettings {
 
     friend bool operator==(const VirtualGamepadSettings&, const VirtualGamepadSettings&) = default;
 };
+
+RCCFRG_REFLECT(VirtualGamepadSettings, RCCFRG_FIELD(size, core::range(0.8, 1.4), core::step(0.01)),
+               RCCFRG_FIELD(transparency, core::range(10, 90)),
+               RCCFRG_FIELD(elements, core::keys(kPadElementKeys), core::omitDefault()))
 
 struct Settings {
     int masterVolume = 100;
@@ -103,7 +116,24 @@ struct Settings {
     friend bool operator==(const Settings&, const Settings&) = default;
 };
 
+// hint — строка списка API плагинов (rccfrg.settings).
+RCCFRG_REFLECT(
+    Settings,
+    RCCFRG_FIELD(masterVolume, core::key("volume.master"), core::range(0, 100), core::hint("общая громкость, %")),
+    RCCFRG_FIELD(musicVolume, core::key("volume.music"), core::range(0, 100), core::hint("громкость музыки, %")),
+    RCCFRG_FIELD(soundVolume, core::key("volume.sound"), core::range(0, 100), core::hint("громкость звуков, %")),
+    RCCFRG_FIELD(alwaysDash, core::hint("всегда бежать")),
+    RCCFRG_FIELD(uiScale, core::range(1.0, 1.5), core::step(0.01), core::special(0.0, "auto"),
+                 core::hint("масштаб интерфейса; 0 — «авто»")),
+    RCCFRG_FIELD(showDebug, core::hint("панель отладки")),
+    RCCFRG_FIELD(battleSpeed, core::range(1, 3), core::hint("скорость боя ×1…×3")),
+    RCCFRG_FIELD(autoBattle, core::hint("автобой")),
+    RCCFRG_FIELD(virtualGamepad, core::hint("экранный геймпад: размер, прозрачность, места кнопок")))
+
 [[nodiscard]] LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 [[nodiscard]] std::string serializeSettings(const Settings& settings);
+
+// Описания типов модуля — в реестр (core::types()) при запуске.
+void registerTypes();
 
 } // namespace rccfrg::data

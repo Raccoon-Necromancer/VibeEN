@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rccfrg/core/reflect.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -9,6 +11,8 @@ namespace rccfrg::data {
 // Направление взгляда и шага по сетке. Порядок совпадает с порядком строк в листе персонажа
 // по умолчанию (вниз, влево, вправо, вверх).
 enum class Direction : std::uint8_t { Down, Left, Right, Up };
+RCCFRG_ENUM(Direction, {Direction::Down, "down"}, {Direction::Left, "left"}, {Direction::Right, "right"},
+            {Direction::Up, "up"})
 
 inline constexpr int kDirectionCount = 4;
 

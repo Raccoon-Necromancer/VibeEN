@@ -13,6 +13,7 @@ rccfrg_add_module(data
         src/map.cpp
         src/plugin.cpp
         src/project.cpp
+        src/reflect_json.cpp
         src/save_file.cpp
         src/strings.cpp
         src/tile_table.cpp
