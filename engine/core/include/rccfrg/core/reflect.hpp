@@ -454,17 +454,20 @@ concept Scalar = std::same_as<M, bool> || std::integral<M> || std::floating_poin
 
 // Значение типа M из Value: подходящего вида — значение (целые зажаты, дробное в целое — к нулю), иначе — пусто.
 template <class M> std::optional<M> fromValue(const Value& value) {
+    // Каждая ветка кончается своим return: общий return после цепочки MSVC считает недостижимым (C4702).
     if constexpr (std::same_as<M, bool>) {
         if (const bool* flag = std::get_if<bool>(&value)) {
             return *flag;
         }
+        return std::nullopt;
     } else if constexpr (std::integral<M>) {
         double number = 0.0;
         if (const std::int64_t* integer = std::get_if<std::int64_t>(&value)) {
             if constexpr (sizeof(M) >= sizeof(std::int64_t) && std::is_signed_v<M>) {
                 return static_cast<M>(*integer);
+            } else {
+                number = static_cast<double>(*integer);
             }
-            number = static_cast<double>(*integer);
         } else if (const double* real = std::get_if<double>(&value)) {
             if (!std::isfinite(*real)) {
                 return std::nullopt;
@@ -483,16 +486,20 @@ template <class M> std::optional<M> fromValue(const Value& value) {
         if (const std::int64_t* integer = std::get_if<std::int64_t>(&value)) {
             return static_cast<M>(*integer);
         }
+        return std::nullopt;
     } else if constexpr (std::same_as<M, std::string>) {
         if (const std::string* text = std::get_if<std::string>(&value)) {
             return *text;
         }
+        return std::nullopt;
     } else if constexpr (ReflectedEnum<M>) {
         if (const std::string* text = std::get_if<std::string>(&value)) {
             return enumFromName<M>(*text);
         }
+        return std::nullopt;
+    } else {
+        return std::nullopt;
     }
-    return std::nullopt;
 }
 
 template <class M> Value toValue(const M& value) {
