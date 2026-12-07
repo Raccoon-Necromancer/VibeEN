@@ -71,6 +71,8 @@ struct ComponentView {
 
 // Описанные компоненты сущности по порядку: StableId, GridPosition, Motion (каких нет — пропускаются).
 [[nodiscard]] std::vector<ComponentView> inspectEntity(const World& world, Entity entity);
+// Сущность на клетке (x, y) с GridPosition, кроме except (герой); нет — kNoEntity. Панель отладки: кто перед героем.
+[[nodiscard]] Entity entityAt(const World& world, int x, int y, Entity except = kNoEntity);
 // Строкой: "GridPosition: x 3 y 4 direction left".
 [[nodiscard]] std::string describeComponent(const ComponentView& view);
 

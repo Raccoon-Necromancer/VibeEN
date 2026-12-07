@@ -24,6 +24,15 @@ std::vector<ComponentView> inspectEntity(const World& world, Entity entity) {
     return views;
 }
 
+Entity entityAt(const World& world, int x, int y, Entity except) {
+    for (const auto [entity, grid] : world.view<const GridPosition>().each()) {
+        if (entity != except && grid.x == x && grid.y == y) {
+            return entity;
+        }
+    }
+    return kNoEntity;
+}
+
 std::string describeComponent(const ComponentView& view) {
     std::string text(view.type->name);
     text += ':';

@@ -37,4 +37,10 @@ TEST_CASE("Компоненты сцены по описанию: JSON туда 
     world.emplace<scene::GridPosition>(bare);
     CHECK(scene::inspectEntity(world, bare).size() == 1);
     CHECK(scene::inspectEntity(world, scene::kNoEntity).empty());
+
+    // Кто на клетке: герой (3, 4) себя не находит, bare — на (0, 0).
+    CHECK(scene::entityAt(world, 3, 4, hero) == scene::kNoEntity);
+    CHECK(scene::entityAt(world, 3, 4) == hero);
+    CHECK(scene::entityAt(world, 0, 0, hero) == bare);
+    CHECK(scene::entityAt(world, 5, 5) == scene::kNoEntity);
 }

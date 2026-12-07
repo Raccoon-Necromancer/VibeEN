@@ -1419,6 +1419,26 @@ int main(int argc, char** argv) {
                 }
                 state += " · команд: " + std::to_string(scripts.commandIds().size());
             }
+            // Перед героем (шаг M12e): компоненты сущности на клетке, куда он смотрит, — по описаниям; последние
+            // события шины.
+            const scene::World& entities = currentMap->world().registry();
+            const scene::Entity hero = currentMap->player();
+            if (const auto* grid = entities.try_get<scene::GridPosition>(hero)) {
+                const scene::Entity ahead = scene::entityAt(entities, grid->x + data::directionDx(grid->direction),
+                                                            grid->y + data::directionDy(grid->direction), hero);
+                if (entities.valid(ahead)) {
+                    state += "\nПеред героем:";
+                    for (const scene::ComponentView& view : scene::inspectEntity(entities, ahead)) {
+                        state += "\n  " + scene::describeComponent(view);
+                    }
+                }
+            }
+            const core::EventBus& bus = core::events();
+            state += "\nШина: событий " + std::to_string(bus.publishedCount()) + " · подписок " +
+                     std::to_string(bus.subscriptionCount()) + " · в очереди " + std::to_string(bus.queued());
+            for (const std::string& line : bus.recentEvents()) {
+                state += "\n  " + line;
+            }
             std::string profileText = profileLines(profiler.lastSummary());
             if (const std::string memory = memoryLines(profiler.lastSummary()); !memory.empty()) {
                 profileText += (profileText.empty() ? "" : "\n") + memory;
