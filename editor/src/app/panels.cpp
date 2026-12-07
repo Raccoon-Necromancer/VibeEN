@@ -349,14 +349,34 @@ void EditorApp::drawMapProperties() {
 
     ImGui::LabelText(tr("props.id"), "%s", m_map.id.c_str());
     std::string text;
+    // Простые поля — инспектор по описанию editor::MapProperties (шаг M12e); размер, тайлмапы и группы встреч —
+    // свои виджеты.
+    const core::TypeInfo& props = core::typeInfo<MapProperties>();
+    static const MapProperties kDefaults;
+    // Имя — текст игры: показывается перевод строки "str:…", правка идёт в таблицу строк тем же шагом истории.
     const std::string nameValue = stringOr(*map, "name", m_map.id);
-    if (textField(tr("props.name"), m_project->text(nameValue), text)) {
+    if (const std::optional<core::Value> edited =
+            inspectorField(*props.field("name"), core::Value{m_project->text(nameValue)})) {
+        text = std::get<std::string>(*edited);
         Transaction rename(*m_project, trf("history.renameMap", m_map.id), {m_map.path, m_project->stringsPath()});
         if (JsonDocument* document = m_project->edit(m_map.path)) {
             (*document)["name"] = m_project->setText(nameValue, text);
         }
         rename.commit(m_history);
     }
+    const auto inspect = [&](std::string_view field) {
+        const core::FieldInfo& info = *props.field(field);
+        std::optional<core::Value> edited = inspectorField(info, documentValue(*map, info, &kDefaults));
+        if (edited) {
+            editMap(tr("history.mapProperty"), [&](JsonDocument& document) {
+                setDocumentValue(document, info.jsonKey(), info, *edited);
+                // Шаги без групп: список групп — пустой массив, как раньше.
+                if (document.contains("encounters") && !document["encounters"].contains("troops")) {
+                    document["encounters"]["troops"] = JsonDocument::array();
+                }
+            });
+        }
+    };
     if (nameValue.starts_with("str:")) {
         ImGui::TextDisabled("%s", trf("props.stringKey", nameValue).c_str());
     }
@@ -378,34 +398,13 @@ void EditorApp::drawMapProperties() {
     drawMapTilemaps(*map);
 
     ImGui::SeparatorText(tr("props.look"));
-    // Необязательные поля: пусто — поле убирается из файла.
-    const auto optionalText = [&](const char* label, const char* key) {
-        std::string result;
-        if (textField(label, map->value(key, std::string()), result)) {
-            editMap(tr("history.mapProperty"), [&](JsonDocument& document) {
-                if (result.empty()) {
-                    document.erase(key);
-                } else {
-                    document[key] = result;
-                }
-            });
-        }
-    };
-    optionalText(tr("props.music"), "music");
-    optionalText(tr("props.battleBackground"), "battleBackground");
+    // Необязательные поля (core::omitDefault): пусто — поле убирается из файла.
+    inspect("music");
+    inspect("battleBackground");
 
     ImGui::SeparatorText(tr("props.encounters"));
     const JsonDocument* encounters = map->contains("encounters") ? &(*map)["encounters"] : nullptr;
-    const int steps = encounters != nullptr ? intOr(*encounters, "steps", 30) : 30;
-    if (intField(tr("props.encounterSteps"), steps, value)) {
-        value = std::clamp(value, 1, 9999);
-        editMap(tr("history.mapProperty"), [&](JsonDocument& document) {
-            document["encounters"]["steps"] = value;
-            if (!document["encounters"].contains("troops")) {
-                document["encounters"]["troops"] = JsonDocument::array();
-            }
-        });
-    }
+    inspect("encounterSteps");
     const std::size_t troopCount =
         encounters != nullptr && encounters->contains("troops") ? (*encounters)["troops"].size() : 0;
     std::optional<std::size_t> removeTroop;

@@ -1,0 +1,47 @@
+#pragma once
+
+// Инспектор по описанию типа (шаг M12e): поля документа JSON рисуются по описанию (core/reflect.hpp) — вид поля
+// и атрибуты решают, какой виджет: флажок, число с пределами и шагом, строка, файл (core::asset), список значений
+// перечисления, узел вложенной структуры. Здесь — чтение и запись значений документа без интерфейса; рисует
+// EditorApp::drawInspector (editor/src/app/inspector.cpp).
+
+#include <rccfrg/core/reflect.hpp>
+#include <rccfrg/editor/json_utils.hpp>
+
+#include <string>
+#include <string_view>
+
+namespace rccfrg::editor {
+
+// Простые поля окна «Свойства карты» (пилот инспектора): имя, музыка, фон боя, шаги до встречи. Размер, группы встреч
+// и тайлмапы слоёв — прежние виджеты.
+struct MapProperties {
+    std::string name;
+    std::string music;
+    std::string battleBackground;
+    int encounterSteps = 30;
+};
+RCCFRG_REFLECT(MapProperties,
+               RCCFRG_FIELD(name, core::label("props.name"), core::hint("props.nameHint"), core::translatable()),
+               RCCFRG_FIELD(music, core::label("props.music"), core::hint("props.musicHint"),
+                            core::asset("assets/audio/music"), core::omitDefault()),
+               RCCFRG_FIELD(battleBackground, core::label("props.battleBackground"),
+                            core::hint("props.battleBackgroundHint"), core::asset("assets/battlebacks"),
+                            core::omitDefault()),
+               RCCFRG_FIELD(encounterSteps, core::key("encounters.steps"), core::label("props.encounterSteps"),
+                            core::hint("props.encounterStepsHint"), core::range(1, 9999)))
+
+// Значение поля в документе по его пути JSON (core::key); поля нет или оно не того вида — значение из defaults
+// (объект описанного типа; nullptr — пусто).
+[[nodiscard]] core::Value documentValue(const JsonDocument& document, const core::FieldInfo& field,
+                                        const void* defaults);
+// Вложенный объект поля-структуры (нет — nullptr).
+[[nodiscard]] const JsonDocument* documentObject(const JsonDocument& document, const core::FieldInfo& field);
+
+// Записать значение поля по пути path (путь JSON через точку, у вложенного — с путём структуры): число зажимается в
+// пределы core::range, пустая строка с core::omitDefault убирает поле (и опустевшие объекты пути). false — значение
+// то же или не того вида: документ не менялся.
+bool setDocumentValue(JsonDocument& document, std::string_view path, const core::FieldInfo& field,
+                      const core::Value& value);
+
+} // namespace rccfrg::editor

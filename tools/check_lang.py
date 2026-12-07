@@ -38,6 +38,8 @@ MSG_CALL = re.compile(r'core::msg\(\s*(' + LITERAL + r')\s*,\s*((?:' + LITERAL +
 TERM_CALL = re.compile(r'\b(?:tr|trf|windowTitle)\(\s*(' + LITERAL + r')')
 # tr(условие ? "ключ" : "ключ").
 TERM_CHOICE = re.compile(r'\b(?:tr|trf)\(\s*[^;"()]*(?:\([^;"()]*\)[^;"()]*)*\?\s*(' + LITERAL + r')\s*:\s*(' + LITERAL + r')')
+# Подписи и подсказки полей в описаниях типов редактора (core::label("ключ"), core::hint("ключ"), шаг M12e).
+DESC_TERM = re.compile(r'\bcore::(?:label|hint)\(\s*(' + LITERAL + r')')
 PLACEHOLDER = re.compile(r'\{(\d)\}')
 # Тексты интерфейса игры: term("ключ", "текст"…) и таблица параметров {data::Param::X, "param.x", "текст"}.
 GAME_TERM = re.compile(r'\bterm\(\s*(' + LITERAL + r')\s*,\s*((?:' + LITERAL + r'\s*)+)[,)]')
@@ -116,7 +118,8 @@ def code_terms():
         if 'editor' not in path.relative_to(REPO).parts[:1]:
             continue
         text = path.read_text(encoding='utf-8')
-        for match in list(TERM_CALL.finditer(text)) + list(TERM_CHOICE.finditer(text)):
+        matches = list(TERM_CALL.finditer(text)) + list(TERM_CHOICE.finditer(text)) + list(DESC_TERM.finditer(text))
+        for match in matches:
             for literal in match.groups():
                 terms.setdefault(unescape(literal),
                                  f"{path.relative_to(REPO)}:{text.count(chr(10), 0, match.start()) + 1}")

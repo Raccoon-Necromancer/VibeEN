@@ -30,6 +30,7 @@
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/formula_check.hpp>
 #include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/inspector.hpp>
 #include <rccfrg/editor/migrations.hpp>
 #include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/editor/project.hpp>
@@ -726,6 +727,19 @@ private:
     // Поле ввода, правка которого применяется по окончании ввода (Enter, уход фокуса).
     bool textField(const char* label, const std::string& current, std::string& result);
     bool intField(const char* label, int current, int& result, int step = 1);
+    // --- инспектор по описанию типа (inspector.cpp, шаг M12e)
+    // Правка поля инспектора: путь JSON поля (у вложенного — с путём структуры) и новое значение.
+    struct InspectorEdit {
+        std::string path;
+        const core::FieldInfo* field = nullptr;
+        core::Value value;
+    };
+    // Виджет одного поля по виду и атрибутам; current — текущее значение. Правка — новое значение.
+    std::optional<core::Value> inspectorField(const core::FieldInfo& field, const core::Value& current);
+    // Все поля типа по документу (defaults — объект типа со значениями по умолчанию); вложенные структуры —
+    // раскрывающимися узлами. Правка — одна за кадр.
+    std::optional<InspectorEdit> drawInspector(const core::TypeInfo& type, const JsonDocument& document,
+                                               const void* defaults, const std::string& prefix = {});
     [[nodiscard]] const data::MapIndex& mapIndex();
     [[nodiscard]] std::string mapDisplayName(const std::string& id);
 

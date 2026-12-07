@@ -16,6 +16,7 @@ rccfrg_add_module(editor_core
         src/core/event_documents.cpp
         src/core/formula_check.cpp
         src/core/history.cpp
+        src/core/inspector.cpp
         src/core/json_utils.cpp
         src/core/map_documents.cpp
         src/core/migrations.cpp
@@ -135,6 +136,7 @@ add_executable(rccfrg_editor
     src/app/editor_app.cpp
     src/app/event_panel.cpp
     src/app/imgui_backend.cpp
+    src/app/inspector.cpp
     src/app/key_focus.cpp
     src/app/main.cpp
     src/app/map_events.cpp

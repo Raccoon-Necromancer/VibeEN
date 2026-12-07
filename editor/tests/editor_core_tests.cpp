@@ -2,6 +2,7 @@
 #include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/inspector.hpp>
 #include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/profile_log.hpp>
 #include <rccfrg/editor/project.hpp>
@@ -744,4 +745,35 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
     CHECK(edited != loaded);
     REQUIRE(project.edit("data/tilemaps/field.json") != nullptr);
     CHECK(project.mapParseKey(mapPath) != edited);
+}
+
+TEST_CASE("Инспектор по описанию: значения полей карты из документа и запись с пределами (M12e)") {
+    const core::TypeInfo& props = core::typeInfo<MapProperties>();
+    REQUIRE(props.fields.size() == 4);
+    const MapProperties defaults;
+    JsonDocument map = JsonDocument::parse(R"({ "name": "Луг", "width": 5, "music": "assets/audio/music/a.ogg" })");
+    const core::FieldInfo& music = *props.field("music");
+    const core::FieldInfo& background = *props.field("battleBackground");
+    const core::FieldInfo& steps = *props.field("encounterSteps");
+    CHECK(music.attributes.asset == "assets/audio/music");
+    CHECK(props.field("name")->attributes.translatable);
+    CHECK(std::get<std::string>(documentValue(map, music, &defaults)) == "assets/audio/music/a.ogg");
+    CHECK(std::get<std::string>(documentValue(map, background, &defaults)).empty());
+    CHECK(std::get<std::int64_t>(documentValue(map, steps, &defaults)) == 30); // нет — по умолчанию
+
+    // Путь JSON: шаги — в "encounters"; пределы — из описания.
+    CHECK(setDocumentValue(map, steps.jsonKey(), steps, core::Value{std::int64_t{20000}}));
+    CHECK(map["encounters"]["steps"] == 9999);
+    CHECK(std::get<std::int64_t>(documentValue(map, steps, &defaults)) == 9999);
+    CHECK_FALSE(setDocumentValue(map, steps.jsonKey(), steps, core::Value{std::int64_t{9999}})); // то же
+    CHECK_FALSE(setDocumentValue(map, steps.jsonKey(), steps, core::Value{std::string("x")})); // не того вида
+
+    // Пустая строка поля с omitDefault убирает поле; новое поле — в конце документа, как раньше.
+    CHECK(setDocumentValue(map, music.jsonKey(), music, core::Value{std::string()}));
+    CHECK_FALSE(map.contains("music"));
+    CHECK_FALSE(setDocumentValue(map, music.jsonKey(), music, core::Value{std::string()}));
+    CHECK(
+        setDocumentValue(map, background.jsonKey(), background, core::Value{std::string("assets/battlebacks/m.png")}));
+    CHECK(map.dump() ==
+          R"({"name":"Луг","width":5,"encounters":{"steps":9999},"battleBackground":"assets/battlebacks/m.png"})");
 }
