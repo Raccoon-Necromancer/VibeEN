@@ -34,6 +34,55 @@ const ImVec4 kErrorColor(1.0f, 0.51f, 0.45f, 1.0f);
 const ImVec4 kOkColor(0.55f, 0.9f, 0.65f, 1.0f);
 constexpr const char* kDragPayload = "RCCFRG_PLUGIN";
 
+// API движка для плагинов (таблица script::pluginApi, шаг M12e): уровень, имя, вид, разрешение, что делает. Строки
+// событий, state.* и поля settings таблица берёт из описаний типов движка; у значения с описанием — его поля.
+void drawEngineApi() {
+    hintText(tr("plugins.apiHint"));
+    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
+                                       ImGuiTableFlags_SizingFixedFit;
+    if (!ImGui::BeginTable("api", 5, kFlags, ImVec2(ImGui::GetFontSize() * 48.0f, ImGui::GetFontSize() * 26.0f))) {
+        return;
+    }
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn(tr("plugins.apiLevel"));
+    ImGui::TableSetupColumn(tr("plugins.apiName"));
+    ImGui::TableSetupColumn(tr("plugins.apiKind"));
+    ImGui::TableSetupColumn(tr("plugins.permissions"));
+    ImGui::TableSetupColumn(tr("plugins.apiSummary"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableHeadersRow();
+    for (const script::PluginApiEntry& entry : script::pluginApi()) {
+        if (!entry.availableAt(data::kPluginApiLevel)) {
+            continue;
+        }
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", entry.since);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.name.data(), entry.name.data() + entry.name.size());
+        ImGui::TableNextColumn();
+        const char* kind = entry.kind == script::PluginApiKind::Function ? "plugins.apiFunction"
+                           : entry.kind == script::PluginApiKind::Value  ? "plugins.apiValue"
+                                                                         : "plugins.apiEvent";
+        ImGui::TextDisabled("%s", tr(kind));
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.permission.data(), entry.permission.data() + entry.permission.size());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(entry.summary.data(), entry.summary.data() + entry.summary.size());
+        if (entry.kind == script::PluginApiKind::Value && entry.type != nullptr) {
+            for (const core::FieldInfo& field : entry.type->fields) {
+                if (field.attributes.hidden) {
+                    continue;
+                }
+                const std::string_view name = field.publicName();
+                ImGui::TextDisabled("  .%.*s%s%.*s", static_cast<int>(name.size()), name.data(),
+                                    field.attributes.hint.empty() ? "" : " — ",
+                                    static_cast<int>(field.attributes.hint.size()), field.attributes.hint.data());
+            }
+        }
+    }
+    ImGui::EndTable();
+}
+
 std::string manifestPath(const std::string& id) {
     return "plugins/" + id + "/plugin.json";
 }
@@ -332,6 +381,14 @@ void EditorApp::drawPluginsPanel() {
     ImGui::SameLine();
     ImGui::TextDisabled("%s",
                         trf("plugins.engineApi", std::to_string(data::kPluginApiLevel), core::versionString()).c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton(tr("plugins.apiList"))) {
+        ImGui::OpenPopup("engineApi");
+    }
+    if (ImGui::BeginPopup("engineApi")) {
+        drawEngineApi();
+        ImGui::EndPopup();
+    }
 
     // Слева — список, справа — выбранный плагин.
     if (!ImGui::BeginTable("layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
