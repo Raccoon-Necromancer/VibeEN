@@ -3,6 +3,7 @@ rccfrg_add_module(render
     DEPENDS core
     SOURCES
         src/camera.cpp
+        src/canvas.cpp
         src/filters.cpp
         src/font.cpp
         src/image.cpp
@@ -19,6 +20,7 @@ rccfrg_add_module(render
         rccfrg::harfbuzz
     TESTS
         tests/camera_tests.cpp
+        tests/canvas_tests.cpp
         tests/filters_tests.cpp
         tests/image_tests.cpp
         tests/text_tests.cpp
