@@ -121,8 +121,8 @@ WeatherSetting readWeatherSetting(const Json& object, const std::string& path, c
         const std::string kindPath = child(path, "kind");
         const std::optional<WeatherKind> parsed = core::enumFromName<WeatherKind>(asString(*kind, kindPath));
         if (!parsed) {
-            fail(kindPath, core::msg("event.weatherKind",
-                                     "ожидалось \"none\", \"rain\", \"storm\", \"snow\" или \"effect\""));
+            fail(kindPath,
+                 core::msg("event.weatherKind", "ожидалось \"none\", \"rain\", \"storm\", \"snow\" или \"effect\""));
         }
         setting.kind = *parsed;
     }

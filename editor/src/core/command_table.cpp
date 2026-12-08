@@ -144,11 +144,10 @@ constexpr FieldDesc kParticlesFields[] = {choice("mode", "particlesMode", "once|
                                           field("target", K::ParticleTarget, "particleTarget")};
 
 constexpr std::string_view kWeatherKeys[] = {"cmd", "kind", "power", "effect", "frames", "wait"};
-constexpr FieldDesc kWeatherFields[] = {
-    choice("kind", "weatherKind", "none|rain|storm|snow|effect"),
-    number("power", "weatherPower", data::kMinWeatherPower, data::kMaxWeatherPower),
-    field("effect", K::WeatherEffect, "weatherEffect"), number("frames", "frames", 0, 3600),
-    field("wait", K::Bool, "waitEnd")};
+constexpr FieldDesc kWeatherFields[] = {choice("kind", "weatherKind", "none|rain|storm|snow|effect"),
+                                        number("power", "weatherPower", data::kMinWeatherPower, data::kMaxWeatherPower),
+                                        field("effect", K::WeatherEffect, "weatherEffect"),
+                                        number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
 
 using G = CommandGroup;
 using F = CustomForm;
@@ -637,10 +636,9 @@ std::string transitionOf(const JsonDocument& command) {
 
 bool skippedInBattle(std::string_view id) noexcept {
     // BattleManager::EventHostImpl: переноса, маршрутов, экранов, эффектов карты и плагинов в бою нет.
-    constexpr std::string_view kSkipped[] = {"transfer",    "move-route",   "shop",          "open-menu",
-                                             "save-menu",   "battle",       "plugin",        "script",
-                                             "screen-tone", "screen-flash", "screen-effect", "particles",
-                                             "weather"};
+    constexpr std::string_view kSkipped[] = {"transfer",      "move-route", "shop",   "open-menu",   "save-menu",
+                                             "battle",        "plugin",     "script", "screen-tone", "screen-flash",
+                                             "screen-effect", "particles",  "weather"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
 

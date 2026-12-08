@@ -56,7 +56,7 @@ constexpr PluginApiEntry kLevel4[] = {
     {"screen.effect", K::Function, "screen", 4, 0, 3, "эффект мира: размытие или волна (сила 0 — снять)"},
     {"particles.play", K::Function, "screen", 4, 0, 3, "эффект частиц на герое, событии или в клетке"},
     {"particles.stop", K::Function, "screen", 4, 0, 2, "снять эффект частиц цели"},
-    {"weather.set", K::Function, "screen", 4, 0, 3, "погода: вид, сила 1–9, плавно за шаги"},
+    {"weather.set", K::Function, "screen", 4, 0, 4, "погода: вид, сила 1–9, плавно за шаги, эффект частиц"},
     {"weather.current", K::Function, "", 4, 0, 0, "погода сейчас: вид и сила"},
 };
 

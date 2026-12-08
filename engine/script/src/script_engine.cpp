@@ -1562,14 +1562,15 @@ struct ScriptEngine::Impl {
         }
         const std::optional<data::WeatherKind> parsed = core::enumFromName<data::WeatherKind>(kind);
         if (!parsed) {
-            return JS_ThrowTypeError(ctx, "weather.set: вид — \"none\", \"rain\", \"storm\", \"snow\" или "
-                                          "\"effect\", а не \"%s\"",
+            return JS_ThrowTypeError(ctx,
+                                     "weather.set: вид — \"none\", \"rain\", \"storm\", \"snow\" или "
+                                     "\"effect\", а не \"%s\"",
                                      kind.c_str());
         }
         data::WeatherCommand command;
         command.weather.kind = *parsed;
-        if (!optionalInt(ctx, argc, argv, 1, data::kMinWeatherPower, data::kMaxWeatherPower,
-                         data::kDefaultWeatherPower, command.weather.power) ||
+        if (!optionalInt(ctx, argc, argv, 1, data::kMinWeatherPower, data::kMaxWeatherPower, data::kDefaultWeatherPower,
+                         command.weather.power) ||
             !optionalInt(ctx, argc, argv, 2, 0, 60 * 60, 60, command.frames)) {
             return JS_EXCEPTION;
         }
@@ -1585,8 +1586,8 @@ struct ScriptEngine::Impl {
 
     // weather.current() — { kind, power, effect }; карты нет — "none".
     static JSValue weatherCurrent(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
-        const data::WeatherSetting weather = self.screen != nullptr ? self.screen->currentWeather()
-                                                                    : data::WeatherSetting{};
+        const data::WeatherSetting weather =
+            self.screen != nullptr ? self.screen->currentWeather() : data::WeatherSetting{};
         JSValue result = JS_NewObject(ctx);
         const std::string kind(core::enumName(weather.kind));
         JS_SetPropertyStr(ctx, result, "kind", JS_NewStringLen(ctx, kind.data(), kind.size()));

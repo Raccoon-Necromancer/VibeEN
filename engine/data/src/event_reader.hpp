@@ -22,7 +22,6 @@ namespace rccfrg::data::detail {
 [[nodiscard]] EventPriority parsePriority(const Json& value, const std::string& path);
 // Погода из полей объекта: "kind", "power", "effect" (команда "weather", погода карты). С базой данных эффект
 // проверяется: есть и с флажком «на весь экран».
-[[nodiscard]] WeatherSetting readWeatherSetting(const Json& object, const std::string& path,
-                                                const Database* database);
+[[nodiscard]] WeatherSetting readWeatherSetting(const Json& object, const std::string& path, const Database* database);
 
 } // namespace rccfrg::data::detail

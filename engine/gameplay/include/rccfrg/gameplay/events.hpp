@@ -130,8 +130,8 @@ struct WeatherChanged {
     int effect = 0; // эффект частиц ("effect")
     int frames = 0; // за сколько шагов меняется (0 — сразу)
 };
-RCCFRG_REFLECT(WeatherChanged, core::since(4), core::hint("погода изменилась"), RCCFRG_FIELD(kind),
-               RCCFRG_FIELD(power), RCCFRG_FIELD(effect), RCCFRG_FIELD(frames))
+RCCFRG_REFLECT(WeatherChanged, core::since(4), core::hint("погода изменилась"), RCCFRG_FIELD(kind), RCCFRG_FIELD(power),
+               RCCFRG_FIELD(effect), RCCFRG_FIELD(frames))
 
 // Бой просит звук или музыку (команды боевых событий): играет экран боя, подписавшись. Только внутри движка.
 struct BattleSound {

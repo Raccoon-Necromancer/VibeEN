@@ -122,10 +122,8 @@ constexpr DbField kSetFields[] = {
 // --- система
 constexpr std::string_view kSystemSoundsOrder[] = {"buy", "use", "equip", "error", "thunder"};
 constexpr DbField kSystemSounds[] = {
-    optional("buy", K::Sound, "soundBuy"),
-    optional("use", K::Sound, "soundUse"),
-    optional("equip", K::Sound, "soundEquip"),
-    optional("error", K::Sound, "soundError"),
+    optional("buy", K::Sound, "soundBuy"),         optional("use", K::Sound, "soundUse"),
+    optional("equip", K::Sound, "soundEquip"),     optional("error", K::Sound, "soundError"),
     optional("thunder", K::Sound, "soundThunder"),
 };
 constexpr std::string_view kIconsOrder[] = {"image", "size"};

@@ -87,7 +87,7 @@ bool ScreenEffects::changing() const noexcept {
 }
 
 std::span<const render::ScreenFilter> ScreenEffects::filters(double scale, data::EffectsQuality quality,
-                                                            const render::ColorMatrix& weather) noexcept {
+                                                             const render::ColorMatrix& weather) noexcept {
     std::size_t count = 0;
     // Тон, погода и вспышка — одна матрица цвета.
     render::ColorMatrix color = render::toneMatrix(m_tone);

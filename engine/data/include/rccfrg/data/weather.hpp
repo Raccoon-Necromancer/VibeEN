@@ -34,8 +34,7 @@ struct WeatherSetting {
         return a.kind == b.kind && (a.none() || (a.power == b.power && a.effect == b.effect));
     }
 };
-RCCFRG_REFLECT(WeatherSetting,
-               RCCFRG_FIELD(kind, core::label("weather.kind"), core::hint("weather.kindHint")),
+RCCFRG_REFLECT(WeatherSetting, RCCFRG_FIELD(kind, core::label("weather.kind"), core::hint("weather.kindHint")),
                RCCFRG_FIELD(power, core::label("weather.power"), core::hint("weather.powerHint"),
                             core::range(kMinWeatherPower, kMaxWeatherPower)),
                RCCFRG_FIELD(effect, core::label("weather.effect"), core::hint("weather.effectHint"),

@@ -228,7 +228,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     // Погода (M13b): после загрузки — как при сохранении, при входе — погода карты (команда действовала до перехода).
     // Та же погода не начинается заново: частицы идут дальше.
     {
-        const data::WeatherSetting& wanted = start.restore != nullptr ? start.restore->weather : sceneWorld.map().weather;
+        const data::WeatherSetting& wanted =
+            start.restore != nullptr ? start.restore->weather : sceneWorld.map().weather;
         if (context.weather.current() != wanted) {
             context.weather.setSeed(weatherSeed(context.state.playFrames()));
             context.weather.reset(wanted);
