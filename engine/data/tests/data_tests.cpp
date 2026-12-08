@@ -710,6 +710,22 @@ TEST_CASE("Скин окна") {
     std::string badColor(kSkin);
     badColor.replace(badColor.find("#ffd75e"), 7, "yellow!");
     CHECK(contains(parseWindowSkin(bytes(badColor), "w").error, "«colors.accent»"));
+
+    // Обводка (M13b): без блока — по умолчанию, с блоком — как задано, толщина — от 0 до 4.
+    CHECK(skin.outlineColor == Rgba8{0, 0, 0, 220});
+    CHECK(skin.outlineWidth == doctest::Approx(1.0f));
+    CHECK_FALSE(skin.outlineSpeaker);
+    std::string outlined(kSkin);
+    outlined.replace(outlined.rfind('}'), 1,
+                     R"(, "outline": { "color": "#2a1c10e0", "width": 1.5, "speaker": true } })");
+    const auto withOutline = parseWindowSkin(bytes(outlined), "w");
+    REQUIRE_MESSAGE(withOutline.ok(), withOutline.error);
+    CHECK(withOutline.value->outlineColor == Rgba8{0x2a, 0x1c, 0x10, 0xe0});
+    CHECK(withOutline.value->outlineWidth == doctest::Approx(1.5f));
+    CHECK(withOutline.value->outlineSpeaker);
+    std::string thick(outlined);
+    thick.replace(thick.find("1.5"), 3, "4.5");
+    CHECK(contains(parseWindowSkin(bytes(thick), "w").error, "«outline.width»"));
 }
 
 namespace {

@@ -86,6 +86,91 @@ TEST_CASE("шрифт: растр глифа") {
     CHECK(space.width == 0);
 }
 
+TEST_CASE("шрифт: растр обводки — силуэт глифа, раздутый наружу") {
+    auto font = loadTestFont();
+    const ShapedLine line = font->shape("О ", 24);
+    REQUIRE(line.glyphs.size() == 2);
+    const std::uint32_t id = line.glyphs[0].glyph;
+
+    GlyphBitmap fill;
+    REQUIRE(font->rasterize(id, 24, fill));
+    for (const int thickness : {1, 2, 4}) {
+        CAPTURE(thickness);
+        GlyphBitmap border;
+        REQUIRE(font->rasterizeOutline(id, 24, thickness, border));
+        CHECK(border.coverage.size() == static_cast<std::size_t>(border.width * border.height));
+        // Шире и выше на толщину с каждой стороны (± пиксель сглаживания).
+        CHECK(std::abs(border.width - (fill.width + 2 * thickness)) <= 1);
+        CHECK(std::abs(border.height - (fill.height + 2 * thickness)) <= 1);
+        CHECK(std::abs(border.left - (fill.left - thickness)) <= 1);
+        CHECK(std::abs(border.top - (fill.top + thickness)) <= 1);
+        // Под каждым закрашенным пикселем глифа обводка тоже закрашена: заливка ложится на силуэт без щелей.
+        int uncovered = 0;
+        for (int y = 0; y < fill.height; ++y) {
+            for (int x = 0; x < fill.width; ++x) {
+                const int bx = x + fill.left - border.left;
+                const int by = y + border.top - fill.top;
+                if (fill.coverage[static_cast<std::size_t>(y * fill.width + x)] < 255) {
+                    continue;
+                }
+                const bool inside = bx >= 0 && by >= 0 && bx < border.width && by < border.height;
+                if (!inside || border.coverage[static_cast<std::size_t>(by * border.width + bx)] < 200) {
+                    ++uncovered;
+                }
+            }
+        }
+        CHECK(uncovered == 0);
+        // Дыра «О» при тонкой обводке остаётся: середина растра пустая.
+        if (thickness == 1) {
+            CHECK(border.coverage[static_cast<std::size_t>((border.height / 2) * border.width + border.width / 2)] <
+                  64);
+        }
+    }
+
+    GlyphBitmap space;
+    REQUIRE(font->rasterizeOutline(line.glyphs[1].glyph, 24, 2, space));
+    CHECK(space.width == 0);
+    CHECK_FALSE(font->rasterizeOutline(id, 24, 0, space));
+}
+
+TEST_CASE("текст: обводка — второй набор спрайтов под заливкой, тень — под обводкой") {
+    FakeRenderer renderer(1920, 1080, true);
+    TextRenderer text(renderer, loadTestFont());
+    TextStyle style = styleOf(24, TextAlign::Left, true);
+    style.color = Color{1.0f, 1.0f, 1.0f, 1.0f};
+    style.outline = 2;
+    style.outlineColor = Color{0.0f, 0.0f, 1.0f, 1.0f};
+    style.shadowColor = Color{0.0f, 0.0f, 0.0f, 0.5f};
+    text.draw("Енот", 0.0f, 0.0f, style);
+    REQUIRE(renderer.sprites.size() == 12);
+    for (std::size_t i = 0; i < 4; ++i) {
+        const auto& shadow = renderer.sprites[i];
+        const auto& border = renderer.sprites[i + 4];
+        const auto& fill = renderer.sprites[i + 8];
+        CHECK(shadow.tint.a == doctest::Approx(0.5f));
+        CHECK(border.tint.b == doctest::Approx(1.0f));
+        CHECK(border.tint.r == doctest::Approx(0.0f));
+        CHECK(fill.tint.r == doctest::Approx(1.0f));
+        // Тень — силуэт обводки со сдвигом; обводка шире заливки.
+        CHECK(shadow.source.width == doctest::Approx(border.source.width));
+        CHECK(shadow.target.x > border.target.x);
+        CHECK(border.target.width > fill.target.width);
+        CHECK(border.target.x < fill.target.x);
+    }
+    CHECK(renderer.textureWrites == 1); // заливка и обводка — в одном атласе, одной областью
+
+    // Толщина ограничена, ключ атласа — «глиф + размер + толщина».
+    style.outline = 99;
+    renderer.sprites.clear();
+    text.draw("Енот", 0.0f, 0.0f, style);
+    CHECK(renderer.sprites.size() == 12);
+    CHECK(text.atlasStats().glyphs == 12); // 4 заливки, 4 обводки 2 px и 4 — 4 px
+    CHECK(TextRenderer::outlineFor(1.5f, 2.0) == 3);
+    CHECK(TextRenderer::outlineFor(10.0f, 2.0) == kMaxOutline);
+    CHECK(TextRenderer::outlineFor(0.2f, 1.0) == 1);
+    CHECK(TextRenderer::outlineFor(0.0f, 2.0) == 0);
+}
+
 TEST_CASE("текст: глифы растеризуются один раз, пробелы не рисуются") {
     FakeRenderer renderer(1920, 1080, true);
     TextRenderer text(renderer, loadTestFont());

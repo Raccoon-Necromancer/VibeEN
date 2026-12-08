@@ -974,7 +974,10 @@ int main(int argc, char** argv) {
                                     .effectsQuality = data::EffectsQuality::High,
                                     .showDebug = options.showDebug,
                                     .menuButton = {},
-                                    .debugText = {}};
+                                    .debugText = {},
+                                    .titleOutline = windowSkin ? ui::toColor(windowSkin->def.outlineColor)
+                                                               : render::Color{0.0f, 0.0f, 0.0f, 0.86f},
+                                    .titleOutlineWidth = windowSkin ? windowSkin->def.outlineWidth : 1.0f};
 
     // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).
     const auto soundPath = [&gameData](const std::string& file) {
@@ -1160,6 +1163,8 @@ int main(int argc, char** argv) {
         if (windowSkin && !project.windowSkin.empty()) {
             if (auto skin = ui::loadWindowSkin(registry, gameData.paths, project.windowSkin)) {
                 *windowSkin = std::move(*skin.value);
+                mapContext.titleOutline = ui::toColor(windowSkin->def.outlineColor);
+                mapContext.titleOutlineWidth = windowSkin->def.outlineWidth;
             } else {
                 RCCFRG_LOG_WARN("player", "Перезагрузка: скин окна: %s — остаётся прежний", skin.error.c_str());
             }

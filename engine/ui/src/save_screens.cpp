@@ -922,7 +922,7 @@ public:
         // Название игры — крупно, в верхней трети.
         const RectF titleRow = painter.toPixels({0.0f, screen.height() * 0.16f, screen.width(), 80.0f});
         painter.textIn(screen.text(screen.env().game.project.title), titleRow, 56.0f,
-                       screen.ui().color("accent", colors::kAccent), render::TextAlign::Center);
+                       screen.ui().color("accent", colors::kAccent), render::TextAlign::Center, /*outline=*/true);
         if (!m_hasSaves && screen.env().flow != nullptr) {
             m_hasSaves = screen.env().flow->saves().latest().has_value();
         }

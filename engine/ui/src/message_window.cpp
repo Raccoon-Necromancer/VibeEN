@@ -41,6 +41,9 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
             if (it != skin->def.colors.end()) {
                 return toColor(it->second);
             }
+            if (name == "outline") { // цвет [outline] без значения (M13b)
+                return toColor(skin->def.outlineColor);
+            }
         }
         if (name == "accent") {
             return kDefaultAccent;
@@ -289,11 +292,18 @@ void MessageWindow::drawText(render::Renderer& renderer, float opacity) {
     style.shadow = true;
     style.shadowColor = withOpacity(skinColor("shadow", kDefaultShadow), opacity);
     const render::Color normal = withOpacity(skinColor("text", kDefaultText), opacity);
+    // Обводка (M13b): толщина и цвет по умолчанию — из скина; имя говорящего — с обводкой по флажку скина.
+    const int outline = render::TextRenderer::outlineFor(m_skin != nullptr ? m_skin->def.outlineWidth : 1.0f, l.scale);
 
     if (!m_speaker.empty()) {
         style.color = withOpacity(skinColor("speaker", kDefaultAccent), opacity);
+        if (m_skin != nullptr && m_skin->def.outlineSpeaker) {
+            style.outline = outline;
+            style.outlineColor = withOpacity(toColor(m_skin->def.outlineColor), opacity);
+        }
         drawFrame(renderer, l.speaker, opacity);
         m_textRenderer.draw(m_speaker, l.speaker.x + l.padX, l.speaker.y + std::round(10.0f * l.scale), style);
+        style.outline = 0;
     }
 
     const std::size_t revealed = m_typewriter.revealed();
@@ -305,23 +315,19 @@ void MessageWindow::drawText(render::Renderer& renderer, float opacity) {
         if (end <= line.begin) {
             break;
         }
-        // Строка рисуется кусками одного цвета; позиция куска — ширина всего, что левее.
+        // Строка рисуется кусками одного цвета и одной обводки; позиция куска — ширина всего, что левее.
         float x = x0;
         std::size_t pos = line.begin;
         while (pos < end) {
             const std::optional<render::Color> color = m_text.colorAt(pos);
-            std::size_t next = end;
-            for (const ColorSpan& span : m_text.colors) {
-                if (span.range.begin > pos) {
-                    next = std::min(next, span.range.begin);
-                    break;
-                }
-                if (span.range.end > pos) {
-                    next = std::min(next, span.range.end);
-                }
-            }
+            const std::optional<render::Color> border = m_text.outlineAt(pos);
+            const std::size_t next = m_text.pieceEnd(pos, end);
             const std::string_view piece(text.data() + pos, next - pos);
             style.color = color ? withOpacity(*color, opacity) : normal;
+            style.outline = border ? outline : 0;
+            if (border) {
+                style.outlineColor = withOpacity(*border, opacity);
+            }
             m_textRenderer.draw(piece, x, y, style);
             x += m_textRenderer.lineWidth(piece, l.pixelSize);
             pos = next;

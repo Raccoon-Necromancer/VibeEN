@@ -2,8 +2,11 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_GLYPH_H
+#include FT_STROKER_H
 #include <hb.h>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -23,9 +26,13 @@ struct Font::Impl {
     hb_face_t* hbFace = nullptr;
     hb_font_t* hbFont = nullptr;
     hb_buffer_t* buffer = nullptr;
+    FT_Stroker stroker = nullptr; // обводка глифов — при первой нужде
     int currentSize = 0;
 
     ~Impl() {
+        if (stroker != nullptr) {
+            FT_Stroker_Done(stroker);
+        }
         if (buffer != nullptr) {
             hb_buffer_destroy(buffer);
         }
@@ -183,6 +190,57 @@ bool Font::rasterize(std::uint32_t glyph, int pixelSize, GlyphBitmap& out) {
         std::copy(source, source + out.width, out.coverage.begin() + static_cast<std::ptrdiff_t>(row) * out.width);
     }
     return true;
+}
+
+bool Font::rasterizeOutline(std::uint32_t glyph, int pixelSize, int thickness, GlyphBitmap& out) {
+    out = {};
+    if (pixelSize <= 0 || thickness <= 0 || !m_impl->setSize(pixelSize)) {
+        return false;
+    }
+    // Тот же контур, что у заливки (лёгкое выравнивание), — растры совпадают.
+    if (FT_Load_Glyph(m_impl->face, glyph, FT_LOAD_NO_BITMAP | FT_LOAD_TARGET_LIGHT) != 0) {
+        return false;
+    }
+    const FT_GlyphSlot slot = m_impl->face->glyph;
+    if (slot->format != FT_GLYPH_FORMAT_OUTLINE) {
+        return false;
+    }
+    if (slot->outline.n_points == 0) {
+        return true; // пробел
+    }
+    if (m_impl->stroker == nullptr && FT_Stroker_New(m_impl->library, &m_impl->stroker) != 0) {
+        m_impl->stroker = nullptr;
+        return false;
+    }
+    FT_Stroker_Set(m_impl->stroker, static_cast<FT_Fixed>(thickness) * 64, FT_STROKER_LINECAP_ROUND,
+                   FT_STROKER_LINEJOIN_ROUND, 0);
+    FT_Glyph stroked = nullptr;
+    if (FT_Get_Glyph(slot, &stroked) != 0) {
+        return false;
+    }
+    // Внешняя граница обводки — контур глифа, раздутый наружу (у дыр «О» — внутрь дыры): залитый, он и есть
+    // силуэт обводки, заливка глифа ложится поверх.
+    bool ok = FT_Glyph_StrokeBorder(&stroked, m_impl->stroker, /*inside=*/0, /*destroy=*/1) == 0 &&
+              FT_Glyph_To_Bitmap(&stroked, FT_RENDER_MODE_NORMAL, nullptr, /*destroy=*/1) == 0;
+    if (ok) {
+        const auto* bitmapGlyph = reinterpret_cast<const FT_BitmapGlyphRec*>(stroked);
+        const FT_Bitmap& bitmap = bitmapGlyph->bitmap;
+        ok = bitmap.pixel_mode == FT_PIXEL_MODE_GRAY || bitmap.width == 0;
+        if (ok) {
+            out.width = static_cast<int>(bitmap.width);
+            out.height = static_cast<int>(bitmap.rows);
+            out.left = bitmapGlyph->left;
+            out.top = bitmapGlyph->top;
+            out.coverage.resize(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height));
+            for (int row = 0; row < out.height; ++row) {
+                const unsigned char* source = bitmap.buffer + static_cast<std::ptrdiff_t>(row) * bitmap.pitch;
+                std::copy(source, source + out.width,
+                          out.coverage.begin() + static_cast<std::ptrdiff_t>(row) * out.width);
+            }
+        }
+    }
+    FT_Done_Glyph(stroked);
+    return ok;
 }
 
 std::string Font::familyName() const {

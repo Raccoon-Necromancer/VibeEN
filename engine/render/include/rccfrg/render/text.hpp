@@ -20,7 +20,13 @@ struct TextStyle {
     TextAlign align = TextAlign::Left;
     bool shadow = false;
     Color shadowColor{0.0f, 0.0f, 0.0f, 0.6f};
+    // Обводка (M13b): толщина в пикселях экрана (0 — без обводки, больше kMaxOutline — kMaxOutline) и цвет.
+    // Строка рисуется тенью (с обводкой — тенью силуэта обводки), обводкой, затем заливкой.
+    int outline = 0;
+    Color outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
 };
+
+inline constexpr int kMaxOutline = 4;
 
 struct TextSize {
     float width = 0.0f;
@@ -45,7 +51,8 @@ struct TextLineRange {
 // в атлас и рисуются обычными спрайтами с цветом в tint. Координаты и размеры — физические пиксели.
 // Переводы строки — '\n'.
 //
-// Атлас (M13b, glyph_atlas.hpp) — до 4 страниц 1024×1024 формата R8 (createAlphaTexture). Новые глифы пишутся
+// Атлас (M13b, glyph_atlas.hpp) — до 4 страниц 1024×1024 формата R8 (createAlphaTexture); глифы обводки
+// (Font::rasterizeOutline) — в нём же, под ключом «глиф + размер + толщина». Новые глифы пишутся
 // в копию страницы в памяти, а в GPU — без ожидания (writeTexture): в кадре — командами перед его проходами.
 // Когда места нет, вытесняется давно не нужная полка глифов (глифы кадров в полёте — никогда); не помог и этот
 // шаг — глиф не рисуется, предупреждение — один раз в лог.
@@ -63,6 +70,8 @@ public:
 
     // Размер в физических пикселях для размера в логических при масштабе scale (Viewport::scale).
     [[nodiscard]] static int pixelSizeFor(float logicalSize, double scale) noexcept;
+    // Толщина обводки в пикселях экрана для толщины в логических: 0 — без обводки, иначе 1…kMaxOutline.
+    [[nodiscard]] static int outlineFor(float logicalWidth, double scale) noexcept;
 
     [[nodiscard]] TextSize measure(std::string_view utf8, int pixelSize);
     // Ширина одной строки (без '\n') в пикселях.
@@ -88,8 +97,8 @@ private:
         PixelRect dirty; // пустой — нечего отправлять
     };
 
-    // Глиф в атласе; nullptr — растр не удался или места нет.
-    const GlyphAtlas::Glyph* glyph(std::uint32_t id, int pixelSize);
+    // Глиф в атласе (outline > 0 — его обводка этой толщины); nullptr — растр не удался или места нет.
+    const GlyphAtlas::Glyph* glyph(std::uint32_t id, int pixelSize, int outline = 0);
     bool addPage();
     void flushAtlas();
 

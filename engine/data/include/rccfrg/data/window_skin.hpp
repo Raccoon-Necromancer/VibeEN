@@ -50,13 +50,15 @@ struct NineSlice {
 //     "cursor":    { "x": 100, "y": 0, "width": 48, "height": 48, "border": [12, 12, 12, 12] },
 //     "nextArrow": { "x": 100, "y": 52, "width": 32, "height": 24 },
 //     "padding":   { "x": 24, "y": 16 },
-//     "colors":    { "text": "#f4f1e8", "speaker": "#ffd75e", "accent": "#ffd75e" } }
+//     "colors":    { "text": "#f4f1e8", "speaker": "#ffd75e", "accent": "#ffd75e" },
+//     "outline":   { "color": "#2a1c10e0", "width": 1.5, "speaker": true } }
 //
 // "image" — путь от корня проекта. "scale" — сколько пикселей изображения приходится на один
 // логический пиксель (2 — скин нарисован с запасом и чёткий на экранах высокой плотности).
 // "border" — [слева, сверху, справа, снизу]. "padding" — отступ содержимого от края окна в лп.
 // "colors" — именованные цвета: "text" (обычный текст), "speaker" (имя говорящего); остальные
-// имена доступны в разметке как [color=имя].
+// имена доступны в разметке как [color=имя]. "outline" (M13b, необязательно) — обводка текста по умолчанию:
+// цвет ([outline]…[/outline] в разметке, заголовки и числа урона), толщина в лп (0–4) и обводка имени говорящего.
 struct WindowSkinDef {
     std::string image;
     int scale = 1;
@@ -66,6 +68,9 @@ struct WindowSkinDef {
     int paddingX = 0;
     int paddingY = 0;
     std::map<std::string, Rgba8, std::less<>> colors;
+    Rgba8 outlineColor{0, 0, 0, 220};
+    float outlineWidth = 1.0f; // лп
+    bool outlineSpeaker = false;
 
     // Цвет по имени или fallback.
     [[nodiscard]] Rgba8 color(std::string_view name, Rgba8 fallback) const;

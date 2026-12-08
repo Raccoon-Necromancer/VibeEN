@@ -69,6 +69,48 @@ TEST_CASE("Разметка: цвета по имени и #rrggbb, вложен
     CHECK_FALSE(text.colorAt(4).has_value());
 }
 
+TEST_CASE("Разметка: обводка [outline] — цвет скина или заданный, куски по цвету и обводке (M13b)") {
+    MarkupContext ctx = context();
+    const render::Color skinOutline = render::Color::rgba8(42, 28, 16, 224);
+    ctx.namedColor = [&](std::string_view name) -> std::optional<render::Color> {
+        if (name == "accent") {
+            return kAccent;
+        }
+        if (name == "outline") {
+            return skinOutline;
+        }
+        return std::nullopt;
+    };
+    const MarkedText text =
+        parseMarkup("a[outline]b[color=accent]c[/color][/outline]d[outline=#0000ff]e[/outline]", ctx);
+    CHECK(text.text == "abcde");
+    CHECK(text.warnings.empty());
+    REQUIRE(text.outlines.size() == 2);
+    CHECK(text.outlines[0].range == TextRange{1, 3});
+    CHECK(sameColor(text.outlines[0].color, skinOutline));
+    CHECK(text.outlines[1].range == TextRange{4, 5});
+    CHECK(sameColor(text.outlines[1].color, render::Color::rgba8(0, 0, 255)));
+    CHECK_FALSE(text.outlineAt(0).has_value());
+    CHECK(text.outlineAt(2).has_value());
+    CHECK_FALSE(text.outlineAt(3).has_value());
+    // Куски для рисования: a | b | c | d | e — граница там, где меняется цвет или обводка.
+    CHECK(text.pieceEnd(0, 5) == 1);
+    CHECK(text.pieceEnd(1, 5) == 2);
+    CHECK(text.pieceEnd(2, 5) == 3);
+    CHECK(text.pieceEnd(3, 5) == 4);
+    CHECK(text.pieceEnd(4, 5) == 5);
+    CHECK(text.pieceEnd(1, 2) == 2);
+
+    // Без цвета у скина — встроенный тёмный; незакрытый тег — текстом с предупреждением.
+    const MarkedText plain = parseMarkup("[outline]x[/outline]", context());
+    REQUIRE(plain.outlines.size() == 1);
+    CHECK(plain.outlines[0].color.a > 0.5f);
+    const MarkedText broken = parseMarkup("[outline]x", context());
+    CHECK(broken.text == "[outline]x");
+    CHECK(hasWarning(broken, "не закрыт"));
+    CHECK(hasWarning(parseMarkup("[outline=зелёный]x[/outline]", context()), "неизвестный цвет"));
+}
+
 TEST_CASE("Разметка: паузы, ожидание нажатия и мгновенный фрагмент") {
     const MarkedText text = parseMarkup("Раз,[wait=30] два…[pause] [instant]три![/instant]", context());
     CHECK(text.text == "Раз, два… три!");

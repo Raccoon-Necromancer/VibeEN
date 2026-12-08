@@ -791,7 +791,7 @@
     "form.json": "Команда (JSON)",
     "form.jsonHint": "Этой команды нет в таблице редактора (команда плагина или опечатка): правьте её JSON.",
     "form.jsonObject": "Нужен объект JSON",
-    "form.markupHint": "[color=accent]цвет[/color] · {var:имя} · {actor:1} · [wait=30] · [pause] · [instant]…[/instant]",
+    "form.markupHint": "[color=accent]цвет[/color] · [outline]обводка[/outline] · {var:имя} · {actor:1} · [wait=30] · [pause] · [instant]…[/instant]",
     "form.markupWarning": "Разметка: {0}",
     "form.miniMapError": "Карта не разбирается — клетку задайте числами.",
     "form.noFields": "У команды нет настроек.",

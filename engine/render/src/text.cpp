@@ -169,6 +169,13 @@ int TextRenderer::pixelSizeFor(float logicalSize, double scale) noexcept {
     return std::max(1, static_cast<int>(std::lround(static_cast<double>(logicalSize) * scale)));
 }
 
+int TextRenderer::outlineFor(float logicalWidth, double scale) noexcept {
+    if (!(logicalWidth > 0.0f)) {
+        return 0;
+    }
+    return std::clamp(static_cast<int>(std::lround(static_cast<double>(logicalWidth) * scale)), 1, kMaxOutline);
+}
+
 TextSize TextRenderer::measure(std::string_view utf8, int pixelSize) {
     TextSize size;
     const FontMetrics metrics = m_font->metrics(pixelSize);
@@ -181,15 +188,16 @@ TextSize TextRenderer::measure(std::string_view utf8, int pixelSize) {
     return size;
 }
 
-const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize) {
-    const std::uint64_t key = glyphKey(id, pixelSize);
+const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize, int outline) {
+    const std::uint64_t key = glyphKey(id, pixelSize, outline);
     const std::uint64_t frame = m_renderer.frameNumber();
     if (const GlyphAtlas::Glyph* found = m_atlas.find(key, frame)) {
         return found;
     }
 
     GlyphBitmap bitmap;
-    if (!m_font->rasterize(id, pixelSize, bitmap)) {
+    if (outline > 0 ? !m_font->rasterizeOutline(id, pixelSize, outline, bitmap)
+                    : !m_font->rasterize(id, pixelSize, bitmap)) {
         return nullptr;
     }
     // Глифы кадров, которые GPU может ещё читать (и текущего: записи кадра идут до всех его проходов), не вытесняются.
@@ -257,6 +265,7 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
         return size;
     }
     const int pixelSize = std::max(1, style.pixelSize);
+    const int outline = std::clamp(style.outline, 0, kMaxOutline);
     const FontMetrics metrics = m_font->metrics(pixelSize);
 
     struct Placed {
@@ -268,7 +277,11 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
     // Глифы и их места — в кадровой арене (M12d): текст рисуется каждый кадр без выделений памяти. Глиф, уже
     // разложенный в этой строке, вытеснен быть не может (его полка — в текущем кадре), раскладка — за один проход.
     core::FrameVector<Placed> placed(&core::frameArena());
+    core::FrameVector<Placed> outlined(&core::frameArena()); // глифы обводки
     placed.reserve(utf8.size()); // глифов не больше, чем байт
+    if (outline > 0) {
+        outlined.reserve(utf8.size());
+    }
     float baseline = std::round(y + metrics.ascender);
     int lines = 0;
     forEachLine(utf8, [&](std::string_view text) {
@@ -283,13 +296,21 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
         // Начало строки — в целом пикселе: растры глифов ложатся на экран один к одному.
         left = std::round(left);
         for (const ShapedGlyph& shaped : line.glyphs) {
+            const float penX = std::round(left + shaped.x);
+            const float penY = std::round(baseline + shaped.y);
             const GlyphAtlas::Glyph* atlasGlyph = glyph(shaped.glyph, pixelSize);
             if (atlasGlyph == nullptr || atlasGlyph->page < 0) {
                 continue;
             }
-            placed.push_back({atlasGlyph->page, atlasGlyph->rect,
-                              std::round(left + shaped.x) + static_cast<float>(atlasGlyph->left),
-                              std::round(baseline + shaped.y) - static_cast<float>(atlasGlyph->top)});
+            placed.push_back({atlasGlyph->page, atlasGlyph->rect, penX + static_cast<float>(atlasGlyph->left),
+                              penY - static_cast<float>(atlasGlyph->top)});
+            if (outline > 0) {
+                const GlyphAtlas::Glyph* border = glyph(shaped.glyph, pixelSize, outline);
+                if (border != nullptr && border->page >= 0) {
+                    outlined.push_back({border->page, border->rect, penX + static_cast<float>(border->left),
+                                        penY - static_cast<float>(border->top)});
+                }
+            }
         }
         baseline += std::round(metrics.lineHeight);
         ++lines;
@@ -298,8 +319,8 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
 
     flushAtlas();
 
-    const auto emit = [&](float dx, float dy, Color color) {
-        for (const Placed& p : placed) {
+    const auto emit = [&](const core::FrameVector<Placed>& glyphs, float dx, float dy, Color color) {
+        for (const Placed& p : glyphs) {
             const auto w = static_cast<float>(p.source.width);
             const auto h = static_cast<float>(p.source.height);
             m_renderer.drawSprite(m_pages[static_cast<std::size_t>(p.page)].texture,
@@ -307,11 +328,13 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
                                   {p.x + dx, p.y + dy, w, h}, color);
         }
     };
+    // Тень — под обводкой: с обводкой тень отбрасывает её силуэт.
     if (style.shadow) {
         const float offset = std::max(1.0f, std::round(static_cast<float>(pixelSize) / 16.0f));
-        emit(offset, offset, style.shadowColor);
+        emit(outlined.empty() ? placed : outlined, offset, offset, style.shadowColor);
     }
-    emit(0.0f, 0.0f, style.color);
+    emit(outlined, 0.0f, 0.0f, style.outlineColor);
+    emit(placed, 0.0f, 0.0f, style.color);
     return size;
 }
 

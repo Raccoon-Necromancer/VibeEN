@@ -103,6 +103,26 @@ LoadResult<WindowSkinDef> parseWindowSkin(std::span<const std::uint8_t> bytes, s
                 skin.colors.emplace(name, *color);
             }
         }
+        if (const Json* outline = optionalField(document, "outline")) {
+            requireObject(*outline, "outline");
+            if (const Json* color = optionalField(*outline, "color")) {
+                const std::optional<Rgba8> parsed = parseHexColor(asString(*color, "outline.color"));
+                if (!parsed) {
+                    fail("outline.color", core::msg("skin.color", "ожидался цвет \"#rrggbb\" или \"#rrggbbaa\""));
+                }
+                skin.outlineColor = *parsed;
+            }
+            if (const Json* width = optionalField(*outline, "width")) {
+                const double value = asNumber(*width, "outline.width");
+                if (!(value >= 0.0 && value <= 4.0)) {
+                    fail("outline.width", core::msg("skin.outlineWidth", "толщина обводки — от 0 до 4"));
+                }
+                skin.outlineWidth = static_cast<float>(value);
+            }
+            if (const Json* speaker = optionalField(*outline, "speaker")) {
+                skin.outlineSpeaker = asBool(*speaker, "outline.speaker");
+            }
+        }
         return skin;
     });
 }

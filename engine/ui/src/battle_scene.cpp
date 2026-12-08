@@ -1136,10 +1136,9 @@ private:
             const float fade =
                 popup.age > kPopupSteps - 14 ? static_cast<float>(kPopupSteps - popup.age) / 14.0f : 1.0f;
             const RectF at = painter.toPixels({rect.x + rect.width / 2.0f, y, 0.0f, 0.0f});
-            const float shadow = std::max(1.0f, painter.px(2.0f));
-            painter.text(popup.text, at.x + shadow, at.y + shadow, popup.size, {0.0f, 0.0f, 0.0f, 0.75f * fade},
-                         render::TextAlign::Center);
-            painter.text(popup.text, at.x, at.y, popup.size, withOpacity(popup.color, fade), render::TextAlign::Center);
+            // С обводкой скина (M13b) цифра читается и на светлом фоне боя; гаснут и заливка, и обводка, и тень.
+            painter.faded(fade).text(popup.text, at.x, at.y, popup.size, popup.color, render::TextAlign::Center,
+                                     /*outline=*/true);
         }
     }
 

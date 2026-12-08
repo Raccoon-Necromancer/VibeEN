@@ -14,6 +14,7 @@ namespace rccfrg::ui {
 // Разметка текста сообщений (docs/architecture/11-ui.md, 11.4):
 //
 //   [color=accent]…[/color], [color=#ffcc00]…[/color]  цвет (имя из скина или #rrggbb[aa]), вложенный
+//   [outline]…[/outline], [outline=#402000]…[/outline] обводка (M13b): цвет обводки скина или заданный, вложенная
 //   [instant]…[/instant]                                фрагмент появляется сразу целиком
 //   [wait=30]                                           пауза вывода в логических шагах
 //   [pause]                                             ждать нажатия «действия»
@@ -68,12 +69,17 @@ struct TextStop {
 struct MarkedText {
     std::string text; // текст без разметки, UTF-8
     std::vector<ColorSpan> colors; // по возрастанию, не пересекаются; вне них — цвет по умолчанию
+    std::vector<ColorSpan> outlines; // цвет обводки; так же; вне них — без обводки
     std::vector<TextStop> stops; // по возрастанию offset
     std::vector<TextRange> instant; // по возрастанию, не пересекаются
     std::vector<std::string> warnings;
 
     // Цвет байта offset (nullopt — цвет по умолчанию).
     [[nodiscard]] std::optional<render::Color> colorAt(std::size_t offset) const noexcept;
+    // Цвет обводки байта offset (nullopt — без обводки).
+    [[nodiscard]] std::optional<render::Color> outlineAt(std::size_t offset) const noexcept;
+    // Начало следующего куска одного цвета и одной обводки после offset (не дальше end).
+    [[nodiscard]] std::size_t pieceEnd(std::size_t offset, std::size_t end) const noexcept;
     // Конец мгновенного фрагмента, в который попадает offset (или сам offset).
     [[nodiscard]] std::size_t instantEnd(std::size_t offset) const noexcept;
 };

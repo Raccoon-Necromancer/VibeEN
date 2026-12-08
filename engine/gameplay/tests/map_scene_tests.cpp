@@ -115,7 +115,9 @@ public:
                                                             .effectsQuality = data::EffectsQuality::High,
                                                             .showDebug = false,
                                                             .menuButton = {},
-                                                            .debugText = {}});
+                                                            .debugText = {},
+                                                            .titleOutline = {},
+                                                            .titleOutlineWidth = 1.0f});
     }
 
     ~Lab() {

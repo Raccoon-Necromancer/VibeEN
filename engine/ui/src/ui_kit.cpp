@@ -33,6 +33,14 @@ Color UiContext::color(std::string_view name, Color fallback) const {
     return it == skin->def.colors.end() ? fallback : toColor(it->second);
 }
 
+Color UiContext::outlineColor() const {
+    return skin != nullptr ? toColor(skin->def.outlineColor) : Color{0.0f, 0.0f, 0.0f, 0.86f};
+}
+
+float UiContext::outlineWidth() const {
+    return skin != nullptr ? skin->def.outlineWidth : 1.0f;
+}
+
 float UiContext::paddingX() const {
     return skin != nullptr ? static_cast<float>(skin->def.paddingX) : 20.0f;
 }
@@ -154,8 +162,8 @@ void UiPainter::arrow(float centerX, float centerY, float sizeLogical, bool up) 
     }
 }
 
-float UiPainter::text(std::string_view utf8, float x, float y, float sizeLogical, Color color,
-                      render::TextAlign align) const {
+float UiPainter::text(std::string_view utf8, float x, float y, float sizeLogical, Color color, render::TextAlign align,
+                      bool outline) const {
     if (m_context.text == nullptr || utf8.empty()) {
         return 0.0f;
     }
@@ -165,11 +173,15 @@ float UiPainter::text(std::string_view utf8, float x, float y, float sizeLogical
     style.align = align;
     style.shadow = true;
     style.shadowColor = withOpacity(m_context.color("shadow", colors::kShadow), m_opacity);
+    if (outline) {
+        style.outline = render::TextRenderer::outlineFor(m_context.outlineWidth(), m_area.unit);
+        style.outlineColor = withOpacity(m_context.outlineColor(), m_opacity);
+    }
     return m_context.text->draw(utf8, std::round(x), std::round(y), style).width;
 }
 
 float UiPainter::textIn(std::string_view utf8, const RectF& rect, float sizeLogical, Color color,
-                        render::TextAlign align) const {
+                        render::TextAlign align, bool outline) const {
     if (m_context.text == nullptr) {
         return 0.0f;
     }
@@ -183,7 +195,7 @@ float UiPainter::textIn(std::string_view utf8, const RectF& rect, float sizeLogi
     } else if (align == render::TextAlign::Right) {
         x = rect.x + rect.width;
     }
-    return text(utf8, x, y, sizeLogical, color, align);
+    return text(utf8, x, y, sizeLogical, color, align, outline);
 }
 
 float UiPainter::textWidth(std::string_view utf8, float sizeLogical) const {

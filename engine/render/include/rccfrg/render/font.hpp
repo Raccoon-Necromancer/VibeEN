@@ -62,6 +62,9 @@ public:
     [[nodiscard]] FontMetrics metrics(int pixelSize);
     // false — глиф не удалось растеризовать. Пустой растр (пробел) — не ошибка.
     [[nodiscard]] bool rasterize(std::uint32_t glyph, int pixelSize, GlyphBitmap& out);
+    // Растр обводки глифа (M13b): контур, раздутый на thickness пикселей наружу (FT_Stroker), — силуэт под заливкой
+    // глифа; положение — от той же точки на базовой линии. false — глиф не контурный (растровый шрифт) или ошибка.
+    [[nodiscard]] bool rasterizeOutline(std::uint32_t glyph, int pixelSize, int thickness, GlyphBitmap& out);
 
     [[nodiscard]] std::string familyName() const;
 

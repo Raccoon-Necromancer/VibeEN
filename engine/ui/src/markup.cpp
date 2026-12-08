@@ -2,13 +2,16 @@
 
 #include <rccfrg/data/window_skin.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 
 namespace rccfrg::ui {
 
-std::optional<render::Color> MarkedText::colorAt(std::size_t offset) const noexcept {
-    for (const ColorSpan& span : colors) {
+namespace {
+
+std::optional<render::Color> spanAt(const std::vector<ColorSpan>& spans, std::size_t offset) noexcept {
+    for (const ColorSpan& span : spans) {
         if (offset < span.range.begin) {
             break;
         }
@@ -17,6 +20,33 @@ std::optional<render::Color> MarkedText::colorAt(std::size_t offset) const noexc
         }
     }
     return std::nullopt;
+}
+
+// Ближайшая граница отрезков spans после offset (не дальше end).
+std::size_t nextBoundary(const std::vector<ColorSpan>& spans, std::size_t offset, std::size_t end) noexcept {
+    for (const ColorSpan& span : spans) {
+        if (span.range.begin > offset) {
+            return std::min(end, span.range.begin);
+        }
+        if (span.range.end > offset) {
+            return std::min(end, span.range.end);
+        }
+    }
+    return end;
+}
+
+} // namespace
+
+std::optional<render::Color> MarkedText::colorAt(std::size_t offset) const noexcept {
+    return spanAt(colors, offset);
+}
+
+std::optional<render::Color> MarkedText::outlineAt(std::size_t offset) const noexcept {
+    return spanAt(outlines, offset);
+}
+
+std::size_t MarkedText::pieceEnd(std::size_t offset, std::size_t end) const noexcept {
+    return std::min(nextBoundary(colors, offset, end), nextBoundary(outlines, offset, end));
 }
 
 std::size_t MarkedText::instantEnd(std::size_t offset) const noexcept {
@@ -32,7 +62,10 @@ namespace {
 
 constexpr int kMaxWaitFrames = 60 * 60 * 10;
 
-enum class TokenKind { Text, ColorOpen, ColorClose, InstantOpen, InstantClose, Wait, Pause };
+enum class TokenKind { Text, ColorOpen, ColorClose, OutlineOpen, OutlineClose, InstantOpen, InstantClose, Wait, Pause };
+
+// Обводка [outline] без цвета, если у скина его нет.
+const render::Color kDefaultOutline = render::Color::rgba8(0, 0, 0, 220);
 
 struct Token {
     TokenKind kind = TokenKind::Text;
@@ -124,6 +157,22 @@ private:
             }
         } else if (name == "/color" && !hasValue) {
             push(TokenKind::ColorClose, raw);
+        } else if (name == "outline") {
+            std::optional<render::Color> color;
+            if (hasValue) {
+                color = resolveColor(value);
+            } else {
+                color = m_context.namedColor ? m_context.namedColor("outline") : std::nullopt;
+                color = color.value_or(kDefaultOutline);
+            }
+            if (color) {
+                push(TokenKind::OutlineOpen, raw, *color);
+            } else {
+                warn("неизвестный цвет: " + std::string(raw));
+                text(std::string(raw));
+            }
+        } else if (name == "/outline" && !hasValue) {
+            push(TokenKind::OutlineClose, raw);
         } else if (name == "instant" && !hasValue) {
             push(TokenKind::InstantOpen, raw);
         } else if (name == "/instant" && !hasValue) {
@@ -192,6 +241,7 @@ private:
 // Непарные открывающие и закрывающие теги превращаются в текст.
 void matchPairs(std::vector<Token>& tokens, std::vector<std::string>& warnings) {
     std::vector<std::size_t> colors;
+    std::vector<std::size_t> outlines;
     std::vector<std::size_t> instants;
     const auto demote = [&](std::size_t index, const char* why) {
         warnings.push_back(std::string(why) + ": " + tokens[index].text);
@@ -202,8 +252,18 @@ void matchPairs(std::vector<Token>& tokens, std::vector<std::string>& warnings) 
         case TokenKind::ColorOpen:
             colors.push_back(i);
             break;
+        case TokenKind::OutlineOpen:
+            outlines.push_back(i);
+            break;
         case TokenKind::InstantOpen:
             instants.push_back(i);
+            break;
+        case TokenKind::OutlineClose:
+            if (outlines.empty()) {
+                demote(i, "закрывающий тег без открывающего");
+            } else {
+                outlines.pop_back();
+            }
             break;
         case TokenKind::ColorClose:
             if (colors.empty()) {
@@ -226,6 +286,9 @@ void matchPairs(std::vector<Token>& tokens, std::vector<std::string>& warnings) 
     for (const std::size_t i : colors) {
         demote(i, "тег не закрыт");
     }
+    for (const std::size_t i : outlines) {
+        demote(i, "тег не закрыт");
+    }
     for (const std::size_t i : instants) {
         demote(i, "тег не закрыт");
     }
@@ -239,7 +302,17 @@ MarkedText parseMarkup(std::string_view source, const MarkupContext& context) {
     matchPairs(tokens, result.warnings);
 
     std::vector<render::Color> colorStack;
+    std::vector<render::Color> outlineStack;
     int instantDepth = 0;
+    // Отрезок [begin, end) цвета color в spans: продолжает предыдущий того же цвета.
+    const auto extend = [](std::vector<ColorSpan>& spans, std::size_t begin, std::size_t end,
+                           const render::Color& color) {
+        if (!spans.empty() && spans.back().range.end == begin && sameColor(spans.back().color, color)) {
+            spans.back().range.end = end;
+        } else {
+            spans.push_back({{begin, end}, color});
+        }
+    };
     for (const Token& token : tokens) {
         switch (token.kind) {
         case TokenKind::Text: {
@@ -250,13 +323,10 @@ MarkedText parseMarkup(std::string_view source, const MarkupContext& context) {
             result.text += token.text;
             const std::size_t end = result.text.size();
             if (!colorStack.empty()) {
-                const render::Color& color = colorStack.back();
-                if (!result.colors.empty() && result.colors.back().range.end == begin &&
-                    sameColor(result.colors.back().color, color)) {
-                    result.colors.back().range.end = end;
-                } else {
-                    result.colors.push_back({{begin, end}, color});
-                }
+                extend(result.colors, begin, end, colorStack.back());
+            }
+            if (!outlineStack.empty()) {
+                extend(result.outlines, begin, end, outlineStack.back());
             }
             if (instantDepth > 0) {
                 if (!result.instant.empty() && result.instant.back().end == begin) {
@@ -272,6 +342,12 @@ MarkedText parseMarkup(std::string_view source, const MarkupContext& context) {
             break;
         case TokenKind::ColorClose:
             colorStack.pop_back();
+            break;
+        case TokenKind::OutlineOpen:
+            outlineStack.push_back(token.color);
+            break;
+        case TokenKind::OutlineClose:
+            outlineStack.pop_back();
             break;
         case TokenKind::InstantOpen:
             ++instantDepth;

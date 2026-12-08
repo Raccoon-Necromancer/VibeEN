@@ -625,6 +625,10 @@ void MapScene::drawMapBanner(render::Renderer& renderer) {
     style.color = {1.0f, 1.0f, 1.0f, alpha};
     style.shadow = true;
     style.shadowColor = {0.0f, 0.0f, 0.0f, 0.5f * alpha};
+    // Обводка (M13b): название читается и на светлом мире.
+    style.outline = render::TextRenderer::outlineFor(m_context.titleOutlineWidth, scale);
+    style.outlineColor = m_context.titleOutline;
+    style.outlineColor.a *= alpha;
     const render::TextSize size = m_context.text->measure(m_mapName, style.pixelSize);
 
     const float padX = px(28.0);

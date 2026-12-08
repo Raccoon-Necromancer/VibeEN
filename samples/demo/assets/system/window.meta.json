@@ -44,5 +44,10 @@
     "selected": "#fff6d8",
     "muted": "#c9c3b5",
     "shadow": "#00000099"
+  },
+  "outline": {
+    "color": "#1e1408e0",
+    "width": 1.5,
+    "speaker": true
   }
 }

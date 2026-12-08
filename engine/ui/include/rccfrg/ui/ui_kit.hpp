@@ -61,6 +61,9 @@ struct UiContext {
     [[nodiscard]] render::UiArea area(const render::Viewport& viewport) const;
     // Цвет скина по имени ("text", "accent", "muted"…) или fallback.
     [[nodiscard]] render::Color color(std::string_view name, render::Color fallback) const;
+    // Обводка текста по умолчанию (M13b): цвет и толщина в лп — из скина (outline) или встроенные.
+    [[nodiscard]] render::Color outlineColor() const;
+    [[nodiscard]] float outlineWidth() const;
     // Отступы содержимого окна от рамки, в лп интерфейса.
     [[nodiscard]] float paddingX() const;
     [[nodiscard]] float paddingY() const;
@@ -96,6 +99,10 @@ public:
     // Прямоугольник в лп интерфейса (от угла области UI) → физические пиксели.
     [[nodiscard]] render::RectF toPixels(const render::RectF& logical) const noexcept;
     [[nodiscard]] float px(float logical) const noexcept { return m_area.px(logical); }
+    // Тот же рисовальщик с прозрачностью, умноженной на opacity (гаснущие надписи).
+    [[nodiscard]] UiPainter faded(float opacity) const noexcept {
+        return {m_renderer, m_context, m_area, m_opacity * opacity};
+    }
 
     // Рамка и фон окна по скину (или встроенные).
     void frame(const render::RectF& rect) const;
@@ -114,12 +121,12 @@ public:
     void arrow(float centerX, float centerY, float sizeLogical, bool up) const;
 
     // Текст размером sizeLogical лп. (x, y) — верх строки; по выравниванию Center и Right — середина
-    // или правый край. Возвращает ширину в пикселях.
+    // или правый край. outline — с обводкой скина (M13b: заголовки, числа урона). Возвращает ширину в пикселях.
     float text(std::string_view utf8, float x, float y, float sizeLogical, render::Color color,
-               render::TextAlign align = render::TextAlign::Left) const;
+               render::TextAlign align = render::TextAlign::Left, bool outline = false) const;
     // Текст по вертикали посередине прямоугольника rect (по высоте строк шрифта).
     float textIn(std::string_view utf8, const render::RectF& rect, float sizeLogical, render::Color color,
-                 render::TextAlign align = render::TextAlign::Left) const;
+                 render::TextAlign align = render::TextAlign::Left, bool outline = false) const;
     [[nodiscard]] float textWidth(std::string_view utf8, float sizeLogical) const;
 
 private:
