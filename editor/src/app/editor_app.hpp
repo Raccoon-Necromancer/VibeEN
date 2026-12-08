@@ -81,6 +81,7 @@ struct EditorOptions {
     std::string asset; // открыть файл в окне «Ресурсы» (путь от корня проекта)
     std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста
     std::string plugins; // открыть окно «Плагины» ("*") и выбрать плагин (ID)
+    std::string screenTone; // открыть окно «Тон экрана» с тоном "R,G,B,серость" (снимки проверок, M13a)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool buildGameRun = false; // и начать сборку, как кнопкой «Собрать»; кадры до её конца не считаются (M12b)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -329,6 +330,8 @@ private:
     void drawMapOverlay(ImDrawList& drawList, const ImVec2& origin);
     static void drawMapCallback(const ImDrawList* list, const ImDrawCmd* cmd);
     void renderMap(const ImDrawCmd& cmd);
+    // Тайлы и события карты в текущем виде рендера (мировые пиксели); visible — что видно.
+    void drawMapWorld(render::Renderer& renderer, const render::RectF& visible);
     void handleCanvasInput(const ImVec2& origin, bool hovered);
     void fitView(const ImVec2& canvasSize);
     [[nodiscard]] ImVec2 worldToScreen(const ImVec2& origin, float x, float y) const;
@@ -636,6 +639,15 @@ private:
     bool drawParticleEmitter(JsonDocument& record, std::span<const std::string_view> order);
     // Частицы предпросмотра — шаги и рисование в цель (после beginFrame, до прохода интерфейса).
     void renderParticlePreview();
+
+    // --- «Вид → Тон экрана» (tone_preview.cpp, M13a)
+    // Окно тона: каналы, серость, готовые тона; пока оно открыто, окно карты показывает карту с этим тоном.
+    void drawTonePanel();
+    // Карта с тоном — в цель (после beginFrame, до прохода интерфейса): мир окна карты, затем матрица тона.
+    void renderTonePreview();
+    void destroyTonePreview();
+    // Тон показывается: окно открыто, карта открыта и цель готова.
+    [[nodiscard]] bool tonePreviewShown() const noexcept;
 
     // --- палитра «Тайлы» и «Заменить тайл…» (tile_palette.cpp, M11a)
     void drawTilesetTab(const data::TileLayerDef& layer);
@@ -1033,6 +1045,17 @@ private:
         bool restart = false;
         long shownFrame = -10; // кадр, в котором раздел был на экране
     } m_particlePreview;
+    // «Вид → Тон экрана» (M13a): тон команды «Тон экрана» на карте без плейтеста.
+    struct TonePreview {
+        bool shown = false; // окно «Тон экрана» открыто
+        int red = -68;
+        int green = -68;
+        int blue = 0;
+        int gray = 68;
+        render::RenderTarget world; // окно карты без тона
+        render::RenderTarget toned; // с тоном — его показывает колбэк окна карты
+        bool ready = false; // toned нарисована в этом кадре
+    } m_tonePreview;
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние

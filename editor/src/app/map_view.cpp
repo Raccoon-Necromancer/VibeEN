@@ -661,13 +661,24 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
     render::Renderer& renderer = ImGuiRenderer::current();
     renderer.setClip(ImGuiRenderer::clipRect(cmd));
     const render::RectF ui = ImGuiRenderer::uiView();
-    const data::MapDef& def = *m_map.def;
-    const float tile = m_map.tileSize();
+    if (tonePreviewShown()) {
+        // «Вид → Тон экрана»: карта с тоном уже нарисована в цель (renderTonePreview) — её картинка во всё окно.
+        const render::RenderTarget& toned = m_tonePreview.toned;
+        renderer.setView(ui);
+        renderer.drawSprite(toned.texture,
+                            {0.0f, 0.0f, static_cast<float>(toned.width()), static_cast<float>(toned.height())},
+                            {m_canvasMin.x, m_canvasMin.y, m_canvasSize.x, m_canvasSize.y});
+        return;
+    }
     // Весь вид ImGui в мировых пикселях: левый верхний угол окна карты — m_scroll.
     renderer.setView({m_scroll.x - (m_canvasMin.x - ui.x) / m_zoom, m_scroll.y - (m_canvasMin.y - ui.y) / m_zoom,
                       ui.width / m_zoom, ui.height / m_zoom});
-    const render::RectF visible{m_scroll.x, m_scroll.y, m_canvasSize.x / m_zoom, m_canvasSize.y / m_zoom};
+    drawMapWorld(renderer, {m_scroll.x, m_scroll.y, m_canvasSize.x / m_zoom, m_canvasSize.y / m_zoom});
+}
 
+void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& visible) {
+    const data::MapDef& def = *m_map.def;
+    const float tile = m_map.tileSize();
     renderer.drawRect({0.0f, 0.0f, static_cast<float>(def.width) * tile, static_cast<float>(def.height) * tile},
                       render::Color::rgba8(16, 16, 20));
     for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {

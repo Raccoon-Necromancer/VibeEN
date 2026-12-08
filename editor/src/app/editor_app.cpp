@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <system_error>
@@ -344,6 +345,12 @@ void EditorApp::applyStartupOptions() {
             startBuild(); // проверки CI: сборка из окна — сборщик отдельной программой, как кнопкой «Собрать»
         }
     }
+    if (!m_options.screenTone.empty() && m_project) {
+        // Проверки CI: окно «Тон экрана» с тоном "R,G,B,серость" — карта с тоном.
+        TonePreview& tone = m_tonePreview;
+        tone.shown = true;
+        std::sscanf(m_options.screenTone.c_str(), "%d,%d,%d,%d", &tone.red, &tone.green, &tone.blue, &tone.gray);
+    }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
@@ -376,6 +383,7 @@ EditorApp::~EditorApp() {
     if (m_particlePreview.target.valid()) {
         m_renderer.destroyRenderTarget(m_particlePreview.target);
     }
+    destroyTonePreview();
     if (m_build.icon.valid()) {
         m_renderer.destroyTexture(m_build.icon);
     }
@@ -473,7 +481,8 @@ int EditorApp::run() {
         if (frameBegun) {
             {
                 const core::ProfileZone zone(core::ProfilePhase::Submit);
-                renderParticlePreview(); // цель предпросмотра частиц — до прохода интерфейса
+                renderParticlePreview(); // цели предпросмотров частиц и тона — до прохода интерфейса
+                renderTonePreview();
                 m_renderer.beginUi();
                 m_imguiRenderer->render(drawData);
                 m_renderer.endFrame();
@@ -666,6 +675,9 @@ void EditorApp::frame() {
     // Док инструментов — и без проекта, все три вкладки (решение 4 плана M10): одно окно в плавающем доке
     // ImGui показывает без дока, в углу и по размеру содержимого. «Консоль» — последней: новое окно получает
     // фокус, а вкладка окна с фокусом в доке выбрана.
+    if (m_project) {
+        drawTonePanel();
+    }
     if (m_showCheck) {
         drawCheckPanel();
     }
@@ -833,6 +845,9 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("panel.console"), nullptr, &m_showConsole);
         ImGui::MenuItem(tr("panel.check"), nullptr, &m_showCheck);
         ImGui::MenuItem(tr("panel.profiler"), nullptr, &m_showProfiler);
+        ImGui::Separator();
+        // Тон экрана (M13a): карта в окне — с тоном, пока открыто окно тона.
+        ImGui::MenuItem(tr("menu.view.tone"), nullptr, &m_tonePreview.shown, m_project != nullptr);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
             m_resetLayout = true;

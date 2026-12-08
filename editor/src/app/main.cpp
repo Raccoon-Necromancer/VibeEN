@@ -11,6 +11,7 @@
 //   --tilemapper [ID]   открыть окно «Тайлмаппер» (и тайлмап ID; без него — первый в списке)
 //   --plugins [ID]      открыть окно «Плагины» (и выбрать плагин ID)
 //   --asset PATH        открыть файл в окне «Ресурсы» (путь от корня проекта; …meta.json листа — с формой метаданных)
+//   --screen-tone R,G,B,GRAY  открыть окно «Тон экрана» с этим тоном: карта — с тоном (снимки проверок)
 //   --profile-log PATH  окно «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
 //   --profile           раз в секунду писать сводку времени кадра редактора ("##profile {…}", как у плеера), а
 //                       время долгих операций — открытия, проверки и сохранения проекта, разбора карты, отмены
@@ -123,6 +124,8 @@ int main(int argc, char** argv) {
             }
         } else if (arg == "--asset" && hasValue) {
             options.asset = argv[++i];
+        } else if (arg == "--screen-tone" && hasValue) {
+            options.screenTone = argv[++i];
         } else if (arg == "--profile-log" && hasValue) {
             options.profileLog = argv[++i];
         } else if (arg == "--profile") {
