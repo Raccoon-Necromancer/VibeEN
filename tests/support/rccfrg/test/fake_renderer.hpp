@@ -3,10 +3,12 @@
 
 #pragma once
 
+#include <rccfrg/render/filters.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/viewport.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -18,6 +20,9 @@ public:
     struct Sprite {
         render::RectF source;
         render::RectF target;
+        render::Color tint;
+        render::BlendMode blend = render::BlendMode::Normal;
+        std::uint32_t texture = 0;
     };
 
     // Окно width × height физических пикселей (область вывода — computeViewport); recordSprites — запоминать
@@ -29,6 +34,10 @@ public:
     int textureUpdates = 0;
     int destroyedTextures = 0;
     int replacedTextures = 0;
+    int targetPasses = 0; // проходов в цели (beginPass)
+    int filterDraws = 0; // drawFilter и blurTexture
+    int snapshots = 0; // snapshotWorld, ответивших «будет в этом кадре»
+    std::vector<render::ScreenFilter> worldFilters; // последние setWorldFilters
     render::Viewport vp;
 
     render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
@@ -64,19 +73,62 @@ public:
     bool beginFrame(render::Color /*barColor*/) override { return true; }
     const render::Viewport& viewport() const override { return vp; }
     void setView(const render::RectF& /*logicalRect*/) override {}
-    void drawSprite(const render::Texture& /*texture*/, const render::RectF& source, const render::RectF& target,
-                    render::Color /*tint*/) override {
+    void drawSprite(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
+                    render::Color tint, render::BlendMode blend) override {
         if (m_recordSprites) {
-            sprites.push_back({source, target});
+            sprites.push_back({source, target, tint, blend, texture.id});
         }
     }
-    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/) override {}
+    using render::Renderer::drawSpriteMesh;
+    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/, const render::MeshDrawParams& /*params*/) override {}
     render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> /*vertices*/,
                                          std::span<const std::uint32_t> /*indices*/) override {
         return {};
     }
     void drawGeometry(const render::Texture& /*texture*/, const render::GeometryRange& /*geometry*/,
-                      std::uint32_t /*firstIndex*/, std::uint32_t /*indexCount*/) override {}
+                      std::uint32_t /*firstIndex*/, std::uint32_t /*indexCount*/,
+                      render::BlendMode /*blend*/) override {}
+    render::RenderTarget createRenderTarget(int width, int height, render::TargetFormat format) override {
+        const std::uint32_t id = ++m_nextId;
+        return {id, {id, width, height}, format};
+    }
+    void destroyRenderTarget(render::RenderTarget& target) override {
+        if (target.valid()) {
+            ++destroyedTextures;
+        }
+        target = {};
+    }
+    bool beginPass(const render::RenderTarget& target, std::optional<render::Color> /*clear*/) override {
+        ++targetPasses;
+        return target.valid();
+    }
+    void endPass() override {}
+    void drawFilter(const render::Texture& /*source*/, const render::RectF& /*sourceRect*/,
+                    const render::ScreenFilter& /*filter*/) override {
+        ++filterDraws;
+    }
+    void blurTexture(const render::Texture& /*source*/, const render::RenderTarget& /*dest*/, float /*radius*/,
+                     int /*downscale*/) override {
+        ++filterDraws;
+    }
+    void setWorldFilters(std::span<const render::ScreenFilter> filters) override {
+        worldFilters.assign(filters.begin(), filters.end());
+    }
+    bool snapshotWorld(const render::RenderTarget& target) override {
+        if (target.valid()) {
+            ++snapshots;
+        }
+        return target.valid();
+    }
+    void readTarget(const render::RenderTarget& target, std::function<void(render::Image)> done) override {
+        render::Image image;
+        image.width = target.width();
+        image.height = target.height();
+        image.pixels.assign(static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4u, 128);
+        if (done) {
+            done(std::move(image));
+        }
+    }
     void setClip(const render::PixelRect& /*rect*/) override {}
     void resetClip() override {}
     void beginUi() override {}

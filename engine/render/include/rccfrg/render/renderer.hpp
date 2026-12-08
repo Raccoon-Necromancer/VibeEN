@@ -3,6 +3,7 @@
 #include <rccfrg/render/viewport.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -63,6 +64,44 @@ struct Texture {
     [[nodiscard]] bool valid() const noexcept { return id != 0; }
 };
 
+// Режим смешивания (M13a): как цвет рисуемого ложится на уже нарисованное. Задаётся аргументом рисования; вызовы
+// подряд с одной текстурой и одним режимом — один вызов рисования.
+enum class BlendMode : std::uint8_t {
+    Normal, // по прозрачности
+    Add, // сложение: искры, свет, вспышки
+    Multiply, // умножение: тени, карта освещения
+    Screen, // экран: мягкое осветление
+    Max // максимум по каналам: маска теней (две тени на одном месте не темнее одной)
+};
+inline constexpr int kBlendModeCount = 5;
+
+// Формат цели рендера. Rgba16F — для света ярче окружения; где формат не поддерживается, цель создаётся в Rgba8
+// (RenderTarget::format говорит, какой получился).
+enum class TargetFormat : std::uint8_t { Rgba8, Rgba16F };
+
+// Цель рендера (M13a): текстура, в которую можно рисовать (beginPass … endPass) и которую можно читать, как любую
+// текстуру (drawSprite(target.texture, …)). Чтение — линейным фильтром.
+struct RenderTarget {
+    std::uint32_t id = 0;
+    Texture texture;
+    TargetFormat format = TargetFormat::Rgba8;
+
+    [[nodiscard]] bool valid() const noexcept { return id != 0; }
+    [[nodiscard]] int width() const noexcept { return texture.width; }
+    [[nodiscard]] int height() const noexcept { return texture.height; }
+};
+
+// Как нарисовать статичный меш (M13a): множитель цвета вершин (силуэт тени — чёрный), сдвиг в координатах вида
+// (копии чанков зацикленной карты) и смешивание.
+struct MeshDrawParams {
+    Color colorMul;
+    float offsetX = 0.0f;
+    float offsetY = 0.0f;
+    BlendMode blend = BlendMode::Normal;
+};
+
+struct ScreenFilter;
+
 // Как мир выводится в область вывода (ADR-0002).
 enum class WorldScaling {
     // Мир рисуется в промежуточную текстуру с целым увеличением (ближайший сосед),
@@ -117,6 +156,10 @@ struct FrameStats {
     std::uint64_t textureBytes = 0; // их память и память промежуточных текстур мира
     std::uint64_t bufferBytes = 0; // память буферов (вершины, индексы, меши, снимок кадра)
     double gpuMs = -1.0; // время кадра на GPU по меткам времени; < 0 — устройство их не умеет
+    std::uint32_t renderTargets = 0; // целей рендера сейчас (M13a), с промежуточными целями мира
+    std::uint64_t renderTargetBytes = 0; // их память (входит и в textureBytes)
+    std::uint32_t filterPasses = 0; // полноэкранных проходов фильтров последнего кадра
+    std::uint32_t renderPasses = 0; // проходов рендера последнего кадра (со сменой цели)
 };
 
 struct RendererConfig {
@@ -129,14 +172,20 @@ struct RendererConfig {
 
 // Рендерер. Сейчас один бэкенд — Vulkan 1.1 (см. ADR-0001).
 //
-// Кадр состоит из двух проходов:
+// Кадр состоит из двух частей:
 //   beginFrame() → мир: setView(), drawSprite(), drawSpriteMesh()…
 //   → beginUi()  → интерфейс: drawSprite()… → endFrame().
-// В проходе мира координаты — логические пиксели текущего вида (setView); вид отображается
+// В мире координаты — логические пиксели текущего вида (setView); вид отображается
 // в область вывода viewport().output по правилам ADR-0002 (в режиме «пиксель-арт» — через
-// промежуточную текстуру). В проходе интерфейса вид по умолчанию — физические пиксели
+// промежуточную текстуру). В интерфейсе вид по умолчанию — физические пиксели
 // области вывода: (0, 0) — её левый верхний угол, (output.width, output.height) — правый нижний.
 // Если beginUi() не вызван, endFrame() вызывает его сам.
+//
+// Цели рендера (M13a): между beginPass(цель) и endPass() рисуется в цель, вид по умолчанию — её пиксели. Проход
+// мира или интерфейса открывается при первом рисовании, а beginPass его закрывает: мир потом продолжается с
+// загрузкой прежнего содержимого — это дороже, поэтому цели лучше рисовать до мира. Фильтры мира (setWorldFilters)
+// и снимок мира (snapshotWorld) применяются в beginUi: мир тогда рисуется в промежуточную текстуру, а без них —
+// сразу в swapchain, как раньше.
 class Renderer {
 public:
     // При ошибке возвращает nullptr, причина — в error (на русском, для показа пользователю).
@@ -179,11 +228,13 @@ public:
     // По умолчанию в начале кадра: (0, 0, visibleWidth, visibleHeight).
     virtual void setView(const RectF& logicalRect) = 0;
     // source — в пикселях текстуры, target — в координатах вида.
-    virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {}) = 0;
-    void drawRect(const RectF& target, Color color) {
-        drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color);
+    virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {},
+                            BlendMode blend = BlendMode::Normal) = 0;
+    void drawRect(const RectF& target, Color color, BlendMode blend = BlendMode::Normal) {
+        drawSprite(whiteTexture(), {0.0f, 0.0f, 1.0f, 1.0f}, target, color, blend);
     }
-    virtual void drawSpriteMesh(const SpriteMesh& mesh) = 0;
+    virtual void drawSpriteMesh(const SpriteMesh& mesh, const MeshDrawParams& params) = 0;
+    void drawSpriteMesh(const SpriteMesh& mesh) { drawSpriteMesh(mesh, MeshDrawParams{}); }
 
     // Треугольники с индексами (интерфейс Dear ImGui в редакторе): вершины и индексы копируются
     // в буферы текущего кадра. Индексы — от первой вершины этой загрузки.
@@ -192,7 +243,36 @@ public:
     // Нарисовать indexCount индексов загруженной геометрии, начиная с firstIndex (от начала загрузки),
     // текстурой texture в текущем виде и с текущей обрезкой.
     virtual void drawGeometry(const Texture& texture, const GeometryRange& geometry, std::uint32_t firstIndex,
-                              std::uint32_t indexCount) = 0;
+                              std::uint32_t indexCount, BlendMode blend = BlendMode::Normal) = 0;
+
+    // Цель рендера width × height (M13a). Пустой результат — ошибка (в лог). Содержимое новой цели прозрачное.
+    [[nodiscard]] virtual RenderTarget createRenderTarget(int width, int height,
+                                                          TargetFormat format = TargetFormat::Rgba8) = 0;
+    // Ждёт завершения работы GPU: годится для редких случаев (смена размера, уход со сцены).
+    virtual void destroyRenderTarget(RenderTarget& target) = 0;
+    // Начать проход в цель: clear — залить цветом, пусто — сохранить прежнее содержимое. Вид — пиксели цели
+    // (0, 0, ширина, высота). Вложенных проходов нет: false — уже идёт проход в цель или кадр не начат.
+    virtual bool beginPass(const RenderTarget& target, std::optional<Color> clear) = 0;
+    // Закончить проход в цель: вид прежний, рисование продолжается в мир или интерфейс.
+    virtual void endPass() = 0;
+    // Полноэкранный фильтр (filters.hpp): source (часть sourceRect, в пикселях текстуры) с фильтром — на всю область
+    // текущего прохода (цель, мир или область вывода). Размытие здесь — один проход по оси filter.blurAxis.
+    virtual void drawFilter(const Texture& source, const RectF& sourceRect, const ScreenFilter& filter) = 0;
+    // Размыть source (целиком) в dest: два прохода через уменьшенную в downscale раз промежуточную цель. radius — в
+    // пикселях dest. Вызывать вне прохода в цель.
+    virtual void blurTexture(const Texture& source, const RenderTarget& dest, float radius, int downscale) = 0;
+
+    // Фильтры мира этого кадра — по порядку, в beginUi (решение 3 плана M13: только мир, интерфейс не трогают).
+    // Сбрасываются в конце кадра: сцена задаёт их каждый кадр. Мир идёт через промежуточную текстуру, только пока
+    // фильтры есть, — кадр, в котором они появились, ещё без них.
+    virtual void setWorldFilters(std::span<const ScreenFilter> filters) = 0;
+    // Снять мир этого кадра (после фильтров) в target — копией с масштабом в beginUi. true — снимок будет в этом
+    // кадре; false — мир сейчас идёт сразу в swapchain: снимок можно запросить в следующем кадре, мир тогда
+    // пойдёт через промежуточную текстуру.
+    virtual bool snapshotWorld(const RenderTarget& target) = 0;
+    // Прочитать цель Rgba8 на CPU: копия — в конце кадра, done(картинка) — в начале одного из следующих кадров,
+    // когда GPU её закончит (миниатюры сохранений). Пустая картинка — ошибка.
+    virtual void readTarget(const RenderTarget& target, std::function<void(Image)> done) = 0;
 
     // Обрезка в проходе интерфейса: рисуется только внутри rect (физические пиксели области вывода,
     // как координаты прохода UI). Сбрасывается в начале прохода UI и вызовом resetClip().

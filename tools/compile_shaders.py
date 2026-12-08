@@ -23,7 +23,7 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHADER_DIR = ROOT / "engine" / "render" / "shaders"
 OUTPUT_DIR = ROOT / "engine" / "render" / "src" / "generated"
-SOURCES = ["sprite.vert", "sprite.frag"]
+SOURCES = ["sprite.vert", "sprite.frag", "fullscreen.vert", "color.frag", "blur.frag", "wave.frag"]
 WORDS_PER_LINE = 8
 
 
