@@ -193,7 +193,9 @@ jobs:
         run: |
           sudo apt-get update
           # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
-          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-pil
+          # fonts-wqy-zenhei — шрифт CJK для стресса атласа глифов (шаг «Атлас глифов под нагрузкой», M13b).
+          sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-pil \
+            fonts-wqy-zenhei
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DRCCFRG_WARNINGS_AS_ERRORS=ON
       - name: Build
@@ -560,7 +562,7 @@ jobs:
             echo "::error::Ошибки в формах боя редактора"
             exit 1
           fi
-      - name: Редактор — «Вид → Тон экрана» на карте луга и раздел «Частицы» (M13a, Xvfb + слой проверки)
+      - name: Редактор — «Вид → Тон экрана», раздел «Частицы» и «Вид → Погода» (M13a, M13b, Xvfb + слой проверки)
         shell: bash
         run: |
           set -o pipefail
@@ -574,9 +576,14 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
             --size 1600x900 --frames 60 --database particles:1 \
             --screenshot editor-particles-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
-          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 2
-          if grep -q "\[vulkan\]" editor-m13.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles)\]" editor-m13.log; then
-            echo "::error::Ошибки в окнах M13a редактора"
+          # M13b: «Вид → Погода» — гроза силой 7 поверх карты луга, окно «Свойства карты» с полем «Погода».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
+            --size 1600x900 --frames 90 --map meadow --map-properties --weather storm:7 \
+            --screenshot editor-weather-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 3
+          if grep -q "\[vulkan\]" editor-m13.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles|weather)\]" editor-m13.log; then
+            echo "::error::Ошибки в окнах M13 редактора"
             exit 1
           fi
       - name: Редактор — окно «Плагины» (M6c, Xvfb + слой проверки)
@@ -1144,6 +1151,105 @@ jobs:
             echo "::error::Предупреждения в сценарии «Миниатюры в дневнике»"
             exit 1
           fi
+      - name: Дождь у Рыбака — команда «Погода» (M13b, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-rain
+          # Герой поднимается по тропе к мосту, ждёт Рыбака и говорит с ним: «Кажется, будет дождь…» — команда
+          # «Погода» (дождь силой 5 за 3 с). Снимок — дождь на лугу; в отладочном логе — событие шины weatherChanged.
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212,up@226,up@240,up@254,up@268"
+          PRESS="$PRESS,right@282,right@296,right@310,right@324,right@338"
+          PRESS="$PRESS,ok@600,ok@680,ok@740,ok@800,ok@860,ok@920,ok@980"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-rain \
+            --log-level debug --press "$PRESS" --steps 1240 --screenshot rain-${{ matrix.preset }}.png 2>&1 | tee rain.log
+          grep -q "Снимок кадра сохранён" rain.log
+          grep -q "weatherChanged {kind: rain, power: 5, effect: 0, frames: 180}" rain.log
+          grep -q "variableChanged {id: 8, value: 1}" rain.log
+          if grep -q "\[vulkan\]" rain.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|particles|weather|render)\]" rain.log; then
+            echo "::error::Предупреждения в сценарии «Дождь у Рыбака»"
+            exit 1
+          fi
+      - name: Гроза — через минуту дождя, молния по зерну (M13b, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-storm
+          # Тот же разговор с Рыбаком; через минуту (3600 шагов) событие «Гроза» меняет дождь на грозу. Зерно
+          # молний — от времени игры, сценарий повторяется: первая молния — на шаге игры 4885, снимок — во вспышке.
+          # Окно 1280×720: логика та же, кадры дешевле (сценарий долгий).
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212,up@226,up@240,up@254,up@268"
+          PRESS="$PRESS,right@282,right@296,right@310,right@324,right@338"
+          PRESS="$PRESS,ok@600,ok@680,ok@740,ok@800,ok@860,ok@920,ok@980"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1280x720 --new-game --save-dir saves-storm \
+            --log-level debug --press "$PRESS" --steps 4887 --screenshot storm-${{ matrix.preset }}.png 2>&1 | tee storm.log
+          grep -q "Снимок кадра сохранён" storm.log
+          grep -q "weatherChanged {kind: storm, power: 6, effect: 0, frames: 300}" storm.log
+          if ! grep -q "Молния: шаг игры 4885" storm.log; then
+            echo "::error::Молния не на шаге 4885: зерно грозы или сценарий изменились"
+            grep "Молния" storm.log || true
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" storm.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|particles|weather|render)\]" storm.log; then
+            echo "::error::Предупреждения в сценарии «Гроза»"
+            exit 1
+          fi
+      - name: Кэш пайплайнов — второй запуск читает его с диска (M13b)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-pcache
+          # Первый запуск создаёт пайплайны (в фоне, задачами «фон») и пишет кэш в user://cache/pipelines.bin;
+          # второй с той же папкой сохранений читает его. Испорченный файл молча отбрасывается — третий запуск.
+          for run in 1 2; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game \
+              --save-dir saves-pcache --steps 120 2>&1 | tee pcache-$run.log
+          done
+          grep -q "Кэш пайплайнов: записан [0-9]* байт" pcache-1.log
+          test -s saves-pcache/cache/pipelines.bin
+          if ! grep -q "Кэш пайплайнов: загружен [0-9]* байт" pcache-2.log; then
+            echo "::error::Второй запуск не прочитал кэш пайплайнов"
+            exit 1
+          fi
+          printf 'не кэш' > saves-pcache/cache/pipelines.bin
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game \
+            --save-dir saves-pcache --steps 60 2>&1 | tee pcache-3.log
+          grep -q "Кэш пайплайнов на диске не подходит" pcache-3.log
+          if grep -q "\[vulkan\]" pcache-*.log || grep -E "^ERROR: " pcache-*.log; then
+            echo "::error::Ошибки при запуске с кэшем пайплайнов"
+            exit 1
+          fi
+      - name: Атлас глифов под нагрузкой — 5000 иероглифов CJK (M13b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # По 100 новых иероглифов шрифта WenQuanYi Zen Hei за кадр, 50 кадров: полки атласа вытесняются, атлас
+          # не очищается целиком, слой проверки Vulkan молчит. Снимок — с панелью отладки (строка «Глифы»).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-glyphs \
+            --show-debug --glyph-stress /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc --frames 80 \
+            --screenshot glyphs-${{ matrix.preset }}.png 2>&1 | tee glyphs.log
+          grep -q "Снимок кадра сохранён" glyphs.log
+          if ! grep -q "Стресс атласа глифов: выведено 5000 глифов" glyphs.log; then
+            echo "::error::Стресс атласа глифов не дошёл до 5000 глифов"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" glyphs.log || grep -E "^(WARNING|ERROR): \[(render|player|ui)\]" glyphs.log; then
+            echo "::error::Ошибки в стрессе атласа глифов"
+            exit 1
+          fi
       - name: "Профайлер — сводки ##profile в логе плеера, панель отладки с графиком (M6e)"
         shell: bash
         run: |
@@ -1617,7 +1723,15 @@ jobs:
             blur.log
             diary-${{ matrix.preset }}.png
             diary.log
+            rain-${{ matrix.preset }}.png
+            rain.log
+            storm-${{ matrix.preset }}.png
+            storm.log
+            pcache-*.log
+            glyphs-${{ matrix.preset }}.png
+            glyphs.log
             editor-tone-${{ matrix.preset }}.png
+            editor-weather-${{ matrix.preset }}.png
             editor-particles-${{ matrix.preset }}.png
             editor-m13.log
           if-no-files-found: ignore

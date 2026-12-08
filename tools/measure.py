@@ -5,7 +5,8 @@
 а время долгих операций — "##time {…}" (запуск, загрузка карты, сохранения, открытие и проверка проекта,
 разбор карты). Правку большого проекта меряет замер-тест набора editor_core
 (editor/tests/measure_tests.cpp): мазки, отмена, проверка после правки, поиск мест использования, память
-шага истории. Сборку игры под Linux (rccfrg-build) меряет время работы сборщика. Большой проект —
+шага истории. Сборку игры под Linux (rccfrg-build) меряет время работы сборщика. Первый и второй запуск плеера
+с одной папкой сохранений (--only start) — кэш пайплайнов на диске (M13b). Большой проект —
 tools/make_stress_project.py (создаётся, если его нет).
 
     python3 tools/measure.py --build build/linux-release --json before.json
@@ -46,6 +47,9 @@ SAVE_LOAD = ("up@10,up@24,ok@160,menu@200,down@206,down@214,down@222,down@230,do
 # Переход в дом и автозапуск: герой идёт к двери дома Соседа, событие «касание» переносит его в дом.
 HOUSE = "down@10,down@24,down@38," + ",".join(f"right@{52 + 14 * k}" for k in range(11)) + ",up@210"
 STROLL = "right@30,right@60,up@90,up@120,left@150,left@180,down@210,down@240"
+# Дождь у Рыбака (M13b): герой поднимается к мосту и говорит с Рыбаком — команда «Погода», дождь силой 5.
+RAIN = ("up@10,up@24,ok@160,up@170,up@184,up@198,up@212,up@226,up@240,up@254,up@268,"
+        "right@282,right@296,right@310,right@324,right@338,ok@600,ok@680,ok@740,ok@800,ok@860,ok@920,ok@980")
 
 PLAYER_SCENARIOS = [
     # (ключ, подпись, проект: demo|stress, аргументы)
@@ -56,12 +60,16 @@ PLAYER_SCENARIOS = [
     ("battle", "Бой со слаймами", "demo", ["--new-game", "--press", BATTLE, "--steps", "1600"]),
     ("save", "Сохранение и загрузка", "demo", ["--new-game", "--press", SAVE_LOAD, "--steps", "520"]),
     ("house", "Переход в дом", "demo", ["--new-game", "--press", HOUSE, "--steps", "560"]),
+    # С M13b: сводки — и до дождя, и под дождём (с шага 1000 — 10 с).
+    ("rain", "Дождь у Рыбака", "demo", ["--new-game", "--press", RAIN, "--steps", "1600"]),
     ("stress", "Большая карта (2000 жителей)", "stress", ["--new-game", "--press", STROLL, "--steps", "420"]),
     # Переход с луга на большую карту (M12b): шаг влево — на событие-переход большого проекта, через 2 с после запуска
     # (первая секунда в сводки не идёт).
     ("transfer", "Переход на большую карту", "stress",
      ["--start-map", "meadow", "--start-pos", "20,18", "--press", "left@120", "--steps", "600"]),
 ]
+
+START_SCENARIOS = [("cold", "первый запуск (кэша пайплайнов нет)"), ("warm", "второй запуск (кэш пайплайнов)")]
 
 EDITOR_SCENARIOS = [
     ("demo", "Демо, карта луга", "demo", []),
@@ -165,6 +173,34 @@ def measure_player(args, paths, work):
         results[key] = {"label": label, "frame": median_dicts([s for s in summaries if s]),
                         "time": median_times(timings), "timeLast": median_times(timings, lambda v: v[-1])}
         print(f"плеер · {label}: {fmt_frame(results[key]['frame'])}", file=sys.stderr)
+    return results
+
+
+def measure_start(args, paths, work):
+    """Холодный и второй запуск (M13b): первый — без кэша пайплайнов на диске, второй — с ним (та же папка
+    сохранений). Время до первого кадра, загрузка карты, самый долгий кадр первых 10 с (с первой секундой)."""
+    player = Path(args.build) / "player" / "rccfrg-player"
+    collected = {"cold": ([], []), "warm": ([], [])}
+    for attempt in range(args.runs):
+        saves = work / f"saves-start-{attempt}"
+        shutil.rmtree(saves, ignore_errors=True)
+        for key in ("cold", "warm"):
+            command = XVFB + [str(player), "--no-validation", "--no-audio", "--profile", "--size", "1920x1080",
+                              "--project", str(paths["demo"]), "--save-dir", str(saves), "--new-game", "--press",
+                              STROLL, "--steps", "620"]
+            code, log = run(command)
+            if code != 0:
+                print(f"плеер, запуск «{key}»: код {code}\n{log[-2000:]}", file=sys.stderr)
+            profiles, times, _ = parse_log(log)
+            collected[key][0].append(summarize(profiles[:10], skip_first=False))
+            collected[key][1].append(times)
+    results = {}
+    for key, label in START_SCENARIOS:
+        summaries, timings = collected[key]
+        results[key] = {"label": label, "frame": median_dicts([s for s in summaries if s]),
+                        "time": median_times(timings)}
+        print(f"плеер · {label}: самый долгий кадр {results[key]['frame'].get('frameMax', 0):.1f} мс",
+              file=sys.stderr)
     return results
 
 
@@ -296,6 +332,11 @@ def table(results, before=None):
     add("Плеер · запуск до первого кадра (демо), мс", ["player", "map", "time", "startup"])
     add("Плеер · загрузка данных игры (демо), мс", ["player", "map", "time", "game-data"])
     add("Плеер · загрузка карты луга, мс", ["player", "map", "time", "map-load"])
+    # С M13b: кэш пайплайнов на диске — первый запуск и второй.
+    for key, label in START_SCENARIOS:
+        add(f"Плеер · {label}: до первого кадра, мс", ["start", key, "time", "startup"])
+        add(f"Плеер · {label}: загрузка карты луга, мс", ["start", key, "time", "map-load"])
+        add(f"Плеер · {label}: самый долгий кадр за первые 10 с, мс", ["start", key, "frame", "frameMax"])
     add("Плеер · запуск до первого кадра (большой проект), мс", ["player", "stress", "time", "startup"])
     add("Плеер · загрузка данных игры (большой проект), мс", ["player", "stress", "time", "game-data"])
     add("Плеер · загрузка большой карты, мс", ["player", "stress", "time", "map-load"])
@@ -387,6 +428,8 @@ def main():
         work = Path(temp)
         if "player" in parts:
             results["player"] = measure_player(args, paths, work)
+            if not args.only or "start" in args.only:
+                results["start"] = measure_start(args, paths, work)
         if "editor" in parts:
             results["editor"] = measure_editor(args, paths, work)
         if "core" in parts:
