@@ -317,9 +317,12 @@ void Weather::updateStorm() {
             m_flash = flashEnvelope(m_flashAge) * (0.55f + 0.05f * static_cast<float>(m_current.setting.power));
         }
     }
-    if (m_thunderIn > 0 && --m_thunderIn == 0) {
-        m_thunderIn = -1;
-        m_thunder = true;
+    if (m_thunderIn > 0) {
+        --m_thunderIn;
+        if (m_thunderIn == 0) {
+            m_thunderIn = -1;
+            m_thunder = true;
+        }
     }
     // Молнии — пока гроза набрала хотя бы половину силы.
     if (m_current.setting.kind != data::WeatherKind::Storm || m_current.scale < 0.5f) {

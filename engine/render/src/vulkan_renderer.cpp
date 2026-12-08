@@ -105,7 +105,7 @@ constexpr std::chrono::seconds kPipelineCacheSaveInterval{10};
 
 constexpr int kFramesInFlight = kMaxFramesInFlight;
 // Промежуточный буфер записей текстур кадра (writeTexture) — кусками по столько байт (больше — под запись).
-constexpr VkDeviceSize kStagingChunkBytes = 256 * 1024;
+constexpr VkDeviceSize kStagingChunkBytes = VkDeviceSize{256} * 1024;
 constexpr std::uint32_t kMaxSprites = 16384; // 4 вершины на спрайт — индексы помещаются в uint16
 constexpr std::uint32_t kMaxVertices = kMaxSprites * 4;
 constexpr std::uint32_t kMaxTextures = 256;

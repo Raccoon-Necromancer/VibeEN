@@ -33,6 +33,12 @@ TextStyle styleOf(int pixelSize, TextAlign align = TextAlign::Left, bool shadow 
     return style;
 }
 
+// Покрытие пикселя (x, y) растра глифа.
+std::uint8_t coverageAt(const GlyphBitmap& bitmap, int x, int y) {
+    const std::size_t row = static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap.width);
+    return bitmap.coverage[row + static_cast<std::size_t>(x)];
+}
+
 } // namespace
 
 TEST_CASE("шрифт: загрузка и имя") {
@@ -110,11 +116,11 @@ TEST_CASE("шрифт: растр обводки — силуэт глифа, р
             for (int x = 0; x < fill.width; ++x) {
                 const int bx = x + fill.left - border.left;
                 const int by = y + border.top - fill.top;
-                if (fill.coverage[static_cast<std::size_t>(y * fill.width + x)] < 255) {
+                if (coverageAt(fill, x, y) < 255) {
                     continue;
                 }
                 const bool inside = bx >= 0 && by >= 0 && bx < border.width && by < border.height;
-                if (!inside || border.coverage[static_cast<std::size_t>(by * border.width + bx)] < 200) {
+                if (!inside || coverageAt(border, bx, by) < 200) {
                     ++uncovered;
                 }
             }
@@ -122,8 +128,7 @@ TEST_CASE("шрифт: растр обводки — силуэт глифа, р
         CHECK(uncovered == 0);
         // Дыра «О» при тонкой обводке остаётся: середина растра пустая.
         if (thickness == 1) {
-            CHECK(border.coverage[static_cast<std::size_t>((border.height / 2) * border.width + border.width / 2)] <
-                  64);
+            CHECK(coverageAt(border, border.width / 2, border.height / 2) < 64);
         }
     }
 
