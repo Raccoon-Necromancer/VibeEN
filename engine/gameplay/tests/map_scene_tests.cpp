@@ -1060,7 +1060,7 @@ TEST_CASE("Параллакс: слои под тайлами и над миро
     Lab lab("rccfrg-map-scene-parallax", "[]");
     // Картинка слоя 64×32.
     std::filesystem::create_directories(lab.folder() / "assets/parallax");
-    render::Image image{64, 32, std::vector<std::uint8_t>(64 * 32 * 4, 200)};
+    render::Image image{64, 32, std::vector<std::uint8_t>(std::size_t{64} * 32 * 4, 200)};
     const std::vector<std::uint8_t> png = render::encodePng(image);
     std::ofstream(lab.folder() / "assets/parallax/test.png", std::ios::binary)
         .write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
