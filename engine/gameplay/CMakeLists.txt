@@ -14,6 +14,7 @@ rccfrg_add_module(gameplay
         src/map_scene.cpp
         src/map_tiles.cpp
         src/map_world.cpp
+        src/parallax.cpp
         src/party.cpp
         src/project_check.cpp
         src/resource_cache.cpp

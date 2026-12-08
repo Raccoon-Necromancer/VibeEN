@@ -380,6 +380,16 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
                 c.add(value->get<std::string>(), kind, path, key);
             }
         }
+        // Слои параллакса (M13c).
+        if (const auto parallax = document->find("parallax"); parallax != document->end() && parallax->is_array()) {
+            for (std::size_t i = 0; i < parallax->size(); ++i) {
+                const data::JsonDocument& layer = (*parallax)[i];
+                const auto image = layer.is_object() ? layer.find("image") : layer.end();
+                if (image != layer.end() && image->is_string()) {
+                    c.add(image->get<std::string>(), AssetKind::Image, path, at("parallax", i) + ".image");
+                }
+            }
+        }
         c.walkEvents(*document, {}, path);
     }
     for (const auto& [id, event] : game.commonEvents) {

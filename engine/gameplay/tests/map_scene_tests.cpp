@@ -6,6 +6,8 @@
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
+#include <rccfrg/gameplay/parallax.hpp>
+#include <rccfrg/gameplay/resource_cache.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -195,6 +197,8 @@ public:
     // Рендерер запоминает спрайты (sprites): что и где нарисовала сцена.
     [[nodiscard]] FakeRenderer& renderer() noexcept { return m_renderer; }
     [[nodiscard]] MapContext& context() noexcept { return *m_context; }
+    [[nodiscard]] ResourceCache& resources() noexcept { return *m_resources; }
+    [[nodiscard]] const std::filesystem::path& folder() const noexcept { return m_folder.path(); }
 
     input::Input input;
     GameState state;
@@ -1021,4 +1025,91 @@ TEST_CASE("Зацикленная карта: копии чанков и пер�
         lab.renderer().sprites.begin(), lab.renderer().sprites.end(),
         [](const FakeRenderer::Sprite& sprite) { return sprite.target.y > 0.0f && sprite.target.y < 240.0f; });
     CHECK(heroSprites >= 3); // копии −1, 0, 1 по X в ряду карты
+}
+
+TEST_CASE("Параллакс: положение слоя по оси — коэффициент, автопрокрутка, повтор, сетка (M13c)") {
+    // Повтор, коэффициент 0,5, вид от 100: картинка сдвинута на 50 лп (начало — в 50), прямоугольник — на весь вид с
+    // запасом 2 лп.
+    ParallaxSpan span = parallaxSpan(100.0f, 100.0, 640.0f, 0.5, 0.0, 64.0f, true, 1.0);
+    CHECK(span.start == doctest::Approx(98.0f));
+    CHECK(span.length == doctest::Approx(644.0f));
+    CHECK(span.source == doctest::Approx(48.0f));
+    // Без повтора: коэффициент 1 — картинка в углу карты, 0 — стоит с экраном, автопрокрутка сдвигает её.
+    span = parallaxSpan(100.0f, 100.0, 640.0f, 1.0, 0.0, 300.0f, false, 1.0);
+    CHECK(span.start == doctest::Approx(0.0f));
+    CHECK(span.source == 0.0f);
+    CHECK(span.length == doctest::Approx(300.0f));
+    CHECK(parallaxSpan(100.0f, 100.0, 640.0f, 0.0, 0.0, 300.0f, false, 1.0).start == doctest::Approx(100.0f));
+    CHECK(parallaxSpan(100.0f, 100.0, 640.0f, 0.0, 30.0, 300.0f, false, 1.0).start == doctest::Approx(130.0f));
+    // Ушла за вид — не рисуется.
+    CHECK(parallaxSpan(1000.0f, 1000.0, 640.0f, 1.0, 0.0, 300.0f, false, 1.0).length == 0.0f);
+    // Сетка привязки 2 (половина лп).
+    CHECK(parallaxSpan(100.3f, 100.3, 640.0f, 0.0, 0.0, 300.0f, false, 2.0).start == doctest::Approx(100.5f));
+
+    // Зацикленная карта шириной 432: камера перешла через край (вид 441,9 → 9,9 — на 0,1 лп дальше). Повторяющийся слой
+    // не прыгает: тексель на краю экрана сдвинулся на 0,05 (коэффициент 0,5).
+    const auto texelAtEdge = [](float view, double unwrapped) {
+        const ParallaxSpan s = parallaxSpan(view, unwrapped, 640.0f, 0.5, 0.0, 64.0f, true, 0.0);
+        return std::fmod(s.source + (view - s.start), 64.0f);
+    };
+    CHECK(texelAtEdge(9.9f, 441.9) == doctest::Approx(texelAtEdge(441.8f, 441.8) + 0.05f).epsilon(0.001));
+}
+
+TEST_CASE("Параллакс: слои под тайлами и над миром, прозрачность и смешивание, картинки нет — карта открывается "
+          "(M13c)") {
+    Lab lab("rccfrg-map-scene-parallax", "[]");
+    // Картинка слоя 64×32.
+    std::filesystem::create_directories(lab.folder() / "assets/parallax");
+    render::Image image{64, 32, std::vector<std::uint8_t>(64 * 32 * 4, 200)};
+    const std::vector<std::uint8_t> png = render::encodePng(image);
+    std::ofstream(lab.folder() / "assets/parallax/test.png", std::ios::binary)
+        .write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    lab.writeMap("[]", R"("parallax": [
+        { "image": "assets/parallax/test.png", "scrollX": 0.5, "scrollY": 0.5 },
+        { "image": "assets/parallax/test.png", "place": "above", "scrollX": 1.5, "repeatY": false, "opacity": 128,
+          "blend": "add" } ])");
+    MapScene& scene = lab.open(0, 2);
+    core::Handle<render::Texture> texture = lab.resources().repeatingTexture("assets/parallax/test.png");
+    lab.resources().registry().whenLoaded(texture).wait();
+    REQUIRE(texture.ready());
+    lab.renderer().sprites.clear();
+    lab.renderer().views.clear();
+    scene.draw(lab.renderer(), 1.0);
+    REQUIRE_FALSE(lab.renderer().views.empty());
+    const render::RectF view = lab.renderer().views.front();
+    const auto& sprites = lab.renderer().sprites;
+    std::vector<std::size_t> layers;
+    for (std::size_t i = 0; i < sprites.size(); ++i) {
+        if (sprites[i].texture == texture->id) {
+            layers.push_back(i);
+        }
+    }
+    REQUIRE(layers.size() == 2);
+    // Нижний слой — первым (до персонажей), повтор по обеим осям — на весь вид.
+    CHECK(layers[0] == 0);
+    const FakeRenderer::Sprite& below = sprites[layers[0]];
+    CHECK(below.target.x <= view.x);
+    CHECK(below.target.y <= view.y);
+    CHECK(below.target.x + below.target.width >= view.x + view.width);
+    CHECK(below.target.y + below.target.height >= view.y + view.height);
+    CHECK(below.tint.a == doctest::Approx(1.0f));
+    CHECK(below.blend == render::BlendMode::Normal);
+    // Верхний — после героя: без повтора по Y — высотой в картинку, полупрозрачный, сложением.
+    CHECK(layers[1] == sprites.size() - 1);
+    CHECK(layers[1] > 1);
+    const FakeRenderer::Sprite& above = sprites[layers[1]];
+    CHECK(above.target.height == doctest::Approx(32.0f));
+    CHECK(above.source.y == 0.0f);
+    CHECK(above.tint.a == doctest::Approx(128.0f / 255.0f));
+    CHECK(above.blend == render::BlendMode::Add);
+
+    // Картинки нет: карта открывается, слой не рисуется.
+    lab.writeMap("[]", R"("parallax": [ { "image": "assets/parallax/missing.png" } ])");
+    MapScene& missing = lab.open(0, 2);
+    core::Handle<render::Texture> none = lab.resources().repeatingTexture("assets/parallax/missing.png");
+    lab.resources().registry().whenLoaded(none).wait();
+    CHECK(none.failed());
+    lab.renderer().sprites.clear();
+    missing.draw(lab.renderer(), 1.0);
+    CHECK_FALSE(lab.renderer().sprites.empty()); // герой
 }

@@ -206,6 +206,12 @@ core::Handle<render::Texture> ResourceCache::texture(const std::string& relative
     return m_registry.load<render::Texture>(m_paths.resolve(relativePath), variant(), priority);
 }
 
+core::Handle<render::Texture> ResourceCache::repeatingTexture(const std::string& relativePath,
+                                                              core::ReadPriority priority) {
+    return m_registry.load<render::Texture>(m_paths.resolve(relativePath),
+                                            render::textureVariant(render::repeating(m_filter)), priority);
+}
+
 core::Handle<render::Texture> ResourceCache::textureNow(const std::string& relativePath) {
     return m_registry.loadNow<render::Texture>(m_paths.resolve(relativePath), variant());
 }

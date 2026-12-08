@@ -86,6 +86,9 @@ public:
     // Изображение по пути от корня проекта: в фоне / сейчас.
     [[nodiscard]] core::Handle<render::Texture> texture(const std::string& relativePath,
                                                         core::ReadPriority priority = core::ReadPriority::Now);
+    // Изображение с повтором за краями (слои параллакса, M13c): своя текстура с фильтром проекта и адресацией REPEAT.
+    [[nodiscard]] core::Handle<render::Texture> repeatingTexture(const std::string& relativePath,
+                                                                 core::ReadPriority priority = core::ReadPriority::Now);
     [[nodiscard]] core::Handle<render::Texture> textureNow(const std::string& relativePath);
     // Текстура частицы эмиттера (M13a): текстура по умолчанию (рисует Canvas при первой нужде) или картинка проекта
     // (кэш держит её до refresh). Картинка не читается — мягкая точка.

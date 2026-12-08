@@ -945,6 +945,52 @@ TEST_CASE("Зацикливание карты (версия 4, M13c)") {
     CHECK(contains(parseMap(bytes(wrong), "m.json").error, "«loop»"));
 }
 
+TEST_CASE("Параллакс карты (версия 4, M13c)") {
+    std::string text = mapV3("");
+    text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");
+    const std::string_view tilemaps = R"("tilemaps": ["field"])";
+    const auto withParallax = [&](std::string_view layers) {
+        std::string result = text;
+        result.replace(result.find(tilemaps), tilemaps.size(),
+                       std::string(R"("tilemaps": ["field"], "parallax": )") + std::string(layers));
+        return parseMap(bytes(result), "m.json");
+    };
+    const auto map = withParallax(R"([
+        { "image": "assets/parallax/sky.png", "scrollX": 0.2, "scrollY": 0.1, "repeatY": false },
+        { "image": "assets/parallax/clouds.png", "place": "above", "scrollX": 1.2, "autoX": -12.5,
+          "opacity": 170, "blend": "screen" } ])");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    REQUIRE(map.value->parallax.size() == 2);
+    const ParallaxLayer& sky = map.value->parallax[0];
+    CHECK(sky.image == "assets/parallax/sky.png");
+    CHECK(sky.place == ParallaxPlace::Below);
+    CHECK(sky.scrollX == doctest::Approx(0.2));
+    CHECK(sky.scrollY == doctest::Approx(0.1));
+    CHECK(sky.autoX == 0.0);
+    CHECK(sky.repeatX);
+    CHECK_FALSE(sky.repeatY);
+    CHECK(sky.opacity == 255);
+    CHECK(sky.blend == ParticleBlend::Normal);
+    const ParallaxLayer& clouds = map.value->parallax[1];
+    CHECK(clouds.place == ParallaxPlace::Above);
+    CHECK(clouds.scrollY == doctest::Approx(0.5)); // нет поля — 0,5
+    CHECK(clouds.autoX == doctest::Approx(-12.5));
+    CHECK(clouds.opacity == 170);
+    CHECK(clouds.blend == ParticleBlend::Screen);
+    // Нет поля — без параллакса.
+    const auto plain = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->parallax.empty());
+
+    CHECK(contains(withParallax(R"([ { "scrollX": 0.5 } ])").error, "«parallax[0]»"));
+    CHECK(contains(withParallax(R"([ { "image": "a.png", "scrollX": 9 } ])").error, "«parallax[0].scrollX»"));
+    CHECK(contains(withParallax(R"([ { "image": "a.png", "place": "middle" } ])").error, "«parallax[0].place»"));
+    CHECK(contains(withParallax(R"([ { "image": "a.png" }, { "image": "a.png" }, { "image": "a.png" },
+                                    { "image": "a.png" }, { "image": "a.png" } ])")
+                       .error,
+                   "«parallax»"));
+}
+
 TEST_CASE("Погода: погода карты по умолчанию (версия 4) и команда «Погода»") {
     std::string text = mapV3("");
     text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");

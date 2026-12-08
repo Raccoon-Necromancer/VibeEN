@@ -3,6 +3,7 @@
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/parallax.hpp>
 #include <rccfrg/data/tilemap.hpp>
 
 #include <cstdint>
@@ -120,9 +121,9 @@ RCCFRG_ENUM(MapLoop, {MapLoop::None, "none"}, {MapLoop::Horizontal, "horizontal"
     return loop == MapLoop::Vertical || loop == MapLoop::Both;
 }
 
-// Версия формата карты: 4 — погода по умолчанию (M13b) и зацикливание (M13c); 3 — тайлмапы и назначения слоёв
-// (M11a); 2 — события со страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версию 3 загрузчик
-// читает как есть (у неё просто нет новых полей), версии 1 и 2 не принимает: такой проект переводит редактор
+// Версия формата карты: 4 — погода по умолчанию (M13b), зацикливание и параллакс (M13c); 3 — тайлмапы и назначения
+// слоёв (M11a); 2 — события со страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версию 3
+// загрузчик читает как есть (у неё просто нет новых полей), версии 1 и 2 не принимает: такой проект переводит редактор
 // (решение 10 плана M11).
 inline constexpr int kMapFormatVersion = 4;
 // Самая старая версия, которую загрузчик читает без редактора.
@@ -154,6 +155,9 @@ inline constexpr int kMapTilemapsVersion = 3;
 // Нет поля — без погоды. Команда «Погода» перекрывает её до перехода на другую карту.
 //
 // Зацикливание (версия 4, M13c): "loop": "both" — см. MapLoop. Нет поля — карта с краями.
+//
+// Параллакс (версия 4, M13c): "parallax": [ { "image": "assets/parallax/sky.png", "place": "below", … } ] — до 4
+// слоёв, поля — data/parallax.hpp. Нет поля — без параллакса.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;
@@ -178,6 +182,7 @@ struct MapDef {
     std::vector<EncounterDef> encounters;
     WeatherSetting weather; // погода при входе
     MapLoop loop = MapLoop::None; // зацикливание (M13c)
+    std::vector<ParallaxLayer> parallax; // слои параллакса (M13c), до kMaxParallaxLayers
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
     [[nodiscard]] bool loopsX() const noexcept { return data::loopsX(loop); }

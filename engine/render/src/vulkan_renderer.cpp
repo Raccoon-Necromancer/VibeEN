@@ -503,7 +503,7 @@ private:
     VmaAllocator m_allocator = nullptr;
     bool m_halfFloatTargets = false; // RGBA16F годится для цели с смешиванием
 
-    std::array<VkSampler, 2> m_samplers{};
+    std::array<VkSampler, 4> m_samplers{}; // по TextureFilter: ближайший, линейный, они же с повтором
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
@@ -858,16 +858,19 @@ bool VulkanRenderer::createAllocator(std::string& error) {
 bool VulkanRenderer::createStaticResources(std::string& error) {
     error = "Не удалось подготовить ресурсы рендера (подробности в логе).";
 
-    for (int i = 0; i < 2; ++i) {
-        const VkFilter filter = i == 0 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+    // Порядок — как у TextureFilter: Nearest, Linear, NearestRepeat, LinearRepeat.
+    for (int i = 0; i < 4; ++i) {
+        const VkFilter filter = i % 2 == 0 ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        const VkSamplerAddressMode address =
+            i < 2 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
         VkSamplerCreateInfo sampler{};
         sampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
         sampler.magFilter = filter;
         sampler.minFilter = filter;
         sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-        sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-        sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        sampler.addressModeU = address;
+        sampler.addressModeV = address;
+        sampler.addressModeW = address;
         sampler.maxLod = 0.0f;
         if (!check(vkCreateSampler(m_device, &sampler, nullptr, &m_samplers[static_cast<std::size_t>(i)]),
                    "vkCreateSampler")) {
@@ -2308,7 +2311,7 @@ bool VulkanRenderer::createImage(int width, int height, VkFormat format, std::ui
 
 void VulkanRenderer::writeDescriptor(VkDescriptorSet descriptor, VkImageView view, TextureFilter filter) {
     VkDescriptorImageInfo imageInfo{};
-    imageInfo.sampler = m_samplers[filter == TextureFilter::Nearest ? 0 : 1];
+    imageInfo.sampler = m_samplers[std::min(static_cast<std::size_t>(filter), m_samplers.size() - 1)];
     imageInfo.imageView = view;
     imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkWriteDescriptorSet write{};

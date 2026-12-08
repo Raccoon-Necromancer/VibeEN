@@ -1635,6 +1635,23 @@
     "welcome.noRecent": "Пока нет",
     "welcome.opening": "Открытие проекта",
     "welcome.openingFiles": "Открытие проекта… {0} из {1} файлов",
-    "welcome.subtitle": "Откройте проект или создайте новый."
+    "welcome.subtitle": "Откройте проект или создайте новый.",
+    "parallax.autoHint": "Скорость сдвига слоя, логических пикселей в секунду (плывущие облака). 0 — без автопрокрутки.",
+    "parallax.autoX": "Автопрокрутка по X",
+    "parallax.autoY": "Автопрокрутка по Y",
+    "parallax.blend": "Смешивание",
+    "parallax.blendHint": "normal — обычное, add — сложение (свечение), screen — осветление, multiply — умножение (тень).",
+    "parallax.image": "Картинка",
+    "parallax.imageHint": "Картинка слоя из assets/parallax. Пустая — слой скрыт.",
+    "parallax.opacity": "Непрозрачность",
+    "parallax.opacityHint": "От 0 (невидим) до 255 (непрозрачен).",
+    "parallax.place": "Место",
+    "parallax.placeHint": "below — под тайлами карты (небо, дальний фон), above — над миром, до погоды (облака, туман).",
+    "parallax.repeatHint": "Картинка повторяется по оси без конца. Без повтора она одна, при коэффициенте 1 её угол — в углу карты.",
+    "parallax.repeatX": "Повтор по X",
+    "parallax.repeatY": "Повтор по Y",
+    "parallax.scrollHint": "Коэффициент прокрутки: 0 — слой стоит вместе с экраном, 1 — движется с картой, 0,5 — вдвое медленнее, больше 1 — быстрее карты.",
+    "parallax.scrollX": "Прокрутка по X",
+    "parallax.scrollY": "Прокрутка по Y"
   }
 }

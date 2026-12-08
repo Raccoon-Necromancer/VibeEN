@@ -8,6 +8,7 @@
 #include <rccfrg/gameplay/map_tiles.hpp>
 #include <rccfrg/gameplay/map_world.hpp>
 #include <rccfrg/gameplay/message.hpp>
+#include <rccfrg/gameplay/parallax.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
@@ -55,13 +56,14 @@ public:
 
 class MapScene;
 
-// Карта, подготовленная в фоне (MapScene::prepare): мир карты и хэндлы её ресурсов — документа, атласа тайлов и
-// листов персонажей всех страниц событий и героя. Пока он жив, ресурсы не выгружаются.
+// Карта, подготовленная в фоне (MapScene::prepare): мир карты и хэндлы её ресурсов — документа, атласа тайлов,
+// листов персонажей всех страниц событий и героя и картинок параллакса. Пока он жив, ресурсы не выгружаются.
 struct PreparedMap {
     std::shared_ptr<MapWorld> world;
     core::Handle<MapDocument> document;
     core::Handle<MapAtlas> atlas;
     std::map<std::string, core::Handle<CharacterSheet>, std::less<>> sheets;
+    std::vector<core::Handle<render::Texture>> parallax; // картинки слоёв параллакса (M13c)
 };
 
 // Всё, что карта берёт у игры и что переживает переход между картами. Принадлежит плееру;
@@ -395,6 +397,8 @@ private:
     static constexpr int kEncounterFlashSteps = 18; // две вспышки
     static constexpr int kEncounterSteps = 44; // всего (около 0,7 с)
 
+    // Слои параллакса (M13c): из карты, команда «Параллакс» их меняет.
+    Parallax m_parallax;
     // Камера (M13c): следует за героем (kRoutePlayer), событием по ID или стоит в точке (kCameraPoint).
     static constexpr int kCameraPoint = -2;
     render::Camera m_camera;

@@ -117,6 +117,13 @@ core::Future<PreparedMap> MapScene::prepare(MapContext& context, const std::stri
                             prepared.sheets.emplace(name, std::move(sheet));
                         }
                     }
+                    // Картинки параллакса: ошибка не мешает карте (слой не рисуется, текст — в журнале).
+                    for (const data::ParallaxLayer& layer : prepared.world->map().parallax) {
+                        core::Handle<render::Texture> texture = parallaxTexture(*resources, layer);
+                        parts.push_back(resources->registry().whenLoaded(texture).then(
+                            [](Future<core::Handle<render::Texture>>&) {}));
+                        prepared.parallax.push_back(std::move(texture));
+                    }
                     const std::shared_ptr<MapWorld>& world = prepared.world;
                     prepared.atlas = resources->tileAtlas(
                         world->map().id, std::shared_ptr<const data::MapTileTable>(world, &world->tileTable()));
@@ -236,6 +243,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             scene->m_weatherEntered = true;
         }
     }
+    scene->m_parallax.reset(resources, sceneWorld.map().parallax);
     scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
@@ -598,6 +606,11 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
         }
     };
     const std::uint64_t time = m_world->time();
+    // Параллакс (M13c): край вида без переходов камеры через край зацикленной карты — слой от них не прыгает.
+    const ParallaxFrame parallax{view, static_cast<double>(view.x) + static_cast<double>(m_camera.wrapsX()) * mapWidth,
+                                 static_cast<double>(view.y) + static_cast<double>(m_camera.wrapsY()) * mapHeight,
+                                 static_cast<double>(time) + alpha, snapScale};
+    m_parallax.draw(renderer, data::ParallaxPlace::Below, parallax);
     forEachCopy([&](float offsetX, float offsetY) {
         m_tiles.draw(renderer, view, false, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
     });
@@ -605,6 +618,7 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     forEachCopy([&](float offsetX, float offsetY) {
         m_tiles.draw(renderer, view, true, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
     });
+    m_parallax.draw(renderer, data::ParallaxPlace::Above, parallax);
     // Частицы — поверх всего мира (у копий карты — свои копии): привязанные к экрану — от левого верхнего угла вида.
     forEachCopy([&](float offsetX, float offsetY) {
         m_particles.draw(renderer, data::ParticleSpace::World, offsetX, offsetY);

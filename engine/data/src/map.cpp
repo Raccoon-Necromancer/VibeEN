@@ -6,6 +6,7 @@
 #include "json_reader.hpp"
 
 #include <rccfrg/data/database.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -20,6 +21,13 @@
 namespace rccfrg::data {
 
 using namespace detail;
+
+std::string rccfrgValidate(const ParallaxLayer& layer) {
+    if (layer.image.empty()) {
+        return core::msg("parallax.noImage", "у слоя параллакса не выбрана картинка (поле «image»)");
+    }
+    return {};
+}
 
 namespace {
 
@@ -183,6 +191,18 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                 fail("loop", core::msg("map.loop", "ожидалось \"none\", \"horizontal\", \"vertical\" или \"both\""));
             }
             map.loop = *parsed;
+        }
+        if (const Json* parallax = optionalField(document, "parallax")) {
+            requireArray(*parallax, "parallax");
+            if (parallax->size() > kMaxParallaxLayers) {
+                fail("parallax", core::msg("map.parallaxCount", "больше {0} слоёв параллакса ({1})", kMaxParallaxLayers,
+                                           parallax->size()));
+            }
+            for (std::size_t i = 0; i < parallax->size(); ++i) {
+                const std::string path = element("parallax", i);
+                requireObject((*parallax)[i], path);
+                readJson((*parallax)[i], map.parallax.emplace_back(), path);
+            }
         }
 
         const Json& layers = requireArray(field(document, "layers", {}), "layers");

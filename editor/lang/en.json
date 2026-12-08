@@ -1635,7 +1635,24 @@
     "welcome.noRecent": "None yet",
     "welcome.opening": "Opening project",
     "welcome.openingFiles": "Opening project… {0} of {1} files",
-    "welcome.subtitle": "Open a project or create a new one."
+    "welcome.subtitle": "Open a project or create a new one.",
+    "parallax.autoHint": "Layer drift speed in logical pixels per second (drifting clouds). 0 — no auto scroll.",
+    "parallax.autoX": "Auto scroll X",
+    "parallax.autoY": "Auto scroll Y",
+    "parallax.blend": "Blend",
+    "parallax.blendHint": "normal, add (glow), screen (lighten), multiply (shadow).",
+    "parallax.image": "Image",
+    "parallax.imageHint": "Layer image from assets/parallax. Empty hides the layer.",
+    "parallax.opacity": "Opacity",
+    "parallax.opacityHint": "From 0 (invisible) to 255 (opaque).",
+    "parallax.place": "Place",
+    "parallax.placeHint": "below — under the map tiles (sky, far background), above — over the world, before the weather (clouds, fog).",
+    "parallax.repeatHint": "The image repeats endlessly along the axis. Without repeat there is one image; at factor 1 its corner is at the map corner.",
+    "parallax.repeatX": "Repeat X",
+    "parallax.repeatY": "Repeat Y",
+    "parallax.scrollHint": "Scroll factor: 0 — the layer stays with the screen, 1 — moves with the map, 0.5 — half as fast, above 1 — faster than the map.",
+    "parallax.scrollX": "Scroll X",
+    "parallax.scrollY": "Scroll Y"
   },
   "messages": {
     "animation.color": "color — \"#rrggbb\" or \"#rrggbbaa\"",
@@ -1981,6 +1998,7 @@
     "map.noSlotTileset": "{0}tileset {1} is not in tilemap \"{2}\"",
     "map.noTilemap": "map \"{0}\": tilemap \"{1}\" is not in data/tilemaps/",
     "map.noTroop": "troop {0} is not in data/database/troops.json",
+    "map.parallaxCount": "more than {0} parallax layers ({1})",
     "map.parentCycle": "map \"{0}\" is nested inside itself (parent cycle)",
     "map.slotCount": "the layer has more than {0} assignments ({1})",
     "map.slotTaken": "the layer already has this assignment",
@@ -2161,6 +2179,7 @@
     "zip.noLocalHeader": "{0}: no local header",
     "zip.notAligned": "{0}: data is not aligned to {1} bytes",
     "zip.notZip": "not a ZIP",
-    "zip.zip64": "ZIP64 is not supported"
+    "zip.zip64": "ZIP64 is not supported",
+    "parallax.noImage": "the parallax layer has no image (field \"image\")"
   }
 }

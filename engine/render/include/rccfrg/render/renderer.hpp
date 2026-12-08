@@ -55,10 +55,20 @@ inline constexpr int kMaxFramesInFlight = 2;
 // Пустой результат — ошибка кодирования.
 [[nodiscard]] std::vector<std::uint8_t> encodePng(const Image& image);
 
+// Выборка текстуры: фильтр и что за краем картинки.
 enum class TextureFilter {
     Nearest, // пиксель-арт
-    Linear // рисованная графика
+    Linear, // рисованная графика
+    // Те же — с повтором адресации (M13c, параллакс): координаты источника за краем картинки повторяют её, одна
+    // текстура закрывает весь вид одним прямоугольником.
+    NearestRepeat,
+    LinearRepeat
 };
+// Тот же фильтр с повтором адресации.
+[[nodiscard]] constexpr TextureFilter repeating(TextureFilter filter) noexcept {
+    return filter == TextureFilter::Nearest || filter == TextureFilter::NearestRepeat ? TextureFilter::NearestRepeat
+                                                                                      : TextureFilter::LinearRepeat;
+}
 
 struct Texture {
     std::uint32_t id = 0;
