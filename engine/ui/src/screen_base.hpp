@@ -90,10 +90,14 @@ struct ItemInfo {
 class ScreenScene : public scene::Scene {
 public:
     explicit ScreenScene(const ScreenEnv& env) : m_env(env) {}
+    ~ScreenScene() override;
+    ScreenScene(const ScreenScene&) = delete;
+    ScreenScene& operator=(const ScreenScene&) = delete;
 
     void update() final;
     void draw(render::Renderer& renderer, double alpha) final;
-    [[nodiscard]] bool isOpaque() const override { return m_opaque; }
+    // Непрозрачен и экран с готовым фоном-снимком (M13a): карта под ним не рисуется.
+    [[nodiscard]] bool isOpaque() const override { return m_opaque || backdropShown(); }
     // Экран закрывается действием «меню» (главное меню): видна кнопка «≡» экранного геймпада.
     [[nodiscard]] bool acceptsMenu() const override { return m_closeOnMenu && !m_closing; }
 
@@ -118,6 +122,8 @@ public:
     [[nodiscard]] ListGeometry geometry(const render::RectF& contentLogical, float rowHeightLogical) const;
 
     [[nodiscard]] std::uint64_t ticks() const noexcept { return m_ticks; }
+    // Снимки мира (фон, миниатюры слотов); nullptr — нет.
+    [[nodiscard]] Snapshots* snapshots() const noexcept { return m_env.snapshots; }
     // 0…1 — «дыхание» курсора.
     [[nodiscard]] float pulse() const noexcept;
 
@@ -166,8 +172,11 @@ public:
     [[nodiscard]] float windowHeight(int rows, float rowHeight = kRow) const;
 
 protected:
-    // Фон под окнами: по умолчанию затемнение карты под экраном. Титул рисует свой.
+    // Фон под окнами: по умолчанию — размытый снимок карты (M13a), пока его нет — затемнение карты под экраном.
+    // Титул и бой рисуют свой.
     virtual void drawBackground(render::Renderer& renderer, float opacity);
+    // Фон-снимок готов и показывается вместо карты.
+    [[nodiscard]] bool backdropShown() const noexcept;
 
     // Страницы могут закрыть экран по «Меню».
     bool m_closeOnMenu = true;
@@ -176,12 +185,17 @@ protected:
     bool m_keepRoot = false;
 
 private:
+    // Взять фон-снимок, если экран прозрачный (поверх карты): решается при первом шаге или кадре.
+    void checkBackdrop();
+
     ScreenEnv m_env;
     std::vector<std::unique_ptr<Page>> m_pages;
     std::vector<const Page*> m_removed; // убрать после шага (страница могла убрать саму себя)
     bool m_popped = false; // экран уже снят со стека сцен
     render::UiArea m_area; // область интерфейса
     bool m_drawn = false;
+    bool m_backdropChecked = false; // решено, берёт ли экран фон-снимок (после конструктора наследника)
+    bool m_backdrop = false; // экран взял фон (Snapshots::acquire)
     std::uint64_t m_ticks = 0;
     int m_openness = 0; // 0…kOpenSteps
     bool m_closing = false;

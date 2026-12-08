@@ -44,6 +44,8 @@
 #include <cstring>
 #include <functional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace rccfrg::render {
 
@@ -470,7 +472,7 @@ private:
     // через цель; снимок мира — так же.
     std::vector<ScreenFilter> m_worldFilters;
     bool m_filtersLastFrame = false;
-    std::uint32_t m_snapshotTarget = 0;
+    std::vector<std::uint32_t> m_snapshotTargets; // снимки мира этого кадра (растворение, фон меню — бывают вместе)
     bool m_snapshotWanted = false;
 
     Phase m_phase = Phase::None;
@@ -1596,9 +1598,7 @@ void VulkanRenderer::destroyTarget(std::uint32_t& id) {
     if (m_batchDescriptor == descriptor) {
         m_batchDescriptor = VK_NULL_HANDLE;
     }
-    if (m_snapshotTarget == id) {
-        m_snapshotTarget = 0;
-    }
+    std::erase(m_snapshotTargets, id);
     target = {};
     id = 0;
 }
@@ -2329,7 +2329,7 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     m_openPass = OpenPass::None;
     m_worldPassUsed = false;
     m_swapchainPassUsed = false;
-    m_snapshotTarget = 0;
+    m_snapshotTargets.clear();
     m_phase = Phase::World;
 
     vkCmdBindIndexBuffer(frame.commands, m_indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT16);
@@ -2704,7 +2704,9 @@ bool VulkanRenderer::snapshotWorld(const RenderTarget& target) {
         return false;
     }
     if (m_inFrame && m_phase == Phase::World && m_worldInTarget) {
-        m_snapshotTarget = target.id;
+        if (std::find(m_snapshotTargets.begin(), m_snapshotTargets.end(), target.id) == m_snapshotTargets.end()) {
+            m_snapshotTargets.push_back(target.id);
+        }
         return true;
     }
     m_snapshotWanted = true;
@@ -2817,8 +2819,7 @@ void VulkanRenderer::composeWorld() {
                      static_cast<float>(m_worldTarget.usedHeight)};
     const PixelRect& out = m_viewport.output;
     const RectF physical{0.0f, 0.0f, static_cast<float>(out.width), static_cast<float>(out.height)};
-    const bool snapshot =
-        m_snapshotTarget != 0 && m_snapshotTarget <= m_targets.size() && m_targets[m_snapshotTarget - 1].texture != 0;
+    const bool snapshot = !m_snapshotTargets.empty();
 
     std::uint32_t sourceScratch = 0; // источник — промежуточная цель пула (вернуть, когда прочитана)
     for (std::size_t i = 0; i < m_worldFilters.size(); ++i) {
@@ -2872,13 +2873,15 @@ void VulkanRenderer::composeWorld() {
         sourceRect = {0.0f, 0.0f, sourceWidth, sourceHeight};
     }
 
-    if (snapshot) {
-        const TargetResource target = m_targets[m_snapshotTarget - 1];
+    for (const std::uint32_t id : std::exchange(m_snapshotTargets, {})) {
+        if (id == 0 || id > m_targets.size() || m_targets[id - 1].texture == 0) {
+            continue;
+        }
+        const TargetResource target = m_targets[id - 1];
         m_view = {0.0f, 0.0f, static_cast<float>(target.width), static_cast<float>(target.height)};
         openTargetPass(target, Color{0.0f, 0.0f, 0.0f, 1.0f});
         pushQuad(source, sourceWidth, sourceHeight, sourceRect, m_view, {}, BlendMode::Normal);
         closePass();
-        m_snapshotTarget = 0;
     }
     // Сведение мира: использованная часть цели → вся область вывода, линейным фильтром.
     m_view = physical;
@@ -3048,7 +3051,7 @@ void VulkanRenderer::endFrame() {
     recordReadbacks(frame);
     m_filtersLastFrame = !m_worldFilters.empty();
     m_worldFilters.clear();
-    m_snapshotTarget = 0;
+    m_snapshotTargets.clear();
 
     if (m_screenshot.requested) {
         m_screenshot.requested = false;

@@ -60,7 +60,56 @@ void PlayerFlow::autosaveAfterTransfer(const gameplay::MapEntered& entered) {
         return takeSnapshot(*map);
     }();
     job.autosaveMap = entered.mapId;
-    queueSnapshot(std::move(job));
+    if (m_deps.snapshots == nullptr) {
+        queueSnapshot(std::move(job));
+        return;
+    }
+    // Миниатюра новой карты — через пару кадров (снимок мира, уменьшение, чтение с GPU); снимок состояния — этого
+    // кадра. Прежний ждущий (два перехода подряд) уходит без миниатюры.
+    flushThumbnailWait();
+    std::uint64_t request = 0;
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        m_thumbnailWait = std::move(job);
+        request = ++m_thumbnailRequest;
+    }
+    m_deps.snapshots->requestThumbnail(
+        [this, alive = std::weak_ptr<bool>(m_alive), request](const render::Image& image) {
+            if (alive.expired()) {
+                return;
+            }
+            std::optional<SnapshotJob> ready;
+            {
+                const std::lock_guard lock(m_backgroundMutex);
+                if (!m_thumbnailWait || m_thumbnailRequest != request) {
+                    return; // ушёл без миниатюры (уход в фон, следующий переход)
+                }
+                ready = std::move(m_thumbnailWait);
+                m_thumbnailWait.reset();
+            }
+            ready->header.thumbnail = thumbnailPng(image, ready->header.mapName);
+            queueSnapshot(std::move(*ready));
+        });
+}
+
+std::vector<std::uint8_t> PlayerFlow::thumbnailPng(const render::Image& image, const std::string& mapName) const {
+    if (image.width <= 0 || image.height <= 0) {
+        return {};
+    }
+    const core::ScopedTiming timing("save-thumbnail");
+    return render::encodePng(ui::captionThumbnail(image, mapName, m_deps.captionFont));
+}
+
+void PlayerFlow::flushThumbnailWait() {
+    std::optional<SnapshotJob> job;
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        job = std::move(m_thumbnailWait);
+        m_thumbnailWait.reset();
+    }
+    if (job) {
+        queueSnapshot(std::move(*job));
+    }
 }
 
 double PlayerFlow::uiScale(double automatic) const noexcept {
@@ -83,7 +132,14 @@ PlayerFlow::SnapshotJob PlayerFlow::takeSnapshot(const gameplay::MapScene& map) 
 std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) const {
     gameplay::GameSnapshot snapshot = map.snapshot();
     snapshot.pluginData = m_deps.scripts.saveData();
-    return gameplay::encodeSave(gameplay::makeSaveHeader(snapshot, map.mapName(), nowSeconds()), snapshot);
+    gameplay::SaveHeader header = gameplay::makeSaveHeader(snapshot, map.mapName(), nowSeconds());
+    // Сохранение из меню: миниатюра — с фона меню (снимок карты этого открытия).
+    if (m_deps.snapshots != nullptr) {
+        if (const render::Image* thumbnail = m_deps.snapshots->latestThumbnail()) {
+            header.thumbnail = thumbnailPng(*thumbnail, header.mapName);
+        }
+    }
+    return gameplay::encodeSave(header, snapshot);
 }
 
 data::LoadResult<std::unique_ptr<gameplay::MapScene>> PlayerFlow::createMap(const gameplay::MapScene::Start& start,
@@ -341,6 +397,12 @@ void PlayerFlow::prepareBackgroundSave() {
     if (map == nullptr || !map->canSnapshot()) {
         return; // посреди события — остаётся прежний снимок
     }
+    {
+        const std::lock_guard lock(m_backgroundMutex);
+        if (m_thumbnailWait) {
+            return; // автосохранение перехода ждёт миниатюры — оно и станет снимком через пару кадров
+        }
+    }
     SnapshotJob job = [&] {
         const core::ScopedTiming timing("save-snapshot");
         return takeSnapshot(*map);
@@ -397,6 +459,8 @@ void PlayerFlow::encodePending() {
 }
 
 PlayerFlow::~PlayerFlow() {
+    m_alive.reset();
+    flushThumbnailWait(); // выход сразу после перехода: автосохранение — без миниатюры
     core::TaskHandle task;
     {
         const std::lock_guard lock(m_backgroundMutex);
@@ -417,6 +481,7 @@ PlayerFlow::~PlayerFlow() {
 }
 
 void PlayerFlow::writeBackgroundSave() {
+    flushThumbnailWait(); // главный поток стоит — миниатюры не будет
     core::TaskHandle task;
     {
         const std::lock_guard lock(m_backgroundMutex);

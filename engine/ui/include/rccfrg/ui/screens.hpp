@@ -8,6 +8,7 @@
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/ui/snapshots.hpp>
 #include <rccfrg/ui/ui_kit.hpp>
 
 #include <functional>
@@ -49,6 +50,8 @@ struct ScreenEnv {
     gameplay::FormulaEngine* formulas = nullptr; // формулы урона в бою; nullptr — урон 0
     gameplay::MessageView* messages = nullptr; // окно сообщений (боевые события); nullptr — без окна
     gameplay::PluginHost* plugins = nullptr; // хуки боя плагинов (M6c); nullptr — без плагинов
+    // Снимки мира (M13a): фон экранов поверх карты — размытый снимок, миниатюры слотов; nullptr — затемнение карты.
+    Snapshots* snapshots = nullptr;
 };
 
 // Стандартные экраны (docs/architecture/11-ui.md, 11.5) — сцены поверх карты.

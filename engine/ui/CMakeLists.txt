@@ -10,6 +10,7 @@ rccfrg_add_module(ui
         src/screen_base.cpp
         src/selectable_list.cpp
         src/shop_scene.cpp
+        src/snapshots.cpp
         src/typewriter.cpp
         src/ui_kit.cpp
         src/virtual_gamepad.cpp
@@ -20,6 +21,7 @@ rccfrg_add_module(ui
         tests/list_tests.cpp
         tests/markup_tests.cpp
         tests/screen_tests.cpp
+        tests/snapshot_tests.cpp
         tests/typewriter_tests.cpp
         tests/virtual_gamepad_tests.cpp)
 

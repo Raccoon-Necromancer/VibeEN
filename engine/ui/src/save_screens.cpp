@@ -141,15 +141,22 @@ public:
         m_slots.draw(painter, screen, true, [&](int slot, const RectF& rect) {
             const bool enabled = !(m_save && slot == gameplay::SaveStore::kAutosave);
             const float inset = painter.px(12.0f);
+            const std::optional<gameplay::SaveHeader>& header = m_headers[static_cast<std::size_t>(slot)];
+            // Миниатюра (M13a) — слева, 16:9 во всю высоту строки; у старого сохранения — пустая рамка.
+            const float thumbHeight = std::round(rect.height - inset);
+            const float thumbWidth = std::round(thumbHeight * static_cast<float>(gameplay::kThumbnailWidth) /
+                                                static_cast<float>(gameplay::kThumbnailHeight));
+            const RectF thumb{rect.x + inset, std::round(rect.y + inset / 2.0f), thumbWidth, thumbHeight};
+            drawThumbnail(painter, screen, slot, header ? &*header : nullptr, thumb);
+            const float left = thumb.x + thumb.width + inset;
             const float line = std::round((rect.height - inset) / 2.0f);
-            const RectF top{rect.x + inset, rect.y + inset / 2.0f, rect.width - inset * 2.0f, line};
+            const RectF top{left, rect.y + inset / 2.0f, rect.x + rect.width - inset - left, line};
             const RectF bottom{top.x, top.y + line, top.width, line};
             const std::string name = slot == gameplay::SaveStore::kAutosave
                                          ? screen.term("save.auto", "Автосохранение")
                                          : screen.term("save.slot", "Слот") + " " + std::to_string(slot);
-            const float nameWidth = std::round(rect.width * 0.28f);
+            const float nameWidth = std::round(top.width * 0.3f);
             painter.textIn(name, {top.x, top.y, nameWidth, top.height}, kFont, enabled ? accent : colors::kDisabled);
-            const std::optional<gameplay::SaveHeader>& header = m_headers[static_cast<std::size_t>(slot)];
             if (!header) {
                 painter.textIn(screen.term("save.empty", "— пусто —"),
                                {top.x + nameWidth, top.y, top.width, top.height}, kSmallFont, colors::kDisabled);
@@ -178,6 +185,29 @@ public:
     }
 
 private:
+    // Миниатюра слота в рамке; старое сохранение без миниатюры — рамка и тире, пустой слот — ничего.
+    static void drawThumbnail(const UiPainter& painter, ScreenScene& screen, int slot,
+                              const gameplay::SaveHeader* header, const RectF& rect) {
+        if (header == nullptr) {
+            return;
+        }
+        painter.fill(rect, {0.0f, 0.0f, 0.0f, 0.35f});
+        const render::Texture* texture = screen.snapshots() != nullptr
+                                             ? screen.snapshots()->slotTexture(painter.renderer(), slot, *header)
+                                             : nullptr;
+        if (texture != nullptr) {
+            painter.image(*texture, rect);
+        } else {
+            painter.textIn("—", rect, kSmallFont, colors::kDisabled, render::TextAlign::Center);
+        }
+        const float line = std::max(1.0f, std::round(painter.px(1.5f)));
+        const Color border = screen.ui().color("muted", colors::kMuted);
+        painter.fill({rect.x, rect.y, rect.width, line}, border);
+        painter.fill({rect.x, rect.y + rect.height - line, rect.width, line}, border);
+        painter.fill({rect.x, rect.y, line, rect.height}, border);
+        painter.fill({rect.x + rect.width - line, rect.y, line, rect.height}, border);
+    }
+
     void refresh(ScreenScene& screen) {
         if (m_loaded || screen.env().flow == nullptr) {
             return;

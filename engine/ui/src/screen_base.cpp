@@ -102,6 +102,7 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
 // --- ScreenScene ---
 
 void ScreenScene::update() {
+    checkBackdrop();
     ++m_ticks;
     if (m_closing) {
         if (m_openness > 0) {
@@ -139,9 +140,31 @@ void ScreenScene::update() {
     }
 }
 
+ScreenScene::~ScreenScene() {
+    if (m_backdrop && m_env.snapshots != nullptr) {
+        m_env.snapshots->release();
+    }
+}
+
+void ScreenScene::checkBackdrop() {
+    if (m_backdropChecked) {
+        return;
+    }
+    m_backdropChecked = true;
+    if (!m_opaque && m_env.snapshots != nullptr) {
+        m_env.snapshots->acquire();
+        m_backdrop = true;
+    }
+}
+
+bool ScreenScene::backdropShown() const noexcept {
+    return m_backdrop && m_env.snapshots->ready();
+}
+
 void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
-    if (m_opaque) {
-        // Под непрозрачным экраном (титул) нет карты, которая начала бы проход интерфейса.
+    checkBackdrop();
+    if (isOpaque()) {
+        // Под непрозрачным экраном (титул, фон-снимок) нет карты, которая начала бы проход интерфейса.
         renderer.beginUi();
     }
     m_area = ui().area(renderer.viewport());
@@ -170,11 +193,28 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
 }
 
 void ScreenScene::drawBackground(render::Renderer& renderer, float opacity) {
-    // Карта под экраном темнеет.
     const render::Viewport& viewport = renderer.viewport();
-    renderer.drawRect(
-        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
-        {0.02f, 0.03f, 0.06f, 0.5f * opacity});
+    const RectF output{0.0f, 0.0f, static_cast<float>(viewport.output.width),
+                       static_cast<float>(viewport.output.height)};
+    if (backdropShown()) {
+        // Снимок карты, поверх — размытый с прозрачностью открытия: открытие и закрытие — плавная смена резкого
+        // и размытого, карта под экраном не рисуется.
+        const Snapshots& shots = *m_env.snapshots;
+        const auto whole = [](const render::Texture& texture) {
+            return RectF{0.0f, 0.0f, static_cast<float>(texture.width), static_cast<float>(texture.height)};
+        };
+        renderer.drawRect(output, {0.0f, 0.0f, 0.0f, 1.0f});
+        if (const render::Texture* sharp = shots.sharp()) {
+            renderer.drawSprite(*sharp, whole(*sharp), output);
+        }
+        if (const render::Texture* blurred = shots.blurred()) {
+            renderer.drawSprite(*blurred, whole(*blurred), output, {1.0f, 1.0f, 1.0f, opacity});
+        }
+        renderer.drawRect(output, {0.02f, 0.03f, 0.06f, 0.35f * opacity});
+        return;
+    }
+    // Карта под экраном темнеет.
+    renderer.drawRect(output, {0.02f, 0.03f, 0.06f, 0.5f * opacity});
 }
 
 void ScreenScene::pushPage(std::unique_ptr<Page> page) {

@@ -9,6 +9,7 @@
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
+#include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/viewport.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/script/script_engine.hpp>
@@ -16,6 +17,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -41,6 +43,9 @@ public:
         const gameplay::GameData& game;
         audio::AudioSystem* audio = nullptr;
         bool& running;
+        // Снимки мира (M13a): миниатюры сохранений; nullptr — сохранения без миниатюр. Шрифт подписи миниатюры.
+        ui::Snapshots* snapshots = nullptr;
+        render::Font* captionFont = nullptr;
     };
 
     // saveDirectory — папка сохранений и настроек (с '/' на конце или без).
@@ -108,7 +113,12 @@ private:
     // Громкость шин звука по настройкам (подписка на SettingsChanged).
     void applyVolume();
     // Вход на карту переходом (MapEntered с transfer) — автосохранение: снимок здесь, кодирование и запись — в фоне.
+    // Миниатюра (M13a) снимается за пару кадров: снимок ждёт её (m_thumbnailWait) и уходит на кодирование с ней.
     void autosaveAfterTransfer(const gameplay::MapEntered& entered);
+    // Миниатюра с подписью названия карты — PNG для заголовка; пусто — нет картинки.
+    [[nodiscard]] std::vector<std::uint8_t> thumbnailPng(const render::Image& image, const std::string& mapName) const;
+    // Отдать на кодирование снимок, ждущий миниатюры (уход в фон, выход): без неё.
+    void flushThumbnailWait();
 
     Deps m_deps;
     std::string m_directory;
@@ -146,6 +156,11 @@ private:
     std::uint64_t m_generation = 0; // растёт, когда снимок сброшен (титул): закодированный раньше не вернётся
     std::condition_variable m_encoderIdle; // снимок закодирован
     core::TaskHandle m_encoderTask; // задача кодирования; выполнена — новый снимок ставит новую
+    std::optional<SnapshotJob> m_thumbnailWait; // автосохранение перехода ждёт миниатюры
+    std::uint64_t m_thumbnailRequest = 0; // номер последнего запроса миниатюры
+
+    // Ответ снимков миниатюр приходит в начале следующих кадров: объект ещё жив?
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 
 } // namespace rccfrg::player

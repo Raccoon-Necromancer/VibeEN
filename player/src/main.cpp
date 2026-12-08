@@ -452,6 +452,15 @@ std::string resourceLine(const core::ResourceStats& stats) {
     return text;
 }
 
+// Строка «Рендер» панели отладки (F3, шаг M13a): цели рисования и их память, проходы фильтров, живые частицы.
+std::string renderLine(const render::FrameStats& stats, int particles) {
+    char line[256];
+    std::snprintf(line, sizeof(line), "Рендер: целей %u (%s) · проходов %u · фильтров %u · частиц %d",
+                  static_cast<unsigned>(stats.renderTargets), megabytes(stats.renderTargetBytes).c_str(),
+                  static_cast<unsigned>(stats.renderPasses), static_cast<unsigned>(stats.filterPasses), particles);
+    return line;
+}
+
 const char* deviceName(input::Device device) {
     switch (device) {
     case input::Device::Keyboard:
@@ -907,6 +916,8 @@ int main(int argc, char** argv) {
     }
     // Курсор мыши над окном прячется, пока играют клавиатурой или геймпадом (решение 2 M8).
     bool cursorShown = true;
+    // Снимки мира (M13a): размытый фон меню и миниатюры сохранений; живут дольше сцен (экраны их отпускают).
+    ui::Snapshots snapshots;
     // Ход игры: титул, сохранения, настройки — в user:// (папка — mountUserData).
     scene::SceneManager scenes;
     bool running = true;
@@ -916,7 +927,9 @@ int main(int argc, char** argv) {
                              .scripts = scripts,
                              .game = gameData,
                              .audio = audio.get(),
-                             .running = running},
+                             .running = running,
+                             .snapshots = &snapshots,
+                             .captionFont = text ? &text->font() : nullptr},
                             saveDir.empty() ? std::string() : std::string("user://"));
     if (options.showDebug) {
         mapContext.showDebug = true;
@@ -944,7 +957,8 @@ int main(int argc, char** argv) {
                                   .flow = &flow,
                                   .formulas = &formulas,
                                   .messages = messageWindow.get(),
-                                  .plugins = &scripts};
+                                  .plugins = &scripts,
+                                  .snapshots = &snapshots};
     std::unique_ptr<ui::Screens> screens;
     if (text) {
         screens = std::make_unique<ui::Screens>(screenEnv);
@@ -1316,6 +1330,9 @@ int main(int argc, char** argv) {
         if (frameBegun) {
             {
                 RCCFRG_PROFILE_ZONE(core::ProfilePhase::Draw, "Кадр");
+                // Качество эффектов — из настроек (меняются в меню); снимки — до сцен: фон меню берёт мир кадра.
+                snapshots.setQuality(mapContext.effectsQuality);
+                snapshots.prepare(*renderer);
                 scenes.draw(*renderer, tick.alpha);
                 if (text && scenes.loadingSteps() > 0) {
                     drawLoading(*renderer, *text, uiMetrics, loadingLabel, scenes.loadingSteps());
@@ -1446,6 +1463,7 @@ int main(int argc, char** argv) {
                 profileText += (profileText.empty() ? "" : "\n") + memory;
             }
             profileText += (profileText.empty() ? "" : "\n") + resourceLine(resourceStats);
+            profileText += "\n" + renderLine(renderer->frameStats(), currentMap->particleCount());
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
             }
@@ -1467,6 +1485,8 @@ int main(int argc, char** argv) {
     }
 
     SDL_RemoveEventWatch(onAppLifecycle, &lifecycle);
+    // Цели снимков — до рендера; ждущая миниатюры автозапись уходит без неё (до остановки фоновых задач).
+    snapshots.shutdown(*renderer);
     // Фоновое чтение и разбор (шаг M12b) останавливаются до удаления сцен и данных игры: работа на фоновых потоках
     // читает их (база данных при разборе карты).
     core::stopAsync();
