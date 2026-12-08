@@ -259,6 +259,65 @@ TEST_CASE("Снимок версии 2 без «routeDone», «routeStep», «ro
     }
 }
 
+TEST_CASE("Снимок версии 4: тон и эффекты экрана, миниатюра; версия 3 без них — тон нейтральный (M13a)") {
+    using Json = nlohmann::json;
+    GameSnapshot snapshot = sampleSnapshot();
+    snapshot.screen.tone = {-68.0f, -68.0f, 0.0f, 68.0f};
+    snapshot.screen.blur = 2.5f;
+    snapshot.screen.wave = 4.0f;
+    SaveHeader header = makeSaveHeader(snapshot, "Дом", 1);
+    header.thumbnail = {0x89, 'P', 'N', 'G', 0, 1, 2, 255};
+    const auto file = encodeSave(header, snapshot);
+    const auto loaded = decodeSave(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.screen == snapshot.screen);
+    CHECK(loaded.value->header.thumbnail == header.thumbnail);
+    const auto onlyHeader = decodeSaveHeader(file, "slot01.rccsave");
+    REQUIRE(onlyHeader.ok());
+    CHECK(onlyHeader.value->thumbnail == header.thumbnail);
+
+    const auto container = data::decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(container.ok(), container.error);
+    Json headerJson = Json::parse(container.value->header);
+    Json body = Json::parse(container.value->body);
+    CHECK(body["screen"]["tone"] == Json::array({-68.0, -68.0, 0.0, 68.0}));
+
+    // Версия 3 (до M13a): ни «screen», ни миниатюры — тон нейтральный, слот без картинки.
+    Json oldHeader = headerJson;
+    Json oldBody = body;
+    oldHeader["version"] = 3;
+    oldBody["version"] = 3;
+    oldHeader.erase("thumbnail");
+    oldBody.erase("screen");
+    const auto old = decodeSave(data::encodeSaveFile(oldHeader.dump(), oldBody.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(old.ok(), old.error);
+    CHECK(old.value->snapshot.screen.neutral());
+    CHECK(old.value->header.thumbnail.empty());
+    CHECK(old.value->snapshot.mapId == snapshot.mapId);
+
+    // Испорченная миниатюра (не base64) не мешает загрузке — слот без картинки.
+    Json badThumbnail = headerJson;
+    badThumbnail["thumbnail"] = "не base64!";
+    const auto withBad = decodeSave(data::encodeSaveFile(badThumbnail.dump(), body.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(withBad.ok(), withBad.error);
+    CHECK(withBad.value->header.thumbnail.empty());
+
+    // Тон за пределами −255…255 (серость 0…255) прижимается; не массив из четырёх чисел — снимок повреждён.
+    Json loud = body;
+    loud["screen"]["tone"] = Json::array({-999, 300, 0, -5});
+    const auto clamped = decodeSave(data::encodeSaveFile(headerJson.dump(), loud.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(clamped.ok(), clamped.error);
+    CHECK(clamped.value->snapshot.screen.tone == render::Tone{-255.0f, 255.0f, 0.0f, 0.0f});
+    for (const Json& tone : {Json::array({1, 2, 3}), Json("ночь"), Json::array({1, 2, 3, "4"})}) {
+        CAPTURE(tone.dump());
+        Json wrong = body;
+        wrong["screen"]["tone"] = tone;
+        const auto broken = decodeSave(data::encodeSaveFile(headerJson.dump(), wrong.dump()), "slot01.rccsave");
+        CHECK_FALSE(broken.ok());
+        CHECK(broken.error.find("screen.tone") != std::string::npos);
+    }
+}
+
 TEST_CASE("Отпечаток маршрута — одно и то же число везде, у другого маршрута — другое (M7a)") {
     using data::RouteDirection;
     using data::RouteStepKind;
