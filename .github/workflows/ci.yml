@@ -327,11 +327,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Демо в формате до M11a: тайлсеты в data/database/tilesets.json, карты версии 2 (копия — в данных
-          # тестов редактора). --migrate переводит их в тайлмапы и карты версии 3; переведённый проект — без ошибок,
-          # второй --migrate ничего не меняет, плеер запускает переведённое демо.
+          # Демо в формате до M11a: тайлсеты в data/database/tilesets.json, папка карт версии 2 целиком (копия — в
+          # данных тестов редактора; карт, добавленных в демо позже, в ней нет). --migrate переводит их в тайлмапы и
+          # карты версии 3; переведённый проект — без ошибок, второй --migrate ничего не меняет, плеер запускает
+          # переведённое демо.
           rm -rf demo-legacy saves-legacy && cp -r samples/demo demo-legacy
-          rm -rf demo-legacy/data/tilemaps demo-legacy/data/maps/house.json demo-legacy/data/maps/meadow.json
+          rm -rf demo-legacy/data/tilemaps demo-legacy/data/maps
           cp -r editor/tests/data/legacy-tilesets/. demo-legacy/data/
           mv demo-legacy/data/tilesets.json demo-legacy/data/database/tilesets.json
           build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-legacy --check 2>&1 | tee legacy.log || true

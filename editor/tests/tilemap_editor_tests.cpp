@@ -156,8 +156,8 @@ TEST_CASE("тайлмап: новый, переименование и удал�
         const data::LoadResult<data::MapDef> map = project->parseMap(mapId);
         REQUIRE_MESSAGE(map.ok(), map.error);
         CHECK(std::find(map.value->tilemaps.begin(), map.value->tilemaps.end(), "meadow") == map.value->tilemaps.end());
-        // У дома остаётся тайлмап «house» и нарисованное от него; луг был только на «field».
-        const bool onlyField = mapId == "meadow";
+        // У дома остаётся тайлмап «house» и нарисованное от него; луг и «Бескрайнее поле» были только на «field».
+        const bool onlyField = mapId == "meadow" || mapId == "endless";
         CHECK(map.value->tilemaps.empty() == onlyField);
         for (const data::TileLayerDef& layer : map.value->layers) {
             for (const auto* slots : {&layer.tilesets, &layer.autotiles, &layer.anitiles}) {
@@ -184,7 +184,7 @@ TEST_CASE("правка тайлмапа отнимает у карт: пали�
     // Без потерь: свойства тайла.
     after.tileset(1)->at(0, 0)->props.terrainTag = 9;
     CHECK(tilemapLosses(*project, "field", &after).empty());
-    // Палитра тайлсета 1 — две строки: тайлы строк 2–6 пропадают.
+    // Палитра тайлсета 1 — две строки: тайлы строк 2–7 пропадают.
     after.tileset(1)->resize(after.tileset(1)->columns, 2);
     const std::vector<TileLoss> losses = tilemapLosses(*project, "field", &after);
     REQUIRE_FALSE(losses.empty());
@@ -214,7 +214,7 @@ TEST_CASE("правка тайлмапа отнимает у карт: пали�
     }
     history.undo(*project);
     CHECK(data::writeJson(*project->document(meadowPath), data::JsonStyle::Map) == meadowBefore);
-    CHECK(field(*project).tileset(1)->rows == 7);
+    CHECK(field(*project).tileset(1)->rows == 8);
 }
 
 TEST_CASE("тайлмапы карты и назначения слоя: добавить, снять — коды клеток сдвигаются") {
@@ -417,17 +417,20 @@ void checkSameTile(const JsonDocument& tileset, int legacyCode, const data::MapT
 } // namespace
 
 TEST_CASE("перевод старого демо (M11a): проходимость и пиксели каждой клетки и тайла события — как до перевода") {
-    // Демо до M11 — data/database/tilesets.json и карты версии 2 (копия в данных тестов).
+    // Демо до M11 — data/database/tilesets.json и папка карт версии 2 целиком (копия в данных тестов): карт,
+    // добавленных в демо позже, в старом проекте нет.
     const std::filesystem::path legacy = std::filesystem::path(RCCFRG_EDITOR_TEST_DATA) / "legacy-tilesets";
     test::TempFolder dir("rccfrg-tilemap-migrate-demo");
     std::filesystem::copy(RCCFRG_DEMO_DIR, dir, std::filesystem::copy_options::recursive);
     std::filesystem::remove_all(dir / "data/tilemaps");
+    std::filesystem::remove_all(dir / "data/maps");
+    std::filesystem::copy(legacy / "maps", dir / "data/maps", std::filesystem::copy_options::recursive);
     std::filesystem::copy_file(legacy / "tilesets.json", dir / "data/database/tilesets.json");
     std::vector<std::string> mapIds;
     for (const auto& entry : std::filesystem::directory_iterator(legacy / "maps")) {
-        std::filesystem::copy_file(entry.path(), dir / "data/maps" / entry.path().filename(),
-                                   std::filesystem::copy_options::overwrite_existing);
-        mapIds.push_back(entry.path().stem().string());
+        if (entry.path().filename() != "index.json") {
+            mapIds.push_back(entry.path().stem().string());
+        }
     }
     std::sort(mapIds.begin(), mapIds.end());
     REQUIRE(mapIds == std::vector<std::string>{"house", "meadow"});
