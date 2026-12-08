@@ -17,7 +17,7 @@ constexpr double kStep = 1.0 / 60.0;
 constexpr int kPrewarmSteps = 30;
 constexpr double kPrewarmStep = 0.1;
 // Капля дождя: ширина к длине (штрих текстуры занимает её середину).
-constexpr float kRainAspect = 0.16f;
+constexpr float kRainAspect = 0.2f;
 constexpr std::uint64_t kDefaultSeed = 0x5EED2026u;
 
 // "#rrggbbaa" (строка короче буфера малых строк — без выделения памяти).
@@ -31,6 +31,11 @@ std::string hexColor(int r, int g, int b, double alpha) {
 // Затемнение грозы силы power при полной грозе.
 float stormDarkness(int power) noexcept {
     return 0.18f + 0.03f * static_cast<float>(data::clampWeatherPower(power));
+}
+
+// Затемнение дождя: пасмурно, но не сумрак (сила 5 — 0,1).
+float rainDarkness(int power) noexcept {
+    return 0.05f + 0.01f * static_cast<float>(data::clampWeatherPower(power));
 }
 
 // Яркость вспышки молнии на шаге age (0 — удар): вспышка, провал, вторая вспышка, затухание.
@@ -91,8 +96,8 @@ data::ParticleEmitter Weather::rainEmitter(int power, bool storm, float width, f
     e.spread = 1.5;
     e.speed = {700.0 + 25.0 * p, 860.0 + 30.0 * p};
     e.rotation = {slant, slant};
-    const double alpha = 0.30 + 0.045 * p;
-    const double length = 22.0 + 2.0 * p;
+    const double alpha = 0.38 + 0.05 * p;
+    const double length = 24.0 + 2.0 * p;
     e.start = {length, hexColor(200, 216, 255, 0.0)};
     e.key1 = {true, 0.12, length, hexColor(200, 216, 255, alpha)};
     e.end = {length * 0.9, hexColor(200, 216, 255, alpha * 0.5)};
@@ -290,6 +295,8 @@ float Weather::darkness() const noexcept {
     for (const Layer* layer : {&m_current, &m_previous}) {
         if (layer->setting.kind == data::WeatherKind::Storm) {
             total += layer->scale * stormDarkness(layer->setting.power);
+        } else if (layer->setting.kind == data::WeatherKind::Rain) {
+            total += layer->scale * rainDarkness(layer->setting.power);
         }
     }
     return std::min(total, 0.6f);
@@ -370,7 +377,7 @@ void Weather::draw(render::Renderer& renderer, const render::RectF& view) {
 render::ColorMatrix Weather::colorMatrix() const noexcept {
     render::ColorMatrix matrix;
     if (const float dark = darkness(); dark > 0.0f) {
-        // Гроза темнит и чуть синит мир.
+        // Дождь чуть, а гроза заметно темнит и синит мир.
         matrix.m[0] = 1.0f - dark;
         matrix.m[6] = 1.0f - dark * 0.92f;
         matrix.m[12] = 1.0f - dark * 0.75f;

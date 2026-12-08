@@ -381,9 +381,15 @@ void MapScene::updateParticles() {
     Weather& weather = m_context.weather;
     weather.setDensity(data::particleDensity(m_context.effectsQuality));
     weather.update();
-    if (weather.takeThunder() && m_context.audio != nullptr) {
+    if (weather.struck()) {
+        RCCFRG_LOG_DEBUG("weather", "Молния: шаг игры %llu",
+                         static_cast<unsigned long long>(m_context.state.playFrames()));
+    }
+    if (weather.takeThunder()) {
         const std::string& thunder = m_context.game.database.system.sounds.thunder;
-        if (!thunder.empty()) {
+        RCCFRG_LOG_DEBUG("weather", "Гром: шаг игры %llu",
+                         static_cast<unsigned long long>(m_context.state.playFrames()));
+        if (!thunder.empty() && m_context.audio != nullptr) {
             m_context.audio->playSound(m_context.game.paths.resolve(thunder));
         }
     }
