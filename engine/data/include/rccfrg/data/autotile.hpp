@@ -55,9 +55,11 @@ struct AutotileQuarter {
 [[nodiscard]] std::array<AutotileQuarter, 4> autotileQuarters(std::uint8_t neighbors) noexcept;
 
 // Маска соседей клетки (x, y) сетки width × height (значения построчно): свои — клетки с тем же
-// значением, что в (x, y), и клетки за краем.
-[[nodiscard]] std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height, int x, int y) noexcept;
-// То же для слоя layer карты.
+// значением, что в (x, y), и клетки за краем. По зацикленной оси (wrapX, wrapY; M13c) края нет: сосед за краем —
+// клетка с другой стороны.
+[[nodiscard]] std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height, int x, int y,
+                                             bool wrapX = false, bool wrapY = false) noexcept;
+// То же для слоя layer карты (с её зацикливанием).
 [[nodiscard]] std::uint8_t autotileNeighbors(const MapDef& map, std::size_t layer, int x, int y) noexcept;
 
 // Имя раскладки в файле ("quarters").

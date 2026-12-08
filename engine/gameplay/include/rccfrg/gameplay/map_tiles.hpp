@@ -23,7 +23,7 @@ public:
     void build(render::Renderer& renderer, const TileAtlas& atlas, const data::MapDef& map,
                const data::MapTileTable& table, float tileSize);
     // Перестроить клетки cells после правки карты (размер, слои и таблица — те же, что при build) — вместе с
-    // соседями: у них может поменяться форма автотайла.
+    // соседями: у них может поменяться форма автотайла (на зацикленной карте — и у соседей за краем).
     void rebuild(const data::MapDef& map, const render::CellRange& cells);
     void clear();
 
@@ -51,6 +51,8 @@ private:
     };
 
     [[nodiscard]] render::TileSource source(const data::MapDef& map, std::size_t layer, int pass, int page);
+    // Перестроить чанки, задетые клетками cells (в пределах карты).
+    void rebuildChunks(const data::MapDef& map, const render::CellRange& cells);
     // Части клетки тайла tile (кадр frame; neighbors — форма автотайла); page < 0 — со всех страниц.
     [[nodiscard]] render::TileCell pieces(const data::TableTile& tile, int frame, std::uint8_t neighbors,
                                           int page) const;

@@ -51,7 +51,8 @@ std::array<AutotileQuarter, 4> autotileQuarters(std::uint8_t n) noexcept {
             quarter(true, true, down, right, has(n, kNeighborDownRight))};
 }
 
-std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height, int x, int y) noexcept {
+std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height, int x, int y, bool wrapX,
+                               bool wrapY) noexcept {
     if (x < 0 || y < 0 || x >= width || y >= height ||
         cells.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
         return 0;
@@ -61,8 +62,14 @@ std::uint8_t autotileNeighbors(std::span<const int> cells, int width, int height
     };
     const int value = at(x, y);
     const auto same = [&](int dx, int dy) {
-        const int cx = x + dx;
-        const int cy = y + dy;
+        int cx = x + dx;
+        int cy = y + dy;
+        if (wrapX) {
+            cx = (cx + width) % width;
+        }
+        if (wrapY) {
+            cy = (cy + height) % height;
+        }
         if (cx < 0 || cy < 0 || cx >= width || cy >= height) {
             return true; // за краем карты — «свой»
         }
@@ -88,7 +95,7 @@ std::uint8_t autotileNeighbors(const MapDef& map, std::size_t layer, int x, int 
     if (layer >= map.layers.size()) {
         return 0;
     }
-    return autotileNeighbors(map.layers[layer].tiles, map.width, map.height, x, y);
+    return autotileNeighbors(map.layers[layer].tiles, map.width, map.height, x, y, map.loopsX(), map.loopsY());
 }
 
 const char* autotileLayoutName(AutotileLayout layout) noexcept {

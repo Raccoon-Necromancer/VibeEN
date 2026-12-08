@@ -144,6 +144,27 @@ TEST_CASE("Автотайлы: соседи клетки, за краем — с
     CHECK(autotileNeighbors(cells, 3, 2, 5, 5) == 0); // клетка за краем
 }
 
+TEST_CASE("Автотайлы: на зацикленной оси сосед за краем — с другой стороны (M13c)") {
+    // . W W
+    // W W .
+    const std::vector<int> cells{0, -2, -2, -2, -2, 0};
+    // (2, 0) по X без края: справа — (0, 0) чужой, вниз-вправо — (0, 1) свой; сверху — край (по Y не зациклено).
+    CHECK(autotileNeighbors(cells, 3, 2, 2, 0, true, false) ==
+          (kNeighborUp | kNeighborUpLeft | kNeighborUpRight | kNeighborLeft | kNeighborDownLeft | kNeighborDownRight));
+    // По обеим осям: сверху — (2, 1) чужой, вверх-влево — (1, 1) свой, вверх-вправо — (0, 1) свой.
+    CHECK(autotileNeighbors(cells, 3, 2, 2, 0, true, true) ==
+          (kNeighborUpLeft | kNeighborUpRight | kNeighborLeft | kNeighborDownLeft | kNeighborDownRight));
+    // Карта: зацикливание берётся из неё.
+    MapDef map;
+    map.width = 3;
+    map.height = 2;
+    map.layers.push_back({});
+    map.layers[0].tiles = cells;
+    CHECK(autotileNeighbors(map, 0, 2, 0) == autotileNeighbors(cells, 3, 2, 2, 0));
+    map.loop = MapLoop::Both;
+    CHECK(autotileNeighbors(map, 0, 2, 0) == autotileNeighbors(cells, 3, 2, 2, 0, true, true));
+}
+
 TEST_CASE("Автотайлы: форма по всем 256 сочетаниям соседей — 47 форм из четвертинок") {
     std::set<std::array<std::tuple<int, int>, 4>> shapes;
     for (int mask = 0; mask < 256; ++mask) {

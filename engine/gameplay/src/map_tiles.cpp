@@ -94,15 +94,34 @@ void MapTileGraphics::rebuild(const data::MapDef& map, const render::CellRange& 
     if (map.width != m_width || map.height != m_height || map.layers.size() != m_layers.size() || cells.isEmpty()) {
         return;
     }
-    // Чанки перестраиваются целиком: клетки анимированных тайлов — во всех задетых чанках. Соседи правки
-    // тоже: форма автотайла зависит от восьми соседей.
+    // Соседи правки тоже: форма автотайла зависит от восьми соседей. На зацикленной оси сосед у края — на той
+    // стороне карты (M13c): полоса соседей, вышедшая за край, перестраивается и со сдвигом на ширину или высоту.
+    const int firstX = cells.firstX - 1;
+    const int firstY = cells.firstY - 1;
+    const int lastX = cells.lastX + 1;
+    const int lastY = cells.lastY + 1;
+    for (const int shiftX : {0, -m_width, m_width}) {
+        if (shiftX != 0 && !map.loopsX()) {
+            continue;
+        }
+        for (const int shiftY : {0, -m_height, m_height}) {
+            if (shiftY != 0 && !map.loopsY()) {
+                continue;
+            }
+            const render::CellRange part{std::max(0, firstX + shiftX), std::max(0, firstY + shiftY),
+                                         std::min(m_width - 1, lastX + shiftX), std::min(m_height - 1, lastY + shiftY)};
+            if (!part.isEmpty()) {
+                rebuildChunks(map, part);
+            }
+        }
+    }
+}
+
+void MapTileGraphics::rebuildChunks(const data::MapDef& map, const render::CellRange& cells) {
+    // Чанки перестраиваются целиком: клетки анимированных тайлов — во всех задетых чанках.
     constexpr int chunk = render::ChunkedTileLayer::kDefaultChunkSize;
-    const int firstX = std::max(0, cells.firstX - 1);
-    const int firstY = std::max(0, cells.firstY - 1);
-    const int lastX = std::min(m_width - 1, cells.lastX + 1);
-    const int lastY = std::min(m_height - 1, cells.lastY + 1);
-    const render::CellRange chunkCells{firstX / chunk * chunk, firstY / chunk * chunk, (lastX / chunk + 1) * chunk - 1,
-                                       (lastY / chunk + 1) * chunk - 1};
+    const render::CellRange chunkCells{cells.firstX / chunk * chunk, cells.firstY / chunk * chunk,
+                                       (cells.lastX / chunk + 1) * chunk - 1, (cells.lastY / chunk + 1) * chunk - 1};
     for (std::size_t layer = 0; layer < m_layers.size(); ++layer) {
         for (int pass = 0; pass < 2; ++pass) {
             std::vector<AnimatedCell>& animated = m_layers[layer].animated[pass];
