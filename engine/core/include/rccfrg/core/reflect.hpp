@@ -25,7 +25,7 @@
 // Атрибуты (поля, метода и всего типа — элементом списка RCCFRG_REFLECT): core::range, core::step, core::label,
 // core::hint, core::hidden, core::readOnly, core::asset, core::key, core::special, core::absent, core::keys,
 // core::omitDefault, core::translatable, core::name, core::permission, core::since, core::idArg, core::quiet,
-// core::unwrap — что каждый значит, написано у функции.
+// core::unwrap, core::color — что каждый значит, написано у функции.
 //
 // Реестр типов по имени (core::types()) заполняется явно: registerTypes() модуля при запуске. Статические объекты
 // регистрации не годятся: линкер выбрасывает их из статических библиотек.
@@ -74,11 +74,13 @@ struct Attributes {
     bool hasAbsent = false;
     bool hidden = false; // не показывать (инспектор, F3)
     bool readOnly = false; // только чтение (инспектор, JavaScript)
-    bool omitDefault = false; // в JSON не писать значение по умолчанию: пустую строку, элемент T{} массива с keys
+    bool omitDefault = false; // в JSON не писать значение по умолчанию: пустую строку, структуру T{}, элемент T{}
+                              // массива с keys
     bool translatable = false; // строка — текст игры: "str:ключ" или текст (редактор показывает перевод)
     bool idArg = false; // метод: первый аргумент — ID (в JavaScript — проверка, как у прежних функций API)
     bool quiet = false; // событие: не писать в лог и в список последних событий F3 (событие каждого кадра)
     bool unwrap = false; // событие с одним полем: плагин получает значение поля, а не объект (прежний хук mapEnter)
+    bool color = false; // строка — цвет "#rrggbb" или "#rrggbbaa" (инспектор — выбор цвета)
 };
 
 namespace attr {
@@ -202,6 +204,10 @@ constexpr attr::Flag<&Attributes::quiet> quiet() noexcept {
     return {};
 }
 constexpr attr::Flag<&Attributes::unwrap> unwrap() noexcept {
+    return {};
+}
+// Строка — цвет "#rrggbb" или "#rrggbbaa": инспектор рисует выбор цвета (M13a).
+constexpr attr::Flag<&Attributes::color> color() noexcept {
     return {};
 }
 

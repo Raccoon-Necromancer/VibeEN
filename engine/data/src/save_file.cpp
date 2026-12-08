@@ -4,6 +4,7 @@
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/core/pak.hpp>
 
+#include <rccfrg/data/particles.hpp>
 #include <rccfrg/data/reflect_json.hpp>
 
 #include "json_reader.hpp"
@@ -224,6 +225,7 @@ void registerTypes() {
     core::types().add<Settings>();
     core::types().add<VirtualGamepadSettings>();
     core::types().add<PadPlacement>();
+    registerParticleTypes();
 }
 
 } // namespace rccfrg::data

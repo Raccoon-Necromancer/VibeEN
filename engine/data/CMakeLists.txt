@@ -11,6 +11,7 @@ rccfrg_add_module(data
         src/json_reader.cpp
         src/json_writer.cpp
         src/map.cpp
+        src/particles.cpp
         src/plugin.cpp
         src/project.cpp
         src/reflect_json.cpp
@@ -30,6 +31,7 @@ rccfrg_add_module(data
         tests/database_tests.cpp
         tests/hostile_input_tests.cpp
         tests/json_writer_tests.cpp
+        tests/particles_tests.cpp
         tests/plugin_tests.cpp
         tests/save_file_tests.cpp)
 

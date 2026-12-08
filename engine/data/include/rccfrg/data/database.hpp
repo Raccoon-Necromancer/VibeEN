@@ -3,6 +3,7 @@
 #include <rccfrg/data/animation.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/particles.hpp>
 
 #include <array>
 #include <cstdint>
@@ -683,6 +684,7 @@ struct Database {
     std::vector<TroopDef> troops;
     std::vector<StateDef> states;
     std::vector<AnimationDef> animations;
+    std::vector<ParticleEffectDef> particles; // эффекты частиц (M13a)
     SystemDef system;
     NameTable names;
 
@@ -700,6 +702,7 @@ struct Database {
     [[nodiscard]] const TroopDef* troop(int id) const noexcept;
     [[nodiscard]] const StateDef* state(int id) const noexcept;
     [[nodiscard]] const AnimationDef* animation(int id) const noexcept;
+    [[nodiscard]] const ParticleEffectDef* particleEffect(int id) const noexcept;
 };
 
 [[nodiscard]] LoadResult<std::vector<ActorDef>> parseActors(std::span<const std::uint8_t> bytes,
@@ -747,6 +750,7 @@ struct DatabaseSources {
     std::string troops = "troops.json";
     std::string states = "states.json";
     std::string animations = "animations.json";
+    std::string particles = "particles.json";
 };
 
 // Проверить ссылки между разделами: класс персонажа, начальное снаряжение (есть, подходит к слоту

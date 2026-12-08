@@ -1309,6 +1309,10 @@ const AnimationDef* Database::animation(int id) const noexcept {
     return findRecord(animations, id);
 }
 
+const ParticleEffectDef* Database::particleEffect(int id) const noexcept {
+    return findRecord(particles, id);
+}
+
 const ElementDef* SystemDef::element(std::string_view id) const noexcept {
     for (const ElementDef& def : elements) {
         if (def.id == id) {
@@ -1654,6 +1658,7 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
     sources.troops = paths.database("troops.json");
     sources.states = paths.database("states.json");
     sources.animations = paths.database("animations.json");
+    sources.particles = paths.database("particles.json");
     if (core::fileExists(paths.database("equipment.json"))) {
         return Result::failure(fieldIssue(
             paths.database("equipment.json"), {},
@@ -1690,7 +1695,7 @@ LoadResult<Database> loadDatabase(const ProjectPaths& paths) {
         !section(sources.accessories, parseAccessories, db.accessories) || !section(sources.sets, parseSets, db.sets) ||
         !section(sources.skills, parseSkills, db.skills) || !section(sources.states, parseStates, db.states) ||
         !section(sources.animations, parseAnimations, db.animations) ||
-        !section(sources.system, parseSystem, db.system) ||
+        !section(sources.particles, parseParticles, db.particles) || !section(sources.system, parseSystem, db.system) ||
         !section(sources.enemies, withDatabase(parseEnemies), db.enemies) ||
         !section(sources.troops, withDatabase(parseTroops), db.troops)) {
         return Result::failure(std::move(error));

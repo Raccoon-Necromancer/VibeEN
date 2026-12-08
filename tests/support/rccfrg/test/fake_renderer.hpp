@@ -24,6 +24,13 @@ public:
         render::BlendMode blend = render::BlendMode::Normal;
         std::uint32_t texture = 0;
     };
+    // Вызов drawGeometry (частицы, M13a).
+    struct GeometryDraw {
+        std::uint32_t texture = 0;
+        std::uint32_t firstIndex = 0;
+        std::uint32_t indexCount = 0;
+        render::BlendMode blend = render::BlendMode::Normal;
+    };
 
     // Окно width × height физических пикселей (область вывода — computeViewport); recordSprites — запоминать
     // спрайты в sprites (тестам текста).
@@ -38,6 +45,8 @@ public:
     int filterDraws = 0; // drawFilter и blurTexture
     int snapshots = 0; // snapshotWorld, ответивших «будет в этом кадре»
     std::vector<render::ScreenFilter> worldFilters; // последние setWorldFilters
+    std::vector<render::Vertex2D> geometry; // вершины последнего uploadGeometry
+    std::vector<GeometryDraw> geometryDraws; // запоминаются, если recordSprites
     render::Viewport vp;
 
     render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
@@ -81,13 +90,19 @@ public:
     }
     using render::Renderer::drawSpriteMesh;
     void drawSpriteMesh(const render::SpriteMesh& /*mesh*/, const render::MeshDrawParams& /*params*/) override {}
-    render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> /*vertices*/,
-                                         std::span<const std::uint32_t> /*indices*/) override {
-        return {};
+    render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> vertices,
+                                         std::span<const std::uint32_t> indices) override {
+        if (m_recordSprites) {
+            geometry.assign(vertices.begin(), vertices.end());
+        }
+        return {1, 0, 0, static_cast<std::uint32_t>(indices.size())};
     }
-    void drawGeometry(const render::Texture& /*texture*/, const render::GeometryRange& /*geometry*/,
-                      std::uint32_t /*firstIndex*/, std::uint32_t /*indexCount*/,
-                      render::BlendMode /*blend*/) override {}
+    void drawGeometry(const render::Texture& texture, const render::GeometryRange& /*geometry*/,
+                      std::uint32_t firstIndex, std::uint32_t indexCount, render::BlendMode blend) override {
+        if (m_recordSprites) {
+            geometryDraws.push_back({texture.id, firstIndex, indexCount, blend});
+        }
+    }
     render::RenderTarget createRenderTarget(int width, int height, render::TargetFormat format) override {
         const std::uint32_t id = ++m_nextId;
         return {id, {id, width, height}, format};
