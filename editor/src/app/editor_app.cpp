@@ -354,6 +354,9 @@ void EditorApp::applyStartupOptions() {
     if (!m_options.weather.empty()) {
         setWeatherPreview(m_options.weather); // проверки CI: «Вид → Погода»
     }
+    if (m_options.parallax) {
+        m_showParallax = true; // проверки CI: «Вид → Параллакс»
+    }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
@@ -854,6 +857,8 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("menu.view.tone"), nullptr, &m_tonePreview.shown, m_project != nullptr);
         // Погода (M13b): погода движка поверх карты в окне карты.
         drawWeatherMenu();
+        // Параллакс (M13c): слои карты под тайлами и над ними в окне карты.
+        ImGui::MenuItem(tr("menu.view.parallax"), nullptr, &m_showParallax, m_project != nullptr);
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
             m_resetLayout = true;

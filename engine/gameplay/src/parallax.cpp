@@ -81,6 +81,11 @@ bool Parallax::empty() const noexcept {
                        [](const data::ParallaxLayer& layer) { return layer.image.empty(); });
 }
 
+bool Parallax::loading() const noexcept {
+    return std::any_of(m_textures.begin(), m_textures.end(),
+                       [](const core::Handle<render::Texture>& texture) { return texture.loading(); });
+}
+
 void Parallax::draw(render::Renderer& renderer, data::ParallaxPlace place, const ParallaxFrame& frame) {
     for (std::size_t i = 0; i < m_layers.size(); ++i) {
         const data::ParallaxLayer& layer = m_layers[i];

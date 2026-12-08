@@ -187,6 +187,35 @@ TEST_CASE("Погода карты (M13b): после музыки, версия
     CHECK(mapWeather(map).none()); // вид неизвестен — без погоды (ошибку покажет проверка проекта)
 }
 
+TEST_CASE("Зацикливание и параллакс карты (M13c): после погоды, версия 4, пусто — поля нет") {
+    JsonDocument map = JsonDocument::parse(
+        R"({"format": "rccfrg.map", "version": 3, "id": "m", "name": "М", "width": 2, "height": 2,
+            "tilemaps": ["field"], "music": "a.ogg", "weather": {"kind": "rain", "power": 5}, "layers": [],
+            "events": []})");
+    CHECK(mapLoop(map) == data::MapLoop::None);
+    CHECK_FALSE(setMapLoop(map, data::MapLoop::None));
+    CHECK_FALSE(setMapParallax(map, JsonDocument::array()));
+    CHECK(map["version"].get<int>() == 3); // ничего не менялось — версия та же
+    CHECK(setMapParallax(map, JsonDocument::parse(R"([{"image": "assets/parallax/sky.png"}])")));
+    CHECK(map["version"].get<int>() == data::kMapFormatVersion);
+    CHECK(setMapLoop(map, data::MapLoop::Horizontal));
+    CHECK(mapLoop(map) == data::MapLoop::Horizontal);
+    CHECK_FALSE(setMapLoop(map, data::MapLoop::Horizontal));
+    std::vector<std::string> keys;
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        keys.push_back(it.key());
+    }
+    // "loop" — между погодой и параллаксом, как поля окна «Свойства карты».
+    CHECK(keys == std::vector<std::string>{"format", "version", "id", "name", "width", "height", "tilemaps", "music",
+                                           "weather", "loop", "parallax", "layers", "events"});
+    CHECK(setMapLoop(map, data::MapLoop::None));
+    CHECK_FALSE(map.contains("loop"));
+    CHECK(setMapParallax(map, JsonDocument::array()));
+    CHECK_FALSE(map.contains("parallax"));
+    map["loop"] = "diagonal";
+    CHECK(mapLoop(map) == data::MapLoop::None); // значение неизвестно — без зацикливания (ошибку покажет проверка)
+}
+
 TEST_CASE("документ карты: размер, слои, клетки") {
     JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0);
     CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});
@@ -775,7 +804,8 @@ TEST_CASE("Окно карты (M7a): карта с ошибкой JSON разб
 
 TEST_CASE("Инспектор по описанию: значения полей карты из документа и запись с пределами (M12e)") {
     const core::TypeInfo& props = core::typeInfo<MapProperties>();
-    REQUIRE(props.fields.size() == 4);
+    REQUIRE(props.fields.size() == 5);
+    CHECK(props.field("loop")->kind == core::ValueKind::Enum); // зацикливание (M13c) — список значений
     const MapProperties defaults;
     JsonDocument map = JsonDocument::parse(R"({ "name": "Луг", "width": 5, "music": "assets/audio/music/a.ogg" })");
     const core::FieldInfo& music = *props.field("music");

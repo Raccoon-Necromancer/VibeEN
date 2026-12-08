@@ -40,6 +40,7 @@
 #include <rccfrg/editor/tilemap_documents.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
+#include <rccfrg/gameplay/parallax.hpp>
 #include <rccfrg/gameplay/tile_atlas.hpp>
 #include <rccfrg/gameplay/weather.hpp>
 #include <rccfrg/physics/collision.hpp>
@@ -84,6 +85,7 @@ struct EditorOptions {
     std::string plugins; // открыть окно «Плагины» ("*") и выбрать плагин (ID)
     std::string screenTone; // открыть окно «Тон экрана» с тоном "R,G,B,серость" (снимки проверок, M13a)
     std::string weather; // «Вид → Погода»: "map", "rain", "storm" или "snow", через ":" — сила (снимки проверок, M13b)
+    bool parallax = false; // «Вид → Параллакс»: слои параллакса карты в окне карты (снимки проверок, M13c)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool buildGameRun = false; // и начать сборку, как кнопкой «Собрать»; кадры до её конца не считаются (M12b)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -224,6 +226,9 @@ struct MapSession {
     std::vector<core::Handle<render::ImageData>> masters;
     gameplay::MapTileGraphics tiles;
     std::optional<physics::PassabilityGrid> passability; // строится по запросу
+    // «Вид → Параллакс» (M13c): слои карты и их текстуры; parallaxLayers — слои, по которым они собраны.
+    gameplay::Parallax parallax;
+    std::vector<data::ParallaxLayer> parallaxLayers;
 
     struct EventSprite {
         int id = 0;
@@ -745,6 +750,7 @@ private:
     // Окно «Свойства карты» открытой карты (решение 6 плана M10).
     void openMapProperties();
     void drawMapProperties();
+    void drawMapParallax(const JsonDocument& map);
     void drawTilePalette();
     void drawLayers();
     // «Тайлмапы» окна «Свойства карты» и назначения выбранного слоя в окне «Слои» (M11a).
@@ -1081,6 +1087,9 @@ private:
         std::string map; // карта, для которой идёт погода: другая — погода сразу, без перехода
         std::uint64_t lastTime = 0; // m_time прошлого шага
     } m_weatherPreview;
+    // «Вид → Параллакс» (M13c): слои параллакса карты под тайлами и над ними в окне карты (MapSession::parallax).
+    bool m_showParallax = false;
+    void drawParallaxPreview(render::Renderer& renderer, const render::RectF& visible, data::ParallaxPlace place);
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние

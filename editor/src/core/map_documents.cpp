@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 
 namespace rccfrg::editor {
 
@@ -97,14 +98,61 @@ data::WeatherSetting mapWeather(const JsonDocument& map) {
     return weather;
 }
 
-bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather) {
-    const bool had = map.contains("weather");
-    if (weather.none()) {
+namespace {
+
+// Поля вида карты в порядке окна «Свойства карты»: новый ключ встаёт после последнего из предшествующих ему, что есть
+// в файле (иначе — в конец).
+constexpr const char* kLookKeys[] = {"tilemaps", "music", "battleBackground", "weather", "loop", "parallax"};
+
+// Записать поле вида key (null — убрать поле); версия карты — не ниже 4. false — значение то же.
+bool setLookField(JsonDocument& map, const char* key, JsonDocument value) {
+    const bool had = map.contains(key);
+    if (value.is_null()) {
         if (!had) {
             return false;
         }
-        map.erase("weather");
+        map.erase(key);
         return true;
+    }
+    if (had && map[key] == value) {
+        return false;
+    }
+    if (intOr(map, "version", 0) < data::kMapFormatVersion) {
+        map["version"] = data::kMapFormatVersion;
+    }
+    if (had) {
+        map[key] = std::move(value);
+        return true;
+    }
+    std::string after;
+    for (const char* look : kLookKeys) {
+        if (std::string_view(look) == key) {
+            break;
+        }
+        if (map.contains(look)) {
+            after = look;
+        }
+    }
+    if (after.empty()) {
+        map[key] = std::move(value);
+        return true;
+    }
+    JsonDocument ordered = JsonDocument::object();
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        ordered[it.key()] = std::move(it.value());
+        if (it.key() == after) {
+            ordered[key] = value;
+        }
+    }
+    map = std::move(ordered);
+    return true;
+}
+
+} // namespace
+
+bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather) {
+    if (weather.none()) {
+        return setLookField(map, "weather", nullptr);
     }
     JsonDocument object = JsonDocument::object();
     object["kind"] = std::string(core::enumName(weather.kind));
@@ -112,36 +160,23 @@ bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather) {
     if (weather.kind == data::WeatherKind::Effect) {
         object["effect"] = weather.effect;
     }
-    if (had && map["weather"] == object) {
-        return false;
+    return setLookField(map, "weather", std::move(object));
+}
+
+data::MapLoop mapLoop(const JsonDocument& map) {
+    return core::enumFromName<data::MapLoop>(stringOr(map, "loop", "none")).value_or(data::MapLoop::None);
+}
+
+bool setMapLoop(JsonDocument& map, data::MapLoop loop) {
+    return setLookField(map, "loop",
+                        loop == data::MapLoop::None ? JsonDocument() : JsonDocument(std::string(core::enumName(loop))));
+}
+
+bool setMapParallax(JsonDocument& map, JsonDocument layers) {
+    if (!layers.is_array() || layers.empty()) {
+        return setLookField(map, "parallax", nullptr);
     }
-    if (intOr(map, "version", 0) < data::kMapFormatVersion) {
-        map["version"] = data::kMapFormatVersion;
-    }
-    if (had) {
-        map["weather"] = std::move(object);
-        return true;
-    }
-    // Новый ключ — после последнего из полей вида карты, что есть в файле (иначе — в конец).
-    std::string after;
-    for (const char* key : {"tilemaps", "music", "battleBackground"}) {
-        if (map.contains(key)) {
-            after = key;
-        }
-    }
-    if (after.empty()) {
-        map["weather"] = std::move(object);
-        return true;
-    }
-    JsonDocument ordered = JsonDocument::object();
-    for (auto it = map.begin(); it != map.end(); ++it) {
-        ordered[it.key()] = std::move(it.value());
-        if (it.key() == after) {
-            ordered["weather"] = object;
-        }
-    }
-    map = std::move(ordered);
-    return true;
+    return setLookField(map, "parallax", std::move(layers));
 }
 
 int resizeMapDocument(JsonDocument& map, int width, int height) {

@@ -6,6 +6,7 @@
 // EditorApp::drawInspector (editor/src/app/inspector.cpp).
 
 #include <rccfrg/core/reflect.hpp>
+#include <rccfrg/data/map.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
 #include <string>
@@ -13,12 +14,13 @@
 
 namespace rccfrg::editor {
 
-// Простые поля окна «Свойства карты» (пилот инспектора): имя, музыка, фон боя, шаги до встречи. Размер, группы встреч
-// и тайлмапы слоёв — прежние виджеты.
+// Простые поля окна «Свойства карты» (пилот инспектора): имя, музыка, фон боя, зацикливание, шаги до встречи. Размер,
+// группы встреч, тайлмапы слоёв, погода и слои параллакса — свои виджеты.
 struct MapProperties {
     std::string name;
     std::string music;
     std::string battleBackground;
+    data::MapLoop loop = data::MapLoop::None;
     int encounterSteps = 30;
 };
 RCCFRG_REFLECT(MapProperties,
@@ -28,6 +30,7 @@ RCCFRG_REFLECT(MapProperties,
                RCCFRG_FIELD(battleBackground, core::label("props.battleBackground"),
                             core::hint("props.battleBackgroundHint"), core::asset("assets/battlebacks"),
                             core::omitDefault()),
+               RCCFRG_FIELD(loop, core::label("props.loop"), core::hint("props.loopHint")),
                RCCFRG_FIELD(encounterSteps, core::key("encounters.steps"), core::label("props.encounterSteps"),
                             core::hint("props.encounterStepsHint"), core::range(1, 9999)))
 

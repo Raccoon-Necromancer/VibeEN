@@ -95,10 +95,20 @@ std::optional<core::Value> EditorApp::inspectorField(const core::FieldInfo& fiel
     case core::ValueKind::Enum: {
         const auto* text = std::get_if<std::string>(&current);
         const std::string value = text != nullptr ? *text : std::string();
-        if (ImGui::BeginCombo(label, value.c_str())) {
+        // Имя значения — термин "<надпись поля>.<значение>", если он есть в таблице языка (иначе — само значение).
+        const auto optionLabel = [&](const std::string& option) {
+            if (attributes.label.empty()) {
+                return option;
+            }
+            const std::string key = std::string(attributes.label) + "." + option;
+            const char* term = tr(key.c_str());
+            return key == term ? option : std::string(term);
+        };
+        if (ImGui::BeginCombo(label, optionLabel(value).c_str())) {
             for (const core::EnumInfo& option : field.enumValues) {
                 const std::string optionName(option.name);
-                if (ImGui::Selectable(optionName.c_str(), optionName == value) && optionName != value) {
+                const std::string shown = optionLabel(optionName);
+                if (ImGui::Selectable(shown.c_str(), optionName == value) && optionName != value) {
                     result = optionName;
                 }
             }

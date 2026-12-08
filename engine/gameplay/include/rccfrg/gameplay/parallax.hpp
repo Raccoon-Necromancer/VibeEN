@@ -61,6 +61,8 @@ public:
     void set(ResourceCache& resources, std::size_t index, const data::ParallaxLayer& layer);
     [[nodiscard]] const Layers& layers() const noexcept { return m_layers; }
     [[nodiscard]] bool empty() const noexcept;
+    // Картинка какого-то слоя ещё грузится (редактор не считает такие кадры для --frames).
+    [[nodiscard]] bool loading() const noexcept;
 
     // Нарисовать слои place по порядку (вид мира уже задан). Картинка не загрузилась — слой не рисуется (ошибка — в
     // журнал, один раз).

@@ -156,8 +156,8 @@ bool EditorApp::advanceMapLoad() {
 
 bool EditorApp::loadingInBackground() {
     const auto pending = [](const auto& future) { return future.valid() && !future.ready(); };
-    return m_opening || m_mapLoad || (m_resources && m_resources->loading()) || pending(m_assets.fontBytes) ||
-           pending(m_assets.textBytes) ||
+    return m_opening || m_mapLoad || (m_resources && m_resources->loading()) ||
+           (m_showParallax && m_map.parallax.loading()) || pending(m_assets.fontBytes) || pending(m_assets.textBytes) ||
            std::any_of(m_assets.durationReads.begin(), m_assets.durationReads.end(),
                        [&](const auto& read) { return pending(read.second); });
 }
@@ -679,6 +679,12 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
 void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& visible) {
     const data::MapDef& def = *m_map.def;
     const float tile = m_map.tileSize();
+    // «Вид → Параллакс» (M13c): нижние слои — под всем, вместо тёмного фона карты (видны сквозь прозрачные тайлы и
+    // за краем карты, как в игре).
+    const bool parallax = m_showParallax && !def.parallax.empty();
+    if (parallax) {
+        drawParallaxPreview(renderer, visible, data::ParallaxPlace::Below);
+    }
     // Зацикленная карта (M13c): за краем — полупрозрачные копии её тайлов, как продолжение карты в игре.
     if (def.loop != data::MapLoop::None) {
         const float width = static_cast<float>(def.width) * tile;
@@ -702,8 +708,10 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
             }
         }
     }
-    renderer.drawRect({0.0f, 0.0f, static_cast<float>(def.width) * tile, static_cast<float>(def.height) * tile},
-                      render::Color::rgba8(16, 16, 20));
+    if (!parallax) {
+        renderer.drawRect({0.0f, 0.0f, static_cast<float>(def.width) * tile, static_cast<float>(def.height) * tile},
+                          render::Color::rgba8(16, 16, 20));
+    }
     for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
         if (!m_layerHidden[layer]) {
             m_map.tiles.draw(renderer, visible, false, m_time, static_cast<int>(layer));
@@ -739,7 +747,24 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
             m_map.tiles.draw(renderer, visible, true, m_time, static_cast<int>(layer));
         }
     }
+    if (parallax) {
+        drawParallaxPreview(renderer, visible, data::ParallaxPlace::Above);
+    }
     drawWeatherPreview(renderer, visible); // «Вид → Погода» — поверх карты, как в игре
+}
+
+void EditorApp::drawParallaxPreview(render::Renderer& renderer, const render::RectF& visible,
+                                    data::ParallaxPlace place) {
+    // Слои изменились в «Свойствах карты» — текстуры по новым (кэш ресурсов отдаёт уже загруженные сразу).
+    const std::vector<data::ParallaxLayer>& layers = m_map.def->parallax;
+    if (layers != m_map.parallaxLayers) {
+        m_map.parallax.reset(*m_resources, layers);
+        m_map.parallaxLayers = layers;
+    }
+    // Вид окна — как камера в игре у этого места карты; время — шаги окна карты (автопрокрутка идёт).
+    const gameplay::ParallaxFrame frame{visible, static_cast<double>(visible.x), static_cast<double>(visible.y),
+                                        static_cast<double>(m_time), 0.0};
+    m_map.parallax.draw(renderer, place, frame);
 }
 
 void EditorApp::drawMapCanvas() {

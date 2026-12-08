@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
 #include <sstream>
 
 namespace rccfrg::editor {
@@ -405,6 +406,17 @@ void EditorApp::drawMapProperties() {
     if (data::WeatherSetting weather = mapWeather(*map); weatherFields(weather)) {
         editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapWeather(document, weather); });
     }
+    // Зацикливание (M13c): "none" — поля нет в файле.
+    const core::FieldInfo& loopField = *props.field("loop");
+    if (const std::optional<core::Value> edited =
+            inspectorField(loopField, core::Value{std::string(core::enumName(mapLoop(*map)))})) {
+        const data::MapLoop loop =
+            core::enumFromName<data::MapLoop>(std::get<std::string>(*edited)).value_or(data::MapLoop::None);
+        editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapLoop(document, loop); });
+    }
+
+    ImGui::SeparatorText(tr("props.parallax"));
+    drawMapParallax(*map);
 
     ImGui::SeparatorText(tr("props.encounters"));
     const JsonDocument* encounters = map->contains("encounters") ? &(*map)["encounters"] : nullptr;
@@ -476,6 +488,71 @@ void EditorApp::drawMapProperties() {
     ImGui::EndDisabled();
     ImGui::PopItemWidth();
     ImGui::End();
+}
+
+// Слои параллакса карты (M13c): у каждого — узел с полями по описанию data::ParallaxLayer (картинка — список
+// с миниатюрами из assets/parallax), «Убрать слой»; «Добавить слой» — до 4, с первой картинкой папки.
+void EditorApp::drawMapParallax(const JsonDocument& map) {
+    const JsonDocument* layers = map.contains("parallax") && map["parallax"].is_array() ? &map["parallax"] : nullptr;
+    const std::size_t count = layers != nullptr ? layers->size() : 0;
+    const core::TypeInfo& type = core::typeInfo<data::ParallaxLayer>();
+    static const data::ParallaxLayer kDefaults;
+    static const JsonDocument kEmpty = JsonDocument::object();
+    std::optional<std::size_t> remove;
+    for (std::size_t i = 0; i < count; ++i) {
+        const JsonDocument& layer = (*layers)[i].is_object() ? (*layers)[i] : kEmpty;
+        ImGui::PushID(static_cast<int>(i));
+        const std::string image = stringOr(layer, "image");
+        const std::string title = trf("props.parallaxLayer", static_cast<int>(i + 1)) + "  " +
+                                  (image.empty() ? std::string() : std::filesystem::path(image).filename().string());
+        if (ImGui::TreeNode("##layer", "%s", title.c_str())) {
+            if (const std::optional<InspectorEdit> edit = drawInspector(type, layer, &kDefaults)) {
+                JsonDocument changed = *layers;
+                if (!changed[i].is_object()) {
+                    changed[i] = JsonDocument::object();
+                }
+                if (setDocumentValue(changed[i], edit->path, *edit->field, edit->value)) {
+                    orderLike(changed[i], type);
+                    editMap(tr("history.mapProperty"),
+                            [&](JsonDocument& document) { setMapParallax(document, std::move(changed)); });
+                }
+            }
+            if (ImGui::SmallButton(tr("props.removeParallax"))) {
+                remove = i;
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (remove) {
+        JsonDocument changed = *layers;
+        changed.erase(*remove);
+        editMap(tr("history.mapProperty"),
+                [&](JsonDocument& document) { setMapParallax(document, std::move(changed)); });
+    }
+    ImGui::BeginDisabled(count >= data::kMaxParallaxLayers);
+    if (ImGui::Button(tr("props.addParallax"))) {
+        // Папка читается по нажатию, не каждый кадр; картинок нет — подсказка, как их добавить.
+        const std::vector<std::string> images = assetFiles("assets/parallax", false, true);
+        if (images.empty()) {
+            ImGui::OpenPopup("##noParallaxImages");
+        } else {
+            JsonDocument changed = layers != nullptr ? *layers : JsonDocument::array();
+            JsonDocument layer = JsonDocument::object();
+            layer["image"] = images.front();
+            changed.push_back(std::move(layer));
+            editMap(tr("history.mapProperty"),
+                    [&](JsonDocument& document) { setMapParallax(document, std::move(changed)); });
+        }
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", trf("props.addParallaxHint", static_cast<int>(data::kMaxParallaxLayers)).c_str());
+    }
+    if (ImGui::BeginPopup("##noParallaxImages")) {
+        ImGui::TextUnformatted(tr("props.parallaxNoImages"));
+        ImGui::EndPopup();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
