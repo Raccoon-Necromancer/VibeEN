@@ -37,7 +37,8 @@
     "buy": "assets/audio/sounds/buy.ogg",
     "use": "assets/audio/sounds/use.ogg",
     "equip": "assets/audio/sounds/equip.ogg",
-    "error": "assets/audio/sounds/error.ogg"
+    "error": "assets/audio/sounds/error.ogg",
+    "thunder": "assets/audio/sounds/thunder.ogg"
   },
   "icons": {
     "image": "assets/system/icons.png",

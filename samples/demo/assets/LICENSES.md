@@ -38,6 +38,7 @@
 | `audio/sounds/splash.ogg` | creature_slime_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Слизь») |
 | `audio/sounds/peck.ogg` | wood_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Клевок») |
 | `audio/sounds/caw.ogg` | creature_roar_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Карканье») |
+| `audio/sounds/thunder.ogg` | sfx100v2_thunder_01 (из «100 CC0 SFX #2») | rubberduck | https://opengameart.org/content/100-cc0-sfx-2 | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (гром грозы, «Система → Звуки»; лицензия проверена 08.12.2026) |
 | `audio/sounds/cheer.ogg` | item_gem_04 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Клич») |
 | `audio/sounds/bite.ogg` | creature_monster_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Укус») |
 | `audio/sounds/dew.ogg` | item_gem_03 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Роса») |

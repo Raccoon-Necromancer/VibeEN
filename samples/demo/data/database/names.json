@@ -8,7 +8,8 @@
     "4": "next_story",
     "5": "hero_steps",
     "6": "fisher_talks",
-    "7": "enemies_defeated"
+    "7": "enemies_defeated",
+    "8": "rain_stage"
   },
   "switches": {
     "1": "clock"

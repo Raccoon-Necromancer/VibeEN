@@ -489,6 +489,12 @@
               "id": 2
             },
             {
+              "cmd": "set-var",
+              "id": "rain_stage",
+              "op": "=",
+              "value": 0
+            },
+            {
               "cmd": "transfer",
               "map": "house",
               "x": 5,
@@ -578,6 +584,43 @@
               "cmd": "text",
               "speaker": "str:npc.fisher",
               "text": "str:fisher.count"
+            },
+            {
+              "cmd": "if",
+              "cond": {
+                "variable": {
+                  "id": "rain_stage",
+                  "op": "==",
+                  "value": 0
+                }
+              },
+              "then": [
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.fisher",
+                  "text": "str:fisher.rain"
+                },
+                {
+                  "cmd": "weather",
+                  "kind": "rain",
+                  "power": 5,
+                  "frames": 180,
+                  "wait": false
+                },
+                {
+                  "cmd": "set-var",
+                  "id": "rain_stage",
+                  "op": "=",
+                  "value": 1
+                }
+              ],
+              "else": [
+                {
+                  "cmd": "text",
+                  "speaker": "str:npc.fisher",
+                  "text": "str:fisher.wet"
+                }
+              ]
             }
           ]
         }
@@ -936,6 +979,58 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "Гроза",
+      "x": 0,
+      "y": 0,
+      "pages": [
+        {
+          "conditions": {
+            "variable": {
+              "id": "rain_stage",
+              "op": ">=",
+              "value": 1
+            }
+          },
+          "trigger": "parallel",
+          "priority": "below",
+          "commands": [
+            {
+              "cmd": "comment",
+              "text": "через минуту дождя у Рыбака — гроза"
+            },
+            {
+              "cmd": "wait",
+              "frames": 3600
+            },
+            {
+              "cmd": "weather",
+              "kind": "storm",
+              "power": 6,
+              "frames": 300,
+              "wait": false
+            },
+            {
+              "cmd": "set-var",
+              "id": "rain_stage",
+              "op": "=",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "variable": {
+              "id": "rain_stage",
+              "op": ">=",
+              "value": 2
+            }
+          },
+          "priority": "below"
         }
       ]
     }
