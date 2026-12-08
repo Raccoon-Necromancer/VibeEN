@@ -464,10 +464,10 @@ TEST_CASE("Карта: ошибки в командах с путём до по�
         const auto empty = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [] })")), "m.json");
         CHECK(contains(empty.error, "«events[0].pages»: у события должна быть хотя бы одна страница"));
     }
-    SUBCASE("версия 4 не поддерживается") {
+    SUBCASE("версия 5 не поддерживается") {
         std::string text = mapV3("");
-        text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");
-        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 3"));
+        text.replace(text.find(R"("version": 3)"), 12, R"("version": 5)");
+        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 4"));
     }
 }
 
@@ -918,6 +918,53 @@ TEST_CASE("Музыка карты") {
     const auto map = parseMap(bytes(text), "m.json");
     REQUIRE_MESSAGE(map.ok(), map.error);
     CHECK(map.value->music == "assets/audio/music/meadow.ogg");
+}
+
+TEST_CASE("Погода: погода карты по умолчанию (версия 4) и команда «Погода»") {
+    std::string text = mapV3("");
+    text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");
+    const std::string_view tilemaps = R"("tilemaps": ["field"])";
+    text.replace(text.find(tilemaps), tilemaps.size(),
+                 R"("tilemaps": ["field"], "weather": { "kind": "snow", "power": 3 })");
+    const auto map = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    CHECK(map.value->weather == WeatherSetting{WeatherKind::Snow, 3, 0});
+    // Версия 3 — без погоды.
+    const auto old = parseMap(bytes(mapV3("")), "m.json");
+    REQUIRE_MESSAGE(old.ok(), old.error);
+    CHECK(old.value->weather.none());
+
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "weather", "kind": "storm", "power": 7, "frames": 300, "wait": true },
+        { "cmd": "weather", "kind": "none", "frames": 0 },
+        { "cmd": "weather", "kind": "effect", "effect": 4 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    REQUIRE(c.size() == 3);
+    const auto& storm = std::get<WeatherCommand>(c[0].body);
+    CHECK(storm.weather == WeatherSetting{WeatherKind::Storm, 7, 0});
+    CHECK(storm.frames == 300);
+    CHECK(storm.wait);
+    CHECK(std::get<WeatherCommand>(c[1].body).weather.none());
+    CHECK(std::get<WeatherCommand>(c[1].body).frames == 0);
+    const auto& effect = std::get<WeatherCommand>(c[2].body);
+    CHECK(effect.weather.effect == 4);
+    CHECK(effect.weather.power == kDefaultWeatherPower);
+    CHECK(effect.frames == 60);
+
+    const auto errorOf = [](std::string_view page) { return parseMap(bytes(mapWithPage(page)), "m.json").error; };
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "weather", "kind": "hail" } ] })"),
+                   "«events[0].pages[0].commands[0].kind»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "weather", "power": 3 } ] })"),
+                   "«events[0].pages[0].commands[0].kind»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "weather", "kind": "rain", "power": 10 } ] })"),
+                   "«events[0].pages[0].commands[0].power»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "weather", "kind": "effect" } ] })"),
+                   "«events[0].pages[0].commands[0].effect»"));
+    std::string badMap = text;
+    badMap.replace(badMap.find(R"("snow")"), 6, R"("fog")");
+    CHECK(contains(parseMap(bytes(badMap), "m.json").error, "«weather.kind»"));
 }
 
 TEST_CASE("Плагины: поле проекта и plugin.json") {

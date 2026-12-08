@@ -107,14 +107,16 @@ struct MapEventDef {
     std::vector<EventPage> pages;
 };
 
-// Версия формата карты: 3 — тайлмапы и назначения слоёв (M11a); 2 — события со страницами и один
-// тайлсет на карту ("tileset"); 1 — события без страниц. Версии 1 и 2 загрузчик не принимает: такой
-// проект переводит редактор (решение 10 плана M11).
-inline constexpr int kMapFormatVersion = 3;
+// Версия формата карты: 4 — погода по умолчанию (M13b); 3 — тайлмапы и назначения слоёв (M11a); 2 — события со
+// страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версию 3 загрузчик читает как есть (у неё
+// просто нет новых полей), версии 1 и 2 не принимает: такой проект переводит редактор (решение 10 плана M11).
+inline constexpr int kMapFormatVersion = 4;
+// Самая старая версия, которую загрузчик читает без редактора.
+inline constexpr int kMapTilemapsVersion = 3;
 
 // Карта (data/maps/<файл>.json):
 //
-//   { "format": "rccfrg.map", "version": 3, "id": "meadow", "name": "str:map.meadow",
+//   { "format": "rccfrg.map", "version": 4, "id": "meadow", "name": "str:map.meadow",
 //     "width": 40, "height": 30, "tilemaps": ["field"], "music": "assets/audio/music/meadow.ogg",
 //     "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
 //                   "autotiles": [ { "tilemap": "field", "autotile": 1 } ],
@@ -133,6 +135,9 @@ inline constexpr int kMapFormatVersion = 3;
 //   "encounters": { "steps": 30, "troops": [ { "troop": 3, "weight": 10, "regions": [1] } ] }
 // — группы врагов с весами; без "regions" группа встречается на всей карте. "steps" — среднее число
 // шагов до встречи (шаги считаются только там, где встреча возможна).
+//
+// Погода по умолчанию (версия 4, data/weather.hpp): "weather": { "kind": "snow", "power": 4 } — при входе на карту.
+// Нет поля — без погоды. Команда «Погода» перекрывает её до перехода на другую карту.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;
@@ -155,6 +160,7 @@ struct MapDef {
     std::vector<std::uint8_t> regions; // пусто — регионов нет
     int encounterSteps = 30;
     std::vector<EncounterDef> encounters;
+    WeatherSetting weather; // погода при входе
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
     [[nodiscard]] int tileAt(std::size_t layer, int x, int y) const noexcept;

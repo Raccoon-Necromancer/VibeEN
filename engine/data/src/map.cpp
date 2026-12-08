@@ -151,7 +151,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                             const Database* database) {
     return guard<MapDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.map", kMapFormatVersion);
-        if (const int version = document["version"].get<int>(); version < kMapFormatVersion) {
+        if (const int version = document["version"].get<int>(); version < kMapTilemapsVersion) {
             fail("version", legacyProjectMessage());
         }
         MapDef map;
@@ -173,6 +173,9 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         }
         map.music = stringField(document, "music", {}, {});
         map.battleBackground = stringField(document, "battleBackground", {}, {});
+        if (const Json* weather = optionalField(document, "weather")) {
+            map.weather = readWeatherSetting(requireObject(*weather, "weather"), "weather", database);
+        }
 
         const Json& layers = requireArray(field(document, "layers", {}), "layers");
         if (layers.empty()) {
@@ -266,7 +269,7 @@ bool isLegacyMapDocument(std::span<const std::uint8_t> bytes) noexcept {
         const auto version = document.find("version");
         return document.value("format", std::string{}) == "rccfrg.map" && version != document.end() &&
                version->is_number_integer() && version->get<long long>() >= 1 &&
-               version->get<long long>() < kMapFormatVersion;
+               version->get<long long>() < kMapTilemapsVersion;
     } catch (const std::exception&) {
         return false;
     }

@@ -123,6 +123,16 @@ struct WindowResized {
 RCCFRG_REFLECT(WindowResized, core::since(3), core::hint("размер окна изменился"), RCCFRG_FIELD(width),
                RCCFRG_FIELD(height))
 
+// Погода изменилась (M13b): команда «Погода», плагин, вход на карту с другой погодой, загрузка.
+struct WeatherChanged {
+    data::WeatherKind kind = data::WeatherKind::None;
+    int power = data::kDefaultWeatherPower; // 1–9
+    int effect = 0; // эффект частиц ("effect")
+    int frames = 0; // за сколько шагов меняется (0 — сразу)
+};
+RCCFRG_REFLECT(WeatherChanged, core::since(4), core::hint("погода изменилась"), RCCFRG_FIELD(kind),
+               RCCFRG_FIELD(power), RCCFRG_FIELD(effect), RCCFRG_FIELD(frames))
+
 // Бой просит звук или музыку (команды боевых событий): играет экран боя, подписавшись. Только внутри движка.
 struct BattleSound {
     data::PlaySoundCommand command;

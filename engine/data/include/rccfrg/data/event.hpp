@@ -3,6 +3,7 @@
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/weather.hpp>
 
 #include <array>
 #include <compare>
@@ -467,6 +468,16 @@ struct ParticlesCommand {
     ParticlesMode mode = ParticlesMode::Once;
 };
 
+// { "cmd": "weather", "kind": "rain", "power": 5, "frames": 120, "wait": false }
+// Погода (M13b, data/weather.hpp): "kind" — "none", "rain", "storm", "snow" или "effect" (с "effect" — ID эффекта
+// частиц с флажком «на весь экран»), "power" — сила 1–9; меняется плавно за "frames" шагов. Перекрывает погоду
+// карты до перехода на другую карту.
+struct WeatherCommand {
+    WeatherSetting weather;
+    int frames = 60;
+    bool wait = false;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
@@ -474,7 +485,7 @@ struct EventCommand {
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
                  ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand, ScreenToneCommand, ScreenFlashCommand,
-                 ScreenEffectCommand, ParticlesCommand>
+                 ScreenEffectCommand, ParticlesCommand, WeatherCommand>
         body;
 };
 

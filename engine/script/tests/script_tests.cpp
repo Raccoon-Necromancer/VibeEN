@@ -306,7 +306,49 @@ struct RecordingScreen final : gameplay::PluginScreen {
         const auto* particles = std::get_if<data::ParticlesCommand>(&command.body);
         return particles == nullptr || particles->effect == 2 || particles->mode == data::ParticlesMode::Stop;
     }
+    [[nodiscard]] data::WeatherSetting currentWeather() const override {
+        data::WeatherSetting weather;
+        for (const data::EventCommand& command : commands) {
+            if (const auto* set = std::get_if<data::WeatherCommand>(&command.body)) {
+                weather = set->weather;
+            }
+        }
+        return weather;
+    }
 };
+
+TEST_CASE("Плагин уровня 4: weather — команда «Погода» экрану карты, current — без разрешения") {
+    Fixture f;
+    RecordingScreen screen;
+    const data::PluginDef sky = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "sky", "api": 4,
+        "permissions": ["screen"] })");
+    REQUIRE(f.loadPlugin(sky, R"js(
+        import { commands, weather } from "rccfrg";
+        commands.register("sky.storm", () => {
+            weather.set("storm", 12, 0);
+            const now = weather.current();
+            return `${now.kind}:${now.power}`;
+        });
+        commands.register("sky.petals", () => { weather.set("effect", 3, 120, 4); return String(weather.current().effect); });
+        commands.register("sky.bad", () => {
+            try { weather.set("hail"); return "нет"; } catch (e) { return e instanceof TypeError ? "TypeError" : "?"; }
+        });
+    )js"));
+    CHECK(f.run("sky.storm") == "none:5"); // карты нет: ничего, погоды нет
+    f.engine.setScreen(&screen);
+    CHECK(f.run("sky.storm") == "storm:9"); // сила — к пределу
+    REQUIRE(screen.commands.size() == 1);
+    const auto& storm = std::get<data::WeatherCommand>(screen.commands[0].body);
+    CHECK(storm.frames == 0);
+    CHECK_FALSE(storm.wait);
+    CHECK(f.run("sky.petals") == "4");
+    const auto& petals = std::get<data::WeatherCommand>(screen.commands[1].body);
+    CHECK(petals.weather.kind == data::WeatherKind::Effect);
+    CHECK(petals.weather.power == 3);
+    CHECK(petals.frames == 120);
+    CHECK(f.run("sky.bad") == "TypeError");
+    f.engine.setScreen(nullptr);
+}
 
 TEST_CASE("Плагин уровня 4: screen и particles — команды экрану карты, разрешение screen") {
     Fixture f;

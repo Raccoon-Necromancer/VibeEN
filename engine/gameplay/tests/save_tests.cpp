@@ -421,3 +421,37 @@ TEST_CASE("Данные плагинов глубже предела: сохра
     CHECK(slot.value->snapshot.state.gold() == 10);
     CHECK_FALSE(store.exists(SaveStore::kAutosave));
 }
+
+TEST_CASE("Снимок: погода (M13b) — сохраняется, без неё поля нет, неизвестный вид — снимок повреждён") {
+    using Json = nlohmann::json;
+    GameSnapshot snapshot = sampleSnapshot();
+    snapshot.weather = {data::WeatherKind::Storm, 7, 0};
+    const SaveHeader header = makeSaveHeader(snapshot, "Луг", 1);
+    const auto file = encodeSave(header, snapshot);
+    const auto loaded = decodeSave(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.weather == snapshot.weather);
+
+    const auto container = data::decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(container.ok(), container.error);
+    const Json headerJson = Json::parse(container.value->header);
+    Json body = Json::parse(container.value->body);
+    CHECK(body["weather"] == Json{{"kind", "storm"}, {"power", 7}});
+
+    // Без погоды поля нет; сохранение без поля — без погоды.
+    GameSnapshot clear = sampleSnapshot();
+    const auto clearContainer = data::decodeSaveFile(encodeSave(header, clear), "slot01.rccsave");
+    REQUIRE(clearContainer.ok());
+    CHECK_FALSE(Json::parse(clearContainer.value->body).contains("weather"));
+    Json noWeather = body;
+    noWeather.erase("weather");
+    const auto none = decodeSave(data::encodeSaveFile(headerJson.dump(), noWeather.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(none.ok(), none.error);
+    CHECK(none.value->snapshot.weather.none());
+
+    Json fog = body;
+    fog["weather"]["kind"] = "fog";
+    const auto broken = decodeSave(data::encodeSaveFile(headerJson.dump(), fog.dump()), "slot01.rccsave");
+    CHECK_FALSE(broken.ok());
+    CHECK(broken.error.find("weather.kind") != std::string::npos);
+}

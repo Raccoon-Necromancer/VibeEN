@@ -20,5 +20,9 @@ namespace rccfrg::data::detail {
 // Переключатель: числовой ID или имя из names.json (имя — только с базой данных).
 [[nodiscard]] int parseSwitchId(const Json& value, const std::string& path, const Database* database);
 [[nodiscard]] EventPriority parsePriority(const Json& value, const std::string& path);
+// Погода из полей объекта: "kind", "power", "effect" (команда "weather", погода карты). С базой данных эффект
+// проверяется: есть и с флажком «на весь экран».
+[[nodiscard]] WeatherSetting readWeatherSetting(const Json& object, const std::string& path,
+                                                const Database* database);
 
 } // namespace rccfrg::data::detail

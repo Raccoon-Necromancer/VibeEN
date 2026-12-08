@@ -3,6 +3,7 @@
 // тест не разрешит ответить.
 
 #include <rccfrg/core/resources.hpp>
+#include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
@@ -191,6 +192,7 @@ public:
     [[nodiscard]] Cell heroCell() const { return cellOf(m_scene->player()); }
     // Рендерер запоминает спрайты (sprites): что и где нарисовала сцена.
     [[nodiscard]] FakeRenderer& renderer() noexcept { return m_renderer; }
+    [[nodiscard]] MapContext& context() noexcept { return *m_context; }
 
     input::Input input;
     GameState state;
@@ -934,4 +936,40 @@ TEST_CASE("Персонаж 48×48 без опоры стоит в своей к
     };
     CHECK(drawnInCell({2, 1})); // житель
     CHECK(drawnInCell({4, 3})); // герой
+}
+
+TEST_CASE("Погода: команда перекрывает погоду карты до перехода, снимок помнит её, событие шины (M13b)") {
+    Lab lab("rccfrg-map-scene-weather", R"([
+  { "id": 1, "name": "Небо", "x": 8, "y": 4, "pages": [
+      { "trigger": "autorun", "priority": "below", "commands": [
+          { "cmd": "weather", "kind": "storm", "power": 6, "frames": 30, "wait": true },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] } ])");
+    std::vector<WeatherChanged> changes;
+    const core::Subscription subscription =
+        core::events().subscribe<WeatherChanged>([&](const WeatherChanged& change) { changes.push_back(change); });
+    MapScene& scene = lab.open(4, 2);
+    Weather& weather = lab.context().weather;
+    CHECK(weather.current().none());
+    lab.run(10);
+    CHECK(weather.current() == data::WeatherSetting{data::WeatherKind::Storm, 6, 0});
+    CHECK(weather.changing());
+    CHECK(scene.eventRunning()); // "wait": событие ждёт конца смены
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].kind == data::WeatherKind::Storm);
+    CHECK(changes[0].frames == 30);
+    lab.run(40);
+    CHECK_FALSE(scene.eventRunning());
+    CHECK(scene.particleCount() > 0);
+    scene.draw(lab.renderer(), 1.0);
+    REQUIRE_FALSE(lab.renderer().worldFilters.empty()); // гроза темнит мир
+    CHECK(lab.renderer().worldFilters[0].kind == render::FilterKind::Color);
+
+    // Сохранение и загрузка: та же гроза, частицы — сразу.
+    lab.reload(4, 2);
+    CHECK(lab.context().weather.current().kind == data::WeatherKind::Storm);
+    // Переход (вход без снимка): погода карты — у «lab» её нет.
+    lab.open(4, 2);
+    CHECK(lab.context().weather.current().none());
+    CHECK(changes.back().kind == data::WeatherKind::None);
 }

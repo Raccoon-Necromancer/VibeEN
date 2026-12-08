@@ -7,7 +7,8 @@
 //   2 — M6c: params, inventory, party, markup, события battleStart, battleEnd, damage, разрешения;
 //   3 — M12e: события движка на шине (enemyKilled, itemGained, goldChanged…), свои события events.emit,
 //       settings;
-//   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, разрешение screen.
+//   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, погода weather,
+//       событие weatherChanged, разрешение screen.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -159,6 +160,11 @@ declare module "rccfrg" {
         /** Размер окна изменился (физические пиксели). @since API 3 */
         on(name: "windowResized", handler: (info: { width: number; height: number }) => void): void;
         /**
+         * Погода изменилась: команда «Погода», плагин, вход на карту с другой погодой, загрузка. frames — за
+         * сколько шагов (0 — сразу). @since API 4
+         */
+        on(name: "weatherChanged", handler: (info: Weather & { frames: number }) => void): void;
+        /**
          * Своё событие плагина: имя с точкой, "<ID плагина>.<имя>" (events.emit). Обработчик получает копию
          * значения. @since API 3
          */
@@ -305,6 +311,29 @@ declare module "rccfrg" {
         play(effectId: number, where?: ParticleTarget, loop?: boolean): boolean;
         /** Снять эффект effectId (0 или без него — все) у цели where (по умолчанию — герой). @since API 4 */
         stop(effectId?: number, where?: ParticleTarget): boolean;
+    };
+
+    /** Вид погоды: без погоды, дождь, гроза, снег, эффект частиц с флажком «на весь экран». */
+    export type WeatherKind = "none" | "rain" | "storm" | "snow" | "effect";
+    /** Погода: вид, сила 1–9 и эффект частиц (у "effect"). */
+    export interface Weather {
+        kind: WeatherKind;
+        power: number;
+        effect: number;
+    }
+
+    /**
+     * Погода на картах — как команда события «Погода» (не ждёт конца). Действует до перехода на другую карту: там
+     * погода — её собственная. @since API 4
+     */
+    export const weather: {
+        /**
+         * Погода kind силой power 1–9 (5), плавно за frames шагов (60; 0 — сразу); у "effect" — effectId эффекта
+         * частиц с флажком «на весь экран». Карты нет — ничего. Разрешение screen. @since API 4
+         */
+        set(kind: WeatherKind, power?: number, frames?: number, effectId?: number): void;
+        /** Погода сейчас (к которой идёт смена); карты нет — "none". @since API 4 */
+        current(): Weather;
     };
 }
 

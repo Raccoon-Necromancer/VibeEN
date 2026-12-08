@@ -389,7 +389,7 @@ TilesetMigration migrateLegacyTilesets(EditorProject& project, Transaction& edit
             result.error = core::msg("migrate.mapBroken", "{0}: {1}", path, error);
             return result;
         }
-        if (intOr(*map, "version", 0) >= data::kMapFormatVersion) {
+        if (intOr(*map, "version", 0) >= data::kMapTilemapsVersion) {
             continue;
         }
         JsonDocument copy = *map;

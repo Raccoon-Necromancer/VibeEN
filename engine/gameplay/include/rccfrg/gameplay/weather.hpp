@@ -33,6 +33,9 @@
 
 namespace rccfrg::gameplay {
 
+// Зерно молний от времени игры: в игре гроза каждый раз своя, сценарий CI повторяется.
+[[nodiscard]] std::uint64_t weatherSeed(std::uint64_t playFrames) noexcept;
+
 class Weather {
 public:
     // Частиц погоды не больше (на высоком качестве эффектов).

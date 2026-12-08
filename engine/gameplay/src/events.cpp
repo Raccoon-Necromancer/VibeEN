@@ -8,7 +8,7 @@
 namespace rccfrg::gameplay {
 
 std::span<const core::TypeInfo* const> engineEvents() {
-    static const std::array<const core::TypeInfo*, 18> kEvents = {
+    static const std::array<const core::TypeInfo*, 19> kEvents = {
         &core::typeInfo<FrameInfo>(),
         &core::typeInfo<MapEntered>(),
         &core::typeInfo<MapLeft>(),
@@ -25,6 +25,7 @@ std::span<const core::TypeInfo* const> engineEvents() {
         &core::typeInfo<GameLoaded>(),
         &core::typeInfo<core::ResourceReloaded>(),
         &core::typeInfo<WindowResized>(),
+        &core::typeInfo<WeatherChanged>(),
         &core::typeInfo<BattleSound>(),
         &core::typeInfo<BattleMusic>(),
     };

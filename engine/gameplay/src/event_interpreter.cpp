@@ -395,8 +395,9 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                 return true;
             } else if constexpr (std::is_same_v<T, data::ScreenToneCommand> ||
                                  std::is_same_v<T, data::ScreenFlashCommand> ||
-                                 std::is_same_v<T, data::ScreenEffectCommand>) {
-                // Команды экрана (M13a): "wait" — событие ждёт "frames" шагов.
+                                 std::is_same_v<T, data::ScreenEffectCommand> ||
+                                 std::is_same_v<T, data::WeatherCommand>) {
+                // Команды экрана (M13a) и погода (M13b): "wait" — событие ждёт "frames" шагов.
                 const bool done = m_host != nullptr && m_host->screenCommand(command);
                 if (done && cmd.wait && cmd.frames > 0) {
                     m_waitFrames = cmd.frames;

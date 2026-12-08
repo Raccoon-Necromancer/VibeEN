@@ -273,6 +273,9 @@ private:
     bool screenCommand(const data::EventCommand& command) override;
     // PluginScreen: screen.* и particles.* плагинов (API уровня 4).
     bool pluginCommand(const data::EventCommand& command) override;
+    [[nodiscard]] data::WeatherSetting currentWeather() const override { return m_context.weather.current(); }
+    // Погода к setting за frames шагов (команда, плагин): гроза — с новым зерном молний; изменилась — событие шины.
+    void changeWeather(const data::WeatherSetting& setting, int frames);
     void particles(const data::ParticlesCommand& command, int eventId) override;
     // Частицы (map_events.cpp): точка цели в пикселях мира (середина клетки); nullopt — цели нет.
     [[nodiscard]] std::optional<std::pair<float, float>> particleAnchor(int target, int x, int y) const;
@@ -364,6 +367,7 @@ private:
     std::optional<BattleOutcome> m_battleOutcome; // исход последнего боя для интерпретатора
     bool m_autosaveOnEnter = false;
     std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке
+    bool m_weatherEntered = false; // при входе погода сменилась: событие шины — в start()
 
     std::optional<RouteRunner> m_playerRoute;
     std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)

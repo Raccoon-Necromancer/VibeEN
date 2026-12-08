@@ -52,6 +52,7 @@ enum class FieldKind : std::uint8_t {
     Color, // цвет "#rrggbb" (вспышка экрана)
     ParticleEffect, // эффект частиц БД (раздел «Частицы»)
     ParticleTarget, // где частицы: "this", "player", "cell" (с полями x, y) или ID события
+    WeatherEffect, // эффект частиц с флажком «на весь экран» — только при "kind": "effect" (погода)
 };
 
 struct FieldDesc {

@@ -297,6 +297,29 @@ ScreenEffects::Saved screenFromJson(const Json& object) {
     return screen;
 }
 
+Json weatherToJson(const data::WeatherSetting& weather) {
+    Json json = {{"kind", std::string(core::enumName(weather.kind))}, {"power", weather.power}};
+    if (weather.kind == data::WeatherKind::Effect) {
+        json["effect"] = weather.effect;
+    }
+    return json;
+}
+
+data::WeatherSetting weatherFromJson(const Json& object) {
+    data::WeatherSetting weather;
+    const std::string kind = stringOf(need(object, "kind"), "weather.kind");
+    const std::optional<data::WeatherKind> parsed = core::enumFromName<data::WeatherKind>(kind);
+    if (!parsed) {
+        broken("поле «weather.kind»: неизвестная погода \"" + kind + "\"");
+    }
+    weather.kind = *parsed;
+    weather.power = data::clampWeatherPower(intOf(need(object, "power"), "weather.power"));
+    if (const auto effect = object.find("effect"); effect != object.end()) {
+        weather.effect = intOf(*effect, "weather.effect");
+    }
+    return weather;
+}
+
 SaveHeader headerFromJson(const Json& object) {
     SaveHeader header;
     header.mapName = stringOf(need(object, "mapName"), "mapName");
@@ -459,6 +482,9 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     body["music"] = snapshot.music;
     body["plugins"] = std::move(plugins);
     body["screen"] = screenToJson(snapshot.screen);
+    if (!snapshot.weather.none()) {
+        body["weather"] = weatherToJson(snapshot.weather);
+    }
     return data::encodeSaveDocuments(headerToJson(header), body);
 }
 
@@ -534,6 +560,10 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         // С версии 4 (M13a); в старых сохранениях тон нейтральный, эффектов нет.
         if (const auto screen = body.find("screen"); screen != body.end()) {
             snapshot.screen = screenFromJson(*screen);
+        }
+        // Погода (M13b) — тоже в версии 4; нет поля — без погоды.
+        if (const auto weather = body.find("weather"); weather != body.end()) {
+            snapshot.weather = weatherFromJson(*weather);
         }
         return Result::success(std::move(loaded));
     } catch (const SnapshotError& error) {

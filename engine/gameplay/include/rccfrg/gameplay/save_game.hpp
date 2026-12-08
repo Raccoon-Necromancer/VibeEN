@@ -75,6 +75,7 @@ struct GameSnapshot {
     std::string music; // путь от корня проекта; пусто — тишина
     std::string pluginData = "{}"; // JSON: ID плагина → его объект (rccfrg.storage)
     ScreenEffects::Saved screen; // тон и эффекты экрана (версия 4); у старых снимков — нейтральные
+    data::WeatherSetting weather; // погода (версия 4, M13b); нет в снимке — без погоды
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -100,7 +101,8 @@ inline constexpr int kThumbnailHeight = 135;
 // из шагов маршрута, если они не как у страницы, — "routeStepTicks" и "routeThrough"; "through" — «сквозь» из
 // маршрута команды, если оно не как у страницы, у любой активной страницы (SavedEvent). В версиях 1 и 2 их нет —
 // маршрут не пройден и идёт сначала. Версия 4 (M13a) — в теле "screen" (тон и эффекты экрана), в заголовке
-// "thumbnail" (миниатюра PNG в base64); в старых их нет — тон нейтральный, миниатюры нет.
+// "thumbnail" (миниатюра PNG в base64); в старых их нет — тон нейтральный, миниатюры нет. Погода (M13b) — "weather"
+// в теле той же версии: { "kind": "storm", "power": 6 }, без погоды поля нет.
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

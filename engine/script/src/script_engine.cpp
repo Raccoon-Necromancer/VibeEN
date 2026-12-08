@@ -1549,6 +1549,52 @@ struct ScriptEngine::Impl {
         return JS_NewBool(ctx, self.toScreen({command}));
     }
 
+    // weather.set(kind, power?, frames?, effect?) — погода текущей карты (команда «Погода», не ждёт).
+    static JSValue weatherSet(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 1 || !JS_IsString(argv[0])) {
+            return JS_ThrowTypeError(
+                ctx, "weather.set(kind: \"none\" | \"rain\" | \"storm\" | \"snow\" | \"effect\", power?, frames?, "
+                     "effectId?)");
+        }
+        std::string kind;
+        if (!self.argString(argv[0], kind)) {
+            return JS_EXCEPTION;
+        }
+        const std::optional<data::WeatherKind> parsed = core::enumFromName<data::WeatherKind>(kind);
+        if (!parsed) {
+            return JS_ThrowTypeError(ctx, "weather.set: вид — \"none\", \"rain\", \"storm\", \"snow\" или "
+                                          "\"effect\", а не \"%s\"",
+                                     kind.c_str());
+        }
+        data::WeatherCommand command;
+        command.weather.kind = *parsed;
+        if (!optionalInt(ctx, argc, argv, 1, data::kMinWeatherPower, data::kMaxWeatherPower,
+                         data::kDefaultWeatherPower, command.weather.power) ||
+            !optionalInt(ctx, argc, argv, 2, 0, 60 * 60, 60, command.frames)) {
+            return JS_EXCEPTION;
+        }
+        if (command.weather.kind == data::WeatherKind::Effect) {
+            if (argc < 4 || !readId(ctx, argv[3], command.weather.effect)) {
+                return argc < 4 ? JS_ThrowTypeError(ctx, "weather.set(\"effect\", power, frames, effectId)")
+                                : JS_EXCEPTION;
+            }
+        }
+        (void)self.toScreen({command});
+        return JS_UNDEFINED;
+    }
+
+    // weather.current() — { kind, power, effect }; карты нет — "none".
+    static JSValue weatherCurrent(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        const data::WeatherSetting weather = self.screen != nullptr ? self.screen->currentWeather()
+                                                                    : data::WeatherSetting{};
+        JSValue result = JS_NewObject(ctx);
+        const std::string kind(core::enumName(weather.kind));
+        JS_SetPropertyStr(ctx, result, "kind", JS_NewStringLen(ctx, kind.data(), kind.size()));
+        JS_SetPropertyStr(ctx, result, "power", JS_NewInt32(ctx, weather.power));
+        JS_SetPropertyStr(ctx, result, "effect", JS_NewInt32(ctx, weather.effect));
+        return result;
+    }
+
     // Реализации строк таблицы API по имени.
     static ApiFunction implementation(std::string_view name) {
         static const std::map<std::string_view, ApiFunction> kFunctions = {
@@ -1578,6 +1624,8 @@ struct ScriptEngine::Impl {
             {"screen.effect", screenEffect},
             {"particles.play", particlesPlay},
             {"particles.stop", particlesStop},
+            {"weather.set", weatherSet},
+            {"weather.current", weatherCurrent},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;

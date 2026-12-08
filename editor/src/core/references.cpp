@@ -198,6 +198,7 @@ private:
                     ref(RefKind::Map, command, at, field.key);
                     break;
                 case FieldKind::ParticleEffect:
+                case FieldKind::WeatherEffect:
                     nonZeroRef(RefKind::Particle, command, at, field.key); // 0 — все частицы цели
                     break;
                 default:

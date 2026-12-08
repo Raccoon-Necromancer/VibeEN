@@ -115,6 +115,38 @@ AssignOp parseAssignOp(const Json& value, const std::string& path) {
 
 } // namespace
 
+WeatherSetting readWeatherSetting(const Json& object, const std::string& path, const Database* database) {
+    WeatherSetting setting;
+    if (const Json* kind = optionalField(object, "kind")) {
+        const std::string kindPath = child(path, "kind");
+        const std::optional<WeatherKind> parsed = core::enumFromName<WeatherKind>(asString(*kind, kindPath));
+        if (!parsed) {
+            fail(kindPath, core::msg("event.weatherKind",
+                                     "ожидалось \"none\", \"rain\", \"storm\", \"snow\" или \"effect\""));
+        }
+        setting.kind = *parsed;
+    }
+    setting.power = intRange(object, "power", path, kMinWeatherPower, kMaxWeatherPower, kDefaultWeatherPower);
+    if (setting.kind != WeatherKind::Effect) {
+        return setting; // "effect" у других видов не действует
+    }
+    const std::string effectPath = child(path, "effect");
+    setting.effect = asIntInRange(field(object, "effect", path), effectPath, 1, 999999);
+    if (database != nullptr) {
+        const ParticleEffectDef* def = database->particleEffect(setting.effect);
+        if (def == nullptr) {
+            fail(effectPath, core::msg("event.noParticles", "эффекта частиц {0} нет в data/database/particles.json",
+                                       setting.effect));
+        }
+        if (!def->emitter.fullScreen) {
+            fail(effectPath, core::msg("event.weatherEffect",
+                                       "у эффекта частиц {0} нет флажка «на весь экран» — погодой он идти не может",
+                                       setting.effect));
+        }
+    }
+    return setting;
+}
+
 // Переключатель или переменная: числовой ID или имя из names.json.
 int parseSwitchId(const Json& value, const std::string& path, const Database* database) {
     if (value.is_string()) {
@@ -942,6 +974,15 @@ EventCommand parseParticles(const Json& object, const std::string& path, ParseCo
     return {command};
 }
 
+EventCommand parseWeather(const Json& object, const std::string& path, ParseContext& context) {
+    WeatherCommand command;
+    (void)field(object, "kind", path); // вид обязателен, остальное — по умолчанию
+    command.weather = readWeatherSetting(object, path, context.database);
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 60);
+    command.wait = boolField(object, "wait", path, false);
+    return {command};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -984,6 +1025,7 @@ constexpr CommandEntry kCommands[] = {
     {"screen-flash", parseScreenFlash},
     {"screen-effect", parseScreenEffect},
     {"particles", parseParticles},
+    {"weather", parseWeather},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {

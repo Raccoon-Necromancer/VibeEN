@@ -217,7 +217,6 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     if (start.restore != nullptr) {
         context.screen.restore(start.restore->screen); // тон и эффекты экрана — как при сохранении
     }
-    scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
     // Погода берёт эффекты «на весь экран» из базы данных и текстуры частиц из кэша ресурсов.
     context.weather.bind({[&game = context.game](int id) -> const data::ParticleEmitter* {
                               const data::ParticleEffectDef* def = game.database.particleEffect(id);
@@ -226,6 +225,17 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
                           [&resources = context.resources](const data::ParticleEmitter& emitter) {
                               return resources.particleTexture(emitter);
                           }});
+    // Погода (M13b): после загрузки — как при сохранении, при входе — погода карты (команда действовала до перехода).
+    // Та же погода не начинается заново: частицы идут дальше.
+    {
+        const data::WeatherSetting& wanted = start.restore != nullptr ? start.restore->weather : sceneWorld.map().weather;
+        if (context.weather.current() != wanted) {
+            context.weather.setSeed(weatherSeed(context.state.playFrames()));
+            context.weather.reset(wanted);
+            scene->m_weatherEntered = true;
+        }
+    }
+    scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
@@ -316,6 +326,10 @@ void MapScene::start() {
             }
         }
     }
+    if (std::exchange(m_weatherEntered, false)) {
+        const data::WeatherSetting& weather = m_context.weather.current();
+        core::events().publish(WeatherChanged{weather.kind, weather.power, weather.effect, 0});
+    }
     core::events().publish(MapEntered{m_world->map().id, transfer});
 }
 
@@ -326,6 +340,7 @@ GameSnapshot MapScene::snapshot() const {
     const auto& hero = registry.get<scene::GridPosition>(m_player);
     snapshot.mapId = m_world->map().id;
     snapshot.screen = m_context.screen.saved();
+    snapshot.weather = m_context.weather.current();
     snapshot.x = hero.x;
     snapshot.y = hero.y;
     snapshot.direction = hero.direction;

@@ -15,9 +15,12 @@ namespace rccfrg::gameplay {
 class PluginScreen {
 public:
     virtual ~PluginScreen() = default;
-    // Команда «Тон экрана», «Вспышка экрана», «Эффект экрана» или «Частицы» (цель «это событие» — герой); не ждёт.
+    // Команда «Тон экрана», «Вспышка экрана», «Эффект экрана», «Частицы» (цель «это событие» — герой) или «Погода»;
+    // не ждёт.
     // false — частиц нет: нет эффекта или цели.
     virtual bool pluginCommand(const data::EventCommand& command) = 0;
+    // Погода сейчас (weather.current, M13b): к которой идёт переход.
+    [[nodiscard]] virtual data::WeatherSetting currentWeather() const = 0;
 };
 
 // Где вызвана команда плагина или код JS: карта и событие (0 — общее событие).

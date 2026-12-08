@@ -446,6 +446,11 @@ void EditorApp::drawFields(const CommandDesc& desc, JsonDocument& command) {
     }
     ImGui::PushItemWidth(fieldWidth());
     for (const FieldDesc& field : desc.fields) {
+        // Эффект погоды — только у вида «эффект частиц»; у других видов поля нет и в данных.
+        if (field.kind == FieldKind::WeatherEffect && stringOr(command, "kind", "none") != "effect") {
+            command.erase(std::string(field.key));
+            continue;
+        }
         ImGui::PushID(field.key.data(), field.key.data() + field.key.size());
         drawField(field, command, JsonPointer("/" + std::string(field.key)));
         ImGui::PopID();
@@ -709,6 +714,32 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             }
             if (m_project->game().database.particles.empty()) {
                 ImGui::TextDisabled("%s", tr("form.noRecords"));
+            }
+            ImGui::EndCombo();
+        }
+        break;
+    }
+    case FieldKind::WeatherEffect: {
+        // Погодой идут только эффекты «на весь экран».
+        const int id = intOr(command, key, 0);
+        const std::string current = id == 0 ? std::string(tr("value.weatherNoEffect")) : recordName(Record::Particle, id);
+        bool any = false;
+        if (ImGui::BeginCombo(label, current.c_str())) {
+            for (const data::ParticleEffectDef& effect : m_project->game().database.particles) {
+                if (!effect.emitter.fullScreen) {
+                    continue;
+                }
+                any = true;
+                ImGui::PushID(effect.id);
+                if (ImGui::Selectable(recordName(Record::Particle, effect.id).c_str(), effect.id == id) &&
+                    effect.id != id) {
+                    setField(command, key, effect.id);
+                    changed = true;
+                }
+                ImGui::PopID();
+            }
+            if (!any) {
+                ImGui::TextDisabled("%s", tr("value.weatherNoEffects"));
             }
             ImGui::EndCombo();
         }

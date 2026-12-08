@@ -7,7 +7,8 @@
 //   2 — M6c: params, inventory, party, markup, events battleStart, battleEnd, damage, permissions;
 //   3 — M12e: engine events on the event bus (enemyKilled, itemGained, goldChanged…), own events
 //       events.emit, settings;
-//   4 — M13: screen effects screen (tint, flash, blur and wave), particles, the screen permission.
+//   4 — M13: screen effects screen (tint, flash, blur and wave), particles, weather, the weatherChanged event,
+//       the screen permission.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -160,6 +161,11 @@ declare module "rccfrg" {
         /** The window size changed (physical pixels). @since API 3 */
         on(name: "windowResized", handler: (info: { width: number; height: number }) => void): void;
         /**
+         * The weather changed: the Weather command, a plugin, entering a map with other weather, a load. frames —
+         * over how many steps (0 — at once). @since API 4
+         */
+        on(name: "weatherChanged", handler: (info: Weather & { frames: number }) => void): void;
+        /**
          * A plugin's own event: a dotted name, "<plugin ID>.<name>" (events.emit). The handler gets a copy of the
          * value. @since API 3
          */
@@ -306,6 +312,29 @@ declare module "rccfrg" {
         play(effectId: number, where?: ParticleTarget, loop?: boolean): boolean;
         /** Stop effect effectId (0 or none — all of them) at where (the hero by default). @since API 4 */
         stop(effectId?: number, where?: ParticleTarget): boolean;
+    };
+
+    /** Weather kind: none, rain, storm, snow, a particle effect with the "full screen" flag. */
+    export type WeatherKind = "none" | "rain" | "storm" | "snow" | "effect";
+    /** Weather: kind, power 1–9 and the particle effect (for "effect"). */
+    export interface Weather {
+        kind: WeatherKind;
+        power: number;
+        effect: number;
+    }
+
+    /**
+     * Weather on maps — like the Weather event command (does not wait for the end). It lasts until a transfer to
+     * another map: there the weather is that map's own. @since API 4
+     */
+    export const weather: {
+        /**
+         * Weather kind with power 1–9 (5), smoothly over frames steps (60; 0 — at once); for "effect" — effectId of a
+         * particle effect with the "full screen" flag. No map — nothing happens. Permission screen. @since API 4
+         */
+        set(kind: WeatherKind, power?: number, frames?: number, effectId?: number): void;
+        /** The current weather (the one being changed to); no map — "none". @since API 4 */
+        current(): Weather;
     };
 }
 

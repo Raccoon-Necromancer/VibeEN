@@ -257,8 +257,23 @@ bool MapScene::screenCommand(const data::EventCommand& command) {
                      flash->frames);
     } else if (const auto* effect = std::get_if<data::ScreenEffectCommand>(&command.body)) {
         screen.setEffect(effect->effect, static_cast<float>(effect->strength), effect->frames);
+    } else if (const auto* weather = std::get_if<data::WeatherCommand>(&command.body)) {
+        changeWeather(weather->weather, weather->frames);
     }
     return true;
+}
+
+void MapScene::changeWeather(const data::WeatherSetting& setting, int frames) {
+    Weather& weather = m_context.weather;
+    const data::WeatherSetting before = weather.current();
+    if (setting.kind == data::WeatherKind::Storm && before.kind != data::WeatherKind::Storm) {
+        weather.setSeed(weatherSeed(m_context.state.playFrames()));
+    }
+    weather.set(setting, frames);
+    const data::WeatherSetting& now = weather.current();
+    if (now != before) {
+        core::events().publish(WeatherChanged{now.kind, now.power, now.effect, std::max(0, frames)});
+    }
 }
 
 bool MapScene::pluginCommand(const data::EventCommand& command) {

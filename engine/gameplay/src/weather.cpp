@@ -50,6 +50,10 @@ constexpr int kFlashSteps = 40;
 
 } // namespace
 
+std::uint64_t weatherSeed(std::uint64_t playFrames) noexcept {
+    return (playFrames + 1u) * std::uint64_t{0x9E3779B97F4A7C15u} ^ kDefaultSeed;
+}
+
 Weather::Weather() : m_particles(std::make_unique<scene::ParticleSystem>(kCapacity)), m_random(kDefaultSeed) {}
 
 void Weather::bind(Sources sources) {
