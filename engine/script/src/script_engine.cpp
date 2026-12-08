@@ -8,8 +8,10 @@
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/data/event.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/script/plugin_api.hpp>
@@ -252,6 +254,7 @@ struct ScriptEngine::Impl {
     std::map<std::string, std::vector<Handler>, std::less<>> pluginEvents;
     core::Subscription pluginEventSubscription;
     const data::Settings* settings = nullptr; // rccfrg.settings (nullptr — по умолчанию)
+    gameplay::PluginScreen* screen = nullptr; // screen.* и particles.* (API 4): сцена карты; nullptr — карты нет
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
@@ -1391,6 +1394,161 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
+    // --- screen, particles (уровень 4, M13a) ---
+
+    // Целое из необязательного аргумента argv[index] в пределах [min, max]; нет аргумента или undefined — fallback.
+    static bool optionalInt(JSContext* ctx, int argc, JSValueConst* argv, int index, int min, int max, int fallback,
+                            int& result) {
+        if (index >= argc || JS_IsUndefined(argv[index])) {
+            result = fallback;
+            return true;
+        }
+        if (!readInt(ctx, argv[index], result)) {
+            return false;
+        }
+        result = std::clamp(result, min, max);
+        return true;
+    }
+
+    // Команду экрана — сцене карты; карты нет — ничего (не ошибка: плагин мог вызвать с титула).
+    bool toScreen(const data::EventCommand& command) const {
+        return screen != nullptr && screen->pluginCommand(command);
+    }
+
+    static JSValue screenTint(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 3) {
+            return JS_ThrowTypeError(ctx, "screen.tint(red, green, blue, gray?, frames?)");
+        }
+        data::ScreenToneCommand tone;
+        if (!optionalInt(ctx, argc, argv, 0, -255, 255, 0, tone.red) ||
+            !optionalInt(ctx, argc, argv, 1, -255, 255, 0, tone.green) ||
+            !optionalInt(ctx, argc, argv, 2, -255, 255, 0, tone.blue) ||
+            !optionalInt(ctx, argc, argv, 3, 0, 255, 0, tone.gray) ||
+            !optionalInt(ctx, argc, argv, 4, 0, 60 * 60, 60, tone.frames)) {
+            return JS_EXCEPTION;
+        }
+        (void)self.toScreen({tone});
+        return JS_UNDEFINED;
+    }
+
+    static JSValue screenFlash(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 1 || !JS_IsString(argv[0])) {
+            return JS_ThrowTypeError(ctx, "screen.flash(color: \"#rrggbb\", strength?, frames?)");
+        }
+        std::string text;
+        if (!self.argString(argv[0], text)) {
+            return JS_EXCEPTION;
+        }
+        const std::optional<data::Rgba8> color = data::parseHexColor(text);
+        if (!color) {
+            return JS_ThrowTypeError(ctx, "screen.flash: цвет — \"#rrggbb\", а не \"%s\"", text.c_str());
+        }
+        data::ScreenFlashCommand flash;
+        flash.red = color->r;
+        flash.green = color->g;
+        flash.blue = color->b;
+        if (!optionalInt(ctx, argc, argv, 1, 0, 255, 170, flash.strength) ||
+            !optionalInt(ctx, argc, argv, 2, 1, 60 * 60, 30, flash.frames)) {
+            return JS_EXCEPTION;
+        }
+        (void)self.toScreen({flash});
+        return JS_UNDEFINED;
+    }
+
+    static JSValue screenEffect(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 2 || !JS_IsString(argv[0])) {
+            return JS_ThrowTypeError(ctx, "screen.effect(kind: \"blur\" | \"wave\", strength, frames?)");
+        }
+        std::string kind;
+        if (!self.argString(argv[0], kind)) {
+            return JS_EXCEPTION;
+        }
+        data::ScreenEffectCommand effect;
+        if (kind == "blur") {
+            effect.effect = data::ScreenEffectKind::Blur;
+        } else if (kind == "wave") {
+            effect.effect = data::ScreenEffectKind::Wave;
+        } else {
+            return JS_ThrowTypeError(ctx, "screen.effect: вид — \"blur\" или \"wave\", а не \"%s\"", kind.c_str());
+        }
+        if (!optionalInt(ctx, argc, argv, 1, 0, data::kMaxScreenEffectStrength, 0, effect.strength) ||
+            !optionalInt(ctx, argc, argv, 2, 0, 60 * 60, 60, effect.frames)) {
+            return JS_EXCEPTION;
+        }
+        (void)self.toScreen({effect});
+        return JS_UNDEFINED;
+    }
+
+    // Где частицы: нет аргумента или "player" — герой, число — событие по ID, { x, y } — клетка.
+    static bool readParticleTarget(Impl& self, JSContext* ctx, int argc, JSValueConst* argv, int index,
+                                   data::ParticlesCommand& command) {
+        command.target = data::kRoutePlayer;
+        if (index >= argc || JS_IsUndefined(argv[index])) {
+            return true;
+        }
+        const JSValueConst where = argv[index];
+        if (JS_IsString(where)) {
+            std::string name;
+            if (!self.argString(where, name)) {
+                return false;
+            }
+            if (name == "player") {
+                return true;
+            }
+            int id = 0;
+            if (!readId(ctx, where, id)) {
+                return false; // "06" — ID события, другое — RangeError
+            }
+            command.target = id;
+            return true;
+        }
+        if (JS_IsNumber(where)) {
+            return readId(ctx, where, command.target);
+        }
+        if (!JS_IsObject(where)) {
+            JS_ThrowTypeError(ctx, "particles: где — \"player\", ID события или { x, y }");
+            return false;
+        }
+        int cell[2] = {0, 0};
+        const char* const keys[2] = {"x", "y"};
+        for (int i = 0; i < 2; ++i) {
+            const JSValue value = JS_GetPropertyStr(ctx, where, keys[i]);
+            const bool ok = !JS_IsException(value) && readInt(ctx, value, cell[i]);
+            JS_FreeValue(ctx, value);
+            if (!ok) {
+                return false;
+            }
+        }
+        command.target = data::kParticlesAtCell;
+        command.x = std::clamp(cell[0], 0, 1023);
+        command.y = std::clamp(cell[1], 0, 1023);
+        return true;
+    }
+
+    static JSValue particlesPlay(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::ParticlesCommand command;
+        if (argc < 1) {
+            return JS_ThrowTypeError(ctx, "particles.play(effectId, where?, loop?)");
+        }
+        if (!readId(ctx, argv[0], command.effect) || !readParticleTarget(self, ctx, argc, argv, 1, command)) {
+            return JS_EXCEPTION;
+        }
+        command.mode = argc > 2 && JS_ToBool(ctx, argv[2]) > 0 ? data::ParticlesMode::Loop : data::ParticlesMode::Once;
+        return JS_NewBool(ctx, self.toScreen({command}));
+    }
+
+    static JSValue particlesStop(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::ParticlesCommand command;
+        command.mode = data::ParticlesMode::Stop;
+        if (argc > 0 && !JS_IsUndefined(argv[0]) && !readId(ctx, argv[0], command.effect, 0)) {
+            return JS_EXCEPTION;
+        }
+        if (!readParticleTarget(self, ctx, argc, argv, 1, command)) {
+            return JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.toScreen({command}));
+    }
+
     // Реализации строк таблицы API по имени.
     static ApiFunction implementation(std::string_view name) {
         static const std::map<std::string_view, ApiFunction> kFunctions = {
@@ -1415,6 +1573,11 @@ struct ScriptEngine::Impl {
             {"party.removeState", partyRemoveState},
             {"party.changeLevel", partyChangeLevel},
             {"markup.register", registerMarkup},
+            {"screen.tint", screenTint},
+            {"screen.flash", screenFlash},
+            {"screen.effect", screenEffect},
+            {"particles.play", particlesPlay},
+            {"particles.stop", particlesStop},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;
@@ -1905,6 +2068,7 @@ void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<da
     const std::string storage = saveData();
     auto fresh = std::make_unique<Impl>(m_impl->state, m_impl->limits, m_impl->database);
     fresh->settings = m_impl->settings;
+    fresh->screen = m_impl->screen;
     m_impl.reset(); // старый контекст — до нового: среда выполнения QuickJS одна на поток
     m_impl = std::move(fresh);
     if (!m_impl->init()) {
@@ -2117,6 +2281,14 @@ int ScriptEngine::modifyDamage(const gameplay::DamageInfo& damage) {
         JS_FreeValue(ctx, info);
     }
     return value;
+}
+
+void ScriptEngine::setScreen(gameplay::PluginScreen* screen) {
+    m_impl->screen = screen;
+}
+
+gameplay::PluginScreen* ScriptEngine::screen() const {
+    return m_impl->screen;
 }
 
 std::optional<std::string> ScriptEngine::markupTag(std::string_view name, std::string_view arg) {

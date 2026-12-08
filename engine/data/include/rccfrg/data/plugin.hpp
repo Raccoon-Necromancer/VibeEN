@@ -50,8 +50,9 @@ namespace rccfrg::data {
 
 // Уровень API плагинов: 1 — API M2c–M6b (команды, frame, mapEnter, state, storage, log);
 // 2 — M6c (манифест v2, params, разрешения, inventory, party, хуки боя, теги разметки);
-// 3 — M12e (события движка на шине, свои события events.emit, settings).
-inline constexpr int kPluginApiLevel = 3;
+// 3 — M12e (события движка на шине, свои события events.emit, settings);
+// 4 — M13 (эффекты экрана screen.*, частицы particles.*, разрешение screen).
+inline constexpr int kPluginApiLevel = 4;
 // Самый старый уровень, который движок ещё поддерживает.
 inline constexpr int kOldestPluginApiLevel = 1;
 

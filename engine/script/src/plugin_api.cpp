@@ -50,6 +50,13 @@ constexpr PluginApiEntry kLevel2Tail[] = {
 constexpr PluginApiEntry kLevel3[] = {
     {"events.emit", K::Function, "", 3, 0, 2, "своё событие для других плагинов: имя «<ID плагина>.<имя>»"},
 };
+constexpr PluginApiEntry kLevel4[] = {
+    {"screen.tint", K::Function, "screen", 4, 0, 5, "тон мира: каналы −255…255 и серость, плавно за шаги"},
+    {"screen.flash", K::Function, "screen", 4, 0, 3, "вспышка цвета поверх мира"},
+    {"screen.effect", K::Function, "screen", 4, 0, 3, "эффект мира: размытие или волна (сила 0 — снять)"},
+    {"particles.play", K::Function, "screen", 4, 0, 3, "эффект частиц на герое, событии или в клетке"},
+    {"particles.stop", K::Function, "screen", 4, 0, 2, "снять эффект частиц цели"},
+};
 
 struct Table {
     std::deque<std::string> names; // имена строк из описаний (адреса не меняются)
@@ -99,6 +106,8 @@ Table build() {
     table.add(kLevel3);
     table.addStateMethods(3);
     table.addEvents(3);
+    // --- уровень 4 (M13) ---
+    table.add(kLevel4);
     return table;
 }
 

@@ -5,7 +5,20 @@
 #include <string>
 #include <string_view>
 
+namespace rccfrg::data {
+struct EventCommand;
+}
+
 namespace rccfrg::gameplay {
+
+// Эффекты экрана и частицы для плагинов (API уровня 4, шаг M13a): их даёт сцена карты, пока она текущая.
+class PluginScreen {
+public:
+    virtual ~PluginScreen() = default;
+    // Команда «Тон экрана», «Вспышка экрана», «Эффект экрана» или «Частицы» (цель «это событие» — герой); не ждёт.
+    // false — частиц нет: нет эффекта или цели.
+    virtual bool pluginCommand(const data::EventCommand& command) = 0;
+};
 
 // Где вызвана команда плагина или код JS: карта и событие (0 — общее событие).
 struct PluginCallContext {
@@ -84,6 +97,12 @@ public:
     [[nodiscard]] virtual std::optional<std::string> markupTag(std::string_view /*name*/, std::string_view /*arg*/) {
         return std::nullopt;
     }
+
+    // --- уровень API 4 (M13a) ---
+    // Экран для screen.* и particles.*: сцена карты ставит себя при входе (start) и снимает при удалении;
+    // nullptr — карты нет (титул, бой из редактора): вызовы ничего не делают.
+    virtual void setScreen(PluginScreen* /*screen*/) {}
+    [[nodiscard]] virtual PluginScreen* screen() const { return nullptr; }
 };
 
 } // namespace rccfrg::gameplay

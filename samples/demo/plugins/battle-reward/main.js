@@ -9,7 +9,10 @@
 // С API 3 (шаг M12e) — событие шины enemyKilled: каждый побеждённый враг прибавляет 1 к переменной
 // «Побеждено врагов» (параметр, в демо — переменная 7 enemies_defeated); её называет Летописец на лугу.
 // Разрешение state (запись переменной).
-import { events, inventory, params, state, log } from "rccfrg";
+//
+// С API 4 (шаг M13a) — эффекты экрана: победа без потерь отмечается золотой вспышкой и пыльцой (эффект частиц 2
+// «Пыльца») над героем — их видно, когда бой закрылся и карта пошла дальше. Разрешение screen.
+import { events, inventory, params, particles, screen, state, log } from "rccfrg";
 
 events.on("enemyKilled", (enemy) => {
     const total = state.getVariable(params.defeatedVariable) + 1;
@@ -26,6 +29,8 @@ events.on("battleEnd", (battle) => {
         return;
     }
     inventory.changeGold(params.bonusGold);
+    screen.flash("#ffd84a", 120, 40);
+    particles.play(2, "player");
     log(`победа без потерь над группой ${battle.troopId}: +${params.bonusGold} золота сверх награды (${battle.gold})`);
 });
 

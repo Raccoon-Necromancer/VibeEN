@@ -268,8 +268,18 @@ MapScene::MapScene(MapContext& context, std::shared_ptr<MapWorld> world, core::H
     : m_context(context), m_world(std::move(world)), m_atlas(std::move(atlas)), m_mapName(std::move(mapName)),
       m_interpreter(context.state, m_messages, this, &context.game.database) {}
 
+MapScene::~MapScene() {
+    if (m_context.plugins != nullptr && m_context.plugins->screen() == static_cast<PluginScreen*>(this)) {
+        m_context.plugins->setScreen(nullptr);
+    }
+}
+
 void MapScene::start() {
     m_covered = false;
+    // Эффекты экрана и частицы плагинов (API 4) — на этой карте; под меню тоже (карта стоит, эффект виден после).
+    if (m_context.plugins != nullptr) {
+        m_context.plugins->setScreen(this);
+    }
     m_battleRunning = m_encounterBattle != nullptr || m_encounterStep >= 0; // вернулись — бой закончен
     if (m_entered) {
         // Возврат из меню или магазина: событие, которое его открыло, идёт дальше.

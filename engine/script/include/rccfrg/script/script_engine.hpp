@@ -126,6 +126,8 @@ public:
     void loadData(const std::string& json) override;
     [[nodiscard]] int modifyDamage(const gameplay::DamageInfo& damage) override;
     [[nodiscard]] std::optional<std::string> markupTag(std::string_view name, std::string_view arg) override;
+    void setScreen(gameplay::PluginScreen* screen) override;
+    [[nodiscard]] gameplay::PluginScreen* screen() const override;
 
     struct Impl;
 

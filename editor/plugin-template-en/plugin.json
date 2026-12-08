@@ -6,7 +6,7 @@
   "description": "A new plugin: a sample parameter and event command.",
   "pluginVersion": "0.1.0",
   "author": "{{author}}",
-  "api": 3,
+  "api": 4,
   "engine": ">=0.1",
   "main": "main.js",
   "permissions": ["state"],

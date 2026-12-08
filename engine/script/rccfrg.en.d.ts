@@ -6,7 +6,8 @@
 //   1 — M2c–M6b: commands, events (frame, mapEnter), state, storage, log;
 //   2 — M6c: params, inventory, party, markup, events battleStart, battleEnd, damage, permissions;
 //   3 — M12e: engine events on the event bus (enemyKilled, itemGained, goldChanged…), own events
-//       events.emit, settings.
+//       events.emit, settings;
+//   4 — M13: screen effects screen (tint, flash, blur and wave), particles, the screen permission.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -249,7 +250,6 @@ declare module "rccfrg" {
         changeLevel(actorId: number, delta: number): void;
     };
 
-    /** Markup tags of message text. @since API 2 */
     /**
      * Player settings (the Settings menu), read-only: every read gives the current value. uiScale is a number or
      * "auto". A change is the settingsChanged event. @since API 3
@@ -264,11 +264,48 @@ declare module "rccfrg" {
         battleSpeed: number;
         autoBattle: boolean;
         virtualGamepad: Readonly<{ size: number; transparency: number }>;
+        /** Effects quality (since M13): particles and blur; "auto" follows the device. */
+        effectsQuality: "auto" | "high" | "medium" | "low";
     }>;
 
+    /** Markup tags of message text. @since API 2 */
     export const markup: {
         /** {p:name} or {p:name:arg} in a message text — whatever the handler returns. @since API 2 */
         register(name: string, handler: (arg: string) => string | number): void;
+    };
+
+    /**
+     * Screen effects on the current map — like the event commands "Screen Tone", "Screen Flash", "Screen Effect"
+     * (they do not wait for the end). Steps are logical, 60 per second. Numbers out of range go to the nearest
+     * limit. No map (title screen) — nothing happens. Permission screen. @since API 4
+     */
+    export const screen: {
+        /**
+         * World tone: added to the channels −255…255 and gray 0…255, smoothly over frames steps (60 by default;
+         * 0 — at once). screen.tint(0, 0, 0) is the normal color. @since API 4
+         */
+        tint(red: number, green: number, blue: number, gray?: number, frames?: number): void;
+        /** A flash of color "#rrggbb" with opacity strength 0…255 (170), fading over frames steps (30). @since API 4 */
+        flash(color: string, strength?: number, frames?: number): void;
+        /**
+         * World effect: "blur", or "wave" along the rows; strength 0…32 pixels (0 removes it), smoothly over
+         * frames steps (60). @since API 4
+         */
+        effect(kind: "blur" | "wave", strength: number, frames?: number): void;
+    };
+
+    /** Where a particle effect plays: "player" is the hero, a number is a map event ID, { x, y } is a map cell. */
+    export type ParticleTarget = "player" | number | { x: number; y: number };
+
+    /** Particle effects (data/database/particles.json) on the current map. Permission screen. @since API 4 */
+    export const particles: {
+        /**
+         * Start effect effectId at where (the hero by default). loop — until stopped (particles.stop), otherwise
+         * for the effect's duration (a second without one). false — no such effect, target or map. @since API 4
+         */
+        play(effectId: number, where?: ParticleTarget, loop?: boolean): boolean;
+        /** Stop effect effectId (0 or none — all of them) at where (the hero by default). @since API 4 */
+        stop(effectId?: number, where?: ParticleTarget): boolean;
     };
 }
 

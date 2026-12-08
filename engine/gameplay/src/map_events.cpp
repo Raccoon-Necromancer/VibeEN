@@ -261,6 +261,14 @@ bool MapScene::screenCommand(const data::EventCommand& command) {
     return true;
 }
 
+bool MapScene::pluginCommand(const data::EventCommand& command) {
+    if (const auto* particles = std::get_if<data::ParticlesCommand>(&command.body)) {
+        const int target = particles->target == data::kRouteThisEvent ? data::kRoutePlayer : particles->target;
+        return playParticles(particles->effect, target, particles->x, particles->y, particles->mode);
+    }
+    return screenCommand(command);
+}
+
 void MapScene::particles(const data::ParticlesCommand& command, int eventId) {
     const int target = command.target == data::kRouteThisEvent ? eventId : command.target;
     if (!playParticles(command.effect, target, command.x, command.y, command.mode)) {

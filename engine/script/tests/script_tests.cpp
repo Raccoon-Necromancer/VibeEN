@@ -4,6 +4,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/vfs.hpp>
+#include <rccfrg/data/event.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/gameplay/events.hpp>
@@ -295,6 +296,93 @@ TEST_CASE("Таблица API: всё реализовано и описано �
     for (const std::string_view name : {"params", "inventory", "party", "markup"}) {
         CHECK(std::find(level2.begin(), level2.end(), name) != level2.end());
     }
+}
+
+// Экран карты для API уровня 4: запоминает команды; частицы «есть» только у эффекта 2.
+struct RecordingScreen final : gameplay::PluginScreen {
+    std::vector<data::EventCommand> commands;
+    bool pluginCommand(const data::EventCommand& command) override {
+        commands.push_back(command);
+        const auto* particles = std::get_if<data::ParticlesCommand>(&command.body);
+        return particles == nullptr || particles->effect == 2 || particles->mode == data::ParticlesMode::Stop;
+    }
+};
+
+TEST_CASE("Плагин уровня 4: screen и particles — команды экрану карты, разрешение screen") {
+    Fixture f;
+    RecordingScreen screen;
+    const data::PluginDef fx = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "fx", "api": 4,
+        "permissions": ["screen"] })");
+    REQUIRE(f.loadPlugin(fx, R"js(
+        import { commands, screen, particles } from "rccfrg";
+        commands.register("fx.all", () => {
+            screen.tint(-68, -68, 300, 20);
+            screen.flash("#ffd84a", 120, 40);
+            screen.effect("wave", 99);
+            const a = particles.play(2, "player", true);
+            const b = particles.play(5, 3);
+            const c = particles.stop(0, { x: 4, y: 9 });
+            return `${a},${b},${c}`;
+        });
+        commands.register("fx.bad", () => {
+            try { screen.flash("жёлтый"); return "нет"; } catch (e) { return e instanceof TypeError ? "TypeError" : "?"; }
+        });
+    )js"));
+    CHECK(f.run("fx.all") == "false,false,false"); // карты нет — ничего не происходит, ответы — false
+    CHECK(f.engine.screen() == nullptr);
+
+    f.engine.setScreen(&screen);
+    CHECK(f.run("fx.all") == "true,false,true");
+    REQUIRE(screen.commands.size() == 6);
+    const auto& tone = std::get<data::ScreenToneCommand>(screen.commands[0].body);
+    CHECK(tone.red == -68);
+    CHECK(tone.blue == 255); // к пределу
+    CHECK(tone.gray == 20);
+    CHECK(tone.frames == 60);
+    const auto& flash = std::get<data::ScreenFlashCommand>(screen.commands[1].body);
+    CHECK(flash.red == 0xff);
+    CHECK(flash.green == 0xd8);
+    CHECK(flash.blue == 0x4a);
+    CHECK(flash.strength == 120);
+    CHECK(flash.frames == 40);
+    const auto& effect = std::get<data::ScreenEffectCommand>(screen.commands[2].body);
+    CHECK(effect.effect == data::ScreenEffectKind::Wave);
+    CHECK(effect.strength == data::kMaxScreenEffectStrength);
+    const auto& play = std::get<data::ParticlesCommand>(screen.commands[3].body);
+    CHECK(play.effect == 2);
+    CHECK(play.target == data::kRoutePlayer);
+    CHECK(play.mode == data::ParticlesMode::Loop);
+    const auto& onEvent = std::get<data::ParticlesCommand>(screen.commands[4].body);
+    CHECK(onEvent.target == 3);
+    CHECK(onEvent.mode == data::ParticlesMode::Once);
+    const auto& stop = std::get<data::ParticlesCommand>(screen.commands[5].body);
+    CHECK(stop.mode == data::ParticlesMode::Stop);
+    CHECK(stop.effect == 0);
+    CHECK(stop.target == data::kParticlesAtCell);
+    CHECK(stop.x == 4);
+    CHECK(stop.y == 9);
+    CHECK(f.run("fx.bad") == "TypeError");
+
+    // Без разрешения screen — ошибка в логе и undefined, экрану ничего не приходит.
+    const data::PluginDef quiet = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "quiet", "api": 4,
+        "permissions": [] })");
+    REQUIRE(f.loadPlugin(quiet, R"js(
+        import { commands, screen } from "rccfrg";
+        commands.register("quiet.tint", () => String(screen.tint(10, 10, 10)));
+    )js"));
+    screen.commands.clear();
+    {
+        const LogCapture log;
+        CHECK(f.run("quiet.tint") == "undefined");
+        CHECK(log.errors("screen") >= 1);
+    }
+    CHECK(screen.commands.empty());
+
+    // Уровень 3 не видит screen.
+    const data::PluginDef old = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "old", "api": 3,
+        "permissions": [] })");
+    CHECK_FALSE(f.loadPlugin(old, R"js(import { screen } from "rccfrg";)js"));
+    f.engine.setScreen(nullptr);
 }
 
 TEST_CASE("Плагин уровня 2: свой модуль rccfrg — параметры и хранилище, разрешения") {

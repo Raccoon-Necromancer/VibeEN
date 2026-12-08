@@ -114,7 +114,7 @@ struct MapContext {
 //
 // Интерфейс (проход UI, физические пиксели): название карты при входе, окно сообщений
 // (через MessageView), рамка и панель отладки.
-class MapScene final : public scene::Scene, private EventHost {
+class MapScene final : public scene::Scene, private EventHost, private PluginScreen {
 public:
     struct Start {
         std::string mapId;
@@ -140,6 +140,10 @@ public:
     // prepare, затем create — сцена для SceneManager::goTo с обещанием (переход на карту). start.restore должен
     // жить, пока обещание не готово.
     [[nodiscard]] static core::Future<std::unique_ptr<scene::Scene>> load(MapContext& context, const Start& start);
+
+    ~MapScene() override;
+    MapScene(const MapScene&) = delete;
+    MapScene& operator=(const MapScene&) = delete;
 
     void start() override;
     void stop() override;
@@ -261,6 +265,8 @@ private:
     }
     [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
     bool screenCommand(const data::EventCommand& command) override;
+    // PluginScreen: screen.* и particles.* плагинов (API уровня 4).
+    bool pluginCommand(const data::EventCommand& command) override;
     void particles(const data::ParticlesCommand& command, int eventId) override;
     // Частицы (map_events.cpp): точка цели в пикселях мира (середина клетки); nullopt — цели нет.
     [[nodiscard]] std::optional<std::pair<float, float>> particleAnchor(int target, int x, int y) const;

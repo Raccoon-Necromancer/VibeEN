@@ -6,7 +6,8 @@
 //   1 — M2c–M6b: commands, events (frame, mapEnter), state, storage, log;
 //   2 — M6c: params, inventory, party, markup, события battleStart, battleEnd, damage, разрешения;
 //   3 — M12e: события движка на шине (enemyKilled, itemGained, goldChanged…), свои события events.emit,
-//       settings.
+//       settings;
+//   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, разрешение screen.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -262,12 +263,48 @@ declare module "rccfrg" {
         battleSpeed: number;
         autoBattle: boolean;
         virtualGamepad: Readonly<{ size: number; transparency: number }>;
+        /** Качество эффектов (с M13): частицы и размытие; "auto" — по устройству. */
+        effectsQuality: "auto" | "high" | "medium" | "low";
     }>;
 
     /** Теги разметки текста сообщений. @since API 2 */
     export const markup: {
         /** {p:name} или {p:name:arg} в тексте сообщения — то, что вернёт обработчик. @since API 2 */
         register(name: string, handler: (arg: string) => string | number): void;
+    };
+
+    /**
+     * Эффекты экрана на текущей карте — как команды событий «Тон экрана», «Вспышка экрана», «Эффект экрана»
+     * (не ждут конца). Шаги — логические, 60 в секунду. Числа вне пределов — к ближайшему пределу. Карты нет
+     * (титул) — ничего. Разрешение screen. @since API 4
+     */
+    export const screen: {
+        /**
+         * Тон мира: прибавка к каналам −255…255 и серость 0…255, плавно за frames шагов (по умолчанию 60; 0 —
+         * сразу). screen.tint(0, 0, 0) — обычный цвет. @since API 4
+         */
+        tint(red: number, green: number, blue: number, gray?: number, frames?: number): void;
+        /** Вспышка цвета "#rrggbb" с непрозрачностью strength 0…255 (170), гаснет за frames шагов (30). @since API 4 */
+        flash(color: string, strength?: number, frames?: number): void;
+        /**
+         * Эффект мира: "blur" — размытие, "wave" — волна по строкам; сила 0…32 пикселей (0 — снять), плавно за
+         * frames шагов (60). @since API 4
+         */
+        effect(kind: "blur" | "wave", strength: number, frames?: number): void;
+    };
+
+    /** Где эффект частиц: "player" — герой, число — событие карты по ID, { x, y } — клетка карты. */
+    export type ParticleTarget = "player" | number | { x: number; y: number };
+
+    /** Эффекты частиц (data/database/particles.json) на текущей карте. Разрешение screen. @since API 4 */
+    export const particles: {
+        /**
+         * Запустить эффект effectId у цели where (по умолчанию — герой). loop — пока не снят (particles.stop),
+         * иначе — на длительность эффекта (без неё — секунду). false — нет эффекта, цели или карты. @since API 4
+         */
+        play(effectId: number, where?: ParticleTarget, loop?: boolean): boolean;
+        /** Снять эффект effectId (0 или без него — все) у цели where (по умолчанию — герой). @since API 4 */
+        stop(effectId?: number, where?: ParticleTarget): boolean;
     };
 }
 

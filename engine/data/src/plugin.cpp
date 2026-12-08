@@ -46,7 +46,7 @@ constexpr std::string_view kRecordKeys[] = {"actor", "item",  "weapon", "armor",
                                             "skill", "state", "enemy",  "troop", "common-event"};
 
 constexpr PluginPermissionInfo kPermissions[] = {
-    {"state", 2}, {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2},
+    {"state", 2}, {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2}, {"screen", 4},
 };
 
 // Поле объекта (в parseField имя field занято самим полем плагина).
@@ -396,6 +396,9 @@ std::string pluginPermissionDescription(std::string_view key) {
     }
     if (key == "battle") {
         return core::msg("plugin.permission.battle", "хуки боя и изменение урона");
+    }
+    if (key == "screen") {
+        return core::msg("plugin.permission.screen", "тон, вспышка и эффекты экрана, частицы");
     }
     return {};
 }
