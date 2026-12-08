@@ -133,8 +133,16 @@ data::ParticleEmitter Weather::snowEmitter(int power, int layer, float width, fl
     return e;
 }
 
+float Weather::areaScale() const noexcept {
+    return std::clamp(m_width * m_height / (kReferenceWidth * kReferenceHeight), kMinAreaScale, kMaxAreaScale);
+}
+
 void Weather::start(Layer& layer) {
-    const auto play = [&](const data::ParticleEmitter& emitter, float aspect, std::size_t slot) {
+    const auto play = [&](data::ParticleEmitter emitter, float aspect, std::size_t slot) {
+        // Предел живых частиц — с запасом на самый большой вид: частоту рождения задаёт applyScale.
+        emitter.maxParticles =
+            std::min(static_cast<int>(std::ceil(static_cast<double>(emitter.maxParticles) * kMaxAreaScale)),
+                     data::kMaxParticlesPerEffect);
         const render::Texture texture = m_sources.texture ? m_sources.texture(emitter) : render::Texture{};
         layer.handles[slot] = m_particles->play(emitter, m_width / 2.0f, m_height / 2.0f, texture);
         m_particles->setAspect(layer.handles[slot], aspect);
@@ -189,8 +197,9 @@ void Weather::stop(Layer& layer) noexcept {
 }
 
 void Weather::applyScale(Layer& layer) noexcept {
+    const float area = areaScale();
     for (const scene::ParticleHandle& handle : layer.handles) {
-        m_particles->setRateScale(handle, layer.scale);
+        m_particles->setRateScale(handle, layer.scale * area);
     }
 }
 
@@ -200,6 +209,7 @@ void Weather::set(const data::WeatherSetting& setting, int frames) {
     if (target == m_current.setting) {
         return; // та же погода (или переход к ней уже идёт)
     }
+    m_prewarmed = false;
     // Прежняя гаснущая перестаёт рождать частицы сразу, нынешняя гаснет с того, что набрала.
     stop(m_previous);
     m_previous = m_current;
@@ -236,10 +246,17 @@ void Weather::reset(const data::WeatherSetting& setting) {
     m_thunderIn = -1;
     m_thunder = false;
     start(m_current);
-    if (!m_current.setting.none()) {
-        for (int i = 0; i < kPrewarmSteps; ++i) {
-            m_particles->update(kPrewarmStep);
-        }
+    applyScale(m_current);
+    prewarm();
+}
+
+void Weather::prewarm() {
+    m_prewarmed = !m_current.setting.none();
+    if (!m_prewarmed) {
+        return;
+    }
+    for (int i = 0; i < kPrewarmSteps; ++i) {
+        m_particles->update(kPrewarmStep);
     }
 }
 
@@ -249,11 +266,22 @@ void Weather::setViewSize(float width, float height) {
     }
     m_width = width;
     m_height = height;
+    if (m_prewarmed && !m_hasView) {
+        // После reset ещё не рисовали: частицы набраны на прежний размер — набрать заново на этот, иначе край
+        // широкого экрана пуст, пока не родятся новые.
+        m_particles->clear();
+        m_current.handles = {};
+        start(m_current);
+        applyScale(m_current);
+        prewarm();
+        return;
+    }
     for (Layer* layer : {&m_current, &m_previous}) {
         for (const scene::ParticleHandle& handle : layer->handles) {
             m_particles->setArea(handle, width + 2.0f * kMargin, height + 2.0f * kMargin);
             m_particles->move(handle, width / 2.0f, height / 2.0f);
         }
+        applyScale(*layer);
     }
 }
 
@@ -328,6 +356,7 @@ void Weather::draw(render::Renderer& renderer, const render::RectF& view) {
         dy = view.y - m_viewY;
     }
     m_hasView = true;
+    m_prewarmed = false;
     m_viewX = view.x;
     m_viewY = view.y;
     if (m_particles->alive() == 0) {

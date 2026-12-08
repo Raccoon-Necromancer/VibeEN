@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <vector>
 
 using namespace rccfrg;
@@ -135,10 +136,10 @@ TEST_CASE("Погода: эффект «на весь экран» из базы
     data::ParticleEmitter sparks = petals;
     sparks.fullScreen = false;
     Weather weather;
-    weather.bind({[&](int id) -> const data::ParticleEmitter* {
-                      return id == 1 ? &petals : id == 2 ? &sparks : nullptr;
-                  },
-                  {}});
+    weather.bind(
+        {[&](int id) -> const data::ParticleEmitter* { return id == 1   ? &petals
+                                                              : id == 2 ? &sparks
+                                                                        : nullptr; }, {}});
     weather.set({data::WeatherKind::Effect, 5, 1}, 0);
     steps(weather, 60);
     const int normal = weather.particleCount();
@@ -149,4 +150,31 @@ TEST_CASE("Погода: эффект «на весь экран» из базы
     weather.reset({data::WeatherKind::Effect, 9, 3}); // эффекта нет
     steps(weather, 60);
     CHECK(weather.particleCount() == 0);
+}
+
+TEST_CASE("Погода: частиц — по площади вида, после входа на карту они сразу на весь широкий экран") {
+    test::FakeRenderer renderer(1280, 720, /*recordSprites=*/true);
+    const auto steady = [](float width, float height) {
+        Weather weather;
+        weather.setViewSize(width, height);
+        weather.reset(rain(5));
+        steps(weather, 120);
+        return weather.particleCount();
+    };
+    const int screen = steady(1280.0f, 720.0f);
+    const int wide = steady(1728.0f, 720.0f); // телефон 2,4 : 1
+    const int small = steady(640.0f, 360.0f);
+    CHECK(wide > screen * 5 / 4);
+    CHECK(small < screen / 2);
+    CHECK(steady(6000.0f, 4000.0f) <= screen * 3); // предел — 2,5 раза
+
+    // Частицы набраны на 1280 × 720 (размер ещё не известен), первый кадр — на 1728 × 720: набраны заново.
+    Weather weather;
+    weather.reset(rain(5));
+    weather.draw(renderer, {0.0f, 0.0f, 1728.0f, 720.0f});
+    float right = 0.0f;
+    for (const render::Vertex2D& vertex : renderer.geometry) {
+        right = std::max(right, vertex.x);
+    }
+    CHECK(right > 1500.0f);
 }

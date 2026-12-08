@@ -42,6 +42,13 @@ public:
     static constexpr int kCapacity = 2048;
     // Запас вокруг вида: частицы рождаются и переносятся в нём, край экрана не пустеет.
     static constexpr float kMargin = 48.0f;
+    // Частиц встроенной погоды и эффекта — столько, сколько задано, на вид 1280 × 720 (безопасная область экрана);
+    // на виде больше или меньше — пропорционально площади, от четверти до 2,5 раза: дождь одинаково густой на
+    // широком телефоне, на компьютере и в окне карты редактора при любом масштабе.
+    static constexpr float kReferenceWidth = 1280.0f;
+    static constexpr float kReferenceHeight = 720.0f;
+    static constexpr float kMinAreaScale = 0.25f;
+    static constexpr float kMaxAreaScale = 2.5f;
 
     // Эффект раздела «Частицы» по ID (nullptr — нет) и текстура частиц эмиттера.
     struct Sources {
@@ -104,6 +111,10 @@ private:
     void start(Layer& layer);
     void stop(Layer& layer) noexcept;
     void applyScale(Layer& layer) noexcept;
+    // Набрать частицы, будто погода идёт уже 3 секунды.
+    void prewarm();
+    // Доля площади вида от 1280 × 720 в пределах kMinAreaScale…kMaxAreaScale.
+    [[nodiscard]] float areaScale() const noexcept;
     [[nodiscard]] float nextUnit() noexcept;
     [[nodiscard]] int nextLightning() noexcept;
     void updateStorm();
@@ -117,6 +128,7 @@ private:
     float m_width = 1280.0f;
     float m_height = 720.0f;
     bool m_hasView = false;
+    bool m_prewarmed = false; // частицы набраны reset, рисования с тех пор не было
     float m_viewX = 0.0f;
     float m_viewY = 0.0f;
     // Гроза: шагов до молнии, возраст вспышки (-1 — нет), её яркость, шагов до грома (-1 — нет).
