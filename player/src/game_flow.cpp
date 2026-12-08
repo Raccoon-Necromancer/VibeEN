@@ -87,17 +87,17 @@ void PlayerFlow::autosaveAfterTransfer(const gameplay::MapEntered& entered) {
                 ready = std::move(m_thumbnailWait);
                 m_thumbnailWait.reset();
             }
-            ready->header.thumbnail = thumbnailPng(image, ready->header.mapName);
+            ready->thumbnail = captionedThumbnail(image, ready->header.mapName);
             queueSnapshot(std::move(*ready));
         });
 }
 
-std::vector<std::uint8_t> PlayerFlow::thumbnailPng(const render::Image& image, const std::string& mapName) const {
+render::Image PlayerFlow::captionedThumbnail(const render::Image& image, const std::string& mapName) const {
     if (image.width <= 0 || image.height <= 0) {
         return {};
     }
     const core::ScopedTiming timing("save-thumbnail");
-    return render::encodePng(ui::captionThumbnail(image, mapName, m_deps.captionFont));
+    return ui::captionThumbnail(image, mapName, m_deps.captionFont);
 }
 
 void PlayerFlow::flushThumbnailWait() {
@@ -136,7 +136,7 @@ std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) cons
     // Сохранение из меню: миниатюра — с фона меню (снимок карты этого открытия).
     if (m_deps.snapshots != nullptr) {
         if (const render::Image* thumbnail = m_deps.snapshots->latestThumbnail()) {
-            header.thumbnail = thumbnailPng(*thumbnail, header.mapName);
+            header.thumbnail = render::encodePng(captionedThumbnail(*thumbnail, header.mapName));
         }
     }
     return gameplay::encodeSave(header, snapshot);
@@ -429,6 +429,11 @@ void PlayerFlow::queueSnapshot(SnapshotJob job) {
 std::vector<std::uint8_t> PlayerFlow::encodeSnapshot(const SnapshotJob& job) {
     std::vector<std::uint8_t> bytes = [&] {
         const core::ScopedTiming timing("save-snapshot-encode");
+        if (job.thumbnail.width > 0 && job.header.thumbnail.empty()) {
+            gameplay::SaveHeader header = job.header; // заголовок маленький: партия, уровни, название карты
+            header.thumbnail = render::encodePng(job.thumbnail);
+            return gameplay::encodeSave(header, job.snapshot);
+        }
         return gameplay::encodeSave(job.header, job.snapshot);
     }();
     // Пока m_encoding, запись при уходе в фон ждёт: файл автосохранения пишет кто-то один.

@@ -115,8 +115,8 @@ private:
     // Вход на карту переходом (MapEntered с transfer) — автосохранение: снимок здесь, кодирование и запись — в фоне.
     // Миниатюра (M13a) снимается за пару кадров: снимок ждёт её (m_thumbnailWait) и уходит на кодирование с ней.
     void autosaveAfterTransfer(const gameplay::MapEntered& entered);
-    // Миниатюра с подписью названия карты — PNG для заголовка; пусто — нет картинки.
-    [[nodiscard]] std::vector<std::uint8_t> thumbnailPng(const render::Image& image, const std::string& mapName) const;
+    // Миниатюра с подписью названия карты (шрифт — общий с интерфейсом: только главный поток); пустая — нет картинки.
+    [[nodiscard]] render::Image captionedThumbnail(const render::Image& image, const std::string& mapName) const;
     // Отдать на кодирование снимок, ждущий миниатюры (уход в фон, выход): без неё.
     void flushThumbnailWait();
 
@@ -137,6 +137,8 @@ private:
         // Автосохранение после перехода на карту (её ID): задача кодирования и пишет его (шаг M12b — главный поток
         // не ждёт ни кодирования, ни диска). Пусто — снимок только для ухода в фон.
         std::string autosaveMap;
+        // Миниатюра с подписью (M13a): PNG из неё делает задача кодирования, а не главный поток.
+        render::Image thumbnail;
     };
     [[nodiscard]] SnapshotJob takeSnapshot(const gameplay::MapScene& map) const;
     // Отдать снимок на кодирование: фоновая задача планировщика (M12d; до M12d — свой поток) кодирует снимки, пока
