@@ -162,6 +162,18 @@ void MapScene::applyPage(std::size_t index, int page) {
     if (slot.route && !slot.route->forced) {
         slot.route.reset();
     }
+    // Постоянный эффект частиц страницы (M13a): сменился — прежний гаснет (живые частицы долетают), новый начинается.
+    const int particlesEffect = current != nullptr ? current->particles : 0;
+    if (particlesEffect != slot.particlesEffect || !m_particles.active(slot.particles)) {
+        m_particles.stop(slot.particles);
+        slot.particles = {};
+        slot.particlesEffect = particlesEffect;
+        if (particlesEffect != 0) {
+            const auto& motion = m_world->registry().get<scene::Motion>(slot.entity);
+            const float half = static_cast<float>(m_world->tileSize()) / 2.0f;
+            slot.particles = startParticles(particlesEffect, motion.x + half, motion.y + half);
+        }
+    }
     if (current == nullptr) {
         // Ни одна страница не подходит: события на карте как будто нет.
         m_world->reconfigureCharacter(slot.entity, nullptr, data::EventPriority::Below, true);
@@ -215,7 +227,10 @@ void MapScene::performTransfer() {
     // Новая карта готовится в фоне, пока экран гаснет (шаг M12b); эта карта стоит до замены. Не вышло — экран
     // проявляется на этой карте, событие идёт дальше.
     m_transferring = true;
-    scenes().goTo(load(m_context, start), command.fade, [this, map = command.map](const std::string& error) {
+    const scene::Transition transition = command.transition == data::Transition::Dissolve ? scene::Transition::Dissolve
+                                         : command.transition == data::Transition::None   ? scene::Transition::None
+                                                                                          : scene::Transition::Fade;
+    scenes().goTo(load(m_context, start), transition, [this, map = command.map](const std::string& error) {
         RCCFRG_LOG_ERROR("event", "Перенос на карту \"%s\" не удался: %s", map.c_str(), error.c_str());
         m_transferring = false;
     });
@@ -228,6 +243,114 @@ void MapScene::transfer(const data::TransferCommand& command) {
     if (!m_pendingTransfer && !m_transferring) {
         m_pendingTransfer = command;
     }
+}
+
+bool MapScene::screenCommand(const data::EventCommand& command) {
+    ScreenEffects& screen = m_context.screen;
+    if (const auto* tone = std::get_if<data::ScreenToneCommand>(&command.body)) {
+        screen.setTone({static_cast<float>(tone->red), static_cast<float>(tone->green), static_cast<float>(tone->blue),
+                        static_cast<float>(tone->gray)},
+                       tone->frames);
+    } else if (const auto* flash = std::get_if<data::ScreenFlashCommand>(&command.body)) {
+        screen.flash({static_cast<float>(flash->red) / 255.0f, static_cast<float>(flash->green) / 255.0f,
+                      static_cast<float>(flash->blue) / 255.0f, static_cast<float>(flash->strength) / 255.0f},
+                     flash->frames);
+    } else if (const auto* effect = std::get_if<data::ScreenEffectCommand>(&command.body)) {
+        screen.setEffect(effect->effect, static_cast<float>(effect->strength), effect->frames);
+    }
+    return true;
+}
+
+void MapScene::particles(const data::ParticlesCommand& command, int eventId) {
+    const int target = command.target == data::kRouteThisEvent ? eventId : command.target;
+    if (!playParticles(command.effect, target, command.x, command.y, command.mode)) {
+        RCCFRG_LOG_WARN("event", "Событие %d: частицы %d — нет эффекта или цели %d", eventId, command.effect, target);
+    }
+}
+
+std::optional<std::pair<float, float>> MapScene::particleAnchor(int target, int x, int y) const {
+    const float tile = static_cast<float>(m_world->tileSize());
+    if (target == data::kParticlesAtCell) {
+        return std::pair{(static_cast<float>(x) + 0.5f) * tile, (static_cast<float>(y) + 0.5f) * tile};
+    }
+    scene::Entity entity = m_player;
+    if (target != data::kRoutePlayer) {
+        const auto index = eventIndex(target);
+        if (!index) {
+            return std::nullopt;
+        }
+        entity = m_events[*index].entity;
+    }
+    const auto& motion = m_world->registry().get<scene::Motion>(entity);
+    return std::pair{motion.x + tile / 2.0f, motion.y + tile / 2.0f};
+}
+
+scene::ParticleHandle MapScene::startParticles(int effect, float x, float y) {
+    const data::ParticleEffectDef* def = m_context.game.database.particleEffect(effect);
+    if (def == nullptr) {
+        RCCFRG_LOG_WARN("map", "Эффекта частиц %d нет в particles.json", effect);
+        return {};
+    }
+    return m_particles.play(def->emitter, x, y, m_context.resources.particleTexture(def->emitter));
+}
+
+bool MapScene::playParticles(int effect, int target, int x, int y, data::ParticlesMode mode) {
+    if (mode == data::ParticlesMode::Stop) {
+        bool found = false;
+        for (ParticleRun& run : m_particleRuns) {
+            const bool sameTarget =
+                run.target == target && (target != data::kParticlesAtCell || (run.x == x && run.y == y));
+            if (sameTarget && (effect == 0 || run.effect == effect)) {
+                m_particles.stop(run.handle);
+                found = true;
+            }
+        }
+        return found || effect == 0;
+    }
+    const std::optional<std::pair<float, float>> anchor = particleAnchor(target, x, y);
+    if (!anchor) {
+        return false;
+    }
+    ParticleRun run;
+    run.handle = startParticles(effect, anchor->first, anchor->second);
+    if (!run.handle.valid()) {
+        return false;
+    }
+    run.effect = effect;
+    run.target = target;
+    run.x = x;
+    run.y = y;
+    if (mode == data::ParticlesMode::Once) {
+        const data::ParticleEffectDef* def = m_context.game.database.particleEffect(effect);
+        const double seconds = def->emitter.duration > 0.0 ? def->emitter.duration : 1.0;
+        run.stopIn = std::max(1, static_cast<int>(std::lround(seconds * 60.0)));
+    }
+    m_particleRuns.push_back(run);
+    return true;
+}
+
+void MapScene::updateParticles() {
+    // Эффекты следуют за целью: герой и события ходят.
+    for (ParticleRun& run : m_particleRuns) {
+        if (run.target != data::kParticlesAtCell) {
+            if (const auto anchor = particleAnchor(run.target, run.x, run.y)) {
+                m_particles.move(run.handle, anchor->first, anchor->second);
+            }
+        }
+        if (run.stopIn > 0 && --run.stopIn == 0) {
+            m_particles.stop(run.handle);
+        }
+    }
+    std::erase_if(m_particleRuns, [this](const ParticleRun& run) { return !m_particles.active(run.handle); });
+    const float half = static_cast<float>(m_world->tileSize()) / 2.0f;
+    for (const EventSlot& slot : m_events) {
+        if (slot.particles.valid()) {
+            const auto& motion = m_world->registry().get<scene::Motion>(slot.entity);
+            m_particles.move(slot.particles, motion.x + half, motion.y + half);
+        }
+    }
+    m_particles.setDensity(data::particleDensity(m_context.effectsQuality));
+    m_particles.update(1.0 / 60.0);
 }
 
 bool MapScene::startRoute(int target, int eventId, const data::MoveRoute& route) {
@@ -369,6 +492,7 @@ void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
     m_battleRunning = true;
     m_encounterBattle = std::move(battle);
     m_encounterStep = 0;
+    m_context.screen.flash({1.0f, 1.0f, 1.0f, 0.85f}, kEncounterFlashSteps / 2); // первая из двух вспышек
     const data::BattleSystemDef& system = m_context.game.database.system.battle;
     if (m_context.audio != nullptr) {
         // Музыка карты — с того места, где была; музыка боя (у группы или в системе) — сразу.
@@ -385,7 +509,10 @@ void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
 }
 
 void MapScene::updateEncounter() {
-    if (++m_encounterStep < kEncounterSteps) {
+    if (++m_encounterStep == kEncounterFlashSteps / 2) {
+        m_context.screen.flash({1.0f, 1.0f, 1.0f, 0.85f}, kEncounterFlashSteps / 2); // вторая вспышка
+    }
+    if (m_encounterStep < kEncounterSteps) {
         return;
     }
     m_encounterStep = -1;
@@ -411,11 +538,7 @@ void MapScene::drawEncounter(render::Renderer& renderer) {
     const render::RectF screen{0.0f, 0.0f, static_cast<float>(viewport.output.width),
                                static_cast<float>(viewport.output.height)};
     if (m_encounterStep < kEncounterFlashSteps) {
-        // Две вспышки по 9 шагов: белое вспыхивает и гаснет.
-        const int phase = m_encounterStep % 9;
-        const float strength = 1.0f - static_cast<float>(std::abs(phase - 3)) / 6.0f;
-        renderer.drawRect(screen, {1.0f, 1.0f, 1.0f, 0.85f * std::max(0.0f, strength)});
-        return;
+        return; // две вспышки по 9 шагов — вспышка экрана (ScreenEffects), фильтр мира
     }
     const float t = static_cast<float>(m_encounterStep - kEncounterFlashSteps) /
                     static_cast<float>(kEncounterSteps - kEncounterFlashSteps - 4);
@@ -425,7 +548,8 @@ void MapScene::drawEncounter(render::Renderer& renderer) {
 void MapScene::afterHeroStep() {
     const Party::MapStep step = Party(m_context.state, m_context.game.database).onMapStep();
     if (step.slip) {
-        m_flash = kFlashSteps;
+        // Урон «каждый ход» (яд): мир коротко вспыхивает красным.
+        m_context.screen.flash({0.85f, 0.15f, 0.25f, 0.4f}, kFlashSteps);
     }
     // Вся партия «Без сил» на карте (только при slipDeathOnMap) — поражение.
     const auto& party = m_context.state.party();

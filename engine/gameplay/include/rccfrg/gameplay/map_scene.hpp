@@ -10,11 +10,13 @@
 #include <rccfrg/gameplay/message.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
+#include <rccfrg/gameplay/screen_effects.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
 #include <rccfrg/render/tilemap.hpp>
+#include <rccfrg/scene/particles.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 
 #include <functional>
@@ -80,6 +82,10 @@ struct MapContext {
     std::string music;
     // «Всегда бежать» (настройка): Shift и кнопка бега тогда переводят на шаг.
     bool alwaysDash = false;
+    // Тон, вспышка и эффекты мира (M13a): переживают переход между картами, тон и эффекты — в снимке.
+    ScreenEffects screen;
+    // Качество эффектов (настройка, уже без «авто»): число частиц и размытие.
+    data::EffectsQuality effectsQuality = data::EffectsQuality::High;
 
     bool showDebug = false; // рамка безопасной области и панель отладки
     // Кнопка «≡» экранного геймпада в физических пикселях области вывода (если видна): панель отладки — правее.
@@ -149,6 +155,12 @@ public:
     [[nodiscard]] const std::string& mapName() const noexcept { return m_mapName; }
     // Сущностей мира карты (герой, события) — счётчик профайлера.
     [[nodiscard]] std::uint32_t entityCount() const noexcept;
+    // Живых частиц карты (строка «Рендер» панели отладки).
+    [[nodiscard]] int particleCount() const noexcept { return m_particles.alive(); }
+    // Эффект частиц effect (particles.json) на герое (kRoutePlayer), событии по ID или в клетке (kParticlesAtCell):
+    // once — частицы рождаются в пределах длительности эффекта (без неё — секунду); stop — снять (effect 0 — все
+    // эффекты цели из команд и плагинов). false — эффекта или цели нет.
+    bool playParticles(int effect, int target, int x, int y, data::ParticlesMode mode);
 
     // Снимок для сохранения: GameState, клетка героя, положения событий, музыка. Данные плагинов
     // добавляет плеер.
@@ -193,6 +205,19 @@ private:
         bool pageRouteThrough = false;
         int stepTicks = kWalkStepTicks;
         int idle = 0; // шагов до следующего самостоятельного движения
+        // Постоянный эффект частиц страницы (M13a) и его ID.
+        scene::ParticleHandle particles;
+        int particlesEffect = 0;
+    };
+
+    // Эффект частиц из команды или плагина.
+    struct ParticleRun {
+        scene::ParticleHandle handle;
+        int effect = 0;
+        int target = data::kRouteThisEvent; // kRoutePlayer, ID события или kParticlesAtCell
+        int x = 0; // клетка (kParticlesAtCell)
+        int y = 0;
+        int stopIn = -1; // шагов до конца рождения ("once"); -1 — пока не снят
     };
 
     // Параллельное общее событие.
@@ -235,6 +260,14 @@ private:
         return std::exchange(m_battleOutcome, {});
     }
     [[nodiscard]] bool screenOpen() const override { return m_screenOpen; }
+    bool screenCommand(const data::EventCommand& command) override;
+    void particles(const data::ParticlesCommand& command, int eventId) override;
+    // Частицы (map_events.cpp): точка цели в пикселях мира (середина клетки); nullopt — цели нет.
+    [[nodiscard]] std::optional<std::pair<float, float>> particleAnchor(int target, int x, int y) const;
+    // Запустить эффект effect в точке; пустой хэндл — эффекта нет.
+    scene::ParticleHandle startParticles(int effect, float x, float y);
+    // Шаг частиц: эффекты следуют за целями, "once" гаснут, отработавшие убираются.
+    void updateParticles();
     // Выполнить общее событие, зарезервированное меню (эффект предмета).
     void startReservedCommon();
     // Герой закончил шаг: яд и снятие состояний по шагам, случайная встреча.
@@ -281,7 +314,6 @@ private:
     void drawDebugPanel(render::Renderer& renderer);
     // График времени кадров за 2 с по фазам (профайлер) в прямоугольнике; ширина — вся, высота — по ней.
     void drawProfileGraph(render::Renderer& renderer, float x, float y, float width, float height, double scale);
-    void drawFlash(render::Renderer& renderer);
 
     MapContext& m_context;
     // Общий с подготовкой в фоне (prepare): атлас тайлов собирается по таблице тайлов мира.
@@ -325,8 +357,10 @@ private:
     std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)
     core::Random m_encounterRandom; // шаги до встречи и выбор группы — повторяемо
     int m_encounterCount = -1; // шагов до случайной встречи (-1 — ещё не брошено)
-    int m_flash = 0; // вспышка экрана от урона «каждый ход» (шагов осталось)
-    static constexpr int kFlashSteps = 24;
+    static constexpr int kFlashSteps = 24; // вспышка экрана от урона «каждый ход» (шагов)
+    // Частицы карты (M13a): эффекты страниц событий, команд и плагинов.
+    scene::ParticleSystem m_particles;
+    std::vector<ParticleRun> m_particleRuns;
     // Переход к бою: шаг перехода (-1 — нет), экран боя, который откроется после него, и музыка
     // карты до боя (продолжится с того же места).
     std::unique_ptr<scene::Scene> m_encounterBattle;

@@ -351,6 +351,13 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
             }
         }
     }
+    const std::string particles = "data/database/particles.json";
+    for (std::size_t i = 0; i < db.particles.size(); ++i) {
+        const data::ParticleEmitter& emitter = db.particles[i].emitter;
+        if (emitter.texture == data::ParticleTexture::Image) {
+            c.add(emitter.image, AssetKind::Image, particles, at("particles", i) + ".emitter.image");
+        }
+    }
     for (const data::TilemapDef& tilemap : game.tilemaps.tilemaps) {
         const std::string path = "data/tilemaps/" + tilemap.id + ".json";
         for (std::size_t i = 0; i < tilemap.images.size(); ++i) {

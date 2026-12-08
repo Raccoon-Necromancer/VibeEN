@@ -483,6 +483,28 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
         flag(tr("page.through"), "through");
         ImGui::SameLine();
         flag(tr("page.directionFix"), "directionFix");
+        // Постоянный эффект частиц страницы (M13a): идёт, пока страница действует.
+        int particles = intOr(page, "particles", 0);
+        const std::string current =
+            particles == 0 ? std::string(tr("page.noParticles")) : recordName(Record::Particle, particles);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (ImGui::BeginCombo(tr("page.particles"), current.c_str())) {
+            if (ImGui::Selectable(tr("page.noParticles"), particles == 0) && particles != 0) {
+                edit([&](JsonDocument& target) { target.erase("particles"); });
+            }
+            for (const data::ParticleEffectDef& effect : m_project->game().database.particles) {
+                ImGui::PushID(effect.id);
+                if (ImGui::Selectable(recordName(Record::Particle, effect.id).c_str(), effect.id == particles) &&
+                    effect.id != particles) {
+                    edit([&](JsonDocument& target) { setOrdered(target, "particles", effect.id, kPageKeyOrder); });
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("page.particlesHint"));
+        }
     }
     if (ImGui::CollapsingHeader(tr("page.movement"), ImGuiTreeNodeFlags_DefaultOpen)) {
         drawPageMovement(page, pagePointer);

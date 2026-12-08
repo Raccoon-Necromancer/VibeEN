@@ -4,6 +4,7 @@
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/screen_effects.hpp>
 
 #include <cstdint>
 #include <map>
@@ -73,6 +74,7 @@ struct GameSnapshot {
     std::vector<SavedEvent> events; // события текущей карты
     std::string music; // путь от корня проекта; пусто — тишина
     std::string pluginData = "{}"; // JSON: ID плагина → его объект (rccfrg.storage)
+    ScreenEffects::Saved screen; // тон и эффекты экрана (версия 4); у старых снимков — нейтральные
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -85,15 +87,21 @@ struct SaveHeader {
     std::vector<int> party; // ID персонажей по порядку
     std::vector<int> levels; // их уровни
     std::int64_t savedAt = 0; // время записи, секунды с 1970 года (UTC)
+    // Миниатюра слота — PNG (kThumbnailWidth × kThumbnailHeight, версия 4); пусто — нет (старое сохранение).
+    std::vector<std::uint8_t> thumbnail;
 };
+
+inline constexpr int kThumbnailWidth = 240;
+inline constexpr int kThumbnailHeight = 135;
 
 // Версия формата снимка (тело и заголовок). Старше — ошибка «сохранение новее игры». Версия 2 (M5d) —
 // снаряжение по видам; версия 1 загружается (вид — по слоту и по ID в базе данных). Версия 3 (M7a) — у
 // событий "routeDone", "routeStep", "routeWait", "page"; у страницы с маршрутом — "routeHash", а скорость и «сквозь»
 // из шагов маршрута, если они не как у страницы, — "routeStepTicks" и "routeThrough"; "through" — «сквозь» из
 // маршрута команды, если оно не как у страницы, у любой активной страницы (SavedEvent). В версиях 1 и 2 их нет —
-// маршрут не пройден и идёт сначала.
-inline constexpr int kSnapshotVersion = 3;
+// маршрут не пройден и идёт сначала. Версия 4 (M13a) — в теле "screen" (тон и эффекты экрана), в заголовке
+// "thumbnail" (миниатюра PNG в base64); в старых их нет — тон нейтральный, миниатюры нет.
+inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);
 
@@ -135,6 +143,10 @@ private:
     std::string m_directory; // с '/' на конце
     int m_slots;
 };
+
+// Base64 (RFC 4648, с «=» в конце) — миниатюра в заголовке сохранения. decode: nullopt — не base64.
+[[nodiscard]] std::string encodeBase64(std::span<const std::uint8_t> bytes);
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> decodeBase64(std::string_view text);
 
 // Время игры «Ч:ММ:СС».
 [[nodiscard]] std::string formatPlayTime(std::uint64_t frames);

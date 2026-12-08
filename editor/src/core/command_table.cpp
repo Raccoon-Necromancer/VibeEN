@@ -54,10 +54,10 @@ constexpr FieldDesc kWaitFields[] = {number("frames", "frames", 1, 60 * 60 * 10)
 constexpr std::string_view kCommentKeys[] = {"cmd", "text"};
 constexpr FieldDesc kCommentFields[] = {field("text", K::Multiline, "comment")};
 
-constexpr std::string_view kTransferKeys[] = {"cmd", "map", "x", "y", "direction", "fade"};
+constexpr std::string_view kTransferKeys[] = {"cmd", "map", "x", "y", "direction", "transition"};
 constexpr FieldDesc kTransferFields[] = {field("map", K::Map, "map"), number("x", "x", 0, 1023),
                                          number("y", "y", 0, 1023), optional("direction", K::Direction, "direction"),
-                                         field("fade", K::Bool, "fade")};
+                                         choice("transition", "transition", "fade|dissolve|none")};
 
 constexpr std::string_view kMoveRouteKeys[] = {"cmd", "target", "route", "repeat", "skip", "wait"};
 
@@ -124,6 +124,25 @@ constexpr FieldDesc kStateFields[] = {field("actor", K::BattlerTarget, "target")
 constexpr std::string_view kEscapeKeys[] = {"cmd", "enemy"};
 constexpr FieldDesc kEscapeFields[] = {field("enemy", K::Enemy, "enemy")};
 
+constexpr std::string_view kScreenToneKeys[] = {"cmd", "red", "green", "blue", "gray", "frames", "wait"};
+constexpr FieldDesc kScreenToneFields[] = {number("red", "red", -255, 255),     number("green", "green", -255, 255),
+                                           number("blue", "blue", -255, 255),   number("gray", "gray", 0, 255),
+                                           number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
+
+constexpr std::string_view kScreenFlashKeys[] = {"cmd", "color", "strength", "frames", "wait"};
+constexpr FieldDesc kScreenFlashFields[] = {field("color", K::Color, "color"), number("strength", "strength", 0, 255),
+                                            number("frames", "frames", 1, 3600), field("wait", K::Bool, "waitEnd")};
+
+constexpr std::string_view kScreenEffectKeys[] = {"cmd", "effect", "strength", "frames", "wait"};
+constexpr FieldDesc kScreenEffectFields[] = {choice("effect", "screenEffect", "blur|wave"),
+                                             number("strength", "strength", 0, data::kMaxScreenEffectStrength),
+                                             number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
+
+constexpr std::string_view kParticlesKeys[] = {"cmd", "effect", "target", "x", "y", "mode"};
+constexpr FieldDesc kParticlesFields[] = {choice("mode", "particlesMode", "once|loop|stop"),
+                                          field("effect", K::ParticleEffect, "particleEffect"),
+                                          field("target", K::ParticleTarget, "particleTarget")};
+
 using G = CommandGroup;
 using F = CustomForm;
 
@@ -150,6 +169,10 @@ const CommandDesc kTable[] = {
     {"change-state", G::Party, kStateFields, F::None, false, kStateKeys},
     {"transfer", G::Map, kTransferFields, F::Transfer, false, kTransferKeys},
     {"move-route", G::Map, {}, F::MoveRoute, false, kMoveRouteKeys},
+    {"screen-tone", G::Map, kScreenToneFields, F::None, false, kScreenToneKeys},
+    {"screen-flash", G::Map, kScreenFlashFields, F::None, false, kScreenFlashKeys},
+    {"screen-effect", G::Map, kScreenEffectFields, F::None, false, kScreenEffectKeys},
+    {"particles", G::Map, kParticlesFields, F::None, false, kParticlesKeys},
     {"shop", G::Screens, kShopFields, F::Shop, false, kShopKeys},
     {"open-menu", G::Screens, {}, F::None, false, kCmdOnly},
     {"menu-access", G::Screens, kAccessFields, F::None, false, kAccessKeys},
@@ -220,6 +243,40 @@ std::string onOff(bool value, const SummaryContext& context) {
 
 std::string directionName(std::string_view direction, const SummaryContext& context) {
     return term(context, "value.direction." + std::string(direction));
+}
+
+// «60 кадров, ждать».
+std::string framesWait(const JsonDocument& command, int fallback, const SummaryContext& context) {
+    std::string result = format(context, "summary.frames", {std::to_string(intOr(command, "frames", fallback))});
+    if (boolOr(command, "wait", false)) {
+        result += ", " + term(context, "summary.wait");
+    }
+    return result;
+}
+
+std::string particleLabel(int id, const SummaryContext& context) {
+    std::string label = "#" + std::to_string(id);
+    if (context.game != nullptr) {
+        if (const data::ParticleEffectDef* effect = context.game->database.particleEffect(id)) {
+            label += " " + text(context, effect->name);
+        }
+    }
+    return label;
+}
+
+std::string particleTargetLabel(const JsonDocument& command, const SummaryContext& context) {
+    const JsonDocument* target = fieldOf(command, "target");
+    if (target == nullptr || !target->is_string()) {
+        return target != nullptr && target->is_number_integer()
+                   ? format(context, "value.target.event", {std::to_string(target->get<int>())})
+                   : term(context, "value.target.this");
+    }
+    const std::string name = target->get<std::string>();
+    if (name == "cell") {
+        return format(context, "value.target.cell",
+                      {std::to_string(intOr(command, "x", 0)), std::to_string(intOr(command, "y", 0))});
+    }
+    return term(context, name == "player" ? "value.target.player" : "value.target.this");
 }
 
 } // namespace
@@ -320,6 +377,9 @@ CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
     if (!game.project.sounds.ok.empty()) {
         defaults.sound = game.project.sounds.ok;
     }
+    if (!db.particles.empty()) {
+        defaults.particleEffect = db.particles.front().id;
+    }
     defaults.term = std::move(term);
     return defaults;
 }
@@ -353,7 +413,7 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
         c["map"] = defaults.map;
         c["x"] = 0;
         c["y"] = 0;
-        c["fade"] = true;
+        c["transition"] = "fade";
     } else if (id == "move-route") {
         c["target"] = "player";
         c["route"] = JsonDocument::array({JsonDocument::object({{"move", "down"}})});
@@ -417,6 +477,28 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
         c["state"] = defaults.state;
     } else if (id == "enemy-escape") {
         c["enemy"] = "all";
+    } else if (id == "screen-tone") {
+        // Вечер: теплее и темнее.
+        c["red"] = 30;
+        c["green"] = -10;
+        c["blue"] = -60;
+        c["gray"] = 0;
+        c["frames"] = 60;
+        c["wait"] = false;
+    } else if (id == "screen-flash") {
+        c["color"] = "#ffffff";
+        c["strength"] = 170;
+        c["frames"] = 30;
+        c["wait"] = false;
+    } else if (id == "screen-effect") {
+        c["effect"] = "blur";
+        c["strength"] = 4;
+        c["frames"] = 60;
+        c["wait"] = false;
+    } else if (id == "particles") {
+        c["effect"] = defaults.particleEffect;
+        c["target"] = "this";
+        c["mode"] = "once";
     }
     return c;
 }
@@ -532,10 +614,19 @@ std::string itemConditionPart(const JsonDocument& value, data::ItemKind kind, co
 
 } // namespace
 
+std::string transitionOf(const JsonDocument& command) {
+    if (const JsonDocument* transition = fieldOf(command, "transition");
+        transition != nullptr && transition->is_string()) {
+        return transition->get<std::string>();
+    }
+    return boolOr(command, "fade", true) ? "fade" : "none";
+}
+
 bool skippedInBattle(std::string_view id) noexcept {
-    // BattleManager::EventHostImpl: переноса, маршрутов, экранов и плагинов в бою нет.
-    constexpr std::string_view kSkipped[] = {"transfer",  "move-route", "shop",   "open-menu",
-                                             "save-menu", "battle",     "plugin", "script"};
+    // BattleManager::EventHostImpl: переноса, маршрутов, экранов, эффектов карты и плагинов в бою нет.
+    constexpr std::string_view kSkipped[] = {"transfer",    "move-route",   "shop",          "open-menu",
+                                             "save-menu",   "battle",       "plugin",        "script",
+                                             "screen-tone", "screen-flash", "screen-effect", "particles"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
 
@@ -731,8 +822,8 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         if (const std::string direction = stringOr(command, "direction"); !direction.empty()) {
             details += ", " + directionName(direction, context);
         }
-        if (!boolOr(command, "fade", true)) {
-            details += ", " + term(context, "summary.noFade");
+        if (const std::string transition = transitionOf(command); transition != "fade") {
+            details += ", " + term(context, "value.transition." + transition);
         }
     } else if (id == "move-route") {
         const JsonDocument* target = fieldOf(command, "target");
@@ -803,6 +894,27 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     } else if (id == "enemy-escape") {
         details =
             battlerTarget(JsonDocument::object({{"enemy", valueOr(command, "enemy", JsonDocument("all"))}}), context);
+    } else if (id == "screen-tone") {
+        details = format(context, "summary.tone",
+                         {std::to_string(intOr(command, "red", 0)), std::to_string(intOr(command, "green", 0)),
+                          std::to_string(intOr(command, "blue", 0)), std::to_string(intOr(command, "gray", 0))}) +
+                  ", " + framesWait(command, 60, context);
+    } else if (id == "screen-flash") {
+        details = stringOr(command, "color", "#ffffff") + " · " + std::to_string(intOr(command, "strength", 170)) +
+                  ", " + framesWait(command, 30, context);
+    } else if (id == "screen-effect") {
+        const int strength = intOr(command, "strength", 4);
+        details = term(context, "value.screenEffect." + stringOr(command, "effect", "blur")) + " " +
+                  (strength == 0 ? term(context, "summary.effectOff") : std::to_string(strength)) + ", " +
+                  framesWait(command, 60, context);
+    } else if (id == "particles") {
+        const std::string mode = stringOr(command, "mode", "once");
+        const int effect = intOr(command, "effect", 0);
+        details = term(context, "value.particlesMode." + mode);
+        if (mode != "stop" || effect != 0) {
+            details += " " + particleLabel(effect, context);
+        }
+        details += " — " + particleTargetLabel(command, context);
     } else if (desc == nullptr) {
         return data::writeJsonLine(command);
     }

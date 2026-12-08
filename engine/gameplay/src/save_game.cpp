@@ -264,8 +264,37 @@ GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
 }
 
 Json headerToJson(const SaveHeader& header) {
-    return {{"version", kSnapshotVersion}, {"mapName", header.mapName}, {"playFrames", header.playFrames},
-            {"party", header.party},       {"levels", header.levels},   {"savedAt", header.savedAt}};
+    Json json = {{"version", kSnapshotVersion}, {"mapName", header.mapName}, {"playFrames", header.playFrames},
+                 {"party", header.party},       {"levels", header.levels},   {"savedAt", header.savedAt}};
+    if (!header.thumbnail.empty()) {
+        json["thumbnail"] = encodeBase64(header.thumbnail);
+    }
+    return json;
+}
+
+Json screenToJson(const ScreenEffects::Saved& screen) {
+    const render::Tone& tone = screen.tone;
+    return {{"tone", {tone.red, tone.green, tone.blue, tone.gray}}, {"blur", screen.blur}, {"wave", screen.wave}};
+}
+
+ScreenEffects::Saved screenFromJson(const Json& object) {
+    ScreenEffects::Saved screen;
+    const Json& tone = need(object, "tone");
+    if (!tone.is_array() || tone.size() != 4) {
+        broken("поле «screen.tone» — не массив из 4 чисел");
+    }
+    const auto number = [](const Json& value, const char* name, double min, double max) {
+        if (!value.is_number()) {
+            broken(std::string("поле «") + name + "» — не число");
+        }
+        return static_cast<float>(std::clamp(value.get<double>(), min, max));
+    };
+    screen.tone = {number(tone[0], "screen.tone", -255.0, 255.0), number(tone[1], "screen.tone", -255.0, 255.0),
+                   number(tone[2], "screen.tone", -255.0, 255.0), number(tone[3], "screen.tone", 0.0, 255.0)};
+    constexpr auto kMax = static_cast<double>(data::kMaxScreenEffectStrength);
+    screen.blur = number(need(object, "blur"), "screen.blur", 0.0, kMax);
+    screen.wave = number(need(object, "wave"), "screen.wave", 0.0, kMax);
+    return screen;
 }
 
 SaveHeader headerFromJson(const Json& object) {
@@ -279,6 +308,12 @@ SaveHeader headerFromJson(const Json& object) {
         header.levels.push_back(intOf(level, "levels"));
     }
     header.savedAt = savedAtOf(need(object, "savedAt"));
+    // С версии 4 (M13a). Повреждённая миниатюра не мешает загрузке: слот показывается с рамкой без картинки.
+    if (const auto thumbnail = object.find("thumbnail"); thumbnail != object.end() && thumbnail->is_string()) {
+        if (auto bytes = decodeBase64(thumbnail->get<std::string>())) {
+            header.thumbnail = std::move(*bytes);
+        }
+    }
     return header;
 }
 
@@ -290,6 +325,60 @@ void checkVersion(const Json& object) {
 }
 
 } // namespace
+
+namespace {
+
+constexpr std::string_view kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+} // namespace
+
+std::string encodeBase64(std::span<const std::uint8_t> bytes) {
+    std::string text;
+    text.reserve((bytes.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::size_t left = bytes.size() - i;
+        const std::uint32_t chunk = (static_cast<std::uint32_t>(bytes[i]) << 16U) |
+                                    (left > 1 ? static_cast<std::uint32_t>(bytes[i + 1]) << 8U : 0U) |
+                                    (left > 2 ? static_cast<std::uint32_t>(bytes[i + 2]) : 0U);
+        text += kBase64[(chunk >> 18U) & 63U];
+        text += kBase64[(chunk >> 12U) & 63U];
+        text += left > 1 ? kBase64[(chunk >> 6U) & 63U] : '=';
+        text += left > 2 ? kBase64[chunk & 63U] : '=';
+    }
+    return text;
+}
+
+std::optional<std::vector<std::uint8_t>> decodeBase64(std::string_view text) {
+    if (text.size() % 4 != 0) {
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(text.size() / 4 * 3);
+    for (std::size_t i = 0; i < text.size(); i += 4) {
+        std::uint32_t chunk = 0;
+        int padding = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            const char c = text[i + k];
+            std::uint32_t value = 0;
+            if (c == '=' && i + 4 == text.size() && k >= 2) {
+                ++padding;
+            } else if (const std::size_t found = kBase64.find(c); found != std::string_view::npos && padding == 0) {
+                value = static_cast<std::uint32_t>(found);
+            } else {
+                return std::nullopt;
+            }
+            chunk = (chunk << 6U) | value;
+        }
+        bytes.push_back(static_cast<std::uint8_t>(chunk >> 16U));
+        if (padding < 2) {
+            bytes.push_back(static_cast<std::uint8_t>((chunk >> 8U) & 0xFFU));
+        }
+        if (padding < 1) {
+            bytes.push_back(static_cast<std::uint8_t>(chunk & 0xFFU));
+        }
+    }
+    return bytes;
+}
 
 std::uint32_t routeFingerprint(const data::MoveRoute& route) {
     // FNV-1a по числам маршрута, каждое — 4 байта от младшего: от порядка байтов платформы не зависит.
@@ -369,6 +458,7 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     body["events"] = std::move(events);
     body["music"] = snapshot.music;
     body["plugins"] = std::move(plugins);
+    body["screen"] = screenToJson(snapshot.screen);
     return data::encodeSaveDocuments(headerToJson(header), body);
 }
 
@@ -441,6 +531,10 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         }
         snapshot.music = stringOf(need(body, "music"), "music");
         snapshot.pluginData = need(body, "plugins").dump();
+        // С версии 4 (M13a); в старых сохранениях тон нейтральный, эффектов нет.
+        if (const auto screen = body.find("screen"); screen != body.end()) {
+            snapshot.screen = screenFromJson(*screen);
+        }
         return Result::success(std::move(loaded));
     } catch (const SnapshotError& error) {
         return Result::failure(std::string(sourceName) + ": снимок повреждён: " + error.message);

@@ -7,6 +7,7 @@
 #include "tile_images.hpp"
 
 #include <rccfrg/anim/sprite_sheet.hpp>
+#include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <system_error>
 
@@ -153,6 +155,11 @@ std::string EditorApp::recordName(Record kind, int id) {
             name = enemy->name;
         }
         break;
+    case Record::Particle:
+        if (const data::ParticleEffectDef* effect = db.particleEffect(id)) {
+            name = effect->name;
+        }
+        break;
     case Record::CommonEvent: {
         // Общие события — как они сейчас в редакторе (могли появиться после открытия проекта).
         const std::string path = commonEventPath(id);
@@ -207,6 +214,11 @@ bool EditorApp::recordCombo(const char* label, Record kind, int& id) {
         break;
     case Record::Enemy:
         for (const data::EnemyDef& record : db.enemies) {
+            ids.push_back(record.id);
+        }
+        break;
+    case Record::Particle:
+        for (const data::ParticleEffectDef& record : db.particles) {
             ids.push_back(record.id);
         }
         break;
@@ -474,7 +486,7 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         break;
     }
     case FieldKind::Bool: {
-        bool value = boolOr(command, key, key == "canEscape" || key == "fade" || key == "value");
+        bool value = boolOr(command, key, key == "canEscape" || key == "value");
         if (ImGui::Checkbox(label, &value)) {
             setField(command, key, value);
             changed = true;
@@ -656,6 +668,115 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         if (fileCombo(label, field.kind == FieldKind::Music ? "assets/audio/music" : "assets/audio/sounds", file)) {
             setField(command, key, file);
             changed = true;
+        }
+        break;
+    }
+    case FieldKind::Color: {
+        // "#rrggbb" — выбор цвета ImGui; прочее (нет поля, ошибка) — белый.
+        const std::optional<data::Rgba8> parsed = data::parseHexColor(stringOr(command, key, "#ffffff"));
+        const data::Rgba8 rgba = parsed.value_or(data::Rgba8{255, 255, 255, 255});
+        float color[3] = {static_cast<float>(rgba.r) / 255.0f, static_cast<float>(rgba.g) / 255.0f,
+                          static_cast<float>(rgba.b) / 255.0f};
+        if (ImGui::ColorEdit3(label, color)) {
+            const auto byte = [](float value) {
+                return static_cast<unsigned>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+            };
+            char hex[8];
+            std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", byte(color[0]), byte(color[1]), byte(color[2]));
+            setField(command, key, std::string(hex));
+            changed = true;
+        }
+        break;
+    }
+    case FieldKind::ParticleEffect: {
+        // Снять частицы можно и без эффекта: 0 — все частицы цели.
+        const bool stop = stringOr(command, "mode", "once") == "stop";
+        int id = intOr(command, key, stop ? 0 : 1);
+        const std::string current = id == 0 ? std::string(tr("value.particlesAll")) : recordName(Record::Particle, id);
+        if (ImGui::BeginCombo(label, current.c_str())) {
+            if (stop && ImGui::Selectable(tr("value.particlesAll"), id == 0) && id != 0) {
+                setField(command, key, 0);
+                changed = true;
+            }
+            for (const data::ParticleEffectDef& effect : m_project->game().database.particles) {
+                ImGui::PushID(effect.id);
+                if (ImGui::Selectable(recordName(Record::Particle, effect.id).c_str(), effect.id == id) &&
+                    effect.id != id) {
+                    setField(command, key, effect.id);
+                    changed = true;
+                }
+                ImGui::PopID();
+            }
+            if (m_project->game().database.particles.empty()) {
+                ImGui::TextDisabled("%s", tr("form.noRecords"));
+            }
+            ImGui::EndCombo();
+        }
+        break;
+    }
+    case FieldKind::ParticleTarget: {
+        const JsonDocument* target = fieldOf(command, key);
+        const std::string kind = target == nullptr             ? std::string("this")
+                                 : target->is_number_integer() ? std::string()
+                                 : target->is_string()         ? target->get<std::string>()
+                                                               : std::string("this");
+        const auto targetName = [&]() {
+            if (kind == "player") {
+                return std::string(tr("value.target.player"));
+            }
+            if (kind == "cell") {
+                return std::string(tr("value.target.cellPick"));
+            }
+            if (kind.empty()) {
+                return trf("value.target.event", std::to_string(target->get<int>()));
+            }
+            return std::string(tr("value.target.this"));
+        };
+        const auto setKind = [&](JsonDocument value) {
+            setField(command, key, std::move(value));
+            if (!(command[key].is_string() && command[key].get<std::string>() == "cell")) {
+                command.erase("x");
+                command.erase("y");
+            } else if (!command.contains("x")) {
+                setField(command, "x", 0);
+                setField(command, "y", 0);
+            }
+            changed = true;
+        };
+        if (ImGui::BeginCombo(label, targetName().c_str())) {
+            if (ImGui::Selectable(tr("value.target.this"), kind == "this")) {
+                setKind("this");
+            }
+            if (ImGui::Selectable(tr("value.target.player"), kind == "player")) {
+                setKind("player");
+            }
+            if (ImGui::Selectable(tr("value.target.cellPick"), kind == "cell")) {
+                setKind("cell");
+            }
+            for (const MapSession::EventSprite& event : m_map.events) {
+                const std::string text = trf("value.target.event", std::to_string(event.id)) + " " + event.name;
+                ImGui::PushID(event.id);
+                if (ImGui::Selectable(text.c_str(), kind.empty() && target->get<int>() == event.id)) {
+                    setKind(event.id);
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (kind == "cell") {
+            int x = intOr(command, "x", 0);
+            int y = intOr(command, "y", 0);
+            ImGui::PushItemWidth(ImGui::GetFontSize() * 7.0f);
+            if (ImGui::InputInt(tr("field.x"), &x)) {
+                setField(command, "x", std::clamp(x, 0, 1023));
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::InputInt(tr("field.y"), &y)) {
+                setField(command, "y", std::clamp(y, 0, 1023));
+                changed = true;
+            }
+            ImGui::PopItemWidth();
         }
         break;
     }
@@ -908,9 +1029,15 @@ void EditorApp::drawTransferForm(JsonDocument& command) {
     if (y != intOr(command, "y", -1)) {
         setField(command, "y", y);
     }
+    // Прежняя команда с "fade" (до M13a): поле вида перехода показывает её значение и заменяет его.
+    if (const JsonDocument* fade = fieldOf(command, "fade"); fade != nullptr && !command.contains("transition")) {
+        const std::string transition = transitionOf(command);
+        command.erase("fade");
+        setField(command, "transition", transition);
+    }
     ImGui::PushItemWidth(fieldWidth());
     for (const FieldDesc& field : desc.fields) {
-        if (field.key == "direction" || field.key == "fade") {
+        if (field.key == "direction" || field.key == "transition") {
             ImGui::PushID(field.key.data(), field.key.data() + field.key.size());
             drawField(field, command, JsonPointer("/" + std::string(field.key)));
             ImGui::PopID();

@@ -1,7 +1,10 @@
 #include <rccfrg/editor/database_documents.hpp>
 
 #include <rccfrg/data/animation.hpp>
+#include <rccfrg/data/particles.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/strings.hpp>
+#include <rccfrg/editor/inspector.hpp>
 
 #include <algorithm>
 
@@ -271,6 +274,13 @@ constexpr DbField kAnimationFields[] = {
 };
 constexpr std::string_view kAnimationEventOrder[] = {"frame", "type",  "file",  "volume",
                                                      "pitch", "color", "steps", "power"};
+// --- частицы (M13a)
+constexpr std::string_view kParticleOrder[] = {"id", "name", "emitter"};
+constexpr DbField kParticleFields[] = {
+    field("id", K::Id, "id"),
+    field("name", K::Text, "name"),
+    field("emitter", K::Emitter, "emitter"),
+};
 constexpr std::string_view kNamesOrder[] = {"format", "version", "variables", "switches"};
 
 constexpr DbSectionDesc kSections[] = {
@@ -286,6 +296,7 @@ constexpr DbSectionDesc kSections[] = {
     {S::Troops, "troops", "rccfrg.troops", "troops", kTroopFields, kTroopOrder},
     {S::States, "states", "rccfrg.states", "states", kStateFields, kStateOrder},
     {S::Animations, "animations", "rccfrg.animations", "animations", kAnimationFields, kAnimationOrder},
+    {S::Particles, "particles", "rccfrg.particles", "particles", kParticleFields, kParticleOrder},
     {S::System, "system", "rccfrg.system", {}, kSystemFields, kSystemOrder},
     {S::Names, "names", "rccfrg.names", {}, {}, kNamesOrder},
 };
@@ -306,6 +317,14 @@ void detach(JsonDocument& value, const std::function<std::string(std::string_vie
             detach(child, text);
         }
     }
+}
+
+// Эмиттер по умолчанию (новая запись «Частиц»): все поля, в порядке описания.
+JsonDocument defaultEmitterDocument() {
+    JsonDocument emitter = JsonDocument::parse(data::toJson(data::ParticleEmitter{}).dump());
+    orderLike(emitter, core::typeInfo<data::ParticleEmitter>());
+    wholeNumbers(emitter);
+    return emitter;
 }
 
 template <typename T> data::DataIssue errorOf(const data::LoadResult<T>& result) {
@@ -548,6 +567,9 @@ JsonDocument newRecord(DbSection section, int id, const RecordDefaults& defaults
     case S::Animations:
         record["frames"] = JsonDocument::array({-1});
         break;
+    case S::Particles:
+        record["emitter"] = defaultEmitterDocument();
+        break;
     case S::System:
     case S::Names:
         return newSectionDocument(section);
@@ -691,6 +713,8 @@ data::DataIssue checkSection(DbSection section, const JsonDocument& document, st
         return errorOf(data::parseStates(bytes, path));
     case S::Animations:
         return errorOf(data::parseAnimations(bytes, path));
+    case S::Particles:
+        return errorOf(data::parseParticles(bytes, path));
     case S::System:
         return errorOf(data::parseSystem(bytes, path));
     case S::Names:

@@ -49,6 +49,9 @@ enum class FieldKind : std::uint8_t {
     Sound, // файл звука
     Code, // код JavaScript
     Json, // любой JSON (аргументы плагина)
+    Color, // цвет "#rrggbb" (вспышка экрана)
+    ParticleEffect, // эффект частиц БД (раздел «Частицы»)
+    ParticleTarget, // где частицы: "this", "player", "cell" (с полями x, y) или ID события
 };
 
 struct FieldDesc {
@@ -109,6 +112,7 @@ struct CommandDefaults {
     int state = 1;
     int commonEvent = 1;
     std::string sound = "assets/audio/sounds/ok.ogg";
+    int particleEffect = 1;
     // Тексты по умолчанию (варианты выбора): термин → надпись. Пусто — ключ термина.
     std::function<std::string(std::string_view)> term;
 };
@@ -124,9 +128,12 @@ struct SummaryContext {
     std::function<std::string(std::string_view)> mapName; // ID карты → имя; пусто — ID
 };
 
+// Вид перехода команды "transfer": "fade", "dissolve" или "none" (M13a); у прежней команды — по "fade".
+[[nodiscard]] std::string transitionOf(const JsonDocument& command);
+
 // Команда ничего не делает в бою — боевые события группы её пропускают (решение 3 плана M6b): перенос,
-// маршрут движения, магазин, меню, экран сохранения, бой, команда плагина, код JavaScript. Палитра
-// боевых событий её не предлагает, в списке она бледная.
+// маршрут движения, магазин, меню, экран сохранения, бой, команда плагина, код JavaScript, эффекты экрана
+// карты и частицы (M13a). Палитра боевых событий её не предлагает, в списке она бледная.
 [[nodiscard]] bool skippedInBattle(std::string_view id) noexcept;
 
 // Строка команды в списке: «Название: подробности».

@@ -111,6 +111,8 @@ public:
                                                             .reservedCommonEvents = {},
                                                             .music = {},
                                                             .alwaysDash = false,
+                                                            .screen = {},
+                                                            .effectsQuality = data::EffectsQuality::High,
                                                             .showDebug = false,
                                                             .menuButton = {},
                                                             .debugText = {}});

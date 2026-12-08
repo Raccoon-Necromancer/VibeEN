@@ -37,6 +37,7 @@ enum class DbSection : std::uint8_t {
     Troops,
     States,
     Animations,
+    Particles, // эффекты частиц (M13a)
     System, // один объект, не список
     Names // имена переменных и переключателей — своя таблица
 };
@@ -84,6 +85,8 @@ enum class DbFieldKind : std::uint8_t {
     TroopPages, // страницы боевых событий — сводка, правка в панели «Событие»
     CellSize, // ячейка листа анимации { "cellWidth", "cellHeight" } (без полей — по высоте листа)
     AnimationFrames, // таймлайн: кадры, ячейки, события кадров, кадр удара, предпросмотр
+    // --- частицы (M13a)
+    Emitter, // эмиттер частиц — инспектор по описанию data::ParticleEmitter и живой предпросмотр
 };
 
 struct DbField {

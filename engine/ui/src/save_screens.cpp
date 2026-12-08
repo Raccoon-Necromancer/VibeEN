@@ -572,6 +572,7 @@ private:
         BattleSpeed,
         AutoBattle,
         UiScale,
+        Effects,
         PadSize,
         PadTransparency,
         PadLayout,
@@ -580,7 +581,7 @@ private:
 
     // Строки по порядку: строки экранного геймпада — только там, где он есть (телефон, --virtual-gamepad).
     [[nodiscard]] static std::vector<Row> rows(const ScreenScene& screen) {
-        std::vector<Row> result = {Master, Music, Sound, AlwaysDash, BattleSpeed, AutoBattle, UiScale};
+        std::vector<Row> result = {Master, Music, Sound, AlwaysDash, BattleSpeed, AutoBattle, UiScale, Effects};
         if (screen.ui().virtualGamepad != nullptr) {
             result.insert(result.end(), {PadSize, PadTransparency, PadLayout});
         }
@@ -609,6 +610,8 @@ private:
             return screen.term("options.autoBattle", "Автобой");
         case UiScale:
             return screen.term("options.uiScale", "Масштаб интерфейса");
+        case Effects:
+            return screen.term("options.effects", "Качество эффектов");
         case PadSize:
             return screen.term("options.padSize", "Экранный геймпад: размер");
         case PadTransparency:
@@ -635,6 +638,9 @@ private:
                                "Партия в бою действует сама: атакует, лечит, применяет навыки.");
         case UiScale:
             return screen.term("options.uiScaleHelp", "Размер окон и текста. «Авто» — по плотности экрана.");
+        case Effects:
+            return screen.term("options.effectsHelp",
+                               "Частицы и размытие. «Авто» — высокое на компьютере, среднее на телефоне.");
         case PadSize:
             return screen.term("options.padSizeHelp", "Размер всего экранного геймпада.");
         case PadTransparency:
@@ -671,6 +677,18 @@ private:
             return onOff(s.autoBattle);
         case UiScale:
             return s.uiScale <= 0.0 ? screen.term("options.auto", "Авто") : times(s.uiScale);
+        case Effects:
+            switch (s.effectsQuality) {
+            case data::EffectsQuality::High:
+                return screen.term("options.effectsHigh", "Высокое");
+            case data::EffectsQuality::Medium:
+                return screen.term("options.effectsMedium", "Среднее");
+            case data::EffectsQuality::Low:
+                return screen.term("options.effectsLow", "Низкое");
+            case data::EffectsQuality::Auto:
+                break;
+            }
+            return screen.term("options.auto", "Авто");
         case PadSize:
             return times(s.virtualGamepad.size);
         case PadTransparency:
@@ -741,6 +759,16 @@ private:
             }
             step = std::clamp(step, 0, 6);
             s.uiScale = step == 0 ? 0.0 : 1.0 + 0.1 * (step - 1);
+            break;
+        }
+        case Effects: {
+            // Авто → высокое → среднее → низкое (порядок перечисления); «действие» — по кругу.
+            int next = static_cast<int>(s.effectsQuality) + delta;
+            if (byOk && next > static_cast<int>(data::EffectsQuality::Low)) {
+                next = 0;
+            }
+            s.effectsQuality =
+                static_cast<data::EffectsQuality>(std::clamp(next, 0, static_cast<int>(data::EffectsQuality::Low)));
             break;
         }
         case PadSize:

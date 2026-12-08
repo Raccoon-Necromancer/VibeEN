@@ -92,7 +92,7 @@ template <class M> bool omitted(const M& value, const core::Attributes& attribut
         return attributes.omitDefault && value.empty();
     } else if constexpr (OptionalOf<M>::value) {
         return !value.has_value();
-    } else if constexpr (core::Reflected<M> && std::equality_comparable<M>) {
+    } else if constexpr (std::is_enum_v<M> || (core::Reflected<M> && std::equality_comparable<M>)) {
         return attributes.omitDefault && value == M{};
     } else {
         return false;

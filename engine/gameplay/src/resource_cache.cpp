@@ -1,4 +1,5 @@
 #include <rccfrg/gameplay/resource_cache.hpp>
+#include <rccfrg/scene/particles.hpp>
 
 #include <rccfrg/gameplay/game_data.hpp>
 
@@ -424,9 +425,28 @@ bool ResourceCache::loading() const {
            std::any_of(m_heldSheets.begin(), m_heldSheets.end(), busy);
 }
 
+render::Texture ResourceCache::particleTexture(const data::ParticleEmitter& emitter) {
+    if (emitter.texture == data::ParticleTexture::Image && !emitter.image.empty()) {
+        auto found = m_particleImages.find(emitter.image);
+        if (found == m_particleImages.end()) {
+            found = m_particleImages.emplace(emitter.image, textureNow(emitter.image)).first;
+        }
+        if (found->second.ready()) {
+            return *found->second;
+        }
+        RCCFRG_LOG_WARN("resources", "Картинка частиц \"%s\" не загружена: %s", emitter.image.c_str(),
+                        found->second.error().c_str());
+    }
+    if (!m_particleDefaults) {
+        m_particleDefaults = std::make_unique<render::DefaultTextures>(m_renderer);
+    }
+    return m_particleDefaults->get(scene::defaultTextureFor(emitter.texture));
+}
+
 int ResourceCache::refresh() {
     m_heldTextures.clear();
     m_heldSheets.clear();
+    m_particleImages.clear();
     const std::size_t reloaded = m_registry.reloadChanged();
     // Метаданные листов, таблицы тайлов и данные игры могли измениться: без ссылок — собираются заново.
     (void)m_registry.collect("sheet");

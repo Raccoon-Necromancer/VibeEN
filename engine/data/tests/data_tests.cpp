@@ -752,9 +752,9 @@ TEST_CASE("Команды M2b: перенос, маршрут, общие соб
     const auto& transfer = std::get<TransferCommand>(c[0].body);
     CHECK(transfer.map == "house");
     CHECK(transfer.direction == Direction::Up);
-    CHECK_FALSE(transfer.fade);
+    CHECK(transfer.transition == Transition::None); // прежнее "fade": false
     CHECK_FALSE(std::get<TransferCommand>(c[1].body).direction.has_value());
-    CHECK(std::get<TransferCommand>(c[1].body).fade);
+    CHECK(std::get<TransferCommand>(c[1].body).transition == Transition::Fade);
     const auto& playerRoute = std::get<MoveRouteCommand>(c[2].body);
     CHECK(playerRoute.target == kRoutePlayer);
     CHECK_FALSE(playerRoute.wait);
@@ -794,6 +794,70 @@ TEST_CASE("Команды M2b: ошибки") {
                    "«events[0].pages[0].commands[0].volume»"));
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "transfer", "x": 1, "y": 1 } ] })"),
                    "«events[0].pages[0].commands[0].map»"));
+}
+
+TEST_CASE("Команды M13a: экран, частицы, вид перехода, частицы страницы") {
+    const auto result = parseMap(bytes(mapWithPage(R"({ "particles": 0,
+      "commands": [
+        { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "transition": "dissolve" },
+        { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "transition": "none", "fade": true },
+        { "cmd": "screen-tone", "red": -68, "green": -68, "gray": 120, "frames": 0, "wait": true },
+        { "cmd": "screen-flash", "color": "#ffd060", "strength": 200 },
+        { "cmd": "screen-effect", "effect": "wave", "strength": 6, "frames": 30 },
+        { "cmd": "particles", "effect": 2, "target": "cell", "x": 4, "y": 7, "mode": "loop" },
+        { "cmd": "particles", "target": "player", "mode": "stop" },
+        { "cmd": "particles", "effect": 1 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    REQUIRE(c.size() == 8);
+    CHECK(std::get<TransferCommand>(c[0].body).transition == Transition::Dissolve);
+    CHECK(std::get<TransferCommand>(c[1].body).transition == Transition::None); // "transition" важнее "fade"
+    const auto& tone = std::get<ScreenToneCommand>(c[2].body);
+    CHECK(tone.red == -68);
+    CHECK(tone.blue == 0);
+    CHECK(tone.gray == 120);
+    CHECK(tone.frames == 0);
+    CHECK(tone.wait);
+    const auto& flash = std::get<ScreenFlashCommand>(c[3].body);
+    CHECK(flash.red == 0xff);
+    CHECK(flash.green == 0xd0);
+    CHECK(flash.blue == 0x60);
+    CHECK(flash.strength == 200);
+    CHECK(flash.frames == 30);
+    CHECK_FALSE(flash.wait);
+    const auto& effect = std::get<ScreenEffectCommand>(c[4].body);
+    CHECK(effect.effect == ScreenEffectKind::Wave);
+    CHECK(effect.strength == 6);
+    const auto& cell = std::get<ParticlesCommand>(c[5].body);
+    CHECK(cell.effect == 2);
+    CHECK(cell.target == kParticlesAtCell);
+    CHECK(cell.x == 4);
+    CHECK(cell.y == 7);
+    CHECK(cell.mode == ParticlesMode::Loop);
+    const auto& stop = std::get<ParticlesCommand>(c[6].body);
+    CHECK(stop.effect == 0);
+    CHECK(stop.target == kRoutePlayer);
+    CHECK(stop.mode == ParticlesMode::Stop);
+    CHECK(std::get<ParticlesCommand>(c[7].body).target == kRouteThisEvent);
+    CHECK(std::get<ParticlesCommand>(c[7].body).mode == ParticlesMode::Once);
+
+    const auto errorOf = [](std::string_view page) { return parseMap(bytes(mapWithPage(page)), "m.json").error; };
+    CHECK(contains(
+        errorOf(R"({ "commands": [ { "cmd": "transfer", "map": "a", "x": 1, "y": 1, "transition": "wipe" } ] })"),
+        "«events[0].pages[0].commands[0].transition»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-tone", "red": 300 } ] })"),
+                   "«events[0].pages[0].commands[0].red»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-flash", "color": "gold" } ] })"),
+                   "«events[0].pages[0].commands[0].color»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-effect", "effect": "zoom" } ] })"),
+                   "«events[0].pages[0].commands[0].effect»"));
+    CHECK(
+        contains(errorOf(R"({ "commands": [ { "cmd": "particles" } ] })"), "«events[0].pages[0].commands[0].effect»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "particles", "effect": 1, "target": "cell", "x": 1 } ] })"),
+                   "«events[0].pages[0].commands[0].y»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "particles", "effect": 1, "mode": "burst" } ] })"),
+                   "«events[0].pages[0].commands[0].mode»"));
 }
 
 TEST_CASE("Общее событие и список общих событий") {

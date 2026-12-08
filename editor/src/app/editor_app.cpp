@@ -372,6 +372,10 @@ EditorApp::~EditorApp() {
     m_map = {};
     destroyRetiredTextures();
     m_menuIcons.destroy(m_renderer);
+    m_particlePreview.system.reset();
+    if (m_particlePreview.target.valid()) {
+        m_renderer.destroyRenderTarget(m_particlePreview.target);
+    }
     if (m_build.icon.valid()) {
         m_renderer.destroyTexture(m_build.icon);
     }
@@ -469,6 +473,7 @@ int EditorApp::run() {
         if (frameBegun) {
             {
                 const core::ProfileZone zone(core::ProfilePhase::Submit);
+                renderParticlePreview(); // цель предпросмотра частиц — до прохода интерфейса
                 m_renderer.beginUi();
                 m_imguiRenderer->render(drawData);
                 m_renderer.endFrame();

@@ -447,7 +447,7 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
     data::DatabaseSources sources;
     for (std::string* source : {&sources.actors, &sources.classes, &sources.items, &sources.weapons, &sources.armors,
                                 &sources.accessories, &sources.sets, &sources.system, &sources.skills, &sources.enemies,
-                                &sources.troops, &sources.states, &sources.animations}) {
+                                &sources.troops, &sources.states, &sources.animations, &sources.particles}) {
         *source = "data/database/" + *source;
     }
     const auto withDatabase = [&db](auto parse) {
@@ -487,6 +487,8 @@ ProjectData loadProjectData(const std::string& projectFile, const ProjectFiles& 
                               dbMember(previous, &data::Database::states), false);
     databaseParsed &= section(files, issues, sources.animations, data::parseAnimations, db.animations,
                               dbMember(previous, &data::Database::animations), false);
+    databaseParsed &= section(files, issues, sources.particles, data::parseParticles, db.particles,
+                              dbMember(previous, &data::Database::particles), false);
     databaseParsed &= section(files, issues, sources.system, data::parseSystem, db.system,
                               dbMember(previous, &data::Database::system), false);
     databaseParsed &= section(files, issues, sources.enemies, withDatabase(data::parseEnemies), db.enemies,

@@ -43,6 +43,7 @@
 #include <rccfrg/gameplay/tile_atlas.hpp>
 #include <rccfrg/physics/collision.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/scene/particles.hpp>
 
 #include <imgui.h>
 
@@ -141,7 +142,7 @@ struct CommandForm {
 };
 
 // Записи базы данных в списках выбора.
-enum class Record { Actor, Item, Weapon, Armor, Accessory, Troop, State, CommonEvent, Skill, Enemy };
+enum class Record { Actor, Item, Weapon, Armor, Accessory, Troop, State, CommonEvent, Skill, Enemy, Particle };
 // Записи вещей вида kind: предметы, оружие, экипировка, аксессуары.
 [[nodiscard]] constexpr Record itemRecord(data::ItemKind kind) noexcept {
     switch (kind) {
@@ -630,6 +631,12 @@ private:
     void animationSeek(int step);
     void animationTick(bool sound);
 
+    // --- частицы (particle_panel.cpp, M13a)
+    // Эмиттер записи раздела «Частицы»: живой предпросмотр и инспектор; true — эмиттер изменился.
+    bool drawParticleEmitter(JsonDocument& record, std::span<const std::string_view> order);
+    // Частицы предпросмотра — шаги и рисование в цель (после beginFrame, до прохода интерфейса).
+    void renderParticlePreview();
+
     // --- палитра «Тайлы» и «Заменить тайл…» (tile_palette.cpp, M11a)
     void drawTilesetTab(const data::TileLayerDef& layer);
     void drawItemTab(const data::TileLayerDef& layer, data::CellKind kind);
@@ -1013,6 +1020,19 @@ private:
         double x = 0.0; // место под мышью (доли поля)
         double y = 0.0;
     } m_troopDrag;
+    // Частицы (M13a): предпросмотр эффекта записи — система частиц движка, цель рендера 480 × 270.
+    struct ParticlePreview {
+        int effect = 0; // ID записи, к которой относится состояние
+        std::string json; // эмиттер записи, по которому разобран emitter
+        std::string error; // эмиттер не разбирается — причина
+        data::ParticleEmitter emitter;
+        std::unique_ptr<scene::ParticleSystem> system;
+        scene::ParticleHandle handle;
+        render::RenderTarget target;
+        double clock = 0.0;
+        bool restart = false;
+        long shownFrame = -10; // кадр, в котором раздел был на экране
+    } m_particlePreview;
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние

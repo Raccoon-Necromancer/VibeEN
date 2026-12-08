@@ -57,6 +57,11 @@ public:
     virtual bool changeState(const data::ChangeStateCommand& /*command*/) { return false; }
     virtual bool enemyEscape(const data::EnemyEscapeCommand& /*command*/) { return false; }
     [[nodiscard]] virtual bool screenOpen() const { return false; }
+    // Команды экрана "screen-tone", "screen-flash", "screen-effect" (M13a) — тон и эффекты мира. false — команда
+    // пропущена (в бою их нет): "wait" не ждёт.
+    virtual bool screenCommand(const data::EventCommand& /*command*/) { return false; }
+    // Команда "particles": эффект частиц на цели (eventId — событие, которое выполняет команду).
+    virtual void particles(const data::ParticlesCommand& /*command*/, int /*eventId*/) {}
 };
 
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).

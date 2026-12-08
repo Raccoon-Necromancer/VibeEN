@@ -127,6 +127,7 @@ private:
             eachObject(event, eventAt, "pages", [&](Json& page, const JsonPointer& pageAt) {
                 child(page, pageAt, "conditions",
                       [&](Json& condition, const JsonPointer& at) { this->condition(condition, at); });
+                nonZeroRef(RefKind::Particle, page, pageAt, "particles");
                 commandList(page, pageAt, "commands");
             });
         });
@@ -196,6 +197,9 @@ private:
                 case FieldKind::Map:
                     ref(RefKind::Map, command, at, field.key);
                     break;
+                case FieldKind::ParticleEffect:
+                    nonZeroRef(RefKind::Particle, command, at, field.key); // 0 — все частицы цели
+                    break;
                 default:
                     break;
                 }
@@ -223,6 +227,14 @@ private:
             } else if (!value.empty() && value.front().is_object() && value.front().contains("cmd")) {
                 list(value, listAt);
             }
+        }
+    }
+
+    // Числовая ссылка, кроме 0 (0 — «нет» или «все»).
+    void nonZeroRef(RefKind kind, Json& object, const JsonPointer& at, std::string_view key) {
+        const auto it = object.find(key);
+        if (it != object.end() && it->is_number_integer() && it->template get<int>() != 0) {
+            m_visit(kind, *it, at / std::string(key));
         }
     }
 
@@ -481,6 +493,8 @@ std::optional<RefKind> refKindOf(DbSection section) {
         return RefKind::State;
     case DbSection::Animations:
         return RefKind::Animation;
+    case DbSection::Particles:
+        return RefKind::Particle;
     case DbSection::Sets:
     case DbSection::System:
     case DbSection::Names:

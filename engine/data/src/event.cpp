@@ -4,6 +4,7 @@
 
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/tilemap.hpp>
+#include <rccfrg/data/window_skin.hpp>
 
 #include <algorithm>
 #include <limits>
@@ -581,7 +582,17 @@ EventCommand parseTransfer(const Json& object, const std::string& path, ParseCon
     if (const Json* direction = optionalField(object, "direction")) {
         command.direction = asDirection(*direction, child(path, "direction"));
     }
-    command.fade = boolField(object, "fade", path, true);
+    if (const Json* transition = optionalField(object, "transition")) {
+        const std::string transitionPath = child(path, "transition");
+        const std::optional<Transition> kind = transitionByName(asString(*transition, transitionPath));
+        if (!kind) {
+            fail(transitionPath,
+                 core::msg("event.transition", "ожидался вид перехода \"fade\", \"dissolve\" или \"none\""));
+        }
+        command.transition = *kind;
+    } else if (!boolField(object, "fade", path, true)) {
+        command.transition = Transition::None; // "fade": false — до M13a
+    }
     return {std::move(command)};
 }
 
@@ -838,6 +849,99 @@ EventCommand parseEnemyEscape(const Json& object, const std::string& path, Parse
     return {command};
 }
 
+EventCommand parseScreenTone(const Json& object, const std::string& path, ParseContext&) {
+    ScreenToneCommand command;
+    command.red = intRange(object, "red", path, -255, 255, 0);
+    command.green = intRange(object, "green", path, -255, 255, 0);
+    command.blue = intRange(object, "blue", path, -255, 255, 0);
+    command.gray = intRange(object, "gray", path, 0, 255, 0);
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 60);
+    command.wait = boolField(object, "wait", path, false);
+    return {command};
+}
+
+EventCommand parseScreenFlash(const Json& object, const std::string& path, ParseContext&) {
+    ScreenFlashCommand command;
+    if (const Json* color = optionalField(object, "color")) {
+        const std::string colorPath = child(path, "color");
+        const std::optional<Rgba8> parsed = parseHexColor(asString(*color, colorPath));
+        if (!parsed) {
+            fail(colorPath, core::msg("event.color", "ожидался цвет \"#rrggbb\""));
+        }
+        command.red = parsed->r;
+        command.green = parsed->g;
+        command.blue = parsed->b;
+    }
+    command.strength = intRange(object, "strength", path, 0, 255, 170);
+    command.frames = intRange(object, "frames", path, 1, 60 * 60, 30);
+    command.wait = boolField(object, "wait", path, false);
+    return {command};
+}
+
+EventCommand parseScreenEffect(const Json& object, const std::string& path, ParseContext&) {
+    ScreenEffectCommand command;
+    const std::string effectPath = child(path, "effect");
+    const std::string effect = asString(field(object, "effect", path), effectPath);
+    if (effect == "blur") {
+        command.effect = ScreenEffectKind::Blur;
+    } else if (effect == "wave") {
+        command.effect = ScreenEffectKind::Wave;
+    } else {
+        fail(effectPath, core::msg("event.screenEffect", "ожидался эффект \"blur\" или \"wave\""));
+    }
+    command.strength = intRange(object, "strength", path, 0, kMaxScreenEffectStrength, 4);
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 60);
+    command.wait = boolField(object, "wait", path, false);
+    return {command};
+}
+
+EventCommand parseParticles(const Json& object, const std::string& path, ParseContext& context) {
+    ParticlesCommand command;
+    if (const Json* mode = optionalField(object, "mode")) {
+        const std::string modePath = child(path, "mode");
+        const std::string name = asString(*mode, modePath);
+        if (name == "once") {
+            command.mode = ParticlesMode::Once;
+        } else if (name == "loop") {
+            command.mode = ParticlesMode::Loop;
+        } else if (name == "stop") {
+            command.mode = ParticlesMode::Stop;
+        } else {
+            fail(modePath, core::msg("event.particlesMode", "ожидалось \"once\", \"loop\" или \"stop\""));
+        }
+    }
+    const std::string effectPath = child(path, "effect");
+    command.effect = command.mode == ParticlesMode::Stop
+                         ? intRange(object, "effect", path, 0, 999999, 0)
+                         : asIntInRange(field(object, "effect", path), effectPath, 1, 999999);
+    if (command.effect != 0 && context.database != nullptr &&
+        context.database->particleEffect(command.effect) == nullptr) {
+        fail(effectPath,
+             core::msg("event.noParticles", "эффекта частиц {0} нет в data/database/particles.json", command.effect));
+    }
+    if (const Json* target = optionalField(object, "target")) {
+        const std::string targetPath = child(path, "target");
+        if (target->is_string()) {
+            const std::string name = asString(*target, targetPath);
+            if (name == "player") {
+                command.target = kRoutePlayer;
+            } else if (name == "this") {
+                command.target = kRouteThisEvent;
+            } else if (name == "cell") {
+                command.target = kParticlesAtCell;
+                command.x = asIntInRange(field(object, "x", path), child(path, "x"), 0, 1023);
+                command.y = asIntInRange(field(object, "y", path), child(path, "y"), 0, 1023);
+            } else {
+                fail(targetPath,
+                     core::msg("event.particlesTarget", "ожидалось \"player\", \"this\", \"cell\" или ID события"));
+            }
+        } else {
+            command.target = asIntInRange(*target, targetPath, 1, 1 << 20);
+        }
+    }
+    return {command};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -876,6 +980,10 @@ constexpr CommandEntry kCommands[] = {
     {"change-hp", parseChangeHp},
     {"change-state", parseChangeState},
     {"enemy-escape", parseEnemyEscape},
+    {"screen-tone", parseScreenTone},
+    {"screen-flash", parseScreenFlash},
+    {"screen-effect", parseScreenEffect},
+    {"particles", parseParticles},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {
@@ -1008,6 +1116,14 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
     if (const Json* movement = optionalField(object, "movement")) {
         page.movement = parseMovement(*movement, child(path, "movement"));
     }
+    if (const Json* particles = optionalField(object, "particles")) {
+        const std::string particlesPath = child(path, "particles");
+        page.particles = asIntInRange(*particles, particlesPath, 0, 999999);
+        if (page.particles != 0 && database != nullptr && database->particleEffect(page.particles) == nullptr) {
+            fail(particlesPath, core::msg("event.noParticles", "эффекта частиц {0} нет в data/database/particles.json",
+                                          page.particles));
+        }
+    }
     if (const Json* commands = optionalField(object, "commands")) {
         page.commands = parseCommandList(*commands, child(path, "commands"), database);
     }
@@ -1020,6 +1136,27 @@ namespace {
 constexpr std::string_view kItemKindKeys[] = {"item", "weapon", "armor", "accessory"};
 constexpr std::string_view kItemKindFiles[] = {"items.json", "weapons.json", "armors.json", "accessories.json"};
 } // namespace
+
+std::string_view transitionName(Transition transition) noexcept {
+    switch (transition) {
+    case Transition::Dissolve:
+        return "dissolve";
+    case Transition::None:
+        return "none";
+    case Transition::Fade:
+        break;
+    }
+    return "fade";
+}
+
+std::optional<Transition> transitionByName(std::string_view name) noexcept {
+    for (const Transition kind : {Transition::Fade, Transition::Dissolve, Transition::None}) {
+        if (transitionName(kind) == name) {
+            return kind;
+        }
+    }
+    return std::nullopt;
+}
 
 std::string_view itemKindKey(ItemKind kind) noexcept {
     return kItemKindKeys[static_cast<std::size_t>(kind)];

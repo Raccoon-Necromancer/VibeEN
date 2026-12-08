@@ -2,12 +2,14 @@
 
 #include "editor_app.hpp"
 
+#include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/terms.hpp>
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace rccfrg::editor {
 
@@ -59,7 +61,21 @@ std::optional<core::Value> EditorApp::inspectorField(const core::FieldInfo& fiel
     case core::ValueKind::String: {
         const auto* text = std::get_if<std::string>(&current);
         std::string value = text != nullptr ? *text : std::string();
-        if (!attributes.asset.empty()) {
+        if (attributes.color) {
+            // Цвет "#rrggbb" или "#rrggbbaa" — выбор цвета с прозрачностью; пишется всегда "#rrggbbaa".
+            const data::Rgba8 rgba = data::parseHexColor(value).value_or(data::Rgba8{255, 255, 255, 255});
+            float color[4] = {static_cast<float>(rgba.r) / 255.0f, static_cast<float>(rgba.g) / 255.0f,
+                              static_cast<float>(rgba.b) / 255.0f, static_cast<float>(rgba.a) / 255.0f};
+            if (ImGui::ColorEdit4(label, color, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf)) {
+                const auto byte = [](float channel) {
+                    return static_cast<unsigned>(std::lround(std::clamp(channel, 0.0f, 1.0f) * 255.0f));
+                };
+                char hex[10];
+                std::snprintf(hex, sizeof(hex), "#%02x%02x%02x%02x", byte(color[0]), byte(color[1]), byte(color[2]),
+                              byte(color[3]));
+                result = std::string(hex);
+            }
+        } else if (!attributes.asset.empty()) {
             // Файл проекта: звук — список с прослушиванием, картинка — список с миниатюрами; «+» добавляет файл.
             const std::string folder(attributes.asset);
             const bool changed = folder.find("audio") != std::string::npos

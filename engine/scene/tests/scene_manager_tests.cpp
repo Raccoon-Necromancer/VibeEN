@@ -1,4 +1,5 @@
 #include <rccfrg/scene/scene_manager.hpp>
+#include <rccfrg/test/fake_renderer.hpp>
 
 #include <doctest/doctest.h>
 
@@ -70,6 +71,38 @@ TEST_CASE("goTo с затемнением: старая сцена гаснет,
     CHECK(scenes.fadeAmount() == doctest::Approx(1.0f).epsilon(0.34));
     scenes.update(); // конец затемнения — замена
     CHECK(scenes.top() != first);
+    CHECK(journal.events == std::vector<std::string>{"a.start", "a.stop", "b.start"});
+}
+
+TEST_CASE("goTo с растворением: снимок мира, замена, снимок тает поверх новой сцены") {
+    Journal journal;
+    rccfrg::test::FakeRenderer renderer(1280, 720, true);
+    SceneManager scenes(4);
+    scenes.goTo(std::make_unique<TestScene>(journal, "a"), /*fade=*/false);
+    scenes.update();
+    auto* first = static_cast<TestScene*>(scenes.top());
+
+    scenes.goTo(std::make_unique<TestScene>(journal, "b"), rccfrg::scene::Transition::Dissolve);
+    scenes.update(); // ждём снимка: сцены стоят, затемнения нет
+    CHECK(scenes.top() == first);
+    CHECK(first->updates == 1);
+    CHECK(scenes.fadeAmount() == 0.0f);
+    scenes.draw(renderer, 0.0);
+    CHECK(renderer.snapshots == 1);
+    scenes.update(); // снимок есть — замена
+    REQUIRE(scenes.top() != first);
+    CHECK(scenes.dissolveAmount() == doctest::Approx(1.0f));
+    CHECK(scenes.fadeAmount() == 0.0f);
+    renderer.sprites.clear();
+    scenes.draw(renderer, 0.0);
+    REQUIRE(renderer.sprites.size() == 1); // снимок поверх новой сцены
+    CHECK(renderer.sprites[0].target.width == 1280.0f);
+    CHECK(renderer.sprites[0].tint.a == doctest::Approx(1.0f));
+    for (int i = 0; i < 6; ++i) {
+        scenes.update();
+    }
+    CHECK_FALSE(scenes.isTransitioning());
+    CHECK(scenes.dissolveAmount() == 0.0f);
     CHECK(journal.events == std::vector<std::string>{"a.start", "a.stop", "b.start"});
 }
 

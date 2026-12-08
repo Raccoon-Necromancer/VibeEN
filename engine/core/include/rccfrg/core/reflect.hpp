@@ -74,8 +74,8 @@ struct Attributes {
     bool hasAbsent = false;
     bool hidden = false; // не показывать (инспектор, F3)
     bool readOnly = false; // только чтение (инспектор, JavaScript)
-    bool omitDefault = false; // в JSON не писать значение по умолчанию: пустую строку, структуру T{}, элемент T{}
-                              // массива с keys
+    bool omitDefault = false; // в JSON не писать значение по умолчанию: пустую строку, перечисление и структуру
+                              // T{}, элемент T{} массива с keys
     bool translatable = false; // строка — текст игры: "str:ключ" или текст (редактор показывает перевод)
     bool idArg = false; // метод: первый аргумент — ID (в JavaScript — проверка, как у прежних функций API)
     bool quiet = false; // событие: не писать в лог и в список последних событий F3 (событие каждого кадра)

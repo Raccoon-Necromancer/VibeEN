@@ -169,6 +169,7 @@ void PlayerFlow::startNewGame() {
                 gameplay::Party(m_deps.state, m_deps.game.database).setupNewGame();
                 m_deps.scripts.loadData("{}");
                 m_deps.map.music.clear();
+                m_deps.map.screen.reset(); // тон и эффекты экрана прежней игры
                 auto map = createMap(start, done.take());
                 return map ? Future<SceneResult>::resolved(std::move(*map.value))
                            : Future<SceneResult>::failure(map.error);
@@ -454,6 +455,7 @@ void PlayerFlow::loadSettings() {
 void PlayerFlow::applySettings() {
     m_deps.map.alwaysDash = m_settings.alwaysDash;
     m_deps.map.showDebug = m_settings.showDebug;
+    m_deps.map.effectsQuality = data::resolveEffectsQuality(m_settings.effectsQuality, core::Platform::isMobile());
     // Громкость (подписка выше), плагины (rccfrg.settings — уже новые значения).
     core::events().publish(gameplay::SettingsChanged{});
 }

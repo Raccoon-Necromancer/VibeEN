@@ -48,6 +48,8 @@ struct Tone {
 [[nodiscard]] ColorMatrix sepiaMatrix(float amount) noexcept;
 // factor — множитель яркости (1 — без изменений).
 [[nodiscard]] ColorMatrix brightnessMatrix(float factor) noexcept;
+// Цвет color поверх с непрозрачностью color.a (вспышка экрана): rgb' = rgb · (1 − a) + color · a.
+[[nodiscard]] ColorMatrix flashMatrix(Color color) noexcept;
 
 enum class FilterKind : std::uint8_t { Color, Blur, Wave };
 

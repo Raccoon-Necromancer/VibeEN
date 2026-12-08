@@ -42,6 +42,17 @@ Tone Tone::lerp(const Tone& from, const Tone& to, float t) noexcept {
     return {mix(from.red, to.red), mix(from.green, to.green), mix(from.blue, to.blue), mix(from.gray, to.gray)};
 }
 
+ColorMatrix flashMatrix(Color color) noexcept {
+    const float a = std::clamp(color.a, 0.0f, 1.0f);
+    const float keep = 1.0f - a;
+    ColorMatrix matrix;
+    matrix.m = {keep, 0,    0,    0, color.r * a, //
+                0,    keep, 0,    0, color.g * a, //
+                0,    0,    keep, 0, color.b * a, //
+                0,    0,    0,    1, 0};
+    return matrix;
+}
+
 ColorMatrix grayscaleMatrix(float amount) noexcept {
     // Яркость по Rec. 601 — как у привычной «серости» экрана.
     const float a = std::clamp(amount, 0.0f, 1.0f);

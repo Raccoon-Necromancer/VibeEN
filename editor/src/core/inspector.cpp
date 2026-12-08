@@ -86,7 +86,8 @@ bool setDocumentValue(JsonDocument& document, std::string_view path, const core:
         if (attributes.hasRange) {
             number = std::clamp(number, attributes.min, attributes.max);
         }
-        if (field.kind == core::ValueKind::Int) {
+        // Целое и у дробного поля пишется целым ("rate": 20, а не 20.0) — как пишут руками.
+        if (field.kind == core::ValueKind::Int || (std::trunc(number) == number && std::abs(number) < 1e15)) {
             json = static_cast<std::int64_t>(std::trunc(number));
         } else {
             json = number;
@@ -147,6 +148,46 @@ bool setDocumentValue(JsonDocument& document, std::string_view path, const core:
     }
     target = std::move(json);
     return true;
+}
+
+void wholeNumbers(JsonDocument& document) {
+    if (document.is_number_float()) {
+        const double number = document.get<double>();
+        if (std::trunc(number) == number && std::abs(number) < 1e15) {
+            document = static_cast<std::int64_t>(number);
+        }
+    } else if (document.is_structured()) {
+        for (JsonDocument& child : document) {
+            wholeNumbers(child);
+        }
+    }
+}
+
+void orderLike(JsonDocument& document, const core::TypeInfo& type) {
+    if (!document.is_object()) {
+        return;
+    }
+    JsonDocument ordered = JsonDocument::object();
+    for (const core::FieldInfo& field : type.fields) {
+        // Путь через точку ("encounters.steps") — по первой части.
+        const std::string_view path = field.jsonKey();
+        const std::string key(path.substr(0, path.find('.')));
+        const auto it = document.find(key);
+        if (it == document.end() || ordered.contains(key)) {
+            continue;
+        }
+        JsonDocument value = std::move(*it);
+        if (field.kind == core::ValueKind::Struct && field.type != nullptr && key == path) {
+            orderLike(value, *field.type);
+        }
+        ordered[key] = std::move(value);
+    }
+    for (auto it = document.begin(); it != document.end(); ++it) {
+        if (!ordered.contains(it.key())) {
+            ordered[it.key()] = std::move(it.value());
+        }
+    }
+    document = std::move(ordered);
 }
 
 } // namespace rccfrg::editor

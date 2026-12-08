@@ -44,4 +44,10 @@ RCCFRG_REFLECT(MapProperties,
 bool setDocumentValue(JsonDocument& document, std::string_view path, const core::FieldInfo& field,
                       const core::Value& value);
 
+// Ключи объекта — в порядке полей описания type (и во вложенных структурах); ключей, которых нет в описании, —
+// после них, как были. Правка инспектора дописывает новое поле в конец — так файл читается, как написан руками.
+void orderLike(JsonDocument& document, const core::TypeInfo& type);
+// Дробные числа без дробной части — целыми (документ из data::toJson: 20.0 → 20).
+void wholeNumbers(JsonDocument& document);
+
 } // namespace rccfrg::editor

@@ -1,15 +1,12 @@
 #pragma once
 
 #include <rccfrg/core/async.hpp>
+#include <rccfrg/render/renderer.hpp>
 
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
-
-namespace rccfrg::render {
-class Renderer;
-}
 
 namespace rccfrg::scene {
 
@@ -42,10 +39,15 @@ private:
     SceneManager* m_manager = nullptr;
 };
 
+// Вид перехода goTo (M13a): затемнение, растворение (снимок мира старой сцены тает над новой) или без перехода.
+enum class Transition : std::uint8_t { Fade, Dissolve, None };
+
 // Стек сцен. Переключения выполняются на границе логического шага, а не посреди него.
 // goTo() по умолчанию идёт через затемнение: старая сцена гаснет, новая проявляется.
 // Сцена, которая готовится в фоне (переход на карту, загрузка сохранения — шаг M12b), приходит обещанием:
 // экран гаснет сразу, а если она не готова к концу затемнения, остаётся тёмным, пока она не придёт.
+// Растворение: в кадре запроса мир снимается в текстуру (Renderer::snapshotWorld; если мир шёл сразу на экран —
+// в следующем кадре), прежние сцены стоят, пока новая не готова, затем снимок тает поверх новой за 1,5 затемнения.
 class SceneManager {
 public:
     // Ошибка сцены, которая готовилась в фоне (текст ошибки).
@@ -59,11 +61,13 @@ public:
 
     // Заменить весь стек новой сценой.
     void goTo(std::unique_ptr<Scene> scene, bool fade = true);
+    void goTo(std::unique_ptr<Scene> scene, Transition transition);
     // Заменить весь стек сценой, которая готовится в фоне. С затемнением экран гаснет сразу, не дожидаясь её;
     // без затемнения прежние сцены остаются на экране и не обновляются. Пока сцены нет, растёт loadingSteps().
     // Ошибка — onError(текст), прежние сцены снова на экране (с затемнением — проявляются). Брошенное обещание
     // (новое переключение, replaceNow) отменяет подготовку, onError не вызывается.
     void goTo(core::Future<std::unique_ptr<Scene>> scene, bool fade, LoadError onError);
+    void goTo(core::Future<std::unique_ptr<Scene>> scene, Transition transition, LoadError onError);
     // Положить сцену поверх текущей (например, меню поверх карты).
     void push(std::unique_ptr<Scene> scene);
     // Убрать верхнюю сцену.
@@ -91,10 +95,13 @@ public:
     // Экран ждёт сцену из фона: шаг ушёл на ожидание, сцены не обновлялись. Плеер не считает такие шаги для --press
     // и --steps — сценарии идут одинаково, как бы долго ни читался диск.
     [[nodiscard]] bool loading() const noexcept { return m_phase == Phase::Loading; }
+    // Непрозрачность снимка старой сцены при растворении (0 — нет).
+    [[nodiscard]] float dissolveAmount() const noexcept;
 
 private:
     // Loading — сцена из фона ещё не готова: экран тёмный (или прежняя сцена без затемнения), сцены стоят.
-    enum class Phase { Idle, FadeOut, Loading, FadeIn };
+    // Capture — растворение ждёт снимка мира старой сцены; Dissolve — снимок тает над новой сценой.
+    enum class Phase { Idle, FadeOut, Loading, FadeIn, Capture, Dissolve };
     enum class Operation { None, GoTo, Push, Pop };
 
     void applyPending();
@@ -111,12 +118,17 @@ private:
     Operation m_pending = Operation::None;
     std::unique_ptr<Scene> m_pendingScene;
     bool m_pendingFade = false;
+    bool m_pendingDissolve = false;
+    bool m_captured = false; // снимок для растворения сделан
     // Ожидание началось без затемнения (goTo из Idle): готовая сцена обновляется в том же шаге, как у goTo без
     // обещания; после затемнения — со следующего, как в конце затемнения.
     bool m_loadingFromIdle = false;
     // Сцена из фона (goTo с обещанием) и что делать, если она не готовится.
     core::Future<std::unique_ptr<Scene>> m_pendingFuture;
     LoadError m_onError;
+    // Снимок для растворения: цель размером с область вывода, живёт до конца менеджера (рендерер — дольше).
+    render::Renderer* m_renderer = nullptr;
+    render::RenderTarget m_snapshot;
 };
 
 } // namespace rccfrg::scene

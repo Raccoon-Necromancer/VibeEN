@@ -859,6 +859,8 @@ int main(int argc, char** argv) {
                                     .reservedCommonEvents = {},
                                     .music = {},
                                     .alwaysDash = false,
+                                    .screen = {},
+                                    .effectsQuality = data::EffectsQuality::High,
                                     .showDebug = options.showDebug,
                                     .menuButton = {},
                                     .debugText = {}};

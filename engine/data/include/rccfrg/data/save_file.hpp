@@ -57,7 +57,7 @@ struct SaveData {
 //   { "format": "rccfrg.settings", "version": 1,
 //     "volume": { "master": 100, "music": 80, "sound": 100 },
 //     "alwaysDash": false, "uiScale": "auto" | 1.2, "showDebug": false,
-//     "battleSpeed": 1, "autoBattle": false,
+//     "battleSpeed": 1, "autoBattle": false, "effectsQuality": "medium" (нет — "auto"),
 //     "virtualGamepad": { "size": 1.0, "transparency": 50,
 //                         "elements": { "ok": { "x": 0.9, "y": 0.8, "scale": 1.2 }, … } } }
 //
@@ -102,6 +102,16 @@ RCCFRG_REFLECT(VirtualGamepadSettings, RCCFRG_FIELD(size, core::range(0.8, 1.4),
                RCCFRG_FIELD(transparency, core::range(10, 90)),
                RCCFRG_FIELD(elements, core::keys(kPadElementKeys), core::omitDefault()))
 
+// Качество эффектов (M13a, решение 17 плана M13): «авто» — высокое на компьютере, среднее на телефоне. От него
+// зависят число частиц (100, 60, 30 %) и размытие (полное, в четверть разрешения, без размытия).
+enum class EffectsQuality : std::uint8_t { Auto, High, Medium, Low };
+RCCFRG_ENUM(EffectsQuality, {EffectsQuality::Auto, "auto"}, {EffectsQuality::High, "high"},
+            {EffectsQuality::Medium, "medium"}, {EffectsQuality::Low, "low"})
+// «Авто» → высокое или (phone) среднее.
+[[nodiscard]] EffectsQuality resolveEffectsQuality(EffectsQuality quality, bool phone) noexcept;
+// Доля частиц качества (resolveEffectsQuality уже сделан): 1, 0.6, 0.3.
+[[nodiscard]] double particleDensity(EffectsQuality quality) noexcept;
+
 struct Settings {
     int masterVolume = 100;
     int musicVolume = 100;
@@ -111,6 +121,7 @@ struct Settings {
     bool showDebug = false;
     int battleSpeed = 1;
     bool autoBattle = false;
+    EffectsQuality effectsQuality = EffectsQuality::Auto;
     VirtualGamepadSettings virtualGamepad;
 
     friend bool operator==(const Settings&, const Settings&) = default;
@@ -128,6 +139,7 @@ RCCFRG_REFLECT(
     RCCFRG_FIELD(showDebug, core::hint("панель отладки")),
     RCCFRG_FIELD(battleSpeed, core::range(1, 3), core::hint("скорость боя ×1…×3")),
     RCCFRG_FIELD(autoBattle, core::hint("автобой")),
+    RCCFRG_FIELD(effectsQuality, core::hint("качество эффектов: auto, high, medium, low"), core::omitDefault()),
     RCCFRG_FIELD(virtualGamepad, core::hint("экранный геймпад: размер, прозрачность, места кнопок")))
 
 [[nodiscard]] LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::string_view sourceName);

@@ -231,7 +231,7 @@ void EventInterpreter::showChoice(const data::ChoiceCommand& choice, const data:
 
 bool EventInterpreter::execute(const data::EventCommand& command) {
     return std::visit(
-        [this](const auto& cmd) -> bool {
+        [this, &command](const auto& cmd) -> bool {
             using T = std::decay_t<decltype(cmd)>;
             if constexpr (std::is_same_v<T, data::TextCommand>) {
                 showText(cmd);
@@ -391,6 +391,21 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::EnemyEscapeCommand>) {
                 if (m_host == nullptr || !m_host->enemyEscape(cmd)) {
                     RCCFRG_LOG_WARN("event", "Событие %d: enemy-escape вне боя пропущена", m_eventId);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ScreenToneCommand> ||
+                                 std::is_same_v<T, data::ScreenFlashCommand> ||
+                                 std::is_same_v<T, data::ScreenEffectCommand>) {
+                // Команды экрана (M13a): "wait" — событие ждёт "frames" шагов.
+                const bool done = m_host != nullptr && m_host->screenCommand(command);
+                if (done && cmd.wait && cmd.frames > 0) {
+                    m_waitFrames = cmd.frames;
+                    return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ParticlesCommand>) {
+                if (m_host != nullptr) {
+                    m_host->particles(cmd, m_eventId);
                 }
                 return true;
             } else {

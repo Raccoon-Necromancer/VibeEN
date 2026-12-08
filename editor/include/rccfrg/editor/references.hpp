@@ -38,6 +38,7 @@ enum class RefKind : std::uint8_t {
     Switch, // ID или имя
     Variable, // ID или имя
     Map, // ID карты (строка)
+    Particle, // эффект частиц (M13a)
 };
 
 // Вид ссылки на записи раздела; nullopt — у раздела нет ссылок по ID (наборы, система, имена).

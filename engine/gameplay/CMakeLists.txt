@@ -18,6 +18,7 @@ rccfrg_add_module(gameplay
         src/project_check.cpp
         src/resource_cache.cpp
         src/save_game.cpp
+        src/screen_effects.cpp
         src/tile_atlas.cpp
         src/traits.cpp
     PCH ${RCCFRG_PCH_ENTT}

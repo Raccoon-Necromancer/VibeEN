@@ -197,14 +197,20 @@ struct CommentCommand {
     std::string text;
 };
 
-// { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "direction": "up", "fade": true }
-// Перенос героя на карту (можно на ту же). Без "direction" герой смотрит, куда смотрел.
+// Вид перехода между картами (M13a): затемнение, растворение (снимок старой карты тает над новой), без перехода.
+enum class Transition : std::uint8_t { Fade, Dissolve, None };
+[[nodiscard]] std::string_view transitionName(Transition transition) noexcept;
+[[nodiscard]] std::optional<Transition> transitionByName(std::string_view name) noexcept;
+
+// { "cmd": "transfer", "map": "house", "x": 5, "y": 8, "direction": "up", "transition": "dissolve" }
+// Перенос героя на карту (можно на ту же). Без "direction" герой смотрит, куда смотрел. "transition" — "fade" (по
+// умолчанию), "dissolve" или "none"; прежнее поле "fade": false (до M13a) читается как "none".
 struct TransferCommand {
     std::string map;
     int x = 0;
     int y = 0;
     std::optional<Direction> direction;
-    bool fade = true;
+    Transition transition = Transition::Fade;
 };
 
 // Шаг маршрута движения — объект с одним полем:
@@ -411,13 +417,64 @@ struct EnemyEscapeCommand {
     int enemy = kAllEnemies;
 };
 
+// Команды экрана (M13a). Длительность — шаги логики (60 = 1 с); "wait": true — событие ждёт конца.
+//
+// { "cmd": "screen-tone", "red": -68, "green": -68, "blue": 0, "gray": 0, "frames": 60, "wait": false }
+// Тон мира: прибавка к каналам −255…255 и серость 0…255, меняется плавно за "frames" шагов (0 — сразу).
+struct ScreenToneCommand {
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+    int gray = 0;
+    int frames = 60;
+    bool wait = false;
+};
+
+// { "cmd": "screen-flash", "color": "#ffffff", "strength": 170, "frames": 30, "wait": false }
+// Вспышка: цвет поверх мира с непрозрачностью "strength" (0…255), гаснет за "frames" шагов.
+struct ScreenFlashCommand {
+    std::uint8_t red = 255;
+    std::uint8_t green = 255;
+    std::uint8_t blue = 255;
+    int strength = 170;
+    int frames = 30;
+    bool wait = false;
+};
+
+// { "cmd": "screen-effect", "effect": "blur" | "wave", "strength": 4, "frames": 60, "wait": false }
+// Эффект мира: размытие (радиус в пикселях) или волна по строкам (размах в пикселях), сила 0…32 — плавно за
+// "frames" шагов; сила 0 — эффект снят.
+enum class ScreenEffectKind : std::uint8_t { Blur, Wave };
+inline constexpr int kMaxScreenEffectStrength = 32;
+struct ScreenEffectCommand {
+    ScreenEffectKind effect = ScreenEffectKind::Blur;
+    int strength = 4;
+    int frames = 60;
+    bool wait = false;
+};
+
+// { "cmd": "particles", "effect": 2, "target": "player" | "this" | 3 | "cell", "x": 5, "y": 7, "mode": "once" }
+// Эффект частиц (data/database/particles.json) на герое, этом событии, событии по ID или в клетке ("cell" — с "x"
+// и "y"). "mode": "once" — частицы рождаются в пределах длительности эффекта (без длительности — секунду), "loop" —
+// пока эффект не снят, "stop" — снять ("effect" 0 — все эффекты цели, запущенные командами).
+enum class ParticlesMode : std::uint8_t { Once, Loop, Stop };
+inline constexpr int kParticlesAtCell = -2;
+struct ParticlesCommand {
+    int effect = 0;
+    int target = kRouteThisEvent; // kRoutePlayer, kRouteThisEvent, ID события или kParticlesAtCell
+    int x = 0;
+    int y = 0;
+    ParticlesMode mode = ParticlesMode::Once;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
                  BreakCommand, PlayMusicCommand, PlaySoundCommand, PluginCommand, ScriptCommand, ChangeGoldCommand,
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
-                 ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand>
+                 ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand, ScreenToneCommand, ScreenFlashCommand,
+                 ScreenEffectCommand, ParticlesCommand>
         body;
 };
 
@@ -496,10 +553,11 @@ struct EventGraphic {
 //
 //   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" } (или { "tile": { ... } }),
 //     "trigger": "action", "priority": "same", "through": false, "directionFix": false,
-//     "movement": { "type": "fixed", "speed": 3, "frequency": 3 },
+//     "movement": { "type": "fixed", "speed": 3, "frequency": 3 }, "particles": 2,
 //     "commands": [ ... ] }
 //
-// Все поля необязательны. "directionFix": true — событие не поворачивается к герою при разговоре
+// Все поля необязательны. "particles" — эффект частиц, который идёт на событии, пока страница активна (M13a).
+// "directionFix": true — событие не поворачивается к герою при разговоре
 // (сундук, табличка: направление листа — это их вид, например закрытый и открытый сундук).
 struct EventPage {
     Condition conditions;
@@ -509,6 +567,7 @@ struct EventPage {
     bool through = false;
     bool directionFix = false;
     MovementDef movement;
+    int particles = 0; // постоянный эффект частиц на событии (particles.json, M13a); 0 — нет
     CommandList commands;
 };
 

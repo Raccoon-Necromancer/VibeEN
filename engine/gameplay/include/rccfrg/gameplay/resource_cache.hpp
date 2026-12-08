@@ -23,10 +23,12 @@
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/map.hpp>
+#include <rccfrg/data/particles.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/gameplay/map_world.hpp>
 #include <rccfrg/gameplay/tile_atlas.hpp>
+#include <rccfrg/render/canvas.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/resources.hpp>
 
@@ -85,6 +87,9 @@ public:
     [[nodiscard]] core::Handle<render::Texture> texture(const std::string& relativePath,
                                                         core::ReadPriority priority = core::ReadPriority::Now);
     [[nodiscard]] core::Handle<render::Texture> textureNow(const std::string& relativePath);
+    // Текстура частицы эмиттера (M13a): текстура по умолчанию (рисует Canvas при первой нужде) или картинка проекта
+    // (кэш держит её до refresh). Картинка не читается — мягкая точка.
+    [[nodiscard]] render::Texture particleTexture(const data::ParticleEmitter& emitter);
     // Лист персонажа: метаданные и изображение читаются и разбираются в фоне / сейчас. Ошибка — текст ресурса.
     [[nodiscard]] core::Handle<CharacterSheet> sheet(const std::string& name);
     [[nodiscard]] core::Handle<CharacterSheet> sheetNow(const std::string& name);
@@ -142,6 +147,9 @@ private:
     // Окна редактора: хэндлы до refresh.
     std::map<std::string, core::Handle<render::Texture>, std::less<>> m_heldTextures;
     std::map<std::string, core::Handle<CharacterSheet>, std::less<>> m_heldSheets;
+    // Частицы: текстуры по умолчанию и картинки эффектов (держатся до refresh).
+    std::unique_ptr<render::DefaultTextures> m_particleDefaults;
+    std::map<std::string, core::Handle<render::Texture>, std::less<>> m_particleImages;
 };
 
 // Ресурсы реестра по группам — строка «Ресурсы» панели отладки (F3) и профайлера редактора: текстуры — текстуры

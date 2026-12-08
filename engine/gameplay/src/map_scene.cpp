@@ -214,6 +214,10 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     scene->m_player = sceneWorld.spawnCharacter(
         {start.x, start.y, start.direction, playerSheet, data::EventPriority::Same, false, 0});
     sceneWorld.registry().emplace<PlayerTag>(scene->m_player);
+    if (start.restore != nullptr) {
+        context.screen.restore(start.restore->screen); // тон и эффекты экрана — как при сохранении
+    }
+    scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
@@ -303,6 +307,7 @@ GameSnapshot MapScene::snapshot() const {
     const auto& registry = m_world->registry();
     const auto& hero = registry.get<scene::GridPosition>(m_player);
     snapshot.mapId = m_world->map().id;
+    snapshot.screen = m_context.screen.saved();
     snapshot.x = hero.x;
     snapshot.y = hero.y;
     snapshot.direction = hero.direction;
@@ -387,6 +392,9 @@ void MapScene::update() {
     if (m_transferring) {
         return; // ждём затемнения: сцена вот-вот сменится
     }
+    // Тон, вспышка, эффекты экрана и частицы идут и во время перехода к бою.
+    m_context.screen.update();
+    updateParticles();
     if (m_encounterStep >= 0) {
         updateEncounter(); // переход к бою: карта стоит
         return;
@@ -453,10 +461,6 @@ void MapScene::update() {
         m_context.state.addStep();
         afterHeroStep();
     }
-    if (m_flash > 0) {
-        --m_flash;
-    }
-
     if (m_pendingTransfer) {
         performTransfer();
     }
@@ -483,6 +487,8 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
                 visibleHeight / zoom};
     }
     renderer.setView(view);
+    // Тон, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
+    renderer.setWorldFilters(m_context.screen.filters(snapScale, m_context.effectsQuality));
 
     // Атлас пересобран (мастер-файл изменился, горячая перезагрузка): меши слоёв ссылались на прежние страницы.
     if (m_atlas.version() != m_atlasVersion) {
@@ -492,6 +498,9 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     m_tiles.draw(renderer, view, false, m_world->time());
     drawCharacters(renderer, view, alpha, snapScale);
     m_tiles.draw(renderer, view, true, m_world->time());
+    // Частицы — поверх всего мира: привязанные к экрану — от левого верхнего угла вида.
+    m_particles.draw(renderer, data::ParticleSpace::World);
+    m_particles.draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
 
     renderer.beginUi();
     drawUi(renderer, alpha);
@@ -570,20 +579,7 @@ void MapScene::drawUi(render::Renderer& renderer, double alpha) {
     if (m_covered) {
         return; // сверху меню или магазин
     }
-    drawFlash(renderer);
     drawEncounter(renderer);
-}
-
-void MapScene::drawFlash(render::Renderer& renderer) {
-    if (m_flash <= 0) {
-        return;
-    }
-    // Урон «каждый ход» (яд): экран коротко вспыхивает красным.
-    const render::Viewport& viewport = renderer.viewport();
-    const float strength = static_cast<float>(m_flash) / static_cast<float>(kFlashSteps);
-    renderer.drawRect(
-        {0.0f, 0.0f, static_cast<float>(viewport.output.width), static_cast<float>(viewport.output.height)},
-        {0.85f, 0.15f, 0.25f, 0.4f * strength});
 }
 
 void MapScene::drawMapBanner(render::Renderer& renderer) {

@@ -121,6 +121,7 @@ endforeach()
 
 add_executable(rccfrg_editor
     src/app/animation_panel.cpp
+    src/app/particle_panel.cpp
     src/app/asset_widgets.cpp
     src/app/assets_panel.cpp
     src/app/battle_fields.cpp

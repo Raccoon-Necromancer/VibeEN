@@ -7,25 +7,47 @@ namespace rccfrg::scene {
 
 SceneManager::SceneManager(int fadeSteps) : m_fadeSteps(std::max(1, fadeSteps)) {}
 
+namespace {
+
+// Растворение длиннее затемнения: снимок тает плавно.
+int dissolveSteps(int fadeSteps) {
+    return fadeSteps * 3 / 2;
+}
+
+} // namespace
+
 SceneManager::~SceneManager() {
     while (!m_stack.empty()) {
         m_stack.back()->stop();
         m_stack.pop_back();
     }
+    if (m_renderer != nullptr && m_snapshot.valid()) {
+        m_renderer->destroyRenderTarget(m_snapshot);
+    }
 }
 
 void SceneManager::goTo(std::unique_ptr<Scene> scene, bool fade) {
+    goTo(std::move(scene), fade ? Transition::Fade : Transition::None);
+}
+
+void SceneManager::goTo(std::unique_ptr<Scene> scene, Transition transition) {
     m_pending = Operation::GoTo;
     m_pendingScene = std::move(scene);
-    m_pendingFade = fade;
+    m_pendingFade = transition == Transition::Fade;
+    m_pendingDissolve = transition == Transition::Dissolve;
     m_pendingFuture = {};
     m_onError = nullptr;
 }
 
 void SceneManager::goTo(core::Future<std::unique_ptr<Scene>> scene, bool fade, LoadError onError) {
+    goTo(std::move(scene), fade ? Transition::Fade : Transition::None, std::move(onError));
+}
+
+void SceneManager::goTo(core::Future<std::unique_ptr<Scene>> scene, Transition transition, LoadError onError) {
     m_pending = Operation::GoTo;
     m_pendingScene.reset();
-    m_pendingFade = fade;
+    m_pendingFade = transition == Transition::Fade;
+    m_pendingDissolve = transition == Transition::Dissolve;
     m_pendingFuture = std::move(scene);
     m_onError = std::move(onError);
 }
@@ -76,6 +98,8 @@ void SceneManager::finishLoading() {
         return;
     }
     const bool fade = m_pendingFade;
+    const bool dissolve = m_pendingDissolve && m_captured;
+    m_captured = false;
     if (m_pendingFuture.failed()) {
         // Сцена не готовится: прежние сцены остаются, экран (если гас) проявляется снова.
         const std::string error = m_pendingFuture.error();
@@ -91,7 +115,7 @@ void SceneManager::finishLoading() {
     std::unique_ptr<Scene> scene = m_pendingFuture.valid() ? m_pendingFuture.take() : std::move(m_pendingScene);
     clearPending();
     replaceStack(std::move(scene));
-    m_phase = fade ? Phase::FadeIn : Phase::Idle;
+    m_phase = fade ? Phase::FadeIn : dissolve ? Phase::Dissolve : Phase::Idle;
     m_phaseStep = 0;
 }
 
@@ -108,6 +132,11 @@ void SceneManager::applyPending() {
             // Сначала гасим текущую сцену; сама замена — в конце затемнения.
             m_phase = Phase::FadeOut;
             m_phaseStep = 0;
+        } else if (m_pendingDissolve && !m_stack.empty()) {
+            // Сначала снимок мира текущей сцены (в draw); замена — в следующем шаге после него.
+            m_phase = Phase::Capture;
+            m_phaseStep = 0;
+            m_captured = false;
         } else {
             finishLoading();
         }
@@ -156,9 +185,24 @@ void SceneManager::update() {
             m_phaseStep = 0;
         }
         break;
+    case Phase::Capture:
+        // Снимка всё нет (рендерер не смог за несколько кадров) — переход без растворения.
+        if (m_captured || ++m_phaseStep > 3) {
+            finishLoading();
+        }
+        if (m_phase == Phase::Capture || m_phase == Phase::Loading) {
+            return; // ждём снимка или сцену из фона: прежние сцены стоят
+        }
+        break;
+    case Phase::Dissolve:
+        if (++m_phaseStep >= dissolveSteps(m_fadeSteps)) {
+            m_phase = Phase::Idle;
+            m_phaseStep = 0;
+        }
+        break;
     case Phase::Idle:
         applyPending();
-        if (m_phase == Phase::FadeOut || m_phase == Phase::Loading) {
+        if (m_phase == Phase::FadeOut || m_phase == Phase::Loading || m_phase == Phase::Capture) {
             return;
         }
         break;
@@ -179,12 +223,35 @@ float SceneManager::fadeAmount() const noexcept {
     case Phase::FadeIn:
         return std::clamp(1.0f - progress, 0.0f, 1.0f);
     case Phase::Idle:
+    case Phase::Capture:
+    case Phase::Dissolve:
         return 0.0f;
     }
     return 0.0f;
 }
 
+float SceneManager::dissolveAmount() const noexcept {
+    if (m_phase != Phase::Dissolve) {
+        return 0.0f;
+    }
+    const float progress = static_cast<float>(m_phaseStep) / static_cast<float>(dissolveSteps(m_fadeSteps));
+    return std::clamp(1.0f - progress, 0.0f, 1.0f);
+}
+
 void SceneManager::draw(render::Renderer& renderer, double alpha) {
+    const render::Viewport& viewport = renderer.viewport();
+    if (m_phase == Phase::Capture && !m_captured) {
+        // Снимок мира для растворения — до рисования сцен: он делается в beginUi.
+        if (!m_snapshot.valid() || m_snapshot.width() != viewport.output.width ||
+            m_snapshot.height() != viewport.output.height) {
+            if (m_snapshot.valid()) {
+                renderer.destroyRenderTarget(m_snapshot);
+            }
+            m_snapshot = renderer.createRenderTarget(viewport.output.width, viewport.output.height);
+            m_renderer = &renderer;
+        }
+        m_captured = m_snapshot.valid() && renderer.snapshotWorld(m_snapshot);
+    }
     // Рисуем от верхней непрозрачной сцены вверх по стеку.
     std::size_t first = 0;
     for (std::size_t i = m_stack.size(); i > 0; --i) {
@@ -197,6 +264,18 @@ void SceneManager::draw(render::Renderer& renderer, double alpha) {
         m_stack[i]->draw(renderer, alpha);
     }
 
+    if (const float dissolve = dissolveAmount(); dissolve > 0.0f && m_snapshot.valid()) {
+        // Снимок старой сцены поверх новой (проход интерфейса: физические пиксели области вывода).
+        renderer.beginUi();
+        const render::RectF output{0.0f, 0.0f, static_cast<float>(viewport.output.width),
+                                   static_cast<float>(viewport.output.height)};
+        renderer.setView(output);
+        renderer.resetClip();
+        renderer.drawSprite(
+            m_snapshot.texture,
+            {0.0f, 0.0f, static_cast<float>(m_snapshot.width()), static_cast<float>(m_snapshot.height())}, output,
+            {1.0f, 1.0f, 1.0f, dissolve});
+    }
     const float fade = fadeAmount();
     if (fade > 0.0f) {
         const render::Viewport& vp = renderer.viewport();

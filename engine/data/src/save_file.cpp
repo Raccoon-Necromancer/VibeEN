@@ -221,6 +221,26 @@ std::string serializeSettings(const Settings& settings) {
     return document.dump(2) + "\n";
 }
 
+EffectsQuality resolveEffectsQuality(EffectsQuality quality, bool phone) noexcept {
+    if (quality == EffectsQuality::Auto) {
+        return phone ? EffectsQuality::Medium : EffectsQuality::High;
+    }
+    return quality;
+}
+
+double particleDensity(EffectsQuality quality) noexcept {
+    switch (quality) {
+    case EffectsQuality::Medium:
+        return 0.6;
+    case EffectsQuality::Low:
+        return 0.3;
+    case EffectsQuality::Auto:
+    case EffectsQuality::High:
+        break;
+    }
+    return 1.0;
+}
+
 void registerTypes() {
     core::types().add<Settings>();
     core::types().add<VirtualGamepadSettings>();
