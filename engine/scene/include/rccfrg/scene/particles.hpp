@@ -59,6 +59,15 @@ public:
     ParticleHandle play(const data::ParticleEmitter& emitter, float x, float y, const render::Texture& texture);
     // Перенести точку рождения (эффект на герое или событии). Уже рождённые частицы не двигаются.
     void move(ParticleHandle handle, float x, float y) noexcept;
+    // Погода (M13b). Множитель частоты рождения (0 — не рождать, эффект не снят): плавная смена силы.
+    void setRateScale(ParticleHandle handle, float scale) noexcept;
+    // Размер прямоугольника рождения (ширина × высота; область становится прямоугольником): экран сменил размер.
+    void setArea(ParticleHandle handle, float width, float height) noexcept;
+    // Ширина частицы к высоте (капля дождя — узкая; 1 — квадрат).
+    void setAspect(ParticleHandle handle, float aspect) noexcept;
+    // Сдвинуть все частицы на (dx, dy); wrap с площадью — вернуть вышедшие за него с другой стороны (частицы
+    // экрана при движении камеры).
+    void scroll(float dx, float dy, const render::RectF& wrap) noexcept;
     // Перестать рождать частицы: живые долетают. immediately — убрать и их.
     void stop(ParticleHandle handle, bool immediately = false) noexcept;
     // Убрать всё (уход со сцены).
@@ -105,6 +114,8 @@ private:
         float x = 0.0f;
         float y = 0.0f;
         float rate = 0.0f;
+        float rateScale = 1.0f;
+        float aspect = 1.0f; // ширина частицы к высоте
         float duration = 0.0f;
         float elapsed = 0.0f;
         float debt = 0.0f; // доля частицы, накопленная частотой

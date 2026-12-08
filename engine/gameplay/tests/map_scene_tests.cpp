@@ -112,6 +112,7 @@ public:
                                                             .music = {},
                                                             .alwaysDash = false,
                                                             .screen = {},
+                                                            .weather = {},
                                                             .effectsQuality = data::EffectsQuality::High,
                                                             .showDebug = false,
                                                             .menuButton = {},

@@ -1482,6 +1482,7 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
             system.sounds.use = stringField(*sounds, "use", "sounds", {});
             system.sounds.equip = stringField(*sounds, "equip", "sounds", {});
             system.sounds.error = stringField(*sounds, "error", "sounds", {});
+            system.sounds.thunder = stringField(*sounds, "thunder", "sounds", {});
         }
         if (const Json* slots = optionalField(document, "saveSlots")) {
             system.saveSlots = asIntInRange(*slots, "saveSlots", 1, 99);

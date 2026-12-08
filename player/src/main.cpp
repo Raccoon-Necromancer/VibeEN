@@ -971,6 +971,7 @@ int main(int argc, char** argv) {
                                     .music = {},
                                     .alwaysDash = false,
                                     .screen = {},
+                                    .weather = {},
                                     .effectsQuality = data::EffectsQuality::High,
                                     .showDebug = options.showDebug,
                                     .menuButton = {},

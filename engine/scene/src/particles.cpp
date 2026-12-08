@@ -197,6 +197,44 @@ void ParticleSystem::move(ParticleHandle handle, float x, float y) noexcept {
     }
 }
 
+void ParticleSystem::setRateScale(ParticleHandle handle, float scale) noexcept {
+    if (Effect* effect = find(handle)) {
+        effect->rateScale = std::max(0.0f, scale);
+    }
+}
+
+void ParticleSystem::setArea(ParticleHandle handle, float width, float height) noexcept {
+    if (Effect* effect = find(handle)) {
+        effect->shape = data::ParticleShape::Rect;
+        effect->width = std::max(0.0f, width);
+        effect->height = std::max(0.0f, height);
+    }
+}
+
+void ParticleSystem::setAspect(ParticleHandle handle, float aspect) noexcept {
+    if (Effect* effect = find(handle)) {
+        effect->aspect = std::clamp(aspect, 0.01f, 100.0f);
+    }
+}
+
+void ParticleSystem::scroll(float dx, float dy, const render::RectF& wrap) noexcept {
+    const auto count = static_cast<std::size_t>(m_count);
+    const bool wrapX = wrap.width > 0.0f;
+    const bool wrapY = wrap.height > 0.0f;
+    for (std::size_t i = 0; i < count; ++i) {
+        float x = m_x[i] + dx;
+        float y = m_y[i] + dy;
+        if (wrapX && (x < wrap.x || x >= wrap.x + wrap.width)) {
+            x = wrap.x + std::fmod(std::fmod(x - wrap.x, wrap.width) + wrap.width, wrap.width);
+        }
+        if (wrapY && (y < wrap.y || y >= wrap.y + wrap.height)) {
+            y = wrap.y + std::fmod(std::fmod(y - wrap.y, wrap.height) + wrap.height, wrap.height);
+        }
+        m_x[i] = x;
+        m_y[i] = y;
+    }
+}
+
 void ParticleSystem::stop(ParticleHandle handle, bool immediately) noexcept {
     Effect* effect = find(handle);
     if (effect == nullptr) {
@@ -391,7 +429,7 @@ void ParticleSystem::update(double seconds) {
                 emitTime = std::max(0.0f, dt - (effect.elapsed - effect.duration));
                 effect.emitting = false;
             }
-            effect.debt += effect.rate * static_cast<float>(m_density) * emitTime;
+            effect.debt += effect.rate * effect.rateScale * static_cast<float>(m_density) * emitTime;
             const int born = static_cast<int>(effect.debt);
             effect.debt -= static_cast<float>(born);
             for (int k = 0; k < born; ++k) {
@@ -449,20 +487,25 @@ void ParticleSystem::draw(render::Renderer& renderer, data::ParticleSpace space,
         const float span = to.at - from.at;
         const float local = span > 0.0f ? std::clamp((t - from.at) / span, 0.0f, 1.0f) : 1.0f;
         const float half = 0.5f * lerp(from.size, to.size, local);
+        const float halfWidth = half * effect.aspect;
         const std::array<float, 4> color{
             lerp(from.color[0], to.color[0], local), lerp(from.color[1], to.color[1], local),
             lerp(from.color[2], to.color[2], local), lerp(from.color[3], to.color[3], local)};
         const std::uint32_t packed = packColor(color);
-        const float cosine = std::cos(m_rotation[i]) * half;
-        const float sine = std::sin(m_rotation[i]) * half;
+        const float cosine = std::cos(m_rotation[i]);
+        const float sine = std::sin(m_rotation[i]);
+        const float cw = cosine * halfWidth;
+        const float sw = sine * halfWidth;
+        const float ch = cosine * half;
+        const float sh = sine * half;
         const float cx = m_x[i] + originX;
         const float cy = m_y[i] + originY;
-        // Углы (−1,−1), (1,−1), (1,1), (−1,1), повёрнутые.
+        // Углы (−w,−h), (w,−h), (w,h), (−w,h), повёрнутые.
         render::Vertex2D* quad = &m_vertices[static_cast<std::size_t>(j) * 4];
-        quad[0] = {cx - cosine + sine, cy - sine - cosine, 0.0f, 0.0f, packed};
-        quad[1] = {cx + cosine + sine, cy + sine - cosine, 1.0f, 0.0f, packed};
-        quad[2] = {cx + cosine - sine, cy + sine + cosine, 1.0f, 1.0f, packed};
-        quad[3] = {cx - cosine - sine, cy - sine + cosine, 0.0f, 1.0f, packed};
+        quad[0] = {cx - cw + sh, cy - sw - ch, 0.0f, 0.0f, packed};
+        quad[1] = {cx + cw + sh, cy + sw - ch, 1.0f, 0.0f, packed};
+        quad[2] = {cx + cw - sh, cy + sw + ch, 1.0f, 1.0f, packed};
+        quad[3] = {cx - cw - sh, cy - sw + ch, 0.0f, 1.0f, packed};
     }
     const render::GeometryRange geometry =
         renderer.uploadGeometry(std::span(m_vertices.data(), static_cast<std::size_t>(total) * 4),

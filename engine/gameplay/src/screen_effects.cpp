@@ -86,10 +86,14 @@ bool ScreenEffects::changing() const noexcept {
     return m_toneStep < m_toneFrames || m_flashLeft > 0 || m_blur.changing() || m_wave.changing();
 }
 
-std::span<const render::ScreenFilter> ScreenEffects::filters(double scale, data::EffectsQuality quality) noexcept {
+std::span<const render::ScreenFilter> ScreenEffects::filters(double scale, data::EffectsQuality quality,
+                                                            const render::ColorMatrix& weather) noexcept {
     std::size_t count = 0;
-    // Тон и вспышка — одна матрица цвета.
+    // Тон, погода и вспышка — одна матрица цвета.
     render::ColorMatrix color = render::toneMatrix(m_tone);
+    if (!weather.isIdentity()) {
+        color = color.then(weather);
+    }
     if (const render::Color flash = flashColor(); flash.a > 0.0f) {
         color = color.then(render::flashMatrix(flash));
     }

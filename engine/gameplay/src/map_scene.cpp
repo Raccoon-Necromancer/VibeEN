@@ -218,6 +218,14 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         context.screen.restore(start.restore->screen); // тон и эффекты экрана — как при сохранении
     }
     scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
+    // Погода берёт эффекты «на весь экран» из базы данных и текстуры частиц из кэша ресурсов.
+    context.weather.bind({[&game = context.game](int id) -> const data::ParticleEmitter* {
+                              const data::ParticleEffectDef* def = game.database.particleEffect(id);
+                              return def != nullptr ? &def->emitter : nullptr;
+                          },
+                          [&resources = context.resources](const data::ParticleEmitter& emitter) {
+                              return resources.particleTexture(emitter);
+                          }});
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
@@ -497,8 +505,9 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
                 visibleHeight / zoom};
     }
     renderer.setView(view);
-    // Тон, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
-    renderer.setWorldFilters(m_context.screen.filters(snapScale, m_context.effectsQuality));
+    // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
+    renderer.setWorldFilters(
+        m_context.screen.filters(snapScale, m_context.effectsQuality, m_context.weather.colorMatrix()));
 
     // Атлас пересобран (мастер-файл изменился, горячая перезагрузка): меши слоёв ссылались на прежние страницы.
     if (m_atlas.version() != m_atlasVersion) {
@@ -511,6 +520,8 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     // Частицы — поверх всего мира: привязанные к экрану — от левого верхнего угла вида.
     m_particles.draw(renderer, data::ParticleSpace::World);
     m_particles.draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
+    // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё.
+    m_context.weather.draw(renderer, view);
 
     renderer.beginUi();
     drawUi(renderer, alpha);

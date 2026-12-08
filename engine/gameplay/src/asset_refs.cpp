@@ -303,6 +303,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     c.add(db.system.sounds.use, AssetKind::Audio, system, "sounds.use");
     c.add(db.system.sounds.equip, AssetKind::Audio, system, "sounds.equip");
     c.add(db.system.sounds.error, AssetKind::Audio, system, "sounds.error");
+    c.add(db.system.sounds.thunder, AssetKind::Audio, system, "sounds.thunder");
     c.add(db.system.icons.image, AssetKind::Image, system, "icons.image");
     const data::BattleSystemDef& battle = db.system.battle;
     c.add(battle.background, AssetKind::Image, system, "battle.background");

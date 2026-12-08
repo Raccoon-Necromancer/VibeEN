@@ -21,6 +21,7 @@ rccfrg_add_module(gameplay
         src/screen_effects.cpp
         src/tile_atlas.cpp
         src/traits.cpp
+        src/weather.cpp
     PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/battle_tests.cpp
@@ -30,7 +31,8 @@ rccfrg_add_module(gameplay
         tests/map_world_tests.cpp
         tests/party_tests.cpp
         tests/project_check_tests.cpp
-        tests/save_tests.cpp)
+        tests/save_tests.cpp
+        tests/weather_tests.cpp)
 
 target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)
 

@@ -50,9 +50,11 @@ public:
     [[nodiscard]] bool changing() const noexcept;
 
     // Фильтры мира: scale — пикселей цели мира на пиксель мира (Renderer::worldSnapScale), quality — качество
-    // эффектов (уже без «авто»): на низком размытия нет, на среднем — в четверть разрешения. Массив внутри объекта —
-    // без выделений памяти; действует до следующего вызова.
-    [[nodiscard]] std::span<const render::ScreenFilter> filters(double scale, data::EffectsQuality quality) noexcept;
+    // эффектов (уже без «авто»): на низком размытия нет, на среднем — в четверть разрешения. weather — затемнение
+    // грозы и молнии (Weather::colorMatrix): после тона и вспышки, в той же матрице. Массив внутри объекта — без
+    // выделений памяти; действует до следующего вызова.
+    [[nodiscard]] std::span<const render::ScreenFilter> filters(double scale, data::EffectsQuality quality,
+                                                                const render::ColorMatrix& weather = {}) noexcept;
 
     [[nodiscard]] Saved saved() const noexcept;
     void restore(const Saved& saved) noexcept;

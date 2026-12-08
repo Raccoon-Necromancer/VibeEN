@@ -13,8 +13,8 @@
 //   * перечисление — по имени значения; std::array с core::keys — объект с этими ключами;
 //   * после чтения структуры — её проверка rccfrgValidate(const T&) → текст ошибки (пусто — всё верно), если она
 //     объявлена рядом с описанием.
-// Запись: дробное округляется до core::step; значение core::absent, пустая строка, структура T{} и элемент массива
-// T{} с core::omitDefault и пустой std::optional не пишутся.
+// Запись: дробное округляется до core::step; значение core::absent, пустая строка, false, структура T{} и элемент
+// массива T{} с core::omitDefault и пустой std::optional не пишутся.
 
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/load_result.hpp>
@@ -88,6 +88,8 @@ void readValue(const Json& json, M& value, const std::string& path, const core::
 template <class M> bool omitted(const M& value, const core::Attributes& attributes) {
     if constexpr (std::is_arithmetic_v<M> && !std::is_same_v<M, bool>) {
         return attributes.hasAbsent && static_cast<double>(value) == attributes.absentValue;
+    } else if constexpr (std::is_same_v<M, bool>) {
+        return attributes.omitDefault && !value;
     } else if constexpr (std::is_same_v<M, std::string>) {
         return attributes.omitDefault && value.empty();
     } else if constexpr (OptionalOf<M>::value) {

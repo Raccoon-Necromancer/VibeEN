@@ -615,7 +615,7 @@ struct SetDef {
 //   { "format": "rccfrg.system", "version": 1,
 //     "party": [1], "gold": 0, "currency": "str:term.currency",
 //     "equipSlots": [ { "id": "weapon", "name": "str:slot.weapon" }, { "id": "head", "name": "…" } ],
-//     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…" },
+//     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…", "thunder": "…" },
 //     "icons": { "image": "assets/system/icons.png", "size": 64 },
 //     "saveSlots": 8, "saveInMenu": true, "battle": { … см. BattleSystemDef … },
 //     "elements": [ { "id": "physical", "name": "str:element.physical" } ] }
@@ -638,6 +638,7 @@ struct SystemDef {
         std::string use;
         std::string equip;
         std::string error;
+        std::string thunder; // гром грозы (погода, M13b); пусто — гроза без грома
     } sounds;
     IconSheetDef icons;
     // Сохранения: число слотов (кроме автосохранения) и пункт «Сохранить» в главном меню.

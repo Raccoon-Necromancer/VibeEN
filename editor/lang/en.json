@@ -618,6 +618,7 @@
     "dbfield.soundMiss": "Miss",
     "dbfield.soundRecovery": "Recovery",
     "dbfield.soundStart": "Encounter",
+    "dbfield.soundThunder": "Thunder",
     "dbfield.soundUse": "Use item",
     "dbfield.stateMessages": "Battle log messages",
     "dbfield.stateTurns": "Turns",

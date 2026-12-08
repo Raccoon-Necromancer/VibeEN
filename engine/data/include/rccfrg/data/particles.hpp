@@ -118,6 +118,9 @@ struct ParticleEmitter {
     ParticleTexture texture = ParticleTexture::SoftDot;
     std::string image; // картинка проекта (texture = "image")
     ParticleSpace space = ParticleSpace::World;
+    // На весь экран (M13b): эффект годится в погоду — там частицы рождаются по всему экрану (область, сдвиг и
+    // привязка эмиттера не важны) и смещаются при движении камеры. Командой «Частицы» он играет как обычно.
+    bool fullScreen = false;
     int seed = 0; // зерно случайности; 0 — своё у каждого запуска
 
     friend bool operator==(const ParticleEmitter&, const ParticleEmitter&) = default;
@@ -161,6 +164,8 @@ RCCFRG_REFLECT(ParticleEmitter,
                RCCFRG_FIELD(image, core::label("particles.image"), core::asset("assets/particles"),
                             core::omitDefault()),
                RCCFRG_FIELD(space, core::label("particles.space"), core::hint("particles.spaceHint")),
+               RCCFRG_FIELD(fullScreen, core::label("particles.fullScreen"), core::hint("particles.fullScreenHint"),
+                            core::omitDefault()),
                RCCFRG_FIELD(seed, core::label("particles.seed"), core::hint("particles.seedHint"),
                             core::range(0, 2147483647)))
 [[nodiscard]] std::string rccfrgValidate(const ParticleEmitter& emitter);

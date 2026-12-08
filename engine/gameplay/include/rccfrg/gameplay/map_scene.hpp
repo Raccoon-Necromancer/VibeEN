@@ -11,6 +11,7 @@
 #include <rccfrg/gameplay/plugin_host.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
+#include <rccfrg/gameplay/weather.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -84,6 +85,8 @@ struct MapContext {
     bool alwaysDash = false;
     // Тон, вспышка и эффекты мира (M13a): переживают переход между картами, тон и эффекты — в снимке.
     ScreenEffects screen;
+    // Погода (M13b): переживает переход и бой; при входе на карту — погода карты, в снимке — нынешняя.
+    Weather weather;
     // Качество эффектов (настройка, уже без «авто»): число частиц и размытие.
     data::EffectsQuality effectsQuality = data::EffectsQuality::High;
 
@@ -162,8 +165,8 @@ public:
     [[nodiscard]] const std::string& mapName() const noexcept { return m_mapName; }
     // Сущностей мира карты (герой, события) — счётчик профайлера.
     [[nodiscard]] std::uint32_t entityCount() const noexcept;
-    // Живых частиц карты (строка «Рендер» панели отладки).
-    [[nodiscard]] int particleCount() const noexcept { return m_particles.alive(); }
+    // Живых частиц карты и погоды (строка «Рендер» панели отладки).
+    [[nodiscard]] int particleCount() const noexcept { return m_particles.alive() + m_context.weather.particleCount(); }
     // Эффект частиц effect (particles.json) на герое (kRoutePlayer), событии по ID или в клетке (kParticlesAtCell):
     // once — частицы рождаются в пределах длительности эффекта (без неё — секунду); stop — снять (effect 0 — все
     // эффекты цели из команд и плагинов). false — эффекта или цели нет.

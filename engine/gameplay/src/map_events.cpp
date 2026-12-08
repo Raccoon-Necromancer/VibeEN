@@ -362,6 +362,16 @@ void MapScene::updateParticles() {
     }
     m_particles.setDensity(data::particleDensity(m_context.effectsQuality));
     m_particles.update(1.0 / 60.0);
+    // Погода (M13b): идёт только с шагами карты; молния — гром из «Системы».
+    Weather& weather = m_context.weather;
+    weather.setDensity(data::particleDensity(m_context.effectsQuality));
+    weather.update();
+    if (weather.takeThunder() && m_context.audio != nullptr) {
+        const std::string& thunder = m_context.game.database.system.sounds.thunder;
+        if (!thunder.empty()) {
+            m_context.audio->playSound(m_context.game.paths.resolve(thunder));
+        }
+    }
 }
 
 bool MapScene::startRoute(int target, int eventId, const data::MoveRoute& route) {
