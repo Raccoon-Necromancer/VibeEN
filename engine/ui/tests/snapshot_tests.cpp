@@ -88,7 +88,7 @@ TEST_CASE("Снимки: текстура слота — по заголовку
     render::Image image;
     image.width = 4;
     image.height = 2;
-    image.pixels.assign(4 * 2 * 4, 200);
+    image.pixels.assign(std::size_t{4} * 2 * 4, 200);
     header.thumbnail = render::encodePng(image);
     header.savedAt = 100;
     const render::Texture* first = snapshots.slotTexture(renderer, 1, header);

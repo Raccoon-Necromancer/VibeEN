@@ -441,11 +441,11 @@ void ParticleSystem::draw(render::Renderer& renderer, data::ParticleSpace space,
         const Effect& effect = m_effects[m_effect[i]];
         const float t = std::clamp(m_age[i] / m_life[i], 0.0f, 1.0f);
         int k = 0;
-        while (k + 2 < effect.keyCount && t > effect.keys[static_cast<std::size_t>(k + 1)].at) {
+        while (k + 2 < effect.keyCount && t > effect.keys[static_cast<std::size_t>(k) + 1].at) {
             ++k;
         }
         const Key& from = effect.keys[static_cast<std::size_t>(k)];
-        const Key& to = effect.keys[static_cast<std::size_t>(k + 1)];
+        const Key& to = effect.keys[static_cast<std::size_t>(k) + 1];
         const float span = to.at - from.at;
         const float local = span > 0.0f ? std::clamp((t - from.at) / span, 0.0f, 1.0f) : 1.0f;
         const float half = 0.5f * lerp(from.size, to.size, local);

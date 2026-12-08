@@ -78,6 +78,12 @@ enum class PassClass : std::uint8_t { Rgba8, Rgba16F, Swapchain };
 constexpr int kPassClassCount = 3;
 constexpr int kPipelineCount = kProgramCount * kBlendModeCount * kPassClassCount;
 
+// Номер пайплайна программы × смешивания × класса прохода в m_pipelines.
+constexpr std::size_t pipelineIndex(int program, int blend, int passClass) noexcept {
+    return (static_cast<std::size_t>(program) * kBlendModeCount + static_cast<std::size_t>(blend)) * kPassClassCount +
+           static_cast<std::size_t>(passClass);
+}
+
 constexpr int kFramesInFlight = 2;
 constexpr std::uint32_t kMaxSprites = 16384; // 4 вершины на спрайт — индексы помещаются в uint16
 constexpr std::uint32_t kMaxVertices = kMaxSprites * 4;
@@ -993,8 +999,7 @@ void VulkanRenderer::destroySwapchainPasses() {
 void VulkanRenderer::destroyPipelines(PassClass passClass) {
     for (int program = 0; program < kProgramCount; ++program) {
         for (int blend = 0; blend < kBlendModeCount; ++blend) {
-            VkPipeline& handle = m_pipelines[static_cast<std::size_t>(
-                (program * kBlendModeCount + blend) * kPassClassCount + static_cast<int>(passClass))];
+            VkPipeline& handle = m_pipelines[pipelineIndex(program, blend, static_cast<int>(passClass))];
             if (handle != VK_NULL_HANDLE) {
                 vkDestroyPipeline(m_device, handle, nullptr);
                 handle = VK_NULL_HANDLE;
@@ -1004,9 +1009,8 @@ void VulkanRenderer::destroyPipelines(PassClass passClass) {
 }
 
 VkPipeline VulkanRenderer::pipeline(Program program, BlendMode blend, PassClass passClass) {
-    VkPipeline& handle = m_pipelines[static_cast<std::size_t>(
-        (static_cast<int>(program) * kBlendModeCount + static_cast<int>(blend)) * kPassClassCount +
-        static_cast<int>(passClass))];
+    VkPipeline& handle =
+        m_pipelines[pipelineIndex(static_cast<int>(program), static_cast<int>(blend), static_cast<int>(passClass))];
     if (handle == VK_NULL_HANDLE) {
         const VkRenderPass renderPass = m_renderPasses[static_cast<std::size_t>(passClass)][0];
         if (renderPass != VK_NULL_HANDLE) {

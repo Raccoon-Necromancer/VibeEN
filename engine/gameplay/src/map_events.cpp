@@ -345,8 +345,11 @@ void MapScene::updateParticles() {
                 m_particles.move(run.handle, anchor->first, anchor->second);
             }
         }
-        if (run.stopIn > 0 && --run.stopIn == 0) {
-            m_particles.stop(run.handle);
+        if (run.stopIn > 0) {
+            --run.stopIn;
+            if (run.stopIn == 0) {
+                m_particles.stop(run.handle);
+            }
         }
     }
     std::erase_if(m_particleRuns, [this](const ParticleRun& run) { return !m_particles.active(run.handle); });

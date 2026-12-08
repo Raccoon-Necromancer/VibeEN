@@ -42,7 +42,11 @@ void destroy(render::Renderer& renderer, render::RenderTarget& target) {
 } // namespace
 
 void Snapshots::release() noexcept {
-    if (m_users > 0 && --m_users == 0) {
+    if (m_users <= 0) {
+        return;
+    }
+    --m_users;
+    if (m_users == 0) {
         // Карта пойдёт дальше — снимок устарел; миниатюра этого открытия экрана больше не годится.
         m_ready = false;
         m_blurDone = false;
