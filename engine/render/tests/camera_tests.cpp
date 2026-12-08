@@ -183,3 +183,55 @@ TEST_CASE("Камера: масштаб, прокрутка и тряска (M13
     camera.update(2400.0f, 2400.0f);
     CHECK(camera.settled());
 }
+
+TEST_CASE("Плотность мира в «пиксель-арте» при масштабе камеры (M13c)") {
+    // Масштаб камеры 1 — увеличение текстуры мира как есть.
+    CHECK(pixelArtDensity(1.5, 1.0, 2) == 2);
+    CHECK(pixelArtDensity(1.2, 1.0, 2) == 2);
+    CHECK(pixelArtDensity(2.0, 1.0, 2) == 2);
+    // Приближение: ceil(масштаб экрана × масштаб камеры) — пиксели мира одинаковые.
+    CHECK(pixelArtDensity(1.0, 2.0, 1) == 2);
+    CHECK(pixelArtDensity(1.5, 2.0, 2) == 3);
+    CHECK(pixelArtDensity(1.5, 4.0, 2) == 6);
+    CHECK(pixelArtDensity(1.0, 1.5, 1) == 1); // ceil дал бы текстуру больше, чем при масштабе 1: 2/1,5 > 1
+    CHECK(pixelArtDensity(1.5, 1.1, 2) == 2); // 1,65 → 2: текстура 1,82 видимой — не больше, чем при масштабе 1
+    CHECK(pixelArtDensity(1.5, 1.34, 2) == 2); // 2,01 → 3 дало бы 2,24 видимой — floor
+    // Отдаление: не меньше 1.
+    CHECK(pixelArtDensity(1.5, 0.5, 2) == 1);
+    CHECK(pixelArtDensity(1.0, 0.5, 1) == 1);
+}
+
+TEST_CASE(
+    "Вид мира на сетке текстуры: угол на сетке, дробная часть — сдвиг, спрайты на сетке при любом сдвиге (M13c)") {
+    for (const double density : {1.0, 2.0, 3.0, 6.0}) {
+        for (int step = 0; step < 50; ++step) {
+            const float x = -300.0f + static_cast<float>(step) * 13.37f;
+            const float y = 17.0f + static_cast<float>(step) * 0.29f;
+            const RectF view{x, y, 640.0f, 360.0f};
+            const WorldViewLayout layout = worldViewLayout(view, density);
+            // Угол прохода — на сетке текстуры, проход — на пиксель шире и выше видимой области.
+            const double left = static_cast<double>(layout.view.x) * density;
+            const double top = static_cast<double>(layout.view.y) * density;
+            CHECK(left == doctest::Approx(std::round(left)).epsilon(1e-6));
+            CHECK(top == doctest::Approx(std::round(top)).epsilon(1e-6));
+            CHECK(layout.usedWidth == doctest::Approx(640.0 * density));
+            CHECK(static_cast<double>(layout.view.width) * density == doctest::Approx(layout.usedWidth + 1.0));
+            // Сдвиг — дробная часть угла (0…1 пикселя текстуры); угол + сдвиг — исходный вид.
+            CHECK(layout.shiftX >= 0.0f);
+            CHECK(layout.shiftX < 1.0f);
+            CHECK(layout.shiftY >= 0.0f);
+            CHECK(layout.shiftY < 1.0f);
+            CHECK(left + layout.shiftX == doctest::Approx(static_cast<double>(x) * density).epsilon(1e-5));
+            CHECK(top + layout.shiftY == doctest::Approx(static_cast<double>(y) * density).epsilon(1e-5));
+            // Спрайт, привязанный к сетке мира (snapToPixels с той же плотностью), — на целом пикселе текстуры.
+            const float sprite = snapToPixels(123.456f + static_cast<float>(step), density);
+            const double pixel = (static_cast<double>(sprite) - static_cast<double>(layout.view.x)) * density;
+            CHECK(pixel == doctest::Approx(std::round(pixel)).epsilon(1e-5));
+        }
+    }
+    // Вид на сетке — без сдвига.
+    const WorldViewLayout still = worldViewLayout({100.5f, 20.0f, 640.0f, 360.0f}, 2.0);
+    CHECK(still.shiftX == 0.0f);
+    CHECK(still.shiftY == 0.0f);
+    CHECK(still.view.x == doctest::Approx(100.5f));
+}

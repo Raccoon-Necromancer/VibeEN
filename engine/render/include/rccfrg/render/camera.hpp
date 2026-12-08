@@ -25,6 +25,24 @@ struct Camera2D {
 [[nodiscard]] Camera2D followCamera(float targetX, float targetY, float visibleWidth, float visibleHeight,
                                     float worldWidth, float worldHeight, double scale) noexcept;
 
+// Плотность мира в «пиксель-арте» (шаг M13c, решение 12 плана M13): целое число пикселей промежуточной текстуры на
+// логический пиксель при масштабе экрана scale и масштабе камеры zoom — ceil(scale × zoom), чтобы пиксели мира были
+// одинаковыми. prescale — плотность при масштабе камеры 1 (увеличение текстуры мира, оно учитывает пределы GPU): при
+// zoom = 1 — она. Если ceil дал бы текстуру больше, чем при масштабе 1, — floor(scale × zoom), но не меньше 1.
+[[nodiscard]] int pixelArtDensity(double scale, double zoom, int prescale) noexcept;
+
+// Вид мира на сетке пикселей промежуточной текстуры (шаг M13c): угол вида округляется вниз до пикселя текстуры, а
+// дробная часть остаётся сдвигом при сведении на экран — картинка движется плавно, а спрайты в текстуре стоят на её
+// сетке. density — пикселей текстуры на логический пиксель.
+struct WorldViewLayout {
+    RectF view; // вид прохода мира: угол на сетке, на пиксель текстуры шире и выше видимого (запас под сдвиг)
+    float shiftX = 0.0f; // дробная часть угла в пикселях текстуры, 0…1: на столько сдвигается картинка при сведении
+    float shiftY = 0.0f;
+    double usedWidth = 0.0; // пикселей текстуры под видимой областью (без запаса)
+    double usedHeight = 0.0;
+};
+[[nodiscard]] WorldViewLayout worldViewLayout(const RectF& view, double density) noexcept;
+
 // Критически демпфированная пружина (шаг M13c): value идёт к target примерно за smoothTime секунд, без колебаний и
 // без перелёта за цель. velocity — скорость (лп/с), её хранит вызывающий. smoothTime <= 0 — сразу в цель.
 [[nodiscard]] float smoothDamp(float value, float target, float& velocity, float smoothTime, float dt) noexcept;

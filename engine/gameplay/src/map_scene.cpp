@@ -548,7 +548,8 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     RectF view = m_camera.view(alpha, visibleWidth, visibleHeight);
     float zoom = m_camera.zoom(alpha);
     // Переход к бою: вид сужается к герою — он остаётся на месте, мир вокруг приближается (множитель масштаба камеры).
-    if (const float encounter = encounterZoom(); encounter > 1.0f) {
+    const float encounter = encounterZoom();
+    if (encounter > 1.0f) {
         const auto& motion = m_world->registry().get<scene::Motion>(m_player);
         float heroX = motion.interpolatedX(alpha) + tile / 2.0f;
         float heroY = motion.interpolatedY(alpha) + tile / 2.0f;
@@ -565,10 +566,16 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
         zoom *= encounter;
     }
     // Сетка привязки — пиксели промежуточной текстуры мира (или экрана в гладком режиме) при масштабе камеры.
-    const double snapScale = renderer.worldSnapScale() * static_cast<double>(zoom);
-    view.x = render::snapToPixels(view.x, snapScale);
-    view.y = render::snapToPixels(view.y, snapScale);
-    renderer.setView(view);
+    const double snapScale = renderer.worldSnapScale(static_cast<double>(zoom));
+    // Камера стоит или держит цель точно (без сглаживания, прокрутки и смены масштаба) — вид на этой сетке: мир и
+    // герой сдвигаются вместе ровными шагами, а при целом масштабе мир рисуется сразу на экран. Иначе вид дробный:
+    // рендерер сводит мир со сдвигом на дробную часть — прокрутка плавная (M13c).
+    if (m_camera.settled() ||
+        (m_camera.smoothTime() <= 0.0f && !m_camera.scrolling() && !m_camera.zooming() && encounter <= 1.0f)) {
+        view.x = render::snapToPixels(view.x, snapScale);
+        view.y = render::snapToPixels(view.y, snapScale);
+    }
+    renderer.setWorldView(view);
     // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
     renderer.setWorldFilters(
         m_context.screen.filters(snapScale, m_context.effectsQuality, m_context.weather.colorMatrix()));

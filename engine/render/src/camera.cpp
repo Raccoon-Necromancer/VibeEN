@@ -25,6 +25,41 @@ Camera2D followCamera(float targetX, float targetY, float visibleWidth, float vi
             snapToPixels(cameraAxis(targetY, visibleHeight, worldHeight), scale)};
 }
 
+int pixelArtDensity(double scale, double zoom, int prescale) noexcept {
+    prescale = std::max(1, prescale);
+    if (std::abs(zoom - 1.0) < 1e-6 || scale <= 0.0 || zoom <= 0.0) {
+        return prescale;
+    }
+    // Допуск: 1,5 × 2 = 3,0000001 не должно становиться 4.
+    const double exact = scale * zoom;
+    int density = std::max(1, static_cast<int>(std::ceil(exact - 1e-6)));
+    if (static_cast<double>(density) / zoom > static_cast<double>(prescale) + 1e-6) {
+        density = std::max(1, static_cast<int>(std::floor(exact + 1e-6)));
+    }
+    return density;
+}
+
+WorldViewLayout worldViewLayout(const RectF& view, double density) noexcept {
+    WorldViewLayout layout;
+    if (density <= 0.0) {
+        layout.view = view;
+        return layout;
+    }
+    const double x = static_cast<double>(view.x) * density;
+    const double y = static_cast<double>(view.y) * density;
+    // Почти целое — целое: вид на сетке не должен давать сдвиг 0,999.
+    const double left = std::floor(x + 1e-4);
+    const double top = std::floor(y + 1e-4);
+    layout.shiftX = static_cast<float>(std::max(0.0, x - left));
+    layout.shiftY = static_cast<float>(std::max(0.0, y - top));
+    layout.usedWidth = static_cast<double>(view.width) * density;
+    layout.usedHeight = static_cast<double>(view.height) * density;
+    layout.view = {static_cast<float>(left / density), static_cast<float>(top / density),
+                   static_cast<float>((layout.usedWidth + 1.0) / density),
+                   static_cast<float>((layout.usedHeight + 1.0) / density)};
+    return layout;
+}
+
 float smoothDamp(float value, float target, float& velocity, float smoothTime, float dt) noexcept {
     if (smoothTime <= 0.0f || dt <= 0.0f) {
         velocity = 0.0f;

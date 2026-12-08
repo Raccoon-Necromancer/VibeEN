@@ -36,6 +36,7 @@
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
+#include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/filters.hpp>
 #include <rccfrg/render/pipeline_cache.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -334,11 +335,13 @@ public:
 
     void setWorldScaling(WorldScaling scaling) override;
     WorldScaling worldScaling() const override { return m_worldScaling; }
-    double worldSnapScale() const override;
+    using Renderer::worldSnapScale;
+    double worldSnapScale(double zoom) const override;
 
     bool beginFrame(Color barColor) override;
     const Viewport& viewport() const override { return m_viewport; }
     void setView(const RectF& logicalRect) override;
+    void setWorldView(const RectF& view) override;
     void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint,
                     BlendMode blend) override;
     using Renderer::drawSpriteMesh;
@@ -462,6 +465,8 @@ private:
                         const ScreenFilter& filter);
     // Фильтры мира, снимок и сведение мира в область вывода (beginUi).
     void composeWorld();
+    // Область прохода мира в цели — по раскладке m_worldLayout.
+    void setWorldPassViewport();
     // Промежуточная цель нужного размера из пула (пинг-понг фильтров, размытие): занята до releaseScratch. Цель,
     // которую читал или писал этот кадр, не удаляется до его конца: вытесняются только давно не нужные.
     std::uint32_t acquireScratch(int width, int height);
@@ -552,6 +557,24 @@ private:
     std::uint32_t m_worldTargetId = 0;
     bool m_worldTargetsDirty = true;
     bool m_pixelArtTarget = false; // «пиксель-арт» с дробным масштабом: мир всегда идёт через цель
+    // Раскладка мира кадра в цели (M13c): плотность (пикселей цели на лп), часть цели под видимой областью, дробный
+    // сдвиг при сведении и область прохода. По умолчанию — увеличение цели без сдвига; меняет setWorldView.
+    struct WorldLayout {
+        double density = 1.0;
+        double usedWidth = 0.0;
+        double usedHeight = 0.0;
+        float shiftX = 0.0f;
+        float shiftY = 0.0f;
+        double passWidth = 0.0;
+        double passHeight = 0.0;
+    };
+    WorldLayout m_worldLayout;
+    // Вид мира был дробным (или масштаб камеры дал дробную сетку в «пиксель-арте»): следующий кадр — через цель.
+    bool m_worldShiftWanted = false;
+    bool m_worldShiftLastFrame = false;
+    // Цели мира не хватило места (масштаб камеры меньше 1 или крупнее): размер для следующего кадра.
+    int m_worldTargetGrowWidth = 0;
+    int m_worldTargetGrowHeight = 0;
     struct Scratch {
         std::uint32_t id = 0;
         int width = 0;
@@ -1643,11 +1666,21 @@ void VulkanRenderer::setWorldScaling(WorldScaling scaling) {
     }
 }
 
-double VulkanRenderer::worldSnapScale() const {
-    if (m_worldScaling == WorldScaling::PixelArt && !m_worldTarget.isEmpty()) {
-        return m_worldTarget.prescale;
+double VulkanRenderer::worldSnapScale(double zoom) const {
+    if (zoom <= 0.0) {
+        zoom = 1.0;
     }
-    return m_viewport.scale;
+    if (m_worldScaling == WorldScaling::PixelArt && !m_worldTarget.isEmpty()) {
+        int density = pixelArtDensity(m_viewport.scale, zoom, m_worldTarget.prescale);
+        // Цель с этой плотностью должна поместиться в пределы GPU (с запасом под сдвиг).
+        const double maxSide = static_cast<double>(m_properties.limits.maxImageDimension2D) - 2.0;
+        while (density > 1 && (m_viewport.visibleWidth / zoom * density > maxSide ||
+                               m_viewport.visibleHeight / zoom * density > maxSide)) {
+            --density;
+        }
+        return density;
+    }
+    return m_viewport.scale * zoom;
 }
 
 void VulkanRenderer::destroyWorldTargets() {
@@ -1658,6 +1691,8 @@ void VulkanRenderer::destroyWorldTargets() {
     m_scratch.clear();
     m_worldTarget = {};
     m_pixelArtTarget = false;
+    m_worldTargetGrowWidth = 0;
+    m_worldTargetGrowHeight = 0;
 }
 
 // Геометрия промежуточной цели мира. Сама цель создаётся, когда понадобится (beginFrame): без фильтров и снимков
@@ -1670,10 +1705,11 @@ bool VulkanRenderer::recreateWorldTargets() {
         return true;
     }
     const PixelRect& out = m_viewport.output;
+    // Запас в 2 пикселя — под дробный сдвиг вида при сведении (M13c).
     const auto outputTarget = [&](int prescale) {
         WorldTarget target;
-        target.width = out.width;
-        target.height = out.height;
+        target.width = out.width + 2;
+        target.height = out.height + 2;
         target.prescale = prescale;
         target.usedWidth = out.width;
         target.usedHeight = out.height;
@@ -1700,6 +1736,9 @@ bool VulkanRenderer::recreateWorldTargets() {
         RCCFRG_LOG_WARN("render", "Увеличение мира снижено до ×%d: пределы GPU", target.prescale);
     }
     m_worldTarget = target;
+    const int maxSide = static_cast<int>(m_properties.limits.maxImageDimension2D);
+    m_worldTarget.width = std::min(target.width + 2, maxSide);
+    m_worldTarget.height = std::min(target.height + 2, maxSide);
     m_pixelArtTarget = true;
     RCCFRG_LOG_INFO("render", "Пиксель-арт: промежуточная текстура %dx%d, увеличение ×%d", target.width, target.height,
                     target.prescale);
@@ -2737,10 +2776,22 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     m_framePipelines = 0;
     // Мир идёт через промежуточную цель: «пиксель-арт» с дробным масштабом — всегда; фильтры — если они были в
     // прошлом кадре; снимок мира — если его просили. Цель создаётся при первой нужде (это ждёт GPU, но один раз).
-    const bool wantTarget = m_pixelArtTarget || m_filtersLastFrame || m_snapshotWanted;
+    // С M13c — и если вид мира в прошлом кадре был дробным (плавная прокрутка) или масштаб камеры дал дробную сетку.
+    const bool wantTarget = m_pixelArtTarget || m_filtersLastFrame || m_snapshotWanted || m_worldShiftLastFrame;
     m_snapshotWanted = false;
     m_worldInTarget = false;
     if (wantTarget && !m_worldTarget.isEmpty()) {
+        // Цели не хватило места в прошлом кадре — она пересоздаётся больше (ждёт GPU, но редко: смена масштаба камеры).
+        if (m_worldTargetGrowWidth > m_worldTarget.width || m_worldTargetGrowHeight > m_worldTarget.height) {
+            destroyTarget(m_worldTargetId);
+            const int maxSide = static_cast<int>(m_properties.limits.maxImageDimension2D);
+            m_worldTarget.width = std::min(maxSide, std::max(m_worldTarget.width, m_worldTargetGrowWidth));
+            m_worldTarget.height = std::min(maxSide, std::max(m_worldTarget.height, m_worldTargetGrowHeight));
+            RCCFRG_LOG_INFO("render", "Текстура мира увеличена до %dx%d (масштаб камеры)", m_worldTarget.width,
+                            m_worldTarget.height);
+        }
+        m_worldTargetGrowWidth = 0;
+        m_worldTargetGrowHeight = 0;
         if (m_worldTargetId == 0) {
             m_worldTargetId = createTarget(m_worldTarget.width, m_worldTarget.height, TargetFormat::Rgba8);
         }
@@ -2787,6 +2838,14 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     vkCmdBindVertexBuffers(frame.commands, 0, 1, &frame.vertices.buffer, &vertexOffset);
     m_boundGeometry = 0;
     m_view = {0.0f, 0.0f, static_cast<float>(m_viewport.visibleWidth), static_cast<float>(m_viewport.visibleHeight)};
+    // Раскладка мира по умолчанию: вся видимая область с увеличением цели, без сдвига.
+    m_worldLayout = {};
+    m_worldLayout.usedWidth = m_worldTarget.usedWidth;
+    m_worldLayout.usedHeight = m_worldTarget.usedHeight;
+    m_worldLayout.passWidth = m_worldTarget.usedWidth;
+    m_worldLayout.passHeight = m_worldTarget.usedHeight;
+    m_worldLayout.density = m_viewport.visibleWidth > 0.0 ? m_worldTarget.usedWidth / m_viewport.visibleWidth : 1.0;
+    m_worldShiftWanted = false;
     return true;
 }
 
@@ -2826,13 +2885,17 @@ void VulkanRenderer::openWorldPass() {
     m_openPass = OpenPass::World;
     ++m_renderPassCount;
 
-    // Видимая область занимает в текстуре visible × prescale пикселей (дробная часть — край).
-    const auto usedWidth = static_cast<float>(m_worldTarget.usedWidth);
-    const auto usedHeight = static_cast<float>(m_worldTarget.usedHeight);
-    const VkViewport viewport{0.0f, 0.0f, usedWidth, usedHeight, 0.0f, 1.0f};
-    vkCmdSetViewport(commands(), 0, 1, &viewport);
+    // Вид прохода занимает в текстуре passWidth × passHeight пикселей (WorldLayout; дробная часть — край).
+    setWorldPassViewport();
     vkCmdSetScissor(commands(), 0, 1, &pass.renderArea);
     resetPassState(PassClass::Rgba8);
+}
+
+void VulkanRenderer::setWorldPassViewport() {
+    const VkViewport viewport{
+        0.0f, 0.0f, static_cast<float>(m_worldLayout.passWidth), static_cast<float>(m_worldLayout.passHeight),
+        0.0f, 1.0f};
+    vkCmdSetViewport(commands(), 0, 1, &viewport);
 }
 
 void VulkanRenderer::openSwapchainPass() {
@@ -2922,6 +2985,56 @@ void VulkanRenderer::setView(const RectF& rect) {
     }
     flushBatch();
     m_view = rect;
+    if (m_openPass != OpenPass::None) {
+        pushSpriteConstants();
+    }
+}
+
+void VulkanRenderer::setWorldView(const RectF& view) {
+    if (!m_inFrame || m_phase != Phase::World || view.width <= 0.0f || view.height <= 0.0f ||
+        m_viewport.visibleWidth <= 0.0) {
+        setView(view);
+        return;
+    }
+    const double zoom = m_viewport.visibleWidth / static_cast<double>(view.width);
+    const bool pixelArt = m_worldScaling == WorldScaling::PixelArt;
+    if (!m_worldInTarget) {
+        // Сразу на экран: вид — на сетке пикселей экрана. Дробный вид или дробная сетка «пиксель-арта» — следующий
+        // кадр через цель.
+        const double grid = m_viewport.scale * zoom;
+        const RectF snapped{snapToPixels(view.x, grid), snapToPixels(view.y, grid), view.width, view.height};
+        if (pixelArt) {
+            const auto fractional = [](double value) { return std::abs(value - std::round(value)) > 1e-3; };
+            m_worldShiftWanted = fractional(static_cast<double>(view.x) * grid) ||
+                                 fractional(static_cast<double>(view.y) * grid) ||
+                                 std::abs(grid - std::round(grid)) > 1e-6;
+        }
+        setView(snapped);
+        return;
+    }
+    double density = worldSnapScale(zoom);
+    // Запас в пиксель под сдвиг; не хватает места — плотность меньше на этот кадр, цель вырастет к следующему.
+    const double needWidth = static_cast<double>(view.width) * density + 1.0;
+    const double needHeight = static_cast<double>(view.height) * density + 1.0;
+    if (needWidth > m_worldTarget.width || needHeight > m_worldTarget.height) {
+        m_worldTargetGrowWidth = std::max(m_worldTargetGrowWidth, static_cast<int>(std::ceil(needWidth)) + 64);
+        m_worldTargetGrowHeight = std::max(m_worldTargetGrowHeight, static_cast<int>(std::ceil(needHeight)) + 64);
+        density = std::min((m_worldTarget.width - 1.0) / static_cast<double>(view.width),
+                           (m_worldTarget.height - 1.0) / static_cast<double>(view.height));
+    }
+    const WorldViewLayout layout = worldViewLayout(view, density);
+    m_worldLayout = {density,       layout.usedWidth,       layout.usedHeight,      layout.shiftX,
+                     layout.shiftY, layout.usedWidth + 1.0, layout.usedHeight + 1.0};
+    // Цель нужна и следующему кадру, пока картинка сдвинута или сетка дробная; в гладком режиме — только фильтрам.
+    if (pixelArt) {
+        m_worldShiftWanted = layout.shiftX > 1e-3f || layout.shiftY > 1e-3f ||
+                             std::abs(m_viewport.scale * zoom - std::round(m_viewport.scale * zoom)) > 1e-6;
+    }
+    flushBatch();
+    m_view = layout.view;
+    if (m_openPass == OpenPass::World) {
+        setWorldPassViewport();
+    }
     if (m_openPass != OpenPass::None) {
         pushSpriteConstants();
     }
@@ -3265,8 +3378,9 @@ void VulkanRenderer::composeWorld() {
     VkDescriptorSet source = m_textures[world.texture - 1].descriptor;
     float sourceWidth = static_cast<float>(world.width);
     float sourceHeight = static_cast<float>(world.height);
-    RectF sourceRect{0.0f, 0.0f, static_cast<float>(m_worldTarget.usedWidth),
-                     static_cast<float>(m_worldTarget.usedHeight)};
+    // Часть цели под видимой областью — со сдвигом на дробную часть положения камеры (M13c).
+    RectF sourceRect{m_worldLayout.shiftX, m_worldLayout.shiftY, static_cast<float>(m_worldLayout.usedWidth),
+                     static_cast<float>(m_worldLayout.usedHeight)};
     const PixelRect& out = m_viewport.output;
     const RectF physical{0.0f, 0.0f, static_cast<float>(out.width), static_cast<float>(out.height)};
     const bool snapshot = !m_snapshotTargets.empty();
@@ -3500,6 +3614,7 @@ void VulkanRenderer::endFrame() {
     m_phase = Phase::None;
     recordReadbacks(frame);
     m_filtersLastFrame = !m_worldFilters.empty();
+    m_worldShiftLastFrame = m_worldShiftWanted;
     m_worldFilters.clear();
     m_snapshotTargets.clear();
 

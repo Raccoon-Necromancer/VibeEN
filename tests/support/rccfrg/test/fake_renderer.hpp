@@ -99,7 +99,8 @@ public:
     void destroySpriteMesh(render::SpriteMesh& mesh) override { mesh = {}; }
     void setWorldScaling(render::WorldScaling /*scaling*/) override {}
     render::WorldScaling worldScaling() const override { return render::WorldScaling::PixelArt; }
-    double worldSnapScale() const override { return 1.0; }
+    using render::Renderer::worldSnapScale;
+    double worldSnapScale(double zoom) const override { return zoom; }
     bool beginFrame(render::Color /*barColor*/) override {
         ++m_frameNumber;
         return true;

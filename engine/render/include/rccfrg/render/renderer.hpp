@@ -244,9 +244,11 @@ public:
     // Режим вывода мира. Меняется между кадрами.
     virtual void setWorldScaling(WorldScaling scaling) = 0;
     [[nodiscard]] virtual WorldScaling worldScaling() const = 0;
-    // Масштаб сетки, к которой привязываются позиции в мире (см. snapToPixels): в режиме
-    // «пиксель-арт» — увеличение промежуточной текстуры, в гладком — viewport().scale.
-    [[nodiscard]] virtual double worldSnapScale() const = 0;
+    // Масштаб сетки, к которой привязываются позиции в мире (см. snapToPixels) при масштабе камеры zoom (вид в zoom раз
+    // меньше видимой области): в режиме «пиксель-арт» — плотность промежуточной текстуры (pixelArtDensity, M13c), в
+    // гладком — viewport().scale × zoom.
+    [[nodiscard]] virtual double worldSnapScale(double zoom) const = 0;
+    [[nodiscard]] double worldSnapScale() const { return worldSnapScale(1.0); }
 
     // false — рисовать сейчас некуда (окно свёрнуто, приложение в фоне); кадр нужно пропустить.
     [[nodiscard]] virtual bool beginFrame(Color barColor) = 0;
@@ -255,6 +257,12 @@ public:
     // Какой прямоугольник логических координат показать в области вывода.
     // По умолчанию в начале кадра: (0, 0, visibleWidth, visibleHeight).
     virtual void setView(const RectF& logicalRect) = 0;
+    // Вид мира кадра с дробным положением камеры (шаг M13c, решение 12 плана M13) — вместо setView в проходе мира.
+    // Мир идёт через промежуточную текстуру: угол вида — на её сетке (worldSnapScale), дробная часть — сдвиг всей
+    // картинки при сведении, камера движется плавно. Мир рисуется сразу на экран (целый масштаб, камера на сетке
+    // экрана) — вид округляется до пикселей экрана; если он был дробным или масштаб камеры даёт дробную сетку
+    // в «пиксель-арте», следующий кадр идёт через текстуру.
+    virtual void setWorldView(const RectF& view) { setView(view); }
     // source — в пикселях текстуры, target — в координатах вида.
     virtual void drawSprite(const Texture& texture, const RectF& source, const RectF& target, Color tint = {},
                             BlendMode blend = BlendMode::Normal) = 0;
