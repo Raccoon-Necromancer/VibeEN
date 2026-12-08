@@ -35,7 +35,7 @@ SIDE = 2048
 TILE = 48
 BIG_COLUMNS = SIDE // TILE  # 42
 FIELD_COLUMNS = 8
-FIELD_ROWS = 7
+FIELD_ROWS = 7  # строки палитры «field» из field.png; ниже (M13c) — тайлы других мастер-файлов
 AUTOTILE_ROW = 10  # строки 4–6 «field» (блоки наборов) — в строках 10–12 «big»
 LAST_TILE = BIG_COLUMNS * BIG_COLUMNS - 1
 AUTOTILE = 65536  # код клетки карты версии 3: автотайл слота 0 слоя (data/map.hpp)
@@ -80,7 +80,7 @@ def make_tilemap(out: Path):
     master = field["images"][0]
     palette = field["tilesets"][0]
     assert master["path"] == "assets/tilesets/field.png"
-    assert palette["columns"] == FIELD_COLUMNS and palette["rows"] == FIELD_ROWS
+    assert palette["columns"] == FIELD_COLUMNS and palette["rows"] >= FIELD_ROWS
     source = Image.open(out / master["path"]).convert("RGBA")
     step = TILE + master.get("spacing", 0)
     margin = master.get("margin", 0)
@@ -112,6 +112,8 @@ def make_tilemap(out: Path):
     # Тайлсет 42×42: все ячейки мастер-файла на своих местах, свойства — от тайлов «field».
     props = {}
     for cell in palette["cells"]:
+        if cell["src"][0] != 0:  # тайл другого мастер-файла (обрыв «Бескрайнего поля») в «big» не переносится
+            continue
         props[moved(*cell["at"])] = {key: value for key, value in cell.items() if key not in ("at", "src")}
     props[big_cell(LAST_TILE)] = {"passage": "blocked"}
     cells = []
@@ -125,6 +127,8 @@ def make_tilemap(out: Path):
 
     autotiles = []
     for autotile in field["autotiles"]["items"]:
+        if autotile["src"][0] != 0:  # блок из другого мастер-файла («Обрыв» — skyfield.png)
+            continue
         copy = dict(autotile)
         assert autotile["src"][2] >= 4, "блоки автотайлов «field» — в строках 4–6"
         copy["src"] = moved_src(autotile["src"])
