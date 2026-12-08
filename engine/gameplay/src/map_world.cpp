@@ -227,32 +227,50 @@ bool MapWorld::isMoving(scene::Entity entity) const {
     return step != nullptr && step->moving;
 }
 
-core::FrameVector<scene::Entity> MapWorld::charactersInDrawOrder(double alpha, const render::RectF* area) const {
+core::FrameVector<MapWorld::CharacterDraw> MapWorld::charactersInDrawOrder(double alpha, const render::RectF* area,
+                                                                           const render::WorldCopies& copies) const {
     // Списки — в кадровой арене (M12d): отрисовка карты каждый кадр без выделений памяти.
-    core::FrameVector<std::pair<DrawKey, scene::Entity>> items(&core::frameArena());
-    items.reserve(m_registry.view<CharacterGraphic>().size());
+    struct Item {
+        DrawKey key;
+        CharacterDraw draw;
+    };
+    core::FrameVector<Item> items(&core::frameArena());
+    items.reserve(m_registry.view<CharacterGraphic>().size() * static_cast<std::size_t>(copies.count()));
     const auto view = m_registry.view<scene::Motion, CharacterGraphic, scene::StableId>();
     const auto tile = static_cast<float>(tileSize());
+    const float width = pixelWidth();
+    const float height = pixelHeight();
     for (auto [entity, motion, graphic, id] : view.each()) {
         if (!graphic.visible()) {
             continue;
         }
-        if (area != nullptr) {
-            const float x = motion.interpolatedX(alpha);
-            const float top = motion.interpolatedY(alpha);
-            if (x + tile <= area->x || x >= area->x + area->width || top + tile <= area->y ||
-                top >= area->y + area->height) {
-                continue;
+        const float x = motion.interpolatedX(alpha);
+        const float top = motion.interpolatedY(alpha);
+        for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+            for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+                const float offsetX = static_cast<float>(copyX) * width;
+                const float offsetY = static_cast<float>(copyY) * height;
+                if (area != nullptr && (x + offsetX + tile <= area->x || x + offsetX >= area->x + area->width ||
+                                        top + offsetY + tile <= area->y || top + offsetY >= area->y + area->height)) {
+                    continue;
+                }
+                items.push_back(
+                    {DrawKey{graphic.priority, top + offsetY + tile, id.value}, {entity, offsetX, offsetY}});
             }
         }
-        const float y = motion.interpolatedY(alpha) + tile;
-        items.push_back({DrawKey{graphic.priority, y, id.value}, entity});
     }
-    std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    core::FrameVector<scene::Entity> result(&core::frameArena());
+    // Копии одного персонажа в одном ряду копий — с одинаковым ключом: между ними — слева направо (std::stable_sort
+    // выделял бы память под буфер).
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
+        if (a.key < b.key) {
+            return true;
+        }
+        return !(b.key < a.key) && a.draw.offsetX < b.draw.offsetX;
+    });
+    core::FrameVector<CharacterDraw> result(&core::frameArena());
     result.reserve(items.size());
-    for (const auto& item : items) {
-        result.push_back(item.second);
+    for (const Item& item : items) {
+        result.push_back(item.draw);
     }
     return result;
 }

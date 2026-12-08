@@ -7,6 +7,7 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/physics/collision.hpp>
+#include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/components.hpp>
 
@@ -150,11 +151,19 @@ public:
     [[nodiscard]] physics::BodyId bodyOf(scene::Entity entity) const;
     [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
 
+    // Персонаж в списке отрисовки и сдвиг копии карты, в которой его рисовать (зацикленная карта, M13c).
+    struct CharacterDraw {
+        scene::Entity entity = scene::kNoEntity;
+        float offsetX = 0.0f;
+        float offsetY = 0.0f;
+    };
     // Персонажи с графикой в порядке отрисовки; area — только те, чья клетка (с интерполяцией) задевает эту область
-    // мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b). Список —
-    // в кадровой арене (M12d): он верен до конца кадра.
-    [[nodiscard]] core::FrameVector<scene::Entity> charactersInDrawOrder(double alpha,
-                                                                         const render::RectF* area = nullptr) const;
+    // мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b). copies —
+    // копии зацикленной карты в области (render::worldCopies): персонаж у края попадает в список в каждой копии, где
+    // его видно, порядок — общий для всех копий. Список — в кадровой арене (M12d): он верен до конца кадра.
+    [[nodiscard]] core::FrameVector<CharacterDraw> charactersInDrawOrder(double alpha,
+                                                                         const render::RectF* area = nullptr,
+                                                                         const render::WorldCopies& copies = {}) const;
 
 private:
     data::MapDef m_map;

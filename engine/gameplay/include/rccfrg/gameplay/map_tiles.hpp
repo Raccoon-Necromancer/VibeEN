@@ -28,9 +28,10 @@ public:
     void clear();
 
     // Слои под персонажами (above = false) или над ними; layer < 0 — все слои, иначе только этот.
-    // view — видимая область мира в логических пикселях, time — время карты в логических шагах.
-    void draw(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time,
-              int layer = -1) const;
+    // view — видимая область мира в логических пикселях, time — время карты в логических шагах. params — множитель
+    // цвета и сдвиг: копия зацикленной карты (M13c) рисуется со сдвигом на её размер, в редакторе — полупрозрачной.
+    void draw(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time, int layer = -1,
+              const render::MeshDrawParams& params = {}) const;
 
     [[nodiscard]] int meshCount() const noexcept;
     [[nodiscard]] std::size_t animatedCount() const noexcept;

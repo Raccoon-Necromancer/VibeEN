@@ -78,8 +78,9 @@ public:
     void rebuild(const CellRange& cells, const TileSource& source);
     void clear();
 
-    // view — видимая область мира в логических пикселях.
-    void draw(Renderer& renderer, const RectF& view) const;
+    // view — видимая область мира в логических пикселях. params — множитель цвета, смешивание и сдвиг слоя: копия
+    // зацикленной карты (M13c) — тот же меш со сдвигом на размер карты, видимые чанки — по виду минус сдвиг.
+    void draw(Renderer& renderer, const RectF& view, const MeshDrawParams& params = {}) const;
 
     // Число непустых чанков (мешей).
     [[nodiscard]] int meshCount() const noexcept;

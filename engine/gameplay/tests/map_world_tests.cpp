@@ -15,8 +15,11 @@ namespace {
 
 // Порядок отрисовки обычным массивом (сам список — в кадровой арене).
 std::vector<scene::Entity> drawOrder(const MapWorld& world, double alpha, const render::RectF* area = nullptr) {
-    const core::FrameVector<scene::Entity> order = world.charactersInDrawOrder(alpha, area);
-    return {order.begin(), order.end()};
+    std::vector<scene::Entity> order;
+    for (const MapWorld::CharacterDraw& draw : world.charactersInDrawOrder(alpha, area)) {
+        order.push_back(draw.entity);
+    }
+    return order;
 }
 
 // Карта 6×4, тайл 48. 0 — трава, 1 — стена (ячейки (0, 0) и (1, 0) тайлсета 1 тайлмапа "t").

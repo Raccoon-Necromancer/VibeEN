@@ -126,25 +126,26 @@ void MapTileGraphics::clear() {
 }
 
 void MapTileGraphics::draw(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time,
-                           int layer) const {
+                           int layer, const render::MeshDrawParams& params) const {
     const int pass = above ? 1 : 0;
-    // Видимые клетки для анимированных тайлов: за краем вида они не рисуются.
-    const render::CellRange cells = render::visibleCells(view, m_tileSize, m_width, m_height);
+    // Видимые клетки для анимированных тайлов: за краем вида они не рисуются (у копии — вид минус её сдвиг).
+    const render::CellRange cells = render::visibleCells(
+        {view.x - params.offsetX, view.y - params.offsetY, view.width, view.height}, m_tileSize, m_width, m_height);
     for (std::size_t index = 0; index < m_layers.size(); ++index) {
         if (layer >= 0 && static_cast<std::size_t>(layer) != index) {
             continue;
         }
         const Layer& graphics = m_layers[index];
         for (const render::ChunkedTileLayer& chunks : graphics.chunks[pass]) {
-            chunks.draw(renderer, view);
+            chunks.draw(renderer, view, params);
         }
         for (const AnimatedCell& cell : graphics.animated[pass]) {
             const data::TableTile* tile = m_table == nullptr ? nullptr : m_table->tile(cell.tile);
             if (tile == nullptr || !inside(cells, cell.x, cell.y)) {
                 continue;
             }
-            const float x = static_cast<float>(cell.x) * m_tileSize;
-            const float y = static_cast<float>(cell.y) * m_tileSize;
+            const float x = static_cast<float>(cell.x) * m_tileSize + params.offsetX;
+            const float y = static_cast<float>(cell.y) * m_tileSize + params.offsetY;
             const int frame = tile->frameAt(time);
             for (std::size_t page = 0; page < m_atlas->pages.size(); ++page) {
                 const render::TileCell parts = pieces(*tile, frame, cell.neighbors, static_cast<int>(page));
@@ -152,7 +153,8 @@ void MapTileGraphics::draw(render::Renderer& renderer, const render::RectF& view
                     const render::TilePiece& piece = parts.pieces[static_cast<std::size_t>(i)];
                     renderer.drawSprite(m_atlas->pages[page], piece.source,
                                         {x + piece.place.x * m_tileSize, y + piece.place.y * m_tileSize,
-                                         piece.place.width * m_tileSize, piece.place.height * m_tileSize});
+                                         piece.place.width * m_tileSize, piece.place.height * m_tileSize},
+                                        params.colorMul, params.blend);
                 }
             }
         }

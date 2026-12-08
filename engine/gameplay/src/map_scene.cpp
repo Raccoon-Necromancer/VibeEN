@@ -577,12 +577,31 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     if (m_atlas.version() != m_atlasVersion) {
         buildTileLayers(renderer);
     }
-    // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются.
-    m_tiles.draw(renderer, view, false, m_world->time());
+    // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются. Зацикленная карта (M13c) — копиями со
+    // сдвигом на её размер: только те, что задевает вид.
+    const data::MapDef& map = m_world->map();
+    const float mapWidth = m_world->pixelWidth();
+    const float mapHeight = m_world->pixelHeight();
+    const render::WorldCopies copies = render::worldCopies(view, mapWidth, mapHeight, map.loopsX(), map.loopsY());
+    const auto forEachCopy = [&copies, mapWidth, mapHeight](const auto& draw) {
+        for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+            for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+                draw(static_cast<float>(copyX) * mapWidth, static_cast<float>(copyY) * mapHeight);
+            }
+        }
+    };
+    const std::uint64_t time = m_world->time();
+    forEachCopy([&](float offsetX, float offsetY) {
+        m_tiles.draw(renderer, view, false, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
+    });
     drawCharacters(renderer, view, alpha, snapScale);
-    m_tiles.draw(renderer, view, true, m_world->time());
-    // Частицы — поверх всего мира: привязанные к экрану — от левого верхнего угла вида.
-    m_particles.draw(renderer, data::ParticleSpace::World);
+    forEachCopy([&](float offsetX, float offsetY) {
+        m_tiles.draw(renderer, view, true, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
+    });
+    // Частицы — поверх всего мира (у копий карты — свои копии): привязанные к экрану — от левого верхнего угла вида.
+    forEachCopy([&](float offsetX, float offsetY) {
+        m_particles.draw(renderer, data::ParticleSpace::World, offsetX, offsetY);
+    });
     m_particles.draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
     // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё. Камера перешла через
     // край зацикленной карты — вид перенесён на размер карты, частицы погоды на экране остаются на месте.
@@ -612,7 +631,12 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
     // Только у видимой области (M7b): на большой карте рисовались все жители — вызов рисования на каждого.
     const float margin = m_spriteMargin;
     const RectF area{view.x - margin, view.y - margin, view.width + 2.0f * margin, view.height + 2.0f * margin};
-    for (const scene::Entity entity : m_world->charactersInDrawOrder(alpha, &area)) {
+    // Зацикленная карта (M13c): персонаж у края виден и в копии карты по ту сторону.
+    const data::MapDef& map = m_world->map();
+    const render::WorldCopies copies =
+        render::worldCopies(area, m_world->pixelWidth(), m_world->pixelHeight(), map.loopsX(), map.loopsY());
+    for (const MapWorld::CharacterDraw& draw : m_world->charactersInDrawOrder(alpha, &area, copies)) {
+        const scene::Entity entity = draw.entity;
         const auto& graphic = registry.get<CharacterGraphic>(entity);
         const auto& motion = registry.get<scene::Motion>(entity);
         const auto& grid = registry.get<scene::GridPosition>(entity);
@@ -625,8 +649,8 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
             if (page < 0) {
                 continue;
             }
-            const float left = render::snapToPixels(motion.interpolatedX(alpha), scale);
-            const float top = render::snapToPixels(motion.interpolatedY(alpha), scale);
+            const float left = render::snapToPixels(motion.interpolatedX(alpha) + draw.offsetX, scale);
+            const float top = render::snapToPixels(motion.interpolatedY(alpha) + draw.offsetY, scale);
             renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),
                                 {left, top, tile, tile});
             continue;
@@ -634,8 +658,8 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
         const data::CharacterSheetDef& sheet = graphic.sheet->def;
 
         // Точка на земле — середина нижнего края клетки; в ней стоит якорь кадра.
-        const float groundX = motion.interpolatedX(alpha) + tile / 2.0f;
-        const float groundY = motion.interpolatedY(alpha) + tile;
+        const float groundX = motion.interpolatedX(alpha) + draw.offsetX + tile / 2.0f;
+        const float groundY = motion.interpolatedY(alpha) + draw.offsetY + tile;
         // Привязка к сетке физических пикселей: пиксель-арт не «дрожит» при движении.
         const float left = render::snapToPixels(groundX - static_cast<float>(sheet.anchorX), scale);
         const float top = render::snapToPixels(groundY - static_cast<float>(sheet.anchorY), scale);

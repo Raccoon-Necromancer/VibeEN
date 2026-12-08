@@ -65,13 +65,15 @@ private:
 };
 
 // Карта 9×5 из пола дома демо (ячейка 6, 2 тайлсета «field» проходима, код 134); события — из теста.
-std::string labMap(std::string_view events) {
+// fields — поля карты версии 4 (M13c: "loop", "parallax"), через запятую.
+std::string labMap(std::string_view events, std::string_view fields = {}) {
     std::string tiles;
     for (int i = 0; i < 9 * 5; ++i) {
         tiles += i == 0 ? "134" : ", 134";
     }
-    return R"({ "format": "rccfrg.map", "version": 3, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5,
-  "tilemaps": ["field"], "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
+    return R"({ "format": "rccfrg.map", "version": 4, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5, )" +
+           (fields.empty() ? std::string() : std::string(fields) + ", ") +
+           R"("tilemaps": ["field"], "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
   "tiles": [ )" +
            tiles + R"( ] } ], "events": )" + std::string(events) + " }";
 }
@@ -135,8 +137,8 @@ public:
 
     // События «lab» на диске. Сцена читает карту при открытии: так проект меняют между сохранением и
     // загрузкой (горячая перезагрузка плейтеста — тоже снимок и загрузка).
-    void writeMap(std::string_view events) {
-        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary) << labMap(events);
+    void writeMap(std::string_view events, std::string_view fields = {}) {
+        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary) << labMap(events, fields);
     }
 
     // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
@@ -972,4 +974,51 @@ TEST_CASE("Погода: команда перекрывает погоду ка
     lab.open(4, 2);
     CHECK(lab.context().weather.current().none());
     CHECK(changes.back().kind == data::WeatherKind::None);
+}
+
+TEST_CASE("Зацикленная карта: копии чанков и персонажей у края, камера не упирается в край (M13c)") {
+    Lab lab("rccfrg-map-scene-loop", "[]");
+    // Карта 9×5 (432×240 лп) без зацикливания: вид 1280×720 — карта по центру, один ряд чанков без сдвига.
+    MapScene& plain = lab.open(0, 2);
+    lab.renderer().meshDraws.clear();
+    lab.renderer().views.clear();
+    plain.draw(lab.renderer(), 1.0);
+    REQUIRE_FALSE(lab.renderer().views.empty());
+    CHECK(lab.renderer().views.front().x == doctest::Approx((432.0f - 1280.0f) / 2.0f));
+    REQUIRE_FALSE(lab.renderer().meshDraws.empty());
+    for (const render::MeshDrawParams& params : lab.renderer().meshDraws) {
+        CHECK(params.offsetX == 0.0f);
+        CHECK(params.offsetY == 0.0f);
+    }
+    const std::size_t plainMeshes = lab.renderer().meshDraws.size();
+    lab.renderer().sprites.clear();
+
+    // Зацикленная по обеим осям: вид — вокруг героя в (0, 2), за краем — копии карты.
+    lab.writeMap("[]", R"("loop": "both")");
+    MapScene& looped = lab.open(0, 2);
+    lab.renderer().meshDraws.clear();
+    lab.renderer().views.clear();
+    lab.renderer().sprites.clear();
+    looped.draw(lab.renderer(), 1.0);
+    REQUIRE_FALSE(lab.renderer().views.empty());
+    const render::RectF view = lab.renderer().views.front();
+    CHECK(view.x == doctest::Approx(24.0f - 640.0f));
+    CHECK(view.y == doctest::Approx(120.0f - 360.0f));
+    // Копии по X: −2…1 (вид −616…664), по Y: −1…1 (вид −240…480) — 12 копий.
+    const render::WorldCopies copies = render::worldCopies(view, 432.0f, 240.0f, true, true);
+    CHECK(copies.count() == 12);
+    CHECK(lab.renderer().meshDraws.size() == plainMeshes * 12);
+    const auto drawn = [&lab](float x, float y) {
+        return std::any_of(lab.renderer().meshDraws.begin(), lab.renderer().meshDraws.end(),
+                           [x, y](const render::MeshDrawParams& p) { return p.offsetX == x && p.offsetY == y; });
+    };
+    CHECK(drawn(-864.0f, -240.0f));
+    CHECK(drawn(432.0f, 240.0f));
+    CHECK_FALSE(drawn(864.0f, 0.0f)); // правее вида
+
+    // Герой у левого края виден и в копии справа от вида: его спрайт — в нескольких копиях.
+    const auto heroSprites = std::count_if(
+        lab.renderer().sprites.begin(), lab.renderer().sprites.end(),
+        [](const FakeRenderer::Sprite& sprite) { return sprite.target.y > 0.0f && sprite.target.y < 240.0f; });
+    CHECK(heroSprites >= 3); // копии −1, 0, 1 по X в ряду карты
 }

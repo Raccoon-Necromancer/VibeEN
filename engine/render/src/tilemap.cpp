@@ -142,13 +142,14 @@ void ChunkedTileLayer::clear() {
     m_chunksY = 0;
 }
 
-void ChunkedTileLayer::draw(Renderer& renderer, const RectF& view) const {
-    const CellRange chunks = visibleCells(view, m_chunkPixels, m_chunksX, m_chunksY);
+void ChunkedTileLayer::draw(Renderer& renderer, const RectF& view, const MeshDrawParams& params) const {
+    const CellRange chunks = visibleCells({view.x - params.offsetX, view.y - params.offsetY, view.width, view.height},
+                                          m_chunkPixels, m_chunksX, m_chunksY);
     for (int cy = chunks.firstY; cy <= chunks.lastY; ++cy) {
         for (int cx = chunks.firstX; cx <= chunks.lastX; ++cx) {
             const SpriteMesh& mesh = m_meshes[chunkIndex(cx, cy)];
             if (mesh.valid()) {
-                renderer.drawSpriteMesh(mesh);
+                renderer.drawSpriteMesh(mesh, params);
             }
         }
     }

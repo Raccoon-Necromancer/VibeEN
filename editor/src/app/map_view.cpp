@@ -679,6 +679,29 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
 void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& visible) {
     const data::MapDef& def = *m_map.def;
     const float tile = m_map.tileSize();
+    // Зацикленная карта (M13c): за краем — полупрозрачные копии её тайлов, как продолжение карты в игре.
+    if (def.loop != data::MapLoop::None) {
+        const float width = static_cast<float>(def.width) * tile;
+        const float height = static_cast<float>(def.height) * tile;
+        const render::WorldCopies copies = render::worldCopies(visible, width, height, def.loopsX(), def.loopsY());
+        for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+            for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+                if (copyX == 0 && copyY == 0) {
+                    continue;
+                }
+                const render::MeshDrawParams params{.colorMul = {0.55f, 0.55f, 0.6f, 0.55f},
+                                                    .offsetX = static_cast<float>(copyX) * width,
+                                                    .offsetY = static_cast<float>(copyY) * height};
+                for (const bool above : {false, true}) {
+                    for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
+                        if (!m_layerHidden[layer]) {
+                            m_map.tiles.draw(renderer, visible, above, m_time, static_cast<int>(layer), params);
+                        }
+                    }
+                }
+            }
+        }
+    }
     renderer.drawRect({0.0f, 0.0f, static_cast<float>(def.width) * tile, static_cast<float>(def.height) * tile},
                       render::Color::rgba8(16, 16, 20));
     for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
@@ -964,9 +987,16 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
             heroX = (static_cast<float>(m_hoverCell->first) + 0.5f) * tile;
             heroY = (static_cast<float>(m_hoverCell->second) + 0.5f) * tile;
         }
-        const render::Camera2D camera =
+        render::Camera2D camera =
             render::followCamera(heroX, heroY, visibleWidth, visibleHeight, static_cast<float>(def.width) * tile,
                                  static_cast<float>(def.height) * tile, 1.0);
+        // По зацикленной оси край не держит камеру (M13c).
+        if (def.loopsX()) {
+            camera.x = std::round(heroX - visibleWidth / 2.0f);
+        }
+        if (def.loopsY()) {
+            camera.y = std::round(heroY - visibleHeight / 2.0f);
+        }
         const ImVec2 a = worldToScreen(origin, camera.x, camera.y);
         const ImVec2 b = worldToScreen(origin, camera.x + visibleWidth, camera.y + visibleHeight);
         drawList.AddRect(a, b, IM_COL32(110, 210, 255, 230), 0.0f, 2.0f);

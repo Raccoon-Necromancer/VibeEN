@@ -49,6 +49,8 @@ public:
     std::vector<render::ScreenFilter> worldFilters; // последние setWorldFilters
     std::vector<render::Vertex2D> geometry; // вершины последнего uploadGeometry
     std::vector<GeometryDraw> geometryDraws; // запоминаются, если recordSprites
+    std::vector<render::MeshDrawParams> meshDraws; // вызовы drawSpriteMesh, если recordSprites (M13c)
+    std::vector<render::RectF> views; // вызовы setView, если recordSprites (M13c)
     render::Viewport vp;
 
     render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
@@ -91,8 +93,8 @@ public:
         texture = {};
     }
     render::SpriteMesh createSpriteMesh(const render::Texture& /*texture*/,
-                                        std::span<const render::SpriteQuad> /*quads*/) override {
-        return {};
+                                        std::span<const render::SpriteQuad> quads) override {
+        return {++m_nextMesh, static_cast<std::uint32_t>(quads.size())};
     }
     void destroySpriteMesh(render::SpriteMesh& mesh) override { mesh = {}; }
     void setWorldScaling(render::WorldScaling /*scaling*/) override {}
@@ -103,7 +105,11 @@ public:
         return true;
     }
     const render::Viewport& viewport() const override { return vp; }
-    void setView(const render::RectF& /*logicalRect*/) override {}
+    void setView(const render::RectF& logicalRect) override {
+        if (m_recordSprites) {
+            views.push_back(logicalRect);
+        }
+    }
     void drawSprite(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
                     render::Color tint, render::BlendMode blend) override {
         if (m_recordSprites) {
@@ -111,7 +117,11 @@ public:
         }
     }
     using render::Renderer::drawSpriteMesh;
-    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/, const render::MeshDrawParams& /*params*/) override {}
+    void drawSpriteMesh(const render::SpriteMesh& /*mesh*/, const render::MeshDrawParams& params) override {
+        if (m_recordSprites) {
+            meshDraws.push_back(params);
+        }
+    }
     render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> vertices,
                                          std::span<const std::uint32_t> indices) override {
         if (m_recordSprites) {
@@ -179,6 +189,7 @@ public:
 
 private:
     std::uint32_t m_nextId = 0;
+    std::uint32_t m_nextMesh = 0;
     std::uint64_t m_frameNumber = 0;
     bool m_recordSprites = false;
 };
