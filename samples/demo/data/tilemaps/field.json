@@ -5,14 +5,15 @@
   "name": "str:tileset.field",
   "images": [
     { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 },
-    { "path": "assets/tilesets/flowers.png" }
+    { "path": "assets/tilesets/flowers.png" },
+    { "path": "assets/tilesets/skyfield.png", "margin": 1, "spacing": 2 }
   ],
   "tilesets": [
     {
       "id": 1,
       "name": "str:tileset.field",
       "columns": 8,
-      "rows": 7,
+      "rows": 8,
       "cells": [
         { "at": [0, 0], "src": [0, 0, 0] },
         { "at": [1, 0], "src": [0, 1, 0] },
@@ -69,7 +70,8 @@
         { "at": [4, 6], "src": [0, 4, 6] },
         { "at": [5, 6], "src": [0, 5, 6] },
         { "at": [6, 6], "src": [0, 6, 6] },
-        { "at": [7, 6], "src": [0, 7, 6] }
+        { "at": [7, 6], "src": [0, 7, 6] },
+        { "at": [0, 7], "src": [2, 2, 0], "passage": "blocked" }
       ]
     }
   ],
@@ -87,7 +89,8 @@
         "passage": "blocked",
         "terrainTag": 1
       },
-      { "id": 2, "at": [1, 0], "name": "Дорожка", "src": [0, 0, 4] }
+      { "id": 2, "at": [1, 0], "name": "Дорожка", "src": [0, 0, 4] },
+      { "id": 3, "at": [2, 0], "name": "Обрыв", "src": [2, 0, 0], "passage": "blocked" }
     ]
   },
   "anitiles": {

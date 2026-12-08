@@ -208,6 +208,12 @@
     "battle.learned": "{target} изучает навык «{skill}»!",
     "npc.chronicler": "Летописец",
     "chronicler.none": "Я записываю подвиги путников. О тебе в моей книге пока ни строчки — слаймы у пруда ждут.",
-    "chronicler.count": "Ты победил [color=accent]{var:enemies_defeated}[/color] врагов — всё записано в моей книге!"
+    "chronicler.count": "Ты победил [color=accent]{var:enemies_defeated}[/color] врагов — всё записано в моей книге!",
+    "map.endless": "Бескрайнее поле",
+    "endless.sign": "«Бескрайнее поле. Луговая поляна — назад по тропе».",
+    "choice.back": "Вернуться на поляну",
+    "choice.stay": "Погулять ещё",
+    "waystone.rune": "На камне выбита руна-дорога. Она тихо светится…",
+    "waystone.after": "Сколько ни иди — поле всё равно приведёт обратно к этому камню."
   }
 }

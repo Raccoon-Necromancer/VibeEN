@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна,
-иконки предметов, портреты, враги, анимации эффектов, фон боя и значок игры.
+иконки предметов, портреты, враги, анимации эффектов, фон боя, слои параллакса и значок игры.
 
 Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
 поэтому её можно свободно менять и пересоздавать:
@@ -19,6 +19,8 @@
 раскладка «четвертинки»: блок 2×3 тайла — значок, внутренние углы, рамка 2×2): дорожка от тайла 32,
 вода от тайла 34 — три кадра анимации блоками правее (34, 36, 38). Мастер-файлы interior.png и
 flowers.png (M11a) — сетка 48 без зазоров, кадры анитайлов подряд (раздел «мастер-файлы M11a»).
+Мастер-файл skyfield.png (M13c) — набор «Обрыв» и путевой камень, слои параллакса — assets/parallax
+(раздел «бескрайнее поле»).
 """
 
 import json
@@ -26,7 +28,7 @@ import math
 import pathlib
 import random
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "samples" / "demo"
@@ -698,9 +700,10 @@ def make_set_tiles(tiles):
     return result
 
 
-def make_tileset():
+def base_tiles():
+    """Простые тайлы field.png (без наборов автотайлов): номер тайла → картинка."""
     rng = random.Random(20261128)
-    tiles = {
+    return {
         GRASS_A: grass(rng, (96, 164, 80, 255)),
         GRASS_B: grass(rng, (102, 172, 84, 255)),
         FLOWERS: sprinkle_flowers(rng, grass(rng, (92, 160, 76, 255)), 8),
@@ -734,6 +737,10 @@ def make_tileset():
         TALL_GRASS: tall_grass(random.Random(30)),  # своё зерно — остальные тайлы не меняются
         SIGNPOST: signpost(),
     }
+
+
+def make_tileset():
+    tiles = base_tiles()
     tiles.update(make_set_tiles(tiles))
     step = TILE + SPACING
     image = Image.new("RGBA", (MARGIN * 2 + COLUMNS * step - SPACING, MARGIN * 2 + ROWS * step - SPACING), TRANSPARENT)
@@ -754,6 +761,154 @@ def paste_extruded(image, tile, x, y):
     for cx, cy, sx, sy in [(x - 1, y - 1, 0, 0), (x + TILE, y - 1, TILE - 1, 0),
                            (x - 1, y + TILE, 0, TILE - 1), (x + TILE, y + TILE, TILE - 1, TILE - 1)]:
         image.putpixel((cx, cy), tile.getpixel((sx, sy)))
+
+
+# --------------------------------------------------------------------------- бескрайнее поле (M13c)
+#
+# Мастер-файл skyfield.png: 3 столбца × 3 строки по 48 px, поле и промежутки — как у field.png. Столбцы 0–1 — набор
+# автотайлов «Обрыв» (раскладка «четвертинки», как у дорожки и воды): внутри набора — пусто, сквозь дыру в земле
+# видно нижний слой параллакса; по краю — земляной срез и светлая кромка травы. Ячейка (2, 0) — путевой камень
+# (графика события). Слои параллакса — assets/parallax: небо с дальними холмами (повтор по X) и облака (повтор по
+# обеим осям); узор у краёв картинки стыкуется с противоположным краем.
+
+SKYFIELD_COLUMNS = 3
+SKYFIELD_ROWS = 3
+CLIFF_FACE = [(64, 46, 30, 255), (104, 76, 48, 255), (132, 98, 62, 255)]  # срез земли: от кромки вглубь дыры
+CLIFF_GRASS = [(138, 196, 104, 255)]                                        # светлая кромка травы над срезом
+
+
+def waystone():
+    """Путевой камень: серый столб с тёплой руной — графика события на «Бескрайнем поле»."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    d.ellipse([9, 39, 39, 47], fill=(0, 0, 0, 80))
+    d.rounded_rectangle([13, 4, 35, 44], 7, fill=(54, 58, 70, 255))  # контур
+    d.rounded_rectangle([15, 6, 33, 42], 6, fill=(124, 130, 144, 255))
+    d.rounded_rectangle([16, 7, 22, 40], 3, fill=(160, 166, 180, 255))  # свет слева
+    d.line([(31, 12), (31, 40)], fill=(98, 102, 116, 255), width=2)  # тень справа
+    for x, y in ((18, 34), (27, 30), (21, 16)):  # мох
+        d.ellipse([x - 2, y - 1, x + 2, y + 1], fill=(92, 140, 72, 255))
+    rune = [(24, 14), (24, 30), (24, 22), (19, 18), (24, 22), (29, 26)]  # руна-«дорога»: ствол и две ветви
+    d.line(rune[:2], fill=(255, 214, 120, 255), width=2)
+    d.line(rune[2:4], fill=(255, 214, 120, 255), width=2)
+    d.line(rune[4:], fill=(255, 214, 120, 255), width=2)
+    d.point([(24, 13), (24, 31)], fill=(255, 244, 200, 255))
+    return tile
+
+
+def make_skyfield(tiles):
+    """Мастер-файл skyfield.png: набор «Обрыв» и путевой камень."""
+    empty = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    cells = dict(set_block(empty, tiles[GRASS_A], CLIFF_FACE, CLIFF_GRASS))
+    cells[(2, 0)] = waystone()
+    step = TILE + SPACING
+    image = Image.new("RGBA", (MARGIN * 2 + SKYFIELD_COLUMNS * step - SPACING,
+                               MARGIN * 2 + SKYFIELD_ROWS * step - SPACING), TRANSPARENT)
+    for (column, row), tile in cells.items():
+        paste_extruded(image, tile, MARGIN + column * step, MARGIN + row * step)
+    return image
+
+
+def lerp_color(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def ridge(width, base, harmonics):
+    """Высота гряды по столбцам: base минус сумма синусов с целым числом волн на ширину — стык бесшовный."""
+    heights = []
+    for x in range(width):
+        phase = 2 * math.pi * x / width
+        heights.append(base - sum(amplitude * math.sin(waves * phase + shift)
+                                  for waves, amplitude, shift in harmonics))
+    return heights
+
+
+SKY_W, SKY_H = 768, 960  # высота — не меньше видимой области на экране 4:3 (960 лп), слой стоит по Y
+
+
+def make_parallax_sky():
+    """Небо с дальними холмами: градиент, бледные облачка, две гряды холмов; повторяется по X."""
+    rng = random.Random(1313)
+    img = Image.new("RGBA", (SKY_W, SKY_H), (0, 0, 0, 255))
+    d = ImageDraw.Draw(img)
+    horizon = 560
+    top, low = (92, 150, 220), (214, 232, 242)
+    for y in range(SKY_H):
+        d.line([(0, y), (SKY_W, y)], fill=lerp_color(top, low, min(1.0, y / horizon)) + (255,))
+    # Бледные облачка у горизонта: каждое — и со сдвигом на ширину, чтобы стык был бесшовным.
+    for _ in range(9):
+        cx, cy = rng.randrange(SKY_W), rng.randrange(170, 470)
+        w = rng.randrange(50, 110)
+        for shift in (-SKY_W, 0, SKY_W):
+            for dx, dy, r in ((0, 0, 1.0), (0.6, 0.15, 0.7), (-0.6, 0.15, 0.65)):
+                rx, ry = w * 0.5 * r, w * 0.2 * r
+                x, y = cx + shift + dx * w * 0.5, cy + dy * w * 0.5
+                d.ellipse([x - rx, y - ry, x + rx, y + ry], fill=(246, 250, 252, 255))
+    # Две гряды: дальняя — голубоватая, ближняя — зеленее; ниже ближней — луг до низа картинки.
+    for base, harmonics, color_top, color_low in (
+            (500, ((1, 26, 0.4), (3, 18, 1.9), (5, 9, 0.7), (8, 4, 2.6)), (150, 186, 206), (170, 200, 212)),
+            (600, ((2, 30, 2.2), (3, 14, 0.3), (6, 8, 1.1), (11, 3, 0.2)), (104, 156, 128), (82, 132, 100))):
+        heights = ridge(SKY_W, base, harmonics)
+        for x, h in enumerate(heights):
+            y0 = round(h)
+            for y in range(y0, SKY_H):
+                t = min(1.0, (y - y0) / 140)
+                img.putpixel((x, y), lerp_color(color_top, color_low, t) + (255,))
+    # Деревья-точки на ближней гряде.
+    near = ridge(SKY_W, 600, ((2, 30, 2.2), (3, 14, 0.3), (6, 8, 1.1), (11, 3, 0.2)))
+    for _ in range(70):
+        x = rng.randrange(SKY_W)
+        y = near[x] + rng.randrange(6, 60)
+        r = rng.randrange(4, 8)
+        for shift in (-SKY_W, 0, SKY_W):
+            d.ellipse([x + shift - r, y - r, x + shift + r, y + r], fill=(66, 112, 86, 255))
+    return img
+
+
+CLOUDS = 512
+
+
+def tileable_noise(rng, size, cells):
+    """Гладкий шум size × size из сетки cells × cells случайных значений, бесшовный по обеим осям: сетка
+    повторяется 3 × 3, растягивается бикубически, в картинку идёт середина."""
+    grid = Image.new("L", (cells, cells))
+    grid.putdata([rng.randrange(256) for _ in range(cells * cells)])
+    tiled = Image.new("L", (cells * 3, cells * 3))
+    for tx in range(3):
+        for ty in range(3):
+            tiled.paste(grid, (tx * cells, ty * cells))
+    return tiled.resize((size * 3, size * 3), Image.BICUBIC).crop((size, size, size * 2, size * 2))
+
+
+def make_parallax_clouds():
+    """Облака над миром: мягкие белые клочья с прозрачностью; повторяются по обеим осям. Клочья — круги,
+    рисуются 3 × 3 и размываются (в картинку идёт середина), край неровный от шума."""
+    rng = random.Random(4711)
+    big = Image.new("L", (CLOUDS * 3, CLOUDS * 3), 0)
+    d = ImageDraw.Draw(big)
+    for _ in range(5):
+        cx, cy = rng.randrange(CLOUDS), rng.randrange(CLOUDS)
+        size = rng.randrange(40, 70)
+        puffs = [(0, 0, 1.0)] + [(rng.uniform(-1.6, 1.6), rng.uniform(-0.7, 0.5), rng.uniform(0.45, 0.8))
+                                 for _ in range(7)]
+        for tx in range(3):
+            for ty in range(3):
+                for dx, dy, r in puffs:
+                    x, y, radius = cx + tx * CLOUDS + dx * size, cy + ty * CLOUDS + dy * size, size * r
+                    d.ellipse([x - radius, y - radius * 0.8, x + radius, y + radius * 0.8], fill=255)
+    density = big.filter(ImageFilter.GaussianBlur(16)).crop((CLOUDS, CLOUDS, CLOUDS * 2, CLOUDS * 2))
+    noise = ImageOps.autocontrast(Image.blend(tileable_noise(rng, CLOUDS, 8), tileable_noise(rng, CLOUDS, 16), 0.35))
+    density = ImageChops.multiply(density, noise.point(lambda v: round(150 + 105 * v / 255)))
+    # Порог: ниже — чистое небо, выше — облако с мягким краем; середина облака плотнее.
+    alpha = density.point(lambda v: 0 if v < 70 else min(225, round((v - 70) * 2.5)))
+    shade = density.point(lambda v: min(255, max(0, (v - 70) * 2)))  # 0 — край, 255 — середина
+    img = Image.new("RGBA", (CLOUDS, CLOUDS))
+    px, a, s = img.load(), alpha.load(), shade.load()
+    for y in range(CLOUDS):
+        for x in range(CLOUDS):
+            # Края облака — чуть голубее, середина — белая.
+            px[x, y] = lerp_color((200, 216, 236), (255, 255, 255), s[x, y] / 255) + (a[x, y],)
+    return img
 
 
 # --------------------------------------------------------------------------- персонажи
@@ -1955,6 +2110,15 @@ def main():
     outputs.append(tileset)
     for name, make in (("interior", make_interior), ("flowers", make_flowers)):
         path = tileset.parent / f"{name}.png"
+        make().save(path, optimize=True)
+        outputs.append(path)
+    skyfield = tileset.parent / "skyfield.png"
+    make_skyfield(base_tiles()).save(skyfield, optimize=True)
+    outputs.append(skyfield)
+    parallax = SAMPLE / "assets" / "parallax"
+    parallax.mkdir(parents=True, exist_ok=True)
+    for name, make in (("sky", make_parallax_sky), ("clouds", make_parallax_clouds)):
+        path = parallax / f"{name}.png"
         make().save(path, optimize=True)
         outputs.append(path)
 

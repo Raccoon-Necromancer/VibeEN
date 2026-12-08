@@ -3,6 +3,7 @@
   "version": 1,
   "maps": [
     { "id": "meadow", "file": "meadow.json" },
-    { "id": "house", "file": "house.json", "parent": "meadow" }
+    { "id": "house", "file": "house.json", "parent": "meadow" },
+    { "id": "endless", "file": "endless.json", "parent": "meadow" }
   ]
 }

@@ -133,5 +133,8 @@
       "id": "nature",
       "name": "str:element.nature"
     }
-  ]
+  ],
+  "camera": {
+    "smoothTime": 120
+  }
 }
