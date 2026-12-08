@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -175,6 +176,13 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         map.battleBackground = stringField(document, "battleBackground", {}, {});
         if (const Json* weather = optionalField(document, "weather")) {
             map.weather = readWeatherSetting(requireObject(*weather, "weather"), "weather", database);
+        }
+        if (const Json* loop = optionalField(document, "loop")) {
+            const std::optional<MapLoop> parsed = core::enumFromName<MapLoop>(asString(*loop, "loop"));
+            if (!parsed) {
+                fail("loop", core::msg("map.loop", "ожидалось \"none\", \"horizontal\", \"vertical\" или \"both\""));
+            }
+            map.loop = *parsed;
         }
 
         const Json& layers = requireArray(field(document, "layers", {}), "layers");

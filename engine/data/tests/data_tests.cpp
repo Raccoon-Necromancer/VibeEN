@@ -920,6 +920,31 @@ TEST_CASE("Музыка карты") {
     CHECK(map.value->music == "assets/audio/music/meadow.ogg");
 }
 
+TEST_CASE("Зацикливание карты (версия 4, M13c)") {
+    std::string text = mapV3("");
+    text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");
+    const std::string_view tilemaps = R"("tilemaps": ["field"])";
+    std::string looped = text;
+    looped.replace(looped.find(tilemaps), tilemaps.size(), R"("tilemaps": ["field"], "loop": "both")");
+    const auto map = parseMap(bytes(looped), "m.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    CHECK(map.value->loop == MapLoop::Both);
+    CHECK(map.value->loopsX());
+    CHECK(map.value->loopsY());
+    // Нет поля — карта с краями.
+    const auto plain = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->loop == MapLoop::None);
+    CHECK_FALSE(plain.value->loopsX());
+    CHECK(loopsX(MapLoop::Horizontal));
+    CHECK_FALSE(loopsY(MapLoop::Horizontal));
+    CHECK(loopsY(MapLoop::Vertical));
+
+    std::string wrong = text;
+    wrong.replace(wrong.find(tilemaps), tilemaps.size(), R"("tilemaps": ["field"], "loop": "diagonal")");
+    CHECK(contains(parseMap(bytes(wrong), "m.json").error, "«loop»"));
+}
+
 TEST_CASE("Погода: погода карты по умолчанию (версия 4) и команда «Погода»") {
     std::string text = mapV3("");
     text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");

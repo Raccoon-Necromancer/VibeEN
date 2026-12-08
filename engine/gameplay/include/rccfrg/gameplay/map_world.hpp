@@ -84,6 +84,9 @@ struct StepIntent {
     friend bool operator==(const StepIntent&, const StepIntent&) = default;
 };
 
+// Сдвиг, который переводит координату position на зацикленную ось длиной size: в [0, size). Внутри — 0.
+[[nodiscard]] float wrapShift(float position, float size) noexcept;
+
 // Порядок отрисовки персонажей: сначала «ниже персонажей», затем на их уровне по Y (кто ниже
 // на экране — тот ближе), затем «выше персонажей». При равенстве — по стабильному ID, чтобы
 // порядок не «мигал».

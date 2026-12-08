@@ -32,6 +32,9 @@ struct Cell {
 // Решает верхний непустой тайл, не помеченный «над персонажем»: стена закрывает клетку со всех
 // сторон, проходимый тайл может закрывать отдельные стороны. Клетка, где решающего тайла нет
 // (пустота), непроходима.
+//
+// Зацикленная карта (M13c): по зацикленной оси за краем — клетка с другой стороны карты. Соседа клетки даёт next,
+// кратчайший сдвиг между клетками (он может идти через край) — offset; сами клетки всегда в пределах карты.
 class PassabilityGrid {
 public:
     PassabilityGrid() = default;
@@ -44,6 +47,22 @@ public:
     [[nodiscard]] bool contains(Cell cell) const noexcept {
         return cell.x >= 0 && cell.y >= 0 && cell.x < m_width && cell.y < m_height;
     }
+
+    // Зацикливание по осям (карта версии 4, "loop").
+    void setLoop(bool x, bool y) noexcept {
+        m_loopX = x;
+        m_loopY = y;
+    }
+    [[nodiscard]] bool loopX() const noexcept { return m_loopX; }
+    [[nodiscard]] bool loopY() const noexcept { return m_loopY; }
+    // Клетка по модулю размера карты по зацикленным осям; по незацикленной — как есть (за краем — за краем).
+    [[nodiscard]] Cell wrap(Cell cell) const noexcept;
+    // Соседняя клетка по направлению — с переводом через край зацикленной оси.
+    [[nodiscard]] Cell next(Cell cell, Direction direction) const noexcept { return wrap(neighbor(cell, direction)); }
+    // Кратчайший сдвиг из from в to: по зацикленной оси — через край, если так ближе (при равенстве — без края).
+    [[nodiscard]] Cell offset(Cell from, Cell to) const noexcept;
+    // Расстояние в шагах по 4 направлениям (манхэттенское) — по кратчайшему сдвигу.
+    [[nodiscard]] int distance(Cell from, Cell to) const noexcept;
 
     // Закрытые стороны клетки. За краем карты закрыто всё.
     [[nodiscard]] data::SideMask blockedSides(Cell cell) const noexcept;
@@ -69,6 +88,8 @@ private:
 
     int m_width = 0;
     int m_height = 0;
+    bool m_loopX = false;
+    bool m_loopY = false;
     std::vector<CellInfo> m_cells;
 };
 

@@ -107,9 +107,23 @@ struct MapEventDef {
     std::vector<EventPage> pages;
 };
 
-// Версия формата карты: 4 — погода по умолчанию (M13b); 3 — тайлмапы и назначения слоёв (M11a); 2 — события со
-// страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версию 3 загрузчик читает как есть (у неё
-// просто нет новых полей), версии 1 и 2 не принимает: такой проект переводит редактор (решение 10 плана M11).
+// Зацикливание карты (версия 4, M13c): за краем по оси снова начинается карта — ходьба, поиск пути, события и
+// отрисовка идут через край. "loop": "none" (нет, по умолчанию), "horizontal", "vertical" или "both".
+enum class MapLoop : std::uint8_t { None, Horizontal, Vertical, Both };
+RCCFRG_ENUM(MapLoop, {MapLoop::None, "none"}, {MapLoop::Horizontal, "horizontal"}, {MapLoop::Vertical, "vertical"},
+            {MapLoop::Both, "both"})
+
+[[nodiscard]] constexpr bool loopsX(MapLoop loop) noexcept {
+    return loop == MapLoop::Horizontal || loop == MapLoop::Both;
+}
+[[nodiscard]] constexpr bool loopsY(MapLoop loop) noexcept {
+    return loop == MapLoop::Vertical || loop == MapLoop::Both;
+}
+
+// Версия формата карты: 4 — погода по умолчанию (M13b) и зацикливание (M13c); 3 — тайлмапы и назначения слоёв
+// (M11a); 2 — события со страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версию 3 загрузчик
+// читает как есть (у неё просто нет новых полей), версии 1 и 2 не принимает: такой проект переводит редактор
+// (решение 10 плана M11).
 inline constexpr int kMapFormatVersion = 4;
 // Самая старая версия, которую загрузчик читает без редактора.
 inline constexpr int kMapTilemapsVersion = 3;
@@ -138,6 +152,8 @@ inline constexpr int kMapTilemapsVersion = 3;
 //
 // Погода по умолчанию (версия 4, data/weather.hpp): "weather": { "kind": "snow", "power": 4 } — при входе на карту.
 // Нет поля — без погоды. Команда «Погода» перекрывает её до перехода на другую карту.
+//
+// Зацикливание (версия 4, M13c): "loop": "both" — см. MapLoop. Нет поля — карта с краями.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;
@@ -161,8 +177,11 @@ struct MapDef {
     int encounterSteps = 30;
     std::vector<EncounterDef> encounters;
     WeatherSetting weather; // погода при входе
+    MapLoop loop = MapLoop::None; // зацикливание (M13c)
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
+    [[nodiscard]] bool loopsX() const noexcept { return data::loopsX(loop); }
+    [[nodiscard]] bool loopsY() const noexcept { return data::loopsY(loop); }
     [[nodiscard]] int tileAt(std::size_t layer, int x, int y) const noexcept;
     // Номер региона клетки (0 — нет).
     [[nodiscard]] int regionAt(int x, int y) const noexcept;

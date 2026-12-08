@@ -11,9 +11,10 @@ namespace rccfrg::gameplay {
 
 namespace {
 
-Direction directionBetween(physics::Cell from, physics::Cell to, Direction fallback) {
-    const int dx = to.x - from.x;
-    const int dy = to.y - from.y;
+// Направление по сдвигу (на зацикленной карте — кратчайшему, через край).
+Direction directionOf(physics::Cell delta, Direction fallback) {
+    const int dx = delta.x;
+    const int dy = delta.y;
     if (dx == 0 && dy == 0) {
         return fallback;
     }
@@ -29,7 +30,8 @@ Direction MapScene::directionToPlayer(scene::Entity entity, bool away) {
     const auto& registry = m_world->registry();
     const auto& self = registry.get<scene::GridPosition>(entity);
     const auto& hero = registry.get<scene::GridPosition>(m_player);
-    const Direction toward = directionBetween({self.x, self.y}, {hero.x, hero.y}, self.direction);
+    const Direction toward =
+        directionOf(m_world->collision().grid().offset({self.x, self.y}, {hero.x, hero.y}), self.direction);
     return away ? data::opposite(toward) : toward;
 }
 
@@ -206,7 +208,8 @@ void MapScene::selfMove(std::size_t index) {
         // Мешают по главной оси — попробовать по второй.
         const auto& self = m_world->registry().get<scene::GridPosition>(slot.entity);
         const auto& hero = m_world->registry().get<scene::GridPosition>(m_player);
-        const int along = data::isHorizontal(primary) ? hero.y - self.y : hero.x - self.x;
+        const physics::Cell delta = m_world->collision().grid().offset({self.x, self.y}, {hero.x, hero.y});
+        const int along = data::isHorizontal(primary) ? delta.y : delta.x;
         if (along != 0) {
             Direction secondary = data::isHorizontal(primary) ? (along < 0 ? Direction::Up : Direction::Down)
                                                               : (along < 0 ? Direction::Left : Direction::Right);
@@ -301,7 +304,7 @@ void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
     if (input.isTriggered(input::Action::Ok)) {
         // Сначала тот, кто стоит перед героем, затем событие под ногами. Перед героем срабатывает и
         // «касание» (как в RPG Maker).
-        const physics::Cell front = physics::neighbor(here, grid.direction);
+        const physics::Cell front = m_world->collision().grid().next(here, grid.direction);
         if (const auto index = findEvent(
                 front, true, {data::EventTrigger::Action, data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
             startEvent(*index, facesHero(*index));
@@ -317,7 +320,7 @@ void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
         if (!m_world->tryStep(m_player, *intent, input.isPressed(input::Action::Dash) != m_context.alwaysDash)) {
             // Упёрся в жителя с триггером «касание».
             const auto& turned = m_world->registry().get<scene::GridPosition>(m_player);
-            if (const auto index = findEvent(physics::neighbor(here, turned.direction), true,
+            if (const auto index = findEvent(m_world->collision().grid().next(here, turned.direction), true,
                                              {data::EventTrigger::Touch, data::EventTrigger::EventTouch})) {
                 startEvent(*index, false);
             }

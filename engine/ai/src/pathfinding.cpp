@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <memory_resource>
 #include <queue>
 #include <unordered_map>
@@ -17,10 +16,6 @@ using physics::Cell;
 using physics::Direction;
 
 constexpr Direction kDirections[] = {Direction::Down, Direction::Left, Direction::Right, Direction::Up};
-
-int distance(Cell a, Cell b) noexcept {
-    return std::abs(a.x - b.x) + std::abs(a.y - b.y);
-}
 
 struct Node {
     Cell cell;
@@ -49,8 +44,13 @@ struct Visit {
 
 Path findPath(const physics::CollisionWorld& world, physics::BodyId body, Cell from, Cell goal,
               const PathOptions& options) {
-    const int width = world.grid().width();
+    const physics::PassabilityGrid& grid = world.grid();
+    const int width = grid.width();
     const auto key = [width](Cell cell) { return cell.y * width + cell.x; };
+    // Зацикленная карта (M13c): клетки — по модулю, расстояние — кратчайшее, через край.
+    from = grid.wrap(from);
+    goal = grid.wrap(goal);
+    const auto distance = [&grid](Cell a, Cell b) { return grid.distance(a, b); };
 
     // Открытый список и посещённые клетки — в кадровой арене потока (M12d), после поиска она откатывается.
     const core::FrameArenaScope scratch;
@@ -76,7 +76,7 @@ Path findPath(const physics::CollisionWorld& world, physics::BodyId body, Cell f
         }
         ++expanded;
         for (const Direction direction : kDirections) {
-            const Cell next = physics::neighbor(node.cell, direction);
+            const Cell next = grid.next(node.cell, direction);
             if (!world.canMoveFrom(body, node.cell, direction).ok) {
                 continue;
             }

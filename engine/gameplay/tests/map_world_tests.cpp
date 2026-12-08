@@ -247,3 +247,48 @@ TEST_CASE("Порядок отрисовки: по приоритету, зат�
     const render::RectF touching{0.0f, 0.0f, 4.0f * 48.0f, 48.0f}; // правый край касается клетки (4,0)
     CHECK(drawOrder(f.world, 0.0, &touching) == std::vector<scene::Entity>{bird});
 }
+
+TEST_CASE("Зацикленная карта: шаг через край, положение — снова на карте, интерполяция без перелёта (M13c)") {
+    CharacterSheet sheet = makeSheet();
+    data::MapDef map = makeMap();
+    map.loop = data::MapLoop::Horizontal;
+    MapWorld world{std::move(map), makeTilemaps()};
+    const scene::Entity hero =
+        world.spawnCharacter({0, 2, Direction::Left, &sheet, data::EventPriority::Same, false, 0});
+    const auto tick = [&](std::optional<Direction> direction) {
+        world.beginStep();
+        world.advanceMovement();
+        if (direction && !world.isMoving(hero)) {
+            world.tryStep(hero, *direction, false);
+        }
+        world.updateAnimations();
+    };
+    const auto& motion = world.registry().get<scene::Motion>(hero);
+    const auto& grid = world.registry().get<scene::GridPosition>(hero);
+
+    tick(Direction::Left);
+    REQUIRE(world.isMoving(hero));
+    CHECK(grid.x == 5); // клетка за левым краем — справа
+    CHECK(world.collision().bodiesAt({5, 2}).size() == 1);
+    for (int i = 1; i < gameplay::kWalkStepTicks; ++i) {
+        tick(std::nullopt);
+        CHECK(motion.x == doctest::Approx(-4.0f * static_cast<float>(i))); // шаг идёт за край
+    }
+    tick(std::nullopt);
+    CHECK_FALSE(world.isMoving(hero));
+    CHECK(motion.x == doctest::Approx(5.0f * 48.0f)); // конец шага — на карте
+    // Прошлое положение сдвинуто так же: между шагами персонаж не летит через всю карту.
+    CHECK(motion.interpolatedX(0.5) == doctest::Approx(5.0f * 48.0f + 2.0f));
+    CHECK(motion.interpolatedX(0.0) == doctest::Approx(5.0f * 48.0f + 4.0f));
+
+    // Вверх карта не зациклена: край закрыт.
+    world.teleport(hero, 3, 0, Direction::Down);
+    tick(Direction::Up);
+    CHECK_FALSE(world.isMoving(hero));
+    CHECK(grid.y == 0);
+    CHECK(grid.direction == Direction::Up);
+
+    CHECK(gameplay::wrapShift(-1.0f, 288.0f) == doctest::Approx(288.0f));
+    CHECK(gameplay::wrapShift(288.0f, 288.0f) == doctest::Approx(-288.0f));
+    CHECK(gameplay::wrapShift(100.0f, 288.0f) == doctest::Approx(0.0f));
+}

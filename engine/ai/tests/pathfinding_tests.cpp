@@ -108,3 +108,48 @@ TEST_CASE("A*: предел раскрытых клеток") {
     CHECK_FALSE(path.reachesGoal);
     CHECK_FALSE(path.steps.empty()); // хотя бы приблизиться
 }
+
+TEST_CASE("A*: на зацикленной карте кратчайший путь идёт через край (M13c)") {
+    TestWorld t({
+        "..#..",
+        "..#..",
+        "..#..",
+    });
+    // Без зацикливания стена в середине непроходима: к правому краю не попасть.
+    const ai::Path blocked = ai::findPath(t.world, t.hero, {0, 1}, {4, 1});
+    CHECK_FALSE(blocked.reachesGoal);
+
+    t.world.grid().setLoop(true, false);
+    const ai::Path around = ai::findPath(t.world, t.hero, {0, 1}, {4, 1});
+    CHECK(around.reachesGoal);
+    REQUIRE(around.steps.size() == 1); // один шаг влево — через край
+    CHECK(around.steps[0] == Direction::Left);
+    CHECK(around.end == Cell{4, 1});
+    CHECK(t.world.grid().wrap(walk({0, 1}, around.steps)) == Cell{4, 1});
+
+    // По вертикали карта не зациклена: вверх через край пути нет.
+    const ai::Path up = ai::findPath(t.world, t.hero, {0, 0}, {0, 2});
+    CHECK(up.reachesGoal);
+    CHECK(up.steps.size() == 2);
+    CHECK(up.steps[0] == Direction::Down);
+}
+
+TEST_CASE("Зацикленная сетка: клетки по модулю, кратчайший сдвиг и расстояние (M13c)") {
+    physics::PassabilityGrid grid(10, 6);
+    CHECK(grid.wrap({-1, 7}) == Cell{-1, 7}); // без зацикливания — как есть
+    CHECK(grid.offset({1, 1}, {9, 5}) == Cell{8, 4});
+    grid.setLoop(true, true);
+    CHECK(grid.wrap({-1, 7}) == Cell{9, 1});
+    CHECK(grid.wrap({-21, -13}) == Cell{9, 5});
+    CHECK(grid.next({9, 0}, Direction::Right) == Cell{0, 0});
+    CHECK(grid.next({0, 0}, Direction::Up) == Cell{0, 5});
+    CHECK(grid.offset({1, 1}, {9, 5}) == Cell{-2, -2}); // через левый и верхний край ближе
+    CHECK(grid.offset({0, 0}, {5, 3}) == Cell{5, 3}); // ровно половина — без края
+    CHECK(grid.distance({1, 1}, {9, 5}) == 4);
+    CHECK(grid.contains({9, 5}));
+    CHECK_FALSE(grid.contains({10, 5}));
+    // Шаг через край проходим, если обе стороны открыты.
+    CHECK(grid.canStep({9, 2}, Direction::Right));
+    grid.setCell({0, 2}, data::sideBit(Direction::Left));
+    CHECK_FALSE(grid.canStep({9, 2}, Direction::Right));
+}

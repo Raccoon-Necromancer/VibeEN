@@ -7,6 +7,16 @@
 
 namespace rccfrg::gameplay {
 
+float wrapShift(float position, float size) noexcept {
+    if (position < 0.0f) {
+        return size * std::ceil(-position / size);
+    }
+    if (position >= size) {
+        return -size * std::floor(position / size);
+    }
+    return 0.0f;
+}
+
 bool operator<(const DrawKey& a, const DrawKey& b) noexcept {
     return std::tie(a.priority, a.groundY, a.stableId) < std::tie(b.priority, b.groundY, b.stableId);
 }
@@ -76,21 +86,32 @@ void MapWorld::beginStep() {
 }
 
 void MapWorld::advanceMovement() {
-    m_registry.view<scene::Motion, StepMovement>().each([](scene::Motion& motion, StepMovement& step) {
-        if (!step.moving) {
-            return;
-        }
-        ++step.elapsed;
-        if (step.elapsed >= step.length) {
-            step.moving = false;
-            motion.x = step.toX;
-            motion.y = step.toY;
-            return;
-        }
-        const float t = static_cast<float>(step.elapsed) / static_cast<float>(step.length);
-        motion.x = step.fromX + (step.toX - step.fromX) * t;
-        motion.y = step.fromY + (step.toY - step.fromY) * t;
-    });
+    // Зацикленная карта (M13c): шаг через край идёт за край, а в конце шага положение переводится на карту — вместе с
+    // положением прошлого шага, чтобы интерполяция не «пролетала» карту обратно.
+    const float loopWidth = m_map.loopsX() ? pixelWidth() : 0.0f;
+    const float loopHeight = m_map.loopsY() ? pixelHeight() : 0.0f;
+    m_registry.view<scene::Motion, StepMovement>().each(
+        [loopWidth, loopHeight](scene::Motion& motion, StepMovement& step) {
+            if (!step.moving) {
+                return;
+            }
+            ++step.elapsed;
+            if (step.elapsed >= step.length) {
+                step.moving = false;
+                motion.x = step.toX;
+                motion.y = step.toY;
+                const float shiftX = loopWidth > 0.0f ? wrapShift(motion.x, loopWidth) : 0.0f;
+                const float shiftY = loopHeight > 0.0f ? wrapShift(motion.y, loopHeight) : 0.0f;
+                motion.x += shiftX;
+                motion.previousX += shiftX;
+                motion.y += shiftY;
+                motion.previousY += shiftY;
+                return;
+            }
+            const float t = static_cast<float>(step.elapsed) / static_cast<float>(step.length);
+            motion.x = step.fromX + (step.toX - step.fromX) * t;
+            motion.y = step.fromY + (step.toY - step.fromY) * t;
+        });
 }
 
 bool MapWorld::tryStep(scene::Entity entity, Direction direction, bool dash) {
@@ -113,7 +134,9 @@ bool MapWorld::tryStep(scene::Entity entity, Direction direction, int stepTicks)
     if (!m_collision.canMove(body, direction).ok) {
         return false;
     }
-    const physics::Cell target = physics::neighbor({grid.x, grid.y}, direction);
+    // На зацикленной карте клетка за краем — с другой стороны карты, а шаг идёт за край (advanceMovement вернёт
+    // положение на карту в конце шага).
+    const physics::Cell target = m_collision.grid().next({grid.x, grid.y}, direction);
     m_collision.moveBody(body, target); // клетка занята с начала шага
     grid.x = target.x;
     grid.y = target.y;
@@ -123,8 +146,8 @@ bool MapWorld::tryStep(scene::Entity entity, Direction direction, int stepTicks)
     step.moving = true;
     step.fromX = motion.x;
     step.fromY = motion.y;
-    step.toX = static_cast<float>(target.x) * tile;
-    step.toY = static_cast<float>(target.y) * tile;
+    step.toX = motion.x + static_cast<float>(data::directionDx(direction)) * tile;
+    step.toY = motion.y + static_cast<float>(data::directionDy(direction)) * tile;
     step.elapsed = 0;
     step.length = std::max(1, stepTicks);
     step.dash = step.length < kWalkStepTicks;

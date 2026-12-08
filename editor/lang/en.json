@@ -1966,6 +1966,7 @@
     "map.eventTaken": "an event with ID {0} already exists",
     "map.layerTaken": "layer \"{0}\" already exists",
     "map.legacy": "the project is in the old format (tilesets before M11): open it in the editor, which will convert tilesets to tilemaps",
+    "map.loop": "expected \"none\", \"horizontal\", \"vertical\" or \"both\"",
     "map.mapTaken": "map \"{0}\" already exists",
     "map.noLayers": "a map must have at least one layer",
     "map.noPages": "an event must have at least one page",

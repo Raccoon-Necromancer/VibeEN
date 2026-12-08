@@ -12,8 +12,54 @@ PassabilityGrid::PassabilityGrid(int width, int height)
     : m_width(std::max(width, 0)), m_height(std::max(height, 0)),
       m_cells(static_cast<std::size_t>(m_width) * static_cast<std::size_t>(m_height)) {}
 
+namespace {
+
+// Остаток от деления, всегда в [0, size).
+int wrapAxis(int value, int size) noexcept {
+    const int rest = value % size;
+    return rest < 0 ? rest + size : rest;
+}
+
+// Кратчайший сдвиг по зацикленной оси размера size: в пределах (−size/2, size/2].
+int shortestDelta(int delta, int size) noexcept {
+    int wrapped = wrapAxis(delta, size);
+    if (wrapped * 2 > size) {
+        wrapped -= size;
+    }
+    return wrapped;
+}
+
+} // namespace
+
+Cell PassabilityGrid::wrap(Cell cell) const noexcept {
+    if (m_loopX && m_width > 0) {
+        cell.x = wrapAxis(cell.x, m_width);
+    }
+    if (m_loopY && m_height > 0) {
+        cell.y = wrapAxis(cell.y, m_height);
+    }
+    return cell;
+}
+
+Cell PassabilityGrid::offset(Cell from, Cell to) const noexcept {
+    Cell delta{to.x - from.x, to.y - from.y};
+    if (m_loopX && m_width > 0) {
+        delta.x = shortestDelta(delta.x, m_width);
+    }
+    if (m_loopY && m_height > 0) {
+        delta.y = shortestDelta(delta.y, m_height);
+    }
+    return delta;
+}
+
+int PassabilityGrid::distance(Cell from, Cell to) const noexcept {
+    const Cell delta = offset(from, to);
+    return (delta.x < 0 ? -delta.x : delta.x) + (delta.y < 0 ? -delta.y : delta.y);
+}
+
 PassabilityGrid PassabilityGrid::build(const data::MapDef& map, const data::MapTileTable& table) {
     PassabilityGrid grid(map.width, map.height);
+    grid.setLoop(map.loopsX(), map.loopsY());
     for (int y = 0; y < map.height; ++y) {
         for (int x = 0; x < map.width; ++x) {
             grid.rebuildCell(map, table, {x, y});
@@ -52,7 +98,7 @@ int PassabilityGrid::terrainTag(Cell cell) const noexcept {
 }
 
 bool PassabilityGrid::canStep(Cell from, Direction direction) const noexcept {
-    const Cell to = neighbor(from, direction);
+    const Cell to = next(from, direction);
     if (!contains(from) || !contains(to)) {
         return false;
     }
@@ -122,7 +168,7 @@ MoveCheck CollisionWorld::canMoveFrom(BodyId body, Cell from, Direction directio
     if (entry == nullptr) {
         return {false, BlockReason::None, kNoBody};
     }
-    const Cell to = neighbor(from, direction);
+    const Cell to = m_grid.next(from, direction);
     if (!m_grid.contains(to)) {
         return {false, BlockReason::MapEdge, kNoBody};
     }

@@ -1554,8 +1554,10 @@ int main(int argc, char** argv) {
             const scene::World& entities = currentMap->world().registry();
             const scene::Entity hero = currentMap->player();
             if (const auto* grid = entities.try_get<scene::GridPosition>(hero)) {
-                const scene::Entity ahead = scene::entityAt(entities, grid->x + data::directionDx(grid->direction),
-                                                            grid->y + data::directionDy(grid->direction), hero);
+                // На зацикленной карте (M13c) клетка перед героем у края — с другой стороны карты.
+                const physics::Cell front =
+                    currentMap->world().collision().grid().next({grid->x, grid->y}, grid->direction);
+                const scene::Entity ahead = scene::entityAt(entities, front.x, front.y, hero);
                 if (entities.valid(ahead)) {
                     state += "\nПеред героем:";
                     for (const scene::ComponentView& view : scene::inspectEntity(entities, ahead)) {
