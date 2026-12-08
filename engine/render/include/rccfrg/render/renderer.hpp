@@ -2,6 +2,7 @@
 
 #include <rccfrg/render/viewport.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,6 +45,9 @@ struct Image {
 // stb_image — 1 ГиБ исходных данных: серый PNG 30000×30000 он пропускает и по заголовку в сотню байт
 // выделяет 0,9 ГБ ещё до разбора данных, а целиком такая картинка в RGBA — 3,6 ГБ.
 inline constexpr int kMaxImageSide = 16384;
+
+// Кадров в полёте: GPU может ещё читать данные стольких последних начатых кадров (вместе с текущим).
+inline constexpr int kMaxFramesInFlight = 2;
 
 // Пустой результат — не PNG, повреждён или сторона больше kMaxImageSide (размер — по заголовку,
 // до выделения памяти).
@@ -205,9 +209,23 @@ public:
     virtual ~Renderer() = default;
 
     [[nodiscard]] virtual Texture createTexture(const Image& image, TextureFilter filter) = 0;
-    // Заменить часть текстуры (x, y — левый верхний угол области). Ждёт завершения работы GPU,
-    // поэтому годится для редких обновлений (атлас глифов), а не для каждого кадра.
+    // Заменить часть текстуры RGBA8 (x, y — левый верхний угол области). Ждёт завершения работы GPU,
+    // поэтому годится для редких обновлений (атлас шрифта ImGui), а не для каждого кадра; без ожидания — writeTexture.
     virtual bool updateTexture(const Texture& texture, int x, int y, const Image& region) = 0;
+    // Текстура покрытия (M13b): один канал 8 бит (R8), в шейдере — белый цвет с прозрачностью, равной покрытию:
+    // страницы атласа глифов (цвет текста — tint спрайта), с M13e — и SDF. Новая текстура прозрачна. Пустой
+    // результат — ошибка (в лог).
+    [[nodiscard]] virtual Texture createAlphaTexture(int width, int height, TextureFilter filter) = 0;
+    // Записать область текстуры без ожидания GPU (M13b). pixels — строки области через rowPitch байт в формате
+    // текстуры: RGBA8 — 4 байта на пиксель, покрытие — 1. В кадре (между beginFrame и endFrame) данные копируются
+    // в промежуточный буфер кадра, а в текстуру попадают командами перед всеми проходами кадра: всё рисование этого
+    // кадра — и сделанное до записи — видит новое содержимое, а кадры до него дочитывают прежнее (барьер). Вне кадра —
+    // сразу, с ожиданием GPU. false — область вне текстуры или ошибка.
+    virtual bool writeTexture(const Texture& texture, const PixelRect& area, std::span<const std::uint8_t> pixels,
+                              std::size_t rowPitch) = 0;
+    // Номер кадра: растёт с каждым начатым кадром (beginFrame → true). Кадры с номером больше
+    // frameNumber() - kMaxFramesInFlight GPU может ещё читать.
+    [[nodiscard]] virtual std::uint64_t frameNumber() const = 0;
     // Заменить изображение текстуры целиком (горячая перезагрузка, M12c): номер текстуры прежний — меши и копии
     // Texture рисуют новое изображение; размер может стать другим (width и height texture обновляются). Ждёт
     // завершения работы GPU. false — ошибка, текстура прежняя.

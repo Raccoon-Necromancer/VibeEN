@@ -5,59 +5,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace rccfrg::render {
-
-// ---------------------------------------------------------------------------------------------
-// ShelfPacker
-
-ShelfPacker::ShelfPacker(int width, int height, int padding) : m_width(width), m_height(height), m_padding(padding) {}
-
-std::optional<PixelRect> ShelfPacker::insert(int width, int height) {
-    if (width <= 0 || height <= 0) {
-        return PixelRect{0, 0, 0, 0};
-    }
-    const int paddedWidth = width + m_padding;
-    const int paddedHeight = height + m_padding;
-    if (paddedWidth + m_padding > m_width) {
-        return std::nullopt;
-    }
-    // Самая низкая подходящая полка с местом: меньше потерь по высоте.
-    Shelf* best = nullptr;
-    for (Shelf& shelf : m_shelves) {
-        if (shelf.height >= paddedHeight && shelf.x + paddedWidth <= m_width &&
-            (best == nullptr || shelf.height < best->height)) {
-            best = &shelf;
-        }
-    }
-    if (best == nullptr) {
-        if (m_nextY == 0) {
-            m_nextY = m_padding;
-        }
-        if (m_nextY + paddedHeight > m_height) {
-            return std::nullopt;
-        }
-        m_shelves.push_back({m_nextY, paddedHeight, m_padding});
-        m_nextY += paddedHeight;
-        best = &m_shelves.back();
-    }
-    const PixelRect rect{best->x, best->y, width, height};
-    best->x += paddedWidth;
-    return rect;
-}
-
-void ShelfPacker::reset() {
-    m_shelves.clear();
-    m_nextY = 0;
-}
 
 // ---------------------------------------------------------------------------------------------
 // TextRenderer
 
 namespace {
 
-std::uint64_t glyphKey(std::uint32_t glyph, int pixelSize) noexcept {
-    return (static_cast<std::uint64_t>(glyph) << 16) | static_cast<std::uint64_t>(pixelSize & 0xffff);
+// Ключ глифа в атласе: номер глифа, размер, толщина обводки (M13b) и вид растра (0 — обычный; с M13e — SDF).
+std::uint64_t glyphKey(std::uint32_t glyph, int pixelSize, int outline = 0, int kind = 0) noexcept {
+    return static_cast<std::uint64_t>(glyph & 0xffffffffu) | (static_cast<std::uint64_t>(pixelSize & 0xffff) << 32) |
+           (static_cast<std::uint64_t>(outline & 0xff) << 48) | (static_cast<std::uint64_t>(kind & 0xff) << 56);
 }
 
 PixelRect unite(const PixelRect& a, const PixelRect& b) noexcept {
@@ -179,26 +139,30 @@ std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixel
     return lines;
 }
 
-TextRenderer::TextRenderer(Renderer& renderer, std::unique_ptr<Font> font)
-    : m_renderer(renderer), m_font(std::move(font)), m_packer(kAtlasSize, kAtlasSize) {
-    m_atlasImage.width = kAtlasSize;
-    m_atlasImage.height = kAtlasSize;
-    // Белый цвет, покрытие — в альфе: цвет текста задаёт tint спрайта.
-    m_atlasImage.pixels.assign(static_cast<std::size_t>(kAtlasSize) * kAtlasSize * 4u, 0);
-    for (std::size_t i = 0; i < m_atlasImage.pixels.size(); i += 4) {
-        m_atlasImage.pixels[i] = 255;
-        m_atlasImage.pixels[i + 1] = 255;
-        m_atlasImage.pixels[i + 2] = 255;
-    }
-    // Глифы рисуются в целых пикселях один к одному — фильтр «ближайший сосед».
-    m_atlas = m_renderer.createTexture(m_atlasImage, TextureFilter::Nearest);
-    if (!m_atlas.valid()) {
-        RCCFRG_LOG_ERROR("render", "Не удалось создать атлас глифов");
-    }
+TextRenderer::TextRenderer(Renderer& renderer, std::unique_ptr<Font> font, const GlyphAtlas::Config& atlas)
+    : m_renderer(renderer), m_font(std::move(font)), m_atlas(atlas) {
+    // Первая страница — сразу: создание текстуры ждёт GPU, пусть это будет не посреди кадра.
+    addPage();
 }
 
 TextRenderer::~TextRenderer() {
-    m_renderer.destroyTexture(m_atlas);
+    for (Page& page : m_pages) {
+        m_renderer.destroyTexture(page.texture);
+    }
+}
+
+bool TextRenderer::addPage() {
+    const int size = m_atlas.config().pageSize;
+    Page page;
+    // Глифы рисуются в целых пикселях один к одному — фильтр «ближайший сосед».
+    page.texture = m_renderer.createAlphaTexture(size, size, TextureFilter::Nearest);
+    if (!page.texture.valid()) {
+        RCCFRG_LOG_ERROR("render", "Не удалось создать страницу атласа глифов");
+        return false;
+    }
+    page.pixels.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 0);
+    m_pages.push_back(std::move(page));
+    return true;
 }
 
 int TextRenderer::pixelSizeFor(float logicalSize, double scale) noexcept {
@@ -217,127 +181,120 @@ TextSize TextRenderer::measure(std::string_view utf8, int pixelSize) {
     return size;
 }
 
-const TextRenderer::AtlasGlyph* TextRenderer::glyph(std::uint32_t id, int pixelSize) {
+const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize) {
     const std::uint64_t key = glyphKey(id, pixelSize);
-    if (const auto found = m_glyphs.find(key); found != m_glyphs.end()) {
-        return &found->second;
+    const std::uint64_t frame = m_renderer.frameNumber();
+    if (const GlyphAtlas::Glyph* found = m_atlas.find(key, frame)) {
+        return found;
     }
 
     GlyphBitmap bitmap;
     if (!m_font->rasterize(id, pixelSize, bitmap)) {
         return nullptr;
     }
-    std::optional<PixelRect> rect = m_packer.insert(bitmap.width, bitmap.height);
-    if (!rect) {
-        // Атлас полон: очищаем его целиком. Глифы, уже записанные в этом кадре, могут
-        // на один кадр показаться неверно — при обычном интерфейсе атлас не переполняется.
+    // Глифы кадров, которые GPU может ещё читать (и текущего: записи кадра идут до всех его проходов), не вытесняются.
+    constexpr auto kInFlight = static_cast<std::uint64_t>(kMaxFramesInFlight - 1);
+    const std::uint64_t protectFrom = frame >= kInFlight ? frame - kInFlight : 0;
+    const GlyphAtlas::Insert placed =
+        m_atlas.insert(key, bitmap.width, bitmap.height, bitmap.left, bitmap.top, frame, protectFrom);
+    if (placed.glyph == nullptr) {
         if (!m_overflowWarned) {
-            RCCFRG_LOG_WARN("render", "Атлас глифов переполнен и очищен");
+            RCCFRG_LOG_WARN("render", "Атлас глифов полон: глиф %u размера %d не нарисован (предупреждение — один раз)",
+                            id, pixelSize);
             m_overflowWarned = true;
         }
-        resetAtlas();
-        m_atlasReset = true;
-        rect = m_packer.insert(bitmap.width, bitmap.height);
-        if (!rect) {
-            return nullptr; // глиф больше атласа
+        return nullptr;
+    }
+    const GlyphAtlas::Glyph& atlasGlyph = *placed.glyph;
+    if (atlasGlyph.page < 0) {
+        return &atlasGlyph; // без растра
+    }
+    while (static_cast<int>(m_pages.size()) <= atlasGlyph.page) {
+        if (!addPage()) {
+            return nullptr;
         }
     }
-
-    for (int row = 0; row < bitmap.height; ++row) {
-        for (int col = 0; col < bitmap.width; ++col) {
-            const std::size_t target =
-                (static_cast<std::size_t>(rect->y + row) * kAtlasSize + static_cast<std::size_t>(rect->x + col)) * 4u;
-            m_atlasImage.pixels[target + 3] =
-                bitmap.coverage[static_cast<std::size_t>(row) * static_cast<std::size_t>(bitmap.width) +
-                                static_cast<std::size_t>(col)];
+    const auto pageSize = static_cast<std::size_t>(m_atlas.config().pageSize);
+    if (placed.clearedPage >= 0 && placed.clearedPage < static_cast<int>(m_pages.size())) {
+        // Полка освобождена: старые растры стираются, чтобы не проступали у краёв новых глифов.
+        Page& cleared = m_pages[static_cast<std::size_t>(placed.clearedPage)];
+        for (int row = 0; row < placed.cleared.height; ++row) {
+            const std::size_t start = static_cast<std::size_t>(placed.cleared.y + row) * pageSize +
+                                      static_cast<std::size_t>(placed.cleared.x);
+            std::fill_n(cleared.pixels.begin() + static_cast<std::ptrdiff_t>(start), placed.cleared.width, 0);
         }
+        cleared.dirty = unite(cleared.dirty, placed.cleared);
     }
-    if (rect->width > 0) {
-        m_dirty = unite(m_dirty, *rect);
+    Page& page = m_pages[static_cast<std::size_t>(atlasGlyph.page)];
+    const PixelRect& rect = atlasGlyph.rect;
+    for (int row = 0; row < rect.height; ++row) {
+        std::copy_n(bitmap.coverage.begin() + static_cast<std::ptrdiff_t>(row) * rect.width, rect.width,
+                    page.pixels.begin() +
+                        static_cast<std::ptrdiff_t>(static_cast<std::size_t>(rect.y + row) * pageSize +
+                                                    static_cast<std::size_t>(rect.x)));
     }
-    return &m_glyphs.emplace(key, AtlasGlyph{*rect, bitmap.left, bitmap.top}).first->second;
-}
-
-void TextRenderer::resetAtlas() {
-    m_glyphs.clear();
-    m_packer.reset();
-    for (std::size_t i = 3; i < m_atlasImage.pixels.size(); i += 4) {
-        m_atlasImage.pixels[i] = 0;
-    }
-    m_dirty = {0, 0, kAtlasSize, kAtlasSize};
+    page.dirty = unite(page.dirty, rect);
+    return &atlasGlyph;
 }
 
 void TextRenderer::flushAtlas() {
-    if (m_dirty.width <= 0 || m_dirty.height <= 0 || !m_atlas.valid()) {
-        return;
+    const auto pageSize = static_cast<std::size_t>(m_atlas.config().pageSize);
+    for (Page& page : m_pages) {
+        if (page.dirty.width <= 0 || page.dirty.height <= 0) {
+            continue;
+        }
+        const std::size_t offset =
+            static_cast<std::size_t>(page.dirty.y) * pageSize + static_cast<std::size_t>(page.dirty.x);
+        m_renderer.writeTexture(page.texture, page.dirty, std::span<const std::uint8_t>(page.pixels).subspan(offset),
+                                pageSize);
+        page.dirty = {};
     }
-    Image region;
-    region.width = m_dirty.width;
-    region.height = m_dirty.height;
-    region.pixels.resize(static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height) * 4u);
-    const std::size_t rowBytes = static_cast<std::size_t>(region.width) * 4u;
-    for (int row = 0; row < region.height; ++row) {
-        const std::size_t source =
-            (static_cast<std::size_t>(m_dirty.y + row) * kAtlasSize + static_cast<std::size_t>(m_dirty.x)) * 4u;
-        std::copy_n(m_atlasImage.pixels.begin() + static_cast<std::ptrdiff_t>(source), rowBytes,
-                    region.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(row) * rowBytes));
-    }
-    m_renderer.updateTexture(m_atlas, m_dirty.x, m_dirty.y, region);
-    m_dirty = {};
 }
 
 TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextStyle& style) {
     TextSize size;
-    if (!m_atlas.valid() || utf8.empty()) {
+    if (m_pages.empty() || utf8.empty()) {
         return size;
     }
     const int pixelSize = std::max(1, style.pixelSize);
     const FontMetrics metrics = m_font->metrics(pixelSize);
 
     struct Placed {
+        int page;
         PixelRect source;
         float x;
         float y;
     };
-    // Глифы и их места — в кадровой арене (M12d): текст рисуется каждый кадр без выделений памяти.
+    // Глифы и их места — в кадровой арене (M12d): текст рисуется каждый кадр без выделений памяти. Глиф, уже
+    // разложенный в этой строке, вытеснен быть не может (его полка — в текущем кадре), раскладка — за один проход.
     core::FrameVector<Placed> placed(&core::frameArena());
     placed.reserve(utf8.size()); // глифов не больше, чем байт
-    const auto layout = [&] {
-        placed.clear();
-        size = {};
-        float baseline = std::round(y + metrics.ascender);
-        int lines = 0;
-        forEachLine(utf8, [&](std::string_view text) {
-            const ShapedLine line = m_font->shape(text, pixelSize, &core::frameArena());
-            size.width = std::max(size.width, line.width);
-            float left = x;
-            if (style.align == TextAlign::Center) {
-                left = x - line.width / 2.0f;
-            } else if (style.align == TextAlign::Right) {
-                left = x - line.width;
+    float baseline = std::round(y + metrics.ascender);
+    int lines = 0;
+    forEachLine(utf8, [&](std::string_view text) {
+        const ShapedLine line = m_font->shape(text, pixelSize, &core::frameArena());
+        size.width = std::max(size.width, line.width);
+        float left = x;
+        if (style.align == TextAlign::Center) {
+            left = x - line.width / 2.0f;
+        } else if (style.align == TextAlign::Right) {
+            left = x - line.width;
+        }
+        // Начало строки — в целом пикселе: растры глифов ложатся на экран один к одному.
+        left = std::round(left);
+        for (const ShapedGlyph& shaped : line.glyphs) {
+            const GlyphAtlas::Glyph* atlasGlyph = glyph(shaped.glyph, pixelSize);
+            if (atlasGlyph == nullptr || atlasGlyph->page < 0) {
+                continue;
             }
-            // Начало строки — в целом пикселе: растры глифов ложатся на экран один к одному.
-            left = std::round(left);
-            for (const ShapedGlyph& shaped : line.glyphs) {
-                const AtlasGlyph* atlasGlyph = glyph(shaped.glyph, pixelSize);
-                if (atlasGlyph == nullptr || atlasGlyph->rect.width <= 0) {
-                    continue;
-                }
-                placed.push_back({atlasGlyph->rect, std::round(left + shaped.x) + static_cast<float>(atlasGlyph->left),
-                                  std::round(baseline + shaped.y) - static_cast<float>(atlasGlyph->top)});
-            }
-            baseline += std::round(metrics.lineHeight);
-            ++lines;
-        });
-        size.height = metrics.ascender + metrics.descender + metrics.lineHeight * static_cast<float>(lines - 1);
-    };
-    m_atlasReset = false;
-    layout();
-    if (m_atlasReset) {
-        // Атлас очистился посреди строки: положения первых глифов устарели.
-        m_atlasReset = false;
-        layout();
-    }
+            placed.push_back({atlasGlyph->page, atlasGlyph->rect,
+                              std::round(left + shaped.x) + static_cast<float>(atlasGlyph->left),
+                              std::round(baseline + shaped.y) - static_cast<float>(atlasGlyph->top)});
+        }
+        baseline += std::round(metrics.lineHeight);
+        ++lines;
+    });
+    size.height = metrics.ascender + metrics.descender + metrics.lineHeight * static_cast<float>(lines - 1);
 
     flushAtlas();
 
@@ -345,7 +302,8 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
         for (const Placed& p : placed) {
             const auto w = static_cast<float>(p.source.width);
             const auto h = static_cast<float>(p.source.height);
-            m_renderer.drawSprite(m_atlas, {static_cast<float>(p.source.x), static_cast<float>(p.source.y), w, h},
+            m_renderer.drawSprite(m_pages[static_cast<std::size_t>(p.page)].texture,
+                                  {static_cast<float>(p.source.x), static_cast<float>(p.source.y), w, h},
                                   {p.x + dx, p.y + dy, w, h}, color);
         }
     };

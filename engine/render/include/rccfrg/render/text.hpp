@@ -1,40 +1,16 @@
 #pragma once
 
 #include <rccfrg/render/font.hpp>
+#include <rccfrg/render/glyph_atlas.hpp>
 #include <rccfrg/render/renderer.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace rccfrg::render {
-
-// Упаковка прямоугольников полками: строки одинаковой высоты слева направо, затем вниз.
-// Для глифов одного размера почти без потерь места.
-class ShelfPacker {
-public:
-    ShelfPacker(int width, int height, int padding = 1);
-
-    // Место под прямоугольник width × height (без учёта отступа). nullopt — не помещается.
-    [[nodiscard]] std::optional<PixelRect> insert(int width, int height);
-    void reset();
-
-private:
-    struct Shelf {
-        int y = 0;
-        int height = 0;
-        int x = 0; // следующая свободная позиция
-    };
-    int m_width;
-    int m_height;
-    int m_padding;
-    int m_nextY = 0;
-    std::vector<Shelf> m_shelves;
-};
 
 enum class TextAlign { Left, Center, Right };
 
@@ -66,18 +42,21 @@ struct TextLineRange {
 [[nodiscard]] std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth);
 
 // Текст в проходе интерфейса: строки собираются шрифтом, глифы растеризуются по требованию
-// в атлас (текстура 1024×1024) и рисуются обычными спрайтами с цветом в tint.
-// Координаты и размеры — физические пиксели. Переводы строки — '\n'.
+// в атлас и рисуются обычными спрайтами с цветом в tint. Координаты и размеры — физические пиксели.
+// Переводы строки — '\n'.
 //
-// Новые глифы попадают в текстуру сразу (Renderer::updateTexture ждёт GPU), поэтому первый
-// показ нового текста дороже повторных. Если атлас переполнен, он очищается целиком.
+// Атлас (M13b, glyph_atlas.hpp) — до 4 страниц 1024×1024 формата R8 (createAlphaTexture). Новые глифы пишутся
+// в копию страницы в памяти, а в GPU — без ожидания (writeTexture): в кадре — командами перед его проходами.
+// Когда места нет, вытесняется давно не нужная полка глифов (глифы кадров в полёте — никогда); не помог и этот
+// шаг — глиф не рисуется, предупреждение — один раз в лог.
 class TextRenderer {
 public:
-    static constexpr int kAtlasSize = 1024;
+    static constexpr int kAtlasPageSize = 1024;
 
-    TextRenderer(Renderer& renderer, std::unique_ptr<Font> font);
-    // Атлас — текстура рендера: без деструктора каждый TextRenderer (окно сообщения в редакторе —
-    // на каждый открытый проект) навсегда занимал слот текстуры и 4 МБ памяти GPU.
+    // atlas — раскладка атласа (тестам — маленькие страницы).
+    TextRenderer(Renderer& renderer, std::unique_ptr<Font> font, const GlyphAtlas::Config& atlas = {});
+    // Страницы атласа — текстуры рендера: без деструктора каждый TextRenderer (окно сообщения в редакторе —
+    // на каждый открытый проект) навсегда занимал слоты текстур и память GPU.
     ~TextRenderer();
     TextRenderer(const TextRenderer&) = delete;
     TextRenderer& operator=(const TextRenderer&) = delete;
@@ -98,26 +77,26 @@ public:
     TextSize draw(std::string_view utf8, float x, float y, const TextStyle& style);
 
     [[nodiscard]] Font& font() noexcept { return *m_font; }
+    // Глифы в атласе, его страницы и вытесненные глифы — для профайлера (F3).
+    [[nodiscard]] GlyphAtlas::Stats atlasStats() const noexcept { return m_atlas.stats(); }
 
 private:
-    struct AtlasGlyph {
-        PixelRect rect; // в атласе; пустой — глиф без растра (пробел)
-        int left = 0;
-        int top = 0;
+    // Страница атласа: текстура покрытия и её копия в памяти (новые глифы уходят в GPU областью dirty).
+    struct Page {
+        Texture texture;
+        std::vector<std::uint8_t> pixels;
+        PixelRect dirty; // пустой — нечего отправлять
     };
 
-    const AtlasGlyph* glyph(std::uint32_t id, int pixelSize);
+    // Глиф в атласе; nullptr — растр не удался или места нет.
+    const GlyphAtlas::Glyph* glyph(std::uint32_t id, int pixelSize);
+    bool addPage();
     void flushAtlas();
-    void resetAtlas();
 
     Renderer& m_renderer;
     std::unique_ptr<Font> m_font;
-    Texture m_atlas;
-    Image m_atlasImage; // копия атласа в памяти: обновлённая область отправляется в GPU одним куском
-    ShelfPacker m_packer;
-    std::unordered_map<std::uint64_t, AtlasGlyph> m_glyphs;
-    PixelRect m_dirty; // пустой — нечего отправлять
-    bool m_atlasReset = false; // атлас очищен во время текущего draw()
+    GlyphAtlas m_atlas;
+    std::vector<Page> m_pages;
     bool m_overflowWarned = false;
 };
 

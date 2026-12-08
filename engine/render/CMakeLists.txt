@@ -6,6 +6,7 @@ rccfrg_add_module(render
         src/canvas.cpp
         src/filters.cpp
         src/font.cpp
+        src/glyph_atlas.cpp
         src/image.cpp
         src/pipeline_cache.cpp
         src/resources.cpp
@@ -23,6 +24,7 @@ rccfrg_add_module(render
         tests/camera_tests.cpp
         tests/canvas_tests.cpp
         tests/filters_tests.cpp
+        tests/glyph_atlas_tests.cpp
         tests/image_tests.cpp
         tests/pipeline_cache_tests.cpp
         tests/text_tests.cpp

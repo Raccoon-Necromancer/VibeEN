@@ -39,6 +39,8 @@ public:
 
     std::vector<Sprite> sprites;
     int textureUpdates = 0;
+    int textureWrites = 0; // writeTexture
+    std::vector<render::PixelRect> writtenAreas; // их области
     int destroyedTextures = 0;
     int replacedTextures = 0;
     int targetPasses = 0; // проходов в цели (beginPass)
@@ -57,6 +59,23 @@ public:
         ++textureUpdates;
         return true;
     }
+    render::Texture createAlphaTexture(int width, int height, render::TextureFilter /*filter*/) override {
+        return {++m_nextId, width, height};
+    }
+    bool writeTexture(const render::Texture& texture, const render::PixelRect& area,
+                      std::span<const std::uint8_t> pixels, std::size_t rowPitch) override {
+        if (!texture.valid() || area.x < 0 || area.y < 0 || area.width <= 0 || area.height <= 0 ||
+            area.x + area.width > texture.width || area.y + area.height > texture.height ||
+            rowPitch < static_cast<std::size_t>(area.width) ||
+            pixels.size() <
+                (static_cast<std::size_t>(area.height) - 1u) * rowPitch + static_cast<std::size_t>(area.width)) {
+            return false;
+        }
+        ++textureWrites;
+        writtenAreas.push_back(area);
+        return true;
+    }
+    std::uint64_t frameNumber() const override { return m_frameNumber; }
     bool replaceTexture(render::Texture& texture, const render::Image& image,
                         render::TextureFilter /*filter*/) override {
         ++replacedTextures;
@@ -79,7 +98,10 @@ public:
     void setWorldScaling(render::WorldScaling /*scaling*/) override {}
     render::WorldScaling worldScaling() const override { return render::WorldScaling::PixelArt; }
     double worldSnapScale() const override { return 1.0; }
-    bool beginFrame(render::Color /*barColor*/) override { return true; }
+    bool beginFrame(render::Color /*barColor*/) override {
+        ++m_frameNumber;
+        return true;
+    }
     const render::Viewport& viewport() const override { return vp; }
     void setView(const render::RectF& /*logicalRect*/) override {}
     void drawSprite(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
@@ -157,6 +179,7 @@ public:
 
 private:
     std::uint32_t m_nextId = 0;
+    std::uint64_t m_frameNumber = 0;
     bool m_recordSprites = false;
 };
 

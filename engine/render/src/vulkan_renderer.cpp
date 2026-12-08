@@ -103,7 +103,9 @@ constexpr bool knownPipeline(int program, int blend) noexcept {
 // Кэш пайплайнов на диск — не чаще раза в столько секунд (и при выходе, и при уходе в фон).
 constexpr std::chrono::seconds kPipelineCacheSaveInterval{10};
 
-constexpr int kFramesInFlight = 2;
+constexpr int kFramesInFlight = kMaxFramesInFlight;
+// Промежуточный буфер записей текстур кадра (writeTexture) — кусками по столько байт (больше — под запись).
+constexpr VkDeviceSize kStagingChunkBytes = 256 * 1024;
 constexpr std::uint32_t kMaxSprites = 16384; // 4 вершины на спрайт — индексы помещаются в uint16
 constexpr std::uint32_t kMaxVertices = kMaxSprites * 4;
 constexpr std::uint32_t kMaxTextures = 256;
@@ -223,6 +225,7 @@ struct TextureResource {
     int width = 0;
     int height = 0;
     VkDeviceSize bytes = 0; // память GPU (для статистики кадра)
+    std::uint32_t texelBytes = 4; // байт на пиксель: RGBA8 — 4, покрытие (createAlphaTexture) — 1
     bool target = false; // изображение цели рендера: удаляет его destroyRenderTarget, а не destroyTexture
 };
 
@@ -264,9 +267,26 @@ struct GeometryChunk {
     std::uint32_t indexCount = 0;
 };
 
+// Кусок промежуточного буфера записей текстур кадра.
+struct StagingChunk {
+    Buffer buffer;
+    VkDeviceSize used = 0;
+};
+
+// Запись в текстуру, ждущая отправки кадра (writeTexture в кадре).
+struct PendingUpload {
+    std::uint32_t texture = 0;
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkBufferImageCopy copy{};
+};
+
 struct FrameResources {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer commands = VK_NULL_HANDLE;
+    // Записи текстур кадра (M13b): отправляются той же отправкой перед commands — до всех проходов кадра.
+    VkCommandBuffer uploads = VK_NULL_HANDLE;
+    std::vector<StagingChunk> staging; // данные записей; первый кусок живёт всегда, лишние удаляются
+    std::vector<PendingUpload> pendingUploads;
     VkSemaphore imageAvailable = VK_NULL_HANDLE;
     VkFence inFlight = VK_NULL_HANDLE;
     Buffer vertices;
@@ -301,6 +321,10 @@ public:
 
     Texture createTexture(const Image& image, TextureFilter filter) override;
     bool updateTexture(const Texture& texture, int x, int y, const Image& region) override;
+    Texture createAlphaTexture(int width, int height, TextureFilter filter) override;
+    bool writeTexture(const Texture& texture, const PixelRect& area, std::span<const std::uint8_t> pixels,
+                      std::size_t rowPitch) override;
+    std::uint64_t frameNumber() const override { return m_frameNumber; }
     bool replaceTexture(Texture& texture, const Image& image, TextureFilter filter) override;
     Texture whiteTexture() const override { return m_white; }
     void destroyTexture(Texture& texture) override;
@@ -397,6 +421,24 @@ private:
     // Изображение в памяти GPU: картинка, вид и память (texture.image, view, allocation, width, height, bytes); набор
     // дескрипторов не трогается. false — ошибка (в лог), ничего не создано.
     bool createImage(const Image& image, TextureResource& texture);
+    // То же для формата format (texelBytes байт на пиксель) с перестановкой каналов вида swizzle; pixels — строки
+    // изображения подряд.
+    bool createImage(int width, int height, VkFormat format, std::uint32_t texelBytes,
+                     const VkComponentMapping& swizzle, std::span<const std::uint8_t> pixels, TextureResource& texture);
+    // Текстура из готового изображения — в свободное место таблицы. Пустой результат — таблица полна.
+    Texture addTexture(TextureResource& texture, TextureFilter filter);
+    // Проверить область записи в текстуру: ресурс или nullptr (ошибка — в лог).
+    const TextureResource* writableTexture(const Texture& texture, const PixelRect& area,
+                                           std::span<const std::uint8_t> pixels, std::size_t rowPitch);
+    // Записать область сейчас, с ожиданием GPU.
+    bool writeTextureNow(const TextureResource& resource, const PixelRect& area, const std::uint8_t* pixels,
+                         std::size_t rowPitch);
+    // Место в промежуточном буфере кадра под bytes байт; nullopt — память не выделилась.
+    std::optional<std::pair<const Buffer*, VkDeviceSize>> frameStaging(FrameResources& frame, VkDeviceSize bytes);
+    // Записи текстур кадра — в буфер frame.uploads. false — записей нет.
+    bool recordUploads(FrameResources& frame);
+    // Записи в удаляемую или заменяемую текстуру больше не нужны.
+    void dropPendingUploads(std::uint32_t texture);
     // Свободное место в таблице текстур (с набором дескрипторов). Пусто — таблица полна.
     std::optional<std::size_t> textureSlot();
     void writeDescriptor(VkDescriptorSet descriptor, VkImageView view, TextureFilter filter);
@@ -914,10 +956,13 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
         alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         alloc.commandPool = frame.pool;
         alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        alloc.commandBufferCount = 1;
-        if (!check(vkAllocateCommandBuffers(m_device, &alloc, &frame.commands), "vkAllocateCommandBuffers")) {
+        alloc.commandBufferCount = 2;
+        std::array<VkCommandBuffer, 2> buffers{};
+        if (!check(vkAllocateCommandBuffers(m_device, &alloc, buffers.data()), "vkAllocateCommandBuffers")) {
             return false;
         }
+        frame.commands = buffers[0];
+        frame.uploads = buffers[1];
         VkSemaphoreCreateInfo semaphore{};
         semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         VkFenceCreateInfo fence{};
@@ -2120,17 +2165,26 @@ bool VulkanRenderer::immediateSubmit(const std::function<void(VkCommandBuffer)>&
 }
 
 bool VulkanRenderer::createImage(const Image& image, TextureResource& texture) {
-    const std::size_t bytes = static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 4u;
+    const std::size_t bytes =
+        static_cast<std::size_t>(std::max(image.width, 0)) * static_cast<std::size_t>(std::max(image.height, 0)) * 4u;
     if (image.width <= 0 || image.height <= 0 || image.pixels.size() != bytes) {
         RCCFRG_LOG_ERROR("render", "Некорректное изображение %dx%d", image.width, image.height);
         return false;
     }
+    return createImage(image.width, image.height, VK_FORMAT_R8G8B8A8_UNORM, 4, {}, image.pixels, texture);
+}
+
+bool VulkanRenderer::createImage(int width, int height, VkFormat format, std::uint32_t texelBytes,
+                                 const VkComponentMapping& swizzle, std::span<const std::uint8_t> pixels,
+                                 TextureResource& texture) {
+    const std::size_t bytes =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * static_cast<std::size_t>(texelBytes);
     // Больше предела GPU (на телефонах бывает 4096 или 8192) — недопустимый вызов Vulkan: драйвер мог бы
     // вернуть ошибку, мусор или упасть. Понятная ошибка — лучше.
     const std::uint32_t maxSide = m_properties.limits.maxImageDimension2D;
-    if (static_cast<std::uint32_t>(image.width) > maxSide || static_cast<std::uint32_t>(image.height) > maxSide) {
-        RCCFRG_LOG_ERROR("render", "Изображение %dx%d больше, чем позволяет GPU (%u по стороне)", image.width,
-                         image.height, maxSide);
+    if (static_cast<std::uint32_t>(width) > maxSide || static_cast<std::uint32_t>(height) > maxSide) {
+        RCCFRG_LOG_ERROR("render", "Изображение %dx%d больше, чем позволяет GPU (%u по стороне)", width, height,
+                         maxSide);
         return false;
     }
 
@@ -2139,16 +2193,17 @@ bool VulkanRenderer::createImage(const Image& image, TextureResource& texture) {
                       staging)) {
         return false;
     }
-    std::memcpy(staging.mapped, image.pixels.data(), bytes);
+    std::memcpy(staging.mapped, pixels.data(), bytes);
     vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
 
-    texture.width = image.width;
-    texture.height = image.height;
+    texture.width = width;
+    texture.height = height;
+    texture.texelBytes = texelBytes;
     VkImageCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_R8G8B8A8_UNORM;
-    info.extent = {static_cast<std::uint32_t>(image.width), static_cast<std::uint32_t>(image.height), 1};
+    info.format = format;
+    info.extent = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
     info.mipLevels = 1;
     info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -2198,7 +2253,8 @@ bool VulkanRenderer::createImage(const Image& image, TextureResource& texture) {
     view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     view.image = texture.image;
     view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = VK_FORMAT_R8G8B8A8_UNORM;
+    view.format = format;
+    view.components = swizzle;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
     if (!uploaded || !check(vkCreateImageView(m_device, &view, nullptr, &texture.view), "vkCreateImageView")) {
@@ -2255,6 +2311,10 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     if (!createImage(image, texture)) {
         return {};
     }
+    return addTexture(texture, filter);
+}
+
+Texture VulkanRenderer::addTexture(TextureResource& texture, TextureFilter filter) {
     const std::optional<std::size_t> slot = textureSlot();
     if (!slot) {
         vkDestroyImageView(m_device, texture.view, nullptr);
@@ -2265,7 +2325,157 @@ Texture VulkanRenderer::createTexture(const Image& image, TextureFilter filter) 
     writeDescriptor(texture.descriptor, texture.view, filter);
     m_textures[*slot] = texture;
     m_textureBytes += texture.bytes;
-    return {static_cast<std::uint32_t>(*slot + 1), image.width, image.height};
+    return {static_cast<std::uint32_t>(*slot + 1), texture.width, texture.height};
+}
+
+Texture VulkanRenderer::createAlphaTexture(int width, int height, TextureFilter filter) {
+    if (width <= 0 || height <= 0) {
+        RCCFRG_LOG_ERROR("render", "Некорректный размер текстуры покрытия %dx%d", width, height);
+        return {};
+    }
+    // R8 — обязательный формат выборки Vulkan. Вид отдаёт (1, 1, 1, R): белый цвет с прозрачностью из канала, и
+    // шейдер спрайтов тот же, что у RGBA-текстур.
+    const VkComponentMapping swizzle{VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_ONE,
+                                     VK_COMPONENT_SWIZZLE_R};
+    const std::vector<std::uint8_t> zeros(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0);
+    TextureResource texture;
+    if (!createImage(width, height, VK_FORMAT_R8_UNORM, 1, swizzle, zeros, texture)) {
+        return {};
+    }
+    return addTexture(texture, filter);
+}
+
+const TextureResource* VulkanRenderer::writableTexture(const Texture& texture, const PixelRect& area,
+                                                       std::span<const std::uint8_t> pixels, std::size_t rowPitch) {
+    if (!texture.valid() || texture.id > m_textures.size()) {
+        return nullptr;
+    }
+    const TextureResource& resource = m_textures[texture.id - 1];
+    const std::size_t rowBytes = static_cast<std::size_t>(std::max(area.width, 0)) * resource.texelBytes;
+    if (resource.image == VK_NULL_HANDLE || resource.target || area.width <= 0 || area.height <= 0 || area.x < 0 ||
+        area.y < 0 || area.x + area.width > resource.width || area.y + area.height > resource.height ||
+        rowPitch < rowBytes || pixels.size() < (static_cast<std::size_t>(area.height) - 1u) * rowPitch + rowBytes) {
+        RCCFRG_LOG_ERROR("render", "Некорректная область %dx%d в (%d, %d) для текстуры %dx%d", area.width, area.height,
+                         area.x, area.y, resource.width, resource.height);
+        return nullptr;
+    }
+    return &resource;
+}
+
+bool VulkanRenderer::writeTexture(const Texture& texture, const PixelRect& area, std::span<const std::uint8_t> pixels,
+                                  std::size_t rowPitch) {
+    const TextureResource* resource = writableTexture(texture, area, pixels, rowPitch);
+    if (resource == nullptr) {
+        return false;
+    }
+    if (!m_inFrame) {
+        return writeTextureNow(*resource, area, pixels.data(), rowPitch);
+    }
+    // В кадре — в промежуточный буфер кадра; копия в текстуру — командами перед проходами кадра (recordUploads).
+    const std::size_t rowBytes = static_cast<std::size_t>(area.width) * resource->texelBytes;
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(rowBytes) * static_cast<VkDeviceSize>(area.height);
+    FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    const auto staging = frameStaging(frame, bytes);
+    if (!staging) {
+        return false;
+    }
+    auto* target = static_cast<std::uint8_t*>(staging->first->mapped) + staging->second;
+    for (int row = 0; row < area.height; ++row) {
+        std::memcpy(target + static_cast<std::size_t>(row) * rowBytes,
+                    pixels.data() + static_cast<std::size_t>(row) * rowPitch, rowBytes);
+    }
+    PendingUpload upload;
+    upload.texture = texture.id;
+    upload.buffer = staging->first->buffer;
+    upload.copy.bufferOffset = staging->second;
+    upload.copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    upload.copy.imageOffset = {area.x, area.y, 0};
+    upload.copy.imageExtent = {static_cast<std::uint32_t>(area.width), static_cast<std::uint32_t>(area.height), 1};
+    frame.pendingUploads.push_back(upload);
+    return true;
+}
+
+std::optional<std::pair<const Buffer*, VkDeviceSize>> VulkanRenderer::frameStaging(FrameResources& frame,
+                                                                                   VkDeviceSize bytes) {
+    // Смещение копии буфер → изображение кратно размеру пикселя и 4; 16 — с запасом и под строку кэша.
+    constexpr VkDeviceSize kAlign = 16;
+    for (StagingChunk& chunk : frame.staging) {
+        const VkDeviceSize offset = (chunk.used + kAlign - 1) / kAlign * kAlign;
+        if (offset + bytes <= chunk.buffer.size) {
+            chunk.used = offset + bytes;
+            return std::pair{&chunk.buffer, offset};
+        }
+    }
+    StagingChunk chunk;
+    if (!createBuffer(std::max(kStagingChunkBytes, (bytes + kAlign - 1) / kAlign * kAlign),
+                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
+                      chunk.buffer)) {
+        destroyBuffer(chunk.buffer);
+        return std::nullopt;
+    }
+    chunk.used = bytes;
+    frame.staging.push_back(chunk);
+    return std::pair{&frame.staging.back().buffer, VkDeviceSize{0}};
+}
+
+bool VulkanRenderer::recordUploads(FrameResources& frame) {
+    if (frame.pendingUploads.empty()) {
+        return false;
+    }
+    for (const StagingChunk& chunk : frame.staging) {
+        if (chunk.used > 0) {
+            vmaFlushAllocation(m_allocator, chunk.buffer.allocation, 0, chunk.used);
+        }
+    }
+    // Изображения записей: из чтения шейдером — в приёмник копии. Первый барьер ждёт чтения кадров, отправленных
+    // раньше (кадры в полёте дочитывают прежнее содержимое), второй открывает новое проходам этого кадра.
+    std::vector<VkImageMemoryBarrier> barriers;
+    for (const PendingUpload& upload : frame.pendingUploads) {
+        const VkImage image = m_textures[upload.texture - 1].image;
+        if (std::any_of(barriers.begin(), barriers.end(),
+                        [image](const VkImageMemoryBarrier& barrier) { return barrier.image == image; })) {
+            continue;
+        }
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        barriers.push_back(barrier);
+    }
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(frame.uploads, &begin);
+    vkCmdPipelineBarrier(frame.uploads, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                         nullptr, 0, nullptr, static_cast<std::uint32_t>(barriers.size()), barriers.data());
+    for (const PendingUpload& upload : frame.pendingUploads) {
+        vkCmdCopyBufferToImage(frame.uploads, upload.buffer, m_textures[upload.texture - 1].image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &upload.copy);
+    }
+    for (VkImageMemoryBarrier& barrier : barriers) {
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    vkCmdPipelineBarrier(frame.uploads, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                         nullptr, 0, nullptr, static_cast<std::uint32_t>(barriers.size()), barriers.data());
+    vkEndCommandBuffer(frame.uploads);
+    frame.pendingUploads.clear();
+    return true;
+}
+
+void VulkanRenderer::dropPendingUploads(std::uint32_t texture) {
+    if (m_inFrame) {
+        std::erase_if(m_frames[static_cast<std::size_t>(m_frameIndex)].pendingUploads,
+                      [texture](const PendingUpload& upload) { return upload.texture == texture; });
+    }
 }
 
 bool VulkanRenderer::replaceTexture(Texture& texture, const Image& image, TextureFilter filter) {
@@ -2279,6 +2489,7 @@ bool VulkanRenderer::replaceTexture(Texture& texture, const Image& image, Textur
     }
     // Набор дескрипторов прежний (его держат меши): новое изображение — в него, когда кадры в полёте его не читают.
     vkDeviceWaitIdle(m_device);
+    dropPendingUploads(texture.id);
     TextureResource& resource = m_textures[texture.id - 1];
     fresh.descriptor = resource.descriptor;
     writeDescriptor(fresh.descriptor, fresh.view, filter);
@@ -2314,6 +2525,7 @@ void VulkanRenderer::destroyTexture(Texture& texture) {
             RCCFRG_LOG_ERROR("render", "destroyTexture для текстуры цели рендера: удаляется через destroyRenderTarget");
         } else if (resource.image != VK_NULL_HANDLE) {
             vkDeviceWaitIdle(m_device);
+            dropPendingUploads(texture.id);
             vkDestroyImageView(m_device, resource.view, nullptr);
             vmaDestroyImage(m_allocator, resource.image, resource.allocation);
             m_textureBytes -= std::min<std::uint64_t>(m_textureBytes, resource.bytes);
@@ -2329,25 +2541,37 @@ void VulkanRenderer::destroyTexture(Texture& texture) {
 }
 
 bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const Image& region) {
-    if (!texture.valid() || texture.id > m_textures.size()) {
+    const PixelRect area{x, y, region.width, region.height};
+    const std::size_t rowPitch = static_cast<std::size_t>(std::max(region.width, 0)) * 4u;
+    if (region.pixels.size() != rowPitch * static_cast<std::size_t>(std::max(region.height, 0))) {
+        RCCFRG_LOG_ERROR("render", "Некорректное изображение %dx%d", region.width, region.height);
         return false;
     }
-    const TextureResource& resource = m_textures[texture.id - 1];
-    const std::size_t bytes = static_cast<std::size_t>(region.width) * static_cast<std::size_t>(region.height) * 4u;
-    if (resource.image == VK_NULL_HANDLE || resource.target || region.width <= 0 || region.height <= 0 ||
-        region.pixels.size() != bytes || x < 0 || y < 0 || x + region.width > resource.width ||
-        y + region.height > resource.height) {
-        RCCFRG_LOG_ERROR("render", "Некорректная область %dx%d в (%d, %d) для текстуры %dx%d", region.width,
-                         region.height, x, y, resource.width, resource.height);
+    const TextureResource* resource = writableTexture(texture, area, region.pixels, rowPitch);
+    if (resource == nullptr) {
         return false;
     }
+    if (resource->texelBytes != 4) {
+        RCCFRG_LOG_ERROR("render", "updateTexture — только для текстур RGBA8");
+        return false;
+    }
+    return writeTextureNow(*resource, area, region.pixels.data(), rowPitch);
+}
 
+bool VulkanRenderer::writeTextureNow(const TextureResource& resource, const PixelRect& area, const std::uint8_t* pixels,
+                                     std::size_t rowPitch) {
+    const std::size_t rowBytes = static_cast<std::size_t>(area.width) * resource.texelBytes;
+    const std::size_t bytes = rowBytes * static_cast<std::size_t>(area.height);
     Buffer staging;
     if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
                       staging)) {
+        destroyBuffer(staging);
         return false;
     }
-    std::memcpy(staging.mapped, region.pixels.data(), bytes);
+    for (int row = 0; row < area.height; ++row) {
+        std::memcpy(static_cast<std::uint8_t*>(staging.mapped) + static_cast<std::size_t>(row) * rowBytes,
+                    pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes);
+    }
     vmaFlushAllocation(m_allocator, staging.allocation, 0, VK_WHOLE_SIZE);
 
     const bool ok = immediateSubmit([&](VkCommandBuffer commands) {
@@ -2366,8 +2590,8 @@ bool VulkanRenderer::updateTexture(const Texture& texture, int x, int y, const I
 
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageOffset = {x, y, 0};
-        copy.imageExtent = {static_cast<std::uint32_t>(region.width), static_cast<std::uint32_t>(region.height), 1};
+        copy.imageOffset = {area.x, area.y, 0};
+        copy.imageExtent = {static_cast<std::uint32_t>(area.width), static_cast<std::uint32_t>(area.height), 1};
         vkCmdCopyBufferToImage(commands, staging.buffer, resource.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                                &copy);
 
@@ -2471,6 +2695,17 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     vkWaitForFences(m_device, 1, &frame.inFlight, VK_TRUE, UINT64_MAX);
     destroyRetired(frame.retired);
     finishReadbacks(frame);
+    // Промежуточные буферы записей текстур: GPU их прочитал. Лишние куски (не понадобились этому месту кадра
+    // в прошлый раз) — удаляются, первый остаётся.
+    for (std::size_t i = frame.staging.size(); i > 1; --i) {
+        if (frame.staging[i - 1].used == 0) {
+            destroyBuffer(frame.staging[i - 1].buffer);
+            frame.staging.erase(frame.staging.begin() + static_cast<std::ptrdiff_t>(i - 1));
+        }
+    }
+    for (StagingChunk& chunk : frame.staging) {
+        chunk.used = 0;
+    }
     if (m_screenshot.pending && m_screenshot.pendingFrame == m_frameIndex) {
         finishScreenshot();
     }
@@ -3337,14 +3572,18 @@ void VulkanRenderer::endFrame() {
         }
     }
 
+    // Записи текстур кадра — первым буфером той же отправки: копии идут до проходов кадра (барьеры — в буфере).
+    // Ожидание образа swapchain касается только вывода цвета, копий оно не держит.
+    const std::array<VkCommandBuffer, 2> buffers{frame.uploads, frame.commands};
+    const bool uploads = recordUploads(frame);
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.waitSemaphoreCount = 1;
     submit.pWaitSemaphores = &frame.imageAvailable;
     submit.pWaitDstStageMask = &waitStage;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &frame.commands;
+    submit.commandBufferCount = uploads ? 2 : 1;
+    submit.pCommandBuffers = uploads ? buffers.data() : &frame.commands;
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &m_renderFinished[m_imageIndex];
     const bool submitted = check(vkQueueSubmit(m_queue, 1, &submit, frame.inFlight), "vkQueueSubmit");
@@ -3496,6 +3735,9 @@ VulkanRenderer::~VulkanRenderer() {
         for (FrameResources& frame : m_frames) {
             destroyBuffer(frame.vertices);
             destroyRetired(frame.retired);
+            for (StagingChunk& chunk : frame.staging) {
+                destroyBuffer(chunk.buffer);
+            }
             for (PendingReadback& readback : frame.readbacks) {
                 destroyBuffer(readback.buffer);
             }

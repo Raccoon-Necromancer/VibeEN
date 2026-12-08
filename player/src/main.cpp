@@ -40,6 +40,8 @@
 //                       из редактора — панель «Профайлер»; проверки CI)
 //   --stdin-commands    читать команды редактора из ввода процесса: "reload<TAB>файл…" — горячая
 //                       перезагрузка данных на карте вне события, боя и меню (плейтест, проверки CI)
+//   --glyph-stress FONT стресс атласа глифов (проверки CI, M13b): каждый кадр — 100 новых иероглифов шрифта FONT
+//                       (с U+4E00, размер 32 px), всего 5000; в конце — строка лога «Стресс атласа глифов: …»
 
 #include "command_input.hpp"
 #include "game_flow.hpp"
@@ -141,6 +143,7 @@ struct Options {
     bool audio = true;
     bool profile = false; // сводка профайлера в лог ("##profile")
     bool stdinCommands = false; // команды редактора через ввод процесса (горячая перезагрузка)
+    std::string glyphStress; // шрифт стресса атласа глифов
     std::optional<data::FilterMode> filter; // пусто — как в проекте
 };
 
@@ -239,6 +242,8 @@ Options parseOptions(int argc, char** argv) {
             options.vsync = false;
         } else if (arg == "--simulate-background") {
             options.simulateBackground = true;
+        } else if (arg == "--glyph-stress" && hasValue) {
+            options.glyphStress = argv[++i];
         } else if (arg == "--virtual-gamepad") {
             options.virtualGamepad = true;
         } else if (arg == "--show-debug") {
@@ -452,8 +457,17 @@ std::string resourceLine(const core::ResourceStats& stats) {
     return text;
 }
 
-// Строка «Рендер» панели отладки (F3, шаг M13a): цели рисования и их память, проходы фильтров, живые частицы.
-std::string renderLine(const render::FrameStats& stats, int particles) {
+// Строка атласа глифов (M13b): глифы в атласе, его страницы и вытесненные с запуска.
+std::string glyphLine(const render::GlyphAtlas::Stats& atlas) {
+    char line[128];
+    std::snprintf(line, sizeof(line), "Глифы: %zu на %d %s, вытеснено %llu", atlas.glyphs, atlas.pages,
+                  atlas.pages == 1 ? "странице" : "страницах", static_cast<unsigned long long>(atlas.evicted));
+    return line;
+}
+
+// Строка «Рендер» панели отладки (F3, шаг M13a): цели рисования и их память, проходы фильтров, живые частицы;
+// с M13b — пайплайны и атлас глифов интерфейса (text).
+std::string renderLine(const render::FrameStats& stats, int particles, const render::TextRenderer* text) {
     char line[256];
     std::snprintf(line, sizeof(line),
                   "Рендер: целей %u (%s) · проходов %u · фильтров %u · частиц %d\n"
@@ -462,8 +476,79 @@ std::string renderLine(const render::FrameStats& stats, int particles) {
                   static_cast<unsigned>(stats.renderPasses), static_cast<unsigned>(stats.filterPasses), particles,
                   static_cast<unsigned>(stats.pipelines), static_cast<unsigned>(stats.pipelinesCreatedInFrames),
                   stats.pipelineCacheLoaded > 0 ? megabytes(stats.pipelineCacheLoaded).c_str() : "нет");
-    return line;
+    std::string result = line;
+    if (text != nullptr) {
+        result += " · " + glyphLine(text->atlasStats());
+    }
+    return result;
 }
+
+// Символ Юникода в UTF-8.
+void appendUtf8(std::string& out, char32_t code) {
+    if (code < 0x80) {
+        out += static_cast<char>(code);
+    } else if (code < 0x800) {
+        out += static_cast<char>(0xc0 | (code >> 6));
+        out += static_cast<char>(0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+        out += static_cast<char>(0xe0 | (code >> 12));
+        out += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+        out += static_cast<char>(0x80 | (code & 0x3f));
+    } else {
+        out += static_cast<char>(0xf0 | (code >> 18));
+        out += static_cast<char>(0x80 | ((code >> 12) & 0x3f));
+        out += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+        out += static_cast<char>(0x80 | (code & 0x3f));
+    }
+}
+
+// Стресс атласа глифов (--glyph-stress, M13b): свой TextRenderer со шрифтом CJK, по 100 новых иероглифов за кадр.
+class GlyphStress {
+public:
+    static constexpr int kTotal = 5000;
+    static constexpr int kPerFrame = 100;
+
+    GlyphStress(render::Renderer& renderer, const std::string& fontPath) {
+        std::string error;
+        std::unique_ptr<render::Font> font;
+        if (auto bytes = core::readFile(fontPath)) {
+            font = render::Font::load(std::move(*bytes), error);
+        } else {
+            error = "не удалось прочитать файл";
+        }
+        if (!font) {
+            RCCFRG_LOG_ERROR("player", "Стресс атласа глифов: шрифт %s — %s", fontPath.c_str(), error.c_str());
+            return;
+        }
+        m_text = std::make_unique<render::TextRenderer>(renderer, std::move(font));
+    }
+
+    // Строка кадра: пять строк по 20 иероглифов в левом верхнем углу.
+    void draw() {
+        if (!m_text || m_drawn >= kTotal) {
+            return;
+        }
+        std::string text;
+        for (int i = 0; i < kPerFrame && m_drawn < kTotal; ++i, ++m_drawn) {
+            if (i > 0 && i % 20 == 0) {
+                text += '\n';
+            }
+            appendUtf8(text, static_cast<char32_t>(0x4e00 + m_drawn));
+        }
+        render::TextStyle style;
+        style.pixelSize = 32;
+        style.shadow = true;
+        m_text->draw(text, 16.0f, 16.0f, style);
+        if (m_drawn >= kTotal) {
+            RCCFRG_LOG_INFO("player", "Стресс атласа глифов: выведено %d глифов · %s", m_drawn,
+                            glyphLine(m_text->atlasStats()).c_str());
+        }
+    }
+
+private:
+    std::unique_ptr<render::TextRenderer> m_text;
+    int m_drawn = 0;
+};
 
 const char* deviceName(input::Device device) {
     switch (device) {
@@ -828,6 +913,11 @@ int main(int argc, char** argv) {
         } else {
             RCCFRG_LOG_WARN("player", "Шрифт %s: %s — надписи не рисуются", fontPath.c_str(), fontError.c_str());
         }
+    }
+
+    std::unique_ptr<GlyphStress> glyphStress;
+    if (!options.glyphStress.empty()) {
+        glyphStress = std::make_unique<GlyphStress>(*renderer, options.glyphStress);
     }
 
     // Звук. Без устройства вывода (или с --no-audio) игра идёт молча.
@@ -1352,6 +1442,9 @@ int main(int argc, char** argv) {
                 if (virtualGamepad) {
                     virtualGamepad->draw(*renderer, input, flow.settings().virtualGamepad.transparency);
                 }
+                if (glyphStress) {
+                    glyphStress->draw();
+                }
             }
             {
                 RCCFRG_PROFILE_ZONE(core::ProfilePhase::Submit, "Отправка");
@@ -1475,7 +1568,7 @@ int main(int argc, char** argv) {
                 profileText += (profileText.empty() ? "" : "\n") + memory;
             }
             profileText += (profileText.empty() ? "" : "\n") + resourceLine(resourceStats);
-            profileText += "\n" + renderLine(renderer->frameStats(), currentMap->particleCount());
+            profileText += "\n" + renderLine(renderer->frameStats(), currentMap->particleCount(), text.get());
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
             }

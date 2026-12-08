@@ -86,43 +86,14 @@ TEST_CASE("шрифт: растр глифа") {
     CHECK(space.width == 0);
 }
 
-TEST_CASE("упаковка полками") {
-    ShelfPacker packer(64, 32, 1);
-    const auto a = packer.insert(20, 10);
-    const auto b = packer.insert(20, 10);
-    REQUIRE(a);
-    REQUIRE(b);
-    CHECK(a->x == 1);
-    CHECK(a->y == 1);
-    CHECK(b->x == 22); // 1 + 20 + отступ
-    CHECK(b->y == 1);
-
-    // Не помещается в полку по ширине — новая полка ниже.
-    const auto c = packer.insert(30, 10);
-    REQUIRE(c);
-    CHECK(c->y == 12);
-    CHECK(c->x == 1);
-
-    // Места по высоте больше нет.
-    CHECK_FALSE(packer.insert(10, 20));
-    // Шире атласа.
-    CHECK_FALSE(packer.insert(100, 5));
-    // Пустой прямоугольник (пробел) помещается всегда.
-    CHECK(packer.insert(0, 0).has_value());
-
-    packer.reset();
-    const auto again = packer.insert(10, 20);
-    REQUIRE(again);
-    CHECK(again->y == 1);
-}
-
 TEST_CASE("текст: глифы растеризуются один раз, пробелы не рисуются") {
     FakeRenderer renderer(1920, 1080, true);
     TextRenderer text(renderer, loadTestFont());
 
     const TextSize size = text.draw("Луговая поляна", 10.0f, 20.0f, styleOf(24));
     CHECK(renderer.sprites.size() == 13);
-    CHECK(renderer.textureUpdates == 1); // все новые глифы — одной областью
+    CHECK(renderer.textureWrites == 1); // все новые глифы — одной областью, без ожидания GPU
+    CHECK(renderer.textureUpdates == 0);
     CHECK(size.width > 100.0f);
     CHECK(size.width == doctest::Approx(text.measure("Луговая поляна", 24).width));
     for (const auto& sprite : renderer.sprites) {
@@ -137,7 +108,7 @@ TEST_CASE("текст: глифы растеризуются один раз, п
     renderer.sprites.clear();
     text.draw("поляна", 0.0f, 0.0f, styleOf(24));
     CHECK(renderer.sprites.size() == 6);
-    CHECK(renderer.textureUpdates == 1);
+    CHECK(renderer.textureWrites == 1);
 
     // Тень — второй набор спрайтов.
     renderer.sprites.clear();
@@ -177,16 +148,35 @@ TEST_CASE("текст: выравнивание и несколько строк
     CHECK(TextRenderer::pixelSizeFor(16.0f, 0.01) == 1);
 }
 
-TEST_CASE("текст: переполненный атлас очищается, строка рисуется целиком") {
+TEST_CASE("текст: при нехватке места старые глифы вытесняются, строка рисуется целиком") {
     FakeRenderer renderer(1920, 1080, true);
     TextRenderer text(renderer, loadTestFont());
-    // Крупные глифы разных размеров быстро заполняют атлас 1024×1024.
+    // Крупные глифы десяти размеров не помещаются в 4 страницы 1024×1024 все сразу.
     const std::string alphabet = "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЭЮЯ";
     for (int size = 100; size < 200; size += 10) {
+        REQUIRE(renderer.beginFrame({}));
         renderer.sprites.clear();
         text.draw(alphabet, 0.0f, 0.0f, styleOf(size));
         CHECK(renderer.sprites.size() == 29);
+        renderer.endFrame();
+        // Кадр без текста: глифы прошлого кадра выходят из полёта.
+        REQUIRE(renderer.beginFrame({}));
+        renderer.endFrame();
     }
+    const GlyphAtlas::Stats stats = text.atlasStats();
+    CHECK(stats.pages == 4);
+    CHECK(stats.evicted > 0);
+    // Записи — областями новых глифов и освобождённых полок, внутри страниц.
+    for (const PixelRect& area : renderer.writtenAreas) {
+        CHECK(area.x + area.width <= TextRenderer::kAtlasPageSize);
+        CHECK(area.y + area.height <= TextRenderer::kAtlasPageSize);
+    }
+
+    // Глифы, вытесненные раньше, растеризуются заново.
+    REQUIRE(renderer.beginFrame({}));
+    renderer.sprites.clear();
+    text.draw(alphabet, 0.0f, 0.0f, styleOf(100));
+    CHECK(renderer.sprites.size() == 29);
 }
 
 namespace {
