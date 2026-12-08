@@ -1038,6 +1038,66 @@ TEST_CASE("Погода: погода карты по умолчанию (вер
     CHECK(contains(parseMap(bytes(badMap), "m.json").error, "«weather.kind»"));
 }
 
+TEST_CASE("Команды камеры: прокрутка карты, камера, масштаб, тряска, параллакс (M13c)") {
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "scroll-map", "direction": "left", "distance": 3, "speed": 5 },
+        { "cmd": "scroll-map", "mode": "to", "x": 12, "y": 7, "wait": false },
+        { "cmd": "scroll-map", "mode": "back" },
+        { "cmd": "camera", "target": "stay" },
+        { "cmd": "camera", "target": 4 },
+        { "cmd": "camera-zoom", "zoom": 2.5, "frames": 30, "wait": true },
+        { "cmd": "screen-shake", "power": 7, "speed": 3, "frames": 0 },
+        { "cmd": "parallax", "layer": 2, "image": "assets/parallax/sky.png", "scrollX": 0.25, "autoY": -10 },
+        { "cmd": "parallax", "layer": 4 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    REQUIRE(c.size() == 9);
+    const auto& by = std::get<ScrollMapCommand>(c[0].body);
+    CHECK(by.mode == ScrollMode::By);
+    CHECK(by.direction == Direction::Left);
+    CHECK(by.distance == 3);
+    CHECK(by.speed == 5);
+    CHECK(by.wait); // по умолчанию ждёт
+    const auto& to = std::get<ScrollMapCommand>(c[1].body);
+    CHECK(to.mode == ScrollMode::To);
+    CHECK(to.x == 12);
+    CHECK(to.y == 7);
+    CHECK_FALSE(to.wait);
+    CHECK(std::get<ScrollMapCommand>(c[2].body).mode == ScrollMode::Back);
+    CHECK(std::get<CameraCommand>(c[3].body).target == kCameraStay);
+    CHECK(std::get<CameraCommand>(c[4].body).target == 4);
+    const auto& zoom = std::get<CameraZoomCommand>(c[5].body);
+    CHECK(zoom.zoom == doctest::Approx(2.5));
+    CHECK(zoom.frames == 30);
+    CHECK(zoom.wait);
+    const auto& shake = std::get<ScreenShakeCommand>(c[6].body);
+    CHECK(shake.power == 7);
+    CHECK(shake.speed == 3);
+    CHECK(shake.frames == 0);
+    const auto& layer = std::get<ParallaxCommand>(c[7].body);
+    CHECK(layer.layer == 2);
+    CHECK(layer.image == "assets/parallax/sky.png");
+    CHECK(layer.scrollX == doctest::Approx(0.25));
+    CHECK(layer.scrollY == doctest::Approx(0.5));
+    CHECK(layer.autoY == doctest::Approx(-10.0));
+    CHECK(std::get<ParallaxCommand>(c[8].body).image.empty()); // слой скрыт
+
+    const auto errorOf = [](std::string_view page) { return parseMap(bytes(mapWithPage(page)), "m.json").error; };
+    const std::string at = "«events[0].pages[0].commands[0].";
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "scroll-map", "distance": 3 } ] })"), at + "direction»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "scroll-map", "mode": "far" } ] })"), at + "mode»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "scroll-map", "mode": "to", "x": 1 } ] })"), at + "y»"));
+    CHECK(
+        contains(errorOf(R"({ "commands": [ { "cmd": "scroll-map", "mode": "back", "speed": 7 } ] })"), at + "speed»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "camera", "target": "hero" } ] })"), at + "target»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "camera" } ] })"), at + "target»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "camera-zoom", "zoom": 5 } ] })"), at + "zoom»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-shake", "power": 0 } ] })"), at + "power»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "parallax", "layer": 5 } ] })"), at + "layer»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "parallax", "scrollY": -4.5 } ] })"), at + "scrollY»"));
+}
+
 TEST_CASE("Плагины: поле проекта и plugin.json") {
     std::string text(kProject);
     const std::string_view font = R"("font": "assets/fonts/main.ttf")";

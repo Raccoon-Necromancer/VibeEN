@@ -58,6 +58,10 @@ constexpr PluginApiEntry kLevel4[] = {
     {"particles.stop", K::Function, "screen", 4, 0, 2, "снять эффект частиц цели"},
     {"weather.set", K::Function, "screen", 4, 0, 4, "погода: вид, сила 1–9, плавно за шаги, эффект частиц"},
     {"weather.current", K::Function, "", 4, 0, 0, "погода сейчас: вид и сила"},
+    {"screen.scroll", K::Function, "screen", 4, 0, 3, "прокрутка карты: на клетки, к клетке или обратно"},
+    {"screen.follow", K::Function, "screen", 4, 0, 1, "за кем следует камера: герой, событие или стоит"},
+    {"screen.zoom", K::Function, "screen", 4, 0, 2, "масштаб камеры 0,5–4 плавно за шаги"},
+    {"screen.shake", K::Function, "screen", 4, 0, 3, "тряска экрана: сила и скорость 1–9, длительность"},
 };
 
 struct Table {

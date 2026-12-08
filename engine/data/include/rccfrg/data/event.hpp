@@ -478,6 +478,66 @@ struct WeatherCommand {
     bool wait = false;
 };
 
+// Команды камеры (M13c, render/camera.hpp). Длительность — шаги логики (60 = 1 с); "wait": true — событие ждёт конца.
+// После перехода на другую карту камера снова следует за героем без сдвига и масштаба; состояние — в снимке.
+//
+// { "cmd": "scroll-map", "mode": "by", "direction": "left", "distance": 5, "speed": 4, "wait": true }
+// { "cmd": "scroll-map", "mode": "to", "x": 12, "y": 7, "speed": 4, "wait": true }
+// { "cmd": "scroll-map", "mode": "back", "speed": 4, "wait": true }
+// Прокрутка карты — сдвиг камеры от цели: "by" — ещё на "distance" клеток в сторону "direction", "to" — так, чтобы
+// клетка ("x", "y") была в середине экрана (пока цель стоит), "back" — обратно к цели. "speed" 1–6 — как скорость
+// движения персонажей (4 — шаг героя).
+enum class ScrollMode : std::uint8_t { By, To, Back };
+inline constexpr int kMaxScrollDistance = 100;
+struct ScrollMapCommand {
+    ScrollMode mode = ScrollMode::By;
+    Direction direction = Direction::Right;
+    int distance = 5;
+    int x = 0;
+    int y = 0;
+    int speed = 4;
+    bool wait = true;
+};
+
+// { "cmd": "camera", "target": "player" | "this" | 3 | "stay" }
+// За кем следует камера: герой, это событие, событие по ID; "stay" — стоит, где сейчас.
+inline constexpr int kCameraStay = -2;
+struct CameraCommand {
+    int target = kRoutePlayer; // kRoutePlayer, kRouteThisEvent, ID события или kCameraStay
+};
+
+// { "cmd": "camera-zoom", "zoom": 2, "frames": 60, "wait": false }
+// Масштаб камеры 0,5–4 (1 — обычный), плавно за "frames" шагов (0 — сразу). Окна и текст не масштабируются.
+inline constexpr double kMinCameraZoom = 0.5;
+inline constexpr double kMaxCameraZoom = 4.0;
+struct CameraZoomCommand {
+    double zoom = 1.0;
+    int frames = 60;
+    bool wait = false;
+};
+
+// { "cmd": "screen-shake", "power": 5, "speed": 5, "frames": 60, "wait": false }
+// Тряска экрана по горизонтали: сила и скорость 1–9, "frames" шагов (0 — снять). На клетки героя и событий не влияет.
+struct ScreenShakeCommand {
+    int power = 5;
+    int speed = 5;
+    int frames = 60;
+    bool wait = false;
+};
+
+// { "cmd": "parallax", "layer": 1, "image": "assets/parallax/sky.png", "scrollX": 0.2, "scrollY": 0.1, "autoX": 0,
+//   "autoY": 0 }
+// Слой параллакса 1–4 (data/parallax.hpp): новая картинка и скорости; пустая картинка — слой скрыт. Место, повтор,
+// прозрачность и смешивание — как у этого слоя карты (у нового — по умолчанию). До перехода на другую карту.
+struct ParallaxCommand {
+    int layer = 1;
+    std::string image;
+    double scrollX = 0.5;
+    double scrollY = 0.5;
+    double autoX = 0.0;
+    double autoY = 0.0;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
@@ -485,7 +545,8 @@ struct EventCommand {
                  ChangeItemsCommand, ChangePartyCommand, ChangeExpCommand, ChangeLevelCommand, RecoverAllCommand,
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
                  ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand, ScreenToneCommand, ScreenFlashCommand,
-                 ScreenEffectCommand, ParticlesCommand, WeatherCommand>
+                 ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
+                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand>
         body;
 };
 

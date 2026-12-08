@@ -2,12 +2,14 @@
 
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/parallax.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 
 namespace rccfrg::editor {
 
@@ -16,17 +18,26 @@ namespace {
 using K = FieldKind;
 
 constexpr FieldDesc field(std::string_view key, FieldKind kind, std::string_view label) {
-    return {key, kind, label, 0, 0, {}, false};
+    return {key, kind, label, 0, 0, {}, false, {}};
 }
 // Необязательное поле: пустое значение убирается из данных.
 constexpr FieldDesc optional(std::string_view key, FieldKind kind, std::string_view label) {
-    return {key, kind, label, 0, 0, {}, true};
+    return {key, kind, label, 0, 0, {}, true, {}};
 }
 constexpr FieldDesc number(std::string_view key, std::string_view label, int min, int max) {
-    return {key, K::Int, label, min, max, {}, false};
+    return {key, K::Int, label, min, max, {}, false, {}};
+}
+// Дробное число: пределы — в сотых.
+constexpr FieldDesc decimal(std::string_view key, std::string_view label, int min, int max) {
+    return {key, K::Number, label, min, max, {}, false, {}};
 }
 constexpr FieldDesc choice(std::string_view key, std::string_view label, std::string_view values) {
-    return {key, K::Choice, label, 0, 0, values, false};
+    return {key, K::Choice, label, 0, 0, values, false, {}};
+}
+// Поле, которое видно только при значениях поля-выбора (FieldDesc::visibleWhen).
+constexpr FieldDesc when(FieldDesc desc, std::string_view condition) {
+    desc.visibleWhen = condition;
+    return desc;
 }
 
 constexpr std::string_view kTextKeys[] = {"cmd", "speaker", "text"};
@@ -149,6 +160,36 @@ constexpr FieldDesc kWeatherFields[] = {choice("kind", "weatherKind", "none|rain
                                         field("effect", K::WeatherEffect, "weatherEffect"),
                                         number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
 
+// Камера (M13c).
+constexpr std::string_view kScrollMapKeys[] = {"cmd", "mode", "direction", "distance", "x", "y", "speed", "wait"};
+constexpr FieldDesc kScrollMapFields[] = {choice("mode", "scrollMode", "by|to|back"),
+                                          when(choice("direction", "direction", "right|left|up|down"), "mode=by"),
+                                          when(number("distance", "distance", 1, data::kMaxScrollDistance), "mode=by"),
+                                          when(number("x", "x", 0, 1023), "mode=to"),
+                                          when(number("y", "y", 0, 1023), "mode=to"),
+                                          number("speed", "moveSpeed", 1, 6),
+                                          field("wait", K::Bool, "waitEnd")};
+
+constexpr std::string_view kCameraKeys[] = {"cmd", "target"};
+constexpr FieldDesc kCameraFields[] = {field("target", K::CameraTarget, "cameraTarget")};
+
+constexpr std::string_view kCameraZoomKeys[] = {"cmd", "zoom", "frames", "wait"};
+constexpr FieldDesc kCameraZoomFields[] = {decimal("zoom", "zoom", 50, 400), number("frames", "frames", 0, 3600),
+                                           field("wait", K::Bool, "waitEnd")};
+
+constexpr std::string_view kScreenShakeKeys[] = {"cmd", "power", "speed", "frames", "wait"};
+constexpr FieldDesc kScreenShakeFields[] = {number("power", "shakePower", 1, 9), number("speed", "shakeSpeed", 1, 9),
+                                            number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
+
+constexpr std::string_view kParallaxKeys[] = {"cmd", "layer", "image", "scrollX", "scrollY", "autoX", "autoY"};
+constexpr FieldDesc kParallaxFields[] = {
+    number("layer", "parallaxLayer", 1, static_cast<int>(data::kMaxParallaxLayers)),
+    field("image", K::ParallaxImage, "parallaxImage"),
+    decimal("scrollX", "parallaxScrollX", -400, 400),
+    decimal("scrollY", "parallaxScrollY", -400, 400),
+    decimal("autoX", "parallaxAutoX", -200000, 200000),
+    decimal("autoY", "parallaxAutoY", -200000, 200000)};
+
 using G = CommandGroup;
 using F = CustomForm;
 
@@ -180,6 +221,11 @@ const CommandDesc kTable[] = {
     {"screen-effect", G::Map, kScreenEffectFields, F::None, false, kScreenEffectKeys},
     {"particles", G::Map, kParticlesFields, F::None, false, kParticlesKeys},
     {"weather", G::Map, kWeatherFields, F::None, false, kWeatherKeys},
+    {"scroll-map", G::Map, kScrollMapFields, F::None, false, kScrollMapKeys},
+    {"camera", G::Map, kCameraFields, F::None, false, kCameraKeys},
+    {"camera-zoom", G::Map, kCameraZoomFields, F::None, false, kCameraZoomKeys},
+    {"screen-shake", G::Map, kScreenShakeFields, F::None, false, kScreenShakeKeys},
+    {"parallax", G::Map, kParallaxFields, F::None, false, kParallaxKeys},
     {"shop", G::Screens, kShopFields, F::Shop, false, kShopKeys},
     {"open-menu", G::Screens, {}, F::None, false, kCmdOnly},
     {"menu-access", G::Screens, kAccessFields, F::None, false, kAccessKeys},
@@ -286,7 +332,68 @@ std::string particleTargetLabel(const JsonDocument& command, const SummaryContex
     return term(context, name == "player" ? "value.target.player" : "value.target.this");
 }
 
+std::string cameraTargetLabel(const JsonDocument& command, const SummaryContext& context) {
+    const JsonDocument* target = fieldOf(command, "target");
+    if (target != nullptr && target->is_number_integer()) {
+        return format(context, "value.target.event", {std::to_string(target->get<int>())});
+    }
+    const std::string name = target != nullptr && target->is_string() ? target->get<std::string>() : "player";
+    return term(context, name == "this"   ? "value.target.this"
+                         : name == "stay" ? "value.target.stay"
+                                          : "value.target.player");
+}
+
+double numberOr(const JsonDocument& object, std::string_view key, double fallback) {
+    const JsonDocument* value = fieldOf(object, key);
+    return value != nullptr && value->is_number() ? value->get<double>() : fallback;
+}
+
+// Дробное число без лишних нулей: 2, 0.5, 1.25.
+std::string decimalText(double value) {
+    std::array<char, 32> buffer{};
+    (void)std::snprintf(buffer.data(), buffer.size(), "%.2f", value);
+    std::string result = buffer.data();
+    while (result.ends_with('0')) {
+        result.pop_back();
+    }
+    if (result.ends_with('.')) {
+        result.pop_back();
+    }
+    return result == "-0" ? "0" : result;
+}
+
 } // namespace
+
+bool fieldVisible(const FieldDesc& field, const JsonDocument& command) {
+    if (field.visibleWhen.empty()) {
+        return true;
+    }
+    const std::size_t equals = field.visibleWhen.find('=');
+    const std::string_view key = field.visibleWhen.substr(0, equals);
+    const std::string_view values =
+        equals == std::string_view::npos ? std::string_view() : field.visibleWhen.substr(equals + 1);
+    // Значение поля-выбора — как его показывает форма: нет поля — первое значение выбора.
+    std::string value = stringOr(command, key);
+    if (value.empty()) {
+        if (const CommandDesc* desc = findCommand(stringOr(command, "cmd"))) {
+            for (const FieldDesc& other : desc->fields) {
+                if (other.key == key && other.kind == FieldKind::Choice) {
+                    const std::vector<std::string_view> choices = choiceValues(other);
+                    value = choices.empty() ? std::string() : std::string(choices.front());
+                }
+            }
+        }
+    }
+    std::size_t start = 0;
+    while (start <= values.size()) {
+        const std::size_t end = std::min(values.find('|', start), values.size());
+        if (values.substr(start, end - start) == value) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
 
 std::span<const CommandDesc> commandTable() {
     return kTable;
@@ -511,6 +618,28 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
         c["power"] = data::kDefaultWeatherPower;
         c["frames"] = 120;
         c["wait"] = false;
+    } else if (id == "scroll-map") {
+        c["mode"] = "by";
+        c["direction"] = "right";
+        c["distance"] = 5;
+        c["speed"] = 4;
+        c["wait"] = true;
+    } else if (id == "camera") {
+        c["target"] = "this";
+    } else if (id == "camera-zoom") {
+        c["zoom"] = 2.0;
+        c["frames"] = 60;
+        c["wait"] = false;
+    } else if (id == "screen-shake") {
+        c["power"] = 5;
+        c["speed"] = 5;
+        c["frames"] = 60;
+        c["wait"] = false;
+    } else if (id == "parallax") {
+        c["layer"] = 1;
+        c["image"] = "";
+        c["scrollX"] = 0.5;
+        c["scrollY"] = 0.5;
     }
     return c;
 }
@@ -636,9 +765,10 @@ std::string transitionOf(const JsonDocument& command) {
 
 bool skippedInBattle(std::string_view id) noexcept {
     // BattleManager::EventHostImpl: переноса, маршрутов, экранов, эффектов карты и плагинов в бою нет.
-    constexpr std::string_view kSkipped[] = {"transfer",      "move-route", "shop",   "open-menu",   "save-menu",
-                                             "battle",        "plugin",     "script", "screen-tone", "screen-flash",
-                                             "screen-effect", "particles",  "weather"};
+    constexpr std::string_view kSkipped[] = {"transfer",      "move-route",   "shop",    "open-menu",   "save-menu",
+                                             "battle",        "plugin",       "script",  "screen-tone", "screen-flash",
+                                             "screen-effect", "particles",    "weather", "scroll-map",  "camera",
+                                             "camera-zoom",   "screen-shake", "parallax"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
 
@@ -937,6 +1067,40 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
             details += " · " + std::to_string(intOr(command, "power", data::kDefaultWeatherPower));
         }
         details += ", " + framesWait(command, 60, context);
+    } else if (id == "scroll-map") {
+        const std::string mode = stringOr(command, "mode", "by");
+        if (mode == "by") {
+            details = format(context, "summary.scrollBy",
+                             {term(context, "value.direction." + stringOr(command, "direction", "right")),
+                              std::to_string(intOr(command, "distance", 5))});
+        } else if (mode == "to") {
+            details = format(context, "value.target.cell",
+                             {std::to_string(intOr(command, "x", 0)), std::to_string(intOr(command, "y", 0))});
+        } else {
+            details = term(context, "summary.scrollBack");
+        }
+        details += " · " + format(context, "summary.speed", {std::to_string(intOr(command, "speed", 4))});
+        if (boolOr(command, "wait", true)) {
+            details += ", " + term(context, "summary.wait");
+        }
+    } else if (id == "camera") {
+        details = cameraTargetLabel(command, context);
+    } else if (id == "camera-zoom") {
+        details = "×" + decimalText(numberOr(command, "zoom", 1.0)) + ", " + framesWait(command, 60, context);
+    } else if (id == "screen-shake") {
+        details = format(context, "summary.shake",
+                         {std::to_string(intOr(command, "power", 5)), std::to_string(intOr(command, "speed", 5))}) +
+                  ", " + framesWait(command, 60, context);
+    } else if (id == "parallax") {
+        const std::string image = stringOr(command, "image");
+        details = format(context, "summary.parallaxLayer", {std::to_string(intOr(command, "layer", 1))}) + " ";
+        if (image.empty()) {
+            details += term(context, "summary.parallaxHidden");
+        } else {
+            details += image.substr(image.find_last_of('/') + 1) + " · " +
+                       decimalText(numberOr(command, "scrollX", 0.5)) + " × " +
+                       decimalText(numberOr(command, "scrollY", 0.5));
+        }
     } else if (desc == nullptr) {
         return data::writeJsonLine(command);
     }

@@ -161,6 +161,9 @@ public:
     [[nodiscard]] bool acceptsMenu() const override;
 
     [[nodiscard]] const MapWorld& world() const noexcept { return *m_world; }
+    // Камера и слои параллакса (M13c; тесты, отладка).
+    [[nodiscard]] const render::Camera& camera() const noexcept { return m_camera; }
+    [[nodiscard]] const Parallax& parallax() const noexcept { return m_parallax; }
     [[nodiscard]] scene::Entity player() const noexcept { return m_player; }
     // Для заголовка окна: название карты и клетка героя.
     [[nodiscard]] std::string statusText() const;
@@ -279,6 +282,9 @@ private:
     // Погода к setting за frames шагов (команда, плагин): гроза — с новым зерном молний; изменилась — событие шины.
     void changeWeather(const data::WeatherSetting& setting, int frames);
     void particles(const data::ParticlesCommand& command, int eventId) override;
+    // Камера и параллакс (M13c, map_events.cpp): команды событий и плагинов.
+    bool cameraCommand(const data::EventCommand& command, int eventId) override;
+    [[nodiscard]] bool mapScrolling() const override { return m_camera.scrolling(); }
     // Частицы (map_events.cpp): точка цели в пикселях мира (середина клетки); nullopt — цели нет.
     [[nodiscard]] std::optional<std::pair<float, float>> particleAnchor(int target, int x, int y) const;
     // Запустить эффект effect в точке; пустой хэндл — эффекта нет.
@@ -400,7 +406,7 @@ private:
     // Слои параллакса (M13c): из карты, команда «Параллакс» их меняет.
     Parallax m_parallax;
     // Камера (M13c): следует за героем (kRoutePlayer), событием по ID или стоит в точке (kCameraPoint).
-    static constexpr int kCameraPoint = -2;
+    static constexpr int kCameraPoint = data::kCameraStay;
     render::Camera m_camera;
     int m_cameraTarget = data::kRoutePlayer;
     float m_cameraPointX = 0.0f; // точка kCameraPoint, лп

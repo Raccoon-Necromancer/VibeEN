@@ -350,6 +350,66 @@ TEST_CASE("Плагин уровня 4: weather — команда «Погод�
     f.engine.setScreen(nullptr);
 }
 
+TEST_CASE("Плагин уровня 4: камера — screen.scroll, follow, zoom, shake (M13c)") {
+    Fixture f;
+    RecordingScreen screen;
+    const data::PluginDef cam = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "cam", "api": 4,
+        "permissions": ["screen"] })");
+    REQUIRE(f.loadPlugin(cam, R"js(
+        import { commands, screen } from "rccfrg";
+        commands.register("cam.all", () => {
+            screen.scroll("left", 3, 9);
+            screen.scroll({ x: 12, y: 7 });
+            screen.scroll("back", 2);
+            screen.follow(4);
+            screen.follow("stay");
+            screen.follow();
+            screen.zoom(7, 30);
+            screen.shake();
+            screen.shake(9, 1, 0);
+            return "ok";
+        });
+        commands.register("cam.bad", () => {
+            const errors = [];
+            try { screen.scroll("north"); } catch (e) { errors.push(e instanceof TypeError); }
+            try { screen.scroll(); } catch (e) { errors.push(e instanceof TypeError); }
+            try { screen.follow("hero"); } catch (e) { errors.push(e instanceof RangeError); }
+            try { screen.zoom(NaN); } catch (e) { errors.push(e instanceof RangeError); }
+            return errors.join(",");
+        });
+    )js"));
+    f.engine.setScreen(&screen);
+    CHECK(f.run("cam.all") == "ok");
+    REQUIRE(screen.commands.size() == 9);
+    const auto& left = std::get<data::ScrollMapCommand>(screen.commands[0].body);
+    CHECK(left.mode == data::ScrollMode::By);
+    CHECK(left.direction == data::Direction::Left);
+    CHECK(left.distance == 3);
+    CHECK(left.speed == 6); // к пределу
+    CHECK_FALSE(left.wait);
+    const auto& cell = std::get<data::ScrollMapCommand>(screen.commands[1].body);
+    CHECK(cell.mode == data::ScrollMode::To);
+    CHECK(cell.x == 12);
+    CHECK(cell.y == 7);
+    CHECK(cell.speed == 4);
+    const auto& back = std::get<data::ScrollMapCommand>(screen.commands[2].body);
+    CHECK(back.mode == data::ScrollMode::Back);
+    CHECK(back.speed == 2);
+    CHECK(std::get<data::CameraCommand>(screen.commands[3].body).target == 4);
+    CHECK(std::get<data::CameraCommand>(screen.commands[4].body).target == data::kCameraStay);
+    CHECK(std::get<data::CameraCommand>(screen.commands[5].body).target == data::kRoutePlayer);
+    const auto& zoom = std::get<data::CameraZoomCommand>(screen.commands[6].body);
+    CHECK(zoom.zoom == doctest::Approx(data::kMaxCameraZoom));
+    CHECK(zoom.frames == 30);
+    const auto& shake = std::get<data::ScreenShakeCommand>(screen.commands[7].body);
+    CHECK(shake.power == 5);
+    CHECK(shake.speed == 5);
+    CHECK(shake.frames == 60);
+    CHECK(std::get<data::ScreenShakeCommand>(screen.commands[8].body).frames == 0);
+    CHECK(f.run("cam.bad") == "true,true,true,true");
+    f.engine.setScreen(nullptr);
+}
+
 TEST_CASE("Плагин уровня 4: screen и particles — команды экрану карты, разрешение screen") {
     Fixture f;
     RecordingScreen screen;

@@ -1549,6 +1549,116 @@ struct ScriptEngine::Impl {
         return JS_NewBool(ctx, self.toScreen({command}));
     }
 
+    // --- screen: камера (уровень 4, M13c) ---
+
+    // screen.scroll(direction, distance?, speed?), screen.scroll({ x, y }, speed?), screen.scroll("back", speed?) —
+    // прокрутка карты (команда «Прокрутка карты», не ждёт).
+    static JSValue screenScroll(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "screen.scroll(direction: \"left\" | \"right\" | \"up\" | \"down\", "
+                                       "distance?, speed?), screen.scroll({ x, y }, speed?) или "
+                                       "screen.scroll(\"back\", speed?)";
+        if (argc < 1) {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        data::ScrollMapCommand scroll;
+        scroll.wait = false;
+        int speedIndex = 1;
+        if (JS_IsString(argv[0])) {
+            std::string name;
+            if (!self.argString(argv[0], name)) {
+                return JS_EXCEPTION;
+            }
+            if (name == "back") {
+                scroll.mode = data::ScrollMode::Back;
+            } else {
+                const std::optional<data::Direction> direction = core::enumFromName<data::Direction>(name);
+                if (!direction) {
+                    return JS_ThrowTypeError(ctx,
+                                             "screen.scroll: направление — \"left\", \"right\", \"up\", \"down\" "
+                                             "или \"back\", а не \"%s\"",
+                                             name.c_str());
+                }
+                scroll.mode = data::ScrollMode::By;
+                scroll.direction = *direction;
+                if (!optionalInt(ctx, argc, argv, 1, 0, data::kMaxScrollDistance, 5, scroll.distance)) {
+                    return JS_EXCEPTION;
+                }
+                speedIndex = 2;
+            }
+        } else if (JS_IsObject(argv[0])) {
+            int cell[2] = {0, 0};
+            const char* const keys[2] = {"x", "y"};
+            for (int i = 0; i < 2; ++i) {
+                const JSValue value = JS_GetPropertyStr(ctx, argv[0], keys[i]);
+                const bool ok = !JS_IsException(value) && readInt(ctx, value, cell[i]);
+                JS_FreeValue(ctx, value);
+                if (!ok) {
+                    return JS_EXCEPTION;
+                }
+            }
+            scroll.mode = data::ScrollMode::To;
+            scroll.x = std::clamp(cell[0], 0, 1023);
+            scroll.y = std::clamp(cell[1], 0, 1023);
+        } else {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        if (!optionalInt(ctx, argc, argv, speedIndex, 1, 6, 4, scroll.speed)) {
+            return JS_EXCEPTION;
+        }
+        (void)self.toScreen({scroll});
+        return JS_UNDEFINED;
+    }
+
+    // screen.follow(target?) — за кем следует камера: "player" (по умолчанию), ID события или "stay" — стоит.
+    static JSValue screenFollow(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::CameraCommand camera;
+        if (argc > 0 && !JS_IsUndefined(argv[0])) {
+            std::string name;
+            if (JS_IsString(argv[0]) && !self.argString(argv[0], name)) {
+                return JS_EXCEPTION;
+            }
+            if (name == "stay") {
+                camera.target = data::kCameraStay;
+            } else if (name != "player" && !readId(ctx, argv[0], camera.target)) {
+                return JS_EXCEPTION;
+            }
+        }
+        (void)self.toScreen({camera});
+        return JS_UNDEFINED;
+    }
+
+    // screen.zoom(zoom, frames?) — масштаб камеры 0,5–4 плавно за шаги (команда «Масштаб камеры», не ждёт).
+    static JSValue screenZoom(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::CameraZoomCommand zoom;
+        double value = 1.0;
+        if (argc < 1 || JS_ToFloat64(ctx, &value, argv[0]) < 0) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "screen.zoom(zoom: 0.5…4, frames?)") : JS_EXCEPTION;
+        }
+        if (!std::isfinite(value)) {
+            return JS_ThrowRangeError(ctx, "screen.zoom: масштаб — число от 0.5 до 4");
+        }
+        zoom.zoom = std::clamp(value, data::kMinCameraZoom, data::kMaxCameraZoom);
+        zoom.wait = false;
+        if (!optionalInt(ctx, argc, argv, 1, 0, 60 * 60, 60, zoom.frames)) {
+            return JS_EXCEPTION;
+        }
+        (void)self.toScreen({zoom});
+        return JS_UNDEFINED;
+    }
+
+    // screen.shake(power?, speed?, frames?) — тряска экрана: сила и скорость 1–9 (команда «Тряска экрана», не ждёт).
+    static JSValue screenShake(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::ScreenShakeCommand shake;
+        shake.wait = false;
+        if (!optionalInt(ctx, argc, argv, 0, 1, 9, 5, shake.power) ||
+            !optionalInt(ctx, argc, argv, 1, 1, 9, 5, shake.speed) ||
+            !optionalInt(ctx, argc, argv, 2, 0, 60 * 60, 60, shake.frames)) {
+            return JS_EXCEPTION;
+        }
+        (void)self.toScreen({shake});
+        return JS_UNDEFINED;
+    }
+
     // weather.set(kind, power?, frames?, effect?) — погода текущей карты (команда «Погода», не ждёт).
     static JSValue weatherSet(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
         if (argc < 1 || !JS_IsString(argv[0])) {
@@ -1627,6 +1737,10 @@ struct ScriptEngine::Impl {
             {"particles.stop", particlesStop},
             {"weather.set", weatherSet},
             {"weather.current", weatherCurrent},
+            {"screen.scroll", screenScroll},
+            {"screen.follow", screenFollow},
+            {"screen.zoom", screenZoom},
+            {"screen.shake", screenShake},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;

@@ -8,7 +8,7 @@
 //   3 — M12e: engine events on the event bus (enemyKilled, itemGained, goldChanged…), own events
 //       events.emit, settings;
 //   4 — M13: screen effects screen (tint, flash, blur and wave), particles, weather, the weatherChanged event,
-//       the screen permission.
+//       the screen permission; the camera (screen.scroll, follow, zoom, shake).
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -281,8 +281,8 @@ declare module "rccfrg" {
     };
 
     /**
-     * Screen effects on the current map — like the event commands "Screen Tone", "Screen Flash", "Screen Effect"
-     * (they do not wait for the end). Steps are logical, 60 per second. Numbers out of range go to the nearest
+     * Screen effects and the camera on the current map — like the event commands "Screen Tone", "Screen Flash",
+     * "Screen Effect", "Scroll Map", "Camera", "Camera Zoom", "Screen Shake" (they do not wait for the end). Steps are logical, 60 per second. Numbers out of range go to the nearest
      * limit. No map (title screen) — nothing happens. Permission screen. @since API 4
      */
     export const screen: {
@@ -298,6 +298,23 @@ declare module "rccfrg" {
          * frames steps (60). @since API 4
          */
         effect(kind: "blur" | "wave", strength: number, frames?: number): void;
+        /**
+         * Map scrolling — a camera offset from its target, like the "Scroll Map" command: distance more cells (5)
+         * toward direction; "back" returns to the target; { x, y } puts a cell in the middle of the screen. speed
+         * 1–6 (4) is like character speed. @since API 4
+         */
+        scroll(direction: "left" | "right" | "up" | "down", distance?: number, speed?: number): void;
+        scroll(direction: "back", speed?: number): void;
+        scroll(cell: { x: number; y: number }, speed?: number): void;
+        /**
+         * Whom the camera follows: "player" (the default), a map event by ID; "stay" keeps it where it is.
+         * @since API 4
+         */
+        follow(target?: "player" | "stay" | number): void;
+        /** Camera zoom 0.5–4 (1 is normal), smoothly over frames steps (60; 0 — at once). @since API 4 */
+        zoom(zoom: number, frames?: number): void;
+        /** Horizontal screen shake: power and speed 1–9 (5), frames steps (60; 0 removes it). @since API 4 */
+        shake(power?: number, speed?: number, frames?: number): void;
     };
 
     /** Where a particle effect plays: "player" is the hero, a number is a map event ID, { x, y } is a map cell. */

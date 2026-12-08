@@ -451,6 +451,22 @@ void EditorApp::drawFields(const CommandDesc& desc, JsonDocument& command) {
             command.erase(std::string(field.key));
             continue;
         }
+        // Поле режима (прокрутка карты, M13c): скрытое — не в данных, появившееся — со значением по умолчанию.
+        if (!field.visibleWhen.empty()) {
+            const std::string key(field.key);
+            if (!fieldVisible(field, command)) {
+                command.erase(key);
+                continue;
+            }
+            if (!command.contains(key)) {
+                const std::vector<std::string_view> values = choiceValues(field);
+                if (field.kind == FieldKind::Choice && !values.empty()) {
+                    setField(command, key, std::string(values.front()));
+                } else if (field.kind == FieldKind::Int) {
+                    setField(command, key, field.min);
+                }
+            }
+        }
         ImGui::PushID(field.key.data(), field.key.data() + field.key.size());
         drawField(field, command, JsonPointer("/" + std::string(field.key)));
         ImGui::PopID();
@@ -610,9 +626,9 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         }
         if (kind == 0) {
             changed =
-                drawField({"actor", FieldKind::ActorOrParty, field.label, 0, 0, {}, false}, command, at) || changed;
+                drawField({"actor", FieldKind::ActorOrParty, field.label, 0, 0, {}, false, {}}, command, at) || changed;
         } else {
-            changed = drawField({"enemy", FieldKind::Enemy, "enemy", 0, 0, {}, false}, command, at) || changed;
+            changed = drawField({"enemy", FieldKind::Enemy, "enemy", 0, 0, {}, false, {}}, command, at) || changed;
         }
         break;
     }
@@ -727,18 +743,25 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         }
         break;
     }
-    case FieldKind::ParticleTarget: {
+    case FieldKind::ParticleTarget:
+    case FieldKind::CameraTarget: {
+        // Цель частиц: это событие, герой, клетка или событие по ID; цель камеры (M13c) — вместо клетки «стоять».
+        const bool camera = field.kind == FieldKind::CameraTarget;
         const JsonDocument* target = fieldOf(command, key);
-        const std::string kind = target == nullptr             ? std::string("this")
+        const std::string fallback = camera ? "player" : "this";
+        const std::string kind = target == nullptr             ? fallback
                                  : target->is_number_integer() ? std::string()
                                  : target->is_string()         ? target->get<std::string>()
-                                                               : std::string("this");
+                                                               : fallback;
         const auto targetName = [&]() {
             if (kind == "player") {
                 return std::string(tr("value.target.player"));
             }
             if (kind == "cell") {
                 return std::string(tr("value.target.cellPick"));
+            }
+            if (kind == "stay") {
+                return std::string(tr("value.target.stay"));
             }
             if (kind.empty()) {
                 return trf("value.target.event", std::to_string(target->get<int>()));
@@ -747,8 +770,9 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         };
         const auto setKind = [&](JsonDocument value) {
             setField(command, key, std::move(value));
-            if (!(command[key].is_string() && command[key].get<std::string>() == "cell")) {
-                command.erase("x");
+            const bool cell = command[key].is_string() && command[key].get<std::string>() == "cell";
+            if (!cell) {
+                command.erase("x"); // у камеры клетки нет
                 command.erase("y");
             } else if (!command.contains("x")) {
                 setField(command, "x", 0);
@@ -763,8 +787,9 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             if (ImGui::Selectable(tr("value.target.player"), kind == "player")) {
                 setKind("player");
             }
-            if (ImGui::Selectable(tr("value.target.cellPick"), kind == "cell")) {
-                setKind("cell");
+            if (camera ? ImGui::Selectable(tr("value.target.stay"), kind == "stay")
+                       : ImGui::Selectable(tr("value.target.cellPick"), kind == "cell")) {
+                setKind(camera ? "stay" : "cell");
             }
             for (const MapSession::EventSprite& event : m_map.events) {
                 const std::string text = trf("value.target.event", std::to_string(event.id)) + " " + event.name;
@@ -790,6 +815,25 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
                 changed = true;
             }
             ImGui::PopItemWidth();
+        }
+        break;
+    }
+    case FieldKind::Number: {
+        // Пределы — в сотых; шаг — сотая.
+        const double min = field.min / 100.0;
+        const double max = field.max / 100.0;
+        double value = command.contains(key) && command[key].is_number() ? command[key].get<double>() : 0.0;
+        if (ImGui::InputDouble(label, &value, 0.05, 0.5, "%.2f")) {
+            setField(command, key, std::round(std::clamp(value, min, max) * 100.0) / 100.0);
+            changed = true;
+        }
+        break;
+    }
+    case FieldKind::ParallaxImage: {
+        std::string image = stringOr(command, key);
+        if (imageCombo(label, "assets/parallax", image, true)) {
+            setField(command, key, image);
+            changed = true;
         }
         break;
     }

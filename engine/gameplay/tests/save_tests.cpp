@@ -455,3 +455,55 @@ TEST_CASE("Снимок: погода (M13b) — сохраняется, без 
     CHECK_FALSE(broken.ok());
     CHECK(broken.error.find("weather.kind") != std::string::npos);
 }
+
+TEST_CASE("Снимок: камера и параллакс (M13c) — сохраняются, по умолчанию полей нет, неверные — снимок повреждён") {
+    using Json = nlohmann::json;
+    GameSnapshot snapshot = sampleSnapshot();
+    snapshot.camera = {data::kCameraStay, 480.0f, 240.0f, 0.0f, -96.0f, 2.0f};
+    SavedParallax layers{};
+    layers[1].image = "assets/parallax/clouds.png";
+    layers[1].place = data::ParallaxPlace::Above;
+    layers[1].autoX = -12.0;
+    snapshot.parallax = layers;
+    const SaveHeader header = makeSaveHeader(snapshot, "Луг", 1);
+    const auto file = encodeSave(header, snapshot);
+    const auto loaded = decodeSave(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.camera == snapshot.camera);
+    REQUIRE(loaded.value->snapshot.parallax.has_value());
+    CHECK(*loaded.value->snapshot.parallax == layers);
+
+    const auto container = data::decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(container.ok(), container.error);
+    const Json headerJson = Json::parse(container.value->header);
+    const Json body = Json::parse(container.value->body);
+    CHECK(body["camera"]["target"] == "stay");
+    CHECK(body["parallax"].size() == data::kMaxParallaxLayers);
+    CHECK(body["parallax"][0].is_null());
+    CHECK(body["parallax"][1]["place"] == "above");
+
+    // Камера по умолчанию и слои карты — полей нет.
+    const auto plain = data::decodeSaveFile(encodeSave(header, sampleSnapshot()), "slot01.rccsave");
+    REQUIRE(plain.ok());
+    const Json plainBody = Json::parse(plain.value->body);
+    CHECK_FALSE(plainBody.contains("camera"));
+    CHECK_FALSE(plainBody.contains("parallax"));
+
+    // Событие по ID; масштаб вне пределов — к пределу.
+    Json event = body;
+    event["camera"] = Json{{"target", 3}, {"zoom", 9}};
+    const auto follow = decodeSave(data::encodeSaveFile(headerJson.dump(), event.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(follow.ok(), follow.error);
+    CHECK(follow.value->snapshot.camera.target == 3);
+    CHECK(follow.value->snapshot.camera.zoom == doctest::Approx(4.0f));
+
+    const auto broken = [&](const char* key, Json value) {
+        Json bad = body;
+        bad[key] = std::move(value);
+        return decodeSave(data::encodeSaveFile(headerJson.dump(), bad.dump()), "slot01.rccsave");
+    };
+    CHECK_FALSE(broken("camera", Json{{"target", "hero"}}).ok());
+    CHECK_FALSE(broken("camera", Json::array()).ok());
+    CHECK_FALSE(broken("parallax", Json::array({Json{{"scrollX", 0.5}}})).ok()); // без картинки
+    CHECK_FALSE(broken("parallax", Json::array({nullptr, nullptr, nullptr, nullptr, nullptr})).ok());
+}

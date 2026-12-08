@@ -3,9 +3,11 @@
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/parallax.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -62,6 +64,22 @@ struct SavedEvent {
 // сохранений пойдут с первого шага.
 [[nodiscard]] std::uint32_t routeFingerprint(const data::MoveRoute& route);
 
+// Камера карты в снимке (M13c): за кем следует, сдвиг прокрутки и масштаб — те, к которым она шла (прокрутка и
+// масштаб после загрузки — сразу на месте). По умолчанию — за героем, без сдвига, масштаб 1.
+struct SavedCamera {
+    int target = data::kRoutePlayer; // kRoutePlayer, ID события или data::kCameraStay — точка (pointX, pointY)
+    float pointX = 0.0f; // лп
+    float pointY = 0.0f;
+    float scrollX = 0.0f; // лп
+    float scrollY = 0.0f;
+    float zoom = 1.0f;
+
+    friend bool operator==(const SavedCamera&, const SavedCamera&) = default;
+};
+
+// Слои параллакса после команды «Параллакс» (M13c): все kMaxParallaxLayers, скрытый — с пустой картинкой.
+using SavedParallax = std::array<data::ParallaxLayer, data::kMaxParallaxLayers>;
+
 // Снимок игры (docs/architecture/12-data.md, 12.5): всё, что нужно, чтобы продолжить с того же
 // места. Идущее событие не сохраняется: снимок делается вне событий (кроме параллельных), а
 // сохранение командой "save-menu" после загрузки продолжается без остатка события.
@@ -76,6 +94,8 @@ struct GameSnapshot {
     std::string pluginData = "{}"; // JSON: ID плагина → его объект (rccfrg.storage)
     ScreenEffects::Saved screen; // тон и эффекты экрана (версия 4); у старых снимков — нейтральные
     data::WeatherSetting weather; // погода (версия 4, M13b); нет в снимке — без погоды
+    SavedCamera camera; // камера (версия 4, M13c); нет в снимке — по умолчанию
+    std::optional<SavedParallax> parallax; // слои параллакса (версия 4, M13c); nullopt — как у карты
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -102,7 +122,10 @@ inline constexpr int kThumbnailHeight = 135;
 // маршрута команды, если оно не как у страницы, у любой активной страницы (SavedEvent). В версиях 1 и 2 их нет —
 // маршрут не пройден и идёт сначала. Версия 4 (M13a) — в теле "screen" (тон и эффекты экрана), в заголовке
 // "thumbnail" (миниатюра PNG в base64); в старых их нет — тон нейтральный, миниатюры нет. Погода (M13b) — "weather"
-// в теле той же версии: { "kind": "storm", "power": 6 }, без погоды поля нет.
+// в теле той же версии: { "kind": "storm", "power": 6 }, без погоды поля нет. Камера и параллакс (M13c) — тоже:
+// "camera": { "target": 3 | "stay", "x": 480, "y": 240, "scrollX": 0, "scrollY": -96, "zoom": 2 } (камера по
+// умолчанию — поля нет), "parallax": [ слой | null, … ] — 4 слоя после команды «Параллакс» (поля слоя —
+// data/parallax.hpp, null — скрыт; слои как у карты — поля нет).
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

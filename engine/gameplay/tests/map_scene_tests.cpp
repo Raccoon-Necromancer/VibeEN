@@ -1113,3 +1113,55 @@ TEST_CASE("Параллакс: слои под тайлами и над миро
     missing.draw(lab.renderer(), 1.0);
     CHECK_FALSE(lab.renderer().sprites.empty()); // герой
 }
+
+TEST_CASE("Команды камеры: прокрутка с ожиданием, масштаб, тряска, цель и параллакс — в снимке; переход — сброс "
+          "(M13c)") {
+    Lab lab("rccfrg-map-scene-camera", R"([
+  { "id": 1, "name": "Оператор", "x": 8, "y": 4, "pages": [
+      { "trigger": "autorun", "priority": "below", "commands": [
+          { "cmd": "scroll-map", "direction": "right", "distance": 2, "speed": 4 },
+          { "cmd": "scroll-map", "mode": "to", "x": 7, "y": 3, "wait": false },
+          { "cmd": "camera-zoom", "zoom": 2, "frames": 20 },
+          { "cmd": "screen-shake", "power": 5, "speed": 5, "frames": 60 },
+          { "cmd": "camera", "target": "this" },
+          { "cmd": "parallax", "layer": 2, "image": "assets/parallax/test.png", "scrollX": 0.25 },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] } ])");
+    MapScene& scene = lab.open(4, 2);
+    lab.run(10);
+    // Прокрутка на 2 клетки со скоростью 4 (клетка за 12 шагов): событие ждёт её конца.
+    CHECK(scene.eventRunning());
+    CHECK(scene.camera().scrolling());
+    CHECK(scene.camera().scrollX() > 0.0f);
+    CHECK(scene.camera().scrollX() < 96.0f);
+    lab.run(30);
+    CHECK_FALSE(scene.eventRunning());
+    // «К клетке» (7, 3): её середина — в середине экрана, пока цель (герой в (4, 2)) стоит.
+    CHECK(scene.camera().scrollTargetX() == doctest::Approx(7.5f * 48.0f - 4.5f * 48.0f));
+    CHECK(scene.camera().scrollTargetY() == doctest::Approx(3.5f * 48.0f - 2.5f * 48.0f));
+    CHECK(scene.camera().targetZoom() == doctest::Approx(2.0f));
+    CHECK(scene.camera().shaking());
+    const GameSnapshot snapshot = scene.snapshot();
+    CHECK(snapshot.camera.target == 1);
+    CHECK(snapshot.camera.zoom == doctest::Approx(2.0f));
+    REQUIRE(snapshot.parallax.has_value());
+    CHECK((*snapshot.parallax)[1].image == "assets/parallax/test.png");
+    CHECK((*snapshot.parallax)[1].scrollX == doctest::Approx(0.25));
+    CHECK((*snapshot.parallax)[0].image.empty());
+
+    // Сохранение и загрузка: камера — сразу на месте, за тем же событием; слои — как после команды.
+    MapScene& loaded = lab.reload(4, 2);
+    CHECK(loaded.camera().scrollX() == doctest::Approx(144.0f));
+    CHECK(loaded.camera().scrollY() == doctest::Approx(48.0f));
+    CHECK(loaded.camera().zoom(1.0) == doctest::Approx(2.0f));
+    CHECK(loaded.snapshot().camera.target == 1);
+    CHECK(loaded.parallax().layers()[1].image == "assets/parallax/test.png");
+
+    // Переход на карту (вход без снимка): камера за героем, без сдвига и масштаба, слои — карты.
+    MapScene& entered = lab.open(4, 2);
+    CHECK(entered.camera().scrollX() == 0.0f);
+    CHECK(entered.camera().zoom(1.0) == doctest::Approx(1.0f));
+    CHECK(entered.snapshot().camera == SavedCamera{});
+    CHECK_FALSE(entered.snapshot().parallax.has_value());
+    CHECK(entered.parallax().empty());
+}

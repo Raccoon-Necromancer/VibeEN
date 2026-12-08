@@ -80,8 +80,8 @@ public:
         }
     }
 
-    // Команды событий в документе (карта, общее событие, группы): «Музыка», «Звук», команды плагинов,
-    // графика страниц.
+    // Команды событий в документе (карта, общее событие, группы): «Музыка», «Звук», «Параллакс», команды
+    // плагинов, графика страниц.
     void walkEvents(const data::JsonDocument& value, const std::string& path, const std::string& file) {
         if (value.is_object()) {
             const auto cmd = value.find("cmd");
@@ -91,6 +91,11 @@ public:
                     const auto target = value.find("file");
                     if (target != value.end() && target->is_string()) {
                         add(target->get<std::string>(), AssetKind::Audio, file, childPath(path, "file"));
+                    }
+                } else if (name == "parallax") {
+                    const auto image = value.find("image");
+                    if (image != value.end() && image->is_string()) {
+                        add(image->get<std::string>(), AssetKind::Image, file, childPath(path, "image"));
                     }
                 } else if (name == "plugin") {
                     pluginCommand(value, path, file);

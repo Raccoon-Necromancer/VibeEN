@@ -62,13 +62,18 @@ public:
     virtual bool screenCommand(const data::EventCommand& /*command*/) { return false; }
     // Команда "particles": эффект частиц на цели (eventId — событие, которое выполняет команду).
     virtual void particles(const data::ParticlesCommand& /*command*/, int /*eventId*/) {}
+    // Команды камеры "scroll-map", "camera", "camera-zoom", "screen-shake" и "parallax" (M13c); eventId — событие,
+    // которое выполняет команду ("camera" с "this"). false — команда пропущена (в бою камеры нет): "wait" не ждёт.
+    virtual bool cameraCommand(const data::EventCommand& /*command*/, int /*eventId*/) { return false; }
+    // Прокрутка карты ещё идёт ("scroll-map" с "wait").
+    [[nodiscard]] virtual bool mapScrolling() const { return false; }
 };
 
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).
 // update() выполняет команды до первого ожидания (сообщение открыто, выбор не сделан,
-// "wait" N шагов, маршрут с "wait", открытый магазин или меню) и продолжает с того же места в следующем шаге. Ветви
-// "choice" и "if", тело "loop" и общее событие из "call-common" — новые кадры стека.
-// Если окно сообщений занято другим событием (параллельным), сообщение ждёт своей очереди.
+// "wait" N шагов, маршрут с "wait", открытый магазин или меню, прокрутка карты с "wait") и продолжает с того же места в
+// следующем шаге. Ветви "choice" и "if", тело "loop" и общее событие из "call-common" — новые кадры стека. Если окно
+// сообщений занято другим событием (параллельным), сообщение ждёт своей очереди.
 //
 // Списки команд принадлежат карте (data::MapDef) и должны жить, пока событие идёт.
 class EventInterpreter {
@@ -130,6 +135,7 @@ private:
     int m_waitFrames = 0;
     std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
     bool m_waitScreen = false; // ждём, пока закроется магазин, меню или бой
+    bool m_waitScroll = false; // ждём конца прокрутки карты
     const data::BattleCommand* m_pendingBattle = nullptr; // бой, исхода которого ждём
     core::ProfileSource m_source;
 };

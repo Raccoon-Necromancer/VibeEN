@@ -282,7 +282,86 @@ bool MapScene::pluginCommand(const data::EventCommand& command) {
         const int target = particles->target == data::kRouteThisEvent ? data::kRoutePlayer : particles->target;
         return playParticles(particles->effect, target, particles->x, particles->y, particles->mode);
     }
+    if (std::holds_alternative<data::ScrollMapCommand>(command.body) ||
+        std::holds_alternative<data::CameraCommand>(command.body) ||
+        std::holds_alternative<data::CameraZoomCommand>(command.body) ||
+        std::holds_alternative<data::ScreenShakeCommand>(command.body) ||
+        std::holds_alternative<data::ParallaxCommand>(command.body)) {
+        return cameraCommand(command, 0); // "this" у плагина — герой
+    }
     return screenCommand(command);
+}
+
+bool MapScene::cameraCommand(const data::EventCommand& command, int eventId) {
+    const auto tile = static_cast<float>(m_world->tileSize());
+    if (const auto* scroll = std::get_if<data::ScrollMapCommand>(&command.body)) {
+        // Скорость — как у персонажа с этой скоростью: клетка за stepTicksForSpeed шагов.
+        const float speed = tile / static_cast<float>(data::stepTicksForSpeed(scroll->speed));
+        float x = 0.0f;
+        float y = 0.0f;
+        if (scroll->mode == data::ScrollMode::By) {
+            x = m_camera.scrollTargetX() +
+                static_cast<float>(data::directionDx(scroll->direction) * scroll->distance) * tile;
+            y = m_camera.scrollTargetY() +
+                static_cast<float>(data::directionDy(scroll->direction) * scroll->distance) * tile;
+        } else if (scroll->mode == data::ScrollMode::To) {
+            const auto [targetX, targetY] = cameraTarget();
+            x = (static_cast<float>(scroll->x) + 0.5f) * tile - targetX;
+            y = (static_cast<float>(scroll->y) + 0.5f) * tile - targetY;
+            // Зацикленная ось: к ближайшей копии клетки.
+            if (m_world->map().loopsX()) {
+                x -= m_world->pixelWidth() * std::round(x / m_world->pixelWidth());
+            }
+            if (m_world->map().loopsY()) {
+                y -= m_world->pixelHeight() * std::round(y / m_world->pixelHeight());
+            }
+        }
+        m_camera.scrollTo(x, y, speed);
+        return true;
+    }
+    if (const auto* camera = std::get_if<data::CameraCommand>(&command.body)) {
+        int target = camera->target == data::kRouteThisEvent ? eventId : camera->target;
+        if (target == data::kCameraStay) {
+            // Стоит, где сейчас: точка — центр камеры без сдвига прокрутки.
+            m_cameraPointX = m_camera.centerX() - m_camera.scrollX();
+            m_cameraPointY = m_camera.centerY() - m_camera.scrollY();
+            m_cameraTarget = kCameraPoint;
+            return true;
+        }
+        if (target > 0 && eventEntity(target) == scene::kNoEntity) {
+            RCCFRG_LOG_WARN("event", "Событие %d: камера — нет события %d, следит за героем", eventId, target);
+            target = data::kRoutePlayer;
+        }
+        m_cameraTarget = target > 0 ? target : data::kRoutePlayer;
+        return true;
+    }
+    if (const auto* zoom = std::get_if<data::CameraZoomCommand>(&command.body)) {
+        m_camera.zoomTo(static_cast<float>(zoom->zoom), zoom->frames);
+        return true;
+    }
+    if (const auto* shake = std::get_if<data::ScreenShakeCommand>(&command.body)) {
+        m_camera.shake(shake->power, shake->speed, shake->frames);
+        return true;
+    }
+    if (const auto* parallax = std::get_if<data::ParallaxCommand>(&command.body)) {
+        const auto index = static_cast<std::size_t>(parallax->layer - 1);
+        if (index >= data::kMaxParallaxLayers) {
+            return false;
+        }
+        // Место, повтор, прозрачность и смешивание — как у слоя сейчас (у скрытого — по умолчанию).
+        data::ParallaxLayer layer = m_parallax.layers()[index];
+        if (layer.image.empty()) {
+            layer = {};
+        }
+        layer.image = parallax->image;
+        layer.scrollX = parallax->scrollX;
+        layer.scrollY = parallax->scrollY;
+        layer.autoX = parallax->autoX;
+        layer.autoY = parallax->autoY;
+        m_parallax.set(m_context.resources, index, layer);
+        return true;
+    }
+    return false;
 }
 
 void MapScene::particles(const data::ParticlesCommand& command, int eventId) {

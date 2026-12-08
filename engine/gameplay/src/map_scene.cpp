@@ -243,7 +243,12 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             scene->m_weatherEntered = true;
         }
     }
-    scene->m_parallax.reset(resources, sceneWorld.map().parallax);
+    // Параллакс — слои карты, после загрузки — как при сохранении (если их меняла команда).
+    if (start.restore != nullptr && start.restore->parallax) {
+        scene->m_parallax.reset(resources, *start.restore->parallax);
+    } else {
+        scene->m_parallax.reset(resources, sceneWorld.map().parallax);
+    }
     scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
@@ -264,6 +269,17 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             scene->restorePageState(*index, saved);
         }
         scene->m_restoredMusic = start.restore->music;
+        // Камера (M13c): цель, сдвиг прокрутки и масштаб — сразу на месте.
+        const SavedCamera& camera = start.restore->camera;
+        if (camera.target == data::kCameraStay) {
+            scene->m_cameraTarget = kCameraPoint;
+            scene->m_cameraPointX = camera.pointX;
+            scene->m_cameraPointY = camera.pointY;
+        } else if (camera.target > 0 && scene->eventEntity(camera.target) != scene::kNoEntity) {
+            scene->m_cameraTarget = camera.target;
+        }
+        scene->m_camera.scrollTo(camera.scrollX, camera.scrollY, 0.0f);
+        scene->m_camera.zoomTo(camera.zoom, 0);
     }
     scene->buildTileLayers(resources.renderer());
     scene->jumpCamera();
@@ -351,6 +367,24 @@ GameSnapshot MapScene::snapshot() const {
     snapshot.mapId = m_world->map().id;
     snapshot.screen = m_context.screen.saved();
     snapshot.weather = m_context.weather.current();
+    // Камера (M13c): прокрутка и масштаб — те, к которым она идёт.
+    snapshot.camera.target = m_cameraTarget;
+    if (m_cameraTarget == kCameraPoint) {
+        snapshot.camera.pointX = m_cameraPointX;
+        snapshot.camera.pointY = m_cameraPointY;
+    }
+    snapshot.camera.scrollX = m_camera.scrollTargetX();
+    snapshot.camera.scrollY = m_camera.scrollTargetY();
+    snapshot.camera.zoom = m_camera.targetZoom();
+    // Слои параллакса — если команда «Параллакс» их изменила.
+    {
+        Parallax::Layers mapLayers{};
+        const std::vector<data::ParallaxLayer>& defined = m_world->map().parallax;
+        std::copy_n(defined.begin(), std::min(defined.size(), mapLayers.size()), mapLayers.begin());
+        if (m_parallax.layers() != mapLayers) {
+            snapshot.parallax = m_parallax.layers();
+        }
+    }
     snapshot.x = hero.x;
     snapshot.y = hero.y;
     snapshot.direction = hero.direction;

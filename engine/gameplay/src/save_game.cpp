@@ -3,6 +3,7 @@
 #include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/gameplay/events.hpp>
 
@@ -320,6 +321,77 @@ data::WeatherSetting weatherFromJson(const Json& object) {
     return weather;
 }
 
+Json cameraToJson(const SavedCamera& camera) {
+    Json json = Json::object();
+    if (camera.target == data::kCameraStay) {
+        json["target"] = "stay";
+        json["x"] = camera.pointX;
+        json["y"] = camera.pointY;
+    } else if (camera.target > 0) {
+        json["target"] = camera.target;
+    }
+    json["scrollX"] = camera.scrollX;
+    json["scrollY"] = camera.scrollY;
+    json["zoom"] = camera.zoom;
+    return json;
+}
+
+SavedCamera cameraFromJson(const Json& object) {
+    SavedCamera camera;
+    const auto number = [&object](const char* key, const char* name, double min, double max, float fallback) {
+        const auto value = object.find(key);
+        if (value == object.end()) {
+            return fallback;
+        }
+        if (!value->is_number()) {
+            broken(std::string("поле «") + name + "» — не число");
+        }
+        return static_cast<float>(std::clamp(value->get<double>(), min, max));
+    };
+    if (const auto target = object.find("target"); target != object.end()) {
+        if (target->is_string() && target->get_ref<const std::string&>() == "stay") {
+            camera.target = data::kCameraStay;
+            camera.pointX = number("x", "camera.x", -1.0e7, 1.0e7, 0.0f);
+            camera.pointY = number("y", "camera.y", -1.0e7, 1.0e7, 0.0f);
+        } else {
+            camera.target = intOf(*target, "camera.target");
+            if (camera.target <= 0) {
+                broken("поле «camera.target» — не ID события и не \"stay\"");
+            }
+        }
+    }
+    camera.scrollX = number("scrollX", "camera.scrollX", -1.0e7, 1.0e7, 0.0f);
+    camera.scrollY = number("scrollY", "camera.scrollY", -1.0e7, 1.0e7, 0.0f);
+    camera.zoom = number("zoom", "camera.zoom", data::kMinCameraZoom, data::kMaxCameraZoom, 1.0f);
+    return camera;
+}
+
+Json parallaxToJson(const SavedParallax& layers) {
+    Json json = Json::array();
+    for (const data::ParallaxLayer& layer : layers) {
+        json.push_back(layer.image.empty() ? Json(nullptr) : data::toJson(layer));
+    }
+    return json;
+}
+
+SavedParallax parallaxFromJson(const Json& array) {
+    if (!array.is_array() || array.size() > data::kMaxParallaxLayers) {
+        broken("поле «parallax» — не массив до " + std::to_string(data::kMaxParallaxLayers) + " слоёв");
+    }
+    SavedParallax layers{};
+    for (std::size_t i = 0; i < array.size(); ++i) {
+        if (array[i].is_null()) {
+            continue;
+        }
+        auto layer = data::fromJson<data::ParallaxLayer>(array[i], "parallax[" + std::to_string(i) + "]");
+        if (!layer) {
+            broken(layer.error);
+        }
+        layers[i] = std::move(*layer.value);
+    }
+    return layers;
+}
+
 SaveHeader headerFromJson(const Json& object) {
     SaveHeader header;
     header.mapName = stringOf(need(object, "mapName"), "mapName");
@@ -485,6 +557,12 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     if (!snapshot.weather.none()) {
         body["weather"] = weatherToJson(snapshot.weather);
     }
+    if (snapshot.camera != SavedCamera{}) {
+        body["camera"] = cameraToJson(snapshot.camera);
+    }
+    if (snapshot.parallax) {
+        body["parallax"] = parallaxToJson(*snapshot.parallax);
+    }
     return data::encodeSaveDocuments(headerToJson(header), body);
 }
 
@@ -564,6 +642,16 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         // Погода (M13b) — тоже в версии 4; нет поля — без погоды.
         if (const auto weather = body.find("weather"); weather != body.end()) {
             snapshot.weather = weatherFromJson(*weather);
+        }
+        // Камера и параллакс (M13c) — тоже в версии 4; нет поля — как у карты.
+        if (const auto camera = body.find("camera"); camera != body.end()) {
+            if (!camera->is_object()) {
+                broken("поле «camera» — не объект");
+            }
+            snapshot.camera = cameraFromJson(*camera);
+        }
+        if (const auto parallax = body.find("parallax"); parallax != body.end()) {
+            snapshot.parallax = parallaxFromJson(*parallax);
         }
         return Result::success(std::move(loaded));
     } catch (const SnapshotError& error) {

@@ -8,7 +8,7 @@
 //   3 — M12e: события движка на шине (enemyKilled, itemGained, goldChanged…), свои события events.emit,
 //       settings;
 //   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, погода weather,
-//       событие weatherChanged, разрешение screen.
+//       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake).
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -280,8 +280,8 @@ declare module "rccfrg" {
     };
 
     /**
-     * Эффекты экрана на текущей карте — как команды событий «Тон экрана», «Вспышка экрана», «Эффект экрана»
-     * (не ждут конца). Шаги — логические, 60 в секунду. Числа вне пределов — к ближайшему пределу. Карты нет
+     * Эффекты экрана и камера на текущей карте — как команды событий «Тон экрана», «Вспышка экрана», «Эффект
+     * экрана», «Прокрутка карты», «Камера», «Масштаб камеры», «Тряска экрана» (не ждут конца). Шаги — логические, 60 в секунду. Числа вне пределов — к ближайшему пределу. Карты нет
      * (титул) — ничего. Разрешение screen. @since API 4
      */
     export const screen: {
@@ -297,6 +297,23 @@ declare module "rccfrg" {
          * frames шагов (60). @since API 4
          */
         effect(kind: "blur" | "wave", strength: number, frames?: number): void;
+        /**
+         * Прокрутка карты — сдвиг камеры от цели, как команда «Прокрутка карты»: ещё на distance клеток (5) в
+         * сторону direction; "back" — обратно к цели; { x, y } — клетка в середину экрана. speed 1–6 (4) — как
+         * скорость персонажей. @since API 4
+         */
+        scroll(direction: "left" | "right" | "up" | "down", distance?: number, speed?: number): void;
+        scroll(direction: "back", speed?: number): void;
+        scroll(cell: { x: number; y: number }, speed?: number): void;
+        /**
+         * За кем следует камера: "player" (по умолчанию), событие карты по ID; "stay" — стоит, где сейчас.
+         * @since API 4
+         */
+        follow(target?: "player" | "stay" | number): void;
+        /** Масштаб камеры 0,5–4 (1 — обычный), плавно за frames шагов (60; 0 — сразу). @since API 4 */
+        zoom(zoom: number, frames?: number): void;
+        /** Тряска экрана по горизонтали: сила и скорость 1–9 (5), frames шагов (60; 0 — снять). @since API 4 */
+        shake(power?: number, speed?: number, frames?: number): void;
     };
 
     /** Где эффект частиц: "player" — герой, число — событие карты по ID, { x, y } — клетка карты. */

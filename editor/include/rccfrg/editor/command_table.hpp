@@ -53,6 +53,9 @@ enum class FieldKind : std::uint8_t {
     ParticleEffect, // эффект частиц БД (раздел «Частицы»)
     ParticleTarget, // где частицы: "this", "player", "cell" (с полями x, y) или ID события
     WeatherEffect, // эффект частиц с флажком «на весь экран» — только при "kind": "effect" (погода)
+    Number, // дробное число в пределах [min, max] сотых: 50…400 — 0,5…4 (масштаб камеры, M13c)
+    CameraTarget, // за кем камера: "player", "this", "stay" или ID события (M13c)
+    ParallaxImage, // картинка слоя параллакса из assets/parallax; пусто — слой скрыт (M13c)
 };
 
 struct FieldDesc {
@@ -63,7 +66,12 @@ struct FieldDesc {
     int max = 0;
     std::string_view values; // для Choice: значения через '|'
     bool removeWhenEmpty = false; // пустое значение — поле убирается из данных (необязательное поле)
+    // Поле есть, только когда поле-выбор имеет одно из значений: "mode=by|to" (M13c); пусто — всегда. Скрытое поле
+    // убирается из данных, появившееся — получает значение по умолчанию (min или первое значение выбора).
+    std::string_view visibleWhen;
 };
+// Поле видно при этих значениях команды (FieldDesc::visibleWhen).
+[[nodiscard]] bool fieldVisible(const FieldDesc& field, const JsonDocument& command);
 
 enum class CommandGroup : std::uint8_t { Message, Flow, Variables, Party, Map, Screens, Battle, Audio, Advanced };
 inline constexpr std::string_view kCommandGroupNames[] = {"message", "flow",   "variables", "party",   "map",

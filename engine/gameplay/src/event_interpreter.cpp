@@ -89,6 +89,7 @@ void EventInterpreter::stop() {
     m_waitFrames = 0;
     m_waitRoute.reset();
     m_waitScreen = false;
+    m_waitScroll = false;
     m_pendingBattle = nullptr;
 }
 
@@ -141,6 +142,12 @@ void EventInterpreter::step() {
             return;
         }
         m_waitRoute.reset();
+    }
+    if (m_waitScroll) {
+        if (m_host != nullptr && m_host->mapScrolling()) {
+            return;
+        }
+        m_waitScroll = false;
     }
     if (m_waitScreen) {
         if (m_host != nullptr && m_host->screenOpen()) {
@@ -402,6 +409,28 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                 if (done && cmd.wait && cmd.frames > 0) {
                     m_waitFrames = cmd.frames;
                     return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::ScrollMapCommand>) {
+                // Прокрутка карты (M13c): "wait" — событие ждёт, пока камера не дойдёт.
+                if (m_host != nullptr && m_host->cameraCommand(command, m_eventId) && cmd.wait &&
+                    m_host->mapScrolling()) {
+                    m_waitScroll = true;
+                    return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::CameraZoomCommand> ||
+                                 std::is_same_v<T, data::ScreenShakeCommand>) {
+                // Масштаб и тряска (M13c): "wait" — событие ждёт "frames" шагов.
+                const bool done = m_host != nullptr && m_host->cameraCommand(command, m_eventId);
+                if (done && cmd.wait && cmd.frames > 0) {
+                    m_waitFrames = cmd.frames;
+                    return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::CameraCommand> || std::is_same_v<T, data::ParallaxCommand>) {
+                if (m_host != nullptr) {
+                    (void)m_host->cameraCommand(command, m_eventId);
                 }
                 return true;
             } else if constexpr (std::is_same_v<T, data::ParticlesCommand>) {

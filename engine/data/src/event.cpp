@@ -3,6 +3,8 @@
 #include <rccfrg/core/message.hpp>
 
 #include <rccfrg/data/database.hpp>
+#include <rccfrg/data/parallax.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/tilemap.hpp>
 #include <rccfrg/data/window_skin.hpp>
 
@@ -983,6 +985,97 @@ EventCommand parseWeather(const Json& object, const std::string& path, ParseCont
     return {command};
 }
 
+// Необязательное дробное поле в [min, max]; нет поля — fallback.
+double numberRange(const Json& object, std::string_view key, const std::string& path, double min, double max,
+                   double fallback) {
+    const Json* value = optionalField(object, key);
+    if (value == nullptr) {
+        return fallback;
+    }
+    core::Attributes range;
+    range.hasRange = true;
+    range.min = min;
+    range.max = max;
+    return reflect_detail::readNumber(*value, child(path, key), range);
+}
+
+EventCommand parseScrollMap(const Json& object, const std::string& path, ParseContext&) {
+    ScrollMapCommand command;
+    if (const Json* mode = optionalField(object, "mode")) {
+        const std::string modePath = child(path, "mode");
+        const std::string name = asString(*mode, modePath);
+        if (name == "by") {
+            command.mode = ScrollMode::By;
+        } else if (name == "to") {
+            command.mode = ScrollMode::To;
+        } else if (name == "back") {
+            command.mode = ScrollMode::Back;
+        } else {
+            fail(modePath, core::msg("event.scrollMode", "ожидалось \"by\", \"to\" или \"back\""));
+        }
+    }
+    if (command.mode == ScrollMode::By) {
+        command.direction = asDirection(field(object, "direction", path), child(path, "direction"));
+        command.distance = intRange(object, "distance", path, 0, kMaxScrollDistance, 5);
+    } else if (command.mode == ScrollMode::To) {
+        command.x = asIntInRange(field(object, "x", path), child(path, "x"), 0, 1023);
+        command.y = asIntInRange(field(object, "y", path), child(path, "y"), 0, 1023);
+    }
+    command.speed = intRange(object, "speed", path, 1, 6, 4);
+    command.wait = boolField(object, "wait", path, true);
+    return {command};
+}
+
+EventCommand parseCamera(const Json& object, const std::string& path, ParseContext&) {
+    CameraCommand command;
+    const std::string targetPath = child(path, "target");
+    const Json& target = field(object, "target", path);
+    if (target.is_string()) {
+        const std::string name = asString(target, targetPath);
+        if (name == "player") {
+            command.target = kRoutePlayer;
+        } else if (name == "this") {
+            command.target = kRouteThisEvent;
+        } else if (name == "stay") {
+            command.target = kCameraStay;
+        } else {
+            fail(targetPath,
+                 core::msg("event.cameraTarget", "ожидалось \"player\", \"this\", \"stay\" или ID события"));
+        }
+    } else {
+        command.target = asIntInRange(target, targetPath, 1, 1 << 20);
+    }
+    return {command};
+}
+
+EventCommand parseCameraZoom(const Json& object, const std::string& path, ParseContext&) {
+    CameraZoomCommand command;
+    command.zoom = numberRange(object, "zoom", path, kMinCameraZoom, kMaxCameraZoom, 1.0);
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 60);
+    command.wait = boolField(object, "wait", path, false);
+    return {command};
+}
+
+EventCommand parseScreenShake(const Json& object, const std::string& path, ParseContext&) {
+    ScreenShakeCommand command;
+    command.power = intRange(object, "power", path, 1, 9, 5);
+    command.speed = intRange(object, "speed", path, 1, 9, 5);
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 60);
+    command.wait = boolField(object, "wait", path, false);
+    return {command};
+}
+
+EventCommand parseParallax(const Json& object, const std::string& path, ParseContext&) {
+    ParallaxCommand command;
+    command.layer = intRange(object, "layer", path, 1, static_cast<int>(kMaxParallaxLayers), 1);
+    command.image = stringField(object, "image", path, {});
+    command.scrollX = numberRange(object, "scrollX", path, -kMaxParallaxScroll, kMaxParallaxScroll, 0.5);
+    command.scrollY = numberRange(object, "scrollY", path, -kMaxParallaxScroll, kMaxParallaxScroll, 0.5);
+    command.autoX = numberRange(object, "autoX", path, -kMaxParallaxAuto, kMaxParallaxAuto, 0.0);
+    command.autoY = numberRange(object, "autoY", path, -kMaxParallaxAuto, kMaxParallaxAuto, 0.0);
+    return {command};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -1026,6 +1119,11 @@ constexpr CommandEntry kCommands[] = {
     {"screen-effect", parseScreenEffect},
     {"particles", parseParticles},
     {"weather", parseWeather},
+    {"scroll-map", parseScrollMap},
+    {"camera", parseCamera},
+    {"camera-zoom", parseCameraZoom},
+    {"screen-shake", parseScreenShake},
+    {"parallax", parseParallax},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {
