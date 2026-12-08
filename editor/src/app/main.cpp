@@ -285,6 +285,10 @@ int main(int argc, char** argv) {
     config.validation = validation;
     config.viewport.fillWindow = true;
     config.worldScaling = render::WorldScaling::Smooth;
+    // Свой кэш пайплайнов (M13b) — в папке настроек редактора.
+    if (core::mountInfo(core::kUserScheme)) {
+        config.pipelineCachePath = "user://cache/pipelines.bin";
+    }
     std::string error;
     auto renderer = render::Renderer::create(window->handle(), config, error);
     if (!renderer) {

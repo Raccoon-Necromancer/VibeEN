@@ -22,14 +22,22 @@
 // Проход открывается при первом рисовании (ensurePass). beginPass(цель) закрывает открытый проход; следующий
 // рисунок в мир или интерфейс открывает его снова с загрузкой (LOAD_OP_LOAD) — вариант прохода «загрузка»
 // совместим с «очисткой», кадровые буферы и пайплайны у них общие.
-// Пайплайн — на тройку «программа (спрайт или фильтр) × смешивание × класс прохода (RGBA8, RGBA16F, swapchain)»,
-// создаётся при первой нужде. Раскладка пайплайна у всех одна: текстура и 128 байт констант (PushConstants).
+// Пайплайн — на тройку «программа (спрайт или фильтр) × смешивание × класс прохода (RGBA8, RGBA16F, swapchain)».
+// Раскладка пайплайна у всех одна: текстура и 128 байт констант (PushConstants). Известные заранее пайплайны
+// создаются в фоне задачами «фон» (M13b): классы целей — при запуске, swapchain — с его проходом. Кадр, которому
+// пайплайн нужен раньше, создаёт его сам (счётчик на F3). Кэш пайплайнов Vulkan потокобезопасен; он читается
+// с диска при запуске и пишется обратно (pipeline_cache.hpp) — второй запуск не компилирует шейдеры заново.
 // Цели рендера — одна копия на цель, без копии на кадр в полёте: зависимости проходов упорядочивают запись
 // следующего кадра после чтения предыдущего (очередь одна).
 
 #include <rccfrg/core/file.hpp>
+#include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
+#include <rccfrg/core/pak.hpp>
+#include <rccfrg/core/version.hpp>
+#include <rccfrg/core/vfs.hpp>
 #include <rccfrg/render/filters.hpp>
+#include <rccfrg/render/pipeline_cache.hpp>
 #include <rccfrg/render/renderer.hpp>
 
 #include <SDL3/SDL.h>
@@ -39,6 +47,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -83,6 +93,15 @@ constexpr std::size_t pipelineIndex(int program, int blend, int passClass) noexc
     return (static_cast<std::size_t>(program) * kBlendModeCount + static_cast<std::size_t>(blend)) * kPassClassCount +
            static_cast<std::size_t>(passClass);
 }
+
+// Пайплайны, известные заранее (создаются в фоне): спрайт — во всех режимах смешивания, фильтры — в обычном (их
+// полноэкранный проход заменяет содержимое).
+constexpr bool knownPipeline(int program, int blend) noexcept {
+    return program == static_cast<int>(Program::Sprite) || blend == static_cast<int>(BlendMode::Normal);
+}
+
+// Кэш пайплайнов на диск — не чаще раза в столько секунд (и при выходе, и при уходе в фон).
+constexpr std::chrono::seconds kPipelineCacheSaveInterval{10};
 
 constexpr int kFramesInFlight = 2;
 constexpr std::uint32_t kMaxSprites = 16384; // 4 вершины на спрайт — индексы помещаются в uint16
@@ -335,10 +354,24 @@ private:
     VkRenderPass createRenderPass(VkFormat format, bool load, bool swapchain);
     bool createSwapchainPasses(VkFormat format);
     void destroySwapchainPasses();
-    // Пайплайн программы × смешивания × класса прохода (создаётся при первой нужде). VK_NULL_HANDLE — ошибка.
+    // Пайплайн программы × смешивания × класса прохода: готовый (из фона) или созданный сейчас. VK_NULL_HANDLE —
+    // ошибка.
     VkPipeline pipeline(Program program, BlendMode blend, PassClass passClass);
+    // Создать пайплайн (любой поток). VK_NULL_HANDLE — ошибка (в лог).
     VkPipeline createPipeline(Program program, BlendMode blend, VkRenderPass renderPass);
+    // Положить созданный пайплайн в его место; занято (другой поток успел раньше) — свой удаляется. Возвращает тот,
+    // что в месте.
+    VkPipeline storePipeline(std::size_t index, VkPipeline created);
+    // Известные заранее пайплайны класса — задачами «фон» (M13b).
+    void prewarmPipelines(PassClass passClass);
+    // Дождаться фоновых задач пайплайнов: до удаления пайплайнов и проходов, которые они читают.
+    void waitPrewarm();
     void destroyPipelines(PassClass passClass);
+    // Кэш пайплайнов с диска (RendererConfig::pipelineCachePath); пусто — файла нет, он чужой или испорчен.
+    [[nodiscard]] std::vector<std::uint8_t> loadPipelineCache();
+    // Записать кэш пайплайнов, если появились новые: wait — сейчас (выход, уход в фон), иначе — задачей «фон».
+    void savePipelineCache(bool wait);
+    [[nodiscard]] PipelineCacheIdentity pipelineCacheIdentity() const;
     bool recreateWorldTargets();
     void destroyWorldTargets();
     // Цель без проверок лимитов вызова (промежуточные цели мира тоже). 0 — ошибка.
@@ -346,6 +379,8 @@ private:
     void destroyTarget(std::uint32_t& id);
     [[nodiscard]] VkFormat vulkanFormat(TargetFormat format) const noexcept;
 
+    // Формат образов swapchain для поверхности; nullopt — поверхность не сообщила форматов.
+    [[nodiscard]] std::optional<VkSurfaceFormatKHR> chooseSurfaceFormat() const;
     bool recreateSwapchain();
     void destroySwapchainResources();
     void loseSurface(bool restoreImmediately);
@@ -428,7 +463,18 @@ private:
     VkPipelineCache m_pipelineCache = VK_NULL_HANDLE;
     // Проходы: [класс][0 — очистка, 1 — загрузка]. Swapchain — по формату поверхности, пересоздаётся с ним.
     std::array<std::array<VkRenderPass, 2>, kPassClassCount> m_renderPasses{};
-    std::array<VkPipeline, kPipelineCount> m_pipelines{};
+    // Готовые пайплайны: их пишут и фоновые задачи (M13b) — атомарно, место заполняется один раз.
+    std::array<std::atomic<VkPipeline>, kPipelineCount> m_pipelines{};
+    std::vector<core::TaskHandle> m_prewarm; // фоновые задачи пайплайнов
+    std::atomic<std::uint32_t> m_pipelinesReady{0};
+    std::uint32_t m_framePipelines = 0; // пайплайнов, созданных кадром (фон не успел) — этого кадра
+    std::uint32_t m_framePipelinesTotal = 0; // … и с запуска
+    std::atomic<bool> m_pipelineCacheDirty{false}; // созданы пайплайны после записи кэша
+    std::chrono::steady_clock::time_point m_pipelineCacheSaved; // когда кэш писали последний раз (или запуск)
+    std::uint64_t m_pipelineCacheBytes = 0; // размер данных Vulkan, прочитанных или записанных последними
+    std::uint32_t m_pipelineCacheCrc = 0; // их контрольная сумма: те же данные заново не пишутся
+    std::uint64_t m_pipelineCacheLoaded = 0; // байт кэша, прочитанных при запуске
+    core::TaskHandle m_pipelineCacheWrite; // запись файла кэша
     VkFormat m_renderPassFormat = VK_FORMAT_UNDEFINED;
     VkCommandPool m_uploadPool = VK_NULL_HANDLE;
     Buffer m_indexBuffer;
@@ -800,11 +846,32 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
         return false;
     }
 
+    // Кэш пайплайнов — с данными прошлого запуска, если файл свой и цел. Драйвер, который их всё же не принял, —
+    // пустой кэш.
+    const std::vector<std::uint8_t> cacheFile = loadPipelineCache();
+    const std::span<const std::uint8_t> cacheData =
+        cacheFile.empty() ? std::span<const std::uint8_t>{} : unpackPipelineCache(pipelineCacheIdentity(), cacheFile);
     VkPipelineCacheCreateInfo cacheInfo{};
     cacheInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    if (!check(vkCreatePipelineCache(m_device, &cacheInfo, nullptr, &m_pipelineCache), "vkCreatePipelineCache")) {
+    cacheInfo.initialDataSize = cacheData.size();
+    cacheInfo.pInitialData = cacheData.empty() ? nullptr : cacheData.data();
+    VkResult cacheResult = vkCreatePipelineCache(m_device, &cacheInfo, nullptr, &m_pipelineCache);
+    if (cacheResult != VK_SUCCESS && !cacheData.empty()) {
+        RCCFRG_LOG_INFO("render", "Кэш пайплайнов: драйвер не принял данные с диска — кэш пустой");
+        cacheInfo.initialDataSize = 0;
+        cacheInfo.pInitialData = nullptr;
+        m_pipelineCache = VK_NULL_HANDLE;
+        cacheResult = vkCreatePipelineCache(m_device, &cacheInfo, nullptr, &m_pipelineCache);
+    } else if (cacheResult == VK_SUCCESS && !cacheData.empty()) {
+        m_pipelineCacheLoaded = cacheData.size();
+        m_pipelineCacheBytes = cacheData.size();
+        m_pipelineCacheCrc = core::crc32(cacheData);
+        RCCFRG_LOG_INFO("render", "Кэш пайплайнов: загружен %zu байт", cacheData.size());
+    }
+    if (!check(cacheResult, "vkCreatePipelineCache")) {
         return false;
     }
+    m_pipelineCacheSaved = std::chrono::steady_clock::now();
 
     VkCommandPoolCreateInfo uploadPool{};
     uploadPool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -906,6 +973,15 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
             }
         }
     }
+    // Пайплайны — в фоне, пока игра грузит данные: проходы swapchain — уже сейчас, по формату поверхности (первый
+    // кадр их не пересоздаёт), цели RGBA16F — только где формат есть (иначе цели RGBA8).
+    if (const std::optional<VkSurfaceFormatKHR> surfaceFormat = chooseSurfaceFormat()) {
+        (void)createSwapchainPasses(surfaceFormat->format);
+    }
+    prewarmPipelines(PassClass::Rgba8);
+    if (m_halfFloatTargets) {
+        prewarmPipelines(PassClass::Rgba16F);
+    }
 
     error.clear();
     return true;
@@ -982,6 +1058,7 @@ bool VulkanRenderer::createSwapchainPasses(VkFormat format) {
         return false;
     }
     m_renderPassFormat = format;
+    prewarmPipelines(PassClass::Swapchain);
     return true;
 }
 
@@ -997,27 +1074,144 @@ void VulkanRenderer::destroySwapchainPasses() {
 }
 
 void VulkanRenderer::destroyPipelines(PassClass passClass) {
+    waitPrewarm();
     for (int program = 0; program < kProgramCount; ++program) {
         for (int blend = 0; blend < kBlendModeCount; ++blend) {
-            VkPipeline& handle = m_pipelines[pipelineIndex(program, blend, static_cast<int>(passClass))];
-            if (handle != VK_NULL_HANDLE) {
+            std::atomic<VkPipeline>& slot = m_pipelines[pipelineIndex(program, blend, static_cast<int>(passClass))];
+            if (const VkPipeline handle = slot.exchange(VK_NULL_HANDLE); handle != VK_NULL_HANDLE) {
                 vkDestroyPipeline(m_device, handle, nullptr);
-                handle = VK_NULL_HANDLE;
+                m_pipelinesReady.fetch_sub(1);
             }
         }
     }
 }
 
+VkPipeline VulkanRenderer::storePipeline(std::size_t index, VkPipeline created) {
+    if (created == VK_NULL_HANDLE) {
+        return m_pipelines[index].load(std::memory_order_acquire);
+    }
+    VkPipeline expected = VK_NULL_HANDLE;
+    if (m_pipelines[index].compare_exchange_strong(expected, created, std::memory_order_acq_rel)) {
+        m_pipelinesReady.fetch_add(1);
+        m_pipelineCacheDirty.store(true);
+        return created;
+    }
+    vkDestroyPipeline(m_device, created, nullptr); // другой поток успел раньше
+    return expected;
+}
+
 VkPipeline VulkanRenderer::pipeline(Program program, BlendMode blend, PassClass passClass) {
-    VkPipeline& handle =
-        m_pipelines[pipelineIndex(static_cast<int>(program), static_cast<int>(blend), static_cast<int>(passClass))];
-    if (handle == VK_NULL_HANDLE) {
-        const VkRenderPass renderPass = m_renderPasses[static_cast<std::size_t>(passClass)][0];
-        if (renderPass != VK_NULL_HANDLE) {
-            handle = createPipeline(program, blend, renderPass);
+    const std::size_t index =
+        pipelineIndex(static_cast<int>(program), static_cast<int>(blend), static_cast<int>(passClass));
+    if (const VkPipeline ready = m_pipelines[index].load(std::memory_order_acquire); ready != VK_NULL_HANDLE) {
+        return ready;
+    }
+    const VkRenderPass renderPass = m_renderPasses[static_cast<std::size_t>(passClass)][0];
+    if (renderPass == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    // Фон не успел (или пайплайн не из известных заранее): кадр создаёт его сам.
+    ++m_framePipelines;
+    ++m_framePipelinesTotal;
+    return storePipeline(index, createPipeline(program, blend, renderPass));
+}
+
+void VulkanRenderer::prewarmPipelines(PassClass passClass) {
+    const VkRenderPass renderPass = m_renderPasses[static_cast<std::size_t>(passClass)][0];
+    if (!m_config.prewarmPipelines || renderPass == VK_NULL_HANDLE) {
+        return;
+    }
+    for (int program = 0; program < kProgramCount; ++program) {
+        for (int blend = 0; blend < kBlendModeCount; ++blend) {
+            if (!knownPipeline(program, blend)) {
+                continue;
+            }
+            const std::size_t index = pipelineIndex(program, blend, static_cast<int>(passClass));
+            // Проход — значением: главный поток удаляет его только после waitPrewarm.
+            m_prewarm.push_back(core::jobs().schedule(
+                [this, index, program, blend, renderPass] {
+                    if (m_pipelines[index].load(std::memory_order_acquire) == VK_NULL_HANDLE) {
+                        (void)storePipeline(index, createPipeline(static_cast<Program>(program),
+                                                                  static_cast<BlendMode>(blend), renderPass));
+                    }
+                },
+                {}, core::JobPriority::Background));
         }
     }
-    return handle;
+}
+
+void VulkanRenderer::waitPrewarm() {
+    core::jobs().waitAll(m_prewarm);
+    m_prewarm.clear();
+}
+
+PipelineCacheIdentity VulkanRenderer::pipelineCacheIdentity() const {
+    PipelineCacheIdentity identity;
+    identity.engineVersion = core::versionString();
+    identity.vendorId = m_properties.vendorID;
+    identity.deviceId = m_properties.deviceID;
+    identity.driverVersion = m_properties.driverVersion;
+    std::copy(std::begin(m_properties.pipelineCacheUUID), std::end(m_properties.pipelineCacheUUID),
+              identity.cacheUuid.begin());
+    return identity;
+}
+
+std::vector<std::uint8_t> VulkanRenderer::loadPipelineCache() {
+    const std::string& path = m_config.pipelineCachePath;
+    if (path.empty() || !core::fileExists(path)) {
+        return {};
+    }
+    std::string error;
+    std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path, error);
+    if (!bytes) {
+        return {};
+    }
+    std::string reason;
+    if (unpackPipelineCache(pipelineCacheIdentity(), *bytes, &reason).empty()) {
+        // Чужой или испорченный файл — молча: пайплайны создадутся заново, файл перепишется.
+        RCCFRG_LOG_INFO("render", "Кэш пайплайнов на диске не подходит (%s) — создаётся заново", reason.c_str());
+        return {};
+    }
+    return std::move(*bytes);
+}
+
+void VulkanRenderer::savePipelineCache(bool wait) {
+    const std::string& path = m_config.pipelineCachePath;
+    if (path.empty() || m_pipelineCache == VK_NULL_HANDLE || !m_pipelineCacheDirty.load()) {
+        return;
+    }
+    if (!wait && !m_pipelineCacheWrite.done()) {
+        return; // прошлая запись ещё идёт — в следующий раз
+    }
+    m_pipelineCacheDirty.store(false);
+    m_pipelineCacheSaved = std::chrono::steady_clock::now();
+    std::size_t size = 0;
+    if (vkGetPipelineCacheData(m_device, m_pipelineCache, &size, nullptr) != VK_SUCCESS || size == 0) {
+        return;
+    }
+    std::vector<std::uint8_t> data(size);
+    if (vkGetPipelineCacheData(m_device, m_pipelineCache, &size, data.data()) != VK_SUCCESS) {
+        return;
+    }
+    data.resize(size);
+    const std::uint32_t crc = core::crc32(data);
+    if (data.size() == m_pipelineCacheBytes && crc == m_pipelineCacheCrc) {
+        return; // все пайплайны нашлись в кэше — на диске то же самое
+    }
+    m_pipelineCacheBytes = data.size();
+    m_pipelineCacheCrc = crc;
+    auto write = [path, file = packPipelineCache(pipelineCacheIdentity(), data), bytes = data.size()] {
+        (void)core::createDirectories(core::parentPath(path));
+        if (core::writeFileAtomic(path, file)) {
+            RCCFRG_LOG_INFO("render", "Кэш пайплайнов: записан %zu байт", bytes);
+        }
+    };
+    core::jobs().wait(m_pipelineCacheWrite);
+    if (wait) {
+        write();
+    } else {
+        m_pipelineCacheWrite = core::jobs().schedule(std::move(write), {}, core::JobPriority::Background);
+    }
 }
 
 VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRenderPass renderPass) {
@@ -1193,6 +1387,30 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
 // ---------------------------------------------------------------------------------------------
 // Swapchain и поверхность
 
+std::optional<VkSurfaceFormatKHR> VulkanRenderer::chooseSurfaceFormat() const {
+    std::uint32_t formatCount = 0;
+    vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, nullptr);
+    std::vector<VkSurfaceFormatKHR> formats(formatCount);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, formats.data());
+    if (formats.empty()) {
+        RCCFRG_LOG_ERROR("render", "Поверхность не сообщила ни одного формата");
+        return std::nullopt;
+    }
+    // UNORM, а не SRGB: цвета пиксель-арта задаются в sRGB и смешиваются так же, как в редакторах графики.
+    VkSurfaceFormatKHR surfaceFormat = formats.front();
+    for (const VkSurfaceFormatKHR& candidate : formats) {
+        if ((candidate.format == VK_FORMAT_B8G8R8A8_UNORM || candidate.format == VK_FORMAT_R8G8B8A8_UNORM) &&
+            candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            surfaceFormat = candidate;
+            break;
+        }
+    }
+    if (surfaceFormat.format == VK_FORMAT_UNDEFINED) {
+        surfaceFormat.format = VK_FORMAT_B8G8R8A8_UNORM;
+    }
+    return surfaceFormat;
+}
+
 bool VulkanRenderer::recreateSwapchain() {
     if (m_surfaceLost || m_surface == VK_NULL_HANDLE) {
         return false;
@@ -1222,26 +1440,11 @@ bool VulkanRenderer::recreateSwapchain() {
         return false; // окно свёрнуто
     }
 
-    std::uint32_t formatCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, nullptr);
-    std::vector<VkSurfaceFormatKHR> formats(formatCount);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(m_physicalDevice, m_surface, &formatCount, formats.data());
-    if (formats.empty()) {
-        RCCFRG_LOG_ERROR("render", "Поверхность не сообщила ни одного формата");
+    const std::optional<VkSurfaceFormatKHR> chosenFormat = chooseSurfaceFormat();
+    if (!chosenFormat) {
         return false;
     }
-    // UNORM, а не SRGB: цвета пиксель-арта задаются в sRGB и смешиваются так же, как в редакторах графики.
-    VkSurfaceFormatKHR surfaceFormat = formats.front();
-    for (const VkSurfaceFormatKHR& candidate : formats) {
-        if ((candidate.format == VK_FORMAT_B8G8R8A8_UNORM || candidate.format == VK_FORMAT_R8G8B8A8_UNORM) &&
-            candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            surfaceFormat = candidate;
-            break;
-        }
-    }
-    if (surfaceFormat.format == VK_FORMAT_UNDEFINED) {
-        surfaceFormat.format = VK_FORMAT_B8G8R8A8_UNORM;
-    }
+    const VkSurfaceFormatKHR surfaceFormat = *chosenFormat;
 
     VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR; // всегда поддерживается, вертикальная синхронизация
     if (!m_config.vsync) {
@@ -1741,6 +1944,8 @@ bool VulkanRenderer::tryRestoreSurface() {
 }
 
 void VulkanRenderer::onSurfaceLost() {
+    // Android может убить процесс в фоне без выхода: новые пайплайны — на диск сейчас.
+    savePipelineCache(true);
     loseSurface(/*restoreImmediately=*/false);
 }
 
@@ -2289,6 +2494,12 @@ bool VulkanRenderer::beginFrame(Color barColor) {
 
     ++m_frameNumber;
     trimScratch();
+    // Новые пайплайны — в файл кэша не чаще раза в 10 с (запись — задачей «фон»).
+    if (m_pipelineCacheDirty.load(std::memory_order_relaxed) &&
+        std::chrono::steady_clock::now() - m_pipelineCacheSaved >= kPipelineCacheSaveInterval) {
+        savePipelineCache(false);
+    }
+    m_framePipelines = 0;
     // Мир идёт через промежуточную цель: «пиксель-арт» с дробным масштабом — всегда; фильтры — если они были в
     // прошлом кадре; снимок мира — если его просили. Цель создаётся при первой нужде (это ждёт GPU, но один раз).
     const bool wantTarget = m_pixelArtTarget || m_filtersLastFrame || m_snapshotWanted;
@@ -3117,6 +3328,7 @@ void VulkanRenderer::endFrame() {
     m_lastStats.vertices = m_drawVertices;
     m_lastStats.filterPasses = m_filterPasses;
     m_lastStats.renderPasses = m_renderPassCount;
+    m_lastStats.pipelinesCreatedInFrame = m_framePipelines;
     vmaFlushAllocation(m_allocator, frame.vertices.allocation, 0, sizeof(SpriteVertex) * m_vertexCount);
     for (const GeometryChunk& chunk : frame.geometry) {
         if (chunk.vertexCount > 0) {
@@ -3177,6 +3389,9 @@ FrameStats VulkanRenderer::frameStats() const {
         m_textures.begin(), m_textures.end(), [](const TextureResource& t) { return t.image != VK_NULL_HANDLE; }));
     stats.textureBytes = m_textureBytes;
     stats.bufferBytes = m_bufferBytes;
+    stats.pipelines = m_pipelinesReady.load(std::memory_order_relaxed);
+    stats.pipelinesCreatedInFrames = m_framePipelinesTotal;
+    stats.pipelineCacheLoaded = m_pipelineCacheLoaded;
     return stats;
 }
 
@@ -3241,6 +3456,17 @@ void VulkanRenderer::finishScreenshot() {
 
 VulkanRenderer::~VulkanRenderer() {
     if (m_device != VK_NULL_HANDLE) {
+        // Фоновые пайплайны читают проходы и кэш: дождаться их. Кэш — на диск (запись, которую остановленные задачи
+        // не успели, — заново).
+        waitPrewarm();
+        RCCFRG_LOG_INFO("render", "Пайплайнов: %u, из них создано кадрами (фон не успел): %u", m_pipelinesReady.load(),
+                        m_framePipelinesTotal);
+        core::jobs().wait(m_pipelineCacheWrite);
+        if (!m_pipelineCacheWrite.done()) {
+            m_pipelineCacheDirty.store(true);
+            m_pipelineCacheBytes = 0;
+        }
+        savePipelineCache(true);
         vkDeviceWaitIdle(m_device);
         if (m_screenshot.pending) {
             finishScreenshot();

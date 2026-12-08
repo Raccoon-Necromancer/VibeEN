@@ -160,6 +160,10 @@ struct FrameStats {
     std::uint64_t renderTargetBytes = 0; // их память (входит и в textureBytes)
     std::uint32_t filterPasses = 0; // полноэкранных проходов фильтров последнего кадра
     std::uint32_t renderPasses = 0; // проходов рендера последнего кадра (со сменой цели)
+    std::uint32_t pipelines = 0; // готовых пайплайнов (M13b)
+    std::uint32_t pipelinesCreatedInFrame = 0; // созданных кадром последним: фоновые задачи не успели
+    std::uint32_t pipelinesCreatedInFrames = 0; // … и всеми кадрами с запуска
+    std::uint64_t pipelineCacheLoaded = 0; // байт кэша пайплайнов, прочитанных с диска при запуске
 };
 
 struct RendererConfig {
@@ -168,6 +172,12 @@ struct RendererConfig {
     bool vsync = true;
     ViewportSettings viewport;
     WorldScaling worldScaling = WorldScaling::PixelArt;
+    // Файл кэша пайплайнов (M13b, pipeline_cache.hpp): обычно "user://cache/pipelines.bin"; пусто — кэш только
+    // в памяти. Читается при создании рендера, пишется после новых пайплайнов (не чаще раза в 10 с), при уходе
+    // в фон (onSurfaceLost) и при удалении рендера.
+    std::string pipelineCachePath;
+    // Известные заранее пайплайны — задачами «фон» при запуске (иначе — каждый при первой нужде, в кадре).
+    bool prewarmPipelines = true;
 };
 
 // Рендерер. Сейчас один бэкенд — Vulkan 1.1 (см. ADR-0001).

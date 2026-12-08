@@ -7,6 +7,7 @@ rccfrg_add_module(render
         src/filters.cpp
         src/font.cpp
         src/image.cpp
+        src/pipeline_cache.cpp
         src/resources.cpp
         src/text.cpp
         src/tilemap.cpp
@@ -23,6 +24,7 @@ rccfrg_add_module(render
         tests/canvas_tests.cpp
         tests/filters_tests.cpp
         tests/image_tests.cpp
+        tests/pipeline_cache_tests.cpp
         tests/text_tests.cpp
         tests/tilemap_tests.cpp
         tests/viewport_tests.cpp)

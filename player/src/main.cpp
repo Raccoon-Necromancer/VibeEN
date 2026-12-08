@@ -455,9 +455,13 @@ std::string resourceLine(const core::ResourceStats& stats) {
 // Строка «Рендер» панели отладки (F3, шаг M13a): цели рисования и их память, проходы фильтров, живые частицы.
 std::string renderLine(const render::FrameStats& stats, int particles) {
     char line[256];
-    std::snprintf(line, sizeof(line), "Рендер: целей %u (%s) · проходов %u · фильтров %u · частиц %d",
+    std::snprintf(line, sizeof(line),
+                  "Рендер: целей %u (%s) · проходов %u · фильтров %u · частиц %d\n"
+                  "Пайплайнов %u, создано в кадре: %u · кэш с диска %s",
                   static_cast<unsigned>(stats.renderTargets), megabytes(stats.renderTargetBytes).c_str(),
-                  static_cast<unsigned>(stats.renderPasses), static_cast<unsigned>(stats.filterPasses), particles);
+                  static_cast<unsigned>(stats.renderPasses), static_cast<unsigned>(stats.filterPasses), particles,
+                  static_cast<unsigned>(stats.pipelines), static_cast<unsigned>(stats.pipelinesCreatedInFrames),
+                  stats.pipelineCacheLoaded > 0 ? megabytes(stats.pipelineCacheLoaded).c_str() : "нет");
     return line;
 }
 
@@ -735,8 +739,16 @@ int main(int argc, char** argv) {
 #endif
 
     std::string error;
-    auto renderer = render::Renderer::create(
-        window->handle(), {.validation = options.validation, .vsync = options.vsync, .viewport = {}}, error);
+    // Кэш пайплайнов (M13b) — в папке данных пользователя: второй запуск не компилирует шейдеры заново.
+    const std::string pipelineCache =
+        core::mountInfo(core::kUserScheme) ? std::string("user://cache/pipelines.bin") : std::string();
+    auto renderer = render::Renderer::create(window->handle(),
+                                             {.validation = options.validation,
+                                              .vsync = options.vsync,
+                                              .viewport = {},
+                                              .worldScaling = render::WorldScaling::PixelArt,
+                                              .pipelineCachePath = pipelineCache},
+                                             error);
     if (!renderer) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось запустить графику Vulkan.\n\n" + error);
         return 1;
