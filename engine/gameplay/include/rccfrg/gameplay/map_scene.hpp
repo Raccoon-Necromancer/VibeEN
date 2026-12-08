@@ -320,6 +320,16 @@ private:
 
     [[nodiscard]] std::optional<StepIntent> keyboardIntent() const;
 
+    // --- камера (map_scene.cpp, M13c) ---
+    // Шаг карты без камеры: события, движение, ввод.
+    void updateMap();
+    // Шаг камеры — в конце каждого шага сцены: центр идёт к цели (середина клетки героя, события или точка).
+    void updateCamera();
+    // Точка, за которой следит камера (лп, без интерполяции).
+    [[nodiscard]] std::pair<float, float> cameraTarget() const;
+    // Камера сразу в цели: вход на карту, перенос по той же карте, загрузка.
+    void jumpCamera();
+
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
     void drawCharacters(render::Renderer& renderer, const render::RectF& view, double alpha, double scale);
@@ -384,6 +394,16 @@ private:
     std::optional<audio::MusicState> m_mapMusic;
     static constexpr int kEncounterFlashSteps = 18; // две вспышки
     static constexpr int kEncounterSteps = 44; // всего (около 0,7 с)
+
+    // Камера (M13c): следует за героем (kRoutePlayer), событием по ID или стоит в точке (kCameraPoint).
+    static constexpr int kCameraPoint = -2;
+    render::Camera m_camera;
+    int m_cameraTarget = data::kRoutePlayer;
+    float m_cameraPointX = 0.0f; // точка kCameraPoint, лп
+    float m_cameraPointY = 0.0f;
+    // Переходы камеры через край зацикленной карты в прошлом кадре: погода на экране от переноса не прыгает.
+    std::int64_t m_drawnWrapsX = 0;
+    std::int64_t m_drawnWrapsY = 0;
 };
 
 } // namespace rccfrg::gameplay

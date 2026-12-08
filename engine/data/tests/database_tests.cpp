@@ -355,6 +355,31 @@ TEST_CASE("Навыки, враги и группы врагов разбира�
     CHECK(db.troop(1)->members.at(0).x == doctest::Approx(0.5));
 }
 
+TEST_CASE("Камера карты в system.json (M13c)") {
+    // Без "camera" — без сглаживания и мёртвой зоны: камера держит героя по центру, как до M13c.
+    const auto plain = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1 })"), "system.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->camera.smoothTime == 0);
+    CHECK(plain.value->camera.deadZone == 0);
+
+    const auto custom = parseSystem(
+        bytes(R"({ "format": "rccfrg.system", "version": 1, "camera": { "smoothTime": 150, "deadZone": 24 } })"),
+        "system.json");
+    REQUIRE_MESSAGE(custom.ok(), custom.error);
+    CHECK(custom.value->camera.smoothTime == 150);
+    CHECK(custom.value->camera.deadZone == 24);
+
+    const auto errorOf = [](std::string_view camera) {
+        return parseSystem(bytes(std::string(R"({ "format": "rccfrg.system", "version": 1, "camera": )") +
+                                 std::string(camera) + " }"),
+                           "system.json")
+            .error;
+    };
+    CHECK(contains(errorOf(R"({ "smoothTime": 5000 })"), "«camera.smoothTime»"));
+    CHECK(contains(errorOf(R"({ "deadZone": -1 })"), "«camera.deadZone»"));
+    CHECK(contains(errorOf("150"), "«camera»"));
+}
+
 TEST_CASE("Настройки боя в system.json") {
     // Без "battle" — вид спереди, d20 и таблица имён по умолчанию.
     const auto plain = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1 })"), "system.json");

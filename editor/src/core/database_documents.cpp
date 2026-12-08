@@ -162,8 +162,14 @@ constexpr DbField kBattle[] = {
     object("sounds", "battleSounds", kBattleSounds, kBattleSoundsOrder),
     optional("params", K::FormulaParams, "formulaParams"),
 };
-constexpr std::string_view kSystemOrder[] = {"format", "version", "party",     "gold",       "currency", "equipSlots",
-                                             "sounds", "icons",   "saveSlots", "saveInMenu", "battle",   "elements"};
+constexpr std::string_view kCameraOrder[] = {"smoothTime", "deadZone"};
+constexpr DbField kCamera[] = {
+    number("smoothTime", "cameraSmoothTime", 0, data::kMaxCameraSmoothTime, 0),
+    number("deadZone", "cameraDeadZone", 0, data::kMaxCameraDeadZone, 0),
+};
+constexpr std::string_view kSystemOrder[] = {"format",     "version",  "party", "gold",      "currency",
+                                             "equipSlots", "sounds",   "icons", "saveSlots", "saveInMenu",
+                                             "battle",     "elements", "camera"};
 constexpr DbField kSystemFields[] = {
     optional("party", K::Party, "party"),
     number("gold", "gold", 0, data::kMaxGold, 0),
@@ -175,6 +181,7 @@ constexpr DbField kSystemFields[] = {
     flag("saveInMenu", "saveInMenu", true),
     object("battle", "battle", kBattle, kBattleOrder),
     optional("elements", K::Elements, "elements"),
+    object("camera", "camera", kCamera, kCameraOrder),
 };
 
 // --- навыки (M6a)

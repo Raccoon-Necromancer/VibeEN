@@ -258,6 +258,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         scene->m_restoredMusic = start.restore->music;
     }
     scene->buildTileLayers(resources.renderer());
+    scene->jumpCamera();
 
     // Параллельные общие события живут вместе с картой.
     for (const auto& [id, common] : game.commonEvents) {
@@ -423,6 +424,11 @@ std::string MapScene::statusText() const {
 }
 
 void MapScene::update() {
+    updateMap();
+    updateCamera();
+}
+
+void MapScene::updateMap() {
     if (m_transferring) {
         return; // ждём затемнения: сцена вот-вот сменится
     }
@@ -500,26 +506,68 @@ void MapScene::update() {
     }
 }
 
+std::pair<float, float> MapScene::cameraTarget() const {
+    const auto tile = static_cast<float>(m_world->tileSize());
+    if (m_cameraTarget == kCameraPoint) {
+        return {m_cameraPointX, m_cameraPointY};
+    }
+    scene::Entity entity = m_player;
+    if (m_cameraTarget > 0) {
+        if (const scene::Entity event = eventEntity(m_cameraTarget); event != scene::kNoEntity) {
+            entity = event;
+        }
+    }
+    // Середина клетки цели.
+    const auto& motion = m_world->registry().get<scene::Motion>(entity);
+    return {motion.x + tile / 2.0f, motion.y + tile / 2.0f};
+}
+
+void MapScene::jumpCamera() {
+    const data::MapDef& map = m_world->map();
+    m_camera.setBounds({m_world->pixelWidth(), m_world->pixelHeight(), map.loopsX(), map.loopsY()});
+    const data::SystemDef::Camera& settings = m_context.game.database.system.camera;
+    m_camera.setSmoothing(static_cast<float>(settings.smoothTime) / 1000.0f, static_cast<float>(settings.deadZone));
+    const auto [x, y] = cameraTarget();
+    m_camera.jumpTo(x, y);
+    m_drawnWrapsX = m_camera.wrapsX();
+    m_drawnWrapsY = m_camera.wrapsY();
+}
+
+void MapScene::updateCamera() {
+    const auto [x, y] = cameraTarget();
+    m_camera.update(x, y);
+}
+
 void MapScene::draw(render::Renderer& renderer, double alpha) {
     const render::Viewport& viewport = renderer.viewport();
     const auto visibleWidth = static_cast<float>(viewport.visibleWidth);
     const auto visibleHeight = static_cast<float>(viewport.visibleHeight);
     const auto tile = static_cast<float>(m_world->tileSize());
 
-    // Камера следует за серединой клетки героя (с интерполяцией между логическими шагами).
-    const auto& motion = m_world->registry().get<scene::Motion>(m_player);
-    const float heroX = motion.interpolatedX(alpha) + tile / 2.0f;
-    const float heroY = motion.interpolatedY(alpha) + tile / 2.0f;
-    // Сетка привязки — пиксели промежуточной текстуры мира (или экрана в гладком режиме).
-    const double snapScale = renderer.worldSnapScale();
-    const render::Camera2D camera = render::followCamera(heroX, heroY, visibleWidth, visibleHeight,
-                                                         m_world->pixelWidth(), m_world->pixelHeight(), snapScale);
-    RectF view{camera.x, camera.y, visibleWidth, visibleHeight};
-    // Переход к бою: вид сужается к герою — он остаётся на месте, мир вокруг приближается.
-    if (const float zoom = encounterZoom(); zoom > 1.0f) {
-        view = {heroX - (heroX - camera.x) / zoom, heroY - (heroY - camera.y) / zoom, visibleWidth / zoom,
-                visibleHeight / zoom};
+    // Вид — от камеры (с интерполяцией между логическими шагами): масштаб, тряска, край мира.
+    RectF view = m_camera.view(alpha, visibleWidth, visibleHeight);
+    float zoom = m_camera.zoom(alpha);
+    // Переход к бою: вид сужается к герою — он остаётся на месте, мир вокруг приближается (множитель масштаба камеры).
+    if (const float encounter = encounterZoom(); encounter > 1.0f) {
+        const auto& motion = m_world->registry().get<scene::Motion>(m_player);
+        float heroX = motion.interpolatedX(alpha) + tile / 2.0f;
+        float heroY = motion.interpolatedY(alpha) + tile / 2.0f;
+        // Зацикленная карта: копия героя, ближайшая к середине вида.
+        if (m_world->map().loopsX()) {
+            heroX += m_world->pixelWidth() * std::round((view.x + view.width / 2.0f - heroX) / m_world->pixelWidth());
+        }
+        if (m_world->map().loopsY()) {
+            heroY +=
+                m_world->pixelHeight() * std::round((view.y + view.height / 2.0f - heroY) / m_world->pixelHeight());
+        }
+        view = {heroX - (heroX - view.x) / encounter, heroY - (heroY - view.y) / encounter, view.width / encounter,
+                view.height / encounter};
+        zoom *= encounter;
     }
+    // Сетка привязки — пиксели промежуточной текстуры мира (или экрана в гладком режиме) при масштабе камеры.
+    const double snapScale = renderer.worldSnapScale() * static_cast<double>(zoom);
+    view.x = render::snapToPixels(view.x, snapScale);
+    view.y = render::snapToPixels(view.y, snapScale);
     renderer.setView(view);
     // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
     renderer.setWorldFilters(
@@ -536,7 +584,14 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     // Частицы — поверх всего мира: привязанные к экрану — от левого верхнего угла вида.
     m_particles.draw(renderer, data::ParticleSpace::World);
     m_particles.draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
-    // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё.
+    // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё. Камера перешла через
+    // край зацикленной карты — вид перенесён на размер карты, частицы погоды на экране остаются на месте.
+    if (m_camera.wrapsX() != m_drawnWrapsX || m_camera.wrapsY() != m_drawnWrapsY) {
+        m_context.weather.shiftView(-static_cast<float>(m_camera.wrapsX() - m_drawnWrapsX) * m_world->pixelWidth(),
+                                    -static_cast<float>(m_camera.wrapsY() - m_drawnWrapsY) * m_world->pixelHeight());
+        m_drawnWrapsX = m_camera.wrapsX();
+        m_drawnWrapsY = m_camera.wrapsY();
+    }
     m_context.weather.draw(renderer, view);
 
     renderer.beginUi();
@@ -589,10 +644,6 @@ void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, dou
                             {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)});
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Интерфейс: координаты — физические пиксели области вывода, размеры задаются в логических
-// пикселях и умножаются на масштаб, поэтому текст чёткий и одного видимого размера на любом экране.
 
 // ---------------------------------------------------------------------------------------------
 // Интерфейс: координаты — физические пиксели области вывода, размеры задаются в логических

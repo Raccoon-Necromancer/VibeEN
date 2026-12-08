@@ -216,6 +216,7 @@ void MapScene::performTransfer() {
             return;
         }
         m_world->teleport(m_player, command.x, command.y, facing);
+        jumpCamera();
         return;
     }
 

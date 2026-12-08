@@ -78,6 +78,12 @@ public:
     void update();
     // Нарисовать частицы погоды (проход мира, вид view в пикселях мира): движение вида с прошлого раза сдвигает их.
     void draw(render::Renderer& renderer, const render::RectF& view);
+    // Вид перенесён на (dx, dy) без движения камеры (переход через край зацикленной карты, M13c): частицы на экране
+    // остаются на месте.
+    void shiftView(float dx, float dy) noexcept {
+        m_viewX += dx;
+        m_viewY += dy;
+    }
     // Затемнение дождя и грозы и вспышка молнии — матрица цвета мира (единичная без дождя и грозы).
     [[nodiscard]] render::ColorMatrix colorMatrix() const noexcept;
     // Молния ударила на этом шаге (лог, сценарии CI).

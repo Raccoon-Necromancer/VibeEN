@@ -1519,6 +1519,15 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
         } else {
             system.battle.params = defaultFormulaParams();
         }
+        if (const Json* camera = optionalField(document, "camera")) {
+            requireObject(*camera, "camera");
+            if (const Json* time = optionalField(*camera, "smoothTime")) {
+                system.camera.smoothTime = asIntInRange(*time, "camera.smoothTime", 0, kMaxCameraSmoothTime);
+            }
+            if (const Json* zone = optionalField(*camera, "deadZone")) {
+                system.camera.deadZone = asIntInRange(*zone, "camera.deadZone", 0, kMaxCameraDeadZone);
+            }
+        }
         return system;
     });
 }

@@ -618,15 +618,21 @@ struct SetDef {
 //     "sounds": { "buy": "assets/audio/sounds/buy.ogg", "use": "…", "equip": "…", "error": "…", "thunder": "…" },
 //     "icons": { "image": "assets/system/icons.png", "size": 64 },
 //     "saveSlots": 8, "saveInMenu": true, "battle": { … см. BattleSystemDef … },
-//     "elements": [ { "id": "physical", "name": "str:element.physical" } ] }
+//     "elements": [ { "id": "physical", "name": "str:element.physical" } ],
+//     "camera": { "smoothTime": 150, "deadZone": 0 } }
 //
 // "party" — начальная партия по порядку, "gold" — начальное золото. "icons" — лист иконок
 // предметов и снаряжения: квадратные клетки "size" пикселей слева направо, сверху вниз, номер
-// клетки — поле "icon" записи. Все поля необязательны.
+// клетки — поле "icon" записи. "camera" (M13c) — камера карты: время сглаживания следования в миллисекундах
+// (0 — камера держит цель точно) и «мёртвая зона» у центра в логических пикселях. Все поля необязательны.
 struct IconSheetDef {
     std::string image; // пусто — иконок нет
     int size = 64;
 };
+
+// Пределы настроек камеры (system.json, "camera").
+inline constexpr int kMaxCameraSmoothTime = 2000; // мс
+inline constexpr int kMaxCameraDeadZone = 480; // лп
 
 struct SystemDef {
     std::vector<int> party;
@@ -646,6 +652,11 @@ struct SystemDef {
     bool saveInMenu = true;
     BattleSystemDef battle;
     std::vector<ElementDef> elements; // "elements": стихии урона
+    // Камера карты (M13c): время сглаживания следования, мс (0 — без сглаживания), и мёртвая зона, лп.
+    struct Camera {
+        int smoothTime = 0;
+        int deadZone = 0;
+    } camera;
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
     // Вид вещей слота; слота нет — вид по умолчанию по ID.
