@@ -814,6 +814,19 @@
               "branches": [
                 [
                   {
+                    "cmd": "screen-flash",
+                    "color": "#ffd84a",
+                    "strength": 120,
+                    "frames": 30,
+                    "wait": false
+                  },
+                  {
+                    "cmd": "particles",
+                    "effect": 2,
+                    "target": "this",
+                    "mode": "once"
+                  },
+                  {
                     "cmd": "text",
                     "speaker": "Пчеловод",
                     "text": "Держи соты! Пчёлы сегодня добрые."

@@ -433,9 +433,22 @@
               "map": "meadow",
               "x": 31,
               "y": 21,
-              "direction": "down"
+              "direction": "down",
+              "transition": "dissolve"
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Искры",
+      "x": 5,
+      "y": 1,
+      "pages": [
+        {
+          "priority": "below",
+          "particles": 1
         }
       ]
     }
