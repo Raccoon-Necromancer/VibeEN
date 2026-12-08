@@ -41,6 +41,7 @@
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
 #include <rccfrg/gameplay/tile_atlas.hpp>
+#include <rccfrg/gameplay/weather.hpp>
 #include <rccfrg/physics/collision.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/particles.hpp>
@@ -82,6 +83,7 @@ struct EditorOptions {
     std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста
     std::string plugins; // открыть окно «Плагины» ("*") и выбрать плагин (ID)
     std::string screenTone; // открыть окно «Тон экрана» с тоном "R,G,B,серость" (снимки проверок, M13a)
+    std::string weather; // «Вид → Погода»: "map", "rain", "storm" или "snow", через ":" — сила (снимки проверок, M13b)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool buildGameRun = false; // и начать сборку, как кнопкой «Собрать»; кадры до её конца не считаются (M12b)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -646,6 +648,16 @@ private:
     // Карта с тоном — в цель (после beginFrame, до прохода интерфейса): мир окна карты, затем матрица тона.
     void renderTonePreview();
     void destroyTonePreview();
+    // «Вид → Погода» (M13b, weather_preview.cpp): шаги погоды — каждый кадр, частицы — в конце drawMapWorld.
+    void setWeatherPreview(std::string_view option);
+    [[nodiscard]] data::WeatherSetting wantedPreviewWeather() const;
+    void updateWeatherPreview();
+    void drawWeatherPreview(render::Renderer& renderer, const render::RectF& visible);
+    void drawWeatherMenu();
+    // Поля погоды: вид, сила (кроме «нет»), эффект «на весь экран» (для "effect"). true — изменилась.
+    bool weatherFields(data::WeatherSetting& weather);
+    // Эффект частиц для погоды — только с флажком «на весь экран».
+    bool weatherEffectCombo(const char* label, int& id);
     // Тон показывается: окно открыто, карта открыта и цель готова.
     [[nodiscard]] bool tonePreviewShown() const noexcept;
 
@@ -1056,6 +1068,19 @@ private:
         render::RenderTarget toned; // с тоном — его показывает колбэк окна карты
         bool ready = false; // toned нарисована в этом кадре
     } m_tonePreview;
+    // «Вид → Погода» (M13b): погода движка поверх карты в окне карты.
+    struct WeatherPreview {
+        static constexpr int kOff = 0;
+        static constexpr int kMap = 1; // погода карты по умолчанию
+        static constexpr int kRain = 2;
+        static constexpr int kStorm = 3;
+        static constexpr int kSnow = 4;
+        int mode = kOff;
+        int power = data::kDefaultWeatherPower; // дождя, грозы и снега меню
+        std::unique_ptr<gameplay::Weather> weather; // нет погоды и частиц — нет
+        std::string map; // карта, для которой идёт погода: другая — погода сразу, без перехода
+        std::uint64_t lastTime = 0; // m_time прошлого шага
+    } m_weatherPreview;
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние

@@ -351,6 +351,9 @@ void EditorApp::applyStartupOptions() {
         tone.shown = true;
         std::sscanf(m_options.screenTone.c_str(), "%d,%d,%d,%d", &tone.red, &tone.green, &tone.blue, &tone.gray);
     }
+    if (!m_options.weather.empty()) {
+        setWeatherPreview(m_options.weather); // проверки CI: «Вид → Погода»
+    }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
@@ -450,6 +453,7 @@ int EditorApp::run() {
             continue;
         }
         m_time = SDL_GetTicks() * 60 / 1000;
+        updateWeatherPreview();
 
         ImDrawData* drawData = nullptr;
         {
@@ -848,6 +852,8 @@ void EditorApp::drawMenuBar() {
         ImGui::Separator();
         // Тон экрана (M13a): карта в окне — с тоном, пока открыто окно тона.
         ImGui::MenuItem(tr("menu.view.tone"), nullptr, &m_tonePreview.shown, m_project != nullptr);
+        // Погода (M13b): погода движка поверх карты в окне карты.
+        drawWeatherMenu();
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
             m_resetLayout = true;

@@ -716,6 +716,7 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
             m_map.tiles.draw(renderer, visible, true, m_time, static_cast<int>(layer));
         }
     }
+    drawWeatherPreview(renderer, visible); // «Вид → Погода» — поверх карты, как в игре
 }
 
 void EditorApp::drawMapCanvas() {

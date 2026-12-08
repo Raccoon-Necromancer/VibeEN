@@ -164,6 +164,15 @@ TEST_CASE("места использования предмета демо; уд
     CHECK(!issues.front().field.empty());
 }
 
+TEST_CASE("Погода карты (M13b): эффект частиц — место использования записи «Частиц»") {
+    auto project = openDemo("rccfrg-db-weather-uses");
+    History history;
+    Transaction edit(*project, "погода", {"data/maps/meadow.json"});
+    REQUIRE(setMapWeather(*project->edit("data/maps/meadow.json"), {data::WeatherKind::Effect, 5, 2}));
+    edit.commit(history);
+    CHECK(hasUse(recordUses(*project, DbSection::Particles, 2), "data/maps/meadow.json", "/weather/effect"));
+}
+
 TEST_CASE("оружие, экипировка, аксессуары и наборы (M5d): места использования и слоты новых записей") {
     auto project = openDemo("rccfrg-db-equipment-kinds");
     // Оружие 1 — в сундуке дома, в магазине белки; экипировка 2 — шляпа Енотёнка, товар и вещь набора.

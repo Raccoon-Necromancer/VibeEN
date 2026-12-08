@@ -1,5 +1,7 @@
 #include <rccfrg/editor/map_documents.hpp>
 
+#include <rccfrg/core/reflect.hpp>
+#include <rccfrg/data/map.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 
@@ -77,6 +79,69 @@ JsonDocument newMapDocument(const std::string& id, const std::string& name, int 
     setLayerSlots(map, 1, slots);
     map["events"] = JsonDocument::array();
     return map;
+}
+
+data::WeatherSetting mapWeather(const JsonDocument& map) {
+    data::WeatherSetting weather;
+    const auto object = map.find("weather");
+    if (object == map.end() || !object->is_object()) {
+        return weather;
+    }
+    const std::optional<data::WeatherKind> kind = core::enumFromName<data::WeatherKind>(stringOr(*object, "kind"));
+    if (!kind) {
+        return weather;
+    }
+    weather.kind = *kind;
+    weather.power = data::clampWeatherPower(intOr(*object, "power", data::kDefaultWeatherPower));
+    weather.effect = weather.kind == data::WeatherKind::Effect ? intOr(*object, "effect", 0) : 0;
+    return weather;
+}
+
+bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather) {
+    const bool had = map.contains("weather");
+    if (weather.none()) {
+        if (!had) {
+            return false;
+        }
+        map.erase("weather");
+        return true;
+    }
+    JsonDocument object = JsonDocument::object();
+    object["kind"] = std::string(core::enumName(weather.kind));
+    object["power"] = data::clampWeatherPower(weather.power);
+    if (weather.kind == data::WeatherKind::Effect) {
+        object["effect"] = weather.effect;
+    }
+    if (had && map["weather"] == object) {
+        return false;
+    }
+    if (intOr(map, "version", 0) < data::kMapFormatVersion) {
+        map["version"] = data::kMapFormatVersion;
+    }
+    if (had) {
+        map["weather"] = std::move(object);
+        return true;
+    }
+    // Новый ключ — после последнего из полей вида карты, что есть в файле (иначе — в конец).
+    std::string after;
+    for (const char* key : {"tilemaps", "music", "battleBackground"}) {
+        if (map.contains(key)) {
+            after = key;
+        }
+    }
+    if (after.empty()) {
+        map["weather"] = std::move(object);
+        return true;
+    }
+    JsonDocument ordered = JsonDocument::object();
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        ordered[it.key()] = std::move(it.value());
+        if (it.key() == after) {
+            ordered["weather"] = object;
+        }
+    }
+    map = std::move(ordered);
+    return true;
 }
 
 int resizeMapDocument(JsonDocument& map, int width, int height) {

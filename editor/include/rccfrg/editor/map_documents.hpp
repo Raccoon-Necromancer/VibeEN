@@ -3,6 +3,7 @@
 // Правки документов карт и дерева карт: создание, размер, слои, дерево. Документы — JSON
 // (project.hpp); после правки их проверяет разборщик движка.
 
+#include <rccfrg/data/weather.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tilemap_documents.hpp>
 
@@ -28,6 +29,13 @@ inline constexpr int kRegionsLayer = -1;
 [[nodiscard]] std::vector<int> mapCells(const JsonDocument& map, int layer);
 // Записать клетки из прямоугольника [x, x+w) × [y, y+h) в документ.
 void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, int x, int y, int w, int h);
+
+// Погода карты по умолчанию (M13b): объект "weather" — вид, сила и эффект частиц (для "effect"); нет объекта или
+// вид неизвестен — без погоды.
+[[nodiscard]] data::WeatherSetting mapWeather(const JsonDocument& map);
+// Записать погоду: без погоды — объект убирается; иначе встаёт после "music" и "battleBackground" (как поля окна
+// «Свойства карты»), версия карты — не ниже 4. false — погода та же.
+bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather);
 
 // Слои.
 // Новый слой сверху с назначениями slots (решение плана M11: новый слой получает назначения текущего).

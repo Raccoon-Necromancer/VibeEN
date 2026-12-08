@@ -135,6 +135,9 @@ private:
             eachObject(encounters, at, "troops",
                        [&](Json& entry, const JsonPointer& entryAt) { ref(RefKind::Troop, entry, entryAt, "troop"); });
         });
+        // Погода карты — эффект частиц (M13b).
+        child(document, JsonPointer(), "weather",
+              [&](Json& weather, const JsonPointer& at) { nonZeroRef(RefKind::Particle, weather, at, "effect"); });
     }
 
     // Условие страницы или команды "if".

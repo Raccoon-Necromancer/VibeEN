@@ -401,6 +401,10 @@ void EditorApp::drawMapProperties() {
     // Необязательные поля (core::omitDefault): пусто — поле убирается из файла.
     inspect("music");
     inspect("battleBackground");
+    // Погода при входе на карту (M13b); команда «Погода» меняет её до перехода на другую карту.
+    if (data::WeatherSetting weather = mapWeather(*map); weatherFields(weather)) {
+        editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapWeather(document, weather); });
+    }
 
     ImGui::SeparatorText(tr("props.encounters"));
     const JsonDocument* encounters = map->contains("encounters") ? &(*map)["encounters"] : nullptr;

@@ -161,6 +161,32 @@ TEST_CASE("дерево карт: добавление, удаление, сме
     CHECK(mapParent(index, "c") == "a"); // дочерняя карта перешла к родителю удалённой
 }
 
+TEST_CASE("Погода карты (M13b): после музыки, версия 4, без погоды — объекта нет") {
+    JsonDocument map = JsonDocument::parse(
+        R"({"format": "rccfrg.map", "version": 3, "id": "m", "name": "М", "width": 2, "height": 2,
+            "tilemaps": ["field"], "music": "a.ogg", "layers": [], "events": []})");
+    CHECK(mapWeather(map).none());
+    CHECK_FALSE(setMapWeather(map, {}));
+    CHECK(setMapWeather(map, {data::WeatherKind::Rain, 12, 7}));
+    CHECK(map["version"].get<int>() == data::kMapFormatVersion);
+    CHECK(map["weather"] == JsonDocument::parse(R"({"kind": "rain", "power": 9})")); // сила — до 9, эффекта нет
+    std::vector<std::string> keys;
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        keys.push_back(it.key());
+    }
+    CHECK(keys == std::vector<std::string>{"format", "version", "id", "name", "width", "height", "tilemaps", "music",
+                                           "weather", "layers", "events"});
+    CHECK(mapWeather(map) == data::WeatherSetting{data::WeatherKind::Rain, 9, 0});
+    CHECK_FALSE(setMapWeather(map, {data::WeatherKind::Rain, 9, 0}));
+    CHECK(setMapWeather(map, {data::WeatherKind::Effect, 4, 2}));
+    CHECK(map["weather"]["effect"].get<int>() == 2);
+    CHECK(mapWeather(map) == data::WeatherSetting{data::WeatherKind::Effect, 4, 2});
+    CHECK(setMapWeather(map, {}));
+    CHECK_FALSE(map.contains("weather"));
+    map["weather"] = JsonDocument::parse(R"({"kind": "hail"})");
+    CHECK(mapWeather(map).none()); // вид неизвестен — без погоды (ошибку покажет проверка проекта)
+}
+
 TEST_CASE("документ карты: размер, слои, клетки") {
     JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0);
     CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});
