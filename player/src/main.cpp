@@ -9,6 +9,10 @@
 //   --seconds S         закрыться через S секунд
 //   --steps N           закрыться после N логических шагов (1/60 с; вместе с --press — повторяемо)
 //   --screenshot PATH   сохранить последний кадр в PNG (вместе с --frames, --seconds или --steps)
+//   --screenshot-series N  вместе с --steps и --screenshot: снимки кадров N последних шагов, каждый — в свой файл
+//                       с номером (shot.png → shot-000.png … ; проверка плавной прокрутки, M13c)
+//   --fixed-step        каждый кадр — ровно один логический шаг, без реального времени и интерполяции: кадры
+//                       повторяемы (серия снимков сравнивается кадр с кадром)
 //   --press LIST        автоматический ввод по логическим шагам, через запятую: действие@шаг
 //                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown, debug)
 //                       или касание экрана tap:X:Y@шаг (физические пиксели окна; нажимает экранный геймпад),
@@ -118,6 +122,8 @@ struct Options {
     std::vector<ScriptedInput> presses;
     double seconds = 0.0;
     std::string screenshot;
+    int screenshotSeries = 0;
+    bool fixedStep = false;
     std::string project;
     bool validation =
 #ifdef NDEBUG
@@ -165,6 +171,18 @@ std::optional<input::Action> actionByName(std::string_view name) {
 }
 
 // "ok@90,down@150,tap:640:600@180"
+// Путь снимка серии: номер — перед расширением (shot.png, 7 → shot-007.png).
+std::string seriesPath(const std::string& path, int index) {
+    char number[16];
+    std::snprintf(number, sizeof(number), "-%03d", index);
+    const std::size_t dot = path.rfind('.');
+    const std::size_t slash = path.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+        return path + number;
+    }
+    return path.substr(0, dot) + number + path.substr(dot);
+}
+
 std::vector<ScriptedInput> parsePresses(std::string_view list) {
     std::vector<ScriptedInput> presses;
     while (!list.empty()) {
@@ -234,6 +252,10 @@ Options parseOptions(int argc, char** argv) {
             options.project = argv[++i];
         } else if (arg == "--screenshot" && hasValue) {
             options.screenshot = argv[++i];
+        } else if (arg == "--screenshot-series" && hasValue) {
+            options.screenshotSeries = std::max(0, static_cast<int>(std::strtol(argv[++i], nullptr, 10)));
+        } else if (arg == "--fixed-step") {
+            options.fixedStep = true;
         } else if (arg == "--validation") {
             options.validation = true;
         } else if (arg == "--no-validation") {
@@ -1108,6 +1130,7 @@ int main(int argc, char** argv) {
     long logicSteps = 0; // номер следующего логического шага (для --press и --steps)
     const auto startTime = lastTime;
     bool lastFrame = false; // следующий отрисованный кадр — последний (--frames / --seconds)
+    int seriesIndex = 0; // номер следующего снимка серии (--screenshot-series)
     bool inBackground = false;
     bool simulatedBackground = false;
     double reportedUiScale = 0.0;
@@ -1380,7 +1403,12 @@ int main(int argc, char** argv) {
         }
 
         const auto now = core::monotonicTime();
-        const core::FrameTick tick = clock.advance(now - lastTime);
+        core::FrameTick tick;
+        if (options.fixedStep) {
+            tick.steps = 1; // --fixed-step: кадр — шаг, без интерполяции
+        } else {
+            tick = clock.advance(now - lastTime);
+        }
         lastTime = now;
 
         if (inBackground) {
@@ -1421,14 +1449,18 @@ int main(int argc, char** argv) {
             core::events().dispatchQueued();
         }
 
+        const bool series = options.screenshotSeries > 0 && options.steps > 0 && !options.screenshot.empty();
         if (!lastFrame &&
             ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
              (options.steps > 0 && logicSteps >= options.steps) ||
              (options.seconds > 0.0 && std::chrono::duration<double>(now - startTime).count() >= options.seconds))) {
             lastFrame = true;
             if (!options.screenshot.empty()) {
-                renderer->requestScreenshot(options.screenshot);
+                renderer->requestScreenshot(series ? seriesPath(options.screenshot, seriesIndex++)
+                                                   : options.screenshot);
             }
+        } else if (series && !lastFrame && logicSteps > options.steps - options.screenshotSeries) {
+            renderer->requestScreenshot(seriesPath(options.screenshot, seriesIndex++)); // --screenshot-series
         }
         bool frameBegun = false;
         {

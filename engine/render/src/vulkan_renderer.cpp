@@ -302,7 +302,8 @@ struct ScreenshotState {
     bool requested = false;
     bool pending = false; // копия записана в буфер кадра pendingFrame, ждём его fence
     int pendingFrame = -1;
-    std::string path;
+    std::string path; // путь следующего снимка (requestScreenshot)
+    std::string pendingPath; // путь снимка, записанного в буфер
     Buffer readback;
     VkExtent2D extent{};
     VkFormat format = VK_FORMAT_UNDEFINED;
@@ -3630,6 +3631,13 @@ void VulkanRenderer::endFrame() {
         if (!m_canCopyFromSwapchain || !supportedFormat) {
             RCCFRG_LOG_WARN("render", "Снимок кадра не поддерживается этой поверхностью");
         } else {
+            if (m_screenshot.pending) {
+                // Прошлый снимок ещё в пути (серия снимков подряд, --screenshot-series плеера): буфер один —
+                // дождаться кадра прошлого снимка и записать его.
+                vkWaitForFences(m_device, 1, &m_frames[static_cast<std::size_t>(m_screenshot.pendingFrame)].inFlight,
+                                VK_TRUE, UINT64_MAX);
+                finishScreenshot();
+            }
             if (m_screenshot.readback.size < bytes) {
                 destroyBuffer(m_screenshot.readback);
                 createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
@@ -3665,6 +3673,7 @@ void VulkanRenderer::endFrame() {
 
                 m_screenshot.pending = true;
                 m_screenshot.pendingFrame = m_frameIndex;
+                m_screenshot.pendingPath = m_screenshot.path;
                 m_screenshot.extent = m_extent;
                 m_screenshot.format = m_swapchainFormat;
             }
@@ -3803,8 +3812,8 @@ void VulkanRenderer::finishScreenshot() {
     }
 
     const std::vector<std::uint8_t> png = encodePng(image);
-    if (!png.empty() && core::writeFile(m_screenshot.path, png)) {
-        RCCFRG_LOG_INFO("render", "Снимок кадра сохранён: %s", m_screenshot.path.c_str());
+    if (!png.empty() && core::writeFile(m_screenshot.pendingPath, png)) {
+        RCCFRG_LOG_INFO("render", "Снимок кадра сохранён: %s", m_screenshot.pendingPath.c_str());
     }
 }
 

@@ -1205,6 +1205,117 @@ jobs:
             echo "::error::Предупреждения в сценарии «Гроза»"
             exit 1
           fi
+      - name: Бескрайнее поле — переход с луга и шаги через край (M13c, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-endless
+          # С дороги у правого края луга (36, 16) — три шага вправо: «Тропа в поле» переносит на зацикленное
+          # «Бескрайнее поле» (1, 12); три шага влево — через край карты, камера переходит на ту сторону. Снимок —
+          # поле с окнами в небо (параллакс под тайлами) и облаками над миром.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-endless \
+            --start-map meadow --start-pos 36,16 --log-level debug \
+            --press "right@5,right@20,right@35,left@110,left@125,left@140" --steps 200 \
+            --screenshot endless-${{ matrix.preset }}.png 2>&1 | tee endless.log
+          grep -q "Снимок кадра сохранён" endless.log
+          grep -q 'Перенос: "meadow" → "endless" (1, 12)' endless.log
+          if ! grep -q 'Камера прошла через край карты "endless": переходов по X -1, по Y 0' endless.log; then
+            echo "::error::Герой не прошёл через край зацикленной карты"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" endless.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save|resources)\]" endless.log; then
+            echo "::error::Предупреждения в сценарии «Бескрайнее поле»"
+            exit 1
+          fi
+      - name: Путевой камень — масштаб камеры 2 и прокрутка через край (M13c, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-waystone
+          # Герой под путевым камнем (23, 11) поворачивается к нему и читает: «Масштаб камеры» 2 с ожиданием, надпись.
+          # Первый запуск — снимок с масштабом 2 и окном надписи (окно не масштабируется); второй — до конца: масштаб 1,
+          # «Прокрутка карты» на 12 клеток вверх — через край — и обратно.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-waystone \
+            --start-map endless --start-pos 23,11 --log-level debug --press "up@5,ok@20" --steps 160 \
+            --screenshot waystone-${{ matrix.preset }}.png 2>&1 | tee waystone.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-waystone \
+            --start-map endless --start-pos 23,11 --log-level debug --press "up@5,ok@20,ok@170,ok@185" --steps 470 \
+            2>&1 | tee waystone-end.log
+          grep -q "Снимок кадра сохранён" waystone.log
+          grep -q "Событие 1: масштаб камеры 2.00 за 45 кадров" waystone.log
+          for line in "Событие 1: прокрутка карты — сдвиг камеры (0, -576) лп" \
+                      'Камера прошла через край карты "endless": переходов по X 0, по Y -1' \
+                      "Событие 1: прокрутка карты — сдвиг камеры (0, 0) лп" \
+                      'Камера прошла через край карты "endless": переходов по X 0, по Y 0'; do
+            if ! grep -q "$line" waystone-end.log; then
+              echo "::error::Нет строки «$line» в логе путевого камня"
+              exit 1
+            fi
+          done
+          if grep -q "\[vulkan\]" waystone.log waystone-end.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" waystone.log waystone-end.log; then
+            echo "::error::Предупреждения в сценарии «Путевой камень»"
+            exit 1
+          fi
+      - name: Ворона — тряска экрана перед боем (M13c, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-shake
+          # Герой под вороной в проходе развалин (9, 23): разговор, «Сразиться» — «Тряска экрана» с ожиданием, затем
+          # бой. Снимок — во время тряски.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-shake \
+            --start-map meadow --start-pos 9,23 --log-level debug --press "up@5,ok@20,ok@100,ok@120,ok@200,ok@220" \
+            --steps 240 --screenshot shake-${{ matrix.preset }}.png 2>&1 | tee shake.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-shake \
+            --start-map meadow --start-pos 9,23 --log-level debug --press "up@5,ok@20,ok@100,ok@120,ok@200,ok@220" \
+            --steps 300 2>&1 | tee shake-battle.log
+          grep -q "Снимок кадра сохранён" shake.log
+          grep -q "Событие 9: тряска экрана — сила 7, скорость 8, 40 кадров" shake.log
+          if grep -q "Начало боя" shake.log; then
+            echo "::error::Бой начался раньше конца тряски (ожидание команды)"
+            exit 1
+          fi
+          grep -q "Начало боя: группа 2" shake-battle.log
+          if grep -q "\[vulkan\]" shake.log shake-battle.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|battle)\]" shake.log shake-battle.log; then
+            echo "::error::Предупреждения в сценарии «Ворона — тряска экрана»"
+            exit 1
+          fi
+      - name: Прокрутка без дрожания — серия кадров в «пиксель-арте» (M13c)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо: на «Бескрайнем поле» — автозапуск «Прокрутка карты» со скоростью 1 (0,75 лп за шаг), без
+          # параллакса. Плеер с --fixed-step (кадр — шаг) пишет 24 кадра; на экране 1920×1080 (масштаб 1,5) мир
+          # должен сдвигаться на 1,125 px за кадр ровно, без ступенек 0,75/1,5 px (tools/check_scroll_jitter.py).
+          python3 tools/check_scroll_jitter.py prepare build/jitter-demo
+          rm -rf jitter saves-jitter && mkdir -p jitter
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --project build/jitter-demo \
+            --size 1920x1080 --save-dir saves-jitter --start-map endless --start-pos 20,12 --fixed-step --steps 120 \
+            --screenshot-series 24 --screenshot jitter/scroll.png 2>&1 | tee jitter.log
+          python3 tools/check_scroll_jitter.py check jitter/scroll.png 24 --expected 1.125 | tee -a jitter.log
+          cp jitter/scroll-023.png jitter-${{ matrix.preset }}.png
+          if grep -q "\[vulkan\]" jitter.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
       - name: Кэш пайплайнов — второй запуск читает его с диска (M13b)
         shell: bash
         run: |
@@ -1728,6 +1839,16 @@ jobs:
             rain.log
             storm-${{ matrix.preset }}.png
             storm.log
+            endless-${{ matrix.preset }}.png
+            endless.log
+            waystone-${{ matrix.preset }}.png
+            waystone.log
+            waystone-end.log
+            shake-${{ matrix.preset }}.png
+            shake.log
+            shake-battle.log
+            jitter-${{ matrix.preset }}.png
+            jitter.log
             pcache-*.log
             glyphs-${{ matrix.preset }}.png
             glyphs.log

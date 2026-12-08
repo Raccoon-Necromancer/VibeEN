@@ -317,6 +317,8 @@ bool MapScene::cameraCommand(const data::EventCommand& command, int eventId) {
             }
         }
         m_camera.scrollTo(x, y, speed);
+        RCCFRG_LOG_DEBUG("event", "Событие %d: прокрутка карты — сдвиг камеры (%.0f, %.0f) лп", eventId,
+                         static_cast<double>(x), static_cast<double>(y));
         return true;
     }
     if (const auto* camera = std::get_if<data::CameraCommand>(&command.body)) {
@@ -337,10 +339,13 @@ bool MapScene::cameraCommand(const data::EventCommand& command, int eventId) {
     }
     if (const auto* zoom = std::get_if<data::CameraZoomCommand>(&command.body)) {
         m_camera.zoomTo(static_cast<float>(zoom->zoom), zoom->frames);
+        RCCFRG_LOG_DEBUG("event", "Событие %d: масштаб камеры %.2f за %d кадров", eventId, zoom->zoom, zoom->frames);
         return true;
     }
     if (const auto* shake = std::get_if<data::ScreenShakeCommand>(&command.body)) {
         m_camera.shake(shake->power, shake->speed, shake->frames);
+        RCCFRG_LOG_DEBUG("event", "Событие %d: тряска экрана — сила %d, скорость %d, %d кадров", eventId, shake->power,
+                         shake->speed, shake->frames);
         return true;
     }
     if (const auto* parallax = std::get_if<data::ParallaxCommand>(&command.body)) {

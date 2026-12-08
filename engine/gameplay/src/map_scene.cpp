@@ -577,7 +577,15 @@ void MapScene::jumpCamera() {
 
 void MapScene::updateCamera() {
     const auto [x, y] = cameraTarget();
+    const std::int64_t wrapsX = m_camera.wrapsX();
+    const std::int64_t wrapsY = m_camera.wrapsY();
     m_camera.update(x, y);
+    if (m_camera.wrapsX() != wrapsX || m_camera.wrapsY() != wrapsY) {
+        // Сценарии CI (M13c) проверяют по этой строке, что герой или прокрутка прошли через край.
+        RCCFRG_LOG_DEBUG("game", "Камера прошла через край карты \"%s\": переходов по X %lld, по Y %lld",
+                         m_world->map().id.c_str(), static_cast<long long>(m_camera.wrapsX()),
+                         static_cast<long long>(m_camera.wrapsY()));
+    }
 }
 
 void MapScene::draw(render::Renderer& renderer, double alpha) {
