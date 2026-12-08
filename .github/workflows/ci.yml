@@ -560,6 +560,25 @@ jobs:
             echo "::error::Ошибки в формах боя редактора"
             exit 1
           fi
+      - name: Редактор — «Вид → Тон экрана» на карте луга и раздел «Частицы» (M13a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Окно «Тон экрана» с тоном «Ночь»: карта луга в окне карты — через ту же матрицу тона, что в игре.
+          # Второй снимок — раздел «Частицы» базы данных: эмиттер «Искры» с живым предпросмотром.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
+            --size 1600x900 --frames 40 --map meadow --screen-tone "-68,-68,0,68" \
+            --screenshot editor-tone-${{ matrix.preset }}.png 2>&1 | tee editor-m13.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
+            --size 1600x900 --frames 60 --database particles:1 \
+            --screenshot editor-particles-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-m13.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles)\]" editor-m13.log; then
+            echo "::error::Ошибки в окнах M13a редактора"
+            exit 1
+          fi
       - name: Редактор — окно «Плагины» (M6c, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -1055,6 +1074,76 @@ jobs:
             echo "::error::Предупреждения в сценарии «Сохранение и загрузка»"
             exit 1
           fi
+      - name: Искры в доме — частицы над очагом (M13a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Герой входит в дом Соседа; над очагом — событие «Искры» (страница с эмиттером частиц, ниже героя).
+          # Снимок — до прихода Хозяйки: искры над огнём. Автосохранение после перехода — с миниатюрой карты.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-sparks \
+            --press "$PRESS" --steps 330 --screenshot sparks-${{ matrix.preset }}.png 2>&1 | tee sparks.log
+          grep -q "Снимок кадра сохранён" sparks.log
+          grep -q 'Перенос: "meadow" → "house"' sparks.log
+          grep -q thumbnail saves-sparks/auto.rccsave
+          if grep -q "\[vulkan\]" sparks.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|particles|render|save)\]" sparks.log; then
+            echo "::error::Предупреждения в сценарии «Искры в доме»"
+            exit 1
+          fi
+      - name: Меню с размытием — фон меню и миниатюра слота (M13a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-blur
+          # Меню на лугу: под окнами — размытый снимок карты. Меню → Сохранить → слот 1: в слоте — миниатюра
+          # карты с подписью. Снимок — окно сохранения на размытом фоне.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-blur \
+            --press "menu@60,down@80,down@90,down@100,down@110,down@120,ok@130,ok@150" --steps 190 \
+            --screenshot blur-${{ matrix.preset }}.png 2>&1 | tee blur.log
+          grep -q "Снимок кадра сохранён" blur.log
+          grep -q "Сохранено: слот 1" blur.log
+          grep -q thumbnail saves-blur/slot01.rccsave
+          if grep -q "\[vulkan\]" blur.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" blur.log; then
+            echo "::error::Предупреждения в сценарии «Меню с размытием»"
+            exit 1
+          fi
+      - name: Миниатюры в дневнике — автосохранение с картой дома (M13a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-diary
+          # Герой входит в дом (автосохранение после перехода — с миниатюрой «Дом Соседа»), слушает Хозяйку,
+          # подходит к дневнику на столе и записывает игру. Снимок — окно сохранения: у автосохранения миниатюра.
+          PRESS="down@10,down@24,down@38"
+          for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
+          PRESS="$PRESS,up@210,ok@420,ok@440,ok@460,up@500,up@514,left@528,left@542,left@556,up@570,up@584,up@598,up@612"
+          PRESS="$PRESS,ok@630,ok@660,ok@700"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-diary \
+            --press "$PRESS" --steps 760 --screenshot diary-${{ matrix.preset }}.png 2>&1 | tee diary.log
+          grep -q "Снимок кадра сохранён" diary.log
+          grep -q 'Автосохранение: переход на карту "house"' diary.log
+          grep -q thumbnail saves-diary/auto.rccsave
+          if grep -q "\[vulkan\]" diary.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" diary.log; then
+            echo "::error::Предупреждения в сценарии «Миниатюры в дневнике»"
+            exit 1
+          fi
       - name: "Профайлер — сводки ##profile в логе плеера, панель отладки с графиком (M6e)"
         shell: bash
         run: |
@@ -1522,6 +1611,15 @@ jobs:
             stress-player.log
             reload-${{ matrix.preset }}.png
             reload.log
+            sparks-${{ matrix.preset }}.png
+            sparks.log
+            blur-${{ matrix.preset }}.png
+            blur.log
+            diary-${{ matrix.preset }}.png
+            diary.log
+            editor-tone-${{ matrix.preset }}.png
+            editor-particles-${{ matrix.preset }}.png
+            editor-m13.log
           if-no-files-found: ignore
 
   windows:

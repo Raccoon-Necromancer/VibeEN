@@ -82,7 +82,10 @@ void Snapshots::ensureTargets(render::Renderer& renderer) {
     }
     if (!m_sharp.valid()) {
         m_sharp = renderer.createRenderTarget(output.width, output.height);
-        // Размытый — в половину разрешения: он и так мягкий, а памяти вчетверо меньше.
+    }
+    if (!m_blurred.valid() && m_users > 0 && m_quality != data::EffectsQuality::Low) {
+        // Размытый — в половину разрешения: он и так мягкий, а памяти вчетверо меньше. Только для фона экранов:
+        // миниатюре автосохранения он не нужен.
         m_blurred = renderer.createRenderTarget(std::max(1, output.width / 2), std::max(1, output.height / 2));
     }
     if (!m_thumbnail.valid()) {
