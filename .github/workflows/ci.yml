@@ -47,8 +47,9 @@ jobs:
         run: |
           sudo apt-get update
           # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
+          # fonts-wqy-zenhei — шрифт CJK для стресса атласа глифов (шаг «Атлас глифов под нагрузкой», M13b).
           sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-yaml \
-            python3-pil
+            python3-pil fonts-wqy-zenhei
           # Библиотеки санитайзеров — той же версии, что clang по умолчанию.
           version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
           sudo apt-get install -y "libclang-rt-$version-dev"
