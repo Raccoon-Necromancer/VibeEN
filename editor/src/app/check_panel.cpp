@@ -194,6 +194,12 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
             return;
         }
     }
+    // «Система» (M14a): поле — в разделе окна, который его правит (блок "time" поделён: кривая — «Графика»).
+    if (sectionByPath(file) == DbSection::System) {
+        (void)openField(FieldFile::System, tokens.empty() ? std::string() : tokens[0],
+                        tokens.size() >= 2 ? tokens[1] : std::string(), enginePath(pointer));
+        return;
+    }
     if (const std::optional<DbSection> section = sectionByPath(file)) {
         const DbSectionDesc& desc = sectionDesc(*section);
         int id = 0;
@@ -202,8 +208,26 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
                 id = intOr(*record, "id", 0);
             }
         }
-        openDatabase(*section, id, enginePath(pointer));
+        openRecord(*section, id, enginePath(pointer));
         return;
+    }
+    // Файл проекта (M14a): поле — его форма в окне разделов; список плагинов — окно «Плагины».
+    if (file == m_project->projectFileName() && document != nullptr) {
+        if (!tokens.empty() && tokens[0] == "plugins") {
+            m_showPlugins = true;
+            m_focusPlugins = 3;
+            if (tokens.size() >= 2) {
+                if (const JsonDocument* entry = resolve(*document, pointerFromTokens(std::span(tokens).first(2)))) {
+                    m_pluginSelected = entry->is_string() ? entry->get<std::string>() : stringOr(*entry, "id");
+                }
+            }
+            return;
+        }
+        const std::string key = tokens.empty() ? std::string() : tokens[0];
+        if (!key.empty() && fieldPage(FieldFile::Project, key) != nullptr) {
+            (void)openField(FieldFile::Project, key, {}, enginePath(pointer));
+            return;
+        }
     }
     if (file.starts_with(kTilemapsDir) && file.ends_with(".json")) {
         // Тайлмап (M11a): окно «Тайлмаппер», раздел ошибки (тайлсет — его вкладка).

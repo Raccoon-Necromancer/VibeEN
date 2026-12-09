@@ -7,7 +7,9 @@
 //   --map ID            открыть карту
 //   --event ID          открыть событие текущей карты в окне «Событие» (снимки проверок)
 //   --map-properties    открыть окно «Свойства карты» текущей карты (снимки проверок)
-//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, common-events…) и запись ID
+//   --database S[:ID]   открыть раздел базы данных (actors, items, system, names, common-events…) и запись ID —
+//                       там, где раздел теперь лежит (M14a: animations, particles — «Графика»)
+//   --window W[:P[:ID]] открыть окно разделов (database, gameplay, technology, graphics), раздел и запись (M14a)
 //   --tilemapper [ID[:раздел]]  открыть окно «Тайлмаппер» (и тайлмап ID; без него — первый в списке); раздел —
 //                       tilesets, autotiles, anitiles или shadowtiles
 //   --plugins [ID]      открыть окно «Плагины» (и выбрать плагин ID)
@@ -118,6 +120,8 @@ int main(int argc, char** argv) {
             options.mapProperties = true;
         } else if (arg == "--database" && hasValue) {
             options.database = argv[++i];
+        } else if (arg == "--window" && hasValue) {
+            options.window = argv[++i];
         } else if (arg == "--tilemapper") {
             options.tilemapper = hasValue && argv[i + 1][0] != '-' ? argv[++i] : "*";
         } else if (arg == "--plugins") {
