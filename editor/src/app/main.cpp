@@ -52,6 +52,7 @@
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/terms.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/shaders/compiler.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -267,12 +268,32 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        const auto& issues = editorProject.issues();
-        for (const auto& issue : issues) {
-            std::printf("%s\n", issue.message.c_str());
+        std::vector<std::string> messages;
+        for (const auto& issue : editorProject.issues()) {
+            messages.push_back(issue.message);
         }
-        std::printf("%s\n", editor::trf("cli.checkDone", issues.size()).c_str());
-        return issues.empty() ? 0 : 1;
+        // Шейдеры включённых плагинов (M13e): .spv рядом с исходником, ошибки компиляции — ошибки проверки.
+        const gameplay::GameData& checked = editorProject.game();
+        for (const data::ProjectPlugin& entry : checked.project.plugins) {
+            const data::PluginDef* plugin = checked.plugin(entry.id);
+            if (!entry.enabled || plugin == nullptr) {
+                continue;
+            }
+            for (const shaders::PluginShaderStatus& status :
+                 shaders::compilePluginShaders(checked.paths.root(), *plugin, shaders::CompileMode::IfChanged)) {
+                if (!status.fileError.empty()) {
+                    messages.push_back(status.fileError);
+                }
+                for (const shaders::ShaderError& error : status.errors) {
+                    messages.push_back(shaders::formatShaderError(status.source, error));
+                }
+            }
+        }
+        for (const std::string& message : messages) {
+            std::printf("%s\n", message.c_str());
+        }
+        std::printf("%s\n", editor::trf("cli.checkDone", messages.size()).c_str());
+        return messages.empty() ? 0 : 1;
     }
 
     core::Platform platform("Raccoon RPG Forge Editor", core::kEditorAppId);

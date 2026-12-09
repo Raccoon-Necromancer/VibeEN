@@ -637,6 +637,7 @@ void EditorApp::frame() {
     {
         const core::ProfileZone zone(core::ProfilePhase::Logic);
         checkAfterEdits();
+        pollPluginShaders(false);
         syncMap();
     }
     handleShortcuts();
@@ -1417,6 +1418,9 @@ bool EditorApp::finishOpen(bool wait) {
     m_project = opening.project.take();
     RCCFRG_LOG_INFO("editor", "Открытие проекта: файлов %zu, кадров за время открытия %ld", opening.progress->total,
                     opening.frames);
+    // Шейдеры плагинов (M13e): .spv для исходников, которые изменились без редактора; ошибки — в «Консоль».
+    m_shaderWatch = {};
+    pollPluginShaders(true);
     const bool pixelArt = m_project->game().project.filter == data::FilterMode::PixelArt;
     m_resources = std::make_unique<gameplay::ResourceCache>(*m_registry, m_renderer, m_project->paths(),
                                                             pixelArt ? render::TextureFilter::Nearest
@@ -1560,6 +1564,7 @@ void EditorApp::closeProject() {
     const std::size_t unloaded = m_registry->collect();
     RCCFRG_LOG_DEBUG("editor", "Ресурсов закрытого проекта выгружено: %zu", unloaded);
     m_project.reset();
+    m_shaderWatch = {};
     m_indexStamp.reset();
     m_dbRecordCache = {};
     m_commandRowsCache.clear();

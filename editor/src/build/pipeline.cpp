@@ -18,6 +18,7 @@
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
 #include <rccfrg/script/expression_engine.hpp>
+#include <rccfrg/shaders/compiler.hpp>
 
 #include <SDL3/SDL.h>
 #include <stb_image.h>
@@ -254,9 +255,15 @@ private:
                          sizeText(m_archiveSize), sizeText(m_archiveRawSize));
     }
 
+    // Шейдеры включённых плагинов (M13e): компилируются заново, в игру — только .spv (исходники и прежние .spv с диска
+    // не попадают). false — ошибка компиляции (m_error).
+    bool compileShaders();
+
     const BuildOptions& m_options;
     const BuildLog& m_log;
     BuildResult m_result;
+    std::map<std::string, std::vector<std::uint8_t>> m_shaderFiles; // .spv от корня проекта → файл
+    std::set<std::string> m_shaderSources; // исходники шейдеров — в игру не идут
     int m_step = 0;
     int m_steps = 0;
     std::string m_error;
@@ -364,6 +371,39 @@ bool Builder::prepareTools() {
     return true;
 }
 
+bool Builder::compileShaders() {
+    std::size_t count = 0;
+    std::vector<std::string> errors;
+    for (const data::ProjectPlugin& entry : m_game.project.plugins) {
+        const data::PluginDef* plugin = m_game.plugin(entry.id);
+        if (!entry.enabled || plugin == nullptr || plugin->shaders.empty()) {
+            continue;
+        }
+        for (const data::PluginShaderDef& def : plugin->shaders) {
+            m_shaderSources.insert("plugins/" + plugin->id + "/" + def.file);
+        }
+        for (shaders::BuiltShader& shader : shaders::buildPluginShaders(m_root, *plugin)) {
+            if (shader.bytes.empty()) {
+                errors.insert(errors.end(), shader.errors.begin(), shader.errors.end());
+                continue;
+            }
+            m_shaderFiles[shader.spv] = std::move(shader.bytes);
+            ++count;
+        }
+    }
+    if (!errors.empty()) {
+        m_error = core::msg("build.shaderErrors", "шейдеры плагинов не скомпилировались:");
+        for (const std::string& error : errors) {
+            m_error += "\n  — " + error;
+        }
+        return false;
+    }
+    if (count > 0) {
+        say("  " + core::msg("build.shaders", "Шейдеры плагинов: {0} (SPIR-V)", count));
+    }
+    return true;
+}
+
 bool Builder::pack() {
     step(core::msg("build.stepFiles", "Файлы игры"));
     m_refs = gameplay::collectAssetRefs(m_game, gameplay::diskFiles(m_game.paths), m_projectName);
@@ -412,6 +452,10 @@ bool Builder::pack() {
         }
     }
 
+    if (!compileShaders()) {
+        return false;
+    }
+
     step(core::msg("build.stepArchive", "Архив game.rccpak"));
     m_staging = m_out + ".game.rccpak";
     core::PakWriter writer;
@@ -424,7 +468,12 @@ bool Builder::pack() {
     inputs.reserve(1 + m_files.files.size() + m_licenses.files.size());
     inputs.emplace_back("game.rccfrg", m_options.projectFile);
     for (const std::string& file : m_files.files) {
-        inputs.emplace_back(file, m_root + file);
+        if (!m_shaderSources.contains(file) && !m_shaderFiles.contains(file)) {
+            inputs.emplace_back(file, m_root + file);
+        }
+    }
+    for (const auto& [file, bytes] : m_shaderFiles) {
+        inputs.emplace_back(file, std::string()); // из памяти: свежий SPIR-V
     }
     for (const auto& [target, source] : m_licenses.files) {
         inputs.emplace_back("licenses/" + target, source);
@@ -439,7 +488,8 @@ bool Builder::pack() {
         std::uint64_t batchBytes = 0;
         while (next < inputs.size() && batch.size() < kBatchFiles && batchBytes < kBatchBytes) {
             const auto& [inner, source] = inputs[next++];
-            std::optional<std::vector<std::uint8_t>> bytes = core::readFile(source);
+            std::optional<std::vector<std::uint8_t>> bytes =
+                source.empty() ? std::optional(m_shaderFiles.at(inner)) : core::readFile(source);
             if (!bytes) {
                 m_error = core::msg("build.readFailed", "не удалось прочитать {0}", source);
                 return false;

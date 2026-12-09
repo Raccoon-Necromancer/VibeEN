@@ -52,11 +52,29 @@ if(TARGET rccfrg_editor_core_tests)
         RCCFRG_EDITOR_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
 endif()
 
+# Компиляция шейдеров плагинов (M13e): glslang — только у редактора и сборщика, плеер получает SPIR-V.
+rccfrg_add_module(shaders
+    LAYER 4
+    DEPENDS core data render
+    SOURCES
+        src/shaders/compiler.cpp
+    PRIVATE_LIBS
+        glslang::glslang
+        glslang::glslang-default-resource-limits
+    TESTS
+        tests/shader_compiler_tests.cpp)
+
+if(TARGET rccfrg_shaders_tests)
+    target_compile_definitions(rccfrg_shaders_tests PRIVATE
+        RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
+        RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template")
+endif()
+
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
 # сборщик rccfrg-build — рядом с редактором (окно «Собрать игру…» запускает его отдельным процессом).
 rccfrg_add_module(build
     LAYER 4
-    DEPENDS core data render gameplay script
+    DEPENDS core data render gameplay script shaders
     SOURCES
         src/build/android_tools.cpp
         src/build/arsc.cpp
@@ -150,6 +168,7 @@ add_executable(rccfrg_editor
     src/app/migration.cpp
     src/app/panels.cpp
     src/app/playtest.cpp
+    src/app/plugin_shaders.cpp
     src/app/plugins_panel.cpp
     src/app/profiler_panel.cpp
     src/app/settings.cpp
@@ -173,7 +192,7 @@ if(WIN32)
     target_sources(rccfrg_editor PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/editor.rc)
 endif()
 target_link_libraries(rccfrg_editor PRIVATE
-    rccfrg::editor_core rccfrg::build rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
+    rccfrg::editor_core rccfrg::build rccfrg::shaders rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
     rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)

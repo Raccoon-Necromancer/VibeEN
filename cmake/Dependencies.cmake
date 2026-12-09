@@ -131,6 +131,27 @@ if(RCCFRG_BUILD_EDITOR)
     FetchContent_MakeAvailable(imgui)
 endif()
 
+# --- glslang: компиляция шейдеров плагинов GLSL → SPIR-V (BSD-3-Clause и др.) --------------------
+# Только редактор и rccfrg-build (решение 5 плана M13): плеер получает готовый SPIR-V. Без утилит, тестов,
+# HLSL и оптимизатора SPIR-V (SPIRV-Tools не нужны). 16.7.0 (01.12.2026) моложе двух недель на 09.12.2026 —
+# берём 16.6.0 (тот же коммит, что vulkan-sdk-1.4.363.0, как у Vulkan-Headers и volk).
+if(RCCFRG_BUILD_EDITOR)
+    set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_TESTS OFF CACHE BOOL "" FORCE)
+    set(GLSLANG_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
+    set(ENABLE_GLSLANG_JS OFF CACHE BOOL "" FORCE)
+    set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
+    set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_PCH OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(glslang
+        GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
+        GIT_TAG 16.6.0
+        GIT_SHALLOW TRUE
+        SYSTEM)
+    FetchContent_MakeAvailable(glslang)
+endif()
+
 FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs zstd)
 
 # --- Tracy: профайлер для разработчиков движка (BSD-3) — только с -DRCCFRG_TRACY=ON -------------------
@@ -154,6 +175,18 @@ function(rccfrg_third_party_quiet target)
         target_compile_options(${target} PRIVATE -w)
     endif()
 endfunction()
+
+# glslang (только редактор и сборщик): предупреждения в нём не наши.
+if(RCCFRG_BUILD_EDITOR)
+    foreach(glslang_target glslang glslang-default-resource-limits GenericCodeGen MachineIndependent OSDependent SPIRV)
+        if(TARGET ${glslang_target})
+            get_target_property(glslang_type ${glslang_target} TYPE)
+            if(NOT glslang_type STREQUAL "INTERFACE_LIBRARY")
+                rccfrg_third_party_quiet(${glslang_target})
+            endif()
+        endif()
+    endforeach()
+endif()
 
 # Заголовки Vulkan. VK_NO_PROTOTYPES: все функции загружаются через volk.
 add_library(rccfrg_vulkan_headers INTERFACE)

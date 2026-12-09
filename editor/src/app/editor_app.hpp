@@ -47,6 +47,7 @@
 #include <rccfrg/physics/collision.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/particles.hpp>
+#include <rccfrg/shaders/compiler.hpp>
 
 #include <imgui.h>
 
@@ -423,6 +424,17 @@ private:
     // Команда события "plugin", описанная в манифесте плагина проекта; {nullptr, nullptr} — нет.
     [[nodiscard]] std::pair<const data::PluginDef*, const data::PluginCommandDef*>
     pluginCommandOf(const JsonDocument& command);
+    // --- шейдеры плагинов (plugin_shaders.cpp, M13e)
+    // Компиляция шейдеров плагинов папки plugins/: при открытии проекта (force) и раз в секунду — тех, чей исходник
+    // или манифест изменился (сохранили во внешнем редакторе кода). Ошибки — в лог («Консоль») и в «Проверку».
+    void pollPluginShaders(bool force);
+    // Ошибки шейдеров строками «Проверки».
+    [[nodiscard]] std::vector<gameplay::ProjectIssue> shaderIssues() const;
+    // Состояние шейдера по ID (nullptr — ещё не компилировался или его нет в манифестах).
+    [[nodiscard]] const shaders::PluginShaderStatus* shaderStatus(std::string_view shaderId) const;
+    // Шейдеры плагинов проекта: включённые, с разрешением — ID → определение (для форм команд и страницы).
+    [[nodiscard]] std::vector<std::pair<const data::PluginDef*, const data::PluginShaderDef*>>
+    projectShaders(std::optional<data::PluginShaderKind> kind) const;
     // --- фокус клавиатуры у кадра (key_focus.cpp, решение 8 плана M6c)
     // Сразу после InvisibleButton кадра: щелчок по нему даёт фокус, Esc, щелчок вне, ввод текста —
     // забирают. Пока фокус у кадра, стрелки, Tab и Esc принадлежат ему. true — фокус у кадра.
@@ -1036,6 +1048,17 @@ private:
         std::string error;
     };
     std::map<std::string, PluginManifestCache, std::less<>> m_pluginManifests;
+    // Шейдеры плагинов (M13e): что и когда компилировалось.
+    struct ShaderWatch {
+        struct Source {
+            long long stamp = -1; // время изменения исходника при последней компиляции
+            data::PluginShaderKind kind = data::PluginShaderKind::Filter;
+            std::string file;
+        };
+        std::map<std::string, Source, std::less<>> sources; // ID шейдера → исходник
+        std::vector<shaders::PluginShaderStatus> statuses; // по ID шейдера
+        double lastPoll = -1.0;
+    } m_shaderWatch;
     std::vector<std::string> m_pluginFolders;
     double m_pluginFoldersTime = -1.0;
     std::string m_pluginSelected;

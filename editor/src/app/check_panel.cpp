@@ -5,6 +5,7 @@
 
 #include "editor_app.hpp"
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/editor/terms.hpp>
@@ -233,6 +234,12 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
 }
 
 void EditorApp::openIssue(const gameplay::ProjectIssue& issue) {
+    // Ошибка шейдера плагина (M13e) — исходник открывается в редакторе кода системы.
+    if (std::any_of(m_shaderWatch.statuses.begin(), m_shaderWatch.statuses.end(),
+                    [&](const shaders::PluginShaderStatus& status) { return status.source == issue.file; })) {
+        (void)core::openInSystem(m_project->paths().resolve(issue.file));
+        return;
+    }
     // Снаряжение и тайлсеты в старом формате — окно перевода.
     if (issue.file == kLegacyEquipmentPath || issue.file == kLegacyTilesetsPath ||
         (m_project != nullptr && hasLegacyTilesets(*m_project) &&
@@ -262,7 +269,15 @@ void EditorApp::drawCheckPanel() {
         ImGui::End();
         return;
     }
-    const std::vector<gameplay::ProjectIssue>& issues = m_project->issues();
+    // Ошибки данных и (M13e) шейдеров плагинов.
+    std::vector<gameplay::ProjectIssue> withShaders;
+    const std::vector<gameplay::ProjectIssue>* shown = &m_project->issues();
+    if (std::vector<gameplay::ProjectIssue> shaderProblems = shaderIssues(); !shaderProblems.empty()) {
+        withShaders = *shown;
+        withShaders.insert(withShaders.end(), shaderProblems.begin(), shaderProblems.end());
+        shown = &withShaders;
+    }
+    const std::vector<gameplay::ProjectIssue>& issues = *shown;
     const std::string title =
         issues.empty() ? std::string(tr("panel.check")) : trf("panel.checkCount", std::to_string(issues.size()));
     if (!ImGui::Begin((title + "###check").c_str(), &m_showCheck)) {
