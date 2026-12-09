@@ -85,9 +85,13 @@ enum class BlendMode : std::uint8_t {
     Add, // сложение: искры, свет, вспышки
     Multiply, // умножение: тени, карта освещения
     Screen, // экран: мягкое осветление
-    Max // максимум по каналам: маска теней (две тени на одном месте не темнее одной)
+    Max, // максимум по каналам: маска теней (две тени на одном месте не темнее одной)
+    // Свет (M13d): умножение ×2 — 2 · src · dst, прозрачность не учитывается. Карта освещения хранит половину света:
+    // 0,5 оставляет мир как есть, 1 — вдвое ярче, 0 — темнота. Так свет бывает ярче окружения и в цели RGBA8, где
+    // цвет рисуемого не больше 1 (render/lighting.hpp).
+    Light
 };
-inline constexpr int kBlendModeCount = 5;
+inline constexpr int kBlendModeCount = 6;
 
 // Формат цели рендера. Rgba16F — для света ярче окружения; где формат не поддерживается, цель создаётся в Rgba8
 // (RenderTarget::format говорит, какой получился).
@@ -178,6 +182,9 @@ struct FrameStats {
     std::uint32_t pipelinesCreatedInFrame = 0; // созданных кадром последним: фоновые задачи не успели
     std::uint32_t pipelinesCreatedInFrames = 0; // … и всеми кадрами с запуска
     std::uint64_t pipelineCacheLoaded = 0; // байт кэша пайплайнов, прочитанных с диска при запуске
+    // Время отрезка кадра на GPU (beginGpuSection … endGpuSection, M13d: у карты — освещение и тени); < 0 — отрезка
+    // в кадре не было или меток времени нет.
+    double sectionGpuMs = -1.0;
 };
 
 struct RendererConfig {
@@ -338,6 +345,11 @@ public:
 
     // Сохранить следующий кадр в PNG (для отладки и автоматических проверок).
     virtual void requestScreenshot(const std::string& path) = 0;
+
+    // Отрезок кадра на GPU (M13d): метки времени до и после части кадра — один отрезок на кадр, его время —
+    // FrameStats::sectionGpuMs (кадром позже, когда метки готовы). Сцена карты меряет так освещение и тени.
+    virtual void beginGpuSection() {}
+    virtual void endGpuSection() {}
 
     [[nodiscard]] virtual std::string deviceName() const = 0;
     // Статистика последнего законченного кадра; GPU-время — последнего кадра, метки которого готовы.

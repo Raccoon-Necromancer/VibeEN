@@ -8,6 +8,7 @@ rccfrg_add_module(render
         src/font.cpp
         src/glyph_atlas.cpp
         src/image.cpp
+        src/lighting.cpp
         src/pipeline_cache.cpp
         src/resources.cpp
         src/text.cpp
@@ -26,6 +27,7 @@ rccfrg_add_module(render
         tests/filters_tests.cpp
         tests/glyph_atlas_tests.cpp
         tests/image_tests.cpp
+        tests/lighting_tests.cpp
         tests/pipeline_cache_tests.cpp
         tests/text_tests.cpp
         tests/tilemap_tests.cpp

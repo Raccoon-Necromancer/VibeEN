@@ -44,6 +44,9 @@ public:
     int destroyedTextures = 0;
     int replacedTextures = 0;
     int targetPasses = 0; // проходов в цели (beginPass)
+    std::vector<std::optional<render::Color>> passClears; // их цвета заливки (M13d)
+    std::vector<std::uint32_t> passTargets; // и цели
+    int gpuSections = 0; // beginGpuSection (M13d)
     int filterDraws = 0; // drawFilter и blurTexture
     int snapshots = 0; // snapshotWorld, ответивших «будет в этом кадре»
     std::vector<render::ScreenFilter> worldFilters; // последние setWorldFilters
@@ -146,8 +149,10 @@ public:
         }
         target = {};
     }
-    bool beginPass(const render::RenderTarget& target, std::optional<render::Color> /*clear*/) override {
+    bool beginPass(const render::RenderTarget& target, std::optional<render::Color> clear) override {
         ++targetPasses;
+        passClears.push_back(clear);
+        passTargets.push_back(target.id);
         return target.valid();
     }
     void endPass() override {}
@@ -185,6 +190,7 @@ public:
     void onSurfaceLost() override {}
     void onSurfaceRestored() override {}
     void requestScreenshot(const std::string& /*path*/) override {}
+    void beginGpuSection() override { ++gpuSections; }
     std::string deviceName() const override { return "fake"; }
     render::FrameStats frameStats() const override { return {}; }
 

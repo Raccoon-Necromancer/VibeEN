@@ -105,6 +105,8 @@ constexpr bool knownPipeline(int program, int blend) noexcept {
 constexpr std::chrono::seconds kPipelineCacheSaveInterval{10};
 
 constexpr int kFramesInFlight = kMaxFramesInFlight;
+// Меток времени GPU на кадр в полёте: начало и конец кадра, начало и конец отрезка кадра (beginGpuSection).
+constexpr int kTimestampsPerFrame = 4;
 // Промежуточный буфер записей текстур кадра (writeTexture) — кусками по столько байт (больше — под запись).
 constexpr VkDeviceSize kStagingChunkBytes = VkDeviceSize{256} * 1024;
 constexpr std::uint32_t kMaxSprites = 16384; // 4 вершины на спрайт — индексы помещаются в uint16
@@ -368,6 +370,8 @@ public:
     void onSurfaceLost() override;
     void onSurfaceRestored() override;
     void requestScreenshot(const std::string& path) override;
+    void beginGpuSection() override;
+    void endGpuSection() override;
     std::string deviceName() const override { return m_properties.deviceName; }
     FrameStats frameStats() const override;
 
@@ -626,8 +630,11 @@ private:
     FrameStats m_lastStats;
     std::uint64_t m_textureBytes = 0;
     std::uint64_t m_bufferBytes = 0;
-    VkQueryPool m_timestamps = VK_NULL_HANDLE; // по две метки на кадр в полёте
+    VkQueryPool m_timestamps = VK_NULL_HANDLE; // по четыре метки на кадр в полёте: кадр и отрезок кадра
     std::array<bool, kFramesInFlight> m_timestampsWritten{};
+    // Отрезок кадра (beginGpuSection … endGpuSection, M13d): метки 2 и 3 кадра в полёте; 0 — не начат, 1 — начат,
+    // 2 — закончен.
+    std::array<int, kFramesInFlight> m_sectionState{};
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1010,7 +1017,7 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
         VkQueryPoolCreateInfo queries{};
         queries.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
         queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        queries.queryCount = kFramesInFlight * 2;
+        queries.queryCount = kFramesInFlight * kTimestampsPerFrame;
         if (!check(vkCreateQueryPool(m_device, &queries, nullptr, &m_timestamps), "vkCreateQueryPool")) {
             m_timestamps = VK_NULL_HANDLE;
         }
@@ -1409,6 +1416,13 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
         blendState.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blendState.colorBlendOp = VK_BLEND_OP_MAX;
         blendState.alphaBlendOp = VK_BLEND_OP_MAX;
+        break;
+    case BlendMode::Light:
+        // src · dst + dst · src: карта освещения (половина света) умножается на мир вдвое.
+        blendState.srcColorBlendFactor = VK_BLEND_FACTOR_DST_COLOR;
+        blendState.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_COLOR;
+        blendState.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blendState.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
         break;
     }
     blendState.colorWriteMask =
@@ -2809,8 +2823,9 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(frame.commands, &begin);
     if (m_timestamps != VK_NULL_HANDLE) {
-        const auto first = static_cast<std::uint32_t>(m_frameIndex * 2);
-        vkCmdResetQueryPool(frame.commands, m_timestamps, first, 2);
+        const auto first = static_cast<std::uint32_t>(m_frameIndex * kTimestampsPerFrame);
+        vkCmdResetQueryPool(frame.commands, m_timestamps, first, kTimestampsPerFrame);
+        m_sectionState[static_cast<std::size_t>(m_frameIndex)] = 0;
         // Начало — на стадии вывода цвета: её держит ожидание образа свопчейна (семафор захвата). На
         // TOP_OF_PIPE метка ставилась раньше, и при вертикальной синхронизации (Android) время GPU в
         // профайлере включало ожидание образа — почти весь период кадра.
@@ -3682,7 +3697,7 @@ void VulkanRenderer::endFrame() {
 
     if (m_timestamps != VK_NULL_HANDLE) {
         vkCmdWriteTimestamp(frame.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_timestamps,
-                            static_cast<std::uint32_t>(m_frameIndex * 2 + 1));
+                            static_cast<std::uint32_t>(m_frameIndex * kTimestampsPerFrame + 1));
         m_timestampsWritten[static_cast<std::size_t>(m_frameIndex)] = true;
     }
     vkEndCommandBuffer(frame.commands);
@@ -3766,18 +3781,45 @@ void VulkanRenderer::readGpuTime(int frame) {
         return;
     }
     m_timestampsWritten[static_cast<std::size_t>(frame)] = false;
-    std::array<std::uint64_t, 2> ticks{};
-    const VkResult result =
-        vkGetQueryPoolResults(m_device, m_timestamps, static_cast<std::uint32_t>(frame * 2), 2, sizeof(ticks),
-                              ticks.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT);
+    const bool section = m_sectionState[static_cast<std::size_t>(frame)] == 2;
+    m_sectionState[static_cast<std::size_t>(frame)] = 0;
+    std::array<std::uint64_t, kTimestampsPerFrame> ticks{};
+    const auto count = static_cast<std::uint32_t>(section ? kTimestampsPerFrame : 2);
+    const VkResult result = vkGetQueryPoolResults(
+        m_device, m_timestamps, static_cast<std::uint32_t>(frame * kTimestampsPerFrame), count,
+        sizeof(std::uint64_t) * count, ticks.data(), sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT);
     if (result != VK_SUCCESS) {
         return; // кадр не дошёл до GPU (ошибка отправки) — время не меняется
     }
     const std::uint64_t mask = m_timestampBits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << m_timestampBits) - 1;
-    const std::uint64_t begin = ticks[0] & mask;
-    const std::uint64_t end = ticks[1] & mask;
-    const std::uint64_t elapsed = end >= begin ? end - begin : end + (mask - begin) + 1;
-    m_lastStats.gpuMs = static_cast<double>(elapsed) * static_cast<double>(m_properties.limits.timestampPeriod) / 1.0e6;
+    const auto elapsedMs = [&](std::uint64_t first, std::uint64_t second) {
+        const std::uint64_t begin = first & mask;
+        const std::uint64_t end = second & mask;
+        const std::uint64_t elapsed = end >= begin ? end - begin : end + (mask - begin) + 1;
+        return static_cast<double>(elapsed) * static_cast<double>(m_properties.limits.timestampPeriod) / 1.0e6;
+    };
+    m_lastStats.gpuMs = elapsedMs(ticks[0], ticks[1]);
+    m_lastStats.sectionGpuMs = section ? elapsedMs(ticks[2], ticks[3]) : -1.0;
+}
+
+void VulkanRenderer::beginGpuSection() {
+    if (!m_inFrame || m_timestamps == VK_NULL_HANDLE || m_sectionState[static_cast<std::size_t>(m_frameIndex)] != 0) {
+        return;
+    }
+    flushBatch();
+    vkCmdWriteTimestamp(commands(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, m_timestamps,
+                        static_cast<std::uint32_t>(m_frameIndex * kTimestampsPerFrame + 2));
+    m_sectionState[static_cast<std::size_t>(m_frameIndex)] = 1;
+}
+
+void VulkanRenderer::endGpuSection() {
+    if (!m_inFrame || m_timestamps == VK_NULL_HANDLE || m_sectionState[static_cast<std::size_t>(m_frameIndex)] != 1) {
+        return;
+    }
+    flushBatch();
+    vkCmdWriteTimestamp(commands(), VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_timestamps,
+                        static_cast<std::uint32_t>(m_frameIndex * kTimestampsPerFrame + 3));
+    m_sectionState[static_cast<std::size_t>(m_frameIndex)] = 2;
 }
 
 void VulkanRenderer::requestScreenshot(const std::string& path) {
