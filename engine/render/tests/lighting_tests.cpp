@@ -206,11 +206,13 @@ TEST_CASE("Маска теней: силуэты — «максимумом» п
     mask.apply(renderer, view, 0.0f); // без силы — ничего
     CHECK(renderer.sprites.size() == 1);
 
-    // Мягкие тени: размытие во вторую цель, на мир — она.
+    // Мягкие тени: размытие во вторую цель вдвое меньшего размера, на мир — она, на тот же прямоугольник.
     mask.soften(renderer, 3.0f);
     CHECK(renderer.filterDraws == 1);
     mask.apply(renderer, view, 1.0f);
     REQUIRE(renderer.sprites.size() == 2);
     CHECK(renderer.sprites[1].texture != mask.target().texture.id);
+    CHECK(renderer.sprites[1].source.width == doctest::Approx((mask.target().width() + 1) / 2));
+    CHECK(renderer.sprites[1].target.width == doctest::Approx(renderer.sprites[0].target.width));
     mask.release(renderer);
 }

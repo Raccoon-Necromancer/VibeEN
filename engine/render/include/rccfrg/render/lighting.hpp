@@ -137,7 +137,8 @@ public:
     // с BlendMode::Max и чёрным множителем цвета (прозрачность — сила силуэта).
     bool begin(Renderer& renderer, const RectF& view, int divisor);
     void end(Renderer& renderer);
-    // Размыть маску (мягкие края, высокое качество): blurTexture во вторую цель; apply берёт её. Вне прохода.
+    // Размыть маску (мягкие края, высокое качество): blurTexture во вторую цель вдвое меньшего размера (radius — в
+    // пикселях маски); apply берёт её. Вне прохода.
     void soften(Renderer& renderer, float radius);
     // Положить тени на мир: чёрный с прозрачностью маски × strength (0…1) на прямоугольник view.
     void apply(Renderer& renderer, const RectF& view, float strength) const;

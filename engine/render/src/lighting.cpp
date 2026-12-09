@@ -226,10 +226,14 @@ void ShadowMask::end(Renderer& renderer) {
 
 void ShadowMask::soften(Renderer& renderer, float radius) {
     const RenderTarget& mask = m_target.target();
-    if (!mask.valid() || radius <= 0.0f || !m_soft.ensure(renderer, mask.width(), mask.height(), TargetFormat::Rgba8)) {
+    // Мягкая маска — вдвое меньше: края и так размыты, а два прохода размытия в полном разрешении — самая дорогая часть
+    // освещения на высоком качестве. Радиус — в пикселях маски, на мир она ложится с линейной выборкой.
+    const int width = std::max(1, (mask.width() + 1) / 2);
+    const int height = std::max(1, (mask.height() + 1) / 2);
+    if (!mask.valid() || radius <= 0.0f || !m_soft.ensure(renderer, width, height, TargetFormat::Rgba8)) {
         return;
     }
-    renderer.blurTexture(mask.texture, m_soft.target(), radius, 1);
+    renderer.blurTexture(mask.texture, m_soft.target(), radius / 2.0f, 1);
     m_softened = true;
 }
 
