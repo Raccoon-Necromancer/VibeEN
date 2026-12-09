@@ -59,6 +59,19 @@ struct ActorState {
     friend bool operator==(const ActorState&, const ActorState&) = default;
 };
 
+// Часы игры (M13d, gameplay/day_time.hpp): день (с 1), минута суток (0–1439), доля минуты в единицах хода
+// (clockUnitsPerMinute), идут ли и скорость в процентах (100 — по длине суток проекта).
+struct GameClock {
+    int day = 1;
+    int minute = 9 * 60;
+    int units = 0;
+    bool running = true;
+    int speed = 100;
+
+    [[nodiscard]] int hour() const noexcept { return minute / 60; }
+    friend bool operator==(const GameClock&, const GameClock&) = default;
+};
+
 // Состояние игры, которое меняют события: переключатели, переменные (целые), локальные
 // переключатели событий (карта, событие, буква), партия, экземпляры персонажей, инвентарь и
 // золото. Без ссылок на графику и сущности — это снимок для сохранений (M3c). Правила
@@ -141,11 +154,15 @@ public:
     [[nodiscard]] int battleCount() const noexcept { return m_battleCount; }
     void addBattle() noexcept { ++m_battleCount; }
     void setBattleCount(int count) noexcept { m_battleCount = count; }
+    // Часы игры (M13d). Не меняют revision(): страницы зависят от времени через переменную часа (day_time.hpp).
+    [[nodiscard]] const GameClock& clock() const noexcept { return m_clock; }
+    void setClock(const GameClock& clock) noexcept { m_clock = clock; }
 
     // События шины об изменении золота, вещей, переключателей и переменных (gameplay/events.hpp) — в очередь до
     // конца кадра. Включает плеер у состояния игры; копия состояния (снимок для сохранения, разбор в фоне) их не
     // публикует, присваивание не меняет у состояния, в которое присваивают.
     void setPublishEvents(bool enabled) noexcept { m_publish.on = enabled; }
+    [[nodiscard]] bool publishesEvents() const noexcept { return m_publish.on; }
 
 private:
     struct PublishFlag {
@@ -169,6 +186,7 @@ private:
     std::uint64_t m_playFrames = 0;
     std::uint64_t m_steps = 0;
     int m_battleCount = 0;
+    GameClock m_clock;
     std::uint64_t m_revision = 0;
     PublishFlag m_publish;
 };

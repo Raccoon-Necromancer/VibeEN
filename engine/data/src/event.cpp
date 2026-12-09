@@ -1076,6 +1076,64 @@ EventCommand parseParallax(const Json& object, const std::string& path, ParseCon
     return {command};
 }
 
+EventCommand parseTime(const Json& object, const std::string& path, ParseContext&) {
+    TimeCommand command;
+    if (const Json* mode = optionalField(object, "mode")) {
+        const std::string modePath = child(path, "mode");
+        const std::string name = asString(*mode, modePath);
+        if (name == "set") {
+            command.mode = TimeMode::Set;
+        } else if (name == "run") {
+            command.mode = TimeMode::Run;
+        } else if (name == "stop") {
+            command.mode = TimeMode::Stop;
+        } else if (name == "speed") {
+            command.mode = TimeMode::Speed;
+        } else {
+            fail(modePath, core::msg("event.timeMode", "ожидалось \"set\", \"run\", \"stop\" или \"speed\""));
+        }
+    }
+    if (command.mode == TimeMode::Set) {
+        command.hour = intRange(object, "hour", path, 0, 23, 7);
+        command.minute = intRange(object, "minute", path, 0, 59, 0);
+    } else if (command.mode == TimeMode::Speed) {
+        command.speed = intRange(object, "speed", path, 0, kMaxClockSpeed, 100);
+    }
+    return {command};
+}
+
+EventCommand parseLight(const Json& object, const std::string& path, ParseContext&) {
+    LightCommand command;
+    if (const Json* target = optionalField(object, "target")) {
+        const std::string targetPath = child(path, "target");
+        if (target->is_string()) {
+            const std::string name = asString(*target, targetPath);
+            if (name == "player") {
+                command.target = kRoutePlayer;
+            } else if (name == "this") {
+                command.target = kRouteThisEvent;
+            } else {
+                fail(targetPath, core::msg("event.lightTarget", "ожидалось \"player\", \"this\" или ID события"));
+            }
+        } else {
+            command.target = asIntInRange(*target, targetPath, 1, 1 << 20);
+        }
+    }
+    if (const Json* mode = optionalField(object, "mode")) {
+        const std::string modePath = child(path, "mode");
+        const std::string name = asString(*mode, modePath);
+        if (name == "off") {
+            command.on = false;
+        } else if (name != "on") {
+            fail(modePath, core::msg("event.lightMode", "ожидалось \"on\" или \"off\""));
+        }
+    }
+    if (command.on) {
+        readJson(object, command.light, path); // поля света — в самой команде
+    }
+    return {command};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -1124,6 +1182,8 @@ constexpr CommandEntry kCommands[] = {
     {"camera-zoom", parseCameraZoom},
     {"screen-shake", parseScreenShake},
     {"parallax", parseParallax},
+    {"time", parseTime},
+    {"light", parseLight},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {
@@ -1263,6 +1323,14 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
             fail(particlesPath, core::msg("event.noParticles", "эффекта частиц {0} нет в data/database/particles.json",
                                           page.particles));
         }
+    }
+    if (const Json* light = optionalField(object, "light")) {
+        const std::string lightPath = child(path, "light");
+        requireObject(*light, lightPath);
+        readJson(*light, page.light.emplace(), lightPath);
+    }
+    if (const Json* shadow = optionalField(object, "shadow")) {
+        page.shadow = asBool(*shadow, child(path, "shadow"));
     }
     if (const Json* commands = optionalField(object, "commands")) {
         page.commands = parseCommandList(*commands, child(path, "commands"), database);

@@ -657,6 +657,8 @@ struct SystemDef {
         int smoothTime = 0;
         int deadZone = 0;
     } camera;
+    // Время суток (M13d, блок "time", data/lighting.hpp): длина суток, начало игры, переменная часа, кривая суток.
+    DayTimeDef time;
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
     // Вид вещей слота; слота нет — вид по умолчанию по ID.

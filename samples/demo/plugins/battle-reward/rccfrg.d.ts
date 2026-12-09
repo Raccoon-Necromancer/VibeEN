@@ -165,6 +165,13 @@ declare module "rccfrg" {
          */
         on(name: "weatherChanged", handler: (info: Weather & { frames: number }) => void): void;
         /**
+         * Пошёл новый час игровых часов (время суток, M13d): ход часов, команда «Время суток», time.set. day —
+         * номер дня. @since API 4
+         */
+        on(name: "hourChanged", handler: (info: { hour: number; day: number }) => void): void;
+        /** Начался новый день игровых часов. @since API 4 */
+        on(name: "dayChanged", handler: (info: { day: number }) => void): void;
+        /**
          * Своё событие плагина: имя с точкой, "<ID плагина>.<имя>" (events.emit). Обработчик получает копию
          * значения. @since API 3
          */

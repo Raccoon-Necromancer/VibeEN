@@ -4,6 +4,8 @@
 
 #include "json_reader.hpp"
 
+#include <rccfrg/data/reflect_json.hpp>
+
 #include <algorithm>
 #include <unordered_set>
 
@@ -41,6 +43,11 @@ TileProps parseProps(const Json& object, const std::string& path) {
         }
     }
     props.terrainTag = intRange(object, "terrainTag", path, -999999, 999999, 0);
+    if (const Json* light = optionalField(object, "light")) {
+        const std::string lightPath = child(path, "light");
+        requireObject(*light, lightPath);
+        readJson(*light, props.light.emplace(), lightPath);
+    }
     return props;
 }
 
@@ -276,7 +283,7 @@ const char* passageName(Passage passage) noexcept {
 
 LoadResult<TilemapDef> parseTilemap(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     return guard<TilemapDef>(sourceName, [&] {
-        const Json document = parseDocument(bytes, "rccfrg.tilemap");
+        const Json document = parseDocument(bytes, "rccfrg.tilemap", kTilemapFormatVersion);
         TilemapDef tilemap;
         tilemap.id = asNonEmptyString(field(document, "id", {}), "id");
         tilemap.name = stringField(document, "name", {}, tilemap.id);

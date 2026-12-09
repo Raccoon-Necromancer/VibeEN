@@ -55,6 +55,7 @@ enum class FieldKind : std::uint8_t {
     WeatherEffect, // эффект частиц с флажком «на весь экран» — только при "kind": "effect" (погода)
     Number, // дробное число в пределах [min, max] сотых: 50…400 — 0,5…4 (масштаб камеры, M13c)
     CameraTarget, // за кем камера: "player", "this", "stay" или ID события (M13c)
+    CharacterTarget, // персонаж: "player", "this" или ID события (свет, M13d)
     ParallaxImage, // картинка слоя параллакса из assets/parallax; пусто — слой скрыт (M13c)
 };
 
@@ -128,6 +129,9 @@ struct CommandDefaults {
 [[nodiscard]] CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
                                               std::function<std::string(std::string_view)> term);
 [[nodiscard]] JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults);
+// Значение поля по умолчанию — и у поля, которое видно только в другом режиме (FieldDesc::visibleWhen): с ним поле
+// появляется в форме. Нет такого — пустой документ (null).
+[[nodiscard]] JsonDocument defaultField(std::string_view id, std::string_view key);
 
 // Чем раскрывать ссылки в строках-сводках.
 struct SummaryContext {

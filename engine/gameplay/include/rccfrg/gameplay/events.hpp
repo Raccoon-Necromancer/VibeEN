@@ -133,6 +133,20 @@ struct WeatherChanged {
 RCCFRG_REFLECT(WeatherChanged, core::since(4), core::hint("погода изменилась"), RCCFRG_FIELD(kind), RCCFRG_FIELD(power),
                RCCFRG_FIELD(effect), RCCFRG_FIELD(frames))
 
+// Сменился час на часах игры (M13d, gameplay/day_time.hpp): ход часов, команда «Время суток», плагин.
+struct HourChanged {
+    int hour = 0; // 0–23
+    int day = 1;
+};
+RCCFRG_REFLECT(HourChanged, core::since(4), core::hint("сменился час на часах игры"), RCCFRG_FIELD(hour),
+               RCCFRG_FIELD(day))
+
+// Начался новый день (M13d).
+struct DayChanged {
+    int day = 1;
+};
+RCCFRG_REFLECT(DayChanged, core::since(4), core::hint("начался новый день"), RCCFRG_FIELD(day))
+
 // Бой просит звук или музыку (команды боевых событий): играет экран боя, подписавшись. Только внутри движка.
 struct BattleSound {
     data::PlaySoundCommand command;

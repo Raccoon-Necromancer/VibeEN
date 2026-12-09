@@ -1,5 +1,7 @@
 #include <rccfrg/gameplay/party.hpp>
 
+#include <rccfrg/gameplay/day_time.hpp>
+
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 
@@ -32,6 +34,9 @@ int clampedSum(int value, int delta) noexcept {
 
 void Party::setupNewGame() {
     m_state.setGold(m_db.system.gold);
+    // Часы игры (M13d): с начала суток проекта, час — в переменную часа.
+    m_state.setClock(startClock(m_db.system.time));
+    syncHourVariable(m_state, m_db.system.time);
     std::vector<int> party;
     for (const int id : m_db.system.party) {
         if (initializeActor(id)) {

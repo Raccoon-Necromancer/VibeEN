@@ -1098,6 +1098,133 @@ TEST_CASE("Команды камеры: прокрутка карты, каме�
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "parallax", "scrollY": -4.5 } ] })"), at + "scrollY»"));
 }
 
+TEST_CASE("Освещение карты, тень слоя, свет и тень страницы (версия 4, M13d)") {
+    std::string text = mapV3(R"({ "id": 1, "x": 1, "y": 1, "pages": [
+        { "graphic": { "sheet": "villager" }, "light": { "radius": 200, "color": "#ff8000", "flicker": 0.3 } },
+        { "graphic": { "sheet": "villager" }, "shadow": false },
+        { "graphic": { "tile": { "tilemap": "field", "tileset": 1, "at": [0, 0] } } },
+        { "graphic": { "tile": { "tilemap": "field", "tileset": 1, "at": [0, 0] } }, "shadow": true } ] })");
+    text.replace(text.find(R"("version": 3)"), 12, R"("version": 4)");
+    const std::string_view tilemaps = R"("tilemaps": ["field"])";
+    text.replace(text.find(tilemaps), tilemaps.size(),
+                 R"("tilemaps": ["field"], "lighting": { "mode": "indoor", "ambient": "#806040", "shadow": 0.5 })");
+    const std::string_view ground = R"("name": "ground")";
+    text.replace(text.find(ground), ground.size(), R"("name": "ground", "shadow": true)");
+    const auto map = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    CHECK(map.value->lighting.mode == LightingMode::Indoor);
+    CHECK(map.value->lighting.ambient == "#806040");
+    CHECK(map.value->lighting.shadow == doctest::Approx(0.5));
+    CHECK(map.value->layers[0].shadow);
+    const std::vector<EventPage>& pages = map.value->events[0].pages;
+    REQUIRE(pages[0].light.has_value());
+    CHECK(pages[0].light->radius == 200);
+    CHECK(pages[0].light->color == "#ff8000");
+    CHECK(pages[0].light->intensity == doctest::Approx(1.0));
+    CHECK(pages[0].light->flicker == doctest::Approx(0.3));
+    CHECK(pages[0].castsShadow()); // персонаж — по умолчанию да
+    CHECK_FALSE(pages[1].castsShadow());
+    CHECK_FALSE(pages[1].light.has_value());
+    CHECK_FALSE(pages[2].castsShadow()); // тайл — по умолчанию нет
+    CHECK(pages[3].castsShadow());
+
+    // Без полей — без освещения и теней.
+    const auto plain = parseMap(bytes(mapV3("")), "m.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->lighting.mode == LightingMode::None);
+    CHECK_FALSE(plain.value->layers[0].shadow);
+
+    std::string wrong = text;
+    wrong.replace(wrong.find(R"("indoor")"), 8, R"("cave")");
+    CHECK(contains(parseMap(bytes(wrong), "m.json").error, "«lighting.mode»"));
+    std::string badLight = text;
+    badLight.replace(badLight.find(R"("radius": 200)"), 13, R"("radius": 2)");
+    CHECK(contains(parseMap(bytes(badLight), "m.json").error, "«events[0].pages[0].light.radius»"));
+    std::string badColor = text;
+    badColor.replace(badColor.find(R"("#ff8000")"), 9, R"("orange")");
+    CHECK(contains(parseMap(bytes(badColor), "m.json").error, "events[0].pages[0].light"));
+}
+
+TEST_CASE("Свет тайла — тайлмап версии 2 (M13d)") {
+    std::string text(kTilemap);
+    text.replace(text.find(R"("version": 1)"), 12, R"("version": 2)");
+    const std::string_view cell = R"("terrainTag": 5 })";
+    text.replace(text.find(cell), cell.size(), R"("terrainTag": 5, "light": { "radius": 96, "intensity": 1.5 } })");
+    const std::string_view anitile = R"("frameTime": 20,)";
+    text.replace(text.find(anitile), anitile.size(), R"("frameTime": 20, "light": { "color": "#ffa040" },)");
+    const auto tilemap = parseTilemap(bytes(text), "t.json");
+    REQUIRE_MESSAGE(tilemap.ok(), tilemap.error);
+    const TilesetDef* tileset = tilemap.value->tileset(1);
+    REQUIRE(tileset != nullptr);
+    REQUIRE(tileset->cell(3, 0)->props.light.has_value());
+    CHECK(tileset->cell(3, 0)->props.light->radius == 96);
+    CHECK(tileset->cell(3, 0)->props.light->intensity == doctest::Approx(1.5));
+    CHECK_FALSE(tileset->cell(0, 0)->props.light.has_value());
+    REQUIRE(tilemap.value->anitile(1)->props.light.has_value());
+    CHECK(tilemap.value->anitile(1)->props.light->color == "#ffa040");
+
+    // Свет доходит до таблицы тайлов карты.
+    TilemapDatabase tilemaps;
+    tilemaps.tilemaps.push_back(*tilemap.value);
+    const auto map = parseMap(bytes(kMap), "m.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    const MapTileTable table(*map.value, tilemaps, MapTileTable::Scope::Used);
+    const TableTile* lit = table.tile(1, kAnitileCodeBase);
+    REQUIRE(lit != nullptr);
+    CHECK(lit->props.light.has_value());
+
+    std::string newer = text;
+    newer.replace(newer.find(R"("version": 2)"), 12, R"("version": 3)");
+    CHECK(contains(parseTilemap(bytes(newer), "t.json").error, "версии 3"));
+}
+
+TEST_CASE("Команды «Время суток» и «Свет» (M13d)") {
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "time", "mode": "set", "hour": 21, "minute": 45 },
+        { "cmd": "time", "mode": "run" },
+        { "cmd": "time", "mode": "stop" },
+        { "cmd": "time", "mode": "speed", "speed": 600 },
+        { "cmd": "time" },
+        { "cmd": "light", "target": "player", "radius": 200, "color": "#ffe0a0", "intensity": 1.2 },
+        { "cmd": "light", "target": "this", "mode": "off" },
+        { "cmd": "light", "target": 3, "flicker": 0.5, "offsetY": -20 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    REQUIRE(c.size() == 8);
+    const auto& set = std::get<TimeCommand>(c[0].body);
+    CHECK(set.mode == TimeMode::Set);
+    CHECK(set.hour == 21);
+    CHECK(set.minute == 45);
+    CHECK(std::get<TimeCommand>(c[1].body).mode == TimeMode::Run);
+    CHECK(std::get<TimeCommand>(c[2].body).mode == TimeMode::Stop);
+    CHECK(std::get<TimeCommand>(c[3].body).speed == 600);
+    CHECK(std::get<TimeCommand>(c[4].body).hour == 7); // по умолчанию — 7:00
+    const auto& lantern = std::get<LightCommand>(c[5].body);
+    CHECK(lantern.target == kRoutePlayer);
+    CHECK(lantern.on);
+    CHECK(lantern.light.radius == 200);
+    CHECK(lantern.light.color == "#ffe0a0");
+    CHECK(lantern.light.intensity == doctest::Approx(1.2));
+    const auto& off = std::get<LightCommand>(c[6].body);
+    CHECK(off.target == kRouteThisEvent);
+    CHECK_FALSE(off.on);
+    const auto& event = std::get<LightCommand>(c[7].body);
+    CHECK(event.target == 3);
+    CHECK(event.light.flicker == doctest::Approx(0.5));
+    CHECK(event.light.offsetY == -20);
+    CHECK(event.light.radius == 144);
+
+    const auto errorOf = [](std::string_view page) { return parseMap(bytes(mapWithPage(page)), "m.json").error; };
+    const std::string at = "«events[0].pages[0].commands[0].";
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "time", "mode": "rewind" } ] })"), at + "mode»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "time", "hour": 24 } ] })"), at + "hour»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "time", "mode": "speed", "speed": -1 } ] })"), at + "speed»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "light", "target": "hero" } ] })"), at + "target»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "light", "intensity": 3 } ] })"), at + "intensity»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "light", "mode": "dim" } ] })"), at + "mode»"));
+}
+
 TEST_CASE("Плагины: поле проекта и plugin.json") {
     std::string text(kProject);
     const std::string_view font = R"("font": "assets/fonts/main.ttf")";

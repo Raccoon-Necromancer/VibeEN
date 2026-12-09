@@ -67,6 +67,9 @@ public:
     virtual bool cameraCommand(const data::EventCommand& /*command*/, int /*eventId*/) { return false; }
     // Прокрутка карты ещё идёт ("scroll-map" с "wait").
     [[nodiscard]] virtual bool mapScrolling() const { return false; }
+    // Команда "light" (M13d): свет героя или события (eventId — событие, которое выполняет команду). false — нет цели
+    // или команда пропущена (в бою света нет).
+    virtual bool lightCommand(const data::LightCommand& /*command*/, int /*eventId*/) { return false; }
 };
 
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).

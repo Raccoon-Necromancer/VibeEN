@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace rccfrg::data;
 
@@ -378,6 +379,79 @@ TEST_CASE("Камера карты в system.json (M13c)") {
     CHECK(contains(errorOf(R"({ "smoothTime": 5000 })"), "«camera.smoothTime»"));
     CHECK(contains(errorOf(R"({ "deadZone": -1 })"), "«camera.deadZone»"));
     CHECK(contains(errorOf("150"), "«camera»"));
+}
+
+TEST_CASE("Время суток в system.json (M13d)") {
+    // Без "time" — сутки за 24 минуты, игра с 9:00, без переменной часа, кривая по умолчанию.
+    const auto plain = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1 })"), "system.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->time.dayLength == 24);
+    CHECK(plain.value->time.startHour == 9);
+    CHECK(plain.value->time.startMinute == 0);
+    CHECK(plain.value->time.hourVariable == 0);
+    CHECK(plain.value->time.curve.empty());
+
+    const auto custom = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "time": {
+        "dayLength": 12, "startHour": 18, "startMinute": 30, "hourVariable": 9,
+        "curve": [ { "hour": 12, "ambient": "#ffffff", "sunAzimuth": 180, "sunElevation": 60, "shadow": 0.4 },
+                   { "hour": 0, "ambient": "#203060", "sunElevation": -20, "shadow": 0.1 } ] } })"),
+                                    "system.json");
+    REQUIRE_MESSAGE(custom.ok(), custom.error);
+    const DayTimeDef& time = custom.value->time;
+    CHECK(time.dayLength == 12);
+    CHECK(time.startHour == 18);
+    CHECK(time.startMinute == 30);
+    CHECK(time.hourVariable == 9);
+    REQUIRE(time.curve.size() == 2);
+    CHECK(time.curve[1].ambient == "#203060");
+    CHECK(time.curve[1].sunAzimuth == doctest::Approx(180.0)); // по умолчанию
+    CHECK(time.curve[1].sunElevation == doctest::Approx(-20.0));
+
+    const auto errorOf = [](std::string_view block) {
+        return parseSystem(bytes(std::string(R"({ "format": "rccfrg.system", "version": 1, "time": )") +
+                                 std::string(block) + " }"),
+                           "system.json")
+            .error;
+    };
+    CHECK(contains(errorOf(R"({ "dayLength": 0 })"), "«time.dayLength»"));
+    CHECK(contains(errorOf(R"({ "startHour": 24 })"), "«time.startHour»"));
+    CHECK(contains(errorOf(R"({ "curve": [ { "hour": 25 } ] })"), "«time.curve[0].hour»"));
+    CHECK(contains(errorOf(R"({ "curve": [ { "ambient": "синий" } ] })"), "time.curve[0]"));
+    std::string many = R"({ "curve": [ )";
+    for (int i = 0; i < 9; ++i) {
+        many += (i > 0 ? ", " : "") + std::string(R"({ "hour": )") + std::to_string(i) + " }";
+    }
+    many += " ] }";
+    CHECK(contains(errorOf(many), "больше 8"));
+}
+
+TEST_CASE("Кривая суток: по кругу через полночь, азимут по короткой дуге (M13d)") {
+    const std::vector<DayKey> curve{
+        {23.0, "#000000", 350.0, -10.0, 0.0}, {1.0, "#ff8040", 10.0, 10.0, 0.4}, {12.0, "#ffffff", 180.0, 60.0, 0.3}};
+    // Полночь — посередине между 23:00 и 01:00.
+    const DaySample midnight = sampleDayCurve(curve, 0.0);
+    CHECK(midnight.red == doctest::Approx(0.5f));
+    CHECK(midnight.green == doctest::Approx(64.0f / 255.0f));
+    CHECK(midnight.sunElevation == doctest::Approx(0.0f));
+    CHECK(midnight.shadow == doctest::Approx(0.2f));
+    CHECK(midnight.sunAzimuth == doctest::Approx(0.0f).epsilon(1e-4)); // 350° → 10° через 0°
+    // 23:30 — четверть пути; 24 — то же, что 0.
+    CHECK(sampleDayCurve(curve, 23.5).red == doctest::Approx(0.25f));
+    CHECK(sampleDayCurve(curve, 24.0).red == doctest::Approx(0.5f));
+    // Точно в ключе — его значения; между 1:00 и 12:00 — линейно.
+    CHECK(sampleDayCurve(curve, 12.0).sunElevation == doctest::Approx(60.0f));
+    const DaySample morning = sampleDayCurve(curve, 6.5);
+    CHECK(morning.sunElevation == doctest::Approx(35.0f));
+    CHECK(morning.sunAzimuth == doctest::Approx(95.0f));
+    // Один ключ — всегда он; пустая кривая — по умолчанию: ночь темнее полдня.
+    const std::vector<DayKey> single{{8.0, "#808080", 90.0, 20.0, 0.5}};
+    CHECK(sampleDayCurve(single, 20.0).red == doctest::Approx(128.0f / 255.0f));
+    const DaySample night = sampleDayCurve({}, 2.0);
+    const DaySample noon = sampleDayCurve({}, 13.0);
+    CHECK(night.red + night.green + night.blue < noon.red + noon.green + noon.blue);
+    CHECK(night.sunElevation < 0.0f);
+    CHECK(noon.sunElevation > 30.0f);
+    CHECK(defaultDayCurve().size() <= kMaxDayKeys);
 }
 
 TEST_CASE("Настройки боя в system.json") {

@@ -7,6 +7,7 @@
 #include "json_reader.hpp"
 
 #include <rccfrg/core/message.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -1527,6 +1528,10 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
             if (const Json* zone = optionalField(*camera, "deadZone")) {
                 system.camera.deadZone = asIntInRange(*zone, "camera.deadZone", 0, kMaxCameraDeadZone);
             }
+        }
+        if (const Json* time = optionalField(document, "time")) {
+            requireObject(*time, "time");
+            readJson(*time, system.time, "time");
         }
         return system;
     });

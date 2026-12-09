@@ -10,6 +10,7 @@ rccfrg_add_module(data
         src/event.cpp
         src/json_reader.cpp
         src/json_writer.cpp
+        src/lighting.cpp
         src/map.cpp
         src/particles.cpp
         src/plugin.cpp

@@ -166,6 +166,13 @@ declare module "rccfrg" {
          */
         on(name: "weatherChanged", handler: (info: Weather & { frames: number }) => void): void;
         /**
+         * A new hour began on the game clock (time of day, M13d): the clock running, the Time of Day command,
+         * time.set. day — the day number. @since API 4
+         */
+        on(name: "hourChanged", handler: (info: { hour: number; day: number }) => void): void;
+        /** A new day began on the game clock. @since API 4 */
+        on(name: "dayChanged", handler: (info: { day: number }) => void): void;
+        /**
          * A plugin's own event: a dotted name, "<plugin ID>.<name>" (events.emit). The handler gets a copy of the
          * value. @since API 3
          */

@@ -190,6 +190,25 @@ constexpr FieldDesc kParallaxFields[] = {
     decimal("autoX", "parallaxAutoX", -200000, 200000),
     decimal("autoY", "parallaxAutoY", -200000, 200000)};
 
+// Время суток и свет (M13d).
+constexpr std::string_view kTimeKeys[] = {"cmd", "mode", "hour", "minute", "speed"};
+constexpr FieldDesc kTimeFields[] = {choice("mode", "timeMode", "set|run|stop|speed"),
+                                     when(number("hour", "hour", 0, 23), "mode=set"),
+                                     when(number("minute", "minute", 0, 59), "mode=set"),
+                                     when(number("speed", "clockSpeed", 0, data::kMaxClockSpeed), "mode=speed")};
+
+constexpr std::string_view kLightKeys[] = {"cmd",       "target",  "mode",    "radius", "color",
+                                           "intensity", "flicker", "offsetX", "offsetY"};
+constexpr FieldDesc kLightFields[] = {
+    field("target", K::CharacterTarget, "lightTarget"),
+    choice("mode", "lightMode", "on|off"),
+    when(number("radius", "lightRadius", data::kMinLightRadius, data::kMaxLightRadius), "mode=on"),
+    when(field("color", K::Color, "lightColor"), "mode=on"),
+    when(decimal("intensity", "lightIntensity", 0, 200), "mode=on"),
+    when(decimal("flicker", "lightFlicker", 0, 100), "mode=on"),
+    when(number("offsetX", "offsetX", -data::kMaxLightOffset, data::kMaxLightOffset), "mode=on"),
+    when(number("offsetY", "offsetY", -data::kMaxLightOffset, data::kMaxLightOffset), "mode=on")};
+
 using G = CommandGroup;
 using F = CustomForm;
 
@@ -226,6 +245,8 @@ const CommandDesc kTable[] = {
     {"camera-zoom", G::Map, kCameraZoomFields, F::None, false, kCameraZoomKeys},
     {"screen-shake", G::Map, kScreenShakeFields, F::None, false, kScreenShakeKeys},
     {"parallax", G::Map, kParallaxFields, F::None, false, kParallaxKeys},
+    {"time", G::Map, kTimeFields, F::None, false, kTimeKeys},
+    {"light", G::Map, kLightFields, F::None, false, kLightKeys},
     {"shop", G::Screens, kShopFields, F::Shop, false, kShopKeys},
     {"open-menu", G::Screens, {}, F::None, false, kCmdOnly},
     {"menu-access", G::Screens, kAccessFields, F::None, false, kAccessKeys},
@@ -498,7 +519,10 @@ CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
     return defaults;
 }
 
-JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults) {
+namespace {
+
+// Команда со всеми полями, и с теми, что видны только в другом режиме (FieldDesc::visibleWhen).
+JsonDocument fullDefaultCommand(std::string_view id, const CommandDefaults& defaults) {
     const auto label = [&](std::string_view key) { return defaults.term ? defaults.term(key) : std::string(key); };
     JsonDocument c = JsonDocument::object();
     c["cmd"] = std::string(id);
@@ -635,6 +659,21 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
         c["speed"] = 5;
         c["frames"] = 60;
         c["wait"] = false;
+    } else if (id == "time") {
+        c["mode"] = "set";
+        c["hour"] = 7;
+        c["minute"] = 0;
+        c["speed"] = 100; // только в режиме "speed": появляется в форме с этим значением
+    } else if (id == "light") {
+        const data::LightSource light;
+        c["target"] = "player";
+        c["mode"] = "on";
+        c["radius"] = light.radius;
+        c["color"] = light.color;
+        c["intensity"] = light.intensity;
+        c["flicker"] = light.flicker;
+        c["offsetX"] = light.offsetX;
+        c["offsetY"] = light.offsetY;
     } else if (id == "parallax") {
         c["layer"] = 1;
         c["image"] = "";
@@ -642,6 +681,26 @@ JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults
         c["scrollY"] = 0.5;
     }
     return c;
+}
+
+} // namespace
+
+JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults) {
+    JsonDocument command = fullDefaultCommand(id, defaults);
+    if (const CommandDesc* desc = findCommand(id)) {
+        for (const FieldDesc& field : desc->fields) {
+            if (!fieldVisible(field, command)) {
+                command.erase(std::string(field.key));
+            }
+        }
+    }
+    return command;
+}
+
+JsonDocument defaultField(std::string_view id, std::string_view key) {
+    const JsonDocument command = fullDefaultCommand(id, CommandDefaults{});
+    const JsonDocument* value = fieldOf(command, key);
+    return value != nullptr ? *value : JsonDocument();
 }
 
 std::string formatTerm(std::string_view pattern, std::span<const std::string> args) {
@@ -765,10 +824,10 @@ std::string transitionOf(const JsonDocument& command) {
 
 bool skippedInBattle(std::string_view id) noexcept {
     // BattleManager::EventHostImpl: переноса, маршрутов, экранов, эффектов карты и плагинов в бою нет.
-    constexpr std::string_view kSkipped[] = {"transfer",      "move-route",   "shop",    "open-menu",   "save-menu",
-                                             "battle",        "plugin",       "script",  "screen-tone", "screen-flash",
-                                             "screen-effect", "particles",    "weather", "scroll-map",  "camera",
-                                             "camera-zoom",   "screen-shake", "parallax"};
+    constexpr std::string_view kSkipped[] = {"transfer",      "move-route",   "shop",     "open-menu",   "save-menu",
+                                             "battle",        "plugin",       "script",   "screen-tone", "screen-flash",
+                                             "screen-effect", "particles",    "weather",  "scroll-map",  "camera",
+                                             "camera-zoom",   "screen-shake", "parallax", "light"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
 
@@ -1100,6 +1159,35 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
             details += image.substr(image.find_last_of('/') + 1) + " · " +
                        decimalText(numberOr(command, "scrollX", 0.5)) + " × " +
                        decimalText(numberOr(command, "scrollY", 0.5));
+        }
+    } else if (id == "time") {
+        const std::string mode = stringOr(command, "mode", "set");
+        if (mode == "set") {
+            std::array<char, 16> clock{};
+            (void)std::snprintf(clock.data(), clock.size(), "%d:%02d", intOr(command, "hour", 7),
+                                intOr(command, "minute", 0));
+            details = format(context, "summary.timeSet", {clock.data()});
+        } else if (mode == "speed") {
+            details = format(context, "summary.clockSpeed", {std::to_string(intOr(command, "speed", 100))});
+        } else {
+            details = term(context, "value.timeMode." + mode);
+        }
+    } else if (id == "light") {
+        const JsonDocument* target = fieldOf(command, "target");
+        if (target != nullptr && target->is_number_integer()) {
+            details = format(context, "value.target.event", {std::to_string(target->get<int>())});
+        } else {
+            const std::string who = target != nullptr && target->is_string() ? target->get<std::string>() : "player";
+            details = term(context, who == "this" ? "value.target.this" : "value.target.player");
+        }
+        if (stringOr(command, "mode", "on") == "off") {
+            details += ", " + term(context, "value.lightMode.off");
+        } else {
+            details += ", " + format(context, "summary.lightRadius", {std::to_string(intOr(command, "radius", 144))}) +
+                       " " + stringOr(command, "color", "#ffd890");
+            if (const double flicker = numberOr(command, "flicker", 0.0); flicker > 0.0) {
+                details += ", " + format(context, "summary.lightFlicker", {decimalText(flicker)});
+            }
         }
     } else if (desc == nullptr) {
         return data::writeJsonLine(command);

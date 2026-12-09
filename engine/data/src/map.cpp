@@ -72,6 +72,7 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, const MapDe
     layer.tilesets = parseSlots(object, path, "tilesets", "tileset", kMaxTilemapTilesets, map.tilemaps);
     layer.autotiles = parseSlots(object, path, "autotiles", "autotile", kMaxAutotileId, map.tilemaps);
     layer.anitiles = parseSlots(object, path, "anitiles", "anitile", kMaxTilemapItemId, map.tilemaps);
+    layer.shadow = boolField(object, "shadow", path, false);
     const std::string tilesPath = child(path, "tiles");
     const Json& tiles = requireArray(field(object, "tiles", path), tilesPath);
     const auto expected = static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height);
@@ -191,6 +192,10 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                 fail("loop", core::msg("map.loop", "ожидалось \"none\", \"horizontal\", \"vertical\" или \"both\""));
             }
             map.loop = *parsed;
+        }
+        if (const Json* lighting = optionalField(document, "lighting")) {
+            requireObject(*lighting, "lighting");
+            readJson(*lighting, map.lighting, "lighting");
         }
         if (const Json* parallax = optionalField(document, "parallax")) {
             requireArray(*parallax, "parallax");

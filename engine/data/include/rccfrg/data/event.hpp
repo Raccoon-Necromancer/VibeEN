@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/weather.hpp>
 
@@ -538,6 +539,32 @@ struct ParallaxCommand {
     double autoY = 0.0;
 };
 
+// Время суток и свет (M13d, data/lighting.hpp).
+//
+// { "cmd": "time", "mode": "set", "hour": 7, "minute": 0 }
+// { "cmd": "time", "mode": "run" } | { "cmd": "time", "mode": "stop" }
+// { "cmd": "time", "mode": "speed", "speed": 200 }
+// Часы игры: "set" — поставить время (часы идут, как шли), "run" и "stop" — пустить и остановить, "speed" — скорость
+// в процентах (100 — по длине суток проекта, 0 — стоят). Действует и в бою.
+enum class TimeMode : std::uint8_t { Set, Run, Stop, Speed };
+inline constexpr int kMaxClockSpeed = 100000; // 1000 раз быстрее
+struct TimeCommand {
+    TimeMode mode = TimeMode::Set;
+    int hour = 7;
+    int minute = 0;
+    int speed = 100;
+};
+
+// { "cmd": "light", "target": "player" | "this" | 3, "mode": "on", "radius": 160, "color": "#ffd890", "intensity": 1,
+//   "flicker": 0.2, "offsetX": 0, "offsetY": -24 } | { "cmd": "light", "target": "player", "mode": "off" }
+// Свет героя (фонарь) или события: "mode": "off" — снять свет команды (свет страницы события остаётся). Поля света —
+// как у LightSource. Свет героя переживает переход и лежит в снимке, свет события — до перехода (и в снимке).
+struct LightCommand {
+    int target = kRoutePlayer; // kRoutePlayer, kRouteThisEvent или ID события
+    bool on = true; // "mode": "on" (по умолчанию) или "off"
+    LightSource light;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
@@ -546,7 +573,7 @@ struct EventCommand {
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
                  ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand, ScreenToneCommand, ScreenFlashCommand,
                  ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
-                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand>
+                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand>
         body;
 };
 
@@ -629,6 +656,8 @@ struct EventGraphic {
 //     "commands": [ ... ] }
 //
 // Все поля необязательны. "particles" — эффект частиц, который идёт на событии, пока страница активна (M13a).
+// "light" — свет события (M13d, data/lighting.hpp), "shadow" — отбрасывает ли тень (по умолчанию — у персонажа да,
+// у тайла нет).
 // "directionFix": true — событие не поворачивается к герою при разговоре
 // (сундук, табличка: направление листа — это их вид, например закрытый и открытый сундук).
 struct EventPage {
@@ -640,7 +669,12 @@ struct EventPage {
     bool directionFix = false;
     MovementDef movement;
     int particles = 0; // постоянный эффект частиц на событии (particles.json, M13a); 0 — нет
+    std::optional<LightSource> light; // свет события (M13d); нет — не светит
+    // Отбрасывает ли событие тень (M13d); нет поля — да у персонажа (лист), нет у тайла и невидимого.
+    std::optional<bool> shadow;
     CommandList commands;
+
+    [[nodiscard]] bool castsShadow() const noexcept { return shadow.value_or(!graphic.sheet.empty()); }
 };
 
 // database — для имён переменных и проверки ссылок на персонажей и предметы; без неё имена

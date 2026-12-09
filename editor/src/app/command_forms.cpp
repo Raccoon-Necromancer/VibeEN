@@ -451,7 +451,8 @@ void EditorApp::drawFields(const CommandDesc& desc, JsonDocument& command) {
             command.erase(std::string(field.key));
             continue;
         }
-        // Поле режима (прокрутка карты, M13c): скрытое — не в данных, появившееся — со значением по умолчанию.
+        // Поле режима (прокрутка карты, M13c; время суток и свет, M13d): скрытое — не в данных, появившееся — со
+        // значением по умолчанию.
         if (!field.visibleWhen.empty()) {
             const std::string key(field.key);
             if (!fieldVisible(field, command)) {
@@ -460,7 +461,9 @@ void EditorApp::drawFields(const CommandDesc& desc, JsonDocument& command) {
             }
             if (!command.contains(key)) {
                 const std::vector<std::string_view> values = choiceValues(field);
-                if (field.kind == FieldKind::Choice && !values.empty()) {
+                if (JsonDocument value = defaultField(desc.id, field.key); !value.is_null()) {
+                    setField(command, key, std::move(value));
+                } else if (field.kind == FieldKind::Choice && !values.empty()) {
                     setField(command, key, std::string(values.front()));
                 } else if (field.kind == FieldKind::Int) {
                     setField(command, key, field.min);
@@ -744,11 +747,14 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         break;
     }
     case FieldKind::ParticleTarget:
-    case FieldKind::CameraTarget: {
-        // Цель частиц: это событие, герой, клетка или событие по ID; цель камеры (M13c) — вместо клетки «стоять».
+    case FieldKind::CameraTarget:
+    case FieldKind::CharacterTarget: {
+        // Цель частиц: это событие, герой, клетка или событие по ID; цель камеры (M13c) — вместо клетки «стоять»;
+        // персонаж (свет, M13d) — без третьего пункта.
         const bool camera = field.kind == FieldKind::CameraTarget;
+        const bool character = field.kind == FieldKind::CharacterTarget;
         const JsonDocument* target = fieldOf(command, key);
-        const std::string fallback = camera ? "player" : "this";
+        const std::string fallback = camera || character ? "player" : "this";
         const std::string kind = target == nullptr             ? fallback
                                  : target->is_number_integer() ? std::string()
                                  : target->is_string()         ? target->get<std::string>()
@@ -787,8 +793,10 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             if (ImGui::Selectable(tr("value.target.player"), kind == "player")) {
                 setKind("player");
             }
-            if (camera ? ImGui::Selectable(tr("value.target.stay"), kind == "stay")
-                       : ImGui::Selectable(tr("value.target.cellPick"), kind == "cell")) {
+            if (character) {
+                // только «это событие», «герой» и события по ID
+            } else if (camera ? ImGui::Selectable(tr("value.target.stay"), kind == "stay")
+                              : ImGui::Selectable(tr("value.target.cellPick"), kind == "cell")) {
                 setKind(camera ? "stay" : "cell");
             }
             for (const MapSession::EventSprite& event : m_map.events) {

@@ -4,6 +4,7 @@ rccfrg_add_module(gameplay
     SOURCES
         src/asset_refs.cpp
         src/battle/battle.cpp
+        src/day_time.cpp
         src/event_interpreter.cpp
         src/events.cpp
         src/formula.cpp
@@ -26,6 +27,7 @@ rccfrg_add_module(gameplay
     PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/battle_tests.cpp
+        tests/day_time_tests.cpp
         tests/demo_project_tests.cpp
         tests/event_tests.cpp
         tests/map_scene_tests.cpp

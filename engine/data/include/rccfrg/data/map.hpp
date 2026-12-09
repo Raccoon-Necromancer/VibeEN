@@ -2,6 +2,7 @@
 
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/parallax.hpp>
 #include <rccfrg/data/tilemap.hpp>
@@ -92,6 +93,8 @@ struct TileLayerDef {
     std::vector<LayerSlot> anitiles;
     // width × height кодов клеток построчно сверху вниз (см. выше).
     std::vector<int> tiles;
+    // Слой отбрасывает тень (M13d, "shadow": true): его тайлы — силуэтом со сдвигом по солнцу в маске теней.
+    bool shadow = false;
 
     // Назначения вида kind (Tile — тайлсеты).
     [[nodiscard]] const std::vector<LayerSlot>& slots(CellKind kind) const noexcept;
@@ -158,6 +161,9 @@ inline constexpr int kMapTilemapsVersion = 3;
 //
 // Параллакс (версия 4, M13c): "parallax": [ { "image": "assets/parallax/sky.png", "place": "below", … } ] — до 4
 // слоёв, поля — data/parallax.hpp. Нет поля — без параллакса.
+//
+// Освещение (версия 4, M13d): "lighting": { "mode": "outdoor" } — см. data/lighting.hpp; у слоя — "shadow": true
+// (отбрасывает тень: деревья, дом, забор). Нет поля — без освещения и теней.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;
@@ -183,6 +189,7 @@ struct MapDef {
     WeatherSetting weather; // погода при входе
     MapLoop loop = MapLoop::None; // зацикливание (M13c)
     std::vector<ParallaxLayer> parallax; // слои параллакса (M13c), до kMaxParallaxLayers
+    MapLightingDef lighting; // освещение (M13d)
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
     [[nodiscard]] bool loopsX() const noexcept { return data::loopsX(loop); }

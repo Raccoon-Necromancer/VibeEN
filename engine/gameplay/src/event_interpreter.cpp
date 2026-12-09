@@ -1,5 +1,7 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 
+#include <rccfrg/gameplay/day_time.hpp>
+
 #include <atomic>
 
 #include <rccfrg/core/frame_arena.hpp>
@@ -436,6 +438,15 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::ParticlesCommand>) {
                 if (m_host != nullptr) {
                     m_host->particles(cmd, m_eventId);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::TimeCommand>) {
+                // Часы игры (M13d) — в состоянии игры: и в бою.
+                applyTimeCommand(m_state, m_database.system.time, cmd);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::LightCommand>) {
+                if (m_host != nullptr) {
+                    (void)m_host->lightCommand(cmd, m_eventId);
                 }
                 return true;
             } else {

@@ -8,7 +8,10 @@
 
 #include <rccfrg/data/autotile.hpp>
 #include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
+
+#include <optional>
 
 #include <cstdint>
 #include <span>
@@ -46,6 +49,9 @@ struct TileProps {
     SideMask blockedSides = 0;
     // Число для логики: звуки шагов, следы и т.п.
     int terrainTag = 0;
+    // Свет тайла (M13d, тайлмап версии 2): свеча, камин, фонарь, окно. У анитайла свет общий на все кадры, яркость
+    // мерцает по кадру.
+    std::optional<LightSource> light;
 
     friend bool operator==(const TileProps&, const TileProps&) = default;
 };
@@ -162,8 +168,13 @@ struct AnitileDef {
 //                                "frames": [ [1, 0, 0], [1, 1, 0], [1, 2, 0] ] } ] } }
 //
 // "at" — место в палитре (столбец, строка); "src" и кадры — ячейки мастер-файлов. Свойства ("passage",
-// "blockedSides", "terrainTag") необязательны: без них ячейка проходима. Пределы — константы выше.
+// "blockedSides", "terrainTag", с версии 2 — "light": свет тайла, data/lighting.hpp) необязательны: без них ячейка
+// проходима и не светит. Пределы — константы выше.
 // Ячейки мастер-файлов сверяются с размером изображений при загрузке карты и проверкой проекта.
+// Версия формата тайлмапа: 2 — свет у свойств тайла (M13d). Редактор пишет 2, только если свет есть хоть у одного
+// тайла, — тайлмапы без света остаются версии 1.
+inline constexpr int kTilemapFormatVersion = 2;
+
 struct TilemapDef {
     std::string id;
     std::string name;
