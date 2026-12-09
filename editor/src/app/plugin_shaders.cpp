@@ -8,10 +8,15 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
+#include <rccfrg/data/window_skin.hpp>
+#include <rccfrg/editor/terms.hpp>
 
 #include <SDL3/SDL_timer.h>
+#include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <system_error>
 
@@ -136,6 +141,111 @@ EditorApp::projectShaders(std::optional<data::PluginShaderKind> kind) const {
         }
     }
     return list;
+}
+
+const data::PluginShaderDef* EditorApp::projectShader(std::string_view shaderId) const {
+    for (const auto& [plugin, def] : projectShaders(std::nullopt)) {
+        if (def->id == shaderId) {
+            return def;
+        }
+    }
+    return nullptr;
+}
+
+bool EditorApp::shaderCombo(const char* label, data::PluginShaderKind kind, std::string& shaderId, bool allowNone) {
+    const auto title = [this](const data::PluginShaderDef& def) {
+        return def.label.empty() ? def.id : def.label + " (" + def.id + ")";
+    };
+    const data::PluginShaderDef* current = projectShader(shaderId);
+    const std::string preview = shaderId.empty()     ? std::string(tr("db.none"))
+                                : current != nullptr ? title(*current)
+                                                     : shaderId + " — " + tr("form.shaderMissing");
+    bool changed = false;
+    if (ImGui::BeginCombo(label, preview.c_str())) {
+        if (allowNone && ImGui::Selectable(tr("db.none"), shaderId.empty()) && !shaderId.empty()) {
+            shaderId.clear();
+            changed = true;
+        }
+        const auto list = projectShaders(kind);
+        for (const auto& [plugin, def] : list) {
+            if (ImGui::Selectable(title(*def).c_str(), def->id == shaderId) && def->id != shaderId) {
+                shaderId = def->id;
+                changed = true;
+            }
+        }
+        if (list.empty()) {
+            ImGui::TextDisabled("%s", tr("form.noShaders"));
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered() && current != nullptr && !current->description.empty()) {
+        ImGui::SetTooltip("%s", current->description.c_str());
+    }
+    return changed;
+}
+
+bool EditorApp::drawShaderParams(const data::PluginShaderDef& def, JsonDocument& params) {
+    if (!params.is_object()) {
+        params = JsonDocument::object();
+    }
+    bool changed = false;
+    for (const data::PluginField& field : def.params) {
+        ImGui::PushID(field.id.c_str());
+        const std::string& label = field.title();
+        const auto found = params.find(field.id);
+        const JsonDocument& value = found != params.end() ? *found : field.defaultValue;
+        if (field.type == data::PluginValueType::Color) {
+            const std::optional<data::Rgba8> parsed =
+                data::parseHexColor(value.is_string() ? value.get<std::string>() : std::string("#ffffff"));
+            const data::Rgba8 rgba = parsed.value_or(data::Rgba8{255, 255, 255, 255});
+            float color[4] = {static_cast<float>(rgba.r) / 255.0f, static_cast<float>(rgba.g) / 255.0f,
+                              static_cast<float>(rgba.b) / 255.0f, static_cast<float>(rgba.a) / 255.0f};
+            if (ImGui::ColorEdit4(label.c_str(), color, ImGuiColorEditFlags_AlphaBar)) {
+                const auto byte = [](float channel) {
+                    return static_cast<unsigned>(std::lround(std::clamp(channel, 0.0f, 1.0f) * 255.0f));
+                };
+                char hex[10];
+                if (byte(color[3]) == 255) {
+                    std::snprintf(hex, sizeof(hex), "#%02x%02x%02x", byte(color[0]), byte(color[1]), byte(color[2]));
+                } else {
+                    std::snprintf(hex, sizeof(hex), "#%02x%02x%02x%02x", byte(color[0]), byte(color[1]), byte(color[2]),
+                                  byte(color[3]));
+                }
+                params[field.id] = std::string(hex);
+                changed = true;
+            }
+        } else {
+            float number = value.is_number() ? value.get<float>() : 0.0f;
+            const bool ranged = field.min && field.max;
+            const bool edited = ranged ? ImGui::SliderFloat(label.c_str(), &number, static_cast<float>(*field.min),
+                                                            static_cast<float>(*field.max), "%.2f")
+                                       : ImGui::DragFloat(label.c_str(), &number, 0.01f,
+                                                          field.min ? static_cast<float>(*field.min) : 0.0f,
+                                                          field.max ? static_cast<float>(*field.max) : 0.0f, "%.2f");
+            if (edited) {
+                if (field.min) {
+                    number = std::max(number, static_cast<float>(*field.min));
+                }
+                if (field.max) {
+                    number = std::min(number, static_cast<float>(*field.max));
+                }
+                // Без хвоста float: 0.6, а не 0.6000000238.
+                params[field.id] = std::round(static_cast<double>(number) * 1000.0) / 1000.0;
+                changed = true;
+            }
+        }
+        if (ImGui::IsItemHovered() && !field.description.empty()) {
+            ImGui::SetTooltip("%s", field.description.c_str());
+        }
+        ImGui::PopID();
+    }
+    if (def.params.empty()) {
+        ImGui::TextDisabled("%s", tr("form.noShaderParams"));
+    } else if (!params.empty() && ImGui::SmallButton(tr("form.shaderDefaults"))) {
+        params = JsonDocument::object();
+        changed = true;
+    }
+    return changed;
 }
 
 } // namespace rccfrg::editor

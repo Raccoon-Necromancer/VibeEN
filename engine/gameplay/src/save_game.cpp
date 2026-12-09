@@ -150,6 +150,35 @@ data::LightSource lightFromJson(const Json& object, const std::string& path) {
     return std::move(*light.value);
 }
 
+// Материал персонажа (M13e): { "shader": "daynight-grade.shimmer", "params": { … } }.
+Json materialToJson(const std::string& shader, const std::string& paramsJson) {
+    Json params;
+    try {
+        params = Json::parse(paramsJson);
+    } catch (const Json::exception&) {
+        params = Json::object();
+    }
+    if (!params.is_object()) {
+        params = Json::object();
+    }
+    return {{"shader", shader}, {"params", std::move(params)}};
+}
+
+data::MaterialSetting materialFromJson(const Json& object, const std::string& path) {
+    if (!object.is_object()) {
+        broken("поле «" + path + "» — не объект");
+    }
+    data::MaterialSetting material;
+    material.shader = stringOf(need(object, "shader"), (path + ".shader").c_str());
+    if (const auto params = object.find("params"); params != object.end()) {
+        if (!params->is_object()) {
+            broken("поле «" + path + ".params» — не объект");
+        }
+        material.paramsJson = params->dump();
+    }
+    return material;
+}
+
 Json stateToJson(const GameState& state) {
     Json switches = Json::array();
     for (const auto& [id, on] : state.switches()) {
@@ -576,6 +605,9 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
         if (event.light) {
             saved["light"] = data::toJson(*event.light);
         }
+        if (event.material) {
+            saved["material"] = materialToJson(event.material->shader, event.material->paramsJson);
+        }
         events.push_back(std::move(saved));
     }
     Json plugins;
@@ -608,6 +640,16 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     }
     if (snapshot.heroLight) {
         body["heroLight"] = data::toJson(*snapshot.heroLight);
+    }
+    if (!snapshot.shaders.empty()) {
+        Json filters = Json::array();
+        for (const PluginShaders::SavedFilter& filter : snapshot.shaders) {
+            filters.push_back(materialToJson(filter.shader, filter.paramsJson));
+        }
+        body["shaders"] = std::move(filters);
+    }
+    if (snapshot.heroMaterial) {
+        body["heroMaterial"] = materialToJson(snapshot.heroMaterial->shader, snapshot.heroMaterial->paramsJson);
     }
     return data::encodeSaveDocuments(headerToJson(header), body);
 }
@@ -682,6 +724,10 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
             if (const auto light = event.find("light"); light != event.end()) {
                 saved.light = lightFromJson(*light, "events.light");
             }
+            // Материал плагина (M13e).
+            if (const auto material = event.find("material"); material != event.end()) {
+                saved.material = materialFromJson(*material, "events.material");
+            }
         }
         snapshot.music = stringOf(need(body, "music"), "music");
         snapshot.pluginData = need(body, "plugins").dump();
@@ -706,6 +752,19 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         // Фонарь героя (M13d).
         if (const auto light = body.find("heroLight"); light != body.end()) {
             snapshot.heroLight = lightFromJson(*light, "heroLight");
+        }
+        // Фильтры и материал героя плагинов (M13e).
+        if (const auto shaders = body.find("shaders"); shaders != body.end()) {
+            if (!shaders->is_array()) {
+                broken("поле «shaders» — не массив");
+            }
+            for (const Json& filter : *shaders) {
+                data::MaterialSetting setting = materialFromJson(filter, "shaders");
+                snapshot.shaders.push_back({std::move(setting.shader), std::move(setting.paramsJson)});
+            }
+        }
+        if (const auto material = body.find("heroMaterial"); material != body.end()) {
+            snapshot.heroMaterial = materialFromJson(*material, "heroMaterial");
         }
         return Result::success(std::move(loaded));
     } catch (const SnapshotError& error) {

@@ -6,6 +6,7 @@
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/parallax.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/plugin_shaders.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
 
 #include <array>
@@ -57,6 +58,8 @@ struct SavedEvent {
     std::optional<bool> routeThrough = std::nullopt;
     // Свет из команды «Свет» (M13d); nullopt — нет (свет страницы — по странице).
     std::optional<data::LightSource> light = std::nullopt;
+    // Материал плагина (shaders.material, M13e); nullopt — нет (материал страницы — по странице).
+    std::optional<data::MaterialSetting> material = std::nullopt;
 
     friend bool operator==(const SavedEvent&, const SavedEvent&) = default;
 };
@@ -100,6 +103,8 @@ struct GameSnapshot {
     SavedCamera camera; // камера (версия 4, M13c); нет в снимке — по умолчанию
     std::optional<SavedParallax> parallax; // слои параллакса (версия 4, M13c); nullopt — как у карты
     std::optional<data::LightSource> heroLight; // фонарь героя — команда «Свет» (версия 4, M13d); nullopt — нет
+    PluginShaders::Saved shaders; // включённые фильтры плагинов (версия 4, M13e)
+    std::optional<data::MaterialSetting> heroMaterial; // материал героя (версия 4, M13e); nullopt — нет
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -131,7 +136,9 @@ inline constexpr int kThumbnailHeight = 135;
 // умолчанию — поля нет), "parallax": [ слой | null, … ] — 4 слоя после команды «Параллакс» (поля слоя —
 // data/parallax.hpp, null — скрыт; слои как у карты — поля нет). Время суток и свет (M13d) — тоже: в "state" —
 // "clock": { "day": 2, "minute": 1180, "units": 120, "running": true, "speed": 100 } (нет — 9:00 первого дня), в теле —
-// "heroLight" (свет героя, поля data/lighting.hpp), у события — "light" (свет из команды).
+// "heroLight" (свет героя, поля data/lighting.hpp), у события — "light" (свет из команды). Шейдеры плагинов (M13e) —
+// тоже: "shaders": [ { "shader": "daynight-grade.grade", "params": { "strength": 0.8 } } ] — включённые фильтры по
+// порядку, "heroMaterial" и у события "material" — материал из shaders.material ({ "shader": …, "params": { … } }).
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

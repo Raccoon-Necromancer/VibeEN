@@ -1134,6 +1134,45 @@ EventCommand parseLight(const Json& object, const std::string& path, ParseContex
     return {command};
 }
 
+// Параметры шейдера плагина ("params" команды "screen-filter" и материала): объект, значения — числа или цвета
+// "#rrggbb[aa]"; есть ли такие параметры у шейдера — проверяют проверка проекта и игра (по манифесту). Нет поля —
+// "{}".
+std::string shaderParamsField(const Json& object, const std::string& path) {
+    const Json* params = optionalField(object, "params");
+    if (params == nullptr || params->is_null()) {
+        return "{}";
+    }
+    const std::string paramsPath = child(path, "params");
+    requireObject(*params, paramsPath);
+    for (const auto& [key, value] : params->items()) {
+        const bool color = value.is_string() && parseHexColor(value.get<std::string>()).has_value();
+        if (!value.is_number() && !color) {
+            fail(child(paramsPath, key), core::msg("event.shaderParam", "ожидалось число или цвет \"#rrggbb\""));
+        }
+    }
+    return params->dump();
+}
+
+EventCommand parseScreenFilter(const Json& object, const std::string& path, ParseContext&) {
+    ScreenFilterCommand command;
+    command.shader = asNonEmptyString(field(object, "shader", path), child(path, "shader"));
+    if (const Json* mode = optionalField(object, "mode")) {
+        const std::string modePath = child(path, "mode");
+        const std::string name = asString(*mode, modePath);
+        if (name == "off") {
+            command.mode = ScreenFilterMode::Off;
+        } else if (name == "set") {
+            command.mode = ScreenFilterMode::Set;
+        } else if (name != "on") {
+            fail(modePath, core::msg("event.filterMode", "ожидалось \"on\", \"off\" или \"set\""));
+        }
+    }
+    command.paramsJson = shaderParamsField(object, path);
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 30);
+    command.wait = boolField(object, "wait", path, false);
+    return {std::move(command)};
+}
+
 struct CommandEntry {
     std::string_view name;
     CommandParser parse;
@@ -1184,6 +1223,7 @@ constexpr CommandEntry kCommands[] = {
     {"parallax", parseParallax},
     {"time", parseTime},
     {"light", parseLight},
+    {"screen-filter", parseScreenFilter},
 };
 
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {
@@ -1331,6 +1371,14 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
     }
     if (const Json* shadow = optionalField(object, "shadow")) {
         page.shadow = asBool(*shadow, child(path, "shadow"));
+    }
+    if (const Json* material = optionalField(object, "material"); material != nullptr && !material->is_null()) {
+        const std::string materialPath = child(path, "material");
+        requireObject(*material, materialPath);
+        MaterialSetting setting;
+        setting.shader = asNonEmptyString(field(*material, "shader", materialPath), child(materialPath, "shader"));
+        setting.paramsJson = shaderParamsField(*material, materialPath);
+        page.material = std::move(setting);
     }
     if (const Json* commands = optionalField(object, "commands")) {
         page.commands = parseCommandList(*commands, child(path, "commands"), database);

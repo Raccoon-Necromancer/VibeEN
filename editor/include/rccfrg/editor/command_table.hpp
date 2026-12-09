@@ -57,6 +57,8 @@ enum class FieldKind : std::uint8_t {
     CameraTarget, // за кем камера: "player", "this", "stay" или ID события (M13c)
     CharacterTarget, // персонаж: "player", "this" или ID события (свет, M13d)
     ParallaxImage, // картинка слоя параллакса из assets/parallax; пусто — слой скрыт (M13c)
+    FilterShader, // фильтр плагина: ID шейдера вида "filter" включённого плагина (M13e)
+    ShaderParams, // параметры шейдера поля "shader" по манифесту плагина: объект; нет поля — по умолчанию (M13e)
 };
 
 struct FieldDesc {
@@ -123,6 +125,7 @@ struct CommandDefaults {
     int commonEvent = 1;
     std::string sound = "assets/audio/sounds/ok.ogg";
     int particleEffect = 1;
+    std::string filterShader = "plugin.filter"; // первый фильтр включённых плагинов (M13e); нет — заглушка
     // Тексты по умолчанию (варианты выбора): термин → надпись. Пусто — ключ термина.
     std::function<std::string(std::string_view)> term;
 };

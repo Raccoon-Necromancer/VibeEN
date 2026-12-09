@@ -178,6 +178,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     if (current == nullptr) {
         // Ни одна страница не подходит: события на карте как будто нет.
         m_world->reconfigureCharacter(slot.entity, nullptr, data::EventPriority::Below, true);
+        refreshMaterial(index);
         return;
     }
     if (current->trigger == data::EventTrigger::Parallel && !current->commands.empty()) {
@@ -195,6 +196,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through,
                                   m_world->tileTable().eventTile(current->graphic.tile));
     m_world->registry().get<CharacterGraphic>(slot.entity).shadow = current->castsShadow();
+    refreshMaterial(index); // материал страницы (M13e), если плагин не задал свой
     // Направление меняется, только если у новой страницы оно другое: житель, у которого
     // посреди разговора сменилась страница, продолжает смотреть на героя.
     if (previous == nullptr || previous->graphic.direction != current->graphic.direction) {
@@ -262,6 +264,9 @@ bool MapScene::screenCommand(const data::EventCommand& command) {
         screen.setEffect(effect->effect, static_cast<float>(effect->strength), effect->frames);
     } else if (const auto* weather = std::get_if<data::WeatherCommand>(&command.body)) {
         changeWeather(weather->weather, weather->frames);
+    } else if (const auto* filter = std::get_if<data::ScreenFilterCommand>(&command.body)) {
+        // Фильтр плагина (M13e): шейдера нет — команда пропущена (в логе), "wait" не ждёт.
+        return m_context.shaders != nullptr && m_context.shaders->command(*filter);
     }
     return true;
 }
@@ -292,6 +297,43 @@ bool MapScene::pluginCommand(const data::EventCommand& command) {
         return cameraCommand(command, 0); // "this" у плагина — герой
     }
     return screenCommand(command);
+}
+
+void MapScene::applyMaterial(scene::Entity entity, const data::MaterialSetting* setting) {
+    scene::World& registry = m_world->registry();
+    std::optional<PluginShaders::MaterialRef> material;
+    if (setting != nullptr && !setting->shader.empty() && m_context.shaders != nullptr) {
+        material = m_context.shaders->material(*setting);
+    }
+    if (material) {
+        registry.emplace_or_replace<PluginShaders::MaterialRef>(entity, *material);
+    } else {
+        registry.remove<PluginShaders::MaterialRef>(entity);
+    }
+}
+
+void MapScene::refreshMaterial(std::size_t index) {
+    const EventSlot& slot = m_events[index];
+    const data::EventPage* page = activePageOf(index);
+    const data::MaterialSetting* setting = slot.commandMaterial                ? &*slot.commandMaterial
+                                           : page != nullptr && page->material ? &*page->material
+                                                                               : nullptr;
+    applyMaterial(slot.entity, setting);
+}
+
+bool MapScene::setMaterial(int target, const std::optional<data::MaterialSetting>& material) {
+    if (target == data::kRoutePlayer || target == data::kRouteThisEvent) {
+        m_context.heroMaterial = material;
+        applyMaterial(m_player, material ? &*material : nullptr);
+        return true;
+    }
+    const std::optional<std::size_t> index = eventIndex(target);
+    if (!index) {
+        return false;
+    }
+    m_events[*index].commandMaterial = material;
+    refreshMaterial(*index);
+    return true;
 }
 
 const data::LightSource* MapScene::eventLight(std::size_t index) const {

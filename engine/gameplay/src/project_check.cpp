@@ -158,13 +158,22 @@ std::string childPath(const std::string& path, std::string_view key) {
     return path.empty() ? std::string(key) : path + "." + std::string(key);
 }
 
-// Команды "plugin" документа с путями до них.
+// Команды "plugin" и "screen-filter" и материалы страниц ("material", M13e) документа с путями до них.
 void findPluginCommands(const data::JsonDocument& value, const std::string& path,
                         std::vector<std::pair<std::string, const data::JsonDocument*>>& found) {
     if (value.is_object()) {
         const auto cmd = value.find("cmd");
-        if (cmd != value.end() && cmd->is_string() && cmd->get<std::string>() == "plugin") {
+        if (cmd != value.end() && cmd->is_string() &&
+            (cmd->get<std::string>() == "plugin" || cmd->get<std::string>() == "screen-filter")) {
             found.emplace_back(path, &value);
+        }
+        // Материал — только у страницы события ("…pages[2]"): поле с тем же именем в аргументах команд — не он.
+        const std::size_t dot = path.rfind('.');
+        const std::string_view last =
+            dot == std::string::npos ? std::string_view(path) : std::string_view(path).substr(dot + 1);
+        if (const auto material = value.find("material");
+            last.starts_with("pages[") && material != value.end() && material->is_object()) {
+            found.emplace_back(childPath(path, "material"), &*material);
         }
         for (const auto& [key, member] : value.items()) {
             if (member.is_structured()) {
@@ -178,6 +187,55 @@ void findPluginCommands(const data::JsonDocument& value, const std::string& path
             }
         }
     }
+}
+
+// Что не так со ссылкой на шейдер плагина (команда "screen-filter" или материал страницы, M13e): шейдер есть у
+// включённого плагина, вид тот, параметры — из манифеста и подходят. Пусто — всё в порядке.
+std::string shaderReferenceProblem(const GameData& game, const data::JsonDocument& reference, bool material) {
+    const auto idIt = reference.find("shader");
+    if (idIt == reference.end() || !idIt->is_string()) {
+        return {}; // формат проверил разборщик
+    }
+    const std::string id = idIt->get<std::string>();
+    const std::string owner = data::pluginOfShader(id);
+    const auto& list = game.project.plugins;
+    const auto entry =
+        std::find_if(list.begin(), list.end(), [&](const data::ProjectPlugin& p) { return p.id == owner; });
+    if (owner.empty() || entry == list.end()) {
+        return owner.empty()
+                   ? core::msg("check.shaderNoPlugin", "шейдер \"{0}\" не объявляет ни один плагин проекта", id)
+                   : core::msg("check.commandPluginNotListed", "плагина «{0}» нет в списке плагинов проекта", owner);
+    }
+    if (!entry->enabled) {
+        return core::msg("check.pluginDisabled", "плагин {0} выключен", pluginName(game, owner));
+    }
+    const data::PluginDef* plugin = game.plugin(owner);
+    if (plugin == nullptr) {
+        return {}; // манифеста нет — ошибка у списка плагинов
+    }
+    const data::PluginShaderDef* def = plugin->shader(id);
+    if (def == nullptr) {
+        return core::msg("check.shaderMissing", "шейдера \"{0}\" нет в манифесте плагина {1}", id,
+                         pluginName(game, owner));
+    }
+    if ((def->kind == data::PluginShaderKind::Material) != material) {
+        return material ? core::msg("check.shaderNotMaterial", "шейдер \"{0}\" — не материал", id)
+                        : core::msg("check.shaderNotFilter", "шейдер \"{0}\" — не фильтр", id);
+    }
+    const auto paramsIt = reference.find("params");
+    if (paramsIt == reference.end() || !paramsIt->is_object()) {
+        return {};
+    }
+    for (const auto& [key, value] : paramsIt->items()) {
+        const data::PluginField* field = def->param(key);
+        if (field == nullptr) {
+            return core::msg("check.shaderParamMissing", "параметра «{0}» нет у шейдера \"{1}\"", key, id);
+        }
+        if (std::string error = data::checkPluginValue(*field, value); !error.empty()) {
+            return core::msg("plugin.paramError", "параметр {0}: {1}", core::msg("plugin.quoted", "«{0}»", key), error);
+        }
+    }
+    return {};
 }
 
 // Что не так с командой "plugin"; пусто — всё в порядке.
@@ -705,7 +763,9 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
         // Без строки "plugin" в тексте (и без \u-экранирования, которым её можно записать) команд плагинов в
         // файле нет — он не разбирается: раньше каждая карта разбиралась здесь заново (M7b).
         const std::string_view text(reinterpret_cast<const char*>(bytes->data()), bytes->size());
-        if (text.find("\"plugin\"") == std::string_view::npos && text.find("\\u") == std::string_view::npos) {
+        if (text.find("\"plugin\"") == std::string_view::npos &&
+            text.find("\"screen-filter\"") == std::string_view::npos &&
+            text.find("\"material\"") == std::string_view::npos && text.find("\\u") == std::string_view::npos) {
             continue;
         }
         std::string error;
@@ -716,6 +776,19 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
         std::vector<std::pair<std::string, const data::JsonDocument*>> found;
         findPluginCommands(*document, {}, found);
         for (const auto& [commandPath, command] : found) {
+            const auto cmd = command->find("cmd");
+            const bool pluginCommand = cmd != command->end() && cmd->is_string() && cmd->get<std::string>() == "plugin";
+            if (!pluginCommand) {
+                // Фильтр экрана или материал страницы (M13e).
+                const bool material = cmd == command->end();
+                if (std::string problem = shaderReferenceProblem(game, *command, material); !problem.empty()) {
+                    issues.field(path, commandPath,
+                                 material ? core::msg("check.material", "материал: {0}", problem)
+                                          : core::msg("check.screenFilter", "фильтр экрана: {0}", problem));
+                    break;
+                }
+                continue;
+            }
             if (std::string problem = pluginCommandProblem(game, files, *command); !problem.empty()) {
                 issues.field(path, commandPath,
                              core::msg("check.pluginCommand", "команда плагина «{0}»: {1}",

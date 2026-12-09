@@ -209,6 +209,13 @@ constexpr FieldDesc kLightFields[] = {
     when(number("offsetX", "offsetX", -data::kMaxLightOffset, data::kMaxLightOffset), "mode=on"),
     when(number("offsetY", "offsetY", -data::kMaxLightOffset, data::kMaxLightOffset), "mode=on")};
 
+// Шейдеры плагинов (M13e).
+constexpr std::string_view kScreenFilterKeys[] = {"cmd", "shader", "mode", "params", "frames", "wait"};
+constexpr FieldDesc kScreenFilterFields[] = {field("shader", K::FilterShader, "filterShader"),
+                                             choice("mode", "filterMode", "on|off|set"),
+                                             when(optional("params", K::ShaderParams, "shaderParams"), "mode=on|set"),
+                                             number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
+
 using G = CommandGroup;
 using F = CustomForm;
 
@@ -247,6 +254,7 @@ const CommandDesc kTable[] = {
     {"parallax", G::Map, kParallaxFields, F::None, false, kParallaxKeys},
     {"time", G::Map, kTimeFields, F::None, false, kTimeKeys},
     {"light", G::Map, kLightFields, F::None, false, kLightKeys},
+    {"screen-filter", G::Map, kScreenFilterFields, F::None, false, kScreenFilterKeys},
     {"shop", G::Screens, kShopFields, F::Shop, false, kShopKeys},
     {"open-menu", G::Screens, {}, F::None, false, kCmdOnly},
     {"menu-access", G::Screens, kAccessFields, F::None, false, kAccessKeys},
@@ -515,6 +523,18 @@ CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
     if (!db.particles.empty()) {
         defaults.particleEffect = db.particles.front().id;
     }
+    for (const data::ProjectPlugin& entry : game.project.plugins) {
+        const data::PluginDef* plugin = entry.enabled ? game.plugin(entry.id) : nullptr;
+        const auto filter = plugin == nullptr
+                                ? std::vector<data::PluginShaderDef>::const_iterator{}
+                                : std::find_if(plugin->shaders.begin(), plugin->shaders.end(), [](const auto& shader) {
+                                      return shader.kind == data::PluginShaderKind::Filter;
+                                  });
+        if (plugin != nullptr && filter != plugin->shaders.end()) {
+            defaults.filterShader = filter->id;
+            break;
+        }
+    }
     defaults.term = std::move(term);
     return defaults;
 }
@@ -679,6 +699,11 @@ JsonDocument fullDefaultCommand(std::string_view id, const CommandDefaults& defa
         c["image"] = "";
         c["scrollX"] = 0.5;
         c["scrollY"] = 0.5;
+    } else if (id == "screen-filter") {
+        c["shader"] = defaults.filterShader;
+        c["mode"] = "on";
+        c["frames"] = 30;
+        c["wait"] = false;
     }
     return c;
 }
@@ -824,10 +849,10 @@ std::string transitionOf(const JsonDocument& command) {
 
 bool skippedInBattle(std::string_view id) noexcept {
     // BattleManager::EventHostImpl: переноса, маршрутов, экранов, эффектов карты и плагинов в бою нет.
-    constexpr std::string_view kSkipped[] = {"transfer",      "move-route",   "shop",     "open-menu",   "save-menu",
-                                             "battle",        "plugin",       "script",   "screen-tone", "screen-flash",
-                                             "screen-effect", "particles",    "weather",  "scroll-map",  "camera",
-                                             "camera-zoom",   "screen-shake", "parallax", "light"};
+    constexpr std::string_view kSkipped[] = {
+        "transfer", "move-route",  "shop",         "open-menu",     "save-menu", "battle",       "plugin",
+        "script",   "screen-tone", "screen-flash", "screen-effect", "particles", "weather",      "scroll-map",
+        "camera",   "camera-zoom", "screen-shake", "parallax",      "light",     "screen-filter"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
 
@@ -1189,6 +1214,19 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
                 details += ", " + format(context, "summary.lightFlicker", {decimalText(flicker)});
             }
         }
+    } else if (id == "screen-filter") {
+        // «Фильтр экрана: Краски суток, включить, 30 шагов» — название шейдера из манифеста, иначе ID.
+        const std::string shader = stringOr(command, "shader");
+        details = shader;
+        if (context.game != nullptr) {
+            if (const data::PluginDef* plugin = context.game->plugin(data::pluginOfShader(shader))) {
+                if (const data::PluginShaderDef* def = plugin->shader(shader); def != nullptr && !def->label.empty()) {
+                    details = text(context, def->label);
+                }
+            }
+        }
+        details += ", " + term(context, "value.filterMode." + stringOr(command, "mode", "on")) + ", " +
+                   framesWait(command, 30, context);
     } else if (desc == nullptr) {
         return data::writeJsonLine(command);
     }

@@ -11,6 +11,7 @@
 #include <rccfrg/gameplay/message.hpp>
 #include <rccfrg/gameplay/parallax.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
+#include <rccfrg/gameplay/plugin_shaders.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
 #include <rccfrg/gameplay/weather.hpp>
@@ -96,6 +97,10 @@ struct MapContext {
     data::EffectsQuality effectsQuality = data::EffectsQuality::High;
     // Фонарь героя — команда «Свет» (M13d): переживает переход, в снимке.
     std::optional<data::LightSource> heroLight;
+    // Шейдеры плагинов (M13e): библиотека и включённые фильтры — переживают переход и бой, фильтры в снимке; nullptr —
+    // без шейдеров. Материал героя (shaders.material) — тоже переживает переход и лежит в снимке.
+    PluginShaders* shaders = nullptr;
+    std::optional<data::MaterialSetting> heroMaterial;
 
     bool showDebug = false; // рамка безопасной области и панель отладки
     // Кнопка «≡» экранного геймпада в физических пикселях области вывода (если видна): панель отладки — правее.
@@ -232,6 +237,8 @@ private:
         int particlesEffect = 0;
         // Свет из команды «Свет» (M13d): вместо света страницы, до перехода; в снимке.
         std::optional<data::LightSource> commandLight;
+        // Материал плагина (shaders.material, M13e): вместо материала страницы, до перехода; в снимке.
+        std::optional<data::MaterialSetting> commandMaterial;
     };
 
     // Свет плагина (lights.add, M13d): точка в лп мира, до ухода с карты.
@@ -306,6 +313,12 @@ private:
     bool lightCommand(const data::LightCommand& command, int eventId) override;
     int addLight(float cellX, float cellY, const data::LightSource& light) override;
     bool removeLight(int id) override;
+    // Материал персонажа (M13e, map_events.cpp): shaders.material плагинов — у героя или события.
+    bool setMaterial(int target, const std::optional<data::MaterialSetting>& material) override;
+    // Материал сущности — из настройки (nullptr — снять); шейдера нет — без материала (в логе).
+    void applyMaterial(scene::Entity entity, const data::MaterialSetting* setting);
+    // Материал события: из плагина или страницы.
+    void refreshMaterial(std::size_t index);
     // Свет события: из команды, страницы или тайла её графики; nullptr — не светит.
     [[nodiscard]] const data::LightSource* eventLight(std::size_t index) const;
     // Частицы (map_events.cpp): точка цели в пикселях мира (середина клетки); nullopt — цели нет.
@@ -418,6 +431,11 @@ private:
     bool m_autosaveOnEnter = false;
     std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке
     bool m_weatherEntered = false; // при входе погода сменилась: событие шины — в start()
+    // Фильтры мира кадра: движка и плагинов (M13e) — вектор живёт со сценой, без выделений памяти в кадре.
+    std::vector<render::ScreenFilter> m_worldFilters;
+    // Материал персонажа в кадре (drawCharacters): шейдер и параметры — без выделений памяти.
+    render::Shader m_materialShader;
+    render::ShaderParams m_materialParams;
 
     std::optional<RouteRunner> m_playerRoute;
     std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)

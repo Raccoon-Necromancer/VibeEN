@@ -225,6 +225,10 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     sceneWorld.registry().emplace<PlayerTag>(scene->m_player);
     if (start.restore != nullptr) {
         context.screen.restore(start.restore->screen); // тон и эффекты экрана — как при сохранении
+        if (context.shaders != nullptr) {
+            context.shaders->restore(start.restore->shaders); // фильтры плагинов (M13e)
+        }
+        context.heroMaterial = start.restore->heroMaterial;
     }
     // Погода берёт эффекты «на весь экран» из базы данных и текстуры частиц из кэша ресурсов.
     context.weather.bind({[&game = context.game](int id) -> const data::ParticleEmitter* {
@@ -252,6 +256,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         scene->m_parallax.reset(resources, sceneWorld.map().parallax);
     }
     scene->m_particleRuns.reserve(scene::ParticleSystem::kMaxEffects);
+    // Материал героя (M13e) — переживает переход.
+    scene->applyMaterial(scene->m_player, context.heroMaterial ? &*context.heroMaterial : nullptr);
     scene->refreshPages(true);
     scene->m_autosaveOnEnter = start.autosave;
     if (start.restore != nullptr) {
@@ -270,6 +276,10 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             }
             scene->restorePageState(*index, saved);
             scene->m_events[*index].commandLight = saved.light; // свет из команды «Свет» (M13d)
+            if (saved.material) {
+                scene->m_events[*index].commandMaterial = saved.material; // материал плагина (M13e)
+                scene->refreshMaterial(*index);
+            }
         }
         scene->m_restoredMusic = start.restore->music;
         context.heroLight = start.restore->heroLight;
@@ -402,6 +412,10 @@ GameSnapshot MapScene::snapshot() const {
         }
     }
     snapshot.heroLight = m_context.heroLight; // фонарь героя (M13d)
+    if (m_context.shaders != nullptr) {
+        snapshot.shaders = m_context.shaders->saved(); // фильтры плагинов (M13e)
+    }
+    snapshot.heroMaterial = m_context.heroMaterial;
     snapshot.x = hero.x;
     snapshot.y = hero.y;
     snapshot.direction = hero.direction;
@@ -418,6 +432,7 @@ GameSnapshot MapScene::snapshot() const {
         saved.routeDone = slot.pageRouteDone;
         saved.page = slot.page;
         saved.light = slot.commandLight;
+        saved.material = slot.commandMaterial;
         if (const data::EventPage* page = activePageOf(i); page != nullptr) {
             // «Сквозь», которое включил или выключил шаг маршрута, — до смены страницы. Из маршрута страницы — часть
             // его состояния (после загрузки — только с тем же маршрутом), из команды — само по себе.
@@ -494,6 +509,9 @@ void MapScene::updateMap() {
     }
     // Тон, вспышка, эффекты экрана и частицы идут и во время перехода к бою.
     m_context.screen.update();
+    if (m_context.shaders != nullptr) {
+        m_context.shaders->update(); // фильтры плагинов (M13e): появление, угасание, параметры
+    }
     updateParticles();
     if (m_encounterStep >= 0) {
         updateEncounter(); // переход к бою: карта стоит
@@ -671,9 +689,24 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     }
 
     renderer.setWorldView(view);
-    // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
-    renderer.setWorldFilters(
-        m_context.screen.filters(snapScale, m_context.effectsQuality, m_context.weather.colorMatrix()));
+    // Блок кадра шейдеров плагинов (M13e): время игры, час, окружение и солнце освещения карты.
+    {
+        const data::DayTimeDef& dayTime = m_context.game.database.system.time;
+        renderer.setShaderFrame(shaderFrame(static_cast<double>(m_context.state.playFrames()) + alpha,
+                                            clockHour(m_context.state.clock(), dayTime),
+                                            m_lighting.enabled() ? &m_lighting.setup() : nullptr));
+    }
+    // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран), после них — фильтры
+    // мира плагинов (M13e) по порядку плагинов.
+    {
+        const std::span<const render::ScreenFilter> engineFilters =
+            m_context.screen.filters(snapScale, m_context.effectsQuality, m_context.weather.colorMatrix());
+        m_worldFilters.assign(engineFilters.begin(), engineFilters.end());
+        if (m_context.shaders != nullptr) {
+            m_context.shaders->appendFilters(data::PluginShaderTarget::World, m_worldFilters);
+        }
+        renderer.setWorldFilters(m_worldFilters);
+    }
 
     // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются. Зацикленная карта (M13c) — копиями со
     // сдвигом на её размер: только те, что задевает вид.
@@ -903,8 +936,15 @@ void MapScene::drawCharacters(render::Renderer& renderer, std::span<const MapWor
             }
             const float left = render::snapToPixels(motion.interpolatedX(alpha) + draw.offsetX, scale);
             const float top = render::snapToPixels(motion.interpolatedY(alpha) + draw.offsetY, scale);
-            renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),
-                                {left, top, tile, tile});
+            const RectF target{left, top, tile, tile};
+            if (const auto* material = registry.try_get<PluginShaders::MaterialRef>(entity);
+                material != nullptr && m_context.shaders != nullptr &&
+                m_context.shaders->materialParams(*material, m_materialShader, m_materialParams)) {
+                renderer.drawMaterial(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell), target, {},
+                                      m_materialShader, m_materialParams);
+                continue;
+            }
+            renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell), target);
             continue;
         }
         const data::CharacterSheetDef& sheet = graphic.sheet->def;
@@ -916,8 +956,16 @@ void MapScene::drawCharacters(render::Renderer& renderer, std::span<const MapWor
         const float left = render::snapToPixels(groundX - static_cast<float>(sheet.anchorX), scale);
         const float top = render::snapToPixels(groundY - static_cast<float>(sheet.anchorY), scale);
         const anim::FrameRect frame = anim::characterFrame(sheet, grid.direction, graphic.clip.frame());
-        renderer.drawSprite(graphic.sheet->texture(), toRect(frame),
-                            {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)});
+        const RectF target{left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)};
+        // Материал плагина (M13e): кадр — своим шейдером; не готов или с ошибкой — обычный спрайт.
+        if (const auto* material = registry.try_get<PluginShaders::MaterialRef>(entity);
+            material != nullptr && m_context.shaders != nullptr &&
+            m_context.shaders->materialParams(*material, m_materialShader, m_materialParams)) {
+            renderer.drawMaterial(graphic.sheet->texture(), toRect(frame), target, {}, m_materialShader,
+                                  m_materialParams);
+            continue;
+        }
+        renderer.drawSprite(graphic.sheet->texture(), toRect(frame), target);
     }
 }
 

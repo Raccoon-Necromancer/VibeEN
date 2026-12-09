@@ -565,6 +565,31 @@ struct LightCommand {
     LightSource light;
 };
 
+// Шейдеры плагинов (M13e, data/plugin.hpp — манифест версии 3).
+//
+// { "cmd": "screen-filter", "shader": "daynight-grade.grade", "mode": "on", "params": { "strength": 0.6 },
+//   "frames": 60, "wait": false }
+// Фильтр плагина (шейдер вида "filter"): "on" — включить с параметрами "params" (остальные — по умолчанию манифеста),
+// появляется за "frames" шагов; "off" — гаснет за "frames" шагов; "set" — параметры "params" меняются плавно за
+// "frames" шагов. Фильтры переживают переход и лежат в снимке; порядок в кадре — по порядку плагинов проекта.
+enum class ScreenFilterMode : std::uint8_t { On, Off, Set };
+struct ScreenFilterCommand {
+    std::string shader;
+    ScreenFilterMode mode = ScreenFilterMode::On;
+    std::string paramsJson = "{}"; // JSON-объект: ID параметра → число или цвет "#rrggbb[aa]"
+    int frames = 30;
+    bool wait = false;
+};
+
+// Материал персонажа (M13e): шейдер плагина вида "material" рисует кадр персонажа (или тайл события) и параметры:
+// "material": { "shader": "daynight-grade.shimmer", "params": { "speed": 2 } }.
+struct MaterialSetting {
+    std::string shader;
+    std::string paramsJson = "{}"; // JSON-объект, как у "screen-filter"
+
+    friend bool operator==(const MaterialSetting&, const MaterialSetting&) = default;
+};
+
 struct EventCommand {
     std::variant<TextCommand, ChoiceCommand, IfCommand, SetSwitchCommand, SetVariableCommand, SelfSwitchCommand,
                  WaitCommand, CommentCommand, TransferCommand, MoveRouteCommand, CallCommonCommand, LoopCommand,
@@ -573,7 +598,7 @@ struct EventCommand {
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
                  ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand, ScreenToneCommand, ScreenFlashCommand,
                  ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
-                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand>
+                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand>
         body;
 };
 
@@ -672,6 +697,7 @@ struct EventPage {
     std::optional<LightSource> light; // свет события (M13d); нет — не светит
     // Отбрасывает ли событие тень (M13d); нет поля — да у персонажа (лист), нет у тайла и невидимого.
     std::optional<bool> shadow;
+    std::optional<MaterialSetting> material; // материал персонажа (M13e); нет — обычный спрайт
     CommandList commands;
 
     [[nodiscard]] bool castsShadow() const noexcept { return shadow.value_or(!graphic.sheet.empty()); }

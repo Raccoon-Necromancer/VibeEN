@@ -435,6 +435,13 @@ private:
     // Шейдеры плагинов проекта: включённые, с разрешением — ID → определение (для форм команд и страницы).
     [[nodiscard]] std::vector<std::pair<const data::PluginDef*, const data::PluginShaderDef*>>
     projectShaders(std::optional<data::PluginShaderKind> kind) const;
+    // Шейдер включённого плагина по ID; nullptr — нет.
+    [[nodiscard]] const data::PluginShaderDef* projectShader(std::string_view shaderId) const;
+    // Выбор шейдера вида kind (форма «Фильтр экрана», материал страницы); allowNone — с пунктом «нет» (пустой ID).
+    bool shaderCombo(const char* label, data::PluginShaderKind kind, std::string& shaderId, bool allowNone);
+    // Параметры шейдера по манифесту: число — поле с пределами, цвет — выбор цвета; нет значения — по умолчанию.
+    // params — объект (пустой — все по умолчанию). true — изменён.
+    bool drawShaderParams(const data::PluginShaderDef& def, JsonDocument& params);
     // --- фокус клавиатуры у кадра (key_focus.cpp, решение 8 плана M6c)
     // Сразу после InvisibleButton кадра: щелчок по нему даёт фокус, Esc, щелчок вне, ввод текста —
     // забирают. Пока фокус у кадра, стрелки, Tab и Esc принадлежат ему. true — фокус у кадра.

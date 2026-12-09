@@ -190,6 +190,10 @@ void PlayerFlow::showTitle() {
         m_pendingSnapshot.reset();
         ++m_generation;
     }
+    // Фильтры плагинов (M13e) — только в игре: на титуле кадр без них.
+    if (m_deps.map.shaders != nullptr) {
+        m_deps.map.shaders->reset();
+    }
     if (m_env == nullptr) {
         startNewGame(); // без шрифта титула нет — сразу игра
         return;
@@ -227,6 +231,10 @@ void PlayerFlow::startNewGame() {
                 m_deps.map.music.clear();
                 m_deps.map.screen.reset(); // тон и эффекты экрана прежней игры
                 m_deps.map.heroLight.reset(); // и фонарь героя (M13d)
+                m_deps.map.heroMaterial.reset(); // фильтры и материал героя плагинов (M13e)
+                if (m_deps.map.shaders != nullptr) {
+                    m_deps.map.shaders->reset();
+                }
                 auto map = createMap(start, done.take());
                 return map ? Future<SceneResult>::resolved(std::move(*map.value))
                            : Future<SceneResult>::failure(map.error);

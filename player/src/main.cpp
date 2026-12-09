@@ -1019,6 +1019,11 @@ int main(int argc, char** argv) {
     // Масштаб интерфейса и вырез камеры — пересчитываются каждый кадр (поворот, смена окна).
     render::UiMetrics uiMetrics;
 
+    // Шейдеры плагинов (M13e): .spv и картинки — в фоне через реестр; фильтры живут дольше карт.
+    gameplay::PluginShaders pluginShaders;
+    pluginShaders.load(resources, gameData);
+    std::vector<render::ScreenFilter> pluginScreenFilters; // фильтры кадра плагинов — без выделений памяти в кадре
+
     gameplay::MapContext mapContext{.game = gameData,
                                     .resources = resources,
                                     .input = input,
@@ -1036,6 +1041,8 @@ int main(int argc, char** argv) {
                                     .weather = {},
                                     .effectsQuality = data::EffectsQuality::High,
                                     .heroLight = {},
+                                    .shaders = &pluginShaders,
+                                    .heroMaterial = {},
                                     .showDebug = options.showDebug,
                                     .menuButton = {},
                                     .debugText = {},
@@ -1218,6 +1225,7 @@ int main(int argc, char** argv) {
         // Картинки, звуки и исходники плагинов, изменённые на диске, перечитываются (реестр ресурсов): текстуры — на
         // месте прежних; листы, атласы и документы карт собираются заново.
         const int images = resources.refresh();
+        pluginShaders.load(resources, gameData); // шейдеры плагинов: список мог измениться, фильтры остаются по ID
         portraits.clear();
         if (icons && !system.icons.image.empty()) {
             if (core::Handle<render::Texture> image = loadUiTexture(registry, gameData.paths, system.icons.image);
@@ -1514,6 +1522,14 @@ int main(int argc, char** argv) {
                 // Качество эффектов — из настроек (меняются в меню); снимки — до сцен: фон меню берёт мир кадра.
                 snapshots.setQuality(mapContext.effectsQuality);
                 snapshots.prepare(*renderer);
+                // Шейдеры плагинов (M13e): блок кадра — время и час (карта добавит окружение и солнце), фильтры кадра
+                // — поверх мира и окон в любой сцене игры.
+                renderer->setShaderFrame(gameplay::shaderFrame(
+                    static_cast<double>(gameState.playFrames()) + tick.alpha,
+                    gameplay::clockHour(gameState.clock(), gameData.database.system.time), nullptr));
+                pluginScreenFilters.clear();
+                pluginShaders.appendFilters(data::PluginShaderTarget::Screen, pluginScreenFilters);
+                renderer->setScreenFilters(pluginScreenFilters);
                 scenes.draw(*renderer, tick.alpha);
                 if (text && scenes.loadingSteps() > 0) {
                     drawLoading(*renderer, *text, uiMetrics, loadingLabel, scenes.loadingSteps());

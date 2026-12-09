@@ -845,6 +845,33 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         }
         break;
     }
+    case FieldKind::FilterShader: {
+        std::string id = stringOr(command, key);
+        if (shaderCombo(label, data::PluginShaderKind::Filter, id, false)) {
+            setField(command, key, id);
+            command.erase("params"); // параметры другого шейдера ему не подходят
+            changed = true;
+        }
+        break;
+    }
+    case FieldKind::ShaderParams: {
+        const data::PluginShaderDef* def = projectShader(stringOr(command, "shader"));
+        ImGui::TextUnformatted(label);
+        if (def == nullptr) {
+            ImGui::TextDisabled("%s", tr("form.noShaderParams"));
+            break;
+        }
+        JsonDocument params = valueOr(command, key, JsonDocument::object());
+        if (drawShaderParams(*def, params)) {
+            if (params.empty()) {
+                command.erase(key);
+            } else {
+                setField(command, key, std::move(params));
+            }
+            changed = true;
+        }
+        break;
+    }
     case FieldKind::Json: {
         std::string& text = m_form.jsonTexts[at.to_string()];
         if (text.empty() && command.contains(key)) {

@@ -8,6 +8,7 @@
 namespace rccfrg::data {
 struct EventCommand;
 struct LightSource;
+struct MaterialSetting;
 } // namespace rccfrg::data
 
 namespace rccfrg::gameplay {
@@ -16,8 +17,8 @@ namespace rccfrg::gameplay {
 class PluginScreen {
 public:
     virtual ~PluginScreen() = default;
-    // Команда «Тон экрана», «Вспышка экрана», «Эффект экрана», «Частицы» (цель «это событие» — герой) или «Погода»;
-    // не ждёт.
+    // Команда «Тон экрана», «Вспышка экрана», «Эффект экрана», «Частицы» (цель «это событие» — герой), «Погода», камеры
+    // или «Фильтр экрана» (M13e); не ждёт.
     // false — частиц нет: нет эффекта или цели.
     virtual bool pluginCommand(const data::EventCommand& command) = 0;
     // Погода сейчас (weather.current, M13b): к которой идёт переход.
@@ -27,6 +28,9 @@ public:
     virtual int addLight(float /*cellX*/, float /*cellY*/, const data::LightSource& /*light*/) { return 0; }
     // Снять свет плагина; false — такого нет.
     virtual bool removeLight(int /*id*/) { return false; }
+    // Материал персонажа (shaders.material, M13e): у героя (kRoutePlayer) или события по ID; nullopt — снять (у события
+    // снова материал страницы). false — цели нет.
+    virtual bool setMaterial(int /*target*/, const std::optional<data::MaterialSetting>& /*material*/) { return false; }
 };
 
 // Где вызвана команда плагина или код JS: карта и событие (0 — общее событие).

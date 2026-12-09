@@ -7,6 +7,7 @@
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/parallax.hpp>
+#include <rccfrg/gameplay/plugin_shaders.hpp>
 #include <rccfrg/gameplay/resource_cache.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/input/input.hpp>
@@ -125,6 +126,8 @@ public:
                                                             .weather = {},
                                                             .effectsQuality = data::EffectsQuality::High,
                                                             .heroLight = {},
+                                                            .shaders = nullptr,
+                                                            .heroMaterial = {},
                                                             .showDebug = false,
                                                             .menuButton = {},
                                                             .debugText = {},
@@ -215,6 +218,7 @@ public:
     [[nodiscard]] MapContext& context() noexcept { return *m_context; }
     [[nodiscard]] ResourceCache& resources() noexcept { return *m_resources; }
     [[nodiscard]] const std::filesystem::path& folder() const noexcept { return m_folder.path(); }
+    [[nodiscard]] GameData& game() noexcept { return *m_game; }
 
     input::Input input;
     GameState state;
@@ -1692,4 +1696,165 @@ TEST_CASE("Тени от источников: свой хозяин без те
     CHECK(many(2) == 8);
     CHECK(many(4) == 4);
     lighting.release(renderer);
+}
+
+// --- M13e: шейдеры плагинов -----------------------------------------------------------------------------------------
+
+namespace {
+
+// Файл .spv: SPIR-V-заглушка (рендерер-заглушка его не разбирает) или ошибка компиляции.
+void writeShader(const std::filesystem::path& path, render::ShaderKind kind, std::string_view error = {}) {
+    render::ShaderBinary binary;
+    binary.kind = kind;
+    if (error.empty()) {
+        binary.code = {render::kSpirvMagic, 0x00010000u, 0u, 8u, 0u};
+    } else {
+        binary.error = std::string(error);
+    }
+    const std::vector<std::uint8_t> bytes = render::packShaderBinary(binary);
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// Плагин «glow» с шейдерами: фильтр мира tint (сила, цвет), фильтр кадра frame, материал shine, сломанный фильтр
+// broken (в .spv ошибка компиляции) и фильтр missing без .spv. Сразу в данных игры, включён.
+void addGlowPlugin(Lab& lab) {
+    const std::filesystem::path dir = lab.folder() / "plugins/glow";
+    std::filesystem::create_directories(dir);
+    const std::string manifest = R"({ "format": "rccfrg.plugin", "version": 3, "id": "glow", "name": "Сияние",
+  "main": "main.js", "api": 4, "permissions": ["shaders"],
+  "shaders": [
+    { "id": "glow.tint", "file": "shaders/tint.frag", "kind": "filter", "target": "world",
+      "params": [ { "id": "strength", "type": "number", "default": 1, "min": 0, "max": 1 },
+                  { "id": "tone", "type": "color", "default": "#ff0000" } ] },
+    { "id": "glow.frame", "file": "shaders/frame.frag", "kind": "filter", "target": "screen" },
+    { "id": "glow.shine", "file": "shaders/shine.frag", "kind": "material",
+      "params": [ { "id": "speed", "type": "number", "default": 1 } ] },
+    { "id": "glow.broken", "file": "shaders/broken.frag", "kind": "filter", "target": "world" },
+    { "id": "glow.missing", "file": "shaders/missing.frag", "kind": "filter", "target": "world" } ] })";
+    std::ofstream(dir / "plugin.json", std::ios::binary) << manifest;
+    std::ofstream(dir / "main.js", std::ios::binary) << "// пусто\n";
+    writeShader(dir / "shaders/tint.spv", render::ShaderKind::Filter);
+    writeShader(dir / "shaders/frame.spv", render::ShaderKind::Filter);
+    writeShader(dir / "shaders/shine.spv", render::ShaderKind::Material);
+    writeShader(dir / "shaders/broken.spv", render::ShaderKind::Filter, "shaders/broken.frag:3: ошибка");
+    auto parsed =
+        data::parsePlugin({reinterpret_cast<const std::uint8_t*>(manifest.data()), manifest.size()}, "plugin.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    lab.game().plugins["glow"] = std::make_shared<const data::PluginDef>(std::move(*parsed.value));
+    lab.game().project.plugins.push_back({"glow", true, "{}"});
+}
+
+// Дождаться загрузки .spv и картинок шейдеров (те же ресурсы реестра, что держит библиотека).
+void waitShaders(Lab& lab) {
+    core::Resources& registry = lab.resources().registry();
+    for (const char* name : {"tint", "frame", "shine", "broken", "missing"}) {
+        auto handle = registry.load<render::ShaderProgram>(
+            lab.resources().paths().resolve(std::string("plugins/glow/shaders/") + name + ".spv"));
+        registry.whenLoaded(handle).wait();
+    }
+}
+
+const render::ScreenFilter* customFilter(std::span<const render::ScreenFilter> filters) {
+    const auto it = std::find_if(filters.begin(), filters.end(), [](const render::ScreenFilter& filter) {
+        return filter.kind == render::FilterKind::Shader;
+    });
+    return it == filters.end() ? nullptr : &*it;
+}
+
+} // namespace
+
+TEST_CASE("Шейдеры плагинов: фильтры, материал страницы, снимок, сломанный шейдер (M13e)") {
+    Lab lab("map-plugin-shaders", "[]");
+    addGlowPlugin(lab);
+    PluginShaders shaders;
+    lab.context().shaders = &shaders;
+    shaders.load(lab.resources(), lab.game());
+    waitShaders(lab);
+    REQUIRE(shaders.size() == 5);
+    CHECK_FALSE(shaders.loading());
+
+    // Параллельное событие: фильтр мира плавно за 10 шагов, сломанный и без .spv — сразу, фильтр кадра; житель
+    // с материалом страницы.
+    lab.writeMap(R"([
+  { "id": 1, "name": "Режиссёр", "x": 8, "y": 4, "pages": [
+      { "trigger": "parallel", "priority": "below", "commands": [
+          { "cmd": "screen-filter", "shader": "glow.tint", "params": { "strength": 0.5 }, "frames": 10 },
+          { "cmd": "screen-filter", "shader": "glow.broken", "frames": 0 },
+          { "cmd": "screen-filter", "shader": "glow.missing", "frames": 0 },
+          { "cmd": "screen-filter", "shader": "glow.frame", "frames": 0 },
+          { "cmd": "screen-filter", "shader": "glow.nope", "frames": 0 },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] },
+  { "id": 2, "name": "Сияющий", "x": 3, "y": 2, "pages": [
+      { "graphic": { "sheet": "villager", "direction": "down" },
+        "material": { "shader": "glow.shine", "params": { "speed": 3 } } } ] }
+])");
+    MapScene& scene = lab.open(1, 2);
+    lab.run(1);
+    CHECK(shaders.enabled("glow.tint"));
+    CHECK(shaders.enabled("glow.broken"));
+    CHECK(shaders.enabled("glow.frame"));
+    CHECK_FALSE(shaders.enabled("glow.nope"));
+    CHECK(shaders.activeCount() == 4);
+
+    // Посреди появления — доля эффекта между 0 и 1; сломанный и без .spv в кадр не попадают (игра идёт).
+    lab.run(4);
+    scene.draw(lab.renderer(), 1.0);
+    const render::ScreenFilter* tint = customFilter(lab.renderer().worldFilters);
+    REQUIRE(tint != nullptr);
+    CHECK(tint->shaderParams.fade > 0.0f);
+    CHECK(tint->shaderParams.fade < 1.0f);
+    CHECK(tint->shaderParams.values[0][0] == doctest::Approx(0.5f));
+    CHECK(tint->shaderParams.values[1][0] == doctest::Approx(1.0f)); // цвет по умолчанию — красный
+    CHECK(tint->shaderParams.values[1][1] == doctest::Approx(0.0f));
+    CHECK(std::count_if(lab.renderer().worldFilters.begin(), lab.renderer().worldFilters.end(),
+                        [](const render::ScreenFilter& f) { return f.kind == render::FilterKind::Shader; }) == 1);
+    lab.run(10);
+    scene.draw(lab.renderer(), 1.0);
+    tint = customFilter(lab.renderer().worldFilters);
+    REQUIRE(tint != nullptr);
+    CHECK(tint->shaderParams.fade == doctest::Approx(1.0f));
+    // Фильтр кадра — у плеера (setScreenFilters).
+    std::vector<render::ScreenFilter> screen;
+    shaders.appendFilters(data::PluginShaderTarget::Screen, screen);
+    CHECK(screen.size() == 1);
+    // Блок кадра: час по часам игры, время — по шагам игры.
+    CHECK(lab.renderer().shaderFrame.hour >= 0.0f);
+
+    // Материал страницы: кадр жителя — шейдером материала с параметром страницы.
+    const auto shone = std::find_if(lab.renderer().sprites.begin(), lab.renderer().sprites.end(),
+                                    [](const FakeRenderer::Sprite& sprite) { return sprite.shader != 0; });
+    REQUIRE(shone != lab.renderer().sprites.end());
+    CHECK(shone->shaderParams.values[0][0] == doctest::Approx(3.0f));
+
+    // Параметр — плавно; снимок хранит цель.
+    CHECK(shaders.set("glow.tint", data::JsonDocument::object({{"strength", 0.25}}), 4));
+    lab.run(2);
+    // Снимок и загрузка: фильтры — сразу видны, материал героя из снимка — на герое.
+    MapScene& loaded = lab.reload(1, 2, [](GameSnapshot& snapshot) {
+        // Включённые по порядку манифеста: шейдеры с ошибкой и без .spv тоже — после исправления они заработают.
+        REQUIRE(snapshot.shaders.size() == 4);
+        CHECK(snapshot.shaders[0].shader == "glow.tint");
+        CHECK(snapshot.shaders[0].paramsJson.find("0.25") != std::string::npos);
+        snapshot.heroMaterial = data::MaterialSetting{"glow.shine", R"({"speed":2})"};
+    });
+    CHECK(shaders.enabled("glow.tint"));
+    CHECK(loaded.world().registry().all_of<PluginShaders::MaterialRef>(loaded.player()));
+    lab.renderer().sprites.clear();
+    loaded.draw(lab.renderer(), 1.0);
+    tint = customFilter(lab.renderer().worldFilters);
+    REQUIRE(tint != nullptr);
+    CHECK(tint->shaderParams.fade == doctest::Approx(1.0f));
+    CHECK(tint->shaderParams.values[0][0] == doctest::Approx(0.25f));
+
+    // Выключение — гаснет и снимается.
+    CHECK(shaders.disable("glow.tint", 5));
+    CHECK_FALSE(shaders.enabled("glow.tint"));
+    lab.run(5);
+    loaded.draw(lab.renderer(), 1.0);
+    CHECK(customFilter(lab.renderer().worldFilters) == nullptr);
+    CHECK_FALSE(shaders.disable("glow.tint", 0));
+    lab.context().shaders = nullptr;
 }
