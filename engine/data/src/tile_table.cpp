@@ -94,6 +94,8 @@ MapTileTable::MapTileTable(const MapDef& map, const TilemapDatabase& tilemaps, S
             tile.props = autotile->props;
             tile.frames = autotile->frames;
             tile.frameTime = autotile->frameTime;
+            tile.standing = autotile->shadow;
+            tile.shadow = autotile->shadow;
             for (int frame = 0; frame < autotile->frames; ++frame) {
                 for (int y = 0; y < kAutotileBlockRows; ++y) {
                     for (int x = 0; x < kAutotileBlockColumns; ++x) {

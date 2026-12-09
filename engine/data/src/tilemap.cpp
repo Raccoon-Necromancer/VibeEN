@@ -192,6 +192,7 @@ AutotileDef parseAutotile(const Json& item, const std::string& path, const Palet
     autotile.frames = intRange(item, "frames", path, 1, kMaxAutotileFrames, 1);
     autotile.frameTime = intRange(item, "frameTime", path, 1, kMaxFrameTime, 20);
     autotile.props = parseProps(item, path);
+    autotile.shadow = boolField(item, "shadow", path, false);
     return autotile;
 }
 

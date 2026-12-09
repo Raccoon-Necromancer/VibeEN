@@ -1611,11 +1611,16 @@ TEST_CASE("Коды клеток версии 5: 64 назначения, час
 namespace {
 
 // Тайлмап с тенетайлами (тайлмап версии 3): палитра 4 × 3 — дерево 1 × 2 (крона проходима, ствол — стена), фонарь
-// 1 × 2 со светом у верхней ячейки и камень 1 × 1; ячейка (3, 0) — ничья.
+// 1 × 2 со светом у верхней ячейки и камень 1 × 1; ячейка (3, 0) — ничья. Автотайл «Изгородь» и анитайл «Фонарь» —
+// с тенью, «Вода» — плоские.
 constexpr std::string_view kShadowTilemap = R"({
   "format": "rccfrg.tilemap", "version": 3, "id": "field",
   "images": [ { "path": "assets/tilesets/field.png" } ],
   "tilesets": [ { "id": 1, "name": "Луг", "columns": 1, "rows": 1, "cells": [ { "at": [0, 0], "src": [0, 0, 0] } ] } ],
+  "autotiles": { "columns": 2, "rows": 1,
+                 "items": [ { "id": 1, "at": [0, 0], "name": "Изгородь", "src": [0, 0, 1], "shadow": true,
+                              "passage": "blocked" },
+                            { "id": 2, "at": [1, 0], "name": "Вода", "src": [0, 2, 1] } ] },
   "anitiles": { "columns": 2, "rows": 1,
                 "items": [ { "id": 1, "at": [0, 0], "name": "Фонарь", "frames": [[0, 1, 0], [0, 2, 0]], "shadow": true },
                            { "id": 2, "at": [1, 0], "name": "Вода", "frames": [[0, 1, 1], [0, 2, 1]] } ] },
@@ -1636,7 +1641,8 @@ std::string shadowMap(std::string_view tiles) {
     return std::string(R"({ "format": "rccfrg.map", "version": 5, "id": "m", "width": 3, "height": 2,
       "tilemaps": ["field"],
       "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ], "tiles": [0, 0, 0, 0, 0, 0] },
-                  { "name": "decor", "anitiles": [ { "tilemap": "field", "anitile": 1 }, { "tilemap": "field", "anitile": 2 } ],
+                  { "name": "decor", "autotiles": [ { "tilemap": "field", "autotile": 1 }, { "tilemap": "field", "autotile": 2 } ],
+                    "anitiles": [ { "tilemap": "field", "anitile": 1 }, { "tilemap": "field", "anitile": 2 } ],
                     "shadowtiles": [ { "tilemap": "field", "shadowtile": 1 },
                                                       { "tilemap": "field", "shadowtile": 7 },
                                                       { "tilemap": "field", "shadowtile": 3 } ],
@@ -1669,6 +1675,9 @@ TEST_CASE("Тенетайлы тайлмапа (версия 3): палитра,
     CHECK_FALSE(tilemap.shadowtile(3)->shadow);
     CHECK(tilemap.anitile(1)->shadow);
     CHECK_FALSE(tilemap.anitile(2)->shadow);
+    // Автотайл (ещё штрих M13d): по умолчанию без тени.
+    CHECK(tilemap.autotile(1)->shadow);
+    CHECK_FALSE(tilemap.autotile(2)->shadow);
 
     const auto errorOf = [](std::string_view from, std::string_view to) {
         std::string text(kShadowTilemap);
@@ -1681,7 +1690,11 @@ TEST_CASE("Тенетайлы тайлмапа (версия 3): палитра,
                    "выходит за край палитры 4 × 3"));
     CHECK(contains(errorOf(R"("at": [2, 2], "name")", R"("at": [0, 1], "name")"), "уже у другого тенетайла"));
     CHECK(contains(errorOf(R"("id": 3, "at")", R"("id": 7, "at")"), "тенетайл с ID 7 уже есть"));
-    CHECK(contains(errorOf(R"("shadow": true)", R"("shadow": 1)"), "«anitiles.items[0].shadow»"));
+    CHECK(contains(errorOf(R"("shadow": true,
+                              "passage")",
+                           R"("shadow": "да", "passage")"),
+                   "«autotiles.items[0].shadow»"));
+    CHECK(contains(errorOf(R"("shadow": true })", R"("shadow": 1 })"), "«anitiles.items[0].shadow»"));
     // Версия 2 тенетайлов не знает: раздел — новая версия, а читатель старой версии его бы потерял.
     std::string v4(kShadowTilemap);
     v4.replace(v4.find(R"("version": 3)"), 12, R"("version": 4)");
@@ -1741,6 +1754,17 @@ TEST_CASE("Части тенетайлов на карте: таблица та�
     CHECK_FALSE(water->standing);
     CHECK_FALSE(water->shadow);
     CHECK_FALSE(all.tile(0, 0)->standing);
+    // Автотайл с тенью (ещё штрих M13d) — тоже с персонажами, вода — в меше слоя.
+    const TableTile* hedge = all.tile(1, autotileCode(0));
+    REQUIRE(hedge != nullptr);
+    CHECK(hedge->kind == CellKind::Autotile);
+    CHECK(hedge->standing);
+    CHECK(hedge->shadow);
+    CHECK(hedge->props.passage == Passage::Blocked);
+    const TableTile* pond = all.tile(1, autotileCode(1));
+    REQUIRE(pond != nullptr);
+    CHECK_FALSE(pond->standing);
+    CHECK_FALSE(pond->shadow);
     CHECK(all.tileOf(1, shadowtileCode(3)) == -1); // назначения нет
 
     // Часть за краем мультитайла и назначение, которого нет в тайлмапе, — ошибки проверки.
