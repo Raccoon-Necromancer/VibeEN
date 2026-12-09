@@ -1,6 +1,6 @@
 {
   "format": "rccfrg.tilemap",
-  "version": 1,
+  "version": 2,
   "id": "house",
   "name": "Дом",
   "images": [
@@ -38,6 +38,7 @@
         "name": "Камин",
         "frameTime": 9,
         "passage": "blocked",
+        "light": { "radius": 224, "color": "#ffa850", "intensity": 1.3, "flicker": 0.3, "offsetY": 10 },
         "frames": [
           [0, 0, 0],
           [0, 1, 0],
@@ -51,6 +52,7 @@
         "name": "Свеча",
         "frameTime": 12,
         "passage": "blocked",
+        "light": { "radius": 128, "color": "#ffd488", "flicker": 0.2, "offsetX": 12, "offsetY": -18 },
         "frames": [
           [0, 0, 1],
           [0, 1, 1],

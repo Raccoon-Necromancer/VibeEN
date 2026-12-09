@@ -18,7 +18,8 @@
 тайлами (spacing), поля заполнены копией крайних пикселей. Строки 4–6 — наборы автотайлов (M5e,
 раскладка «четвертинки»: блок 2×3 тайла — значок, внутренние углы, рамка 2×2): дорожка от тайла 32,
 вода от тайла 34 — три кадра анимации блоками правее (34, 36, 38). Мастер-файлы interior.png и
-flowers.png (M11a) — сетка 48 без зазоров, кадры анитайлов подряд (раздел «мастер-файлы M11a»).
+flowers.png (M11a) — сетка 48 без зазоров, кадры анитайлов подряд (раздел «мастер-файлы M11a»); так же lamps.png
+(M13d) — кадры фонаря на столбе (раздел «фонари»).
 Мастер-файл skyfield.png (M13c) — набор «Обрыв» и путевой камень, слои параллакса — assets/parallax
 (раздел «бескрайнее поле»).
 """
@@ -592,6 +593,54 @@ def make_flowers():
     for row, (colours, centre, shape) in enumerate(rows):
         for frame in range(ANIM_FRAMES):
             image.paste(swaying_flowers(frame, colours, centre, shape), (frame * TILE, row * TILE))
+    return image
+
+
+# --------------------------------------------------------------------------- фонари (M13d)
+#
+# Мастер-файл lamps.png — 4 × 1, сетка 48 без зазоров: кадры анитайла «Фонарь» (фонарь на столбе, огонёк за стеклом
+# колышется). Свет фонаря — свойство анитайла в тайлмапе field (окно «Тайлмаппер»): светит ночью на картах с
+# освещением, яркость мерцает по кадру.
+
+LAMP_COLUMNS = 4
+LAMP_ROWS = 1
+
+
+def lamp_post(frame):
+    """Фонарь на столбе (прозрачный фон): кованый столб, фонарь со стеклом и огоньком кадра frame."""
+    tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    d = ImageDraw.Draw(tile)
+    iron, iron_light = (52, 50, 58, 255), (92, 90, 104, 255)
+    d.rectangle([17, 43, 30, 47], fill=iron)  # основание
+    d.rectangle([19, 40, 28, 43], fill=iron)
+    d.rectangle([22, 18, 25, 40], fill=iron)  # столб
+    d.line([22, 18, 22, 40], fill=iron_light)
+    d.line([18, 20, 29, 20], fill=iron, width=2)  # перекладина под фонарём
+    # Фонарь: крышка, стекло с тёплым светом, огонёк.
+    phase = frame / ANIM_FRAMES * 2 * math.pi
+    glow = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
+    radius = 9 + 0.8 * math.sin(phase)
+    ImageDraw.Draw(glow).ellipse([24 - radius, 11 - radius, 24 + radius, 11 + radius],
+                                 fill=(255, 214, 120, 70 + int(14 * math.sin(phase))))
+    tile.alpha_composite(glow)
+    d = ImageDraw.Draw(tile)
+    d.rectangle([17, 5, 30, 18], fill=iron)  # рамка
+    d.rectangle([19, 7, 28, 17], fill=(255, 226, 150, 255))  # стекло
+    d.line([23, 7, 23, 17], fill=(206, 160, 90, 255))
+    d.polygon([(15, 6), (32, 6), (24, 0)], fill=iron)  # крышка
+    d.line([15, 6, 32, 6], fill=iron_light)
+    d.ellipse([22, 0, 25, 2], fill=iron_light)
+    lean = round(1.2 * math.sin(phase + 0.7))
+    height = 6 + round(1.5 * math.sin(phase * 2))
+    d.polygon([(22, 16), (26, 16), (24 + lean, 16 - height)], fill=(250, 150, 46, 255))
+    d.polygon([(23, 16), (25, 16), (24 + lean, 18 - height)], fill=(255, 248, 200, 255))
+    return tile
+
+
+def make_lamps():
+    image = Image.new("RGBA", (LAMP_COLUMNS * TILE, LAMP_ROWS * TILE), TRANSPARENT)
+    for frame in range(ANIM_FRAMES):
+        image.paste(lamp_post(frame), (frame * TILE, 0))
     return image
 
 
@@ -2108,7 +2157,7 @@ def main():
     tileset.parent.mkdir(parents=True, exist_ok=True)
     make_tileset().save(tileset, optimize=True)
     outputs.append(tileset)
-    for name, make in (("interior", make_interior), ("flowers", make_flowers)):
+    for name, make in (("interior", make_interior), ("flowers", make_flowers), ("lamps", make_lamps)):
         path = tileset.parent / f"{name}.png"
         make().save(path, optimize=True)
         outputs.append(path)

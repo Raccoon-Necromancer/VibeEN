@@ -1,12 +1,17 @@
 {
   "format": "rccfrg.map",
-  "version": 3,
+  "version": 4,
   "id": "house",
   "name": "str:map.house",
   "width": 11,
   "height": 9,
   "tilemaps": ["field", "house"],
   "music": "assets/audio/music/house.ogg",
+  "lighting": {
+    "mode": "indoor",
+    "ambient": "#8a786a",
+    "shadow": 0.55
+  },
   "layers": [
     { "name": "ground",
       "tilesets": [{"tilemap": "field", "tileset": 1}], "tiles": [
@@ -449,6 +454,67 @@
         {
           "priority": "below",
           "particles": 1
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "Кровать",
+      "x": 9,
+      "y": 3,
+      "pages": [
+        {
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:bed.ask"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:bed.sleep",
+                "str:bed.not_now"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "screen-tone",
+                    "red": -255,
+                    "green": -255,
+                    "blue": -255,
+                    "gray": 0,
+                    "frames": 40,
+                    "wait": true
+                  },
+                  {
+                    "cmd": "time",
+                    "mode": "set",
+                    "hour": 7,
+                    "minute": 0
+                  },
+                  {
+                    "cmd": "wait",
+                    "frames": 30
+                  },
+                  {
+                    "cmd": "screen-tone",
+                    "red": 0,
+                    "green": 0,
+                    "blue": 0,
+                    "gray": 0,
+                    "frames": 40,
+                    "wait": true
+                  },
+                  {
+                    "cmd": "text",
+                    "text": "str:bed.slept"
+                  }
+                ],
+                []
+              ]
+            }
+          ]
         }
       ]
     }

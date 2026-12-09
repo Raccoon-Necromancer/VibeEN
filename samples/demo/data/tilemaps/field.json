@@ -1,12 +1,13 @@
 {
   "format": "rccfrg.tilemap",
-  "version": 1,
+  "version": 2,
   "id": "field",
   "name": "str:tileset.field",
   "images": [
     { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 },
     { "path": "assets/tilesets/flowers.png" },
-    { "path": "assets/tilesets/skyfield.png", "margin": 1, "spacing": 2 }
+    { "path": "assets/tilesets/skyfield.png", "margin": 1, "spacing": 2 },
+    { "path": "assets/tilesets/lamps.png" }
   ],
   "tilesets": [
     {
@@ -36,7 +37,12 @@
         { "at": [2, 2], "src": [0, 2, 2], "passage": "blocked" },
         { "at": [3, 2], "src": [0, 3, 2], "passage": "blocked" },
         { "at": [4, 2], "src": [0, 4, 2] },
-        { "at": [5, 2], "src": [0, 5, 2], "passage": "blocked" },
+        {
+          "at": [5, 2],
+          "src": [0, 5, 2],
+          "passage": "blocked",
+          "light": { "radius": 88, "color": "#ffc874", "intensity": 0.9, "flicker": 0.05 }
+        },
         { "at": [6, 2], "src": [0, 6, 2] },
         { "at": [7, 2], "src": [0, 7, 2], "passage": "blocked" },
         { "at": [0, 3], "src": [0, 0, 3] },
@@ -132,6 +138,20 @@
           [1, 1, 1],
           [1, 2, 1],
           [1, 3, 1]
+        ]
+      },
+      {
+        "id": 4,
+        "at": [3, 0],
+        "name": "Фонарь",
+        "frameTime": 10,
+        "passage": "blocked",
+        "light": { "radius": 176, "color": "#ffd890", "intensity": 1.15, "flicker": 0.15, "offsetY": -12 },
+        "frames": [
+          [3, 0, 0],
+          [3, 1, 0],
+          [3, 2, 0],
+          [3, 3, 0]
         ]
       }
     ]

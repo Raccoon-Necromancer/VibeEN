@@ -136,5 +136,8 @@
   ],
   "camera": {
     "smoothTime": 120
+  },
+  "time": {
+    "hourVariable": 9
   }
 }
