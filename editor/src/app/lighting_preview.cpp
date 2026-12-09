@@ -320,6 +320,7 @@ bool EditorApp::drawDayTime(JsonDocument& object, const std::string& key, std::s
         if (ImGui::Button(tr("day.addKey"))) {
             // Новый ключ — посередине самого длинного промежутка между ключами, со значениями кривой в этот час.
             std::vector<double> hours;
+            hours.reserve(time.curve.size());
             for (const data::DayKey& existing : time.curve) {
                 hours.push_back(std::clamp(existing.hour, 0.0, 24.0));
             }
