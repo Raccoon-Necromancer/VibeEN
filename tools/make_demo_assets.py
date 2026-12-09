@@ -22,6 +22,7 @@ flowers.png (M11a) — сетка 48 без зазоров, кадры анит�
 (M13d) — кадры фонаря на столбе (раздел «фонари»).
 Мастер-файл skyfield.png (M13c) — набор «Обрыв» и путевой камень, слои параллакса — assets/parallax
 (раздел «бескрайнее поле»). Мастер-файл hedge.png (ещё штрих M13d) — набор «Живая изгородь» (раздел «живая изгородь»).
+Таблица цветов plugins/daynight-grade/shaders/grade_lut.png (M13e) — краски суток плагина (раздел «краски суток»).
 """
 
 import json
@@ -2223,6 +2224,54 @@ def skin_meta():
     }
 
 
+# --- краски суток (M13e) ---------------------------------------------------------------------------
+# Таблица цветов фильтра мира плагина daynight-grade (shaders/grade.frag): 256×16, по горизонтали — яркость серого
+# 0…255, по вертикали — 16 часов суток через 1,5 часа (строка 0 — полночь). Пиксель — каким становится серый этой
+# яркости в этот час: яркость × множитель канала + подъём теней. Рассвет теплее, полдень нейтральный, закат розовый,
+# ночь синяя.
+GRADE_KEYS = [
+    # час, множители R, G, B, подъём теней R, G, B
+    (0.0, (0.80, 0.90, 1.18), (0.00, 0.00, 0.02)),
+    (4.5, (0.82, 0.90, 1.16), (0.00, 0.00, 0.02)),
+    (6.0, (1.22, 1.00, 0.74), (0.03, 0.01, 0.00)),
+    (7.5, (1.10, 1.00, 0.88), (0.02, 0.01, 0.00)),
+    (9.0, (1.04, 1.00, 0.96), (0.00, 0.00, 0.00)),
+    (10.5, (1.00, 1.00, 1.00), (0.00, 0.00, 0.00)),
+    (15.0, (1.00, 1.00, 1.00), (0.00, 0.00, 0.00)),
+    (16.5, (1.04, 1.00, 0.96), (0.00, 0.00, 0.00)),
+    (18.0, (1.16, 0.90, 1.00), (0.03, 0.00, 0.02)),
+    (19.5, (1.02, 0.86, 1.12), (0.02, 0.00, 0.04)),
+    (21.0, (0.84, 0.90, 1.14), (0.00, 0.00, 0.02)),
+    (24.0, (0.80, 0.90, 1.18), (0.00, 0.00, 0.02)),
+]
+
+
+def grade_key(hour):
+    for (h0, m0, l0), (h1, m1, l1) in zip(GRADE_KEYS, GRADE_KEYS[1:]):
+        if h0 <= hour <= h1:
+            t = (hour - h0) / (h1 - h0)
+            return ([a + (b - a) * t for a, b in zip(m0, m1)], [a + (b - a) * t for a, b in zip(l0, l1)])
+    return GRADE_KEYS[0][1], GRADE_KEYS[0][2]
+
+
+def make_grade_lut():
+    image = Image.new("RGBA", (256, 16))
+    pixels = image.load()
+    for row in range(16):
+        mult, lift = grade_key(row * 1.5)
+        for x in range(256):
+            luma = x / 255.0
+            # Почти белое тонирует слабее: блики не синеют и не розовеют целиком.
+            keep = max(0.0, (luma - 0.85) / 0.15) * 0.5
+            channels = []
+            for m, l in zip(mult, lift):
+                value = luma * m + l * (1.0 - luma)
+                value = value * (1.0 - keep) + luma * keep
+                channels.append(max(0, min(255, round(value * 255.0))))
+            pixels[x, row] = (channels[0], channels[1], channels[2], 255)
+    return image
+
+
 def main():
     outputs = []
 
@@ -2318,6 +2367,11 @@ def main():
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)
+
+    lut_path = SAMPLE / "plugins" / "daynight-grade" / "shaders" / "grade_lut.png"
+    lut_path.parent.mkdir(parents=True, exist_ok=True)
+    make_grade_lut().save(lut_path, optimize=True)
+    outputs.append(lut_path)
 
     for path in outputs:
         print(path.relative_to(ROOT))

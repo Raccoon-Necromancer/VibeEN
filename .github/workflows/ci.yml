@@ -456,6 +456,14 @@ jobs:
           test -f demo-build/meadow-demo-linux/licenses/assets/fonts/OFL.txt
           test -f demo-build/meadow-demo-linux/icons/hicolor/256x256/apps/dev.raccoonforge.game.meadow_demo.png
           grep -q "Неиспользуемые файлы" demo-build/build-report.md
+          # Шейдеры плагинов (M13e): в архиве — SPIR-V, исходников GLSL нет.
+          grep -q "Шейдеры плагинов: 2 (SPIR-V)" build-game.log
+          grep -q -a "plugins/daynight-grade/shaders/grade.spv" demo-build/meadow-demo-linux/game.rccpak
+          grep -q -a "plugins/daynight-grade/shaders/shimmer.spv" demo-build/meadow-demo-linux/game.rccpak
+          if grep -q -a "plugins/daynight-grade/shaders/grade.frag" demo-build/meadow-demo-linux/game.rccpak; then
+            echo "::error::В архив собранной игры попал исходник шейдера"
+            exit 1
+          fi
           # Собранная игра — сценарий «Диалог с выбором»: файлы игры — из архива рядом с программой.
           PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212"
           for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
@@ -465,6 +473,7 @@ jobs:
             --steps 680 --screenshot ../../built-game-${{ matrix.preset }}.png) 2>&1 | tee built-game.log
           grep -q "Снимок кадра сохранён" built-game.log
           grep -q "(архив)" built-game.log
+          grep -q "Фильтр «daynight-grade.grade» включён" built-game.log # фильтр плагина из .spv архива (M13e)
           if grep -q "\[vulkan\]" built-game.log || grep -E "^(WARNING|ERROR): \[(ui|event|player|core|game|plugin)\]" built-game.log; then
             echo "::error::Ошибки в собранной игре"
             exit 1
@@ -1356,6 +1365,58 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" fire.log; then
             echo "::error::Предупреждения в сценарии «Камин в доме»"
+            exit 1
+          fi
+      - name: Краски суток — утро и ночь на лугу, фильтр мира плагина (M13e, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-grade grade.log
+          # Плагин «Краски суток» (daynight-grade) при входе на луг включает фильтр мира grade.frag — шейдер плагина,
+          # его SPIR-V (grade.spv) скомпилировал редактор. Час игры приходит в шейдер: утро (6:30) — тёплое, ночь
+          # (22:00) — синяя, сверх кривой окружения. Снимки — луг утром и ночью.
+          for t in 06:30 22:00; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-grade \
+              --start-map meadow --start-pos 31,21 --start-time $t --log-level debug --steps 90 \
+              --screenshot grade-${t%%:*}-${{ matrix.preset }}.png 2>&1 | tee -a grade.log
+          done
+          test "$(grep -c "Снимок кадра сохранён" grade.log)" -eq 2
+          test "$(grep -c "Фильтр «daynight-grade.grade» включён" grade.log)" -eq 2
+          grep -q "Шейдеров плагинов: 2" grade.log
+          if grep -q "\[vulkan\]" grade.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save|plugin|shaders)\]" grade.log; then
+            echo "::error::Предупреждения в сценарии «Краски суток»"
+            exit 1
+          fi
+      - name: Мерцание сундука — материал плагина, пока сундук закрыт (M13e, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-chest chest.log
+          # Дом Соседа: сундук (событие 5) рисуется материалом shimmer.frag плагина «Краски суток» — блик бежит по
+          # нему. Снимок — мерцающий сундук. Второй запуск: после приветствия Хозяйки герой открывает сундук —
+          # у страницы «открыт» материала нет, мерцание снято.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-chest \
+            --start-map house --start-pos 7,3 --start-time 12:00 --log-level debug --steps 150 \
+            --screenshot chest-${{ matrix.preset }}.png 2>&1 | tee chest.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-chest \
+            --start-map house --start-pos 7,3 --start-time 12:00 --log-level debug \
+            --press "ok@330,ok@360,up@400,ok@420,ok@470" --steps 520 2>&1 | tee -a chest.log
+          grep -q "Снимок кадра сохранён" chest.log
+          test "$(grep -c "Событие 5: материал «daynight-grade.shimmer»" chest.log)" -eq 2
+          grep -q "Событие 5: материал снят" chest.log
+          if grep -q "\[vulkan\]" chest.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save|plugin|shaders)\]" chest.log; then
+            echo "::error::Предупреждения в сценарии «Мерцание сундука»"
             exit 1
           fi
       - name: Ворона — тряска экрана перед боем (M13c, автоматический ввод --press)

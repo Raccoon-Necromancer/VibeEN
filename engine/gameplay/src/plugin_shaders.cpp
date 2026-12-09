@@ -210,7 +210,7 @@ bool PluginShaders::enable(std::string_view id, const data::JsonDocument& params
     const auto at =
         std::find_if(m_active.begin(), m_active.end(), [index](const Active& other) { return other.entry > *index; });
     m_active.insert(at, item);
-    RCCFRG_LOG_DEBUG("shaders", "Фильтр «%s» включён", entry.def.id.c_str());
+    RCCFRG_LOG_INFO("shaders", "Фильтр «%s» включён", entry.def.id.c_str());
     return true;
 }
 
@@ -229,7 +229,7 @@ bool PluginShaders::disable(std::string_view id, int frames) {
         current->fadeFrames = frames;
         current->fadeStep = 0;
     }
-    RCCFRG_LOG_DEBUG("shaders", "Фильтр «%.*s» выключен", static_cast<int>(id.size()), id.data());
+    RCCFRG_LOG_INFO("shaders", "Фильтр «%.*s» выключен", static_cast<int>(id.size()), id.data());
     return true;
 }
 

@@ -318,7 +318,17 @@ void MapScene::refreshMaterial(std::size_t index) {
     const data::MaterialSetting* setting = slot.commandMaterial                ? &*slot.commandMaterial
                                            : page != nullptr && page->material ? &*page->material
                                                                                : nullptr;
+    const bool had = m_world->registry().all_of<PluginShaders::MaterialRef>(slot.entity);
     applyMaterial(slot.entity, setting);
+    // Сценарии CI (M13e) проверяют по этим строкам, что материал у события есть и снимается со сменой страницы.
+    const int id = m_world->map().events[index].id;
+    if (m_world->registry().all_of<PluginShaders::MaterialRef>(slot.entity)) {
+        if (!had) {
+            RCCFRG_LOG_DEBUG("game", "Событие %d: материал «%s»", id, setting->shader.c_str());
+        }
+    } else if (had) {
+        RCCFRG_LOG_DEBUG("game", "Событие %d: материал снят", id);
+    }
 }
 
 bool MapScene::setMaterial(int target, const std::optional<data::MaterialSetting>& material) {

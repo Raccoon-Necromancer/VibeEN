@@ -328,6 +328,9 @@
             "direction": "down"
           },
           "directionFix": true,
+          "material": {
+            "shader": "daynight-grade.shimmer"
+          },
           "commands": [
             {
               "cmd": "play-sound",
