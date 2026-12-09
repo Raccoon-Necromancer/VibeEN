@@ -160,7 +160,8 @@ void EditorApp::renderLightingPreview() {
              static_cast<float>(frame.width) / width, static_cast<float>(frame.height) / height},
             groundX, groundY, owner);
     }
-    // Тенетайлы (скрытые в «Слоях» — без тени: их не видно) — во всех копиях карты.
+    // Тенетайлы, автотайлы и анитайлы с тенью (скрытые в «Слоях» — без тени: их не видно) — во всех копиях карты.
+    std::array<gameplay::PieceSprite, 4> sprites;
     for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
         for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
             const float offsetX = static_cast<float>(copyX) * mapWidth;
@@ -173,19 +174,20 @@ void EditorApp::renderLightingPreview() {
                         return; // тенетайл без тени, скрытый слой
                     }
                     const data::TableTile* part = m_map.table.tile(piece.tile);
-                    const int cell = part != nullptr ? part->frameCell(part->frameAt(m_time)) : -1;
-                    const int page = atlas.pageOf(cell);
-                    if (page < 0 || static_cast<std::size_t>(page) >= atlas.pages.size()) {
-                        return;
+                    const int count =
+                        part != nullptr ? gameplay::pieceSprites(atlas, *part, piece, m_time, tile, sprites) : 0;
+                    for (int i = 0; i < count; ++i) {
+                        // Автотайл с тенью — силуэт на четвертинку, пятно — одно (как в игре).
+                        const gameplay::PieceSprite& sprite = sprites[static_cast<std::size_t>(i)];
+                        const auto width = static_cast<float>(std::max(sprite.texture->width, 1));
+                        const auto height = static_cast<float>(std::max(sprite.texture->height, 1));
+                        lighting.addShadowtileShadow(*sprite.texture,
+                                                     {sprite.target.x + offsetX, sprite.target.y + offsetY,
+                                                      sprite.target.width, sprite.target.height},
+                                                     {sprite.source.x / width, sprite.source.y / height,
+                                                      sprite.source.width / width, sprite.source.height / height},
+                                                     piece, offsetX, offsetY, i == 0);
                     }
-                    const render::Texture& texture = atlas.pages[static_cast<std::size_t>(page)];
-                    const render::RectF source = atlas.cellRect(cell);
-                    const auto width = static_cast<float>(std::max(texture.width, 1));
-                    const auto height = static_cast<float>(std::max(texture.height, 1));
-                    lighting.addShadowtileShadow(
-                        texture, {piece.x + offsetX, piece.y + offsetY, tile, tile},
-                        {source.x / width, source.y / height, source.width / width, source.height / height}, piece,
-                        offsetX, offsetY);
                 });
         }
     }

@@ -74,6 +74,9 @@ void drawAutotilePreview(ImDrawList& list, const MasterSet& masters, const data:
 
 // Значки свойств тайла поверх клетки [a, b): проходимость, закрытые стороны (полосы у краёв), terrain-тег.
 void drawPropsBadge(ImDrawList& list, const data::TileProps& props, ImVec2 a, ImVec2 b);
+// Значок «отбрасывает тень» (штрихи M13d) — тёмный кружок у нижнего левого угла клетки [a, b): автотайл или анитайл
+// с тенью на палитре «Тайлмаппера».
+void drawShadowBadge(ImDrawList& list, ImVec2 a, ImVec2 b);
 
 // Видимая часть сетки columns × rows клеток с шагом step от origin: столбцы [firstColumn, lastColumn) и
 // строки [firstRow, lastRow), которые пересекают область обрезки списка list (окно с прокруткой).

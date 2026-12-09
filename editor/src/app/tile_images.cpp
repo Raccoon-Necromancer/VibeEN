@@ -166,6 +166,13 @@ void drawAutotilePreview(ImDrawList& list, const MasterSet& masters, const data:
     }
 }
 
+void drawShadowBadge(ImDrawList& list, ImVec2 a, ImVec2 b) {
+    const float radius = (b.x - a.x) * 0.12f;
+    const ImVec2 mark(a.x + radius * 1.6f, b.y - radius * 1.6f);
+    list.AddCircleFilled(mark, radius, IM_COL32(10, 10, 20, 200));
+    list.AddCircle(mark, radius, IM_COL32(200, 200, 220, 220));
+}
+
 void drawPropsBadge(ImDrawList& list, const data::TileProps& props, ImVec2 a, ImVec2 b) {
     const float cell = b.x - a.x;
     const ImVec2 center((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);

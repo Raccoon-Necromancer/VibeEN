@@ -1048,6 +1048,9 @@ void EditorApp::drawAutotileSection(const data::TilemapDef& tilemap, const Maste
                 if (state.properties) {
                     drawPropsBadge(list, autotile->props, a, b);
                 }
+                if (autotile->shadow) {
+                    drawShadowBadge(list, a, b); // отбрасывает тень (ещё штрих M13d)
+                }
             }
         });
     outline(grid, column, row, 1, 1, IM_COL32(255, 230, 90, 255), 2.5f);
@@ -1121,6 +1124,16 @@ void EditorApp::drawAutotileSection(const data::TilemapDef& tilemap, const Maste
             commitTilemap(after, trf("history.deleteAutotile", tilemap.id));
         }
         ImGui::PopItemWidth();
+        // Тень (ещё штрих M13d): клетка автотайла с тенью рисуется с персонажами по нижнему краю, как тенетайл 1 × 1.
+        bool shadow = selected->shadow;
+        if (ImGui::Checkbox(tr("tilemapper.castsShadow"), &shadow)) {
+            data::TilemapDef after = tilemap;
+            after.autotile(id)->shadow = shadow;
+            commitTilemap(after, trf("history.tileShadow", tilemap.id));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("tilemapper.autotileShadowHint"));
+        }
         data::TileProps props = selected->props;
         if (drawTileProps(props)) {
             data::TilemapDef after = tilemap;
@@ -1237,11 +1250,7 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
                     drawPropsBadge(list, anitile->props, a, b);
                 }
                 if (anitile->shadow) {
-                    // Отбрасывает тень (последние штрихи M13d) — тёмное пятно у основания.
-                    const float radius = (b.x - a.x) * 0.12f;
-                    const ImVec2 mark(a.x + radius * 1.6f, b.y - radius * 1.6f);
-                    list.AddCircleFilled(mark, radius, IM_COL32(10, 10, 20, 200));
-                    list.AddCircle(mark, radius, IM_COL32(200, 200, 220, 220));
+                    drawShadowBadge(list, a, b); // отбрасывает тень (последние штрихи M13d)
                 }
             }
         });

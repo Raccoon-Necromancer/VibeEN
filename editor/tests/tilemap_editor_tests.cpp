@@ -205,6 +205,37 @@ TEST_CASE(
     CHECK(again->shadowtile(2)->shadow);
 }
 
+TEST_CASE("тайлмап: тень автотайла (ещё штрих M13d) — поле перед свойствами только с тенью, версия 3") {
+    data::TilemapDef tilemap = newTilemap("hedges", "Изгороди", "assets/tilesets/field.png");
+    data::AutotileDef hedge;
+    hedge.id = 2;
+    hedge.name = "Живая изгородь";
+    hedge.src = {0, 0, 4};
+    hedge.props.passage = data::Passage::Blocked;
+    tilemap.autotiles.push_back(hedge);
+    JsonDocument document = tilemapDocument(tilemap);
+    CHECK(document["version"].get<int>() == 1);
+    CHECK(data::writeJson(document, data::JsonStyle::Compact).find("shadow") == std::string::npos);
+    tilemap.autotiles.front().shadow = true;
+    storeTilemap(document, tilemap);
+    CHECK(document["version"].get<int>() == 3);
+    // Как у анитайла: после кадров (у автотайла в один кадр их нет), перед свойствами.
+    std::vector<std::string> keys;
+    for (const auto& [key, value] : document["autotiles"]["items"][0].items()) {
+        keys.push_back(key);
+    }
+    CHECK(keys == std::vector<std::string>{"id", "at", "name", "src", "shadow", "passage"});
+    std::string error;
+    const std::optional<data::TilemapDef> again = tilemapOf(document, &error);
+    REQUIRE_MESSAGE(again.has_value(), error);
+    CHECK(again->autotile(2)->shadow);
+    // Флажок снят — поля нет, версия не понижается.
+    tilemap.autotiles.front().shadow = false;
+    storeTilemap(document, tilemap);
+    CHECK_FALSE(document["autotiles"]["items"][0].contains("shadow"));
+    CHECK(document["version"].get<int>() == 3);
+}
+
 TEST_CASE("тайлмап: новый, переименование и удаление — карты следом, проект без ошибок") {
     auto project = openDemoCopy("rccfrg-tilemap-files");
     History history;

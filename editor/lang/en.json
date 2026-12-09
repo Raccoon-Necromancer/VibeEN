@@ -1588,6 +1588,7 @@
     "tilemapper.autotileEmpty": "There is no autotile in palette cell ({0}, {1}). A click on the master file at the top left tile of a 2×3 block (icon and inner corners, a 2×2 frame below) creates an autotile.",
     "tilemapper.autotileFields": "Autotile {0} · block: master file {1}, cell ({2}, {3})",
     "tilemapper.autotileName": "Autotile {0}",
+    "tilemapper.autotileShadowHint": "An autotile with a shadow is solid (a hedge): each cell, shaped by its neighbours, is drawn together with characters by its bottom edge, like a 1 × 1 shadow tile, and casts a shadow from the sun and from light sources. Unchecked, it is flat (water, path, cliff).",
     "tilemapper.autotiles": "Autotiles",
     "tilemapper.castsShadow": "Casts shadow",
     "tilemapper.cellEmpty": "Cell ({0}, {1}) is empty: a click on the master file puts a tile into it, a dragged frame puts a block of tiles.",

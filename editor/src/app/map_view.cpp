@@ -791,17 +791,18 @@ void EditorApp::drawShadowtilePieces(render::Renderer& renderer, const render::R
     const gameplay::ShadowtileIndex& pieces = m_lightingPreview.pieces;
     const gameplay::TileAtlas& atlas = m_map.atlas.get();
     const float tile = m_map.tileSize();
+    std::array<gameplay::PieceSprite, 4> sprites;
     pieces.forEachIn(visible, [&](std::size_t index) {
         const gameplay::ShadowtilePiece& piece = pieces[index];
         if (piece.layer < m_layerHidden.size() && m_layerHidden[piece.layer]) {
             return;
         }
+        // Анитайл с тенью — кадр по времени, автотайл с тенью — четвертинки по соседям, как в игре.
         const data::TableTile* part = m_map.table.tile(piece.tile);
-        const int cell = part != nullptr ? part->frameCell(part->frameAt(m_time)) : -1; // анитайл с тенью — кадр
-        const int page = atlas.pageOf(cell);
-        if (page >= 0 && static_cast<std::size_t>(page) < atlas.pages.size()) {
-            renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),
-                                {piece.x, piece.y, tile, tile});
+        const int count = part != nullptr ? gameplay::pieceSprites(atlas, *part, piece, m_time, tile, sprites) : 0;
+        for (int i = 0; i < count; ++i) {
+            const gameplay::PieceSprite& sprite = sprites[static_cast<std::size_t>(i)];
+            renderer.drawSprite(*sprite.texture, sprite.source, sprite.target);
         }
     });
 }
