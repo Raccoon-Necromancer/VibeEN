@@ -564,7 +564,7 @@ jobs:
             echo "::error::Ошибки в формах боя редактора"
             exit 1
           fi
-      - name: Редактор — «Вид → Тон экрана», раздел «Частицы» и «Вид → Погода» (M13a, M13b, Xvfb + слой проверки)
+      - name: Редактор — «Вид → Тон экрана», «Частицы», «Вид → Погода» и «Вид → Освещение и тени» (M13a, M13b, M13d, Xvfb + слой проверки)
         shell: bash
         run: |
           set -o pipefail
@@ -583,7 +583,12 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
             --size 1600x900 --frames 90 --map meadow --map-properties --weather storm:7 \
             --screenshot editor-weather-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
-          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 3
+          # M13d: «Вид → Освещение и тени» в 21:30 — луг вечером: синее окружение, фонари и окна дома.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
+            --size 1600x900 --frames 60 --map meadow --lighting 21:30 \
+            --screenshot editor-lighting-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 4
           if grep -q "\[vulkan\]" editor-m13.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles|weather)\]" editor-m13.log; then
             echo "::error::Ошибки в окнах M13 редактора"
             exit 1
@@ -1268,6 +1273,87 @@ jobs:
             echo "::error::Предупреждения в сценарии «Путевой камень»"
             exit 1
           fi
+      - name: Луг в полдень — тени деревьев, дома и персонажей (M13d, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-noon
+          # Новая игра у дома Соседа в 12:00 (--start-time): луг — «улица», солнце на юге — тени деревьев, дома,
+          # забора (слои decor и over с флажком «отбрасывает тень») и персонажей ложатся на север. Днём фонари не
+          # светят: источников в кадре — 0.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-noon \
+            --start-map meadow --start-pos 31,21 --start-time 12:00 --log-level debug --steps 120 \
+            --screenshot noon-${{ matrix.preset }}.png 2>&1 | tee noon.log
+          grep -q "Снимок кадра сохранён" noon.log
+          grep -q 'Освещение карты "meadow": улица, тайлов со светом 6, слоёв с тенью 2' noon.log
+          shadows=$(sed -n 's/.*Первый кадр со светом "meadow" в 12:00: источников 0, теней \([0-9]*\).*/\1/p' noon.log)
+          if [ -z "$shadows" ] || [ "$shadows" -lt 3 ]; then
+            echo "::error::В полдень на лугу нет теней (теней: ${shadows:-?})"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" noon.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" noon.log; then
+            echo "::error::Предупреждения в сценарии «Луг в полдень»"
+            exit 1
+          fi
+      - name: Луг ночью — фонари, окна и фонарь героя от Соседа (M13d, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-night
+          # Новая игра у дома Соседа в 22:00: луг синий, горят фонари у дома и окна (тайлы со светом). Герой
+          # говорит с Соседом — тот даёт фонарь командой «Свет» на героя. Снимок — с фонарём у героя. Второй
+          # запуск — Летописец ночью: «Поздно уже — приходи утром» (условие по переменной часа).
+          PRESS="down@5"
+          for k in $(seq 0 11); do PRESS="$PRESS,ok@$((20 + 40 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-night \
+            --start-map meadow --start-pos 31,21 --start-time 22:00 --log-level debug --press "$PRESS" --steps 560 \
+            --screenshot night-${{ matrix.preset }}.png 2>&1 | tee night.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-night \
+            --start-map meadow --start-pos 25,14 --start-time 23:30 --log-level debug --press "right@5,ok@20" \
+            --steps 140 --screenshot chronicler-night-${{ matrix.preset }}.png 2>&1 | tee -a night.log
+          test "$(grep -c "Снимок кадра сохранён" night.log)" -eq 2
+          grep -q 'Первый кадр со светом "meadow" в 22:00: источников 4' night.log
+          grep -q "Событие 3: свет героя — радиус 160, цвет #ffd890" night.log
+          if grep -q "\[vulkan\]" night.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" night.log; then
+            echo "::error::Предупреждения в сценарии «Луг ночью»"
+            exit 1
+          fi
+      - name: Камин в доме — свет камина и свечи, кровать «Поспать до утра?» (M13d, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-fire
+          # Дом Соседа в 21:00: «помещение» — тёплое окружение, свет камина (анитайл) и свечи, круглые тени под
+          # персонажами. После приветствия Хозяйки герой ложится в кровать: «Время суток» ставит 7:00 следующего
+          # дня с затемнением. Снимок — сообщение «Енот выспался» в комнате с камином.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-fire \
+            --start-map house --start-pos 8,3 --start-time 21:00 --log-level debug \
+            --press "ok@330,ok@360,right@400,ok@420,ok@460,ok@500,ok@540" --steps 800 \
+            --screenshot fire-${{ matrix.preset }}.png 2>&1 | tee fire.log
+          grep -q "Снимок кадра сохранён" fire.log
+          grep -q 'Освещение карты "house": помещение, тайлов со светом 2' fire.log
+          grep -q 'Первый кадр со светом "house" в 21:00: источников 2' fire.log
+          grep -q "Событие 8: время суток — день 2, 7:00" fire.log
+          if grep -q "\[vulkan\]" fire.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" fire.log; then
+            echo "::error::Предупреждения в сценарии «Камин в доме»"
+            exit 1
+          fi
       - name: Ворона — тряска экрана перед боем (M13c, автоматический ввод --press)
         shell: bash
         run: |
@@ -1845,6 +1931,13 @@ jobs:
             waystone-${{ matrix.preset }}.png
             waystone.log
             waystone-end.log
+            noon-${{ matrix.preset }}.png
+            noon.log
+            night-${{ matrix.preset }}.png
+            chronicler-night-${{ matrix.preset }}.png
+            night.log
+            fire-${{ matrix.preset }}.png
+            fire.log
             shake-${{ matrix.preset }}.png
             shake.log
             shake-battle.log
@@ -1855,6 +1948,7 @@ jobs:
             glyphs.log
             editor-tone-${{ matrix.preset }}.png
             editor-weather-${{ matrix.preset }}.png
+            editor-lighting-${{ matrix.preset }}.png
             editor-particles-${{ matrix.preset }}.png
             editor-m13.log
           if-no-files-found: ignore
