@@ -17,7 +17,8 @@ std::string colorError(const std::string& color) {
                : core::msg("light.color", "цвет «{0}» — ожидалось \"#rrggbb\" или \"#rrggbbaa\"", color);
 }
 
-constexpr std::array<DayKey, 8> kDefaultCurve{{
+// Не constexpr: в ключе — std::string, а MSVC не держит его в константном выражении.
+const std::array<DayKey, 8> kDefaultCurve{{
     {0.0, "#2a3466", 0.0, -30.0, 0.15},
     {5.0, "#3c4270", 90.0, -8.0, 0.15},
     {6.5, "#ffb48c", 95.0, 6.0, 0.25},
