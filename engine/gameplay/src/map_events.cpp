@@ -325,6 +325,12 @@ bool MapScene::lightCommand(const data::LightCommand& command, int eventId) {
     // «Это событие» в общем событии (ID 0) — герой, как у частиц.
     const int target = command.target == data::kRouteThisEvent ? eventId : command.target;
     if (target == data::kRoutePlayer || target == data::kRouteThisEvent) {
+        if (light) {
+            RCCFRG_LOG_DEBUG("event", "Событие %d: свет героя — радиус %d, цвет %s", eventId, light->radius,
+                             light->color.c_str());
+        } else {
+            RCCFRG_LOG_DEBUG("event", "Событие %d: свет героя выключен", eventId);
+        }
         m_context.heroLight = std::move(light);
         return true;
     }
@@ -333,6 +339,8 @@ bool MapScene::lightCommand(const data::LightCommand& command, int eventId) {
         RCCFRG_LOG_WARN("event", "Свет: события %d нет на карте \"%s\"", target, m_world->map().id.c_str());
         return false;
     }
+    RCCFRG_LOG_DEBUG("event", "Событие %d: свет события %d — %s", eventId, target,
+                     light ? ("радиус " + std::to_string(light->radius)).c_str() : "выключен");
     m_events[*index].commandLight = std::move(light);
     m_litEventsDirty = true;
     return true;

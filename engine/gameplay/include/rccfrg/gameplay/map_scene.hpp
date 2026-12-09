@@ -452,6 +452,7 @@ private:
     static constexpr std::size_t kMaxPluginLights = 256;
     // Первый слой с флажком «отбрасывает тень» (нет — число слоёв).
     std::size_t m_firstShadowLayer = 0;
+    bool m_lightingLogged = false; // первый кадр со светом записан в лог (проверки)
 };
 
 } // namespace rccfrg::gameplay

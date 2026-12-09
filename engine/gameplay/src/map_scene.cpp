@@ -292,6 +292,14 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     scene->m_firstShadowLayer = static_cast<std::size_t>(
         std::find_if(layers.begin(), layers.end(), [](const data::TileLayerDef& layer) { return layer.shadow; }) -
         layers.begin());
+    if (sceneWorld.map().lighting.mode != data::LightingMode::None) {
+        RCCFRG_LOG_DEBUG("game", "Освещение карты \"%s\": %s, тайлов со светом %zu, слоёв с тенью %d",
+                         sceneWorld.map().id.c_str(),
+                         sceneWorld.map().lighting.mode == data::LightingMode::Outdoor ? "улица" : "помещение",
+                         scene->m_lighting.tileLightCount(),
+                         static_cast<int>(std::count_if(layers.begin(), layers.end(),
+                                                        [](const data::TileLayerDef& layer) { return layer.shadow; })));
+    }
     scene->jumpCamera();
 
     // Параллельные общие события живут вместе с картой.
@@ -657,6 +665,13 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
         alpha, &area, render::worldCopies(area, mapWidth, mapHeight, map.loopsX(), map.loopsY()));
     // Освещение и тени (M13d): маска теней и карта освещения — в свои цели, до прохода мира.
     prepareLighting(renderer, view, alpha, snapScale, characters);
+    if (!m_lightingLogged && m_lighting.enabled()) {
+        // Первый кадр со светом на карте — для проверок: сколько источников и теней в кадре.
+        m_lightingLogged = true;
+        RCCFRG_LOG_DEBUG("game", "Первый кадр со светом \"%s\" в %s: источников %d, теней %d",
+                         m_world->map().id.c_str(), formatClock(m_context.state.clock()).c_str(),
+                         m_lighting.lightsDrawn(), m_lighting.shadowsDrawn());
+    }
 
     renderer.setWorldView(view);
     // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).

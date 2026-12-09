@@ -443,6 +443,8 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::TimeCommand>) {
                 // Часы игры (M13d) — в состоянии игры: и в бою.
                 applyTimeCommand(m_state, m_database.system.time, cmd);
+                RCCFRG_LOG_DEBUG("event", "Событие %d: время суток — день %d, %s%s", m_eventId, m_state.clock().day,
+                                 formatClock(m_state.clock()).c_str(), m_state.clock().running ? "" : " (часы стоят)");
                 return true;
             } else if constexpr (std::is_same_v<T, data::LightCommand>) {
                 if (m_host != nullptr) {
