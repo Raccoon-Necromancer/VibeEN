@@ -223,6 +223,86 @@ TEST_CASE("проверка проекта: плагины — манифест,
     }
 }
 
+TEST_CASE("проверка проекта: шейдеры плагинов — фильтр экрана и материал страницы (M13e)") {
+    DemoFiles files;
+    // Команда «Фильтр экрана» на лугу.
+    const auto addFilter = [&](const char* command) {
+        files.edit("data/maps/meadow.json", [command](data::JsonDocument& map) {
+            map["events"][0]["pages"][0]["commands"].push_back(data::JsonDocument::parse(command));
+        });
+    };
+    // Материал сундука в доме (событие 5, страница «закрыт»).
+    const auto setMaterial = [&](const char* material) {
+        files.edit("data/maps/house.json", [material](data::JsonDocument& map) {
+            for (data::JsonDocument& event : map["events"]) {
+                if (event["id"] == 5) {
+                    event["pages"][0]["material"] = data::JsonDocument::parse(material);
+                }
+            }
+        });
+    };
+    const auto issuesOf = [&]() {
+        const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+        return data.issues;
+    };
+
+    SUBCASE("всё в порядке") {
+        addFilter(R"({ "cmd": "screen-filter", "shader": "daynight-grade.grade", "params": { "strength": 0.5 } })");
+        const auto issues = issuesOf();
+        INFO(describe(issues));
+        CHECK(issues.empty());
+    }
+    SUBCASE("фильтр экрана: шейдера нет, не тот вид, нет параметра, неверное значение") {
+        const std::pair<const char*, const char*> cases[] = {
+            {R"({ "cmd": "screen-filter", "shader": "daynight-grade.sepia" })", "нет в манифесте плагина"},
+            {R"({ "cmd": "screen-filter", "shader": "daynight-grade.shimmer" })", "— не фильтр"},
+            {R"({ "cmd": "screen-filter", "shader": "daynight-grade.grade", "params": { "gamma": 2 } })",
+             "параметра «gamma» нет"},
+            {R"({ "cmd": "screen-filter", "shader": "daynight-grade.grade", "params": { "strength": 7 } })",
+             "«strength»"},
+            {R"({ "cmd": "screen-filter", "shader": "ghost.tint" })", "нет в списке плагинов"},
+            {R"({ "cmd": "screen-filter", "shader": "tint" })", "не объявляет ни один плагин"},
+        };
+        for (const auto& [command, expected] : cases) {
+            files.overrides.clear();
+            addFilter(command);
+            const auto issues = issuesOf();
+            INFO(command);
+            INFO(describe(issues));
+            REQUIRE(issues.size() == 1);
+            CHECK(issues.front().file == "data/maps/meadow.json");
+            CHECK(issues.front().field.starts_with("events[0].pages[0].commands["));
+            CHECK(issues.front().message.find("фильтр экрана: ") != std::string::npos);
+            CHECK(issues.front().message.find(expected) != std::string::npos);
+        }
+    }
+    SUBCASE("материал страницы: фильтр вместо материала, плагин выключен") {
+        setMaterial(R"({ "shader": "daynight-grade.grade" })");
+        auto issues = issuesOf();
+        INFO(describe(issues));
+        REQUIRE(issues.size() == 1);
+        CHECK(issues.front().file == "data/maps/house.json");
+        CHECK(issues.front().field.ends_with("pages[0].material"));
+        CHECK(issues.front().message.find("материал: шейдер \"daynight-grade.grade\" — не материал") !=
+              std::string::npos);
+
+        files.overrides.clear();
+        files.edit("game.rccfrg", [](data::JsonDocument& project) {
+            for (data::JsonDocument& plugin : project["plugins"]) {
+                if (plugin == "daynight-grade") {
+                    plugin = data::JsonDocument::parse(R"({ "id": "daynight-grade", "enabled": false })");
+                }
+            }
+        });
+        issues = issuesOf();
+        INFO(describe(issues));
+        REQUIRE(!issues.empty());
+        CHECK(std::any_of(issues.begin(), issues.end(), [](const gameplay::ProjectIssue& issue) {
+            return issue.file == "data/maps/house.json" && issue.message.find("выключен") != std::string::npos;
+        }));
+    }
+}
+
 TEST_CASE("проверка проекта: ссылки между разделами (validateDatabase) и ошибка JSON") {
     DemoFiles files;
     files.edit("data/database/actors.json", [](data::JsonDocument& actors) { actors["actors"][0]["class"] = 77; });

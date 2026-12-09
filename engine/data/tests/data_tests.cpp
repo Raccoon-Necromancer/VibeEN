@@ -1224,6 +1224,57 @@ TEST_CASE("Команды «Время суток» и «Свет» (M13d)") {
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "light", "mode": "dim" } ] })"), at + "mode»"));
 }
 
+TEST_CASE("Команда «Фильтр экрана» и материал страницы (M13e)") {
+    const auto result = parseMap(bytes(mapWithPage(R"({
+        "material": { "shader": "glow.shimmer", "params": { "speed": 2, "color": "#fff4b0" } },
+        "commands": [
+          { "cmd": "screen-filter", "shader": "glow.tint", "params": { "strength": 0.5, "tone": "#ffc890" },
+            "frames": 60, "wait": true },
+          { "cmd": "screen-filter", "shader": "glow.tint", "mode": "set", "params": { "strength": 1 } },
+          { "cmd": "screen-filter", "shader": "glow.tint", "mode": "off", "frames": 0 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const EventPage& page = result.value->events[0].pages[0];
+    REQUIRE(page.material.has_value());
+    CHECK(page.material->shader == "glow.shimmer");
+    CHECK(page.material->paramsJson.find("\"speed\":2") != std::string::npos);
+    CHECK(page.material->paramsJson.find("#fff4b0") != std::string::npos);
+    REQUIRE(page.commands.size() == 3);
+    const auto& on = std::get<ScreenFilterCommand>(page.commands[0].body);
+    CHECK(on.shader == "glow.tint");
+    CHECK(on.mode == ScreenFilterMode::On);
+    CHECK(on.frames == 60);
+    CHECK(on.wait);
+    CHECK(on.paramsJson.find("strength") != std::string::npos);
+    const auto& set = std::get<ScreenFilterCommand>(page.commands[1].body);
+    CHECK(set.mode == ScreenFilterMode::Set);
+    CHECK(set.frames == 30); // по умолчанию — полсекунды
+    CHECK_FALSE(set.wait);
+    const auto& off = std::get<ScreenFilterCommand>(page.commands[2].body);
+    CHECK(off.mode == ScreenFilterMode::Off);
+    CHECK(off.frames == 0);
+    CHECK(off.paramsJson == "{}");
+    // Страница без материала.
+    const auto plain = parseMap(bytes(mapWithPage(R"({ "commands": [] })")), "m.json");
+    REQUIRE(plain.ok());
+    CHECK_FALSE(plain.value->events[0].pages[0].material.has_value());
+
+    const auto errorOf = [](std::string_view text) { return parseMap(bytes(mapWithPage(text)), "m.json").error; };
+    const std::string at = "«events[0].pages[0].commands[0].";
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-filter" } ] })"), at + "shader»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-filter", "shader": "a.b", "mode": "dim" } ] })"),
+                   at + "mode»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "screen-filter", "shader": "a.b", "frames": -1 } ] })"),
+                   at + "frames»"));
+    CHECK(contains(
+        errorOf(R"({ "commands": [ { "cmd": "screen-filter", "shader": "a.b", "params": { "tone": "warm" } } ] })"),
+        at + "params.tone»"));
+    CHECK(contains(errorOf(R"({ "material": { "params": {} }, "commands": [] })"),
+                   "«events[0].pages[0].material.shader»"));
+    CHECK(contains(errorOf(R"({ "material": { "shader": "a.b", "params": { "speed": true } }, "commands": [] })"),
+                   "«events[0].pages[0].material.params.speed»"));
+}
+
 TEST_CASE("Плагины: поле проекта и plugin.json") {
     std::string text(kProject);
     const std::string_view font = R"("font": "assets/fonts/main.ttf")";
