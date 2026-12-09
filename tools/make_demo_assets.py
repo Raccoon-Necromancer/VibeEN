@@ -21,7 +21,7 @@
 flowers.png (M11a) — сетка 48 без зазоров, кадры анитайлов подряд (раздел «мастер-файлы M11a»); так же lamps.png
 (M13d) — кадры фонаря на столбе (раздел «фонари»).
 Мастер-файл skyfield.png (M13c) — набор «Обрыв» и путевой камень, слои параллакса — assets/parallax
-(раздел «бескрайнее поле»).
+(раздел «бескрайнее поле»). Мастер-файл hedge.png (ещё штрих M13d) — набор «Живая изгородь» (раздел «живая изгородь»).
 """
 
 import json
@@ -720,6 +720,11 @@ def set_block(inside, outside, inside_band, outside_band):
     """Блок 2×3 тайла: значок (одиночная клетка из внешних углов рамки), внутренние углы, рамка 2×2."""
     frame = paint_set(frame_mask(), inside, outside, inside_band, outside_band)
     corners = paint_set(inner_corners_mask(), inside, outside, inside_band, outside_band)
+    return block_tiles(frame, corners)
+
+
+def block_tiles(frame, corners):
+    """Тайлы блока 2×3 из рамки 96×96 и тайла внутренних углов: (столбец, строка) → картинка."""
     half = TILE // 2
     icon = Image.new("RGBA", (TILE, TILE))
     for qx, qy, fx, fy in ((0, 0, 0, 0), (1, 0, 3, 0), (0, 1, 0, 3), (1, 1, 3, 3)):
@@ -853,6 +858,74 @@ def make_skyfield(tiles):
     step = TILE + SPACING
     image = Image.new("RGBA", (MARGIN * 2 + SKYFIELD_COLUMNS * step - SPACING,
                                MARGIN * 2 + SKYFIELD_ROWS * step - SPACING), TRANSPARENT)
+    for (column, row), tile in cells.items():
+        paste_extruded(image, tile, MARGIN + column * step, MARGIN + row * step)
+    return image
+
+
+# --------------------------------------------------------------------------- живая изгородь (ещё штрих M13d)
+#
+# Мастер-файл hedge.png: 2 столбца × 3 строки по 48 px, поле и промежутки — как у field.png: набор автотайлов «Живая
+# изгородь» (раскладка «четвертинки», маски — как у дорожки и воды). Подстриженный кустарник сверху и чуть спереди:
+# верх листвы светлее, у нижнего края — передняя грань темнее книзу, по краю — тёмная кайма. Вне изгороди прозрачно:
+# тень от солнца и фонарей даёт движок (автотайл с тенью).
+
+HEDGE_COLUMNS = 2
+HEDGE_ROWS = 3
+HEDGE_FACE = 10                   # высота передней грани, px
+HEDGE_RIM = (26, 62, 32, 255)     # кайма
+HEDGE_EDGE = (36, 84, 40, 255)    # ребро между верхом и гранью
+
+
+def hedge_leaves(rng, base, dark, light):
+    """Узор листвы 48 × 48 — шум и пучки листьев, бесшовный: пучки переходят через край."""
+    tile = noise_tile(rng, base, dark, light, density=0.3)
+    for _ in range(28):
+        x, y = rng.randrange(TILE), rng.randrange(TILE)
+        for dx, dy in ((0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)):
+            tile.putpixel(((x + dx) % TILE, (y + dy) % TILE), light)
+    return tile
+
+
+def shade(color, factor):
+    return tuple(min(255, int(round(c * factor))) for c in color[:3]) + (color[3],)
+
+
+def paint_hedge(mask, top, face):
+    """Изгородь по маске: кайма, передняя грань над «чужим» снизу, светлый край у «чужого» сверху, верх листвы."""
+    h, w = len(mask), len(mask[0])
+    image = Image.new("RGBA", (w, h), TRANSPARENT)
+    px = image.load()
+    top_px, face_px = top.load(), face.load()
+    for y in range(h):
+        for x in range(w):
+            if not mask[y][x]:
+                continue
+            if distance_to_other(mask, x, y, 1) == 1:
+                px[x, y] = HEDGE_RIM
+                continue
+            below = next((k for k in range(1, HEDGE_FACE + 1) if y + k < h and not mask[y + k][x]), None)
+            if below is not None:
+                if below == HEDGE_FACE:
+                    px[x, y] = HEDGE_EDGE
+                else:  # грань темнее книзу
+                    px[x, y] = shade(face_px[x % TILE, y % TILE], 0.7 + 0.3 * below / HEDGE_FACE)
+                continue
+            above = next((k for k in range(1, 4) if y - k >= 0 and not mask[y - k][x]), None)
+            color = top_px[x % TILE, y % TILE]
+            px[x, y] = shade(color, 1.18) if above is not None else color
+    return image
+
+
+def make_hedge():
+    """Мастер-файл hedge.png: набор «Живая изгородь»."""
+    rng = random.Random(20261209)
+    top = hedge_leaves(rng, (58, 126, 62, 255), (42, 100, 50, 255), (96, 168, 84, 255))
+    face = hedge_leaves(rng, (38, 88, 44, 255), (28, 70, 36, 255), (54, 112, 56, 255))
+    cells = block_tiles(paint_hedge(frame_mask(), top, face), paint_hedge(inner_corners_mask(), top, face))
+    step = TILE + SPACING
+    image = Image.new("RGBA", (MARGIN * 2 + HEDGE_COLUMNS * step - SPACING,
+                               MARGIN * 2 + HEDGE_ROWS * step - SPACING), TRANSPARENT)
     for (column, row), tile in cells.items():
         paste_extruded(image, tile, MARGIN + column * step, MARGIN + row * step)
     return image
@@ -2164,6 +2237,9 @@ def main():
     skyfield = tileset.parent / "skyfield.png"
     make_skyfield(base_tiles()).save(skyfield, optimize=True)
     outputs.append(skyfield)
+    hedge = tileset.parent / "hedge.png"
+    make_hedge().save(hedge, optimize=True)
+    outputs.append(hedge)
     parallax = SAMPLE / "assets" / "parallax"
     parallax.mkdir(parents=True, exist_ok=True)
     for name, make in (("sky", make_parallax_sky), ("clouds", make_parallax_clouds)):

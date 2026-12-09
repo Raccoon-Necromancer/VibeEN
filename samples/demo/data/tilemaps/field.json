@@ -7,7 +7,8 @@
     { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 },
     { "path": "assets/tilesets/flowers.png" },
     { "path": "assets/tilesets/skyfield.png", "margin": 1, "spacing": 2 },
-    { "path": "assets/tilesets/lamps.png" }
+    { "path": "assets/tilesets/lamps.png" },
+    { "path": "assets/tilesets/hedge.png", "margin": 1, "spacing": 2 }
   ],
   "tilesets": [
     {
@@ -96,7 +97,15 @@
         "terrainTag": 1
       },
       { "id": 2, "at": [1, 0], "name": "Дорожка", "src": [0, 0, 4] },
-      { "id": 3, "at": [2, 0], "name": "Обрыв", "src": [2, 0, 0], "passage": "blocked" }
+      { "id": 3, "at": [2, 0], "name": "Обрыв", "src": [2, 0, 0], "passage": "blocked" },
+      {
+        "id": 4,
+        "at": [3, 0],
+        "name": "Живая изгородь",
+        "src": [4, 0, 0],
+        "shadow": true,
+        "passage": "blocked"
+      }
     ]
   },
   "anitiles": {
