@@ -144,6 +144,8 @@ if(RCCFRG_BUILD_EDITOR)
     set(ENABLE_HLSL OFF CACHE BOOL "" FORCE)
     set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
     set(ENABLE_PCH OFF CACHE BOOL "" FORCE)
+    # С RTTI, как весь наш код: проверке vptr у UBSan (пресет linux-asan) нужны typeinfo классов glslang.
+    set(ENABLE_RTTI ON CACHE BOOL "" FORCE)
     FetchContent_Declare(glslang
         GIT_REPOSITORY https://github.com/KhronosGroup/glslang.git
         GIT_TAG 16.6.0
