@@ -127,6 +127,7 @@ ShadowtileDef parseShadowtile(const Json& item, const std::string& path, const T
     shadowtile.x = x;
     shadowtile.y = y;
     shadowtile.name = stringField(item, "name", path, {});
+    shadowtile.shadow = boolField(item, "shadow", path, true);
     if (const Json* size = optionalField(item, "size")) {
         const std::string sizePath = child(path, "size");
         requireArray(*size, sizePath);
@@ -213,6 +214,7 @@ AnitileDef parseAnitile(const Json& item, const std::string& path, const Palette
         anitile.frames.push_back(parseImageCell(frames[i], element(framesPath, i), images));
     }
     anitile.props = parseProps(item, path);
+    anitile.shadow = boolField(item, "shadow", path, false);
     return anitile;
 }
 

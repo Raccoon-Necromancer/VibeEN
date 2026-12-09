@@ -1616,6 +1616,9 @@ constexpr std::string_view kShadowTilemap = R"({
   "format": "rccfrg.tilemap", "version": 3, "id": "field",
   "images": [ { "path": "assets/tilesets/field.png" } ],
   "tilesets": [ { "id": 1, "name": "Луг", "columns": 1, "rows": 1, "cells": [ { "at": [0, 0], "src": [0, 0, 0] } ] } ],
+  "anitiles": { "columns": 2, "rows": 1,
+                "items": [ { "id": 1, "at": [0, 0], "name": "Фонарь", "frames": [[0, 1, 0], [0, 2, 0]], "shadow": true },
+                           { "id": 2, "at": [1, 0], "name": "Вода", "frames": [[0, 1, 1], [0, 2, 1]] } ] },
   "shadowtiles": { "columns": 4, "rows": 3,
                    "cells": [ { "at": [0, 0], "src": [0, 3, 0], "passage": "above" },
                               { "at": [0, 1], "src": [0, 3, 1], "passage": "blocked" },
@@ -1626,14 +1629,15 @@ constexpr std::string_view kShadowTilemap = R"({
                               { "at": [3, 0], "src": [0, 6, 0] } ],
                    "items": [ { "id": 1, "at": [0, 0], "size": [1, 2], "name": "Дерево" },
                               { "id": 7, "at": [1, 0], "size": [1, 2], "name": "Фонарь" },
-                              { "id": 3, "at": [2, 2], "name": "Камень" } ] }
+                              { "id": 3, "at": [2, 2], "name": "Камень", "shadow": false } ] }
 })";
 
 std::string shadowMap(std::string_view tiles) {
     return std::string(R"({ "format": "rccfrg.map", "version": 5, "id": "m", "width": 3, "height": 2,
       "tilemaps": ["field"],
       "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ], "tiles": [0, 0, 0, 0, 0, 0] },
-                  { "name": "decor", "shadowtiles": [ { "tilemap": "field", "shadowtile": 1 },
+                  { "name": "decor", "anitiles": [ { "tilemap": "field", "anitile": 1 }, { "tilemap": "field", "anitile": 2 } ],
+                    "shadowtiles": [ { "tilemap": "field", "shadowtile": 1 },
                                                       { "tilemap": "field", "shadowtile": 7 },
                                                       { "tilemap": "field", "shadowtile": 3 } ],
                     "tiles": )") +
@@ -1660,6 +1664,11 @@ TEST_CASE("Тенетайлы тайлмапа (версия 3): палитра,
     CHECK(tilemap.shadowtileAt(3, 0) == nullptr);
     CHECK(tilemap.shadowtilePalette.cell(0, 1)->props.passage == Passage::Blocked);
     CHECK(tilemap.shadowtilePalette.cell(1, 0)->props.light.has_value());
+    // Тень (последние штрихи M13d): у тенетайла по умолчанию есть, у анитайла — нет.
+    CHECK(tree->shadow);
+    CHECK_FALSE(tilemap.shadowtile(3)->shadow);
+    CHECK(tilemap.anitile(1)->shadow);
+    CHECK_FALSE(tilemap.anitile(2)->shadow);
 
     const auto errorOf = [](std::string_view from, std::string_view to) {
         std::string text(kShadowTilemap);
@@ -1672,6 +1681,7 @@ TEST_CASE("Тенетайлы тайлмапа (версия 3): палитра,
                    "выходит за край палитры 4 × 3"));
     CHECK(contains(errorOf(R"("at": [2, 2], "name")", R"("at": [0, 1], "name")"), "уже у другого тенетайла"));
     CHECK(contains(errorOf(R"("id": 3, "at")", R"("id": 7, "at")"), "тенетайл с ID 7 уже есть"));
+    CHECK(contains(errorOf(R"("shadow": true)", R"("shadow": 1)"), "«anitiles.items[0].shadow»"));
     // Версия 2 тенетайлов не знает: раздел — новая версия, а читатель старой версии его бы потерял.
     std::string v4(kShadowTilemap);
     v4.replace(v4.find(R"("version": 3)"), 12, R"("version": 4)");
@@ -1716,6 +1726,21 @@ TEST_CASE("Части тенетайлов на карте: таблица та�
     REQUIRE(lamp->props.light.has_value());
     CHECK(lamp->props.light->radius == 150);
     CHECK(all.tileOf(1, shadowtileCode(1, 0, 2)) == -1); // за краем мультитайла
+    // С персонажами рисуются части тенетайлов и анитайлы с тенью; тень — у тех, у кого флажок (последние штрихи M13d).
+    CHECK(crown->standing);
+    CHECK(crown->shadow);
+    CHECK(stone->standing);
+    CHECK_FALSE(stone->shadow);
+    const TableTile* lantern = all.tile(1, anitileCode(0));
+    REQUIRE(lantern != nullptr);
+    CHECK(lantern->standing);
+    CHECK(lantern->shadow);
+    CHECK(lantern->frames == 2);
+    const TableTile* water = all.tile(1, anitileCode(1));
+    REQUIRE(water != nullptr);
+    CHECK_FALSE(water->standing);
+    CHECK_FALSE(water->shadow);
+    CHECK_FALSE(all.tile(0, 0)->standing);
     CHECK(all.tileOf(1, shadowtileCode(3)) == -1); // назначения нет
 
     // Часть за краем мультитайла и назначение, которого нет в тайлмапе, — ошибки проверки.

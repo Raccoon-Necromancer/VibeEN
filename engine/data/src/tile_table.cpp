@@ -111,6 +111,8 @@ MapTileTable::MapTileTable(const MapDef& map, const TilemapDatabase& tilemaps, S
             tile.props = anitile->props;
             tile.frames = static_cast<int>(anitile->frames.size());
             tile.frameTime = anitile->frameTime;
+            tile.standing = anitile->shadow;
+            tile.shadow = anitile->shadow;
             for (const ImageCell& frame : anitile->frames) {
                 tile.cells.push_back(addCell(images, frame));
             }
@@ -129,6 +131,8 @@ MapTileTable::MapTileTable(const MapDef& map, const TilemapDatabase& tilemaps, S
             tile.partRow = row;
             tile.partsWide = shadowtile->width;
             tile.partsHigh = shadowtile->height;
+            tile.standing = true;
+            tile.shadow = shadowtile->shadow;
             tile.cells.push_back(addCell(images, cell->src));
             break;
         }
