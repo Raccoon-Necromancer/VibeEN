@@ -861,7 +861,7 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
     m_lighting.render(renderer, m_context.resources.defaultTexture(render::DefaultTexture::Light),
                       m_context.resources.defaultTexture(render::DefaultTexture::SoftDot),
                       lightingDivisor(m_context.effectsQuality), m_context.effectsQuality == data::EffectsQuality::High,
-                      drawShadowLayers);
+                      std::cref(drawShadowLayers)); // по ссылке: лямбда больше буфера std::function — без выделения
 }
 
 void MapScene::buildTileLayers(render::Renderer& renderer) {

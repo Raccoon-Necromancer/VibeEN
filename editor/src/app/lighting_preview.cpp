@@ -176,7 +176,7 @@ void EditorApp::renderLightingPreview() {
         return count;
     };
     lighting.render(m_renderer, m_resources->defaultTexture(render::DefaultTexture::Light),
-                    m_resources->defaultTexture(render::DefaultTexture::SoftDot), 1, true, drawShadowLayers);
+                    m_resources->defaultTexture(render::DefaultTexture::SoftDot), 1, true, std::cref(drawShadowLayers));
     p.ready = true;
 }
 
