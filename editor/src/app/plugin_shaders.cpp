@@ -153,7 +153,7 @@ const data::PluginShaderDef* EditorApp::projectShader(std::string_view shaderId)
 }
 
 bool EditorApp::shaderCombo(const char* label, data::PluginShaderKind kind, std::string& shaderId, bool allowNone) {
-    const auto title = [this](const data::PluginShaderDef& def) {
+    const auto title = [](const data::PluginShaderDef& def) {
         return def.label.empty() ? def.id : def.label + " (" + def.id + ")";
     };
     const data::PluginShaderDef* current = projectShader(shaderId);

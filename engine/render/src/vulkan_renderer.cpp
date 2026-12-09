@@ -3579,8 +3579,7 @@ void VulkanRenderer::drawMaterial(const Texture& texture, const RectF& source, c
     const ShaderBlock block = makeShaderBlock(m_shaderFrame, params, m_passWidth, m_passHeight,
                                               static_cast<float>(texture.width), static_cast<float>(texture.height));
     // Тот же шейдер с тем же блоком — тот же сдвиг: персонажи с одним материалом — один вызов рисования.
-    if (!m_materialBlockValid || m_materialShader != shader.id ||
-        std::memcmp(&block, &m_materialBlock, sizeof(block)) != 0) {
+    if (!m_materialBlockValid || m_materialShader != shader.id || !(block == m_materialBlock)) {
         const std::optional<VkDeviceSize> offset = writeShaderBlock(block);
         if (!offset) {
             drawSprite(texture, source, target, tint, BlendMode::Normal);

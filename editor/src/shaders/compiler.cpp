@@ -202,6 +202,8 @@ CompileResult compileShader(std::string_view source, render::ShaderKind kind, st
     shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_1);
     shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_3);
     shader.setEntryPoint("main");
+    // Флаги glslang складываются в тот же тип перечисления — так устроен его API.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     const auto messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
     if (!shader.parse(GetDefaultResources(), 450, false, messages)) {
         parseLog(shader.getInfoLog(), result.errors);

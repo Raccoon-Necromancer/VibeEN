@@ -115,8 +115,6 @@ struct ShaderFrame {
     float sunX = 0.0f; // направление солнца на экране
     float sunY = 1.0f;
     float sunHeight = 1.0f; // 0–1
-
-    friend bool operator==(const ShaderFrame&, const ShaderFrame&) = default;
 };
 
 // Блок кадра в памяти GPU (std140, 192 байта): порядок полей — как в shaderPrologue.
@@ -131,6 +129,9 @@ struct ShaderBlock {
     std::array<float, 2> texelSize{};
     std::array<float, 2> reserved{};
     std::array<ShaderValue, kShaderParamCount> params{};
+
+    // По значениям полей (не по байтам: у float два нуля): тот же блок — тот же сдвиг в буфере кадра.
+    friend bool operator==(const ShaderBlock&, const ShaderBlock&) = default;
 };
 static_assert(sizeof(ShaderBlock) == 192);
 
