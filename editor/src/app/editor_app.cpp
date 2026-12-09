@@ -314,7 +314,8 @@ void EditorApp::applyStartupOptions() {
         selectMap(m_options.map);
     }
     if (!m_options.database.empty() && m_project) {
-        // Проверки CI: раздел и запись базы данных открыты в панели.
+        // Проверки CI: раздел и запись базы данных — там, где раздел теперь лежит (решение 8 плана M14: анимации и
+        // частицы — «Графика», «Система» — первый раздел «Геймплея»).
         const std::string& request = m_options.database;
         const std::size_t colon = request.find(':');
         const std::string sectionId = request.substr(0, colon);
@@ -324,8 +325,31 @@ void EditorApp::applyStartupOptions() {
         }
         for (const DbSectionDesc& desc : databaseSections()) {
             if (desc.id == sectionId) {
-                openDatabase(desc.section, id);
+                openRecord(desc.section, id);
             }
+        }
+    }
+    if (!m_options.window.empty() && m_project) {
+        // Проверки CI: --window окно[:раздел[:ID]] (M14a) — «gameplay:battle», «graphics:particles:1».
+        const std::string& request = m_options.window;
+        const std::size_t first = request.find(':');
+        const std::size_t second = first == std::string::npos ? std::string::npos : request.find(':', first + 1);
+        const std::string windowName = request.substr(0, first);
+        const std::string page =
+            first == std::string::npos ? std::string() : request.substr(first + 1, second - first - 1);
+        const int id = second == std::string::npos ? 0 : std::atoi(request.c_str() + second + 1);
+        if (const std::optional<SectionWindow> window = windowById(windowName)) {
+            if (page == "common-events") {
+                openCommonEventRecord(id);
+            } else if (page.empty()) {
+                windowState(*window).show = true;
+                windowState(*window).focus = 3;
+            } else if (!openSection(*window, page, id)) {
+                RCCFRG_LOG_WARN("editor", "--window: в окне «%s» нет раздела «%s»", windowName.c_str(), page.c_str());
+            }
+        } else {
+            RCCFRG_LOG_WARN("editor", "--window: нет окна «%s» (database, gameplay, technology, graphics)",
+                            windowName.c_str());
         }
     }
     if (!m_options.tilemapper.empty() && m_project) {
@@ -668,9 +692,13 @@ void EditorApp::frame() {
             drawLayers();
         }
         drawMapWindow();
-        if (m_showDatabase) {
-            drawDatabasePanel();
+        // Окна разделов (M14a): «База данных», «Геймплей», «Технологии», «Графика».
+        for (std::size_t i = 0; i < kSectionWindowCount; ++i) {
+            if (m_windows[i].show) {
+                drawSectionWindow(static_cast<SectionWindow>(i));
+            }
         }
+        drawDeleteRecordModal();
         if (m_showTilemapper) {
             drawTilemapper();
         }
@@ -920,7 +948,10 @@ void EditorApp::drawMenuBar() {
             startPlaytest(m_map.id, std::nullopt);
         }
         if (ImGui::MenuItem(tr("menu.game.testBattle"), nullptr, false, m_project != nullptr)) {
-            openTestBattle(m_dbSection == static_cast<int>(DbSection::Troops) ? m_dbRecord : 0);
+            // Группа, открытая в «Базе данных», — сразу в бой.
+            const SectionWindowState& database = windowState(SectionWindow::Database);
+            const WindowPage& page = currentPage(SectionWindow::Database);
+            openTestBattle(page.kind == PageKind::Records && page.records == DbSection::Troops ? database.record : 0);
         }
         if (ImGui::MenuItem(tr("menu.game.check"), nullptr, false, m_project != nullptr)) {
             m_project->refresh();
@@ -986,7 +1017,15 @@ void EditorApp::drawWindowBar() {
                 focus = 3;
             }
         };
-        item(MenuIcon::Database, "panel.database", m_showDatabase, m_focusDatabase);
+        const auto sectionItem = [&](MenuIcon icon, SectionWindow window) {
+            SectionWindowState& state = windowState(window);
+            const std::string key = "panel." + std::string(windowId(window));
+            item(icon, key.c_str(), state.show, state.focus);
+        };
+        sectionItem(MenuIcon::Database, SectionWindow::Database);
+        sectionItem(MenuIcon::Gameplay, SectionWindow::Gameplay);
+        sectionItem(MenuIcon::Technology, SectionWindow::Technology);
+        sectionItem(MenuIcon::Graphics, SectionWindow::Graphics);
         item(MenuIcon::Tilemapper, "panel.tilemapper", m_showTilemapper, m_focusTilemapper);
         item(MenuIcon::Strings, "panel.strings", m_showStrings, m_focusStrings);
         item(MenuIcon::Assets, "panel.assets", m_showAssets, m_focusAssets);
@@ -1510,9 +1549,12 @@ void EditorApp::closeProject() {
     if (m_audio) {
         m_audio->stopMusic(0.0f);
     }
-    m_dbJson = {};
-    m_dbRecord = 0;
-    m_dbFocusField.clear();
+    for (SectionWindowState& state : m_windows) {
+        state.json.clear();
+        state.record = 0;
+        state.focusField.clear();
+    }
+    m_badProjectId.clear();
     m_dbTextWrites.clear();
     m_deleteRecord = {};
     m_namesCache = {};

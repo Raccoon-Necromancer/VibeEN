@@ -450,7 +450,7 @@ void EditorApp::drawTroopEvents(const std::string& path, const JsonPointer& root
     ImGui::TextUnformatted(trf("troop.eventsTitle", troopLabel).c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("troop.toForm"))) {
-        openDatabase(DbSection::Troops, m_event.id);
+        openRecord(DbSection::Troops, m_event.id);
     }
     ImGui::SameLine();
     if (ImGui::SmallButton(tr("db.testBattle"))) {

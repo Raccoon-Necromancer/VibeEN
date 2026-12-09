@@ -1,7 +1,7 @@
-// Окно «База данных» (решения 1–3 плана M5c; отдельное окно — решение 2 плана M10): слева — разделы и список
-// записей (поиск, новая, копия, удалить со списком мест использования), справа — форма записи по описаниям полей
-// (editor_core: database_documents.hpp). Разделы без форм — JSON записи с проверкой движком. Разделы
-// «Тайлсеты» (tileset_panel.cpp) и «Общие события» (common_events.cpp) — свои списки и формы.
+// Разделы записей базы данных (решения 1–3 плана M5c): список записей (поиск, новая, копия, удалить со списком мест
+// использования) и форма записи по описаниям полей (editor_core: database_documents.hpp). Разделы без форм — JSON
+// записи с проверкой движком. Окно — каркас окон разделов (section_window.cpp, M14a): записи анимаций и частиц — в окне
+// «Графика», остальные — в «Базе данных»; «Общие события» (common_events.cpp) — свой список и форма.
 //
 // Форма правит рабочую копию записи; если копия изменилась, она пишется в документ одним шагом
 // истории. Тексты по ключам "str:" — в таблицу строк в том же шаге.
@@ -120,100 +120,35 @@ bool EditorApp::dbRecordCombo(const char* label, DbSection section, int& id, boo
 // ---------------------------------------------------------------------------------------------
 // Панель
 
-void EditorApp::openDatabase(DbSection section, int id, std::string field) {
-    m_showDatabase = true;
-    m_dbSection = static_cast<int>(section);
-    m_dbRecord = id;
-    m_dbFocusField = std::move(field);
-    m_dbSearch.clear();
-    m_focusDatabase = 3;
-    m_dbScrollToRecord = true;
-}
-
-void EditorApp::drawDatabasePanel() {
-    focusWindowFrames(m_focusDatabase, "###database");
-    defaultWindowRect(0.12f, 0.04f, 0.76f, 0.88f);
-    if (!ImGui::Begin(windowTitle("panel.database", "database").c_str(), &m_showDatabase)) {
-        ImGui::End();
-        return;
-    }
-    const float left = ImGui::GetFontSize() * 15.0f;
-    ImGui::BeginChild("sections", ImVec2(left, 0.0f), ImGuiChildFlags_ResizeX | ImGuiChildFlags_Borders);
-    // «Общие события» — после записей, перед «Системой» и «Именами переменных». Тайлсеты — в окне «Тайлмаппер»
-    // (M11a).
-    const auto ownSection = [&](const char* key, int section) {
-        if (ImGui::Selectable(tr(key), m_dbSection == section)) {
-            m_dbSection = section;
-        }
-    };
-    for (const DbSectionDesc& desc : databaseSections()) {
-        if (desc.section == DbSection::System) {
-            ownSection("db.section.commonEvents", kCommonEventsSection);
-        }
-        const std::string key = "db.section." + std::string(desc.id);
-        if (ImGui::Selectable(tr(key.c_str()), m_dbSection == static_cast<int>(desc.section))) {
-            m_dbSection = static_cast<int>(desc.section);
-            m_dbSearch.clear();
-        }
-    }
-    ImGui::Separator();
-    if (m_dbSection == kCommonEventsSection) {
-        drawCommonEventList();
-    } else {
-        const DbSection section = static_cast<DbSection>(m_dbSection);
-        if (sectionDesc(section).isList()) {
-            drawRecordList(section);
-        }
-    }
-    ImGui::EndChild();
-    ImGui::SameLine();
-    beginScrollArea("form", ImVec2(0.0f, 0.0f));
-    if (m_dbSection == kCommonEventsSection) {
-        drawCommonEventForm();
-    } else {
-        const DbSection section = static_cast<DbSection>(m_dbSection);
-        if (section == DbSection::Names) {
-            drawNamesTable();
-        } else if (section == DbSection::System) {
-            drawSystemForm();
-        } else {
-            drawRecordForm(section);
-        }
-    }
-    endScrollArea();
-    ImGui::End();
-    drawDeleteRecordModal();
-}
-
 void EditorApp::drawRecordList(DbSection section) {
     const std::string path = sectionPath(section);
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##search", tr("db.search"), &m_dbSearch);
+    ImGui::InputTextWithHint("##search", tr("db.search"), &m_win->search);
     if (ImGui::Button(tr("db.new"))) {
         createRecord(section, false);
     }
     ImGui::SameLine();
     const std::vector<std::pair<int, std::string>>& records = dbRecords(section);
     const bool selected =
-        std::any_of(records.begin(), records.end(), [&](const auto& r) { return r.first == m_dbRecord; });
+        std::any_of(records.begin(), records.end(), [&](const auto& r) { return r.first == m_win->record; });
     ImGui::BeginDisabled(!selected);
     if (ImGui::Button(tr("db.copy"))) {
         createRecord(section, true);
     }
     ImGui::SameLine();
     if (ImGui::Button(tr("db.delete"))) {
-        m_deleteRecord = {true, section, m_dbRecord, recordUses(*m_project, section, m_dbRecord)};
+        m_deleteRecord = {true, section, m_win->record, recordUses(*m_project, section, m_win->record)};
     }
     ImGui::EndDisabled();
     // «Копия» добавила запись — список собирается заново.
     const std::vector<std::pair<int, std::string>>& shown = dbRecords(section);
     if (!selected && !shown.empty()) {
-        m_dbRecord = shown.front().first;
+        m_win->record = shown.front().first;
     }
     std::vector<std::size_t> rows;
     rows.reserve(shown.size());
     for (std::size_t i = 0; i < shown.size(); ++i) {
-        if (matches(shown[i].second, m_dbSearch)) {
+        if (matches(shown[i].second, m_win->search)) {
             rows.push_back(i);
         }
     }
@@ -223,8 +158,8 @@ void EditorApp::drawRecordList(DbSection section) {
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(rows.size()));
     const auto target =
-        std::find_if(rows.begin(), rows.end(), [&](std::size_t index) { return shown[index].first == m_dbRecord; });
-    if (m_dbScrollToRecord && target != rows.end()) {
+        std::find_if(rows.begin(), rows.end(), [&](std::size_t index) { return shown[index].first == m_win->record; });
+    if (m_win->scrollToRecord && target != rows.end()) {
         clipper.IncludeItemByIndex(static_cast<int>(target - rows.begin()));
     }
     while (clipper.Step()) {
@@ -236,12 +171,12 @@ void EditorApp::drawRecordList(DbSection section) {
             if (broken[index]) {
                 ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 140, 120, 255));
             }
-            if (ImGui::Selectable(label.c_str(), id == m_dbRecord)) {
-                m_dbRecord = id;
+            if (ImGui::Selectable(label.c_str(), id == m_win->record)) {
+                m_win->record = id;
             }
-            if (m_dbScrollToRecord && id == m_dbRecord) {
+            if (m_win->scrollToRecord && id == m_win->record) {
                 ImGui::SetScrollHereY();
-                m_dbScrollToRecord = false;
+                m_win->scrollToRecord = false;
             }
             if (broken[index]) {
                 ImGui::PopStyleColor();
@@ -250,7 +185,7 @@ void EditorApp::drawRecordList(DbSection section) {
         }
     }
     if (target == rows.end()) {
-        m_dbScrollToRecord = false; // записи нет в списке (поиск, удалена)
+        m_win->scrollToRecord = false; // записи нет в списке (поиск, удалена)
     }
     if (shown.empty()) {
         ImGui::TextDisabled("%s", tr("form.noRecords"));
@@ -299,7 +234,7 @@ void EditorApp::createRecord(DbSection section, bool copy) {
     }
     JsonDocument record;
     if (copy) {
-        const int index = recordIndex(document, section, m_dbRecord);
+        const int index = recordIndex(document, section, m_win->record);
         if (index < 0) {
             return;
         }
@@ -316,9 +251,9 @@ void EditorApp::createRecord(DbSection section, bool copy) {
     }
     appendRecord(*m_project->edit(path), section, std::move(record));
     create.commit(m_history);
-    m_dbRecord = id;
-    m_dbSearch.clear();
-    m_dbScrollToRecord = true; // новая запись — в конце списка
+    m_win->record = id;
+    m_win->search.clear();
+    m_win->scrollToRecord = true; // новая запись — в конце списка
 }
 
 void EditorApp::drawDeleteRecordModal() {
@@ -410,7 +345,7 @@ void EditorApp::drawRecordForm(DbSection section) {
     const DbSectionDesc& desc = sectionDesc(section);
     const std::string path = sectionPath(section);
     const JsonDocument* document = m_project->document(path);
-    const int index = document != nullptr ? recordIndex(*document, section, m_dbRecord) : -1;
+    const int index = document != nullptr ? recordIndex(*document, section, m_win->record) : -1;
     if (index < 0) {
         // Файл с ошибкой JSON — не «файла раздела ещё нет».
         if (document == nullptr && drawBrokenFile(path)) {
@@ -427,31 +362,31 @@ void EditorApp::drawRecordForm(DbSection section) {
     ImGui::TextDisabled("%s", (path + " · " + enginePath(pointer)).c_str());
     if (desc.hasForm()) {
         ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ImGui::GetFontSize() * 5.0f);
-        ImGui::Checkbox("JSON", &m_dbShowJson);
+        ImGui::Checkbox("JSON", &m_win->showJson);
     }
     if (section == DbSection::Enemies) {
         // Враг в бою — сразу из формы (решение 3 плана M6a).
-        drawEnemyTestBattle(m_dbRecord);
+        drawEnemyTestBattle(m_win->record);
     } else if (section == DbSection::Troops) {
         // Группа в бою — с расстановкой и боевыми событиями из формы (M6b).
         if (ImGui::Button(tr("db.testBattle"))) {
-            openTestBattle(m_dbRecord);
+            openTestBattle(m_win->record);
         }
         ImGui::SameLine();
         if (ImGui::Button(tr("troop.openEvents"))) {
-            openTroopEvents(m_dbRecord, 0);
+            openTroopEvents(m_win->record, 0);
         }
     }
     drawObjectIssues(path, enginePath(pointer));
     ImGui::Separator();
 
-    if (!desc.hasForm() || m_dbShowJson) {
+    if (!desc.hasForm() || m_win->showJson) {
         drawRecordJson(section, path, pointer);
         return;
     }
     JsonDocument record = original;
     m_dbTextWrites.clear();
-    ImGui::PushID(m_dbRecord);
+    ImGui::PushID(m_win->record);
     ImGui::PushItemWidth(std::min(ImGui::GetFontSize() * 18.0f, ImGui::GetContentRegionAvail().x * 0.6f));
     drawDbFields(desc.fields, desc.keyOrder, record);
     ImGui::PopItemWidth();
@@ -461,52 +396,9 @@ void EditorApp::drawRecordForm(DbSection section) {
     }
 }
 
-void EditorApp::drawSystemForm() {
-    const DbSection section = DbSection::System;
-    const std::string path = sectionPath(section);
-    const JsonDocument* current = m_project->document(path);
-    ImGui::TextUnformatted(tr("db.section.system"));
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", path.c_str());
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ImGui::GetFontSize() * 5.0f);
-    ImGui::Checkbox("JSON", &m_dbShowJson);
-    drawObjectIssues(path, {});
-    ImGui::Separator();
-    // Файл с ошибкой JSON — не «файла нет»: раздел по умолчанию затёр бы его при сохранении.
-    if (current == nullptr && drawBrokenFile(path)) {
-        return;
-    }
-    if (current == nullptr) {
-        ImGui::TextDisabled("%s", tr("db.noSection"));
-        if (ImGui::Button(tr("db.createSection"))) {
-            Transaction create(*m_project, tr("db.section.system"), {path});
-            std::string error;
-            if (m_project->createDocument(path, newSectionDocument(section), error)) {
-                create.commit(m_history);
-            } else {
-                create.cancel();
-                showError(error);
-            }
-        }
-        return;
-    }
-    if (m_dbShowJson) {
-        drawRecordJson(section, path, JsonPointer());
-        return;
-    }
-    JsonDocument document = *current;
-    m_dbTextWrites.clear();
-    ImGui::PushItemWidth(std::min(ImGui::GetFontSize() * 18.0f, ImGui::GetContentRegionAvail().x * 0.6f));
-    drawDbFields(sectionDesc(section).fields, sectionDesc(section).keyOrder, document);
-    ImGui::PopItemWidth();
-    if (document != *current || !m_dbTextWrites.empty()) {
-        commitObject(path, JsonPointer(), document, tr("history.editSystem"));
-    }
-}
-
 // JSON записи (или файла раздела целиком): правка текста, «Применить» — если JSON разбирается и
 // раздел с ним проходит разборщик движка.
-void EditorApp::drawRecordJson(DbSection section, const std::string& path, const JsonPointer& pointer) {
+void EditorApp::drawRecordJson(std::optional<DbSection> section, const std::string& path, const JsonPointer& pointer) {
     const JsonDocument* document = m_project->document(path);
     const JsonDocument* value = document != nullptr ? resolve(*document, pointer) : nullptr;
     if (value == nullptr) {
@@ -514,22 +406,26 @@ void EditorApp::drawRecordJson(DbSection section, const std::string& path, const
     }
     const std::string key = path + "#" + pointer.to_string();
     const std::uint64_t revision = m_project->revision(path);
-    if (m_dbJson.key != key || (!m_dbJson.dirty && m_dbJson.revision != revision)) {
-        m_dbJson = {key, data::writeJson(*value, data::JsonStyle::Expanded), revision, false};
+    DbJsonEdit& edit = m_win->json[key];
+    if (edit.key != key || (!edit.dirty && edit.revision != revision)) {
+        edit = {key, data::writeJson(*value, data::JsonStyle::Expanded), revision, false};
     }
-    if (!sectionDesc(section).hasForm()) {
+    ImGui::PushID(key.c_str());
+    if (section && !sectionDesc(*section).hasForm()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("%s", tr("db.jsonHint"));
         ImGui::PopStyleColor();
     }
     const float height =
         std::max(ImGui::GetFontSize() * 10.0f, ImGui::GetContentRegionAvail().y - ImGui::GetFontSize() * 6.0f);
-    if (ImGui::InputTextMultiline("##json", &m_dbJson.text, ImVec2(-1.0f, height), ImGuiInputTextFlags_AllowTabInput)) {
-        m_dbJson.dirty = true;
+    if (ImGui::InputTextMultiline("##json", &edit.text, ImVec2(-1.0f, height), ImGuiInputTextFlags_AllowTabInput)) {
+        edit.dirty = true;
     }
+    // Ctrl+Enter — у поля, в котором пишут: в разделе бывает два файла JSON (проект и «Система»).
+    const bool typing = ImGui::IsItemActive() || ImGui::IsItemDeactivated();
     std::string error;
-    std::optional<JsonDocument> parsed = data::parseJsonDocument(
-        {reinterpret_cast<const std::uint8_t*>(m_dbJson.text.data()), m_dbJson.text.size()}, error);
+    std::optional<JsonDocument> parsed =
+        data::parseJsonDocument({reinterpret_cast<const std::uint8_t*>(edit.text.data()), edit.text.size()}, error);
     if (parsed && !parsed->is_object()) {
         parsed.reset();
         error = tr("form.jsonObject");
@@ -537,33 +433,45 @@ void EditorApp::drawRecordJson(DbSection section, const std::string& path, const
     if (parsed) {
         JsonDocument changed = *document;
         *resolve(changed, pointer) = *parsed;
-        error = checkSection(section, changed, path, &m_project->game().database).message;
+        if (section) {
+            error = checkSection(*section, changed, path, &m_project->game().database).message;
+        } else {
+            // Файл проекта (M14a): тот же разбор, что у плеера и сборщика.
+            const std::string bytes = data::writeJson(changed, data::JsonStyle::Expanded);
+            const data::LoadResult<data::ProjectDef> project =
+                data::parseProject({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}, path);
+            error = project ? std::string() : project.error;
+        }
     }
     if (!error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 130, 115, 255));
         ImGui::TextWrapped("%s", error.c_str());
         ImGui::PopStyleColor();
     }
-    ImGui::BeginDisabled(!m_dbJson.dirty || !parsed);
-    const bool ctrlEnter = ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Enter) && m_dbJson.dirty && parsed;
+    ImGui::BeginDisabled(!edit.dirty || !parsed);
+    const bool ctrlEnter =
+        typing && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Enter) && edit.dirty && parsed;
     if (ImGui::Button(tr("db.apply")) || ctrlEnter) {
         // Применяется и с ошибкой разбора: её видно здесь и в панели «Проверка», чинить можно дальше.
-        const int id = intOr(*parsed, "id", m_dbRecord);
-        commitObject(path, pointer, *parsed, trf("history.editRecord", recordLabel(*parsed, {})));
-        m_dbJson.dirty = false;
-        if (sectionDesc(section).isList()) {
-            m_dbRecord = id;
+        const int id = intOr(*parsed, "id", m_win->record);
+        const bool list = section && sectionDesc(*section).isList();
+        commitObject(path, pointer, *parsed,
+                     list ? trf("history.editRecord", recordLabel(*parsed, {})) : trf("history.editFile", path));
+        edit.dirty = false;
+        if (list) {
+            m_win->record = id;
         }
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(!m_dbJson.dirty);
+    ImGui::BeginDisabled(!edit.dirty);
     if (ImGui::Button(tr("db.revert"))) {
-        m_dbJson = {};
+        edit = {};
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::TextDisabled("%s", tr("db.applyHint"));
+    ImGui::PopID();
 }
 
 // ---------------------------------------------------------------------------------------------

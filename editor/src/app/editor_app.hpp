@@ -36,6 +36,7 @@
 #include <rccfrg/editor/plugin_documents.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/references.hpp>
+#include <rccfrg/editor/section_windows.hpp>
 #include <rccfrg/editor/tile_ops.hpp>
 #include <rccfrg/editor/tilemap_documents.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -81,7 +82,8 @@ struct EditorOptions {
     std::string screenshot; // снимок окна последнего кадра
     int event = 0; // открыть событие текущей карты в окне «Событие»
     bool mapProperties = false; // открыть окно «Свойства карты» (снимки проверок, M10)
-    std::string database; // открыть раздел БД "items" или запись "items:3" в окне «База данных»
+    std::string database; // открыть раздел БД "items" или запись "items:3" — там, где раздел теперь лежит (M14a)
+    std::string window; // открыть окно разделов "gameplay", раздел "gameplay:battle" или запись "graphics:particles:1"
     std::string tilemapper; // открыть окно «Тайлмаппер» с тайлмапом (ID; "*" — первый), M11a
     std::string asset; // открыть файл в окне «Ресурсы» (путь от корня проекта)
     std::string profileLog; // показать в окне «Профайлер» сводки из записанного лога плейтеста
@@ -270,12 +272,30 @@ public:
 private:
     enum class Pending { None, Quit, Open, New, Close };
     enum class DialogKind { OpenProject, NewProjectFolder, AddAsset, ImportAssets };
-    // Раздел «Общие события» (M10) в окне «База данных» (номер вне DbSection).
-    static constexpr int kCommonEventsSection = 101;
     // Вкладки палитры «Тайлы» (M11a): то, что назначено выбранному слою.
     enum class PaletteTab { Tilesets, Autotiles, Anitiles, Shadowtiles };
     // Кисти свойств в окне «Тайлмаппер».
     enum class TileBrush { Passage, Sides, Terrain, Select };
+
+    struct DbJsonEdit {
+        std::string key;
+        std::string text;
+        std::uint64_t revision = 0;
+        bool dirty = false;
+    };
+    struct SectionWindowState {
+        bool show = false;
+        int focus = 0; // кадров, в которые окну ещё дать фокус
+        std::string page; // ID раздела (section_windows.hpp); пусто или нет такого — первый раздел окна
+        std::string pageSearch; // поиск по разделам: название раздела или надпись его поля
+        int record = 0; // запись раздела записей
+        std::string search; // поиск записей
+        bool scrollToRecord = false; // запись выбрана снаружи — список прокручивается к ней
+        std::string focusField; // поле из ошибки — подсветить (путь движка с «.» в начале)
+        bool showJson = false;
+        // Правка JSON — по записи или файлу ("<файл>#<указатель>"): в разделе бывает два файла (проект и «Система»).
+        std::map<std::string, DbJsonEdit, std::less<>> json;
+    };
 
     // --- оболочка (editor_app.cpp)
     void handleEvent(const SDL_Event& event);
@@ -289,7 +309,8 @@ private:
     void applyLanguage(const std::string& language);
     void frame();
     void drawMenuBar();
-    // Строка окон под меню (решение 6 плана M10): «База данных», «Строки», «Ресурсы», «Плагины».
+    // Строка окон под меню (решение 6 плана M10, решение 1 плана M14): «База данных», «Геймплей», «Технологии»,
+    // «Графика», «Тайлмаппер», «Строки», «Ресурсы», «Плагины».
     void drawWindowBar();
     void loadMenuIcons();
     void drawDockspace();
@@ -562,8 +583,41 @@ private:
     [[nodiscard]] const std::vector<std::pair<int, std::string>>& dbRecords(DbSection section);
     [[nodiscard]] std::string dbRecordName(DbSection section, int id);
     bool dbRecordCombo(const char* label, DbSection section, int& id, bool allowNone);
-    void openDatabase(DbSection section, int id, std::string field = {});
-    void drawDatabasePanel();
+    // Открыть раздел page окна window (решение 8 плана M14): запись id раздела записей, поле field (путь движка) —
+    // подсвечено. false — нет такого раздела.
+    bool openSection(SectionWindow window, std::string_view page, int id = 0, std::string field = {});
+    // Запись раздела базы данных — там, где раздел теперь лежит (анимации и частицы — «Графика»).
+    void openRecord(DbSection section, int id, std::string field = {});
+    // Поле файла (ключ верхнего уровня key, у блока "time" — и subkey) — раздел окна, который его правит.
+    bool openField(FieldFile file, const std::string& key, const std::string& subkey, std::string field);
+    [[nodiscard]] SectionWindowState& windowState(SectionWindow window) {
+        return m_windows[static_cast<std::size_t>(window)];
+    }
+    // Раздел, открытый в окне (пустой ID или нет такого — первый).
+    [[nodiscard]] const WindowPage& currentPage(SectionWindow window);
+    // Раздел записей, который сейчас рисуется (формы снаряжения берут из него вид слотов); nullopt — не записей.
+    [[nodiscard]] std::optional<DbSection> drawnRecordSection();
+    // Окно разделов (section_window.cpp): слева поиск и разделы (у раздела записей — ещё список записей), справа форма.
+    void drawSectionWindow(SectionWindow window);
+    [[nodiscard]] bool pageMatches(const WindowPage& page, const std::string& search);
+    void drawPageList(SectionWindow window, const WindowPage& current);
+    void drawPageForm(const WindowPage& page);
+    // Раздел полей: группы «Системы» и файла проекта — формы по описаниям полей, правка — шаг истории над файлом.
+    void drawFieldsPage(const WindowPage& page);
+    void drawFieldGroup(const WindowPage& page, const FieldGroup& group);
+    [[nodiscard]] std::string fieldFilePath(FieldFile file) const;
+    // «Графика → Шейдеры плагинов» (M13e): шейдеры включённых плагинов, состояние компиляции и ошибки.
+    void drawPluginShadersPage();
+    // Поля файла проекта (project_fields.cpp): ID, язык, стартовая точка, шрифт, скин окон, значок, сборка.
+    bool drawProjectField(const DbField& field, const char* label, JsonDocument& object,
+                          std::span<const std::string_view> order);
+    // Стартовая точка: карта, клетка на мини-карте, направление.
+    bool drawStartPoint(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    // Значок игры (рабочая копия файла проекта); true — изменился.
+    bool drawGameIcon(const char* label, JsonDocument& project, std::span<const std::string_view> order);
+    // Поля "build" рабочей копии файла проекта — общие для окна «Собрать игру…» и «Технологии → Сборка»: версия,
+    // автор и отбор файлов или (android) ID пакета и номер версии APK. true — изменились.
+    bool drawBuildFields(JsonDocument& project, bool android);
     void drawRecordList(DbSection section);
     // Записи раздела с ошибкой по последней проверке: флаг по номеру записи в списке документа.
     [[nodiscard]] std::vector<bool> brokenRecords(const std::string& path, DbSection section, std::size_t count);
@@ -575,8 +629,9 @@ private:
     void commitObject(const std::string& path, const JsonPointer& pointer, const JsonDocument& value,
                       const std::string& label);
     void drawRecordForm(DbSection section);
-    void drawSystemForm();
-    void drawRecordJson(DbSection section, const std::string& path, const JsonPointer& pointer);
+    // JSON записи или файла раздела (pointer пустой — весь файл): правка с проверкой разборщиком; section — для
+    // проверки разделов базы данных, nullopt — файл проекта (проверка data::parseProject).
+    void drawRecordJson(std::optional<DbSection> section, const std::string& path, const JsonPointer& pointer);
     void drawNamesTable();
     // Строки вкладки раздела «Имена» (ID, имя) и число мест у имени — из кэша до правки проекта.
     [[nodiscard]] const std::vector<std::pair<int, std::string>>& nameRows(NameKind kind);
@@ -686,8 +741,9 @@ private:
     void drawWeatherMenu();
     // Поля погоды: вид, сила (кроме «нет»), эффект «на весь экран» (для "effect"). true — изменилась.
     bool weatherFields(data::WeatherSetting& weather);
-    // Время суток «Системы» (M13d): длина суток, начало, переменная часа, кривая суток — ключи и полоса суток.
-    bool drawDayTime(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    // Время суток «Системы» (M13d): длина суток, начало, переменная часа (clock) или кривая суток — ключи и полоса
+    // суток (с M14a — два раздела окон).
+    bool drawDayTime(JsonDocument& object, const std::string& key, std::span<const std::string_view> order, bool clock);
     // Полоса суток: цвет окружения по часам, высота солнца линией, ключи метками; час предпросмотра — чертой.
     void drawDayStrip(std::span<const data::DayKey> curve);
     // Эффект частиц для погоды — только с флажком «на весь экран».
@@ -991,11 +1047,11 @@ private:
     MiniMap m_miniMap;
     std::size_t m_selectionAnchor = 0; // команда, от которой Shift расширяет выделение
 
-    // База данных (окно открывается строкой окон)
-    bool m_showDatabase = false;
-    int m_dbSection = 0; // DbSection или kCommonEventsSection
-    int m_dbRecord = 0;
-    std::string m_dbSearch;
+    // Окна разделов строки engineer (M14a): «База данных», «Геймплей», «Технологии», «Графика». У каждого — свой
+    // раздел, запись, поиск и правка JSON: разделы записей есть в двух окнах (анимации и частицы — в «Графике»).
+    std::array<SectionWindowState, kSectionWindowCount> m_windows;
+    // Окно, которое сейчас рисуется: формы берут из него запись, поле из ошибки и правку JSON.
+    SectionWindowState* m_win = &m_windows[0];
     struct DbRecordCache {
         bool valid = false;
         std::uint64_t change = 0; // EditorProject::changeCount() после сборки
@@ -1003,17 +1059,8 @@ private:
         std::vector<std::pair<int, std::string>> records;
     };
     std::array<DbRecordCache, static_cast<std::size_t>(DbSection::Names) + 1> m_dbRecordCache;
-    int m_focusDatabase = 0;
-    bool m_dbScrollToRecord = false; // запись выбрана снаружи — список прокручивается к ней
-    std::string m_dbFocusField; // поле из ошибки — подсветить
-    bool m_dbShowJson = false;
     std::vector<std::pair<std::string, std::string>> m_dbTextWrites; // ключ "str:…" → текст (за кадр)
-    struct DbJsonEdit {
-        std::string key;
-        std::string text;
-        std::uint64_t revision = 0;
-        bool dirty = false;
-    } m_dbJson;
+    std::string m_badProjectId; // введённый ID проекта, который не подходит (поле «ID проекта»)
     struct DeleteRecordAsk {
         bool open = false;
         DbSection section = DbSection::Actors;

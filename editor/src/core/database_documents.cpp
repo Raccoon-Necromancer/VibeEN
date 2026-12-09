@@ -182,7 +182,9 @@ constexpr DbField kSystemFields[] = {
     object("battle", "battle", kBattle, kBattleOrder),
     optional("elements", K::Elements, "elements"),
     object("camera", "camera", kCamera, kCameraOrder),
-    optional("time", K::DayTime, "dayTime"),
+    // Блок "time" — два поля: часы и кривая суток в разных разделах окон (M14a, section_windows.hpp).
+    optional("time", K::DayClock, "dayTime"),
+    optional("time", K::DayCurve, "dayCurve"),
 };
 
 // --- навыки (M6a)

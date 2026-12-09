@@ -205,9 +205,10 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     const char* label = tr(labelKey.c_str());
     const std::string key(field.key);
     // Подсветка поля из ошибки (переход из панели «Проверка»).
-    const bool focused = !m_dbFocusField.empty() && (m_dbFocusField.ends_with("." + key) ||
-                                                     m_dbFocusField.find("." + key + "[") != std::string::npos ||
-                                                     m_dbFocusField.find("." + key + ".") != std::string::npos);
+    const std::string& focus = m_win->focusField;
+    const bool focused =
+        !focus.empty() && (focus.ends_with("." + key) || focus.find("." + key + "[") != std::string::npos ||
+                           focus.find("." + key + ".") != std::string::npos);
     if (focused) {
         ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(120, 50, 45, 255));
     }
@@ -308,7 +309,7 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     }
     case DbFieldKind::Slot: {
         std::string slot = stringOr(object, key);
-        if (slotCombo(label, slot, sectionItemKind(static_cast<DbSection>(m_dbSection)))) {
+        if (slotCombo(label, slot, sectionItemKind(drawnRecordSection().value_or(DbSection::Actors)))) {
             set(slot);
         }
         break;
@@ -406,9 +407,19 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         ImGui::SeparatorText(label);
         changed = drawParticleEmitter(object, order);
         break;
-    case DbFieldKind::DayTime:
+    case DbFieldKind::DayClock:
+    case DbFieldKind::DayCurve:
         ImGui::SeparatorText(label);
-        changed = drawDayTime(object, key, order);
+        changed = drawDayTime(object, key, order, field.kind == DbFieldKind::DayClock);
+        break;
+    case DbFieldKind::ProjectId:
+    case DbFieldKind::Language:
+    case DbFieldKind::StartPoint:
+    case DbFieldKind::Font:
+    case DbFieldKind::WindowSkin:
+    case DbFieldKind::GameIcon:
+    case DbFieldKind::Build:
+        changed = drawProjectField(field, label, object, order);
         break;
     case DbFieldKind::Object: {
         ImGui::SeparatorText(label);

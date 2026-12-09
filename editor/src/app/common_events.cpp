@@ -30,9 +30,7 @@ bool matchesSearch(std::string label, std::string search) {
 } // namespace
 
 void EditorApp::openCommonEventRecord(int id) {
-    m_showDatabase = true;
-    m_dbSection = kCommonEventsSection;
-    m_focusDatabase = 3;
+    (void)openSection(SectionWindow::Database, "common-events");
     m_commonSearch.clear();
     if (id > 0) {
         m_commonSelected = id;

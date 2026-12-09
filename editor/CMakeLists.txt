@@ -24,6 +24,7 @@ rccfrg_add_module(editor_core
         src/core/profile_log.cpp
         src/core/project.cpp
         src/core/references.cpp
+        src/core/section_windows.cpp
         src/core/tile_ops.cpp
         src/core/terms.cpp
         src/core/tilemap_documents.cpp
@@ -173,6 +174,8 @@ add_executable(rccfrg_editor
     src/app/plugin_shaders.cpp
     src/app/plugins_panel.cpp
     src/app/profiler_panel.cpp
+    src/app/project_fields.cpp
+    src/app/section_window.cpp
     src/app/settings.cpp
     src/app/sheet_form.cpp
     src/app/strings_panel.cpp
