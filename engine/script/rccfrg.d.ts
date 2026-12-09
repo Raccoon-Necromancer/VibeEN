@@ -9,7 +9,7 @@
 //       settings;
 //   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, погода weather,
 //       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake); часы игры time,
-//       события hourChanged и dayChanged, свет lights (M13d).
+//       события hourChanged и dayChanged, свет lights (M13d); шейдеры плагинов shaders, разрешение shaders (M13e).
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -408,6 +408,40 @@ declare module "rccfrg" {
         add(cell: { x: number; y: number }, light?: Light): number;
         /** Снять свет плагина; false — такого нет. @since API 4 */
         remove(id: number): boolean;
+    };
+
+    /** Значение параметра шейдера: число (в шейдере — params[i].x) или цвет "#rrggbb[aa]" (params[i] — RGBA 0–1). */
+    export type ShaderValue = number | string;
+
+    /**
+     * Шейдеры плагинов (M13e): объявляются в манифесте версии 3 ("shaders"), редактор компилирует их в .spv. ID —
+     * "<ID плагина>.<имя>". Фильтры ("kind": "filter") встают в кадр после фильтров движка по порядку плагинов —
+     * мир ("target": "world") или весь кадр с окнами ("screen"); они переживают переход и лежат в сохранении.
+     * Материал ("material") рисует кадр героя или события. Параметры, которых нет в объекте, — по умолчанию
+     * манифеста. Без карты (титул, бой) функции ничего не делают и возвращают false. Разрешение shaders.
+     *
+     * Шейдер пишет одну функцию — vec4 effect(vec2 uv): uv — точка исходника (сцены или кадра персонажа), цвет
+     * исходника — texture(rccfrg_source, uv). Блок кадра rccfrg: time (секунды), hour (0–24), fade (доля эффекта),
+     * ambient (окружение), sunDirection и sunHeight (солнце: на экране и высота 0–1), targetSize, texelSize,
+     * params[8]; свои картинки — rccfrg_texture0 и rccfrg_texture1; у фильтра — rccfrg_screenUv (0–1 по экрану),
+     * у материала — rccfrg_color (цвет спрайта). Пример — shaders/example.frag шаблона плагина. @since API 4
+     */
+    export const shaders: {
+        /**
+         * Включить фильтр с параметрами; появляется за frames шагов (30; 60 — секунда). Уже включён — параметры
+         * меняются плавно. false — карты нет или такого фильтра нет (в логе). @since API 4
+         */
+        enable(id: string, params?: { [param: string]: ShaderValue }, frames?: number): boolean;
+        /** Выключить фильтр: гаснет за frames шагов (30). false — не включён. @since API 4 */
+        disable(id: string, frames?: number): boolean;
+        /** Параметр включённого фильтра — к value за frames шагов (0 — сразу). false — не включён. @since API 4 */
+        set(id: string, param: string, value: ShaderValue, frames?: number): boolean;
+        /**
+         * Материал героя ("player") или события по ID на текущей карте; id null — снять (у события — снова материал
+         * страницы). Материал героя переживает переход, события — до ухода с карты; оба — в сохранении. false —
+         * карты или события нет. @since API 4
+         */
+        material(target: "player" | number, id: string | null, params?: { [param: string]: ShaderValue }): boolean;
     };
 }
 

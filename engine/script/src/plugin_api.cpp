@@ -69,6 +69,10 @@ constexpr PluginApiEntry kLevel4[] = {
     {"time.run", K::Function, "state", 4, 0, 1, "пустить или остановить часы игры"},
     {"lights.add", K::Function, "screen", 4, 0, 2, "свет в клетке карты: радиус, цвет, яркость, мерцание"},
     {"lights.remove", K::Function, "screen", 4, 0, 1, "снять свет плагина"},
+    {"shaders.enable", K::Function, "shaders", 4, 0, 3, "включить фильтр плагина с параметрами, плавно за шаги"},
+    {"shaders.disable", K::Function, "shaders", 4, 0, 2, "выключить фильтр плагина, плавно за шаги"},
+    {"shaders.set", K::Function, "shaders", 4, 0, 4, "параметр включённого фильтра, плавно за шаги"},
+    {"shaders.material", K::Function, "shaders", 4, 0, 3, "материал героя или события: шейдер плагина, параметры"},
 };
 
 struct Table {

@@ -1811,6 +1811,164 @@ struct ScriptEngine::Impl {
         return JS_NewBool(ctx, self.screen != nullptr && self.screen->removeLight(id));
     }
 
+    // --- shaders (уровень 4, M13e) ---
+
+    // Параметры шейдера из объекта JS: значения — числа или цвета "#rrggbb[aa]"; нет аргумента — "{}". false —
+    // исключение уже брошено.
+    static bool shaderParamsArg(Impl& self, JSContext* ctx, int argc, JSValueConst* argv, int index, const char* usage,
+                                std::string& json) {
+        json = "{}";
+        if (index >= argc || JS_IsUndefined(argv[index]) || JS_IsNull(argv[index])) {
+            return true;
+        }
+        if (!JS_IsObject(argv[index])) {
+            JS_ThrowTypeError(ctx, "%s", usage);
+            return false;
+        }
+        JSValue text = JS_JSONStringify(ctx, argv[index], JS_UNDEFINED, JS_UNDEFINED);
+        if (JS_IsException(text)) {
+            return false;
+        }
+        std::string serialized;
+        const bool read = !JS_IsUndefined(text) && self.argString(text, serialized);
+        JS_FreeValue(ctx, text);
+        if (!read) {
+            if (!JS_HasException(ctx)) {
+                JS_ThrowTypeError(ctx, "%s", usage);
+            }
+            return false;
+        }
+        const nlohmann::json parsed = nlohmann::json::parse(serialized, nullptr, false);
+        if (parsed.is_discarded() || !parsed.is_object()) {
+            JS_ThrowTypeError(ctx, "%s", usage);
+            return false;
+        }
+        for (const auto& [key, value] : parsed.items()) {
+            const bool color = value.is_string() && data::parseHexColor(value.get<std::string>()).has_value();
+            if (!value.is_number() && !color) {
+                JS_ThrowRangeError(ctx, "shaders: параметр «%s» — число или цвет \"#rrggbb\"", key.c_str());
+                return false;
+            }
+        }
+        json = parsed.dump();
+        return true;
+    }
+
+    // ID шейдера — строка "<плагин>.<имя>".
+    static bool shaderIdArg(Impl& self, JSContext* ctx, JSValueConst value, const char* usage, std::string& id) {
+        if (!JS_IsString(value)) {
+            JS_ThrowTypeError(ctx, "%s", usage);
+            return false;
+        }
+        if (!self.argString(value, id)) {
+            return false;
+        }
+        if (id.empty()) {
+            JS_ThrowRangeError(ctx, "%s", usage);
+            return false;
+        }
+        return true;
+    }
+
+    // shaders.enable(id, params?, frames?) — включить фильтр плагина (команда «Фильтр экрана»); false — карты нет или
+    // такого фильтра нет.
+    static JSValue shadersEnable(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage =
+            "shaders.enable(id: string, params?: { [param]: number | \"#rrggbb\" }, frames?)";
+        data::ScreenFilterCommand command;
+        command.mode = data::ScreenFilterMode::On;
+        if (argc < 1 || !shaderIdArg(self, ctx, argv[0], kUsage, command.shader) ||
+            !shaderParamsArg(self, ctx, argc, argv, 1, kUsage, command.paramsJson) ||
+            !optionalInt(ctx, argc, argv, 2, 0, 60 * 60, 30, command.frames)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "%s", kUsage) : JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.toScreen({std::move(command)}));
+    }
+
+    // shaders.disable(id, frames?) — выключить фильтр (гаснет за frames шагов); false — не включён.
+    static JSValue shadersDisable(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "shaders.disable(id: string, frames?)";
+        data::ScreenFilterCommand command;
+        command.mode = data::ScreenFilterMode::Off;
+        if (argc < 1 || !shaderIdArg(self, ctx, argv[0], kUsage, command.shader) ||
+            !optionalInt(ctx, argc, argv, 1, 0, 60 * 60, 30, command.frames)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "%s", kUsage) : JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.toScreen({std::move(command)}));
+    }
+
+    // shaders.set(id, param, value, frames?) — параметр включённого фильтра плавно за frames шагов (0 — сразу).
+    static JSValue shadersSet(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "shaders.set(id: string, param: string, value: number | \"#rrggbb\", frames?)";
+        if (argc < 3) {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        data::ScreenFilterCommand command;
+        command.mode = data::ScreenFilterMode::Set;
+        std::string param;
+        if (!shaderIdArg(self, ctx, argv[0], kUsage, command.shader) ||
+            !shaderIdArg(self, ctx, argv[1], kUsage, param) ||
+            !optionalInt(ctx, argc, argv, 3, 0, 60 * 60, 0, command.frames)) {
+            return JS_EXCEPTION;
+        }
+        nlohmann::json params = nlohmann::json::object();
+        if (JS_IsNumber(argv[2])) {
+            double value = 0.0;
+            if (JS_ToFloat64(ctx, &value, argv[2]) != 0) {
+                return JS_EXCEPTION;
+            }
+            if (!std::isfinite(value)) {
+                return JS_ThrowRangeError(ctx, "%s", kUsage);
+            }
+            params[param] = value;
+        } else if (JS_IsString(argv[2])) {
+            std::string color;
+            if (!self.argString(argv[2], color)) {
+                return JS_EXCEPTION;
+            }
+            if (!data::parseHexColor(color)) {
+                return JS_ThrowRangeError(ctx, "%s", kUsage);
+            }
+            params[param] = color;
+        } else {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        command.paramsJson = params.dump();
+        return JS_NewBool(ctx, self.toScreen({std::move(command)}));
+    }
+
+    // shaders.material(target, id, params?) — материал героя ("player") или события по ID; id null — снять.
+    static JSValue shadersMaterial(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage =
+            "shaders.material(target: \"player\" | eventId, id: string | null, params?: { [param]: number | "
+            "\"#rrggbb\" })";
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        int target = data::kRoutePlayer;
+        if (JS_IsString(argv[0])) {
+            std::string name;
+            if (!self.argString(argv[0], name)) {
+                return JS_EXCEPTION;
+            }
+            if (name != "player" && !readId(ctx, argv[0], target)) {
+                return JS_EXCEPTION;
+            }
+        } else if (!readId(ctx, argv[0], target)) {
+            return JS_EXCEPTION;
+        }
+        std::optional<data::MaterialSetting> material;
+        if (!JS_IsNull(argv[1]) && !JS_IsUndefined(argv[1])) {
+            data::MaterialSetting setting;
+            if (!shaderIdArg(self, ctx, argv[1], kUsage, setting.shader) ||
+                !shaderParamsArg(self, ctx, argc, argv, 2, kUsage, setting.paramsJson)) {
+                return JS_EXCEPTION;
+            }
+            material = std::move(setting);
+        }
+        return JS_NewBool(ctx, self.screen != nullptr && self.screen->setMaterial(target, material));
+    }
+
     // Реализации строк таблицы API по имени.
     static ApiFunction implementation(std::string_view name) {
         static const std::map<std::string_view, ApiFunction> kFunctions = {
@@ -1853,6 +2011,10 @@ struct ScriptEngine::Impl {
             {"time.run", timeRun},
             {"lights.add", lightsAdd},
             {"lights.remove", lightsRemove},
+            {"shaders.enable", shadersEnable},
+            {"shaders.disable", shadersDisable},
+            {"shaders.set", shadersSet},
+            {"shaders.material", shadersMaterial},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;

@@ -9,7 +9,7 @@
 //       events.emit, settings;
 //   4 — M13: screen effects screen (tint, flash, blur and wave), particles, weather, the weatherChanged event,
 //       the screen permission; the camera (screen.scroll, follow, zoom, shake); the game clock time, the
-//       hourChanged and dayChanged events, lights (M13d).
+//       hourChanged and dayChanged events, lights (M13d); plugin shaders, the shaders permission (M13e).
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -409,6 +409,45 @@ declare module "rccfrg" {
         add(cell: { x: number; y: number }, light?: Light): number;
         /** Remove a plugin light; false — there is no such light. @since API 4 */
         remove(id: number): boolean;
+    };
+
+    /** A shader parameter value: a number (params[i].x in the shader) or a color "#rrggbb[aa]" (RGBA 0–1). */
+    export type ShaderValue = number | string;
+
+    /**
+     * Plugin shaders (M13e): declared in a version 3 manifest ("shaders"), the editor compiles them to .spv. The ID is
+     * "<plugin ID>.<name>". Filters ("kind": "filter") go into the frame after the engine filters in plugin order —
+     * the world ("target": "world") or the whole frame with windows ("screen"); they survive map transfers and are
+     * saved. A material ("material") draws the frame of the hero or an event. Parameters missing from the object take
+     * the manifest defaults. Without a map (title, battle) the functions do nothing and return false. Permission
+     * shaders.
+     *
+     * A shader writes one function — vec4 effect(vec2 uv): uv is a point of the source (the scene or the character
+     * frame), the source color is texture(rccfrg_source, uv). The rccfrg frame block: time (seconds), hour (0–24), fade
+     * (effect share), ambient, sunDirection and sunHeight (the sun on screen and its height 0–1), targetSize,
+     * texelSize, params[8]; own images — rccfrg_texture0 and rccfrg_texture1; a filter has rccfrg_screenUv (0–1 over
+     * the screen), a material has rccfrg_color (the sprite color). The example is shaders/example.frag of the plugin
+     * template. @since API 4
+     */
+    export const shaders: {
+        /**
+         * Turn a filter on with parameters; it fades in over frames steps (30; 60 is a second). Already on — the
+         * parameters change smoothly. false — no map or no such filter (in the log). @since API 4
+         */
+        enable(id: string, params?: { [param: string]: ShaderValue }, frames?: number): boolean;
+        /** Turn a filter off: it fades out over frames steps (30). false — it is not on. @since API 4 */
+        disable(id: string, frames?: number): boolean;
+        /**
+         * A parameter of a filter that is on — to value over frames steps (0 — at once). false — it is not on.
+         * @since API 4
+         */
+        set(id: string, param: string, value: ShaderValue, frames?: number): boolean;
+        /**
+         * The material of the hero ("player") or an event by ID on the current map; id null — remove it (an event gets
+         * its page material back). The hero material survives transfers, an event one lasts until the hero leaves the
+         * map; both are saved. false — no map or no such event. @since API 4
+         */
+        material(target: "player" | number, id: string | null, params?: { [param: string]: ShaderValue }): boolean;
     };
 }
 

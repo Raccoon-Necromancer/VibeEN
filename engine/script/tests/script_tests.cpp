@@ -329,6 +329,15 @@ struct RecordingScreen final : gameplay::PluginScreen {
         return nextLight++;
     }
     bool removeLight(int id) override { return lights.erase(id) > 0; }
+    // Материалы (M13e): цель → материал (nullopt — снят); событие 5 — есть.
+    std::map<int, std::optional<data::MaterialSetting>> materials;
+    bool setMaterial(int target, const std::optional<data::MaterialSetting>& material) override {
+        if (target != data::kRoutePlayer && target != 5) {
+            return false;
+        }
+        materials[target] = material;
+        return true;
+    }
 };
 
 TEST_CASE("Плагин уровня 4: time — часы игры, lights — свет на карте (M13d)") {
@@ -374,6 +383,73 @@ TEST_CASE("Плагин уровня 4: time — часы игры, lights — �
     CHECK(f.state.clock().minute == 7 * 60 + 30);
     CHECK_FALSE(f.state.clock().running);
     f.engine.setScreen(nullptr);
+}
+
+TEST_CASE("Плагин уровня 4: shaders — фильтры командой «Фильтр экрана», материалы (M13e)") {
+    Fixture f;
+    RecordingScreen screen;
+    const data::PluginDef glow = manifest(R"({ "format": "rccfrg.plugin", "version": 3, "id": "glow", "api": 4,
+        "permissions": ["shaders"] })");
+    REQUIRE(f.loadPlugin(glow, R"js(
+        import { commands, shaders } from "rccfrg";
+        commands.register("glow.on", () => String(shaders.enable("glow.tint", { strength: 0.5, tone: "#ff8000" }, 60)));
+        commands.register("glow.plain", () => String(shaders.enable("glow.tint")));
+        commands.register("glow.set", () => String(shaders.set("glow.tint", "strength", 0.25, 30)));
+        commands.register("glow.off", () => String(shaders.disable("glow.tint", 10)));
+        commands.register("glow.material", () =>
+            [shaders.material("player", "glow.shine", { speed: 2 }), shaders.material(5, "glow.shine"),
+             shaders.material(7, "glow.shine"), shaders.material("5", null)].join(","));
+        commands.register("glow.bad", () => {
+            const errors = [];
+            try { shaders.enable(); } catch (e) { errors.push(e instanceof TypeError); }
+            try { shaders.enable("glow.tint", { strength: "много" }); } catch (e) { errors.push(e instanceof RangeError); }
+            try { shaders.enable(3); } catch (e) { errors.push(e instanceof TypeError); }
+            try { shaders.set("glow.tint", "strength", {}); } catch (e) { errors.push(e instanceof TypeError); }
+            try { shaders.material("hero", "glow.shine"); } catch (e) { errors.push(e instanceof RangeError); }
+            return errors.join(",");
+        });
+    )js"));
+    CHECK(f.run("glow.on") == "false"); // карты нет
+    f.engine.setScreen(&screen);
+    CHECK(f.run("glow.on") == "true");
+    CHECK(f.run("glow.plain") == "true");
+    CHECK(f.run("glow.set") == "true");
+    CHECK(f.run("glow.off") == "true");
+    REQUIRE(screen.commands.size() == 4);
+    const auto& on = std::get<data::ScreenFilterCommand>(screen.commands[0].body);
+    CHECK(on.shader == "glow.tint");
+    CHECK(on.mode == data::ScreenFilterMode::On);
+    CHECK(on.frames == 60);
+    CHECK(on.paramsJson == R"({"strength":0.5,"tone":"#ff8000"})");
+    const auto& plain = std::get<data::ScreenFilterCommand>(screen.commands[1].body);
+    CHECK(plain.paramsJson == "{}");
+    CHECK(plain.frames == 30);
+    const auto& set = std::get<data::ScreenFilterCommand>(screen.commands[2].body);
+    CHECK(set.mode == data::ScreenFilterMode::Set);
+    CHECK(set.paramsJson == R"({"strength":0.25})");
+    CHECK(set.frames == 30);
+    const auto& off = std::get<data::ScreenFilterCommand>(screen.commands[3].body);
+    CHECK(off.mode == data::ScreenFilterMode::Off);
+    CHECK(off.frames == 10);
+    CHECK(f.run("glow.material") == "true,true,false,true");
+    REQUIRE(screen.materials.count(data::kRoutePlayer) == 1);
+    CHECK(screen.materials[data::kRoutePlayer] == data::MaterialSetting{"glow.shine", R"({"speed":2})"});
+    CHECK_FALSE(screen.materials[5].has_value()); // снят последним вызовом
+    CHECK(f.run("glow.bad") == "true,true,true,true,true");
+    f.engine.setScreen(nullptr);
+
+    // Без разрешения shaders — ошибка в логе, функция ничего не делает.
+    Fixture g;
+    const data::PluginDef plain3 = manifest(R"({ "format": "rccfrg.plugin", "version": 3, "id": "dim", "api": 4 })");
+    REQUIRE(g.loadPlugin(plain3, R"js(
+        import { commands, shaders } from "rccfrg";
+        commands.register("dim.on", () => String(shaders.enable("glow.tint")));
+    )js"));
+    RecordingScreen other;
+    g.engine.setScreen(&other);
+    CHECK(g.run("dim.on") == "undefined");
+    CHECK(other.commands.empty());
+    g.engine.setScreen(nullptr);
 }
 
 TEST_CASE("Плагин уровня 4: weather — команда «Погода» экрану карты, current — без разрешения") {
