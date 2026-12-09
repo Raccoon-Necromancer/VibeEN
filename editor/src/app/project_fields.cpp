@@ -1,0 +1,182 @@
+// Поля файла проекта game.rccfrg в разделах окон «Технологии», «Геймплей» и «Графика» (шаг M14a): ID и язык проекта,
+// стартовая точка (карта и клетка на мини-карте — как у команды «Перенос»), шрифт, скин окон, значок и сборка.
+// Остальные поля проекта — обычные виды описаний полей (database_fields.cpp): название — текст с ключом строк,
+// лист героя, звуки окон и титул.
+
+#include "db_widgets.hpp"
+#include "editor_app.hpp"
+
+#include <rccfrg/editor/terms.hpp>
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <vector>
+
+namespace rccfrg::editor {
+
+namespace {
+
+// ID проекта — как у data::parseProject: латинские буквы, цифры, «-» и «_».
+bool validProjectId(std::string_view id) {
+    return std::all_of(id.begin(), id.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+    });
+}
+
+constexpr std::string_view kFontExtensions[] = {".ttf", ".otf"};
+constexpr std::string_view kMetaExtensions[] = {".meta.json"};
+constexpr std::string_view kStringsExtensions[] = {".json"};
+constexpr std::string_view kStartOrder[] = {"map", "x", "y", "direction"};
+
+// Выбор файла из списка (без превью): пусто — «нет файла».
+bool fileListCombo(const char* label, const std::vector<std::string>& files, std::string& file, bool allowNone) {
+    bool changed = false;
+    if (ImGui::BeginCombo(label, file.empty() ? tr("form.noFile") : file.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (allowNone && ImGui::Selectable(tr("form.noFile"), file.empty()) && !file.empty()) {
+            file.clear();
+            changed = true;
+        }
+        for (const std::string& candidate : files) {
+            if (ImGui::Selectable(candidate.c_str(), candidate == file) && candidate != file) {
+                file = candidate;
+                changed = true;
+            }
+        }
+        if (files.empty()) {
+            ImGui::TextDisabled("%s", tr("section.noFiles"));
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+} // namespace
+
+bool EditorApp::drawProjectField(const DbField& field, const char* label, JsonDocument& object,
+                                 std::span<const std::string_view> order) {
+    const std::string key(field.key);
+    bool changed = false;
+    const auto setFile = [&](const std::string& file) {
+        if (file.empty() && field.optional) {
+            object.erase(key);
+        } else {
+            setOrdered(object, key, file, order);
+        }
+        changed = true;
+    };
+    switch (field.kind) {
+    case DbFieldKind::ProjectId: {
+        std::string edited;
+        const std::string current = stringOr(object, key);
+        if (textField(label, current, edited)) {
+            if (validProjectId(edited)) {
+                m_badProjectId.clear();
+                setFile(edited);
+            } else {
+                m_badProjectId = edited;
+            }
+        }
+        helpMarker(tr("dbhint.projectId"));
+        if (!m_badProjectId.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.4f, 1.0f), "%s",
+                               trf("section.badProjectId", m_badProjectId, current).c_str());
+            ImGui::PopTextWrapPos();
+        }
+        break;
+    }
+    case DbFieldKind::Language: {
+        // Язык игры — таблица строк, которая есть в проекте (data/strings/<язык>.json).
+        std::vector<std::string> languages;
+        for (const std::string& file : listFolderFiles(*m_project, "data/strings", kStringsExtensions, false)) {
+            const std::size_t slash = file.rfind('/');
+            languages.push_back(file.substr(slash + 1, file.size() - slash - 1 - 5));
+        }
+        std::string language = stringOr(object, key, "ru");
+        if (fileListCombo(label, languages, language, false)) {
+            setFile(language);
+        }
+        helpMarker(tr("dbhint.gameLanguage"));
+        break;
+    }
+    case DbFieldKind::StartPoint:
+        ImGui::SeparatorText(label);
+        changed = drawStartPoint(object, key, order);
+        break;
+    case DbFieldKind::Font: {
+        std::string font = stringOr(object, key);
+        if (fileListCombo(label, listFolderFiles(*m_project, "assets/fonts", kFontExtensions, true), font, true)) {
+            setFile(font);
+        }
+        helpMarker(tr("dbhint.font"));
+        break;
+    }
+    case DbFieldKind::WindowSkin: {
+        std::string skin = stringOr(object, key);
+        if (fileListCombo(label, listFolderFiles(*m_project, "assets/system", kMetaExtensions, true), skin, true)) {
+            setFile(skin);
+        }
+        helpMarker(tr("dbhint.windowSkin"));
+        break;
+    }
+    case DbFieldKind::GameIcon:
+        changed = drawGameIcon(label, object, order);
+        break;
+    case DbFieldKind::Build:
+        ImGui::SeparatorText(label);
+        changed = drawBuildFields(object, false);
+        ImGui::SeparatorText(tr("build.android"));
+        changed = drawBuildFields(object, true) || changed;
+        if (ImGui::Button(tr("section.openBuild"))) {
+            openBuildWindow();
+        }
+        break;
+    default:
+        break;
+    }
+    return changed;
+}
+
+bool EditorApp::drawStartPoint(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+    static const JsonDocument kEmpty = JsonDocument::object();
+    const JsonDocument& current = object.contains(key) && object[key].is_object() ? object[key] : kEmpty;
+    JsonDocument start = current;
+    std::string map = stringOr(start, "map");
+    if (mapCombo(tr("field.map"), map)) {
+        setOrdered(start, "map", map, kStartOrder);
+    }
+    int x = intOr(start, "x", 0);
+    int y = intOr(start, "y", 0);
+    ImGui::TextDisabled("%s", tr("section.startHint"));
+    drawMiniMap(map, x, y);
+    const int width = m_miniMap.def ? m_miniMap.def->width : 1 << 16;
+    const int height = m_miniMap.def ? m_miniMap.def->height : 1 << 16;
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 7.0f);
+    ImGui::InputInt(tr("field.x"), &x);
+    ImGui::SameLine();
+    ImGui::InputInt(tr("field.y"), &y);
+    ImGui::PopItemWidth();
+    x = std::clamp(x, 0, width - 1);
+    y = std::clamp(y, 0, height - 1);
+    if (x != intOr(start, "x", -1)) {
+        setOrdered(start, "x", x, kStartOrder);
+    }
+    if (y != intOr(start, "y", -1)) {
+        setOrdered(start, "y", y, kStartOrder);
+    }
+    static constexpr std::array<const char*, 4> kDirections = {"down", "left", "right", "up"};
+    std::string direction = stringOr(start, "direction", "down");
+    if (valueCombo(tr("field.direction"), "value.direction.", kDirections, direction)) {
+        setOrdered(start, "direction", direction, kStartOrder);
+    }
+    if (start == current) {
+        return false;
+    }
+    setOrdered(object, key, std::move(start), order);
+    return true;
+}
+
+} // namespace rccfrg::editor

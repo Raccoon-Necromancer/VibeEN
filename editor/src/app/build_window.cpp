@@ -159,6 +159,138 @@ void EditorApp::drawBuilderHeader() {
     ImGui::EndGroup();
 }
 
+bool EditorApp::drawGameIcon(const char* label, JsonDocument& project, std::span<const std::string_view> order) {
+    std::string icon = stringOr(project, "icon");
+    if (!imageCombo(label, "assets", icon, true, true, /*recursive=*/true)) {
+        hintText(tr("build.iconHint"));
+        return false;
+    }
+    hintText(tr("build.iconHint"));
+    if (icon.empty()) {
+        project.erase("icon");
+    } else {
+        setOrdered(project, "icon", icon, order);
+    }
+    return true;
+}
+
+bool EditorApp::drawBuildFields(JsonDocument& project, bool android) {
+    // Значения — из рабочей копии файла проекта (как их разберёт data::parseProject), по умолчанию — как у
+    // BuildSettings.
+    static const JsonDocument kEmpty = JsonDocument::object();
+    const JsonDocument& build = project.contains("build") && project["build"].is_object() ? project["build"] : kEmpty;
+    const data::BuildSettings defaults;
+    bool changed = false;
+    const auto edit = [&](const char* key, const JsonDocument& value, const JsonDocument& fallback) {
+        setBuildField(project, key, value, fallback);
+        changed = true;
+    };
+    std::string text;
+    if (android) {
+        const std::string appId = stringOr(build, "appId", data::defaultAppId(stringOr(project, "id")));
+        if (textField(tr("build.appId"), appId, text)) {
+            if (data::validAppId(text)) {
+                m_build.badAppId.clear();
+                edit("appId", text, data::defaultAppId(stringOr(project, "id")));
+            } else {
+                m_build.badAppId = text;
+            }
+        }
+        helpMarker(tr("build.appIdHint"));
+        if (!m_build.badAppId.empty()) {
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(kWarningColor, "%s", trf("build.badAppId", m_build.badAppId, appId).c_str());
+            ImGui::PopTextWrapPos();
+        }
+        const int versionCode = intOr(build, "versionCode", defaults.versionCode);
+        int code = versionCode;
+        if (intField(tr("build.versionCode"), versionCode, code)) {
+            edit("versionCode", std::clamp(code, 1, 2100000000), 1);
+        }
+        helpMarker(tr("build.versionCodeHint"));
+        return changed;
+    }
+    const std::string version = stringOr(build, "version", defaults.version);
+    if (textField(tr("build.version"), version, text)) {
+        // Правило — как у data::parseProject: части до 65535, иначе game.rccfrg перестал бы разбираться.
+        if (data::validGameVersion(text)) {
+            m_build.badVersion.clear();
+            edit("version", text, defaults.version);
+        } else {
+            m_build.badVersion = text;
+        }
+    }
+    if (!m_build.badVersion.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(kWarningColor, "%s", trf("build.badVersion", m_build.badVersion, version).c_str());
+        ImGui::PopTextWrapPos();
+    }
+    if (textField(tr("build.author"), stringOr(build, "author"), text)) {
+        edit("author", text, "");
+    }
+
+    // Файлы игры (решение 1 плана M6d): только нужные или весь проект; «всегда включать».
+    ImGui::SeparatorText(tr("build.files"));
+    const bool allFiles = stringOr(build, "files", "used") == "all";
+    int files = allFiles ? 1 : 0;
+    if (ImGui::RadioButton(tr("build.filesUsed"), &files, 0) && allFiles) {
+        edit("files", "used", "used");
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton(tr("build.filesAll"), &files, 1) && !allFiles) {
+        edit("files", "all", "used");
+    }
+    hintText(tr(allFiles ? "build.filesAllHint" : "build.filesUsedHint"));
+    if (allFiles) {
+        return changed;
+    }
+    ImGui::TextUnformatted(tr("build.include"));
+    helpMarker(tr("build.includeHint"));
+    std::vector<std::string> include;
+    if (const JsonDocument* list = fieldOf(build, "include"); list != nullptr && list->is_array()) {
+        for (const JsonDocument& entry : *list) {
+            if (entry.is_string()) {
+                include.push_back(entry.get<std::string>());
+            }
+        }
+    }
+    int remove = -1;
+    for (std::size_t i = 0; i < include.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::BulletText("%s", include[i].c_str());
+        ImGui::SameLine();
+        if (removeButton()) {
+            remove = static_cast<int>(i);
+        }
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        include.erase(include.begin() + remove);
+        edit("include", include, JsonDocument::array());
+    }
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+    ImGui::InputTextWithHint("##include", "assets/extra/", &m_build.include);
+    ImGui::SameLine();
+    // Путь — как его примет движок (data::parseProject): «\» из проводника Windows — в «/», без «..»,
+    // «:» и «/» в начале. Иначе game.rccfrg переставал разбираться, строку не было видно, и сборка
+    // отказывала «в проекте ошибки».
+    std::string entry = m_build.include;
+    std::replace(entry.begin(), entry.end(), '\\', '/');
+    const bool validEntry = !entry.empty() && !entry.starts_with('/') && entry.find("..") == std::string::npos &&
+                            entry.find(':') == std::string::npos;
+    ImGui::BeginDisabled(!validEntry);
+    if (ImGui::Button(tr("build.includeAdd"))) {
+        include.push_back(entry);
+        m_build.include.clear();
+        edit("include", include, JsonDocument::array());
+    }
+    ImGui::EndDisabled();
+    if (!m_build.include.empty() && !validEntry) {
+        hintText(tr("build.includeInvalid"));
+    }
+    return changed;
+}
+
 void EditorApp::drawBuildWindow() {
     if (!m_build.show || !m_project) {
         m_build.badVersion.clear();
@@ -179,10 +311,10 @@ void EditorApp::drawBuildWindow() {
     const gameplay::GameData& game = m_project->game();
     const data::ProjectDef& project = game.project;
     const std::string label = tr("history.buildSettings");
-    const auto editBuild = [&](const char* key, const JsonDocument& value, const JsonDocument& fallback) {
-        editDocument(m_project->projectFileName(), label,
-                     [&](JsonDocument& document) { setBuildField(document, key, value, fallback); });
-    };
+    const std::string projectPath = m_project->projectFileName();
+    // Поля игры — общие с разделом «Технологии → Сборка» (M14a): рабочая копия файла проекта, правка — шаг истории.
+    const JsonDocument* projectDocument = m_project->document(projectPath);
+    JsonDocument working = projectDocument != nullptr ? *projectDocument : JsonDocument::object();
     const bool busy = m_buildRunner.running();
     ImGui::BeginDisabled(busy);
 
@@ -190,86 +322,9 @@ void EditorApp::drawBuildWindow() {
     ImGui::SeparatorText(tr("build.game"));
     ImGui::TextUnformatted(trf("build.titleLine", game.text(project.title), build::gameFileName(project)).c_str());
     helpMarker(tr("build.titleHint"));
-    std::string icon = project.icon;
-    if (imageCombo(tr("build.icon"), "assets", icon, true, true, /*recursive=*/true)) {
-        editDocument(m_project->projectFileName(), label, [&](JsonDocument& document) {
-            if (icon.empty()) {
-                document.erase("icon");
-            } else {
-                document["icon"] = icon;
-            }
-        });
-    }
-    hintText(tr("build.iconHint"));
-    std::string text;
-    if (textField(tr("build.version"), project.build.version, text)) {
-        // Правило — как у data::parseProject: части до 65535, иначе game.rccfrg перестал бы разбираться.
-        if (data::validGameVersion(text)) {
-            m_build.badVersion.clear();
-            editBuild("version", text, "1.0.0");
-        } else {
-            m_build.badVersion = text;
-        }
-    }
-    if (!m_build.badVersion.empty()) {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(kWarningColor, "%s",
-                           trf("build.badVersion", m_build.badVersion, project.build.version).c_str());
-        ImGui::PopTextWrapPos();
-    }
-    if (textField(tr("build.author"), project.build.author, text)) {
-        editBuild("author", text, "");
-    }
-
-    // Файлы игры (решение 1): только нужные или весь проект; «всегда включать».
-    ImGui::SeparatorText(tr("build.files"));
-    int files = project.build.allFiles ? 1 : 0;
-    if (ImGui::RadioButton(tr("build.filesUsed"), &files, 0) && project.build.allFiles) {
-        editBuild("files", "used", "used");
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton(tr("build.filesAll"), &files, 1) && !project.build.allFiles) {
-        editBuild("files", "all", "used");
-    }
-    hintText(tr(project.build.allFiles ? "build.filesAllHint" : "build.filesUsedHint"));
-    if (!project.build.allFiles) {
-        ImGui::TextUnformatted(tr("build.include"));
-        helpMarker(tr("build.includeHint"));
-        std::vector<std::string> include = project.build.include;
-        int remove = -1;
-        for (std::size_t i = 0; i < include.size(); ++i) {
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::BulletText("%s", include[i].c_str());
-            ImGui::SameLine();
-            if (removeButton()) {
-                remove = static_cast<int>(i);
-            }
-            ImGui::PopID();
-        }
-        if (remove >= 0) {
-            include.erase(include.begin() + remove);
-            editBuild("include", include, JsonDocument::array());
-        }
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
-        ImGui::InputTextWithHint("##include", "assets/extra/", &m_build.include);
-        ImGui::SameLine();
-        // Путь — как его примет движок (data::parseProject): «\» из проводника Windows — в «/», без «..»,
-        // «:» и «/» в начале. Иначе game.rccfrg переставал разбираться, строку не было видно, и сборка
-        // отказывала «в проекте ошибки».
-        std::string entry = m_build.include;
-        std::replace(entry.begin(), entry.end(), '\\', '/');
-        const bool validEntry = !entry.empty() && !entry.starts_with('/') && entry.find("..") == std::string::npos &&
-                                entry.find(':') == std::string::npos;
-        ImGui::BeginDisabled(!validEntry);
-        if (ImGui::Button(tr("build.includeAdd"))) {
-            include.push_back(entry);
-            m_build.include.clear();
-            editBuild("include", include, JsonDocument::array());
-        }
-        ImGui::EndDisabled();
-        if (!m_build.include.empty() && !validEntry) {
-            hintText(tr("build.includeInvalid"));
-        }
+    if (projectDocument != nullptr) {
+        drawGameIcon(tr("build.icon"), working, projectKeyOrder());
+        drawBuildFields(working, false);
     }
 
     // Платформы.
@@ -305,25 +360,9 @@ void EditorApp::drawBuildWindow() {
     // Android: ID пакета, номер версии, x86_64, ключ, JDK и SDK.
     if (std::find(prefs.platforms.begin(), prefs.platforms.end(), "android") != prefs.platforms.end()) {
         ImGui::SeparatorText(tr("build.android"));
-        if (textField(tr("build.appId"), project.appId(), text)) {
-            if (data::validAppId(text)) {
-                m_build.badAppId.clear();
-                editBuild("appId", text, data::defaultAppId(project.id));
-            } else {
-                m_build.badAppId = text;
-            }
+        if (projectDocument != nullptr) {
+            drawBuildFields(working, true);
         }
-        helpMarker(tr("build.appIdHint"));
-        if (!m_build.badAppId.empty()) {
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextColored(kWarningColor, "%s", trf("build.badAppId", m_build.badAppId, project.appId()).c_str());
-            ImGui::PopTextWrapPos();
-        }
-        int code = project.build.versionCode;
-        if (intField(tr("build.versionCode"), project.build.versionCode, code)) {
-            editBuild("versionCode", std::clamp(code, 1, 2100000000), 1);
-        }
-        helpMarker(tr("build.versionCodeHint"));
         ImGui::Checkbox(tr("build.x86"), &prefs.androidX86);
         int key = prefs.ownKey ? 1 : 0;
         if (ImGui::RadioButton(tr("build.keyDebug"), &key, 0)) {
@@ -381,6 +420,9 @@ void EditorApp::drawBuildWindow() {
     ImGui::SeparatorText(tr("build.output"));
     ImGui::InputTextWithHint(tr("build.outDir"), build::buildOutDir(m_project->paths(), {}).c_str(), &prefs.outDir);
     ImGui::EndDisabled();
+    if (projectDocument != nullptr && working != *projectDocument) {
+        commitObject(projectPath, JsonPointer(), working, label);
+    }
     const bool keyMissing =
         std::find(prefs.platforms.begin(), prefs.platforms.end(), "android") != prefs.platforms.end() && prefs.ownKey &&
         (prefs.keystore.empty() || prefs.keyAlias.empty() || m_build.password.empty());

@@ -5,7 +5,8 @@
 // накладываются в drawMapWorld — в окне карты и в цели «Вида → Тон экрана». Качество — высокое: полное разрешение и
 // мягкие тени.
 //
-// Здесь же — время суток «Системы» (drawDayTime): поля блока "time", кривая суток ключами и полоса суток.
+// Здесь же — время суток «Системы» (drawDayTime): поля блока "time" («Геймплей → Время суток») или кривая суток
+// ключами и полоса суток («Графика → Освещение и сутки», M14a).
 
 #include "editor_app.hpp"
 
@@ -258,12 +259,18 @@ void EditorApp::drawDayStrip(std::span<const data::DayKey> curve) {
     }
 }
 
-bool EditorApp::drawDayTime(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+bool EditorApp::drawDayTime(JsonDocument& object, const std::string& key, std::span<const std::string_view> order,
+                            bool clock) {
     static const JsonDocument kEmpty = JsonDocument::object();
     const JsonDocument& current = object.contains(key) && object[key].is_object() ? object[key] : kEmpty;
     data::DayTimeDef time = reflectedObject<data::DayTimeDef>(current).value_or(data::DayTimeDef{});
     bool changed = false;
+    // Часы («Геймплей → Время суток») или кривая («Графика → Освещение и сутки», M14a): блок пишется целиком из
+    // разобранного — другая часть остаётся, как была.
     for (const core::FieldInfo& field : core::typeInfo<data::DayTimeDef>().fields) {
+        if (!clock) {
+            break;
+        }
         if (field.name == "hourVariable") {
             // Переменная часа — из имён проекта или номером; 0 — не писать.
             JsonDocument variable = time.hourVariable;
@@ -293,19 +300,25 @@ bool EditorApp::drawDayTime(JsonDocument& object, const std::string& key, std::s
         }
     }
 
-    ImGui::TextUnformatted(tr("day.curve"));
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tr("day.curveHint"));
+    // Другая часть блока — ссылкой на её раздел.
+    if (ImGui::SmallButton(tr(clock ? "day.openCurve" : "day.openClock"))) {
+        (void)openSection(clock ? SectionWindow::Graphics : SectionWindow::Gameplay, clock ? "lighting" : "time");
     }
-    drawDayStrip(time.curve);
-    if (time.curve.empty()) {
+    if (!clock) {
+        ImGui::TextUnformatted(tr("day.curve"));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("day.curveHint"));
+        }
+        drawDayStrip(time.curve);
+    }
+    if (!clock && time.curve.empty()) {
         ImGui::TextDisabled("%s", tr("day.defaultCurve"));
         if (ImGui::Button(tr("day.editCurve"))) {
             const std::span<const data::DayKey> defaults = data::defaultDayCurve();
             time.curve.assign(defaults.begin(), defaults.end());
             changed = true;
         }
-    } else {
+    } else if (!clock) {
         std::optional<std::size_t> remove;
         const core::TypeInfo& keyType = core::typeInfo<data::DayKey>();
         for (std::size_t i = 0; i < time.curve.size(); ++i) {
