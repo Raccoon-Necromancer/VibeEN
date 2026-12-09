@@ -169,11 +169,11 @@ void EditorApp::renderLightingPreview() {
             p.pieces.forEachIn(
                 {target.x - offsetX, target.y - offsetY, target.width, target.height}, [&](std::size_t index) {
                     const gameplay::ShadowtilePiece& piece = p.pieces[index];
-                    if (piece.layer < m_layerHidden.size() && m_layerHidden[piece.layer]) {
-                        return;
+                    if (!piece.shadow || (piece.layer < m_layerHidden.size() && m_layerHidden[piece.layer])) {
+                        return; // тенетайл без тени, скрытый слой
                     }
                     const data::TableTile* part = m_map.table.tile(piece.tile);
-                    const int cell = part != nullptr ? part->frameCell(0) : -1;
+                    const int cell = part != nullptr ? part->frameCell(part->frameAt(m_time)) : -1;
                     const int page = atlas.pageOf(cell);
                     if (page < 0 || static_cast<std::size_t>(page) >= atlas.pages.size()) {
                         return;

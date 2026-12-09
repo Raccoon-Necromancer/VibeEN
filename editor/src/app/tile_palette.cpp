@@ -512,9 +512,12 @@ void EditorApp::drawShadowtileTab(const data::TileLayerDef& layer) {
             drawList.AddRect(iconPos, ImVec2(iconPos.x + icon, iconPos.y + icon), IM_COL32(255, 255, 255, 160));
         }
         if (hovered && shadowtile != nullptr) {
-            ImGui::SetTooltip("%s", trf("palette.shadowtileTooltip", name, slot.tilemap,
-                                        std::to_string(shadowtile->width), std::to_string(shadowtile->height))
-                                        .c_str());
+            std::string tooltip = trf("palette.shadowtileTooltip", name, slot.tilemap,
+                                      std::to_string(shadowtile->width), std::to_string(shadowtile->height));
+            if (!shadowtile->shadow) {
+                tooltip += tr("palette.withoutShadow"); // последние штрихи M13d
+            }
+            ImGui::SetTooltip("%s", tooltip.c_str());
         }
         ImGui::PopID();
     }

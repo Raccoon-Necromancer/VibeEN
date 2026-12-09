@@ -1236,6 +1236,13 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
                 if (state.properties) {
                     drawPropsBadge(list, anitile->props, a, b);
                 }
+                if (anitile->shadow) {
+                    // Отбрасывает тень (последние штрихи M13d) — тёмное пятно у основания.
+                    const float radius = (b.x - a.x) * 0.12f;
+                    const ImVec2 mark(a.x + radius * 1.6f, b.y - radius * 1.6f);
+                    list.AddCircleFilled(mark, radius, IM_COL32(10, 10, 20, 200));
+                    list.AddCircle(mark, radius, IM_COL32(200, 200, 220, 220));
+                }
             }
         });
     outline(grid, column, row, 1, 1, IM_COL32(255, 230, 90, 255), 2.5f);
@@ -1305,6 +1312,16 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
             commitTilemap(after, trf("history.deleteAnitile", tilemap.id));
         }
         ImGui::PopItemWidth();
+        // Тень (последние штрихи M13d): анитайл с тенью рисуется с персонажами по основанию, как тенетайл 1 × 1.
+        bool shadow = selected->shadow;
+        if (ImGui::Checkbox(tr("tilemapper.castsShadow"), &shadow)) {
+            data::TilemapDef after = tilemap;
+            after.anitile(id)->shadow = shadow;
+            commitTilemap(after, trf("history.tileShadow", tilemap.id));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("tilemapper.anitileShadowHint"));
+        }
         data::TileProps props = selected->props;
         if (drawTileProps(props)) {
             data::TilemapDef after = tilemap;
@@ -1545,11 +1562,12 @@ void EditorApp::drawShadowtileSection(const data::TilemapDef& tilemap, const Mas
                                             drawPropsBadge(list, paletteCell->props, a, b);
                                         }
                                     });
-    // Тенетайлы — голубыми рамками, текущий — ярче.
+    // Тенетайлы — голубыми рамками (без тени — серыми), текущий — ярче.
     for (const data::ShadowtileDef& item : tilemap.shadowtiles) {
         const bool active = current != nullptr && current->id == item.id;
-        outline(grid, item.x, item.y, item.width, item.height,
-                active ? IM_COL32(120, 220, 255, 255) : IM_COL32(90, 170, 230, 170), active ? 2.5f : 1.5f);
+        const ImU32 color = item.shadow ? (active ? IM_COL32(120, 220, 255, 255) : IM_COL32(90, 170, 230, 170))
+                                        : (active ? IM_COL32(220, 220, 220, 255) : IM_COL32(160, 160, 160, 170));
+        outline(grid, item.x, item.y, item.width, item.height, color, active ? 2.5f : 1.5f);
     }
     const bool selecting = !state.properties || state.brush == TileBrush::Select;
     if (state.paletteDrag && selecting) {
@@ -1635,6 +1653,16 @@ void EditorApp::drawShadowtileSection(const data::TilemapDef& tilemap, const Mas
         ImGui::TextDisabled("%s", trf("tilemapper.shadowtileSize", std::to_string(current->id),
                                       std::to_string(current->width), std::to_string(current->height))
                                       .c_str());
+        // Тень (последние штрихи M13d): без неё тенетайл рисуется с персонажами, но тени не даёт.
+        bool shadow = current->shadow;
+        if (ImGui::Checkbox(tr("tilemapper.castsShadow"), &shadow)) {
+            data::TilemapDef after = tilemap;
+            after.shadowtile(current->id)->shadow = shadow;
+            commitTilemap(after, trf("history.tileShadow", tilemap.id));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("tilemapper.shadowtileShadowHint"));
+        }
     } else {
         hintWrapped(tr("tilemapper.noShadowtileHere"));
     }

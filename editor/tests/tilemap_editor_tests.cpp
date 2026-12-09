@@ -173,6 +173,38 @@ TEST_CASE("тайлмап: тенетайлы (доработка M13d) — ра
     CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
 }
 
+TEST_CASE(
+    "тайлмап: тень анитайла и тенетайла (штрихи M13d) — поле только не по умолчанию, анитайл с тенью — версия 3") {
+    data::TilemapDef tilemap = newTilemap("lamps", "Фонари", "assets/tilesets/field.png");
+    data::AnitileDef lamp;
+    lamp.id = 4;
+    lamp.name = "Фонарь";
+    lamp.frames = {{0, 1, 0}, {0, 2, 0}};
+    tilemap.anitiles.push_back(lamp);
+    JsonDocument document = tilemapDocument(tilemap);
+    CHECK(document["version"].get<int>() == 1);
+    CHECK(data::writeJson(document, data::JsonStyle::Compact).find("shadow") == std::string::npos);
+    tilemap.anitiles.front().shadow = true;
+    storeTilemap(document, tilemap);
+    CHECK(document["version"].get<int>() == 3);
+    CHECK(document["anitiles"]["items"][0]["shadow"].get<bool>());
+    // Тенетайл: с тенью — поля нет, без тени — "shadow": false.
+    tilemap.shadowtilePalette.resize(2, 1);
+    *tilemap.shadowtilePalette.at(0, 0) = {true, {0, 3, 3}, {}};
+    *tilemap.shadowtilePalette.at(1, 0) = {true, {0, 4, 3}, {}};
+    tilemap.shadowtiles.push_back({1, 0, 0, 1, 1, "Ковёр", false});
+    tilemap.shadowtiles.push_back({2, 1, 0, 1, 1, "Стол", true});
+    storeTilemap(document, tilemap);
+    CHECK(document["shadowtiles"]["items"][0]["shadow"] == JsonDocument(false));
+    CHECK_FALSE(document["shadowtiles"]["items"][1].contains("shadow"));
+    std::string error;
+    const std::optional<data::TilemapDef> again = tilemapOf(document, &error);
+    REQUIRE_MESSAGE(again.has_value(), error);
+    CHECK(again->anitile(4)->shadow);
+    CHECK_FALSE(again->shadowtile(1)->shadow);
+    CHECK(again->shadowtile(2)->shadow);
+}
+
 TEST_CASE("тайлмап: новый, переименование и удаление — карты следом, проект без ошибок") {
     auto project = openDemoCopy("rccfrg-tilemap-files");
     History history;

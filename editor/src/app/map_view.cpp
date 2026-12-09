@@ -797,7 +797,7 @@ void EditorApp::drawShadowtilePieces(render::Renderer& renderer, const render::R
             return;
         }
         const data::TableTile* part = m_map.table.tile(piece.tile);
-        const int cell = part != nullptr ? part->frameCell(0) : -1;
+        const int cell = part != nullptr ? part->frameCell(part->frameAt(m_time)) : -1; // анитайл с тенью — кадр
         const int page = atlas.pageOf(cell);
         if (page >= 0 && static_cast<std::size_t>(page) < atlas.pages.size()) {
             renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),

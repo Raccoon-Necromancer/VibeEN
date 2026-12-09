@@ -103,6 +103,11 @@ bool usesShadowtiles(const data::TilemapDef& tilemap) {
                                [](const data::PaletteCell& cell) { return cell.filled; });
 }
 
+// Есть ли анитайл с тенью (тоже версия 3: последние штрихи M13d).
+bool usesAnitileShadow(const data::TilemapDef& tilemap) {
+    return std::ranges::any_of(tilemap.anitiles, [](const data::AnitileDef& anitile) { return anitile.shadow; });
+}
+
 // Есть ли у тайлмапа свет тайлов (тайлмап версии 2, M13d).
 bool usesLight(const data::TilemapDef& tilemap) {
     if (std::ranges::any_of(tilemap.tilesets, paletteLight)) {
@@ -188,6 +193,9 @@ JsonDocument anitilesJson(const data::TilemapDef& tilemap) {
         item["at"] = JsonDocument::array({anitile->x, anitile->y});
         item["name"] = anitile->name;
         item["frameTime"] = anitile->frameTime;
+        if (anitile->shadow) {
+            item["shadow"] = true; // отбрасывает тень (последние штрихи M13d); без поля — плоский
+        }
         putProps(item, anitile->props);
         JsonDocument frames = JsonDocument::array();
         for (const data::ImageCell& frame : anitile->frames) {
@@ -215,6 +223,9 @@ JsonDocument shadowtilesJson(const data::TilemapDef& tilemap) {
             item["size"] = JsonDocument::array({shadowtile->width, shadowtile->height});
         }
         item["name"] = shadowtile->name;
+        if (!shadowtile->shadow) {
+            item["shadow"] = false; // без тени (последние штрихи M13d); без поля — с тенью
+        }
         items.push_back(std::move(item));
     }
     section["items"] = std::move(items);
@@ -537,6 +548,9 @@ void storeTilemap(JsonDocument& document, const data::TilemapDef& tilemap) {
         version = 3;
     } else {
         document.erase("shadowtiles");
+    }
+    if (usesAnitileShadow(tilemap)) {
+        version = 3; // анитайл с тенью
     }
     if (intOr(document, "version", 1) < version) {
         document["version"] = version;
