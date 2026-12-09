@@ -614,6 +614,40 @@ jobs:
             echo "::error::Ошибки в окнах M13 редактора"
             exit 1
           fi
+      - name: Редактор — окна «Геймплей», «Технологии» и «Графика» (M14a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Три окна строки engineer: «Геймплей → Бой» (поля бывшей «Системы»), «Технологии → Проект» (поля файла
+          # проекта), «Графика → Частицы» (эффект «Искры» с предпросмотром). Открытие окон ничего не правит.
+          for target in "gameplay:battle:battle" "technology:project:technology" "graphics:particles:1:graphics"; do
+            window="${target%:*}"
+            name="${target##*:}"
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14 \
+              --size 1600x900 --frames 60 --window "$window" \
+              --screenshot editor-window-$name-${{ matrix.preset }}.png 2>&1 | tee -a editor-m14.log
+          done
+          # Остальные разделы — без снимков: каждый открывается без ошибок и предупреждений.
+          for page in gameplay:start gameplay:equipment gameplay:elements gameplay:saves gameplay:time \
+                      technology:screen technology:sound technology:build \
+                      graphics:windows graphics:icons graphics:title graphics:animations:12 graphics:lighting graphics:shaders \
+                      database:names database:common-events:1; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14 \
+              --size 1600x900 --frames 20 --window $page 2>&1 | tee -a editor-m14.log
+          done
+          test "$(grep -c "Снимок кадра сохранён" editor-m14.log)" -eq 3
+          # Прежний флаг --database (решение 8 плана M14): раздел «Система» — первый раздел «Геймплея».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14 \
+            --size 1600x900 --frames 20 --database system 2>&1 | tee -a editor-m14.log
+          if grep -q "\[vulkan\]" editor-m14.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles|shaders)\]" editor-m14.log; then
+            echo "::error::Ошибки в окнах M14a редактора"
+            exit 1
+          fi
+          # Ни одно окно не изменило демо: файлы данных — те же.
+          git diff --exit-code -- samples/demo
       - name: Редактор — окно «Плагины» (M6c, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -2060,6 +2094,8 @@ jobs:
             editor-filters-${{ matrix.preset }}.png
             editor-shaders-${{ matrix.preset }}.png
             editor-m13.log
+            editor-window-*-${{ matrix.preset }}.png
+            editor-m14.log
           if-no-files-found: ignore
 
   windows:
