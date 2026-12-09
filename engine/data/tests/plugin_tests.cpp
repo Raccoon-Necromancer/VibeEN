@@ -270,3 +270,75 @@ TEST_CASE("Список плагинов проекта: включение, п�
     list.push_back({"ghost", false, "{}"});
     CHECK(pluginListProblem(list, 2, lookup, "0.1.0").kind == PluginProblem::NoManifest);
 }
+
+namespace {
+
+constexpr std::string_view kGrade = R"({
+  "format": "rccfrg.plugin", "version": 3, "id": "daynight-grade", "name": "Краски суток", "api": 4,
+  "permissions": ["shaders"],
+  "shaders": [
+    { "id": "daynight-grade.grade", "label": "Краски суток", "file": "shaders/grade.frag", "kind": "filter",
+      "target": "world",
+      "params": [ { "id": "strength", "type": "number", "default": 1, "min": 0, "max": 1, "label": "Сила" },
+                  { "id": "night", "type": "color", "default": "#3050a0" } ],
+      "textures": ["shaders/grade_lut.png"] },
+    { "id": "daynight-grade.shimmer", "file": "shaders/shimmer.frag", "kind": "material" },
+    { "id": "daynight-grade.vignette", "file": "shaders/vignette.glsl", "target": "screen" }
+  ]
+})";
+
+} // namespace
+
+TEST_CASE("Манифест плагина версии 3: шейдеры (M13e)") {
+    const auto plugin = parsePlugin(bytes(kGrade), "plugin.json");
+    REQUIRE_MESSAGE(plugin.ok(), plugin.error);
+    REQUIRE(plugin.value->shaders.size() == 3);
+    const PluginShaderDef* grade = plugin.value->shader("daynight-grade.grade");
+    REQUIRE(grade != nullptr);
+    CHECK(grade->title() == "Краски суток");
+    CHECK(grade->kind == PluginShaderKind::Filter);
+    CHECK(grade->target == PluginShaderTarget::World);
+    CHECK(grade->spvFile() == "shaders/grade.spv");
+    CHECK(grade->textures == std::vector<std::string>{"shaders/grade_lut.png"});
+    REQUIRE(grade->params.size() == 2);
+    CHECK(grade->paramIndex("night") == 1u);
+    CHECK_FALSE(grade->paramIndex("missing"));
+    // Значения параметров для шейдера: число — x, цвет — RGBA, неверное — по умолчанию.
+    CHECK(shaderParamValue(grade->params[0], JsonDocument(0.25))[0] == doctest::Approx(0.25));
+    CHECK(shaderParamValue(grade->params[0], JsonDocument(5.0))[0] == doctest::Approx(1.0));
+    const auto night = shaderParamValue(grade->params[1], JsonDocument("#ff8000"));
+    CHECK(night[0] == doctest::Approx(1.0));
+    CHECK(night[1] == doctest::Approx(128.0 / 255.0));
+    CHECK(night[3] == doctest::Approx(1.0));
+    const PluginShaderDef* shimmer = plugin.value->shader("daynight-grade.shimmer");
+    REQUIRE(shimmer != nullptr);
+    CHECK(shimmer->kind == PluginShaderKind::Material);
+    CHECK(shimmer->title() == "daynight-grade.shimmer");
+    CHECK(plugin.value->shader("daynight-grade.vignette")->target == PluginShaderTarget::Screen);
+    CHECK(plugin.value->shader("daynight-grade.vignette")->spvFile() == "shaders/vignette.spv");
+    CHECK(pluginOfShader("daynight-grade.grade") == "daynight-grade");
+    CHECK(findPluginPermission("shaders") != nullptr);
+    CHECK_FALSE(pluginPermissionDescription("shaders").empty());
+}
+
+TEST_CASE("Манифест плагина версии 3: ошибки шейдеров с местом") {
+    const auto error = [](std::string_view from, std::string_view to) {
+        std::string text(kGrade);
+        const std::size_t at = text.find(from);
+        REQUIRE(at != std::string::npos);
+        text.replace(at, from.size(), to);
+        return parsePlugin(bytes(text), "plugin.json").error;
+    };
+    CHECK(contains(error(R"("version": 3)", R"("version": 2)"), "манифеста версии 3"));
+    CHECK(contains(error(R"("permissions": ["shaders"])", R"("permissions": [])"), "разрешение \"shaders\""));
+    CHECK(contains(error(R"("id": "daynight-grade.grade")", R"("id": "grade")"), "«shaders[0].id»"));
+    CHECK(contains(error(R"("id": "daynight-grade.shimmer")", R"("id": "daynight-grade.grade")"), "уже есть"));
+    CHECK(contains(error(R"("file": "shaders/grade.frag")", R"("file": "../grade.frag")"), "«shaders[0].file»"));
+    CHECK(contains(error(R"("file": "shaders/grade.frag")", R"("file": "shaders/grade.spv")"), "не .spv"));
+    CHECK(contains(error(R"("kind": "material")", R"("kind": "compute")"), "«shaders[1].kind»"));
+    CHECK(contains(error(R"("kind": "material")", R"("kind": "material", "target": "world")"), "«shaders[1].target»"));
+    CHECK(
+        contains(error(R"("type": "color", "default": "#3050a0")", R"("type": "int")"), "«shaders[0].params[1].type»"));
+    CHECK(contains(error(R"(["shaders/grade_lut.png"])", R"(["a.png", "b.png", "c.png"])"), "не больше 2"));
+    CHECK(contains(error(R"(["shaders/grade_lut.png"])", R"(["shaders/grade_lut.jpg"])"), "PNG"));
+}

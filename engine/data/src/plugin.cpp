@@ -46,8 +46,17 @@ constexpr std::string_view kRecordKeys[] = {"actor", "item",  "weapon", "armor",
                                             "skill", "state", "enemy",  "troop", "common-event"};
 
 constexpr PluginPermissionInfo kPermissions[] = {
-    {"state", 2}, {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2}, {"screen", 4},
+    {"state", 2}, {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2}, {"screen", 4}, {"shaders", 4},
 };
+
+constexpr std::string_view kShaderKindKeys[] = {"filter", "material"};
+constexpr std::string_view kShaderTargetKeys[] = {"world", "screen"};
+
+// Путь файла от папки плагина: не пустой, без «..» и не от корня.
+bool insidePlugin(std::string_view path) {
+    return !path.empty() && path.find("..") == std::string_view::npos && path.front() != '/' &&
+           path.find('\\') == std::string_view::npos && path.find(':') == std::string_view::npos;
+}
 
 // Поле объекта (в parseField имя field занято самим полем плагина).
 const Json& field_(const Json& object, std::string_view key, const std::string& path) {
@@ -400,6 +409,10 @@ std::string pluginPermissionDescription(std::string_view key) {
     if (key == "screen") {
         return core::msg("plugin.permission.screen", "тон, вспышка и эффекты экрана, частицы");
     }
+    if (key == "shaders") {
+        return core::msg("plugin.permission.shaders",
+                         "свои шейдеры: фильтры экрана и материалы персонажей (код на GPU)");
+    }
     return {};
 }
 
@@ -439,6 +452,61 @@ const PluginCommandDef* PluginDef::command(std::string_view commandId) const {
     return nullptr;
 }
 
+const PluginShaderDef* PluginDef::shader(std::string_view shaderId) const {
+    for (const PluginShaderDef& def : shaders) {
+        if (def.id == shaderId) {
+            return &def;
+        }
+    }
+    return nullptr;
+}
+
+const PluginField* PluginShaderDef::param(std::string_view paramId) const {
+    for (const PluginField& field : params) {
+        if (field.id == paramId) {
+            return &field;
+        }
+    }
+    return nullptr;
+}
+
+std::optional<std::size_t> PluginShaderDef::paramIndex(std::string_view paramId) const {
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        if (params[i].id == paramId) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string PluginShaderDef::spvFile() const {
+    const std::size_t slash = file.rfind('/');
+    const std::size_t dot = file.rfind('.');
+    const bool hasExtension = dot != std::string::npos && (slash == std::string::npos || dot > slash);
+    return (hasExtension ? file.substr(0, dot) : file) + ".spv";
+}
+
+std::string_view pluginShaderKindKey(PluginShaderKind kind) noexcept {
+    return kShaderKindKeys[static_cast<std::size_t>(kind)];
+}
+
+std::string_view pluginShaderTargetKey(PluginShaderTarget target) noexcept {
+    return kShaderTargetKeys[static_cast<std::size_t>(target)];
+}
+
+std::array<float, 4> shaderParamValue(const PluginField& field, const JsonDocument& value) {
+    const JsonDocument& used = checkPluginValue(field, value).empty() ? value : field.defaultValue;
+    if (field.type == PluginValueType::Color) {
+        const std::optional<Rgba8> color = used.is_string() ? parseHexColor(used.get<std::string>()) : std::nullopt;
+        if (!color) {
+            return {1.0f, 1.0f, 1.0f, 1.0f};
+        }
+        return {static_cast<float>(color->r) / 255.0f, static_cast<float>(color->g) / 255.0f,
+                static_cast<float>(color->b) / 255.0f, static_cast<float>(color->a) / 255.0f};
+    }
+    return {used.is_number() ? used.get<float>() : 0.0f, 0.0f, 0.0f, 0.0f};
+}
+
 bool PluginDef::allows(std::string_view permission) const {
     if (std::find(permissions.begin(), permissions.end(), permission) != permissions.end()) {
         return true;
@@ -462,7 +530,7 @@ std::string pluginOfCommand(std::string_view commandId) {
 
 LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     return guard<PluginDef>(sourceName, [&] {
-        const Json document = parseDocument(bytes, "rccfrg.plugin", 2);
+        const Json document = parseDocument(bytes, "rccfrg.plugin", 3);
         PluginDef plugin;
         plugin.manifestVersion = intField(document, "version", {});
         plugin.id = asNonEmptyString(field(document, "id", {}), "id");
@@ -590,6 +658,84 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                 command.description = stringField(entry, "description", path, {});
                 command.args = parseFields(entry, "args", path, plugin.api);
                 plugin.commands.push_back(std::move(command));
+            }
+        }
+        if (const Json* shaders = optionalField(document, "shaders")) {
+            if (plugin.manifestVersion < 3) {
+                fail("shaders", core::msg("plugin.shadersVersion", "шейдеры — с манифеста версии 3 (\"version\": 3)"));
+            }
+            if (!plugin.allows("shaders")) {
+                fail("shaders", core::msg("plugin.shadersPermission", "шейдерам нужно разрешение \"shaders\""));
+            }
+            requireArray(*shaders, "shaders");
+            for (std::size_t i = 0; i < shaders->size(); ++i) {
+                const std::string path = element("shaders", i);
+                const Json& entry = requireObject((*shaders)[i], path);
+                PluginShaderDef shader;
+                shader.id = asNonEmptyString(field(entry, "id", path), child(path, "id"));
+                const std::string prefix = plugin.id + ".";
+                if (!shader.id.starts_with(prefix) || !identifier(std::string_view(shader.id).substr(prefix.size()))) {
+                    fail(child(path, "id"),
+                         core::msg("plugin.shaderId", "ID шейдера — \"{0}<имя>\" (имя — латинские буквы, цифры и «_»)",
+                                   prefix));
+                }
+                if (plugin.shader(shader.id) != nullptr) {
+                    fail(child(path, "id"), core::msg("plugin.shaderTaken", "шейдер \"{0}\" уже есть", shader.id));
+                }
+                shader.label = stringField(entry, "label", path, {});
+                shader.description = stringField(entry, "description", path, {});
+                shader.file = asNonEmptyString(field(entry, "file", path), child(path, "file"));
+                if (!insidePlugin(shader.file) || shader.file.ends_with(".spv")) {
+                    fail(child(path, "file"),
+                         core::msg("plugin.shaderFile", "исходник шейдера — файл GLSL внутри папки плагина, не .spv"));
+                }
+                const std::string kind = stringField(entry, "kind", path, "filter");
+                const auto kindIt = std::find(std::begin(kShaderKindKeys), std::end(kShaderKindKeys), kind);
+                if (kindIt == std::end(kShaderKindKeys)) {
+                    fail(child(path, "kind"),
+                         core::msg("plugin.shaderKind", "вид шейдера — \"filter\" или \"material\""));
+                }
+                shader.kind = static_cast<PluginShaderKind>(kindIt - std::begin(kShaderKindKeys));
+                if (const Json* target = optionalField(entry, "target")) {
+                    const std::string key = asString(*target, child(path, "target"));
+                    const auto targetIt = std::find(std::begin(kShaderTargetKeys), std::end(kShaderTargetKeys), key);
+                    if (targetIt == std::end(kShaderTargetKeys) || shader.kind != PluginShaderKind::Filter) {
+                        fail(child(path, "target"),
+                             core::msg("plugin.shaderTarget",
+                                       "цель — у фильтра: \"world\" (мир) или \"screen\" (весь кадр)"));
+                    }
+                    shader.target = static_cast<PluginShaderTarget>(targetIt - std::begin(kShaderTargetKeys));
+                }
+                shader.params = parseFields(entry, "params", path, plugin.api);
+                if (shader.params.size() > static_cast<std::size_t>(kMaxPluginShaderParams)) {
+                    fail(child(path, "params"), core::msg("plugin.shaderParams", "у шейдера не больше {0} параметров",
+                                                          kMaxPluginShaderParams));
+                }
+                for (std::size_t p = 0; p < shader.params.size(); ++p) {
+                    const PluginValueType type = shader.params[p].type;
+                    if (type != PluginValueType::Number && type != PluginValueType::Color) {
+                        fail(child(element(child(path, "params"), p), "type"),
+                             core::msg("plugin.shaderParamType", "параметр шейдера — \"number\" или \"color\""));
+                    }
+                }
+                if (const Json* textures = optionalField(entry, "textures")) {
+                    const std::string listPath = child(path, "textures");
+                    requireArray(*textures, listPath);
+                    if (textures->size() > static_cast<std::size_t>(kMaxPluginShaderTextures)) {
+                        fail(listPath, core::msg("plugin.shaderTextures", "у шейдера не больше {0} своих текстур",
+                                                 kMaxPluginShaderTextures));
+                    }
+                    for (std::size_t t = 0; t < textures->size(); ++t) {
+                        std::string texture = asNonEmptyString((*textures)[t], element(listPath, t));
+                        if (!insidePlugin(texture) || !texture.ends_with(".png")) {
+                            fail(element(listPath, t),
+                                 core::msg("plugin.shaderTexture",
+                                           "текстура шейдера — картинка PNG внутри папки плагина"));
+                        }
+                        shader.textures.push_back(std::move(texture));
+                    }
+                }
+                plugin.shaders.push_back(std::move(shader));
             }
         }
         return plugin;

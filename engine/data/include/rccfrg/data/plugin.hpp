@@ -18,6 +18,19 @@
 //     "commands": [ { "id": "chatter.phrase", "label": "Фраза", "description": "…",
 //                     "args": [ { "id": "topic", "type": "choice", "values": [ … ], "default": "any" } ] } ] }
 //
+// Версия 3 (M13e, решение 15 плана M13) — то же и шейдеры плагина (нужно разрешение "shaders"):
+//
+//     "shaders": [ { "id": "daynight-grade.grade", "label": "Краски суток", "file": "shaders/grade.frag",
+//                    "kind": "filter", "target": "world",
+//                    "params": [ { "id": "strength", "type": "number", "default": 1, "min": 0, "max": 1 } ],
+//                    "textures": ["shaders/grade_lut.png"] } ]
+//
+//   "kind" — "filter" (фильтр: "target" — "world", мир, или "screen", весь кадр с окнами) или "material" (материал
+//   персонажа или тайла события); "file" — исходник GLSL от папки плагина, SPIR-V — рядом, с расширением .spv
+//   (его пишут редактор и сборщик, render/shader.hpp); "params" — до 8 параметров вида "number" (в шейдере —
+//   params[i].x) или "color" (params[i] — RGBA), поля — как у параметров плагина; "textures" — до 2 картинок PNG от
+//   папки плагина (rccfrg_texture0, rccfrg_texture1). ID шейдера — "<id плагина>.<имя>", как у команд.
+//
 // Поля параметров и аргументов: "id", "type", "label", "description", "default" и по типу:
 //   int — "min", "max" (целые); number — "min", "max"; bool; text; string-key (текст или ключ "str:…");
 //   choice — "values": [ "a", "b" ] или [ { "value": "a", "label": "А" } ]; switch, variable — ID 1…9999;
@@ -37,6 +50,7 @@
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/project.hpp>
 
+#include <array>
 #include <compare>
 #include <cstdint>
 #include <functional>
@@ -51,7 +65,8 @@ namespace rccfrg::data {
 // Уровень API плагинов: 1 — API M2c–M6b (команды, frame, mapEnter, state, storage, log);
 // 2 — M6c (манифест v2, params, разрешения, inventory, party, хуки боя, теги разметки);
 // 3 — M12e (события движка на шине, свои события events.emit, settings);
-// 4 — M13 (эффекты экрана screen.*, частицы particles.*, разрешение screen).
+// 4 — M13 (эффекты экрана screen.*, частицы particles.*, разрешение screen; с M13e — шейдеры shaders.*, разрешение
+// shaders, манифест версии 3).
 inline constexpr int kPluginApiLevel = 4;
 // Самый старый уровень, который движок ещё поддерживает.
 inline constexpr int kOldestPluginApiLevel = 1;
@@ -168,6 +183,39 @@ struct PluginCommandDef {
     [[nodiscard]] const PluginField* arg(std::string_view argId) const;
 };
 
+// Шейдер плагина (манифест версии 3, M13e).
+enum class PluginShaderKind : std::uint8_t { Filter, Material };
+enum class PluginShaderTarget : std::uint8_t { World, Screen };
+inline constexpr int kMaxPluginShaderParams = 8;
+inline constexpr int kMaxPluginShaderTextures = 2;
+
+struct PluginShaderDef {
+    std::string id; // "<плагин>.<имя>"
+    std::string label; // пусто — имя из ID
+    std::string description;
+    std::string file; // исходник GLSL от папки плагина: "shaders/grade.frag"
+    PluginShaderKind kind = PluginShaderKind::Filter;
+    PluginShaderTarget target = PluginShaderTarget::World; // фильтр: мир или весь кадр
+    std::vector<PluginField> params; // "number" и "color", не больше kMaxPluginShaderParams
+    std::vector<std::string> textures; // PNG от папки плагина, не больше kMaxPluginShaderTextures
+
+    [[nodiscard]] const PluginField* param(std::string_view paramId) const;
+    // Номер параметра (место в params[8] шейдера); nullopt — нет такого.
+    [[nodiscard]] std::optional<std::size_t> paramIndex(std::string_view paramId) const;
+    // SPIR-V рядом с исходником: file с расширением .spv ("shaders/grade.spv").
+    [[nodiscard]] std::string spvFile() const;
+    [[nodiscard]] const std::string& title() const noexcept { return label.empty() ? id : label; }
+};
+
+// Вид шейдера по ключу ("filter", "material") и обратно.
+[[nodiscard]] std::string_view pluginShaderKindKey(PluginShaderKind kind) noexcept;
+[[nodiscard]] std::string_view pluginShaderTargetKey(PluginShaderTarget target) noexcept;
+// Значение параметра шейдера (число или цвет "#rrggbb[aa]") — четыре числа для params[i] шейдера: число — x, цвет —
+// RGBA 0…1. Неверное значение — по умолчанию поля.
+[[nodiscard]] std::array<float, 4> shaderParamValue(const PluginField& field, const JsonDocument& value);
+// Плагин шейдера по его ID: "daynight-grade.grade" → "daynight-grade" (как у команды).
+[[nodiscard]] inline std::string pluginOfShader(std::string_view shaderId);
+
 struct PluginDependency {
     std::string id;
     VersionRange version; // any() — любая
@@ -187,9 +235,11 @@ struct PluginDef {
     std::vector<std::string> permissions; // объявленные
     std::vector<PluginField> params;
     std::vector<PluginCommandDef> commands;
+    std::vector<PluginShaderDef> shaders; // версия 3
 
     [[nodiscard]] const PluginField* param(std::string_view paramId) const;
     [[nodiscard]] const PluginCommandDef* command(std::string_view commandId) const;
+    [[nodiscard]] const PluginShaderDef* shader(std::string_view shaderId) const;
     // Объявлено или есть без объявления на уровне api.
     [[nodiscard]] bool allows(std::string_view permission) const;
     // Плагин написан для API новее движка: описание параметров, команд и разрешений не разбиралось.
@@ -202,6 +252,9 @@ struct PluginDef {
 [[nodiscard]] bool validPluginId(std::string_view id) noexcept;
 // Плагин команды по её ID: "chatter.phrase" → "chatter"; нет точки — пусто.
 [[nodiscard]] std::string pluginOfCommand(std::string_view commandId);
+inline std::string pluginOfShader(std::string_view shaderId) {
+    return pluginOfCommand(shaderId);
+}
 
 // Значение по умолчанию поля (если в манифесте его нет).
 [[nodiscard]] JsonDocument defaultPluginValue(const PluginField& field);
