@@ -116,9 +116,11 @@ public:
 
     [[nodiscard]] const data::MapDef& map() const noexcept { return m_map; }
     [[nodiscard]] const data::MapTileTable& tileTable() const noexcept { return m_table; }
-    // Части тенетайлов карты (доработка M13d): рисуются с персонажами и отбрасывают тень.
+    // Части тенетайлов и анитайлы с тенью (доработка M13d): рисуются с персонажами и (с флажком) отбрасывают тень.
     [[nodiscard]] const ShadowtileIndex& shadowtiles() const noexcept { return m_shadowtiles; }
-    [[nodiscard]] std::size_t shadowtileCount() const noexcept { return m_shadowtiles.size(); }
+    [[nodiscard]] std::size_t shadowtileCount() const noexcept {
+        return m_shadowtiles.size() - m_shadowtiles.anitileCount();
+    }
     [[nodiscard]] static constexpr int tileSize() noexcept { return data::kTileSize; }
     [[nodiscard]] float pixelWidth() const noexcept { return static_cast<float>(m_map.width * tileSize()); }
     [[nodiscard]] float pixelHeight() const noexcept { return static_cast<float>(m_map.height * tileSize()); }

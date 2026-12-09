@@ -21,11 +21,12 @@ void ShadowtileIndex::build(const data::MapDef& map, const data::MapTileTable& t
             for (int y = 0; y < map.height; ++y) {
                 for (int x = 0; x < map.width; ++x) {
                     const int code = map.tileAt(layer, x, y);
-                    if (data::cellKind(code) != data::CellKind::Shadowtile) {
+                    const data::CellKind kind = data::cellKind(code);
+                    if (kind != data::CellKind::Shadowtile && kind != data::CellKind::Anitile) {
                         continue;
                     }
                     const int tile = table.tileOf(layer, code);
-                    if (const data::TableTile* part = table.tile(tile)) {
+                    if (const data::TableTile* part = table.tile(tile); part != nullptr && part->standing) {
                         visit(layer, x, y, code, tile, *part);
                     }
                 }
@@ -50,7 +51,9 @@ void ShadowtileIndex::build(const data::MapDef& map, const data::MapTileTable& t
         piece.footX = static_cast<float>(originX) * tileSize + piece.baseWidth / 2.0f;
         piece.footY = static_cast<float>(originY + part.partsHigh) * tileSize;
         piece.base = part.partRow == part.partsHigh - 1;
+        piece.shadow = part.shadow;
         piece.owner = cellOwner(layer, x, y, code);
+        m_anitiles += part.kind == data::CellKind::Anitile ? 1 : 0;
         piece.layer = static_cast<std::uint16_t>(layer);
     });
 }
@@ -60,6 +63,7 @@ void ShadowtileIndex::clear() {
     m_chunkStart.assign(1, 0);
     m_chunksX = 0;
     m_chunksY = 0;
+    m_anitiles = 0;
 }
 
 } // namespace rccfrg::gameplay

@@ -289,10 +289,11 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     // Освещение (M13d): источники тайлов — по чанкам.
     scene->m_lighting.build(sceneWorld.map(), sceneWorld.tileTable(), static_cast<float>(sceneWorld.tileSize()));
     if (sceneWorld.map().lighting.mode != data::LightingMode::None) {
-        RCCFRG_LOG_DEBUG("game", "Освещение карты \"%s\": %s, тайлов со светом %zu, клеток тенетайлов %zu",
-                         sceneWorld.map().id.c_str(),
-                         sceneWorld.map().lighting.mode == data::LightingMode::Outdoor ? "улица" : "помещение",
-                         scene->m_lighting.tileLightCount(), sceneWorld.shadowtileCount());
+        RCCFRG_LOG_DEBUG(
+            "game", "Освещение карты \"%s\": %s, тайлов со светом %zu, клеток тенетайлов %zu, анитайлов с тенью %zu",
+            sceneWorld.map().id.c_str(),
+            sceneWorld.map().lighting.mode == data::LightingMode::Outdoor ? "улица" : "помещение",
+            scene->m_lighting.tileLightCount(), sceneWorld.shadowtileCount(), sceneWorld.shadowtiles().anitileCount());
     }
     scene->jumpCamera();
 
@@ -727,8 +728,9 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
 }
 
 MapScene::PieceSprite MapScene::pieceSprite(const ShadowtilePiece& piece) const {
+    // Анитайл с тенью — кадр по общему таймеру анимации тайлов, как в мешах слоёв.
     const data::TableTile* tileDef = m_world->tileTable().tile(piece.tile);
-    const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(0);
+    const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(tileDef->frameAt(m_world->time()));
     const TileAtlas& atlas = m_atlas->atlas;
     const int page = atlas.pageOf(cell);
     if (page < 0) {
@@ -800,7 +802,7 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
     for (const MapWorld::CharacterDraw& draw : characters) {
         if (draw.piece >= 0) {
             const ShadowtilePiece& piece = m_world->shadowtiles()[static_cast<std::size_t>(draw.piece)];
-            const PieceSprite sprite = pieceSprite(piece);
+            const PieceSprite sprite = piece.shadow ? pieceSprite(piece) : PieceSprite{};
             if (sprite.texture != nullptr) {
                 const auto width = static_cast<float>(std::max(sprite.texture->width, 1));
                 const auto height = static_cast<float>(std::max(sprite.texture->height, 1));

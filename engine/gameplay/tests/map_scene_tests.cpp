@@ -1495,6 +1495,72 @@ TEST_CASE("Тенетайлы: рисуются с персонажами по �
                       [](const FakeRenderer::GeometryDraw& draw) { return draw.blend == render::BlendMode::Normal; }));
 }
 
+TEST_CASE("Анитайл с тенью — с персонажами, кадр по времени; тенетайл без тени — без тени (штрихи M13d)") {
+    // Фонарь-анитайл с тенью и светом в (6, 2), ковёр-тенетайл без тени в (3, 2).
+    constexpr std::string_view kTilemap = R"({
+  "format": "rccfrg.tilemap", "version": 3, "id": "lab",
+  "images": [ { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 } ],
+  "anitiles": { "columns": 1, "rows": 1,
+                "items": [ { "id": 1, "at": [0, 0], "name": "Фонарь", "frameTime": 10, "shadow": true,
+                             "frames": [[0, 4, 0], [0, 5, 0]], "passage": "blocked",
+                             "light": { "radius": 150, "color": "#ffd080" } } ] },
+  "shadowtiles": { "columns": 1, "rows": 1, "cells": [ { "at": [0, 0], "src": [0, 2, 3] } ],
+                   "items": [ { "id": 1, "at": [0, 0], "name": "Ковёр", "shadow": false } ] }
+})";
+    std::string tiles;
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 9; ++x) {
+            const int code = y == 2 && x == 6   ? data::anitileCode(0)
+                             : y == 2 && x == 3 ? data::shadowtileCode(0)
+                                                : data::kNoTile;
+            tiles += (tiles.empty() ? "" : ", ") + std::to_string(code);
+        }
+    }
+    const std::string layer = R"({ "name": "decor", "anitiles": [ { "tilemap": "lab", "anitile": 1 } ],
+                                   "shadowtiles": [ { "tilemap": "lab", "shadowtile": 1 } ], "tiles": [ )" +
+                              tiles + " ] }";
+    Lab lab("rccfrg-map-scene-shadow-anitile", "[]");
+    lab.addTilemap(kTilemap);
+    lab.writeMap("[]", R"("lighting": { "mode": "outdoor" })", {}, layer, R"(["field", "lab"])");
+    lab.state.setClock({.day = 1, .minute = 13 * 60, .units = 0, .running = true, .speed = 100});
+    FakeRenderer& renderer = lab.renderer();
+    const std::uint32_t hero = lab.resources().sheetNow("hero")->texture().id;
+
+    MapScene& scene = lab.open(1, 3);
+    CHECK(scene.world().shadowtileCount() == 1);
+    CHECK(scene.world().shadowtiles().anitileCount() == 1);
+    CHECK(scene.world().collision().grid().blockedSides({6, 2}) != 0);
+    clearRecords(renderer);
+    scene.draw(renderer, 1.0);
+    // Обе клетки — с персонажами (после маски теней), тень — у героя и фонаря, у ковра её нет.
+    const std::size_t lamp = spriteAt(renderer, 6 * 48.0f, 2 * 48.0f, hero);
+    REQUIRE(lamp < renderer.sprites.size());
+    REQUIRE(spriteAt(renderer, 3 * 48.0f, 2 * 48.0f, hero) < renderer.sprites.size());
+    CHECK(scene.lighting().shadowsDrawn() == 2);
+    const render::RectF firstFrame = renderer.sprites[lamp].source;
+    // Кадр — по общему таймеру анимации тайлов: через 10 шагов — второй.
+    lab.run(10);
+    clearRecords(renderer);
+    scene.draw(renderer, 1.0);
+    const std::size_t later = spriteAt(renderer, 6 * 48.0f, 2 * 48.0f, hero);
+    REQUIRE(later < renderer.sprites.size());
+    CHECK(renderer.sprites[later].source.x != firstFrame.x);
+
+    // Ночь: свет фонаря не затеняет сам фонарь (хозяин — его клетка), тень даёт только герой.
+    lab.state.setClock({.day = 1, .minute = 0, .units = 0, .running = true, .speed = 100});
+    MapScene& near = lab.open(5, 3);
+    clearRecords(renderer);
+    near.draw(renderer, 1.0);
+    CHECK(near.lighting().lightsDrawn() == 1);
+    CHECK(near.lighting().lightShadowsDrawn() == 1);
+    // Без героя рядом — источник без теней: ковёр тени не даёт, а фонарь свой свет не гасит.
+    MapScene& away = lab.open(1, 0);
+    clearRecords(renderer);
+    away.draw(renderer, 1.0);
+    CHECK(away.lighting().lightsDrawn() == 1);
+    CHECK(away.lighting().lightShadowsDrawn() == 0);
+}
+
 TEST_CASE("Тени от источников: свой хозяин без тени, предел по качеству (доработка M13d)") {
     FakeRenderer renderer(1280, 720, true);
     REQUIRE(renderer.beginFrame({}));

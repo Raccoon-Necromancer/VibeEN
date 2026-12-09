@@ -4,7 +4,8 @@
 // «Вид → Освещение и тени» в окне карты редактора. Тенетайл — тайл или мультитайл до 8 × 8 из раздела «Тенетайлы»
 // тайлмапа (data/tilemap.hpp); каждая клетка карты с его частью — отдельная часть. Части одного мультитайла рисуются
 // по общей линии ног (нижний край мультитайла), их тени сходятся без шва, а его собственный свет (фонарь) его не
-// затеняет.
+// затеняет. С последних штрихов M13d частями становятся и анитайлы с тенью (часть 1 × 1 с кадрами), а тенетайл без
+// тени остаётся частью, но тени не даёт (data::TableTile: standing и shadow).
 
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
@@ -28,20 +29,22 @@ namespace rccfrg::gameplay {
 [[nodiscard]] constexpr std::uint64_t entityOwner(std::uint32_t entity) noexcept {
     return static_cast<std::uint64_t>(entity) + 1;
 }
-// Хозяин части тенетайла с кодом code в клетке (x, y) слоя layer (0 — не часть тенетайла).
+// Хозяин клетки (x, y) слоя layer с кодом code — её свет и её часть: у части тенетайла — весь мультитайл, у других
+// клеток — сама клетка (фонарь-анитайл с тенью не затеняет сам себя).
 [[nodiscard]] constexpr std::uint64_t cellOwner(std::size_t layer, int x, int y, int code) noexcept {
     return data::cellKind(code) == data::CellKind::Shadowtile
                ? shadowtileOwner(layer, x - data::partColumn(code), y - data::partRow(code))
-               : 0;
+               : shadowtileOwner(layer, x, y);
 }
 
 struct ShadowtilePiece {
     float x = 0.0f; // левый верхний угол клетки, лп
     float y = 0.0f;
-    int tile = -1; // тайл таблицы
+    int tile = -1; // тайл таблицы (у анитайла кадр — по времени: TableTile::frameAt)
     float footX = 0.0f; // середина нижнего края мультитайла, лп: от неё — тень, по ней — порядок рисования
     float footY = 0.0f;
     bool base = false; // нижний ряд мультитайла: под ним — круглое пятно тени без солнца
+    bool shadow = true; // отбрасывает тень (у тенетайла без тени и только рисуется с персонажами — нет)
     std::uint16_t layer = 0; // слой карты (окно карты редактора скрывает слои)
     float baseWidth = 0.0f; // ширина мультитайла, лп
     std::uint64_t owner = 0;
@@ -49,10 +52,13 @@ struct ShadowtilePiece {
 
 class ShadowtileIndex {
 public:
-    // Части всех слоёв — по чанкам (тайлы клеток — из таблицы, которой построена карта; правка карты — build заново).
+    // Части всех слоёв — по чанкам: клетки, тайл которых рисуется с персонажами (TableTile::standing; тайлы — из
+    // таблицы, которой построена карта; правка карты — build заново).
     void build(const data::MapDef& map, const data::MapTileTable& table, float tileSize);
     void clear();
     [[nodiscard]] std::size_t size() const noexcept { return m_pieces.size(); }
+    // Сколько частей — анитайлы с тенью (остальные — части тенетайлов).
+    [[nodiscard]] std::size_t anitileCount() const noexcept { return m_anitiles; }
     [[nodiscard]] bool empty() const noexcept { return m_pieces.empty(); }
     [[nodiscard]] const ShadowtilePiece& operator[](std::size_t index) const noexcept { return m_pieces[index]; }
 
@@ -94,6 +100,7 @@ private:
     int m_chunksX = 0;
     int m_chunksY = 0;
     float m_tileSize = 0.0f;
+    std::size_t m_anitiles = 0;
 };
 
 } // namespace rccfrg::gameplay

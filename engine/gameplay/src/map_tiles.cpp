@@ -53,7 +53,7 @@ render::TileSource MapTileGraphics::source(const data::MapDef& map, std::size_t 
         const int index = m_table->tileOf(layer, code);
         const data::TableTile* tile = m_table->tile(index);
         if (tile == nullptr || (tile->props.passage == data::Passage::Above) != above ||
-            (tile->kind == data::CellKind::Shadowtile && !m_shadowtiles)) {
+            (tile->standing && !m_shadowtiles)) {
             return {};
         }
         const std::uint8_t neighbors =

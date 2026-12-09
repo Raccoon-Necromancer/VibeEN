@@ -19,8 +19,9 @@ namespace rccfrg::gameplay {
 class MapTileGraphics {
 public:
     // tileSize — размер клетки в логических пикселях мира. Рендерер, атлас и таблица тайлов должны жить
-    // дольше графики (таблица и атлас — те, из которых построена графика). shadowtiles — тенетайлы на своём слое
-    // (окно карты редактора); игра рисует их не со слоем, а с персонажами (доработка M13d) — false.
+    // дольше графики (таблица и атлас — те, из которых построена графика). shadowtiles — «стоящие» клетки (части
+    // тенетайлов и анитайлы с тенью, data::TableTile::standing) на своём слое (окно карты редактора); игра рисует их не
+    // со слоем, а с персонажами (доработка M13d) — false.
     void build(render::Renderer& renderer, const TileAtlas& atlas, const data::MapDef& map,
                const data::MapTileTable& table, float tileSize, bool shadowtiles = false);
     // Перестроить клетки cells после правки карты (размер, слои и таблица — те же, что при build) — вместе с
