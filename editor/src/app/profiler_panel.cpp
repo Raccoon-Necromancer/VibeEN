@@ -84,8 +84,10 @@ void EditorApp::drawProfilerPanel() {
         return;
     }
     const core::ProfileSummary& last = history.seconds().back();
-    const std::string gpu =
-        last.counters.gpuMs >= 0.0 ? trf("profiler.gpu", ms(last.counters.gpuMs)) : tr("profiler.noGpu");
+    std::string gpu = last.counters.gpuMs >= 0.0 ? trf("profiler.gpu", ms(last.counters.gpuMs)) : tr("profiler.noGpu");
+    if (last.counters.lightingGpuMs >= 0.0) {
+        gpu += trf("profiler.lightingGpu", ms(last.counters.lightingGpuMs)); // освещение карты (M13d)
+    }
     ImGui::Text("%s",
                 trf("profiler.summary", std::to_string(last.frames), ms(last.avgFrameMs), ms(last.maxFrameMs)).c_str());
     ImGui::SameLine();

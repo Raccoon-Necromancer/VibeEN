@@ -47,6 +47,7 @@ TEST_CASE("Профайлер: фазы без вложенных, сводка 
                               .textureBytes = 1024,
                               .bufferBytes = 2048,
                               .gpuMs = 0.75,
+                              .lightingGpuMs = frame % 2 == 0 ? 0.25 : -1.0, // освещение — через кадр (M13d)
                               .entities = 7});
         CHECK_FALSE(profiler.takeSummary().has_value());
         t += milliseconds(20);
@@ -65,6 +66,7 @@ TEST_CASE("Профайлер: фазы без вложенных, сводка 
     CHECK(summary->otherMs == doctest::Approx(13.0));
     CHECK(summary->counters.drawCalls == 12);
     CHECK(summary->counters.gpuMs == doctest::Approx(0.75));
+    CHECK(summary->counters.lightingGpuMs == doctest::Approx(0.25)); // среднее по кадрам, где оно было
     REQUIRE(summary->slow.size() == 2);
     CHECK(summary->slow[0].source.kind == ProfileSource::Kind::MapEvent);
     CHECK(summary->slow[0].source.map == "meadow");
@@ -130,6 +132,12 @@ TEST_CASE("Профайлер: выключенный ничего не копи
               "\"name\":\"texture\",\"count\":2,\"unused\":1,\"bytes\":4096,\"loads\":3,\"reloads\":1}]},"
               "\"resourceList\":[{\"type\":\"texture\",\"path\":\"project://a.png\",\"status\":\"ready\",\"refs\":2,"
               "\"bytes\":4096,\"version\":1}]}") != std::string::npos);
+
+    // Время освещения карты на GPU (M13d) — только когда оно было.
+    summary.counters.gpuMs = 2.0;
+    summary.counters.lightingGpuMs = 0.5;
+    CHECK(rccfrg::core::profileSummaryJson(summary).find("\"gpu\":2,\"lightGpu\":0.5,\"counters\"") !=
+          std::string::npos);
 }
 
 TEST_CASE("Профайлер: история кадров — кольцо") {

@@ -1537,6 +1537,7 @@ int main(int argc, char** argv) {
                                   .textureBytes = stats.textureBytes,
                                   .bufferBytes = stats.bufferBytes,
                                   .gpuMs = stats.gpuMs,
+                                  .lightingGpuMs = stats.sectionGpuMs,
                                   .entities = shownMap != nullptr ? shownMap->entityCount() : 0u});
             ++renderedFrames;
             ++fpsFrames;

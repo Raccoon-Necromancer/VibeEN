@@ -57,6 +57,7 @@ std::optional<core::ProfileSummary> parseProfileLine(std::string_view line) {
     }
     summary.otherMs = number(document, "other");
     summary.counters.gpuMs = number(document, "gpu", -1.0);
+    summary.counters.lightingGpuMs = number(document, "lightGpu", -1.0);
     if (const auto counters = document.find("counters"); counters != document.end() && counters->is_object()) {
         summary.counters.drawCalls = integer<std::uint32_t>(*counters, "drawCalls");
         summary.counters.vertices = integer<std::uint32_t>(*counters, "vertices");

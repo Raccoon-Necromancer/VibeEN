@@ -1330,6 +1330,7 @@
     "profiler.commonEvent": "Common event {0} “{1}”",
     "profiler.counters": "Draw calls {0} · vertices {1} · textures {2}",
     "profiler.gpu": "GPU {0} ms",
+    "profiler.lightingGpu": ", lighting {0} ms of it",
     "profiler.mapEvent": "Map “{0}” · event {1} · page {2}",
     "profiler.memory": "Texture memory {0} MB, buffers {1} MB · entities {2}",
     "profiler.frameMemory": "Memory: frame {0} KB · allocations per frame {1} (at most {2})",

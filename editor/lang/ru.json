@@ -1330,6 +1330,7 @@
     "profiler.commonEvent": "Общее событие {0} «{1}»",
     "profiler.counters": "Отрисовок {0} · вершин {1} · текстур {2}",
     "profiler.gpu": "GPU {0} мс",
+    "profiler.lightingGpu": ", из них освещение {0} мс",
     "profiler.mapEvent": "Карта «{0}» · событие {1} · стр. {2}",
     "profiler.memory": "Память текстур {0} МБ, буферов {1} МБ · сущностей {2}",
     "profiler.frameMemory": "Память: кадр {0} КБ · выделений за кадр {1} (больше всего {2})",

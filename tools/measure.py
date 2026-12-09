@@ -62,6 +62,12 @@ PLAYER_SCENARIOS = [
     ("house", "Переход в дом", "demo", ["--new-game", "--press", HOUSE, "--steps", "560"]),
     # С M13b: сводки — и до дождя, и под дождём (с шага 1000 — 10 с).
     ("rain", "Дождь у Рыбака", "demo", ["--new-game", "--press", RAIN, "--steps", "1600"]),
+    # С M13d: луг у дома Соседа в полдень (тени деревьев, дома и персонажей) и ночью (фонари, окна). Плеер до M13d
+    # параметр --start-time не знает и показывает то же место без освещения — «до».
+    ("noon", "Луг в полдень (тени)", "demo",
+     ["--start-map", "meadow", "--start-pos", "31,21", "--start-time", "12:00", "--press", STROLL, "--steps", "420"]),
+    ("night", "Луг ночью (фонари)", "demo",
+     ["--start-map", "meadow", "--start-pos", "31,21", "--start-time", "22:00", "--press", STROLL, "--steps", "420"]),
     ("stress", "Большая карта (2000 жителей)", "stress", ["--new-game", "--press", STROLL, "--steps", "420"]),
     # Переход с луга на большую карту (M12b): шаг влево — на событие-переход большого проекта, через 2 с после запуска
     # (первая секунда в сводки не идёт).
@@ -115,6 +121,13 @@ def summarize(profiles, skip_first=True):
         "textureMB": max(s["counters"]["textureBytes"] for s in seconds) / 2**20,
         "bufferMB": max(s["counters"]["bufferBytes"] for s in seconds) / 2**20,
     }
+    # Время GPU (M13d): кадр и освещение карты — под Xvfb это программный Vulkan, сравнивать только «до / после».
+    gpu = [s["gpu"] for s in seconds if s.get("gpu", -1) >= 0]
+    if gpu:
+        result["gpu"] = statistics.mean(gpu)
+    light = [s["lightGpu"] for s in seconds if s.get("lightGpu", -1) >= 0]
+    if light:
+        result["lightGpu"] = statistics.mean(light)
     # Выделения памяти за кадр (M12d): медиана по кадрам секунды — средняя по секундам, больше всего за кадр.
     counted = [s["memory"] for s in seconds if s.get("memory", {}).get("counting")]
     if counted:
@@ -325,6 +338,11 @@ def table(results, before=None):
     for key, label, *_ in PLAYER_SCENARIOS:
         add(f"Плеер · {label}: ЦП кадра, мс", ["player", key, "frame", "cpu"], 2)
         add(f"Плеер · {label}: вызовов рисования", ["player", key, "frame", "drawCalls"], 0)
+    # С M13d: время GPU кадра и освещения карты (программный Vulkan под Xvfb — только для сравнения «до / после»).
+    for key, label, *_ in PLAYER_SCENARIOS:
+        if key in ("map", "noon", "night", "house"):
+            add(f"Плеер · {label}: GPU кадра, мс", ["player", key, "frame", "gpu"], 2)
+            add(f"Плеер · {label}: освещение и тени, мс GPU", ["player", key, "frame", "lightGpu"], 2)
     # С M12d: выделения памяти за кадр (медиана кадров секунды, среднее по секундам) и больше всего за кадр.
     for key, label, *_ in PLAYER_SCENARIOS:
         add(f"Плеер · {label}: выделений за кадр", ["player", key, "frame", "allocs"], 1)

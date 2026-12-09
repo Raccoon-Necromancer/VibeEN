@@ -564,6 +564,7 @@ TEST_CASE("Профайлер плейтеста: строка ##profile раз�
                         .textureBytes = 4096,
                         .bufferBytes = 8192,
                         .gpuMs = 2.5,
+                        .lightingGpuMs = 0.75,
                         .entities = 15};
     summary.slow.push_back({{core::ProfileSource::Kind::MapEvent, "meadow", 5, 1, {}, {}}, 3.5, 3.5, 1});
     summary.slow.push_back(
@@ -578,6 +579,7 @@ TEST_CASE("Профайлер плейтеста: строка ##profile раз�
     CHECK(parsed->phaseMs[static_cast<std::size_t>(core::ProfilePhase::Events)] == doctest::Approx(1.25));
     CHECK(parsed->counters.vertices == 9000);
     CHECK(parsed->counters.gpuMs == doctest::Approx(2.5));
+    CHECK(parsed->counters.lightingGpuMs == doctest::Approx(0.75)); // освещение карты (M13d)
     REQUIRE(parsed->slow.size() == 2);
     CHECK(parsed->slow[0].source == summary.slow[0].source);
     CHECK(parsed->slow[1].source == summary.slow[1].source);

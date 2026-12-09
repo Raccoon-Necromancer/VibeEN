@@ -100,6 +100,7 @@ struct FrameCounters {
     std::uint64_t textureBytes = 0; // память текстур (и промежуточных целей)
     std::uint64_t bufferBytes = 0; // память буферов
     double gpuMs = -1.0; // время кадра на GPU; < 0 — устройство не умеет метки времени
+    double lightingGpuMs = -1.0; // из них освещение и тени карты (M13d); < 0 — нет меток или освещения
     std::uint32_t entities = 0; // сущностей сцены
 };
 
@@ -255,6 +256,8 @@ private:
     std::array<double, kProfilePhaseCount> m_phaseMs{};
     double m_gpuMs = 0.0;
     int m_gpuFrames = 0;
+    double m_lightingGpuMs = 0.0;
+    int m_lightingGpuFrames = 0;
     FrameCounters m_counters;
     // Медленное: записи живут, пока источник вызывается (секунда без вызовов — удаляется).
     std::map<ProfileSource, ProfileSlow, SourceLess> m_slow;

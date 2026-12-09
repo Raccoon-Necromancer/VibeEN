@@ -172,6 +172,8 @@ void Profiler::reset() {
     m_phaseMs = {};
     m_gpuMs = 0.0;
     m_gpuFrames = 0;
+    m_lightingGpuMs = 0.0;
+    m_lightingGpuFrames = 0;
     m_counters = {};
     m_slow.clear();
     m_frameAllocations.clear();
@@ -209,6 +211,10 @@ void Profiler::frameBoundary(Clock::time_point now) {
         if (m_counters.gpuMs >= 0.0) {
             m_gpuMs += m_counters.gpuMs;
             ++m_gpuFrames;
+        }
+        if (m_counters.lightingGpuMs >= 0.0) {
+            m_lightingGpuMs += m_counters.lightingGpuMs;
+            ++m_lightingGpuFrames;
         }
     }
     // Незакрытые зоны (их быть не должно) кадр не переживают.
@@ -287,6 +293,7 @@ void Profiler::finishSecond(Clock::time_point now) {
     }
     summary.counters = m_counters;
     summary.counters.gpuMs = m_gpuFrames > 0 ? m_gpuMs / m_gpuFrames : -1.0;
+    summary.counters.lightingGpuMs = m_lightingGpuFrames > 0 ? m_lightingGpuMs / m_lightingGpuFrames : -1.0;
     summary.slow.reserve(m_slow.size());
     for (auto it = m_slow.begin(); it != m_slow.end();) {
         ProfileSlow& slow = it->second;
@@ -318,6 +325,8 @@ void Profiler::finishSecond(Clock::time_point now) {
     m_phaseMs = {};
     m_gpuMs = 0.0;
     m_gpuFrames = 0;
+    m_lightingGpuMs = 0.0;
+    m_lightingGpuFrames = 0;
 }
 
 void Profiler::beginZone(ProfilePhase phase, Clock::time_point now) {
@@ -392,6 +401,10 @@ std::string profileSummaryJson(const ProfileSummary& summary) {
     appendNumber(out, summary.otherMs);
     out += ",\"gpu\":";
     appendNumber(out, summary.counters.gpuMs);
+    if (summary.counters.lightingGpuMs >= 0.0) {
+        out += ",\"lightGpu\":"; // освещение карты (M13d) — только когда было
+        appendNumber(out, summary.counters.lightingGpuMs);
+    }
     const FrameCounters& c = summary.counters;
     out += ",\"counters\":{\"drawCalls\":" + std::to_string(c.drawCalls) +
            ",\"vertices\":" + std::to_string(c.vertices) + ",\"textures\":" + std::to_string(c.textures) +
