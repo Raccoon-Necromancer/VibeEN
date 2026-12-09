@@ -317,3 +317,188 @@ TEST_CASE("Перенос по словам") {
         CHECK(wrapped(*font, "аб", 1.0f) == std::vector<std::string>{"а", "б"});
     }
 }
+
+// --- SDF-текст (M13e) -------------------------------------------------------------------------
+
+TEST_CASE("шрифт: поле расстояний глифа — внутри больше края, снаружи меньше") {
+    auto font = loadTestFont();
+    const ShapedLine line = font->shape("Ж О", 24);
+    REQUIRE(line.glyphs.size() == 3);
+
+    for (const std::uint32_t id : {line.glyphs[0].glyph, line.glyphs[2].glyph}) {
+        GlyphBitmap field;
+        REQUIRE(font->rasterizeSdf(id, field));
+        GlyphBitmap raster;
+        REQUIRE(font->rasterize(id, kSdfBaseSize, raster));
+        // Поле шире глифа на kSdfSpread с каждой стороны.
+        CHECK(field.width >= raster.width + kSdfSpread * 2 - 2);
+        CHECK(field.height >= raster.height + kSdfSpread * 2 - 2);
+        CHECK(std::abs(field.left - (raster.left - kSdfSpread)) <= 2);
+        CHECK(std::abs(field.top - (raster.top + kSdfSpread)) <= 2);
+        // Углы поля — далеко снаружи.
+        CHECK(coverageAt(field, 0, 0) < 64);
+        CHECK(coverageAt(field, field.width - 1, field.height - 1) < 64);
+
+        // Сверка с растром того же размера: где растр сплошной (пиксель и соседи), поле — внутри; где пусто — снаружи.
+        const auto rasterAt = [&](int x, int y) -> int {
+            if (x < 0 || y < 0 || x >= raster.width || y >= raster.height) {
+                return 0;
+            }
+            return coverageAt(raster, x, y);
+        };
+        int inside = 0;
+        int outside = 0;
+        int wrong = 0;
+        for (int y = 0; y < field.height; ++y) {
+            for (int x = 0; x < field.width; ++x) {
+                const int rx = x + field.left - raster.left;
+                const int ry = y - field.top + raster.top;
+                int lowest = 255;
+                int highest = 0;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        lowest = std::min(lowest, rasterAt(rx + dx, ry + dy));
+                        highest = std::max(highest, rasterAt(rx + dx, ry + dy));
+                    }
+                }
+                const int value = coverageAt(field, x, y);
+                if (lowest == 255) {
+                    ++inside;
+                    wrong += value > 128 ? 0 : 1;
+                } else if (highest == 0) {
+                    ++outside;
+                    wrong += value < 128 ? 0 : 1;
+                }
+            }
+        }
+        CHECK(inside > 20);
+        CHECK(outside > 200);
+        CHECK(wrong == 0);
+    }
+
+    // Пробел — пустое поле, не ошибка.
+    GlyphBitmap space;
+    CHECK(font->rasterizeSdf(line.glyphs[1].glyph, space));
+    CHECK(space.width == 0);
+}
+
+namespace {
+
+// Прямоугольник, охватывающий спрайты [from, to).
+RectF spriteBounds(const std::vector<FakeRenderer::Sprite>& sprites, std::size_t from, std::size_t to) {
+    float x0 = 1e9f;
+    float y0 = 1e9f;
+    float x1 = -1e9f;
+    float y1 = -1e9f;
+    for (std::size_t i = from; i < to; ++i) {
+        const RectF& target = sprites[i].target;
+        x0 = std::min(x0, target.x);
+        y0 = std::min(y0, target.y);
+        x1 = std::max(x1, target.x + target.width);
+        y1 = std::max(y1, target.y + target.height);
+    }
+    return {x0, y0, x1 - x0, y1 - y0};
+}
+
+} // namespace
+
+TEST_CASE("текст: SDF-строка той же ширины, что растровая, масштаб — вокруг середины") {
+    FakeRenderer renderer(1920, 1080, true);
+    TextRenderer text(renderer, loadTestFont());
+    const std::string line = "Луговая поляна";
+
+    const TextSize raster = text.draw(line, 100.0f, 50.0f, styleOf(24, TextAlign::Center));
+    REQUIRE(renderer.sprites.size() == 13);
+    const std::uint32_t rasterPage = renderer.sprites.front().texture;
+    renderer.sprites.clear();
+
+    TextStyle style = styleOf(24, TextAlign::Center);
+    style.sdf = true;
+    const TextSize sdf = text.draw(line, 100.0f, 50.0f, style);
+    CHECK(sdf.width == doctest::Approx(raster.width));
+    CHECK(sdf.height == doctest::Approx(raster.height));
+    REQUIRE(renderer.sprites.size() == 13); // пробел не рисуется
+    // SDF-глифы — своей страницей атласа и порогом края kSdfEdge; поле базового размера уменьшено до 24 px.
+    for (const auto& sprite : renderer.sprites) {
+        CHECK(sprite.texture != rasterPage);
+        CHECK(sprite.sdfEdge == doctest::Approx(kSdfEdge));
+        CHECK(sprite.target.width == doctest::Approx(sprite.source.width * 24.0f / kSdfBaseSize));
+    }
+    CHECK(text.atlasStats().pages == 2);
+    // Без поля по краям глифы занимают ширину строки.
+    const RectF one = spriteBounds(renderer.sprites, 0, renderer.sprites.size());
+    const float pad = static_cast<float>(kSdfSpread) * 24.0f / static_cast<float>(kSdfBaseSize);
+    CHECK(one.width - pad * 2.0f == doctest::Approx(raster.width).epsilon(0.08));
+    CHECK(one.x + one.width / 2.0f == doctest::Approx(100.0f).epsilon(0.02));
+
+    // Вдвое крупнее — те же глифы атласа (без новых записей), вокруг той же середины.
+    const int writes = renderer.textureWrites;
+    renderer.sprites.clear();
+    style.scale = 2.0f;
+    const TextSize twice = text.draw(line, 100.0f, 50.0f, style);
+    CHECK(renderer.textureWrites == writes);
+    CHECK(twice.width == doctest::Approx(raster.width * 2.0f));
+    REQUIRE(renderer.sprites.size() == 13);
+    const RectF two = spriteBounds(renderer.sprites, 0, renderer.sprites.size());
+    CHECK(two.width == doctest::Approx(one.width * 2.0f).epsilon(0.01));
+    CHECK(two.x + two.width / 2.0f == doctest::Approx(one.x + one.width / 2.0f).epsilon(0.01));
+    // Середина по вертикали — середина прямоугольника строки (верх 50, высота строки шрифта).
+    const float pivotY = 50.0f + raster.height / 2.0f;
+    CHECK(two.y + two.height / 2.0f == doctest::Approx(pivotY + (one.y + one.height / 2.0f - pivotY) * 2.0f));
+
+    // Масштаб ≠ 1 включает SDF сам.
+    renderer.sprites.clear();
+    TextStyle zoomed = styleOf(24, TextAlign::Center);
+    zoomed.scale = 1.5f;
+    text.draw(line, 100.0f, 50.0f, zoomed);
+    REQUIRE(renderer.sprites.size() == 13);
+    CHECK(renderer.sprites.front().sdfEdge >= 0.0f);
+}
+
+TEST_CASE("текст: обводка, тень и свечение SDF-текста — порогами поля, без второго растра") {
+    FakeRenderer renderer(1920, 1080, true);
+    TextRenderer text(renderer, loadTestFont());
+    TextStyle style = styleOf(32, TextAlign::Left, /*shadow=*/true);
+    style.sdf = true;
+    style.color = {1.0f, 1.0f, 1.0f, 1.0f};
+    style.outline = 2;
+    style.outlineColor = {0.0f, 0.0f, 1.0f, 1.0f};
+    style.glow = 6;
+    style.glowColor = {1.0f, 0.8f, 0.2f, 0.5f};
+    text.draw("Енот", 10.0f, 10.0f, style);
+    // Свечение, тень, обводка, заливка — по 4 глифа.
+    REQUIRE(renderer.sprites.size() == 16);
+    const auto& glow = renderer.sprites[0];
+    const auto& shadow = renderer.sprites[4];
+    const auto& border = renderer.sprites[8];
+    const auto& fill = renderer.sprites[12];
+    CHECK(fill.sdfEdge == doctest::Approx(kSdfEdge));
+    CHECK(fill.sdfSoftness == doctest::Approx(0.0f));
+    CHECK(border.sdfEdge < fill.sdfEdge);
+    CHECK(border.tint.b == doctest::Approx(1.0f));
+    CHECK(shadow.sdfEdge == doctest::Approx(border.sdfEdge)); // тень — силуэт обводки
+    CHECK(shadow.target.x > border.target.x);
+    CHECK(glow.sdfSoftness > 0.0f);
+    CHECK(glow.sdfEdge - glow.sdfSoftness < border.sdfEdge); // ореол шире обводки
+    CHECK(glow.sdfEdge + glow.sdfSoftness == doctest::Approx(kSdfEdge)); // и доходит до контура
+    // Все слои — из одних и тех же глифов атласа.
+    CHECK(glow.source.x == doctest::Approx(fill.source.x));
+    CHECK(border.source.width == doctest::Approx(fill.source.width));
+    CHECK(text.atlasStats().glyphs == 4);
+
+    // Обводка растёт вместе с текстом: порог поля от масштаба не зависит.
+    const float edge = border.sdfEdge;
+    renderer.sprites.clear();
+    style.scale = 3.0f;
+    text.draw("Енот", 10.0f, 10.0f, style);
+    REQUIRE(renderer.sprites.size() == 16);
+    CHECK(renderer.sprites[8].sdfEdge == doctest::Approx(edge));
+    // Толстая обводка мелкого текста упирается в край поля, а не выходит за него.
+    renderer.sprites.clear();
+    style = styleOf(8);
+    style.sdf = true;
+    style.outline = kMaxOutline;
+    text.draw("Енот", 10.0f, 10.0f, style);
+    REQUIRE(renderer.sprites.size() == 8);
+    CHECK(renderer.sprites[0].sdfEdge > 0.0f);
+}

@@ -1430,6 +1430,30 @@ jobs:
             echo "::error::Предупреждения в сценарии «Мерцание сундука»"
             exit 1
           fi
+      - name: Числа урона — SDF-текст с наездом (M13e, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-damage damage.log
+          # Начало боя со слаймами (как в сценарии «Бой со слаймами»): Слайм B бьёт Енота, цифра урона появляется
+          # вдвое крупнее и садится в свой размер — SDF-текстом с обводкой. Снимок — цифра на наезде, буквы чёткие.
+          WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          PRESS="$WALK"
+          for k in $(seq 0 30); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-damage \
+            --press "$PRESS" --steps 276 --screenshot damage-${{ matrix.preset }}.png 2>&1 | tee damage.log
+          grep -q "Снимок кадра сохранён" damage.log
+          grep -Eq "\[battle\] Енот получает [0-9]+ урона" damage.log
+          grep -q "Атлас глифов: страница [0-9]* — SDF-глифы" damage.log
+          if grep -q "\[vulkan\]" damage.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|battle|player|game|render|save)\]" damage.log; then
+            echo "::error::Предупреждения в сценарии «Числа урона»"
+            exit 1
+          fi
       - name: Ворона — тряска экрана перед боем (M13c, автоматический ввод --press)
         shell: bash
         run: |
@@ -2014,6 +2038,13 @@ jobs:
             night.log
             fire-${{ matrix.preset }}.png
             fire.log
+            grade-06-${{ matrix.preset }}.png
+            grade-22-${{ matrix.preset }}.png
+            grade.log
+            chest-${{ matrix.preset }}.png
+            chest.log
+            damage-${{ matrix.preset }}.png
+            damage.log
             shake-${{ matrix.preset }}.png
             shake.log
             shake-battle.log
@@ -2026,6 +2057,8 @@ jobs:
             editor-weather-${{ matrix.preset }}.png
             editor-lighting-${{ matrix.preset }}.png
             editor-particles-${{ matrix.preset }}.png
+            editor-filters-${{ matrix.preset }}.png
+            editor-shaders-${{ matrix.preset }}.png
             editor-m13.log
           if-no-files-found: ignore
 

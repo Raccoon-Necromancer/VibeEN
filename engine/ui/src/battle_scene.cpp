@@ -48,6 +48,7 @@ constexpr int kIntroSteps = 24; // экран боя проявляется из
 constexpr int kHopSteps = 14; // враг подпрыгивает перед действием
 constexpr int kPopupSteps = 56; // цифра урона видна
 constexpr float kPopupFont = 30.0f;
+constexpr float kPopupZoomSteps = 9.0f; // наезд цифры (M13e): 2× → 1×
 constexpr int kFlashFrames = 20; // строка партии вспыхивает от урона
 // Раскладка (лп интерфейса): журнал и партия — полупрозрачные полосы без рамки окна, команды —
 // полоса кнопок, видна только в ход бойца. Поле боя — всё, что между ними.
@@ -380,7 +381,7 @@ private:
                     event.mp ? Color{0.55f, 0.7f, 1.0f, 1.0f}
                              : (event.critical ? Color{1.0f, 0.85f, 0.3f, 1.0f} : Color{1.0f, 1.0f, 1.0f, 1.0f});
                 popup(*target, event.mp ? value + " MP" : (event.critical ? value + "!" : value), color,
-                      event.critical ? kPopupFont * 1.3f : kPopupFont);
+                      event.critical ? kPopupFont * 1.3f : kPopupFont, /*glow=*/event.critical && !event.mp);
             }
             break;
         case EventKind::Recover:
@@ -706,7 +707,7 @@ private:
         }
     }
 
-    void popup(BattlerRef target, std::string text, Color color, float size = kPopupFont) {
+    void popup(BattlerRef target, std::string text, Color color, float size = kPopupFont, bool glow = false) {
         // Несколько цифр подряд у одной цели (урон и лечение, удар по всем дважды) — столбиком.
         int row = 0;
         for (const Popup& other : m_popups) {
@@ -714,7 +715,7 @@ private:
                 ++row;
             }
         }
-        m_popups.push_back({target, std::move(text), color, size, 0, row});
+        m_popups.push_back({target, std::move(text), color, size, 0, row, glow});
     }
 
     void ended(ScreenScene& screen) {
@@ -1136,9 +1137,15 @@ private:
             const float fade =
                 popup.age > kPopupSteps - 14 ? static_cast<float>(kPopupSteps - popup.age) / 14.0f : 1.0f;
             const RectF at = painter.toPixels({rect.x + rect.width / 2.0f, y, 0.0f, 0.0f});
-            // С обводкой скина (M13b) цифра читается и на светлом фоне боя; гаснут и заливка, и обводка, и тень.
-            painter.faded(fade).text(popup.text, at.x, at.y, popup.size, popup.color, render::TextAlign::Center,
-                                     /*outline=*/true);
+            // Наезд (M13e): цифра появляется вдвое крупнее и за kPopupZoomSteps шагов садится в свой размер —
+            // SDF-текстом, без размытия. С обводкой скина (M13b) цифра читается и на светлом фоне боя; гаснут и
+            // заливка, и обводка, и тень. Крит — со свечением своего цвета.
+            const float zoomLeft = std::max(0.0f, 1.0f - static_cast<float>(popup.age) / kPopupZoomSteps);
+            const float zoom = 1.0f + zoomLeft * zoomLeft;
+            const Color glow =
+                popup.glow ? Color{popup.color.r, popup.color.g, popup.color.b, 0.45f} : Color{0.0f, 0.0f, 0.0f, 0.0f};
+            painter.faded(fade).scaledText(popup.text, at.x, at.y, popup.size, popup.color, zoom,
+                                           render::TextAlign::Center, glow);
         }
     }
 
@@ -1427,6 +1434,7 @@ private:
         float size = kPopupFont;
         int age = 0;
         int row = 0; // столбик цифр у одной цели
+        bool glow = false; // свечение (крит)
     };
     Stage m_stage = Stage::Idle;
     std::size_t m_results = 0; // сколько записей после «применяет» — результаты

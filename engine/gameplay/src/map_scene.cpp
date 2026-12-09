@@ -1013,6 +1013,10 @@ void MapScene::drawMapBanner(render::Renderer& renderer) {
         opacity = (kFadeOutEnd - time) / (kFadeOutEnd - kHoldEnd);
     }
     const auto alpha = static_cast<float>(opacity);
+    // Выплывает с увеличением (M13e): за 0,4 с от 0,6 до своего размера — SDF-текстом, буквы чёткие на всём пути.
+    constexpr double kZoomFrames = 24.0;
+    const double zoomLeft = std::max(0.0, 1.0 - time / kZoomFrames);
+    const auto zoom = static_cast<float>(1.0 - 0.4 * zoomLeft * zoomLeft);
 
     const render::Viewport& viewport = renderer.viewport();
     const double scale = viewport.scale;
@@ -1031,16 +1035,26 @@ void MapScene::drawMapBanner(render::Renderer& renderer) {
     style.outline = render::TextRenderer::outlineFor(m_context.titleOutlineWidth, scale);
     style.outlineColor = m_context.titleOutline;
     style.outlineColor.a *= alpha;
+    style.sdf = true;
+    style.scale = zoom;
     const render::TextSize size = m_context.text->measure(m_mapName, style.pixelSize);
 
     const float padX = px(28.0);
     const float padY = px(10.0);
     const RectF plate{std::round(centerX - size.width / 2.0f - padX), top, std::round(size.width + padX * 2.0f),
                       std::round(size.height + padY * 2.0f)};
-    renderer.drawRect(plate, {0.08f, 0.1f, 0.14f, 0.6f * alpha});
+    // Плашка растёт вместе с надписью — вокруг общей середины.
+    const auto zoomed = [&](const RectF& rect) {
+        const float middleX = plate.x + plate.width / 2.0f;
+        const float middleY = plate.y + plate.height / 2.0f;
+        return RectF{middleX + (rect.x - middleX) * zoom, middleY + (rect.y - middleY) * zoom, rect.width * zoom,
+                     rect.height * zoom};
+    };
+    renderer.drawRect(zoomed(plate), {0.08f, 0.1f, 0.14f, 0.6f * alpha});
     const float line = std::max(1.0f, px(2.0));
     const render::Color accent{1.0f, 0.86f, 0.3f, 0.9f * alpha};
-    renderer.drawRect({plate.x + padX / 2.0f, plate.y + plate.height - line * 2.0f, plate.width - padX, line}, accent);
+    renderer.drawRect(zoomed({plate.x + padX / 2.0f, plate.y + plate.height - line * 2.0f, plate.width - padX, line}),
+                      accent);
     m_context.text->draw(m_mapName, centerX, top + padY, style);
 }
 

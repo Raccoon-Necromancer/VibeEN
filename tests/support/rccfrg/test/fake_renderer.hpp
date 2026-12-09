@@ -27,6 +27,7 @@ public:
         std::uint32_t shader = 0; // drawMaterial (M13e): шейдер материала
         float sdfEdge = -1.0f; // drawSdf (M13e): порог края; < 0 — обычный спрайт
         render::ShaderParams shaderParams; // drawMaterial
+        float sdfSoftness = 0.0f; // drawSdf: мягкость
     };
     // Вызов drawGeometry (частицы, M13a).
     struct GeometryDraw {
@@ -126,7 +127,7 @@ public:
     void drawSprite(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
                     render::Color tint, render::BlendMode blend) override {
         if (m_recordSprites) {
-            sprites.push_back({source, target, tint, blend, texture.id, 0, -1.0f, {}});
+            sprites.push_back({source, target, tint, blend, texture.id, 0, -1.0f, {}, 0.0f});
         }
     }
     using render::Renderer::drawSpriteMesh;
@@ -136,9 +137,9 @@ public:
         }
     }
     void drawSdf(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
-                 render::Color tint, float edge, float /*softness*/) override {
+                 render::Color tint, float edge, float softness) override {
         if (m_recordSprites) {
-            sprites.push_back({source, target, tint, render::BlendMode::Normal, texture.id, 0, edge, {}});
+            sprites.push_back({source, target, tint, render::BlendMode::Normal, texture.id, 0, edge, {}, softness});
         }
     }
     render::Shader createShader(std::span<const std::uint32_t> spirv, render::ShaderKind kind) override {
@@ -158,7 +159,8 @@ public:
     void drawMaterial(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
                       render::Color tint, const render::Shader& shader, const render::ShaderParams& params) override {
         if (m_recordSprites) {
-            sprites.push_back({source, target, tint, render::BlendMode::Normal, texture.id, shader.id, -1.0f, params});
+            sprites.push_back(
+                {source, target, tint, render::BlendMode::Normal, texture.id, shader.id, -1.0f, params, 0.0f});
         }
     }
     render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> vertices,

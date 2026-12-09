@@ -212,3 +212,27 @@ TEST_CASE("Атлас глифов: 5000 разных глифов, места �
     // Глифы последних кадров — на месте.
     CHECK(atlas.find(keys.back(), 51) != nullptr);
 }
+
+TEST_CASE("Атлас глифов: у растровых и SDF-глифов — свои страницы и свой предел (M13e)") {
+    // По одной странице на группу: 4 глифа 14×10 на странице 32×32.
+    GlyphAtlas atlas(smallAtlas(1));
+    CHECK(atlas.addPage(0) == 0); // первая страница растровых глифов — заранее
+    CHECK(atlas.addPage(0) == -1); // предел группы
+    CHECK(atlas.pageCount() == 1);
+
+    const std::uint64_t frame = 100;
+    for (std::uint64_t key = 1; key <= 4; ++key) {
+        const GlyphAtlas::Glyph* glyph = put(atlas, key, frame);
+        REQUIRE(glyph != nullptr);
+        CHECK(glyph->page == 0);
+    }
+    // SDF-глиф не ложится на страницу растровых, а получает свою, хотя растровые уже упёрлись в предел.
+    const GlyphAtlas::Glyph* sdf = atlas.insert(1000, 14, 10, 0, 0, frame, frame - 1, /*group=*/1).glyph;
+    REQUIRE(sdf != nullptr);
+    CHECK(sdf->page == 1);
+    CHECK(atlas.pageGroup(1) == 1);
+    CHECK(atlas.pageCount() == 2);
+    // Пятый растровый глиф не вытесняет SDF-полки: страница растровых полна глифами кадров в полёте.
+    CHECK(put(atlas, 5, frame) == nullptr);
+    CHECK(atlas.find(1000, frame) != nullptr);
+}

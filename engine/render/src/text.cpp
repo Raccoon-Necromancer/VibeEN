@@ -141,8 +141,10 @@ std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixel
 
 TextRenderer::TextRenderer(Renderer& renderer, std::unique_ptr<Font> font, const GlyphAtlas::Config& atlas)
     : m_renderer(renderer), m_font(std::move(font)), m_atlas(atlas) {
-    // Первая страница — сразу: создание текстуры ждёт GPU, пусть это будет не посреди кадра.
-    addPage();
+    // Первая страница растровых глифов — сразу: создание текстуры ждёт GPU, пусть это будет не посреди кадра.
+    if (m_atlas.addPage(kRasterGroup) >= 0) {
+        addPage(kRasterGroup);
+    }
 }
 
 TextRenderer::~TextRenderer() {
@@ -151,17 +153,23 @@ TextRenderer::~TextRenderer() {
     }
 }
 
-bool TextRenderer::addPage() {
+bool TextRenderer::addPage(int group) {
     const int size = m_atlas.config().pageSize;
     Page page;
-    // Глифы рисуются в целых пикселях один к одному — фильтр «ближайший сосед».
-    page.texture = m_renderer.createAlphaTexture(size, size, TextureFilter::Nearest);
+    page.group = group;
+    // Растровые глифы рисуются в целых пикселях один к одному — фильтр «ближайший сосед»; поле SDF-глифа
+    // увеличивается и уменьшается — линейная выборка.
+    page.texture =
+        m_renderer.createAlphaTexture(size, size, group == kSdfGroup ? TextureFilter::Linear : TextureFilter::Nearest);
     if (!page.texture.valid()) {
         RCCFRG_LOG_ERROR("render", "Не удалось создать страницу атласа глифов");
         return false;
     }
     page.pixels.assign(static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 0);
     m_pages.push_back(std::move(page));
+    if (group == kSdfGroup) {
+        RCCFRG_LOG_INFO("render", "Атлас глифов: страница %d — SDF-глифы", static_cast<int>(m_pages.size()) - 1);
+    }
     return true;
 }
 
@@ -188,23 +196,23 @@ TextSize TextRenderer::measure(std::string_view utf8, int pixelSize) {
     return size;
 }
 
-const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize, int outline) {
-    const std::uint64_t key = glyphKey(id, pixelSize, outline);
+template <typename Raster>
+const GlyphAtlas::Glyph* TextRenderer::cachedGlyph(std::uint64_t key, int group, std::uint32_t id, int pixelSize,
+                                                   Raster raster) {
     const std::uint64_t frame = m_renderer.frameNumber();
     if (const GlyphAtlas::Glyph* found = m_atlas.find(key, frame)) {
         return found;
     }
 
     GlyphBitmap bitmap;
-    if (outline > 0 ? !m_font->rasterizeOutline(id, pixelSize, outline, bitmap)
-                    : !m_font->rasterize(id, pixelSize, bitmap)) {
+    if (!raster(bitmap)) {
         return nullptr;
     }
     // Глифы кадров, которые GPU может ещё читать (и текущего: записи кадра идут до всех его проходов), не вытесняются.
     constexpr auto kInFlight = static_cast<std::uint64_t>(kMaxFramesInFlight - 1);
     const std::uint64_t protectFrom = frame >= kInFlight ? frame - kInFlight : 0;
     const GlyphAtlas::Insert placed =
-        m_atlas.insert(key, bitmap.width, bitmap.height, bitmap.left, bitmap.top, frame, protectFrom);
+        m_atlas.insert(key, bitmap.width, bitmap.height, bitmap.left, bitmap.top, frame, protectFrom, group);
     if (placed.glyph == nullptr) {
         if (!m_overflowWarned) {
             RCCFRG_LOG_WARN("render", "Атлас глифов полон: глиф %u размера %d не нарисован (предупреждение — один раз)",
@@ -217,8 +225,9 @@ const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize, in
     if (atlasGlyph.page < 0) {
         return &atlasGlyph; // без растра
     }
+    // Текстуры страниц — по порядку страниц атласа (страница не создалась раньше — создаётся сейчас).
     while (static_cast<int>(m_pages.size()) <= atlasGlyph.page) {
-        if (!addPage()) {
+        if (!addPage(m_atlas.pageGroup(static_cast<int>(m_pages.size())))) {
             return nullptr;
         }
     }
@@ -245,6 +254,18 @@ const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize, in
     return &atlasGlyph;
 }
 
+const GlyphAtlas::Glyph* TextRenderer::glyph(std::uint32_t id, int pixelSize, int outline) {
+    return cachedGlyph(glyphKey(id, pixelSize, outline), kRasterGroup, id, pixelSize, [&](GlyphBitmap& bitmap) {
+        return outline > 0 ? m_font->rasterizeOutline(id, pixelSize, outline, bitmap)
+                           : m_font->rasterize(id, pixelSize, bitmap);
+    });
+}
+
+const GlyphAtlas::Glyph* TextRenderer::sdfGlyph(std::uint32_t id) {
+    return cachedGlyph(glyphKey(id, kSdfBaseSize, 0, /*kind=*/1), kSdfGroup, id, kSdfBaseSize,
+                       [&](GlyphBitmap& bitmap) { return m_font->rasterizeSdf(id, bitmap); });
+}
+
 void TextRenderer::flushAtlas() {
     const auto pageSize = static_cast<std::size_t>(m_atlas.config().pageSize);
     for (Page& page : m_pages) {
@@ -260,6 +281,9 @@ void TextRenderer::flushAtlas() {
 }
 
 TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextStyle& style) {
+    if (style.sdf || style.scale != 1.0f) {
+        return drawSdf(utf8, x, y, style);
+    }
     TextSize size;
     if (m_pages.empty() || utf8.empty()) {
         return size;
@@ -335,6 +359,105 @@ TextSize TextRenderer::draw(std::string_view utf8, float x, float y, const TextS
     }
     emit(outlined, 0.0f, 0.0f, style.outlineColor);
     emit(placed, 0.0f, 0.0f, style.color);
+    return size;
+}
+
+TextSize TextRenderer::drawSdf(std::string_view utf8, float x, float y, const TextStyle& style) {
+    TextSize size;
+    const float scale = style.scale;
+    if (utf8.empty() || !(scale > 0.0f) || !std::isfinite(scale)) {
+        return size;
+    }
+    const int pixelSize = std::max(1, style.pixelSize);
+    const FontMetrics metrics = m_font->metrics(pixelSize);
+
+    // Раскладка — как у растрового текста размера pixelSize: те же строки HarfBuzz и базовые линии, ширины совпадают.
+    // Масштаб — вокруг середины прямоугольника текста.
+    const TextSize layout = measure(utf8, pixelSize);
+    float pivotX = x;
+    if (style.align == TextAlign::Left) {
+        pivotX = x + layout.width / 2.0f;
+    } else if (style.align == TextAlign::Right) {
+        pivotX = x - layout.width / 2.0f;
+    }
+    const float pivotY = y + layout.height / 2.0f;
+    // Пиксель поля базового размера → пиксели экрана.
+    const float factor = static_cast<float>(pixelSize) * scale / static_cast<float>(kSdfBaseSize);
+
+    struct Placed {
+        int page;
+        PixelRect source;
+        RectF target;
+    };
+    core::FrameVector<Placed> placed(&core::frameArena());
+    placed.reserve(utf8.size());
+    float baseline = std::round(y + metrics.ascender);
+    forEachLine(utf8, [&](std::string_view text) {
+        const ShapedLine line = m_font->shape(text, pixelSize, &core::frameArena());
+        float left = x;
+        if (style.align == TextAlign::Center) {
+            left = x - line.width / 2.0f;
+        } else if (style.align == TextAlign::Right) {
+            left = x - line.width;
+        }
+        left = std::round(left);
+        for (const ShapedGlyph& shaped : line.glyphs) {
+            const GlyphAtlas::Glyph* atlasGlyph = sdfGlyph(shaped.glyph);
+            if (atlasGlyph == nullptr || atlasGlyph->page < 0) {
+                continue;
+            }
+            // Точка глифа на базовой линии — в раскладке размера pixelSize, затем масштаб вокруг середины.
+            const float penX = pivotX + (left + shaped.x - pivotX) * scale;
+            const float penY = pivotY + (baseline + shaped.y - pivotY) * scale;
+            const PixelRect& rect = atlasGlyph->rect;
+            placed.push_back({atlasGlyph->page,
+                              rect,
+                              {penX + static_cast<float>(atlasGlyph->left) * factor,
+                               penY - static_cast<float>(atlasGlyph->top) * factor,
+                               static_cast<float>(rect.width) * factor, static_cast<float>(rect.height) * factor}});
+        }
+        baseline += std::round(metrics.lineHeight);
+    });
+    size.width = layout.width * scale;
+    size.height = layout.height * scale;
+
+    flushAtlas();
+
+    // Порог поля для края, сдвинутого наружу на width пикселей экрана при scale 1: обводка и свечение растут вместе
+    // с текстом. Значение поля меняется на 128/255 за kSdfSpread пикселей базового размера.
+    const auto edgeOutside = [&](float width) {
+        const float basePixels = width * static_cast<float>(kSdfBaseSize) / static_cast<float>(pixelSize);
+        return kSdfEdge - basePixels * 128.0f / (255.0f * static_cast<float>(kSdfSpread));
+    };
+    const auto emit = [&](float edge, float softness, float dx, float dy, Color color) {
+        for (const Placed& p : placed) {
+            m_renderer.drawSdf(m_pages[static_cast<std::size_t>(p.page)].texture,
+                               {static_cast<float>(p.source.x), static_cast<float>(p.source.y),
+                                static_cast<float>(p.source.width), static_cast<float>(p.source.height)},
+                               {p.target.x + dx, p.target.y + dy, p.target.width, p.target.height}, color, edge,
+                               softness);
+        }
+    };
+    // Поле кончается в kSdfSpread пикселях базового размера от контура: пороги — не ниже 0,02.
+    constexpr float kMinEdge = 0.02f;
+    // Свечение — мягкий ореол от контура до glow пикселей наружу: порог посередине, мягкость — на половину ширины.
+    const int glow = std::clamp(style.glow, 0, kMaxGlow);
+    if (glow > 0) {
+        const float outer = std::max(edgeOutside(static_cast<float>(glow)), kMinEdge);
+        const float half = (kSdfEdge - outer) / 2.0f;
+        emit(outer + half, half, 0.0f, 0.0f, style.glowColor);
+    }
+    const int outline = std::clamp(style.outline, 0, kMaxOutline);
+    const float outlineEdge = outline > 0 ? std::max(edgeOutside(static_cast<float>(outline)), kMinEdge) : kSdfEdge;
+    // Тень — под обводкой: с обводкой тень отбрасывает её силуэт.
+    if (style.shadow) {
+        const float offset = std::max(1.0f, std::round(static_cast<float>(pixelSize) / 16.0f)) * scale;
+        emit(outlineEdge, 0.0f, offset, offset, style.shadowColor);
+    }
+    if (outline > 0) {
+        emit(outlineEdge, 0.0f, 0.0f, 0.0f, style.outlineColor);
+    }
+    emit(kSdfEdge, 0.0f, 0.0f, 0.0f, style.color);
     return size;
 }
 

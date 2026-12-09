@@ -88,15 +88,13 @@ GlyphAtlas::Insert GlyphAtlas::insert(std::uint64_t key, int width, int height, 
     if (frame >= m_config.oldAge) {
         victim = oldestRun(group, needHeight, std::min(frame - m_config.oldAge + 1, protectFrom));
     }
-    if (!victim && static_cast<int>(m_pages.size()) < m_config.maxPages) {
-        Page fresh;
-        fresh.group = group;
-        m_pages.push_back(std::move(fresh));
-        const int page = static_cast<int>(m_pages.size()) - 1;
-        if (const std::optional<int> shelf = newShelf(page, needHeight)) {
-            result.glyph = place(key, page, *shelf, width, height, left, top, frame);
+    if (!victim) {
+        if (const int page = addPage(group); page >= 0) {
+            if (const std::optional<int> shelf = newShelf(page, needHeight)) {
+                result.glyph = place(key, page, *shelf, width, height, left, top, frame);
+            }
+            return result;
         }
-        return result;
     }
     if (!victim) {
         victim = oldestRun(group, needHeight, protectFrom);
@@ -109,6 +107,19 @@ GlyphAtlas::Insert GlyphAtlas::insert(std::uint64_t key, int width, int height, 
     result.cleared = cleared;
     result.glyph = place(key, victim->page, shelf, width, height, left, top, frame);
     return result;
+}
+
+int GlyphAtlas::addPage(int group) {
+    // Предел страниц — у каждой группы свой: SDF-глифы не отнимают страниц у растровых и наоборот.
+    const auto count =
+        std::count_if(m_pages.begin(), m_pages.end(), [group](const Page& page) { return page.group == group; });
+    if (count >= m_config.maxPages) {
+        return -1;
+    }
+    Page fresh;
+    fresh.group = group;
+    m_pages.push_back(std::move(fresh));
+    return static_cast<int>(m_pages.size()) - 1;
 }
 
 GlyphAtlas::Stats GlyphAtlas::stats() const noexcept {

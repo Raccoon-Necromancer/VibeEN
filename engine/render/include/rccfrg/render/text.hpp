@@ -24,9 +24,21 @@ struct TextStyle {
     // Строка рисуется тенью (с обводкой — тенью силуэта обводки), обводкой, затем заливкой.
     int outline = 0;
     Color outlineColor{0.0f, 0.0f, 0.0f, 1.0f};
+    // SDF (M13e): глифы — полями расстояний базового размера (Font::rasterizeSdf), край — порогом поля: текст чёткий
+    // при любом увеличении. Для текста с анимацией масштаба (числа урона, баннер карты, титул); обычный текст окон —
+    // растровый: на мелком кегле он резче. scale ≠ 1 включает SDF сам.
+    bool sdf = false;
+    // Масштаб (M13e): строки раскладываются размером pixelSize (ширины — как у растрового текста) и рисуются
+    // увеличенными в scale раз вокруг середины своего прямоугольника. Обводка, тень и свечение растут вместе с текстом.
+    float scale = 1.0f;
+    // Свечение SDF-текста (M13e): ширина ореола в пикселях экрана при scale 1 (0 — без свечения, больше kMaxGlow —
+    // kMaxGlow) и цвет. Мягкий ореол — порогом поля, под тенью и обводкой. У растрового текста не рисуется.
+    int glow = 0;
+    Color glowColor{1.0f, 0.9f, 0.5f, 0.6f};
 };
 
 inline constexpr int kMaxOutline = 4;
+inline constexpr int kMaxGlow = 8;
 
 struct TextSize {
     float width = 0.0f;
@@ -56,6 +68,11 @@ struct TextLineRange {
 // в копию страницы в памяти, а в GPU — без ожидания (writeTexture): в кадре — командами перед его проходами.
 // Когда места нет, вытесняется давно не нужная полка глифов (глифы кадров в полёте — никогда); не помог и этот
 // шаг — глиф не рисуется, предупреждение — один раз в лог.
+//
+// SDF-текст (M13e, TextStyle::sdf и scale) — тем же атласом, в своей группе страниц (до 4, линейная выборка): поле
+// глифа одно на все размеры, ключ — «глиф + вид SDF». Глифы рисуются Renderer::drawSdf: заливка — порогом kSdfEdge,
+// обводка и свечение — порогами ниже (шире контура), без второго растра. Ширина строки — та же, что у растрового
+// текста того же размера.
 class TextRenderer {
 public:
     static constexpr int kAtlasPageSize = 1024;
@@ -90,8 +107,13 @@ public:
     [[nodiscard]] GlyphAtlas::Stats atlasStats() const noexcept { return m_atlas.stats(); }
 
 private:
+    // Группы страниц атласа.
+    static constexpr int kRasterGroup = 0;
+    static constexpr int kSdfGroup = 1;
+
     // Страница атласа: текстура покрытия и её копия в памяти (новые глифы уходят в GPU областью dirty).
     struct Page {
+        int group = kRasterGroup;
         Texture texture;
         std::vector<std::uint8_t> pixels;
         PixelRect dirty; // пустой — нечего отправлять
@@ -99,8 +121,15 @@ private:
 
     // Глиф в атласе (outline > 0 — его обводка этой толщины); nullptr — растр не удался или места нет.
     const GlyphAtlas::Glyph* glyph(std::uint32_t id, int pixelSize, int outline = 0);
-    bool addPage();
+    // SDF-глиф (поле базового размера kSdfBaseSize).
+    const GlyphAtlas::Glyph* sdfGlyph(std::uint32_t id);
+    // Глиф по ключу: из атласа или растром raster в страницу группы group.
+    template <typename Raster>
+    const GlyphAtlas::Glyph* cachedGlyph(std::uint64_t key, int group, std::uint32_t id, int pixelSize, Raster raster);
+    // Текстура страницы атласа (линейная выборка — у страниц SDF).
+    bool addPage(int group);
     void flushAtlas();
+    TextSize drawSdf(std::string_view utf8, float x, float y, const TextStyle& style);
 
     Renderer& m_renderer;
     std::unique_ptr<Font> m_font;

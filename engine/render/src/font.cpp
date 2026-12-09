@@ -3,6 +3,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_GLYPH_H
+#include FT_MODULE_H
 #include FT_STROKER_H
 #include <hb.h>
 
@@ -27,6 +28,7 @@ struct Font::Impl {
     hb_font_t* hbFont = nullptr;
     hb_buffer_t* buffer = nullptr;
     FT_Stroker stroker = nullptr; // обводка глифов — при первой нужде
+    bool sdfSpreadSet = false; // ширина поля модуля sdf — при первом SDF-глифе
     int currentSize = 0;
 
     ~Impl() {
@@ -241,6 +243,49 @@ bool Font::rasterizeOutline(std::uint32_t glyph, int pixelSize, int thickness, G
     }
     FT_Done_Glyph(stroked);
     return ok;
+}
+
+bool Font::rasterizeSdf(std::uint32_t glyph, GlyphBitmap& out) {
+    out = {};
+    if (!m_impl->setSize(kSdfBaseSize)) {
+        return false;
+    }
+    if (!m_impl->sdfSpreadSet) {
+        // Свойство модуля — общее для библиотеки шрифта; у каждого Font она своя.
+        FT_Int spread = kSdfSpread;
+        if (FT_Property_Set(m_impl->library, "sdf", "spread", &spread) != 0) {
+            return false;
+        }
+        m_impl->sdfSpreadSet = true;
+    }
+    // Без выравнивания: поле рисуется в любом размере, сетка базового размера ему ни к чему.
+    if (FT_Load_Glyph(m_impl->face, glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0) {
+        return false;
+    }
+    const FT_GlyphSlot slot = m_impl->face->glyph;
+    if (slot->format != FT_GLYPH_FORMAT_OUTLINE) {
+        return false;
+    }
+    if (slot->outline.n_points == 0) {
+        return true; // пробел
+    }
+    if (FT_Render_Glyph(slot, FT_RENDER_MODE_SDF) != 0) {
+        return false;
+    }
+    const FT_Bitmap& bitmap = slot->bitmap;
+    if (bitmap.pixel_mode != FT_PIXEL_MODE_GRAY && bitmap.width > 0) {
+        return false;
+    }
+    out.width = static_cast<int>(bitmap.width);
+    out.height = static_cast<int>(bitmap.rows);
+    out.left = slot->bitmap_left;
+    out.top = slot->bitmap_top;
+    out.coverage.resize(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height));
+    for (int row = 0; row < out.height; ++row) {
+        const unsigned char* source = bitmap.buffer + static_cast<std::ptrdiff_t>(row) * bitmap.pitch;
+        std::copy(source, source + out.width, out.coverage.begin() + static_cast<std::ptrdiff_t>(row) * out.width);
+    }
+    return true;
 }
 
 std::string Font::familyName() const {

@@ -41,6 +41,13 @@ struct GlyphBitmap {
     std::vector<std::uint8_t> coverage;
 };
 
+// SDF-глифы (M13e): поле расстояний растеризуется один раз на базовом размере и рисуется в любом — край берётся
+// порогом поля (render/text.hpp). Поле — kSdfSpread пикселей базового размера в обе стороны от контура.
+inline constexpr int kSdfBaseSize = 48;
+inline constexpr int kSdfSpread = 8;
+// Значение поля на контуре: FreeType пишет 128 + расстояние · 128 / spread (внутри — больше).
+inline constexpr float kSdfEdge = 128.0f / 255.0f;
+
 // Шрифт TTF/OTF. HarfBuzz собирает строку из глифов (кернинг, лигатуры, сложные
 // письменности), FreeType растеризует глифы под точный размер в физических пикселях,
 // поэтому текст чёткий на любом экране.
@@ -65,6 +72,10 @@ public:
     // Растр обводки глифа (M13b): контур, раздутый на thickness пикселей наружу (FT_Stroker), — силуэт под заливкой
     // глифа; положение — от той же точки на базовой линии. false — глиф не контурный (растровый шрифт) или ошибка.
     [[nodiscard]] bool rasterizeOutline(std::uint32_t glyph, int pixelSize, int thickness, GlyphBitmap& out);
+    // Поле расстояний глифа (M13e) модулем sdf FreeType: размер kSdfBaseSize без выравнивания, поле kSdfSpread пикселей
+    // (растр шире контура на него с каждой стороны, left/top — с учётом этого). В coverage — значения поля: kSdfEdge
+    // на контуре, больше — внутри. false — глиф не контурный или ошибка; пустой растр (пробел) — не ошибка.
+    [[nodiscard]] bool rasterizeSdf(std::uint32_t glyph, GlyphBitmap& out);
 
     [[nodiscard]] std::string familyName() const;
 

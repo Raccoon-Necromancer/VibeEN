@@ -869,6 +869,7 @@ enum class TitleCommand { NewGame, Continue, Load, Options, Quit, Count };
 class TitlePage final : public Page {
 public:
     void update(ScreenScene& screen) override {
+        m_age = std::min(m_age + 1, kTitleZoomSteps);
         layout(screen);
         const ListResult result = m_commands.update(screen, true);
         if (result.event != ListEvent::Ok) {
@@ -919,10 +920,12 @@ public:
 
     void draw(const UiPainter& painter, ScreenScene& screen) override {
         layout(screen);
-        // Название игры — крупно, в верхней трети.
+        // Название игры — крупно, в верхней трети. Появляется наездом (M13e): с 1,3 до своего размера за 0,6 с —
+        // SDF-текстом, буквы чёткие на всём пути.
         const RectF titleRow = painter.toPixels({0.0f, screen.height() * 0.16f, screen.width(), 80.0f});
-        painter.textIn(screen.text(screen.env().game.project.title), titleRow, 56.0f,
-                       screen.ui().color("accent", colors::kAccent), render::TextAlign::Center, /*outline=*/true);
+        const float zoomLeft = 1.0f - static_cast<float>(m_age) / static_cast<float>(kTitleZoomSteps);
+        painter.scaledTextIn(screen.text(screen.env().game.project.title), titleRow, 56.0f,
+                             screen.ui().color("accent", colors::kAccent), 1.0f + 0.3f * zoomLeft * zoomLeft);
         if (!m_hasSaves && screen.env().flow != nullptr) {
             m_hasSaves = screen.env().flow->saves().latest().has_value();
         }
@@ -966,8 +969,11 @@ private:
         }
     }
 
+    static constexpr int kTitleZoomSteps = 36;
+
     ListWindow m_commands;
     std::optional<bool> m_hasSaves;
+    int m_age = 0; // кадров с появления титула (до kTitleZoomSteps)
 };
 
 class TitleScene final : public ScreenScene {

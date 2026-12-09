@@ -180,22 +180,70 @@ float UiPainter::text(std::string_view utf8, float x, float y, float sizeLogical
     return m_context.text->draw(utf8, std::round(x), std::round(y), style).width;
 }
 
-float UiPainter::textIn(std::string_view utf8, const RectF& rect, float sizeLogical, Color color,
-                        render::TextAlign align, bool outline) const {
-    if (m_context.text == nullptr) {
+float UiPainter::scaledText(std::string_view utf8, float x, float y, float sizeLogical, Color color, float scale,
+                            render::TextAlign align, Color glow) const {
+    if (m_context.text == nullptr || utf8.empty()) {
         return 0.0f;
     }
-    const int pixelSize = render::TextRenderer::pixelSizeFor(sizeLogical, m_area.unit);
-    const render::FontMetrics metrics = m_context.text->metrics(pixelSize);
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(sizeLogical, m_area.unit);
+    style.color = withOpacity(color, m_opacity);
+    style.align = align;
+    style.shadow = true;
+    style.shadowColor = withOpacity(m_context.color("shadow", colors::kShadow), m_opacity);
+    style.outline = render::TextRenderer::outlineFor(m_context.outlineWidth(), m_area.unit);
+    style.outlineColor = withOpacity(m_context.outlineColor(), m_opacity);
+    style.sdf = true;
+    style.scale = scale;
+    if (glow.a > 0.0f) {
+        // Ореол — в треть кегля, не шире kMaxGlow.
+        style.glow = std::clamp(static_cast<int>(std::lround(static_cast<double>(sizeLogical) * m_area.unit / 3.0)), 1,
+                                render::kMaxGlow);
+        style.glowColor = withOpacity(glow, m_opacity);
+    }
+    return m_context.text->draw(utf8, x, y, style).width;
+}
+
+namespace {
+
+struct TextOrigin {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+// Точка текста (x — по выравниванию, y — верх строки) для строки посередине rect по вертикали.
+TextOrigin textOrigin(render::TextRenderer& text, const RectF& rect, float sizeLogical, float unit,
+                      render::TextAlign align) {
+    const int pixelSize = render::TextRenderer::pixelSizeFor(sizeLogical, unit);
+    const render::FontMetrics metrics = text.metrics(pixelSize);
     const float height = metrics.ascender + metrics.descender;
-    const float y = rect.y + (rect.height - height) / 2.0f;
     float x = rect.x;
     if (align == render::TextAlign::Center) {
         x = rect.x + rect.width / 2.0f;
     } else if (align == render::TextAlign::Right) {
         x = rect.x + rect.width;
     }
-    return text(utf8, x, y, sizeLogical, color, align, outline);
+    return {x, rect.y + (rect.height - height) / 2.0f};
+}
+
+} // namespace
+
+float UiPainter::textIn(std::string_view utf8, const RectF& rect, float sizeLogical, Color color,
+                        render::TextAlign align, bool outline) const {
+    if (m_context.text == nullptr) {
+        return 0.0f;
+    }
+    const TextOrigin at = textOrigin(*m_context.text, rect, sizeLogical, m_area.unit, align);
+    return text(utf8, at.x, at.y, sizeLogical, color, align, outline);
+}
+
+float UiPainter::scaledTextIn(std::string_view utf8, const RectF& rect, float sizeLogical, Color color, float scale,
+                              render::TextAlign align, Color glow) const {
+    if (m_context.text == nullptr) {
+        return 0.0f;
+    }
+    const TextOrigin at = textOrigin(*m_context.text, rect, sizeLogical, m_area.unit, align);
+    return scaledText(utf8, at.x, at.y, sizeLogical, color, scale, align, glow);
 }
 
 float UiPainter::textWidth(std::string_view utf8, float sizeLogical) const {

@@ -124,6 +124,15 @@ public:
     // или правый край. outline — с обводкой скина (M13b: заголовки, числа урона). Возвращает ширину в пикселях.
     float text(std::string_view utf8, float x, float y, float sizeLogical, render::Color color,
                render::TextAlign align = render::TextAlign::Left, bool outline = false) const;
+    // SDF-текст (M13e) с обводкой скина, увеличенный в scale раз вокруг середины строки: числа урона, титул — чёткие
+    // при любом увеличении. glow — цвет свечения (прозрачный — без свечения). Возвращает ширину в пикселях с масштабом.
+    float scaledText(std::string_view utf8, float x, float y, float sizeLogical, render::Color color, float scale,
+                     render::TextAlign align = render::TextAlign::Center,
+                     render::Color glow = {0.0f, 0.0f, 0.0f, 0.0f}) const;
+    // Тот же SDF-текст по вертикали посередине прямоугольника rect (надпись титула).
+    float scaledTextIn(std::string_view utf8, const render::RectF& rect, float sizeLogical, render::Color color,
+                       float scale, render::TextAlign align = render::TextAlign::Center,
+                       render::Color glow = {0.0f, 0.0f, 0.0f, 0.0f}) const;
     // Текст по вертикали посередине прямоугольника rect (по высоте строк шрифта).
     float textIn(std::string_view utf8, const render::RectF& rect, float sizeLogical, render::Color color,
                  render::TextAlign align = render::TextAlign::Left, bool outline = false) const;
