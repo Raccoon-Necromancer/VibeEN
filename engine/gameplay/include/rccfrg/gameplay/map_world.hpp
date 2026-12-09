@@ -6,6 +6,7 @@
 #include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/gameplay/shadowtiles.hpp>
 #include <rccfrg/physics/collision.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -115,6 +116,9 @@ public:
 
     [[nodiscard]] const data::MapDef& map() const noexcept { return m_map; }
     [[nodiscard]] const data::MapTileTable& tileTable() const noexcept { return m_table; }
+    // Части тенетайлов карты (доработка M13d): рисуются с персонажами и отбрасывают тень.
+    [[nodiscard]] const ShadowtileIndex& shadowtiles() const noexcept { return m_shadowtiles; }
+    [[nodiscard]] std::size_t shadowtileCount() const noexcept { return m_shadowtiles.size(); }
     [[nodiscard]] static constexpr int tileSize() noexcept { return data::kTileSize; }
     [[nodiscard]] float pixelWidth() const noexcept { return static_cast<float>(m_map.width * tileSize()); }
     [[nodiscard]] float pixelHeight() const noexcept { return static_cast<float>(m_map.height * tileSize()); }
@@ -154,16 +158,19 @@ public:
     [[nodiscard]] physics::BodyId bodyOf(scene::Entity entity) const;
     [[nodiscard]] std::uint64_t time() const noexcept { return m_time; }
 
-    // Персонаж в списке отрисовки и сдвиг копии карты, в которой его рисовать (зацикленная карта, M13c).
+    // Персонаж или часть тенетайла в списке отрисовки и сдвиг копии карты, в которой его рисовать (зацикленная карта,
+    // M13c).
     struct CharacterDraw {
-        scene::Entity entity = scene::kNoEntity;
+        scene::Entity entity = scene::kNoEntity; // kNoEntity — часть тенетайла
         float offsetX = 0.0f;
         float offsetY = 0.0f;
+        int piece = -1; // часть тенетайла: номер в shadowtiles() (доработка M13d)
     };
-    // Персонажи с графикой в порядке отрисовки; area — только те, чья клетка (с интерполяцией) задевает эту область
-    // мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b). copies —
-    // копии зацикленной карты в области (render::worldCopies): персонаж у края попадает в список в каждой копии, где
-    // его видно, порядок — общий для всех копий. Список — в кадровой арене (M12d): он верен до конца кадра.
+    // Персонажи с графикой и части тенетайлов в порядке отрисовки — по линии ног (у части — нижний край мультитайла);
+    // при равной линии часть тенетайла — раньше персонажа. area — только те, чья клетка (с интерполяцией) задевает
+    // эту область мира (пиксели): на карте с тысячами жителей не сортируются и не рисуются те, кого не видно (M7b).
+    // copies — копии зацикленной карты в области (render::worldCopies): персонаж у края попадает в список в каждой
+    // копии, где его видно, порядок — общий для всех копий. Список — в кадровой арене (M12d): он верен до конца кадра.
     [[nodiscard]] core::FrameVector<CharacterDraw> charactersInDrawOrder(double alpha,
                                                                          const render::RectF* area = nullptr,
                                                                          const render::WorldCopies& copies = {}) const;
@@ -171,6 +178,7 @@ public:
 private:
     data::MapDef m_map;
     data::MapTileTable m_table;
+    ShadowtileIndex m_shadowtiles;
     scene::World m_registry;
     physics::CollisionWorld m_collision;
     std::uint64_t m_time = 0;

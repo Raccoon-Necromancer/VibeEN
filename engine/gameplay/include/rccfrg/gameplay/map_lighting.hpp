@@ -7,12 +7,13 @@
 //  1. beginFrame — как светит в этом кадре (LightingSetup: режим карты, окружение, солнце, сила теней) и вид мира;
 //  2. источники — addLight (события, герой, плагины) и addTileLights (тайлы со светом, собранные по чанкам при build:
 //     в кадре перебираются только чанки у вида), не больше kMaxVisibleLights — сверх предела самые слабые не рисуются;
-//  3. тени — addCharacterShadow (силуэт кадра, наклонённый от ног по солнцу; без солнца — круглое пятно под ногами),
-//     addTileShadow (тайловое событие с флажком «тень»), тени слоёв тайлов с флажком «отбрасывает тень» рисует сцена
-//     функцией drawShadowLayers в render — силуэтом со сдвигом по солнцу (множитель и сдвиг меша);
-//  4. render — маска теней и карта освещения в своих целях, до мира (render/lighting.hpp);
-//  5. на мир — applyShadows (после нижних слоёв, перед первым слоем с флажком и перед персонажами) и applyLight
-//     (после персонажей и верхних слоёв, до погоды).
+//  3. отбрасывающие тень — addCharacterShadow (силуэт кадра, наклонённый от ног; без солнца — круглое пятно под
+//     ногами), addTileShadow (тайловое событие с флажком «тень») и addShadowtileShadow (часть тенетайла, доработка
+//     M13d: наклон от линии ног мультитайла);
+//  4. render — маска теней (тени от солнца и пятна), атлас теней от источников (у сильнейших источников с
+//     отбрасывающими тень рядом — тень гасит их свет) и карта освещения в своих целях, до мира (render/lighting.hpp);
+//  5. на мир — applyShadows (после нижних слоёв, перед персонажами и тенетайлами) и applyLight (после персонажей и
+//     верхних слоёв, до погоды).
 //
 // Режим карты «нет» — ни целей, ни проходов: enabled() == false, render и apply ничего не делают.
 
@@ -20,6 +21,7 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/gameplay/shadowtiles.hpp>
 #include <rccfrg/render/camera.hpp>
 #include <rccfrg/render/lighting.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -27,7 +29,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -35,9 +36,13 @@ namespace rccfrg::gameplay {
 
 // Видимых источников за кадр не больше: сверх — самые слабые (радиус × яркость) не рисуются.
 inline constexpr std::size_t kMaxVisibleLights = 256;
-// Высота тайла, отбрасывающего тень, в клетках: сдвиг силуэта — не дальше её (render::tileShadowShift). Полклетки —
-// тень низкого предмета (камень, пень) не отрывается от него, у высокого (дерево, дом) — видна из-за него.
-inline constexpr float kTileShadowHeight = 0.5f;
+// Источников с тенями за кадр (доработка M13d) — на высоком качестве; на среднем — вдвое, на низком — вчетверо
+// меньше (делитель целей). Сильнейшие из тех, у кого в радиусе есть отбрасывающий тень; остальные светят без теней.
+inline constexpr int kMaxShadowedLights = 16;
+// Ячейка атласа теней от источников, пикселей, — на высоком качестве; на среднем и низком — меньше по делителю.
+inline constexpr int kLightShadowCell = 256;
+// Высота источника над землёй, в клетках: от неё — длина тени от источника (render::lightShadow).
+inline constexpr float kLightHeight = 1.5f;
 
 // Как светит в кадре.
 struct LightingSetup {
@@ -80,30 +85,38 @@ public:
     [[nodiscard]] const LightingSetup& setup() const noexcept { return m_setup; }
     [[nodiscard]] bool enabled() const noexcept { return m_setup.enabled(); }
 
-    // Источник света с центром в x, y (лп; сдвиг источника прибавляется), seed — зерно мерцания. Вне вида — пропуск.
-    void addLight(const data::LightSource& light, float x, float y, std::uint32_t seed);
+    // Источник света с центром в x, y (лп; сдвиг источника прибавляется), seed — зерно мерцания, owner — чей он
+    // (entityOwner, shadowtileOwner; 0 — ничей): тени своего хозяина он не даёт (фонарь героя — героя). Вне вида —
+    // пропуск.
+    void addLight(const data::LightSource& light, float x, float y, std::uint32_t seed, std::uint64_t owner = 0);
     // Источники тайлов у вида — в каждой копии зацикленной карты (copies — как у тайлов).
     void addTileLights(const render::WorldCopies& copies, float mapWidth, float mapHeight);
     // Тень персонажа: кадр target (лп) с текстурными координатами uv (доли текстуры), ноги — footX, footY.
     void addCharacterShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
-                            float footX, float footY);
-    // Тень тайлового события: клетка target с uv — сдвигом по солнцу, как у слоёв; без солнца — пятно.
-    void addTileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv);
+                            float footX, float footY, std::uint64_t owner = 0);
+    // Тень тайлового события: клетка target с uv — наклоном от нижнего края, как у персонажа; без солнца — пятно.
+    void addTileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
+                       std::uint64_t owner = 0);
+    // Тень части тенетайла (доработка M13d): клетка target с uv — наклоном от линии ног мультитайла (части сходятся
+    // без шва); без солнца — пятно под нижним рядом.
+    void addShadowtileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
+                             const ShadowtilePiece& piece, float offsetX, float offsetY);
 
-    // Маска теней и карта освещения — в свои цели, до мира. blob — текстура пятна тени (SoftDot), spot — пятна света
-    // (Light). drawShadowLayers(params) рисует слои с флажком «отбрасывает тень» в маску с этими множителем, сдвигом и
-    // смешиванием (вызывается, только если солнце есть) и возвращает, сколько слоёв нарисовала; пустая — без слоёв.
-    // soft — размыть маску (высокое качество).
+    // Маска теней, атлас теней от источников и карта освещения — в свои цели, до мира. blob — текстура пятна тени
+    // (SoftDot), spot — пятна света (Light), divisor — делитель целей по качеству (от него и число источников с тенями,
+    // и размер их ячеек), soft — размыть маску (высокое качество).
     void render(render::Renderer& renderer, const render::Texture& spot, const render::Texture& blob, int divisor,
-                bool soft, const std::function<int(const render::MeshDrawParams&)>& drawShadowLayers);
+                bool soft);
     void applyShadows(render::Renderer& renderer) const;
     void applyLight(render::Renderer& renderer) const;
     // Цели — освободить (уход со сцены, смена проекта). Ждёт GPU.
     void release(render::Renderer& renderer);
 
-    // Отрисовано в последнем кадре: источников и теней (персонажи, тайловые события, слои с флажком).
+    // Отрисовано в последнем кадре: источников, теней (персонажи, тайловые события, части тенетайлов) и источников
+    // с тенями.
     [[nodiscard]] int lightsDrawn() const noexcept { return m_lightsDrawn; }
     [[nodiscard]] int shadowsDrawn() const noexcept { return m_shadowsDrawn; }
+    [[nodiscard]] int lightShadowsDrawn() const noexcept { return m_lightShadowsDrawn; }
     // Вид целей кадра (вид мира с запасом): по нему и накладываются.
     [[nodiscard]] const render::RectF& targetView() const noexcept { return m_targetView; }
 
@@ -113,17 +126,36 @@ private:
         float y = 0.0f;
         int tile = 0; // тайл таблицы
         std::uint32_t seed = 0;
+        std::uint64_t owner = 0; // мультитайл тенетайла со светом (фонарь) — его не затеняет
     };
     struct Lit {
         render::PointLight light;
         float weight = 0.0f; // радиус × яркость: кто слабее, тот не рисуется сверх предела
+        std::uint64_t owner = 0;
+        int cell = -1; // ячейка атласа теней; −1 — без теней
     };
     struct Blob {
         render::RectF rect;
         float alpha = 1.0f;
     };
+    // Отбрасывающий тень — для теней от источников.
+    struct Caster {
+        render::Texture texture;
+        render::RectF target;
+        render::RectF uv;
+        float footX = 0.0f;
+        float footY = 0.0f;
+        float reach = 0.0f; // насколько тень может достать за пределы ног: наибольшая сторона кадра
+        std::uint64_t owner = 0;
+    };
 
-    void push(const render::PointLight& light);
+    void push(const render::PointLight& light, std::uint64_t owner);
+    // Силуэт и пятно от солнца и запись для теней от источников.
+    void addCaster(const render::Texture& texture, const render::RectF& target, const render::RectF& uv, float footX,
+                   float footY, float blobWidth, std::uint64_t owner);
+    [[nodiscard]] bool reaches(const Caster& caster, const Lit& lit) const noexcept;
+    // Атлас теней от источников: выбрать до limit источников и нарисовать их ячейки. Возвращает, сколько выбрано.
+    int renderLightShadows(render::Renderer& renderer, const render::Texture& spot, int limit, int cellSize);
 
     const data::MapTileTable* m_table = nullptr;
     float m_tileSize = 0.0f;
@@ -140,15 +172,19 @@ private:
     std::uint64_t m_time = 0;
     std::vector<Lit> m_lights;
     std::vector<Blob> m_blobs;
+    std::vector<Caster> m_casters;
     render::SilhouetteBatch m_silhouettes;
+    render::SilhouetteBatch m_lightSilhouettes;
     int m_shadowCasters = 0;
 
     render::LightMap m_lightMap;
     render::ShadowMask m_shadowMask;
+    render::LightShadowAtlas m_lightShadows;
     bool m_lightReady = false;
     bool m_shadowsReady = false;
     int m_lightsDrawn = 0;
     int m_shadowsDrawn = 0;
+    int m_lightShadowsDrawn = 0;
 };
 
 } // namespace rccfrg::gameplay

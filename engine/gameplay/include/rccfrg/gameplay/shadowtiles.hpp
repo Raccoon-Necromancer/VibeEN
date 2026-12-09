@@ -1,0 +1,99 @@
+#pragma once
+
+// Части тенетайлов карты (доработка M13d) — общие для игры (MapWorld: рисование с персонажами и тени) и предпросмотра
+// «Вид → Освещение и тени» в окне карты редактора. Тенетайл — тайл или мультитайл до 8 × 8 из раздела «Тенетайлы»
+// тайлмапа (data/tilemap.hpp); каждая клетка карты с его частью — отдельная часть. Части одного мультитайла рисуются
+// по общей линии ног (нижний край мультитайла), их тени сходятся без шва, а его собственный свет (фонарь) его не
+// затеняет.
+
+#include <rccfrg/data/map.hpp>
+#include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/render/camera.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace rccfrg::gameplay {
+
+// Хозяин мультитайла слоя layer с левым верхним углом (originX, originY) — общий у его частей и у света его ячеек.
+// Не 0 и не пересекается с хозяевами-персонажами (entityOwner).
+[[nodiscard]] constexpr std::uint64_t shadowtileOwner(std::size_t layer, int originX, int originY) noexcept {
+    return (std::uint64_t{1} << 62) | (static_cast<std::uint64_t>(layer) << 40) |
+           (static_cast<std::uint64_t>(static_cast<std::uint32_t>(originY)) << 20) |
+           static_cast<std::uint64_t>(static_cast<std::uint32_t>(originX) & 0xfffffu);
+}
+// Хозяин-персонаж (герой, событие): номер сущности + 1.
+[[nodiscard]] constexpr std::uint64_t entityOwner(std::uint32_t entity) noexcept {
+    return static_cast<std::uint64_t>(entity) + 1;
+}
+// Хозяин части тенетайла с кодом code в клетке (x, y) слоя layer (0 — не часть тенетайла).
+[[nodiscard]] constexpr std::uint64_t cellOwner(std::size_t layer, int x, int y, int code) noexcept {
+    return data::cellKind(code) == data::CellKind::Shadowtile
+               ? shadowtileOwner(layer, x - data::partColumn(code), y - data::partRow(code))
+               : 0;
+}
+
+struct ShadowtilePiece {
+    float x = 0.0f; // левый верхний угол клетки, лп
+    float y = 0.0f;
+    int tile = -1; // тайл таблицы
+    float footX = 0.0f; // середина нижнего края мультитайла, лп: от неё — тень, по ней — порядок рисования
+    float footY = 0.0f;
+    bool base = false; // нижний ряд мультитайла: под ним — круглое пятно тени без солнца
+    std::uint16_t layer = 0; // слой карты (окно карты редактора скрывает слои)
+    float baseWidth = 0.0f; // ширина мультитайла, лп
+    std::uint64_t owner = 0;
+};
+
+class ShadowtileIndex {
+public:
+    // Части всех слоёв — по чанкам (тайлы клеток — из таблицы, которой построена карта; правка карты — build заново).
+    void build(const data::MapDef& map, const data::MapTileTable& table, float tileSize);
+    void clear();
+    [[nodiscard]] std::size_t size() const noexcept { return m_pieces.size(); }
+    [[nodiscard]] bool empty() const noexcept { return m_pieces.empty(); }
+    [[nodiscard]] const ShadowtilePiece& operator[](std::size_t index) const noexcept { return m_pieces[index]; }
+
+    // Части, клетки которых задевают area (лп, без сдвига копий): fn(номер части).
+    template <class Fn> void forEachIn(const render::RectF& area, Fn&& fn) const {
+        if (m_pieces.empty() || m_tileSize <= 0.0f) {
+            return;
+        }
+        const float chunkPixels = static_cast<float>(kChunkSize) * m_tileSize;
+        const auto first = [chunkPixels](float position) {
+            return static_cast<int>(std::max(0.0f, position) / chunkPixels);
+        };
+        const int firstX = first(area.x);
+        const int firstY = first(area.y);
+        const int lastX = std::min(m_chunksX - 1, static_cast<int>((area.x + area.width) / chunkPixels));
+        const int lastY = std::min(m_chunksY - 1, static_cast<int>((area.y + area.height) / chunkPixels));
+        const float right = area.x + area.width;
+        const float bottom = area.y + area.height;
+        for (int chunkY = firstY; chunkY <= lastY; ++chunkY) {
+            for (int chunkX = firstX; chunkX <= lastX; ++chunkX) {
+                const auto chunk = static_cast<std::size_t>(chunkY) * static_cast<std::size_t>(m_chunksX) +
+                                   static_cast<std::size_t>(chunkX);
+                for (std::uint32_t i = m_chunkStart[chunk]; i < m_chunkStart[chunk + 1]; ++i) {
+                    const ShadowtilePiece& piece = m_pieces[i];
+                    if (piece.x + m_tileSize > area.x && piece.x < right && piece.y + m_tileSize > area.y &&
+                        piece.y < bottom) {
+                        fn(static_cast<std::size_t>(i));
+                    }
+                }
+            }
+        }
+    }
+
+private:
+    static constexpr int kChunkSize = 16;
+
+    std::vector<ShadowtilePiece> m_pieces; // по чанкам подряд
+    std::vector<std::uint32_t> m_chunkStart; // начало чанка в m_pieces; последний — конец
+    int m_chunksX = 0;
+    int m_chunksY = 0;
+    float m_tileSize = 0.0f;
+};
+
+} // namespace rccfrg::gameplay

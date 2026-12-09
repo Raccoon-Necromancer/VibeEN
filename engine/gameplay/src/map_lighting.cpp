@@ -27,17 +27,6 @@ render::RectF whole(const render::Texture& texture) {
     return {0.0f, 0.0f, static_cast<float>(texture.width), static_cast<float>(texture.height)};
 }
 
-std::array<render::Vertex2D, 4> quad(const render::RectF& target, const render::RectF& uv, std::uint32_t color) {
-    const float right = target.x + target.width;
-    const float bottom = target.y + target.height;
-    const float uvRight = uv.x + uv.width;
-    const float uvBottom = uv.y + uv.height;
-    return {render::Vertex2D{target.x, target.y, uv.x, uv.y, color},
-            render::Vertex2D{right, target.y, uvRight, uv.y, color},
-            render::Vertex2D{right, bottom, uvRight, uvBottom, color},
-            render::Vertex2D{target.x, bottom, uv.x, uvBottom, color}};
-}
-
 } // namespace
 
 LightingSetup lightingSetup(const data::MapLightingDef& map, const data::DayTimeDef& time, double hour) noexcept {
@@ -112,7 +101,8 @@ void MapLighting::build(const data::MapDef& map, const data::MapTileTable& table
                     static_cast<std::size_t>(x / kChunkSize);
                 m_chunks[chunk].push_back({static_cast<float>(x) * tileSize + half,
                                            static_cast<float>(y) * tileSize + half, index,
-                                           cellSeed(x, y) ^ static_cast<std::uint32_t>(layer)});
+                                           cellSeed(x, y) ^ static_cast<std::uint32_t>(layer),
+                                           cellOwner(layer, x, y, map.tileAt(layer, x, y))});
                 m_maxRadius = std::max(
                     m_maxRadius, static_cast<float>(light.radius) +
                                      static_cast<float>(std::max(std::abs(light.offsetX), std::abs(light.offsetY))));
@@ -141,28 +131,30 @@ void MapLighting::beginFrame(const LightingSetup& setup, const render::RectF& vi
     m_time = time;
     m_lights.clear();
     m_blobs.clear();
+    m_casters.clear();
     m_silhouettes.clear();
     m_shadowCasters = 0;
 }
 
-void MapLighting::push(const render::PointLight& light) {
+void MapLighting::push(const render::PointLight& light, std::uint64_t owner) {
     const float right = m_targetView.x + m_targetView.width;
     const float bottom = m_targetView.y + m_targetView.height;
     if (light.intensity <= 0.001f || light.x + light.radius < m_targetView.x || light.x - light.radius > right ||
         light.y + light.radius < m_targetView.y || light.y - light.radius > bottom) {
         return;
     }
-    m_lights.push_back({light, light.radius * light.intensity});
+    m_lights.push_back({light, light.radius * light.intensity, owner, -1});
 }
 
-void MapLighting::addLight(const data::LightSource& light, float x, float y, std::uint32_t seed) {
+void MapLighting::addLight(const data::LightSource& light, float x, float y, std::uint32_t seed, std::uint64_t owner) {
     if (!enabled()) {
         return;
     }
     const float intensity = static_cast<float>(light.intensity) * m_setup.lightScale *
                             render::flicker(seed, m_seconds, static_cast<float>(light.flicker));
     push({x + static_cast<float>(light.offsetX), y + static_cast<float>(light.offsetY),
-          static_cast<float>(light.radius), hexColor(light.color), intensity});
+          static_cast<float>(light.radius), hexColor(light.color), intensity},
+         owner);
 }
 
 void MapLighting::addTileLights(const render::WorldCopies& copies, float mapWidth, float mapHeight) {
@@ -208,7 +200,8 @@ void MapLighting::addTileLights(const render::WorldCopies& copies, float mapWidt
                             render::flicker(entry.seed, m_seconds, static_cast<float>(light.flicker));
                         push({entry.x + offsetX + static_cast<float>(light.offsetX),
                               entry.y + offsetY + static_cast<float>(light.offsetY), static_cast<float>(light.radius),
-                              hexColor(light.color), intensity});
+                              hexColor(light.color), intensity},
+                             entry.owner);
                     }
                 }
             }
@@ -216,9 +209,14 @@ void MapLighting::addTileLights(const render::WorldCopies& copies, float mapWidt
     }
 }
 
-void MapLighting::addCharacterShadow(const render::Texture& texture, const render::RectF& target,
-                                     const render::RectF& uv, float footX, float footY) {
-    if (!enabled() || m_setup.shadowStrength <= 0.0f) {
+void MapLighting::addCaster(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
+                            float footX, float footY, float blobWidth, std::uint64_t owner) {
+    if (!enabled() || !texture.valid()) {
+        return;
+    }
+    // Для теней от источников — всегда (они не зависят от солнца и силы теней карты).
+    m_casters.push_back({texture, target, uv, footX, footY, std::max(target.width, target.height), owner});
+    if (m_setup.shadowStrength <= 0.0f) {
         return;
     }
     ++m_shadowCasters;
@@ -226,57 +224,106 @@ void MapLighting::addCharacterShadow(const render::Texture& texture, const rende
         m_silhouettes.add(texture, render::shadowSilhouette(target, uv, footY, m_setup.sun,
                                                             render::packColor({0.0f, 0.0f, 0.0f, m_setup.sunWeight})));
     }
-    if (m_setup.sunWeight < 1.0f) {
-        // Круглое пятно под ногами: шире кадра не бывает, у мелкого спрайта — не меньше полклетки.
-        const float width = std::clamp(target.width * 0.7f, m_tileSize * 0.5f, m_tileSize);
-        const float height = width * 0.4f;
-        m_blobs.push_back({{footX - width / 2.0f, footY - height * 0.65f, width, height}, 1.0f - m_setup.sunWeight});
+    if (m_setup.sunWeight < 1.0f && blobWidth > 0.0f) {
+        // Круглое пятно под ногами.
+        const float height = blobWidth * 0.4f;
+        m_blobs.push_back(
+            {{footX - blobWidth / 2.0f, footY - height * 0.65f, blobWidth, height}, 1.0f - m_setup.sunWeight});
     }
 }
 
-void MapLighting::addTileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv) {
-    if (!enabled() || m_setup.shadowStrength <= 0.0f) {
-        return;
+void MapLighting::addCharacterShadow(const render::Texture& texture, const render::RectF& target,
+                                     const render::RectF& uv, float footX, float footY, std::uint64_t owner) {
+    // Пятно шире кадра не бывает, у мелкого спрайта — не меньше полклетки.
+    addCaster(texture, target, uv, footX, footY, std::clamp(target.width * 0.7f, m_tileSize * 0.5f, m_tileSize), owner);
+}
+
+void MapLighting::addTileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
+                                std::uint64_t owner) {
+    addCaster(texture, target, uv, target.x + target.width / 2.0f, target.y + target.height, target.width * 0.8f,
+              owner);
+}
+
+void MapLighting::addShadowtileShadow(const render::Texture& texture, const render::RectF& target,
+                                      const render::RectF& uv, const ShadowtilePiece& piece, float offsetX,
+                                      float offsetY) {
+    // Пятно — только у части нижнего ряда, шириной с клетку: под мультитайлом их ряд, как тень у основания.
+    addCaster(texture, target, uv, piece.footX + offsetX, piece.footY + offsetY,
+              piece.base ? target.width * 0.8f : 0.0f, piece.owner);
+}
+
+bool MapLighting::reaches(const Caster& caster, const Lit& lit) const noexcept {
+    if (caster.owner != 0 && caster.owner == lit.owner) {
+        return false; // свой источник своего хозяина не затеняет
     }
-    ++m_shadowCasters;
-    if (m_setup.sunWeight > 0.0f) {
-        const auto [shiftX, shiftY] = render::tileShadowShift(m_setup.sun, m_tileSize * kTileShadowHeight);
-        m_silhouettes.add(texture, quad({target.x + shiftX, target.y + shiftY, target.width, target.height}, uv,
-                                        render::packColor({0.0f, 0.0f, 0.0f, m_setup.sunWeight})));
+    const float dx = caster.footX - lit.light.x;
+    const float dy = caster.footY - lit.light.y;
+    const float reach = lit.light.radius + caster.reach;
+    return dx * dx + dy * dy < reach * reach;
+}
+
+int MapLighting::renderLightShadows(render::Renderer& renderer, const render::Texture& spot, int limit, int cellSize) {
+    if (m_casters.empty() || limit <= 0 || m_lights.empty()) {
+        return 0;
     }
-    if (m_setup.sunWeight < 1.0f) {
-        const float width = target.width * 0.8f;
-        const float height = width * 0.4f;
-        m_blobs.push_back(
-            {{target.x + (target.width - width) / 2.0f, target.y + target.height - height * 0.65f, width, height},
-             1.0f - m_setup.sunWeight});
+    // Сильнейшие источники, у которых в радиусе есть отбрасывающий тень.
+    std::sort(m_lights.begin(), m_lights.end(), [](const Lit& a, const Lit& b) { return a.weight > b.weight; });
+    int chosen = 0;
+    for (Lit& lit : m_lights) {
+        if (chosen >= limit) {
+            break;
+        }
+        if (std::any_of(m_casters.begin(), m_casters.end(),
+                        [&](const Caster& caster) { return reaches(caster, lit); })) {
+            lit.cell = chosen++;
+        }
     }
+    if (chosen == 0 || !m_lightShadows.begin(renderer, chosen, cellSize)) {
+        for (Lit& lit : m_lights) {
+            lit.cell = -1;
+        }
+        return 0;
+    }
+    const float height = m_tileSize * kLightHeight;
+    const std::uint32_t black = render::packColor({0.0f, 0.0f, 0.0f, 1.0f});
+    for (const Lit& lit : m_lights) {
+        if (lit.cell < 0) {
+            continue;
+        }
+        m_lightShadows.beginCell(renderer, lit.cell, spot, lit.light);
+        for (const Caster& caster : m_casters) {
+            if (!reaches(caster, lit)) {
+                continue;
+            }
+            const render::SunShadow shadow =
+                render::lightShadow(lit.light.x, lit.light.y, height, caster.footX, caster.footY);
+            if (!shadow.none()) {
+                m_lightSilhouettes.add(caster.texture,
+                                       render::shadowSilhouette(caster.target, caster.uv, caster.footY, shadow, black));
+            }
+        }
+        // Силуэты стирают свет ячейки чёрным: тень гасит только свет этого источника.
+        m_lightSilhouettes.flush(renderer, render::BlendMode::Normal);
+    }
+    m_lightShadows.end(renderer);
+    return chosen;
 }
 
 void MapLighting::render(render::Renderer& renderer, const render::Texture& spot, const render::Texture& blob,
-                         int divisor, bool soft,
-                         const std::function<int(const render::MeshDrawParams&)>& drawShadowLayers) {
+                         int divisor, bool soft) {
     m_lightReady = false;
     m_shadowsReady = false;
     m_lightsDrawn = 0;
     m_shadowsDrawn = 0;
+    m_lightShadowsDrawn = 0;
     if (!enabled()) {
         m_silhouettes.clear();
         return;
     }
     renderer.beginGpuSection();
-    // Маска теней: слои с флажком (только при солнце), силуэты персонажей и пятна — «максимумом».
-    const bool layers = drawShadowLayers && m_setup.sunWeight > 0.0f;
-    const bool anyShadow = m_silhouettes.size() > 0 || !m_blobs.empty() || layers;
+    // Маска теней: силуэты от солнца и пятна — «максимумом».
+    const bool anyShadow = m_silhouettes.size() > 0 || !m_blobs.empty();
     if (m_setup.shadowStrength > 0.0f && anyShadow && m_shadowMask.begin(renderer, m_targetView, divisor)) {
-        int layerShadows = 0;
-        if (layers) {
-            const auto [shiftX, shiftY] = render::tileShadowShift(m_setup.sun, m_tileSize * kTileShadowHeight);
-            layerShadows = drawShadowLayers({.colorMul = {0.0f, 0.0f, 0.0f, m_setup.sunWeight},
-                                             .offsetX = shiftX,
-                                             .offsetY = shiftY,
-                                             .blend = render::BlendMode::Max});
-        }
         m_silhouettes.flush(renderer);
         for (const Blob& shadow : m_blobs) {
             renderer.drawSprite(blob, whole(blob), shadow.rect, {0.0f, 0.0f, 0.0f, shadow.alpha},
@@ -287,18 +334,24 @@ void MapLighting::render(render::Renderer& renderer, const render::Texture& spot
             m_shadowMask.soften(renderer, kSoftShadowRadius);
         }
         m_shadowsReady = true;
-        m_shadowsDrawn = m_shadowCasters + layerShadows;
+        m_shadowsDrawn = m_shadowCasters;
     }
     m_silhouettes.clear();
-    // Карта освещения: окружение и источники; сверх предела — без самых слабых.
+    // Источники: сверх предела — без самых слабых; у сильнейших с отбрасывающими тень рядом — ячейки атласа теней.
     if (m_lights.size() > kMaxVisibleLights) {
         std::nth_element(m_lights.begin(), m_lights.begin() + static_cast<std::ptrdiff_t>(kMaxVisibleLights),
                          m_lights.end(), [](const Lit& a, const Lit& b) { return a.weight > b.weight; });
         m_lights.resize(kMaxVisibleLights);
     }
+    const int step = std::max(divisor, 1);
+    m_lightShadowsDrawn = renderLightShadows(renderer, spot, kMaxShadowedLights / step, kLightShadowCell / step);
     if (m_lightMap.begin(renderer, m_targetView, m_setup.ambient, divisor)) {
         for (const Lit& lit : m_lights) {
-            m_lightMap.add(renderer, spot, lit.light);
+            if (lit.cell >= 0) {
+                m_lightShadows.add(renderer, lit.cell, lit.light);
+            } else {
+                m_lightMap.add(renderer, spot, lit.light);
+            }
         }
         m_lightMap.end(renderer);
         m_lightReady = true;
@@ -322,6 +375,7 @@ void MapLighting::applyLight(render::Renderer& renderer) const {
 void MapLighting::release(render::Renderer& renderer) {
     m_lightMap.release(renderer);
     m_shadowMask.release(renderer);
+    m_lightShadows.release(renderer);
     m_lightReady = false;
     m_shadowsReady = false;
 }

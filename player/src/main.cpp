@@ -517,8 +517,8 @@ std::string renderLine(const render::FrameStats& stats, int particles, const ren
     return result;
 }
 
-// «Время: день 2, 19:40 · свет: источников 12 · теней 5 · освещение 0,21 мс GPU» (M13d). Карта без освещения — только
-// время; GPU-время — если метки времени есть.
+// «Время: день 2, 19:40 · свет: источников 12 (с тенями 3) · теней 5 · освещение 0,21 мс GPU» (M13d). Карта без
+// освещения — только время; GPU-время — если метки времени есть.
 std::string timeLine(const gameplay::GameClock& clock, const gameplay::MapLighting& lighting,
                      const render::FrameStats& stats) {
     std::string result = "Время: день " + std::to_string(clock.day) + ", " + gameplay::formatClock(clock);
@@ -528,8 +528,8 @@ std::string timeLine(const gameplay::GameClock& clock, const gameplay::MapLighti
     if (!lighting.enabled()) {
         return result + " · освещения нет";
     }
-    result += " · свет: источников " + std::to_string(lighting.lightsDrawn()) + " · теней " +
-              std::to_string(lighting.shadowsDrawn());
+    result += " · свет: источников " + std::to_string(lighting.lightsDrawn()) + " (с тенями " +
+              std::to_string(lighting.lightShadowsDrawn()) + ") · теней " + std::to_string(lighting.shadowsDrawn());
     if (stats.sectionGpuMs >= 0.0) {
         char gpu[48];
         std::snprintf(gpu, sizeof(gpu), " · освещение %.2f мс GPU", stats.sectionGpuMs);

@@ -286,19 +286,13 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         scene->m_camera.zoomTo(camera.zoom, 0);
     }
     scene->buildTileLayers(resources.renderer());
-    // Освещение (M13d): источники тайлов — по чанкам; маска теней ложится на мир перед первым слоем с флажком.
+    // Освещение (M13d): источники тайлов — по чанкам.
     scene->m_lighting.build(sceneWorld.map(), sceneWorld.tileTable(), static_cast<float>(sceneWorld.tileSize()));
-    const std::vector<data::TileLayerDef>& layers = sceneWorld.map().layers;
-    scene->m_firstShadowLayer = static_cast<std::size_t>(
-        std::find_if(layers.begin(), layers.end(), [](const data::TileLayerDef& layer) { return layer.shadow; }) -
-        layers.begin());
     if (sceneWorld.map().lighting.mode != data::LightingMode::None) {
-        RCCFRG_LOG_DEBUG("game", "Освещение карты \"%s\": %s, тайлов со светом %zu, слоёв с тенью %d",
+        RCCFRG_LOG_DEBUG("game", "Освещение карты \"%s\": %s, тайлов со светом %zu, клеток тенетайлов %zu",
                          sceneWorld.map().id.c_str(),
                          sceneWorld.map().lighting.mode == data::LightingMode::Outdoor ? "улица" : "помещение",
-                         scene->m_lighting.tileLightCount(),
-                         static_cast<int>(std::count_if(layers.begin(), layers.end(),
-                                                        [](const data::TileLayerDef& layer) { return layer.shadow; })));
+                         scene->m_lighting.tileLightCount(), sceneWorld.shadowtileCount());
     }
     scene->jumpCamera();
 
@@ -668,9 +662,9 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     if (!m_lightingLogged && m_lighting.enabled()) {
         // Первый кадр со светом на карте — для проверок: сколько источников и теней в кадре.
         m_lightingLogged = true;
-        RCCFRG_LOG_DEBUG("game", "Первый кадр со светом \"%s\" в %s: источников %d, теней %d",
+        RCCFRG_LOG_DEBUG("game", "Первый кадр со светом \"%s\" в %s: источников %d, теней %d, источников с тенями %d",
                          m_world->map().id.c_str(), formatClock(m_context.state.clock()).c_str(),
-                         m_lighting.lightsDrawn(), m_lighting.shadowsDrawn());
+                         m_lighting.lightsDrawn(), m_lighting.shadowsDrawn(), m_lighting.lightShadowsDrawn());
     }
 
     renderer.setWorldView(view);
@@ -694,21 +688,12 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
                                  static_cast<double>(view.y) + static_cast<double>(m_camera.wrapsY()) * mapHeight,
                                  static_cast<double>(time) + alpha, snapScale};
     m_parallax.draw(renderer, data::ParallaxPlace::Below, parallax);
-    // Нижние слои; маска теней (M13d) — перед первым слоем, который отбрасывает тень, и перед персонажами: тень не
-    // ложится на сам предмет и на то, что выше.
-    const std::size_t layerCount = m_tiles.layerCount();
-    const std::size_t shadowLayer = m_lighting.enabled() ? std::min(m_firstShadowLayer, layerCount) : layerCount;
+    // Нижние слои; маска теней (M13d) — после них, перед персонажами и тенетайлами: тень не ложится на сам предмет и на
+    // то, что выше.
     forEachCopy([&](float offsetX, float offsetY) {
-        m_tiles.drawLayers(renderer, view, false, time, 0, shadowLayer,
-                           {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
+        m_tiles.draw(renderer, view, false, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
     });
     m_lighting.applyShadows(renderer);
-    if (shadowLayer < layerCount) {
-        forEachCopy([&](float offsetX, float offsetY) {
-            m_tiles.drawLayers(renderer, view, false, time, shadowLayer, layerCount,
-                               {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
-        });
-    }
     drawCharacters(renderer, characters, alpha, snapScale);
     forEachCopy([&](float offsetX, float offsetY) {
         m_tiles.draw(renderer, view, true, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
@@ -741,6 +726,21 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     drawUi(renderer, alpha);
 }
 
+MapScene::PieceSprite MapScene::pieceSprite(const ShadowtilePiece& piece) const {
+    const data::TableTile* tileDef = m_world->tileTable().tile(piece.tile);
+    const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(0);
+    const TileAtlas& atlas = m_atlas->atlas;
+    const int page = atlas.pageOf(cell);
+    if (page < 0) {
+        return {};
+    }
+    return {&atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell)};
+}
+
+std::uint64_t MapScene::ownerOf(scene::Entity entity) {
+    return entityOwner(static_cast<std::uint32_t>(entt::to_integral(entity)));
+}
+
 void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, double alpha, double scale,
                                std::span<const MapWorld::CharacterDraw> characters) {
     const data::MapDef& map = m_world->map();
@@ -760,11 +760,12 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
     const render::WorldCopies copies =
         render::worldCopies(m_lighting.targetView(), mapWidth, mapHeight, map.loopsX(), map.loopsY());
     // Источник — во всех копиях зацикленной карты (вне вида addLight пропускает).
-    const auto addLight = [&](const data::LightSource& light, float x, float y, std::uint32_t seed) {
+    const auto addLight = [&](const data::LightSource& light, float x, float y, std::uint32_t seed,
+                              std::uint64_t owner) {
         for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
             for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
                 m_lighting.addLight(light, x + static_cast<float>(copyX) * mapWidth,
-                                    y + static_cast<float>(copyY) * mapHeight, seed);
+                                    y + static_cast<float>(copyY) * mapHeight, seed, owner);
             }
         }
     };
@@ -782,20 +783,35 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
         if (const data::LightSource* light = eventLight(index)) {
             const auto& motion = registry.get<scene::Motion>(m_events[index].entity);
             addLight(*light, motion.interpolatedX(alpha) + half, motion.interpolatedY(alpha) + half,
-                     static_cast<std::uint32_t>(map.events[index].id) * 2654435761u);
+                     static_cast<std::uint32_t>(map.events[index].id) * 2654435761u, ownerOf(m_events[index].entity));
         }
     }
     if (m_context.heroLight) {
         const auto& motion = registry.get<scene::Motion>(m_player);
         addLight(*m_context.heroLight, motion.interpolatedX(alpha) + half, motion.interpolatedY(alpha) + half,
-                 0x9e3779b9u);
+                 0x9e3779b9u, ownerOf(m_player));
     }
     for (const PluginLight& light : m_pluginLights) {
-        addLight(light.light, light.x, light.y, static_cast<std::uint32_t>(light.id) * 40503u);
+        addLight(light.light, light.x, light.y, static_cast<std::uint32_t>(light.id) * 40503u, 0);
     }
 
-    // Тени персонажей и тайловых событий с флажком — то же место, что при рисовании (drawCharacters).
+    // Тени персонажей и тайловых событий с флажком и частей тенетайлов — то же место, что при рисовании
+    // (drawCharacters).
     for (const MapWorld::CharacterDraw& draw : characters) {
+        if (draw.piece >= 0) {
+            const ShadowtilePiece& piece = m_world->shadowtiles()[static_cast<std::size_t>(draw.piece)];
+            const PieceSprite sprite = pieceSprite(piece);
+            if (sprite.texture != nullptr) {
+                const auto width = static_cast<float>(std::max(sprite.texture->width, 1));
+                const auto height = static_cast<float>(std::max(sprite.texture->height, 1));
+                m_lighting.addShadowtileShadow(*sprite.texture,
+                                               {piece.x + draw.offsetX, piece.y + draw.offsetY, tile, tile},
+                                               {sprite.source.x / width, sprite.source.y / height,
+                                                sprite.source.width / width, sprite.source.height / height},
+                                               piece, draw.offsetX, draw.offsetY);
+            }
+            continue;
+        }
         const auto& graphic = registry.get<CharacterGraphic>(draw.entity);
         if (!graphic.shadow) {
             continue;
@@ -817,7 +833,8 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
                 texture,
                 {render::snapToPixels(motion.interpolatedX(alpha) + draw.offsetX, scale),
                  render::snapToPixels(motion.interpolatedY(alpha) + draw.offsetY, scale), tile, tile},
-                {source.x / width, source.y / height, source.width / width, source.height / height});
+                {source.x / width, source.y / height, source.width / width, source.height / height},
+                ownerOf(draw.entity));
             continue;
         }
         const data::CharacterSheetDef& sheet = graphic.sheet->def;
@@ -834,34 +851,13 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
             texture, {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)},
             {static_cast<float>(frame.x) / width, static_cast<float>(frame.y) / height,
              static_cast<float>(frame.width) / width, static_cast<float>(frame.height) / height},
-            groundX, groundY);
+            groundX, groundY, ownerOf(draw.entity));
     }
 
-    // Слои с флажком «отбрасывает тень» — силуэтом со сдвигом по солнцу (обе части слоя: и над персонажами).
-    const auto drawShadowLayers = [&](const render::MeshDrawParams& params) {
-        int count = 0;
-        for (std::size_t layer = 0; layer < map.layers.size(); ++layer) {
-            if (!map.layers[layer].shadow) {
-                continue;
-            }
-            ++count;
-            for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
-                for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
-                    render::MeshDrawParams copy = params;
-                    copy.offsetX += static_cast<float>(copyX) * mapWidth;
-                    copy.offsetY += static_cast<float>(copyY) * mapHeight;
-                    for (const bool above : {false, true}) {
-                        m_tiles.drawLayers(renderer, m_lighting.targetView(), above, time, layer, layer + 1, copy);
-                    }
-                }
-            }
-        }
-        return count;
-    };
     m_lighting.render(renderer, m_context.resources.defaultTexture(render::DefaultTexture::Light),
                       m_context.resources.defaultTexture(render::DefaultTexture::SoftDot),
-                      lightingDivisor(m_context.effectsQuality), m_context.effectsQuality == data::EffectsQuality::High,
-                      std::cref(drawShadowLayers)); // по ссылке: лямбда больше буфера std::function — без выделения
+                      lightingDivisor(m_context.effectsQuality),
+                      m_context.effectsQuality == data::EffectsQuality::High);
 }
 
 void MapScene::buildTileLayers(render::Renderer& renderer) {
@@ -877,6 +873,16 @@ void MapScene::drawCharacters(render::Renderer& renderer, std::span<const MapWor
     const scene::World& registry = m_world->registry();
     const auto tile = static_cast<float>(m_world->tileSize());
     for (const MapWorld::CharacterDraw& draw : characters) {
+        if (draw.piece >= 0) {
+            // Часть тенетайла (доработка M13d) — клеткой, по линии ног мультитайла среди персонажей.
+            const ShadowtilePiece& piece = m_world->shadowtiles()[static_cast<std::size_t>(draw.piece)];
+            const PieceSprite sprite = pieceSprite(piece);
+            if (sprite.texture != nullptr) {
+                renderer.drawSprite(*sprite.texture, sprite.source,
+                                    {piece.x + draw.offsetX, piece.y + draw.offsetY, tile, tile});
+            }
+            continue;
+        }
         const scene::Entity entity = draw.entity;
         const auto& graphic = registry.get<CharacterGraphic>(entity);
         const auto& motion = registry.get<scene::Motion>(entity);

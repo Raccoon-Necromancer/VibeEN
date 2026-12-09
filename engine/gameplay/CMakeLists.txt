@@ -22,6 +22,7 @@ rccfrg_add_module(gameplay
         src/resource_cache.cpp
         src/save_game.cpp
         src/screen_effects.cpp
+        src/shadowtiles.cpp
         src/tile_atlas.cpp
         src/traits.cpp
         src/weather.cpp

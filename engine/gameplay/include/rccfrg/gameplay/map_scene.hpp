@@ -362,6 +362,14 @@ private:
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
+    // Клетка части тенетайла в атласе карты (доработка M13d); texture — nullptr, если её нет.
+    struct PieceSprite {
+        const render::Texture* texture = nullptr;
+        render::RectF source;
+    };
+    [[nodiscard]] PieceSprite pieceSprite(const ShadowtilePiece& piece) const;
+    // Хозяин источника и тени — персонаж (свой фонарь его не затеняет).
+    [[nodiscard]] static std::uint64_t ownerOf(scene::Entity entity);
     void drawCharacters(render::Renderer& renderer, std::span<const MapWorld::CharacterDraw> characters, double alpha,
                         double scale);
     // Освещение и тени кадра (M13d): источники и тени — в маску и карту освещения до мира. firstShadowLayer —
@@ -450,8 +458,6 @@ private:
     std::vector<PluginLight> m_pluginLights;
     int m_nextPluginLight = 1;
     static constexpr std::size_t kMaxPluginLights = 256;
-    // Первый слой с флажком «отбрасывает тень» (нет — число слоёв).
-    std::size_t m_firstShadowLayer = 0;
     bool m_lightingLogged = false; // первый кадр со светом записан в лог (проверки)
 };
 

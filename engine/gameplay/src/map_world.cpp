@@ -23,7 +23,9 @@ bool operator<(const DrawKey& a, const DrawKey& b) noexcept {
 
 MapWorld::MapWorld(data::MapDef map, const data::TilemapDatabase& tilemaps, data::MapTileTable::Scope scope)
     : m_map(std::move(map)), m_table(m_map, tilemaps, scope),
-      m_collision(physics::PassabilityGrid::build(m_map, m_table)) {}
+      m_collision(physics::PassabilityGrid::build(m_map, m_table)) {
+    m_shadowtiles.build(m_map, m_table, static_cast<float>(tileSize()));
+}
 
 scene::Entity MapWorld::spawnCharacter(const CharacterSpawn& spawn) {
     const scene::Entity entity = m_registry.create();
@@ -236,6 +238,23 @@ core::FrameVector<MapWorld::CharacterDraw> MapWorld::charactersInDrawOrder(doubl
     };
     core::FrameVector<Item> items(&core::frameArena());
     items.reserve(m_registry.view<CharacterGraphic>().size() * static_cast<std::size_t>(copies.count()));
+    // Части тенетайлов (доработка M13d): в каждой копии — те, что задевают область (без области — все).
+    if (!m_shadowtiles.empty()) {
+        for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+            for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+                const float offsetX = static_cast<float>(copyX) * pixelWidth();
+                const float offsetY = static_cast<float>(copyY) * pixelHeight();
+                const render::RectF local =
+                    area != nullptr ? render::RectF{area->x - offsetX, area->y - offsetY, area->width, area->height}
+                                    : render::RectF{0.0f, 0.0f, pixelWidth(), pixelHeight()};
+                m_shadowtiles.forEachIn(local, [&](std::size_t index) {
+                    const ShadowtilePiece& piece = m_shadowtiles[index];
+                    items.push_back({DrawKey{data::EventPriority::Same, piece.footY + offsetY, 0},
+                                     {scene::kNoEntity, offsetX, offsetY, static_cast<int>(index)}});
+                });
+            }
+        }
+    }
     const auto view = m_registry.view<scene::Motion, CharacterGraphic, scene::StableId>();
     const auto tile = static_cast<float>(tileSize());
     const float width = pixelWidth();
@@ -260,12 +279,19 @@ core::FrameVector<MapWorld::CharacterDraw> MapWorld::charactersInDrawOrder(doubl
         }
     }
     // Копии одного персонажа в одном ряду копий — с одинаковым ключом: между ними — слева направо (std::stable_sort
-    // выделял бы память под буфер).
+    // выделял бы память под буфер). При равной линии ног часть тенетайла — раньше персонажа: герой рядом с камнем
+    // рисуется поверх него.
     std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
         if (a.key < b.key) {
             return true;
         }
-        return !(b.key < a.key) && a.draw.offsetX < b.draw.offsetX;
+        if (b.key < a.key) {
+            return false;
+        }
+        if ((a.draw.piece >= 0) != (b.draw.piece >= 0)) {
+            return a.draw.piece >= 0;
+        }
+        return a.draw.offsetX < b.draw.offsetX || (a.draw.offsetX == b.draw.offsetX && a.draw.piece < b.draw.piece);
     });
     core::FrameVector<CharacterDraw> result(&core::frameArena());
     result.reserve(items.size());

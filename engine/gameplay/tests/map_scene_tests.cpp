@@ -67,20 +67,22 @@ private:
 };
 
 // Карта 9×5 из пола дома демо (ячейка 6, 2 тайлсета «field» проходима, код 134); события — из теста.
-// fields — поля карты версии 4 (M13c: "loop", "parallax"; M13d: "lighting"), через запятую; layerFields — поля
-// слоя (M13d: "shadow").
-std::string labMap(std::string_view events, std::string_view fields = {}, std::string_view layerFields = {}) {
+// fields — поля карты версии 5 (M13c: "loop", "parallax"; M13d: "lighting"), через запятую; layerFields — поля
+// слоя; extraLayer — второй слой целиком (доработка M13d: тенетайлы), tilemaps — тайлмапы карты.
+std::string labMap(std::string_view events, std::string_view fields = {}, std::string_view layerFields = {},
+                   std::string_view extraLayer = {}, std::string_view tilemaps = R"(["field"])") {
     std::string tiles;
     for (int i = 0; i < 9 * 5; ++i) {
         tiles += i == 0 ? "134" : ", 134";
     }
-    return R"({ "format": "rccfrg.map", "version": 4, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5, )" +
-           (fields.empty() ? std::string() : std::string(fields) + ", ") +
-           R"("tilemaps": ["field"], "layers": [ { "name": "ground", )" +
+    return R"({ "format": "rccfrg.map", "version": 5, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5, )" +
+           (fields.empty() ? std::string() : std::string(fields) + ", ") + R"("tilemaps": )" + std::string(tilemaps) +
+           R"(, "layers": [ { "name": "ground", )" +
            (layerFields.empty() ? std::string() : std::string(layerFields) + ", ") +
            R"("tilesets": [ { "tilemap": "field", "tileset": 1 } ],
   "tiles": [ )" +
-           tiles + R"( ] } ], "events": )" + std::string(events) + " }";
+           tiles + " ] }" + (extraLayer.empty() ? std::string() : ", " + std::string(extraLayer)) +
+           R"( ], "events": )" + std::string(events) + " }";
 }
 
 struct Cell {
@@ -143,8 +145,18 @@ public:
 
     // События «lab» на диске. Сцена читает карту при открытии: так проект меняют между сохранением и
     // загрузкой (горячая перезагрузка плейтеста — тоже снимок и загрузка).
-    void writeMap(std::string_view events, std::string_view fields = {}, std::string_view layerFields = {}) {
-        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary) << labMap(events, fields, layerFields);
+    void writeMap(std::string_view events, std::string_view fields = {}, std::string_view layerFields = {},
+                  std::string_view extraLayer = {}, std::string_view tilemaps = R"(["field"])") {
+        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary)
+            << labMap(events, fields, layerFields, extraLayer, tilemaps);
+    }
+
+    // Ещё один тайлмап проекта (доработка M13d: тенетайлы) — сразу в данных игры.
+    void addTilemap(std::string_view text) {
+        auto parsed =
+            data::parseTilemap({reinterpret_cast<const std::uint8_t*>(text.data()), text.size()}, "tilemap.json");
+        REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+        m_game->tilemaps.tilemaps.push_back(std::move(*parsed.value));
     }
 
     // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
@@ -1216,6 +1228,7 @@ TEST_CASE("Освещение: режим «нет» — без целей и п
     CHECK(spritesWith(renderer, render::BlendMode::Light).empty());
 
     // Улица в полдень: маска теней (силуэты героя и Жителя — без тени у второго) и карта освещения, по проходу.
+    // Флажок тени слоя версии 4 пропускается (доработка M13d: тень дают тенетайлы).
     lab.writeMap(kShadowEvents, R"("lighting": { "mode": "outdoor" })", R"("shadow": true)");
     lab.state.setClock({.day = 1, .minute = 13 * 60, .units = 0, .running = true, .speed = 100});
     MapScene& noon = lab.open(4, 2);
@@ -1224,23 +1237,15 @@ TEST_CASE("Освещение: режим «нет» — без целей и п
     REQUIRE(noon.lighting().enabled());
     CHECK(renderer.targetPasses == 2);
     CHECK(renderer.gpuSections == 1);
-    CHECK(noon.lighting().shadowsDrawn() == 3); // герой, Житель и слой с флажком
-    // Силуэты — «максимумом», одним вызовом на лист персонажей.
+    CHECK(noon.lighting().shadowsDrawn() == 2); // герой и Житель
+    // Силуэты — «максимумом», одним вызовом на лист персонажей; слои в маску не рисуются.
     const auto maxGeometry =
         std::count_if(renderer.geometryDraws.begin(), renderer.geometryDraws.end(),
                       [](const FakeRenderer::GeometryDraw& draw) { return draw.blend == render::BlendMode::Max; });
     CHECK(maxGeometry >= 1);
-    // Слой с флажком — в маску ещё раз: чёрным, «максимумом», со сдвигом по солнцу (полдень — тень на север, вверх).
-    const auto layerShadow =
-        std::find_if(renderer.meshDraws.begin(), renderer.meshDraws.end(),
-                     [](const render::MeshDrawParams& params) { return params.blend == render::BlendMode::Max; });
-    REQUIRE(layerShadow != renderer.meshDraws.end());
-    CHECK(layerShadow->colorMul.r == 0.0f);
+    CHECK(std::none_of(renderer.meshDraws.begin(), renderer.meshDraws.end(),
+                       [](const render::MeshDrawParams& params) { return params.blend == render::BlendMode::Max; }));
     const LightingSetup noonSetup = noon.lighting().setup();
-    const auto [shiftX, shiftY] = render::tileShadowShift(noonSetup.sun, 48.0f * kTileShadowHeight);
-    CHECK(layerShadow->offsetX == doctest::Approx(shiftX));
-    CHECK(layerShadow->offsetY == doctest::Approx(shiftY));
-    CHECK(shiftY < 0.0f);
     // На мир: маска (чёрный с силой теней) — до персонажей, карта освещения («свет») — после них.
     const std::vector<std::size_t> light = spritesWith(renderer, render::BlendMode::Light);
     REQUIRE(light.size() == 1);
@@ -1363,4 +1368,190 @@ TEST_CASE("Часы игры идут с шагом карты и стоят, п
     const GameClock before = lab.state.clock();
     lab.reload(4, 2);
     CHECK(lab.state.clock() == before);
+}
+
+namespace {
+
+// Тайлмап «lab» с тенетайлами (доработка M13d): дерево 1 × 2 (крона проходима, ствол — стена) и фонарь 1 × 2 со светом
+// у верхней ячейки — из ячеек мастер-файла поля демо.
+constexpr std::string_view kShadowTilemap = R"({
+  "format": "rccfrg.tilemap", "version": 3, "id": "lab",
+  "images": [ { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 } ],
+  "shadowtiles": { "columns": 2, "rows": 2,
+                   "cells": [ { "at": [0, 0], "src": [0, 3, 0], "passage": "above" },
+                              { "at": [0, 1], "src": [0, 3, 1], "passage": "blocked" },
+                              { "at": [1, 0], "src": [0, 4, 0], "passage": "above",
+                                "light": { "radius": 150, "color": "#ffd080" } },
+                              { "at": [1, 1], "src": [0, 4, 1], "passage": "blocked" } ],
+                   "items": [ { "id": 1, "at": [0, 0], "size": [1, 2], "name": "Дерево" },
+                              { "id": 2, "at": [1, 0], "size": [1, 2], "name": "Фонарь" } ] }
+})";
+
+// Слой с деревом (крона — (3, 1), ствол — (3, 2)) и фонарём ((6, 1) и (6, 2)).
+std::string shadowLayer() {
+    std::string tiles;
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 9; ++x) {
+            int code = data::kNoTile;
+            if (x == 3 && (y == 1 || y == 2)) {
+                code = data::shadowtileCode(0, 0, y - 1);
+            } else if (x == 6 && (y == 1 || y == 2)) {
+                code = data::shadowtileCode(1, 0, y - 1);
+            }
+            tiles += (tiles.empty() ? "" : ", ") + std::to_string(code);
+        }
+    }
+    return R"({ "name": "decor", "shadowtiles": [ { "tilemap": "lab", "shadowtile": 1 },
+                                                 { "tilemap": "lab", "shadowtile": 2 } ], "tiles": [ )" +
+           tiles + " ] }";
+}
+
+// Номер спрайта с этим прямоугольником не из листа skip (часть тенетайла рисуется ровно в клетку, а кадр героя бывает
+// того же размера); нет — число спрайтов.
+std::size_t spriteAt(const FakeRenderer& renderer, float x, float y, std::uint32_t skip) {
+    for (std::size_t i = 0; i < renderer.sprites.size(); ++i) {
+        const render::RectF& target = renderer.sprites[i].target;
+        if (target.x == x && target.y == y && target.width == 48.0f && target.height == 48.0f &&
+            renderer.sprites[i].blend == render::BlendMode::Normal && renderer.sprites[i].texture != skip) {
+            return i;
+        }
+    }
+    return renderer.sprites.size();
+}
+
+} // namespace
+
+TEST_CASE("Тенетайлы: рисуются с персонажами по основанию, стена у ствола, тени от солнца и фонаря (доработка M13d)") {
+    const std::string events = R"([
+  { "id": 1, "name": "Житель", "x": 5, "y": 3, "pages": [ { "graphic": { "sheet": "villager" } } ] } ])";
+    Lab lab("rccfrg-map-scene-shadowtiles", events);
+    lab.addTilemap(kShadowTilemap);
+    lab.writeMap(events, R"("lighting": { "mode": "outdoor" })", {}, shadowLayer(), R"(["field", "lab"])");
+    lab.state.setClock({.day = 1, .minute = 13 * 60, .units = 0, .running = true, .speed = 100});
+    FakeRenderer& renderer = lab.renderer();
+    const std::uint32_t hero = lab.resources().sheetNow("hero")->texture().id;
+    const auto heroSprite = [&] {
+        for (std::size_t i = 0; i < renderer.sprites.size(); ++i) {
+            if (renderer.sprites[i].texture == hero && renderer.sprites[i].blend == render::BlendMode::Normal) {
+                return i;
+            }
+        }
+        return renderer.sprites.size();
+    };
+
+    // Герой за деревом (в клетке кроны — она проходима): дерево рисуется после него, крона закрывает героя.
+    MapScene& behind = lab.open(3, 1);
+    CHECK(behind.world().shadowtileCount() == 4);
+    const physics::PassabilityGrid& grid = behind.world().collision().grid();
+    CHECK(grid.blockedSides({3, 1}) == 0);
+    CHECK(grid.blockedSides({3, 2}) != 0);
+    CHECK(grid.blockedSides({6, 2}) != 0);
+    clearRecords(renderer);
+    behind.draw(renderer, 1.0);
+    const std::size_t crown = spriteAt(renderer, 3 * 48.0f, 1 * 48.0f, hero);
+    const std::size_t trunk = spriteAt(renderer, 3 * 48.0f, 2 * 48.0f, hero);
+    REQUIRE(crown < renderer.sprites.size());
+    REQUIRE(trunk < renderer.sprites.size());
+    REQUIRE(heroSprite() < renderer.sprites.size());
+    CHECK(heroSprite() < crown);
+    // Полдень: тени героя, Жителя и четырёх частей; маска — до персонажей и тенетайлов.
+    CHECK(behind.lighting().shadowsDrawn() == 6);
+    CHECK(behind.lighting().lightShadowsDrawn() == 0); // днём фонарь не светит
+    CHECK(renderer.targetPasses == 2);
+    std::size_t maskApply = renderer.sprites.size();
+    for (std::size_t i = 0; i < renderer.sprites.size(); ++i) {
+        const FakeRenderer::Sprite& sprite = renderer.sprites[i];
+        if (sprite.blend == render::BlendMode::Normal && sprite.tint.r == 0.0f && sprite.tint.a > 0.0f &&
+            sprite.tint.a == doctest::Approx(behind.lighting().setup().shadowStrength)) {
+            maskApply = i;
+            break;
+        }
+    }
+    CHECK(maskApply < crown);
+
+    // Перед деревом — герой поверх ствола.
+    MapScene& front = lab.open(3, 3);
+    clearRecords(renderer);
+    front.draw(renderer, 1.0);
+    REQUIRE(heroSprite() < renderer.sprites.size());
+    CHECK(spriteAt(renderer, 3 * 48.0f, 2 * 48.0f, hero) < heroSprite());
+
+    // Полночь: фонарь светит и даёт тени (третий проход — атлас теней от источников); его ячейка ложится на карту
+    // освещения сложением вместо пятна. Свой свет фонарь не затеняет: у него одна ячейка, а не пустая.
+    lab.state.setClock({.day = 1, .minute = 0, .units = 0, .running = true, .speed = 100});
+    clearRecords(renderer);
+    front.draw(renderer, 1.0);
+    CHECK(front.lighting().lightsDrawn() == 1);
+    CHECK(front.lighting().lightShadowsDrawn() == 1);
+    CHECK(renderer.targetPasses == 3);
+    CHECK_FALSE(renderer.clips.empty()); // обрезка по ячейке
+    const std::uint32_t spot = lab.resources().defaultTexture(render::DefaultTexture::Light).id;
+    const auto cells = std::count_if(renderer.sprites.begin(), renderer.sprites.end(), [&](const auto& sprite) {
+        return sprite.blend == render::BlendMode::Add && sprite.texture != spot;
+    });
+    CHECK(cells == 1);
+    // Силуэты в ячейке стирают свет — обычным смешиванием.
+    CHECK(std::any_of(renderer.geometryDraws.begin(), renderer.geometryDraws.end(),
+                      [](const FakeRenderer::GeometryDraw& draw) { return draw.blend == render::BlendMode::Normal; }));
+}
+
+TEST_CASE("Тени от источников: свой хозяин без тени, предел по качеству (доработка M13d)") {
+    FakeRenderer renderer(1280, 720, true);
+    REQUIRE(renderer.beginFrame({}));
+    data::MapDef map;
+    map.width = 4;
+    map.height = 4;
+    const data::MapTileTable table;
+    MapLighting lighting;
+    lighting.build(map, table, 48.0f);
+    LightingSetup setup;
+    setup.mode = data::LightingMode::Indoor;
+    setup.ambient = {0.3f, 0.3f, 0.3f, 1.0f};
+    setup.shadowStrength = 0.5f;
+    const render::RectF view{0.0f, 0.0f, 1280.0f, 720.0f};
+    const render::Texture sheet{50, 96, 96};
+    const render::Texture spot{60, 64, 64};
+    const render::Texture blob{61, 16, 16};
+    data::LightSource lantern;
+    lantern.radius = 160;
+
+    // Фонарь героя: сам герой его свет не гасит — источник без теней.
+    lighting.beginFrame(setup, view, 0.0, 0);
+    lighting.addLight(lantern, 200.0f, 200.0f, 1u, entityOwner(7));
+    lighting.addCharacterShadow(sheet, {176.0f, 160.0f, 48.0f, 64.0f}, {0.0f, 0.0f, 0.5f, 0.5f}, 200.0f, 224.0f,
+                                entityOwner(7));
+    lighting.render(renderer, spot, blob, 1, false);
+    CHECK(lighting.lightShadowsDrawn() == 0);
+    // Сосед рядом — тень от фонаря героя.
+    lighting.beginFrame(setup, view, 0.0, 0);
+    lighting.addLight(lantern, 200.0f, 200.0f, 1u, entityOwner(7));
+    lighting.addCharacterShadow(sheet, {176.0f, 160.0f, 48.0f, 64.0f}, {0.0f, 0.0f, 0.5f, 0.5f}, 200.0f, 224.0f,
+                                entityOwner(7));
+    lighting.addCharacterShadow(sheet, {256.0f, 160.0f, 48.0f, 64.0f}, {0.0f, 0.0f, 0.5f, 0.5f}, 280.0f, 224.0f,
+                                entityOwner(8));
+    lighting.render(renderer, spot, blob, 1, false);
+    CHECK(lighting.lightShadowsDrawn() == 1);
+    // Далеко за радиусом — не в счёт.
+    lighting.beginFrame(setup, view, 0.0, 0);
+    lighting.addLight(lantern, 200.0f, 200.0f, 1u, 0);
+    lighting.addCharacterShadow(sheet, {900.0f, 160.0f, 48.0f, 64.0f}, {0.0f, 0.0f, 0.5f, 0.5f}, 924.0f, 224.0f, 0);
+    lighting.render(renderer, spot, blob, 1, false);
+    CHECK(lighting.lightShadowsDrawn() == 0);
+
+    // 20 источников с соседями: высокое качество — 16 с тенями, среднее — 8, низкое — 4.
+    const auto many = [&](int divisor) {
+        lighting.beginFrame(setup, view, 0.0, 0);
+        for (int i = 0; i < 20; ++i) {
+            const float x = 40.0f + static_cast<float>(i) * 60.0f;
+            lighting.addLight(lantern, x, 300.0f, static_cast<std::uint32_t>(i), 0);
+            lighting.addCharacterShadow(sheet, {x, 320.0f, 48.0f, 64.0f}, {0.0f, 0.0f, 0.5f, 0.5f}, x + 24.0f, 384.0f,
+                                        0);
+        }
+        lighting.render(renderer, spot, blob, divisor, false);
+        return lighting.lightShadowsDrawn();
+    };
+    CHECK(many(1) == 16);
+    CHECK(many(2) == 8);
+    CHECK(many(4) == 4);
+    lighting.release(renderer);
 }

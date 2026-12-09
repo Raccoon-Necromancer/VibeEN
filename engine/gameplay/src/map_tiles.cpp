@@ -52,7 +52,8 @@ render::TileSource MapTileGraphics::source(const data::MapDef& map, std::size_t 
         const int code = map.tileAt(layer, x, y);
         const int index = m_table->tileOf(layer, code);
         const data::TableTile* tile = m_table->tile(index);
-        if (tile == nullptr || (tile->props.passage == data::Passage::Above) != above) {
+        if (tile == nullptr || (tile->props.passage == data::Passage::Above) != above ||
+            (tile->kind == data::CellKind::Shadowtile && !m_shadowtiles)) {
             return {};
         }
         const std::uint8_t neighbors =
@@ -68,11 +69,12 @@ render::TileSource MapTileGraphics::source(const data::MapDef& map, std::size_t 
 }
 
 void MapTileGraphics::build(render::Renderer& renderer, const TileAtlas& atlas, const data::MapDef& map,
-                            const data::MapTileTable& table, float tileSize) {
+                            const data::MapTileTable& table, float tileSize, bool shadowtiles) {
     clear();
     m_atlas = &atlas;
     m_table = &table;
     m_tileSize = tileSize;
+    m_shadowtiles = shadowtiles;
     m_width = map.width;
     m_height = map.height;
     m_layers.resize(map.layers.size());
