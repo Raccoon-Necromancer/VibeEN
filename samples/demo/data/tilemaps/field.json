@@ -152,7 +152,8 @@
           [3, 1, 0],
           [3, 2, 0],
           [3, 3, 0]
-        ]
+        ],
+        "shadow": true
       }
     ]
   },
@@ -167,12 +168,6 @@
       { "at": [4, 0], "src": [0, 4, 1], "blockedSides": ["up"] },
       { "at": [5, 0], "src": [0, 5, 1], "blockedSides": ["left"] },
       { "at": [6, 0], "src": [0, 6, 1], "blockedSides": ["up", "left"] },
-      {
-        "at": [7, 0],
-        "src": [3, 0, 0],
-        "passage": "blocked",
-        "light": { "radius": 176, "color": "#ffd890", "intensity": 1.15, "flicker": 0.15, "offsetY": -12 }
-      },
       { "at": [0, 1], "src": [0, 1, 2], "passage": "blocked" },
       { "at": [1, 1], "src": [0, 1, 3], "passage": "blocked" },
       { "at": [2, 1], "src": [0, 3, 3], "passage": "blocked" },
@@ -212,7 +207,6 @@
       { "id": 5, "at": [4, 0], "name": "Забор" },
       { "id": 6, "at": [5, 0], "name": "Забор слева" },
       { "id": 7, "at": [6, 0], "name": "Угол забора" },
-      { "id": 8, "at": [7, 0], "name": "Фонарь" },
       { "id": 9, "at": [1, 1], "name": "Стол" },
       { "id": 10, "at": [2, 1], "name": "Книжный шкаф" },
       { "id": 11, "at": [3, 1], "name": "Кровать" },
