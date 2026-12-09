@@ -363,6 +363,21 @@ std::vector<NewPluginFile> newPluginFiles(const std::filesystem::path& templateD
         return {};
     }
     files.push_back({dir + "rccfrg.d.ts", std::move(dts)});
+    // Пример шейдера (M13e): фильтр кадра из манифеста шаблона.
+    {
+        const char* file = "shaders/example.frag";
+        std::error_code ec;
+        const std::filesystem::path source =
+            !localizedDir.empty() && std::filesystem::is_regular_file(localizedDir / file, ec) ? localizedDir / file
+                                                                                               : templateDir / file;
+        std::string text = readText(source, error);
+        if (!error.empty()) {
+            return {};
+        }
+        replaceAll(text, "{{id}}", std::string(id));
+        replaceAll(text, "{{name}}", std::string(name));
+        files.push_back({dir + file, std::move(text)});
+    }
     return files;
 }
 

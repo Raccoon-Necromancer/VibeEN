@@ -1,15 +1,15 @@
 {
   "format": "rccfrg.plugin",
-  "version": 2,
+  "version": 3,
   "id": "{{id}}",
   "name": "{{name}}",
-  "description": "Новый плагин: пример параметра и команды события.",
+  "description": "Новый плагин: пример параметра, команды события и шейдера.",
   "pluginVersion": "0.1.0",
   "author": "{{author}}",
   "api": 4,
   "engine": ">=0.1",
   "main": "main.js",
-  "permissions": ["state"],
+  "permissions": ["state", "shaders"],
   "params": [
     {
       "id": "greeting",
@@ -27,6 +27,20 @@
       "args": [
         { "id": "who", "type": "text", "default": "мир", "label": "Кому" },
         { "id": "counter", "type": "variable", "default": 1, "label": "Счётчик" }
+      ]
+    }
+  ],
+  "shaders": [
+    {
+      "id": "{{id}}.tint",
+      "label": "Тон и виньетка",
+      "description": "Пример шейдера: кадр окрашивается тоном, края темнее.",
+      "file": "shaders/example.frag",
+      "kind": "filter",
+      "target": "screen",
+      "params": [
+        { "id": "strength", "type": "number", "default": 0.5, "min": 0, "max": 1, "label": "Сила" },
+        { "id": "tone", "type": "color", "default": "#ffc890", "label": "Тон" }
       ]
     }
   ]

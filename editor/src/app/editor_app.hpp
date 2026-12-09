@@ -42,6 +42,7 @@
 #include <rccfrg/gameplay/map_lighting.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
 #include <rccfrg/gameplay/parallax.hpp>
+#include <rccfrg/gameplay/plugin_shaders.hpp>
 #include <rccfrg/gameplay/tile_atlas.hpp>
 #include <rccfrg/gameplay/weather.hpp>
 #include <rccfrg/physics/collision.hpp>
@@ -89,6 +90,7 @@ struct EditorOptions {
     std::string weather; // «Вид → Погода»: "map", "rain", "storm" или "snow", через ":" — сила (снимки проверок, M13b)
     bool parallax = false; // «Вид → Параллакс»: слои параллакса карты в окне карты (снимки проверок, M13c)
     std::string lighting; // «Вид → Освещение и тени» в час "Ч:ММ" (снимки проверок, M13d)
+    std::string pluginFilters; // «Вид → Фильтры плагинов»: ID фильтров через запятую (снимки проверок, M13e)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool buildGameRun = false; // и начать сборку, как кнопкой «Собрать»; кадры до её конца не считаются (M12b)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -1157,6 +1159,24 @@ private:
     void renderLightingPreview();
     void destroyLightingPreview();
     [[nodiscard]] bool lightingPreviewShown() const noexcept;
+    // «Вид → Фильтры плагинов» (M13e, filter_preview.cpp): фильтры шейдеров плагинов в окне карты без плейтеста.
+    struct FilterPreview {
+        std::set<std::string, std::less<>> enabled; // ID фильтров, выбранных в меню
+        std::unique_ptr<gameplay::PluginShaders> shaders; // библиотека — как у плеера
+        std::string signature; // шейдеры проекта, по которым она загружена
+        std::vector<render::ScreenFilter> filters; // фильтры кадра
+        render::RenderTarget world; // окно карты без фильтров
+        render::RenderTarget ping; // фильтры — по очереди в эти две цели
+        render::RenderTarget pong;
+        const render::RenderTarget* result = nullptr; // последняя — её показывает колбэк окна карты
+        bool ready = false;
+    } m_filterPreview;
+    void drawFilterMenu();
+    void renderFilterPreview();
+    void destroyFilterPreview();
+    // Цели и библиотека — прочь (проект закрыт, программа закрывается).
+    void resetFilterPreview();
+    [[nodiscard]] bool filterPreviewShown() const noexcept;
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние

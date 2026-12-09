@@ -67,7 +67,8 @@ rccfrg_add_module(shaders
 if(TARGET rccfrg_shaders_tests)
     target_compile_definitions(rccfrg_shaders_tests PRIVATE
         RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
-        RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template")
+        RCCFRG_PLUGIN_TEMPLATE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template"
+        RCCFRG_PLUGIN_TEMPLATE_EN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template-en")
 endif()
 
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
@@ -158,6 +159,7 @@ add_executable(rccfrg_editor
     src/app/event_panel.cpp
     src/app/imgui_backend.cpp
     src/app/inspector.cpp
+    src/app/filter_preview.cpp
     src/app/lighting_preview.cpp
     src/app/key_focus.cpp
     src/app/main.cpp

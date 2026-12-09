@@ -1749,11 +1749,16 @@ void addGlowPlugin(Lab& lab) {
 // Дождаться загрузки .spv и картинок шейдеров (те же ресурсы реестра, что держит библиотека).
 void waitShaders(Lab& lab) {
     core::Resources& registry = lab.resources().registry();
-    for (const char* name : {"tint", "frame", "shine", "broken", "missing"}) {
-        auto handle = registry.load<render::ShaderProgram>(
-            lab.resources().paths().resolve(std::string("plugins/glow/shaders/") + name + ".spv"));
+    for (const char* path :
+         {"plugins/glow/shaders/tint.spv", "plugins/glow/shaders/frame.spv", "plugins/glow/shaders/shine.spv",
+          "plugins/glow/shaders/broken.spv", "plugins/glow/shaders/missing.spv",
+          "plugins/daynight-grade/shaders/grade.spv", "plugins/daynight-grade/shaders/shimmer.spv"}) {
+        auto handle = registry.load<render::ShaderProgram>(lab.resources().paths().resolve(path));
         registry.whenLoaded(handle).wait();
     }
+    // Таблица цветов «Красок суток» демо.
+    auto lut = lab.resources().texture("plugins/daynight-grade/shaders/grade_lut.png", core::ReadPriority::Prefetch);
+    registry.whenLoaded(lut).wait();
 }
 
 const render::ScreenFilter* customFilter(std::span<const render::ScreenFilter> filters) {
@@ -1772,7 +1777,8 @@ TEST_CASE("Шейдеры плагинов: фильтры, материал с�
     lab.context().shaders = &shaders;
     shaders.load(lab.resources(), lab.game());
     waitShaders(lab);
-    REQUIRE(shaders.size() == 5);
+    REQUIRE(shaders.size() == 7); // и два шейдера «Красок суток» демо
+    REQUIRE(shaders.def("glow.tint") != nullptr);
     CHECK_FALSE(shaders.loading());
 
     // Параллельное событие: фильтр мира плавно за 10 шагов, сломанный и без .spv — сразу, фильтр кадра; житель

@@ -127,7 +127,7 @@ TEST_CASE("Новый плагин из шаблона редактора: ма�
     const std::vector<NewPluginFile> files = newPluginFiles(RCCFRG_PLUGIN_TEMPLATE_DIR, {}, RCCFRG_API_DTS,
                                                             "battle-reward", "Награда \"за бой\"", "Енот", error);
     INFO(error);
-    REQUIRE(files.size() == 4);
+    REQUIRE(files.size() == 5);
     CHECK(files[0].path == "plugins/battle-reward/plugin.json");
     const data::PluginDef def = manifest(files[0].content);
     CHECK(def.id == "battle-reward");
@@ -141,6 +141,14 @@ TEST_CASE("Новый плагин из шаблона редактора: ма�
     CHECK(files[2].path == "plugins/battle-reward/jsconfig.json");
     CHECK(files[3].path == "plugins/battle-reward/rccfrg.d.ts");
     CHECK(files[3].content.find("declare module \"rccfrg\"") != std::string::npos);
+    // Пример шейдера (M13e): фильтр кадра из манифеста.
+    CHECK(files[4].path == "plugins/battle-reward/shaders/example.frag");
+    CHECK(files[4].content.find("battle-reward.tint") != std::string::npos);
+    CHECK(files[4].content.find("vec4 effect(vec2 uv)") != std::string::npos);
+    REQUIRE(def.shaders.size() == 1);
+    CHECK(def.shaders[0].id == "battle-reward.tint");
+    CHECK(def.shaders[0].file == "shaders/example.frag");
+    CHECK(def.allows("shaders"));
     // JSON — в стабильном виде проекта: повторная запись — те же байты.
     std::string parseError;
     const auto document = data::parseJsonDocument(
@@ -206,8 +214,8 @@ TEST_CASE("Новый плагин в английском редакторе: �
         newPluginFiles(RCCFRG_PLUGIN_TEMPLATE_DIR, RCCFRG_PLUGIN_TEMPLATE_EN_DIR, RCCFRG_API_DTS_EN, "greeter",
                        "Greeter", "Raccoon", error);
     INFO(error);
-    REQUIRE(russian.size() == 4);
-    REQUIRE(english.size() == 4);
+    REQUIRE(russian.size() == 5);
+    REQUIRE(english.size() == 5);
     for (std::size_t i = 0; i < english.size(); ++i) {
         CAPTURE(english[i].path);
         CHECK(english[i].path == russian[i].path);
@@ -248,10 +256,10 @@ TEST_CASE("Описание API по-английски (rccfrg.en.d.ts) — т�
     CHECK(declarations(english) == code);
 }
 
-TEST_CASE("Демо: плагины версии 2, описание API у плагина из шаблона — как у движка") {
+TEST_CASE("Демо: плагины версий 2 и 3, описание API у плагина из шаблона — как у движка") {
     const std::filesystem::path demo = RCCFRG_DEMO_DIR;
     const std::vector<std::string> folders = pluginFolders(demo);
-    CHECK(folders == std::vector<std::string>{"battle-reward", "chatter"});
+    CHECK(folders == std::vector<std::string>{"battle-reward", "chatter", "daynight-grade"});
     const auto read = [&](const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());

@@ -30,6 +30,15 @@ namespace rccfrg::editor {
 
 namespace {
 
+// Предел параметра шейдера: «0», «0,5» — без лишних нулей.
+std::string formatNumber(double value) {
+    std::string text = data::writeJsonLine(data::JsonDocument(value));
+    if (text.size() > 2 && text.ends_with(".0")) {
+        text.resize(text.size() - 2);
+    }
+    return text;
+}
+
 const ImVec4 kErrorColor(1.0f, 0.51f, 0.45f, 1.0f);
 const ImVec4 kOkColor(0.55f, 0.9f, 0.65f, 1.0f);
 constexpr const char* kDragPayload = "RCCFRG_PLUGIN";
@@ -580,6 +589,64 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         }
     }
 
+    // Шейдеры (M13e): вид, файл, состояние компиляции и параметры (значения задают команда «Фильтр экрана», материал
+    // страницы и API shaders.*).
+    if (!def->shaders.empty()) {
+        ImGui::SeparatorText(tr("plugins.shaders"));
+        for (const data::PluginShaderDef& shader : def->shaders) {
+            ImGui::PushID(shader.id.c_str());
+            ImGui::BulletText("%s", shader.title().c_str());
+            ImGui::SameLine();
+            const std::string kind =
+                shader.kind == data::PluginShaderKind::Material
+                    ? std::string(tr("plugins.shaderMaterial"))
+                    : std::string(tr(shader.target == data::PluginShaderTarget::Screen ? "plugins.shaderScreen"
+                                                                                       : "plugins.shaderWorld"));
+            ImGui::TextDisabled("%s · %s", shader.id.c_str(), kind.c_str());
+            ImGui::Indent();
+            if (!shader.description.empty()) {
+                hintText(shader.description.c_str());
+            }
+            const shaders::PluginShaderStatus* status = shaderStatus(shader.id);
+            if (!def->allows("shaders")) {
+                ImGui::TextDisabled("%s", tr("plugins.shaderNoPermission"));
+            } else if (status == nullptr) {
+                ImGui::TextDisabled("%s", tr("plugins.shaderPending"));
+            } else if (status->ok()) {
+                ImGui::TextColored(kOkColor, "%s", trf("plugins.shaderOk", status->spv).c_str());
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Text, kErrorColor);
+                if (!status->fileError.empty()) {
+                    ImGui::TextWrapped("%s", status->fileError.c_str());
+                }
+                for (const shaders::ShaderError& shaderError : status->errors) {
+                    ImGui::TextWrapped("%s", shaders::formatShaderError(status->source, shaderError).c_str());
+                }
+                ImGui::PopStyleColor();
+            }
+            if (!entry.enabled) {
+                ImGui::TextDisabled("%s", tr("plugins.shaderDisabled"));
+            }
+            if (ImGui::SmallButton(tr("plugins.shaderOpen"))) {
+                (void)core::openInSystem(m_project->paths().resolve("plugins/" + entry.id + "/" + shader.file));
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", ("plugins/" + entry.id + "/" + shader.file).c_str());
+            }
+            for (const data::PluginField& field : shader.params) {
+                const std::string range =
+                    field.min && field.max ? " " + formatNumber(*field.min) + "…" + formatNumber(*field.max) : "";
+                ImGui::BulletText(
+                    "%s — %s%s, %s", field.title().c_str(),
+                    tr(field.type == data::PluginValueType::Color ? "plugins.shaderColor" : "plugins.shaderNumber"),
+                    range.c_str(), trf("plugins.shaderDefault", data::writeJsonLine(field.defaultValue)).c_str());
+            }
+            ImGui::Unindent();
+            ImGui::PopID();
+        }
+        hintText(tr("plugins.shadersHint"));
+    }
+
     // Параметры: значения — в game.rccfrg (значение по умолчанию не пишется).
     if (!def->params.empty()) {
         ImGui::SeparatorText(tr("plugins.params"));
@@ -696,7 +763,10 @@ bool EditorApp::createPlugin() {
     m_pluginSelected = dialog.id;
     m_pluginFoldersTime = -1.0;
     m_settings.pluginAuthor = dialog.author;
-    RCCFRG_LOG_INFO("editor", "Новый плагин «%s»: plugins/%s/ (plugin.json, main.js, rccfrg.d.ts, jsconfig.json)",
+    pollPluginShaders(true); // пример шейдера — сразу в SPIR-V
+    RCCFRG_LOG_INFO("editor",
+                    "Новый плагин «%s»: plugins/%s/ (plugin.json, main.js, rccfrg.d.ts, jsconfig.json, "
+                    "shaders/example.frag)",
                     name.c_str(), dialog.id.c_str());
     return true;
 }

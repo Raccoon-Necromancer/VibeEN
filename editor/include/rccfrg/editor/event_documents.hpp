@@ -21,7 +21,7 @@ class EditorProject;
 inline constexpr std::string_view kEventKeyOrder[] = {"id", "name", "x", "y", "pages"};
 inline constexpr std::string_view kPageKeyOrder[] = {"conditions", "graphic",      "trigger",  "priority",
                                                      "through",    "directionFix", "movement", "particles",
-                                                     "light",      "shadow",       "commands"};
+                                                     "light",      "shadow",       "material", "commands"};
 
 // --- события карты ("events" в документе карты)
 

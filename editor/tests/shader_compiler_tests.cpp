@@ -14,6 +14,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace rccfrg;
@@ -60,6 +61,37 @@ TEST_CASE("Шейдер плагина: пример компилируется 
         CHECK(result.binary.kind == kind);
         CHECK(result.binary.sourceHash == render::shaderSourceHash(kTint));
         CHECK(result.binary.error.empty());
+    }
+}
+
+TEST_CASE("Шейдеры шаблона плагина и демо компилируются, .spv демо — для своих исходников") {
+    // Пример шаблона нового плагина (русский и английский) — фильтр кадра.
+    for (const char* dir : {RCCFRG_PLUGIN_TEMPLATE_DIR, RCCFRG_PLUGIN_TEMPLATE_EN_DIR}) {
+        const auto bytes = core::readFile(std::string(dir) + "/shaders/example.frag");
+        REQUIRE(bytes);
+        const std::string source(bytes->begin(), bytes->end());
+        const shaders::CompileResult result =
+            shaders::compileShader(source, render::ShaderKind::Filter, "plugins/new/shaders/example.frag");
+        CHECK_MESSAGE(result.ok(), result.binary.error);
+    }
+    // Демо: «Краски суток» — .spv лежат в репозитории и собраны из нынешних исходников (иначе редактор их
+    // перекомпилирует при открытии, а плеер играл бы старые).
+    const std::string demo = std::string(RCCFRG_DEMO_DIR) + "/plugins/daynight-grade/shaders/";
+    for (const auto& [name, kind] :
+         {std::pair{"grade", render::ShaderKind::Filter}, std::pair{"shimmer", render::ShaderKind::Material}}) {
+        CAPTURE(name);
+        const auto source = core::readFile(demo + name + ".frag");
+        const auto spv = core::readFile(demo + name + ".spv");
+        REQUIRE(source);
+        REQUIRE(spv);
+        const std::string text(source->begin(), source->end());
+        const shaders::CompileResult result = shaders::compileShader(text, kind, name);
+        CHECK_MESSAGE(result.ok(), result.binary.error);
+        const auto header = render::readShaderHeader(*spv);
+        REQUIRE(header);
+        CHECK(header->kind == kind);
+        CHECK(header->sourceHash == render::shaderSourceHash(text));
+        CHECK(header->wrapperVersion == render::kShaderWrapperVersion);
     }
 }
 

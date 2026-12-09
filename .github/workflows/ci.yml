@@ -598,8 +598,19 @@ jobs:
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
             --size 1600x900 --frames 60 --map meadow --lighting 21:30 \
             --screenshot editor-lighting-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
-          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 4
-          if grep -q "\[vulkan\]" editor-m13.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles|weather)\]" editor-m13.log; then
+          # M13e: «Вид → Фильтры плагинов» — «Краски суток» поверх освещения в 21:30 (луг синий); окно «Плагины» —
+          # раздел «Шейдеры» плагина с двумя шейдерами, скомпилированными при открытии проекта.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
+            --size 1600x900 --frames 60 --map meadow --lighting 21:30 --plugin-filters daynight-grade.grade \
+            --screenshot editor-filters-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m13 \
+            --size 1600x900 --frames 60 --plugins daynight-grade \
+            --screenshot editor-shaders-${{ matrix.preset }}.png 2>&1 | tee -a editor-m13.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m13.log)" -eq 6
+          grep -q "Фильтр «daynight-grade.grade» включён" editor-m13.log
+          if grep -q "\[vulkan\]" editor-m13.log || grep -E "^(WARNING|ERROR): \[(editor|game|render|particles|weather|shaders)\]" editor-m13.log; then
             echo "::error::Ошибки в окнах M13 редактора"
             exit 1
           fi

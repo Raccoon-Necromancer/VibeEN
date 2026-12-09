@@ -375,6 +375,14 @@ void EditorApp::applyStartupOptions() {
     if (!m_options.lighting.empty()) {
         setLightingPreview(m_options.lighting); // проверки CI: «Вид → Освещение и тени»
     }
+    // Проверки CI: «Вид → Фильтры плагинов» (M13e).
+    for (std::size_t start = 0; start < m_options.pluginFilters.size();) {
+        const std::size_t comma = std::min(m_options.pluginFilters.find(',', start), m_options.pluginFilters.size());
+        if (comma > start) {
+            m_filterPreview.enabled.insert(m_options.pluginFilters.substr(start, comma - start));
+        }
+        start = comma + 1;
+    }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
@@ -409,6 +417,7 @@ EditorApp::~EditorApp() {
     }
     destroyTonePreview();
     destroyLightingPreview();
+    resetFilterPreview();
     if (m_build.icon.valid()) {
         m_renderer.destroyTexture(m_build.icon);
     }
@@ -508,8 +517,9 @@ int EditorApp::run() {
             {
                 const core::ProfileZone zone(core::ProfilePhase::Submit);
                 renderParticlePreview(); // цели предпросмотров частиц, света и тона — до прохода интерфейса
-                renderLightingPreview(); // до тона: карта в цели тона — со светом
+                renderLightingPreview(); // до тона и фильтров: карта в их целях — со светом
                 renderTonePreview();
+                renderFilterPreview();
                 m_renderer.beginUi();
                 m_imguiRenderer->render(drawData);
                 m_renderer.endFrame();
@@ -882,6 +892,8 @@ void EditorApp::drawMenuBar() {
         ImGui::MenuItem(tr("menu.view.parallax"), nullptr, &m_showParallax, m_project != nullptr);
         // Освещение и тени (M13d): свет и тени карты в окне карты в выбранный час.
         drawLightingMenu();
+        // Фильтры плагинов (M13e): шейдеры плагинов на карте в окне карты.
+        drawFilterMenu();
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
             m_resetLayout = true;
@@ -1559,6 +1571,7 @@ void EditorApp::closeProject() {
     m_clipboard = {};
     m_clipboardRegions = false;
     m_replaceTile = {};
+    resetFilterPreview(); // хэндлы ресурсов проекта — до кэша
     m_resources.reset();
     // Ресурсы закрытого проекта никто не держит — выгрузить все (пути project:// нового проекта те же).
     const std::size_t unloaded = m_registry->collect();

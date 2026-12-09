@@ -159,9 +159,12 @@ TEST_CASE("проверка проекта: плагины — манифест,
     files.overrides["plugins/reward/plugin.json"] = R"({ "format": "rccfrg.plugin", "version": 2, "id": "reward",
         "name": "Награда", "pluginVersion": "1.0.0", "requires": [ { "id": "chatter", "version": ">=2" } ] })";
     files.overrides["plugins/reward/main.js"] = "";
+    // «Краски суток» (M13e) — всегда в конце списка: на её шейдер ссылается материал сундука в доме.
     const auto setPlugins = [&](const char* json) {
-        files.edit("game.rccfrg",
-                   [json](data::JsonDocument& project) { project["plugins"] = data::JsonDocument::parse(json); });
+        files.edit("game.rccfrg", [json](data::JsonDocument& project) {
+            project["plugins"] = data::JsonDocument::parse(json);
+            project["plugins"].push_back("daynight-grade");
+        });
     };
 
     SUBCASE("всё в порядке") {

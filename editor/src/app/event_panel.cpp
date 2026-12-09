@@ -212,7 +212,10 @@ void EditorApp::drawEventPanel() {
         return;
     }
     if (!open) {
-        if (!m_event.empty()) {
+        // Карта события ещё грузится в фоне (открытие проекта, --event): событие остаётся выбранным.
+        const bool mapLoading =
+            m_event.kind == EventTarget::Kind::Map && m_event.mapId == m_currentMap && m_map.id != m_currentMap;
+        if (!m_event.empty() && !mapLoading) {
             m_event = {};
         }
         ImGui::TextDisabled("%s", tr("event.none"));
@@ -535,6 +538,40 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
                     target.erase("light");
                 }
             });
+        }
+        ImGui::PopItemWidth();
+        // Материал персонажа (M13e): шейдер плагина вида «материал» и его параметры; «нет» — поля в файле нет.
+        const JsonDocument material = valueOr(page, "material", JsonDocument::object());
+        std::string shader = material.is_object() ? stringOr(material, "shader") : std::string();
+        ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (shaderCombo(tr("page.material"), data::PluginShaderKind::Material, shader, true)) {
+            edit([&](JsonDocument& target) {
+                if (shader.empty()) {
+                    target.erase("material");
+                } else {
+                    JsonDocument value = JsonDocument::object();
+                    value["shader"] = shader; // параметры другого шейдера ему не подходят
+                    setOrdered(target, "material", std::move(value), kPageKeyOrder);
+                }
+            });
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("page.materialHint"));
+        }
+        if (const data::PluginShaderDef* def = shader.empty() ? nullptr : projectShader(shader)) {
+            ImGui::Indent();
+            JsonDocument params = valueOr(material, "params", JsonDocument::object());
+            if (drawShaderParams(*def, params)) {
+                edit([&](JsonDocument& target) {
+                    JsonDocument value = JsonDocument::object();
+                    value["shader"] = shader;
+                    if (!params.empty()) {
+                        value["params"] = params;
+                    }
+                    setOrdered(target, "material", std::move(value), kPageKeyOrder);
+                });
+            }
+            ImGui::Unindent();
         }
         ImGui::PopItemWidth();
     }

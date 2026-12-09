@@ -693,6 +693,15 @@ void EditorApp::renderMap(const ImDrawCmd& cmd) {
                             {m_canvasMin.x, m_canvasMin.y, m_canvasSize.x, m_canvasSize.y});
         return;
     }
+    if (filterPreviewShown()) {
+        // «Вид → Фильтры плагинов» (M13e): карта через фильтры — в цели (renderFilterPreview), её картинка во всё окно.
+        const render::RenderTarget& filtered = *m_filterPreview.result;
+        renderer.setView(ui);
+        renderer.drawSprite(filtered.texture,
+                            {0.0f, 0.0f, static_cast<float>(filtered.width()), static_cast<float>(filtered.height())},
+                            {m_canvasMin.x, m_canvasMin.y, m_canvasSize.x, m_canvasSize.y});
+        return;
+    }
     // Весь вид ImGui в мировых пикселях: левый верхний угол окна карты — m_scroll.
     renderer.setView({m_scroll.x - (m_canvasMin.x - ui.x) / m_zoom, m_scroll.y - (m_canvasMin.y - ui.y) / m_zoom,
                       ui.width / m_zoom, ui.height / m_zoom});
