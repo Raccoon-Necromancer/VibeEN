@@ -606,6 +606,8 @@ private:
     Color m_barColor;
     RectF m_view; // вид мира или интерфейса
     RectF m_savedView; // вид до beginPass
+    int m_targetPassWidth = 0; // размер цели открытого прохода (обрезка в цели, setClip)
+    int m_targetPassHeight = 0;
     PushConstants m_constants;
     VkRect2D m_uiScissor{}; // обрезка интерфейса (setClip), в пикселях swapchain
     bool m_spriteConstants = false; // константы спрайтов (вид) загружены; фильтр их затирает
@@ -3265,6 +3267,8 @@ bool VulkanRenderer::beginPass(const RenderTarget& target, std::optional<Color> 
     closePass();
     m_savedView = m_view;
     m_view = {0.0f, 0.0f, static_cast<float>(resource->width), static_cast<float>(resource->height)};
+    m_targetPassWidth = resource->width;
+    m_targetPassHeight = resource->height;
     openTargetPass(*resource, clear);
     return true;
 }
@@ -3587,6 +3591,18 @@ void VulkanRenderer::drawGeometry(const Texture& texture, const GeometryRange& g
 }
 
 void VulkanRenderer::setClip(const PixelRect& rect) {
+    if (m_inFrame && m_openPass == OpenPass::Target) {
+        // Проход в цель (доработка M13d): пиксели цели, до конца прохода (следующий проход ставит свою обрезку).
+        flushBatch();
+        const int left = std::clamp(rect.x, 0, m_targetPassWidth);
+        const int top = std::clamp(rect.y, 0, m_targetPassHeight);
+        const int right = std::clamp(rect.x + std::max(rect.width, 0), left, m_targetPassWidth);
+        const int bottom = std::clamp(rect.y + std::max(rect.height, 0), top, m_targetPassHeight);
+        const VkRect2D scissor{{left, top},
+                               {static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top)}};
+        vkCmdSetScissor(commands(), 0, 1, &scissor);
+        return;
+    }
     if (!m_inFrame || m_phase != Phase::Ui) {
         return;
     }
@@ -3604,6 +3620,10 @@ void VulkanRenderer::setClip(const PixelRect& rect) {
 }
 
 void VulkanRenderer::resetClip() {
+    if (m_inFrame && m_openPass == OpenPass::Target) {
+        setClip({0, 0, m_targetPassWidth, m_targetPassHeight});
+        return;
+    }
     const PixelRect& out = m_viewport.output;
     setClip({0, 0, out.width, out.height});
 }

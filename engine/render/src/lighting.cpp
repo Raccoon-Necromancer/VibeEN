@@ -47,6 +47,17 @@ RectF whole(const RenderTarget& target) noexcept {
     return {0.0f, 0.0f, static_cast<float>(target.width()), static_cast<float>(target.height())};
 }
 
+// Квадрат пятна источника в координатах мира.
+RectF lightSquare(const PointLight& light) noexcept {
+    return {light.x - light.radius, light.y - light.radius, light.radius * 2.0f, light.radius * 2.0f};
+}
+
+// Тон пятна: цвет × яркость, половина света (цель хранит половину).
+Color spotTint(const PointLight& light) noexcept {
+    const float strength = std::min(light.intensity, kMaxLightIntensity) * 0.5f;
+    return {light.color.r * strength, light.color.g * strength, light.color.b * strength, 1.0f};
+}
+
 } // namespace
 
 SunShadow sunShadow(float azimuthDegrees, float elevationDegrees) noexcept {
@@ -86,9 +97,18 @@ std::array<Vertex2D, 4> shadowSilhouette(const RectF& target, const RectF& uv, f
             lay(right, bottom, uv.x + uv.width, uv.y + uv.height), lay(target.x, bottom, uv.x, uv.y + uv.height)};
 }
 
-std::pair<float, float> tileShadowShift(const SunShadow& sun, float height) noexcept {
-    const float length = std::min(height * sun.length, height);
-    return {sun.dirX * length, sun.dirY * length};
+SunShadow lightShadow(float lightX, float lightY, float height, float footX, float footY) noexcept {
+    SunShadow shadow;
+    const float dx = footX - lightX;
+    const float dy = footY - lightY;
+    const float distance = std::sqrt(dx * dx + dy * dy);
+    if (distance < 0.5f || height <= 0.0f) {
+        return shadow; // источник у самых ног: тени нет
+    }
+    shadow.dirX = dx / distance;
+    shadow.dirY = dy / distance;
+    shadow.length = std::clamp(distance / height, kMinLightShadowLength, kMaxShadowLength);
+    return shadow;
 }
 
 float flicker(std::uint32_t seed, double seconds, float amount) noexcept {
@@ -149,11 +169,8 @@ void LightMap::add(Renderer& renderer, const Texture& spot, const PointLight& li
     if (light.radius <= 0.0f || light.intensity <= 0.0f) {
         return;
     }
-    const float strength = std::min(light.intensity, kMaxLightIntensity) * 0.5f;
-    const Color tint{light.color.r * strength, light.color.g * strength, light.color.b * strength, 1.0f};
     renderer.drawSprite(spot, {0.0f, 0.0f, static_cast<float>(spot.width), static_cast<float>(spot.height)},
-                        {light.x - light.radius, light.y - light.radius, light.radius * 2.0f, light.radius * 2.0f},
-                        tint, BlendMode::Add);
+                        lightSquare(light), spotTint(light), BlendMode::Add);
 }
 
 void LightMap::end(Renderer& renderer) {
@@ -176,11 +193,11 @@ void SilhouetteBatch::add(const Texture& texture, const std::array<Vertex2D, 4>&
     }
 }
 
-void SilhouetteBatch::flush(Renderer& renderer) {
+void SilhouetteBatch::flush(Renderer& renderer, BlendMode blend) {
     if (m_quads.empty()) {
         return;
     }
-    // «Максимум» не зависит от порядка: силуэты одной текстуры — подряд, одним вызовом рисования.
+    // «Максимум» и стирание чёрным не зависят от порядка: силуэты одной текстуры — подряд, одним вызовом рисования.
     std::sort(m_quads.begin(), m_quads.end(), [](const Quad& a, const Quad& b) { return a.texture.id < b.texture.id; });
     m_vertices.clear();
     m_indices.clear();
@@ -200,7 +217,7 @@ void SilhouetteBatch::flush(Renderer& renderer) {
                 ++last;
             }
             renderer.drawGeometry(m_quads[first].texture, range, static_cast<std::uint32_t>(first * 6),
-                                  static_cast<std::uint32_t>((last - first) * 6), BlendMode::Max);
+                                  static_cast<std::uint32_t>((last - first) * 6), blend);
             first = last;
         }
     }
@@ -249,6 +266,61 @@ void ShadowMask::release(Renderer& renderer) {
     m_target.release(renderer);
     m_soft.release(renderer);
     m_softened = false;
+}
+
+PixelRect LightShadowAtlas::cell(int index) const noexcept {
+    return {(index % kAtlasColumns) * m_cellSize, (index / kAtlasColumns) * m_cellSize, m_cellSize, m_cellSize};
+}
+
+bool LightShadowAtlas::begin(Renderer& renderer, int count, int cellSize) {
+    if (count <= 0 || cellSize <= 0) {
+        return false;
+    }
+    m_cellSize = cellSize;
+    const int rows = (count + kAtlasColumns - 1) / kAtlasColumns;
+    // Размер — под число ячеек кадра, но не меньше прежнего по рядам: цель не пересоздаётся, когда источников то
+    // больше, то меньше (ширина — всегда kAtlasColumns ячеек).
+    const RenderTarget& current = m_target.target();
+    const int width = kAtlasColumns * cellSize;
+    int height = rows * cellSize;
+    if (current.valid() && current.width() == width && current.height() >= height) {
+        height = current.height();
+    }
+    if (!m_target.ensure(renderer, width, height, TargetFormat::Rgba16F)) {
+        return false;
+    }
+    return renderer.beginPass(m_target.target(), Color{0.0f, 0.0f, 0.0f, 1.0f});
+}
+
+void LightShadowAtlas::beginCell(Renderer& renderer, int index, const Texture& spot, const PointLight& light) const {
+    const PixelRect area = cell(index);
+    const RenderTarget& atlas = m_target.target();
+    // Вид, в котором квадрат источника ложится ровно на ячейку: k лп мира на пиксель атласа.
+    const RectF square = lightSquare(light);
+    const float k = square.width / static_cast<float>(m_cellSize);
+    renderer.setClip(area);
+    renderer.setView({square.x - static_cast<float>(area.x) * k, square.y - static_cast<float>(area.y) * k,
+                      static_cast<float>(atlas.width()) * k, static_cast<float>(atlas.height()) * k});
+    renderer.drawSprite(spot, {0.0f, 0.0f, static_cast<float>(spot.width), static_cast<float>(spot.height)}, square,
+                        spotTint(light), BlendMode::Add);
+}
+
+void LightShadowAtlas::end(Renderer& renderer) {
+    renderer.resetClip();
+    renderer.endPass();
+}
+
+void LightShadowAtlas::add(Renderer& renderer, int index, const PointLight& light) const {
+    const RenderTarget& atlas = m_target.target();
+    if (!atlas.valid()) {
+        return;
+    }
+    // Источник — на полпикселя внутрь: линейная выборка у края не захватывает соседнюю ячейку.
+    const PixelRect area = cell(index);
+    renderer.drawSprite(atlas.texture,
+                        {static_cast<float>(area.x) + 0.5f, static_cast<float>(area.y) + 0.5f,
+                         static_cast<float>(area.width) - 1.0f, static_cast<float>(area.height) - 1.0f},
+                        lightSquare(light), {}, BlendMode::Add);
 }
 
 } // namespace rccfrg::render

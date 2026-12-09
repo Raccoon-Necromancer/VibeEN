@@ -74,20 +74,74 @@ TEST_CASE("Силуэт персонажа наклонён от линии но
     CHECK(shadowSilhouette(target, uv, 164.0f, side, 0u)[0].y == doctest::Approx(164.0f + 2.0f * 64.0f));
 }
 
-TEST_CASE("Сдвиг тени тайлов — по солнцу, не дальше высоты (M13d)") {
-    SunShadow sun;
-    sun.dirX = -1.0f;
-    sun.dirY = 0.0f;
-    sun.length = 0.5f;
-    auto [x, y] = tileShadowShift(sun, 48.0f);
-    CHECK(x == doctest::Approx(-24.0f));
-    CHECK(y == doctest::Approx(0.0f));
-    sun.length = 2.5f;
-    std::tie(x, y) = tileShadowShift(sun, 48.0f);
-    CHECK(x == doctest::Approx(-48.0f));
-    sun.length = 0.0f;
-    std::tie(x, y) = tileShadowShift(sun, 48.0f);
-    CHECK(x == doctest::Approx(0.0f));
+TEST_CASE("Тень от точечного источника — от него к ногам, длиннее вдали (доработка M13d)") {
+    // Источник левее ног на 96 лп и на высоте 48: тень вправо, длина 2.
+    SunShadow shadow = lightShadow(0.0f, 100.0f, 48.0f, 96.0f, 100.0f);
+    CHECK(shadow.dirX == doctest::Approx(1.0f));
+    CHECK(shadow.dirY == doctest::Approx(0.0f));
+    CHECK(shadow.length == doctest::Approx(2.0f));
+    // Выше по экрану (к северу от ног): тень вниз; совсем рядом — не короче kMinLightShadowLength, вдали — не длиннее
+    // kMaxShadowLength.
+    shadow = lightShadow(50.0f, 90.0f, 48.0f, 50.0f, 100.0f);
+    CHECK(shadow.dirY == doctest::Approx(1.0f));
+    CHECK(shadow.length == doctest::Approx(kMinLightShadowLength));
+    CHECK(lightShadow(0.0f, 0.0f, 48.0f, 1000.0f, 0.0f).length == doctest::Approx(kMaxShadowLength));
+    // У самых ног — тени нет.
+    CHECK(lightShadow(10.0f, 10.0f, 48.0f, 10.2f, 10.0f).none());
+}
+
+TEST_CASE("Атлас теней от источников: ячейка на источник, пятно, обрезка, на карту — сложением (доработка M13d)") {
+    FakeRenderer renderer(1280, 720, true);
+    REQUIRE(renderer.beginFrame({}));
+    LightShadowAtlas atlas;
+    CHECK_FALSE(atlas.begin(renderer, 0, 256));
+    REQUIRE(atlas.begin(renderer, 6, 256));
+    CHECK(atlas.target().width() == 4 * 256);
+    CHECK(atlas.target().height() == 2 * 256);
+    CHECK(atlas.target().format == TargetFormat::Rgba16F);
+    REQUIRE(renderer.passClears.size() == 1);
+    CHECK(renderer.passClears[0]->r == 0.0f);
+    CHECK(renderer.passClears[0]->a == 1.0f);
+
+    const Texture spot{77, 64, 64};
+    const PointLight light{300.0f, 200.0f, 100.0f, {1.0f, 0.5f, 0.25f, 1.0f}, 1.0f};
+    atlas.beginCell(renderer, 5, spot, light);
+    // Ячейка 5 — второй ряд, второй столбец; вид — квадрат источника (200 лп на 256 пикселей) ложится на неё.
+    REQUIRE(renderer.clips.size() == 1);
+    CHECK(renderer.clips[0].x == 256);
+    CHECK(renderer.clips[0].y == 256);
+    CHECK(renderer.clips[0].width == 256);
+    const float k = 200.0f / 256.0f;
+    REQUIRE(!renderer.views.empty());
+    CHECK(renderer.views.back().x == doctest::Approx(200.0f - 256.0f * k));
+    CHECK(renderer.views.back().y == doctest::Approx(100.0f - 256.0f * k));
+    CHECK(renderer.views.back().width == doctest::Approx(1024.0f * k));
+    REQUIRE(renderer.sprites.size() == 1);
+    CHECK(renderer.sprites[0].blend == BlendMode::Add);
+    CHECK(renderer.sprites[0].target.x == doctest::Approx(200.0f));
+    CHECK(renderer.sprites[0].tint.r == doctest::Approx(0.5f)); // половина света, как на карте освещения
+    atlas.end(renderer);
+
+    atlas.add(renderer, 5, light);
+    REQUIRE(renderer.sprites.size() == 2);
+    const FakeRenderer::Sprite& cell = renderer.sprites[1];
+    CHECK(cell.texture == atlas.target().texture.id);
+    CHECK(cell.blend == BlendMode::Add);
+    CHECK(cell.source.x == doctest::Approx(256.5f));
+    CHECK(cell.source.width == doctest::Approx(255.0f));
+    CHECK(cell.target.x == doctest::Approx(200.0f));
+    CHECK(cell.target.width == doctest::Approx(200.0f));
+
+    // Источников меньше — цель та же (рядов не меньше нужного); ячейка другого размера — новая.
+    const std::uint32_t first = atlas.target().id;
+    REQUIRE(atlas.begin(renderer, 2, 256));
+    atlas.end(renderer);
+    CHECK(atlas.target().id == first);
+    REQUIRE(atlas.begin(renderer, 2, 128));
+    atlas.end(renderer);
+    CHECK(atlas.target().id != first);
+    CHECK(atlas.target().height() == 128);
+    atlas.release(renderer);
 }
 
 TEST_CASE("Мерцание: в пределах, повторяемо, плавно (M13d)") {

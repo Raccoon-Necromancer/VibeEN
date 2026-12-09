@@ -54,6 +54,7 @@ public:
     std::vector<GeometryDraw> geometryDraws; // запоминаются, если recordSprites
     std::vector<render::MeshDrawParams> meshDraws; // вызовы drawSpriteMesh, если recordSprites (M13c)
     std::vector<render::RectF> views; // вызовы setView, если recordSprites (M13c)
+    std::vector<render::PixelRect> clips; // вызовы setClip, если recordSprites (доработка M13d)
     render::Viewport vp;
 
     render::Texture createTexture(const render::Image& image, render::TextureFilter /*filter*/) override {
@@ -182,7 +183,11 @@ public:
             done(std::move(image));
         }
     }
-    void setClip(const render::PixelRect& /*rect*/) override {}
+    void setClip(const render::PixelRect& rect) override {
+        if (m_recordSprites) {
+            clips.push_back(rect);
+        }
+    }
     void resetClip() override {}
     void beginUi() override {}
     void endFrame() override {}

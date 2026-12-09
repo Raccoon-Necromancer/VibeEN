@@ -9,7 +9,11 @@
 //
 // Маска теней (ShadowMask) — цель RGBA8 в разрешении области вывода: силуэты рисуются в неё режимом «максимум»
 // (BlendMode::Max), поэтому две тени на одном месте не темнее одной. На мир маска ложится один раз чёрным цветом с
-// силой теней: после нижних слоёв карты, перед первым слоем, который отбрасывает тень, и перед персонажами.
+// силой теней: после нижних слоёв карты, перед персонажами и тенетайлами.
+//
+// Атлас теней от источников (LightShadowAtlas, доработка M13d): у сильнейших источников кадра — своя ячейка атласа.
+// В неё рисуется пятно света, силуэты стирают свет чёрным, и ячейка ложится на карту освещения сложением вместо пятна:
+// тень гасит только свет своего источника и не бывает темнее окружения.
 //
 // Обе цели рисуются до мира (проход в цель внутри прохода мира дороже), с тем же видом, что и мир. Что светит и что
 // отбрасывает тень, решает сцена (gameplay/map_lighting.hpp); здесь — цели, геометрия силуэтов и мерцание.
@@ -62,9 +66,12 @@ struct SunShadow {
 [[nodiscard]] std::array<Vertex2D, 4> shadowSilhouette(const RectF& target, const RectF& uv, float footY,
                                                        const SunShadow& sun, std::uint32_t color) noexcept;
 
-// Сдвиг силуэта тайлов слоя, который отбрасывает тень: на height · length по направлению тени, не дальше height.
-// Сдвиг, а не наклон: предмет из нескольких тайлов даёт цельную тень.
-[[nodiscard]] std::pair<float, float> tileShadowShift(const SunShadow& sun, float height) noexcept;
+// Тень от точечного источника в x, y на высоте height (лп) у предмета с линией ног в footX, footY (доработка M13d) —
+// как от солнца в той же стороне: направление — от источника к ногам, длина — расстояние / height (источник выше и
+// дальше — тень длиннее), не меньше kMinLightShadowLength и не больше kMaxShadowLength. Источник у самых ног — тени
+// нет.
+inline constexpr float kMinLightShadowLength = 0.25f;
+[[nodiscard]] SunShadow lightShadow(float lightX, float lightY, float height, float footX, float footY) noexcept;
 
 // Мерцание источника: множитель яркости от 1 − amount до 1 — плавный шум по времени (секунды), свой у каждого зерна;
 // одинаков на всех платформах. amount 0 — всегда 1.
@@ -117,8 +124,9 @@ public:
     void clear() noexcept;
     void add(const Texture& texture, const std::array<Vertex2D, 4>& quad);
     [[nodiscard]] std::size_t size() const noexcept { return m_quads.size(); }
-    // Нарисовать всё режимом «максимум» в текущий проход (маску) и очистить.
-    void flush(Renderer& renderer);
+    // Нарисовать всё режимом blend в текущий проход и очистить: «максимум» — в маску теней, обычный — стирание света в
+    // ячейке атласа теней.
+    void flush(Renderer& renderer, BlendMode blend = BlendMode::Max);
 
 private:
     struct Quad {
@@ -150,6 +158,31 @@ private:
     LightingTarget m_target;
     LightingTarget m_soft;
     bool m_softened = false;
+};
+
+// Атлас теней от источников кадра: ячейки по cellSize пикселей, kAtlasColumns в ряд, цель RGBA16F (где есть).
+// Пересоздаётся при смене числа рядов или размера ячейки (смена качества) — это ждёт GPU.
+class LightShadowAtlas {
+public:
+    static constexpr int kAtlasColumns = 4;
+
+    // Начать атлас на count ячеек: цель, проход с заливкой чёрным. false — цели нет или count == 0.
+    bool begin(Renderer& renderer, int count, int cellSize);
+    // Ячейка index для источника light: обрезка — по ячейке, вид — квадрат источника (2 радиуса), пятно spot
+    // рисуется сразу. Дальше в ячейку рисуются силуэты (в координатах мира) — чёрным, обычным смешиванием.
+    void beginCell(Renderer& renderer, int index, const Texture& spot, const PointLight& light) const;
+    void end(Renderer& renderer);
+    // Положить ячейку index на карту освещения (её проход открыт) — на квадрат источника, сложением.
+    void add(Renderer& renderer, int index, const PointLight& light) const;
+    void release(Renderer& renderer) { m_target.release(renderer); }
+
+    [[nodiscard]] const RenderTarget& target() const noexcept { return m_target.target(); }
+    // Ячейка index в пикселях атласа.
+    [[nodiscard]] PixelRect cell(int index) const noexcept;
+
+private:
+    LightingTarget m_target;
+    int m_cellSize = 0;
 };
 
 } // namespace rccfrg::render
