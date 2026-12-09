@@ -29,6 +29,14 @@
 // с диска при запуске и пишется обратно (pipeline_cache.hpp) — второй запуск не компилирует шейдеры заново.
 // Цели рендера — одна копия на цель, без копии на кадр в полёте: зависимости проходов упорядочивают запись
 // следующего кадра после чтения предыдущего (очередь одна).
+//
+// Шейдеры плагинов (M13e, shader.hpp): свой фрагментный модуль, вершинный — движка (фильтр — fullscreen.vert,
+// материал — sprite.vert), своя раскладка пайплайна: набор 0 — текстура (тот же, что у движка), набор 1 — блок кадра
+// в буфере констант кадра с динамическим сдвигом, наборы 2 и 3 — свои текстуры; константы вызова — те же 128 байт.
+// Раскладки совместимы по набору 0 и константам: смена пайплайна движка и плагина их не сбрасывает. Пайплайны
+// шейдера — на пару «смешивание × класс прохода», в фоне. Фильтры с целью «экран» (setScreenFilters): кадр — мир
+// и интерфейс — рисуется в промежуточную цель размера области вывода, фильтры сводят её на экран в endFrame.
+// SDF-текст — программа движка TextSdf: вершины спрайта, порог края — в константах (params[0]).
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/jobs.hpp>
@@ -40,6 +48,7 @@
 #include <rccfrg/render/filters.hpp>
 #include <rccfrg/render/pipeline_cache.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/shader.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -54,6 +63,7 @@
 #include <cstddef>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -80,10 +90,17 @@ constexpr std::uint32_t kBlurFragSpirv[] = {
 constexpr std::uint32_t kWaveFragSpirv[] = {
 #include "generated/wave.frag.spv.inc"
 };
+constexpr std::uint32_t kTextSdfFragSpirv[] = {
+#include "generated/text_sdf.frag.spv.inc"
+};
 
-// Программа — пара шейдеров. Спрайт рисует вершины из буфера, остальные — треугольник на весь проход.
-enum class Program : std::uint8_t { Sprite, Color, Blur, Wave };
-constexpr int kProgramCount = 4;
+// Программа — пара шейдеров. Спрайт и SDF-текст рисуют вершины из буфера, остальные — треугольник на весь проход.
+enum class Program : std::uint8_t { Sprite, Color, Blur, Wave, TextSdf };
+constexpr int kProgramCount = 5;
+// Вершины из буфера спрайтов (иначе — треугольник на весь проход без вершин).
+constexpr bool spriteProgram(Program program) noexcept {
+    return program == Program::Sprite || program == Program::TextSdf;
+}
 // Класс прохода — формат цвета: пайплайн годится для любого прохода своего класса.
 enum class PassClass : std::uint8_t { Rgba8, Rgba16F, Swapchain };
 constexpr int kPassClassCount = 3;
@@ -95,8 +112,8 @@ constexpr std::size_t pipelineIndex(int program, int blend, int passClass) noexc
            static_cast<std::size_t>(passClass);
 }
 
-// Пайплайны, известные заранее (создаются в фоне): спрайт — во всех режимах смешивания, фильтры — в обычном (их
-// полноэкранный проход заменяет содержимое).
+// Пайплайны, известные заранее (создаются в фоне): спрайт — во всех режимах смешивания, фильтры и SDF-текст — в обычном
+// (полноэкранный проход фильтра заменяет содержимое).
 constexpr bool knownPipeline(int program, int blend) noexcept {
     return program == static_cast<int>(Program::Sprite) || blend == static_cast<int>(BlendMode::Normal);
 }
@@ -112,6 +129,9 @@ constexpr VkDeviceSize kStagingChunkBytes = VkDeviceSize{256} * 1024;
 constexpr std::uint32_t kMaxSprites = 16384; // 4 вершины на спрайт — индексы помещаются в uint16
 constexpr std::uint32_t kMaxVertices = kMaxSprites * 4;
 constexpr std::uint32_t kMaxTextures = 256;
+// Буфер блоков кадра шейдеров плагинов (M13e) — на кадр в полёте: блоков на столько байт (с выравниванием сдвига).
+constexpr VkDeviceSize kShaderUniformBytes = VkDeviceSize{64} * 1024;
+constexpr int kShaderPipelineCount = kBlendModeCount * kPassClassCount;
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
 struct SpriteVertex {
@@ -232,6 +252,26 @@ struct TextureResource {
     bool target = false; // изображение цели рендера: удаляет его destroyRenderTarget, а не destroyTexture
 };
 
+// Шейдер плагина (M13e): фрагментный модуль и пайплайны «смешивание × класс прохода» (их пишут и фоновые задачи).
+struct ShaderResource {
+    VkShaderModule fragment = VK_NULL_HANDLE;
+    ShaderKind kind = ShaderKind::Filter;
+    std::array<std::atomic<VkPipeline>, kShaderPipelineCount> pipelines{};
+};
+
+// Что рисует спрайт (pushQuad): программа движка и смешивание или шейдер плагина с блоком кадра; спрайты подряд с тем
+// же состоянием — один вызов рисования.
+struct SpriteState {
+    Program program = Program::Sprite;
+    BlendMode blend = BlendMode::Normal;
+    std::uint32_t shader = 0; // материал плагина; 0 — программа движка
+    VkDeviceSize uniform = 0; // сдвиг блока кадра материала в буфере кадра
+    std::array<VkDescriptorSet, kShaderTextureCount> textures{}; // свои текстуры материала
+    std::array<float, 2> sdf{}; // TextSdf: порог края и мягкость
+
+    friend bool operator==(const SpriteState&, const SpriteState&) = default;
+};
+
 struct MeshResource {
     Buffer vertices; // в памяти GPU, без отображения в память процесса
     VkDescriptorSet descriptor = VK_NULL_HANDLE;
@@ -259,7 +299,8 @@ struct PendingReadback {
 
 enum class Phase { None, World, Ui };
 // Какой проход рендера сейчас открыт в буфере команд кадра.
-enum class OpenPass { None, World, Swapchain, Target };
+// Screen — промежуточная цель всего кадра (фильтры с целью «экран», M13e): в неё идёт то, что шло бы в swapchain.
+enum class OpenPass { None, World, Swapchain, Target, Screen };
 
 struct GeometryChunk {
     Buffer vertices;
@@ -298,6 +339,10 @@ struct FrameResources {
     // в сигнальное состояние (забор кадра покрывает и всё отправленное в очередь раньше).
     std::vector<Buffer> retired;
     std::vector<PendingReadback> readbacks; // копии целей этого кадра (readTarget)
+    // Блоки кадра шейдеров плагинов (M13e): буфер, набор дескрипторов (динамический сдвиг) и занятое место.
+    Buffer uniforms;
+    VkDescriptorSet uniformSet = VK_NULL_HANDLE;
+    VkDeviceSize uniformUsed = 0;
 };
 
 struct ScreenshotState {
@@ -349,6 +394,13 @@ public:
                     BlendMode blend) override;
     using Renderer::drawSpriteMesh;
     void drawSpriteMesh(const SpriteMesh& mesh, const MeshDrawParams& params) override;
+    void drawSdf(const Texture& texture, const RectF& source, const RectF& target, Color tint, float edge,
+                 float softness) override;
+    Shader createShader(std::span<const std::uint32_t> spirv, ShaderKind kind) override;
+    void destroyShader(Shader& shader) override;
+    void setShaderFrame(const ShaderFrame& frame) override { m_shaderFrame = frame; }
+    void drawMaterial(const Texture& texture, const RectF& source, const RectF& target, Color tint,
+                      const Shader& shader, const ShaderParams& params) override;
     GeometryRange uploadGeometry(std::span<const Vertex2D> vertices, std::span<const std::uint32_t> indices) override;
     void drawGeometry(const Texture& texture, const GeometryRange& geometry, std::uint32_t firstIndex,
                       std::uint32_t indexCount, BlendMode blend) override;
@@ -359,6 +411,7 @@ public:
     void drawFilter(const Texture& source, const RectF& sourceRect, const ScreenFilter& filter) override;
     void blurTexture(const Texture& source, const RenderTarget& dest, float radius, int downscale) override;
     void setWorldFilters(std::span<const ScreenFilter> filters) override;
+    void setScreenFilters(std::span<const ScreenFilter> filters) override;
     bool snapshotWorld(const RenderTarget& target) override;
     void readTarget(const RenderTarget& target, std::function<void(Image)> done) override;
     void setClip(const PixelRect& rect) override;
@@ -391,6 +444,30 @@ private:
     VkPipeline pipeline(Program program, BlendMode blend, PassClass passClass);
     // Создать пайплайн (любой поток). VK_NULL_HANDLE — ошибка (в лог).
     VkPipeline createPipeline(Program program, BlendMode blend, VkRenderPass renderPass);
+    // Пайплайн из готовых модулей: vertexInput — вершины спрайта, replace — без смешивания (фильтр заменяет
+    // содержимое), specialization — константы фрагментного шейдера.
+    VkPipeline buildPipeline(VkShaderModule vertex, VkShaderModule fragment, bool vertexInput, bool replace,
+                             BlendMode blend, VkRenderPass renderPass, VkPipelineLayout layout,
+                             const VkSpecializationInfo* specialization);
+    VkShaderModule createModule(const std::uint32_t* code, std::size_t bytes);
+    // Шейдер плагина: ресурс по номеру (nullptr — нет), его пайплайн (готовый или созданный сейчас), фоновые
+    // пайплайны вида (смешивание «обычное», RGBA8 и swapchain).
+    [[nodiscard]] ShaderResource* shaderResource(const Shader& shader) const;
+    VkPipeline shaderPipeline(ShaderResource& shader, BlendMode blend, PassClass passClass);
+    VkPipeline createShaderPipeline(const ShaderResource& shader, BlendMode blend, VkRenderPass renderPass);
+    void prewarmShader(ShaderResource& shader, PassClass passClass);
+    void destroyShaderPipelines(ShaderResource& shader, std::optional<PassClass> passClass);
+    // Блок кадра шейдера в буфер текущего кадра: сдвиг или nullopt — места нет (предупреждение — один раз).
+    std::optional<VkDeviceSize> writeShaderBlock(const ShaderBlock& block);
+    // Наборы 1–3 шейдера плагина: блок кадра со сдвигом uniform, свои текстуры.
+    void bindShaderSets(VkDeviceSize uniform, const std::array<VkDescriptorSet, kShaderTextureCount>& textures);
+    // Наборы своих текстур параметров (пустая — белая).
+    [[nodiscard]] std::array<VkDescriptorSet, kShaderTextureCount> shaderTextureSets(const ShaderParams& params) const;
+    // Фильтр шейдера плагина: полноэкранный проход из source. false — шейдера или пайплайна нет (ничего не нарисовано).
+    bool drawShaderFilter(VkDescriptorSet source, float sourceWidth, float sourceHeight, const std::array<float, 4>& uv,
+                          const ScreenFilter& filter);
+    // Фильтр нарисует проход (шейдер плагина — только живой).
+    [[nodiscard]] bool filterUsable(const ScreenFilter& filter) const;
     // Положить созданный пайплайн в его место; занято (другой поток успел раньше) — свой удаляется. Возвращает тот,
     // что в месте.
     VkPipeline storePipeline(std::size_t index, VkPipeline created);
@@ -470,6 +547,23 @@ private:
                         const ScreenFilter& filter);
     // Фильтры мира, снимок и сведение мира в область вывода (beginUi).
     void composeWorld();
+    // Источник цепочки фильтров: набор текстуры, её размер и использованная часть; scratch — цель пула (вернуть).
+    struct ChainSource {
+        VkDescriptorSet descriptor = VK_NULL_HANDLE;
+        float width = 0.0f;
+        float height = 0.0f;
+        RectF rect;
+        std::uint32_t scratch = 0;
+    };
+    // Фильтры по очереди через цели пула width × height; последний (если lastToOutput) — в проход вывода openOutput.
+    // true — вывод нарисован (источник отпущен); false — нет: дальше — из source (снимки, сведение).
+    bool runFilterChain(ChainSource& source, std::span<const ScreenFilter> filters, int width, int height,
+                        bool lastToOutput, const std::function<void()>& openOutput);
+    // Фильтры кадра (setScreenFilters): промежуточная цель кадра — на экран (endFrame).
+    void composeScreen();
+    // Промежуточная цель кадра размера области вывода: есть или создана. false — нет (кадр — сразу в swapchain).
+    bool ensureScreenTarget();
+    void openScreenPass();
     // Область прохода мира в цели — по раскладке m_worldLayout.
     void setWorldPassViewport();
     // Промежуточная цель нужного размера из пула (пинг-понг фильтров, размытие): занята до releaseScratch. Цель,
@@ -479,7 +573,13 @@ private:
     void trimScratch();
 
     void pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight, const RectF& source,
-                  const RectF& target, Color tint, BlendMode blend);
+                  const RectF& target, Color tint, BlendMode blend) {
+        pushQuad(descriptor, textureWidth, textureHeight, source, target, tint, SpriteState{.blend = blend});
+    }
+    void pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight, const RectF& source,
+                  const RectF& target, Color tint, const SpriteState& state);
+    // Состояние спрайтов state — в буфер команд (пайплайн, константы SDF, наборы материала).
+    void bindSpriteState(const SpriteState& state);
     void flushBatch();
     void bindSpriteBuffers();
     void bindDescriptor(VkDescriptorSet descriptor);
@@ -512,6 +612,15 @@ private:
     VkDescriptorSetLayout m_setLayout = VK_NULL_HANDLE;
     VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
     VkPipelineLayout m_pipelineLayout = VK_NULL_HANDLE;
+    // Шейдеры плагинов (M13e): набор блока кадра, его пул, раскладка пайплайна, сами шейдеры (номер — индекс + 1;
+    // nullptr — место свободно), блок кадра.
+    VkDescriptorSetLayout m_shaderSetLayout = VK_NULL_HANDLE;
+    VkDescriptorPool m_shaderDescriptorPool = VK_NULL_HANDLE;
+    VkPipelineLayout m_shaderPipelineLayout = VK_NULL_HANDLE;
+    std::vector<std::unique_ptr<ShaderResource>> m_shaders;
+    ShaderFrame m_shaderFrame;
+    VkDeviceSize m_uniformAlignment = 256;
+    bool m_uniformOverflowWarned = false;
     VkPipelineCache m_pipelineCache = VK_NULL_HANDLE;
     // Проходы: [класс][0 — очистка, 1 — загрузка]. Swapchain — по формату поверхности, пересоздаётся с ним.
     std::array<std::array<VkRenderPass, 2>, kPassClassCount> m_renderPasses{};
@@ -594,6 +703,13 @@ private:
     // через цель; снимок мира — так же.
     std::vector<ScreenFilter> m_worldFilters;
     bool m_filtersLastFrame = false;
+    // Фильтры кадра (M13e, цель «экран»): кадр идёт через свою цель размера области вывода, пока они есть.
+    std::vector<ScreenFilter> m_screenFilters;
+    bool m_screenFiltersLastFrame = false;
+    bool m_screenInTarget = false; // кадр рисуется в m_screenTargetId
+    bool m_screenPassUsed = false; // проход в цель кадра уже открывался: дальше — с загрузкой
+    bool m_composingScreen = false; // фильтры кадра идут на экран: openSwapchainPass — настоящий swapchain
+    std::uint32_t m_screenTargetId = 0;
     std::vector<std::uint32_t> m_snapshotTargets; // снимки мира этого кадра (растворение, фон меню — бывают вместе)
     bool m_snapshotWanted = false;
 
@@ -608,6 +724,8 @@ private:
     RectF m_savedView; // вид до beginPass
     int m_targetPassWidth = 0; // размер цели открытого прохода (обрезка в цели, setClip)
     int m_targetPassHeight = 0;
+    float m_passWidth = 0.0f; // размер области открытого прохода в пикселях (блок кадра шейдеров: targetSize)
+    float m_passHeight = 0.0f;
     PushConstants m_constants;
     VkRect2D m_uiScissor{}; // обрезка интерфейса (setClip), в пикселях swapchain
     bool m_spriteConstants = false; // константы спрайтов (вид) загружены; фильтр их затирает
@@ -617,6 +735,16 @@ private:
     VkPipeline m_boundPipeline = VK_NULL_HANDLE;
     Program m_boundProgram = Program::Sprite;
     BlendMode m_boundBlend = BlendMode::Normal;
+    // Состояние спрайтов в буфере команд (M13e: SDF и материалы); valid — false после смены пайплайна или констант
+    // не через bindSpriteState (полноэкранный проход, новый проход).
+    SpriteState m_spriteState;
+    bool m_spriteStateValid = false;
+    // Последний блок кадра материала: тот же шейдер и блок — тот же сдвиг (без нового блока и без разрыва пакета).
+    std::uint32_t m_materialShader = 0;
+    ShaderBlock m_materialBlock;
+    VkDeviceSize m_materialUniform = 0;
+    bool m_materialBlockValid = false;
+    std::uint32_t m_shaderDraws = 0;
     bool m_overflowWarned = false;
     // Какие буферы вершин и индексов привязаны: 0 — спрайтов кадра, иначе номер части геометрии.
     std::uint32_t m_boundGeometry = 0;
@@ -924,6 +1052,41 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
         return false;
     }
 
+    // Шейдеры плагинов (M13e): набор 1 — блок кадра (буфер констант кадра с динамическим сдвигом), наборы 0, 2, 3 —
+    // текстуры (раскладка движка); константы вызова — те же, что у движка: раскладки совместимы по набору 0.
+    VkDescriptorSetLayoutBinding uniformBinding{};
+    uniformBinding.binding = 0;
+    uniformBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    uniformBinding.descriptorCount = 1;
+    uniformBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo uniformLayout{};
+    uniformLayout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    uniformLayout.bindingCount = 1;
+    uniformLayout.pBindings = &uniformBinding;
+    if (!check(vkCreateDescriptorSetLayout(m_device, &uniformLayout, nullptr, &m_shaderSetLayout),
+               "vkCreateDescriptorSetLayout")) {
+        return false;
+    }
+    const std::array<VkDescriptorSetLayout, 4> shaderSets{m_setLayout, m_shaderSetLayout, m_setLayout, m_setLayout};
+    VkPipelineLayoutCreateInfo shaderLayout = pipelineLayout;
+    shaderLayout.setLayoutCount = static_cast<std::uint32_t>(shaderSets.size());
+    shaderLayout.pSetLayouts = shaderSets.data();
+    if (!check(vkCreatePipelineLayout(m_device, &shaderLayout, nullptr, &m_shaderPipelineLayout),
+               "vkCreatePipelineLayout")) {
+        return false;
+    }
+    VkDescriptorPoolSize uniformPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFramesInFlight};
+    VkDescriptorPoolCreateInfo uniformPool{};
+    uniformPool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    uniformPool.maxSets = kFramesInFlight;
+    uniformPool.poolSizeCount = 1;
+    uniformPool.pPoolSizes = &uniformPoolSize;
+    if (!check(vkCreateDescriptorPool(m_device, &uniformPool, nullptr, &m_shaderDescriptorPool),
+               "vkCreateDescriptorPool")) {
+        return false;
+    }
+    m_uniformAlignment = std::max<VkDeviceSize>(m_properties.limits.minUniformBufferOffsetAlignment, 16);
+
     // Кэш пайплайнов — с данными прошлого запуска, если файл свой и цел. Драйвер, который их всё же не принял, —
     // пустой кэш.
     const std::vector<std::uint8_t> cacheFile = loadPipelineCache();
@@ -1012,6 +1175,28 @@ bool VulkanRenderer::createStaticResources(std::string& error) {
                           VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, frame.vertices)) {
             return false;
         }
+        // Блоки кадра шейдеров плагинов (M13e).
+        if (!createBuffer(kShaderUniformBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                          VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT, frame.uniforms)) {
+            return false;
+        }
+        VkDescriptorSetAllocateInfo uniformAlloc{};
+        uniformAlloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        uniformAlloc.descriptorPool = m_shaderDescriptorPool;
+        uniformAlloc.descriptorSetCount = 1;
+        uniformAlloc.pSetLayouts = &m_shaderSetLayout;
+        if (!check(vkAllocateDescriptorSets(m_device, &uniformAlloc, &frame.uniformSet), "vkAllocateDescriptorSets")) {
+            return false;
+        }
+        const VkDescriptorBufferInfo uniformInfo{frame.uniforms.buffer, 0, sizeof(ShaderBlock)};
+        VkWriteDescriptorSet uniformWrite{};
+        uniformWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        uniformWrite.dstSet = frame.uniformSet;
+        uniformWrite.dstBinding = 0;
+        uniformWrite.descriptorCount = 1;
+        uniformWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        uniformWrite.pBufferInfo = &uniformInfo;
+        vkUpdateDescriptorSets(m_device, 1, &uniformWrite, 0, nullptr);
     }
 
     // Метки времени GPU (профайлер): начало и конец кадра. Нет — время GPU не считается.
@@ -1140,6 +1325,11 @@ bool VulkanRenderer::createSwapchainPasses(VkFormat format) {
     }
     m_renderPassFormat = format;
     prewarmPipelines(PassClass::Swapchain);
+    for (const std::unique_ptr<ShaderResource>& shader : m_shaders) {
+        if (shader != nullptr) {
+            prewarmShader(*shader, PassClass::Swapchain);
+        }
+    }
     return true;
 }
 
@@ -1156,6 +1346,11 @@ void VulkanRenderer::destroySwapchainPasses() {
 
 void VulkanRenderer::destroyPipelines(PassClass passClass) {
     waitPrewarm();
+    for (const std::unique_ptr<ShaderResource>& shader : m_shaders) {
+        if (shader != nullptr) {
+            destroyShaderPipelines(*shader, passClass);
+        }
+    }
     for (int program = 0; program < kProgramCount; ++program) {
         for (int blend = 0; blend < kBlendModeCount; ++blend) {
             std::atomic<VkPipeline>& slot = m_pipelines[pipelineIndex(program, blend, static_cast<int>(passClass))];
@@ -1295,17 +1490,18 @@ void VulkanRenderer::savePipelineCache(bool wait) {
     }
 }
 
+VkShaderModule VulkanRenderer::createModule(const std::uint32_t* code, std::size_t bytes) {
+    VkShaderModuleCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    info.codeSize = bytes;
+    info.pCode = code;
+    VkShaderModule module = VK_NULL_HANDLE;
+    check(vkCreateShaderModule(m_device, &info, nullptr, &module), "vkCreateShaderModule");
+    return module;
+}
+
 VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRenderPass renderPass) {
-    const auto createModule = [this](const std::uint32_t* code, std::size_t bytes) {
-        VkShaderModuleCreateInfo info{};
-        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        info.codeSize = bytes;
-        info.pCode = code;
-        VkShaderModule module = VK_NULL_HANDLE;
-        check(vkCreateShaderModule(m_device, &info, nullptr, &module), "vkCreateShaderModule");
-        return module;
-    };
-    const bool sprite = program == Program::Sprite;
+    const bool sprite = spriteProgram(program);
     VkShaderModule vertex = sprite ? createModule(kSpriteVertSpirv, sizeof(kSpriteVertSpirv))
                                    : createModule(kFullscreenVertSpirv, sizeof(kFullscreenVertSpirv));
     VkShaderModule fragment = VK_NULL_HANDLE;
@@ -1322,8 +1518,32 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
     case Program::Wave:
         fragment = createModule(kWaveFragSpirv, sizeof(kWaveFragSpirv));
         break;
+    case Program::TextSdf:
+        fragment = createModule(kTextSdfFragSpirv, sizeof(kTextSdfFragSpirv));
+        break;
     }
+    // Умножение и экран — с цветом, умноженным на прозрачность (sprite.frag, kPremultiply).
+    const VkBool32 premultiply = blend == BlendMode::Multiply || blend == BlendMode::Screen ? VK_TRUE : VK_FALSE;
+    const VkSpecializationMapEntry specializationEntry{0, 0, sizeof(VkBool32)};
+    VkSpecializationInfo specialization{};
+    specialization.mapEntryCount = 1;
+    specialization.pMapEntries = &specializationEntry;
+    specialization.dataSize = sizeof(premultiply);
+    specialization.pData = &premultiply;
+    // Фильтр в обычном режиме пишет результат как есть: он заменяет содержимое прохода, а не ложится поверх.
+    VkPipeline out = VK_NULL_HANDLE;
+    if (vertex != VK_NULL_HANDLE && fragment != VK_NULL_HANDLE) {
+        out = buildPipeline(vertex, fragment, sprite, !sprite && blend == BlendMode::Normal, blend, renderPass,
+                            m_pipelineLayout, program == Program::Sprite ? &specialization : nullptr);
+    }
+    vkDestroyShaderModule(m_device, vertex, nullptr);
+    vkDestroyShaderModule(m_device, fragment, nullptr);
+    return out;
+}
 
+VkPipeline VulkanRenderer::buildPipeline(VkShaderModule vertex, VkShaderModule fragment, bool vertexInput, bool replace,
+                                         BlendMode blend, VkRenderPass renderPass, VkPipelineLayout layout,
+                                         const VkSpecializationInfo* specialization) {
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -1333,17 +1553,7 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = fragment;
     stages[1].pName = "main";
-    // Умножение и экран — с цветом, умноженным на прозрачность (sprite.frag, kPremultiply).
-    const VkBool32 premultiply = blend == BlendMode::Multiply || blend == BlendMode::Screen ? VK_TRUE : VK_FALSE;
-    const VkSpecializationMapEntry specializationEntry{0, 0, sizeof(VkBool32)};
-    VkSpecializationInfo specialization{};
-    specialization.mapEntryCount = 1;
-    specialization.pMapEntries = &specializationEntry;
-    specialization.dataSize = sizeof(premultiply);
-    specialization.pData = &premultiply;
-    if (sprite) {
-        stages[1].pSpecializationInfo = &specialization;
-    }
+    stages[1].pSpecializationInfo = specialization;
 
     VkVertexInputBindingDescription vertexBinding{0, sizeof(SpriteVertex), VK_VERTEX_INPUT_RATE_VERTEX};
     std::array<VkVertexInputAttributeDescription, 3> attributes{{
@@ -1351,13 +1561,13 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
         {1, 0, VK_FORMAT_R32G32_SFLOAT, static_cast<std::uint32_t>(offsetof(SpriteVertex, u))},
         {2, 0, VK_FORMAT_R8G8B8A8_UNORM, static_cast<std::uint32_t>(offsetof(SpriteVertex, color))},
     }};
-    VkPipelineVertexInputStateCreateInfo vertexInput{};
-    vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    if (sprite) {
-        vertexInput.vertexBindingDescriptionCount = 1;
-        vertexInput.pVertexBindingDescriptions = &vertexBinding;
-        vertexInput.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
-        vertexInput.pVertexAttributeDescriptions = attributes.data();
+    VkPipelineVertexInputStateCreateInfo vertexState{};
+    vertexState.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    if (vertexInput) {
+        vertexState.vertexBindingDescriptionCount = 1;
+        vertexState.pVertexBindingDescriptions = &vertexBinding;
+        vertexState.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(attributes.size());
+        vertexState.pVertexAttributeDescriptions = attributes.data();
     }
 
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
@@ -1383,7 +1593,7 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
     // Прозрачность цели (альфа) копится одинаково во всех режимах, кроме «максимума»: снимок мира с полупрозрачным
     // слоем остаётся непрозрачным там, где мир был непрозрачен.
     VkPipelineColorBlendAttachmentState blendState{};
-    blendState.blendEnable = VK_TRUE;
+    blendState.blendEnable = replace ? VK_FALSE : VK_TRUE;
     blendState.colorBlendOp = VK_BLEND_OP_ADD;
     blendState.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     blendState.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -1429,10 +1639,6 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
     }
     blendState.colorWriteMask =
         VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    // Фильтр в обычном режиме пишет результат как есть: он заменяет содержимое прохода, а не ложится поверх.
-    if (!sprite && blend == BlendMode::Normal) {
-        blendState.blendEnable = VK_FALSE;
-    }
     VkPipelineColorBlendStateCreateInfo colorBlend{};
     colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     colorBlend.attachmentCount = 1;
@@ -1448,28 +1654,209 @@ VkPipeline VulkanRenderer::createPipeline(Program program, BlendMode blend, VkRe
     info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     info.stageCount = static_cast<std::uint32_t>(stages.size());
     info.pStages = stages.data();
-    info.pVertexInputState = &vertexInput;
+    info.pVertexInputState = &vertexState;
     info.pInputAssemblyState = &inputAssembly;
     info.pViewportState = &viewportState;
     info.pRasterizationState = &rasterization;
     info.pMultisampleState = &multisample;
     info.pColorBlendState = &colorBlend;
     info.pDynamicState = &dynamic;
-    info.layout = m_pipelineLayout;
+    info.layout = layout;
     info.renderPass = renderPass;
     info.subpass = 0;
 
     VkPipeline out = VK_NULL_HANDLE;
-    const bool ok = vertex != VK_NULL_HANDLE && fragment != VK_NULL_HANDLE &&
-                    check(vkCreateGraphicsPipelines(m_device, m_pipelineCache, 1, &info, nullptr, &out),
-                          "vkCreateGraphicsPipelines");
-    vkDestroyShaderModule(m_device, vertex, nullptr);
-    vkDestroyShaderModule(m_device, fragment, nullptr);
-    if (!ok && out != VK_NULL_HANDLE) {
+    if (!check(vkCreateGraphicsPipelines(m_device, m_pipelineCache, 1, &info, nullptr, &out),
+               "vkCreateGraphicsPipelines") &&
+        out != VK_NULL_HANDLE) {
         vkDestroyPipeline(m_device, out, nullptr);
         out = VK_NULL_HANDLE;
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Шейдеры плагинов (M13e)
+
+ShaderResource* VulkanRenderer::shaderResource(const Shader& shader) const {
+    if (!shader.valid() || shader.id > m_shaders.size()) {
+        return nullptr;
+    }
+    return m_shaders[shader.id - 1].get();
+}
+
+VkPipeline VulkanRenderer::createShaderPipeline(const ShaderResource& shader, BlendMode blend,
+                                                VkRenderPass renderPass) {
+    const bool material = shader.kind == ShaderKind::Material;
+    VkShaderModule vertex = material ? createModule(kSpriteVertSpirv, sizeof(kSpriteVertSpirv))
+                                     : createModule(kFullscreenVertSpirv, sizeof(kFullscreenVertSpirv));
+    VkPipeline out = VK_NULL_HANDLE;
+    if (vertex != VK_NULL_HANDLE) {
+        out = buildPipeline(vertex, shader.fragment, material, !material && blend == BlendMode::Normal, blend,
+                            renderPass, m_shaderPipelineLayout, nullptr);
+    }
+    vkDestroyShaderModule(m_device, vertex, nullptr);
+    return out;
+}
+
+VkPipeline VulkanRenderer::shaderPipeline(ShaderResource& shader, BlendMode blend, PassClass passClass) {
+    std::atomic<VkPipeline>& slot =
+        shader.pipelines[static_cast<std::size_t>(blend) * kPassClassCount + static_cast<std::size_t>(passClass)];
+    if (const VkPipeline ready = slot.load(std::memory_order_acquire); ready != VK_NULL_HANDLE) {
+        return ready;
+    }
+    const VkRenderPass renderPass = m_renderPasses[static_cast<std::size_t>(passClass)][0];
+    if (renderPass == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    ++m_framePipelines;
+    ++m_framePipelinesTotal;
+    const VkPipeline created = createShaderPipeline(shader, blend, renderPass);
+    if (created == VK_NULL_HANDLE) {
+        return VK_NULL_HANDLE;
+    }
+    VkPipeline expected = VK_NULL_HANDLE;
+    if (slot.compare_exchange_strong(expected, created, std::memory_order_acq_rel)) {
+        m_pipelinesReady.fetch_add(1);
+        m_pipelineCacheDirty.store(true);
+        return created;
+    }
+    vkDestroyPipeline(m_device, created, nullptr);
+    return expected;
+}
+
+void VulkanRenderer::prewarmShader(ShaderResource& shader, PassClass passClass) {
+    const VkRenderPass renderPass = m_renderPasses[static_cast<std::size_t>(passClass)][0];
+    if (!m_config.prewarmPipelines || renderPass == VK_NULL_HANDLE) {
+        return;
+    }
+    // Фильтр и материал рисуются в обычном режиме: в цель мира (RGBA8) и на экран.
+    std::atomic<VkPipeline>& slot = shader.pipelines[static_cast<std::size_t>(BlendMode::Normal) * kPassClassCount +
+                                                     static_cast<std::size_t>(passClass)];
+    ShaderResource* target = &shader; // ресурс не двигается (unique_ptr); удаление ждёт фоновые задачи
+    m_prewarm.push_back(core::jobs().schedule(
+        [this, target, &slot, renderPass] {
+            if (slot.load(std::memory_order_acquire) != VK_NULL_HANDLE) {
+                return;
+            }
+            const VkPipeline created = createShaderPipeline(*target, BlendMode::Normal, renderPass);
+            VkPipeline expected = VK_NULL_HANDLE;
+            if (created == VK_NULL_HANDLE) {
+                return;
+            }
+            if (slot.compare_exchange_strong(expected, created, std::memory_order_acq_rel)) {
+                m_pipelinesReady.fetch_add(1);
+                m_pipelineCacheDirty.store(true);
+            } else {
+                vkDestroyPipeline(m_device, created, nullptr);
+            }
+        },
+        {}, core::JobPriority::Background));
+}
+
+void VulkanRenderer::destroyShaderPipelines(ShaderResource& shader, std::optional<PassClass> passClass) {
+    for (int blend = 0; blend < kBlendModeCount; ++blend) {
+        for (int pass = 0; pass < kPassClassCount; ++pass) {
+            if (passClass && static_cast<int>(*passClass) != pass) {
+                continue;
+            }
+            std::atomic<VkPipeline>& slot =
+                shader.pipelines[static_cast<std::size_t>(blend) * kPassClassCount + static_cast<std::size_t>(pass)];
+            if (const VkPipeline handle = slot.exchange(VK_NULL_HANDLE); handle != VK_NULL_HANDLE) {
+                vkDestroyPipeline(m_device, handle, nullptr);
+                m_pipelinesReady.fetch_sub(1);
+            }
+        }
+    }
+}
+
+Shader VulkanRenderer::createShader(std::span<const std::uint32_t> spirv, ShaderKind kind) {
+    if (spirv.size() < 5 || spirv[0] != kSpirvMagic) {
+        RCCFRG_LOG_ERROR("render", "Шейдер плагина: не SPIR-V");
+        return {};
+    }
+    auto resource = std::make_unique<ShaderResource>();
+    resource->kind = kind;
+    resource->fragment = createModule(spirv.data(), spirv.size_bytes());
+    if (resource->fragment == VK_NULL_HANDLE) {
+        return {};
+    }
+    std::size_t slot = 0;
+    while (slot < m_shaders.size() && m_shaders[slot] != nullptr) {
+        ++slot;
+    }
+    if (slot == m_shaders.size()) {
+        m_shaders.emplace_back();
+    }
+    ShaderResource& created = *resource;
+    m_shaders[slot] = std::move(resource);
+    prewarmShader(created, PassClass::Rgba8);
+    prewarmShader(created, PassClass::Swapchain);
+    return {static_cast<std::uint32_t>(slot + 1), kind};
+}
+
+void VulkanRenderer::destroyShader(Shader& shader) {
+    ShaderResource* resource = shaderResource(shader);
+    shader = {};
+    if (resource == nullptr) {
+        return;
+    }
+    waitPrewarm();
+    vkDeviceWaitIdle(m_device);
+    destroyShaderPipelines(*resource, std::nullopt);
+    vkDestroyShaderModule(m_device, resource->fragment, nullptr);
+    for (std::unique_ptr<ShaderResource>& entry : m_shaders) {
+        if (entry.get() == resource) {
+            entry.reset();
+        }
+    }
+    m_boundPipeline = VK_NULL_HANDLE;
+    m_spriteStateValid = false;
+    m_materialBlockValid = false;
+}
+
+std::optional<VkDeviceSize> VulkanRenderer::writeShaderBlock(const ShaderBlock& block) {
+    FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    const VkDeviceSize offset = (frame.uniformUsed + m_uniformAlignment - 1) / m_uniformAlignment * m_uniformAlignment;
+    if (offset + sizeof(ShaderBlock) > kShaderUniformBytes || frame.uniforms.mapped == nullptr) {
+        if (!m_uniformOverflowWarned) {
+            RCCFRG_LOG_WARN("render", "Больше %llu вызовов шейдеров плагинов за кадр — лишние рисуются без шейдера",
+                            static_cast<unsigned long long>(kShaderUniformBytes / m_uniformAlignment));
+            m_uniformOverflowWarned = true;
+        }
+        return std::nullopt;
+    }
+    std::memcpy(static_cast<std::uint8_t*>(frame.uniforms.mapped) + offset, &block, sizeof(block));
+    frame.uniformUsed = offset + sizeof(ShaderBlock);
+    return offset;
+}
+
+std::array<VkDescriptorSet, kShaderTextureCount> VulkanRenderer::shaderTextureSets(const ShaderParams& params) const {
+    std::array<VkDescriptorSet, kShaderTextureCount> sets{};
+    for (std::size_t i = 0; i < sets.size(); ++i) {
+        const Texture& texture = params.textures[i];
+        const bool alive =
+            texture.valid() && texture.id <= m_textures.size() && m_textures[texture.id - 1].image != VK_NULL_HANDLE;
+        sets[i] = m_textures[(alive ? texture.id : m_white.id) - 1].descriptor;
+    }
+    return sets;
+}
+
+void VulkanRenderer::bindShaderSets(VkDeviceSize uniform,
+                                    const std::array<VkDescriptorSet, kShaderTextureCount>& textures) {
+    FrameResources& frame = m_frames[static_cast<std::size_t>(m_frameIndex)];
+    const std::array<VkDescriptorSet, 3> sets{frame.uniformSet, textures[0], textures[1]};
+    const auto offset = static_cast<std::uint32_t>(uniform);
+    vkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, m_shaderPipelineLayout, 1,
+                            static_cast<std::uint32_t>(sets.size()), sets.data(), 1, &offset);
+}
+
+bool VulkanRenderer::filterUsable(const ScreenFilter& filter) const {
+    if (filter.kind != FilterKind::Shader) {
+        return true;
+    }
+    const ShaderResource* resource = shaderResource(filter.shader);
+    return resource != nullptr && resource->kind == ShaderKind::Filter;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2765,6 +3152,7 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     for (StagingChunk& chunk : frame.staging) {
         chunk.used = 0;
     }
+    frame.uniformUsed = 0;
     if (m_screenshot.pending && m_screenshot.pendingFrame == m_frameIndex) {
         finishScreenshot();
     }
@@ -2817,6 +3205,10 @@ bool VulkanRenderer::beginFrame(Color barColor) {
         }
         m_worldInTarget = m_worldTargetId != 0;
     }
+    // Фильтры кадра (M13e) были в прошлом кадре — кадр идёт через свою цель.
+    m_screenInTarget = m_screenFiltersLastFrame && ensureScreenTarget();
+    m_screenPassUsed = false;
+    m_composingScreen = false;
 
     vkResetFences(m_device, 1, &frame.inFlight);
     vkResetCommandPool(m_device, frame.pool, 0);
@@ -2837,6 +3229,8 @@ bool VulkanRenderer::beginFrame(Color barColor) {
     m_drawVertices = 0;
     m_filterPasses = 0;
     m_renderPassCount = 0;
+    m_shaderDraws = 0;
+    m_materialBlockValid = false;
 
     m_barColor = barColor;
     m_vertexCount = 0;
@@ -2908,6 +3302,8 @@ void VulkanRenderer::openWorldPass() {
 
     // Вид прохода занимает в текстуре passWidth × passHeight пикселей (WorldLayout; дробная часть — край).
     setWorldPassViewport();
+    m_passWidth = static_cast<float>(m_worldLayout.passWidth);
+    m_passHeight = static_cast<float>(m_worldLayout.passHeight);
     vkCmdSetScissor(commands(), 0, 1, &pass.renderArea);
     resetPassState(PassClass::Rgba8);
 }
@@ -2920,6 +3316,10 @@ void VulkanRenderer::setWorldPassViewport() {
 }
 
 void VulkanRenderer::openSwapchainPass() {
+    if (m_screenInTarget && !m_composingScreen) {
+        openScreenPass(); // кадр с фильтрами кадра (M13e) — в свою цель
+        return;
+    }
     VkClearValue clear{};
     clear.color = {{m_barColor.r, m_barColor.g, m_barColor.b, m_barColor.a}};
     VkRenderPassBeginInfo pass{};
@@ -2945,7 +3345,56 @@ void VulkanRenderer::openSwapchainPass() {
     const VkRect2D whole{{out.x, out.y},
                          {static_cast<std::uint32_t>(out.width), static_cast<std::uint32_t>(out.height)}};
     vkCmdSetScissor(commands(), 0, 1, m_phase == Phase::Ui ? &m_uiScissor : &whole);
+    m_passWidth = static_cast<float>(out.width);
+    m_passHeight = static_cast<float>(out.height);
     resetPassState(PassClass::Swapchain);
+}
+
+void VulkanRenderer::openScreenPass() {
+    const TargetResource& target = m_targets[m_screenTargetId - 1];
+    VkClearValue clear{};
+    clear.color = {{m_barColor.r, m_barColor.g, m_barColor.b, m_barColor.a}};
+    VkRenderPassBeginInfo pass{};
+    pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    pass.renderPass = m_renderPasses[static_cast<std::size_t>(PassClass::Rgba8)][m_screenPassUsed ? 1 : 0];
+    pass.framebuffer = target.framebuffer;
+    pass.renderArea = {{0, 0}, {static_cast<std::uint32_t>(target.width), static_cast<std::uint32_t>(target.height)}};
+    pass.clearValueCount = 1;
+    pass.pClearValues = &clear;
+    vkCmdBeginRenderPass(commands(), &pass, VK_SUBPASS_CONTENTS_INLINE);
+    m_screenPassUsed = true;
+    m_openPass = OpenPass::Screen;
+    ++m_renderPassCount;
+    // Цель — область вывода без полос: координаты те же, что у swapchain, без её сдвига.
+    const PixelRect& out = m_viewport.output;
+    const VkViewport viewport{0.0f, 0.0f, static_cast<float>(out.width), static_cast<float>(out.height), 0.0f, 1.0f};
+    vkCmdSetViewport(commands(), 0, 1, &viewport);
+    VkRect2D scissor = pass.renderArea;
+    if (m_phase == Phase::Ui) {
+        scissor = m_uiScissor;
+        scissor.offset.x -= out.x;
+        scissor.offset.y -= out.y;
+    }
+    vkCmdSetScissor(commands(), 0, 1, &scissor);
+    m_passWidth = static_cast<float>(out.width);
+    m_passHeight = static_cast<float>(out.height);
+    resetPassState(PassClass::Rgba8);
+}
+
+bool VulkanRenderer::ensureScreenTarget() {
+    const PixelRect& out = m_viewport.output;
+    if (out.width <= 0 || out.height <= 0) {
+        return false;
+    }
+    if (m_screenTargetId != 0) {
+        const TargetResource& target = m_targets[m_screenTargetId - 1];
+        if (target.width == out.width && target.height == out.height) {
+            return true;
+        }
+        destroyTarget(m_screenTargetId); // размер окна сменился (ждёт GPU, но редко)
+    }
+    m_screenTargetId = createTarget(out.width, out.height, TargetFormat::Rgba8);
+    return m_screenTargetId != 0;
 }
 
 void VulkanRenderer::openTargetPass(const TargetResource& target, std::optional<Color> clear) {
@@ -2968,6 +3417,8 @@ void VulkanRenderer::openTargetPass(const TargetResource& target, std::optional<
                               0.0f, 1.0f};
     vkCmdSetViewport(commands(), 0, 1, &viewport);
     vkCmdSetScissor(commands(), 0, 1, &pass.renderArea);
+    m_passWidth = static_cast<float>(target.width);
+    m_passHeight = static_cast<float>(target.height);
     resetPassState(passClass);
 }
 
@@ -2977,16 +3428,43 @@ void VulkanRenderer::resetPassState(PassClass passClass) {
     m_batchDescriptor = VK_NULL_HANDLE;
     bindProgram(Program::Sprite, BlendMode::Normal);
     pushSpriteConstants();
+    m_spriteState = {};
+    m_spriteStateValid = true;
 }
 
 void VulkanRenderer::bindProgram(Program program, BlendMode blend) {
     const VkPipeline handle = pipeline(program, blend, m_passClass);
     m_boundProgram = program;
     m_boundBlend = blend;
+    m_spriteStateValid = false; // состояние спрайтов задаёт bindSpriteState
     if (handle != m_boundPipeline && handle != VK_NULL_HANDLE) {
         vkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
         m_boundPipeline = handle;
     }
+}
+
+void VulkanRenderer::bindSpriteState(const SpriteState& state) {
+    if (state.shader != 0) {
+        ShaderResource* resource = state.shader <= m_shaders.size() ? m_shaders[state.shader - 1].get() : nullptr;
+        const VkPipeline handle =
+            resource != nullptr ? shaderPipeline(*resource, state.blend, m_passClass) : VK_NULL_HANDLE;
+        if (handle != VK_NULL_HANDLE && handle != m_boundPipeline) {
+            vkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
+            m_boundPipeline = handle;
+        }
+        bindShaderSets(state.uniform, state.textures);
+    } else {
+        bindProgram(state.program, state.blend);
+        if (state.program == Program::TextSdf) {
+            // Порог края и мягкость — params[0] констант (после 48 байт вида, множителя цвета и сдвига).
+            m_constants.params[0] = state.sdf[0];
+            m_constants.params[1] = state.sdf[1];
+            vkCmdPushConstants(commands(), m_pipelineLayout, kConstantStages, kSpriteConstantBytes, 16,
+                               m_constants.params.data());
+        }
+    }
+    m_spriteState = state;
+    m_spriteStateValid = true;
 }
 
 void VulkanRenderer::pushSpriteConstants() {
@@ -3071,8 +3549,62 @@ void VulkanRenderer::drawSprite(const Texture& texture, const RectF& source, con
              static_cast<float>(texture.height), source, target, tint, blend);
 }
 
+void VulkanRenderer::drawSdf(const Texture& texture, const RectF& source, const RectF& target, Color tint, float edge,
+                             float softness) {
+    if (!m_inFrame || !texture.valid() || texture.id > m_textures.size() ||
+        m_textures[texture.id - 1].image == VK_NULL_HANDLE) {
+        return;
+    }
+    SpriteState state;
+    state.program = Program::TextSdf;
+    state.sdf = {std::clamp(edge, 0.0f, 1.0f), std::max(softness, 0.0f)};
+    pushQuad(m_textures[texture.id - 1].descriptor, static_cast<float>(texture.width),
+             static_cast<float>(texture.height), source, target, tint, state);
+}
+
+void VulkanRenderer::drawMaterial(const Texture& texture, const RectF& source, const RectF& target, Color tint,
+                                  const Shader& shader, const ShaderParams& params) {
+    if (!m_inFrame || !texture.valid() || texture.id > m_textures.size() ||
+        m_textures[texture.id - 1].image == VK_NULL_HANDLE) {
+        return;
+    }
+    ShaderResource* resource = shaderResource(shader);
+    ensurePass();
+    // Шейдера нет, он не материал или его пайплайн не создался — спрайт рисуется как обычно.
+    if (resource == nullptr || resource->kind != ShaderKind::Material ||
+        shaderPipeline(*resource, BlendMode::Normal, m_passClass) == VK_NULL_HANDLE) {
+        drawSprite(texture, source, target, tint, BlendMode::Normal);
+        return;
+    }
+    const ShaderBlock block = makeShaderBlock(m_shaderFrame, params, m_passWidth, m_passHeight,
+                                              static_cast<float>(texture.width), static_cast<float>(texture.height));
+    // Тот же шейдер с тем же блоком — тот же сдвиг: персонажи с одним материалом — один вызов рисования.
+    if (!m_materialBlockValid || m_materialShader != shader.id ||
+        std::memcmp(&block, &m_materialBlock, sizeof(block)) != 0) {
+        const std::optional<VkDeviceSize> offset = writeShaderBlock(block);
+        if (!offset) {
+            drawSprite(texture, source, target, tint, BlendMode::Normal);
+            return;
+        }
+        m_materialShader = shader.id;
+        m_materialBlock = block;
+        m_materialUniform = *offset;
+        m_materialBlockValid = true;
+    }
+    SpriteState state;
+    state.shader = shader.id;
+    state.uniform = m_materialUniform;
+    state.textures = shaderTextureSets(params);
+    if (!m_spriteStateValid || !(state == m_spriteState) ||
+        m_batchDescriptor != m_textures[texture.id - 1].descriptor) {
+        ++m_shaderDraws;
+    }
+    pushQuad(m_textures[texture.id - 1].descriptor, static_cast<float>(texture.width),
+             static_cast<float>(texture.height), source, target, tint, state);
+}
+
 void VulkanRenderer::pushQuad(VkDescriptorSet descriptor, float textureWidth, float textureHeight, const RectF& source,
-                              const RectF& target, Color tint, BlendMode blend) {
+                              const RectF& target, Color tint, const SpriteState& state) {
     if (m_vertexCount + 4 > kMaxVertices) {
         if (!m_overflowWarned) {
             RCCFRG_LOG_WARN("render", "Больше %u спрайтов за кадр — лишние не рисуются", kMaxSprites);
@@ -3088,9 +3620,9 @@ void VulkanRenderer::pushQuad(VkDescriptorSet descriptor, float textureWidth, fl
     if (!m_spriteConstants) {
         pushSpriteConstants();
     }
-    if (m_boundProgram != Program::Sprite || m_boundBlend != blend) {
+    if (!m_spriteStateValid || !(state == m_spriteState)) {
         flushBatch();
-        bindProgram(Program::Sprite, blend);
+        bindSpriteState(state);
     }
     if (descriptor != m_batchDescriptor) {
         flushBatch();
@@ -3169,6 +3701,7 @@ void VulkanRenderer::drawFullscreen(Program program, VkDescriptorSet source, con
     constants.params = params;
     vkCmdPushConstants(commands(), m_pipelineLayout, kConstantStages, 0, sizeof(constants), &constants);
     m_spriteConstants = false; // перевод вида спрайтов затёрт: следующий спрайт загрузит его снова
+    m_spriteStateValid = false; // и порог SDF
     vkCmdDraw(commands(), 3, 1, 0, 0);
     countDraw(3);
     ++m_filterPasses;
@@ -3178,6 +3711,18 @@ void VulkanRenderer::drawFilterFrom(VkDescriptorSet source, float sourceWidth, f
                                     const RectF& sourceRect, const ScreenFilter& filter) {
     const std::array<float, 4> uv{sourceRect.width / sourceWidth, sourceRect.height / sourceHeight,
                                   sourceRect.x / sourceWidth, sourceRect.y / sourceHeight};
+    if (filter.kind == FilterKind::Shader) {
+        if (drawShaderFilter(source, sourceWidth, sourceHeight, uv, filter)) {
+            return;
+        }
+        // Шейдера или пайплайна нет: проход всё равно заполняется — копией источника (тождественная матрица).
+        drawFullscreen(Program::Color, source, uv, [] {
+            std::array<float, 20> identity{};
+            identity[0] = identity[5] = identity[10] = identity[15] = 1.0f;
+            return identity;
+        }());
+        return;
+    }
     std::array<float, 20> params{};
     Program program = Program::Color;
     switch (filter.kind) {
@@ -3207,8 +3752,47 @@ void VulkanRenderer::drawFilterFrom(VkDescriptorSet source, float sourceWidth, f
         params[1] = filter.frequency;
         params[2] = filter.phase;
         break;
+    case FilterKind::Shader:
+        break;
     }
     drawFullscreen(program, source, uv, params);
+}
+
+bool VulkanRenderer::drawShaderFilter(VkDescriptorSet source, float sourceWidth, float sourceHeight,
+                                      const std::array<float, 4>& uv, const ScreenFilter& filter) {
+    ShaderResource* resource = shaderResource(filter.shader);
+    if (resource == nullptr || resource->kind != ShaderKind::Filter) {
+        return false;
+    }
+    ensurePass();
+    flushBatch();
+    const VkPipeline handle = shaderPipeline(*resource, BlendMode::Normal, m_passClass);
+    if (handle == VK_NULL_HANDLE) {
+        return false;
+    }
+    const std::optional<VkDeviceSize> offset = writeShaderBlock(
+        makeShaderBlock(m_shaderFrame, filter.shaderParams, m_passWidth, m_passHeight, sourceWidth, sourceHeight));
+    if (!offset) {
+        return false;
+    }
+    if (handle != m_boundPipeline) {
+        vkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
+        m_boundPipeline = handle;
+    }
+    m_spriteStateValid = false;
+    if (source != m_batchDescriptor) {
+        bindDescriptor(source);
+    }
+    bindShaderSets(*offset, shaderTextureSets(filter.shaderParams));
+    PushConstants constants;
+    constants.view = uv;
+    vkCmdPushConstants(commands(), m_pipelineLayout, kConstantStages, 0, sizeof(constants), &constants);
+    m_spriteConstants = false;
+    vkCmdDraw(commands(), 3, 1, 0, 0);
+    countDraw(3);
+    ++m_filterPasses;
+    ++m_shaderDraws;
+    return true;
 }
 
 void VulkanRenderer::drawFilter(const Texture& source, const RectF& sourceRect, const ScreenFilter& filter) {
@@ -3283,6 +3867,10 @@ void VulkanRenderer::endPass() {
 
 void VulkanRenderer::setWorldFilters(std::span<const ScreenFilter> filters) {
     m_worldFilters.assign(filters.begin(), filters.end());
+}
+
+void VulkanRenderer::setScreenFilters(std::span<const ScreenFilter> filters) {
+    m_screenFilters.assign(filters.begin(), filters.end());
 }
 
 bool VulkanRenderer::snapshotWorld(const RenderTarget& target) {
@@ -3396,68 +3984,82 @@ void VulkanRenderer::finishReadbacks(FrameResources& frame) {
     }
 }
 
-void VulkanRenderer::composeWorld() {
-    const TargetResource world = m_targets[m_worldTargetId - 1];
-    VkDescriptorSet source = m_textures[world.texture - 1].descriptor;
-    float sourceWidth = static_cast<float>(world.width);
-    float sourceHeight = static_cast<float>(world.height);
-    // Часть цели под видимой областью — со сдвигом на дробную часть положения камеры (M13c).
-    RectF sourceRect{m_worldLayout.shiftX, m_worldLayout.shiftY, static_cast<float>(m_worldLayout.usedWidth),
-                     static_cast<float>(m_worldLayout.usedHeight)};
-    const PixelRect& out = m_viewport.output;
-    const RectF physical{0.0f, 0.0f, static_cast<float>(out.width), static_cast<float>(out.height)};
-    const bool snapshot = !m_snapshotTargets.empty();
-
-    std::uint32_t sourceScratch = 0; // источник — промежуточная цель пула (вернуть, когда прочитана)
-    for (std::size_t i = 0; i < m_worldFilters.size(); ++i) {
-        ScreenFilter filter = m_worldFilters[i];
+bool VulkanRenderer::runFilterChain(ChainSource& source, std::span<const ScreenFilter> filters, int width, int height,
+                                    bool lastToOutput, const std::function<void()>& openOutput) {
+    // Фильтры, которые нарисуют проход: размытие с силой и живые шейдеры плагинов.
+    std::size_t lastUsable = filters.size();
+    for (std::size_t i = 0; i < filters.size(); ++i) {
+        const ScreenFilter& filter = filters[i];
+        if ((filter.kind != FilterKind::Blur || filter.strength > 0.0f) && filterUsable(filter)) {
+            lastUsable = i;
+        }
+    }
+    for (std::size_t i = 0; i < filters.size(); ++i) {
+        ScreenFilter filter = filters[i];
+        if (!filterUsable(filter)) {
+            continue;
+        }
         if (filter.kind == FilterKind::Blur) {
             if (filter.strength <= 0.0f) {
                 continue;
             }
             // Первый проход размытия — в уменьшенную цель, по горизонтали.
             const int scale = std::clamp(filter.downscale, 1, 8);
-            const int width = std::max(1, world.width / scale);
-            const int height = std::max(1, world.height / scale);
-            const std::uint32_t temp = acquireScratch(width, height);
+            const int blurWidth = std::max(1, width / scale);
+            const int blurHeight = std::max(1, height / scale);
+            const std::uint32_t temp = acquireScratch(blurWidth, blurHeight);
             if (temp == 0) {
                 continue;
             }
             openTargetPass(m_targets[temp - 1], Color{0.0f, 0.0f, 0.0f, 0.0f});
             filter.blurAxis = 0;
-            drawFilterFrom(source, sourceWidth, sourceHeight, sourceRect, filter);
+            drawFilterFrom(source.descriptor, source.width, source.height, source.rect, filter);
             closePass();
-            releaseScratch(sourceScratch);
-            sourceScratch = temp;
-            source = m_textures[m_targets[temp - 1].texture - 1].descriptor;
-            sourceWidth = static_cast<float>(width);
-            sourceHeight = static_cast<float>(height);
-            sourceRect = {0.0f, 0.0f, sourceWidth, sourceHeight};
+            releaseScratch(source.scratch);
+            source = {m_textures[m_targets[temp - 1].texture - 1].descriptor, static_cast<float>(blurWidth),
+                      static_cast<float>(blurHeight),
+                      RectF{0.0f, 0.0f, static_cast<float>(blurWidth), static_cast<float>(blurHeight)}, temp};
             filter.blurAxis = 1;
             filter.strength /= static_cast<float>(scale);
         }
-        const bool last = i + 1 == m_worldFilters.size() && !snapshot;
-        if (last) {
-            openSwapchainPass();
-            drawFilterFrom(source, sourceWidth, sourceHeight, sourceRect, filter);
-            releaseScratch(sourceScratch);
-            m_view = physical;
-            pushSpriteConstants();
-            return;
+        if (lastToOutput && i == lastUsable) {
+            openOutput();
+            drawFilterFrom(source.descriptor, source.width, source.height, source.rect, filter);
+            releaseScratch(source.scratch);
+            source.scratch = 0;
+            return true;
         }
-        const std::uint32_t dest = acquireScratch(world.width, world.height);
+        const std::uint32_t dest = acquireScratch(width, height);
         if (dest == 0) {
             continue;
         }
         openTargetPass(m_targets[dest - 1], Color{0.0f, 0.0f, 0.0f, 1.0f});
-        drawFilterFrom(source, sourceWidth, sourceHeight, sourceRect, filter);
+        drawFilterFrom(source.descriptor, source.width, source.height, source.rect, filter);
         closePass();
-        releaseScratch(sourceScratch);
-        sourceScratch = dest;
-        source = m_textures[m_targets[dest - 1].texture - 1].descriptor;
-        sourceWidth = static_cast<float>(world.width);
-        sourceHeight = static_cast<float>(world.height);
-        sourceRect = {0.0f, 0.0f, sourceWidth, sourceHeight};
+        releaseScratch(source.scratch);
+        source = {m_textures[m_targets[dest - 1].texture - 1].descriptor, static_cast<float>(width),
+                  static_cast<float>(height), RectF{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)},
+                  dest};
+    }
+    return false;
+}
+
+void VulkanRenderer::composeWorld() {
+    const TargetResource world = m_targets[m_worldTargetId - 1];
+    // Часть цели под видимой областью — со сдвигом на дробную часть положения камеры (M13c).
+    ChainSource source{m_textures[world.texture - 1].descriptor, static_cast<float>(world.width),
+                       static_cast<float>(world.height),
+                       RectF{m_worldLayout.shiftX, m_worldLayout.shiftY, static_cast<float>(m_worldLayout.usedWidth),
+                             static_cast<float>(m_worldLayout.usedHeight)},
+                       0};
+    const PixelRect& out = m_viewport.output;
+    const RectF physical{0.0f, 0.0f, static_cast<float>(out.width), static_cast<float>(out.height)};
+    const bool snapshot = !m_snapshotTargets.empty();
+
+    if (runFilterChain(source, m_worldFilters, world.width, world.height, !snapshot, [this] { openSwapchainPass(); })) {
+        m_view = physical;
+        pushSpriteConstants();
+        return;
     }
 
     for (const std::uint32_t id : std::exchange(m_snapshotTargets, {})) {
@@ -3467,16 +4069,34 @@ void VulkanRenderer::composeWorld() {
         const TargetResource target = m_targets[id - 1];
         m_view = {0.0f, 0.0f, static_cast<float>(target.width), static_cast<float>(target.height)};
         openTargetPass(target, Color{0.0f, 0.0f, 0.0f, 1.0f});
-        pushQuad(source, sourceWidth, sourceHeight, sourceRect, m_view, {}, BlendMode::Normal);
+        pushQuad(source.descriptor, source.width, source.height, source.rect, m_view, {}, BlendMode::Normal);
         closePass();
     }
     // Сведение мира: использованная часть цели → вся область вывода, линейным фильтром.
     m_view = physical;
     openSwapchainPass();
-    pushQuad(source, sourceWidth, sourceHeight, sourceRect, physical, {}, BlendMode::Normal);
+    pushQuad(source.descriptor, source.width, source.height, source.rect, physical, {}, BlendMode::Normal);
     // Цель прочитают команды этого кадра: в пул она возвращается сейчас, а удалить её trimScratch сможет не раньше
     // следующего кадра.
-    releaseScratch(sourceScratch);
+    releaseScratch(source.scratch);
+}
+
+void VulkanRenderer::composeScreen() {
+    const TargetResource screen = m_targets[m_screenTargetId - 1];
+    const PixelRect& out = m_viewport.output;
+    const RectF physical{0.0f, 0.0f, static_cast<float>(out.width), static_cast<float>(out.height)};
+    ChainSource source{m_textures[screen.texture - 1].descriptor, static_cast<float>(screen.width),
+                       static_cast<float>(screen.height), physical, 0};
+    m_composingScreen = true;
+    const RectF savedView = m_view;
+    m_view = physical;
+    if (!runFilterChain(source, m_screenFilters, screen.width, screen.height, true, [this] { openSwapchainPass(); })) {
+        // Ни один фильтр не нарисовал проход (шейдеры пропали): кадр — на экран как есть.
+        openSwapchainPass();
+        pushQuad(source.descriptor, source.width, source.height, source.rect, physical, {}, BlendMode::Normal);
+        releaseScratch(source.scratch);
+    }
+    m_view = savedView;
 }
 
 void VulkanRenderer::beginUi() {
@@ -3578,9 +4198,7 @@ void VulkanRenderer::drawGeometry(const Texture& texture, const GeometryRange& g
         vkCmdBindIndexBuffer(frame.commands, chunk.indices.buffer, 0, VK_INDEX_TYPE_UINT32);
         m_boundGeometry = geometry.chunk;
     }
-    if (m_boundProgram != Program::Sprite || m_boundBlend != blend) {
-        bindProgram(Program::Sprite, blend);
-    }
+    bindProgram(Program::Sprite, blend);
     const VkDescriptorSet descriptor = m_textures[texture.id - 1].descriptor;
     if (descriptor != m_batchDescriptor) {
         bindDescriptor(descriptor);
@@ -3616,6 +4234,10 @@ void VulkanRenderer::setClip(const PixelRect& rect) {
                    {static_cast<std::uint32_t>(right - left), static_cast<std::uint32_t>(bottom - top)}};
     if (m_openPass == OpenPass::Swapchain) {
         vkCmdSetScissor(commands(), 0, 1, &m_uiScissor);
+    } else if (m_openPass == OpenPass::Screen) {
+        // Цель кадра (M13e) — область вывода без сдвига.
+        const VkRect2D scissor{{left, top}, m_uiScissor.extent};
+        vkCmdSetScissor(commands(), 0, 1, &scissor);
     }
 }
 
@@ -3651,10 +4273,17 @@ void VulkanRenderer::endFrame() {
     ensurePass(); // образ swapchain очищается и переходит к выводу, даже если в кадре ничего не нарисовано
     closePass();
     m_phase = Phase::None;
+    if (m_screenInTarget) {
+        composeScreen(); // фильтры кадра (M13e): цель кадра — на экран, без обрезки интерфейса
+        closePass();
+    }
     recordReadbacks(frame);
     m_filtersLastFrame = !m_worldFilters.empty();
+    m_screenFiltersLastFrame = std::any_of(m_screenFilters.begin(), m_screenFilters.end(),
+                                           [this](const ScreenFilter& filter) { return filterUsable(filter); });
     m_worldShiftLastFrame = m_worldShiftWanted;
     m_worldFilters.clear();
+    m_screenFilters.clear();
     m_snapshotTargets.clear();
 
     if (m_screenshot.requested) {
@@ -3726,7 +4355,11 @@ void VulkanRenderer::endFrame() {
     m_lastStats.filterPasses = m_filterPasses;
     m_lastStats.renderPasses = m_renderPassCount;
     m_lastStats.pipelinesCreatedInFrame = m_framePipelines;
+    m_lastStats.shaderDraws = m_shaderDraws;
     vmaFlushAllocation(m_allocator, frame.vertices.allocation, 0, sizeof(SpriteVertex) * m_vertexCount);
+    if (frame.uniformUsed > 0) {
+        vmaFlushAllocation(m_allocator, frame.uniforms.allocation, 0, frame.uniformUsed);
+    }
     for (const GeometryChunk& chunk : frame.geometry) {
         if (chunk.vertexCount > 0) {
             vmaFlushAllocation(m_allocator, chunk.vertices.allocation, 0, sizeof(SpriteVertex) * chunk.vertexCount);
@@ -3793,6 +4426,8 @@ FrameStats VulkanRenderer::frameStats() const {
     stats.pipelines = m_pipelinesReady.load(std::memory_order_relaxed);
     stats.pipelinesCreatedInFrames = m_framePipelinesTotal;
     stats.pipelineCacheLoaded = m_pipelineCacheLoaded;
+    stats.shaders = static_cast<std::uint32_t>(
+        std::count_if(m_shaders.begin(), m_shaders.end(), [](const auto& shader) { return shader != nullptr; }));
     return stats;
 }
 
@@ -3923,6 +4558,7 @@ VulkanRenderer::~VulkanRenderer() {
         m_readbackRequests.clear();
         for (FrameResources& frame : m_frames) {
             destroyBuffer(frame.vertices);
+            destroyBuffer(frame.uniforms);
             destroyRetired(frame.retired);
             for (StagingChunk& chunk : frame.staging) {
                 destroyBuffer(chunk.buffer);
@@ -3954,6 +4590,13 @@ VulkanRenderer::~VulkanRenderer() {
             vkDestroySwapchainKHR(m_device, m_swapchain, nullptr);
         }
         destroySwapchainPasses();
+        for (std::unique_ptr<ShaderResource>& shader : m_shaders) {
+            if (shader != nullptr) {
+                destroyShaderPipelines(*shader, std::nullopt);
+                vkDestroyShaderModule(m_device, shader->fragment, nullptr);
+            }
+        }
+        m_shaders.clear();
         for (int passClass = 0; passClass < kPassClassCount; ++passClass) {
             destroyPipelines(static_cast<PassClass>(passClass));
             for (VkRenderPass pass : m_renderPasses[static_cast<std::size_t>(passClass)]) {
@@ -3970,6 +4613,15 @@ VulkanRenderer::~VulkanRenderer() {
         }
         if (m_pipelineLayout != VK_NULL_HANDLE) {
             vkDestroyPipelineLayout(m_device, m_pipelineLayout, nullptr);
+        }
+        if (m_shaderPipelineLayout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(m_device, m_shaderPipelineLayout, nullptr);
+        }
+        if (m_shaderDescriptorPool != VK_NULL_HANDLE) {
+            vkDestroyDescriptorPool(m_device, m_shaderDescriptorPool, nullptr);
+        }
+        if (m_shaderSetLayout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(m_device, m_shaderSetLayout, nullptr);
         }
         if (m_descriptorPool != VK_NULL_HANDLE) {
             vkDestroyDescriptorPool(m_device, m_descriptorPool, nullptr);

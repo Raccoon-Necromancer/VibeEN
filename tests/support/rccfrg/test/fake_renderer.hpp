@@ -5,6 +5,7 @@
 
 #include <rccfrg/render/filters.hpp>
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/shader.hpp>
 #include <rccfrg/render/viewport.hpp>
 
 #include <cstdint>
@@ -23,6 +24,9 @@ public:
         render::Color tint;
         render::BlendMode blend = render::BlendMode::Normal;
         std::uint32_t texture = 0;
+        std::uint32_t shader = 0; // drawMaterial (M13e): шейдер материала
+        float sdfEdge = -1.0f; // drawSdf (M13e): порог края; < 0 — обычный спрайт
+        render::ShaderParams shaderParams; // drawMaterial
     };
     // Вызов drawGeometry (частицы, M13a).
     struct GeometryDraw {
@@ -50,6 +54,10 @@ public:
     int filterDraws = 0; // drawFilter и blurTexture
     int snapshots = 0; // snapshotWorld, ответивших «будет в этом кадре»
     std::vector<render::ScreenFilter> worldFilters; // последние setWorldFilters
+    std::vector<render::ScreenFilter> screenFilters; // последние setScreenFilters (M13e)
+    render::ShaderFrame shaderFrame; // последний setShaderFrame (M13e)
+    int shadersCreated = 0; // createShader (M13e)
+    int shadersDestroyed = 0;
     std::vector<render::Vertex2D> geometry; // вершины последнего uploadGeometry
     std::vector<GeometryDraw> geometryDraws; // запоминаются, если recordSprites
     std::vector<render::MeshDrawParams> meshDraws; // вызовы drawSpriteMesh, если recordSprites (M13c)
@@ -118,13 +126,39 @@ public:
     void drawSprite(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
                     render::Color tint, render::BlendMode blend) override {
         if (m_recordSprites) {
-            sprites.push_back({source, target, tint, blend, texture.id});
+            sprites.push_back({source, target, tint, blend, texture.id, 0, -1.0f, {}});
         }
     }
     using render::Renderer::drawSpriteMesh;
     void drawSpriteMesh(const render::SpriteMesh& /*mesh*/, const render::MeshDrawParams& params) override {
         if (m_recordSprites) {
             meshDraws.push_back(params);
+        }
+    }
+    void drawSdf(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
+                 render::Color tint, float edge, float /*softness*/) override {
+        if (m_recordSprites) {
+            sprites.push_back({source, target, tint, render::BlendMode::Normal, texture.id, 0, edge, {}});
+        }
+    }
+    render::Shader createShader(std::span<const std::uint32_t> spirv, render::ShaderKind kind) override {
+        if (spirv.empty()) {
+            return {};
+        }
+        ++shadersCreated;
+        return {++m_nextId, kind};
+    }
+    void destroyShader(render::Shader& shader) override {
+        if (shader.valid()) {
+            ++shadersDestroyed;
+        }
+        shader = {};
+    }
+    void setShaderFrame(const render::ShaderFrame& frame) override { shaderFrame = frame; }
+    void drawMaterial(const render::Texture& texture, const render::RectF& source, const render::RectF& target,
+                      render::Color tint, const render::Shader& shader, const render::ShaderParams& params) override {
+        if (m_recordSprites) {
+            sprites.push_back({source, target, tint, render::BlendMode::Normal, texture.id, shader.id, -1.0f, params});
         }
     }
     render::GeometryRange uploadGeometry(std::span<const render::Vertex2D> vertices,
@@ -167,6 +201,9 @@ public:
     }
     void setWorldFilters(std::span<const render::ScreenFilter> filters) override {
         worldFilters.assign(filters.begin(), filters.end());
+    }
+    void setScreenFilters(std::span<const render::ScreenFilter> filters) override {
+        screenFilters.assign(filters.begin(), filters.end());
     }
     bool snapshotWorld(const render::RenderTarget& target) override {
         if (target.valid()) {

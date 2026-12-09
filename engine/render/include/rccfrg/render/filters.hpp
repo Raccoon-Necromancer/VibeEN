@@ -2,9 +2,12 @@
 
 // Фильтры экрана (M13a): матрица цвета (тон, серость, сепия, яркость), размытие и волна. Фильтры мира задаёт сцена
 // каждый кадр (Renderer::setWorldFilters), рендер применяет их по очереди в beginUi через две цели («пинг-понг»),
-// последний — сразу в область вывода. Нет фильтров — нет и промежуточной цели (решение 4 плана M13).
+// последний — сразу в область вывода. Нет фильтров — нет и промежуточной цели (решение 4 плана M13). С M13e фильтр —
+// и шейдер плагина (FilterKind::Shader, shader.hpp): в цепочке мира — после фильтров движка, а с целью «экран» — по
+// всему кадру (Renderer::setScreenFilters).
 
 #include <rccfrg/render/renderer.hpp>
+#include <rccfrg/render/shader.hpp>
 
 #include <array>
 
@@ -51,7 +54,12 @@ struct Tone {
 // Цвет color поверх с непрозрачностью color.a (вспышка экрана): rgb' = rgb · (1 − a) + color · a.
 [[nodiscard]] ColorMatrix flashMatrix(Color color) noexcept;
 
-enum class FilterKind : std::uint8_t { Color, Blur, Wave };
+enum class FilterKind : std::uint8_t {
+    Color,
+    Blur,
+    Wave,
+    Shader // шейдер плагина (M13e): shader и shaderParams
+};
 
 // Фильтр экрана.
 struct ScreenFilter {
@@ -66,6 +74,9 @@ struct ScreenFilter {
     int downscale = 2;
     // Blur в Renderer::drawFilter: ось одного прохода — 0 — по горизонтали, 1 — по вертикали.
     int blurAxis = 0;
+    // Shader: шейдер плагина вида Filter и его параметры.
+    Shader shader;
+    ShaderParams shaderParams;
 
     [[nodiscard]] static ScreenFilter colorMatrix(const ColorMatrix& matrix) noexcept {
         ScreenFilter filter;
@@ -77,6 +88,13 @@ struct ScreenFilter {
         filter.kind = FilterKind::Blur;
         filter.strength = radius;
         filter.downscale = downscale;
+        return filter;
+    }
+    [[nodiscard]] static ScreenFilter custom(const Shader& shader, const ShaderParams& params) noexcept {
+        ScreenFilter filter;
+        filter.kind = FilterKind::Shader;
+        filter.shader = shader;
+        filter.shaderParams = params;
         return filter;
     }
     [[nodiscard]] static ScreenFilter wave(float amplitude, float frequency, float phase) noexcept {

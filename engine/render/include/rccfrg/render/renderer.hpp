@@ -119,6 +119,10 @@ struct MeshDrawParams {
 };
 
 struct ScreenFilter;
+struct Shader;
+struct ShaderParams;
+struct ShaderFrame;
+enum class ShaderKind : std::uint8_t;
 
 // Как мир выводится в область вывода (ADR-0002).
 enum class WorldScaling {
@@ -185,6 +189,8 @@ struct FrameStats {
     // Время отрезка кадра на GPU (beginGpuSection … endGpuSection, M13d: у карты — освещение и тени); < 0 — отрезка
     // в кадре не было или меток времени нет.
     double sectionGpuMs = -1.0;
+    std::uint32_t shaders = 0; // шейдеров плагинов сейчас (M13e)
+    std::uint32_t shaderDraws = 0; // вызовов рисования шейдерами плагинов (фильтры и материалы) последнего кадра
 };
 
 struct RendererConfig {
@@ -288,6 +294,23 @@ public:
     }
     virtual void drawSpriteMesh(const SpriteMesh& mesh, const MeshDrawParams& params) = 0;
     void drawSpriteMesh(const SpriteMesh& mesh) { drawSpriteMesh(mesh, MeshDrawParams{}); }
+    // SDF-текст (M13e): спрайт текстуры покрытия (createAlphaTexture) с полем расстояний вместо покрытия. Край — порог
+    // edge (0,5 — контур глифа; меньше — шире: обводка), сглаживание — по производной экрана и ещё softness (доля поля:
+    // свечение). Спрайты подряд с одной текстурой и теми же порогами — один вызов рисования.
+    virtual void drawSdf(const Texture& texture, const RectF& source, const RectF& target, Color tint, float edge,
+                         float softness = 0.0f) = 0;
+
+    // Шейдеры плагинов (M13e, shader.hpp). createShader — SPIR-V фрагментного шейдера с обёрткой вида kind: модуль
+    // создаётся сейчас, пайплайны — в фоне (кэш пайплайнов M13b). Пустой результат — ошибка (в лог).
+    [[nodiscard]] virtual Shader createShader(std::span<const std::uint32_t> spirv, ShaderKind kind) = 0;
+    // Ждёт завершения работы GPU (горячая перезагрузка, выход).
+    virtual void destroyShader(Shader& shader) = 0;
+    // Общая часть блока кадра шейдеров плагинов: время, час, окружение, солнце. Действует до следующего вызова.
+    virtual void setShaderFrame(const ShaderFrame& frame) = 0;
+    // Спрайт материалом — шейдером вида Material с параметрами params. Спрайты подряд с одной текстурой, тем же
+    // шейдером и теми же параметрами — один вызов рисования.
+    virtual void drawMaterial(const Texture& texture, const RectF& source, const RectF& target, Color tint,
+                              const Shader& shader, const ShaderParams& params) = 0;
 
     // Треугольники с индексами (интерфейс Dear ImGui в редакторе): вершины и индексы копируются
     // в буферы текущего кадра. Индексы — от первой вершины этой загрузки.
@@ -323,6 +346,10 @@ public:
     // несколько (растворение и фон меню). true — снимок будет в этом кадре; false — мир сейчас идёт сразу
     // в swapchain: снимок можно запросить в следующем кадре, мир тогда пойдёт через промежуточную текстуру.
     virtual bool snapshotWorld(const RenderTarget& target) = 0;
+    // Фильтры всего кадра (M13e: фильтр плагина с целью «экран» — мир и интерфейс вместе): по порядку, в endFrame. Кадр
+    // идёт через промежуточную цель, только пока они есть, — кадр, в котором они появились, ещё без них. Сбрасываются
+    // в конце кадра.
+    virtual void setScreenFilters(std::span<const ScreenFilter> filters) = 0;
     // Прочитать цель Rgba8 на CPU: копия — в конце кадра, done(картинка) — в начале одного из следующих кадров,
     // когда GPU её закончит (миниатюры сохранений). Пустая картинка — ошибка.
     virtual void readTarget(const RenderTarget& target, std::function<void(Image)> done) = 0;

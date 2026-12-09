@@ -11,6 +11,7 @@ rccfrg_add_module(render
         src/lighting.cpp
         src/pipeline_cache.cpp
         src/resources.cpp
+        src/shader.cpp
         src/text.cpp
         src/tilemap.cpp
         src/viewport.cpp
@@ -29,6 +30,7 @@ rccfrg_add_module(render
         tests/image_tests.cpp
         tests/lighting_tests.cpp
         tests/pipeline_cache_tests.cpp
+        tests/shader_tests.cpp
         tests/text_tests.cpp
         tests/tilemap_tests.cpp
         tests/viewport_tests.cpp)
