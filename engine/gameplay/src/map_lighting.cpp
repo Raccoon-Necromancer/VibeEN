@@ -12,6 +12,10 @@ namespace {
 
 // Солнце ниже этой высоты (градусы) — у горизонта: силуэты бледнеют, круглые пятна проявляются.
 constexpr float kSunFadeDegrees = 8.0f;
+// Яркость источников на улице — по темноте окружения: при яркости окружения kLightsOffLuminance и выше источники не
+// светят (день), ниже — разгораются и на kLightsFadeSpan темнее светят полностью (вечер, ночь).
+constexpr float kLightsOffLuminance = 0.85f;
+constexpr float kLightsFadeSpan = 0.5f;
 // Запас вида целей (лп): проход мира бывает шире вида на пиксель (дробная камера), у края не должно быть полосы без
 // света и теней.
 constexpr float kTargetPad = 8.0f;
@@ -48,6 +52,8 @@ LightingSetup lightingSetup(const data::MapLightingDef& map, const data::DayTime
         setup.shadowStrength = std::clamp(sample.shadow, 0.0f, 1.0f);
         setup.sun = render::sunShadow(sample.sunAzimuth, sample.sunElevation);
         setup.sunWeight = setup.sun.none() ? 0.0f : std::clamp(sample.sunElevation / kSunFadeDegrees, 0.0f, 1.0f);
+        const float luminance = 0.299f * sample.red + 0.587f * sample.green + 0.114f * sample.blue;
+        setup.lightScale = std::clamp((kLightsOffLuminance - luminance) / kLightsFadeSpan, 0.0f, 1.0f);
         break;
     }
     case data::LightingMode::Indoor:
@@ -142,7 +148,7 @@ void MapLighting::beginFrame(const LightingSetup& setup, const render::RectF& vi
 void MapLighting::push(const render::PointLight& light) {
     const float right = m_targetView.x + m_targetView.width;
     const float bottom = m_targetView.y + m_targetView.height;
-    if (light.intensity <= 0.0f || light.x + light.radius < m_targetView.x || light.x - light.radius > right ||
+    if (light.intensity <= 0.001f || light.x + light.radius < m_targetView.x || light.x - light.radius > right ||
         light.y + light.radius < m_targetView.y || light.y - light.radius > bottom) {
         return;
     }
@@ -153,14 +159,14 @@ void MapLighting::addLight(const data::LightSource& light, float x, float y, std
     if (!enabled()) {
         return;
     }
-    const float intensity =
-        static_cast<float>(light.intensity) * render::flicker(seed, m_seconds, static_cast<float>(light.flicker));
+    const float intensity = static_cast<float>(light.intensity) * m_setup.lightScale *
+                            render::flicker(seed, m_seconds, static_cast<float>(light.flicker));
     push({x + static_cast<float>(light.offsetX), y + static_cast<float>(light.offsetY),
           static_cast<float>(light.radius), hexColor(light.color), intensity});
 }
 
 void MapLighting::addTileLights(const render::WorldCopies& copies, float mapWidth, float mapHeight) {
-    if (!enabled() || m_tileLightCount == 0 || m_table == nullptr) {
+    if (!enabled() || m_tileLightCount == 0 || m_table == nullptr || m_setup.lightScale <= 0.0f) {
         return;
     }
     const float chunkPixels = static_cast<float>(kChunkSize) * m_tileSize;
@@ -198,7 +204,7 @@ void MapLighting::addTileLights(const render::WorldCopies& copies, float mapWidt
                         const float frame =
                             tile->frames > 1 ? render::frameFlicker(entry.seed, tile->frameAt(m_time)) : 1.0f;
                         const float intensity =
-                            static_cast<float>(light.intensity) * frame *
+                            static_cast<float>(light.intensity) * m_setup.lightScale * frame *
                             render::flicker(entry.seed, m_seconds, static_cast<float>(light.flicker));
                         push({entry.x + offsetX + static_cast<float>(light.offsetX),
                               entry.y + offsetY + static_cast<float>(light.offsetY), static_cast<float>(light.radius),

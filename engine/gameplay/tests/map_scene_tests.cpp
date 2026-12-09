@@ -1272,6 +1272,19 @@ TEST_CASE("Освещение: режим «нет» — без целей и п
     REQUIRE(renderer.passClears.size() == 2);
     REQUIRE(renderer.passClears[1].has_value());
     CHECK(renderer.passClears[1]->b > renderer.passClears[1]->r); // карта освещения залита ночным окружением
+
+    // Яркость источников на улице — по темноте: днём фонари не светят, ночью — полностью; в помещении — всегда.
+    data::MapLightingDef outdoor;
+    outdoor.mode = data::LightingMode::Outdoor;
+    const data::DayTimeDef day;
+    CHECK(lightingSetup(outdoor, day, 13.0).lightScale == 0.0f);
+    CHECK(lightingSetup(outdoor, day, 0.0).lightScale == 1.0f);
+    const float dusk = lightingSetup(outdoor, day, 19.0).lightScale;
+    CHECK(dusk > 0.0f);
+    CHECK(dusk < 1.0f);
+    data::MapLightingDef indoor;
+    indoor.mode = data::LightingMode::Indoor;
+    CHECK(lightingSetup(indoor, day, 13.0).lightScale == 1.0f);
 }
 
 TEST_CASE("Свет: страница, команда «Свет» у героя и события; снимок помнит фонарь героя и свет события (M13d)") {
