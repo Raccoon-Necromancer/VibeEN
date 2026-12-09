@@ -464,10 +464,10 @@ TEST_CASE("Карта: ошибки в командах с путём до по�
         const auto empty = parseMap(bytes(mapV3(R"({ "id": 1, "x": 0, "y": 0, "pages": [] })")), "m.json");
         CHECK(contains(empty.error, "«events[0].pages»: у события должна быть хотя бы одна страница"));
     }
-    SUBCASE("версия 5 не поддерживается") {
+    SUBCASE("версия 6 не поддерживается") {
         std::string text = mapV3("");
-        text.replace(text.find(R"("version": 3)"), 12, R"("version": 5)");
-        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 4"));
+        text.replace(text.find(R"("version": 3)"), 12, R"("version": 6)");
+        CHECK(contains(parseMap(bytes(text), "m.json").error, "поддерживается до 5"));
     }
 }
 
@@ -1098,7 +1098,7 @@ TEST_CASE("Команды камеры: прокрутка карты, каме�
     CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "parallax", "scrollY": -4.5 } ] })"), at + "scrollY»"));
 }
 
-TEST_CASE("Освещение карты, тень слоя, свет и тень страницы (версия 4, M13d)") {
+TEST_CASE("Освещение карты, свет и тень страницы (версия 4, M13d); флажок тени слоя пропускается") {
     std::string text = mapV3(R"({ "id": 1, "x": 1, "y": 1, "pages": [
         { "graphic": { "sheet": "villager" }, "light": { "radius": 200, "color": "#ff8000", "flicker": 0.3 } },
         { "graphic": { "sheet": "villager" }, "shadow": false },
@@ -1115,7 +1115,7 @@ TEST_CASE("Освещение карты, тень слоя, свет и тен�
     CHECK(map.value->lighting.mode == LightingMode::Indoor);
     CHECK(map.value->lighting.ambient == "#806040");
     CHECK(map.value->lighting.shadow == doctest::Approx(0.5));
-    CHECK(map.value->layers[0].shadow);
+    CHECK(map.value->layers[0].shadowtiles.empty()); // "shadow" слоя версии 4 заменён тенетайлами
     const std::vector<EventPage>& pages = map.value->events[0].pages;
     REQUIRE(pages[0].light.has_value());
     CHECK(pages[0].light->radius == 200);
@@ -1132,7 +1132,6 @@ TEST_CASE("Освещение карты, тень слоя, свет и тен�
     const auto plain = parseMap(bytes(mapV3("")), "m.json");
     REQUIRE_MESSAGE(plain.ok(), plain.error);
     CHECK(plain.value->lighting.mode == LightingMode::None);
-    CHECK_FALSE(plain.value->layers[0].shadow);
 
     std::string wrong = text;
     wrong.replace(wrong.find(R"("indoor")"), 8, R"("cave")");
@@ -1174,8 +1173,8 @@ TEST_CASE("Свет тайла — тайлмап версии 2 (M13d)") {
     CHECK(lit->props.light.has_value());
 
     std::string newer = text;
-    newer.replace(newer.find(R"("version": 2)"), 12, R"("version": 3)");
-    CHECK(contains(parseTilemap(bytes(newer), "t.json").error, "версии 3"));
+    newer.replace(newer.find(R"("version": 2)"), 12, R"("version": 4)");
+    CHECK(contains(parseTilemap(bytes(newer), "t.json").error, "версии 4"));
 }
 
 TEST_CASE("Команды «Время суток» и «Свет» (M13d)") {
@@ -1563,4 +1562,174 @@ TEST_CASE("Регионы и случайные встречи на карте")
                    "«encounters.troops[0].troop»: группы врагов 9 нет"));
     CHECK(contains(errorOf(R"("encounters": { "troops": [ { "troop": 3, "regions": [0] } ] })"),
                    "«encounters.troops[0].regions[0]»"));
+}
+
+TEST_CASE("Коды клеток версии 5: 64 назначения, части тенетайлов, перевод кодов версий 3 и 4") {
+    CHECK(maxLayerSlots(CellKind::Tile) == 16);
+    CHECK(maxLayerSlots(CellKind::Autotile) == 64);
+    CHECK(maxLayerSlots(CellKind::Shadowtile) == 64);
+    CHECK(cellKind(autotileCode(63)) == CellKind::Autotile);
+    CHECK(cellSlot(autotileCode(63)) == 63);
+    CHECK(anitileCode(0) == 65600);
+    CHECK(cellKind(anitileCode(63)) == CellKind::Anitile);
+    CHECK(cellSlot(anitileCode(63)) == 63);
+    const int part = shadowtileCode(5, 2, 7);
+    CHECK(cellKind(part) == CellKind::Shadowtile);
+    CHECK(cellSlot(part) == 5);
+    CHECK(partColumn(part) == 2);
+    CHECK(partRow(part) == 7);
+    CHECK(cellKind(shadowtileCode(63, 7, 7)) == CellKind::Shadowtile);
+    CHECK(shadowtileCode(63, 7, 7) == kCellCodeEnd - 1);
+    CHECK(cellKind(kCellCodeEnd) == CellKind::Empty);
+    // Версии 3 и 4: анитайлы — 65552 + назначение (по 16); автотайлы и тайлы не меняются.
+    CHECK(upgradeCellCode(65552, 4) == anitileCode(0));
+    CHECK(upgradeCellCode(65567, 3) == anitileCode(15));
+    CHECK(upgradeCellCode(65551, 4) == autotileCode(15));
+    CHECK(upgradeCellCode(1234, 4) == 1234);
+    CHECK(upgradeCellCode(65552, 5) == autotileCode(16));
+
+    // Слой: до 64 анитайлов, до 16 тайлсетов.
+    const auto withSlots = [](std::string_view key, std::string_view idKey, int count) {
+        std::string list;
+        for (int i = 1; i <= count; ++i) {
+            list += (i > 1 ? ", " : "") + std::string(R"({ "tilemap": "field", ")") + std::string(idKey) +
+                    "\": " + std::to_string(i) + " }";
+        }
+        std::string text(kMap);
+        text.replace(text.find(R"("version": 3)"), 12, R"("version": 5)");
+        text.replace(text.find(R"("tiles": [0, 0, 0, 0, 1, 0])"), 0, "\"" + std::string(key) + "\": [" + list + "], ");
+        text.replace(text.find("65552"), 5, "65600");
+        return parseMap(bytes(text), "m.json");
+    };
+    CHECK(withSlots("anitiles", "anitile", 64).ok());
+    CHECK(contains(withSlots("anitiles", "anitile", 65).error, "больше 64 назначений"));
+    CHECK(withSlots("shadowtiles", "shadowtile", 64).ok());
+    CHECK(contains(withSlots("shadowtiles", "shadowtile", 65).error, "больше 64 назначений"));
+    CHECK(contains(withSlots("tilesets", "tileset", 17).error, "«layers[0].tilesets»"));
+}
+
+namespace {
+
+// Тайлмап с тенетайлами (тайлмап версии 3): палитра 4 × 3 — дерево 1 × 2 (крона проходима, ствол — стена), фонарь
+// 1 × 2 со светом у верхней ячейки и камень 1 × 1; ячейка (3, 0) — ничья.
+constexpr std::string_view kShadowTilemap = R"({
+  "format": "rccfrg.tilemap", "version": 3, "id": "field",
+  "images": [ { "path": "assets/tilesets/field.png" } ],
+  "tilesets": [ { "id": 1, "name": "Луг", "columns": 1, "rows": 1, "cells": [ { "at": [0, 0], "src": [0, 0, 0] } ] } ],
+  "shadowtiles": { "columns": 4, "rows": 3,
+                   "cells": [ { "at": [0, 0], "src": [0, 3, 0], "passage": "above" },
+                              { "at": [0, 1], "src": [0, 3, 1], "passage": "blocked" },
+                              { "at": [1, 0], "src": [0, 4, 0], "passage": "above",
+                                "light": { "radius": 150, "color": "#ffd080" } },
+                              { "at": [1, 1], "src": [0, 4, 1], "passage": "blocked" },
+                              { "at": [2, 2], "src": [0, 5, 2], "passage": "blocked", "terrainTag": 4 },
+                              { "at": [3, 0], "src": [0, 6, 0] } ],
+                   "items": [ { "id": 1, "at": [0, 0], "size": [1, 2], "name": "Дерево" },
+                              { "id": 7, "at": [1, 0], "size": [1, 2], "name": "Фонарь" },
+                              { "id": 3, "at": [2, 2], "name": "Камень" } ] }
+})";
+
+std::string shadowMap(std::string_view tiles) {
+    return std::string(R"({ "format": "rccfrg.map", "version": 5, "id": "m", "width": 3, "height": 2,
+      "tilemaps": ["field"],
+      "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ], "tiles": [0, 0, 0, 0, 0, 0] },
+                  { "name": "decor", "shadowtiles": [ { "tilemap": "field", "shadowtile": 1 },
+                                                      { "tilemap": "field", "shadowtile": 7 },
+                                                      { "tilemap": "field", "shadowtile": 3 } ],
+                    "tiles": )") +
+           std::string(tiles) + " } ] }";
+}
+
+} // namespace
+
+TEST_CASE("Тенетайлы тайлмапа (версия 3): палитра, мультитайлы до 8 × 8, свойства у ячеек") {
+    const auto parsed = parseTilemap(bytes(kShadowTilemap), "field.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    const TilemapDef& tilemap = *parsed.value;
+    CHECK(tilemap.shadowtilePalette.columns == 4);
+    CHECK(tilemap.shadowtilePalette.rows == 3);
+    REQUIRE(tilemap.shadowtiles.size() == 3);
+    const ShadowtileDef* tree = tilemap.shadowtile(1);
+    REQUIRE(tree != nullptr);
+    CHECK(tree->name == "Дерево");
+    CHECK(tree->width == 1);
+    CHECK(tree->height == 2);
+    CHECK(tilemap.shadowtile(3)->width == 1);
+    CHECK(tilemap.shadowtile(3)->height == 1);
+    CHECK(tilemap.shadowtileAt(0, 1) == tree);
+    CHECK(tilemap.shadowtileAt(3, 0) == nullptr);
+    CHECK(tilemap.shadowtilePalette.cell(0, 1)->props.passage == Passage::Blocked);
+    CHECK(tilemap.shadowtilePalette.cell(1, 0)->props.light.has_value());
+
+    const auto errorOf = [](std::string_view from, std::string_view to) {
+        std::string text(kShadowTilemap);
+        text.replace(text.find(from), from.size(), to);
+        return parseTilemap(bytes(text), "field.json").error;
+    };
+    CHECK(contains(errorOf(R"("size": [1, 2], "name": "Дерево")", R"("size": [9, 1], "name": "Дерево")"),
+                   "«shadowtiles.items[0].size[0]»"));
+    CHECK(contains(errorOf(R"("at": [2, 2], "name")", R"("at": [3, 2], "size": [2, 1], "name")"),
+                   "выходит за край палитры 4 × 3"));
+    CHECK(contains(errorOf(R"("at": [2, 2], "name")", R"("at": [0, 1], "name")"), "уже у другого тенетайла"));
+    CHECK(contains(errorOf(R"("id": 3, "at")", R"("id": 7, "at")"), "тенетайл с ID 7 уже есть"));
+    // Версия 2 тенетайлов не знает: раздел — новая версия, а читатель старой версии его бы потерял.
+    std::string v4(kShadowTilemap);
+    v4.replace(v4.find(R"("version": 3)"), 12, R"("version": 4)");
+    CHECK(contains(parseTilemap(bytes(v4), "field.json").error, "поддерживается до 3"));
+}
+
+TEST_CASE("Части тенетайлов на карте: таблица тайлов, свойства ячейки, проверка частей") {
+    TilemapDatabase tilemaps;
+    auto parsed = parseTilemap(bytes(kShadowTilemap), "field.json");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    tilemaps.tilemaps.push_back(std::move(*parsed.value));
+    // Дерево: крона (1, 0), ствол (1, 1); камень — (2, 1); у (0, 1) — нижняя часть фонаря без верхней.
+    const std::string text = shadowMap(
+        "[-1, " + std::to_string(shadowtileCode(0, 0, 0)) + ", -1, " + std::to_string(shadowtileCode(1, 0, 1)) + ", " +
+        std::to_string(shadowtileCode(0, 0, 1)) + ", " + std::to_string(shadowtileCode(2)) + "]");
+    const auto map = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    CHECK(validateMapTiles(*map.value, tilemaps).empty());
+    const MapTileTable used(*map.value, tilemaps, MapTileTable::Scope::Used);
+    const TableTile* crown = used.tile(1, map.value->tileAt(1, 1, 0));
+    REQUIRE(crown != nullptr);
+    CHECK(crown->kind == CellKind::Shadowtile);
+    CHECK(crown->props.passage == Passage::Above);
+    CHECK(crown->partColumn == 0);
+    CHECK(crown->partRow == 0);
+    CHECK(crown->partsWide == 1);
+    CHECK(crown->partsHigh == 2);
+    CHECK(used.cells()[static_cast<std::size_t>(crown->frameCell(0))] == ImageCell{0, 3, 0});
+    const TableTile* trunk = used.tile(1, map.value->tileAt(1, 1, 1));
+    REQUIRE(trunk != nullptr);
+    CHECK(trunk->props.passage == Passage::Blocked);
+    CHECK(trunk->partRow == 1);
+    const TableTile* stone = used.tile(1, map.value->tileAt(1, 2, 1));
+    REQUIRE(stone != nullptr);
+    CHECK(stone->props.terrainTag == 4);
+    CHECK(stone->partsHigh == 1);
+    CHECK(used.tileOf(1, shadowtileCode(1, 0, 0)) == -1); // верхняя часть фонаря не нарисована
+    // В редакторе (Assigned) — все части всех назначенных тенетайлов, со светом у верхней ячейки фонаря.
+    const MapTileTable all(*map.value, tilemaps, MapTileTable::Scope::Assigned);
+    const TableTile* lamp = all.tile(1, shadowtileCode(1, 0, 0));
+    REQUIRE(lamp != nullptr);
+    REQUIRE(lamp->props.light.has_value());
+    CHECK(lamp->props.light->radius == 150);
+    CHECK(all.tileOf(1, shadowtileCode(1, 0, 2)) == -1); // за краем мультитайла
+    CHECK(all.tileOf(1, shadowtileCode(3)) == -1); // назначения нет
+
+    // Часть за краем мультитайла и назначение, которого нет в тайлмапе, — ошибки проверки.
+    const auto outside =
+        parseMap(bytes(shadowMap("[-1, " + std::to_string(shadowtileCode(0, 1, 0)) + ", -1, -1, -1, -1]")), "m.json");
+    REQUIRE_MESSAGE(outside.ok(), outside.error);
+    CHECK(contains(validateMapTiles(*outside.value, tilemaps), "части (1, 0) у тенетайла 1"));
+    std::string missing = shadowMap("[-1, -1, -1, -1, -1, -1]");
+    missing.replace(missing.find(R"("shadowtile": 3)"), 15, R"("shadowtile": 9)");
+    const auto noItem = parseMap(bytes(missing), "m.json");
+    REQUIRE_MESSAGE(noItem.ok(), noItem.error);
+    CHECK(contains(validateMapTiles(*noItem.value, tilemaps), "тенетайла 9 нет в тайлмапе"));
+    // Код с номером назначения, которого у слоя нет, — ошибка разбора.
+    CHECK(contains(
+        parseMap(bytes(shadowMap("[-1, " + std::to_string(shadowtileCode(3)) + ", -1, -1, -1, -1]")), "m").error,
+        "shadowtiles"));
 }

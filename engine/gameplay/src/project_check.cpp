@@ -381,6 +381,12 @@ void checkTilemapImages(const GameData& game, const ProjectFiles& files, Issues&
                 }
             }
         }
+        for (const data::PaletteCell& cell : tilemap.shadowtilePalette.cells) {
+            if (cell.filled && outside(cell.src)) {
+                report("shadowtiles", cell.src);
+                break;
+            }
+        }
     }
 }
 

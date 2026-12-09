@@ -21,9 +21,9 @@ constexpr std::size_t kCompactLineLimit = 120;
 constexpr std::array<std::string_view, 9> kMapHeader = {
     "format", "version", "id", "name", "width", "height", "tilemaps", "music", "battleBackground"};
 
-// Назначения слоя (M11a) — каждое на своей строке слоя.
+// Назначения слоя (M11a, тенетайлы — доработка M13d) — каждое на своей строке слоя.
 bool isLayerSlots(std::string_view name) {
-    return name == "tilesets" || name == "autotiles" || name == "anitiles";
+    return name == "tilesets" || name == "autotiles" || name == "anitiles" || name == "shadowtiles";
 }
 
 bool isContainer(const JsonDocument& value) {

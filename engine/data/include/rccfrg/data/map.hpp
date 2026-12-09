@@ -18,21 +18,33 @@ namespace rccfrg::data {
 // Пустая клетка слоя.
 inline constexpr int kNoTile = -1;
 
-// Пределы карты на тайлмапах (задача пользователя M11): тайлмапов на карту, назначений каждого вида на слой.
+// Пределы карты на тайлмапах (задача пользователя M11, доработка M13d): тайлмапов на карту; назначений тайлсетов на
+// слой — до 16 (коды тайлов — до 16 × 4096), автотайлов, анитайлов и тенетайлов — до 64 каждого вида.
 inline constexpr int kMaxMapTilemaps = 10;
-inline constexpr int kMaxLayerSlots = 16;
+inline constexpr int kMaxLayerTilesets = 16;
+inline constexpr int kMaxLayerItems = 64;
 
-// Код клетки слоя (формат карты версии 3, план M11):
+// Код клетки слоя (формат карты версии 5, доработка M13d):
 //   -1 — пусто;
 //   0…65535 — тайл: номер назначения тайлсета в списке слоя × 4096 + строка × 64 + столбец ячейки палитры;
-//   65536…65551 — автотайл: 65536 + номер назначения автотайла;
-//   65552…65567 — анитайл: 65552 + номер назначения анитайла.
+//   65536…65599 — автотайл: 65536 + номер назначения автотайла;
+//   65600…65663 — анитайл: 65600 + номер назначения анитайла;
+//   65664…69759 — часть тенетайла: 65664 + номер назначения тенетайла × 64 + строка части × 8 + столбец части
+//   (мультитайл — до 8 × 8 клеток, tilemap.hpp).
+// В версиях 3 и 4 назначений каждого вида было до 16, а анитайл — 65552 + номер: такие коды переводит upgradeCellCode.
 inline constexpr int kTileSlotStride = 4096;
 inline constexpr int kAutotileCodeBase = 65536;
-inline constexpr int kAnitileCodeBase = kAutotileCodeBase + kMaxLayerSlots;
-inline constexpr int kCellCodeEnd = kAnitileCodeBase + kMaxLayerSlots; // первый недопустимый код
+inline constexpr int kAnitileCodeBase = kAutotileCodeBase + kMaxLayerItems;
+inline constexpr int kShadowtileCodeBase = kAnitileCodeBase + kMaxLayerItems;
+inline constexpr int kShadowtileSlotStride = 64; // частей у назначения тенетайла: 8 × 8
+inline constexpr int kCellCodeEnd = kShadowtileCodeBase + kMaxLayerItems * kShadowtileSlotStride; // первый недопустимый
 
-enum class CellKind : std::uint8_t { Empty, Tile, Autotile, Anitile };
+enum class CellKind : std::uint8_t { Empty, Tile, Autotile, Anitile, Shadowtile };
+
+// Назначений вида kind на слой не больше.
+[[nodiscard]] constexpr int maxLayerSlots(CellKind kind) noexcept {
+    return kind == CellKind::Tile ? kMaxLayerTilesets : kMaxLayerItems;
+}
 
 [[nodiscard]] constexpr int tileCode(int slot, int column, int row) noexcept {
     return slot * kTileSlotStride + row * 64 + column;
@@ -43,6 +55,10 @@ enum class CellKind : std::uint8_t { Empty, Tile, Autotile, Anitile };
 [[nodiscard]] constexpr int anitileCode(int slot) noexcept {
     return kAnitileCodeBase + slot;
 }
+// Часть (column, row) тенетайла назначения slot: column и row — 0…7 от левого верхнего угла мультитайла.
+[[nodiscard]] constexpr int shadowtileCode(int slot, int column = 0, int row = 0) noexcept {
+    return kShadowtileCodeBase + slot * kShadowtileSlotStride + row * 8 + column;
+}
 [[nodiscard]] constexpr CellKind cellKind(int code) noexcept {
     if (code < 0 || code >= kCellCodeEnd) {
         return CellKind::Empty;
@@ -50,7 +66,10 @@ enum class CellKind : std::uint8_t { Empty, Tile, Autotile, Anitile };
     if (code < kAutotileCodeBase) {
         return CellKind::Tile;
     }
-    return code < kAnitileCodeBase ? CellKind::Autotile : CellKind::Anitile;
+    if (code < kAnitileCodeBase) {
+        return CellKind::Autotile;
+    }
+    return code < kShadowtileCodeBase ? CellKind::Anitile : CellKind::Shadowtile;
 }
 [[nodiscard]] constexpr bool isAutotileCode(int code) noexcept {
     return cellKind(code) == CellKind::Autotile;
@@ -64,6 +83,8 @@ enum class CellKind : std::uint8_t { Empty, Tile, Autotile, Anitile };
         return code - kAutotileCodeBase;
     case CellKind::Anitile:
         return code - kAnitileCodeBase;
+    case CellKind::Shadowtile:
+        return (code - kShadowtileCodeBase) / kShadowtileSlotStride;
     case CellKind::Empty:
         break;
     }
@@ -76,8 +97,23 @@ enum class CellKind : std::uint8_t { Empty, Tile, Autotile, Anitile };
 [[nodiscard]] constexpr int tileRow(int code) noexcept {
     return code % kTileSlotStride / 64;
 }
+// Столбец и строка части тенетайла (0…7).
+[[nodiscard]] constexpr int partColumn(int code) noexcept {
+    return (code - kShadowtileCodeBase) % 8;
+}
+[[nodiscard]] constexpr int partRow(int code) noexcept {
+    return (code - kShadowtileCodeBase) % kShadowtileSlotStride / 8;
+}
+// Код клетки карты версии version в коде версии 5: у версий 3 и 4 анитайлы начинались с 65552 (по 16 назначений).
+[[nodiscard]] constexpr int upgradeCellCode(int code, int version) noexcept {
+    constexpr int kOldAnitileBase = kAutotileCodeBase + 16;
+    if (version < 5 && code >= kOldAnitileBase && code < kOldAnitileBase + 16) {
+        return code - kOldAnitileBase + kAnitileCodeBase;
+    }
+    return code;
+}
 
-// Назначение слоя: тайлсет, автотайл или анитайл (id) тайлмапа tilemap.
+// Назначение слоя: тайлсет, автотайл, анитайл или тенетайл (id) тайлмапа tilemap.
 struct LayerSlot {
     std::string tilemap;
     int id = 0;
@@ -87,14 +123,13 @@ struct LayerSlot {
 
 struct TileLayerDef {
     std::string name;
-    // Назначения слоя (решения 7 и 8 плана M11): из тайлмапов карты, до kMaxLayerSlots каждого вида.
+    // Назначения слоя (решения 7 и 8 плана M11): из тайлмапов карты, не больше maxLayerSlots(вид) каждого вида.
     std::vector<LayerSlot> tilesets;
     std::vector<LayerSlot> autotiles;
     std::vector<LayerSlot> anitiles;
+    std::vector<LayerSlot> shadowtiles; // тенетайлы (доработка M13d)
     // width × height кодов клеток построчно сверху вниз (см. выше).
     std::vector<int> tiles;
-    // Слой отбрасывает тень (M13d, "shadow": true): его тайлы — силуэтом со сдвигом по солнцу в маске теней.
-    bool shadow = false;
 
     // Назначения вида kind (Tile — тайлсеты).
     [[nodiscard]] const std::vector<LayerSlot>& slots(CellKind kind) const noexcept;
@@ -124,29 +159,32 @@ RCCFRG_ENUM(MapLoop, {MapLoop::None, "none"}, {MapLoop::Horizontal, "horizontal"
     return loop == MapLoop::Vertical || loop == MapLoop::Both;
 }
 
-// Версия формата карты: 4 — погода по умолчанию (M13b), зацикливание и параллакс (M13c); 3 — тайлмапы и назначения
-// слоёв (M11a); 2 — события со страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версию 3
-// загрузчик читает как есть (у неё просто нет новых полей), версии 1 и 2 не принимает: такой проект переводит редактор
+// Версия формата карты: 5 — тенетайлы и до 64 назначений автотайлов и анитайлов на слой (доработка M13d); 4 — погода
+// по умолчанию (M13b), зацикливание, параллакс (M13c) и освещение (M13d); 3 — тайлмапы и назначения слоёв (M11a);
+// 2 — события со страницами и один тайлсет на карту ("tileset"); 1 — события без страниц. Версии 3 и 4 загрузчик
+// читает, переводя коды анитайлов (upgradeCellCode), версии 1 и 2 не принимает: такой проект переводит редактор
 // (решение 10 плана M11).
-inline constexpr int kMapFormatVersion = 4;
+inline constexpr int kMapFormatVersion = 5;
 // Самая старая версия, которую загрузчик читает без редактора.
 inline constexpr int kMapTilemapsVersion = 3;
 
 // Карта (data/maps/<файл>.json):
 //
-//   { "format": "rccfrg.map", "version": 4, "id": "meadow", "name": "str:map.meadow",
+//   { "format": "rccfrg.map", "version": 5, "id": "meadow", "name": "str:map.meadow",
 //     "width": 40, "height": 30, "tilemaps": ["field"], "music": "assets/audio/music/meadow.ogg",
 //     "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
 //                   "autotiles": [ { "tilemap": "field", "autotile": 1 } ],
-//                   "anitiles": [ { "tilemap": "field", "anitile": 2 } ], "tiles": [ ... ] },
+//                   "anitiles": [ { "tilemap": "field", "anitile": 2 } ],
+//                   "shadowtiles": [ { "tilemap": "field", "shadowtile": 1 } ], "tiles": [ ... ] },
 //                 { "name": "decor", "tiles": [ ... ] } ],
 //     "events": [ { "id": 1, "name": "Житель", "x": 12, "y": 9,
 //                   "pages": [ { "graphic": { "sheet": "villager", "direction": "left" },
 //                                "commands": [ { "cmd": "text", "text": "str:villager.hello" } ] } ] } ] }
 //
 // Слои перечислены снизу вверх. "tilemaps" — до 10 тайлмапов (data/tilemaps/); назначения слоёв и тайлы
-// событий берут только из них. Есть ли назначенные тайлсеты, автотайлы и анитайлы в тайлмапах, проверяет
-// validateMapTiles.
+// событий берут только из них. Есть ли назначенные тайлсеты, автотайлы, анитайлы и тенетайлы в тайлмапах и не выходят
+// ли части тенетайлов за его размер, проверяет validateMapTiles. Тенетайлы рисуются не со слоем, а с персонажами — по
+// нижнему краю мультитайла, и отбрасывают тень (доработка M13d): слой для них — только место хранения.
 //
 // Случайные встречи (решение 4 M4b): "regions" — слой регионов, номер 0–255 в каждой клетке (0 — без
 // региона; не рисуется), и
@@ -162,8 +200,8 @@ inline constexpr int kMapTilemapsVersion = 3;
 // Параллакс (версия 4, M13c): "parallax": [ { "image": "assets/parallax/sky.png", "place": "below", … } ] — до 4
 // слоёв, поля — data/parallax.hpp. Нет поля — без параллакса.
 //
-// Освещение (версия 4, M13d): "lighting": { "mode": "outdoor" } — см. data/lighting.hpp; у слоя — "shadow": true
-// (отбрасывает тень: деревья, дом, забор). Нет поля — без освещения и теней.
+// Освещение (версия 4, M13d): "lighting": { "mode": "outdoor" } — см. data/lighting.hpp. Нет поля — без освещения и
+// теней. Флажок слоя "shadow" версии 4 (тень слоя) заменён тенетайлами и пропускается.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;

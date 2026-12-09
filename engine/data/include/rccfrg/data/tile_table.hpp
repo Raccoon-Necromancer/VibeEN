@@ -15,12 +15,18 @@
 
 namespace rccfrg::data {
 
-// Тайл таблицы: тайл палитры тайлсета, автотайл или анитайл.
+// Тайл таблицы: тайл палитры тайлсета, автотайл, анитайл или часть тенетайла.
 struct TableTile {
     CellKind kind = CellKind::Tile;
     TileProps props;
     int frames = 1; // кадров (у тайла — 1)
     int frameTime = 1; // шагов логики на кадр
+    // Часть тенетайла (доработка M13d): столбец и строка части в мультитайле и его размер в клетках. У остальных —
+    // одна часть 1 × 1.
+    int partColumn = 0;
+    int partRow = 0;
+    int partsWide = 1;
+    int partsHigh = 1;
     // Ячейки (номера в MapTileTable::cells()): тайл — одна; автотайл — по 6 на кадр (блок 2×3 построчно);
     // анитайл — по одной на кадр.
     std::vector<int> cells;
@@ -75,13 +81,15 @@ public:
 
 private:
     struct SlotTiles {
-        int columns = 0; // столбцов палитры тайлсета (только у назначений тайлсетов)
+        // Столбцов палитры тайлсета; у тенетайла — 8 (части — строка · 8 + столбец).
+        int columns = 0;
         std::vector<int> tiles; // ячейка палитры (строка · columns + столбец) → тайл; у автотайла и анитайла — один
     };
     struct LayerTiles {
         std::vector<SlotTiles> tilesets;
         std::vector<int> autotiles;
         std::vector<int> anitiles;
+        std::vector<SlotTiles> shadowtiles;
     };
     struct EventTile {
         EventTileRef ref;

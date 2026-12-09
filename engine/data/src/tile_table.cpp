@@ -8,7 +8,8 @@ namespace rccfrg::data {
 
 namespace {
 
-// Ключ тайла: тайлмап (номер в "tilemaps" карты), вид, ID тайлсета / автотайла / анитайла, ячейка палитры.
+// Ключ тайла: тайлмап (номер в "tilemaps" карты), вид, ID тайлсета / автотайла / анитайла / тенетайла, ячейка палитры
+// (у тенетайла — часть мультитайла).
 using TileKey = std::tuple<int, CellKind, int, int, int>;
 
 // Номер ячейки (column, row) в построчной таблице шириной columns; отрицательные дают заведомо большой номер.
@@ -115,6 +116,22 @@ MapTileTable::MapTileTable(const MapDef& map, const TilemapDatabase& tilemaps, S
             }
             break;
         }
+        case CellKind::Shadowtile: {
+            const ShadowtileDef* shadowtile = tilemap.shadowtile(id);
+            const PaletteCell* cell = shadowtile == nullptr || column >= shadowtile->width || row >= shadowtile->height
+                                          ? nullptr
+                                          : tilemap.shadowtilePalette.cell(shadowtile->x + column, shadowtile->y + row);
+            if (cell == nullptr) {
+                return -1;
+            }
+            tile.props = cell->props;
+            tile.partColumn = column;
+            tile.partRow = row;
+            tile.partsWide = shadowtile->width;
+            tile.partsHigh = shadowtile->height;
+            tile.cells.push_back(addCell(images, cell->src));
+            break;
+        }
         case CellKind::Empty:
             return -1;
         }
@@ -154,6 +171,23 @@ MapTileTable::MapTileTable(const MapDef& map, const TilemapDatabase& tilemaps, S
         };
         addItems(layer.autotiles, CellKind::Autotile, tiles.autotiles);
         addItems(layer.anitiles, CellKind::Anitile, tiles.anitiles);
+        for (const LayerSlot& slot : layer.shadowtiles) {
+            SlotTiles& slotTiles = tiles.shadowtiles.emplace_back();
+            slotTiles.columns = kMaxMultitileSide;
+            slotTiles.tiles.assign(static_cast<std::size_t>(kShadowtileSlotStride), -1);
+            const int source = tilemapOf(slot.tilemap);
+            const TilemapDef* tilemap = source < 0 ? nullptr : sources[static_cast<std::size_t>(source)];
+            const ShadowtileDef* shadowtile = tilemap == nullptr ? nullptr : tilemap->shadowtile(slot.id);
+            if (shadowtile == nullptr || scope != Scope::Assigned) {
+                continue;
+            }
+            for (int row = 0; row < shadowtile->height; ++row) {
+                for (int column = 0; column < shadowtile->width; ++column) {
+                    slotTiles.tiles[cellIndex(column, row, kMaxMultitileSide)] =
+                        addTile(source, CellKind::Shadowtile, slot.id, column, row);
+                }
+            }
+        }
 
         if (scope != Scope::Used) {
             continue;
@@ -192,6 +226,18 @@ MapTileTable::MapTileTable(const MapDef& map, const TilemapDatabase& tilemaps, S
                         addTile(tilemapOf(layer.anitiles[slot].tilemap), kind, layer.anitiles[slot].id, 0, 0);
                 }
                 break;
+            case CellKind::Shadowtile: {
+                if (slot >= tiles.shadowtiles.size()) {
+                    break;
+                }
+                int& part =
+                    tiles.shadowtiles[slot].tiles[cellIndex(partColumn(code), partRow(code), kMaxMultitileSide)];
+                if (part < 0) {
+                    part = addTile(tilemapOf(layer.shadowtiles[slot].tilemap), kind, layer.shadowtiles[slot].id,
+                                   partColumn(code), partRow(code));
+                }
+                break;
+            }
             case CellKind::Empty:
                 break;
             }
@@ -236,6 +282,10 @@ int MapTileTable::tileOf(std::size_t layer, int code) const noexcept {
         return slot < tiles.autotiles.size() ? tiles.autotiles[slot] : -1;
     case CellKind::Anitile:
         return slot < tiles.anitiles.size() ? tiles.anitiles[slot] : -1;
+    case CellKind::Shadowtile:
+        return slot < tiles.shadowtiles.size()
+                   ? tiles.shadowtiles[slot].tiles[cellIndex(partColumn(code), partRow(code), kMaxMultitileSide)]
+                   : -1;
     case CellKind::Empty:
         break;
     }

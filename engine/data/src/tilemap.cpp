@@ -83,11 +83,8 @@ MasterImage parseImage(const Json& object, const std::string& path) {
     return image;
 }
 
-TilesetDef parseTileset(const Json& object, const std::string& path, std::size_t images) {
-    requireObject(object, path);
-    TilesetDef tileset;
-    tileset.id = asIntInRange(field(object, "id", path), child(path, "id"), 1, kMaxTilemapTilesets);
-    tileset.name = stringField(object, "name", path, {});
+// Размер и ячейки палитры тайлсета (и палитры тенетайлов): "columns", "rows", "cells".
+void parsePalette(const Json& object, const std::string& path, std::size_t images, TilesetDef& tileset) {
     tileset.columns = asIntInRange(field(object, "columns", path), child(path, "columns"), 1, kMaxPaletteSide);
     tileset.rows = asIntInRange(field(object, "rows", path), child(path, "rows"), 1, kMaxPaletteSide);
     tileset.cells.assign(static_cast<std::size_t>(tileset.columns) * static_cast<std::size_t>(tileset.rows), {});
@@ -109,7 +106,50 @@ TilesetDef parseTileset(const Json& object, const std::string& path, std::size_t
             cell.props = parseProps(item, cellPath);
         }
     }
+}
+
+TilesetDef parseTileset(const Json& object, const std::string& path, std::size_t images) {
+    requireObject(object, path);
+    TilesetDef tileset;
+    tileset.id = asIntInRange(field(object, "id", path), child(path, "id"), 1, kMaxTilemapTilesets);
+    tileset.name = stringField(object, "name", path, {});
+    parsePalette(object, path, images, tileset);
     return tileset;
+}
+
+// Тенетайл: прямоугольник палитры тенетайлов palette, не заходящий на занятые ячейки taken (y·64 + x).
+ShadowtileDef parseShadowtile(const Json& item, const std::string& path, const TilesetDef& palette,
+                              std::unordered_set<int>& taken) {
+    requireObject(item, path);
+    ShadowtileDef shadowtile;
+    shadowtile.id = asIntInRange(field(item, "id", path), child(path, "id"), 1, kMaxTilemapItemId);
+    const auto [x, y] = parsePlace(field(item, "at", path), child(path, "at"), palette.columns, palette.rows);
+    shadowtile.x = x;
+    shadowtile.y = y;
+    shadowtile.name = stringField(item, "name", path, {});
+    if (const Json* size = optionalField(item, "size")) {
+        const std::string sizePath = child(path, "size");
+        requireArray(*size, sizePath);
+        if (size->size() != 2) {
+            fail(sizePath, core::msg("tilemap.shadowtileSize", "ожидалось [столбцов, строк]"));
+        }
+        shadowtile.width = asIntInRange((*size)[0], element(sizePath, 0), 1, kMaxMultitileSide);
+        shadowtile.height = asIntInRange((*size)[1], element(sizePath, 1), 1, kMaxMultitileSide);
+    }
+    if (x + shadowtile.width > palette.columns || y + shadowtile.height > palette.rows) {
+        fail(child(path, "size"), core::msg("tilemap.shadowtileOutside",
+                                            "тенетайл {0} × {1} от ({2}, {3}) выходит за край палитры {4} × {5}",
+                                            shadowtile.width, shadowtile.height, x, y, palette.columns, palette.rows));
+    }
+    for (int row = y; row < y + shadowtile.height; ++row) {
+        for (int column = x; column < x + shadowtile.width; ++column) {
+            if (!taken.insert(row * kMaxPaletteSide + column).second) {
+                fail(child(path, "at"), core::msg("tilemap.shadowtileOverlap",
+                                                  "ячейка палитры ({0}, {1}) уже у другого тенетайла", column, row));
+            }
+        }
+    }
+    return shadowtile;
 }
 
 PaletteSize parsePaletteSize(const Json& object, const std::string& path, int limit) {
@@ -260,6 +300,23 @@ AnitileDef* TilemapDef::anitile(int itemId) noexcept {
     return const_cast<AnitileDef*>(std::as_const(*this).anitile(itemId));
 }
 
+const ShadowtileDef* TilemapDef::shadowtile(int itemId) const noexcept {
+    return findId(shadowtiles, itemId);
+}
+
+ShadowtileDef* TilemapDef::shadowtile(int itemId) noexcept {
+    return const_cast<ShadowtileDef*>(std::as_const(*this).shadowtile(itemId));
+}
+
+const ShadowtileDef* TilemapDef::shadowtileAt(int column, int row) const noexcept {
+    for (const ShadowtileDef& shadowtile : shadowtiles) {
+        if (shadowtile.covers(column, row)) {
+            return &shadowtile;
+        }
+    }
+    return nullptr;
+}
+
 const TilemapDef* TilemapDatabase::find(std::string_view id) const noexcept {
     for (const TilemapDef& tilemap : tilemaps) {
         if (tilemap.id == id) {
@@ -347,6 +404,29 @@ LoadResult<TilemapDef> parseTilemap(std::span<const std::uint8_t> bytes, std::st
                              core::msg("tilemap.anitileTaken", "анитайл с ID {0} уже есть", anitile.id));
                     }
                     tilemap.anitiles.push_back(std::move(anitile));
+                }
+            }
+        }
+
+        if (const Json* section = optionalField(document, "shadowtiles")) {
+            requireObject(*section, "shadowtiles");
+            parsePalette(*section, "shadowtiles", tilemap.images.size(), tilemap.shadowtilePalette);
+            std::unordered_set<int> taken;
+            if (const Json* items = optionalField(*section, "items")) {
+                requireArray(*items, "shadowtiles.items");
+                if (items->size() > static_cast<std::size_t>(kMaxTilemapShadowtiles)) {
+                    fail("shadowtiles.items",
+                         core::msg("tilemap.shadowtileCount", "в тайлмапе больше {0} тенетайлов ({1})",
+                                   kMaxTilemapShadowtiles, items->size()));
+                }
+                for (std::size_t i = 0; i < items->size(); ++i) {
+                    const std::string path = element("shadowtiles.items", i);
+                    ShadowtileDef shadowtile = parseShadowtile((*items)[i], path, tilemap.shadowtilePalette, taken);
+                    if (tilemap.shadowtile(shadowtile.id) != nullptr) {
+                        fail(child(path, "id"),
+                             core::msg("tilemap.shadowtileTaken", "тенетайл с ID {0} уже есть", shadowtile.id));
+                    }
+                    tilemap.shadowtiles.push_back(std::move(shadowtile));
                 }
             }
         }

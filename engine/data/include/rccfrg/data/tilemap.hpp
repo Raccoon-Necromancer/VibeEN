@@ -2,9 +2,10 @@
 
 // Тайлмапы (M11a): тайлы карты собираются не из одного изображения, а из тайлмапов — наборов, которые
 // автор собирает в окне «Тайлмаппер» редактора из 1–5 изображений папки assets/tilesets/ (мастер-файлов).
-// В тайлмапе три раздела: тайлсеты (палитры тайлов), автотайлы (autotile.hpp) и анитайлы — тайлы с
-// анимацией из любых ячеек мастер-файлов. Свойства тайла (проходимость, закрытые стороны, terrain-тег)
-// живут у ячейки палитры тайлсета, у автотайла и у анитайла (решение 6 плана M11).
+// В тайлмапе четыре раздела: тайлсеты (палитры тайлов), автотайлы (autotile.hpp), анитайлы — тайлы с
+// анимацией из любых ячеек мастер-файлов — и тенетайлы (доработка M13d): тайлы и мультитайлы, которые рисуются вместе
+// с персонажами и отбрасывают тень. Свойства тайла (проходимость, закрытые стороны, terrain-тег, свет) живут у ячейки
+// палитры тайлсета и палитры тенетайлов, у автотайла и у анитайла (решение 6 плана M11).
 
 #include <rccfrg/data/autotile.hpp>
 #include <rccfrg/data/direction.hpp>
@@ -35,7 +36,9 @@ inline constexpr int kMinAnitileFrames = 1; // один кадр — тайл б
 inline constexpr int kMaxAnitileFrames = 32;
 inline constexpr int kMaxFrameTime = 6000; // шагов логики на кадр (100 секунд)
 inline constexpr int kMaxImageMargin = 64; // поле по краю и промежуток мастер-файла, пикселей
-inline constexpr int kMaxTilemapItemId = 999; // ID автотайла и анитайла
+inline constexpr int kMaxTilemapItemId = 999; // ID автотайла, анитайла и тенетайла
+inline constexpr int kMaxTilemapShadowtiles = 256; // тенетайлов в тайлмапе
+inline constexpr int kMaxMultitileSide = 8; // столбцов и строк мультитайла
 
 enum class Passage : std::uint8_t {
     Passable, // можно стоять и ходить
@@ -94,7 +97,7 @@ struct PaletteCell {
     friend bool operator==(const PaletteCell&, const PaletteCell&) = default;
 };
 
-// Тайлсет тайлмапа — палитра columns × rows ячеек.
+// Тайлсет тайлмапа — палитра columns × rows ячеек. Так же устроена палитра тенетайлов (у неё id и name не нужны).
 struct TilesetDef {
     int id = 0; // 1–10, постоянный: по нему тайлсет знают слои карт
     std::string name;
@@ -152,6 +155,24 @@ struct AnitileDef {
     TileProps props;
 };
 
+// Тенетайл (доработка M13d) — элемент раздела "shadowtiles": прямоугольник width × height ячеек палитры тенетайлов
+// с левым верхним углом (x, y) — тайл (1 × 1) или мультитайл (до kMaxMultitileSide по каждой стороне). Свойства — у
+// ячеек палитры: у дерева 1 × 2 крона проходима, а ствол — стена; свет фонаря — у его верхней ячейки. Пустые ячейки
+// прямоугольника — пустые части (не рисуются и не отбрасывают тень).
+struct ShadowtileDef {
+    int id = 0; // 1–999, постоянный: по нему тенетайл знают слои карт
+    int x = 0; // левый верхний угол в палитре тенетайлов
+    int y = 0;
+    int width = 1;
+    int height = 1;
+    std::string name;
+
+    [[nodiscard]] bool covers(int column, int row) const noexcept {
+        return column >= x && row >= y && column < x + width && row < y + height;
+    }
+    friend bool operator==(const ShadowtileDef&, const ShadowtileDef&) = default;
+};
+
 // Тайлмап — data/tilemaps/<ID>.json:
 //
 //   { "format": "rccfrg.tilemap", "version": 1, "id": "field", "name": "str:tilemap.field",
@@ -165,15 +186,21 @@ struct AnitileDef {
 //                                 "frameTime": 20, "passage": "blocked", "terrainTag": 1 } ] },
 //     "anitiles": { "columns": 8, "rows": 2,
 //                   "items": [ { "id": 1, "at": [0, 0], "name": "Цветы", "frameTime": 15,
-//                                "frames": [ [1, 0, 0], [1, 1, 0], [1, 2, 0] ] } ] } }
+//                                "frames": [ [1, 0, 0], [1, 1, 0], [1, 2, 0] ] } ] },
+//     "shadowtiles": { "columns": 8, "rows": 4,
+//                      "cells": [ { "at": [0, 0], "src": [0, 3, 0], "passage": "above" },
+//                                 { "at": [0, 1], "src": [0, 3, 1], "passage": "blocked" } ],
+//                      "items": [ { "id": 1, "at": [0, 0], "size": [1, 2], "name": "Дерево" } ] } }
 //
 // "at" — место в палитре (столбец, строка); "src" и кадры — ячейки мастер-файлов. Свойства ("passage",
 // "blockedSides", "terrainTag", с версии 2 — "light": свет тайла, data/lighting.hpp) необязательны: без них ячейка
-// проходима и не светит. Пределы — константы выше.
+// проходима и не светит. Пределы — константы выше. Палитра тенетайлов (с версии 3) — как у тайлсета: ячейки с
+// "src" и свойствами; "items" — тенетайлы: "size" — [столбцов, строк], прямоугольник — внутри палитры и не заходит на
+// другие тенетайлы.
 // Ячейки мастер-файлов сверяются с размером изображений при загрузке карты и проверкой проекта.
-// Версия формата тайлмапа: 2 — свет у свойств тайла (M13d). Редактор пишет 2, только если свет есть хоть у одного
-// тайла, — тайлмапы без света остаются версии 1.
-inline constexpr int kTilemapFormatVersion = 2;
+// Версия формата тайлмапа: 3 — тенетайлы (доработка M13d); 2 — свет у свойств тайла (M13d). Редактор пишет самую
+// младшую версию, в которой есть всё, что есть в тайлмапе: без тенетайлов и света он остаётся версии 1.
+inline constexpr int kTilemapFormatVersion = 3;
 
 struct TilemapDef {
     std::string id;
@@ -184,6 +211,8 @@ struct TilemapDef {
     std::vector<AutotileDef> autotiles;
     PaletteSize anitilePalette{8, 1};
     std::vector<AnitileDef> anitiles;
+    TilesetDef shadowtilePalette{.id = 0, .name = {}, .columns = 8, .rows = 4, .cells = {}}; // ячейки — по запросу
+    std::vector<ShadowtileDef> shadowtiles;
 
     [[nodiscard]] const TilesetDef* tileset(int itemId) const noexcept;
     [[nodiscard]] TilesetDef* tileset(int itemId) noexcept;
@@ -191,6 +220,10 @@ struct TilemapDef {
     [[nodiscard]] AutotileDef* autotile(int itemId) noexcept;
     [[nodiscard]] const AnitileDef* anitile(int itemId) const noexcept;
     [[nodiscard]] AnitileDef* anitile(int itemId) noexcept;
+    [[nodiscard]] const ShadowtileDef* shadowtile(int itemId) const noexcept;
+    [[nodiscard]] ShadowtileDef* shadowtile(int itemId) noexcept;
+    // Тенетайл, которому принадлежит ячейка (column, row) палитры тенетайлов; nullptr — ничей.
+    [[nodiscard]] const ShadowtileDef* shadowtileAt(int column, int row) const noexcept;
 };
 
 // Список тайлмапов по порядку — data/tilemaps/index.json:

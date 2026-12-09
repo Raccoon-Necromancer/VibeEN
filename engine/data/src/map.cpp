@@ -33,10 +33,27 @@ namespace {
 
 constexpr int kMaxMapSide = 1024;
 
-// Назначения слоя одного вида: key — "tilesets", "autotiles" или "anitiles", idKey — "tileset",
-// "autotile" или "anitile".
+// Имя списка назначений вида kind в файле карты.
+const char* slotListName(CellKind kind) noexcept {
+    switch (kind) {
+    case CellKind::Autotile:
+        return "autotiles";
+    case CellKind::Anitile:
+        return "anitiles";
+    case CellKind::Shadowtile:
+        return "shadowtiles";
+    case CellKind::Tile:
+    case CellKind::Empty:
+        break;
+    }
+    return "tilesets";
+}
+
+// Назначения слоя одного вида: key — "tilesets", "autotiles", "anitiles" или "shadowtiles", idKey — "tileset",
+// "autotile", "anitile" или "shadowtile"; не больше maxSlots.
 std::vector<LayerSlot> parseSlots(const Json& object, const std::string& path, std::string_view key,
-                                  std::string_view idKey, int maxId, const std::vector<std::string>& tilemaps) {
+                                  std::string_view idKey, int maxId, int maxSlots,
+                                  const std::vector<std::string>& tilemaps) {
     std::vector<LayerSlot> slots;
     const Json* list = optionalField(object, key);
     if (list == nullptr) {
@@ -44,8 +61,8 @@ std::vector<LayerSlot> parseSlots(const Json& object, const std::string& path, s
     }
     const std::string listPath = child(path, key);
     requireArray(*list, listPath);
-    if (list->size() > static_cast<std::size_t>(kMaxLayerSlots)) {
-        fail(listPath, core::msg("map.slotCount", "у слоя больше {0} назначений ({1})", kMaxLayerSlots, list->size()));
+    if (list->size() > static_cast<std::size_t>(maxSlots)) {
+        fail(listPath, core::msg("map.slotCount", "у слоя больше {0} назначений ({1})", maxSlots, list->size()));
     }
     for (std::size_t i = 0; i < list->size(); ++i) {
         const std::string slotPath = element(listPath, i);
@@ -65,14 +82,17 @@ std::vector<LayerSlot> parseSlots(const Json& object, const std::string& path, s
     return slots;
 }
 
-TileLayerDef parseLayer(const Json& object, const std::string& path, const MapDef& map) {
+// Слой карты версии version (коды версий 3 и 4 переводятся, upgradeCellCode).
+TileLayerDef parseLayer(const Json& object, const std::string& path, const MapDef& map, int version) {
     requireObject(object, path);
     TileLayerDef layer;
     layer.name = asNonEmptyString(field(object, "name", path), child(path, "name"));
-    layer.tilesets = parseSlots(object, path, "tilesets", "tileset", kMaxTilemapTilesets, map.tilemaps);
-    layer.autotiles = parseSlots(object, path, "autotiles", "autotile", kMaxAutotileId, map.tilemaps);
-    layer.anitiles = parseSlots(object, path, "anitiles", "anitile", kMaxTilemapItemId, map.tilemaps);
-    layer.shadow = boolField(object, "shadow", path, false);
+    layer.tilesets =
+        parseSlots(object, path, "tilesets", "tileset", kMaxTilemapTilesets, kMaxLayerTilesets, map.tilemaps);
+    layer.autotiles = parseSlots(object, path, "autotiles", "autotile", kMaxAutotileId, kMaxLayerItems, map.tilemaps);
+    layer.anitiles = parseSlots(object, path, "anitiles", "anitile", kMaxTilemapItemId, kMaxLayerItems, map.tilemaps);
+    layer.shadowtiles =
+        parseSlots(object, path, "shadowtiles", "shadowtile", kMaxTilemapItemId, kMaxLayerItems, map.tilemaps);
     const std::string tilesPath = child(path, "tiles");
     const Json& tiles = requireArray(field(object, "tiles", path), tilesPath);
     const auto expected = static_cast<std::size_t>(map.width) * static_cast<std::size_t>(map.height);
@@ -82,7 +102,7 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, const MapDe
     }
     layer.tiles.reserve(expected);
     for (std::size_t i = 0; i < tiles.size(); ++i) {
-        const int code = asIntElementInRange(tiles, i, tilesPath, kNoTile, kCellCodeEnd - 1);
+        const int code = upgradeCellCode(asIntElementInRange(tiles, i, tilesPath, kNoTile, kCellCodeEnd - 1), version);
         const CellKind kind = cellKind(code);
         if (kind != CellKind::Empty && cellSlot(code) >= static_cast<int>(layer.slots(kind).size())) {
             const auto width = static_cast<std::size_t>(map.width);
@@ -90,9 +110,7 @@ TileLayerDef parseLayer(const Json& object, const std::string& path, const MapDe
                  core::msg("map.cellSlot",
                            "клетка ({0}, {1}): код {2} ссылается на назначение {3}, а у слоя назначено {4} ({5})",
                            i % width, i / width, code, cellSlot(code) + 1, layer.slots(kind).size(),
-                           kind == CellKind::Tile       ? "tilesets"
-                           : kind == CellKind::Autotile ? "autotiles"
-                                                        : "anitiles"));
+                           slotListName(kind)));
         }
         layer.tiles.push_back(code);
     }
@@ -161,7 +179,8 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                             const Database* database) {
     return guard<MapDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.map", kMapFormatVersion);
-        if (const int version = document["version"].get<int>(); version < kMapTilemapsVersion) {
+        const int version = document["version"].get<int>();
+        if (version < kMapTilemapsVersion) {
             fail("version", legacyProjectMessage());
         }
         MapDef map;
@@ -217,7 +236,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         std::unordered_set<std::string> layerNames;
         for (std::size_t i = 0; i < layers.size(); ++i) {
             const std::string path = element("layers", i);
-            TileLayerDef layer = parseLayer(layers[i], path, map);
+            TileLayerDef layer = parseLayer(layers[i], path, map, version);
             if (!layerNames.insert(layer.name).second) {
                 fail(child(path, "name"), core::msg("map.layerTaken", "слой \"{0}\" уже есть", layer.name));
             }
@@ -277,6 +296,8 @@ const std::vector<LayerSlot>& TileLayerDef::slots(CellKind kind) const noexcept 
         return autotiles;
     case CellKind::Anitile:
         return anitiles;
+    case CellKind::Shadowtile:
+        return shadowtiles;
     case CellKind::Tile:
     case CellKind::Empty:
         break;
@@ -341,8 +362,31 @@ std::string validateMapTiles(const MapDef& map, const TilemapDatabase& tilemaps)
                                  layer.anitiles[i].id, tilemap->id);
             }
         }
+        for (std::size_t i = 0; i < layer.shadowtiles.size(); ++i) {
+            const TilemapDef* tilemap = tilemaps.find(layer.shadowtiles[i].tilemap);
+            if (tilemap != nullptr && tilemap->shadowtile(layer.shadowtiles[i].id) == nullptr) {
+                return core::msg("map.noSlotShadowtile", "{0}тенетайла {1} нет в тайлмапе \"{2}\"",
+                                 where("shadowtiles", i), layer.shadowtiles[i].id, tilemap->id);
+            }
+        }
         for (std::size_t i = 0; i < layer.tiles.size(); ++i) {
             const int code = layer.tiles[i];
+            if (cellKind(code) == CellKind::Shadowtile) {
+                const LayerSlot& slot = layer.shadowtiles[static_cast<std::size_t>(cellSlot(code))];
+                const TilemapDef* tilemap = tilemaps.find(slot.tilemap);
+                const ShadowtileDef* shadowtile = tilemap == nullptr ? nullptr : tilemap->shadowtile(slot.id);
+                if (shadowtile != nullptr &&
+                    (partColumn(code) >= shadowtile->width || partRow(code) >= shadowtile->height ||
+                     tilemap->shadowtilePalette.cell(shadowtile->x + partColumn(code), shadowtile->y + partRow(code)) ==
+                         nullptr)) {
+                    return core::msg("map.emptyShadowtilePart",
+                                     "карта \"{0}\", слой \"{1}\", клетка ({2}, {3}): части ({4}, {5}) у тенетайла {6} "
+                                     "тайлмапа \"{7}\" нет (он {8} × {9}) или она пуста",
+                                     map.id, layer.name, i % width, i / width, partColumn(code), partRow(code), slot.id,
+                                     slot.tilemap, shadowtile->width, shadowtile->height);
+                }
+                continue;
+            }
             if (cellKind(code) != CellKind::Tile) {
                 continue;
             }
