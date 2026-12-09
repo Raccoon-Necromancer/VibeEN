@@ -119,7 +119,7 @@ public:
     // Части тенетайлов и анитайлы с тенью (доработка M13d): рисуются с персонажами и (с флажком) отбрасывают тень.
     [[nodiscard]] const ShadowtileIndex& shadowtiles() const noexcept { return m_shadowtiles; }
     [[nodiscard]] std::size_t shadowtileCount() const noexcept {
-        return m_shadowtiles.size() - m_shadowtiles.anitileCount();
+        return m_shadowtiles.size() - m_shadowtiles.anitileCount() - m_shadowtiles.autotileCount();
     }
     [[nodiscard]] static constexpr int tileSize() noexcept { return data::kTileSize; }
     [[nodiscard]] float pixelWidth() const noexcept { return static_cast<float>(m_map.width * tileSize()); }

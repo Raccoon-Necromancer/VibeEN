@@ -5,13 +5,16 @@
 // тайлмапа (data/tilemap.hpp); каждая клетка карты с его частью — отдельная часть. Части одного мультитайла рисуются
 // по общей линии ног (нижний край мультитайла), их тени сходятся без шва, а его собственный свет (фонарь) его не
 // затеняет. С последних штрихов M13d частями становятся и анитайлы с тенью (часть 1 × 1 с кадрами), а тенетайл без
-// тени остаётся частью, но тени не даёт (data::TableTile: standing и shadow).
+// тени остаётся частью, но тени не даёт (data::TableTile: standing и shadow). С ещё одного штриха — и клетки автотайлов
+// с тенью: часть 1 × 1 из четвертинок по соседям (pieceSprites).
 
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
+#include <rccfrg/gameplay/tile_atlas.hpp>
 #include <rccfrg/render/camera.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -45,6 +48,7 @@ struct ShadowtilePiece {
     float footY = 0.0f;
     bool base = false; // нижний ряд мультитайла: под ним — круглое пятно тени без солнца
     bool shadow = true; // отбрасывает тень (у тенетайла без тени и только рисуется с персонажами — нет)
+    std::uint8_t neighbors = 0; // форма клетки автотайла с тенью — маска соседей (data/autotile.hpp)
     std::uint16_t layer = 0; // слой карты (окно карты редактора скрывает слои)
     float baseWidth = 0.0f; // ширина мультитайла, лп
     std::uint64_t owner = 0;
@@ -57,8 +61,9 @@ public:
     void build(const data::MapDef& map, const data::MapTileTable& table, float tileSize);
     void clear();
     [[nodiscard]] std::size_t size() const noexcept { return m_pieces.size(); }
-    // Сколько частей — анитайлы с тенью (остальные — части тенетайлов).
+    // Сколько частей — анитайлы и клетки автотайлов с тенью (остальные — части тенетайлов).
     [[nodiscard]] std::size_t anitileCount() const noexcept { return m_anitiles; }
+    [[nodiscard]] std::size_t autotileCount() const noexcept { return m_autotiles; }
     [[nodiscard]] bool empty() const noexcept { return m_pieces.empty(); }
     [[nodiscard]] const ShadowtilePiece& operator[](std::size_t index) const noexcept { return m_pieces[index]; }
 
@@ -101,6 +106,18 @@ private:
     int m_chunksY = 0;
     float m_tileSize = 0.0f;
     std::size_t m_anitiles = 0;
+    std::size_t m_autotiles = 0;
 };
+
+// Спрайт части: страница атласа, источник в пикселях страницы и место в мире (лп, без сдвига копии карты).
+struct PieceSprite {
+    const render::Texture* texture = nullptr;
+    render::RectF source;
+    render::RectF target;
+};
+// Спрайты части piece (тайл таблицы tile) в момент time: у части тенетайла и анитайла — ячейка кадра во всю клетку, у
+// автотайла — до четырёх четвертинок по форме (piece.neighbors), как в мешах слоёв. Возвращает число спрайтов в out.
+[[nodiscard]] int pieceSprites(const TileAtlas& atlas, const data::TableTile& tile, const ShadowtilePiece& piece,
+                               std::uint64_t time, float tileSize, std::array<PieceSprite, 4>& out);
 
 } // namespace rccfrg::gameplay

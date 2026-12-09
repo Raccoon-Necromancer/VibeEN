@@ -17,6 +17,13 @@ constexpr float kQuarterInset = 0.01f;
 
 } // namespace
 
+render::RectF autotileQuarterRect(const render::RectF& whole, data::AutotileQuarter quarter) noexcept {
+    const float half = whole.width * 0.5f;
+    return {whole.x + static_cast<float>(quarter.x % 2) * half + kQuarterInset,
+            whole.y + static_cast<float>(quarter.y % 2) * half + kQuarterInset, half - 2.0f * kQuarterInset,
+            half - 2.0f * kQuarterInset};
+}
+
 render::TileCell MapTileGraphics::pieces(const data::TableTile& tile, int frame, std::uint8_t neighbors,
                                          int page) const {
     render::TileCell cell;
@@ -34,12 +41,8 @@ render::TileCell MapTileGraphics::pieces(const data::TableTile& tile, int frame,
         if (source < 0 || (page >= 0 && m_atlas->pageOf(source) != page)) {
             continue;
         }
-        const render::RectF whole = m_atlas->cellRect(source);
-        const float half = whole.width * 0.5f;
-        const render::RectF rect{whole.x + static_cast<float>(quarter.x % 2) * half + kQuarterInset,
-                                 whole.y + static_cast<float>(quarter.y % 2) * half + kQuarterInset,
-                                 half - 2.0f * kQuarterInset, half - 2.0f * kQuarterInset};
-        cell.add(rect, {static_cast<float>(q % 2) * 0.5f, static_cast<float>(q / 2) * 0.5f, 0.5f, 0.5f});
+        cell.add(autotileQuarterRect(m_atlas->cellRect(source), quarter),
+                 {static_cast<float>(q % 2) * 0.5f, static_cast<float>(q / 2) * 0.5f, 0.5f, 0.5f});
     }
     return cell;
 }

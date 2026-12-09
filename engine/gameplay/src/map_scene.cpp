@@ -289,11 +289,13 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     // Освещение (M13d): источники тайлов — по чанкам.
     scene->m_lighting.build(sceneWorld.map(), sceneWorld.tileTable(), static_cast<float>(sceneWorld.tileSize()));
     if (sceneWorld.map().lighting.mode != data::LightingMode::None) {
-        RCCFRG_LOG_DEBUG(
-            "game", "Освещение карты \"%s\": %s, тайлов со светом %zu, клеток тенетайлов %zu, анитайлов с тенью %zu",
-            sceneWorld.map().id.c_str(),
-            sceneWorld.map().lighting.mode == data::LightingMode::Outdoor ? "улица" : "помещение",
-            scene->m_lighting.tileLightCount(), sceneWorld.shadowtileCount(), sceneWorld.shadowtiles().anitileCount());
+        RCCFRG_LOG_DEBUG("game",
+                         "Освещение карты \"%s\": %s, тайлов со светом %zu, клеток тенетайлов %zu, анитайлов с тенью "
+                         "%zu, клеток автотайлов с тенью %zu",
+                         sceneWorld.map().id.c_str(),
+                         sceneWorld.map().lighting.mode == data::LightingMode::Outdoor ? "улица" : "помещение",
+                         scene->m_lighting.tileLightCount(), sceneWorld.shadowtileCount(),
+                         sceneWorld.shadowtiles().anitileCount(), sceneWorld.shadowtiles().autotileCount());
     }
     scene->jumpCamera();
 
@@ -727,16 +729,11 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     drawUi(renderer, alpha);
 }
 
-MapScene::PieceSprite MapScene::pieceSprite(const ShadowtilePiece& piece) const {
-    // Анитайл с тенью — кадр по общему таймеру анимации тайлов, как в мешах слоёв.
+int MapScene::pieceSprites(const ShadowtilePiece& piece, std::array<PieceSprite, 4>& out) const {
     const data::TableTile* tileDef = m_world->tileTable().tile(piece.tile);
-    const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(tileDef->frameAt(m_world->time()));
-    const TileAtlas& atlas = m_atlas->atlas;
-    const int page = atlas.pageOf(cell);
-    if (page < 0) {
-        return {};
-    }
-    return {&atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell)};
+    return tileDef == nullptr ? 0
+                              : gameplay::pieceSprites(m_atlas->atlas, *tileDef, piece, m_world->time(),
+                                                       static_cast<float>(m_world->tileSize()), out);
 }
 
 std::uint64_t MapScene::ownerOf(scene::Entity entity) {
@@ -798,19 +795,22 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
     }
 
     // Тени персонажей и тайловых событий с флажком и частей тенетайлов — то же место, что при рисовании
-    // (drawCharacters).
+    // (drawCharacters). Клетка автотайла с тенью — силуэт на четвертинку, пятно — одно.
+    std::array<PieceSprite, 4> sprites;
     for (const MapWorld::CharacterDraw& draw : characters) {
         if (draw.piece >= 0) {
             const ShadowtilePiece& piece = m_world->shadowtiles()[static_cast<std::size_t>(draw.piece)];
-            const PieceSprite sprite = piece.shadow ? pieceSprite(piece) : PieceSprite{};
-            if (sprite.texture != nullptr) {
+            const int count = piece.shadow ? pieceSprites(piece, sprites) : 0;
+            for (int i = 0; i < count; ++i) {
+                const PieceSprite& sprite = sprites[static_cast<std::size_t>(i)];
                 const auto width = static_cast<float>(std::max(sprite.texture->width, 1));
                 const auto height = static_cast<float>(std::max(sprite.texture->height, 1));
                 m_lighting.addShadowtileShadow(*sprite.texture,
-                                               {piece.x + draw.offsetX, piece.y + draw.offsetY, tile, tile},
+                                               {sprite.target.x + draw.offsetX, sprite.target.y + draw.offsetY,
+                                                sprite.target.width, sprite.target.height},
                                                {sprite.source.x / width, sprite.source.y / height,
                                                 sprite.source.width / width, sprite.source.height / height},
-                                               piece, draw.offsetX, draw.offsetY);
+                                               piece, draw.offsetX, draw.offsetY, i == 0);
             }
             continue;
         }
@@ -874,14 +874,17 @@ void MapScene::drawCharacters(render::Renderer& renderer, std::span<const MapWor
                               double alpha, double scale) {
     const scene::World& registry = m_world->registry();
     const auto tile = static_cast<float>(m_world->tileSize());
+    std::array<PieceSprite, 4> sprites;
     for (const MapWorld::CharacterDraw& draw : characters) {
         if (draw.piece >= 0) {
-            // Часть тенетайла (доработка M13d) — клеткой, по линии ног мультитайла среди персонажей.
+            // Часть тенетайла (доработка M13d), анитайл или клетка автотайла с тенью — по линии ног среди персонажей.
             const ShadowtilePiece& piece = m_world->shadowtiles()[static_cast<std::size_t>(draw.piece)];
-            const PieceSprite sprite = pieceSprite(piece);
-            if (sprite.texture != nullptr) {
+            const int count = pieceSprites(piece, sprites);
+            for (int i = 0; i < count; ++i) {
+                const PieceSprite& sprite = sprites[static_cast<std::size_t>(i)];
                 renderer.drawSprite(*sprite.texture, sprite.source,
-                                    {piece.x + draw.offsetX, piece.y + draw.offsetY, tile, tile});
+                                    {sprite.target.x + draw.offsetX, sprite.target.y + draw.offsetY,
+                                     sprite.target.width, sprite.target.height});
             }
             continue;
         }

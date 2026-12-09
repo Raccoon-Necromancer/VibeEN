@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/data/autotile.hpp>
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/gameplay/tile_atlas.hpp>
@@ -11,6 +12,11 @@
 
 namespace rccfrg::gameplay {
 
+// Четвертинка quarter блока автотайла в ячейке атласа whole (пиксели страницы): половина ячейки, чуть уже — выборка на
+// границе (дробный сдвиг камеры, масштаб) не захватывает соседнюю четвертинку. Общая для мешей слоёв и автотайлов с
+// тенью среди персонажей (shadowtiles.hpp).
+[[nodiscard]] render::RectF autotileQuarterRect(const render::RectF& whole, data::AutotileQuarter quarter) noexcept;
+
 // Графика слоёв тайлов карты — общая для игры (MapScene) и окна карты редактора: статичные тайлы —
 // чанками в памяти GPU (меш на страницу атласа), анимированные (автотайлы и анитайлы с кадрами) — списком
 // клеток, они рисуются каждый кадр поверх чанков своего слоя. Тайлы «над персонажами» (Passage::Above) —
@@ -20,8 +26,8 @@ class MapTileGraphics {
 public:
     // tileSize — размер клетки в логических пикселях мира. Рендерер, атлас и таблица тайлов должны жить
     // дольше графики (таблица и атлас — те, из которых построена графика). shadowtiles — «стоящие» клетки (части
-    // тенетайлов и анитайлы с тенью, data::TableTile::standing) на своём слое (окно карты редактора); игра рисует их не
-    // со слоем, а с персонажами (доработка M13d) — false.
+    // тенетайлов, автотайлы и анитайлы с тенью, data::TableTile::standing) на своём слое (окно карты редактора); игра
+    // рисует их не со слоем, а с персонажами (доработка M13d) — false.
     void build(render::Renderer& renderer, const TileAtlas& atlas, const data::MapDef& map,
                const data::MapTileTable& table, float tileSize, bool shadowtiles = false);
     // Перестроить клетки cells после правки карты (размер, слои и таблица — те же, что при build) — вместе с

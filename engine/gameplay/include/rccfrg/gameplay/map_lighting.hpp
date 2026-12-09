@@ -98,9 +98,10 @@ public:
     void addTileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
                        std::uint64_t owner = 0);
     // Тень части тенетайла (доработка M13d): клетка target с uv — наклоном от линии ног мультитайла (части сходятся
-    // без шва); без солнца — пятно под нижним рядом.
+    // без шва); без солнца — пятно под нижним рядом. Клетка автотайла с тенью — по силуэту на четвертинку, пятно (spot)
+    // — у одной из них.
     void addShadowtileShadow(const render::Texture& texture, const render::RectF& target, const render::RectF& uv,
-                             const ShadowtilePiece& piece, float offsetX, float offsetY);
+                             const ShadowtilePiece& piece, float offsetX, float offsetY, bool spot = true);
 
     // Маска теней, атлас теней от источников и карта освещения — в свои цели, до мира. blob — текстура пятна тени
     // (SoftDot), spot — пятна света (Light), divisor — делитель целей по качеству (от него и число источников с тенями,

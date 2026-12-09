@@ -246,10 +246,10 @@ void MapLighting::addTileShadow(const render::Texture& texture, const render::Re
 
 void MapLighting::addShadowtileShadow(const render::Texture& texture, const render::RectF& target,
                                       const render::RectF& uv, const ShadowtilePiece& piece, float offsetX,
-                                      float offsetY) {
+                                      float offsetY, bool spot) {
     // Пятно — только у части нижнего ряда, шириной с клетку: под мультитайлом их ряд, как тень у основания.
     addCaster(texture, target, uv, piece.footX + offsetX, piece.footY + offsetY,
-              piece.base ? target.width * 0.8f : 0.0f, piece.owner);
+              piece.base && spot ? m_tileSize * 0.8f : 0.0f, piece.owner);
 }
 
 bool MapLighting::reaches(const Caster& caster, const Lit& lit) const noexcept {

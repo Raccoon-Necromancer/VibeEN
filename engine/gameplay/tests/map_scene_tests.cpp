@@ -1561,6 +1561,78 @@ TEST_CASE("Анитайл с тенью — с персонажами, кадр 
     CHECK(away.lighting().lightShadowsDrawn() == 0);
 }
 
+TEST_CASE("Автотайл с тенью — клетки из четвертинок с персонажами, тень от солнца и от источника (ещё штрих M13d)") {
+    // Изгородь-автотайл с тенью в (3–5, 2), фонарь-анитайл со светом, но без тени, в (4, 4).
+    constexpr std::string_view kTilemap = R"({
+  "format": "rccfrg.tilemap", "version": 3, "id": "lab",
+  "images": [ { "path": "assets/tilesets/field.png", "margin": 1, "spacing": 2 } ],
+  "autotiles": { "columns": 1, "rows": 1,
+                 "items": [ { "id": 1, "at": [0, 0], "name": "Изгородь", "src": [0, 0, 4], "shadow": true,
+                              "passage": "blocked" } ] },
+  "anitiles": { "columns": 1, "rows": 1,
+                "items": [ { "id": 1, "at": [0, 0], "name": "Фонарь", "frames": [[0, 4, 0]],
+                             "light": { "radius": 150, "color": "#ffd080" } } ] }
+})";
+    std::string tiles;
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 9; ++x) {
+            const int code = y == 2 && x >= 3 && x <= 5 ? data::autotileCode(0)
+                             : y == 4 && x == 4         ? data::anitileCode(0)
+                                                        : data::kNoTile;
+            tiles += (tiles.empty() ? "" : ", ") + std::to_string(code);
+        }
+    }
+    const std::string layer = R"({ "name": "decor", "autotiles": [ { "tilemap": "lab", "autotile": 1 } ],
+                                   "anitiles": [ { "tilemap": "lab", "anitile": 1 } ], "tiles": [ )" +
+                              tiles + " ] }";
+    Lab lab("rccfrg-map-scene-shadow-autotile", "[]");
+    lab.addTilemap(kTilemap);
+    lab.writeMap("[]", R"("lighting": { "mode": "outdoor" })", {}, layer, R"(["field", "lab"])");
+    lab.state.setClock({.day = 1, .minute = 13 * 60, .units = 0, .running = true, .speed = 100});
+    FakeRenderer& renderer = lab.renderer();
+    // Четвертинка клетки — спрайт 24 × 24 в своей четверти клетки.
+    const auto quarterAt = [&](float x, float y) {
+        for (std::size_t i = 0; i < renderer.sprites.size(); ++i) {
+            const render::RectF& target = renderer.sprites[i].target;
+            if (target.x == x && target.y == y && target.width == 24.0f && target.height == 24.0f) {
+                return i;
+            }
+        }
+        return renderer.sprites.size();
+    };
+
+    MapScene& scene = lab.open(1, 0);
+    CHECK(scene.world().shadowtiles().autotileCount() == 3);
+    CHECK(scene.world().shadowtileCount() == 0);
+    CHECK(scene.world().collision().grid().blockedSides({4, 2}) != 0);
+    clearRecords(renderer);
+    scene.draw(renderer, 1.0);
+    // Клетки — с персонажами, каждая из четырёх четвертинок своей формы.
+    for (int x = 3; x <= 5; ++x) {
+        for (int q = 0; q < 4; ++q) {
+            CHECK(quarterAt(static_cast<float>(x) * 48.0f + static_cast<float>(q % 2) * 24.0f,
+                            2 * 48.0f + static_cast<float>(q / 2) * 24.0f) < renderer.sprites.size());
+        }
+    }
+    // Левый конец изгороди — внешний угол, середина — край: левые верхние четвертинки разные.
+    const std::size_t end = quarterAt(3 * 48.0f, 2 * 48.0f);
+    const std::size_t middle = quarterAt(4 * 48.0f, 2 * 48.0f);
+    REQUIRE(end < renderer.sprites.size());
+    REQUIRE(middle < renderer.sprites.size());
+    CHECK((renderer.sprites[end].source.x != renderer.sprites[middle].source.x ||
+           renderer.sprites[end].source.y != renderer.sprites[middle].source.y));
+    // Тень — у героя и по силуэту на каждую четвертинку трёх клеток.
+    CHECK(scene.lighting().shadowsDrawn() == 1 + 3 * 4);
+
+    // Ночь: фонарь у изгороди — его свет затеняет изгородь (герой далеко).
+    lab.state.setClock({.day = 1, .minute = 0, .units = 0, .running = true, .speed = 100});
+    MapScene& night = lab.open(1, 0);
+    clearRecords(renderer);
+    night.draw(renderer, 1.0);
+    CHECK(night.lighting().lightsDrawn() == 1);
+    CHECK(night.lighting().lightShadowsDrawn() == 1);
+}
+
 TEST_CASE("Тени от источников: свой хозяин без тени, предел по качеству (доработка M13d)") {
     FakeRenderer renderer(1280, 720, true);
     REQUIRE(renderer.beginFrame({}));

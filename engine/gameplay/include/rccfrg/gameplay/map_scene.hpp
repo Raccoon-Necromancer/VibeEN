@@ -22,6 +22,7 @@
 #include <rccfrg/scene/particles.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 
+#include <array>
 #include <functional>
 #include <initializer_list>
 #include <map>
@@ -362,12 +363,8 @@ private:
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
-    // Клетка части тенетайла в атласе карты (доработка M13d); texture — nullptr, если её нет.
-    struct PieceSprite {
-        const render::Texture* texture = nullptr;
-        render::RectF source;
-    };
-    [[nodiscard]] PieceSprite pieceSprite(const ShadowtilePiece& piece) const;
+    // Спрайты части (часть тенетайла, анитайл или клетка автотайла с тенью) в атласе карты в этом кадре.
+    [[nodiscard]] int pieceSprites(const ShadowtilePiece& piece, std::array<PieceSprite, 4>& out) const;
     // Хозяин источника и тени — персонаж (свой фонарь его не затеняет).
     [[nodiscard]] static std::uint64_t ownerOf(scene::Entity entity);
     void drawCharacters(render::Renderer& renderer, std::span<const MapWorld::CharacterDraw> characters, double alpha,
