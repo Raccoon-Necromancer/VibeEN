@@ -216,7 +216,7 @@ TEST_CASE("Зацикливание и параллакс карты (M13c): п�
     CHECK(mapLoop(map) == data::MapLoop::None); // значение неизвестно — без зацикливания (ошибку покажет проверка)
 }
 
-TEST_CASE("Освещение карты и тень слоя (M13d): после параллакса, улица — только режим, версия 4") {
+TEST_CASE("Освещение карты (M13d): после параллакса, улица — только режим; карта версии 4 — до версии 5") {
     JsonDocument map = JsonDocument::parse(
         R"({"format": "rccfrg.map", "version": 3, "id": "m", "name": "М", "width": 2, "height": 2,
             "tilemaps": ["field"], "parallax": [{"image": "sky.png"}],
@@ -246,20 +246,22 @@ TEST_CASE("Освещение карты и тень слоя (M13d): после
     CHECK(setMapLighting(map, {}));
     CHECK_FALSE(map.contains("lighting"));
 
-    CHECK(setMapLayerShadow(map, 0, true));
-    CHECK_FALSE(setMapLayerShadow(map, 0, true));
-    CHECK_FALSE(setMapLayerShadow(map, 3, true)); // слоя нет
-    std::vector<std::string> layerKeys;
-    for (auto it = map["layers"][0].begin(); it != map["layers"][0].end(); ++it) {
-        layerKeys.push_back(it.key());
-    }
-    CHECK(layerKeys == std::vector<std::string>{"name", "shadow", "tilesets", "tiles"});
-    CHECK(setMapLayerShadow(map, 0, false));
-    CHECK_FALSE(map["layers"][0].contains("shadow"));
+    // Карта версии 4 (флажок тени слоя, анитайлы с 65552) при открытии поднимается до версии 5: флажок уходит,
+    // коды анитайлов сдвигаются, автотайлы и тайлы — как были.
+    JsonDocument old = JsonDocument::parse(
+        R"({"format": "rccfrg.map", "version": 4, "id": "m", "name": "М", "width": 3, "height": 1,
+            "tilemaps": ["field"],
+            "layers": [{"name": "trees", "shadow": true, "tilesets": [], "tiles": [65537, 65553, 4097]}],
+            "events": []})");
+    CHECK(upgradeMapDocument(old));
+    CHECK(old["version"].get<int>() == data::kMapFormatVersion);
+    CHECK_FALSE(old["layers"][0].contains("shadow"));
+    CHECK(old["layers"][0]["tiles"] == JsonDocument::parse("[65537, 65601, 4097]"));
+    CHECK_FALSE(upgradeMapDocument(old));
 }
 
 TEST_CASE("документ карты: размер, слои, клетки") {
-    JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0);
+    JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}}, 0);
     CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});
     CHECK(layerSlots(map, 0).tilesets == std::vector<data::LayerSlot>{{"field", 1}});
     writeMapCells(map, 1, {9, 9, 9, 9, 9, 9}, 1, 0, 1, 2);
@@ -519,7 +521,7 @@ TEST_CASE("проект: правка, отмена и повтор, сохра�
     JsonDocument* index = project.edit(kMapIndexPath);
     addMapEntry(*index, "map002", "map002.json", "map001");
     project.setDocument("data/maps/map002.json",
-                        newMapDocument("map002", "Вторая", 5, 5, {"field"}, SlotLists{{{"field", 1}}, {}, {}},
+                        newMapDocument("map002", "Вторая", 5, 5, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}},
                                        data::tileCode(0, 1, 0)));
     CHECK(create.commit(history));
     CHECK(project.parseMap("map002"));

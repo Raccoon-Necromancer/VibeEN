@@ -120,7 +120,7 @@ TEST_CASE("тайлмап: свет тайла (M13d) — объект \"light\"
     cell->props.light->radius = 96;
     cell->props.light->flicker = 0.25;
     storeTilemap(document, tilemap);
-    CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
+    CHECK(document["version"].get<int>() == 2);
     const std::string written = data::writeJson(document, data::JsonStyle::Compact);
     CHECK(written.find(R"("light": { "radius": 96, "color": "#ffd890", "flicker": 0.25 })") != std::string::npos);
     std::string error;
@@ -130,8 +130,47 @@ TEST_CASE("тайлмап: свет тайла (M13d) — объект \"light\"
     // Свет убран — версия не понижается.
     cell->props.light.reset();
     storeTilemap(document, tilemap);
-    CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
+    CHECK(document["version"].get<int>() == 2);
     CHECK(data::writeJson(document, data::JsonStyle::Compact).find("light") == std::string::npos);
+}
+
+TEST_CASE("тайлмап: тенетайлы (доработка M13d) — раздел \"shadowtiles\", версия 3, без них раздела нет") {
+    data::TilemapDef tilemap = newTilemap("trees", "Деревья", "assets/tilesets/field.png");
+    JsonDocument document = tilemapDocument(tilemap);
+    CHECK_FALSE(document.contains("shadowtiles"));
+    tilemap.shadowtilePalette.resize(4, 2);
+    for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 2; ++column) {
+            *tilemap.shadowtilePalette.at(column, row) = {true, {0, column, row + 3}, {}};
+        }
+    }
+    tilemap.shadowtilePalette.at(0, 1)->props.passage = data::Passage::Blocked;
+    tilemap.shadowtiles.push_back({2, 1, 0, 1, 1, "Камень"});
+    tilemap.shadowtiles.push_back({1, 0, 0, 1, 2, "Ель"});
+    storeTilemap(document, tilemap);
+    CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
+    const std::string written = data::writeJson(document, data::JsonStyle::Compact);
+    // Элементы — по месту в палитре; размер 1 × 1 не пишется.
+    const std::size_t spruce = written.find(R"({ "id": 1, "at": [0, 0], "size": [1, 2], "name": "Ель" })");
+    const std::size_t stone = written.find(R"({ "id": 2, "at": [1, 0], "name": "Камень" })");
+    CHECK(spruce != std::string::npos);
+    CHECK(stone != std::string::npos);
+    CHECK(spruce < stone);
+    std::string error;
+    const std::optional<data::TilemapDef> again = tilemapOf(document, &error);
+    REQUIRE_MESSAGE(again.has_value(), error);
+    REQUIRE(again->shadowtile(1) != nullptr);
+    CHECK(*again->shadowtile(1) == tilemap.shadowtiles[1]);
+    CHECK(again->shadowtileAt(0, 1) == again->shadowtile(1));
+    CHECK(again->shadowtileAt(1, 1) == nullptr);
+    CHECK(again->shadowtilePalette.cell(0, 1)->props.passage == data::Passage::Blocked);
+    CHECK(again->shadowtilePalette.cell(1, 1)->src == data::ImageCell{0, 1, 4});
+    // Тенетайлы убраны — раздела нет, версия не понижается.
+    tilemap.shadowtiles.clear();
+    tilemap.shadowtilePalette.cells.assign(tilemap.shadowtilePalette.cells.size(), data::PaletteCell{});
+    storeTilemap(document, tilemap);
+    CHECK_FALSE(document.contains("shadowtiles"));
+    CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
 }
 
 TEST_CASE("тайлмап: новый, переименование и удаление — карты следом, проект без ошибок") {
@@ -244,7 +283,7 @@ TEST_CASE("правка тайлмапа отнимает у карт: пали�
 }
 
 TEST_CASE("тайлмапы карты и назначения слоя: добавить, снять — коды клеток сдвигаются") {
-    JsonDocument map = newMapDocument("m", "Карта", 3, 1, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0);
+    JsonDocument map = newMapDocument("m", "Карта", 3, 1, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}}, 0);
     // Тайлмап уже есть; второй — добавляется; переставить.
     CHECK_FALSE(addMapTilemap(map, "field"));
     CHECK(addMapTilemap(map, "house"));
@@ -274,22 +313,28 @@ TEST_CASE("тайлмапы карты и назначения слоя: доб�
     CHECK(layerSlots(map, 0).anitiles.empty());
     CHECK(layerSlots(map, 0).tilesets == std::vector<data::LayerSlot>{{"field", 1}});
 
-    // Не больше 16 назначений одного вида.
-    for (int id = 1; id <= data::kMaxLayerSlots; ++id) {
+    // Не больше 64 назначений анитайлов и тенетайлов, 16 — тайлсетов (доработка M13d).
+    for (int id = 1; id <= data::kMaxLayerItems; ++id) {
         CHECK(addLayerSlot(map, 1, data::CellKind::Anitile, {"field", id}) == id - 1);
+        CHECK(addLayerSlot(map, 1, data::CellKind::Shadowtile, {"field", id}) == id - 1);
     }
     CHECK(addLayerSlot(map, 1, data::CellKind::Anitile, {"field", 99}) == -1);
+    CHECK(addLayerSlot(map, 1, data::CellKind::Shadowtile, {"field", 99}) == -1);
+    for (int id = 1; id <= data::kMaxLayerTilesets; ++id) {
+        (void)addLayerSlot(map, 1, data::CellKind::Tile, {"house", id});
+    }
+    CHECK(addLayerSlot(map, 1, data::CellKind::Tile, {"field", 99}) == -1);
 }
 
 TEST_CASE("источник клетки: код ⇄ источник, кисть переводится на слой с другими назначениями") {
-    const SlotLists from{{{"field", 1}, {"house", 2}}, {{"field", 1}}, {{"house", 1}}};
+    const SlotLists from{{{"field", 1}, {"house", 2}}, {{"field", 1}}, {{"house", 1}}, {{"field", 1}}};
     const TileRef cell = tileRefOf(from, data::tileCode(1, 3, 2));
     CHECK(cell == TileRef{data::CellKind::Tile, {"house", 2}, 3, 2});
     CHECK(tileRefOf(from, data::autotileCode(0)) == TileRef{data::CellKind::Autotile, {"field", 1}, 0, 0});
     CHECK(tileRefOf(from, data::anitileCode(5)).kind == data::CellKind::Empty); // назначения нет
     CHECK(tileRefOf(from, data::kNoTile).kind == data::CellKind::Empty);
 
-    SlotLists to{{{"house", 2}}, {}, {}};
+    SlotLists to{{{"house", 2}}, {}, {}, {}};
     CHECK(codeOf(to, cell, false) == data::tileCode(0, 3, 2));
     CHECK_FALSE(codeOf(to, TileRef{data::CellKind::Anitile, {"house", 1}, 0, 0}, false).has_value());
 
@@ -301,9 +346,20 @@ TEST_CASE("источник клетки: код ⇄ источник, кист�
     CHECK(to.tilesets == std::vector<data::LayerSlot>{{"house", 2}, {"field", 1}});
     CHECK(moved.cells == std::vector<int>{data::tileCode(1, 1, 1), data::autotileCode(0), data::anitileCode(0)});
 
+    // Часть тенетайла: источник — назначение и место части в мультитайле; на другом слое — тот же тенетайл.
+    const int part = data::shadowtileCode(0, 1, 2);
+    const TileRef piece = tileRefOf(from, part);
+    CHECK(piece == TileRef{data::CellKind::Shadowtile, {"field", 1}, 1, 2});
+    SlotLists other{{}, {}, {}, {{"house", 4}, {"field", 1}}};
+    CHECK(codeOf(other, piece, false) == data::shadowtileCode(1, 1, 2));
+    SlotLists none;
+    CHECK_FALSE(codeOf(none, piece, false).has_value());
+    CHECK(codeOf(none, piece, true) == data::shadowtileCode(0, 1, 2));
+    CHECK(none.shadowtiles == std::vector<data::LayerSlot>{{"field", 1}});
+
     // Места нет — клетка пустая.
     SlotLists full;
-    for (int id = 1; id <= data::kMaxLayerSlots; ++id) {
+    for (int id = 1; id <= data::kMaxLayerItems; ++id) {
         full.anitiles.push_back({"other", id});
     }
     const TileBlock dropped = translateBlock(TileBlock::single(data::anitileCode(0)), from, full, skipped);

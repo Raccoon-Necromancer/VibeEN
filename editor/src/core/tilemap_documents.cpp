@@ -12,8 +12,24 @@ namespace {
 
 constexpr data::Direction kSideOrder[] = {data::Direction::Up, data::Direction::Down, data::Direction::Left,
                                           data::Direction::Right};
-constexpr std::array<data::CellKind, 3> kKinds = {data::CellKind::Tile, data::CellKind::Autotile,
-                                                  data::CellKind::Anitile};
+constexpr std::array<data::CellKind, 4> kKinds = {data::CellKind::Tile, data::CellKind::Autotile,
+                                                  data::CellKind::Anitile, data::CellKind::Shadowtile};
+
+// Номер вида в kKinds.
+std::size_t kindIndex(data::CellKind kind) {
+    switch (kind) {
+    case data::CellKind::Autotile:
+        return 1;
+    case data::CellKind::Anitile:
+        return 2;
+    case data::CellKind::Shadowtile:
+        return 3;
+    case data::CellKind::Tile:
+    case data::CellKind::Empty:
+        break;
+    }
+    return 0;
+}
 
 std::span<const std::uint8_t> bytesOf(const std::string& text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
@@ -25,6 +41,8 @@ const char* slotsKey(data::CellKind kind) {
         return "autotiles";
     case data::CellKind::Anitile:
         return "anitiles";
+    case data::CellKind::Shadowtile:
+        return "shadowtiles";
     case data::CellKind::Tile:
     case data::CellKind::Empty:
         break;
@@ -38,6 +56,8 @@ const char* slotIdKey(data::CellKind kind) {
         return "autotile";
     case data::CellKind::Anitile:
         return "anitile";
+    case data::CellKind::Shadowtile:
+        return "shadowtile";
     case data::CellKind::Tile:
     case data::CellKind::Empty:
         break;
@@ -70,17 +90,23 @@ void putProps(JsonDocument& object, const data::TileProps& props) {
     }
 }
 
+// Есть ли у палитры ячейка со светом.
+bool paletteLight(const data::TilesetDef& palette) {
+    return std::ranges::any_of(palette.cells,
+                               [](const data::PaletteCell& cell) { return cell.filled && cell.props.light; });
+}
+
+// Есть ли у тайлмапа тенетайлы (тайлмап версии 3, доработка M13d): элементы или заполненные ячейки палитры.
+bool usesShadowtiles(const data::TilemapDef& tilemap) {
+    return !tilemap.shadowtiles.empty() ||
+           std::ranges::any_of(tilemap.shadowtilePalette.cells,
+                               [](const data::PaletteCell& cell) { return cell.filled; });
+}
+
 // Есть ли у тайлмапа свет тайлов (тайлмап версии 2, M13d).
 bool usesLight(const data::TilemapDef& tilemap) {
-    for (const data::TilesetDef& tileset : tilemap.tilesets) {
-        for (int row = 0; row < tileset.rows; ++row) {
-            for (int column = 0; column < tileset.columns; ++column) {
-                const data::PaletteCell* cell = tileset.cell(column, row);
-                if (cell != nullptr && cell->filled && cell->props.light) {
-                    return true;
-                }
-            }
-        }
+    if (std::ranges::any_of(tilemap.tilesets, paletteLight)) {
+        return true;
     }
     return std::ranges::any_of(tilemap.autotiles,
                                [](const data::AutotileDef& item) { return item.props.light.has_value(); }) ||
@@ -88,12 +114,8 @@ bool usesLight(const data::TilemapDef& tilemap) {
                                [](const data::AnitileDef& item) { return item.props.light.has_value(); });
 }
 
-JsonDocument tilesetJson(const data::TilesetDef& tileset) {
-    JsonDocument object = JsonDocument::object();
-    object["id"] = tileset.id;
-    object["name"] = tileset.name;
-    object["columns"] = tileset.columns;
-    object["rows"] = tileset.rows;
+// Ячейки палитры тайлсета (и палитры тенетайлов) — заполненные, построчно.
+JsonDocument paletteCellsJson(const data::TilesetDef& tileset) {
     JsonDocument cells = JsonDocument::array();
     for (int row = 0; row < tileset.rows; ++row) {
         for (int column = 0; column < tileset.columns; ++column) {
@@ -108,7 +130,16 @@ JsonDocument tilesetJson(const data::TilesetDef& tileset) {
             cells.push_back(std::move(item));
         }
     }
-    object["cells"] = std::move(cells);
+    return cells;
+}
+
+JsonDocument tilesetJson(const data::TilesetDef& tileset) {
+    JsonDocument object = JsonDocument::object();
+    object["id"] = tileset.id;
+    object["name"] = tileset.name;
+    object["columns"] = tileset.columns;
+    object["rows"] = tileset.rows;
+    object["cells"] = paletteCellsJson(tileset);
     return object;
 }
 
@@ -163,6 +194,27 @@ JsonDocument anitilesJson(const data::TilemapDef& tilemap) {
             frames.push_back(cellJson(frame));
         }
         item["frames"] = std::move(frames);
+        items.push_back(std::move(item));
+    }
+    section["items"] = std::move(items);
+    return section;
+}
+
+// Раздел тенетайлов (доработка M13d): палитра и тенетайлы по месту; размер 1 × 1 не пишется.
+JsonDocument shadowtilesJson(const data::TilemapDef& tilemap) {
+    JsonDocument section = JsonDocument::object();
+    section["columns"] = tilemap.shadowtilePalette.columns;
+    section["rows"] = tilemap.shadowtilePalette.rows;
+    section["cells"] = paletteCellsJson(tilemap.shadowtilePalette);
+    JsonDocument items = JsonDocument::array();
+    for (const data::ShadowtileDef* shadowtile : byPlace(tilemap.shadowtiles)) {
+        JsonDocument item = JsonDocument::object();
+        item["id"] = shadowtile->id;
+        item["at"] = JsonDocument::array({shadowtile->x, shadowtile->y});
+        if (shadowtile->width != 1 || shadowtile->height != 1) {
+            item["size"] = JsonDocument::array({shadowtile->width, shadowtile->height});
+        }
+        item["name"] = shadowtile->name;
         items.push_back(std::move(item));
     }
     section["items"] = std::move(items);
@@ -245,10 +297,10 @@ data::EventTileRef eventTileOf(const JsonDocument& graphic) {
     return ref;
 }
 
-// Что оставить на карте: назначение, ячейку тайлсета (у оставленного назначения тайлсета), тайл события.
+// Что оставить на карте: назначение, ячейку тайлсета или часть тенетайла (у оставленного назначения), тайл события.
 struct Keep {
     std::function<bool(data::CellKind, const data::LayerSlot&)> slot;
-    std::function<bool(const data::LayerSlot&, int, int)> cell;
+    std::function<bool(data::CellKind, const data::LayerSlot&, int, int)> cell;
     std::function<bool(const data::EventTileRef&)> event;
 };
 
@@ -272,7 +324,7 @@ CleanCount cleanMap(JsonDocument& map, const Keep& keep, bool apply) {
         const SlotLists before = readSlotLists(*layer);
         SlotLists after;
         // Новый номер назначения по виду и старому номеру; -1 — снято.
-        std::array<std::vector<int>, 3> renumber;
+        std::array<std::vector<int>, kKinds.size()> renumber;
         for (std::size_t k = 0; k < kKinds.size(); ++k) {
             const std::vector<data::LayerSlot>& list = before.of(kKinds[k]);
             for (const data::LayerSlot& slot : list) {
@@ -296,25 +348,40 @@ CleanCount cleanMap(JsonDocument& map, const Keep& keep, bool apply) {
                 if (kind == data::CellKind::Empty) {
                     continue;
                 }
-                const std::size_t k = kind == data::CellKind::Tile ? 0 : kind == data::CellKind::Autotile ? 1 : 2;
+                const std::size_t k = kindIndex(kind);
                 const int slot = data::cellSlot(code);
                 const int moved = static_cast<std::size_t>(slot) < renumber[k].size()
                                       ? renumber[k][static_cast<std::size_t>(slot)]
                                       : -1;
                 bool cleared = moved < 0;
                 if (!cleared && kind == data::CellKind::Tile) {
-                    cleared = !keep.cell(before.tilesets[static_cast<std::size_t>(slot)], data::tileColumn(code),
+                    cleared = !keep.cell(kind, before.tilesets[static_cast<std::size_t>(slot)], data::tileColumn(code),
                                          data::tileRow(code));
+                } else if (!cleared && kind == data::CellKind::Shadowtile) {
+                    cleared = !keep.cell(kind, before.shadowtiles[static_cast<std::size_t>(slot)],
+                                         data::partColumn(code), data::partRow(code));
                 }
                 int recoded = code;
                 if (cleared) {
                     recoded = data::kNoTile;
                     ++count.cells;
                 } else if (moved != slot) {
-                    recoded = kind == data::CellKind::Tile
-                                  ? data::tileCode(moved, data::tileColumn(code), data::tileRow(code))
-                              : kind == data::CellKind::Autotile ? data::autotileCode(moved)
-                                                                 : data::anitileCode(moved);
+                    switch (kind) {
+                    case data::CellKind::Tile:
+                        recoded = data::tileCode(moved, data::tileColumn(code), data::tileRow(code));
+                        break;
+                    case data::CellKind::Autotile:
+                        recoded = data::autotileCode(moved);
+                        break;
+                    case data::CellKind::Anitile:
+                        recoded = data::anitileCode(moved);
+                        break;
+                    case data::CellKind::Shadowtile:
+                        recoded = data::shadowtileCode(moved, data::partColumn(code), data::partRow(code));
+                        break;
+                    case data::CellKind::Empty:
+                        break;
+                    }
                 }
                 if (apply && recoded != code) {
                     value = recoded;
@@ -368,14 +435,22 @@ Keep keepFor(std::string_view id, const data::TilemapDef* after) {
             return after->autotile(slot.id) != nullptr;
         case data::CellKind::Anitile:
             return after->anitile(slot.id) != nullptr;
+        case data::CellKind::Shadowtile:
+            return after->shadowtile(slot.id) != nullptr;
         case data::CellKind::Empty:
             break;
         }
         return false;
     };
-    keep.cell = [id, after](const data::LayerSlot& slot, int column, int row) {
+    keep.cell = [id, after](data::CellKind kind, const data::LayerSlot& slot, int column, int row) {
         if (slot.tilemap != id) {
             return true;
+        }
+        if (kind == data::CellKind::Shadowtile) {
+            // Часть тенетайла: он есть, часть — в его размере, ячейка палитры заполнена.
+            const data::ShadowtileDef* shadowtile = after == nullptr ? nullptr : after->shadowtile(slot.id);
+            return shadowtile != nullptr && column < shadowtile->width && row < shadowtile->height &&
+                   after->shadowtilePalette.cell(shadowtile->x + column, shadowtile->y + row) != nullptr;
         }
         const data::TilesetDef* tileset = after == nullptr ? nullptr : after->tileset(slot.id);
         const data::PaletteCell* cell = tileset == nullptr ? nullptr : tileset->cell(column, row);
@@ -453,10 +528,18 @@ void storeTilemap(JsonDocument& document, const data::TilemapDef& tilemap) {
     setOrdered(document, "tilesets", std::move(tilesets), kTilemapKeyOrder);
     setOrdered(document, "autotiles", autotilesJson(tilemap), kTilemapKeyOrder);
     setOrdered(document, "anitiles", anitilesJson(tilemap), kTilemapKeyOrder);
-    // Свет тайла — с версии 2; тайлмап без света остаётся версии 1 (его читает и движок до M13d). Версия не
-    // понижается: убранный свет не меняет файл сверх самого свойства.
-    if (usesLight(tilemap) && intOr(document, "version", 1) < data::kTilemapFormatVersion) {
-        document["version"] = data::kTilemapFormatVersion;
+    // Тенетайлы (доработка M13d) — с версии 3, свет тайла — с версии 2; тайлмап без них остаётся версии 1 (его читает
+    // и движок до M13d), раздела без тенетайлов в файле нет. Версия не понижается: убранный свет не меняет файл сверх
+    // самого свойства.
+    int version = usesLight(tilemap) || paletteLight(tilemap.shadowtilePalette) ? 2 : 1;
+    if (usesShadowtiles(tilemap)) {
+        setOrdered(document, "shadowtiles", shadowtilesJson(tilemap), kTilemapKeyOrder);
+        version = 3;
+    } else {
+        document.erase("shadowtiles");
+    }
+    if (intOr(document, "version", 1) < version) {
+        document["version"] = version;
     }
 }
 
@@ -709,6 +792,8 @@ const std::vector<data::LayerSlot>& SlotLists::of(data::CellKind kind) const noe
         return autotiles;
     case data::CellKind::Anitile:
         return anitiles;
+    case data::CellKind::Shadowtile:
+        return shadowtiles;
     case data::CellKind::Tile:
     case data::CellKind::Empty:
         break;
@@ -721,7 +806,7 @@ std::vector<data::LayerSlot>& SlotLists::of(data::CellKind kind) noexcept {
 }
 
 SlotLists slotsOf(const data::TileLayerDef& layer) {
-    return {layer.tilesets, layer.autotiles, layer.anitiles};
+    return {layer.tilesets, layer.autotiles, layer.anitiles, layer.shadowtiles};
 }
 
 SlotLists layerSlots(const JsonDocument& map, int layer) {
@@ -802,7 +887,7 @@ int addLayerSlot(JsonDocument& map, int layer, data::CellKind kind, const data::
     if (const auto found = std::find(list.begin(), list.end(), slot); found != list.end()) {
         return static_cast<int>(found - list.begin());
     }
-    if (list.size() >= static_cast<std::size_t>(data::kMaxLayerSlots) || layerAt(map, layer) == nullptr) {
+    if (list.size() >= static_cast<std::size_t>(data::maxLayerSlots(kind)) || layerAt(map, layer) == nullptr) {
         return -1;
     }
     list.push_back(slot);
@@ -826,7 +911,7 @@ int removeLayerSlot(JsonDocument& map, int layer, data::CellKind kind, int index
         }
         return position++ != index;
     };
-    keep.cell = [](const data::LayerSlot&, int, int) { return true; };
+    keep.cell = [](data::CellKind, const data::LayerSlot&, int, int) { return true; };
     keep.event = [](const data::EventTileRef&) { return true; };
     const int cleared = cleanMap(single, keep, true).cells;
     *object = std::move(single["layers"][0]);
@@ -861,6 +946,9 @@ TileRef tileRefOf(const SlotLists& slots, int code) {
     if (kind == data::CellKind::Tile) {
         ref.column = data::tileColumn(code);
         ref.row = data::tileRow(code);
+    } else if (kind == data::CellKind::Shadowtile) {
+        ref.column = data::partColumn(code);
+        ref.row = data::partRow(code);
     }
     return ref;
 }
@@ -872,7 +960,7 @@ std::optional<int> codeOf(SlotLists& slots, const TileRef& ref, bool add) {
     std::vector<data::LayerSlot>& list = slots.of(ref.kind);
     auto found = std::find(list.begin(), list.end(), ref.slot);
     if (found == list.end()) {
-        if (!add || list.size() >= static_cast<std::size_t>(data::kMaxLayerSlots)) {
+        if (!add || list.size() >= static_cast<std::size_t>(data::maxLayerSlots(ref.kind))) {
             return std::nullopt;
         }
         list.push_back(ref.slot);
@@ -886,6 +974,8 @@ std::optional<int> codeOf(SlotLists& slots, const TileRef& ref, bool add) {
         return data::autotileCode(slot);
     case data::CellKind::Anitile:
         return data::anitileCode(slot);
+    case data::CellKind::Shadowtile:
+        return data::shadowtileCode(slot, ref.column, ref.row);
     case data::CellKind::Empty:
         break;
     }

@@ -1,7 +1,7 @@
 // Окно «Тайлмаппер» (M11a; строка окон engineer): тайлмапы проекта — мастер-файлы (1–5 изображений папки
-// assets/tilesets/), тайлсеты, автотайлы и анитайлы со свойствами тайлов. Слева — список тайлмапов и поля
-// выбранного; справа — вкладки разделов: палитра (ячейки 48×48) и мастер-файл с сеткой 48×48. Режим «Вставка» —
-// ячейки палитры из мастер-файла (тайл, блок автотайла, кадры анитайла), режим «Свойства» — кисти
+// assets/tilesets/), тайлсеты, автотайлы, анитайлы и тенетайлы (доработка M13d) со свойствами тайлов. Слева — список
+// тайлмапов и поля выбранного; справа — вкладки разделов: палитра (ячейки 48×48) и мастер-файл с сеткой 48×48. Режим
+// «Вставка» — ячейки палитры из мастер-файла (тайл, блок автотайла, кадры анитайла), режим «Свойства» — кисти
 // проходимости, сторон и terrain-тега. Каждая правка и мазок кистью — шаг истории; правка, которая отнимает у
 // карт нарисованное (решение 4 плана M11), сначала спрашивает.
 
@@ -123,6 +123,18 @@ void remapImages(data::TilemapDef& tilemap, const std::function<int(int)>& remap
         });
         return anitile.frames.empty();
     });
+    // Ячейки палитры тенетайлов пустеют, как у тайлсета; сами тенетайлы остаются (их пустые части не рисуются).
+    for (data::PaletteCell& cell : tilemap.shadowtilePalette.cells) {
+        if (!cell.filled) {
+            continue;
+        }
+        const int image = remap(cell.src.image);
+        if (image < 0) {
+            cell = {};
+        } else {
+            cell.src.image = image;
+        }
+    }
 }
 
 // Сетка палитры: columns × rows ячеек по cell точек от текущего места окна; draw рисует видимые ячейки.
@@ -555,6 +567,8 @@ void EditorApp::drawTilemapperSection(const data::TilemapDef& tilemap) {
                 m_tilemapper.column = 0;
                 m_tilemapper.row = 0;
                 m_tilemapper.frame = -1;
+                m_tilemapper.selectWidth = 1;
+                m_tilemapper.selectHeight = 1;
             }
             body();
             ImGui::EndTabItem();
@@ -563,6 +577,7 @@ void EditorApp::drawTilemapperSection(const data::TilemapDef& tilemap) {
     tab("tilemapper.tilesets", 0, [&] { drawTilesetSection(tilemap, masters); });
     tab("tilemapper.autotiles", 1, [&] { drawAutotileSection(tilemap, masters); });
     tab("tilemapper.anitiles", 2, [&] { drawAnitileSection(tilemap, masters); });
+    tab("tilemapper.shadowtiles", 3, [&] { drawShadowtileSection(tilemap, masters); });
     m_tilemapper.selectSection = false;
     ImGui::EndTabBar();
 }
@@ -1402,6 +1417,269 @@ void EditorApp::drawAnitileSection(const data::TilemapDef& tilemap, const Master
             state.frame = static_cast<int>(target->frames.size()) - 1;
         }
         commitTilemap(after, trf("history.anitileFrames", tilemap.id));
+    }
+    ImGui::EndChild();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Раздел «Тенетайлы» (доработка M13d): одна палитра ячеек из мастер-файлов, а в ней — тенетайлы: прямоугольники
+// до 8×8 ячеек (1×1 — тайл, больше — мультитайл). Тенетайл отбрасывает тень, как персонаж, на каком бы слое
+// карты он ни лежал. Рамка мышью по палитре выбирает ячейки, «Сделать тенетайлом» превращает их в тенетайл
+// (тенетайлы под рамкой заменяются), «Разбить» его удаляет — ячейки остаются. Свойства — у каждой ячейки.
+
+namespace {
+
+bool overlaps(const data::ShadowtileDef& item, int column, int row, int width, int height) {
+    return item.x < column + width && column < item.x + item.width && item.y < row + height &&
+           row < item.y + item.height;
+}
+
+} // namespace
+
+void EditorApp::drawShadowtileSection(const data::TilemapDef& tilemap, const MasterSet& masters) {
+    TilemapperState& state = m_tilemapper;
+    const std::string label = trf("history.editTilemap", tilemap.id);
+    const data::TilesetDef& palette = tilemap.shadowtilePalette;
+    hintWrapped(tr("tilemapper.shadowtilesHint"));
+    // Размер палитры: тенетайлы, что за её краем, удаляются (карты об этом спросят).
+    const auto resize = [&](int columns, int rows) {
+        data::TilemapDef after = tilemap;
+        after.shadowtilePalette.resize(columns, rows);
+        std::erase_if(after.shadowtiles, [&](const data::ShadowtileDef& item) {
+            return item.x + item.width > columns || item.y + item.height > rows;
+        });
+        commitTilemap(after, trf("history.resizePalette", tilemap.id));
+    };
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 6.0f);
+    int value = 0;
+    if (intField(tr("tilemapper.columns"), palette.columns, value)) {
+        resize(std::clamp(value, 1, data::kMaxPaletteSide), palette.rows);
+    }
+    ImGui::SameLine();
+    if (intField(tr("tilemapper.rows"), palette.rows, value)) {
+        resize(palette.columns, std::clamp(value, 1, data::kMaxPaletteSide));
+    }
+    ImGui::PopItemWidth();
+
+    state.column = std::clamp(state.column, 0, palette.columns - 1);
+    state.row = std::clamp(state.row, 0, palette.rows - 1);
+    state.selectWidth = std::clamp(state.selectWidth, 1, palette.columns - state.column);
+    state.selectHeight = std::clamp(state.selectHeight, 1, palette.rows - state.row);
+    const int selColumn = state.column;
+    const int selRow = state.row;
+    const int selWidth = state.selectWidth;
+    const int selHeight = state.selectHeight;
+    bool filled = false;
+    for (int row = selRow; row < selRow + selHeight && !filled; ++row) {
+        for (int column = selColumn; column < selColumn + selWidth && !filled; ++column) {
+            filled = palette.cell(column, row) != nullptr;
+        }
+    }
+    const bool fits = selWidth <= data::kMaxMultitileSide && selHeight <= data::kMaxMultitileSide;
+    const auto covered = std::ranges::count_if(tilemap.shadowtiles, [&](const data::ShadowtileDef& item) {
+        return overlaps(item, selColumn, selRow, selWidth, selHeight);
+    });
+    const bool room = static_cast<int>(tilemap.shadowtiles.size()) - covered < data::kMaxTilemapShadowtiles;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!fits || !filled || !room);
+    if (ImGui::Button(trf("tilemapper.makeShadowtile", std::to_string(selWidth), std::to_string(selHeight)).c_str())) {
+        data::TilemapDef after = tilemap;
+        data::ShadowtileDef item;
+        // Тенетайл с тем же левым верхним углом сохраняет ID и имя: части на картах остаются на месте. Иначе ID —
+        // свободный и до замены (части заменённых тенетайлов не перейдут к новому).
+        if (const data::ShadowtileDef* same = tilemap.shadowtileAt(selColumn, selRow);
+            same != nullptr && same->x == selColumn && same->y == selRow) {
+            item.id = same->id;
+            item.name = same->name;
+        } else {
+            item.id = freeId(tilemap.shadowtiles, data::kMaxTilemapItemId);
+        }
+        std::erase_if(after.shadowtiles, [&](const data::ShadowtileDef& other) {
+            return overlaps(other, selColumn, selRow, selWidth, selHeight);
+        });
+        if (item.id == 0) {
+            item.id = freeId(after.shadowtiles, data::kMaxTilemapItemId);
+        }
+        if (item.name.empty()) {
+            item.name = trf("tilemapper.shadowtileName", std::to_string(item.id));
+        }
+        item.x = selColumn;
+        item.y = selRow;
+        item.width = selWidth;
+        item.height = selHeight;
+        after.shadowtiles.push_back(std::move(item));
+        std::ranges::sort(after.shadowtiles, {}, &data::ShadowtileDef::id);
+        commitTilemap(after, trf("history.makeShadowtile", tilemap.id));
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tr(!fits ? "tilemapper.shadowtileTooBig" : "tilemapper.makeShadowtileHint"));
+    }
+    const data::ShadowtileDef* current = tilemap.shadowtileAt(selColumn, selRow);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(current == nullptr);
+    if (ImGui::Button(tr("tilemapper.splitShadowtile")) && current != nullptr) {
+        data::TilemapDef after = tilemap;
+        const int id = current->id;
+        std::erase_if(after.shadowtiles, [&](const data::ShadowtileDef& item) { return item.id == id; });
+        commitTilemap(after, trf("history.splitShadowtile", tilemap.id));
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tr("tilemapper.splitShadowtileHint"));
+    }
+
+    const float cell = static_cast<float>(data::kTileSize);
+    const float half = paletteWidth();
+    const float sectionSize = sectionHeight();
+    ImGui::BeginChild("palette", ImVec2(half, sectionSize), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_HorizontalScrollbar);
+    const GridState grid = drawGrid("grid", palette.columns, palette.rows, cell,
+                                    [&](ImDrawList& list, int column, int row, ImVec2 a, ImVec2 b) {
+                                        const data::PaletteCell* paletteCell = palette.cell(column, row);
+                                        if (paletteCell == nullptr) {
+                                            return;
+                                        }
+                                        masters.draw(list, paletteCell->src, a, b);
+                                        if (state.properties) {
+                                            drawPropsBadge(list, paletteCell->props, a, b);
+                                        }
+                                    });
+    // Тенетайлы — голубыми рамками, текущий — ярче.
+    for (const data::ShadowtileDef& item : tilemap.shadowtiles) {
+        const bool active = current != nullptr && current->id == item.id;
+        outline(grid, item.x, item.y, item.width, item.height,
+                active ? IM_COL32(120, 220, 255, 255) : IM_COL32(90, 170, 230, 170), active ? 2.5f : 1.5f);
+    }
+    const bool selecting = !state.properties || state.brush == TileBrush::Select;
+    if (state.paletteDrag && selecting) {
+        const int column = grid.hovered ? grid.column : state.column;
+        const int row = grid.hovered ? grid.row : state.row;
+        const int fromColumn = std::min(state.paletteDrag->first, column);
+        const int fromRow = std::min(state.paletteDrag->second, row);
+        state.column = fromColumn;
+        state.row = fromRow;
+        state.selectWidth = std::abs(column - state.paletteDrag->first) + 1;
+        state.selectHeight = std::abs(row - state.paletteDrag->second) + 1;
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            state.paletteDrag.reset();
+        }
+    } else {
+        state.paletteDrag.reset();
+    }
+    outline(grid, state.column, state.row, state.selectWidth, state.selectHeight, IM_COL32(255, 230, 90, 255), 2.5f);
+    if (state.properties) {
+        paintProps(
+            tilemap, grid,
+            [&](data::TilemapDef& after, int column, int row) -> data::TileProps* {
+                data::PaletteCell* paletteCell = after.shadowtilePalette.at(column, row);
+                return paletteCell != nullptr && paletteCell->filled ? &paletteCell->props : nullptr;
+            },
+            static_cast<int>(state.brush), state.brushPassage, state.brushTerrain, state.stroke, state.strokeCells,
+            [&](const data::TilemapDef& after) { commitTilemap(after, label); },
+            [&] { return Transaction(*m_project, trf("history.tileProps", tilemap.id), {}); });
+    }
+    if (grid.hovered) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && selecting) {
+            state.column = grid.column;
+            state.row = grid.row;
+            state.selectWidth = 1;
+            state.selectHeight = 1;
+            state.paletteDrag = std::pair{grid.column, grid.row};
+        }
+        if (const data::PaletteCell* paletteCell = palette.cell(grid.column, grid.row)) {
+            std::string tooltip =
+                trf("tilemapper.cellTooltip", std::to_string(grid.column), std::to_string(grid.row),
+                    std::to_string(paletteCell->src.image + 1), std::to_string(paletteCell->src.column),
+                    std::to_string(paletteCell->src.row), tr(passageKey(paletteCell->props.passage)),
+                    std::to_string(paletteCell->props.terrainTag));
+            if (const data::ShadowtileDef* item = tilemap.shadowtileAt(grid.column, grid.row)) {
+                tooltip += "\n" + trf("tilemapper.shadowtileTooltip", m_project->text(item->name),
+                                      std::to_string(item->width), std::to_string(item->height));
+            }
+            ImGui::SetTooltip("%s", tooltip.c_str());
+        }
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && palette.cell(grid.column, grid.row) != nullptr) {
+            data::TilemapDef after = tilemap;
+            *after.shadowtilePalette.at(grid.column, grid.row) = {};
+            commitTilemap(after, trf("history.clearCell", tilemap.id));
+        }
+    }
+    if (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_Delete, false) &&
+        palette.cell(state.column, state.row) != nullptr) {
+        data::TilemapDef after = tilemap;
+        *after.shadowtilePalette.at(state.column, state.row) = {};
+        commitTilemap(after, trf("history.clearCell", tilemap.id));
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("master", ImVec2(masterWidth(), sectionSize), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_HorizontalScrollbar);
+    // Тенетайл под выбранной ячейкой — имя и размер; ниже — поля ячейки.
+    if (current != nullptr) {
+        std::string name;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (textField(tr("tilemapper.shadowtileField"), m_project->text(current->name), name)) {
+            data::TilemapDef after = tilemap;
+            Transaction edit(*m_project, label, {m_project->stringsPath()});
+            const int id = current->id;
+            for (data::ShadowtileDef& item : after.shadowtiles) {
+                if (item.id == id) {
+                    item.name = m_project->setText(current->name, name);
+                }
+            }
+            applyTilemap(*m_project, edit, after);
+            edit.commit(m_history);
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", trf("tilemapper.shadowtileSize", std::to_string(current->id),
+                                      std::to_string(current->width), std::to_string(current->height))
+                                      .c_str());
+    } else {
+        hintWrapped(tr("tilemapper.noShadowtileHere"));
+    }
+    if (const data::PaletteCell* selected = palette.cell(state.column, state.row)) {
+        ImGui::TextUnformatted(trf("tilemapper.cellFields", std::to_string(state.column), std::to_string(state.row),
+                                   std::to_string(selected->src.image + 1), std::to_string(selected->src.column),
+                                   std::to_string(selected->src.row))
+                                   .c_str());
+        data::TileProps props = selected->props;
+        if (drawTileProps(props)) {
+            data::TilemapDef after = tilemap;
+            after.shadowtilePalette.at(state.column, state.row)->props = props;
+            commitTilemap(after, trf("history.tileProps", tilemap.id));
+        }
+    } else {
+        hintWrapped(trf("tilemapper.cellEmpty", std::to_string(state.column), std::to_string(state.row)).c_str());
+    }
+    ImGui::Separator();
+    if (const std::optional<MasterPick> pick = drawMasterImage(tilemap, masters, true, {})) {
+        // Ячейка или рамка мастер-файла — в палитру с выбранной ячейки (как у тайлсета); рамка выбирает
+        // поставленные ячейки — их сразу можно сделать тенетайлом.
+        data::TilemapDef after = tilemap;
+        const int fromColumn = std::min(pick->first.column, pick->last.column);
+        const int fromRow = std::min(pick->first.row, pick->last.row);
+        const int width = std::abs(pick->last.column - pick->first.column) + 1;
+        const int height = std::abs(pick->last.row - pick->first.row) + 1;
+        for (int dy = 0; dy < height; ++dy) {
+            for (int dx = 0; dx < width; ++dx) {
+                if (data::PaletteCell* paletteCell = after.shadowtilePalette.at(state.column + dx, state.row + dy)) {
+                    *paletteCell = {true, {pick->first.image, fromColumn + dx, fromRow + dy}, {}};
+                }
+            }
+        }
+        commitTilemap(after, trf("history.placeTile", tilemap.id));
+        if (width == 1 && height == 1) {
+            state.selectWidth = 1;
+            state.selectHeight = 1;
+            if (++state.column >= palette.columns) {
+                state.column = 0;
+                state.row = std::min(state.row + 1, palette.rows - 1);
+            }
+        } else {
+            state.selectWidth = width;
+            state.selectHeight = height;
+        }
     }
     ImGui::EndChild();
 }

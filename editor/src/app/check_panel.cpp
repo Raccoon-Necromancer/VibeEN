@@ -211,7 +211,10 @@ void EditorApp::openSite(const std::string& file, const JsonPointer& pointer) {
                                    : file.substr(kTilemapsDir.size(), file.size() - kTilemapsDir.size() - 5);
         openTilemapper(id);
         if (!tokens.empty()) {
-            const int section = tokens[0] == "autotiles" ? 1 : tokens[0] == "anitiles" ? 2 : 0;
+            const int section = tokens[0] == "autotiles"     ? 1
+                                : tokens[0] == "anitiles"    ? 2
+                                : tokens[0] == "shadowtiles" ? 3
+                                                             : 0;
             m_tilemapper.section = section;
             m_tilemapper.selectSection = true;
             if (section == 0 && tokens[0] == "tilesets" && tokens.size() >= 2 && document != nullptr) {

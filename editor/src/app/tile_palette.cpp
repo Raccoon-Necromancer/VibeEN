@@ -87,6 +87,12 @@ std::string EditorApp::tileRefLabel(const TileRef& ref) {
         return anitile != nullptr ? trf("tileref.anitile", m_project->text(anitile->name))
                                   : std::string(tr("tileref.missing"));
     }
+    case data::CellKind::Shadowtile: {
+        const data::ShadowtileDef* shadowtile = tilemap != nullptr ? tilemap->shadowtile(ref.slot.id) : nullptr;
+        return shadowtile != nullptr ? trf("tileref.shadowtile", m_project->text(shadowtile->name),
+                                           std::to_string(ref.column), std::to_string(ref.row))
+                                     : std::string(tr("tileref.missing"));
+    }
     case data::CellKind::Empty:
         break;
     }
@@ -120,6 +126,14 @@ void EditorApp::drawTileRef(ImDrawList& list, const TileRef& ref, ImVec2 a, floa
             masters.drawAnitile(
                 list, *anitile,
                 anim::animationFrame(static_cast<int>(anitile->frames.size()), anitile->frameTime, m_time), a, size);
+        }
+        break;
+    case data::CellKind::Shadowtile:
+        if (const data::ShadowtileDef* shadowtile = tilemap->shadowtile(ref.slot.id)) {
+            if (const data::PaletteCell* cell =
+                    tilemap->shadowtilePalette.cell(shadowtile->x + ref.column, shadowtile->y + ref.row)) {
+                masters.draw(list, cell->src, a, b);
+            }
         }
         break;
     case data::CellKind::Empty:
@@ -213,6 +227,9 @@ void EditorApp::drawTilePalette() {
                 case PaletteTab::Anitiles:
                     drawItemTab(*layer, data::CellKind::Anitile);
                     break;
+                case PaletteTab::Shadowtiles:
+                    drawShadowtileTab(*layer);
+                    break;
                 }
                 ImGui::EndTabItem();
             }
@@ -220,6 +237,7 @@ void EditorApp::drawTilePalette() {
         tab("palette.tabTilesets", PaletteTab::Tilesets, layer->tilesets.size());
         tab("palette.tabAutotiles", PaletteTab::Autotiles, layer->autotiles.size());
         tab("palette.tabAnitiles", PaletteTab::Anitiles, layer->anitiles.size());
+        tab("palette.tabShadowtiles", PaletteTab::Shadowtiles, layer->shadowtiles.size());
         m_selectPaletteTab = false;
         ImGui::EndTabBar();
     }
@@ -402,6 +420,106 @@ void EditorApp::drawItemTab(const data::TileLayerDef& layer, data::CellKind kind
     }
     ImGui::Spacing();
     ImGui::TextWrapped("%s", tr(autotiles ? "palette.autotileHint" : "palette.anitileHint"));
+    ImGui::EndChild();
+}
+
+TileBlock EditorApp::shadowtileStamp(const data::TileLayerDef& layer, int slot) const {
+    const data::LayerSlot* assigned = slot >= 0 && static_cast<std::size_t>(slot) < layer.shadowtiles.size()
+                                          ? &layer.shadowtiles[static_cast<std::size_t>(slot)]
+                                          : nullptr;
+    const data::TilemapDef* tilemap = assigned != nullptr ? m_project->tilemaps().find(assigned->tilemap) : nullptr;
+    const data::ShadowtileDef* shadowtile = tilemap != nullptr ? tilemap->shadowtile(assigned->id) : nullptr;
+    if (shadowtile == nullptr) {
+        return TileBlock::single(data::kNoTile);
+    }
+    TileBlock stamp{shadowtile->width, shadowtile->height, {}};
+    for (int row = 0; row < shadowtile->height; ++row) {
+        for (int column = 0; column < shadowtile->width; ++column) {
+            const bool filled = tilemap->shadowtilePalette.cell(shadowtile->x + column, shadowtile->y + row) != nullptr;
+            stamp.cells.push_back(filled ? data::shadowtileCode(slot, column, row) : data::kNoTile);
+        }
+    }
+    return stamp;
+}
+
+void EditorApp::drawShadowtileTab(const data::TileLayerDef& layer) {
+    if (layer.shadowtiles.empty()) {
+        ImGui::TextWrapped("%s", tr("palette.noShadowtiles"));
+        return;
+    }
+    const SlotLists layerSlots = slotsOf(layer);
+    // Выбран тот тенетайл, кисть которого сейчас — его части от левого верхнего угла.
+    const int selected = m_stampSlots == layerSlots && !m_stamp.cells.empty() &&
+                                 data::cellKind(m_stamp.cells[0]) == data::CellKind::Shadowtile &&
+                                 data::partColumn(m_stamp.cells[0]) == 0 && data::partRow(m_stamp.cells[0]) == 0
+                             ? data::cellSlot(m_stamp.cells[0])
+                             : -1;
+    ImGui::BeginChild("items");
+    const float icon = std::clamp(ImGui::GetFontSize() * 3.5f, 40.0f, static_cast<float>(data::kTileSize) * 2.0f);
+    const float itemWidth = icon + ImGui::GetFontSize() * 2.0f;
+    const float available = ImGui::GetContentRegionAvail().x;
+    const int perRow = std::max(1, static_cast<int>(available / (itemWidth + ImGui::GetStyle().ItemSpacing.x)));
+    ImDrawList& drawList = *ImGui::GetWindowDrawList();
+    for (std::size_t i = 0; i < layer.shadowtiles.size(); ++i) {
+        const data::LayerSlot& slot = layer.shadowtiles[i];
+        const data::TilemapDef* tilemap = m_project->tilemaps().find(slot.tilemap);
+        const data::ShadowtileDef* shadowtile = tilemap != nullptr ? tilemap->shadowtile(slot.id) : nullptr;
+        const std::string name =
+            shadowtile != nullptr ? m_project->text(shadowtile->name) : "#" + std::to_string(slot.id);
+        if (i % static_cast<std::size_t>(perRow) != 0) {
+            ImGui::SameLine();
+        }
+        ImGui::PushID(static_cast<int>(i));
+        const ImVec2 a = ImGui::GetCursorScreenPos();
+        const float height = icon + ImGui::GetTextLineHeightWithSpacing();
+        if (ImGui::InvisibleButton("item", ImVec2(itemWidth, height))) {
+            setStamp(shadowtileStamp(layer, static_cast<int>(i)), layerSlots);
+            m_paletteSelection.reset();
+            if (m_tool == Tool::Eyedropper || m_tool == Tool::Select) {
+                m_tool = Tool::Pencil;
+            }
+        }
+        const bool hovered = ImGui::IsItemHovered();
+        const ImVec2 iconPos(a.x + (itemWidth - icon) * 0.5f, a.y);
+        drawList.AddRectFilled(iconPos, ImVec2(iconPos.x + icon, iconPos.y + icon), IM_COL32(20, 20, 24, 255));
+        if (shadowtile != nullptr) {
+            // Мультитайл целиком, вписанный в значок по большей стороне.
+            const MasterSet masters = masterSet(*tilemap);
+            const float cell = icon / static_cast<float>(std::max(shadowtile->width, shadowtile->height));
+            const ImVec2 start(iconPos.x + (icon - cell * static_cast<float>(shadowtile->width)) * 0.5f,
+                               iconPos.y + (icon - cell * static_cast<float>(shadowtile->height)) * 0.5f);
+            for (int row = 0; row < shadowtile->height; ++row) {
+                for (int column = 0; column < shadowtile->width; ++column) {
+                    if (const data::PaletteCell* part =
+                            tilemap->shadowtilePalette.cell(shadowtile->x + column, shadowtile->y + row)) {
+                        const ImVec2 p(start.x + cell * static_cast<float>(column),
+                                       start.y + cell * static_cast<float>(row));
+                        masters.draw(drawList, part->src, p, ImVec2(p.x + cell, p.y + cell));
+                    }
+                }
+            }
+        }
+        const ImVec2 textSize = ImGui::CalcTextSize(name.c_str());
+        const float textX = a.x + std::max(0.0f, (itemWidth - textSize.x) * 0.5f);
+        drawList.PushClipRect(ImVec2(a.x, a.y), ImVec2(a.x + itemWidth, a.y + height), true);
+        drawList.AddText(ImVec2(textX, a.y + icon + 2.0f), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
+        drawList.PopClipRect();
+        if (static_cast<int>(i) == selected) {
+            drawList.AddRect(ImVec2(iconPos.x - 2.0f, iconPos.y - 2.0f),
+                             ImVec2(iconPos.x + icon + 2.0f, iconPos.y + icon + 2.0f), IM_COL32(255, 230, 90, 255),
+                             0.0f, 2.5f);
+        } else if (hovered) {
+            drawList.AddRect(iconPos, ImVec2(iconPos.x + icon, iconPos.y + icon), IM_COL32(255, 255, 255, 160));
+        }
+        if (hovered && shadowtile != nullptr) {
+            ImGui::SetTooltip("%s", trf("palette.shadowtileTooltip", name, slot.tilemap,
+                                        std::to_string(shadowtile->width), std::to_string(shadowtile->height))
+                                        .c_str());
+        }
+        ImGui::PopID();
+    }
+    ImGui::Spacing();
+    ImGui::TextWrapped("%s", tr("palette.shadowtileHint"));
     ImGui::EndChild();
 }
 

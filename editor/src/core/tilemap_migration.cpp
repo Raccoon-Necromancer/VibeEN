@@ -299,7 +299,7 @@ std::string convertLegacyMap(JsonDocument& map, const std::map<std::string, Lega
                 const std::optional<int> code = codeOf(slots, ref, true);
                 if (!code) {
                     return where(core::msg("migrate.tooManySlots", "слой \"{0}\": назначений больше {1}", layerName,
-                                           data::kMaxLayerSlots));
+                                           data::maxLayerSlots(ref.kind)));
                 }
                 value = *code;
             }

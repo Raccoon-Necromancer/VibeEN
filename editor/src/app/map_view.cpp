@@ -249,7 +249,8 @@ void EditorApp::reloadMap(MapLoad* prepared) {
     const int layers = static_cast<int>(def.layers.size());
     m_map = std::move(session);
     // Графика — когда сессия уже на месте: она держит указатели на таблицу и атлас сессии.
-    m_map.tiles.build(m_renderer, m_map.atlas.get(), *m_map.def, m_map.table, MapSession::tileSize());
+    // Тенетайлы (доработка M13d) — на своём слое: окно карты правит слои.
+    m_map.tiles.build(m_renderer, m_map.atlas.get(), *m_map.def, m_map.table, MapSession::tileSize(), true);
     // Кисть хранит назначения слоя, на котором собрана, и переводится на слой мазка (paintStamp).
     fitReplaceTile();
     if (!sameMap) {
@@ -409,6 +410,11 @@ bool EditorApp::refAvailable(const TileRef& ref) {
         return tilemap->autotile(ref.slot.id) != nullptr;
     case data::CellKind::Anitile:
         return tilemap->anitile(ref.slot.id) != nullptr;
+    case data::CellKind::Shadowtile: {
+        const data::ShadowtileDef* shadowtile = tilemap->shadowtile(ref.slot.id);
+        return shadowtile != nullptr && ref.column < shadowtile->width && ref.row < shadowtile->height &&
+               tilemap->shadowtilePalette.cell(shadowtile->x + ref.column, shadowtile->y + ref.row) != nullptr;
+    }
     case data::CellKind::Empty:
         break;
     }
@@ -435,6 +441,14 @@ void EditorApp::pick(int x, int y) {
     if (layer == nullptr) {
         return;
     }
+    if (data::cellKind(value) == data::CellKind::Shadowtile) {
+        // Часть тенетайла — кистью весь мультитайл (как его ставит палитра).
+        m_paletteTab = PaletteTab::Shadowtiles;
+        m_selectPaletteTab = true;
+        m_paletteSelection.reset();
+        setStamp(shadowtileStamp(*layer, data::cellSlot(value)), slotsOf(*layer));
+        return;
+    }
     setStamp(TileBlock::single(value), slotsOf(*layer));
     m_paletteSelection.reset();
     m_selectPaletteTab = value != data::kNoTile;
@@ -451,6 +465,7 @@ void EditorApp::pick(int x, int y) {
     case data::CellKind::Anitile:
         m_paletteTab = PaletteTab::Anitiles;
         break;
+    case data::CellKind::Shadowtile:
     case data::CellKind::Empty:
         break;
     }
@@ -720,28 +735,18 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
         renderer.drawRect({0.0f, 0.0f, static_cast<float>(def.width) * tile, static_cast<float>(def.height) * tile},
                           render::Color::rgba8(16, 16, 20));
     }
-    // «Вид → Освещение и тени» (M13d): маска теней — после слоёв под первым слоем с флажком «отбрасывает тень», как
-    // в игре (MapScene::draw); свет — после верхних слоёв и параллакса, до погоды.
+    // «Вид → Освещение и тени» (M13d): маска теней — после нижних слоёв, перед персонажами, как в игре
+    // (MapScene::draw); тенетайлы (доработка M13d) нарисованы на своих слоях — поверх маски они рисуются ещё раз, и
+    // своя тень на них не ложится. Свет — после верхних слоёв и параллакса, до погоды.
     const bool lit = lightingPreviewShown();
-    std::size_t shadowLayer = def.layers.size();
-    if (lit) {
-        for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
-            if (def.layers[layer].shadow) {
-                shadowLayer = layer;
-                break;
-            }
-        }
-    }
     for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
-        if (lit && layer == shadowLayer) {
-            m_lightingPreview.lighting.applyShadows(renderer);
-        }
         if (!m_layerHidden[layer]) {
             m_map.tiles.draw(renderer, visible, false, m_time, static_cast<int>(layer));
         }
     }
-    if (lit && shadowLayer == def.layers.size()) {
-        m_lightingPreview.lighting.applyShadows(renderer); // слоёв с флажком нет — перед персонажами
+    if (lit) {
+        m_lightingPreview.lighting.applyShadows(renderer);
+        drawShadowtilePieces(renderer, visible);
     }
     for (const MapSession::EventSprite& event : m_map.events) {
         if (event.sheet == nullptr && event.tile >= 0) {
@@ -780,6 +785,25 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
         m_lightingPreview.lighting.applyLight(renderer);
     }
     drawWeatherPreview(renderer, visible); // «Вид → Погода» — поверх карты, как в игре
+}
+
+void EditorApp::drawShadowtilePieces(render::Renderer& renderer, const render::RectF& visible) {
+    const gameplay::ShadowtileIndex& pieces = m_lightingPreview.pieces;
+    const gameplay::TileAtlas& atlas = m_map.atlas.get();
+    const float tile = m_map.tileSize();
+    pieces.forEachIn(visible, [&](std::size_t index) {
+        const gameplay::ShadowtilePiece& piece = pieces[index];
+        if (piece.layer < m_layerHidden.size() && m_layerHidden[piece.layer]) {
+            return;
+        }
+        const data::TableTile* part = m_map.table.tile(piece.tile);
+        const int cell = part != nullptr ? part->frameCell(0) : -1;
+        const int page = atlas.pageOf(cell);
+        if (page >= 0 && static_cast<std::size_t>(page) < atlas.pages.size()) {
+            renderer.drawSprite(atlas.pages[static_cast<std::size_t>(page)], atlas.cellRect(cell),
+                                {piece.x, piece.y, tile, tile});
+        }
+    });
 }
 
 void EditorApp::drawParallaxPreview(render::Renderer& renderer, const render::RectF& visible,

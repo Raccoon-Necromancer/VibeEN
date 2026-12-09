@@ -2,6 +2,7 @@
 
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/history.hpp>
+#include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <rccfrg/core/file.hpp>
@@ -28,6 +29,13 @@ namespace {
 
 std::span<const std::uint8_t> bytesOf(const std::string& text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
+}
+
+// Документ, прочитанный с диска: карта старой версии — в версию 5 (доработка M13d, upgradeMapDocument).
+void upgradeDocument(std::string_view path, JsonDocument& document) {
+    if (path.starts_with(kMapsDir) && path != kMapIndexPath) {
+        (void)upgradeMapDocument(document);
+    }
 }
 
 // Время изменения и размер файла на диске (файл не читается); файла нет — nullopt и 0.
@@ -180,6 +188,7 @@ core::Future<std::unique_ptr<EditorProject>> EditorProject::openAsync(const std:
                     std::optional<OpenedDocument> result;
                     std::string error;
                     if (std::optional<JsonDocument> document = data::parseJsonDocument(bytes, error)) {
+                        upgradeDocument(path, *document);
                         std::shared_ptr<const std::string> text;
                         if (data::jsonStyleForPath(path) == data::JsonStyle::Map) {
                             text =
@@ -417,6 +426,9 @@ EditorProject::File* EditorProject::load(std::string_view path, std::string* err
         }
         std::string parseError;
         file.document = data::parseJsonDocument(*bytes, parseError);
+        if (file.document) {
+            upgradeDocument(path, *file.document);
+        }
         if (!file.document) {
             std::string message = fullPath + ": " + parseError;
             if (error != nullptr) {
@@ -972,6 +984,7 @@ core::Future<EditorProject::ParsedMap> EditorProject::parseMapAsync(std::string_
                 std::string error;
                 loaded.document = data::parseJsonDocument(bytes, error);
                 if (loaded.document) {
+                    upgradeDocument(path, *loaded.document); // разбор движка переводит коды сам
                     loaded.map = data::parseMap(bytes, path, database.get());
                 }
                 return loaded;

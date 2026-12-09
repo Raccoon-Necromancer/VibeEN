@@ -210,22 +210,30 @@ bool setMapLighting(JsonDocument& map, const data::MapLightingDef& lighting) {
     return setLookField(map, "lighting", std::move(object));
 }
 
-bool setMapLayerShadow(JsonDocument& map, int layer, bool shadow) {
-    if (!map.contains("layers") || layer < 0 || static_cast<std::size_t>(layer) >= map["layers"].size()) {
+bool upgradeMapDocument(JsonDocument& map) {
+    const int version = intOr(map, "version", 0);
+    if (!map.is_object() || version < data::kMapTilemapsVersion || version >= data::kMapFormatVersion) {
         return false;
     }
-    JsonDocument& entry = map["layers"][static_cast<std::size_t>(layer)];
-    if (!entry.is_object() || boolOr(entry, "shadow", false) == shadow) {
-        return false;
-    }
-    if (shadow) {
-        setOrdered(entry, "shadow", true, kLayerKeyOrder);
-        if (intOr(map, "version", 0) < data::kMapFormatVersion) {
-            map["version"] = data::kMapFormatVersion;
+    const auto layers = map.find("layers");
+    if (layers != map.end() && layers->is_array()) {
+        for (JsonDocument& layer : *layers) {
+            if (!layer.is_object()) {
+                continue;
+            }
+            layer.erase("shadow"); // тень слоя версии 4 — теперь тенетайлы
+            const auto tiles = layer.find("tiles");
+            if (tiles == layer.end() || !tiles->is_array()) {
+                continue;
+            }
+            for (JsonDocument& value : *tiles) {
+                if (value.is_number_integer()) {
+                    value = data::upgradeCellCode(value.get<int>(), version);
+                }
+            }
         }
-    } else {
-        entry.erase("shadow");
     }
+    map["version"] = data::kMapFormatVersion;
     return true;
 }
 

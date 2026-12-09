@@ -270,7 +270,7 @@ private:
     // Раздел «Общие события» (M10) в окне «База данных» (номер вне DbSection).
     static constexpr int kCommonEventsSection = 101;
     // Вкладки палитры «Тайлы» (M11a): то, что назначено выбранному слою.
-    enum class PaletteTab { Tilesets, Autotiles, Anitiles };
+    enum class PaletteTab { Tilesets, Autotiles, Anitiles, Shadowtiles };
     // Кисти свойств в окне «Тайлмаппер».
     enum class TileBrush { Passage, Sides, Terrain, Select };
 
@@ -677,6 +677,10 @@ private:
     // --- палитра «Тайлы» и «Заменить тайл…» (tile_palette.cpp, M11a)
     void drawTilesetTab(const data::TileLayerDef& layer);
     void drawItemTab(const data::TileLayerDef& layer, data::CellKind kind);
+    // Вкладка «Тенетайлы» палитры (доработка M13d): тенетайлы слоя значками; щелчок — кисть мультитайла целиком.
+    void drawShadowtileTab(const data::TileLayerDef& layer);
+    // Кисть тенетайла назначения slot слоя: его части прямоугольником (пустые ячейки палитры — пустые клетки).
+    [[nodiscard]] TileBlock shadowtileStamp(const data::TileLayerDef& layer, int slot) const;
     void openReplaceTile();
     // Значения окна «Заменить тайл…», которых нет в тайлмапах открытой карты, — заново (карта сменилась).
     void fitReplaceTile();
@@ -705,6 +709,7 @@ private:
     void drawTilesetSection(const data::TilemapDef& tilemap, const MasterSet& masters);
     void drawAutotileSection(const data::TilemapDef& tilemap, const MasterSet& masters);
     void drawAnitileSection(const data::TilemapDef& tilemap, const MasterSet& masters);
+    void drawShadowtileSection(const data::TilemapDef& tilemap, const MasterSet& masters);
     // Мастер-файл с сеткой 48×48: щелчок (и рамка — rect) по ячейке; возвращает выбранную ячейку или nullopt.
     // highlight(column, row) — подсветка ячеек (занятые блоки автотайлов, кадры анитайла).
     struct MasterPick {
@@ -1103,13 +1108,16 @@ private:
     // «Вид → Параллакс» (M13c): слои параллакса карты под тайлами и над ними в окне карты (MapSession::parallax).
     bool m_showParallax = false;
     void drawParallaxPreview(render::Renderer& renderer, const render::RectF& visible, data::ParallaxPlace place);
+    // Части тенетайлов поверх маски теней в «Виде → Освещение и тени» (своя тень на тенетайл не ложится, как в игре).
+    void drawShadowtilePieces(render::Renderer& renderer, const render::RectF& visible);
     // «Вид → Освещение и тени» (M13d, lighting_preview.cpp): освещение и тени движка в окне карты в час ползунка, без
     // плейтеста. Цели рисуются до прохода интерфейса (renderLightingPreview), на мир накладываются в drawMapWorld.
     struct LightingPreview {
         bool shown = false;
         int minute = 12 * 60; // минута суток ползунка
         gameplay::MapLighting lighting;
-        std::string map; // карта и ключ разбора, по которым собраны источники тайлов
+        gameplay::ShadowtileIndex pieces; // части тенетайлов карты (доработка M13d)
+        std::string map; // карта и ключ разбора, по которым собраны источники тайлов и части тенетайлов
         MapParseKey key;
         bool built = false;
         bool ready = false; // цели нарисованы в этом кадре и освещение у карты есть
@@ -1240,7 +1248,7 @@ private:
     int m_focusTilemapper = 0;
     struct TilemapperState {
         std::string id; // выбранный тайлмап
-        int section = 0; // 0 — тайлсеты, 1 — автотайлы, 2 — анитайлы
+        int section = 0; // 0 — тайлсеты, 1 — автотайлы, 2 — анитайлы, 3 — тенетайлы
         bool selectSection = false; // выбрать вкладку section (сменилась не щелчком)
         int tileset = 1; // ID тайлсета на вкладке
         int image = 0; // вкладка мастер-файла
@@ -1251,6 +1259,9 @@ private:
         int column = 0; // выбранная ячейка палитры раздела
         int row = 0;
         int frame = -1; // выбранный кадр анитайла
+        int selectWidth = 1; // рамка выбора в палитре тенетайлов (от column, row)
+        int selectHeight = 1;
+        std::optional<std::pair<int, int>> paletteDrag; // начало рамки по палитре тенетайлов
         std::optional<data::ImageCell> drag; // начало рамки по мастер-файлу
         Transaction stroke; // мазок кистью свойств — один шаг истории
         std::set<std::pair<int, int>> strokeCells;

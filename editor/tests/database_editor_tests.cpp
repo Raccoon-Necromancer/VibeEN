@@ -831,7 +831,8 @@ TEST_CASE("Дерево карт (M7a): новая карта не затира�
     CHECK(uniqueMapId(*index, *project) == "map002");
     std::string error;
     CHECK_FALSE(project->createDocument(
-        orphanPath, newMapDocument("map001", "Карта", 20, 15, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0), error));
+        orphanPath, newMapDocument("map001", "Карта", 20, 15, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}}, 0),
+        error));
     REQUIRE(project->save(error));
     CHECK(readText(dir / orphanPath) == orphanText);
 }

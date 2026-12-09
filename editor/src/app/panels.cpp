@@ -494,7 +494,7 @@ void EditorApp::drawMapProperties() {
 }
 
 // Освещение карты (M13d): режим; у помещения — окружение и сила теней (у улицы они — по кривой суток «Системы»).
-// Ниже — флажки «отбрасывает тень» у слоёв карты.
+// Ниже — подсказка: тень отбрасывают персонажи, события и тенетайлы (доработка M13d), а не слои.
 void EditorApp::drawMapLighting(const JsonDocument& map) {
     data::MapLightingDef lighting = mapLighting(map);
     bool changed = false;
@@ -514,26 +514,9 @@ void EditorApp::drawMapLighting(const JsonDocument& map) {
         ImGui::TextDisabled("%s", tr("props.lightingOutdoor"));
         ImGui::PopTextWrapPos();
     }
-    if (!m_map.def) {
-        return;
-    }
-    ImGui::TextUnformatted(tr("props.shadowLayers"));
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("%s", tr("props.shadowLayersHint"));
-    }
-    const std::vector<data::TileLayerDef>& layers = m_map.def->layers;
-    for (int layer = static_cast<int>(layers.size()) - 1; layer >= 0; --layer) {
-        ImGui::PushID(layer);
-        bool shadow = layers[static_cast<std::size_t>(layer)].shadow;
-        if (ImGui::Checkbox(layers[static_cast<std::size_t>(layer)].name.c_str(), &shadow)) {
-            editMap(tr("history.mapProperty"),
-                    [&](JsonDocument& document) { setMapLayerShadow(document, layer, shadow); });
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", tr("props.shadowLayersHint"));
-        }
-        ImGui::PopID();
-    }
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("%s", tr("props.lightingShadowtiles"));
+    ImGui::PopTextWrapPos();
 }
 
 // Слои параллакса карты (M13c): у каждого — узел с полями по описанию data::ParallaxLayer (картинка — список
@@ -776,7 +759,7 @@ void EditorApp::drawLayerSlots(const data::TileLayerDef& layer) {
     const auto section = [&](const char* key, data::CellKind kind) {
         const std::vector<data::LayerSlot>& slots = layer.slots(kind);
         ImGui::PushID(key);
-        ImGui::SeparatorText(trf(key, std::to_string(slots.size()), std::to_string(data::kMaxLayerSlots)).c_str());
+        ImGui::SeparatorText(trf(key, std::to_string(slots.size()), std::to_string(data::maxLayerSlots(kind))).c_str());
         std::optional<int> remove;
         for (std::size_t i = 0; i < slots.size(); ++i) {
             ImGui::PushID(static_cast<int>(i));
@@ -808,8 +791,8 @@ void EditorApp::drawLayerSlots(const data::TileLayerDef& layer) {
                 m_removeSlot = {true, kind, slot, uses}; // вопрос — вне ID раздела (ниже)
             }
         }
-        // «+» — тайлсеты, автотайлы или анитайлы тайлмапов карты, которых у слоя ещё нет.
-        ImGui::BeginDisabled(slots.size() >= static_cast<std::size_t>(data::kMaxLayerSlots));
+        // «+» — тайлсеты, автотайлы, анитайлы или тенетайлы тайлмапов карты, которых у слоя ещё нет.
+        ImGui::BeginDisabled(slots.size() >= static_cast<std::size_t>(data::maxLayerSlots(kind)));
         if (ImGui::BeginCombo("##add", "+", ImGuiComboFlags_NoArrowButton)) {
             for (const std::string& tilemapId : m_map.def->tilemaps) {
                 const data::TilemapDef* tilemap = m_project->tilemaps().find(tilemapId);
@@ -838,9 +821,13 @@ void EditorApp::drawLayerSlots(const data::TileLayerDef& layer) {
                     for (const data::AutotileDef& autotile : tilemap->autotiles) {
                         option(autotile.id, m_project->text(autotile.name));
                     }
-                } else {
+                } else if (kind == data::CellKind::Anitile) {
                     for (const data::AnitileDef& anitile : tilemap->anitiles) {
                         option(anitile.id, m_project->text(anitile.name));
+                    }
+                } else {
+                    for (const data::ShadowtileDef& shadowtile : tilemap->shadowtiles) {
+                        option(shadowtile.id, m_project->text(shadowtile.name));
                     }
                 }
                 ImGui::PopID();
@@ -853,6 +840,7 @@ void EditorApp::drawLayerSlots(const data::TileLayerDef& layer) {
     section("layers.tilesets", data::CellKind::Tile);
     section("layers.autotiles", data::CellKind::Autotile);
     section("layers.anitiles", data::CellKind::Anitile);
+    section("layers.shadowtiles", data::CellKind::Shadowtile);
     if (m_map.def->tilemaps.empty()) {
         ImGui::TextWrapped("%s", tr("layers.noTilemaps"));
     }
@@ -888,6 +876,10 @@ std::string EditorApp::slotLabel(data::CellKind kind, const data::LayerSlot& slo
         } else if (kind == data::CellKind::Autotile) {
             if (const data::AutotileDef* autotile = tilemap->autotile(slot.id)) {
                 return m_project->text(autotile->name);
+            }
+        } else if (kind == data::CellKind::Shadowtile) {
+            if (const data::ShadowtileDef* shadowtile = tilemap->shadowtile(slot.id)) {
+                return m_project->text(shadowtile->name);
             }
         } else if (const data::AnitileDef* anitile = tilemap->anitile(slot.id)) {
             return m_project->text(anitile->name);

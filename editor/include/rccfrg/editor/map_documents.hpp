@@ -52,8 +52,10 @@ bool setMapParallax(JsonDocument& map, JsonDocument layers);
 // у помещения — ещё окружение и сила теней. Объект встаёт после слоёв параллакса, версия карты — не ниже 4. false —
 // освещение то же.
 bool setMapLighting(JsonDocument& map, const data::MapLightingDef& lighting);
-// Флажок «отбрасывает тень» слоя layer ("shadow": true; выключен — поля нет). false — флажок тот же.
-bool setMapLayerShadow(JsonDocument& map, int layer, bool shadow);
+// Перевести документ карты версии 3 или 4 в версию 5 (доработка M13d): коды анитайлов — upgradeCellCode, флажок тени
+// слоя "shadow" убирается. Редактор переводит каждую карту при чтении: правка пишет коды версии 5, и старые коды в том
+// же документе стали бы чужими. true — документ изменился (на диске он прежний, пока карту не запишут).
+bool upgradeMapDocument(JsonDocument& map);
 
 // Слои.
 // Новый слой сверху с назначениями slots (решение плана M11: новый слой получает назначения текущего).

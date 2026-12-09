@@ -25,10 +25,11 @@ namespace rccfrg::editor {
 
 inline constexpr std::string_view kTilemapsDir = "data/tilemaps/";
 inline constexpr std::string_view kTilemapIndexPath = "data/tilemaps/index.json";
-inline constexpr std::string_view kTilemapKeyOrder[] = {"format", "version",  "id",        "name",
-                                                        "images", "tilesets", "autotiles", "anitiles"};
+inline constexpr std::string_view kTilemapKeyOrder[] = {"format",   "version",   "id",       "name",       "images",
+                                                        "tilesets", "autotiles", "anitiles", "shadowtiles"};
 // Ключи слоя карты в порядке записи.
-inline constexpr std::string_view kLayerKeyOrder[] = {"name", "shadow", "tilesets", "autotiles", "anitiles", "tiles"};
+inline constexpr std::string_view kLayerKeyOrder[] = {"name",     "tilesets",    "autotiles",
+                                                      "anitiles", "shadowtiles", "tiles"};
 
 // Файл тайлмапа от корня проекта.
 [[nodiscard]] std::string tilemapPath(std::string_view id);
@@ -69,7 +70,8 @@ struct TileLoss {
     int events = 0; // страниц событий потеряют тайл
 };
 // Что потеряют карты, если тайлмап id станет таким, как after (nullptr — удалён): клетки, у которых пропадёт
-// тайл (ячейка палитры пуста или за краем, тайлсет, автотайл или анитайл удалён), назначения слоёв без цели,
+// тайл (ячейка палитры пуста или за краем, тайлсет, автотайл, анитайл или тенетайл удалён, часть тенетайла за его
+// новым краем), назначения слоёв без цели,
 // тайлы событий. Только карты, которые что-то теряют.
 [[nodiscard]] std::vector<TileLoss> tilemapLosses(EditorProject& project, std::string_view id,
                                                   const data::TilemapDef* after);
@@ -85,6 +87,7 @@ struct SlotLists {
     std::vector<data::LayerSlot> tilesets;
     std::vector<data::LayerSlot> autotiles;
     std::vector<data::LayerSlot> anitiles;
+    std::vector<data::LayerSlot> shadowtiles;
 
     [[nodiscard]] const std::vector<data::LayerSlot>& of(data::CellKind kind) const noexcept;
     [[nodiscard]] std::vector<data::LayerSlot>& of(data::CellKind kind) noexcept;
@@ -116,7 +119,8 @@ int removeLayerSlot(JsonDocument& map, int layer, data::CellKind kind, int index
 
 // --- клетки по источнику
 
-// Что лежит в клетке, независимо от слоя: тайл (тайлмап, тайлсет, ячейка палитры), автотайл или анитайл.
+// Что лежит в клетке, независимо от слоя: тайл (тайлмап, тайлсет, ячейка палитры), автотайл, анитайл или часть
+// тенетайла (column, row — часть мультитайла).
 struct TileRef {
     data::CellKind kind = data::CellKind::Empty;
     data::LayerSlot slot;

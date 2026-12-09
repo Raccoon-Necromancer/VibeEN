@@ -1,8 +1,9 @@
 // «Вид → Освещение и тени» (шаг M13d): свет и тени движка (gameplay::MapLighting — тот же, что у MapScene) в окне карты
 // в час ползунка, без плейтеста. Источники — тайлы со светом, свет первых страниц событий (и их тайлов); тени —
-// персонажи событий с флажком «тень» и слои с флажком «отбрасывает тень». Цели (маска теней и карта освещения)
-// рисуются до прохода интерфейса (renderLightingPreview), на мир накладываются в drawMapWorld — в окне карты и в
-// цели «Вида → Тон экрана». Качество — высокое: полное разрешение и мягкие тени.
+// персонажи событий с флажком «тень» и тенетайлы (доработка M13d), от солнца и от источников. Цели (маска теней,
+// атлас теней от источников и карта освещения) рисуются до прохода интерфейса (renderLightingPreview), на мир
+// накладываются в drawMapWorld — в окне карты и в цели «Вида → Тон экрана». Качество — высокое: полное разрешение и
+// мягкие тени.
 //
 // Здесь же — время суток «Системы» (drawDayTime): поля блока "time", кривая суток ключами и полоса суток.
 
@@ -52,6 +53,7 @@ bool EditorApp::lightingPreviewShown() const noexcept {
 void EditorApp::destroyLightingPreview() {
     m_lightingPreview.lighting.release(m_renderer);
     m_lightingPreview.lighting.clear();
+    m_lightingPreview.pieces.clear();
     m_lightingPreview.built = false;
     m_lightingPreview.ready = false;
 }
@@ -86,9 +88,11 @@ void EditorApp::renderLightingPreview() {
     }
     const data::MapDef& def = *m_map.def;
     const float tile = MapSession::tileSize();
-    // Источники тайлов — по разбору карты: правка карты или тайлмапа (свет тайла) — новый разбор и сбор заново.
+    // Источники тайлов и части тенетайлов — по разбору карты: правка карты или тайлмапа (свет тайла) — новый разбор
+    // и сбор заново.
     if (!p.built || p.map != m_map.id || !(p.key == m_map.key)) {
         p.lighting.build(def, m_map.table, tile);
+        p.pieces.build(def, m_map.table, tile);
         p.map = m_map.id;
         p.key = m_map.key;
         p.built = true;
@@ -110,12 +114,14 @@ void EditorApp::renderLightingPreview() {
     for (const MapSession::EventSprite& event : m_map.events) {
         const float x = static_cast<float>(event.x) * tile;
         const float y = static_cast<float>(event.y) * tile;
+        // Свой свет событие не затеняет (у игры хозяин — сущность события).
+        const std::uint64_t owner = gameplay::entityOwner(static_cast<std::uint32_t>(event.id));
         if (event.light) {
             for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
                 for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
                     lighting.addLight(*event.light, x + tile / 2.0f + static_cast<float>(copyX) * mapWidth,
                                       y + tile / 2.0f + static_cast<float>(copyY) * mapHeight,
-                                      static_cast<std::uint32_t>(event.id) * 2654435761u);
+                                      static_cast<std::uint32_t>(event.id) * 2654435761u, owner);
                 }
             }
         }
@@ -135,7 +141,8 @@ void EditorApp::renderLightingPreview() {
             const auto width = static_cast<float>(std::max(texture.width, 1));
             const auto height = static_cast<float>(std::max(texture.height, 1));
             lighting.addTileShadow(texture, {x, y, tile, tile},
-                                   {source.x / width, source.y / height, source.width / width, source.height / height});
+                                   {source.x / width, source.y / height, source.width / width, source.height / height},
+                                   owner);
             continue;
         }
         const data::CharacterSheetDef& sheet = event.sheet->def;
@@ -151,32 +158,39 @@ void EditorApp::renderLightingPreview() {
              static_cast<float>(frame.width), static_cast<float>(frame.height)},
             {static_cast<float>(frame.x) / width, static_cast<float>(frame.y) / height,
              static_cast<float>(frame.width) / width, static_cast<float>(frame.height) / height},
-            groundX, groundY);
+            groundX, groundY, owner);
     }
-    // Слои с флажком «отбрасывает тень» (скрытые в «Слоях» — без тени: их не видно) — во всех копиях карты.
-    const auto drawShadowLayers = [&](const render::MeshDrawParams& params) {
-        int count = 0;
-        for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
-            if (!def.layers[layer].shadow || m_layerHidden[layer]) {
-                continue;
-            }
-            ++count;
-            for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
-                for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
-                    render::MeshDrawParams copy = params;
-                    copy.offsetX += static_cast<float>(copyX) * mapWidth;
-                    copy.offsetY += static_cast<float>(copyY) * mapHeight;
-                    for (const bool above : {false, true}) {
-                        m_map.tiles.drawLayers(m_renderer, lighting.targetView(), above, m_time, layer, layer + 1,
-                                               copy);
+    // Тенетайлы (скрытые в «Слоях» — без тени: их не видно) — во всех копиях карты.
+    for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+        for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+            const float offsetX = static_cast<float>(copyX) * mapWidth;
+            const float offsetY = static_cast<float>(copyY) * mapHeight;
+            const render::RectF& target = lighting.targetView();
+            p.pieces.forEachIn(
+                {target.x - offsetX, target.y - offsetY, target.width, target.height}, [&](std::size_t index) {
+                    const gameplay::ShadowtilePiece& piece = p.pieces[index];
+                    if (piece.layer < m_layerHidden.size() && m_layerHidden[piece.layer]) {
+                        return;
                     }
-                }
-            }
+                    const data::TableTile* part = m_map.table.tile(piece.tile);
+                    const int cell = part != nullptr ? part->frameCell(0) : -1;
+                    const int page = atlas.pageOf(cell);
+                    if (page < 0 || static_cast<std::size_t>(page) >= atlas.pages.size()) {
+                        return;
+                    }
+                    const render::Texture& texture = atlas.pages[static_cast<std::size_t>(page)];
+                    const render::RectF source = atlas.cellRect(cell);
+                    const auto width = static_cast<float>(std::max(texture.width, 1));
+                    const auto height = static_cast<float>(std::max(texture.height, 1));
+                    lighting.addShadowtileShadow(
+                        texture, {piece.x + offsetX, piece.y + offsetY, tile, tile},
+                        {source.x / width, source.y / height, source.width / width, source.height / height}, piece,
+                        offsetX, offsetY);
+                });
         }
-        return count;
-    };
+    }
     lighting.render(m_renderer, m_resources->defaultTexture(render::DefaultTexture::Light),
-                    m_resources->defaultTexture(render::DefaultTexture::SoftDot), 1, true, std::cref(drawShadowLayers));
+                    m_resources->defaultTexture(render::DefaultTexture::SoftDot), 1, true);
     p.ready = true;
 }
 
