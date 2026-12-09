@@ -282,6 +282,58 @@ TEST_CASE("правка тайлмапа отнимает у карт: пали�
     CHECK(field(*project).tileset(1)->rows == 8);
 }
 
+TEST_CASE("тенетайлы (доработка M13d): дерево ниже — стволы с карт уходят тем же шагом, «Разбить» — и кроны") {
+    auto project = openDemoCopy("rccfrg-shadowtile-losses");
+    const std::string meadowPath = project->mapPath("meadow");
+    const std::string meadowBefore = data::writeJson(*project->document(meadowPath), data::JsonStyle::Map);
+    const auto treeParts = [&](int row) {
+        const data::LoadResult<data::MapDef> meadow = project->parseMap("meadow");
+        REQUIRE_MESSAGE(meadow.ok(), meadow.error);
+        int count = 0;
+        for (const data::TileLayerDef& layer : meadow.value->layers) {
+            for (const int code : layer.tiles) {
+                if (data::cellKind(code) == data::CellKind::Shadowtile &&
+                    layer.shadowtiles[static_cast<std::size_t>(data::cellSlot(code))] == data::LayerSlot{"field", 1} &&
+                    data::partRow(code) == row) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+    const int crowns = treeParts(0);
+    CHECK(crowns > 100);
+    CHECK(treeParts(1) == crowns);
+
+    // Дерево 1 × 1: ствол — за краем тенетайла.
+    data::TilemapDef after = field(*project);
+    REQUIRE(after.shadowtile(1) != nullptr);
+    after.shadowtile(1)->height = 1;
+    REQUIRE_FALSE(tilemapLosses(*project, "field", &after).empty());
+    History history;
+    {
+        Transaction edit(*project, "Тенетайл", {});
+        applyTilemap(*project, edit, after);
+        CHECK(edit.commit(history));
+    }
+    CHECK(treeParts(0) == crowns);
+    CHECK(treeParts(1) == 0);
+    CHECK_MESSAGE(describe(*project).empty(), describe(*project));
+
+    // «Разбить»: тенетайла нет — назначения и клетки уходят.
+    std::erase_if(after.shadowtiles, [](const data::ShadowtileDef& item) { return item.id == 1; });
+    {
+        Transaction edit(*project, "Разбить", {});
+        applyTilemap(*project, edit, after);
+        CHECK(edit.commit(history));
+    }
+    CHECK(treeParts(0) == 0);
+    CHECK_MESSAGE(describe(*project).empty(), describe(*project));
+    history.undo(*project);
+    history.undo(*project);
+    CHECK(data::writeJson(*project->document(meadowPath), data::JsonStyle::Map) == meadowBefore);
+}
+
 TEST_CASE("тайлмапы карты и назначения слоя: добавить, снять — коды клеток сдвигаются") {
     JsonDocument map = newMapDocument("m", "Карта", 3, 1, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}}, 0);
     // Тайлмап уже есть; второй — добавляется; переставить.

@@ -1,6 +1,6 @@
 {
   "format": "rccfrg.tilemap",
-  "version": 2,
+  "version": 3,
   "id": "field",
   "name": "str:tileset.field",
   "images": [
@@ -154,6 +154,70 @@
           [3, 3, 0]
         ]
       }
+    ]
+  },
+  "shadowtiles": {
+    "columns": 8,
+    "rows": 5,
+    "cells": [
+      { "at": [0, 0], "src": [0, 0, 2], "passage": "above" },
+      { "at": [1, 0], "src": [0, 1, 1], "passage": "blocked" },
+      { "at": [2, 0], "src": [0, 2, 1], "passage": "blocked" },
+      { "at": [3, 0], "src": [0, 3, 1], "passage": "blocked" },
+      { "at": [4, 0], "src": [0, 4, 1], "blockedSides": ["up"] },
+      { "at": [5, 0], "src": [0, 5, 1], "blockedSides": ["left"] },
+      { "at": [6, 0], "src": [0, 6, 1], "blockedSides": ["up", "left"] },
+      {
+        "at": [7, 0],
+        "src": [3, 0, 0],
+        "passage": "blocked",
+        "light": { "radius": 176, "color": "#ffd890", "intensity": 1.15, "flicker": 0.15, "offsetY": -12 }
+      },
+      { "at": [0, 1], "src": [0, 1, 2], "passage": "blocked" },
+      { "at": [1, 1], "src": [0, 1, 3], "passage": "blocked" },
+      { "at": [2, 1], "src": [0, 3, 3], "passage": "blocked" },
+      { "at": [3, 1], "src": [0, 2, 3], "passage": "blocked" },
+      { "at": [4, 1], "src": [0, 5, 3], "passage": "blocked" },
+      { "at": [0, 2], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [1, 2], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [2, 2], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [3, 2], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [4, 2], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [0, 3], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [1, 3], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [2, 3], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [3, 3], "src": [0, 2, 2], "passage": "blocked" },
+      { "at": [4, 3], "src": [0, 2, 2], "passage": "blocked" },
+      {
+        "at": [0, 4],
+        "src": [0, 5, 2],
+        "passage": "blocked",
+        "light": { "radius": 88, "color": "#ffc874", "intensity": 0.9, "flicker": 0.05 }
+      },
+      { "at": [1, 4], "src": [0, 3, 2], "passage": "blocked" },
+      { "at": [2, 4], "src": [0, 4, 2] },
+      { "at": [3, 4], "src": [0, 3, 2], "passage": "blocked" },
+      {
+        "at": [4, 4],
+        "src": [0, 5, 2],
+        "passage": "blocked",
+        "light": { "radius": 88, "color": "#ffc874", "intensity": 0.9, "flicker": 0.05 }
+      }
+    ],
+    "items": [
+      { "id": 1, "at": [0, 0], "size": [1, 2], "name": "Дерево" },
+      { "id": 2, "at": [1, 0], "name": "Камень" },
+      { "id": 3, "at": [2, 0], "name": "Куст" },
+      { "id": 4, "at": [3, 0], "name": "Пень" },
+      { "id": 5, "at": [4, 0], "name": "Забор" },
+      { "id": 6, "at": [5, 0], "name": "Забор слева" },
+      { "id": 7, "at": [6, 0], "name": "Угол забора" },
+      { "id": 8, "at": [7, 0], "name": "Фонарь" },
+      { "id": 9, "at": [1, 1], "name": "Стол" },
+      { "id": 10, "at": [2, 1], "name": "Книжный шкаф" },
+      { "id": 11, "at": [3, 1], "name": "Кровать" },
+      { "id": 12, "at": [4, 1], "name": "Цветок в горшке" },
+      { "id": 13, "at": [0, 2], "size": [5, 3], "name": "Дом" }
     ]
   }
 }
