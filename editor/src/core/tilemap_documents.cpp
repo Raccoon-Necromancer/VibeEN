@@ -1,6 +1,7 @@
 #include <rccfrg/editor/tilemap_documents.hpp>
 
 #include <rccfrg/core/message.hpp>
+#include <rccfrg/editor/inspector.hpp>
 
 #include <algorithm>
 #include <array>
@@ -64,6 +65,27 @@ void putProps(JsonDocument& object, const data::TileProps& props) {
     if (props.terrainTag != 0) {
         object["terrainTag"] = props.terrainTag;
     }
+    if (props.light) {
+        object["light"] = reflectedDocument(*props.light); // поля по умолчанию не пишутся
+    }
+}
+
+// Есть ли у тайлмапа свет тайлов (тайлмап версии 2, M13d).
+bool usesLight(const data::TilemapDef& tilemap) {
+    for (const data::TilesetDef& tileset : tilemap.tilesets) {
+        for (int row = 0; row < tileset.rows; ++row) {
+            for (int column = 0; column < tileset.columns; ++column) {
+                const data::PaletteCell* cell = tileset.cell(column, row);
+                if (cell != nullptr && cell->filled && cell->props.light) {
+                    return true;
+                }
+            }
+        }
+    }
+    return std::ranges::any_of(tilemap.autotiles,
+                               [](const data::AutotileDef& item) { return item.props.light.has_value(); }) ||
+           std::ranges::any_of(tilemap.anitiles,
+                               [](const data::AnitileDef& item) { return item.props.light.has_value(); });
 }
 
 JsonDocument tilesetJson(const data::TilesetDef& tileset) {
@@ -431,6 +453,11 @@ void storeTilemap(JsonDocument& document, const data::TilemapDef& tilemap) {
     setOrdered(document, "tilesets", std::move(tilesets), kTilemapKeyOrder);
     setOrdered(document, "autotiles", autotilesJson(tilemap), kTilemapKeyOrder);
     setOrdered(document, "anitiles", anitilesJson(tilemap), kTilemapKeyOrder);
+    // Свет тайла — с версии 2; тайлмап без света остаётся версии 1 (его читает и движок до M13d). Версия не
+    // понижается: убранный свет не меняет файл сверх самого свойства.
+    if (usesLight(tilemap) && intOr(document, "version", 1) < data::kTilemapFormatVersion) {
+        document["version"] = data::kTilemapFormatVersion;
+    }
 }
 
 std::optional<data::TilemapDef> tilemapOf(const JsonDocument& document, std::string* error) {

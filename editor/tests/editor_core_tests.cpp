@@ -216,6 +216,48 @@ TEST_CASE("Зацикливание и параллакс карты (M13c): п�
     CHECK(mapLoop(map) == data::MapLoop::None); // значение неизвестно — без зацикливания (ошибку покажет проверка)
 }
 
+TEST_CASE("Освещение карты и тень слоя (M13d): после параллакса, улица — только режим, версия 4") {
+    JsonDocument map = JsonDocument::parse(
+        R"({"format": "rccfrg.map", "version": 3, "id": "m", "name": "М", "width": 2, "height": 2,
+            "tilemaps": ["field"], "parallax": [{"image": "sky.png"}],
+            "layers": [{"name": "ground", "tilesets": [], "tiles": [0, 0, 0, 0]}], "events": []})");
+    CHECK(mapLighting(map) == data::MapLightingDef{});
+    CHECK_FALSE(setMapLighting(map, {}));
+    CHECK(map["version"].get<int>() == 3);
+    data::MapLightingDef outdoor;
+    outdoor.mode = data::LightingMode::Outdoor;
+    outdoor.ambient = "#102030"; // у улицы окружение — по кривой суток: в файл не пишется
+    CHECK(setMapLighting(map, outdoor));
+    CHECK(map["version"].get<int>() == data::kMapFormatVersion);
+    CHECK(map["lighting"] == JsonDocument::parse(R"({"mode": "outdoor"})"));
+    std::vector<std::string> keys;
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        keys.push_back(it.key());
+    }
+    CHECK(keys == std::vector<std::string>{"format", "version", "id", "name", "width", "height", "tilemaps", "parallax",
+                                           "lighting", "layers", "events"});
+    data::MapLightingDef indoor;
+    indoor.mode = data::LightingMode::Indoor;
+    indoor.ambient = "#b09070";
+    indoor.shadow = 0.4;
+    CHECK(setMapLighting(map, indoor));
+    CHECK(mapLighting(map) == indoor);
+    CHECK_FALSE(setMapLighting(map, indoor));
+    CHECK(setMapLighting(map, {}));
+    CHECK_FALSE(map.contains("lighting"));
+
+    CHECK(setMapLayerShadow(map, 0, true));
+    CHECK_FALSE(setMapLayerShadow(map, 0, true));
+    CHECK_FALSE(setMapLayerShadow(map, 3, true)); // слоя нет
+    std::vector<std::string> layerKeys;
+    for (auto it = map["layers"][0].begin(); it != map["layers"][0].end(); ++it) {
+        layerKeys.push_back(it.key());
+    }
+    CHECK(layerKeys == std::vector<std::string>{"name", "shadow", "tilesets", "tiles"});
+    CHECK(setMapLayerShadow(map, 0, false));
+    CHECK_FALSE(map["layers"][0].contains("shadow"));
+}
+
 TEST_CASE("документ карты: размер, слои, клетки") {
     JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}}, 0);
     CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});

@@ -357,6 +357,9 @@ void EditorApp::applyStartupOptions() {
     if (m_options.parallax) {
         m_showParallax = true; // проверки CI: «Вид → Параллакс»
     }
+    if (!m_options.lighting.empty()) {
+        setLightingPreview(m_options.lighting); // проверки CI: «Вид → Освещение и тени»
+    }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
@@ -390,6 +393,7 @@ EditorApp::~EditorApp() {
         m_renderer.destroyRenderTarget(m_particlePreview.target);
     }
     destroyTonePreview();
+    destroyLightingPreview();
     if (m_build.icon.valid()) {
         m_renderer.destroyTexture(m_build.icon);
     }
@@ -488,7 +492,8 @@ int EditorApp::run() {
         if (frameBegun) {
             {
                 const core::ProfileZone zone(core::ProfilePhase::Submit);
-                renderParticlePreview(); // цели предпросмотров частиц и тона — до прохода интерфейса
+                renderParticlePreview(); // цели предпросмотров частиц, света и тона — до прохода интерфейса
+                renderLightingPreview(); // до тона: карта в цели тона — со светом
                 renderTonePreview();
                 m_renderer.beginUi();
                 m_imguiRenderer->render(drawData);
@@ -859,6 +864,8 @@ void EditorApp::drawMenuBar() {
         drawWeatherMenu();
         // Параллакс (M13c): слои карты под тайлами и над ними в окне карты.
         ImGui::MenuItem(tr("menu.view.parallax"), nullptr, &m_showParallax, m_project != nullptr);
+        // Освещение и тени (M13d): свет и тени карты в окне карты в выбранный час.
+        drawLightingMenu();
         ImGui::Separator();
         if (ImGui::MenuItem(tr("menu.view.resetLayout"))) {
             m_resetLayout = true;

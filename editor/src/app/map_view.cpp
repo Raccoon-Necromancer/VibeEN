@@ -225,8 +225,16 @@ void EditorApp::reloadMap(MapLoad* prepared) {
         sprite.x = event.x;
         sprite.y = event.y;
         sprite.name = event.name;
-        const data::EventGraphic& graphic = event.pages.front().graphic;
+        const data::EventPage& page = event.pages.front();
+        const data::EventGraphic& graphic = page.graphic;
         sprite.tile = graphic.tile.empty() ? -1 : session.table.eventTile(graphic.tile);
+        // Свет и тень (M13d, «Вид → Освещение и тени»): как у страницы в игре — свет страницы, иначе свет её тайла.
+        sprite.shadow = page.castsShadow();
+        sprite.light = page.light;
+        if (const data::TableTile* tile = sprite.tile >= 0 ? session.table.tile(sprite.tile) : nullptr;
+            !sprite.light && graphic.sheet.empty() && tile != nullptr) {
+            sprite.light = tile->props.light;
+        }
         if (!graphic.sheet.empty()) {
             data::LoadResult<const gameplay::CharacterSheet*> sheet = m_resources->characterSheet(graphic.sheet);
             if (sheet) {
@@ -712,10 +720,28 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
         renderer.drawRect({0.0f, 0.0f, static_cast<float>(def.width) * tile, static_cast<float>(def.height) * tile},
                           render::Color::rgba8(16, 16, 20));
     }
+    // «Вид → Освещение и тени» (M13d): маска теней — после слоёв под первым слоем с флажком «отбрасывает тень», как
+    // в игре (MapScene::draw); свет — после верхних слоёв и параллакса, до погоды.
+    const bool lit = lightingPreviewShown();
+    std::size_t shadowLayer = def.layers.size();
+    if (lit) {
+        for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
+            if (def.layers[layer].shadow) {
+                shadowLayer = layer;
+                break;
+            }
+        }
+    }
     for (std::size_t layer = 0; layer < def.layers.size(); ++layer) {
+        if (lit && layer == shadowLayer) {
+            m_lightingPreview.lighting.applyShadows(renderer);
+        }
         if (!m_layerHidden[layer]) {
             m_map.tiles.draw(renderer, visible, false, m_time, static_cast<int>(layer));
         }
+    }
+    if (lit && shadowLayer == def.layers.size()) {
+        m_lightingPreview.lighting.applyShadows(renderer); // слоёв с флажком нет — перед персонажами
     }
     for (const MapSession::EventSprite& event : m_map.events) {
         if (event.sheet == nullptr && event.tile >= 0) {
@@ -749,6 +775,9 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
     }
     if (parallax) {
         drawParallaxPreview(renderer, visible, data::ParallaxPlace::Above);
+    }
+    if (lit) {
+        m_lightingPreview.lighting.applyLight(renderer);
     }
     drawWeatherPreview(renderer, visible); // «Вид → Погода» — поверх карты, как в игре
 }

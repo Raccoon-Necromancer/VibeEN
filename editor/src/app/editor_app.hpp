@@ -39,6 +39,7 @@
 #include <rccfrg/editor/tile_ops.hpp>
 #include <rccfrg/editor/tilemap_documents.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
+#include <rccfrg/gameplay/map_lighting.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
 #include <rccfrg/gameplay/parallax.hpp>
 #include <rccfrg/gameplay/tile_atlas.hpp>
@@ -86,6 +87,7 @@ struct EditorOptions {
     std::string screenTone; // открыть окно «Тон экрана» с тоном "R,G,B,серость" (снимки проверок, M13a)
     std::string weather; // «Вид → Погода»: "map", "rain", "storm" или "snow", через ":" — сила (снимки проверок, M13b)
     bool parallax = false; // «Вид → Параллакс»: слои параллакса карты в окне карты (снимки проверок, M13c)
+    std::string lighting; // «Вид → Освещение и тени» в час "Ч:ММ" (снимки проверок, M13d)
     bool buildGame = false; // открыть окно «Собрать игру…» (снимки проверок)
     bool buildGameRun = false; // и начать сборку, как кнопкой «Собрать»; кадры до её конца не считаются (M12b)
     bool check = false; // проверить проект, вывести ошибки и закрыться (код 1 — ошибки есть)
@@ -238,6 +240,8 @@ struct MapSession {
         const gameplay::CharacterSheet* sheet = nullptr; // nullptr — без листа
         int tile = -1; // тайл таблицы вместо листа
         data::Direction direction = data::Direction::Down;
+        bool shadow = false; // флажок «тень» первой страницы (M13d)
+        std::optional<data::LightSource> light; // свет первой страницы или её тайла
     };
     std::vector<EventSprite> events;
 
@@ -661,6 +665,10 @@ private:
     void drawWeatherMenu();
     // Поля погоды: вид, сила (кроме «нет»), эффект «на весь экран» (для "effect"). true — изменилась.
     bool weatherFields(data::WeatherSetting& weather);
+    // Время суток «Системы» (M13d): длина суток, начало, переменная часа, кривая суток — ключи и полоса суток.
+    bool drawDayTime(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    // Полоса суток: цвет окружения по часам, высота солнца линией, ключи метками; час предпросмотра — чертой.
+    void drawDayStrip(std::span<const data::DayKey> curve);
     // Эффект частиц для погоды — только с флажком «на весь экран».
     bool weatherEffectCombo(const char* label, int& id);
     // Тон показывается: окно открыто, карта открыта и цель готова.
@@ -751,6 +759,7 @@ private:
     void openMapProperties();
     void drawMapProperties();
     void drawMapParallax(const JsonDocument& map);
+    void drawMapLighting(const JsonDocument& map);
     void drawTilePalette();
     void drawLayers();
     // «Тайлмапы» окна «Свойства карты» и назначения выбранного слоя в окне «Слои» (M11a).
@@ -778,6 +787,10 @@ private:
     // раскрывающимися узлами. Правка — одна за кадр.
     std::optional<InspectorEdit> drawInspector(const core::TypeInfo& type, const JsonDocument& document,
                                                const void* defaults, const std::string& prefix = {});
+    // Поля объекта object типа type в памяти (скаляры и перечисления). true — какое-то изменилось.
+    bool inspectObject(const core::TypeInfo& type, void* object);
+    // Свет (M13d): флажок «Свет» (подсказка hint) и поля источника. true — изменился.
+    bool lightFields(std::optional<data::LightSource>& light, const char* hint);
     [[nodiscard]] const data::MapIndex& mapIndex();
     [[nodiscard]] std::string mapDisplayName(const std::string& id);
 
@@ -1090,6 +1103,22 @@ private:
     // «Вид → Параллакс» (M13c): слои параллакса карты под тайлами и над ними в окне карты (MapSession::parallax).
     bool m_showParallax = false;
     void drawParallaxPreview(render::Renderer& renderer, const render::RectF& visible, data::ParallaxPlace place);
+    // «Вид → Освещение и тени» (M13d, lighting_preview.cpp): освещение и тени движка в окне карты в час ползунка, без
+    // плейтеста. Цели рисуются до прохода интерфейса (renderLightingPreview), на мир накладываются в drawMapWorld.
+    struct LightingPreview {
+        bool shown = false;
+        int minute = 12 * 60; // минута суток ползунка
+        gameplay::MapLighting lighting;
+        std::string map; // карта и ключ разбора, по которым собраны источники тайлов
+        MapParseKey key;
+        bool built = false;
+        bool ready = false; // цели нарисованы в этом кадре и освещение у карты есть
+    } m_lightingPreview;
+    void setLightingPreview(std::string_view option);
+    void drawLightingMenu();
+    void renderLightingPreview();
+    void destroyLightingPreview();
+    [[nodiscard]] bool lightingPreviewShown() const noexcept;
     // Анимации (M6b): выбранный кадр и ячейка, проигрывание предпросмотра движком.
     struct AnimationPreview {
         int animation = 0; // ID записи, к которой относится состояние

@@ -14,6 +14,7 @@
 //   --screen-tone R,G,B,GRAY  открыть окно «Тон экрана» с этим тоном: карта — с тоном (снимки проверок)
 //   --weather KIND[:POWER]   «Вид → Погода»: map (погода карты), rain, storm или snow, сила 1–9 (снимки проверок)
 //   --parallax          «Вид → Параллакс»: слои параллакса карты в окне карты (снимки проверок)
+//   --lighting H:MM     «Вид → Освещение и тени» в этот час: свет и тени карты в окне карты (снимки проверок)
 //   --profile-log PATH  окно «Профайлер» со сводками ("##profile") из записанного лога плейтеста (снимки проверок)
 //   --profile           раз в секунду писать сводку времени кадра редактора ("##profile {…}", как у плеера), а
 //                       время долгих операций — открытия, проверки и сохранения проекта, разбора карты, отмены
@@ -132,6 +133,8 @@ int main(int argc, char** argv) {
             options.weather = argv[++i];
         } else if (arg == "--parallax") {
             options.parallax = true;
+        } else if (arg == "--lighting" && hasValue) {
+            options.lighting = argv[++i];
         } else if (arg == "--profile-log" && hasValue) {
             options.profileLog = argv[++i];
         } else if (arg == "--profile") {

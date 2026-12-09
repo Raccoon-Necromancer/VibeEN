@@ -406,6 +406,10 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         ImGui::SeparatorText(label);
         changed = drawParticleEmitter(object, order);
         break;
+    case DbFieldKind::DayTime:
+        ImGui::SeparatorText(label);
+        changed = drawDayTime(object, key, order);
+        break;
     case DbFieldKind::Object: {
         ImGui::SeparatorText(label);
         JsonDocument child = object.value(key, JsonDocument::object());

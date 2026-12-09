@@ -46,6 +46,15 @@ bool setMapLoop(JsonDocument& map, data::MapLoop loop);
 // карты — не ниже 4. false — слои те же.
 bool setMapParallax(JsonDocument& map, JsonDocument layers);
 
+// Освещение карты (M13d): нет объекта "lighting" или режим неизвестен — без освещения.
+[[nodiscard]] data::MapLightingDef mapLighting(const JsonDocument& map);
+// Записать освещение: режим «нет» — объект убирается; у улицы — только режим (окружение и тени — по кривой суток),
+// у помещения — ещё окружение и сила теней. Объект встаёт после слоёв параллакса, версия карты — не ниже 4. false —
+// освещение то же.
+bool setMapLighting(JsonDocument& map, const data::MapLightingDef& lighting);
+// Флажок «отбрасывает тень» слоя layer ("shadow": true; выключен — поля нет). false — флажок тот же.
+bool setMapLayerShadow(JsonDocument& map, int layer, bool shadow);
+
 // Слои.
 // Новый слой сверху с назначениями slots (решение плана M11: новый слой получает назначения текущего).
 void addMapLayer(JsonDocument& map, const std::string& name, const SlotLists& slots = {});

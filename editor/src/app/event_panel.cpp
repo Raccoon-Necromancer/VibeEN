@@ -505,6 +505,38 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", tr("page.particlesHint"));
         }
+        // Тень и свет страницы (M13d). Тень по умолчанию — у персонажа (графика — лист), у тайла и пустого события
+        // её нет; совпадает с умолчанием — поля в файле нет.
+        const JsonDocument graphic = valueOr(page, "graphic", JsonDocument::object());
+        const bool shadowByDefault = graphic.is_object() && !stringOr(graphic, "sheet").empty();
+        bool shadow = boolOr(page, "shadow", shadowByDefault);
+        if (ImGui::Checkbox(tr("page.shadow"), &shadow)) {
+            edit([&](JsonDocument& target) {
+                if (shadow == shadowByDefault) {
+                    target.erase("shadow");
+                } else {
+                    setOrdered(target, "shadow", shadow, kPageKeyOrder);
+                }
+            });
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("page.shadowHint"));
+        }
+        std::optional<data::LightSource> light;
+        if (const auto found = page.find("light"); found != page.end() && found->is_object()) {
+            light = reflectedObject<data::LightSource>(*found);
+        }
+        ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (lightFields(light, "light.pageHint")) {
+            edit([&](JsonDocument& target) {
+                if (light) {
+                    setOrdered(target, "light", reflectedDocument(*light), kPageKeyOrder);
+                } else {
+                    target.erase("light");
+                }
+            });
+        }
+        ImGui::PopItemWidth();
     }
     if (ImGui::CollapsingHeader(tr("page.movement"), ImGuiTreeNodeFlags_DefaultOpen)) {
         drawPageMovement(page, pagePointer);

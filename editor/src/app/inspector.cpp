@@ -2,6 +2,7 @@
 
 #include "editor_app.hpp"
 
+#include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/editor/terms.hpp>
 
@@ -163,6 +164,43 @@ std::optional<EditorApp::InspectorEdit> EditorApp::drawInspector(const core::Typ
         }
     }
     return edit;
+}
+
+bool EditorApp::inspectObject(const core::TypeInfo& type, void* object) {
+    bool changed = false;
+    for (const core::FieldInfo& field : type.fields) {
+        if (field.attributes.hidden || field.get == nullptr || field.set == nullptr) {
+            continue;
+        }
+        if (std::optional<core::Value> value = inspectorField(field, field.get(object))) {
+            changed = field.set(object, *value).empty() || changed;
+        }
+    }
+    return changed;
+}
+
+bool EditorApp::lightFields(std::optional<data::LightSource>& light, const char* hint) {
+    bool changed = false;
+    bool on = light.has_value();
+    ImGui::PushID("light");
+    if (ImGui::Checkbox(tr("light.enabled"), &on)) {
+        if (on) {
+            light.emplace();
+        } else {
+            light.reset();
+        }
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr(hint));
+    }
+    if (light) {
+        ImGui::Indent();
+        changed = inspectObject(core::typeInfo<data::LightSource>(), &*light) || changed;
+        ImGui::Unindent();
+    }
+    ImGui::PopID();
+    return changed;
 }
 
 } // namespace rccfrg::editor

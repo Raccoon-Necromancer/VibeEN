@@ -418,6 +418,9 @@ void EditorApp::drawMapProperties() {
     ImGui::SeparatorText(tr("props.parallax"));
     drawMapParallax(*map);
 
+    ImGui::SeparatorText(tr("props.lighting"));
+    drawMapLighting(*map);
+
     ImGui::SeparatorText(tr("props.encounters"));
     const JsonDocument* encounters = map->contains("encounters") ? &(*map)["encounters"] : nullptr;
     inspect("encounterSteps");
@@ -488,6 +491,49 @@ void EditorApp::drawMapProperties() {
     ImGui::EndDisabled();
     ImGui::PopItemWidth();
     ImGui::End();
+}
+
+// Освещение карты (M13d): режим; у помещения — окружение и сила теней (у улицы они — по кривой суток «Системы»).
+// Ниже — флажки «отбрасывает тень» у слоёв карты.
+void EditorApp::drawMapLighting(const JsonDocument& map) {
+    data::MapLightingDef lighting = mapLighting(map);
+    bool changed = false;
+    for (const core::FieldInfo& field : core::typeInfo<data::MapLightingDef>().fields) {
+        if (field.name != "mode" && lighting.mode != data::LightingMode::Indoor) {
+            continue;
+        }
+        if (std::optional<core::Value> value = inspectorField(field, field.get(&lighting))) {
+            changed = field.set(&lighting, *value).empty() || changed;
+        }
+    }
+    if (changed) {
+        editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapLighting(document, lighting); });
+    }
+    if (lighting.mode == data::LightingMode::Outdoor) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextDisabled("%s", tr("props.lightingOutdoor"));
+        ImGui::PopTextWrapPos();
+    }
+    if (!m_map.def) {
+        return;
+    }
+    ImGui::TextUnformatted(tr("props.shadowLayers"));
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("props.shadowLayersHint"));
+    }
+    const std::vector<data::TileLayerDef>& layers = m_map.def->layers;
+    for (int layer = static_cast<int>(layers.size()) - 1; layer >= 0; --layer) {
+        ImGui::PushID(layer);
+        bool shadow = layers[static_cast<std::size_t>(layer)].shadow;
+        if (ImGui::Checkbox(layers[static_cast<std::size_t>(layer)].name.c_str(), &shadow)) {
+            editMap(tr("history.mapProperty"),
+                    [&](JsonDocument& document) { setMapLayerShadow(document, layer, shadow); });
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("props.shadowLayersHint"));
+        }
+        ImGui::PopID();
+    }
 }
 
 // Слои параллакса карты (M13c): у каждого — узел с полями по описанию data::ParallaxLayer (картинка — список

@@ -28,7 +28,7 @@ inline constexpr std::string_view kTilemapIndexPath = "data/tilemaps/index.json"
 inline constexpr std::string_view kTilemapKeyOrder[] = {"format", "version",  "id",        "name",
                                                         "images", "tilesets", "autotiles", "anitiles"};
 // Ключи слоя карты в порядке записи.
-inline constexpr std::string_view kLayerKeyOrder[] = {"name", "tilesets", "autotiles", "anitiles", "tiles"};
+inline constexpr std::string_view kLayerKeyOrder[] = {"name", "shadow", "tilesets", "autotiles", "anitiles", "tiles"};
 
 // Файл тайлмапа от корня проекта.
 [[nodiscard]] std::string tilemapPath(std::string_view id);

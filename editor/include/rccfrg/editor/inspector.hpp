@@ -7,8 +7,10 @@
 
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/map.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -52,5 +54,18 @@ bool setDocumentValue(JsonDocument& document, std::string_view path, const core:
 void orderLike(JsonDocument& document, const core::TypeInfo& type);
 // Дробные числа без дробной части — целыми (документ из data::toJson: 20.0 → 20).
 void wholeNumbers(JsonDocument& document);
+
+// Документ объекта описанного типа (data::toJson): ключи — в порядке описания, поля со значением core::absent не
+// пишутся, дробные без дробной части — целыми.
+template <core::Reflected T> [[nodiscard]] JsonDocument reflectedDocument(const T& object) {
+    JsonDocument document = JsonDocument::parse(data::toJson(object).dump());
+    orderLike(document, core::typeInfo<T>());
+    wholeNumbers(document);
+    return document;
+}
+// Объект описанного типа из документа (поля, которых нет, — по умолчанию); не разбирается — пусто.
+template <core::Reflected T> [[nodiscard]] std::optional<T> reflectedObject(const JsonDocument& document) {
+    return data::fromJson<T>(nlohmann::json::parse(document.dump()), "inspector").value;
+}
 
 } // namespace rccfrg::editor

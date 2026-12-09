@@ -630,6 +630,8 @@ bool EditorApp::drawTileProps(data::TileProps& props) {
         props.terrainTag = std::clamp(value, 0, 255);
         changed = true;
     }
+    // Свет тайла (M13d): источник у каждой клетки карты с этим тайлом; у анитайла яркость мерцает по кадру.
+    changed = lightFields(props.light, "light.tileHint") || changed;
     ImGui::PopItemWidth();
     ImGui::PopID();
     return changed;

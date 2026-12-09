@@ -108,6 +108,32 @@ TEST_CASE("тайлмап: документ ⇄ структура — свой�
     CHECK(data::writeJson(tilemapDocument(original), data::JsonStyle::Compact) == before);
 }
 
+TEST_CASE("тайлмап: свет тайла (M13d) — объект \"light\" без полей по умолчанию, версия 2") {
+    data::TilemapDef tilemap = newTilemap("lamps", "Фонари", "assets/tilesets/field.png");
+    data::PaletteCell* cell = tilemap.tileset(1)->at(1, 0);
+    REQUIRE(cell != nullptr);
+    cell->filled = true;
+    cell->src = {0, 1, 0};
+    JsonDocument document = tilemapDocument(tilemap);
+    CHECK(document["version"].get<int>() == 1); // без света — версия 1, как до M13d
+    cell->props.light = data::LightSource{};
+    cell->props.light->radius = 96;
+    cell->props.light->flicker = 0.25;
+    storeTilemap(document, tilemap);
+    CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
+    const std::string written = data::writeJson(document, data::JsonStyle::Compact);
+    CHECK(written.find(R"("light": { "radius": 96, "color": "#ffd890", "flicker": 0.25 })") != std::string::npos);
+    std::string error;
+    const std::optional<data::TilemapDef> again = tilemapOf(document, &error);
+    REQUIRE_MESSAGE(again.has_value(), error);
+    CHECK(again->tileset(1)->cell(1, 0)->props.light == cell->props.light);
+    // Свет убран — версия не понижается.
+    cell->props.light.reset();
+    storeTilemap(document, tilemap);
+    CHECK(document["version"].get<int>() == data::kTilemapFormatVersion);
+    CHECK(data::writeJson(document, data::JsonStyle::Compact).find("light") == std::string::npos);
+}
+
 TEST_CASE("тайлмап: новый, переименование и удаление — карты следом, проект без ошибок") {
     auto project = openDemoCopy("rccfrg-tilemap-files");
     History history;

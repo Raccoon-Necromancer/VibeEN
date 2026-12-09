@@ -6,6 +6,7 @@
 #include <rccfrg/editor/tile_ops.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string_view>
 
@@ -102,7 +103,8 @@ namespace {
 
 // Поля вида карты в порядке окна «Свойства карты»: новый ключ встаёт после последнего из предшествующих ему, что есть
 // в файле (иначе — в конец).
-constexpr const char* kLookKeys[] = {"tilemaps", "music", "battleBackground", "weather", "loop", "parallax"};
+constexpr const char* kLookKeys[] = {"tilemaps", "music",    "battleBackground", "weather",
+                                     "loop",     "parallax", "lighting"};
 
 // Записать поле вида key (null — убрать поле); версия карты — не ниже 4. false — значение то же.
 bool setLookField(JsonDocument& map, const char* key, JsonDocument value) {
@@ -177,6 +179,54 @@ bool setMapParallax(JsonDocument& map, JsonDocument layers) {
         return setLookField(map, "parallax", nullptr);
     }
     return setLookField(map, "parallax", std::move(layers));
+}
+
+data::MapLightingDef mapLighting(const JsonDocument& map) {
+    data::MapLightingDef lighting;
+    const auto object = map.find("lighting");
+    if (object == map.end() || !object->is_object()) {
+        return lighting;
+    }
+    lighting.mode =
+        core::enumFromName<data::LightingMode>(stringOr(*object, "mode", "none")).value_or(data::LightingMode::None);
+    lighting.ambient = stringOr(*object, "ambient", lighting.ambient);
+    if (const auto shadow = object->find("shadow"); shadow != object->end() && shadow->is_number()) {
+        lighting.shadow = std::clamp(shadow->get<double>(), 0.0, 1.0);
+    }
+    return lighting;
+}
+
+bool setMapLighting(JsonDocument& map, const data::MapLightingDef& lighting) {
+    if (lighting.mode == data::LightingMode::None) {
+        return setLookField(map, "lighting", nullptr);
+    }
+    JsonDocument object = JsonDocument::object();
+    object["mode"] = std::string(core::enumName(lighting.mode));
+    if (lighting.mode == data::LightingMode::Indoor) {
+        object["ambient"] = lighting.ambient;
+        // Сила — с шагом поля (0.01), как пишет её инспектор.
+        object["shadow"] = std::round(std::clamp(lighting.shadow, 0.0, 1.0) * 100.0) / 100.0;
+    }
+    return setLookField(map, "lighting", std::move(object));
+}
+
+bool setMapLayerShadow(JsonDocument& map, int layer, bool shadow) {
+    if (!map.contains("layers") || layer < 0 || static_cast<std::size_t>(layer) >= map["layers"].size()) {
+        return false;
+    }
+    JsonDocument& entry = map["layers"][static_cast<std::size_t>(layer)];
+    if (!entry.is_object() || boolOr(entry, "shadow", false) == shadow) {
+        return false;
+    }
+    if (shadow) {
+        setOrdered(entry, "shadow", true, kLayerKeyOrder);
+        if (intOr(map, "version", 0) < data::kMapFormatVersion) {
+            map["version"] = data::kMapFormatVersion;
+        }
+    } else {
+        entry.erase("shadow");
+    }
+    return true;
 }
 
 int resizeMapDocument(JsonDocument& map, int width, int height) {
