@@ -145,6 +145,7 @@
         "at": [3, 0],
         "name": "Фонарь",
         "frameTime": 10,
+        "shadow": true,
         "passage": "blocked",
         "light": { "radius": 176, "color": "#ffd890", "intensity": 1.15, "flicker": 0.15, "offsetY": -12 },
         "frames": [
@@ -152,8 +153,7 @@
           [3, 1, 0],
           [3, 2, 0],
           [3, 3, 0]
-        ],
-        "shadow": true
+        ]
       }
     ]
   },
