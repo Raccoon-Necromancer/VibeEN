@@ -6,6 +6,7 @@
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/editor/command_table.hpp>
 #include <rccfrg/editor/database_documents.hpp>
+#include <rccfrg/editor/section_windows.hpp>
 #include <rccfrg/editor/terms.hpp>
 
 #include <doctest/doctest.h>
@@ -73,6 +74,21 @@ std::vector<std::string> builtKeys() {
     for (const DbSectionDesc& section : databaseSections()) {
         keys.push_back("db.section." + std::string(section.id));
         addFields(addFields, section.fields);
+    }
+    // Окна разделов (M14a): названия окон и разделов, поля файла проекта и значения выбора.
+    for (std::size_t window = 0; window < kSectionWindowCount; ++window) {
+        keys.push_back("panel." + std::string(windowId(static_cast<SectionWindow>(window))));
+    }
+    for (const WindowPage& page : windowPages()) {
+        keys.push_back(pageTitleKey(page));
+        for (const FieldGroup& group : page.groups) {
+            addFields(addFields, group.fields);
+            for (const DbField& field : group.fields) {
+                for (const std::string_view value : dbChoiceValues(field)) {
+                    keys.push_back("dbvalue." + std::string(field.label) + "." + std::string(value));
+                }
+            }
+        }
     }
     return keys;
 }

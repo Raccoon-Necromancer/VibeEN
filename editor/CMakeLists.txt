@@ -39,6 +39,7 @@ rccfrg_add_module(editor_core
         tests/formula_check_tests.cpp
         tests/measure_tests.cpp
         tests/plugin_editor_tests.cpp
+        tests/section_windows_tests.cpp
         tests/terms_tests.cpp
         tests/tilemap_editor_tests.cpp)
 
