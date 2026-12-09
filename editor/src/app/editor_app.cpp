@@ -21,6 +21,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
+#include <string_view>
 #include <system_error>
 
 namespace rccfrg::editor {
@@ -327,9 +329,22 @@ void EditorApp::applyStartupOptions() {
         }
     }
     if (!m_options.tilemapper.empty() && m_project) {
-        // Проверки CI: окно «Тайлмаппер» с тайлмапом ("*" — первым в списке).
+        // Проверки CI: окно «Тайлмаппер» с тайлмапом ("*" — первым в списке), после «:» — раздел.
         const std::vector<std::string> ids = tilemapIds(*m_project);
-        openTilemapper(m_options.tilemapper != "*" ? m_options.tilemapper : ids.empty() ? std::string() : ids.front());
+        std::string id = m_options.tilemapper;
+        std::string section;
+        if (const std::size_t colon = id.find(':'); colon != std::string::npos) {
+            section = id.substr(colon + 1);
+            id.resize(colon);
+        }
+        openTilemapper(id != "*" && !id.empty() ? id : ids.empty() ? std::string() : ids.front());
+        constexpr std::string_view kSections[] = {"tilesets", "autotiles", "anitiles", "shadowtiles"};
+        for (std::size_t i = 0; i < std::size(kSections); ++i) {
+            if (section == kSections[i]) {
+                m_tilemapper.section = static_cast<int>(i);
+                m_tilemapper.selectSection = true;
+            }
+        }
     }
     if (!m_options.plugins.empty() && m_project) {
         // Проверки CI: окно «Плагины», выбранный плагин.

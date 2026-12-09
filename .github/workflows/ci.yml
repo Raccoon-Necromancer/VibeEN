@@ -311,14 +311,15 @@ jobs:
         run: |
           set -o pipefail
           # Окно «Тайлмаппер» строки окон: тайлмап «house» демо — мастер-файлы interior.png и field.png (с полем
-          # и промежутком), тайлсет «Интерьер», анитайлы «Камин» и «Свеча». Второй снимок — тайлмап «field».
-          for id in house field; do
+          # и промежутком), тайлсет «Интерьер», анитайлы «Камин» и «Свеча». Второй снимок — тайлмап «field», третий —
+          # его раздел «Тенетайлы» (доработка M13d): дерево 1×2, дом 5×3, забор, фонарь, мебель.
+          for id in house field field:shadowtiles; do
             xvfb-run -a -s "-screen 0 1920x1080x24" \
               build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo \
               --settings-dir editor-settings-tilemapper --size 1600x900 --frames 60 --tilemapper $id \
-              --screenshot editor-tilemapper-$id-${{ matrix.preset }}.png 2>&1 | tee -a editor-tilemapper.log
+              --screenshot editor-tilemapper-${id/:/-}-${{ matrix.preset }}.png 2>&1 | tee -a editor-tilemapper.log
           done
-          test "$(grep -c "Снимок кадра сохранён" editor-tilemapper.log)" -eq 2
+          test "$(grep -c "Снимок кадра сохранён" editor-tilemapper.log)" -eq 3
           if grep -q "\[vulkan\]" editor-tilemapper.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-tilemapper.log; then
             echo "::error::Ошибки в окне «Тайлмаппер»"
             exit 1
@@ -1273,20 +1274,20 @@ jobs:
             echo "::error::Предупреждения в сценарии «Путевой камень»"
             exit 1
           fi
-      - name: Луг в полдень — тени деревьев, дома и персонажей (M13d, автоматический ввод --press)
+      - name: Луг в полдень — тени тенетайлов и персонажей (M13d, автоматический ввод --press)
         shell: bash
         run: |
           set -o pipefail
           rm -rf saves-noon
-          # Новая игра у дома Соседа в 12:00 (--start-time): луг — «улица», солнце на юге — тени деревьев, дома,
-          # забора (слои decor и over с флажком «отбрасывает тень») и персонажей ложатся на север. Днём фонари не
-          # светят: источников в кадре — 0.
+          # Новая игра у дома Соседа в 12:00 (--start-time): луг — «улица», солнце на юге — тени тенетайлов (деревья
+          # 1×2, дом 5×3, забор, камни, пни, кусты, фонари — доработка M13d) и персонажей ложатся на север. Днём
+          # фонари не светят: источников в кадре — 0.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-noon \
             --start-map meadow --start-pos 31,21 --start-time 12:00 --log-level debug --steps 120 \
             --screenshot noon-${{ matrix.preset }}.png 2>&1 | tee noon.log
           grep -q "Снимок кадра сохранён" noon.log
-          grep -q 'Освещение карты "meadow": улица, тайлов со светом 6, слоёв с тенью 2' noon.log
+          grep -q 'Освещение карты "meadow": улица, тайлов со светом 6, клеток тенетайлов 361' noon.log
           shadows=$(sed -n 's/.*Первый кадр со светом "meadow" в 12:00: источников 0, теней \([0-9]*\).*/\1/p' noon.log)
           if [ -z "$shadows" ] || [ "$shadows" -lt 3 ]; then
             echo "::error::В полдень на лугу нет теней (теней: ${shadows:-?})"
@@ -1305,7 +1306,8 @@ jobs:
         run: |
           set -o pipefail
           rm -rf saves-night
-          # Новая игра у дома Соседа в 22:00: луг синий, горят фонари у дома и окна (тайлы со светом). Герой
+          # Новая игра у дома Соседа в 22:00: луг синий, горят фонари у дома и окна (тайлы со светом). Тенетайлы и
+          # персонажи отбрасывают тени от фонарей (доработка M13d): у всех четырёх источников в кадре — тени. Герой
           # говорит с Соседом — тот даёт фонарь командой «Свет» на героя. Снимок — с фонарём у героя. Второй
           # запуск — Летописец ночью: «Поздно уже — приходи утром» (условие по переменной часа).
           PRESS="down@5"
@@ -1319,7 +1321,7 @@ jobs:
             --start-map meadow --start-pos 25,14 --start-time 23:30 --log-level debug --press "right@5,ok@20" \
             --steps 140 --screenshot chronicler-night-${{ matrix.preset }}.png 2>&1 | tee -a night.log
           test "$(grep -c "Снимок кадра сохранён" night.log)" -eq 2
-          grep -q 'Первый кадр со светом "meadow" в 22:00: источников 4' night.log
+          grep -q 'Первый кадр со светом "meadow" в 22:00: источников 4, теней [0-9]*, источников с тенями 4' night.log
           grep -q "Событие 3: свет героя — радиус 160, цвет #ffd890" night.log
           if grep -q "\[vulkan\]" night.log; then
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
@@ -1335,7 +1337,7 @@ jobs:
           set -o pipefail
           rm -rf saves-fire
           # Дом Соседа в 21:00: «помещение» — тёплое окружение, свет камина (анитайл) и свечи, круглые тени под
-          # персонажами. После приветствия Хозяйки герой ложится в кровать: «Время суток» ставит 7:00 следующего
+          # персонажами, тени персонажей и мебели (тенетайлы) от камина и свечи. После приветствия Хозяйки герой ложится в кровать: «Время суток» ставит 7:00 следующего
           # дня с затемнением. Снимок — сообщение «Енот выспался» в комнате с камином.
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-fire \
@@ -1343,8 +1345,8 @@ jobs:
             --press "ok@330,ok@360,right@400,ok@420,ok@460,ok@500,ok@540" --steps 800 \
             --screenshot fire-${{ matrix.preset }}.png 2>&1 | tee fire.log
           grep -q "Снимок кадра сохранён" fire.log
-          grep -q 'Освещение карты "house": помещение, тайлов со светом 2' fire.log
-          grep -q 'Первый кадр со светом "house" в 21:00: источников 2' fire.log
+          grep -q 'Освещение карты "house": помещение, тайлов со светом 2, клеток тенетайлов 6' fire.log
+          grep -q 'Первый кадр со светом "house" в 21:00: источников 2, теней [0-9]*, источников с тенями 2' fire.log
           grep -q "Событие 8: время суток — день 2, 7:00" fire.log
           if grep -q "\[vulkan\]" fire.log; then
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
