@@ -11,7 +11,9 @@
     appicons/BuilderIconLinux.png   — из него: значок сборщика в окне «Собрать игру…» редактора и значки Linux
     appicons/EditorMenuIcons.webp   — лист значков строк меню редактора: верхний ряд — 10 значков в рамках
                                       (Проект, Правка, Карта, Вид, Игра — строка system; База данных, Тайлмаппер,
-                                      Строки, Ресурсы, Плагины — строка engineer)
+                                      Строки, Ресурсы, Плагины — строка engineer). Значков окон «Геймплей»,
+                                      «Технологии» и «Графика» (M14a) на листе пока нет: скрипт рисует затычки в том
+                                      же виде; когда они появятся в конце верхнего ряда (13 значков), возьмёт их
 
 Скрипт пишет (всё лежит в репозитории, сборке Pillow не нужен):
 
@@ -24,7 +26,8 @@
         значки для меню приложений Linux (N = 16, 24, 32, 48, 64, 128, 256, 512);
     editor/icons/menu.png
         атлас значков строк меню редактора: строка на каждый размер MENU_ICON_SIZES (сверху вниз), в строке —
-        10 значков в порядке листа, у каждого прозрачная рамка в 1 пиксель; углы за скруглением рамки прозрачны;
+        13 значков (10 листа по порядку, затем «Геймплей», «Технологии», «Графика»), у каждого прозрачная рамка
+        в 1 пиксель; углы за скруглением рамки прозрачны;
     android/app/src/main/res/mipmap-*/ic_launcher*.png, mipmap-anydpi-v26/ic_launcher*.xml,
     values/ic_launcher_background.xml
         значок APK: обычный (48…192 px), круглый и адаптивный — картинка в безопасной зоне
@@ -39,6 +42,8 @@ import io
 import pathlib
 import statistics
 
+import math
+
 from PIL import Image, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -51,7 +56,9 @@ BUILDER_ICON_SIZE = 128  # значок в окне «Собрать игру…
 # Значки строк меню редактора (editor/src/app/menu_icons.cpp — те же размеры, число и порядок): редактор берёт
 # наименьший размер не меньше нужного в пикселях — сторона значка в две строки шрифта при любом масштабе.
 MENU_ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 80, 96, 128]
-MENU_ICON_COUNT = 10
+MENU_ICON_COUNT = 13
+MENU_SHEET_COUNT = 10     # значков на листе сейчас; остальные — затычки MENU_STUBS (пока лист их не принёс)
+MENU_STUBS = ["gameplay", "technology", "graphics"]  # окна M14a — в конце атласа, как MenuIcon
 MENU_ICON_BORDER = 1      # прозрачная рамка вокруг значка в атласе: линейная выборка не берёт соседа
 MENU_ICON_RADIUS = 0.11   # радиус скругления рамки значка — доля стороны
 BYTES_PER_LINE = 16
@@ -233,8 +240,9 @@ def menu_icon_frames(sheet: Image.Image) -> list[tuple[int, int, int, int]]:
         side = max(x1 - x0, y1 - y0) + 1
         cx, cy = (x0 + x1 + 1) / 2.0, (y0 + y1 + 1) / 2.0
         frames.append((round(cx - side / 2.0), round(cy - side / 2.0), side, side))
-    if len(frames) != MENU_ICON_COUNT:
-        raise SystemExit(f"EditorMenuIcons.webp: в верхнем ряду найдено значков {len(frames)}, нужно {MENU_ICON_COUNT}")
+    if len(frames) not in (MENU_SHEET_COUNT, MENU_ICON_COUNT):
+        raise SystemExit(f"EditorMenuIcons.webp: в верхнем ряду найдено значков {len(frames)}, "
+                         f"нужно {MENU_SHEET_COUNT} или {MENU_ICON_COUNT}")
     return frames
 
 
@@ -246,13 +254,92 @@ def rounded_mask(side: int, radius: float) -> Image.Image:
     return mask.resize((side, side), Image.LANCZOS)
 
 
+def stub_symbol(draw: ImageDraw.ImageDraw, kind: str, side: int) -> None:
+    """Рисунок затычки в квадрате side (рисуется вчетверо крупнее, потом уменьшается)."""
+    s = side / 100.0
+    steel, steel_dark, gold, gold_dark = (205, 210, 225), (120, 125, 150), (232, 178, 64), (150, 100, 30)
+    purple, purple_light = (124, 58, 237), (178, 132, 255)
+
+    def box(x0, y0, x1, y1):
+        return [x0 * s, y0 * s, x1 * s, y1 * s]
+
+    def poly(points):
+        return [(x * s, y * s) for x, y in points]
+
+    if kind == "gameplay":
+        # Меч наискосок за щитом.
+        draw.polygon(poly([(22, 18), (28, 14), (76, 62), (70, 68)]), fill=steel, outline=steel_dark, width=round(s))
+        draw.polygon(poly([(60, 72), (72, 60), (76, 64), (64, 76)]), fill=gold, outline=gold_dark, width=round(s))
+        draw.line(poly([(70, 70), (82, 82)]), fill=(110, 70, 40), width=round(6 * s))
+        draw.ellipse(box(79, 79, 87, 87), fill=gold, outline=gold_dark, width=round(s))
+        shield = [(30, 34), (58, 26), (86, 34), (84, 58), (72, 76), (58, 86), (44, 76), (32, 58)]
+        draw.polygon(poly(shield), fill=steel, outline=steel_dark, width=round(2 * s))
+        inner = [(38, 39), (58, 33), (78, 39), (76, 57), (67, 70), (58, 77), (49, 70), (40, 57)]
+        draw.polygon(poly(inner), fill=purple, outline=purple_light, width=round(s))
+        draw.polygon(poly([(58, 40), (62, 52), (58, 68), (54, 52)]), fill=gold)
+    elif kind == "technology":
+        # Шестерня с фиолетовой серединой.
+        cx, cy, outer, inner, teeth = 50, 50, 36, 27, 9
+        points = []
+        for i in range(teeth * 4):
+            angle = math.pi * 2 * i / (teeth * 4)
+            radius = outer if i % 4 in (1, 2) else inner
+            points.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+        draw.polygon(poly(points), fill=steel, outline=steel_dark, width=round(2 * s))
+        draw.ellipse(box(cx - 20, cy - 20, cx + 20, cy + 20), fill=steel_dark)
+        draw.ellipse(box(cx - 15, cy - 15, cx + 15, cy + 15), fill=purple, outline=purple_light, width=round(2 * s))
+        draw.ellipse(box(cx - 6, cy - 6, cx + 6, cy + 6), fill=gold, outline=gold_dark, width=round(s))
+    else:
+        # Палитра с красками и кисть.
+        draw.ellipse(box(14, 22, 86, 80), fill=(214, 170, 112), outline=(140, 96, 52), width=round(2 * s))
+        draw.ellipse(box(54, 52, 68, 66), fill=(26, 16, 40))
+        for x, y, color in ((28, 38, (230, 60, 60)), (44, 30, (250, 200, 60)), (62, 30, (70, 190, 90)),
+                            (76, 40, (60, 130, 230)), (30, 56, purple_light)):
+            draw.ellipse(box(x - 7, y - 7, x + 7, y + 7), fill=color, outline=(90, 60, 30), width=round(s))
+        draw.line(poly([(42, 86), (84, 52)]), fill=(150, 95, 45), width=round(5 * s))
+        draw.polygon(poly([(80, 50), (90, 42), (92, 46), (86, 56)]), fill=steel, outline=steel_dark)
+        draw.polygon(poly([(88, 44), (96, 34), (94, 46)]), fill=purple)
+
+
+def stub_icon(kind: str, frame: Image.Image) -> Image.Image:
+    """Затычка значка окна (M14a) в виде значков листа: рамка frame (значок листа), середина — тёмная, рисунок."""
+    side = frame.width
+    big = side * 4
+    icon = frame.resize((big, big), Image.LANCZOS).convert("RGBA")
+    draw = ImageDraw.Draw(icon)
+    # Середину рамки — фоном значков листа: тёмно-фиолетовый, к краям темнее.
+    margin = round(big * 0.075)
+    background = Image.new("RGBA", (big - 2 * margin, big - 2 * margin), (0, 0, 0, 0))
+    bdraw = ImageDraw.Draw(background)
+    steps = 24
+    for i in range(steps):
+        t = i / (steps - 1)
+        color = (round(28 + 22 * t), round(16 + 12 * t), round(44 + 30 * t), 255)
+        inset = round((1 - t) * 0.0 + t * background.width * 0.32)
+        bdraw.rounded_rectangle((inset, inset, background.width - 1 - inset, background.height - 1 - inset),
+                                radius=max(1, background.width * 0.08 - inset * 0.2), fill=color)
+    icon.alpha_composite(background, (margin, margin))
+    layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    stub_symbol(ImageDraw.Draw(layer), kind, big)
+    icon.alpha_composite(layer)
+    del draw
+    return icon.resize((side, side), Image.LANCZOS)
+
+
 def menu_icons() -> None:
     sheet = Image.open(SOURCES / "EditorMenuIcons.webp").convert("RGB")
     icons = []
-    for x, y, w, h in menu_icon_frames(sheet):
+    frames = menu_icon_frames(sheet)
+    for x, y, w, h in frames:
         icon = sheet.crop((x, y, x + w, y + h)).convert("RGBA")
         icon.putalpha(rounded_mask(w, MENU_ICON_RADIUS))
-        icons.append(icon.convert("RGBa"))  # уменьшать — с умноженной альфой: прозрачные углы не темнят край
+        icons.append(icon)
+    # Затычки окон M14a: рамка — от значка «База данных» (самая простая середина), рисунок — свой.
+    for kind in MENU_STUBS[len(icons) - MENU_SHEET_COUNT:]:
+        stub = stub_icon(kind, icons[5])
+        stub.putalpha(rounded_mask(stub.width, MENU_ICON_RADIUS))
+        icons.append(stub)
+    icons = [icon.convert("RGBa") for icon in icons]  # уменьшать — с умноженной альфой: прозрачные углы не темнят край
     cell = max(MENU_ICON_SIZES) + 2 * MENU_ICON_BORDER
     height = sum(size + 2 * MENU_ICON_BORDER for size in MENU_ICON_SIZES)
     atlas = Image.new("RGBA", (cell * MENU_ICON_COUNT, height), (0, 0, 0, 0))

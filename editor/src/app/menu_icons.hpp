@@ -1,7 +1,8 @@
 // Значки строк меню редактора: строка system (меню «Проект · Правка · Карта · Вид · Игра») и строка engineer
-// (окна «База данных · Тайлмаппер · Строки · Ресурсы · Плагины»). Атлас editor/icons/menu.png делает
-// tools/make_app_icons.py из листа appicons/EditorMenuIcons.webp: строка атласа на каждый размер kMenuIconSizes
-// (сверху вниз), в строке — значки в порядке MenuIcon, у каждого прозрачная рамка в 1 пиксель.
+// (окна «База данных · Геймплей · Технологии · Графика · Тайлмаппер · Строки · Ресурсы · Плагины»). Атлас
+// editor/icons/menu.png делает tools/make_app_icons.py из листа appicons/EditorMenuIcons.webp: строка атласа на каждый
+// размер kMenuIconSizes (сверху вниз), в строке — значки в порядке MenuIcon, у каждого прозрачная рамка в 1 пиксель.
+// Значков «Геймплей», «Технологии» и «Графика» (M14a) на листе пока нет — в атласе затычки скрипта, последними.
 
 #pragma once
 
@@ -13,11 +14,25 @@
 
 namespace rccfrg::editor {
 
-enum class MenuIcon { Project, Edit, Map, View, Game, Database, Tilemapper, Strings, Assets, Plugins };
+enum class MenuIcon {
+    Project,
+    Edit,
+    Map,
+    View,
+    Game,
+    Database,
+    Tilemapper,
+    Strings,
+    Assets,
+    Plugins,
+    Gameplay, // окна возможностей (M14a): в строке — за «Базой данных», в атласе — последними
+    Technology,
+    Graphics
+};
 
 // Размеры значков в атласе, пиксели (как MENU_ICON_SIZES в tools/make_app_icons.py).
 inline constexpr int kMenuIconSizes[] = {16, 20, 24, 32, 40, 48, 64, 80, 96, 128};
-inline constexpr int kMenuIconCount = 10;
+inline constexpr int kMenuIconCount = 13;
 inline constexpr int kMenuIconBorder = 1;
 
 // Размер значка атласа для стороны pixels (в пикселях кадра): наименьший не меньше, иначе наибольший — значок
