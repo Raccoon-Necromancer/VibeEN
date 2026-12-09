@@ -37,6 +37,8 @@ struct PointLight {
 inline constexpr float kMaxLightIntensity = 2.0f;
 // Самая длинная тень — в стольких высотах предмета (солнце у горизонта).
 inline constexpr float kMaxShadowLength = 2.5f;
+// Силуэт персонажа по вертикали экрана — не короче этой доли высоты (shadowSilhouette).
+inline constexpr float kMinShadowRise = 0.35f;
 
 // Тень от солнца: направление тени на земле (единичный вектор в координатах экрана: x вправо, y вниз) и длина тени
 // в долях высоты предмета. length 0 — солнца нет (или оно в зените).
@@ -55,7 +57,8 @@ struct SunShadow {
 
 // Силуэт персонажа (решение 13): прямоугольник кадра target (лп) с текстурными координатами uv (доли текстуры)
 // наклонён от линии ног footY — точка на высоте h над ногами уходит на h · length по направлению тени, ноги остаются
-// на месте. Вершины — по часовой стрелке от левой верхней, цвет color (RGBA8, R — младший байт).
+// на месте; назад (вверх) — не меньше чем на h · kMinShadowRise (солнце сбоку — тень чуть назад, а не черта). Вершины —
+// по часовой стрелке от левой верхней, цвет color (RGBA8, R — младший байт).
 [[nodiscard]] std::array<Vertex2D, 4> shadowSilhouette(const RectF& target, const RectF& uv, float footY,
                                                        const SunShadow& sun, std::uint32_t color) noexcept;
 

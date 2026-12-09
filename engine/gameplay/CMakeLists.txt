@@ -11,6 +11,7 @@ rccfrg_add_module(gameplay
         src/game_data.cpp
         src/game_state.cpp
         src/map_events.cpp
+        src/map_lighting.cpp
         src/map_movement.cpp
         src/map_scene.cpp
         src/map_tiles.cpp

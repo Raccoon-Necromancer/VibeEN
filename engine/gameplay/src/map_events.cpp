@@ -174,6 +174,7 @@ void MapScene::applyPage(std::size_t index, int page) {
             slot.particles = startParticles(particlesEffect, motion.x + half, motion.y + half);
         }
     }
+    m_litEventsDirty = true; // свет страницы (M13d)
     if (current == nullptr) {
         // Ни одна страница не подходит: события на карте как будто нет.
         m_world->reconfigureCharacter(slot.entity, nullptr, data::EventPriority::Below, true);
@@ -193,6 +194,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     }
     m_world->reconfigureCharacter(slot.entity, sheet, current->priority, current->through,
                                   m_world->tileTable().eventTile(current->graphic.tile));
+    m_world->registry().get<CharacterGraphic>(slot.entity).shadow = current->castsShadow();
     // Направление меняется, только если у новой страницы оно другое: житель, у которого
     // посреди разговора сменилась страница, продолжает смотреть на героя.
     if (previous == nullptr || previous->graphic.direction != current->graphic.direction) {
@@ -290,6 +292,71 @@ bool MapScene::pluginCommand(const data::EventCommand& command) {
         return cameraCommand(command, 0); // "this" у плагина — герой
     }
     return screenCommand(command);
+}
+
+const data::LightSource* MapScene::eventLight(std::size_t index) const {
+    const EventSlot& slot = m_events[index];
+    if (slot.commandLight) {
+        return &*slot.commandLight;
+    }
+    const data::EventPage* page = activePageOf(index);
+    if (page == nullptr) {
+        return nullptr;
+    }
+    if (page->light) {
+        return &*page->light;
+    }
+    // Тайловая графика страницы со светом тайла (фонарь-событие).
+    const auto& graphic = m_world->registry().get<CharacterGraphic>(slot.entity);
+    if (graphic.sheet == nullptr && graphic.tile >= 0) {
+        if (const data::TableTile* tile = m_world->tileTable().tile(graphic.tile);
+            tile != nullptr && tile->props.light) {
+            return &*tile->props.light;
+        }
+    }
+    return nullptr;
+}
+
+bool MapScene::lightCommand(const data::LightCommand& command, int eventId) {
+    std::optional<data::LightSource> light;
+    if (command.on) {
+        light = command.light;
+    }
+    // «Это событие» в общем событии (ID 0) — герой, как у частиц.
+    const int target = command.target == data::kRouteThisEvent ? eventId : command.target;
+    if (target == data::kRoutePlayer || target == data::kRouteThisEvent) {
+        m_context.heroLight = std::move(light);
+        return true;
+    }
+    const std::optional<std::size_t> index = eventIndex(target);
+    if (!index) {
+        RCCFRG_LOG_WARN("event", "Свет: события %d нет на карте \"%s\"", target, m_world->map().id.c_str());
+        return false;
+    }
+    m_events[*index].commandLight = std::move(light);
+    m_litEventsDirty = true;
+    return true;
+}
+
+int MapScene::addLight(float cellX, float cellY, const data::LightSource& light) {
+    if (m_pluginLights.size() >= kMaxPluginLights) {
+        RCCFRG_LOG_WARN("plugin", "lights.add: источников плагинов уже %zu — новый не добавлен", kMaxPluginLights);
+        return 0;
+    }
+    const int id = m_nextPluginLight++;
+    const auto tile = static_cast<float>(m_world->tileSize());
+    m_pluginLights.push_back({id, (cellX + 0.5f) * tile, (cellY + 0.5f) * tile, light});
+    return id;
+}
+
+bool MapScene::removeLight(int id) {
+    const auto found = std::find_if(m_pluginLights.begin(), m_pluginLights.end(),
+                                    [id](const PluginLight& light) { return light.id == id; });
+    if (found == m_pluginLights.end()) {
+        return false;
+    }
+    m_pluginLights.erase(found);
+    return true;
 }
 
 bool MapScene::cameraCommand(const data::EventCommand& command, int eventId) {

@@ -446,7 +446,8 @@ void ParticleSystem::update(double seconds) {
     }
 }
 
-void ParticleSystem::draw(render::Renderer& renderer, data::ParticleSpace space, float originX, float originY) {
+void ParticleSystem::draw(render::Renderer& renderer, data::ParticleSpace space, float originX, float originY,
+                          const render::Color& tint) {
     if (m_count == 0) {
         return;
     }
@@ -489,8 +490,8 @@ void ParticleSystem::draw(render::Renderer& renderer, data::ParticleSpace space,
         const float half = 0.5f * lerp(from.size, to.size, local);
         const float halfWidth = half * effect.aspect;
         const std::array<float, 4> color{
-            lerp(from.color[0], to.color[0], local), lerp(from.color[1], to.color[1], local),
-            lerp(from.color[2], to.color[2], local), lerp(from.color[3], to.color[3], local)};
+            lerp(from.color[0], to.color[0], local) * tint.r, lerp(from.color[1], to.color[1], local) * tint.g,
+            lerp(from.color[2], to.color[2], local) * tint.b, lerp(from.color[3], to.color[3], local) * tint.a};
         const std::uint32_t packed = packColor(color);
         const float cosine = std::cos(m_rotation[i]);
         const float sine = std::sin(m_rotation[i]);

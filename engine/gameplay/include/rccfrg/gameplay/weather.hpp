@@ -77,7 +77,8 @@ public:
     // Шаг логики (1/60 с).
     void update();
     // Нарисовать частицы погоды (проход мира, вид view в пикселях мира): движение вида с прошлого раза сдвигает их.
-    void draw(render::Renderer& renderer, const render::RectF& view);
+    // tint — множитель цвета частиц (M13d: окружение карты с освещением — ночью капли тёмные).
+    void draw(render::Renderer& renderer, const render::RectF& view, const render::Color& tint = {});
     // Вид перенесён на (dx, dy) без движения камеры (переход через край зацикленной карты, M13c): частицы на экране
     // остаются на месте.
     void shiftView(float dx, float dy) noexcept {

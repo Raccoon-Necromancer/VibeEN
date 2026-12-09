@@ -62,6 +62,13 @@ constexpr PluginApiEntry kLevel4[] = {
     {"screen.follow", K::Function, "screen", 4, 0, 1, "за кем следует камера: герой, событие или стоит"},
     {"screen.zoom", K::Function, "screen", 4, 0, 2, "масштаб камеры 0,5–4 плавно за шаги"},
     {"screen.shake", K::Function, "screen", 4, 0, 3, "тряска экрана: сила и скорость 1–9, длительность"},
+    {"time.hour", K::Function, "", 4, 0, 0, "час на часах игры (0–23)"},
+    {"time.minute", K::Function, "", 4, 0, 0, "минута часа на часах игры (0–59)"},
+    {"time.day", K::Function, "", 4, 0, 0, "день игры (с 1)"},
+    {"time.set", K::Function, "state", 4, 0, 2, "поставить часы игры: раньше нынешнего — следующий день"},
+    {"time.run", K::Function, "state", 4, 0, 1, "пустить или остановить часы игры"},
+    {"lights.add", K::Function, "screen", 4, 0, 2, "свет в клетке карты: радиус, цвет, яркость, мерцание"},
+    {"lights.remove", K::Function, "screen", 4, 0, 1, "снять свет плагина"},
 };
 
 struct Table {

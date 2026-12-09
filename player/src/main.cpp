@@ -27,6 +27,7 @@
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
 //   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
 //   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте, на другой карте — её середина)
+//   --start-time H:MM   время на часах новой игры (по умолчанию — из «Системы»; плейтест, проверки CI, M13d)
 //   --load-slot N       сразу загрузить слот N (0 — автосохранение)
 //   --test-battle ID    тестовый бой с группой врагов ID (из редактора): сразу экран боя, после боя —
 //                       выход с исходом в логе
@@ -65,6 +66,7 @@
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -139,6 +141,7 @@ struct Options {
     bool newGame = false;
     std::string startMap;
     std::optional<std::pair<int, int>> startPos;
+    std::optional<std::pair<int, int>> startTime; // час и минута (M13d)
     int loadSlot = -1;
     int testBattle = 0;
     std::vector<player::TestMember> testParty;
@@ -284,6 +287,15 @@ Options parseOptions(int argc, char** argv) {
                 options.startPos = std::make_pair(x, y);
             } else {
                 RCCFRG_LOG_WARN("player", "--start-pos пишется как X,Y, а не «%s»", argv[i]);
+            }
+        } else if (arg == "--start-time" && hasValue) {
+            int hour = 0;
+            int minute = 0;
+            if (std::sscanf(argv[++i], "%d:%d", &hour, &minute) == 2 && hour >= 0 && hour < 24 && minute >= 0 &&
+                minute < 60) {
+                options.startTime = std::make_pair(hour, minute);
+            } else {
+                RCCFRG_LOG_WARN("player", "--start-time пишется как Ч:ММ (0:00–23:59), а не «%s»", argv[i]);
             }
         } else if (arg == "--load-slot" && hasValue) {
             options.loadSlot = static_cast<int>(std::strtol(argv[++i], nullptr, 10));
@@ -501,6 +513,27 @@ std::string renderLine(const render::FrameStats& stats, int particles, const ren
     std::string result = line;
     if (text != nullptr) {
         result += " · " + glyphLine(text->atlasStats());
+    }
+    return result;
+}
+
+// «Время: день 2, 19:40 · свет: источников 12 · теней 5 · освещение 0,21 мс GPU» (M13d). Карта без освещения — только
+// время; GPU-время — если метки времени есть.
+std::string timeLine(const gameplay::GameClock& clock, const gameplay::MapLighting& lighting,
+                     const render::FrameStats& stats) {
+    std::string result = "Время: день " + std::to_string(clock.day) + ", " + gameplay::formatClock(clock);
+    if (!clock.running) {
+        result += " (стоят)";
+    }
+    if (!lighting.enabled()) {
+        return result + " · освещения нет";
+    }
+    result += " · свет: источников " + std::to_string(lighting.lightsDrawn()) + " · теней " +
+              std::to_string(lighting.shadowsDrawn());
+    if (stats.sectionGpuMs >= 0.0) {
+        char gpu[48];
+        std::snprintf(gpu, sizeof(gpu), " · освещение %.2f мс GPU", stats.sectionGpuMs);
+        result += gpu;
     }
     return result;
 }
@@ -887,6 +920,13 @@ int main(int argc, char** argv) {
         RCCFRG_LOG_INFO("player", "Старт с карты \"%s\", клетка (%d, %d)", start.startMap.c_str(), start.startX,
                         start.startY);
     }
+    // Время на часах новой игры (M13d): плейтест с часом предпросмотра, проверки CI.
+    if (options.startTime) {
+        data::DayTimeDef& time = game.value->database.system.time;
+        time.startHour = options.startTime->first;
+        time.startMinute = options.startTime->second;
+        RCCFRG_LOG_INFO("player", "Часы новой игры: %d:%02d", time.startHour, time.startMinute);
+    }
     const std::optional<core::MountInfo> projectMount = core::mountInfo(core::kProjectScheme);
     RCCFRG_LOG_INFO("player", "Игра «%s»: %s%s — %s", gameTitle.c_str(), gameFile.c_str(),
                     location.archive ? " (архив)" : "",
@@ -995,6 +1035,7 @@ int main(int argc, char** argv) {
                                     .screen = {},
                                     .weather = {},
                                     .effectsQuality = data::EffectsQuality::High,
+                                    .heroLight = {},
                                     .showDebug = options.showDebug,
                                     .menuButton = {},
                                     .debugText = {},
@@ -1609,6 +1650,7 @@ int main(int argc, char** argv) {
             }
             profileText += (profileText.empty() ? "" : "\n") + resourceLine(resourceStats);
             profileText += "\n" + renderLine(renderer->frameStats(), currentMap->particleCount(), text.get());
+            profileText += "\n" + timeLine(gameState.clock(), currentMap->lighting(), renderer->frameStats());
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
             }

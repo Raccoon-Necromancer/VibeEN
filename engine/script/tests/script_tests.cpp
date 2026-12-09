@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <random>
 #include <string>
@@ -315,7 +316,65 @@ struct RecordingScreen final : gameplay::PluginScreen {
         }
         return weather;
     }
+    // Свет плагинов (M13d): клетка и свет по ID.
+    struct AddedLight {
+        float x = 0.0f;
+        float y = 0.0f;
+        data::LightSource light;
+    };
+    std::map<int, AddedLight> lights;
+    int nextLight = 1;
+    int addLight(float cellX, float cellY, const data::LightSource& light) override {
+        lights[nextLight] = {cellX, cellY, light};
+        return nextLight++;
+    }
+    bool removeLight(int id) override { return lights.erase(id) > 0; }
 };
+
+TEST_CASE("Плагин уровня 4: time — часы игры, lights — свет на карте (M13d)") {
+    Fixture f;
+    RecordingScreen screen;
+    f.state.setClock({.day = 2, .minute = 19 * 60 + 40, .units = 0, .running = true, .speed = 100});
+    const data::PluginDef lamp = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "lamp", "api": 4,
+        "permissions": ["screen", "state"] })");
+    REQUIRE(f.loadPlugin(lamp, R"js(
+        import { commands, time, lights } from "rccfrg";
+        commands.register("lamp.now", () => `${time.day()} ${time.hour()}:${time.minute()}`);
+        commands.register("lamp.morning", () => { time.set(7, 30); time.run(false); return "ok"; });
+        commands.register("lamp.add", () => String(lights.add({ x: 3, y: 4.5 }, { radius: 200, color: "#80c0ff", flicker: 0.2 })));
+        commands.register("lamp.plain", () => String(lights.add({ x: 1, y: 1 })));
+        commands.register("lamp.remove", (id) => String(lights.remove(id)));
+        commands.register("lamp.bad", () => {
+            const errors = [];
+            try { lights.add({ x: 1, y: 1 }, { radius: 5000 }); } catch (e) { errors.push(e instanceof RangeError); }
+            try { lights.add(); } catch (e) { errors.push(e instanceof TypeError); }
+            try { lights.add({ x: 1, y: 1 }, { color: "жёлтый" }); } catch (e) { errors.push(e instanceof RangeError); }
+            try { time.set(); } catch (e) { errors.push(e instanceof TypeError); }
+            return errors.join(",");
+        });
+    )js"));
+    CHECK(f.run("lamp.now") == "2 19:40");
+    CHECK(f.run("lamp.add") == "0"); // карты нет — света нет
+    f.engine.setScreen(&screen);
+    CHECK(f.run("lamp.add") == "1");
+    REQUIRE(screen.lights.count(1) == 1);
+    CHECK(screen.lights[1].x == doctest::Approx(3.0f));
+    CHECK(screen.lights[1].y == doctest::Approx(4.5f));
+    CHECK(screen.lights[1].light.radius == 200);
+    CHECK(screen.lights[1].light.color == "#80c0ff");
+    CHECK(screen.lights[1].light.flicker == doctest::Approx(0.2));
+    CHECK(f.run("lamp.plain") == "2");
+    CHECK(screen.lights[2].light == data::LightSource{});
+    CHECK(f.run("lamp.remove", "1") == "true");
+    CHECK(f.run("lamp.remove", "1") == "false");
+    CHECK(f.run("lamp.bad") == "true,true,true,true");
+    // 7:30 раньше 19:40 — это уже утро следующего дня; часы стоят.
+    CHECK(f.run("lamp.morning") == "ok");
+    CHECK(f.state.clock().day == 3);
+    CHECK(f.state.clock().minute == 7 * 60 + 30);
+    CHECK_FALSE(f.state.clock().running);
+    f.engine.setScreen(nullptr);
+}
 
 TEST_CASE("Плагин уровня 4: weather — команда «Погода» экрану карты, current — без разрешения") {
     Fixture f;
@@ -2551,9 +2610,15 @@ TEST_CASE("Метка или область, которой не хватило 
             current = args.kind;
             return current;
         });
+        // Память кончилась — один массив отпускается: иначе запаса могло не хватить и на сам вызов следующей команды
+        // (аргументы), и test.compile падал бы раньше, чем освободит память.
         commands.register("test.fill", () => {
-            for (;;) {
-                hold.push(new Array(1000).fill(1.5));
+            try {
+                for (;;) {
+                    hold.push(new Array(1000).fill(1.5));
+                }
+            } finally {
+                hold.pop();
             }
         });
         // Без Math: его объект QuickJS создаёт при первом обращении, и без памяти свойство остаётся undefined.

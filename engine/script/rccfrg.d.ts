@@ -8,7 +8,8 @@
 //   3 — M12e: события движка на шине (enemyKilled, itemGained, goldChanged…), свои события events.emit,
 //       settings;
 //   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, погода weather,
-//       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake).
+//       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake); часы игры time,
+//       события hourChanged и dayChanged, свет lights (M13d).
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -358,6 +359,55 @@ declare module "rccfrg" {
         set(kind: WeatherKind, power?: number, frames?: number, effectId?: number): void;
         /** Погода сейчас (к которой идёт смена); карты нет — "none". @since API 4 */
         current(): Weather;
+    };
+
+    /**
+     * Часы игры (время суток, M13d): идут на карте, стоят в меню, бою и пока открыто сообщение. Ход — настройка
+     * «Системы» «длина суток». @since API 4
+     */
+    export const time: {
+        /** Час 0–23. @since API 4 */
+        hour(): number;
+        /** Минута часа 0–59. @since API 4 */
+        minute(): number;
+        /** День игры, с 1. @since API 4 */
+        day(): number;
+        /**
+         * Поставить часы на hour:minute (0–23, 0–59; вне пределов — к ближайшему), как команда «Время суток»: раньше
+         * нынешнего — это уже следующий день. Разрешение state. @since API 4
+         */
+        set(hour: number, minute?: number): void;
+        /** Пустить (по умолчанию) или остановить часы. Разрешение state. @since API 4 */
+        run(on?: boolean): void;
+    };
+
+    /** Свет: поля — как у света страницы события; поля, которых нет, — по умолчанию. */
+    export interface Light {
+        /** Радиус 8–1024 лп (144). */
+        radius?: number;
+        /** Цвет "#rrggbb" ("#ffd890"). */
+        color?: string;
+        /** Яркость 0–2 (1). */
+        intensity?: number;
+        /** Мерцание 0–1 (0). */
+        flicker?: number;
+        /** Сдвиг от середины клетки, лп (0). */
+        offsetX?: number;
+        offsetY?: number;
+    }
+
+    /**
+     * Свет плагинов на текущей карте (M13d): виден на картах с освещением («улица», «помещение»), живёт до ухода с
+     * карты. Разрешение screen. @since API 4
+     */
+    export const lights: {
+        /**
+         * Свет в клетке { x, y } карты (дробные — между клетками). ID — для lights.remove; 0 — карты нет или
+         * источников плагинов уже 256. Неверное поле — RangeError. @since API 4
+         */
+        add(cell: { x: number; y: number }, light?: Light): number;
+        /** Снять свет плагина; false — такого нет. @since API 4 */
+        remove(id: number): boolean;
     };
 }
 

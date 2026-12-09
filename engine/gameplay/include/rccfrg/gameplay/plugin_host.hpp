@@ -7,7 +7,8 @@
 
 namespace rccfrg::data {
 struct EventCommand;
-}
+struct LightSource;
+} // namespace rccfrg::data
 
 namespace rccfrg::gameplay {
 
@@ -21,6 +22,11 @@ public:
     virtual bool pluginCommand(const data::EventCommand& command) = 0;
     // Погода сейчас (weather.current, M13b): к которой идёт переход.
     [[nodiscard]] virtual data::WeatherSetting currentWeather() const = 0;
+    // Свет плагина (lights.add, M13d): в клетке x, y карты (дробные — между клетками; сдвиг источника — от середины
+    // клетки). ID (больше 0) или 0 — источников плагинов уже предел. Свет живёт до ухода с карты.
+    virtual int addLight(float /*cellX*/, float /*cellY*/, const data::LightSource& /*light*/) { return 0; }
+    // Снять свет плагина; false — такого нет.
+    virtual bool removeLight(int /*id*/) { return false; }
 };
 
 // Где вызвана команда плагина или код JS: карта и событие (0 — общее событие).

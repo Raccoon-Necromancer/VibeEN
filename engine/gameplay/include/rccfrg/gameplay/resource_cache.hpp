@@ -93,6 +93,8 @@ public:
     // Текстура частицы эмиттера (M13a): текстура по умолчанию (рисует Canvas при первой нужде) или картинка проекта
     // (кэш держит её до refresh). Картинка не читается — мягкая точка.
     [[nodiscard]] render::Texture particleTexture(const data::ParticleEmitter& emitter);
+    // Текстура по умолчанию Canvas (частицы, пятна света и теней M13d): рисуется при первой нужде.
+    [[nodiscard]] render::Texture defaultTexture(render::DefaultTexture kind);
     // Лист персонажа: метаданные и изображение читаются и разбираются в фоне / сейчас. Ошибка — текст ресурса.
     [[nodiscard]] core::Handle<CharacterSheet> sheet(const std::string& name);
     [[nodiscard]] core::Handle<CharacterSheet> sheetNow(const std::string& name);

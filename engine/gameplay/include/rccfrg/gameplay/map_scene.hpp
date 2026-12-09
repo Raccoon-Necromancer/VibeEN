@@ -5,6 +5,7 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/map_lighting.hpp>
 #include <rccfrg/gameplay/map_tiles.hpp>
 #include <rccfrg/gameplay/map_world.hpp>
 #include <rccfrg/gameplay/message.hpp>
@@ -27,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,8 +91,10 @@ struct MapContext {
     ScreenEffects screen;
     // Погода (M13b): переживает переход и бой; при входе на карту — погода карты, в снимке — нынешняя.
     Weather weather;
-    // Качество эффектов (настройка, уже без «авто»): число частиц и размытие.
+    // Качество эффектов (настройка, уже без «авто»): число частиц и размытие, разрешение освещения и мягкие тени.
     data::EffectsQuality effectsQuality = data::EffectsQuality::High;
+    // Фонарь героя — команда «Свет» (M13d): переживает переход, в снимке.
+    std::optional<data::LightSource> heroLight;
 
     bool showDebug = false; // рамка безопасной области и панель отладки
     // Кнопка «≡» экранного геймпада в физических пикселях области вывода (если видна): панель отладки — правее.
@@ -172,6 +176,8 @@ public:
     [[nodiscard]] std::uint32_t entityCount() const noexcept;
     // Живых частиц карты и погоды (строка «Рендер» панели отладки).
     [[nodiscard]] int particleCount() const noexcept { return m_particles.alive() + m_context.weather.particleCount(); }
+    // Освещение и тени последнего кадра (M13d; строка «Время» панели отладки, тесты).
+    [[nodiscard]] const MapLighting& lighting() const noexcept { return m_lighting; }
     // Эффект частиц effect (particles.json) на герое (kRoutePlayer), событии по ID или в клетке (kParticlesAtCell):
     // once — частицы рождаются в пределах длительности эффекта (без неё — секунду); stop — снять (effect 0 — все
     // эффекты цели из команд и плагинов). false — эффекта или цели нет.
@@ -223,6 +229,16 @@ private:
         // Постоянный эффект частиц страницы (M13a) и его ID.
         scene::ParticleHandle particles;
         int particlesEffect = 0;
+        // Свет из команды «Свет» (M13d): вместо света страницы, до перехода; в снимке.
+        std::optional<data::LightSource> commandLight;
+    };
+
+    // Свет плагина (lights.add, M13d): точка в лп мира, до ухода с карты.
+    struct PluginLight {
+        int id = 0;
+        float x = 0.0f;
+        float y = 0.0f;
+        data::LightSource light;
     };
 
     // Эффект частиц из команды или плагина.
@@ -285,6 +301,12 @@ private:
     // Камера и параллакс (M13c, map_events.cpp): команды событий и плагинов.
     bool cameraCommand(const data::EventCommand& command, int eventId) override;
     [[nodiscard]] bool mapScrolling() const override { return m_camera.scrolling(); }
+    // Свет (M13d, map_events.cpp): команда «Свет» у героя или события; свет плагинов (lights.add и lights.remove).
+    bool lightCommand(const data::LightCommand& command, int eventId) override;
+    int addLight(float cellX, float cellY, const data::LightSource& light) override;
+    bool removeLight(int id) override;
+    // Свет события: из команды, страницы или тайла её графики; nullptr — не светит.
+    [[nodiscard]] const data::LightSource* eventLight(std::size_t index) const;
     // Частицы (map_events.cpp): точка цели в пикселях мира (середина клетки); nullopt — цели нет.
     [[nodiscard]] std::optional<std::pair<float, float>> particleAnchor(int target, int x, int y) const;
     // Запустить эффект effect в точке; пустой хэндл — эффекта нет.
@@ -340,7 +362,12 @@ private:
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
-    void drawCharacters(render::Renderer& renderer, const render::RectF& view, double alpha, double scale);
+    void drawCharacters(render::Renderer& renderer, std::span<const MapWorld::CharacterDraw> characters, double alpha,
+                        double scale);
+    // Освещение и тени кадра (M13d): источники и тени — в маску и карту освещения до мира. firstShadowLayer —
+    // первый слой с флажком «отбрасывает тень» (нет — число слоёв): перед ним маска ложится на мир.
+    void prepareLighting(render::Renderer& renderer, const render::RectF& view, double alpha, double scale,
+                         std::span<const MapWorld::CharacterDraw> characters);
     void drawUi(render::Renderer& renderer, double alpha);
     void drawMapBanner(render::Renderer& renderer);
     void drawSafeArea(render::Renderer& renderer);
@@ -414,6 +441,17 @@ private:
     // Переходы камеры через край зацикленной карты в прошлом кадре: погода на экране от переноса не прыгает.
     std::int64_t m_drawnWrapsX = 0;
     std::int64_t m_drawnWrapsY = 0;
+
+    // Освещение и тени (M13d): источники тайлов карты, маска и карта освещения кадра. События со светом — списком
+    // (m_litEvents), он пересобирается после смены страниц и команды «Свет».
+    MapLighting m_lighting;
+    std::vector<std::size_t> m_litEvents;
+    bool m_litEventsDirty = true;
+    std::vector<PluginLight> m_pluginLights;
+    int m_nextPluginLight = 1;
+    static constexpr std::size_t kMaxPluginLights = 256;
+    // Первый слой с флажком «отбрасывает тень» (нет — число слоёв).
+    std::size_t m_firstShadowLayer = 0;
 };
 
 } // namespace rccfrg::gameplay

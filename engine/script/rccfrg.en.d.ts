@@ -8,7 +8,8 @@
 //   3 — M12e: engine events on the event bus (enemyKilled, itemGained, goldChanged…), own events
 //       events.emit, settings;
 //   4 — M13: screen effects screen (tint, flash, blur and wave), particles, weather, the weatherChanged event,
-//       the screen permission; the camera (screen.scroll, follow, zoom, shake).
+//       the screen permission; the camera (screen.scroll, follow, zoom, shake); the game clock time, the
+//       hourChanged and dayChanged events, lights (M13d).
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -359,6 +360,55 @@ declare module "rccfrg" {
         set(kind: WeatherKind, power?: number, frames?: number, effectId?: number): void;
         /** The current weather (the one being changed to); no map — "none". @since API 4 */
         current(): Weather;
+    };
+
+    /**
+     * The game clock (time of day, M13d): it runs on the map and stops in menus, in battle and while a message is
+     * open. Its pace is the System setting "day length". @since API 4
+     */
+    export const time: {
+        /** The hour 0–23. @since API 4 */
+        hour(): number;
+        /** The minute of the hour 0–59. @since API 4 */
+        minute(): number;
+        /** The game day, from 1. @since API 4 */
+        day(): number;
+        /**
+         * Set the clock to hour:minute (0–23, 0–59; out of range — to the nearest limit), like the Time of Day
+         * command: earlier than now — that is already the next day. Permission state. @since API 4
+         */
+        set(hour: number, minute?: number): void;
+        /** Start (the default) or stop the clock. Permission state. @since API 4 */
+        run(on?: boolean): void;
+    };
+
+    /** A light: fields as in an event page's light; missing fields — the defaults. */
+    export interface Light {
+        /** Radius 8–1024 lp (144). */
+        radius?: number;
+        /** Color "#rrggbb" ("#ffd890"). */
+        color?: string;
+        /** Intensity 0–2 (1). */
+        intensity?: number;
+        /** Flicker 0–1 (0). */
+        flicker?: number;
+        /** Offset from the middle of the cell, lp (0). */
+        offsetX?: number;
+        offsetY?: number;
+    }
+
+    /**
+     * Plugin lights on the current map (M13d): visible on maps with lighting (outdoor, indoor), they last until the
+     * hero leaves the map. Permission screen. @since API 4
+     */
+    export const lights: {
+        /**
+         * A light in map cell { x, y } (fractions — between cells). The ID is for lights.remove; 0 — no map or
+         * there are already 256 plugin lights. A wrong field — RangeError. @since API 4
+         */
+        add(cell: { x: number; y: number }, light?: Light): number;
+        /** Remove a plugin light; false — there is no such light. @since API 4 */
+        remove(id: number): boolean;
     };
 }
 

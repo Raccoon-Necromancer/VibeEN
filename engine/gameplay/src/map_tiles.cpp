@@ -146,14 +146,21 @@ void MapTileGraphics::clear() {
 
 void MapTileGraphics::draw(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time,
                            int layer, const render::MeshDrawParams& params) const {
+    if (layer < 0) {
+        drawLayers(renderer, view, above, time, 0, m_layers.size(), params);
+    } else {
+        const auto index = static_cast<std::size_t>(layer);
+        drawLayers(renderer, view, above, time, index, index + 1, params);
+    }
+}
+
+void MapTileGraphics::drawLayers(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time,
+                                 std::size_t first, std::size_t last, const render::MeshDrawParams& params) const {
     const int pass = above ? 1 : 0;
     // Видимые клетки для анимированных тайлов: за краем вида они не рисуются (у копии — вид минус её сдвиг).
     const render::CellRange cells = render::visibleCells(
         {view.x - params.offsetX, view.y - params.offsetY, view.width, view.height}, m_tileSize, m_width, m_height);
-    for (std::size_t index = 0; index < m_layers.size(); ++index) {
-        if (layer >= 0 && static_cast<std::size_t>(layer) != index) {
-            continue;
-        }
+    for (std::size_t index = first; index < std::min(last, m_layers.size()); ++index) {
         const Layer& graphics = m_layers[index];
         for (const render::ChunkedTileLayer& chunks : graphics.chunks[pass]) {
             chunks.draw(renderer, view, params);

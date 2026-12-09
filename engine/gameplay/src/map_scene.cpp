@@ -4,7 +4,9 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
+#include <rccfrg/render/canvas.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -267,8 +269,10 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
                 sceneWorld.teleport(entity, saved.x, saved.y, saved.direction);
             }
             scene->restorePageState(*index, saved);
+            scene->m_events[*index].commandLight = saved.light; // свет из команды «Свет» (M13d)
         }
         scene->m_restoredMusic = start.restore->music;
+        context.heroLight = start.restore->heroLight;
         // Камера (M13c): цель, сдвиг прокрутки и масштаб — сразу на месте.
         const SavedCamera& camera = start.restore->camera;
         if (camera.target == data::kCameraStay) {
@@ -282,6 +286,12 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         scene->m_camera.zoomTo(camera.zoom, 0);
     }
     scene->buildTileLayers(resources.renderer());
+    // Освещение (M13d): источники тайлов — по чанкам; маска теней ложится на мир перед первым слоем с флажком.
+    scene->m_lighting.build(sceneWorld.map(), sceneWorld.tileTable(), static_cast<float>(sceneWorld.tileSize()));
+    const std::vector<data::TileLayerDef>& layers = sceneWorld.map().layers;
+    scene->m_firstShadowLayer = static_cast<std::size_t>(
+        std::find_if(layers.begin(), layers.end(), [](const data::TileLayerDef& layer) { return layer.shadow; }) -
+        layers.begin());
     scene->jumpCamera();
 
     // Параллельные общие события живут вместе с картой.
@@ -316,6 +326,7 @@ MapScene::~MapScene() {
     if (m_context.plugins != nullptr && m_context.plugins->screen() == static_cast<PluginScreen*>(this)) {
         m_context.plugins->setScreen(nullptr);
     }
+    m_lighting.release(m_context.resources.renderer());
 }
 
 void MapScene::start() {
@@ -385,6 +396,7 @@ GameSnapshot MapScene::snapshot() const {
             snapshot.parallax = m_parallax.layers();
         }
     }
+    snapshot.heroLight = m_context.heroLight; // фонарь героя (M13d)
     snapshot.x = hero.x;
     snapshot.y = hero.y;
     snapshot.direction = hero.direction;
@@ -400,6 +412,7 @@ GameSnapshot MapScene::snapshot() const {
         saved.direction = slot.prelockDirection.value_or(grid.direction);
         saved.routeDone = slot.pageRouteDone;
         saved.page = slot.page;
+        saved.light = slot.commandLight;
         if (const data::EventPage* page = activePageOf(i); page != nullptr) {
             // «Сквозь», которое включил или выключил шаг маршрута, — до смены страницы. Из маршрута страницы — часть
             // его состояния (после загрузки — только с тем же маршрутом), из команды — само по себе.
@@ -506,6 +519,10 @@ void MapScene::updateMap() {
 
     ++m_context.frame;
     m_context.state.addPlayFrame();
+    // Часы игры (M13d) идут с шагом карты; пока открыто сообщение — стоят (в меню и бою карта не идёт вовсе).
+    if (!m_messages.isOpen()) {
+        tickClock(m_context.state, m_context.game.database.system.time);
+    }
     // Шаг карты — событие шины (обработчики frame плагинов); без подписчиков — без сборки события.
     if (core::events().hasSubscribers<FrameInfo>()) {
         const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);
@@ -625,20 +642,29 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
         view.x = render::snapToPixels(view.x, snapScale);
         view.y = render::snapToPixels(view.y, snapScale);
     }
+    // Атлас пересобран (мастер-файл изменился, горячая перезагрузка): меши слоёв ссылались на прежние страницы.
+    if (m_atlas.version() != m_atlasVersion) {
+        buildTileLayers(renderer);
+    }
+    // Персонажи у видимой области (M7b) — один список на тени и на рисование. Зацикленная карта (M13c): персонаж у
+    // края виден и в копии карты по ту сторону.
+    const data::MapDef& map = m_world->map();
+    const float mapWidth = m_world->pixelWidth();
+    const float mapHeight = m_world->pixelHeight();
+    const float margin = m_spriteMargin;
+    const RectF area{view.x - margin, view.y - margin, view.width + 2.0f * margin, view.height + 2.0f * margin};
+    const core::FrameVector<MapWorld::CharacterDraw> characters = m_world->charactersInDrawOrder(
+        alpha, &area, render::worldCopies(area, mapWidth, mapHeight, map.loopsX(), map.loopsY()));
+    // Освещение и тени (M13d): маска теней и карта освещения — в свои цели, до прохода мира.
+    prepareLighting(renderer, view, alpha, snapScale, characters);
+
     renderer.setWorldView(view);
     // Тон, гроза, вспышка и эффекты экрана — фильтры мира (без них мир рисуется сразу на экран).
     renderer.setWorldFilters(
         m_context.screen.filters(snapScale, m_context.effectsQuality, m_context.weather.colorMatrix()));
 
-    // Атлас пересобран (мастер-файл изменился, горячая перезагрузка): меши слоёв ссылались на прежние страницы.
-    if (m_atlas.version() != m_atlasVersion) {
-        buildTileLayers(renderer);
-    }
     // Карта меньше экрана — камера в минусе, чанки и клетки за краем отсекаются. Зацикленная карта (M13c) — копиями со
     // сдвигом на её размер: только те, что задевает вид.
-    const data::MapDef& map = m_world->map();
-    const float mapWidth = m_world->pixelWidth();
-    const float mapHeight = m_world->pixelHeight();
     const render::WorldCopies copies = render::worldCopies(view, mapWidth, mapHeight, map.loopsX(), map.loopsY());
     const auto forEachCopy = [&copies, mapWidth, mapHeight](const auto& draw) {
         for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
@@ -653,10 +679,22 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
                                  static_cast<double>(view.y) + static_cast<double>(m_camera.wrapsY()) * mapHeight,
                                  static_cast<double>(time) + alpha, snapScale};
     m_parallax.draw(renderer, data::ParallaxPlace::Below, parallax);
+    // Нижние слои; маска теней (M13d) — перед первым слоем, который отбрасывает тень, и перед персонажами: тень не
+    // ложится на сам предмет и на то, что выше.
+    const std::size_t layerCount = m_tiles.layerCount();
+    const std::size_t shadowLayer = m_lighting.enabled() ? std::min(m_firstShadowLayer, layerCount) : layerCount;
     forEachCopy([&](float offsetX, float offsetY) {
-        m_tiles.draw(renderer, view, false, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
+        m_tiles.drawLayers(renderer, view, false, time, 0, shadowLayer,
+                           {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
     });
-    drawCharacters(renderer, view, alpha, snapScale);
+    m_lighting.applyShadows(renderer);
+    if (shadowLayer < layerCount) {
+        forEachCopy([&](float offsetX, float offsetY) {
+            m_tiles.drawLayers(renderer, view, false, time, shadowLayer, layerCount,
+                               {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
+        });
+    }
+    drawCharacters(renderer, characters, alpha, snapScale);
     forEachCopy([&](float offsetX, float offsetY) {
         m_tiles.draw(renderer, view, true, time, -1, {.colorMul = {}, .offsetX = offsetX, .offsetY = offsetY});
     });
@@ -666,18 +704,149 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
         m_particles.draw(renderer, data::ParticleSpace::World, offsetX, offsetY);
     });
     m_particles.draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
-    // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё. Камера перешла через
-    // край зацикленной карты — вид перенесён на размер карты, частицы погоды на экране остаются на месте.
+    // Освещение (M13d) — после персонажей, верхних слоёв и частиц, до погоды.
+    m_lighting.applyLight(renderer);
+    // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё; источники её не
+    // освещают, окружение — да (ночью капли тёмные). Камера перешла через край зацикленной карты — вид перенесён на
+    // размер карты, частицы погоды на экране остаются на месте.
     if (m_camera.wrapsX() != m_drawnWrapsX || m_camera.wrapsY() != m_drawnWrapsY) {
         m_context.weather.shiftView(-static_cast<float>(m_camera.wrapsX() - m_drawnWrapsX) * m_world->pixelWidth(),
                                     -static_cast<float>(m_camera.wrapsY() - m_drawnWrapsY) * m_world->pixelHeight());
         m_drawnWrapsX = m_camera.wrapsX();
         m_drawnWrapsY = m_camera.wrapsY();
     }
-    m_context.weather.draw(renderer, view);
+    render::Color weatherTint{};
+    if (m_lighting.enabled()) {
+        const render::Color& ambient = m_lighting.setup().ambient;
+        weatherTint = {std::min(ambient.r, 1.0f), std::min(ambient.g, 1.0f), std::min(ambient.b, 1.0f), 1.0f};
+    }
+    m_context.weather.draw(renderer, view, weatherTint);
 
     renderer.beginUi();
     drawUi(renderer, alpha);
+}
+
+void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, double alpha, double scale,
+                               std::span<const MapWorld::CharacterDraw> characters) {
+    const data::MapDef& map = m_world->map();
+    const std::uint64_t time = m_world->time();
+    if (map.lighting.mode == data::LightingMode::None) {
+        m_lighting.beginFrame({}, view, 0.0, time); // режим «нет»: ни целей, ни проходов
+        return;
+    }
+    const data::DayTimeDef& dayTime = m_context.game.database.system.time;
+    m_lighting.beginFrame(lightingSetup(map.lighting, dayTime, clockHour(m_context.state.clock(), dayTime)), view,
+                          (static_cast<double>(time) + alpha) / 60.0, time);
+    const scene::World& registry = m_world->registry();
+    const auto tile = static_cast<float>(m_world->tileSize());
+    const float half = tile / 2.0f;
+    const float mapWidth = m_world->pixelWidth();
+    const float mapHeight = m_world->pixelHeight();
+    const render::WorldCopies copies =
+        render::worldCopies(m_lighting.targetView(), mapWidth, mapHeight, map.loopsX(), map.loopsY());
+    // Источник — во всех копиях зацикленной карты (вне вида addLight пропускает).
+    const auto addLight = [&](const data::LightSource& light, float x, float y, std::uint32_t seed) {
+        for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+            for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+                m_lighting.addLight(light, x + static_cast<float>(copyX) * mapWidth,
+                                    y + static_cast<float>(copyY) * mapHeight, seed);
+            }
+        }
+    };
+    m_lighting.addTileLights(copies, mapWidth, mapHeight);
+    if (m_litEventsDirty) {
+        m_litEvents.clear();
+        for (std::size_t i = 0; i < m_events.size(); ++i) {
+            if (eventLight(i) != nullptr) {
+                m_litEvents.push_back(i);
+            }
+        }
+        m_litEventsDirty = false;
+    }
+    for (const std::size_t index : m_litEvents) {
+        if (const data::LightSource* light = eventLight(index)) {
+            const auto& motion = registry.get<scene::Motion>(m_events[index].entity);
+            addLight(*light, motion.interpolatedX(alpha) + half, motion.interpolatedY(alpha) + half,
+                     static_cast<std::uint32_t>(map.events[index].id) * 2654435761u);
+        }
+    }
+    if (m_context.heroLight) {
+        const auto& motion = registry.get<scene::Motion>(m_player);
+        addLight(*m_context.heroLight, motion.interpolatedX(alpha) + half, motion.interpolatedY(alpha) + half,
+                 0x9e3779b9u);
+    }
+    for (const PluginLight& light : m_pluginLights) {
+        addLight(light.light, light.x, light.y, static_cast<std::uint32_t>(light.id) * 40503u);
+    }
+
+    // Тени персонажей и тайловых событий с флажком — то же место, что при рисовании (drawCharacters).
+    for (const MapWorld::CharacterDraw& draw : characters) {
+        const auto& graphic = registry.get<CharacterGraphic>(draw.entity);
+        if (!graphic.shadow) {
+            continue;
+        }
+        const auto& motion = registry.get<scene::Motion>(draw.entity);
+        if (graphic.sheet == nullptr) {
+            const data::TableTile* tileDef = m_world->tileTable().tile(graphic.tile);
+            const int cell = tileDef == nullptr ? -1 : tileDef->frameCell(tileDef->frameAt(time));
+            const TileAtlas& atlas = m_atlas->atlas;
+            const int page = atlas.pageOf(cell);
+            if (page < 0) {
+                continue;
+            }
+            const render::Texture& texture = atlas.pages[static_cast<std::size_t>(page)];
+            const RectF source = atlas.cellRect(cell);
+            const auto width = static_cast<float>(std::max(texture.width, 1));
+            const auto height = static_cast<float>(std::max(texture.height, 1));
+            m_lighting.addTileShadow(
+                texture,
+                {render::snapToPixels(motion.interpolatedX(alpha) + draw.offsetX, scale),
+                 render::snapToPixels(motion.interpolatedY(alpha) + draw.offsetY, scale), tile, tile},
+                {source.x / width, source.y / height, source.width / width, source.height / height});
+            continue;
+        }
+        const data::CharacterSheetDef& sheet = graphic.sheet->def;
+        const auto& grid = registry.get<scene::GridPosition>(draw.entity);
+        const float groundX = motion.interpolatedX(alpha) + draw.offsetX + half;
+        const float groundY = motion.interpolatedY(alpha) + draw.offsetY + tile;
+        const float left = render::snapToPixels(groundX - static_cast<float>(sheet.anchorX), scale);
+        const float top = render::snapToPixels(groundY - static_cast<float>(sheet.anchorY), scale);
+        const anim::FrameRect frame = anim::characterFrame(sheet, grid.direction, graphic.clip.frame());
+        const render::Texture& texture = graphic.sheet->texture();
+        const auto width = static_cast<float>(std::max(texture.width, 1));
+        const auto height = static_cast<float>(std::max(texture.height, 1));
+        m_lighting.addCharacterShadow(
+            texture, {left, top, static_cast<float>(frame.width), static_cast<float>(frame.height)},
+            {static_cast<float>(frame.x) / width, static_cast<float>(frame.y) / height,
+             static_cast<float>(frame.width) / width, static_cast<float>(frame.height) / height},
+            groundX, groundY);
+    }
+
+    // Слои с флажком «отбрасывает тень» — силуэтом со сдвигом по солнцу (обе части слоя: и над персонажами).
+    const auto drawShadowLayers = [&](const render::MeshDrawParams& params) {
+        int count = 0;
+        for (std::size_t layer = 0; layer < map.layers.size(); ++layer) {
+            if (!map.layers[layer].shadow) {
+                continue;
+            }
+            ++count;
+            for (int copyY = copies.firstY; copyY <= copies.lastY; ++copyY) {
+                for (int copyX = copies.firstX; copyX <= copies.lastX; ++copyX) {
+                    render::MeshDrawParams copy = params;
+                    copy.offsetX += static_cast<float>(copyX) * mapWidth;
+                    copy.offsetY += static_cast<float>(copyY) * mapHeight;
+                    for (const bool above : {false, true}) {
+                        m_tiles.drawLayers(renderer, m_lighting.targetView(), above, time, layer, layer + 1, copy);
+                    }
+                }
+            }
+        }
+        return count;
+    };
+    m_lighting.render(renderer, m_context.resources.defaultTexture(render::DefaultTexture::Light),
+                      m_context.resources.defaultTexture(render::DefaultTexture::SoftDot),
+                      lightingDivisor(m_context.effectsQuality), m_context.effectsQuality == data::EffectsQuality::High,
+                      drawShadowLayers);
 }
 
 void MapScene::buildTileLayers(render::Renderer& renderer) {
@@ -688,17 +857,11 @@ void MapScene::buildTileLayers(render::Renderer& renderer) {
                     m_tiles.animatedCount());
 }
 
-void MapScene::drawCharacters(render::Renderer& renderer, const RectF& view, double alpha, double scale) {
+void MapScene::drawCharacters(render::Renderer& renderer, std::span<const MapWorld::CharacterDraw> characters,
+                              double alpha, double scale) {
     const scene::World& registry = m_world->registry();
     const auto tile = static_cast<float>(m_world->tileSize());
-    // Только у видимой области (M7b): на большой карте рисовались все жители — вызов рисования на каждого.
-    const float margin = m_spriteMargin;
-    const RectF area{view.x - margin, view.y - margin, view.width + 2.0f * margin, view.height + 2.0f * margin};
-    // Зацикленная карта (M13c): персонаж у края виден и в копии карты по ту сторону.
-    const data::MapDef& map = m_world->map();
-    const render::WorldCopies copies =
-        render::worldCopies(area, m_world->pixelWidth(), m_world->pixelHeight(), map.loopsX(), map.loopsY());
-    for (const MapWorld::CharacterDraw& draw : m_world->charactersInDrawOrder(alpha, &area, copies)) {
+    for (const MapWorld::CharacterDraw& draw : characters) {
         const scene::Entity entity = draw.entity;
         const auto& graphic = registry.get<CharacterGraphic>(entity);
         const auto& motion = registry.get<scene::Motion>(entity);

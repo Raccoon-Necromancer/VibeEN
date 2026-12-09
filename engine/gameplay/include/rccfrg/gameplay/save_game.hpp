@@ -2,6 +2,7 @@
 
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/parallax.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -54,6 +55,8 @@ struct SavedEvent {
     // «Сквозь», если шаг "through" маршрута страницы сделал его не таким, как у страницы; nullopt — как у страницы (или
     // его задал маршрут из команды — through).
     std::optional<bool> routeThrough = std::nullopt;
+    // Свет из команды «Свет» (M13d); nullopt — нет (свет страницы — по странице).
+    std::optional<data::LightSource> light = std::nullopt;
 
     friend bool operator==(const SavedEvent&, const SavedEvent&) = default;
 };
@@ -96,6 +99,7 @@ struct GameSnapshot {
     data::WeatherSetting weather; // погода (версия 4, M13b); нет в снимке — без погоды
     SavedCamera camera; // камера (версия 4, M13c); нет в снимке — по умолчанию
     std::optional<SavedParallax> parallax; // слои параллакса (версия 4, M13c); nullopt — как у карты
+    std::optional<data::LightSource> heroLight; // фонарь героя — команда «Свет» (версия 4, M13d); nullopt — нет
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -125,7 +129,9 @@ inline constexpr int kThumbnailHeight = 135;
 // в теле той же версии: { "kind": "storm", "power": 6 }, без погоды поля нет. Камера и параллакс (M13c) — тоже:
 // "camera": { "target": 3 | "stay", "x": 480, "y": 240, "scrollX": 0, "scrollY": -96, "zoom": 2 } (камера по
 // умолчанию — поля нет), "parallax": [ слой | null, … ] — 4 слоя после команды «Параллакс» (поля слоя —
-// data/parallax.hpp, null — скрыт; слои как у карты — поля нет).
+// data/parallax.hpp, null — скрыт; слои как у карты — поля нет). Время суток и свет (M13d) — тоже: в "state" —
+// "clock": { "day": 2, "minute": 1180, "units": 120, "running": true, "speed": 100 } (нет — 9:00 первого дня), в теле —
+// "heroLight" (свет героя, поля data/lighting.hpp), у события — "light" (свет из команды).
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

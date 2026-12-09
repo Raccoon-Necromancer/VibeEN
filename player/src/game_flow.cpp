@@ -226,6 +226,7 @@ void PlayerFlow::startNewGame() {
                 m_deps.scripts.loadData("{}");
                 m_deps.map.music.clear();
                 m_deps.map.screen.reset(); // тон и эффекты экрана прежней игры
+                m_deps.map.heroLight.reset(); // и фонарь героя (M13d)
                 auto map = createMap(start, done.take());
                 return map ? Future<SceneResult>::resolved(std::move(*map.value))
                            : Future<SceneResult>::failure(map.error);

@@ -32,6 +32,10 @@ public:
     // цвета и сдвиг: копия зацикленной карты (M13c) рисуется со сдвигом на её размер, в редакторе — полупрозрачной.
     void draw(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time, int layer = -1,
               const render::MeshDrawParams& params = {}) const;
+    // Слои с first по last - 1 (M13d: нижние слои до маски теней и после неё).
+    void drawLayers(render::Renderer& renderer, const render::RectF& view, bool above, std::uint64_t time,
+                    std::size_t first, std::size_t last, const render::MeshDrawParams& params = {}) const;
+    [[nodiscard]] std::size_t layerCount() const noexcept { return m_layers.size(); }
 
     [[nodiscard]] int meshCount() const noexcept;
     [[nodiscard]] std::size_t animatedCount() const noexcept;

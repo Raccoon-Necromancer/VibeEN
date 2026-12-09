@@ -67,15 +67,18 @@ private:
 };
 
 // Карта 9×5 из пола дома демо (ячейка 6, 2 тайлсета «field» проходима, код 134); события — из теста.
-// fields — поля карты версии 4 (M13c: "loop", "parallax"), через запятую.
-std::string labMap(std::string_view events, std::string_view fields = {}) {
+// fields — поля карты версии 4 (M13c: "loop", "parallax"; M13d: "lighting"), через запятую; layerFields — поля
+// слоя (M13d: "shadow").
+std::string labMap(std::string_view events, std::string_view fields = {}, std::string_view layerFields = {}) {
     std::string tiles;
     for (int i = 0; i < 9 * 5; ++i) {
         tiles += i == 0 ? "134" : ", 134";
     }
     return R"({ "format": "rccfrg.map", "version": 4, "id": "lab", "name": "Лаборатория", "width": 9, "height": 5, )" +
            (fields.empty() ? std::string() : std::string(fields) + ", ") +
-           R"("tilemaps": ["field"], "layers": [ { "name": "ground", "tilesets": [ { "tilemap": "field", "tileset": 1 } ],
+           R"("tilemaps": ["field"], "layers": [ { "name": "ground", )" +
+           (layerFields.empty() ? std::string() : std::string(layerFields) + ", ") +
+           R"("tilesets": [ { "tilemap": "field", "tileset": 1 } ],
   "tiles": [ )" +
            tiles + R"( ] } ], "events": )" + std::string(events) + " }";
 }
@@ -119,6 +122,7 @@ public:
                                                             .screen = {},
                                                             .weather = {},
                                                             .effectsQuality = data::EffectsQuality::High,
+                                                            .heroLight = {},
                                                             .showDebug = false,
                                                             .menuButton = {},
                                                             .debugText = {},
@@ -139,8 +143,8 @@ public:
 
     // События «lab» на диске. Сцена читает карту при открытии: так проект меняют между сохранением и
     // загрузкой (горячая перезагрузка плейтеста — тоже снимок и загрузка).
-    void writeMap(std::string_view events, std::string_view fields = {}) {
-        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary) << labMap(events, fields);
+    void writeMap(std::string_view events, std::string_view fields = {}, std::string_view layerFields = {}) {
+        std::ofstream(m_folder.path() / "data/maps/lab.json", std::ios::binary) << labMap(events, fields, layerFields);
     }
 
     // Открыть «lab» с героем в клетке; restore — загрузка сохранения (GameState — из него).
@@ -1164,4 +1168,186 @@ TEST_CASE("Команды камеры: прокрутка с ожиданием
     CHECK(entered.snapshot().camera == SavedCamera{});
     CHECK_FALSE(entered.snapshot().parallax.has_value());
     CHECK(entered.parallax().empty());
+}
+
+// --- M13d: освещение, тени, свет и часы игры ---------------------------------------------------------------------
+
+namespace {
+
+// Спрайты режима blend.
+std::vector<std::size_t> spritesWith(const FakeRenderer& renderer, render::BlendMode blend) {
+    std::vector<std::size_t> found;
+    for (std::size_t i = 0; i < renderer.sprites.size(); ++i) {
+        if (renderer.sprites[i].blend == blend) {
+            found.push_back(i);
+        }
+    }
+    return found;
+}
+
+void clearRecords(FakeRenderer& renderer) {
+    renderer.sprites.clear();
+    renderer.geometryDraws.clear();
+    renderer.meshDraws.clear();
+    renderer.passTargets.clear();
+    renderer.passClears.clear();
+    renderer.targetPasses = 0;
+    renderer.gpuSections = 0;
+}
+
+constexpr std::string_view kShadowEvents = R"([
+  { "id": 1, "name": "Житель", "x": 2, "y": 2, "pages": [ { "graphic": { "sheet": "villager" } } ] },
+  { "id": 2, "name": "Без тени", "x": 6, "y": 2, "pages": [ { "graphic": { "sheet": "villager" }, "shadow": false } ] }
+])";
+
+} // namespace
+
+TEST_CASE("Освещение: режим «нет» — без целей и проходов; «улица» — маска теней и карта освещения по часам (M13d)") {
+    Lab lab("rccfrg-map-scene-lighting", kShadowEvents);
+    FakeRenderer& renderer = lab.renderer();
+
+    // Карта без "lighting": мир — как до M13d, ни одной цели и отрезка GPU.
+    MapScene& plain = lab.open(4, 2);
+    clearRecords(renderer);
+    plain.draw(renderer, 1.0);
+    CHECK_FALSE(plain.lighting().enabled());
+    CHECK(renderer.targetPasses == 0);
+    CHECK(renderer.gpuSections == 0);
+    CHECK(spritesWith(renderer, render::BlendMode::Light).empty());
+
+    // Улица в полдень: маска теней (силуэты героя и Жителя — без тени у второго) и карта освещения, по проходу.
+    lab.writeMap(kShadowEvents, R"("lighting": { "mode": "outdoor" })", R"("shadow": true)");
+    lab.state.setClock({.day = 1, .minute = 13 * 60, .units = 0, .running = true, .speed = 100});
+    MapScene& noon = lab.open(4, 2);
+    clearRecords(renderer);
+    noon.draw(renderer, 1.0);
+    REQUIRE(noon.lighting().enabled());
+    CHECK(renderer.targetPasses == 2);
+    CHECK(renderer.gpuSections == 1);
+    CHECK(noon.lighting().shadowsDrawn() == 3); // герой, Житель и слой с флажком
+    // Силуэты — «максимумом», одним вызовом на лист персонажей.
+    const auto maxGeometry =
+        std::count_if(renderer.geometryDraws.begin(), renderer.geometryDraws.end(),
+                      [](const FakeRenderer::GeometryDraw& draw) { return draw.blend == render::BlendMode::Max; });
+    CHECK(maxGeometry >= 1);
+    // Слой с флажком — в маску ещё раз: чёрным, «максимумом», со сдвигом по солнцу (полдень — тень на север, вверх).
+    const auto layerShadow =
+        std::find_if(renderer.meshDraws.begin(), renderer.meshDraws.end(),
+                     [](const render::MeshDrawParams& params) { return params.blend == render::BlendMode::Max; });
+    REQUIRE(layerShadow != renderer.meshDraws.end());
+    CHECK(layerShadow->colorMul.r == 0.0f);
+    const LightingSetup noonSetup = noon.lighting().setup();
+    const auto [shiftX, shiftY] = render::tileShadowShift(noonSetup.sun, 48.0f * kTileShadowHeight);
+    CHECK(layerShadow->offsetX == doctest::Approx(shiftX));
+    CHECK(layerShadow->offsetY == doctest::Approx(shiftY));
+    CHECK(shiftY < 0.0f);
+    // На мир: маска (чёрный с силой теней) — до персонажей, карта освещения («свет») — после них.
+    const std::vector<std::size_t> light = spritesWith(renderer, render::BlendMode::Light);
+    REQUIRE(light.size() == 1);
+    std::size_t maskApply = renderer.sprites.size();
+    std::size_t firstVillager = renderer.sprites.size();
+    for (std::size_t i = 0; i < renderer.sprites.size(); ++i) {
+        const FakeRenderer::Sprite& sprite = renderer.sprites[i];
+        if (sprite.blend == render::BlendMode::Normal && sprite.tint.r == 0.0f && sprite.tint.a > 0.0f &&
+            sprite.tint.a == doctest::Approx(noonSetup.shadowStrength) && maskApply == renderer.sprites.size()) {
+            maskApply = i;
+        }
+        if (sprite.blend == render::BlendMode::Normal && sprite.tint.r == 1.0f &&
+            sprite.texture == lab.resources().sheetNow("villager")->texture().id &&
+            firstVillager == renderer.sprites.size()) {
+            firstVillager = i;
+        }
+    }
+    CHECK(maskApply < firstVillager);
+    CHECK(firstVillager < light.front());
+
+    // Полночь: солнца нет — у персонажей круглые пятна (спрайты «максимумом» в маске), силуэтов нет; окружение синее.
+    lab.state.setClock({.day = 1, .minute = 0, .units = 0, .running = true, .speed = 100});
+    clearRecords(renderer);
+    noon.draw(renderer, 1.0);
+    CHECK(noon.lighting().setup().sun.none());
+    CHECK(spritesWith(renderer, render::BlendMode::Max).size() == 2);
+    CHECK(std::none_of(renderer.geometryDraws.begin(), renderer.geometryDraws.end(),
+                       [](const FakeRenderer::GeometryDraw& draw) { return draw.blend == render::BlendMode::Max; }));
+    REQUIRE(renderer.passClears.size() == 2);
+    REQUIRE(renderer.passClears[1].has_value());
+    CHECK(renderer.passClears[1]->b > renderer.passClears[1]->r); // карта освещения залита ночным окружением
+}
+
+TEST_CASE("Свет: страница, команда «Свет» у героя и события; снимок помнит фонарь героя и свет события (M13d)") {
+    const std::string events = R"([
+  { "id": 1, "name": "Лампа", "x": 1, "y": 1, "pages": [ { "graphic": { "sheet": "villager" },
+      "light": { "radius": 200, "color": "#ffc080" } } ] },
+  { "id": 2, "name": "Фонари", "x": 8, "y": 4, "pages": [
+      { "trigger": "autorun", "priority": "below", "commands": [
+          { "cmd": "light", "target": "player", "radius": 160, "color": "#ffe0a0", "offsetY": -16 },
+          { "cmd": "light", "target": 3, "radius": 96, "flicker": 0.3 },
+          { "cmd": "light", "target": 1, "mode": "off" },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] },
+  { "id": 3, "name": "Костёр", "x": 6, "y": 1, "pages": [ { "graphic": { "sheet": "villager" } } ] }
+])";
+    Lab lab("rccfrg-map-scene-light", events);
+    lab.writeMap(events, R"("lighting": { "mode": "indoor", "ambient": "#403020" })");
+    MapScene& scene = lab.open(4, 2);
+    lab.run(5);
+    REQUIRE(lab.context().heroLight.has_value());
+    CHECK(lab.context().heroLight->radius == 160);
+    CHECK(lab.context().heroLight->offsetY == -16);
+    clearRecords(lab.renderer());
+    scene.draw(lab.renderer(), 1.0);
+    // Лампа — свет страницы («выключить» снимает только свет команды), герой и Костёр — из команды.
+    CHECK(scene.lighting().lightsDrawn() == 3);
+    // Помещение: окружение карты, солнца нет — круглые тени.
+    CHECK(scene.lighting().setup().sun.none());
+    REQUIRE_FALSE(lab.renderer().passClears.empty());
+    CHECK(lab.renderer().passClears.back()->r == doctest::Approx(0x40 / 255.0f * 0.5f));
+
+    // Сохранение и загрузка: фонарь героя и свет Костра — те же; автозапуск уже прошёл.
+    const GameSnapshot saved = scene.snapshot();
+    REQUIRE(saved.heroLight.has_value());
+    MapScene& loaded = lab.reload(4, 2);
+    REQUIRE(lab.context().heroLight.has_value());
+    CHECK(*lab.context().heroLight == *saved.heroLight);
+    const GameSnapshot again = loaded.snapshot();
+    const auto fire =
+        std::find_if(again.events.begin(), again.events.end(), [](const SavedEvent& event) { return event.id == 3; });
+    REQUIRE(fire != again.events.end());
+    REQUIRE(fire->light.has_value());
+    CHECK(fire->light->radius == 96);
+    CHECK(fire->light->flicker == doctest::Approx(0.3));
+    clearRecords(lab.renderer());
+    loaded.draw(lab.renderer(), 1.0);
+    CHECK(loaded.lighting().lightsDrawn() == 3);
+}
+
+TEST_CASE("Часы игры идут с шагом карты и стоят, пока открыто сообщение; время — в снимке (M13d)") {
+    const std::string events = R"([
+  { "id": 1, "name": "Собеседник", "x": 5, "y": 2, "pages": [ { "graphic": { "sheet": "villager" },
+      "commands": [ { "cmd": "text", "text": "Привет" } ] } ] } ])";
+    Lab lab("rccfrg-map-scene-clock", events);
+    lab.state.setClock({.day = 3, .minute = 9 * 60, .units = 0, .running = true, .speed = 100});
+    lab.open(4, 2);
+    // Длина суток демо по умолчанию — 24 минуты: игровая минута — секунда, 60 шагов.
+    lab.run(60);
+    CHECK(lab.state.clock().minute == 9 * 60 + 1);
+    // Разговор: пока сообщение открыто, часы стоят.
+    lab.key(SDL_SCANCODE_RETURN, true);
+    lab.run(1);
+    lab.key(SDL_SCANCODE_RETURN, false);
+    lab.run(5);
+    REQUIRE(lab.messages.shown == 1);
+    const GameClock during = lab.state.clock();
+    lab.run(120);
+    CHECK(lab.state.clock() == during);
+    lab.messages.answer = true;
+    lab.run(2);
+    lab.messages.answer = false;
+    lab.run(120);
+    CHECK(lab.state.clock().minute > during.minute);
+
+    // Снимок через файл сохранения: день, минута и доля минуты — те же.
+    const GameClock before = lab.state.clock();
+    lab.reload(4, 2);
+    CHECK(lab.state.clock() == before);
 }

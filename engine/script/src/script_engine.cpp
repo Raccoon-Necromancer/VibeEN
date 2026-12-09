@@ -10,8 +10,10 @@
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/data/window_skin.hpp>
+#include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/script/plugin_api.hpp>
@@ -1706,6 +1708,109 @@ struct ScriptEngine::Impl {
         return result;
     }
 
+    // --- time, lights (уровень 4, M13d) ---
+
+    [[nodiscard]] data::DayTimeDef dayTime() const {
+        return database != nullptr ? database->system.time : data::DayTimeDef{};
+    }
+
+    static JSValue timeHour(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        return JS_NewInt32(ctx, self.state.clock().hour());
+    }
+
+    static JSValue timeMinute(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        return JS_NewInt32(ctx, self.state.clock().minute % 60);
+    }
+
+    static JSValue timeDay(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        return JS_NewInt32(ctx, self.state.clock().day);
+    }
+
+    // time.set(hour, minute?) — часы на hour:minute (как команда «Время суток»): раньше нынешнего — следующий день.
+    static JSValue timeSet(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 1 || JS_IsUndefined(argv[0])) {
+            return JS_ThrowTypeError(ctx, "time.set(hour: 0…23, minute?: 0…59)");
+        }
+        int hour = 0;
+        int minute = 0;
+        if (!optionalInt(ctx, argc, argv, 0, 0, 23, 0, hour) || !optionalInt(ctx, argc, argv, 1, 0, 59, 0, minute)) {
+            return JS_EXCEPTION;
+        }
+        gameplay::setClockTime(self.state, self.dayTime(), hour, minute);
+        return JS_UNDEFINED;
+    }
+
+    // time.run(on?) — пустить (по умолчанию) или остановить часы.
+    static JSValue timeRun(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::TimeCommand command;
+        const bool on = argc < 1 || JS_IsUndefined(argv[0]) || JS_ToBool(ctx, argv[0]) > 0;
+        command.mode = on ? data::TimeMode::Run : data::TimeMode::Stop;
+        gameplay::applyTimeCommand(self.state, self.dayTime(), command);
+        return JS_UNDEFINED;
+    }
+
+    // lights.add({ x, y }, light?) — свет в клетке карты (дробные — между клетками): поля — как у света страницы
+    // события. ID или 0 — карты нет или источников плагинов уже предел.
+    static JSValue lightsAdd(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage =
+            "lights.add({ x, y }, { radius?, color?, intensity?, flicker?, offsetX?, offsetY? }?)";
+        if (argc < 1 || !JS_IsObject(argv[0])) {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        double cell[2] = {0.0, 0.0};
+        const char* const keys[2] = {"x", "y"};
+        for (int i = 0; i < 2; ++i) {
+            const JSValue value = JS_GetPropertyStr(ctx, argv[0], keys[i]);
+            const bool ok = !JS_IsException(value) && JS_ToFloat64(ctx, &cell[i], value) == 0;
+            JS_FreeValue(ctx, value);
+            if (!ok) {
+                return JS_EXCEPTION;
+            }
+            if (!std::isfinite(cell[i])) {
+                return JS_ThrowRangeError(ctx, "lights.add: клетка — числа x и y");
+            }
+            cell[i] = std::clamp(cell[i], -1.0, 1024.0);
+        }
+        data::LightSource light;
+        if (argc > 1 && !JS_IsUndefined(argv[1])) {
+            JSValue json = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
+            if (JS_IsException(json)) {
+                return json;
+            }
+            if (JS_IsUndefined(json)) {
+                return JS_ThrowTypeError(ctx, "%s", kUsage);
+            }
+            std::string text;
+            const bool read = self.argString(json, text);
+            JS_FreeValue(ctx, json);
+            if (!read) {
+                return JS_EXCEPTION;
+            }
+            const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
+            if (parsed.is_discarded() || !parsed.is_object()) {
+                return JS_ThrowTypeError(ctx, "%s", kUsage);
+            }
+            auto result = data::fromJson<data::LightSource>(parsed, "lights.add");
+            if (!result) {
+                return JS_ThrowRangeError(ctx, "%s", result.error.c_str());
+            }
+            light = std::move(*result.value);
+        }
+        if (self.screen == nullptr) {
+            return JS_NewInt32(ctx, 0);
+        }
+        return JS_NewInt32(ctx, self.screen->addLight(static_cast<float>(cell[0]), static_cast<float>(cell[1]), light));
+    }
+
+    // lights.remove(id) — снять свет плагина; false — такого нет.
+    static JSValue lightsRemove(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int id = 0;
+        if (argc < 1 || !readId(ctx, argv[0], id)) {
+            return argc < 1 ? JS_ThrowTypeError(ctx, "lights.remove(id)") : JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.screen != nullptr && self.screen->removeLight(id));
+    }
+
     // Реализации строк таблицы API по имени.
     static ApiFunction implementation(std::string_view name) {
         static const std::map<std::string_view, ApiFunction> kFunctions = {
@@ -1741,6 +1846,13 @@ struct ScriptEngine::Impl {
             {"screen.follow", screenFollow},
             {"screen.zoom", screenZoom},
             {"screen.shake", screenShake},
+            {"time.hour", timeHour},
+            {"time.minute", timeMinute},
+            {"time.day", timeDay},
+            {"time.set", timeSet},
+            {"time.run", timeRun},
+            {"lights.add", lightsAdd},
+            {"lights.remove", lightsRemove},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;

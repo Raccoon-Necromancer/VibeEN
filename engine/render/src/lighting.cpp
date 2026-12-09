@@ -70,9 +70,15 @@ SunShadow sunShadow(float azimuthDegrees, float elevationDegrees) noexcept {
 
 std::array<Vertex2D, 4> shadowSilhouette(const RectF& target, const RectF& uv, float footY, const SunShadow& sun,
                                          std::uint32_t color) noexcept {
+    // Доля высоты по вертикали экрана: тень назад (вверх) — не короче kMinShadowRise, солнце сбоку не сплющивает её в
+    // черту, она уходит чуть назад, как в видах сверху «три четверти». Тень вперёд (вниз, солнце с севера) растёт от
+    // −kMinShadowRise до length плавно, без скачка.
+    const float length = std::max(sun.length, 0.001f);
+    float rise = sun.dirY * sun.length;
+    rise = rise <= 0.0f ? std::min(rise, -kMinShadowRise) : -kMinShadowRise + rise * (length + kMinShadowRise) / length;
     const auto lay = [&](float x, float y, float u, float v) {
         const float height = footY - y;
-        return Vertex2D{x + sun.dirX * height * sun.length, footY + sun.dirY * height * sun.length, u, v, color};
+        return Vertex2D{x + sun.dirX * height * sun.length, footY + rise * height, u, v, color};
     };
     const float right = target.x + target.width;
     const float bottom = target.y + target.height;
@@ -223,7 +229,7 @@ void ShadowMask::soften(Renderer& renderer, float radius) {
     if (!mask.valid() || radius <= 0.0f || !m_soft.ensure(renderer, mask.width(), mask.height(), TargetFormat::Rgba8)) {
         return;
     }
-    renderer.blurTexture(mask.texture, m_soft.target(), radius, 2);
+    renderer.blurTexture(mask.texture, m_soft.target(), radius, 1);
     m_softened = true;
 }
 

@@ -60,6 +60,9 @@ struct CharacterGraphic {
     int tile = -1; // тайл таблицы тайлов карты вместо листа; -1 — нет
     anim::ClipPlayer clip;
     data::EventPriority priority = data::EventPriority::Same;
+    // Отбрасывает тень (M13d): у героя — всегда, у события — флажок «тень» страницы (по умолчанию у персонажей да, у
+    // тайловых нет).
+    bool shadow = true;
 
     [[nodiscard]] bool visible() const noexcept { return sheet != nullptr || tile >= 0; }
 };

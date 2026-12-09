@@ -83,8 +83,10 @@ public:
 
     // Шаг на seconds секунд.
     void update(double seconds);
-    // Нарисовать частицы привязки space; (originX, originY) прибавляется к их координатам.
-    void draw(render::Renderer& renderer, data::ParticleSpace space, float originX = 0.0f, float originY = 0.0f);
+    // Нарисовать частицы привязки space; (originX, originY) прибавляется к их координатам, tint умножает цвет (погода
+    // на карте с освещением, M13d).
+    void draw(render::Renderer& renderer, data::ParticleSpace space, float originX = 0.0f, float originY = 0.0f,
+              const render::Color& tint = {});
 
     [[nodiscard]] int alive() const noexcept { return m_count; }
     [[nodiscard]] int effects() const noexcept { return m_effectCount; }

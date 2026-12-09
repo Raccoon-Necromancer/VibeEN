@@ -443,10 +443,14 @@ render::Texture ResourceCache::particleTexture(const data::ParticleEmitter& emit
         RCCFRG_LOG_WARN("resources", "Картинка частиц \"%s\" не загружена: %s", emitter.image.c_str(),
                         found->second.error().c_str());
     }
+    return defaultTexture(scene::defaultTextureFor(emitter.texture));
+}
+
+render::Texture ResourceCache::defaultTexture(render::DefaultTexture kind) {
     if (!m_particleDefaults) {
         m_particleDefaults = std::make_unique<render::DefaultTextures>(m_renderer);
     }
-    return m_particleDefaults->get(scene::defaultTextureFor(emitter.texture));
+    return m_particleDefaults->get(kind);
 }
 
 int ResourceCache::refresh() {

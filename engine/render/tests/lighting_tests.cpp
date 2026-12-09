@@ -56,6 +56,22 @@ TEST_CASE("Силуэт персонажа наклонён от линии но
     const std::array<Vertex2D, 4> raised = shadowSilhouette(target, uv, 156.0f, sun, 0xff000000u);
     CHECK(raised[3].y == doctest::Approx(156.0f + 0.8f * 4.0f));
     CHECK(raised[3].x == doctest::Approx(100.0f - 0.6f * 4.0f));
+
+    // Солнце сбоку (тень — вправо): по горизонтали — вся длина, по вертикали — не меньше доли высоты, назад (вверх).
+    SunShadow side;
+    side.dirX = 1.0f;
+    side.dirY = 0.0f;
+    side.length = 2.0f;
+    const std::array<Vertex2D, 4> flat = shadowSilhouette(target, uv, 164.0f, side, 0xff000000u);
+    CHECK(flat[0].x == doctest::Approx(100.0f + 2.0f * 64.0f));
+    CHECK(flat[0].y == doctest::Approx(164.0f - kMinShadowRise * 64.0f));
+    CHECK(flat[3].y == doctest::Approx(164.0f));
+    // Чуть с севера (тень немного вперёд) — всё ещё назад, без скачка; прямо с севера — вперёд на всю длину.
+    side.dirY = 0.05f;
+    CHECK(shadowSilhouette(target, uv, 164.0f, side, 0u)[0].y < 164.0f);
+    side.dirX = 0.0f;
+    side.dirY = 1.0f;
+    CHECK(shadowSilhouette(target, uv, 164.0f, side, 0u)[0].y == doctest::Approx(164.0f + 2.0f * 64.0f));
 }
 
 TEST_CASE("Сдвиг тени тайлов — по солнцу, не дальше высоты (M13d)") {

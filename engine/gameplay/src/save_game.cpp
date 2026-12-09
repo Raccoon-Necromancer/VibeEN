@@ -115,6 +115,41 @@ Json intMap(const std::map<int, int>& values) {
     return object;
 }
 
+// Часы игры (M13d).
+Json clockToJson(const GameClock& clock) {
+    return {{"day", clock.day},
+            {"minute", clock.minute},
+            {"units", clock.units},
+            {"running", clock.running},
+            {"speed", clock.speed}};
+}
+
+GameClock clockFromJson(const Json& object) {
+    if (!object.is_object()) {
+        broken("поле «state.clock» — не объект");
+    }
+    GameClock clock;
+    clock.day = intOf(need(object, "day"), "state.clock.day");
+    clock.minute = intOf(need(object, "minute"), "state.clock.minute");
+    clock.units = intOf(need(object, "units"), "state.clock.units");
+    clock.running = boolOf(need(object, "running"), "state.clock.running");
+    clock.speed = intOf(need(object, "speed"), "state.clock.speed");
+    if (clock.day < 1 || clock.minute < 0 || clock.minute >= data::kMinutesPerDay || clock.units < 0 ||
+        clock.speed < 0 || clock.speed > data::kMaxClockSpeed) {
+        broken("поле «state.clock» — значения вне пределов");
+    }
+    return clock;
+}
+
+// Свет из снимка (M13d): поля и пределы — как в данных.
+data::LightSource lightFromJson(const Json& object, const std::string& path) {
+    auto light = data::fromJson<data::LightSource>(object, path);
+    if (!light) {
+        broken(light.error);
+    }
+    return std::move(*light.value);
+}
+
 Json stateToJson(const GameState& state) {
     Json switches = Json::array();
     for (const auto& [id, on] : state.switches()) {
@@ -161,7 +196,8 @@ Json stateToJson(const GameState& state) {
             {"saveEnabled", state.saveEnabled()},
             {"playFrames", state.playFrames()},
             {"steps", state.steps()},
-            {"battles", state.battleCount()}};
+            {"battles", state.battleCount()},
+            {"clock", clockToJson(state.clock())}};
 }
 
 // legacy — снаряжение инвентаря сохранения версии 1 (один вид, ID → количество): вид по ID узнаёт
@@ -260,6 +296,10 @@ GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
     // Счётчик боёв — с M4a; в сохранениях M3 его нет.
     if (const auto battles = object.find("battles"); battles != object.end()) {
         state.setBattleCount(intOf(*battles, "battles"));
+    }
+    // Часы — с M13d; в старых сохранениях — 9:00 первого дня.
+    if (const auto clock = object.find("clock"); clock != object.end()) {
+        state.setClock(clockFromJson(*clock));
     }
     return state;
 }
@@ -533,6 +573,9 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
         if (event.routeThrough) {
             saved["routeThrough"] = *event.routeThrough;
         }
+        if (event.light) {
+            saved["light"] = data::toJson(*event.light);
+        }
         events.push_back(std::move(saved));
     }
     Json plugins;
@@ -562,6 +605,9 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     }
     if (snapshot.parallax) {
         body["parallax"] = parallaxToJson(*snapshot.parallax);
+    }
+    if (snapshot.heroLight) {
+        body["heroLight"] = data::toJson(*snapshot.heroLight);
     }
     return data::encodeSaveDocuments(headerToJson(header), body);
 }
@@ -632,6 +678,10 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
             if (const auto through = event.find("routeThrough"); through != event.end()) {
                 saved.routeThrough = boolOf(*through, "events.routeThrough");
             }
+            // Свет из команды «Свет» (M13d).
+            if (const auto light = event.find("light"); light != event.end()) {
+                saved.light = lightFromJson(*light, "events.light");
+            }
         }
         snapshot.music = stringOf(need(body, "music"), "music");
         snapshot.pluginData = need(body, "plugins").dump();
@@ -652,6 +702,10 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         }
         if (const auto parallax = body.find("parallax"); parallax != body.end()) {
             snapshot.parallax = parallaxFromJson(*parallax);
+        }
+        // Фонарь героя (M13d).
+        if (const auto light = body.find("heroLight"); light != body.end()) {
+            snapshot.heroLight = lightFromJson(*light, "heroLight");
         }
         return Result::success(std::move(loaded));
     } catch (const SnapshotError& error) {

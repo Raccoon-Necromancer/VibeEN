@@ -357,7 +357,7 @@ void Weather::update() {
     m_particles->update(kStep);
 }
 
-void Weather::draw(render::Renderer& renderer, const render::RectF& view) {
+void Weather::draw(render::Renderer& renderer, const render::RectF& view, const render::Color& tint) {
     setViewSize(view.width, view.height);
     float dx = 0.0f;
     float dy = 0.0f;
@@ -374,7 +374,7 @@ void Weather::draw(render::Renderer& renderer, const render::RectF& view) {
     }
     // Камера ушла на dx — частицы на экране уходят на −dx; вышедшие за запас — с другой стороны.
     m_particles->scroll(-dx, -dy, {-kMargin, -kMargin, m_width + 2.0f * kMargin, m_height + 2.0f * kMargin});
-    m_particles->draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
+    m_particles->draw(renderer, data::ParticleSpace::Screen, view.x, view.y, tint);
 }
 
 render::ColorMatrix Weather::colorMatrix() const noexcept {
