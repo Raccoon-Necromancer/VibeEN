@@ -43,6 +43,14 @@ void GameAudio::reset() {
     m_battle.reset();
 }
 
+void GameAudio::leaveGame(int fadeFrames) {
+    if (m_audio != nullptr) {
+        m_audio->stopAmbience(-1, framesToSeconds(fadeFrames));
+        m_audio->stopJingle(framesToSeconds(fadeFrames));
+    }
+    reset();
+}
+
 void GameAudio::startMusic(const data::SoundSetting& music, int fadeFrames, double seconds) {
     if (m_audio == nullptr) {
         return;

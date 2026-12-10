@@ -1230,16 +1230,31 @@ jobs:
             echo "::error::Предупреждения в сценарии «Меню с размытием»"
             exit 1
           fi
-      - name: Фон луга — птицы и ветер после загрузки сохранения (M15a, автоматический ввод --press)
+      - name: Фон луга — птицы и ветер после загрузки, на титуле — тишина (M15a, автоматический ввод --press)
         shell: bash
         run: |
           set -o pipefail
           rm -rf saves-ambience ambience.log
-          # Новая игра на лугу: фон карты — птицы и ветер. Меню → Сохранить → слот 1; второй запуск загружает
-          # слот 1 — дорожки фона приходят из сохранения.
+          # Новая игра на лугу: фон карты — птицы и ветер. Меню → Сохранить → слот 1; меню → На титул → «Да»:
+          # фон затихает (замечание после M15a), на титуле его нет; «Продолжить» — фон снова из сохранения.
+          # Второй запуск загружает слот 1 сразу — дорожки фона приходят из сохранения.
+          PRESS="menu@60,down@80,down@90,down@100,down@110,down@120,ok@130,ok@150"
+          PRESS="$PRESS,cancel@170,down@180,down@190,ok@200,left@210,ok@220,ok@320"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-ambience \
-            --press "menu@60,down@80,down@90,down@100,down@110,down@120,ok@130,ok@150" --steps 190 2>&1 | tee ambience.log
+            --press "$PRESS" --steps 430 2>&1 | tee ambience.log
+          # Между выходом на титул и загрузкой: обе дорожки затихают, новых нет.
+          title=$(sed -n '/Выход на титул/,/Загружено: слот 1/p' ambience.log)
+          for track in 1 2; do
+            if ! grep -q "Фон, дорожка $track затихает" <<<"$title"; then
+              echo "::error::На титуле звучит дорожка фона $track"
+              exit 1
+            fi
+          done
+          if grep -q "Фон, дорожка [0-9]:" <<<"$title"; then
+            echo "::error::Фон начался на титуле"
+            exit 1
+          fi
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-ambience \
             --load-slot 1 --steps 120 --screenshot ambience-${{ matrix.preset }}.png 2>&1 | tee -a ambience.log

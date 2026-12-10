@@ -216,6 +216,7 @@ public:
         }
     }
     bool jinglePlaying() const override { return false; }
+    void stopJingle(float) override {} // уже доиграл: событие — в update()
     void playSound(const std::string&, float, float, float, SoundBus) override {}
     void stopSounds() override {}
     int activeSounds() const override { return 0; }
@@ -484,6 +485,14 @@ public:
 
     bool jinglePlaying() const override { return m_jingle != nullptr; }
 
+    void stopJingle(float fadeSeconds) override {
+        if (!m_jingle) {
+            return;
+        }
+        fadeOut(m_jingle, fadeSeconds);
+        finishJingle("остановлен");
+    }
+
     void playSound(const std::string& path, float volume, float pitch, float pan, SoundBus bus) override {
         // Предохранитель: десятки одинаковых звуков в одном кадре только искажают звук (kMaxSounds).
         if (m_sounds.size() >= kMaxSounds) {
@@ -662,14 +671,15 @@ private:
                         static_cast<double>(cursor));
     }
 
-    void finishJingle() {
+    // how — «доиграл» или «остановлен» (stopJingle): строка лога.
+    void finishJingle(const char* how = "доиграл") {
         const std::string path = std::exchange(m_jinglePath, {});
         m_jingle.reset();
         releaseMusic(kJingleResumeFade);
         ma_sound_group_set_fade_in_milliseconds(&m_musicGroup, -1.0f, 1.0f, milliseconds(kDuckFade));
         ma_sound_group_set_fade_in_milliseconds(&m_ambienceGroup, -1.0f, 1.0f, milliseconds(kDuckFade));
         if (!path.empty()) {
-            RCCFRG_LOG_INFO("audio", "Джингл %s доиграл", relative(path).c_str());
+            RCCFRG_LOG_INFO("audio", "Джингл %s %s", relative(path).c_str(), how);
             jingleEnded(path);
         }
     }

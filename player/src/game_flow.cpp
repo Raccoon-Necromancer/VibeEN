@@ -195,6 +195,8 @@ void PlayerFlow::showTitle() {
     if (m_deps.map.shaders != nullptr) {
         m_deps.map.shaders->reset();
     }
+    // Фон карты и джингл на титуле не звучат (замечание после M15a), музыку сменит титул.
+    m_deps.map.gameAudio.leaveGame(30);
     if (m_env == nullptr) {
         startNewGame(); // без шрифта титула нет — сразу игра
         return;

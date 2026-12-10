@@ -139,8 +139,11 @@ public:
         if (!m_started) {
             m_started = true;
             m_list.setIndex(hasSave(screen) ? 0 : 1);
-            // Музыка поражения — один раз (решение по замечанию после M4c); без неё — тишина.
+            // Музыка поражения — один раз (решение по замечанию после M4c); без неё — тишина. Фон карты и джингл
+            // затихают (замечание после M15a): поражение на карте — без птиц и ветра под музыкой поражения.
             if (audio::AudioSystem* audio = screen.env().ui.audio) {
+                audio->stopAmbience(-1, 1.0f);
+                audio->stopJingle(0.5f);
                 const std::string& music = screen.db().system.battle.defeatMusic;
                 if (music.empty()) {
                     audio->stopMusic(1.0f);

@@ -269,6 +269,32 @@ TEST_CASE("Музыка, включённая во время джингла, ж
     audio->stopMusic(0.0f);
 }
 
+TEST_CASE("Оборванный джингл: музыка — с места паузы, событие JingleEnded (замечание после M15a)") {
+    auto audio = quietDevice();
+    if (!audio) {
+        return;
+    }
+    std::vector<std::string> ended;
+    const rccfrg::core::Subscription subscription =
+        rccfrg::core::events().subscribe<JingleEnded>([&](const JingleEnded& event) { ended.push_back(event.path); });
+    audio->stopJingle(); // джингла нет — ничего
+    audio->resumeMusic({demoAudio("/music/meadow.ogg"), 1.0f, 3.0});
+    audio->playJingle(demoAudio("/jingles/victory.ogg")); // 10–14 с: сам не доиграет
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    REQUIRE(audio->jinglePlaying());
+    CHECK(audio->stats().musicHeld);
+    audio->stopJingle(0.1f);
+    CHECK_FALSE(audio->jinglePlaying());
+    CHECK_FALSE(audio->stats().musicHeld);
+    CHECK(audio->currentMusic() == demoAudio("/music/meadow.ogg"));
+    CHECK(audio->musicState().seconds >= 2.99);
+    CHECK(audio->musicState().seconds < 3.6);
+    rccfrg::core::events().dispatchQueued();
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0] == demoAudio("/jingles/victory.ogg"));
+    audio->stopMusic(0.0f);
+}
+
 TEST_CASE("Четыре дорожки фона, высота и панорама (M15a)") {
     auto audio = quietDevice();
     if (!audio) {

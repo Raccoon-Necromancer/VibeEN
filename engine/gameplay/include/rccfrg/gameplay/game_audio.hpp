@@ -45,8 +45,10 @@ public:
     void bind(audio::AudioSystem* audio, const data::ProjectPaths* paths) noexcept;
     [[nodiscard]] audio::AudioSystem* system() const noexcept { return m_audio; }
 
-    // Новая игра или титул: тишина, ничего не запомнено.
+    // Новая игра: ничего не запомнено (звучащее не трогается — его сменит карта).
     void reset();
+    // Выход из игры на титул: фон и джингл затихают за fadeFrames, запомненное сброшено (reset). Музыку меняет титул.
+    void leaveGame(int fadeFrames);
 
     // Музыка: пусто — затихает. Тот же файл не перезапускается.
     void playMusic(const data::SoundSetting& music, int fadeFrames);

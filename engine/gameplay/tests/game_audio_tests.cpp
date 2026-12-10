@@ -112,6 +112,23 @@ TEST_CASE("Звук игры (M15a): снимок и загрузка, нова�
     CHECK(other.sound.snapshot() == AudioSnapshot{});
 }
 
+TEST_CASE("Звук игры: выход на титул — фон и джингл затихают, запомненное сброшено (замечание после M15a)") {
+    AudioLab lab;
+    lab.sound.playMusic({"assets/audio/music/meadow.ogg", 100, 100, 0}, 0);
+    const data::SoundSetting tracks[] = {{"assets/audio/ambience/birds.ogg", 80, 100, 0},
+                                         {"assets/audio/ambience/wind.ogg", 30, 100, 0}};
+    lab.sound.setAmbience(tracks, 0);
+    lab.sound.saveMusic();
+    CHECK(lab.system->stats().ambience == 2);
+    lab.sound.leaveGame(30);
+    CHECK(lab.system->stats().ambience == 0);
+    CHECK(lab.sound.ambience()[0].file.empty());
+    CHECK(lab.sound.music().file.empty());
+    CHECK_FALSE(lab.sound.savedMusic());
+    // Музыку меняет титул: выход её не трогает.
+    CHECK(lab.system->currentMusic() == lab.file("assets/audio/music/meadow.ogg"));
+}
+
 TEST_CASE("Звук игры без системы звука: состояние всё равно ведётся") {
     GameAudio sound;
     sound.playMusic({"assets/audio/music/meadow.ogg"}, 60);

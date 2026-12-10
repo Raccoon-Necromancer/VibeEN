@@ -149,6 +149,9 @@ public:
                             JingleMode mode = JingleMode::Pause) = 0;
     // Джингл ещё звучит (команда «Джингл» с «ждать конца»). Без устройства — false сразу.
     [[nodiscard]] virtual bool jinglePlaying() const = 0;
+    // Оборвать джингл (выход на титул, поражение): затихает за fadeSeconds, музыка — как после его конца, событие
+    // JingleEnded. Джингла нет — ничего.
+    virtual void stopJingle(float fadeSeconds = 0.5f) = 0;
 
     // pitch — 1 обычная высота; 1.2 — выше и быстрее. pan — −1…1.
     virtual void playSound(const std::string& path, float volume = 1.0f, float pitch = 1.0f, float pan = 0.0f,
