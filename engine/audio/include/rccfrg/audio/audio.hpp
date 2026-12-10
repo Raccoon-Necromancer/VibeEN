@@ -65,8 +65,8 @@ struct EffectState {
 };
 
 // Звук игры (docs/architecture/07-audio.md): miniaudio (WASAPI, PulseAudio/ALSA, AAudio/OpenSL ES),
-// Ogg Vorbis через stb_vorbis, WAV, MP3 и FLAC — декодерами miniaudio. Файлы читаются через core::readFile (на
-// Android — из APK) и декодируются из памяти.
+// Ogg Vorbis через stb_vorbis, WAV, MP3 и FLAC — декодерами miniaudio, MIDI — синтезатором по SoundFont (M15d). Файлы
+// читаются через core::readFile (на Android — из APK) и декодируются из памяти.
 //
 // Музыка — один трек: новый плавно сменяет старый, тот же трек не перезапускается. Фон — до четырёх зацикленных
 // дорожек (M15a). Петля музыки и фона — из метаданных звука (M15b, setTuningProvider): вступление играет один раз,
@@ -110,6 +110,7 @@ struct AudioStats {
     int emitters = 0; // источников звука на карте звучит (M15b)
     int effects = 0; // шин с эффектом (M15c)
     float effectLoad = 0.0f; // время эффектов за последнюю секунду, % времени звука (M15c)
+    int midi = 0; // мелодий MIDI звучит: музыка, джингл, фон, звуки (M15d)
 };
 
 // События шины (M15a): для плагинов уровня API 6 с разрешением "audio". Путь — от корня проекта
@@ -230,6 +231,12 @@ public:
 
     // Метаданные звуков (M15b): петля и громкость по умолчанию. nullptr — петля весь файл, громкость 1.
     virtual void setTuningProvider(SoundTuningProvider provider) = 0;
+
+    // SoundFont мелодий MIDI (M15d, audio/midi.hpp): путь файла .sf2 (как у звуков). Читается при первой мелодии MIDI;
+    // тот же путь не перечитывается (изменённый файл — после forgetFiles()). Пусто — MIDI не звучит: при первой
+    // мелодии — предупреждение в лог. Музыка, фон, джинглы и звуки могут быть файлами MIDI (петля — с метки CC111
+    // или из метаданных, в тиках).
+    virtual void setSoundFont(const std::string& path) = 0;
 
     // Корень проекта (data::ProjectPaths::resolve добавляет его к путям): события шины (MusicChanged, JingleEnded) и
     // лог дают пути без него — от корня проекта, как в данных.

@@ -18,5 +18,6 @@ Portions of this software are copyright © The FreeType Project (www.freetype.or
 | zstd | BSD-3-Clause | `zstd-LICENSE.txt` |
 | nlohmann/json | MIT | `nlohmann-json-LICENSE.txt` |
 | EnTT | MIT | `EnTT-LICENSE.txt` |
+| TinySoundFont (с TinyMidiLoader) | MIT (TinyMidiLoader — zlib) | `TinySoundFont-LICENSE.txt` |
 
 Версии библиотек — в `third_party/README.md` исходников движка. Этот файл и тексты лицензий при сборке редактора попадают в папку `editor/licenses/` рядом с ним (`editor/CMakeLists.txt`), а сборщик игры копирует их в папку `licenses/engine/` собранной игры.

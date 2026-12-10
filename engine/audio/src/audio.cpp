@@ -1,5 +1,6 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/audio/decode.hpp>
+#include <rccfrg/audio/midi.hpp>
 
 #include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
@@ -14,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <utility>
@@ -30,6 +32,7 @@ ma_uint64 milliseconds(float seconds) {
 }
 
 // Источник данных miniaudio для голоса (M7a, петля — M15b): декодер с позицией в атомарной переменной и своя петля.
+// Декодер — любой источник данных miniaudio: ma_decoder файла или синтезатор мелодии MIDI (MidiSource, M15d).
 //
 // Позицию музыки (musicState) спрашивает главный поток, а сам декодер её меняет в потоке звука: чтение напрямую из
 // декодера — гонка (TSan). Поэтому место в треке — атомарный cursor.
@@ -45,7 +48,7 @@ enum : std::uint8_t { kSpareNone = 0, kSpareSeek0, kSpareSeek1, kSpareReady0, kS
 
 struct VoiceSource {
     ma_data_source_base base{}; // первым: miniaudio приводит адрес источника к ma_data_source_base
-    std::array<ma_decoder*, 2> decoders{nullptr, nullptr}; // второй — запасной (петля со вступлением)
+    std::array<ma_data_source*, 2> decoders{nullptr, nullptr}; // второй — запасной (петля со вступлением)
     ma_uint32 channels = 1;
     ma_uint64 length = 0; // отсчётов в файле; 0 — неизвестно
     bool loop = false; // крутить петлю (музыка, фон)
@@ -90,7 +93,7 @@ void wrapLoop(VoiceSource& source) {
         source.active = 1 - old;
         source.spare.store(old == 0 ? kSpareSeek0 : kSpareSeek1, std::memory_order_release);
     } else {
-        ma_decoder_seek_to_pcm_frame(source.decoders[static_cast<std::size_t>(source.active)], source.loopStart);
+        ma_data_source_seek_to_pcm_frame(source.decoders[static_cast<std::size_t>(source.active)], source.loopStart);
     }
     source.position = source.loopStart;
     source.wraps.fetch_add(1, std::memory_order_relaxed);
@@ -114,8 +117,8 @@ ma_result sourceRead(ma_data_source* data, void* out, ma_uint64 count, ma_uint64
             want = std::min(want, source.loopEnd - source.position);
         }
         ma_uint64 got = 0;
-        ma_decoder_read_pcm_frames(source.decoders[static_cast<std::size_t>(source.active)], bytes + total * frameBytes,
-                                   want, &got);
+        ma_data_source_read_pcm_frames(source.decoders[static_cast<std::size_t>(source.active)],
+                                       bytes + total * frameBytes, want, &got);
         total += got;
         source.position += got;
         if (got < want) {
@@ -137,7 +140,7 @@ ma_result sourceSeek(ma_data_source* data, ma_uint64 frame) {
     VoiceSource& source = sourceOf(data);
     frame = intoLoop(source, frame);
     const ma_result result =
-        ma_decoder_seek_to_pcm_frame(source.decoders[static_cast<std::size_t>(source.active)], frame);
+        ma_data_source_seek_to_pcm_frame(source.decoders[static_cast<std::size_t>(source.active)], frame);
     if (result == MA_SUCCESS) {
         source.position = frame;
         source.cursor.store(frame, std::memory_order_relaxed);
@@ -148,8 +151,8 @@ ma_result sourceSeek(ma_data_source* data, ma_uint64 frame) {
 ma_result sourceFormat(ma_data_source* data, ma_format* format, ma_uint32* channels, ma_uint32* sampleRate,
                        ma_channel* channelMap, size_t channelMapCap) {
     // Формат у декодеров одинаковый и после создания не меняется: спрашиваем первый.
-    return ma_decoder_get_data_format(sourceOf(data).decoders[0], format, channels, sampleRate, channelMap,
-                                      channelMapCap);
+    return ma_data_source_get_data_format(sourceOf(data).decoders[0], format, channels, sampleRate, channelMap,
+                                          channelMapCap);
 }
 
 ma_result sourceCursor(ma_data_source* data, ma_uint64* cursor) {
@@ -166,6 +169,59 @@ ma_result sourceLength(ma_data_source* data, ma_uint64* length) {
 const ma_data_source_vtable kVoiceSource = {sourceRead, sourceSeek, sourceFormat, sourceCursor, sourceLength,
                                             nullptr,    0};
 
+// Мелодия MIDI как источник данных miniaudio (M15d): синтезатор в потоке звука — стерео, kMidiSampleRate. Читает и
+// перематывает его только поток звука (голос — VoiceSource поверх него). Перемотка назад — стык петли (с метки CC111
+// или из метаданных): прежние ноты затихают сами; вперёд (продолжение после боя — у нового голоса) — обрываются.
+struct MidiSource {
+    ma_data_source_base base{}; // первым: miniaudio приводит адрес источника к ma_data_source_base
+    std::unique_ptr<MidiSynth> synth;
+};
+
+MidiSynth& synthOf(ma_data_source* data) {
+    return *static_cast<MidiSource*>(data)->synth;
+}
+
+ma_result midiRead(ma_data_source* data, void* out, ma_uint64 count, ma_uint64* read) {
+    const std::uint64_t got = synthOf(data).render(static_cast<float*>(out), count);
+    if (read != nullptr) {
+        *read = got;
+    }
+    return got == 0 && count > 0 ? MA_AT_END : MA_SUCCESS;
+}
+
+ma_result midiSeek(ma_data_source* data, ma_uint64 frame) {
+    MidiSynth& synth = synthOf(data);
+    synth.seek(frame, frame < synth.position());
+    return MA_SUCCESS;
+}
+
+ma_result midiFormat(ma_data_source*, ma_format* format, ma_uint32* channels, ma_uint32* sampleRate,
+                     ma_channel* channelMap, size_t channelMapCap) {
+    if (format != nullptr) {
+        *format = ma_format_f32;
+    }
+    if (channels != nullptr) {
+        *channels = 2;
+    }
+    if (sampleRate != nullptr) {
+        *sampleRate = kMidiSampleRate;
+    }
+    ma_channel_map_init_standard(ma_standard_channel_map_default, channelMap, channelMapCap, 2);
+    return MA_SUCCESS;
+}
+
+ma_result midiCursor(ma_data_source* data, ma_uint64* cursor) {
+    *cursor = synthOf(data).position();
+    return MA_SUCCESS;
+}
+
+ma_result midiLength(ma_data_source* data, ma_uint64* length) {
+    *length = synthOf(data).length();
+    return MA_SUCCESS;
+}
+
+const ma_data_source_vtable kMidiSource = {midiRead, midiSeek, midiFormat, midiCursor, midiLength, nullptr, 0};
+
 // Звук, который сейчас играет: байты файла, декодеры из памяти (второй — запасной у петли со вступлением) и сам звук
 // miniaudio. Адрес не должен меняться (miniaudio хранит указатели): голос живёт в блоке пула (M12d) — звук без
 // выделения памяти.
@@ -174,8 +230,10 @@ struct Voice {
     ma_decoder decoder{};
     ma_decoder spareDecoder{};
     VoiceSource source;
+    MidiSource midi; // мелодия MIDI (M15d) вместо декодеров
     ma_sound sound{};
     float gain = 1.0f; // громкость по умолчанию из метаданных звука (M15b)
+    bool midiReady = false;
     bool decoderReady = false;
     bool spareReady = false;
     bool sourceReady = false;
@@ -197,6 +255,9 @@ struct Voice {
         if (decoderReady) {
             ma_decoder_uninit(&decoder);
         }
+        if (midiReady) {
+            ma_data_source_uninit(&midi.base);
+        }
     }
 };
 
@@ -205,7 +266,7 @@ void serviceSpare(VoiceSource& source) {
     const std::uint8_t spare = source.spare.load(std::memory_order_acquire);
     if (spare == kSpareSeek0 || spare == kSpareSeek1) {
         const std::size_t index = spare == kSpareSeek0 ? 0 : 1;
-        ma_decoder_seek_to_pcm_frame(source.decoders[index], source.loopStart);
+        ma_data_source_seek_to_pcm_frame(source.decoders[index], source.loopStart);
         source.spare.store(index == 0 ? kSpareReady0 : kSpareReady1, std::memory_order_release);
     }
 }
@@ -419,6 +480,7 @@ public:
     std::size_t render(std::span<float>) override { return 0; }
     void setResources(core::Resources*) override {}
     void setTuningProvider(SoundTuningProvider) override {}
+    void setSoundFont(const std::string&) override {}
     void forgetFiles() override {}
 
 private:
@@ -790,6 +852,14 @@ public:
             stats.effects += effect.share > 0.0f ? 1 : 0;
         }
         stats.effectLoad = m_effectLoad;
+        const auto midi = [](const VoicePtr& voice) { return voice && voice->midiReady ? 1 : 0; };
+        stats.midi = midi(m_music) + midi(m_jingle);
+        for (const Ambience& slot : m_ambience) {
+            stats.midi += midi(slot.voice);
+        }
+        for (const Sound& sound : m_sounds) {
+            stats.midi += midi(sound.voice);
+        }
         return stats;
     }
 
@@ -1093,6 +1163,17 @@ private:
         m_files.clear();
         m_missing.clear();
         m_tunings.clear();
+        m_songs.clear();
+        m_soundFont.reset(); // звучащие мелодии держат свою копию
+        m_soundFontFailed = false;
+    }
+
+    void setSoundFont(const std::string& path) override {
+        if (path != m_soundFontPath) {
+            m_soundFontPath = path;
+            m_soundFont.reset();
+            m_soundFontFailed = false;
+        }
     }
 
     const SoundTuning& tuning(const std::string& path) {
@@ -1134,6 +1215,9 @@ private:
         Bytes bytes = load(path);
         if (!bytes) {
             return nullptr;
+        }
+        if (isMidi(*bytes)) {
+            return makeMidiVoice(path, std::move(bytes), group, loop);
         }
         VoicePtr voice = m_voices.make();
         voice->bytes = std::move(bytes);
@@ -1182,6 +1266,12 @@ private:
                 source.spare.store(kSpareReady1, std::memory_order_release);
             }
         }
+        return startVoice(std::move(voice), path, group);
+    }
+
+    // Голос готов (декодеры или синтезатор и петля): источник голоса и звук miniaudio в группе group.
+    VoicePtr startVoice(VoicePtr voice, const std::string& path, ma_sound_group* group) {
+        VoiceSource& source = voice->source;
         ma_data_source_config sourceConfig = ma_data_source_config_init();
         sourceConfig.vtable = &kVoiceSource;
         if (ma_data_source_init(&sourceConfig, &source.base) != MA_SUCCESS) {
@@ -1196,6 +1286,111 @@ private:
         voice->soundReady = true;
         voice->source.panner = &voice->sound.engineNode.panner;
         return voice;
+    }
+
+    // Мелодия MIDI (M15d): синтезатор по SoundFont проекта. Петля: из метаданных (тики), иначе с метки CC111 до конца
+    // дорожек, иначе вся мелодия.
+    VoicePtr makeMidiVoice(const std::string& path, Bytes bytes, ma_sound_group* group, bool loop) {
+        const std::shared_ptr<const SoundFont> font = soundFont();
+        if (!font) {
+            if (m_missing.insert(path + "#soundfont").second) {
+                RCCFRG_LOG_WARN("audio", "%s: MIDI без SoundFont не звучит (SoundFont — в «Технологии → Звук»)",
+                                relative(path).c_str());
+            }
+            return nullptr;
+        }
+        const std::shared_ptr<const MidiSong> song = midiSong(path, *bytes);
+        if (!song) {
+            return nullptr;
+        }
+        VoicePtr voice = m_voices.make();
+        voice->bytes = std::move(bytes);
+        voice->midi.synth = std::make_unique<MidiSynth>(font, song);
+        ma_data_source_config midiConfig = ma_data_source_config_init();
+        midiConfig.vtable = &kMidiSource;
+        if (!voice->midi.synth->ready() || ma_data_source_init(&midiConfig, &voice->midi.base) != MA_SUCCESS) {
+            RCCFRG_LOG_WARN("audio", "%s: синтезатор MIDI не запустился", relative(path).c_str());
+            return nullptr;
+        }
+        voice->midiReady = true;
+        const SoundTuning& tuned = tuning(path);
+        voice->gain = std::max(0.0f, tuned.volume);
+        VoiceSource& source = voice->source;
+        source.decoders = {&voice->midi, nullptr};
+        source.channels = 2;
+        source.length = song->length();
+        source.loop = loop;
+        source.loopEnd = ~ma_uint64{0};
+        if (loop) {
+            source.loopEnd = song->length();
+            if (tuned.loopLength > 0) {
+                const std::uint64_t start = song->ticksToFrames(tuned.loopStart);
+                const std::uint64_t end = song->ticksToFrames(tuned.loopStart + tuned.loopLength);
+                if (end > song->length() || end <= start) {
+                    if (m_missing.insert(path + "#loop").second) {
+                        RCCFRG_LOG_WARN("audio", "%s: петля %llu–%llu тиков за концом мелодии (%llu): петля — с CC111",
+                                        relative(path).c_str(), static_cast<unsigned long long>(tuned.loopStart),
+                                        static_cast<unsigned long long>(tuned.loopStart + tuned.loopLength),
+                                        static_cast<unsigned long long>(song->info().ticks));
+                    }
+                } else {
+                    source.loopStart = start;
+                    source.loopEnd = end;
+                }
+            }
+            if (source.loopStart == 0 && source.loopEnd == song->length()) {
+                if (const std::optional<std::uint64_t> mark = song->loopFrame(); mark && *mark < song->length()) {
+                    source.loopStart = *mark;
+                }
+            }
+        }
+        RCCFRG_LOG_INFO("audio", "MIDI %s: %.2f с, нот %d, %s", relative(path).c_str(), song->info().seconds(),
+                        song->info().notes,
+                        loop ? ("петля " + secondsText(source.loopStart) + "–" + secondsText(source.loopEnd)).c_str()
+                             : "без петли");
+        return startVoice(std::move(voice), path, group);
+    }
+
+    static std::string secondsText(std::uint64_t frames) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%.2f с", static_cast<double>(frames) / kMidiSampleRate);
+        return text;
+    }
+
+    // SoundFont проекта (M15d): читается при первой мелодии MIDI и ждёт до смены пути или forgetFiles().
+    std::shared_ptr<const SoundFont> soundFont() {
+        if (!m_soundFont && !m_soundFontPath.empty() && !m_soundFontFailed) {
+            const Bytes bytes = load(m_soundFontPath);
+            std::string error = "файл не прочитан";
+            m_soundFont = bytes ? SoundFont::load(*bytes, &error) : nullptr;
+            if (m_soundFont) {
+                RCCFRG_LOG_INFO("audio", "SoundFont %s: пресетов %d", relative(m_soundFontPath).c_str(),
+                                m_soundFont->presetCount());
+            } else {
+                m_soundFontFailed = true;
+                RCCFRG_LOG_WARN("audio", "SoundFont %s: %s — MIDI не звучит", relative(m_soundFontPath).c_str(),
+                                error.c_str());
+            }
+        }
+        return m_soundFont;
+    }
+
+    // Мелодия по пути: разбирается один раз (до forgetFiles()).
+    std::shared_ptr<const MidiSong> midiSong(const std::string& path, std::span<const std::uint8_t> bytes) {
+        if (const auto it = m_songs.find(path); it != m_songs.end()) {
+            return it->second;
+        }
+        std::string error;
+        std::shared_ptr<const MidiSong> song = MidiSong::parse(bytes, &error);
+        if (song && song->length() == 0) {
+            song.reset();
+            error = "в мелодии нет событий";
+        }
+        if (!song && m_missing.insert(path).second) {
+            RCCFRG_LOG_WARN("audio", "%s: %s", relative(path).c_str(), error.c_str());
+        }
+        m_songs.emplace(path, song);
+        return song;
     }
 
     ma_engine m_engine{};
@@ -1223,6 +1418,10 @@ private:
     SoundTuningProvider m_tuningProvider;
     std::map<std::string, SoundTuning, std::less<>> m_tunings; // метаданные по пути (M15b)
     std::set<std::string, std::less<>> m_missing; // о каких файлах уже предупредили
+    std::string m_soundFontPath; // SoundFont мелодий MIDI (M15d); пусто — MIDI не звучит
+    std::shared_ptr<const SoundFont> m_soundFont;
+    bool m_soundFontFailed = false; // не разобран: не читать снова до смены пути или forgetFiles()
+    std::map<std::string, std::shared_ptr<const MidiSong>, std::less<>> m_songs; // разобранные мелодии MIDI
     std::string m_musicPath;
     SoundParams m_musicParams;
     bool m_musicLoops = true;

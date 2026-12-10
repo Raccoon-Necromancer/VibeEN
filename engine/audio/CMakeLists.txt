@@ -5,10 +5,13 @@ rccfrg_add_module(audio
         src/audio.cpp
         src/effects.cpp
         src/loop_tags.cpp
+        src/midi.cpp
     PRIVATE_LIBS
         rccfrg::miniaudio
+        rccfrg::tsf
     TESTS
-        tests/audio_tests.cpp)
+        tests/audio_tests.cpp
+        tests/midi_tests.cpp)
 
 # Тесты разбирают звуки демо-проекта (Ogg Vorbis через stb_vorbis) и короткие тоны MP3 и FLAC (tests/data).
 if(TARGET rccfrg_audio_tests)

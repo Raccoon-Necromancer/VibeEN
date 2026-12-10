@@ -103,6 +103,14 @@ FetchContent_Declare(miniaudio
     GIT_SHALLOW TRUE
     SOURCE_SUBDIR website)         # свой CMake miniaudio не подключаем
 
+# --- TinySoundFont и TinyMidiLoader: синтез MIDI по SoundFont (MIT, zlib) — M15d --------------------
+# Релизов нет — закреплён коммит, как у stb: a3621a1 (17.11.2026) — последний старше двух недель на 10.12.2026.
+# Своего CMake нет: заголовки tsf.h и tml.h, реализация — third_party/tsf_impl.c.
+FetchContent_Declare(tinysoundfont
+    GIT_REPOSITORY https://github.com/schellingb/TinySoundFont.git
+    GIT_TAG a3621a19c6504885cd9583e6e26c35bc954fc8ec # 2026-11-17, Fix for #134
+    SOURCE_SUBDIR examples)
+
 # --- QuickJS-ng: движок JavaScript для плагинов (MIT) ----------------------------------
 # Свой CMake QuickJS-ng собирает ещё консоль, компилятор и тесты — собираем только библиотеку.
 FetchContent_Declare(quickjs
@@ -154,7 +162,8 @@ if(RCCFRG_BUILD_EDITOR)
     FetchContent_MakeAvailable(glslang)
 endif()
 
-FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio quickjs zstd)
+FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio tinysoundfont
+    quickjs zstd)
 
 # --- Tracy: профайлер для разработчиков движка (BSD-3) — только с -DRCCFRG_TRACY=ON -------------------
 # Клиент Tracy (TracyClient) с TRACY_ENABLE; сервер (окно Tracy) ставится отдельно той же версии.
@@ -263,6 +272,16 @@ if(NOT WIN32 AND NOT APPLE)
     target_link_libraries(rccfrg_miniaudio PUBLIC m)
 endif()
 rccfrg_third_party_quiet(rccfrg_miniaudio)
+
+# TinySoundFont и TinyMidiLoader одной единицей трансляции (M15d): синтез MIDI в потоке звука. Выделения памяти
+# библиотеки идут через счётчик (rccfrg_tsf_allocations) — тесты проверяют, что синтез память не выделяет.
+add_library(rccfrg_tsf STATIC ${PROJECT_SOURCE_DIR}/third_party/tsf_impl.c ${PROJECT_SOURCE_DIR}/third_party/tsf_alloc.cpp)
+add_library(rccfrg::tsf ALIAS rccfrg_tsf)
+target_include_directories(rccfrg_tsf SYSTEM PUBLIC ${tinysoundfont_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/third_party)
+if(NOT WIN32 AND NOT APPLE)
+    target_link_libraries(rccfrg_tsf PUBLIC m)
+endif()
+rccfrg_third_party_quiet(rccfrg_tsf)
 
 # QuickJS-ng: те же настройки, что в его собственном CMake (C11 с расширениями, атомарные операции
 # C11 на MSVC), без консоли и стандартной библиотеки os/std — плагинам они не нужны. quickjs.c — с правками
