@@ -198,6 +198,7 @@ TEST_CASE("Источники звука карты (M15b): за радиусо�
     // Десять источников в ряд через клетку: голосов восемь — у ближних.
     std::vector<data::SoundSource> sounds(10, data::SoundSource{"assets/audio/ambience/fire.ogg", 100, 100, 30});
     std::vector<gameplay::SoundSources::Source> list;
+    list.reserve(sounds.size());
     for (int i = 0; i < 10; ++i) {
         list.push_back({i + 1, &sounds[static_cast<std::size_t>(i)], 0.5f + static_cast<float>(i), 0.5f, true});
     }

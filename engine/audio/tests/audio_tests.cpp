@@ -61,8 +61,8 @@ std::vector<std::uint8_t> makeRampWav(std::uint32_t frames) {
     const std::size_t data = out.size() - std::size_t{frames} * 2;
     for (std::uint32_t i = 0; i < frames; ++i) {
         const std::uint32_t value = i % 30000;
-        out[data + i * 2] = static_cast<std::uint8_t>(value & 0xff);
-        out[data + i * 2 + 1] = static_cast<std::uint8_t>(value >> 8);
+        out[data + std::size_t{i} * 2] = static_cast<std::uint8_t>(value & 0xff);
+        out[data + std::size_t{i} * 2 + 1] = static_cast<std::uint8_t>(value >> 8);
     }
     return out;
 }
