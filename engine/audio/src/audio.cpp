@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -209,6 +210,60 @@ void serviceSpare(VoiceSource& source) {
     }
 }
 
+// Узел эффектов шины мира (M15c) в графе miniaudio: группа шины → узел → её выход. Цепочку (EffectChain) меняет
+// только поток звука: главный кладёт новую цель в почтовый ящик (mailbox, флаг pending — передача с
+// release/acquire), поток звука забирает её в начале обработки. Ящик занят — цель ждёт update() (важна последняя).
+struct EffectNode {
+    ma_node_base base{}; // первым: miniaudio приводит адрес узла к ma_node_base
+    std::unique_ptr<EffectChain> chain;
+    EffectState mailbox;
+    float mailboxSeconds = 0.0f;
+    std::atomic<bool> pending{false};
+    // Замер (поток звука пишет, главный читает): время эффектов и отсчёты звука.
+    std::atomic<std::uint64_t> nanoseconds{0};
+    std::atomic<std::uint64_t> frames{0};
+    bool ready = false;
+};
+
+void effectProcess(ma_node* node, const float** in, ma_uint32* inCount, float** out, ma_uint32* outCount) {
+    (void)inCount;
+    auto& fx = *static_cast<EffectNode*>(node);
+    if (fx.pending.load(std::memory_order_acquire)) {
+        const EffectState target = fx.mailbox;
+        const float seconds = fx.mailboxSeconds;
+        fx.pending.store(false, std::memory_order_release);
+        fx.chain->set(target.preset, target.share, seconds);
+    }
+    const ma_uint32 count = *outCount;
+    if (fx.chain->bypassed()) {
+        fx.chain->process(in != nullptr ? in[0] : nullptr, out[0], count);
+        return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    fx.chain->process(in != nullptr ? in[0] : nullptr, out[0], count);
+    const auto spent = std::chrono::steady_clock::now() - start;
+    fx.nanoseconds.fetch_add(
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(spent).count()),
+        std::memory_order_relaxed);
+    fx.frames.fetch_add(count, std::memory_order_relaxed);
+}
+
+// Хвост эха и реверберации звучит и без входа: узел считает всегда; нет входа — in == nullptr.
+const ma_node_vtable kEffectNode = {effectProcess, nullptr, 1, 1,
+                                    MA_NODE_FLAG_CONTINUOUS_PROCESSING | MA_NODE_FLAG_ALLOW_NULL_INPUT};
+
+const char* effectBusName(EffectBus bus) {
+    switch (bus) {
+    case EffectBus::Music:
+        return "музыка";
+    case EffectBus::Ambience:
+        return "фон";
+    case EffectBus::World:
+        return "звуки мира";
+    }
+    return "";
+}
+
 constexpr float kJinglePauseFade = 0.12f; // музыка замолкает перед джинглом
 constexpr float kJingleResumeFade = 0.5f; // и нарастает после (как в MZ)
 constexpr float kDuckFade = 0.3f; // приглушение и возврат музыки и фона
@@ -334,6 +389,10 @@ public:
     }
     void moveEmitter(int, float, float) override {}
     void stopEmitter(int id, float) override { std::erase(m_emitters, id); }
+    void setEffect(EffectBus bus, const EffectPreset& preset, float share, float) override {
+        m_effects[static_cast<std::size_t>(bus)] = {preset, std::clamp(share, 0.0f, 1.0f)};
+    }
+    EffectState effect(EffectBus bus) const override { return m_effects[static_cast<std::size_t>(bus)]; }
     void stopSounds() override {}
     int activeSounds() const override { return 0; }
     AudioStats stats() const override {
@@ -342,6 +401,9 @@ public:
             stats.ambience += track.path.empty() ? 0 : 1;
         }
         stats.emitters = static_cast<int>(m_emitters.size());
+        for (const EffectState& effect : m_effects) {
+            stats.effects += effect.share > 0.0f ? 1 : 0;
+        }
         return stats;
     }
     void setVolume(Bus bus, float value) override { m_volumes[static_cast<int>(bus)] = std::clamp(value, 0.0f, 1.0f); }
@@ -354,6 +416,7 @@ public:
             jingleEnded(std::exchange(m_endedJingle, {}));
         }
     }
+    std::size_t render(std::span<float>) override { return 0; }
     void setResources(core::Resources*) override {}
     void setTuningProvider(SoundTuningProvider) override {}
     void forgetFiles() override {}
@@ -364,6 +427,7 @@ private:
     std::string m_endedJingle;
     std::vector<int> m_emitters;
     int m_nextEmitter = 0;
+    std::array<EffectState, kEffectBusCount> m_effects{};
     float m_volumes[kBusCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     std::atomic<bool> m_paused{false};
 };
@@ -415,6 +479,11 @@ public:
         for (Emitter& emitter : m_emitters) {
             emitter.voice.reset();
         }
+        for (EffectNode& fx : m_effectNodes) {
+            if (fx.ready) {
+                ma_node_uninit(&fx.base, nullptr);
+            }
+        }
         if (m_groupsReady) {
             ma_sound_group_uninit(&m_worldGroup);
             ma_sound_group_uninit(&m_uiGroup);
@@ -428,10 +497,17 @@ public:
         }
     }
 
-    bool init() {
+    bool init(bool offline) {
         ma_engine_config config = ma_engine_config_init();
         // Громкость меняется плавно (~10 мс): источники на карте меняют её каждый кадр — без щелчков (M15b).
         config.defaultVolumeSmoothTimeInPCMFrames = 480;
+        if (offline) {
+            // Звук считает render() (тесты): без устройства и потока звука.
+            config.noDevice = MA_TRUE;
+            config.channels = 2;
+            config.sampleRate = 48000;
+            m_offline = true;
+        }
         if (ma_engine_init(&config, &m_engine) != MA_SUCCESS) {
             return false;
         }
@@ -459,6 +535,7 @@ public:
             }
             return false;
         }
+        initEffects();
         if (ma_device* device = ma_engine_get_device(&m_engine)) {
             const ma_backend backend = device->pContext->backend;
             RCCFRG_LOG_INFO("audio", "Звук: %s, %u Гц, каналов: %u%s", ma_get_backend_name(backend),
@@ -669,6 +746,23 @@ public:
         }
     }
 
+    void setEffect(EffectBus bus, const EffectPreset& preset, float share, float seconds) override {
+        const auto index = static_cast<std::size_t>(bus);
+        const EffectState target{preset, std::clamp(share, 0.0f, 1.0f)};
+        const bool was = m_effects[index].share > 0.0f;
+        m_effects[index] = target;
+        m_queuedEffects[index] = QueuedEffect{target, std::max(0.0f, seconds), true};
+        deliverEffects();
+        if (target.share > 0.0f && !was) {
+            m_effectLoadLogged = false; // замер — в лог через секунду (update)
+        }
+        RCCFRG_LOG_INFO("audio", "Эффект звука, %s: доля %.2f за %.2f с%s", effectBusName(bus),
+                        static_cast<double>(target.share), static_cast<double>(seconds),
+                        m_effectNodes[index].ready ? "" : " — узла эффектов нет, звук без эффекта");
+    }
+
+    EffectState effect(EffectBus bus) const override { return m_effects[static_cast<std::size_t>(bus)]; }
+
     void stopSounds() override {
         for (Sound& sound : m_sounds) {
             fadeOut(sound.voice, kSoundStopFade);
@@ -692,6 +786,10 @@ public:
         for (const Emitter& emitter : m_emitters) {
             stats.emitters += emitter.id != 0 ? 1 : 0;
         }
+        for (const EffectState& effect : m_effects) {
+            stats.effects += effect.share > 0.0f ? 1 : 0;
+        }
+        stats.effectLoad = m_effectLoad;
         return stats;
     }
 
@@ -739,6 +837,8 @@ public:
         if (m_paused) {
             return;
         }
+        deliverEffects();
+        measureEffects();
         const auto finished = [](const VoicePtr& voice) {
             return !voice || !ma_sound_is_playing(&voice->sound) || ma_sound_at_end(&voice->sound);
         };
@@ -780,7 +880,92 @@ public:
         }
     }
 
+    std::size_t render(std::span<float> out) override {
+        if (!m_offline || out.size() < 2) {
+            return 0;
+        }
+        ma_uint64 read = 0;
+        ma_engine_read_pcm_frames(&m_engine, out.data(), out.size() / 2, &read);
+        return static_cast<std::size_t>(read);
+    }
+
 private:
+    struct QueuedEffect {
+        EffectState state;
+        float seconds = 0.0f;
+        bool waiting = false; // ещё не отдана потоку звука
+    };
+
+    // Узлы эффектов (M15c): музыка, фон — между группой и выходом движка, звуки мира — между своей группой и шиной
+    // «Звук» (громкость «Звуки» — после эффекта, как у музыки и фона громкость их шин — до него). Не создались —
+    // шина звучит без эффектов.
+    void initEffects() {
+        const ma_uint32 channels = ma_engine_get_channels(&m_engine);
+        const ma_uint32 rate = ma_engine_get_sample_rate(&m_engine);
+        ma_sound_group* const sources[] = {&m_musicGroup, &m_ambienceGroup, &m_worldGroup};
+        ma_node* const targets[] = {ma_engine_get_endpoint(&m_engine), ma_engine_get_endpoint(&m_engine),
+                                    &m_soundGroup};
+        for (std::size_t i = 0; i < m_effectNodes.size(); ++i) {
+            EffectNode& fx = m_effectNodes[i];
+            fx.chain = std::make_unique<EffectChain>(rate, channels);
+            ma_node_config config = ma_node_config_init();
+            config.vtable = &kEffectNode;
+            config.pInputChannels = &channels;
+            config.pOutputChannels = &channels;
+            if (ma_node_init(ma_engine_get_node_graph(&m_engine), &config, nullptr, &fx.base) != MA_SUCCESS) {
+                RCCFRG_LOG_WARN("audio", "Узел эффектов (%s) не создан: шина без эффектов",
+                                effectBusName(static_cast<EffectBus>(i)));
+                continue;
+            }
+            fx.ready = true;
+            ma_node_attach_output_bus(&fx.base, 0, targets[i], 0);
+            ma_node_attach_output_bus(sources[i], 0, &fx.base, 0);
+        }
+    }
+
+    // Цели эффектов — в почтовые ящики узлов; занятый ящик — до следующего update().
+    void deliverEffects() {
+        for (std::size_t i = 0; i < m_effectNodes.size(); ++i) {
+            QueuedEffect& queued = m_queuedEffects[i];
+            EffectNode& fx = m_effectNodes[i];
+            if (!queued.waiting || !fx.ready || fx.pending.load(std::memory_order_acquire)) {
+                continue;
+            }
+            fx.mailbox = queued.state;
+            fx.mailboxSeconds = queued.seconds;
+            fx.pending.store(true, std::memory_order_release);
+            queued.waiting = false;
+        }
+    }
+
+    // Раз в секунду: доля времени звука, которую заняли эффекты (F3 и замер шага M15c — строка лога через секунду
+    // после включения эффекта).
+    void measureEffects() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_effectMeasured < std::chrono::seconds(1)) {
+            return;
+        }
+        m_effectMeasured = now;
+        std::uint64_t nanoseconds = 0;
+        std::uint64_t frames = 0;
+        for (EffectNode& fx : m_effectNodes) {
+            nanoseconds += fx.nanoseconds.exchange(0, std::memory_order_relaxed);
+            frames = std::max(frames, fx.frames.exchange(0, std::memory_order_relaxed));
+        }
+        const double rate = ma_engine_get_sample_rate(&m_engine);
+        m_effectLoad =
+            frames > 0 && rate > 0.0
+                ? static_cast<float>(static_cast<double>(nanoseconds) / (static_cast<double>(frames) / rate * 1e7))
+                : 0.0f;
+        const bool active = std::any_of(m_effects.begin(), m_effects.end(),
+                                        [](const EffectState& effect) { return effect.share > 0.0f; });
+        if (active && frames > 0 && !m_effectLoadLogged) {
+            m_effectLoadLogged = true;
+            RCCFRG_LOG_INFO("audio", "Эффекты звука: %.2f %% времени звука (%llu отсчётов за секунду)",
+                            static_cast<double>(m_effectLoad), static_cast<unsigned long long>(frames));
+        }
+    }
+
     Emitter* findEmitter(int id) {
         if (id == 0) {
             return nullptr;
@@ -1022,6 +1207,13 @@ private:
     ma_sound_group m_uiGroup{}; // звуки интерфейса — в шине «Звук»
     bool m_engineReady = false;
     bool m_groupsReady = false;
+    bool m_offline = false;
+    std::array<EffectNode, kEffectBusCount> m_effectNodes;
+    std::array<EffectState, kEffectBusCount> m_effects{};
+    std::array<QueuedEffect, kEffectBusCount> m_queuedEffects{};
+    std::chrono::steady_clock::time_point m_effectMeasured = std::chrono::steady_clock::now();
+    float m_effectLoad = 0.0f;
+    bool m_effectLoadLogged = true;
     // pause() и resume() можно звать из наблюдателя событий SDL — не обязательно из главного потока.
     std::atomic<bool> m_paused{false};
     float m_volumes[kBusCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
@@ -1053,9 +1245,9 @@ private:
 } // namespace
 
 std::unique_ptr<AudioSystem> AudioSystem::create(const AudioConfig& config) {
-    if (config.device) {
+    if (config.device || config.offline) {
         auto system = std::make_unique<MiniaudioSystem>();
-        if (system->init()) {
+        if (system->init(config.offline)) {
             return system;
         }
         RCCFRG_LOG_WARN("audio", "Устройство вывода звука недоступно: игра идёт без звука");

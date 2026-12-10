@@ -577,3 +577,245 @@ TEST_CASE("Волна звука для «Ресурсов»: столбцы с 
     const std::vector<std::uint8_t> junk(64, 7);
     CHECK_FALSE(readWaveform(junk, 10));
 }
+
+// --- эффекты на шинах (M15c) ----------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::uint32_t kRate = 48000;
+
+// Реверберация без прямого звука: только хвост.
+EffectPreset reverbOnly() {
+    EffectPreset preset;
+    preset.dry = 0.0f;
+    preset.reverbSize = 0.8f;
+    preset.reverbDamping = 0.4f;
+    preset.reverbLevel = 1.0f;
+    return preset;
+}
+
+// Сумма квадратов отсчётов [from, to) канала 0 (стерео).
+double energy(const std::vector<float>& stereo, std::size_t from, std::size_t to) {
+    double sum = 0.0;
+    for (std::size_t i = from; i < to && i * 2 < stereo.size(); ++i) {
+        sum += static_cast<double>(stereo[i * 2]) * stereo[i * 2];
+    }
+    return sum;
+}
+
+std::vector<float> runChain(EffectChain& chain, const std::vector<float>& input, std::uint32_t chunk = 480) {
+    std::vector<float> output(input.size(), 0.0f);
+    const std::size_t frames = input.size() / 2;
+    for (std::size_t done = 0; done < frames; done += chunk) {
+        const auto n = static_cast<std::uint32_t>(std::min<std::size_t>(chunk, frames - done));
+        chain.process(input.data() + done * 2, output.data() + done * 2, n);
+    }
+    return output;
+}
+
+// WAV PCM 16 бит моно 48 кГц: щелчок (первый отсчёт — наибольший) и тишина.
+std::string writeClick(const std::string& name, std::uint32_t frames) {
+    std::vector<std::uint8_t> wav = makeWav(kRate, frames);
+    const std::size_t data = wav.size() - std::size_t{frames} * 2;
+    wav[data] = 0xff;
+    wav[data + 1] = 0x7f;
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / name;
+    std::ofstream(path, std::ios::binary)
+        .write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+    return path.string();
+}
+
+} // namespace
+
+TEST_CASE("Эффект с долей 0 — звук как есть, цепочка не считает (M15c)") {
+    EffectChain chain(kRate, 2);
+    std::vector<float> input(std::size_t{kRate} * 2);
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        input[i] = std::sin(static_cast<float>(i) * 0.013f) * 0.5f;
+    }
+    CHECK(chain.bypassed());
+    CHECK(runChain(chain, input) == input);
+
+    // Пресет без доли — тоже обход.
+    chain.set(reverbOnly(), 0.0f, 0.0f);
+    CHECK(chain.bypassed());
+    CHECK(runChain(chain, input) == input);
+
+    // С долей — звук другой; доля снова 0 — после перехода опять точь-в-точь.
+    chain.set(reverbOnly(), 1.0f, 0.0f);
+    CHECK_FALSE(chain.bypassed());
+    CHECK(runChain(chain, input) != input);
+    chain.set(reverbOnly(), 0.0f, 0.1f);
+    runChain(chain, input);
+    CHECK(chain.bypassed());
+    CHECK(runChain(chain, input) == input);
+}
+
+TEST_CASE("Смена эффекта плавная: доля — по отсчётам, «сразу» — за 20 мс (M15c)") {
+    EffectChain chain(kRate, 2);
+    EffectPreset half;
+    half.dry = 0.5f; // эффект — половина громкости
+    std::vector<float> ones(std::size_t{kRate} * 2, 1.0f);
+    chain.set(half, 0.0f, 0.0f); // пресет без доли: его громкости уже на месте, обход
+    runChain(chain, std::vector<float>(2000, 1.0f));
+    chain.set(half, 1.0f, 1.0f);
+    const std::vector<float> out = runChain(chain, ones, 777);
+    // Доля растёт линейно за секунду: 1 → 0,5 ровно, без ступенек.
+    float biggestStep = 0.0f;
+    for (std::size_t i = 1; i < kRate; ++i) {
+        CHECK(out[i * 2] <= out[(i - 1) * 2] + 1e-6f);
+        biggestStep = std::max(biggestStep, out[(i - 1) * 2] - out[i * 2]);
+    }
+    CHECK(biggestStep < 0.5f / static_cast<float>(kRate) * 1.5f);
+    CHECK(out[std::size_t{kRate / 2} * 2] == doctest::Approx(0.75f).epsilon(0.01));
+    CHECK(out.back() == doctest::Approx(0.5f).epsilon(0.001));
+
+    // «Сразу» — тоже переход, но короткий.
+    chain.set({}, 1.0f, 0.0f); // dry 1: эффект ничего не меняет
+    std::vector<float> shortRun(std::size_t{2000} * 2, 1.0f);
+    const std::vector<float> back = runChain(chain, shortRun, 64);
+    CHECK(back[10 * 2] < 0.51f); // через 10 отсчётов — ещё почти 0,5
+    CHECK(back[1500 * 2] == doctest::Approx(1.0f)); // через 31 мс — уже 1
+
+    // Фильтр низких частот съезжает с 8 кГц на 300 Гц за полсекунды: синус 1 кГц стихает без щелчков.
+    EffectChain sweep(kRate, 2);
+    EffectPreset bright;
+    bright.lowpass = 8000.0f;
+    EffectPreset dull;
+    dull.lowpass = 300.0f;
+    std::vector<float> sine(std::size_t{kRate} * 2);
+    for (std::size_t i = 0; i < kRate; ++i) {
+        sine[i * 2] = sine[i * 2 + 1] = 0.5f * std::sin(2.0f * 3.14159265f * 1000.0f * static_cast<float>(i) / kRate);
+    }
+    sweep.set(bright, 1.0f, 0.0f);
+    std::vector<float> filtered = runChain(sweep, sine, 512);
+    sweep.set(dull, 1.0f, 0.5f);
+    filtered = runChain(sweep, sine, 512);
+    float jump = 0.0f;
+    for (std::size_t i = 1; i < kRate; ++i) {
+        jump = std::max(jump, std::abs(filtered[i * 2] - filtered[(i - 1) * 2]));
+    }
+    CHECK(jump < 0.08f); // синус 1 кГц сам меняется за отсчёт не больше чем на 0,066
+    const auto peak = [&](std::size_t from, std::size_t to) {
+        float value = 0.0f;
+        for (std::size_t i = from; i < to; ++i) {
+            value = std::max(value, std::abs(filtered[i * 2]));
+        }
+        return value;
+    };
+    CHECK(peak(0, 480) > 0.45f); // в начале — почти не тише
+    CHECK(peak(36000, 48000) < 0.1f); // после перехода 1 кГц на срезе 300 Гц — тихо
+}
+
+TEST_CASE("Реверберация и эхо на импульсе: хвост затухает, потом цепочка засыпает (M15c)") {
+    EffectChain chain(kRate, 2);
+    chain.set(reverbOnly(), 1.0f, 0.0f);
+    std::vector<float> input(std::size_t{kRate} * 4 * 2, 0.0f);
+    const std::size_t click = 4800; // 0,1 с: доля уже 1
+    input[click * 2] = input[click * 2 + 1] = 1.0f;
+    const std::vector<float> out = runChain(chain, input);
+    CHECK(energy(out, 0, click) == 0.0);
+    const double early = energy(out, click, click + 4800);
+    const double middle = energy(out, click + 9600, click + 14400);
+    const double late = energy(out, click + 24000, click + 28800);
+    CHECK(early > 0.0);
+    CHECK(middle > 0.0);
+    CHECK(late > 0.0); // через полсекунды хвост ещё слышен
+    CHECK(early > middle);
+    CHECK(middle > late);
+    // Через 4 с хвост затих и на входе тишина: цепочка не считает.
+    CHECK(chain.quiet());
+
+    // Эхо: повторы через 0,25 с, каждый тише.
+    EffectChain echo(kRate, 2);
+    EffectPreset preset;
+    preset.dry = 0.0f;
+    preset.echoDelay = 0.25f;
+    preset.echoFeedback = 0.5f;
+    preset.echoLevel = 1.0f;
+    echo.set(preset, 1.0f, 0.0f);
+    const std::vector<float> echoed = runChain(echo, input);
+    const auto peak = [&](std::size_t from, std::size_t to) {
+        float value = 0.0f;
+        for (std::size_t i = from; i < to; ++i) {
+            value = std::max(value, std::abs(echoed[i * 2]));
+        }
+        return value;
+    };
+    CHECK(peak(0, click + 11900) < 1e-6f);
+    const float first = peak(click + 11900, click + 12100);
+    const float second = peak(click + 23900, click + 24200);
+    CHECK(first > 0.9f);
+    CHECK(second > 0.05f);
+    CHECK(second < first * 0.6f);
+}
+
+TEST_CASE("Граф: эффект у звуков мира, интерфейс и шины без эффекта — мимо (M15c)") {
+    auto audio = AudioSystem::create({.device = false, .offline = true});
+    REQUIRE(audio->available());
+    const std::string click = writeClick("rccfrg-fx-click.wav", 4800);
+    audio->setEffect(EffectBus::World, reverbOnly(), 1.0f, 0.0f);
+    CHECK(audio->effect(EffectBus::World).share == doctest::Approx(1.0f));
+    CHECK(audio->effect(EffectBus::Music).share == 0.0f);
+    CHECK(audio->stats().effects == 1);
+
+    std::vector<float> out(std::size_t{kRate} * 2);
+    audio->render(out); // узел забрал цель, доля дошла до 1
+
+    // Щелчок по шине интерфейса: после него — тишина (эффекты его не слышат).
+    audio->playSound(click, 1.0f, 1.0f, 0.0f, SoundBus::Interface);
+    REQUIRE(audio->render(out) == kRate);
+    CHECK(energy(out, 0, 4800) > 0.0);
+    CHECK(energy(out, 9600, kRate) == 0.0);
+    audio->update();
+
+    // Тот же щелчок по шине мира — с хвостом реверберации.
+    audio->playSound(click, 1.0f, 1.0f, 0.0f, SoundBus::World);
+    REQUIRE(audio->render(out) == kRate);
+    CHECK(energy(out, 9600, kRate) > 0.0);
+    audio->update();
+
+    // Эффект снят: после перехода и хвоста мир снова сухой.
+    audio->setEffect(EffectBus::World, reverbOnly(), 0.0f, 0.05f);
+    CHECK(audio->stats().effects == 0);
+    audio->render(out);
+    audio->playSound(click, 1.0f, 1.0f, 0.0f, SoundBus::World);
+    audio->render(out);
+    CHECK(energy(out, 0, 4800) > 0.0);
+    CHECK(energy(out, 9600, kRate) == 0.0);
+    std::filesystem::remove(click);
+}
+
+TEST_CASE("Замер: эффекты «пещеры» на трёх шинах — доля времени звука (M15c)") {
+    EffectPreset cave;
+    cave.lowpass = 9000.0f;
+    cave.eqFrequency = 400.0f;
+    cave.eqGain = 3.0f;
+    cave.echoDelay = 0.32f;
+    cave.echoFeedback = 0.35f;
+    cave.echoLevel = 0.4f;
+    cave.reverbSize = 0.88f;
+    cave.reverbLevel = 0.55f;
+    cave.dry = 0.85f;
+    std::vector<float> noise(std::size_t{kRate} * 2);
+    std::uint32_t seed = 1;
+    for (float& value : noise) {
+        seed = seed * 1664525u + 1013904223u;
+        value = static_cast<float>(seed >> 8) / static_cast<float>(1u << 24) - 0.5f;
+    }
+    std::vector<std::unique_ptr<EffectChain>> chains;
+    for (int i = 0; i < kEffectBusCount; ++i) {
+        chains.push_back(std::make_unique<EffectChain>(kRate, 2));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    constexpr int kSeconds = 5;
+    for (int second = 0; second < kSeconds; ++second) {
+        for (const std::unique_ptr<EffectChain>& chain : chains) {
+            chain->set(cave, 1.0f, 0.0f);
+            runChain(*chain, noise);
+        }
+    }
+    const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    MESSAGE("Эффекты на трёх шинах (48 кГц, стерео, «пещера»): " << spent / kSeconds * 100.0 << " % времени звука");
+    CHECK(spent > 0.0);
+}

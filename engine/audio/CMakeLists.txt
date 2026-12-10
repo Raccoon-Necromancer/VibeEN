@@ -3,6 +3,7 @@ rccfrg_add_module(audio
     DEPENDS core
     SOURCES
         src/audio.cpp
+        src/effects.cpp
         src/loop_tags.cpp
     PRIVATE_LIBS
         rccfrg::miniaudio

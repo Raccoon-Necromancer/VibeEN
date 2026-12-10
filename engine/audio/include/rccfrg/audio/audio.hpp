@@ -1,12 +1,15 @@
 #pragma once
 
 #include <rccfrg/audio/decode.hpp>
+#include <rccfrg/audio/effects.hpp>
 #include <rccfrg/core/reflect.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -48,6 +51,17 @@ using SoundTuningProvider = std::function<SoundTuning(const std::string& path)>;
 struct AudioConfig {
     // false — без устройства вывода (тесты): всё работает, но ничего не слышно.
     bool device = true;
+    // Без устройства, но с графом miniaudio (тесты эффектов, M15c): звук считает тот, кто зовёт render(), — стерео,
+    // 48 кГц. Важнее device.
+    bool offline = false;
+};
+
+// Эффект шины (M15c): пресет и доля 0–1 (0 — эффекта нет).
+struct EffectState {
+    EffectPreset preset;
+    float share = 0.0f;
+
+    friend bool operator==(const EffectState&, const EffectState&) = default;
 };
 
 // Звук игры (docs/architecture/07-audio.md): miniaudio (WASAPI, PulseAudio/ALSA, AAudio/OpenSL ES),
@@ -94,6 +108,8 @@ struct AudioStats {
     int voices = 0; // голосов пула занято
     std::uint32_t musicLoops = 0; // сколько раз музыка прошла стык петли (M15b)
     int emitters = 0; // источников звука на карте звучит (M15b)
+    int effects = 0; // шин с эффектом (M15c)
+    float effectLoad = 0.0f; // время эффектов за последнюю секунду, % времени звука (M15c)
 };
 
 // События шины (M15a): для плагинов уровня API 6 с разрешением "audio". Путь — от корня проекта
@@ -178,6 +194,12 @@ public:
     virtual void moveEmitter(int id, float volume, float pan) = 0;
     virtual void stopEmitter(int id, float fadeSeconds = 0.3f) = 0;
 
+    // Эффект на шине мира (M15c, решение 9 плана M15): пресет и доля 0–1, смена плавная — за seconds; доля 0 — эффект
+    // затихает, звук шины идёт мимо. Звуки интерфейса и джинглы эффектов не слышат. Параметры передаются в поток
+    // звука очередью (последняя цель важнее): узлы меняет только он.
+    virtual void setEffect(EffectBus bus, const EffectPreset& preset, float share, float seconds = 0.5f) = 0;
+    [[nodiscard]] virtual EffectState effect(EffectBus bus) const = 0;
+
     // Остановить все звуки мира и интерфейса (команда «Остановить звуки»): музыка, фон и джингл звучат дальше.
     virtual void stopSounds() = 0;
     // Сколько звуков сейчас звучит (для отладки и тестов).
@@ -197,6 +219,9 @@ public:
 
     // Раз в кадр: убрать закончившиеся звуки и затихшую музыку, по концу джингла — вернуть музыку и фон.
     virtual void update() = 0;
+
+    // AudioConfig::offline: досчитать следующие out.size() / 2 отсчётов стерео (как поток звука). Без него — 0.
+    virtual std::size_t render(std::span<float> out) = 0;
 
     // Файлы звуков — из реестра ресурсов (тип "sound", registerSoundResource): звук читается один раз и ждёт там,
     // пока его не выгрузят; изменённый на диске перечитывается (горячая перезагрузка). nullptr — свой кэш файлов
