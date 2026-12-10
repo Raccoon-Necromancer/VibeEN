@@ -618,9 +618,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # Три окна строки engineer: «Геймплей → Бой» (поля бывшей «Системы»), «Технологии → Проект» (поля файла
-          # проекта), «Графика → Частицы» (эффект «Искры» с предпросмотром). Открытие окон ничего не правит.
-          for target in "gameplay:battle:battle" "technology:project:technology" "graphics:particles:1:graphics"; do
+          # Окна строки engineer: «Геймплей → Бой» (поля бывшей «Системы»), «Технологии → Проект» (поля файла
+          # проекта), «Графика → Частицы» (эффект «Искры» с предпросмотром); с M15c — «Технологии → Звук» (пресеты
+          # эффектов и акустика по умолчанию). Открытие окон ничего не правит.
+          for target in "gameplay:battle:battle" "technology:project:technology" "graphics:particles:1:graphics" \
+                        "technology:sound:sound"; do
             window="${target%:*}"
             name="${target##*:}"
             xvfb-run -a -s "-screen 0 1920x1080x24" \
@@ -630,14 +632,14 @@ jobs:
           done
           # Остальные разделы — без снимков: каждый открывается без ошибок и предупреждений.
           for page in gameplay:start gameplay:equipment gameplay:elements gameplay:saves gameplay:time \
-                      technology:screen technology:sound technology:build \
+                      technology:screen technology:build \
                       graphics:windows graphics:icons graphics:title graphics:animations:12 graphics:lighting graphics:shaders \
                       database:names database:common-events:1; do
             xvfb-run -a -s "-screen 0 1920x1080x24" \
               build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14 \
               --size 1600x900 --frames 20 --window $page 2>&1 | tee -a editor-m14.log
           done
-          test "$(grep -c "Снимок кадра сохранён" editor-m14.log)" -eq 3
+          test "$(grep -c "Снимок кадра сохранён" editor-m14.log)" -eq 4
           # Прежний флаг --database (решение 8 плана M14): раздел «Система» — первый раздел «Геймплея».
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14 \
@@ -1637,6 +1639,45 @@ jobs:
             echo "::error::Предупреждения в сценарии «Очаг»"
             exit 1
           fi
+      - name: Погреб — эхо «Пещеры» под домом, в доме — «Комната» (M15c, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-cellar cellar.log
+          # Дом Соседа: акустика «Комната» с долей 25 %. После приветствия Хозяйки герой наступает на люк у кровати
+          # (событие 9) и спускается в погреб: акустика «Пещера» — эхо на музыке дома, шагах и оклике Соседа (звук из
+          # клетки люка). Снимок — погреб со свечой на пне. Второй запуск: по лестнице герой поднимается обратно —
+          # снова «Комната».
+          PRESS="ok@330,ok@360,up@400,ok@440,ok@480,ok@600,ok@630,down@670,down@700"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-cellar \
+            --start-map house --start-pos 9,5 --log-level debug --press "$PRESS" --steps 760 \
+            --screenshot cellar-${{ matrix.preset }}.png 2>&1 | tee cellar.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-cellar \
+            --start-map house --start-pos 9,5 --log-level debug --press "$PRESS,up@760,up@790,ok@840,ok@880" \
+            --steps 1000 2>&1 | tee -a cellar.log
+          for line in "Акустика «room», доля 25 %: музыка, фон, звуки мира" 'Перенос: "house" → "cellar" (4, 2)' \
+                      "Акустика «cave», доля 100 %: музыка, фон, звуки мира" "Эффект звука, звуки мира: доля 1.00 за 0.50 с" \
+                      "Звук assets/audio/sounds/neighbor-call.ogg с позицией" \
+                      "Шаг героя (4, 4): тег местности 3 — assets/audio/sounds/step-grass.ogg" \
+                      'Перенос: "cellar" → "house" (9, 4)' "Снимок кадра сохранён"; do
+            if ! grep -qF "$line" cellar.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Погреб»"
+              exit 1
+            fi
+          done
+          # «Комната» — при входе в дом в обоих запусках и при возвращении из погреба.
+          test "$(grep -c "Акустика «room», доля 25 %" cellar.log)" -eq 3
+          grep -Eq "Эффекты звука: [0-9.]+ % времени звука" cellar.log
+          if grep -q "\[vulkan\]" cellar.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|audio|save)\]" cellar.log; then
+            echo "::error::Предупреждения в сценарии «Погреб»"
+            exit 1
+          fi
       - name: Числа урона — SDF-текст с наездом (M13e, автоматический ввод --press)
         shell: bash
         run: |
@@ -2316,6 +2357,8 @@ jobs:
             night.log
             fire-${{ matrix.preset }}.png
             fire.log
+            cellar-${{ matrix.preset }}.png
+            cellar.log
             grade-06-${{ matrix.preset }}.png
             grade-22-${{ matrix.preset }}.png
             grade.log

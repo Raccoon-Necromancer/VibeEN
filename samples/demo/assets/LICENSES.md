@@ -56,6 +56,7 @@
 | `audio/ambience/brook.ogg` | water_flowing (из «30 CC0 SFX loops», `sfx_loops.zip`) | rubberduck | https://opengameart.org/content/30-cc0-sfx-loops | CC0 1.0 | моно, 44,1 кГц, конец сведён с началом — бесшовная петля, громче на 13 дБ, Ogg Vorbis, качество 1 (ручей у мостика на лугу — источник звука, M15b; лицензия проверена 10.12.2026) |
 | `audio/sounds/step-grass.ogg` | Fantozzi-SandL1 (из «Fantozzi's Footsteps (Grass/Sand & Stone)», `Fantozzi-footsteps.7z`) | Fantozzi | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | CC0 1.0 | моно, тише на 3 дБ, Ogg Vorbis, качество 1 (шаг по траве и земле, M15b; лицензия проверена 10.12.2026) |
 | `audio/sounds/step-floor.ogg` | Fantozzi-StoneL1 (оттуда же) | Fantozzi | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | CC0 1.0 | моно, тише на 4 дБ, Ogg Vorbis, качество 1 (шаг по полу дома и мостику, M15b; лицензия проверена 10.12.2026) |
+| `audio/sounds/neighbor-call.ogg` | greet0 (из «Voice Clip Pack - Male Adventurer RPG», `RPG Male Adventurer.zip`) | wolfwoot (Brandon Song) | https://opengameart.org/content/voice-clip-pack-male-adventurer-rpg | CC0 1.0 | моно, тише на 1 дБ, Ogg Vorbis, качество 3 (оклик Соседа сверху в погребе — эхо «Пещеры», M15c; лицензия проверена 10.12.2026) |
 | `audio/jingles/item.ogg` | Win Jingle, вариант WinHarpsichord (из `winjingle.zip`) | Fupi | https://opengameart.org/content/win-jingle | CC0 1.0 | 44,1 кГц, без тишины в конце, затухание с 2,6 с, громче на 11 дБ, Ogg Vorbis, качество 3 (джингл «Находка» у сундука; лицензия проверена 10.12.2026) |
 | `audio/jingles/levelup.ogg` | jingles_STEEL02 (из «85 Short music jingles») | Kenney | https://opengameart.org/content/85-short-music-jingles | CC0 1.0 | 44,1 кГц, тише на 1 дБ, Ogg Vorbis, качество 3 (джингл нового уровня; лицензия проверена 10.12.2026) |
 
@@ -86,6 +87,8 @@ ffmpeg -i fire.wav -filter_complex "[0]pan=mono|c0=0.5*c0+0.5*c1,asplit=3[a][b][
 ffmpeg -i water_flowing.ogg -filter_complex "[0]pan=mono|c0=0.5*c0+0.5*c1,aresample=44100,asplit=3[a][b][c];[a]atrim=start_sample=1024:end_sample=82026,asetpts=PTS-STARTPTS[m];[b]atrim=start_sample=82026:end_sample=83050,asetpts=PTS-STARTPTS,afade=t=out:ns=1024:curve=qsin[t];[c]atrim=end_sample=1024,afade=t=in:ns=1024:curve=qsin[h];[t][h]amix=inputs=2:normalize=0[x];[m][x]concat=n=2:v=0:a=1,volume=13dB" -f wav - | oggenc -q 1 -o ambience/brook.ogg -
 ffmpeg -i Fantozzi-SandL1.ogg -af "pan=mono|c0=0.5*c0+0.5*c1,volume=-3dB" -f wav - | oggenc -q 1 -o sounds/step-grass.ogg -
 ffmpeg -i Fantozzi-StoneL1.ogg -af "pan=mono|c0=0.5*c0+0.5*c1,volume=-4dB" -f wav - | oggenc -q 1 -o sounds/step-floor.ogg -
+# голос Соседа (M15c)
+ffmpeg -i greet0.wav -af "pan=mono|c0=0.5*c0+0.5*c1,volume=-1dB" -f wav - | oggenc -q 3 -o sounds/neighbor-call.ogg -
 # звуки боя из «80 CC0 RPG SFX»: slash ← blade_01, thump ← wood_01, heal ← spell_01 … (см. таблицу)
 ffmpeg -i blade_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/slash.ogg -
 ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.09,asetrate=44100*0.5,aresample=44100,volume=1.6,afade=t=out:st=0.12:d=0.06,asplit[b][c];[c]adelay=200[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0,alimiter=limit=0.95" -f wav - | oggenc -q 3 -o sounds/error.ogg -
