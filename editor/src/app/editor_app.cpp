@@ -1468,6 +1468,7 @@ bool EditorApp::finishOpen(bool wait) {
         return false;
     }
     m_project = opening.project.take();
+    m_featuresProject = nullptr; // выключатели (M14b) — заново из файла нового проекта
     RCCFRG_LOG_INFO("editor", "Открытие проекта: файлов %zu, кадров за время открытия %ld", opening.progress->total,
                     opening.frames);
     // Шейдеры плагинов (M13e): .spv для исходников, которые изменились без редактора; ошибки — в «Консоль».
