@@ -5,5 +5,8 @@
     1
   ],
   "gold": 0,
-  "currency": "монет"
+  "currency": "монет",
+  "audio": {
+    "soundFont": "assets/audio/soundfonts/default.sf2"
+  }
 }

@@ -131,7 +131,8 @@ set(RCCFRG_ENGINE_LICENSES
     "QuickJS-ng-LICENSE.txt|${quickjs_SOURCE_DIR}/LICENSE"
     "zstd-LICENSE.txt|${zstd_SOURCE_DIR}/LICENSE"
     "nlohmann-json-LICENSE.txt|${nlohmann_json_SOURCE_DIR}/LICENSE.MIT"
-    "EnTT-LICENSE.txt|${entt_SOURCE_DIR}/LICENSE")
+    "EnTT-LICENSE.txt|${entt_SOURCE_DIR}/LICENSE"
+    "TinySoundFont-LICENSE.txt|${tinysoundfont_SOURCE_DIR}/LICENSE")
 set(RCCFRG_LICENSE_COMMANDS)
 foreach(entry IN LISTS RCCFRG_ENGINE_LICENSES)
     string(REPLACE "|" ";" pair "${entry}")
@@ -212,7 +213,7 @@ rccfrg_precompile_headers(rccfrg_editor ${RCCFRG_PCH_ENTT} <imgui.h>)
 add_dependencies(rccfrg_editor rccfrg_build_cli)
 
 # Ресурсы редактора — в папку editor/ рядом с программой: термины интерфейса (lang/), значки строк меню
-# (icons/), шрифт (Inter из демо-проекта), шаблон нового проекта (template/ и графика демо; template-en/ — файлы
+# (icons/), шрифт (Inter из демо-проекта), шаблон нового проекта (template/, графика и SoundFont демо; template-en/ — файлы
 # английского проекта поверх него), шаблон нового плагина (plugin-template/ и описание API
 # engine/script/rccfrg.d.ts; plugin-template-en/ — английский, с rccfrg.en.d.ts), лицензии библиотек
 # движка (licenses/) и значок плеера для Linux-игры без своего значка (players/player-icon.png). Плееры
@@ -237,6 +238,7 @@ add_custom_command(TARGET rccfrg_editor POST_BUILD
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/fonts
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/tilesets
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/characters
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/audio/soundfonts
     COMMAND ${CMAKE_COMMAND} -E copy
         ${PROJECT_SOURCE_DIR}/samples/demo/assets/fonts/Inter-Regular.ttf
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/fonts/Inter-Regular.ttf
@@ -251,6 +253,10 @@ add_custom_command(TARGET rccfrg_editor POST_BUILD
         ${PROJECT_SOURCE_DIR}/samples/demo/assets/characters/hero.png
         ${PROJECT_SOURCE_DIR}/samples/demo/assets/characters/hero.meta.json
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/characters/
+    # SoundFont по умолчанию (M15d) — мелодии MIDI нового проекта звучат сразу.
+    COMMAND ${CMAKE_COMMAND} -E copy
+        ${PROJECT_SOURCE_DIR}/samples/demo/assets/audio/soundfonts/default.sf2
+        $<TARGET_FILE_DIR:rccfrg_editor>/editor/template/assets/audio/soundfonts/default.sf2
     COMMAND ${CMAKE_COMMAND} -E make_directory
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/licenses
         $<TARGET_FILE_DIR:rccfrg_editor>/editor/players

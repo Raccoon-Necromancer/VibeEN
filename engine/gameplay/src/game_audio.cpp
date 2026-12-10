@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 namespace rccfrg::gameplay {
@@ -67,6 +68,16 @@ float framesToSeconds(int frames) noexcept {
 void GameAudio::bind(audio::AudioSystem* audio, const data::ProjectPaths* paths) noexcept {
     m_audio = audio;
     m_paths = paths;
+}
+
+void GameAudio::bindMidi(const std::string& soundFont, bool enabled) {
+    if (m_audio == nullptr) {
+        return;
+    }
+    if (!enabled && !soundFont.empty() && !std::exchange(m_midiOffLogged, true)) {
+        RCCFRG_LOG_INFO("audio", "MIDI выключен (\"features\" файла проекта): мелодии MIDI не звучат");
+    }
+    m_audio->setSoundFont(enabled && !soundFont.empty() ? resolve(soundFont) : std::string());
 }
 
 void GameAudio::bindEffects(const data::AudioSystemDef* system, bool enabled) noexcept {

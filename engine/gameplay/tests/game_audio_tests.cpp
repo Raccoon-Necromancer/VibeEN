@@ -341,3 +341,24 @@ TEST_CASE("Шины акустики карты (M15d, пункт 0): эффек
     CHECK(lab.sound.effects() == EffectSettings{});
     CHECK_FALSE((data::AcousticsDef{.preset = "cave", .music = false, .ambience = false, .world = false}).active());
 }
+
+TEST_CASE("MIDI (M15d): SoundFont проекта и выключатель «MIDI» идут в систему звука") {
+    const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile(std::string(RCCFRG_DEMO_DIR) + "/game.rccfrg");
+    const std::unique_ptr<audio::AudioSystem> system = audio::AudioSystem::create({.device = false, .offline = true});
+    REQUIRE(system->available());
+    GameAudio sound;
+    sound.bind(system.get(), &paths);
+    const auto play = [&] {
+        sound.run({data::FadeMusicCommand{0}});
+        sound.playMusic({"assets/audio/music/musicbox.mid"}, 0);
+        return system->stats().midi;
+    };
+    CHECK(play() == 0); // SoundFont не задан — мелодия молчит
+    sound.bindMidi("assets/audio/soundfonts/default.sf2", false);
+    CHECK(play() == 0); // возможность выключена — SoundFont не задаётся
+    sound.bindMidi("assets/audio/soundfonts/default.sf2", true);
+    CHECK(play() == 1);
+    CHECK(system->currentMusic() == paths.resolve("assets/audio/music/musicbox.mid"));
+    sound.bindMidi("", true);
+    CHECK(play() == 0);
+}

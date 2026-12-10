@@ -1575,6 +1575,8 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
                 system.audio.jingles.victory = stringField(*jingles, "victory", "audio.jingles", {});
                 system.audio.jingles.levelUp = stringField(*jingles, "levelUp", "audio.jingles", {});
             }
+            // SoundFont мелодий MIDI (M15d).
+            system.audio.soundFont = stringField(*audio, "soundFont", "audio", {});
             if (const Json* volumes = optionalField(*audio, "volumes")) {
                 requireObject(*volumes, "audio.volumes");
                 AudioSystemDef::Volumes& out = system.audio.volumes;

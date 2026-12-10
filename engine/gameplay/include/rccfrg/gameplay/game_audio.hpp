@@ -55,6 +55,9 @@ public:
     // Эффекты (M15c): пресеты — из system (стандартные и свои; живёт дольше привязки), enabled — возможность «Эффекты
     // звука». Без привязки (nullptr) или с выключенной возможностью эффекты не ставятся.
     void bindEffects(const data::AudioSystemDef* system, bool enabled) noexcept;
+    // MIDI (M15d): SoundFont проекта ("audio.soundFont", путь данных) — в систему звука; enabled — возможность «MIDI».
+    // Выключена — SoundFont не задаётся, мелодии MIDI молчат.
+    void bindMidi(const std::string& soundFont, bool enabled);
     [[nodiscard]] audio::AudioSystem* system() const noexcept { return m_audio; }
 
     // Новая игра: ничего не запомнено (звучащее не трогается — его сменит карта).
@@ -129,6 +132,7 @@ private:
     std::optional<Battle> m_battle;
     const data::AudioSystemDef* m_system = nullptr;
     bool m_effectsEnabled = true;
+    bool m_midiOffLogged = false;
     EffectSettings m_effects;
 };
 

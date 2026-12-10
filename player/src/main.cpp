@@ -518,13 +518,16 @@ std::string renderLine(const render::FrameStats& stats, int particles, const ren
     return result;
 }
 
-// «Звук: голосов 9 · звуков 2 · фон 1 · источников 1 · эффекты на 3 шинах — 0,8 % времени звука» (M15c): эффекты
-// считает поток звука, не кадр — их доля видна здесь.
+// «Звук: голосов 9 · звуков 2 · фон 1 · источников 1 · MIDI 1 · эффекты на 3 шинах — 0,8 % времени звука» (M15c):
+// эффекты считает поток звука, не кадр — их доля видна здесь. «MIDI» (M15d) — голоса синтезатора, если они есть.
 std::string audioLine(const audio::AudioStats& stats) {
     char line[256];
     std::snprintf(line, sizeof(line), "Звук: голосов %d · звуков %d · фон %d · источников %d · ", stats.voices,
                   stats.sounds, stats.ambience, stats.emitters);
     std::string result = line;
+    if (stats.midi > 0) {
+        result += "MIDI " + std::to_string(stats.midi) + " · ";
+    }
     if (stats.effects == 0) {
         return result + "эффектов нет";
     }
@@ -1078,6 +1081,7 @@ int main(int argc, char** argv) {
     // Звук игры (M15a) — сразу: плагины (audio.*, API 6) зовут его и с титула.
     mapContext.gameAudio.bind(audio.get(), &gameData.paths);
     mapContext.gameAudio.bindEffects(&gameData.database.system.audio, gameData.project.features.soundEffects);
+    mapContext.gameAudio.bindMidi(gameData.database.system.audio.soundFont, gameData.project.features.midi); // M15d
     scripts.setAudio(&mapContext.gameAudio);
 
     // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).

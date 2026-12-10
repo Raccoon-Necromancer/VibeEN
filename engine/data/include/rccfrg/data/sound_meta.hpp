@@ -6,10 +6,12 @@
 //   { "format": "rccfrg.sound", "version": 1, "loop": { "start": 215914, "length": 2202856 }, "volume": 80 }
 //
 // "loop" — петля в отсчётах файла (кадрах PCM на его частоте): музыка и фон играют вступление [0, start) один раз и
-// дальше крутят только отрезок [start, start + length). Нет поля — петля — весь файл. "volume" — громкость по
-// умолчанию, проценты 0–100: множитель любой громкости этого звука (тихий или громкий файл не нужно переписывать). Нет
-// файла метаданных — петля весь файл, громкость 100. Файл звука не переписывается: теги LOOPSTART и LOOPLENGTH
-// (Ogg, FLAC) и блок smpl (WAV) редактор читает при импорте и кнопкой «Взять из файла» (audio::readLoopTags).
+// дальше крутят только отрезок [start, start + length); нет поля — петля — весь файл. У мелодии MIDI (M15d) — в тиках
+// MIDI; нет поля — петля с метки CC111 до конца дорожек (как в RPG Maker), нет и метки — вся мелодия. "volume" —
+// громкость по умолчанию, проценты 0–100: множитель любой громкости этого звука (тихий или громкий файл не нужно
+// переписывать). Нет файла метаданных — петля весь файл, громкость 100. Файл звука не переписывается: теги LOOPSTART и
+// LOOPLENGTH (Ogg, FLAC) и блок smpl (WAV) редактор читает при импорте и кнопкой «Взять из файла»
+// (audio::readLoopTags).
 
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/load_result.hpp>
@@ -51,7 +53,8 @@ struct SoundMeta {
 // путь + ".meta.json".
 [[nodiscard]] std::string soundMetaPath(std::string_view soundPath);
 
-// Петля внутри файла длиной frames отсчётов: пусто — в порядке, иначе — что не так (для «Проверки» и редактора).
-[[nodiscard]] std::string validateSoundLoop(const SoundLoop& loop, std::uint64_t frames);
+// Петля внутри файла длиной frames отсчётов (ticks — тиков мелодии MIDI): пусто — в порядке, иначе — что не так (для
+// «Проверки» и редактора).
+[[nodiscard]] std::string validateSoundLoop(const SoundLoop& loop, std::uint64_t frames, bool ticks = false);
 
 } // namespace rccfrg::data

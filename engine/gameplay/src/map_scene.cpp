@@ -236,6 +236,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
     // Звук игры (M15a): пути данных — от корня проекта; пресеты эффектов и их выключатель (M15c).
     context.gameAudio.bind(context.audio, &game.paths);
     context.gameAudio.bindEffects(&game.database.system.audio, game.project.features.soundEffects);
+    context.gameAudio.bindMidi(game.database.system.audio.soundFont, game.project.features.midi); // SoundFont (M15d)
     // Выключенные возможности (M14b): их системы не создаются и данные карты о них не читаются.
     const data::Features& features = game.project.features;
     if (features.particles) {

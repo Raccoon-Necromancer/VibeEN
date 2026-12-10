@@ -42,6 +42,8 @@ constexpr FeatureInfo kFeatures[] = {
     {"positionalSound", A::Technology, &Features::positionalSound, 6, {}, {}},
     // Эффекты звука (M15c): выключены — акустика карт и пресеты не действуют, «Эффект звука» пропускается.
     {"soundEffects", A::Technology, &Features::soundEffects, 6, kSoundEffectsCommands, {}},
+    // MIDI (M15d): выключен — файлы MIDI не звучат, SoundFont не читается и не входит в сборку.
+    {"midi", A::Technology, &Features::midi, 6, {}, {}},
     {"particles", A::Graphics, &Features::particles, kFeaturesApiLevel, kParticlesCommands, {}},
     {"weather", A::Graphics, &Features::weather, kFeaturesApiLevel, kWeatherCommands, {}},
     {"screenEffects", A::Graphics, &Features::screenEffects, kFeaturesApiLevel, kScreenEffectsCommands, {}},
@@ -124,6 +126,9 @@ std::string featureTitle(const FeatureInfo& info) {
     }
     if (id == "soundEffects") {
         return core::msg("feature.soundEffects", "Эффекты звука");
+    }
+    if (id == "midi") {
+        return core::msg("feature.midi", "MIDI");
     }
     if (id == "particles") {
         return core::msg("feature.particles", "Частицы");

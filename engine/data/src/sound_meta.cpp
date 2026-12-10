@@ -55,9 +55,13 @@ std::string soundMetaPath(std::string_view soundPath) {
     return std::string(soundPath) + ".meta.json";
 }
 
-std::string validateSoundLoop(const SoundLoop& loop, std::uint64_t frames) {
+std::string validateSoundLoop(const SoundLoop& loop, std::uint64_t frames, bool ticks) {
     if (loop.start < 0 || loop.length <= 0) {
         return core::msg("sound.loopEmpty", "петля пустая: начало {0}, длина {1}", loop.start, loop.length);
+    }
+    if (ticks && frames > 0 && static_cast<std::uint64_t>(loop.end()) > frames) {
+        return core::msg("sound.loopOutsideTicks", "петля {0}–{1} выходит за конец мелодии ({2} тиков)", loop.start,
+                         loop.end(), frames);
     }
     if (frames > 0 && static_cast<std::uint64_t>(loop.end()) > frames) {
         return core::msg("sound.loopOutside", "петля {0}–{1} выходит за конец звука ({2} отсчётов)", loop.start,

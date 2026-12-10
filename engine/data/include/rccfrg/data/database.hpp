@@ -582,6 +582,11 @@ struct BattleSystemDef {
 // настройках у нового игрока (пока settings.json нет), проценты 0–100 шагом 10. Прежнее "battle.victoryMusic"
 // читается как "jingles.victory", если его нет.
 //
+// SoundFont (M15d, audio/midi.hpp): "soundFont" — файл .sf2, которым звучат мелодии MIDI (музыка, фон, джинглы и звуки
+// из файлов .mid). Нет поля — MIDI не звучит («Проверка» — ошибка у каждого звука MIDI). Новый проект и демо — свой
+// маленький набор General MIDI "assets/audio/soundfonts/default.sf2" (его синтезирует tools/demo_audio.py):
+//   "audio": { "soundFont": "assets/audio/soundfonts/default.sf2" }
+//
 // Эффекты (M15c, data/sound.hpp): "effects" — пресеты автора (с ID стандартного — меняют его), "acoustics" — акустика
 // карт, у которых нет своей (нет поля — без эффектов), с шинами, на которые она ложится (M15d, пункт 0):
 //   "audio": { "effects": [ { "id": "cellar", "name": "Погреб", "reverb": { "size": 60, "level": 40 } } ],
@@ -591,6 +596,7 @@ struct AudioSystemDef {
         std::string victory;
         std::string levelUp;
     } jingles;
+    std::string soundFont; // SoundFont мелодий MIDI (M15d); пусто — MIDI не звучит
     struct Volumes {
         int master = 100;
         int music = 100;
