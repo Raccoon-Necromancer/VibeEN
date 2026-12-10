@@ -14,6 +14,8 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <string_view>
+#include <tuple>
 #include <utility>
 
 namespace rccfrg::gameplay {
@@ -52,9 +54,12 @@ public:
 
     void add(const std::string& path, AssetKind kind, const std::string& file, const std::string& field) {
         if (!path.empty()) {
-            m_out.push_back({path, kind, file, field});
+            m_out.push_back({path, kind, file, field, m_feature});
         }
     }
+
+    // Возможность следующих ссылок (M14b); пусто — нужны всегда.
+    void setFeature(std::string_view feature) { m_feature = feature; }
 
     void sheet(const std::string& sheet, const std::string& file, const std::string& field) {
         if (sheet.empty()) {
@@ -95,10 +100,12 @@ public:
                 } else if (name == "parallax") {
                     const auto image = value.find("image");
                     if (image != value.end() && image->is_string()) {
-                        add(image->get<std::string>(), AssetKind::Image, file, childPath(path, "image"));
+                        withFeature("parallax", [&] {
+                            add(image->get<std::string>(), AssetKind::Image, file, childPath(path, "image"));
+                        });
                     }
                 } else if (name == "plugin") {
-                    pluginCommand(value, path, file);
+                    withFeature("plugins", [&] { pluginCommand(value, path, file); });
                 }
             }
             const auto graphic = value.find("graphic");
@@ -131,6 +138,16 @@ public:
         return data::parseJsonDocument(*bytes, error);
     }
 
+    // Ссылки fn — возможности feature, если у документа своей нет (команда «Параллакс» в боевом событии — бой).
+    template <class Fn> void withFeature(std::string_view feature, Fn&& fn) {
+        const std::string_view previous = m_feature;
+        if (m_feature.empty()) {
+            m_feature = feature;
+        }
+        fn();
+        m_feature = previous;
+    }
+
 private:
     void pluginCommand(const data::JsonDocument& command, const std::string& path, const std::string& file) {
         const auto id = command.find("id");
@@ -158,6 +175,7 @@ private:
     const GameData& m_game;
     const ProjectFiles& m_files;
     std::vector<AssetRef>& m_out;
+    std::string_view m_feature;
 };
 
 // Сигнатура файла по его первым байтам.
@@ -291,6 +309,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     c.add(project.sounds.cancel, AssetKind::Audio, pf, "sounds.cancel");
     c.sheet(project.playerSheet, pf, "player.sheet");
     c.add(project.icon, AssetKind::Image, pf, "icon");
+    c.setFeature("plugins");
     for (std::size_t i = 0; i < project.plugins.size(); ++i) {
         const data::ProjectPlugin& entry = project.plugins[i];
         const data::PluginDef* plugin = game.plugin(entry.id);
@@ -301,6 +320,8 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
         c.pluginFiles(plugin->params, values, pf, at("plugins", i) + ".params");
     }
 
+    c.setFeature({});
+
     // База данных.
     const data::Database& db = game.database;
     const std::string system = "data/database/system.json";
@@ -308,8 +329,12 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     c.add(db.system.sounds.use, AssetKind::Audio, system, "sounds.use");
     c.add(db.system.sounds.equip, AssetKind::Audio, system, "sounds.equip");
     c.add(db.system.sounds.error, AssetKind::Audio, system, "sounds.error");
+    c.setFeature("weather");
     c.add(db.system.sounds.thunder, AssetKind::Audio, system, "sounds.thunder");
+    c.setFeature({});
     c.add(db.system.icons.image, AssetKind::Image, system, "icons.image");
+    // Бой: фоны, музыка и звуки, враги, группы и их события, анимации (их показывает только бой).
+    c.setFeature("battle");
     const data::BattleSystemDef& battle = db.system.battle;
     c.add(battle.background, AssetKind::Image, system, "battle.background");
     c.add(battle.music, AssetKind::Audio, system, "battle.music");
@@ -329,11 +354,13 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     for (const auto& [value, key] : battleSounds) {
         c.add(*value, AssetKind::Audio, system, std::string("battle.sounds.") + key);
     }
+    c.setFeature({});
     const std::string actors = "data/database/actors.json";
     for (std::size_t i = 0; i < db.actors.size(); ++i) {
         c.sheet(db.actors[i].sheet, actors, at("actors", i) + ".sheet");
         c.add(db.actors[i].portrait, AssetKind::Image, actors, at("actors", i) + ".portrait");
     }
+    c.setFeature("battle");
     const std::string enemies = "data/database/enemies.json";
     for (std::size_t i = 0; i < db.enemies.size(); ++i) {
         c.add(db.enemies[i].image, AssetKind::Image, enemies, at("enemies", i) + ".image");
@@ -357,6 +384,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
             }
         }
     }
+    c.setFeature("particles");
     const std::string particles = "data/database/particles.json";
     for (std::size_t i = 0; i < db.particles.size(); ++i) {
         const data::ParticleEmitter& emitter = db.particles[i].emitter;
@@ -364,6 +392,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
             c.add(emitter.image, AssetKind::Image, particles, at("particles", i) + ".emitter.image");
         }
     }
+    c.setFeature({});
     for (const data::TilemapDef& tilemap : game.tilemaps.tilemaps) {
         const std::string path = "data/tilemaps/" + tilemap.id + ".json";
         for (std::size_t i = 0; i < tilemap.images.size(); ++i) {
@@ -378,14 +407,17 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
         if (!document || !document->is_object()) {
             continue;
         }
-        for (const auto& [key, kind] :
-             {std::pair{"music", AssetKind::Audio}, std::pair{"battleBackground", AssetKind::Image}}) {
+        for (const auto& [key, kind, feature] :
+             {std::tuple{"music", AssetKind::Audio, std::string_view{}},
+              std::tuple{"battleBackground", AssetKind::Image, std::string_view("battle")}}) {
             const auto value = document->find(key);
             if (value != document->end() && value->is_string()) {
+                c.setFeature(feature);
                 c.add(value->get<std::string>(), kind, path, key);
             }
         }
         // Слои параллакса (M13c).
+        c.setFeature("parallax");
         if (const auto parallax = document->find("parallax"); parallax != document->end() && parallax->is_array()) {
             for (std::size_t i = 0; i < parallax->size(); ++i) {
                 const data::JsonDocument& layer = (*parallax)[i];
@@ -395,6 +427,7 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
                 }
             }
         }
+        c.setFeature({});
         c.walkEvents(*document, {}, path);
     }
     for (const auto& [id, event] : game.commonEvents) {

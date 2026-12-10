@@ -14,6 +14,7 @@
 #include <rccfrg/core/pak.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/gameplay/formula.hpp>
 #include <rccfrg/gameplay/project_check.hpp>
@@ -372,6 +373,10 @@ bool Builder::prepareTools() {
 }
 
 bool Builder::compileShaders() {
+    // Шейдеры плагинов выключены (M14b): игра их не читает — не компилируются и не идут в архив.
+    if (!data::featureEnabled(m_game.project.features, "pluginShaders")) {
+        return true;
+    }
     std::size_t count = 0;
     std::vector<std::string> errors;
     for (const data::ProjectPlugin& entry : m_game.project.plugins) {
@@ -428,11 +433,20 @@ bool Builder::pack() {
     }
     const std::set<std::string> packed(m_files.files.begin(), m_files.files.end());
     for (const LicensedFile& file : m_licenses.project.files) {
-        if (!packed.contains(file.path)) {
-            m_warnings.push_back(core::msg("build.licenseFileUnused",
-                                           "assets/LICENSES.md: {0} не попал в игру (данные на него не ссылаются)",
-                                           file.path));
+        if (packed.contains(file.path)) {
+            continue;
         }
+        if (const auto off = m_files.disabled.find(file.path); off != m_files.disabled.end()) {
+            const data::FeatureInfo* feature = data::findFeature(off->second);
+            m_warnings.push_back(core::msg("build.licenseFileDisabled",
+                                           "assets/LICENSES.md: {0} не попал в игру: он нужен только выключенной "
+                                           "возможности «{1}»",
+                                           file.path, feature != nullptr ? data::featureTitle(*feature) : off->second));
+            continue;
+        }
+        m_warnings.push_back(core::msg("build.licenseFileUnused",
+                                       "assets/LICENSES.md: {0} не попал в игру (данные на него не ссылаются)",
+                                       file.path));
     }
     if (m_options.resources.engineLicenses.empty() || core::listFiles(m_options.resources.engineLicenses).empty()) {
         m_warnings.push_back(core::msg("build.noEngineLicenses",
@@ -866,6 +880,18 @@ void Builder::writeReport() {
             md << "- `" << file << "`\n";
         }
     }
+    // Файлы выключенных возможностей (M14b): данные на них ссылаются, но игре они не нужны.
+    if (!m_files.disabled.empty()) {
+        md << "\n" << core::msg("build.reportDisabled", "## Файлы выключенных возможностей") << "\n\n";
+        md << core::msg("build.reportDisabledText",
+                        "Не попали в игру — на них ссылаются только выключенные возможности (окна «Геймплей», "
+                        "«Технологии», «Графика» → «Возможности»):")
+           << "\n\n";
+        for (const auto& [file, id] : m_files.disabled) {
+            const data::FeatureInfo* feature = data::findFeature(id);
+            md << "- `" << file << "` — " << (feature != nullptr ? data::featureTitle(*feature) : id) << "\n";
+        }
+    }
     m_result.reportPath = m_out + "build-report.md";
     std::string ignored;
     if (writeText(m_result.reportPath, md.str(), ignored)) {
@@ -996,13 +1022,21 @@ GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<game
         return hiddenPath(path) || junkPath(path) || path == projectFileName ||
                (!excludeDir.empty() && path.starts_with(excludeDir));
     };
+    // Ссылки выключенных возможностей (M14b) — только при отборе «нужных»: «весь проект» берёт всё.
+    const data::Features& features = game.project.features;
     std::set<std::string> referenced;
     for (const gameplay::AssetRef& ref : refs) {
-        if (gameplay::validAssetPath(ref.path) && existing.contains(ref.path)) {
+        const bool needed = allFiles || ref.feature.empty() || data::featureEnabled(features, ref.feature);
+        if (needed && gameplay::validAssetPath(ref.path) && existing.contains(ref.path)) {
             referenced.insert(ref.path);
         }
     }
     GameFiles result;
+    for (const gameplay::AssetRef& ref : refs) {
+        if (!allFiles && !ref.feature.empty() && existing.contains(ref.path) && !referenced.contains(ref.path)) {
+            result.disabled.emplace(ref.path, std::string(ref.feature));
+        }
+    }
     std::set<std::string> chosen;
     if (allFiles) {
         for (const std::string& path : all) {
@@ -1017,15 +1051,27 @@ GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<game
             }
         }
         chosen.insert(referenced.begin(), referenced.end());
+        // Плагины (M14b): выключены — ни один; шейдеры плагинов выключены — без исходников, .spv и картинок шейдеров.
+        const bool shaders = data::featureEnabled(features, "pluginShaders");
         for (const data::ProjectPlugin& entry : game.project.plugins) {
             const data::PluginDef* plugin = game.plugin(entry.id);
-            if (!entry.enabled || plugin == nullptr) {
+            if (!entry.enabled || plugin == nullptr || !features.plugins) {
                 continue;
             }
             const std::string prefix = "plugins/" + entry.id + "/";
+            std::set<std::string> shaderFiles;
+            if (!shaders) {
+                for (const data::PluginShaderDef& shader : plugin->shaders) {
+                    shaderFiles.insert(prefix + shader.file);
+                    shaderFiles.insert(prefix + shader.spvFile());
+                    for (const std::string& texture : shader.textures) {
+                        shaderFiles.insert(prefix + texture);
+                    }
+                }
+            }
             for (const std::string& path : all) {
                 if (path.starts_with(prefix) && !skip(path) && !path.ends_with("/rccfrg.d.ts") &&
-                    !path.ends_with("/jsconfig.json")) {
+                    !path.ends_with("/jsconfig.json") && !shaderFiles.contains(path)) {
                     chosen.insert(path);
                 }
             }
@@ -1049,7 +1095,7 @@ GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<game
         // «Только нужные»: файл из «Всегда включать» в игру попал — в «не попавших» ему не место.
         const bool packedByInclude = !allFiles && chosen.contains(path);
         if (path.starts_with("assets/") && !skip(path) && !referenced.contains(path) && !packedByInclude &&
-            !path.ends_with(".md") && !looksLikeLicenseText(path)) {
+            !result.disabled.contains(path) && !path.ends_with(".md") && !looksLikeLicenseText(path)) {
             result.unused.push_back(path);
         }
     }

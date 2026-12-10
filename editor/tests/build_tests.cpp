@@ -787,6 +787,50 @@ TEST_CASE("Отбор файлов демо: только нужные и вес
     CHECK(build::gameFileName(data.game.project) == "meadow-demo");
 }
 
+TEST_CASE("Отбор файлов демо: файлы выключенных возможностей не берутся (M14b)") {
+    const gameplay::ProjectData data =
+        gameplay::loadProjectData(kDemo + "game.rccfrg", gameplay::diskFiles(data::ProjectPaths(kDemo)));
+    REQUIRE(data.issues.empty());
+    gameplay::GameData game = data.game;
+    const auto refs = gameplay::collectAssetRefs(game, gameplay::diskFiles(game.paths));
+    const auto feature = [&](const std::string& path) {
+        const auto it = std::find_if(refs.begin(), refs.end(), [&](const auto& ref) { return ref.path == path; });
+        return it != refs.end() ? std::string(it->feature) : std::string("—");
+    };
+    CHECK(feature("assets/audio/sounds/thunder.ogg") == "weather");
+    CHECK(feature("assets/enemies/slime.png") == "battle");
+    CHECK(feature("assets/parallax/sky.png") == "parallax");
+    CHECK(feature("assets/characters/hero.png").empty());
+
+    const std::vector<std::string> before = build::selectGameFiles(game, refs, "game.rccfrg", false, "build/").files;
+    CHECK(contains(before, "assets/audio/sounds/thunder.ogg"));
+    CHECK(contains(before, "plugins/daynight-grade/shaders/grade.spv"));
+    game.project.features.weather = false;
+    game.project.features.battle = false;
+    game.project.features.parallax = false;
+    game.project.features.pluginShaders = false;
+    const build::GameFiles off = build::selectGameFiles(game, refs, "game.rccfrg", false, "build/");
+    CHECK_FALSE(contains(off.files, "assets/audio/sounds/thunder.ogg"));
+    CHECK_FALSE(contains(off.unused, "assets/audio/sounds/thunder.ogg")); // не «без ссылок»: нужен выключенному
+    CHECK(off.disabled.at("assets/audio/sounds/thunder.ogg") == "weather");
+    CHECK(off.disabled.at("assets/enemies/slime.png") == "battle");
+    CHECK_FALSE(contains(off.files, "assets/enemies/slime.png"));
+    CHECK_FALSE(contains(off.files, "assets/parallax/sky.png"));
+    CHECK_FALSE(contains(off.files, "plugins/daynight-grade/shaders/grade.spv"));
+    CHECK_FALSE(contains(off.files, "plugins/daynight-grade/shaders/grade_lut.png"));
+    CHECK(contains(off.files, "plugins/daynight-grade/main.js")); // плагин сам — остаётся
+    CHECK(contains(off.files, "assets/characters/hero.png"));
+    CHECK(off.files.size() < before.size());
+    // Плагины выключены — ни одного файла plugins/; «весь проект» берёт всё как прежде.
+    game.project.features.plugins = false;
+    const build::GameFiles noPlugins = build::selectGameFiles(game, refs, "game.rccfrg", false, "build/");
+    CHECK(std::none_of(noPlugins.files.begin(), noPlugins.files.end(),
+                       [](const std::string& file) { return file.starts_with("plugins/"); }));
+    const build::GameFiles all = build::selectGameFiles(game, refs, "game.rccfrg", true, "build/");
+    CHECK(contains(all.files, "assets/audio/sounds/thunder.ogg"));
+    CHECK(contains(all.files, "plugins/chatter/main.js"));
+}
+
 TEST_CASE("Ярлык и скрипт установки Linux") {
     const std::string desktop =
         build::linuxDesktopFile("Енот на лугу", "meadow-demo", "dev.raccoonforge.game.meadow_demo");

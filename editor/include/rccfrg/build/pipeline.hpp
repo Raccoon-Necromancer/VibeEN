@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -82,12 +83,16 @@ struct BuildResult {
 struct GameFiles {
     std::vector<std::string> files; // от корня проекта, без файла проекта (он идёт в архив как game.rccfrg)
     std::vector<std::string> unused; // файлы assets/, на которые данные не ссылаются (и не из build.include)
+    // Файлы, на которые ссылаются только выключенные возможности (M14b): путь → ID возможности. В игру не идут.
+    std::map<std::string, std::string> disabled;
     std::vector<std::string> missingIncludes; // строки "build.include", которых нет в проекте
 };
 
 // Отбор файлов игры (решение 1): allFiles — весь проект (кроме скрытых, *.bak, *.tmp и папки
 // excludeDir — сборки, от корня проекта с "/" на конце); иначе — data/, файлы по ссылкам refs,
-// папки включённых плагинов (без rccfrg.d.ts и jsconfig.json) и build.include.
+// папки включённых плагинов (без rccfrg.d.ts и jsconfig.json) и build.include. Выключенные возможности
+// (M14b): ссылки, нужные только им, не берутся (гром без погоды, враги без боя), плагины без возможности
+// «Плагины» — тоже, шейдеры плагинов без возможности «Шейдеры плагинов» — без исходников, .spv и картинок.
 [[nodiscard]] GameFiles selectGameFiles(const gameplay::GameData& game, const std::vector<gameplay::AssetRef>& refs,
                                         std::string_view projectFileName, bool allFiles, std::string_view excludeDir);
 
