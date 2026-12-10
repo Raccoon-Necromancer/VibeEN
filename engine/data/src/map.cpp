@@ -218,7 +218,7 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         }
         if (const Json* acoustics = optionalField(document, "acoustics")) {
             requireObject(*acoustics, "acoustics");
-            AcousticsSetting& setting = map.acoustics.emplace();
+            AcousticsDef& setting = map.acoustics.emplace();
             readJson(*acoustics, setting, "acoustics");
             if (database != nullptr && !setting.preset.empty() &&
                 database->system.audio.effectPreset(setting.preset) == nullptr) {

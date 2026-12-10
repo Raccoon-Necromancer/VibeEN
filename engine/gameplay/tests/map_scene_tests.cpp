@@ -1070,6 +1070,12 @@ TEST_CASE("Акустика карты (M15c): при входе — своя и
     lab.writeMap(kEvents, R"("acoustics": { "preset": "room", "share": 30 })");
     lab.open(4, 2);
     CHECK(sound.effects()[1] == data::AcousticsSetting{"room", 30});
+    // Шины без отметки (M15d, пункт 0) — без эффекта.
+    lab.writeMap(kEvents, R"("acoustics": { "preset": "room", "share": 30, "music": false })");
+    lab.open(4, 2);
+    CHECK(sound.effects() == EffectSettings{data::AcousticsSetting{}, data::AcousticsSetting{"room", 30},
+                                            data::AcousticsSetting{"room", 30}});
+    CHECK(audio->effect(audio::EffectBus::Music).share == 0.0f);
     lab.writeMap(kEvents, "");
     lab.open(4, 2);
     CHECK(sound.effects() == EffectSettings{});

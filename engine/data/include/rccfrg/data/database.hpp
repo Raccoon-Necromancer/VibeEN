@@ -583,9 +583,9 @@ struct BattleSystemDef {
 // читается как "jingles.victory", если его нет.
 //
 // Эффекты (M15c, data/sound.hpp): "effects" — пресеты автора (с ID стандартного — меняют его), "acoustics" — акустика
-// карт, у которых нет своей (нет поля — без эффектов):
+// карт, у которых нет своей (нет поля — без эффектов), с шинами, на которые она ложится (M15d, пункт 0):
 //   "audio": { "effects": [ { "id": "cellar", "name": "Погреб", "reverb": { "size": 60, "level": 40 } } ],
-//              "acoustics": { "preset": "room", "share": 30 } }
+//              "acoustics": { "preset": "room", "share": 30, "music": false } }
 struct AudioSystemDef {
     struct Jingles {
         std::string victory;
@@ -599,7 +599,7 @@ struct AudioSystemDef {
         int sound = 100;
     } volumes;
     std::vector<EffectPresetDef> effects; // пресеты автора, до kMaxEffectPresets (M15c)
-    AcousticsSetting acoustics; // акустика карт без своей (M15c); пустой пресет — без эффектов
+    AcousticsDef acoustics; // акустика карт без своей (M15c); пустой пресет — без эффектов
 
     // Пресет по ID: свой (из "effects") или стандартный; nullptr — нет такого.
     [[nodiscard]] const EffectPresetDef* effectPreset(std::string_view id) const noexcept;

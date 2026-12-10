@@ -252,7 +252,7 @@ TEST_CASE("Эффекты звука (M15c): акустика карты, ком
     const auto share = [&](audio::EffectBus bus) { return lab.system->effect(bus).share; };
 
     // Карта со своей акустикой — на всех шинах мира; пресет — из данных (проценты → доли).
-    lab.sound.enterMap(data::AcousticsSetting{"cave", 100}, 30);
+    lab.sound.enterMap(data::AcousticsDef{"cave", 100}, 30);
     for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
         CHECK(share(static_cast<audio::EffectBus>(bus)) == doctest::Approx(1.0f));
         CHECK(lab.sound.effects()[static_cast<std::size_t>(bus)] == data::AcousticsSetting{"cave", 100});
@@ -306,6 +306,38 @@ TEST_CASE("Эффекты звука (M15c): акустика карты, ком
     // Возможность «Эффекты звука» выключена — акустика не действует.
     AudioLab off;
     off.sound.bindEffects(&system, false);
-    off.sound.enterMap(data::AcousticsSetting{"cave", 100}, 0);
+    off.sound.enterMap(data::AcousticsDef{"cave", 100}, 0);
     CHECK(off.system->stats().effects == 0);
+}
+
+TEST_CASE("Шины акустики карты (M15d, пункт 0): эффект только на отмеченных шинах") {
+    AudioLab lab;
+    data::AudioSystemDef system;
+    system.acoustics = {.preset = "room", .share = 25, .world = false};
+    lab.sound.bindEffects(&system, true);
+    const auto share = [&](audio::EffectBus bus) { return lab.system->effect(bus).share; };
+
+    // «Пещера» на всех шинах, потом погреб без эффекта на музыке: музыка затихает до прямого звука, фон и звуки мира —
+    // с эхом.
+    lab.sound.enterMap(data::AcousticsDef{"cave", 100}, 0);
+    CHECK(lab.system->stats().effects == 3);
+    lab.sound.enterMap(data::AcousticsDef{.preset = "cave", .share = 100, .music = false}, 0);
+    CHECK(share(audio::EffectBus::Music) == 0.0f);
+    CHECK(share(audio::EffectBus::Ambience) == doctest::Approx(1.0f));
+    CHECK(share(audio::EffectBus::World) == doctest::Approx(1.0f));
+    CHECK(lab.sound.effects() == EffectSettings{data::AcousticsSetting{}, data::AcousticsSetting{"cave", 100},
+                                                data::AcousticsSetting{"cave", 100}});
+
+    // Акустика проекта со снятой шиной: звуки мира без эффекта, музыка и фон — «Комната».
+    lab.sound.enterMap(std::nullopt, 0);
+    CHECK(share(audio::EffectBus::Music) == doctest::Approx(0.25f));
+    CHECK(share(audio::EffectBus::Ambience) == doctest::Approx(0.25f));
+    CHECK(share(audio::EffectBus::World) == 0.0f);
+    CHECK(lab.sound.effects()[2] == data::AcousticsSetting{});
+
+    // Все шины сняты — эффектов нет, как у карты «Без эффектов».
+    lab.sound.enterMap(data::AcousticsDef{.preset = "cave", .music = false, .ambience = false, .world = false}, 0);
+    CHECK(lab.system->stats().effects == 0);
+    CHECK(lab.sound.effects() == EffectSettings{});
+    CHECK_FALSE((data::AcousticsDef{.preset = "cave", .music = false, .ambience = false, .world = false}).active());
 }

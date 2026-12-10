@@ -2011,6 +2011,31 @@ TEST_CASE("Позиционный звук (M15b): источник звука �
                    "«events[0].pages[0].commands[0].radius»"));
 }
 
+TEST_CASE("Шины акустики карты (M15d, пункт 0)") {
+    std::string text = mapWithPage(R"({ "commands": [] })");
+    text.insert(text.find("\"layers\""), R"("acoustics": { "preset": "cave", "music": false, "world": false }, )");
+    const Database database;
+    const auto result = parseMap(bytes(text), "m.json", &database);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    REQUIRE(result.value->acoustics.has_value());
+    const AcousticsDef& acoustics = *result.value->acoustics;
+    CHECK(acoustics.setting() == AcousticsSetting{"cave", 100});
+    CHECK_FALSE(acoustics.covers(EffectTarget::Music));
+    CHECK(acoustics.covers(EffectTarget::Ambience));
+    CHECK_FALSE(acoustics.covers(EffectTarget::World));
+    CHECK_FALSE(acoustics.covers(EffectTarget::All));
+    CHECK(acoustics.active());
+    // Запись — только снятые шины.
+    CHECK(toJson(acoustics).dump() == R"({"music":false,"preset":"cave","world":false})");
+    CHECK(toJson(AcousticsDef{"room", 30}).dump() == R"({"preset":"room","share":30})");
+
+    std::string wrong = mapWithPage(R"({ "commands": [] })");
+    wrong.insert(wrong.find("\"layers\""), R"("acoustics": { "preset": "cave", "ambience": 1 }, )");
+    const auto bad = parseMap(bytes(wrong), "m.json", &database);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(contains(bad.error, "«acoustics.ambience»"));
+}
+
 TEST_CASE("Акустика карты и команда «Эффект звука» (M15c)") {
     std::string text = mapWithPage(R"({ "commands": [
         { "cmd": "audio-effect", "preset": "cave" },
@@ -2021,7 +2046,8 @@ TEST_CASE("Акустика карты и команда «Эффект звук
     const auto result = parseMap(bytes(text), "m.json", &database);
     REQUIRE_MESSAGE(result.ok(), result.error);
     REQUIRE(result.value->acoustics.has_value());
-    CHECK(*result.value->acoustics == AcousticsSetting{"room", 30});
+    CHECK(*result.value->acoustics == AcousticsDef{"room", 30});
+    CHECK(result.value->acoustics->covers(EffectTarget::All)); // шины по умолчанию — все
     const CommandList& c = result.value->events[0].pages[0].commands;
     const auto& all = std::get<AudioEffectCommand>(c[0].body);
     CHECK(all.bus == EffectTarget::All);

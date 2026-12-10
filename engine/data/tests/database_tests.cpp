@@ -1092,7 +1092,7 @@ TEST_CASE("Пресеты эффектов и акустика проекта в
     CHECK(all[6].name == "Погреб");
     CHECK(all[6].echoDelay == 200);
     CHECK(all[6].eqGain == doctest::Approx(-3.5));
-    CHECK(audio.acoustics == AcousticsSetting{"cellar", 40});
+    CHECK(audio.acoustics == AcousticsDef{"cellar", 40});
     // Запись описанием — без значений по умолчанию, во вложенных объектах.
     CHECK(toJson(all[6]).dump() ==
           R"({"echo":{"delay":200,"level":30},"eq":{"gain":-3.5},"id":"cellar","name":"Погреб"})");

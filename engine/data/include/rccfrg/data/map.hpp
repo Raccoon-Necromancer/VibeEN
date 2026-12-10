@@ -210,8 +210,9 @@ inline constexpr int kMapTilemapsVersion = 3;
 // фон не меняется, как музыка без "music". Команда «Фон» перекрывает его до перехода на другую карту.
 //
 // Акустика (M15c, data/sound.hpp): "acoustics": { "preset": "cave", "share": 100 } — эффект на музыке, фоне и звуках
-// мира при входе на карту ("preset": "" — без эффектов). Нет поля — акустика проекта ("audio.acoustics" в system.json).
-// Команда «Эффект звука» перекрывает её до перехода на другую карту.
+// мира при входе на карту ("preset": "" — без эффектов). Шины можно снять (M15d, пункт 0): "music": false — музыка без
+// эффекта, так же "ambience" и "world". Нет поля — акустика проекта ("audio.acoustics" в system.json). Команда «Эффект
+// звука» перекрывает её до перехода на другую карту.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;
@@ -239,7 +240,7 @@ struct MapDef {
     std::vector<ParallaxLayer> parallax; // слои параллакса (M13c), до kMaxParallaxLayers
     MapLightingDef lighting; // освещение (M13d)
     std::optional<std::vector<SoundSetting>> ambience; // фон при входе (M15a); nullopt — не меняется
-    std::optional<AcousticsSetting> acoustics; // акустика (M15c); nullopt — акустика проекта
+    std::optional<AcousticsDef> acoustics; // акустика (M15c); nullopt — акустика проекта
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
     [[nodiscard]] bool loopsX() const noexcept { return data::loopsX(loop); }

@@ -81,8 +81,9 @@ public:
     // Эффект (M15c) на шинах target: пресет (пусто — снять) и доля; смена — за frames шагов. Неизвестный пресет —
     // предупреждение в лог, эффект снимается.
     void setEffect(data::EffectTarget target, const data::AcousticsSetting& effect, int frames);
-    // Вход на карту (M15c): её акустика, у карты нет — проекта ("audio.acoustics").
-    void enterMap(const std::optional<data::AcousticsSetting>& acoustics, int frames);
+    // Вход на карту (M15c): её акустика, у карты нет — проекта ("audio.acoustics"). Шины без отметки (M15d, пункт 0) —
+    // без эффекта.
+    void enterMap(const std::optional<data::AcousticsDef>& acoustics, int frames);
     [[nodiscard]] const EffectSettings& effects() const noexcept { return m_effects; }
     // Пресет есть у проекта (стандартный или свой); пресеты не привязаны — любой.
     [[nodiscard]] bool knowsEffect(std::string_view preset) const noexcept {
@@ -116,6 +117,9 @@ private:
     void startAmbience(int track, const data::SoundSetting& sound, int fadeFrames);
     // Эффект шины bus в системе звука (без запоминания).
     void applyEffect(audio::EffectBus bus, const data::AcousticsSetting& effect, int frames);
+    // Эффект на шинах buses (по порядку audio::EffectBus) — с запоминанием и строкой лога.
+    void setEffectOn(const std::array<bool, audio::kEffectBusCount>& buses, const data::AcousticsSetting& effect,
+                     int frames);
 
     audio::AudioSystem* m_audio = nullptr;
     const data::ProjectPaths* m_paths = nullptr;

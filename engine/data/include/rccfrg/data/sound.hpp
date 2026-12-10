@@ -111,8 +111,8 @@ RCCFRG_REFLECT(
 // ID — латинские буквы, цифры, «-» и «_».
 [[nodiscard]] bool validEffectPresetId(std::string_view id) noexcept;
 
-// Акустика — пресет эффектов и доля (0–100 %): у карты ("acoustics", map.hpp), проекта по умолчанию
-// ("audio.acoustics" в system.json), команды «Эффект звука» и в снимке сохранения:
+// Акустика — пресет эффектов и доля (0–100 %): у команды «Эффект звука», в снимке сохранения (по шине) и в основе
+// акустики карты и проекта (AcousticsDef — ещё и шины, ниже):
 //
 //   "acoustics": { "preset": "cave", "share": 100 }
 //
@@ -131,5 +131,42 @@ RCCFRG_REFLECT(AcousticsSetting, RCCFRG_FIELD(preset), RCCFRG_FIELD(share, core:
 enum class EffectTarget : std::uint8_t { All, Music, Ambience, World };
 RCCFRG_ENUM(EffectTarget, {EffectTarget::All, "all"}, {EffectTarget::Music, "music"},
             {EffectTarget::Ambience, "ambience"}, {EffectTarget::World, "world"})
+
+// Акустика карты ("acoustics", map.hpp) и проекта по умолчанию ("audio.acoustics" в system.json): пресет и доля, как
+// AcousticsSetting, и шины мира, на которые она ложится (M15d, пункт 0 — замечание пользователя 10.12.2026):
+//
+//   "acoustics": { "preset": "cave", "share": 100, "music": false }
+//
+// "music", "ambience", "world" — эффект на музыке, фоне и звуках мира. По умолчанию — на всех трёх: в JSON пишутся
+// только снятые (false). Шина без отметки остаётся без эффекта. Звуки интерфейса и джинглы эффектов не слышат.
+struct AcousticsDef {
+    std::string preset;
+    int share = 100;
+    bool music = true;
+    bool ambience = true;
+    bool world = true;
+
+    [[nodiscard]] AcousticsSetting setting() const { return {preset, share}; }
+    // Эффект на шине bus (Music, Ambience или World; All — на всех трёх).
+    [[nodiscard]] bool covers(EffectTarget bus) const noexcept {
+        switch (bus) {
+        case EffectTarget::Music:
+            return music;
+        case EffectTarget::Ambience:
+            return ambience;
+        case EffectTarget::World:
+            return world;
+        case EffectTarget::All:
+            break;
+        }
+        return music && ambience && world;
+    }
+    // Эффект хоть на одной шине.
+    [[nodiscard]] bool active() const noexcept { return setting().active() && (music || ambience || world); }
+    friend bool operator==(const AcousticsDef&, const AcousticsDef&) = default;
+};
+RCCFRG_REFLECT(AcousticsDef, RCCFRG_FIELD(preset), RCCFRG_FIELD(share, core::range(0, 100), core::absent(100)),
+               RCCFRG_FIELD(music, core::omitDefault()), RCCFRG_FIELD(ambience, core::omitDefault()),
+               RCCFRG_FIELD(world, core::omitDefault()))
 
 } // namespace rccfrg::data

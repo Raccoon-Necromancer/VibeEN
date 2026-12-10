@@ -242,36 +242,61 @@ void GameAudio::applyEffect(audio::EffectBus bus, const data::AcousticsSetting& 
 }
 
 void GameAudio::setEffect(data::EffectTarget target, const data::AcousticsSetting& effect, int frames) {
-    static constexpr const char* kNames[] = {"музыка", "фон", "звуки мира"};
-    std::string buses;
+    std::array<bool, audio::kEffectBusCount> buses{};
     for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
-        const bool chosen = target == data::EffectTarget::All || static_cast<int>(target) == bus + 1;
-        if (!chosen) {
+        buses[static_cast<std::size_t>(bus)] = target == data::EffectTarget::All || static_cast<int>(target) == bus + 1;
+    }
+    setEffectOn(buses, effect, frames);
+}
+
+void GameAudio::setEffectOn(const std::array<bool, audio::kEffectBusCount>& buses, const data::AcousticsSetting& effect,
+                            int frames) {
+    static constexpr const char* kNames[] = {"музыка", "фон", "звуки мира"};
+    std::string names;
+    for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+        if (!buses[static_cast<std::size_t>(bus)]) {
             continue;
         }
         if (!inBattle()) {
             m_effects[static_cast<std::size_t>(bus)] = effect;
         }
         applyEffect(static_cast<audio::EffectBus>(bus), effect, frames);
-        buses += (buses.empty() ? "" : ", ") + std::string(kNames[bus]);
+        names += (names.empty() ? "" : ", ") + std::string(kNames[bus]);
     }
-    if (!m_effectsEnabled) {
+    if (!m_effectsEnabled || names.empty()) {
         return;
     }
     if (effect.active()) {
-        RCCFRG_LOG_INFO("audio", "Акустика «%s», доля %d %%: %s", effect.preset.c_str(), effect.share, buses.c_str());
+        RCCFRG_LOG_INFO("audio", "Акустика «%s», доля %d %%: %s", effect.preset.c_str(), effect.share, names.c_str());
     } else {
-        RCCFRG_LOG_INFO("audio", "Акустика снята: %s", buses.c_str());
+        RCCFRG_LOG_INFO("audio", "Акустика снята: %s", names.c_str());
     }
 }
 
-void GameAudio::enterMap(const std::optional<data::AcousticsSetting>& acoustics, int frames) {
-    const data::AcousticsSetting& effect =
-        acoustics ? *acoustics : (m_system != nullptr ? m_system->acoustics : data::AcousticsSetting{});
-    const EffectSettings wanted{effect, effect, effect};
-    // Та же акустика — ничего не меняется (и в лог не пишется).
-    if (wanted != m_effects) {
-        setEffect(data::EffectTarget::All, effect, frames);
+void GameAudio::enterMap(const std::optional<data::AcousticsDef>& acoustics, int frames) {
+    const data::AcousticsDef& def =
+        acoustics ? *acoustics : (m_system != nullptr ? m_system->acoustics : data::AcousticsDef{});
+    const data::AcousticsSetting effect = def.preset.empty() ? data::AcousticsSetting{} : def.setting();
+    // Шины с отметкой — акустика, без отметки — без эффекта (M15d, пункт 0).
+    std::array<bool, audio::kEffectBusCount> covered{};
+    std::array<bool, audio::kEffectBusCount> changed{};
+    std::array<bool, audio::kEffectBusCount> cleared{};
+    for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+        const auto index = static_cast<std::size_t>(bus);
+        covered[index] = def.covers(static_cast<data::EffectTarget>(bus + 1));
+        const data::AcousticsSetting wanted = covered[index] ? effect : data::AcousticsSetting{};
+        // Та же акустика — ничего не меняется (и в лог не пишется).
+        if (wanted == m_effects[index]) {
+            continue;
+        }
+        (covered[index] ? changed : cleared)[index] = true;
+    }
+    // Есть что менять у шин с отметкой — строка про все отмеченные (как при входе на карту без снятых шин).
+    if (changed != std::array<bool, audio::kEffectBusCount>{}) {
+        setEffectOn(covered, effect, frames);
+    }
+    if (cleared != std::array<bool, audio::kEffectBusCount>{}) {
+        setEffectOn(cleared, data::AcousticsSetting{}, frames);
     }
 }
 
