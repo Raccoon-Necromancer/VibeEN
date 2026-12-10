@@ -9,7 +9,10 @@
 //       settings;
 //   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, погода weather,
 //       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake); часы игры time,
-//       события hourChanged и dayChanged, свет lights (M13d); шейдеры плагинов shaders, разрешение shaders (M13e).
+//       события hourChanged и dayChanged, свет lights (M13d); шейдеры плагинов shaders, разрешение shaders (M13e);
+//   5 — M14b: выключатели возможностей features (enabled, list), поле манифеста "features".
+// Функции возможности, выключенной в проекте (частицы, погода, эффекты экрана, свет, часы, шейдеры), у плагина
+// любого уровня ничего не делают и возвращают undefined; предупреждение — в логе, один раз на функцию.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
 // возвращает undefined; игра идёт дальше.
 // ID (переключатели, переменные, вещи, персонажи, состояния) — целое число от 1 до 9999 (actorId в party,
@@ -442,6 +445,28 @@ declare module "rccfrg" {
          * карты или события нет. @since API 4
          */
         material(target: "player" | number, id: string | null, params?: { [param: string]: ShaderValue }): boolean;
+    };
+
+    /** Возможность движка в списке features.list(). */
+    export interface Feature {
+        /** ID — ключ объекта "features" файла проекта: "battle", "weather", "particles"… */
+        id: string;
+        /** Окно редактора, в разделе «Возможности» которого её выключатель. */
+        area: "gameplay" | "technology" | "graphics";
+        /** Включена (и та, без которой она не работает: встречи без боя — выключены). */
+        enabled: boolean;
+    }
+
+    /**
+     * Выключатели возможностей проекта (M14b): автор игры выключает ненужное в окнах «Геймплей», «Технологии» и
+     * «Графика» редактора. Без разрешения. Возможности, без которых плагин не работает, пишутся в манифест —
+     * "features": ["weather"]: выключена — «Проверка» и окно «Плагины» предупреждают. @since API 5
+     */
+    export const features: {
+        /** Включена ли возможность по ID; неизвестный ID — false. @since API 5 */
+        enabled(id: string): boolean;
+        /** Все возможности движка по порядку разделов. @since API 5 */
+        list(): Feature[];
     };
 }
 

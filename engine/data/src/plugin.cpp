@@ -515,6 +515,16 @@ bool PluginDef::allows(std::string_view permission) const {
     return std::find(implicit.begin(), implicit.end(), permission) != implicit.end();
 }
 
+std::vector<std::string> disabledPluginFeatures(const PluginDef& plugin, const Features& features) {
+    std::vector<std::string> disabled;
+    for (const std::string& id : plugin.features) {
+        if (!featureEnabled(features, id)) {
+            disabled.push_back(id);
+        }
+    }
+    return disabled;
+}
+
 bool validPluginId(std::string_view id) noexcept {
     // "script" занят: так в движке называется код команды script (место 0 с полным API) — плагин с этим
     // ID получил бы его место, а код script — разрешения плагина.
@@ -634,6 +644,37 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                     fail(path, core::msg("plugin.permissionTaken", "разрешение \"{0}\" уже есть", key));
                 }
                 plugin.permissions.push_back(std::move(key));
+            }
+        }
+        if (const Json* features = optionalField(document, "features")) {
+            if (plugin.api < kFeaturesApiLevel) {
+                fail("features", core::msg("plugin.featuresApi", "поле \"features\" — с API {0} (\"api\": {0})",
+                                           kFeaturesApiLevel));
+            }
+            requireArray(*features, "features");
+            for (std::size_t i = 0; i < features->size(); ++i) {
+                const std::string path = element("features", i);
+                std::string id = asNonEmptyString((*features)[i], path);
+                const FeatureInfo* info = findFeature(id);
+                if (info == nullptr) {
+                    std::string known;
+                    for (const FeatureInfo& candidate : featureTable()) {
+                        if (candidate.since <= plugin.api) {
+                            known += (known.empty() ? "" : ", ") + std::string(candidate.id);
+                        }
+                    }
+                    fail(path,
+                         core::msg("plugin.unknownFeature", "неизвестная возможность \"{0}\" (есть {1})", id, known));
+                }
+                if (info->since > plugin.api) {
+                    fail(path, core::msg("plugin.featureApi",
+                                         "возможность \"{0}\" появилась в API {1}, а у плагина \"api\": {2}", id,
+                                         info->since, plugin.api));
+                }
+                if (std::find(plugin.features.begin(), plugin.features.end(), id) != plugin.features.end()) {
+                    fail(path, core::msg("plugin.featureTaken", "возможность \"{0}\" уже есть", id));
+                }
+                plugin.features.push_back(std::move(id));
             }
         }
         plugin.params = parseFields(document, "params", {}, plugin.api);

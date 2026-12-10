@@ -1006,6 +1006,7 @@ int main(int argc, char** argv) {
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState, {}, &gameData.database);
     scripts.setResources(&registry);
+    scripts.setFeatures(&project.features); // функции выключенных возможностей ничего не делают (M14b)
     // Выключенная возможность «Плагины» (M14b): плагины не грузятся, их файлы не читаются.
     const auto pluginList = [&project] {
         return project.features.plugins ? project.plugins : std::vector<data::ProjectPlugin>{};

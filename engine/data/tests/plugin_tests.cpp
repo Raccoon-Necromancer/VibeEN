@@ -342,3 +342,28 @@ TEST_CASE("Манифест плагина версии 3: ошибки шейд
     CHECK(contains(error(R"(["shaders/grade_lut.png"])", R"(["a.png", "b.png", "c.png"])"), "не больше 2"));
     CHECK(contains(error(R"(["shaders/grade_lut.png"])", R"(["shaders/grade_lut.jpg"])"), "PNG"));
 }
+
+TEST_CASE("Манифест: \"features\" — нужные возможности движка, с API 5 (M14b)") {
+    const auto parse = [](std::string_view json) {
+        return parsePlugin({reinterpret_cast<const std::uint8_t*>(json.data()), json.size()}, "plugin.json");
+    };
+    const auto plugin = parse(R"({ "format": "rccfrg.plugin", "version": 2, "id": "sky", "api": 5,
+        "features": ["weather", "battle"] })");
+    REQUIRE_MESSAGE(plugin.ok(), plugin.error);
+    CHECK(plugin.value->features == std::vector<std::string>{"weather", "battle"});
+    Features features;
+    CHECK(disabledPluginFeatures(*plugin.value, features).empty());
+    features.battle = false;
+    CHECK(disabledPluginFeatures(*plugin.value, features) == std::vector<std::string>{"battle"});
+
+    CHECK(parse(R"({ "format": "rccfrg.plugin", "version": 2, "id": "a", "api": 4, "features": ["weather"] })")
+              .error.find("«features»") != std::string::npos);
+    const std::string unknown =
+        parse(R"({ "format": "rccfrg.plugin", "version": 2, "id": "a", "api": 5, "features": ["rain"] })").error;
+    CHECK(unknown.find("«features[0]»") != std::string::npos);
+    CHECK(unknown.find("weather") != std::string::npos); // список известных
+    CHECK(parse(R"({ "format": "rccfrg.plugin", "version": 2, "id": "a", "api": 5, "features": ["dash", "dash"] })")
+              .error.find("«features[1]»") != std::string::npos);
+    CHECK(parse(R"({ "format": "rccfrg.plugin", "version": 2, "id": "a", "api": 5, "features": "dash" })")
+              .error.find("«features»") != std::string::npos);
+}

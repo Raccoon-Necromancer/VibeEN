@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <deque>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace rccfrg::script {
 
@@ -74,6 +76,26 @@ constexpr PluginApiEntry kLevel4[] = {
     {"shaders.set", K::Function, "shaders", 4, 0, 4, "параметр включённого фильтра, плавно за шаги"},
     {"shaders.material", K::Function, "shaders", 4, 0, 3, "материал героя или события: шейдер плагина, параметры"},
 };
+constexpr PluginApiEntry kLevel5[] = {
+    {"features.enabled", K::Function, "", 5, 0, 1, "включена ли возможность движка (выключатели проекта)"},
+    {"features.list", K::Function, "", 5, 0, 0, "возможности движка: ID, окно и включена ли"},
+};
+
+// Возможности групп API (M14b): имя строки или начало пути ("particles.") → ID возможности.
+constexpr std::pair<std::string_view, std::string_view> kApiFeatures[] = {
+    {"screen.tint", "screenEffects"}, {"screen.flash", "screenEffects"}, {"screen.effect", "screenEffects"},
+    {"particles.", "particles"},      {"weather.", "weather"},           {"time.", "dayTime"},
+    {"lights.", "lighting"},          {"shaders.", "pluginShaders"},     {"damage", "battle"},
+};
+
+std::string_view apiFeature(std::string_view name) {
+    for (const auto& [prefix, feature] : kApiFeatures) {
+        if (prefix.ends_with('.') ? name.starts_with(prefix) : name == prefix) {
+            return feature;
+        }
+    }
+    return {};
+}
 
 struct Table {
     std::deque<std::string> names; // имена строк из описаний (адреса не меняются)
@@ -126,6 +148,12 @@ Table build() {
     // --- уровень 4 (M13) ---
     table.add(kLevel4);
     table.addEvents(4);
+    // --- уровень 5 (M14b): выключатели возможностей ---
+    table.add(kLevel5);
+    table.addEvents(5);
+    for (PluginApiEntry& entry : table.entries) {
+        entry.feature = apiFeature(entry.name);
+    }
     return table;
 }
 

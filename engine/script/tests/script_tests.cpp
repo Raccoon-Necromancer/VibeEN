@@ -3592,3 +3592,54 @@ TEST_CASE("API 3: событие шины — обработчикам; подп
     )js"));
     CHECK_FALSE(core::events().hasSubscribers<gameplay::FrameInfo>());
 }
+
+TEST_CASE("Плагин уровня 5: features.enabled и list, функции выключенной возможности — undefined (M14b)") {
+    Fixture f;
+    RecordingScreen screen;
+    data::Features features;
+    features.weather = false;
+    features.battle = false;
+    f.engine.setFeatures(&features);
+    f.engine.setScreen(&screen);
+    const data::PluginDef sky = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "sky", "api": 5,
+        "permissions": ["screen"], "features": ["weather"] })");
+    REQUIRE(sky.features == std::vector<std::string>{"weather"});
+    REQUIRE(f.loadPlugin(sky, R"js(
+        import { commands, features, weather, screen } from "rccfrg";
+        commands.register("sky.state", () =>
+            [features.enabled("weather"), features.enabled("particles"), features.enabled("encounters"),
+             features.enabled("nope")].join(","));
+        commands.register("sky.list", () => {
+            const list = features.list();
+            const rain = list.find((item) => item.id === "weather");
+            return `${list.length}:${rain.area}:${rain.enabled}`;
+        });
+        commands.register("sky.rain", () => [String(weather.set("rain", 5)), String(weather.current())].join(","));
+        commands.register("sky.flash", () => String(screen.flash("#ffffff", 128, 10)));
+        commands.register("sky.bad", () => {
+            try { features.enabled(3); return "нет"; } catch (e) { return e instanceof TypeError ? "TypeError" : "?"; }
+        });
+    )js"));
+    CHECK(f.run("sky.state") == "false,true,false,false"); // встречи — без боя тоже выключены
+    CHECK(f.run("sky.list") == std::to_string(data::featureTable().size()) + ":graphics:false");
+    const LogCapture log;
+    CHECK(f.run("sky.rain") == "undefined,undefined");
+    CHECK(f.run("sky.rain") == "undefined,undefined");
+    CHECK(log.warnings("weather.set: возможность «weather» выключена") == 1); // один раз на функцию
+    CHECK(log.warnings("weather.current: возможность «weather» выключена") == 1);
+    CHECK(screen.commands.empty());
+    (void)f.run("sky.flash");
+    CHECK(screen.commands.size() == 1); // эффекты экрана включены — до карты дошло
+    CHECK(f.run("sky.bad") == "TypeError");
+
+    // Уровень 4: группы features нет, а функции выключенной возможности — так же undefined.
+    const data::PluginDef old = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "old", "api": 4,
+        "permissions": ["screen"] })");
+    REQUIRE(f.loadPlugin(old, R"js(
+        import * as api from "rccfrg";
+        api.commands.register("old.check", () => `${"features" in api}:${String(api.weather.set("snow", 3))}`);
+    )js"));
+    CHECK(f.run("old.check") == "false:undefined");
+    f.engine.setScreen(nullptr);
+    f.engine.setFeatures(nullptr);
+}

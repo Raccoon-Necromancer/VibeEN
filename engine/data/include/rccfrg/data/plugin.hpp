@@ -31,6 +31,10 @@
 //   params[i].x) или "color" (params[i] — RGBA), поля — как у параметров плагина; "textures" — до 2 картинок PNG от
 //   папки плагина (rccfrg_texture0, rccfrg_texture1). ID шейдера — "<id плагина>.<имя>", как у команд.
 //
+// С API 5 (M14b) — необязательное поле "features": возможности движка, без которых плагин не работает
+// ("features": ["weather", "battle"]; ID — data/features.hpp). Выключена в проекте — плагин грузится, а «Проверка» и
+// окно «Плагины» предупреждают.
+//
 // Поля параметров и аргументов: "id", "type", "label", "description", "default" и по типу:
 //   int — "min", "max" (целые); number — "min", "max"; bool; text; string-key (текст или ключ "str:…");
 //   choice — "values": [ "a", "b" ] или [ { "value": "a", "label": "А" } ]; switch, variable — ID 1…9999;
@@ -66,8 +70,10 @@ namespace rccfrg::data {
 // 2 — M6c (манифест v2, params, разрешения, inventory, party, хуки боя, теги разметки);
 // 3 — M12e (события движка на шине, свои события events.emit, settings);
 // 4 — M13 (эффекты экрана screen.*, частицы particles.*, разрешение screen; с M13e — шейдеры shaders.*, разрешение
-// shaders, манифест версии 3).
-inline constexpr int kPluginApiLevel = 4;
+// shaders, манифест версии 3);
+// 5 — M14b (выключатели возможностей: features.enabled и features.list, поле манифеста "features"; функции
+// выключенной возможности ничего не делают и возвращают undefined).
+inline constexpr int kPluginApiLevel = 5;
 // Самый старый уровень, который движок ещё поддерживает.
 inline constexpr int kOldestPluginApiLevel = 1;
 
@@ -233,6 +239,7 @@ struct PluginDef {
     VersionRange engine; // any() — любая версия движка
     std::vector<PluginDependency> dependencies;
     std::vector<std::string> permissions; // объявленные
+    std::vector<std::string> features; // нужные возможности движка (API 5, M14b)
     std::vector<PluginField> params;
     std::vector<PluginCommandDef> commands;
     std::vector<PluginShaderDef> shaders; // версия 3
@@ -247,6 +254,9 @@ struct PluginDef {
 };
 
 [[nodiscard]] LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::string_view sourceName);
+
+// Нужные плагину возможности, выключенные в проекте (M14b), — по порядку поля "features".
+[[nodiscard]] std::vector<std::string> disabledPluginFeatures(const PluginDef& plugin, const Features& features);
 
 // ID плагина — имя папки: латинские буквы, цифры, «-» и «_».
 [[nodiscard]] bool validPluginId(std::string_view id) noexcept;

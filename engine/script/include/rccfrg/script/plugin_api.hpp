@@ -39,6 +39,9 @@ struct PluginApiEntry {
     std::string_view summary; // одна строка: что делает (панель «Плагины»)
     const core::MethodInfo* method = nullptr; // функция — метод описания (вызов по описанию)
     const core::TypeInfo* type = nullptr; // событие шины или значение — его описание (поля)
+    // Возможность движка (data/features.hpp, M14b): выключена в проекте — функция ничего не делает и возвращает
+    // undefined (предупреждение — один раз на функцию), у любого уровня API. Пусто — функция есть всегда.
+    std::string_view feature = {};
 
     [[nodiscard]] bool availableAt(int level) const noexcept { return level >= since && (until == 0 || level < until); }
 };

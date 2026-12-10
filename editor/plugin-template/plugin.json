@@ -6,7 +6,7 @@
   "description": "Новый плагин: пример параметра, команды события и шейдера.",
   "pluginVersion": "0.1.0",
   "author": "{{author}}",
-  "api": 4,
+  "api": 5,
   "engine": ">=0.1",
   "main": "main.js",
   "permissions": ["state", "shaders"],

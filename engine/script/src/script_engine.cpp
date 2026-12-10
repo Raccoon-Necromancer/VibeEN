@@ -9,6 +9,7 @@
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/event.hpp>
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/save_file.hpp>
@@ -256,6 +257,10 @@ struct ScriptEngine::Impl {
     std::map<std::string, std::vector<Handler>, std::less<>> pluginEvents;
     core::Subscription pluginEventSubscription;
     const data::Settings* settings = nullptr; // rccfrg.settings (nullptr — по умолчанию)
+    // Выключатели возможностей проекта (M14b; nullptr — всё включено) и строки таблицы API, о выключенной возможности
+    // которых уже предупредили (по одному разу на функцию).
+    const data::Features* features = nullptr;
+    std::vector<bool> warnedFeature;
     gameplay::PluginScreen* screen = nullptr; // screen.* и particles.* (API 4): сцена карты; nullptr — карты нет
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
@@ -756,6 +761,18 @@ struct ScriptEngine::Impl {
             RCCFRG_LOG_ERROR("plugin", "[%s] %.*s: нет разрешения «%.*s» — добавьте его в \"permissions\" plugin.json",
                              owner.id.c_str(), static_cast<int>(entry.name.size()), entry.name.data(),
                              static_cast<int>(entry.permission.size()), entry.permission.data());
+            return JS_UNDEFINED;
+        }
+        // Возможность функции выключена в проекте (M14b): ничего не делает, undefined, предупреждение — один раз.
+        if (!entry.feature.empty() && self.features != nullptr &&
+            !data::featureEnabled(*self.features, entry.feature)) {
+            self.warnedFeature.resize(pluginApi().size());
+            if (!self.warnedFeature[static_cast<std::size_t>(magic)]) {
+                self.warnedFeature[static_cast<std::size_t>(magic)] = true;
+                RCCFRG_LOG_WARN("plugin", "[%s] %.*s: возможность «%.*s» выключена — функция ничего не делает",
+                                owner.id.c_str(), static_cast<int>(entry.name.size()), entry.name.data(),
+                                static_cast<int>(entry.feature.size()), entry.feature.data());
+            }
             return JS_UNDEFINED;
         }
         const int previous = self.callerSlot;
@@ -1708,6 +1725,41 @@ struct ScriptEngine::Impl {
         return result;
     }
 
+    // --- features (уровень 5, M14b) ---
+
+    // features.enabled(id) — возможность работает (с учётом той, без которой не работает); неизвестный ID — false.
+    static JSValue featuresEnabled(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        if (argc < 1 || !JS_IsString(argv[0])) {
+            return JS_ThrowTypeError(ctx, "features.enabled(id): id — строка, например \"weather\"");
+        }
+        std::size_t length = 0;
+        const char* text = JS_ToCStringLen(ctx, &length, argv[0]);
+        if (text == nullptr) {
+            return JS_EXCEPTION;
+        }
+        const std::string id(text, length);
+        JS_FreeCString(ctx, text);
+        const data::Features all;
+        return JS_NewBool(ctx, data::featureEnabled(self.features != nullptr ? *self.features : all, id));
+    }
+
+    // features.list() — [{ id, area, enabled }] по таблице возможностей.
+    static JSValue featuresList(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        const data::Features all;
+        const data::Features& features = self.features != nullptr ? *self.features : all;
+        JSValue list = JS_NewArray(ctx);
+        std::uint32_t index = 0;
+        for (const data::FeatureInfo& info : data::featureTable()) {
+            JSValue item = JS_NewObject(ctx);
+            const std::string_view area = data::featureAreaId(info.area);
+            JS_SetPropertyStr(ctx, item, "id", JS_NewStringLen(ctx, info.id.data(), info.id.size()));
+            JS_SetPropertyStr(ctx, item, "area", JS_NewStringLen(ctx, area.data(), area.size()));
+            JS_SetPropertyStr(ctx, item, "enabled", JS_NewBool(ctx, data::featureEnabled(features, info)));
+            JS_SetPropertyUint32(ctx, list, index++, item);
+        }
+        return list;
+    }
+
     // --- time, lights (уровень 4, M13d) ---
 
     [[nodiscard]] data::DayTimeDef dayTime() const {
@@ -2015,6 +2067,8 @@ struct ScriptEngine::Impl {
             {"shaders.disable", shadersDisable},
             {"shaders.set", shadersSet},
             {"shaders.material", shadersMaterial},
+            {"features.enabled", featuresEnabled},
+            {"features.list", featuresList},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;
@@ -2487,6 +2541,10 @@ void ScriptEngine::setSettings(const data::Settings* settings) {
     m_impl->settings = settings;
 }
 
+void ScriptEngine::setFeatures(const data::Features* features) {
+    m_impl->features = features;
+}
+
 void registerScriptResource(core::Resources& resources) {
     resources.registerType(core::ResourceLoader<ScriptSource>{
         .name = "script",
@@ -2585,6 +2643,13 @@ void ScriptEngine::loadPlugins(const data::ProjectPaths& paths, const std::vecto
         if (info.loaded) {
             RCCFRG_LOG_INFO("plugin", "Плагин %s («%s»%s%s, API %d) загружен", entry.id.c_str(), info.name.c_str(),
                             info.version.empty() ? "" : " ", info.version.c_str(), info.api);
+            // Нужная плагину возможность выключена в проекте (M14b): плагин работает, но без неё.
+            if (m_impl->features != nullptr) {
+                for (const std::string& feature : data::disabledPluginFeatures(*def, *m_impl->features)) {
+                    RCCFRG_LOG_WARN("plugin", "Плагину %s нужна возможность «%s», а она выключена в проекте",
+                                    entry.id.c_str(), feature.c_str());
+                }
+            }
         } else {
             RCCFRG_LOG_ERROR("plugin", "Плагин %s не загружен: %s", entry.id.c_str(), info.error.c_str());
         }

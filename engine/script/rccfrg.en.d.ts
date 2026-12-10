@@ -9,7 +9,10 @@
 //       events.emit, settings;
 //   4 — M13: screen effects screen (tint, flash, blur and wave), particles, weather, the weatherChanged event,
 //       the screen permission; the camera (screen.scroll, follow, zoom, shake); the game clock time, the
-//       hourChanged and dayChanged events, lights (M13d); plugin shaders, the shaders permission (M13e).
+//       hourChanged and dayChanged events, lights (M13d); plugin shaders, the shaders permission (M13e);
+//   5 — M14b: feature switches features (enabled, list), the "features" manifest field.
+// Functions of a feature switched off in the project (particles, weather, screen effects, lights, the clock, shaders)
+// do nothing and return undefined for a plugin of any level; a warning goes to the log once per function.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
 // returns undefined; the game goes on.
 // IDs (switches, variables, items, actors, states) are an integer from 1 to 9999 (actorId in party,
@@ -448,6 +451,28 @@ declare module "rccfrg" {
          * map; both are saved. false — no map or no such event. @since API 4
          */
         material(target: "player" | number, id: string | null, params?: { [param: string]: ShaderValue }): boolean;
+    };
+
+    /** An engine feature in the features.list() list. */
+    export interface Feature {
+        /** The ID is a key of the "features" object of the project file: "battle", "weather", "particles"… */
+        id: string;
+        /** The editor window whose "Features" section has its switch. */
+        area: "gameplay" | "technology" | "graphics";
+        /** On (together with the one it cannot work without: encounters without battles are off). */
+        enabled: boolean;
+    }
+
+    /**
+     * Project feature switches (M14b): the game author switches off what is not needed in the "Gameplay",
+     * "Technology" and "Graphics" editor windows. No permission. Features the plugin cannot work without go into the
+     * manifest — "features": ["weather"]: if one is off, the check and the "Plugins" window warn. @since API 5
+     */
+    export const features: {
+        /** Whether a feature is on, by ID; an unknown ID is false. @since API 5 */
+        enabled(id: string): boolean;
+        /** All engine features in section order. @since API 5 */
+        list(): Feature[];
     };
 }
 
