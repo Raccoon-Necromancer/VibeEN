@@ -298,21 +298,32 @@ TEST_CASE(
             "layers": [], "events": []})");
     CHECK_FALSE(mapAcoustics(map));
     CHECK_FALSE(setMapAcoustics(map, std::nullopt));
-    CHECK(setMapAcoustics(map, data::AcousticsSetting{"cave", 100}));
+    CHECK(setMapAcoustics(map, data::AcousticsDef{"cave", 100}));
     CHECK(map["acoustics"] == JsonDocument::parse(R"({"preset": "cave"})"));
-    CHECK(mapAcoustics(map) == data::AcousticsSetting{"cave", 100});
-    CHECK_FALSE(setMapAcoustics(map, data::AcousticsSetting{"cave", 100}));
+    CHECK(mapAcoustics(map) == data::AcousticsDef{"cave", 100});
+    CHECK_FALSE(setMapAcoustics(map, data::AcousticsDef{"cave", 100}));
     std::vector<std::string> keys;
     for (auto it = map.begin(); it != map.end(); ++it) {
         keys.push_back(it.key());
     }
     CHECK(keys == std::vector<std::string>{"format", "version", "id", "name", "width", "height", "tilemaps", "music",
                                            "ambience", "acoustics", "weather", "layers", "events"});
-    CHECK(setMapAcoustics(map, data::AcousticsSetting{"room", 30}));
+    CHECK(setMapAcoustics(map, data::AcousticsDef{"room", 30}));
     CHECK(map["acoustics"] == JsonDocument::parse(R"({"preset": "room", "share": 30})"));
-    CHECK(setMapAcoustics(map, data::AcousticsSetting{}));
+    CHECK(setMapAcoustics(map, data::AcousticsDef{}));
     CHECK(map["acoustics"] == JsonDocument::parse(R"({"preset": ""})"));
-    CHECK(mapAcoustics(map) == data::AcousticsSetting{});
+    CHECK(mapAcoustics(map) == data::AcousticsDef{});
+    // Шины (M15d, пункт 0): пишутся только снятые, после доли.
+    CHECK(setMapAcoustics(map, data::AcousticsDef{.preset = "cave", .share = 80, .music = false, .world = false}));
+    CHECK(map["acoustics"].dump() == R"({"preset":"cave","share":80,"music":false,"world":false})");
+    const std::optional<data::AcousticsDef> buses = mapAcoustics(map);
+    REQUIRE(buses);
+    CHECK_FALSE(buses->music);
+    CHECK(buses->ambience);
+    CHECK_FALSE(buses->world);
+    CHECK(acousticsToJson(data::AcousticsDef{"room", 30}) == JsonDocument::parse(R"({"preset": "room", "share": 30})"));
+    CHECK(acousticsFromJson(JsonDocument::parse(R"({"preset": "room", "ambience": false})")) ==
+          data::AcousticsDef{.preset = "room", .ambience = false});
     CHECK(setMapAcoustics(map, std::nullopt));
     CHECK_FALSE(map.contains("acoustics"));
 }

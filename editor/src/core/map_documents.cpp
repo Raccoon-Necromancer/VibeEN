@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string_view>
+#include <utility>
 
 namespace rccfrg::editor {
 
@@ -202,24 +203,45 @@ bool setMapAmbience(JsonDocument& map, const std::optional<std::vector<data::Sou
     return setLookField(map, "ambience", std::move(list));
 }
 
-std::optional<data::AcousticsSetting> mapAcoustics(const JsonDocument& map) {
+data::AcousticsDef acousticsFromJson(const JsonDocument& object) {
+    data::AcousticsDef acoustics;
+    acoustics.preset = stringOr(object, "preset");
+    acoustics.share = std::clamp(intOr(object, "share", 100), 0, 100);
+    acoustics.music = boolOr(object, "music", true);
+    acoustics.ambience = boolOr(object, "ambience", true);
+    acoustics.world = boolOr(object, "world", true);
+    return acoustics;
+}
+
+JsonDocument acousticsToJson(const data::AcousticsDef& acoustics) {
+    JsonDocument object = JsonDocument::object();
+    object["preset"] = acoustics.preset;
+    if (acoustics.share != 100) {
+        object["share"] = std::clamp(acoustics.share, 0, 100);
+    }
+    const std::pair<const char*, bool> buses[] = {
+        {"music", acoustics.music}, {"ambience", acoustics.ambience}, {"world", acoustics.world}};
+    for (const auto& [key, on] : buses) {
+        if (!on) {
+            object[key] = false;
+        }
+    }
+    return object;
+}
+
+std::optional<data::AcousticsDef> mapAcoustics(const JsonDocument& map) {
     const JsonDocument* object = fieldOf(map, "acoustics");
     if (object == nullptr || !object->is_object()) {
         return std::nullopt;
     }
-    return data::AcousticsSetting{stringOr(*object, "preset"), std::clamp(intOr(*object, "share", 100), 0, 100)};
+    return acousticsFromJson(*object);
 }
 
-bool setMapAcoustics(JsonDocument& map, const std::optional<data::AcousticsSetting>& acoustics) {
+bool setMapAcoustics(JsonDocument& map, const std::optional<data::AcousticsDef>& acoustics) {
     if (!acoustics) {
         return setLookField(map, "acoustics", nullptr);
     }
-    JsonDocument object = JsonDocument::object();
-    object["preset"] = acoustics->preset;
-    if (acoustics->share != 100) {
-        object["share"] = std::clamp(acoustics->share, 0, 100);
-    }
-    return setLookField(map, "acoustics", std::move(object));
+    return setLookField(map, "acoustics", acousticsToJson(*acoustics));
 }
 
 data::MapLoop mapLoop(const JsonDocument& map) {

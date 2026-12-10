@@ -599,10 +599,10 @@ void EditorApp::drawMapAmbience(const JsonDocument& map) {
     }
 }
 
-// Акустика карты (M15c): «Как в проекте» (поля нет), «Без эффектов» или пресет с долей.
+// Акустика карты (M15c): «Как в проекте» (поля нет), «Без эффектов» или пресет с долей и шинами (M15d, пункт 0).
 void EditorApp::drawMapAcoustics(const JsonDocument& map) {
     const auto term = [](std::string_view key) { return std::string(tr(std::string(key).c_str())); };
-    std::optional<data::AcousticsSetting> acoustics = mapAcoustics(map);
+    std::optional<data::AcousticsDef> acoustics = mapAcoustics(map);
     const data::AudioSystemDef& audio = m_project->game().database.system.audio;
     const auto presetName = [&](const std::string& id) {
         if (id.empty()) {
@@ -623,14 +623,17 @@ void EditorApp::drawMapAcoustics(const JsonDocument& map) {
         }
         if (ImGui::Selectable(tr("value.effectNone"), acoustics && acoustics->preset.empty()) &&
             !(acoustics && acoustics->preset.empty())) {
-            acoustics = data::AcousticsSetting{"", 100};
+            acoustics = data::AcousticsDef{"", 100};
             changed = true;
         }
         for (const data::EffectPresetDef& preset : audio.effectPresets()) {
             ImGui::PushID(preset.id.c_str());
             const bool current = acoustics && acoustics->preset == preset.id;
             if (ImGui::Selectable(effectPresetName(preset, term).c_str(), current) && !current) {
-                acoustics = data::AcousticsSetting{preset.id, acoustics ? acoustics->share : 100};
+                // Доля и шины остаются прежними — меняется только пресет.
+                data::AcousticsDef next = acoustics && !acoustics->preset.empty() ? *acoustics : data::AcousticsDef{};
+                next.preset = preset.id;
+                acoustics = next;
                 changed = true;
             }
             ImGui::PopID();
@@ -646,6 +649,13 @@ void EditorApp::drawMapAcoustics(const JsonDocument& map) {
             acoustics->share = std::clamp(share, 0, 100);
             changed = true;
         }
+        changed |= drawAcousticsBuses(*acoustics);
+    } else if (!acoustics && audio.acoustics.active()) {
+        // Как в проекте — его шины, только для просмотра (меняются в «Технологии → Звук»).
+        data::AcousticsDef shownBuses = audio.acoustics;
+        ImGui::BeginDisabled();
+        drawAcousticsBuses(shownBuses);
+        ImGui::EndDisabled();
     }
     if (changed) {
         editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapAcoustics(document, acoustics); });

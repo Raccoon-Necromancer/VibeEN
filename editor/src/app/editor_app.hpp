@@ -704,6 +704,7 @@ private:
     bool drawProjectAcoustics(const char* label, JsonDocument& audio, const std::string& key,
                               std::span<const std::string_view> order);
     void drawMapAcoustics(const JsonDocument& map);
+    bool drawAcousticsBuses(data::AcousticsDef& acoustics);
     std::optional<std::string> effectPresetCombo(const char* label, const std::string& current, const char* noneTerm);
     // Прослушать файл через пресет (шина звуков мира редактора); preset == nullptr — без эффекта.
     void listenEffect(const std::string& file, const data::EffectPresetDef* preset);

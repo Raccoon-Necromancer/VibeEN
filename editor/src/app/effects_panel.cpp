@@ -6,6 +6,7 @@
 
 #include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/editor/command_table.hpp>
+#include <rccfrg/editor/map_documents.hpp>
 #include <rccfrg/editor/terms.hpp>
 #include <rccfrg/gameplay/game_audio.hpp>
 
@@ -13,6 +14,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -269,13 +271,49 @@ bool EditorApp::drawSoundEffects(JsonDocument& audio, const std::string& key, st
     return true;
 }
 
-// Акустика проекта: пресет и доля для карт без своей; «Без эффектов» — поля нет.
+// Шины акустики (M15d, пункт 0): флажки «Музыка», «Фон», «Звуки мира» в строку, подпись — справа, как у полей.
+bool EditorApp::drawAcousticsBuses(data::AcousticsDef& acoustics) {
+    struct Bus {
+        bool* on;
+        const char* term;
+        const char* hint;
+    };
+    const Bus buses[] = {{&acoustics.music, "fx.busMusic", "fx.busesHint"},
+                         {&acoustics.ambience, "fx.busAmbience", "fx.busesHint"},
+                         {&acoustics.world, "fx.busWorld", "fx.busWorldHint"}};
+    bool changed = false;
+    ImGui::PushID("buses");
+    // Подпись — в столбце подписей полей (как у «Доли»), даже если флажки короче поля.
+    const float labelX = ImGui::GetCursorPosX() + ImGui::CalcItemWidth() + ImGui::GetStyle().ItemInnerSpacing.x;
+    for (std::size_t i = 0; i < std::size(buses); ++i) {
+        if (i > 0) {
+            ImGui::SameLine();
+        }
+        changed |= ImGui::Checkbox(tr(buses[i].term), buses[i].on);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr(buses[i].hint));
+        }
+    }
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), labelX));
+    ImGui::TextUnformatted(tr("fx.buses"));
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("fx.busesHint"));
+    }
+    if (!acoustics.music && !acoustics.ambience && !acoustics.world) {
+        ImGui::TextDisabled("%s", tr("fx.busesNone"));
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// Акустика проекта: пресет, доля и шины для карт без своей; «Без эффектов» — поля нет.
 bool EditorApp::drawProjectAcoustics(const char* label, JsonDocument& audio, const std::string& key,
                                      std::span<const std::string_view> order) {
     const JsonDocument* object = fieldOf(audio, key);
-    data::AcousticsSetting acoustics;
+    data::AcousticsDef acoustics;
     if (object != nullptr && object->is_object()) {
-        acoustics = {stringOr(*object, "preset"), std::clamp(intOr(*object, "share", 100), 0, 100)};
+        acoustics = acousticsFromJson(*object);
     }
     const bool off = beginFeatureBlock("soundEffects");
     bool changed = false;
@@ -293,6 +331,7 @@ bool EditorApp::drawProjectAcoustics(const char* label, JsonDocument& audio, con
             acoustics.share = std::clamp(share, 0, 100);
             changed = true;
         }
+        changed |= drawAcousticsBuses(acoustics);
     }
     ImGui::PopID();
     endFeatureBlock(off);
@@ -303,12 +342,7 @@ bool EditorApp::drawProjectAcoustics(const char* label, JsonDocument& audio, con
         audio.erase(key);
         return true;
     }
-    JsonDocument value = JsonDocument::object();
-    value["preset"] = acoustics.preset;
-    if (acoustics.share != 100) {
-        value["share"] = acoustics.share;
-    }
-    setOrdered(audio, key, std::move(value), order);
+    setOrdered(audio, key, acousticsToJson(acoustics), order);
     return true;
 }
 
