@@ -804,7 +804,7 @@ namespace {
 
 // Где выключенное используется в документе событий (карта, общее событие, группы врагов): команды выключенных
 // возможностей; у страниц — частицы, свет, материал и источник звука; у «Звука» — позиция; у карты (верхний уровень) —
-// погода, параллакс, освещение и встречи. Предупреждение — у каждого места.
+// погода, параллакс, освещение, акустика и встречи. Предупреждение — у каждого места.
 class FeatureUses {
 public:
     FeatureUses(const data::Features& features, Issues& warnings) : m_features(features), m_warnings(warnings) {}
@@ -828,6 +828,10 @@ public:
         if (const data::JsonDocument* lighting = has("lighting");
             lighting != nullptr && lighting->is_object() && lighting->value("mode", std::string("none")) != "none") {
             use(file, "lighting", "lighting");
+        }
+        if (const data::JsonDocument* acoustics = has("acoustics");
+            acoustics != nullptr && acoustics->is_object() && !acoustics->value("preset", std::string()).empty()) {
+            use(file, "acoustics", "soundEffects"); // акустика (M15c)
         }
         if (const data::JsonDocument* encounters = has("encounters");
             encounters != nullptr && encounters->is_object()) {

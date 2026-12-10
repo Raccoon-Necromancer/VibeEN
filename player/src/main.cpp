@@ -518,6 +518,21 @@ std::string renderLine(const render::FrameStats& stats, int particles, const ren
     return result;
 }
 
+// «Звук: голосов 9 · звуков 2 · фон 1 · источников 1 · эффекты на 3 шинах — 0,8 % времени звука» (M15c): эффекты
+// считает поток звука, не кадр — их доля видна здесь.
+std::string audioLine(const audio::AudioStats& stats) {
+    char line[256];
+    std::snprintf(line, sizeof(line), "Звук: голосов %d · звуков %d · фон %d · источников %d · ", stats.voices,
+                  stats.sounds, stats.ambience, stats.emitters);
+    std::string result = line;
+    if (stats.effects == 0) {
+        return result + "эффектов нет";
+    }
+    std::snprintf(line, sizeof(line), "эффекты на %d шинах — %.1f %% времени звука", stats.effects,
+                  static_cast<double>(stats.effectLoad));
+    return result + line;
+}
+
 // «Время: день 2, 19:40 · свет: источников 12 (с тенями 3) · теней 5 · освещение 0,21 мс GPU» (M13d). Карта без
 // освещения — только время; GPU-время — если метки времени есть.
 std::string timeLine(const gameplay::GameClock& clock, const gameplay::MapLighting& lighting,
@@ -1062,6 +1077,7 @@ int main(int argc, char** argv) {
                                     .titleOutlineWidth = windowSkin ? windowSkin->def.outlineWidth : 1.0f};
     // Звук игры (M15a) — сразу: плагины (audio.*, API 6) зовут его и с титула.
     mapContext.gameAudio.bind(audio.get(), &gameData.paths);
+    mapContext.gameAudio.bindEffects(&gameData.database.system.audio, gameData.project.features.soundEffects);
     scripts.setAudio(&mapContext.gameAudio);
 
     // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).
@@ -1691,6 +1707,7 @@ int main(int argc, char** argv) {
             profileText += (profileText.empty() ? "" : "\n") + resourceLine(resourceStats);
             profileText += "\n" + renderLine(renderer->frameStats(), currentMap->particleCount(), text.get());
             profileText += "\n" + timeLine(gameState.clock(), currentMap->lighting(), renderer->frameStats());
+            profileText += "\n" + audioLine(audio->stats());
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
             }

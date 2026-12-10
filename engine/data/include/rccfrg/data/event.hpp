@@ -339,6 +339,17 @@ struct RestoreMusicCommand {
 // { "cmd": "stop-sounds" } — оборвать звуки (не музыку, фон и джингл).
 struct StopSoundsCommand {};
 
+// { "cmd": "audio-effect", "bus": "all", "preset": "cave", "share": 100, "frames": 60, "wait": false } — эффект
+// звука (M15c, data/sound.hpp): на шинах мира ("bus": "all" — музыка, фон и звуки мира; "music", "ambience",
+// "world" — одна), пресет и доля 0–100; меняется плавно за "frames" шагов; "preset": "" — эффект снять. Перекрывает
+// акустику карты до перехода на другую карту; "wait" — событие ждёт конца смены.
+struct AudioEffectCommand {
+    EffectTarget bus = EffectTarget::All;
+    AcousticsSetting effect;
+    int frames = 60;
+    bool wait = false;
+};
+
 // { "cmd": "plugin", "id": "chatter.phrase", "args": { … }, "speaker": "str:npc.traveler" }
 // Вызвать команду, которую зарегистрировал плагин JavaScript. "args" — любой JSON, его получает
 // обработчик. Если обработчик вернул строку, она показывается как сообщение (с "speaker").
@@ -663,7 +674,7 @@ struct EventCommand {
                  ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
                  CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand,
                  PlayAmbienceCommand, StopAmbienceCommand, PlayJingleCommand, FadeMusicCommand, SaveMusicCommand,
-                 RestoreMusicCommand, StopSoundsCommand>
+                 RestoreMusicCommand, StopSoundsCommand, AudioEffectCommand>
         body;
 };
 

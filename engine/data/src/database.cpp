@@ -1264,6 +1264,26 @@ std::string rccfrgValidate(const FootstepSound& step) {
     return {};
 }
 
+const EffectPresetDef* AudioSystemDef::effectPreset(std::string_view id) const noexcept {
+    const auto it =
+        std::find_if(effects.begin(), effects.end(), [&](const EffectPresetDef& def) { return def.id == id; });
+    return it != effects.end() ? &*it : defaultEffectPreset(id);
+}
+
+std::vector<EffectPresetDef> AudioSystemDef::effectPresets() const {
+    std::vector<EffectPresetDef> list;
+    list.reserve(defaultEffectPresets().size() + effects.size());
+    for (const EffectPresetDef& def : defaultEffectPresets()) {
+        list.push_back(*effectPreset(def.id));
+    }
+    for (const EffectPresetDef& def : effects) {
+        if (defaultEffectPreset(def.id) == nullptr) {
+            list.push_back(def);
+        }
+    }
+    return list;
+}
+
 const FootstepSound* SystemDef::footstep(int terrainTag) const noexcept {
     for (const FootstepSound& step : footsteps) {
         if (step.tag == terrainTag) {
@@ -1563,6 +1583,36 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
                 out.ambience = intRange(*volumes, "ambience", "audio.volumes", 0, 100, 100);
                 out.jingle = intRange(*volumes, "jingle", "audio.volumes", 0, 100, 100);
                 out.sound = intRange(*volumes, "sound", "audio.volumes", 0, 100, 100);
+            }
+            // Пресеты эффектов (M15c): ID — один раз.
+            if (const Json* effects = optionalField(*audio, "effects")) {
+                const Json& list = requireArray(*effects, "audio.effects");
+                if (list.size() > static_cast<std::size_t>(kMaxEffectPresets)) {
+                    fail("audio.effects",
+                         core::msg("system.effectCount", "пресетов эффектов больше {0}", kMaxEffectPresets));
+                }
+                for (std::size_t i = 0; i < list.size(); ++i) {
+                    const std::string at = element("audio.effects", i);
+                    requireObject(list[i], at);
+                    EffectPresetDef preset;
+                    readJson(list[i], preset, at);
+                    const bool taken = std::any_of(system.audio.effects.begin(), system.audio.effects.end(),
+                                                   [&](const EffectPresetDef& def) { return def.id == preset.id; });
+                    if (taken) {
+                        fail(child(at, "id"),
+                             core::msg("system.effectTaken", "пресет эффектов \"{0}\" уже есть", preset.id));
+                    }
+                    system.audio.effects.push_back(std::move(preset));
+                }
+            }
+            if (const Json* acoustics = optionalField(*audio, "acoustics")) {
+                requireObject(*acoustics, "audio.acoustics");
+                readJson(*acoustics, system.audio.acoustics, "audio.acoustics");
+                if (!system.audio.acoustics.preset.empty() &&
+                    system.audio.effectPreset(system.audio.acoustics.preset) == nullptr) {
+                    fail("audio.acoustics.preset",
+                         core::msg("system.noEffect", "пресета эффектов \"{0}\" нет", system.audio.acoustics.preset));
+                }
             }
         }
         // Звуки шагов (M15b): тег — один раз.

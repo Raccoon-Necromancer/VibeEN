@@ -68,6 +68,8 @@ GameSnapshot sampleSnapshot() {
     snapshot.audio.music = {"assets/audio/music/house.ogg", 80, 120, -30};
     snapshot.audio.ambience[1] = {"assets/audio/music/meadow.ogg", 40, 100, 0};
     snapshot.audio.savedMusic = gameplay::SavedMusic{{"assets/audio/music/title.ogg", 100, 100, 0}, 12.5};
+    snapshot.audio.effects = gameplay::EffectSettings{data::AcousticsSetting{"cave", 100}, data::AcousticsSetting{},
+                                                      data::AcousticsSetting{"room", 30}};
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
 }

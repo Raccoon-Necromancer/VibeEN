@@ -581,6 +581,11 @@ struct BattleSystemDef {
 // "jingles" — джинглы победы в бою и нового уровня после боя (пусто — без джингла). "volumes" — громкость шин в
 // настройках у нового игрока (пока settings.json нет), проценты 0–100 шагом 10. Прежнее "battle.victoryMusic"
 // читается как "jingles.victory", если его нет.
+//
+// Эффекты (M15c, data/sound.hpp): "effects" — пресеты автора (с ID стандартного — меняют его), "acoustics" — акустика
+// карт, у которых нет своей (нет поля — без эффектов):
+//   "audio": { "effects": [ { "id": "cellar", "name": "Погреб", "reverb": { "size": 60, "level": 40 } } ],
+//              "acoustics": { "preset": "room", "share": 30 } }
 struct AudioSystemDef {
     struct Jingles {
         std::string victory;
@@ -593,6 +598,13 @@ struct AudioSystemDef {
         int jingle = 100;
         int sound = 100;
     } volumes;
+    std::vector<EffectPresetDef> effects; // пресеты автора, до kMaxEffectPresets (M15c)
+    AcousticsSetting acoustics; // акустика карт без своей (M15c); пустой пресет — без эффектов
+
+    // Пресет по ID: свой (из "effects") или стандартный; nullptr — нет такого.
+    [[nodiscard]] const EffectPresetDef* effectPreset(std::string_view id) const noexcept;
+    // Все пресеты по порядку: стандартные (с правками автора), затем свои.
+    [[nodiscard]] std::vector<EffectPresetDef> effectPresets() const;
 };
 
 // Звуки шагов (M15b, блок "footsteps" файла system.json; редактор — «Геймплей → Звуки шагов»): звук шага героя по тегу

@@ -749,6 +749,28 @@ EventCommand parsePlayJingle(const Json& object, const std::string& path, ParseC
     return {std::move(command)};
 }
 
+EventCommand parseAudioEffect(const Json& object, const std::string& path, ParseContext& context) {
+    AudioEffectCommand command;
+    if (const Json* bus = optionalField(object, "bus")) {
+        const std::string busPath = child(path, "bus");
+        const std::optional<EffectTarget> parsed = core::enumFromName<EffectTarget>(asString(*bus, busPath));
+        if (!parsed) {
+            fail(busPath, core::msg("event.effectBus", "ожидалось \"all\", \"music\", \"ambience\" или \"world\""));
+        }
+        command.bus = *parsed;
+    }
+    command.effect.preset = stringField(object, "preset", path, {});
+    command.effect.share = intRange(object, "share", path, 0, 100, 100);
+    if (context.database != nullptr && !command.effect.preset.empty() &&
+        context.database->system.audio.effectPreset(command.effect.preset) == nullptr) {
+        fail(child(path, "preset"),
+             core::msg("system.noEffect", "пресета эффектов \"{0}\" нет", command.effect.preset));
+    }
+    command.frames = intRange(object, "frames", path, 0, 60 * 60, 60);
+    command.wait = boolField(object, "wait", path, false);
+    return {std::move(command)};
+}
+
 EventCommand parseFadeMusic(const Json& object, const std::string& path, ParseContext&) {
     return {FadeMusicCommand{intRange(object, "fade", path, 0, 60 * 60, 60)}};
 }
@@ -1306,6 +1328,7 @@ constexpr CommandEntry kCommands[] = {
     {"save-music", parseSaveMusic},
     {"restore-music", parseRestoreMusic},
     {"stop-sounds", parseStopSounds},
+    {"audio-effect", parseAudioEffect},
 };
 
 // Порядок таблицы — порядок видов EventCommand::body: по номеру вида — имя команды (commandName).

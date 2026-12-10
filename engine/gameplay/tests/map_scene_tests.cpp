@@ -1039,6 +1039,50 @@ TEST_CASE("Фон карты: при входе — дорожки карты, �
     CHECK(sound.music().file == "assets/audio/music/house.ogg"); // карта без музыки — музыка та же
 }
 
+TEST_CASE("Акустика карты (M15c): при входе — своя или проекта, команда — до перехода, снимок, выключатель") {
+    // Событие ставит «Радио» на музыку поверх акустики карты; потом сохранение, загрузка и переходы.
+    constexpr std::string_view kEvents = R"([
+  { "id": 1, "name": "Радио", "x": 8, "y": 4, "pages": [
+      { "trigger": "autorun", "priority": "below", "commands": [
+          { "cmd": "audio-effect", "bus": "music", "preset": "radio", "share": 60, "frames": 0 },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] } ])";
+    Lab lab("rccfrg-map-scene-acoustics", kEvents);
+    auto audio = audio::AudioSystem::create({.device = false});
+    lab.context().audio = audio.get();
+    lab.writeMap(kEvents, R"("acoustics": { "preset": "cave", "share": 80 })");
+    lab.open(4, 2);
+    const GameAudio& sound = lab.context().gameAudio;
+    const data::AcousticsSetting cave{"cave", 80};
+    CHECK(sound.effects() == EffectSettings{cave, cave, cave});
+    CHECK(audio->stats().effects == 3);
+    CHECK(audio->effect(audio::EffectBus::World).share == doctest::Approx(0.8f));
+    lab.run(5);
+    CHECK(sound.effects()[0] == data::AcousticsSetting{"radio", 60});
+    CHECK(sound.effects()[2] == cave);
+
+    // Загрузка: эффекты — из снимка (с «Радио» команды).
+    lab.reload(4, 2);
+    CHECK(sound.effects()[0] == data::AcousticsSetting{"radio", 60});
+    CHECK(sound.effects()[1] == cave);
+
+    // Карта с полем — её акустика; без поля — акустика проекта (у тестового проекта её нет — без эффектов).
+    lab.writeMap(kEvents, R"("acoustics": { "preset": "room", "share": 30 })");
+    lab.open(4, 2);
+    CHECK(sound.effects()[1] == data::AcousticsSetting{"room", 30});
+    lab.writeMap(kEvents, "");
+    lab.open(4, 2);
+    CHECK(sound.effects() == EffectSettings{});
+    CHECK(audio->stats().effects == 0);
+
+    // Возможность «Эффекты звука» выключена — акустика не ставится в систему звука.
+    lab.game().project.features.soundEffects = false;
+    lab.writeMap(kEvents, R"("acoustics": { "preset": "cave" })");
+    lab.open(4, 2);
+    CHECK(audio->stats().effects == 0);
+    lab.context().audio = nullptr;
+}
+
 TEST_CASE("Источники звука страниц (M15b): в радиусе звучат, за ним — без голоса; выключатель; шаги героя") {
     // Камера — у героя в клетке (4, 2): источник в клетке (5, 2) — в клетке справа, (8, 4) — за радиусом.
     constexpr std::string_view kEvents = R"([

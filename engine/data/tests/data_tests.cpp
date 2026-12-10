@@ -2010,3 +2010,59 @@ TEST_CASE("Позиционный звук (M15b): источник звука �
         })"),
                    "«events[0].pages[0].commands[0].radius»"));
 }
+
+TEST_CASE("Акустика карты и команда «Эффект звука» (M15c)") {
+    std::string text = mapWithPage(R"({ "commands": [
+        { "cmd": "audio-effect", "preset": "cave" },
+        { "cmd": "audio-effect", "bus": "music", "preset": "radio", "share": 40, "frames": 0, "wait": true },
+        { "cmd": "audio-effect", "bus": "world" } ] })");
+    text.insert(text.find("\"layers\""), R"("acoustics": { "preset": "room", "share": 30 }, )");
+    const Database database;
+    const auto result = parseMap(bytes(text), "m.json", &database);
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    REQUIRE(result.value->acoustics.has_value());
+    CHECK(*result.value->acoustics == AcousticsSetting{"room", 30});
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    const auto& all = std::get<AudioEffectCommand>(c[0].body);
+    CHECK(all.bus == EffectTarget::All);
+    CHECK(all.effect == AcousticsSetting{"cave", 100});
+    CHECK(all.frames == 60);
+    CHECK_FALSE(all.wait);
+    const auto& music = std::get<AudioEffectCommand>(c[1].body);
+    CHECK(music.bus == EffectTarget::Music);
+    CHECK(music.effect == AcousticsSetting{"radio", 40});
+    CHECK(music.frames == 0);
+    CHECK(music.wait);
+    const auto& off = std::get<AudioEffectCommand>(c[2].body);
+    CHECK(off.bus == EffectTarget::World);
+    CHECK_FALSE(off.effect.active()); // без пресета — снять
+    CHECK(commandName(c[0]) == "audio-effect");
+    REQUIRE(commandFeature(c[0]) != nullptr);
+    CHECK(commandFeature(c[0])->id == "soundEffects");
+
+    // Нет поля — акустика проекта; "preset": "" — без эффектов.
+    CHECK_FALSE(parseMap(bytes(mapV3("")), "m.json").value->acoustics.has_value());
+    std::string none = mapV3("");
+    none.insert(none.find("\"layers\""), R"("acoustics": { "preset": "" }, )");
+    const auto dry = parseMap(bytes(none), "m.json");
+    REQUIRE_MESSAGE(dry.ok(), dry.error);
+    CHECK_FALSE(dry.value->acoustics->active());
+
+    // Пресет проверяется, когда база данных известна.
+    std::string unknown = mapV3("");
+    unknown.insert(unknown.find("\"layers\""), R"("acoustics": { "preset": "nope" }, )");
+    CHECK(parseMap(bytes(unknown), "m.json").ok());
+    CHECK(contains(parseMap(bytes(unknown), "m.json", &database).error,
+                   "«acoustics.preset»: пресета эффектов \"nope\" нет"));
+    const auto errorOf = [&](std::string_view command) {
+        return parseMap(bytes(mapWithPage(std::string(R"({ "commands": [ )") + std::string(command) + " ] }")),
+                        "m.json", &database)
+            .error;
+    };
+    CHECK(
+        contains(errorOf(R"({ "cmd": "audio-effect", "preset": "nope" })"), "«events[0].pages[0].commands[0].preset»"));
+    CHECK(contains(errorOf(R"({ "cmd": "audio-effect", "bus": "ui", "preset": "cave" })"),
+                   "«events[0].pages[0].commands[0].bus»"));
+    CHECK(contains(errorOf(R"({ "cmd": "audio-effect", "preset": "cave", "share": 101 })"),
+                   "«events[0].pages[0].commands[0].share»"));
+}

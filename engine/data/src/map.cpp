@@ -216,6 +216,15 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
                 list.push_back(readSoundSetting(requireObject(tracks[i], at), at, true));
             }
         }
+        if (const Json* acoustics = optionalField(document, "acoustics")) {
+            requireObject(*acoustics, "acoustics");
+            AcousticsSetting& setting = map.acoustics.emplace();
+            readJson(*acoustics, setting, "acoustics");
+            if (database != nullptr && !setting.preset.empty() &&
+                database->system.audio.effectPreset(setting.preset) == nullptr) {
+                fail("acoustics.preset", core::msg("system.noEffect", "пресета эффектов \"{0}\" нет", setting.preset));
+            }
+        }
         if (const Json* loop = optionalField(document, "loop")) {
             const std::optional<MapLoop> parsed = core::enumFromName<MapLoop>(asString(*loop, "loop"));
             if (!parsed) {

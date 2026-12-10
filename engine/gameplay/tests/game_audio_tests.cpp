@@ -112,7 +112,7 @@ TEST_CASE("Звук игры (M15a): снимок и загрузка, нова�
     CHECK(other.system->ambience()[3].params.pan == doctest::Approx(0.4f));
 
     other.sound.reset();
-    CHECK(other.sound.snapshot() == AudioSnapshot{});
+    CHECK(other.sound.snapshot() == AudioSnapshot{{}, {}, {}, EffectSettings{}});
 }
 
 TEST_CASE("Звук игры: выход на титул — фон и джингл затихают, запомненное сброшено (замечание после M15a)") {
@@ -238,4 +238,74 @@ TEST_CASE("Источники звука карты (M15b): за радиусо�
     CHECK(sources.volumeOf(20) == doctest::Approx(0.5f));
     sources.stopAll();
     CHECK(audio->stats().emitters == 0);
+}
+
+TEST_CASE("Эффекты звука (M15c): акустика карты, команда, бой, снимок, титул, выключатель") {
+    AudioLab lab;
+    data::AudioSystemDef system;
+    data::EffectPresetDef cellar;
+    cellar.id = "cellar";
+    cellar.reverbLevel = 40;
+    system.effects.push_back(cellar);
+    system.acoustics = {"room", 25};
+    lab.sound.bindEffects(&system, true);
+    const auto share = [&](audio::EffectBus bus) { return lab.system->effect(bus).share; };
+
+    // Карта со своей акустикой — на всех шинах мира; пресет — из данных (проценты → доли).
+    lab.sound.enterMap(data::AcousticsSetting{"cave", 100}, 30);
+    for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+        CHECK(share(static_cast<audio::EffectBus>(bus)) == doctest::Approx(1.0f));
+        CHECK(lab.sound.effects()[static_cast<std::size_t>(bus)] == data::AcousticsSetting{"cave", 100});
+    }
+    CHECK(lab.system->effect(audio::EffectBus::World).preset == effectPreset(*data::defaultEffectPreset("cave")));
+    CHECK(lab.system->effect(audio::EffectBus::World).preset.echoDelay == doctest::Approx(0.32f));
+    CHECK(lab.system->stats().effects == 3);
+
+    // Карта без акустики — акустика проекта.
+    lab.sound.enterMap(std::nullopt, 30);
+    CHECK(share(audio::EffectBus::Music) == doctest::Approx(0.25f));
+    CHECK(lab.sound.effects()[0] == data::AcousticsSetting{"room", 25});
+
+    // Команда: одна шина, свой пресет.
+    data::AudioEffectCommand command;
+    command.bus = data::EffectTarget::Music;
+    command.effect = {"cellar", 50};
+    CHECK(lab.sound.run({command}));
+    CHECK(share(audio::EffectBus::Music) == doctest::Approx(0.5f));
+    CHECK(lab.system->effect(audio::EffectBus::Music).preset.reverbLevel == doctest::Approx(0.4f));
+    CHECK(share(audio::EffectBus::World) == doctest::Approx(0.25f));
+
+    // Бой: команда в бою звучит, но после боя — эффекты карты.
+    lab.sound.beginBattle({});
+    lab.sound.setEffect(data::EffectTarget::All, {}, 0);
+    CHECK(share(audio::EffectBus::World) == 0.0f);
+    CHECK(lab.sound.effects()[2] == data::AcousticsSetting{"room", 25});
+    lab.sound.endBattle();
+    CHECK(share(audio::EffectBus::World) == doctest::Approx(0.25f));
+    CHECK(share(audio::EffectBus::Music) == doctest::Approx(0.5f));
+
+    // Снимок и загрузка; сохранение до M15c — без эффектов в снимке.
+    const AudioSnapshot saved = lab.sound.snapshot();
+    REQUIRE(saved.effects.has_value());
+    CHECK((*saved.effects)[0] == data::AcousticsSetting{"cellar", 50});
+    AudioLab other;
+    other.sound.bindEffects(&system, true);
+    other.sound.restore(saved);
+    CHECK(other.sound.effects() == *saved.effects);
+    CHECK(other.system->effect(audio::EffectBus::Music).share == doctest::Approx(0.5f));
+
+    // Неизвестный пресет (удалён из проекта) — эффект снят.
+    lab.sound.setEffect(data::EffectTarget::World, {"gone", 100}, 0);
+    CHECK(share(audio::EffectBus::World) == 0.0f);
+
+    // Выход на титул — эффекты сняты.
+    lab.sound.leaveGame(30);
+    CHECK(lab.system->stats().effects == 0);
+    CHECK(lab.sound.effects() == EffectSettings{});
+
+    // Возможность «Эффекты звука» выключена — акустика не действует.
+    AudioLab off;
+    off.sound.bindEffects(&system, false);
+    off.sound.enterMap(data::AcousticsSetting{"cave", 100}, 0);
+    CHECK(off.system->stats().effects == 0);
 }

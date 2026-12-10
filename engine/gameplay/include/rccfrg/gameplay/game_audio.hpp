@@ -7,8 +7,12 @@
 //
 // Бой (как в MZ): музыка карты запоминается с местом, фон затихает; после боя музыка продолжается с того же места,
 // фон возвращается. Музыка и фон из команд в бою (боевые события) не трогают того, что вернётся на карту.
+//
+// Эффекты (M15c): акустика карты (или проекта) при входе, команда «Эффект звука» перекрывает её до перехода. Бой
+// акустику не меняет (бой — там же, где герой); «Эффект звука» в бою — только до его конца.
 
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/data/database.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/sound.hpp>
@@ -30,12 +34,16 @@ struct SavedMusic {
 };
 
 using AmbienceTracks = std::array<data::SoundSetting, data::kAmbienceTracks>;
+// Эффекты шин мира (M15c) по порядку audio::EffectBus: музыка, фон, звуки мира.
+using EffectSettings = std::array<data::AcousticsSetting, audio::kEffectBusCount>;
 
 // Звук в снимке сохранения.
 struct AudioSnapshot {
     data::SoundSetting music; // file пусто — тишина
     AmbienceTracks ambience; // file пусто — дорожка молчит
     std::optional<SavedMusic> savedMusic;
+    // Эффекты шин (M15c); nullopt — сохранение до M15c: после загрузки — акустика карты.
+    std::optional<EffectSettings> effects;
 
     friend bool operator==(const AudioSnapshot&, const AudioSnapshot&) = default;
 };
@@ -44,6 +52,9 @@ class GameAudio {
 public:
     // audio — nullptr: без звука; paths — корень проекта (пути данных → пути файлов). Живут дольше привязки.
     void bind(audio::AudioSystem* audio, const data::ProjectPaths* paths) noexcept;
+    // Эффекты (M15c): пресеты — из system (стандартные и свои; живёт дольше привязки), enabled — возможность «Эффекты
+    // звука». Без привязки (nullptr) или с выключенной возможностью эффекты не ставятся.
+    void bindEffects(const data::AudioSystemDef* system, bool enabled) noexcept;
     [[nodiscard]] audio::AudioSystem* system() const noexcept { return m_audio; }
 
     // Новая игра: ничего не запомнено (звучащее не трогается — его сменит карта).
@@ -67,8 +78,18 @@ public:
     // «Сохранить музыку» и «Вернуть музыку» (как в MZ): музыка, которая звучит сейчас (и в бою), с местом.
     void saveMusic();
     void restoreMusic(int fadeFrames);
+    // Эффект (M15c) на шинах target: пресет (пусто — снять) и доля; смена — за frames шагов. Неизвестный пресет —
+    // предупреждение в лог, эффект снимается.
+    void setEffect(data::EffectTarget target, const data::AcousticsSetting& effect, int frames);
+    // Вход на карту (M15c): её акустика, у карты нет — проекта ("audio.acoustics").
+    void enterMap(const std::optional<data::AcousticsSetting>& acoustics, int frames);
+    [[nodiscard]] const EffectSettings& effects() const noexcept { return m_effects; }
+    // Пресет есть у проекта (стандартный или свой); пресеты не привязаны — любой.
+    [[nodiscard]] bool knowsEffect(std::string_view preset) const noexcept {
+        return m_system == nullptr || m_system->effectPreset(preset) != nullptr;
+    }
 
-    // Команды звука событий M15a и "play-music", "play-sound": false — команда не о звуке.
+    // Команды звука событий M15a, "audio-effect" (M15c) и "play-music", "play-sound": false — команда не о звуке.
     bool run(const data::EventCommand& command);
 
     // Бой поверх карты: battleMusic — музыка боя (пусто — играет прежняя).
@@ -93,6 +114,8 @@ private:
     [[nodiscard]] std::string relative(const std::string& path) const;
     void startMusic(const data::SoundSetting& music, int fadeFrames, double seconds);
     void startAmbience(int track, const data::SoundSetting& sound, int fadeFrames);
+    // Эффект шины bus в системе звука (без запоминания).
+    void applyEffect(audio::EffectBus bus, const data::AcousticsSetting& effect, int frames);
 
     audio::AudioSystem* m_audio = nullptr;
     const data::ProjectPaths* m_paths = nullptr;
@@ -100,7 +123,13 @@ private:
     AmbienceTracks m_ambience;
     std::optional<SavedMusic> m_saved;
     std::optional<Battle> m_battle;
+    const data::AudioSystemDef* m_system = nullptr;
+    bool m_effectsEnabled = true;
+    EffectSettings m_effects;
 };
+
+// Пресет данных (проценты, мс) → параметры цепочки эффектов (audio/effects.hpp).
+[[nodiscard]] audio::EffectPreset effectPreset(const data::EffectPresetDef& def) noexcept;
 
 // Метаданные звука (M15b) → петля и громкость для модуля звука.
 [[nodiscard]] audio::SoundTuning soundTuning(const data::SoundMeta& meta) noexcept;

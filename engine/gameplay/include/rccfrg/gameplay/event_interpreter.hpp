@@ -72,7 +72,8 @@ public:
     // или команда пропущена (в бою света нет).
     virtual bool lightCommand(const data::LightCommand& /*command*/, int /*eventId*/) { return false; }
     // Команды звука M15a: "play-ambience", "stop-ambience", "play-jingle", "fade-music", "save-music",
-    // "restore-music", "stop-sounds" (gameplay::GameAudio). false — команда пропущена (звука нет): "wait" не ждёт.
+    // "restore-music", "stop-sounds", и "audio-effect" (M15c) — gameplay::GameAudio. false — команда пропущена (звука
+    // нет): "wait" не ждёт.
     virtual bool audioCommand(const data::EventCommand& /*command*/) { return false; }
     // Джингл ещё звучит ("play-jingle" с "wait").
     [[nodiscard]] virtual bool jinglePlaying() const { return false; }

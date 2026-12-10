@@ -20,6 +20,7 @@ constexpr std::string_view kScreenEffectsCommands[] = {"screen-tone", "screen-fl
 constexpr std::string_view kLightingCommands[] = {"light"};
 constexpr std::string_view kParallaxCommands[] = {"parallax"};
 constexpr std::string_view kShadersCommands[] = {"screen-filter"};
+constexpr std::string_view kSoundEffectsCommands[] = {"audio-effect"};
 
 // Порядок — разделы «Возможности» окон: «Геймплей», «Технологии», «Графика».
 constexpr FeatureInfo kFeatures[] = {
@@ -39,6 +40,8 @@ constexpr FeatureInfo kFeatures[] = {
     {"debugPanel", A::Technology, &Features::debugPanel, kFeaturesApiLevel, {}, {}},
     // Позиционный звук (M15b, решение 14 плана M15): выключен — источники страниц молчат, «Звук» с позицией — без неё.
     {"positionalSound", A::Technology, &Features::positionalSound, 6, {}, {}},
+    // Эффекты звука (M15c): выключены — акустика карт и пресеты не действуют, «Эффект звука» пропускается.
+    {"soundEffects", A::Technology, &Features::soundEffects, 6, kSoundEffectsCommands, {}},
     {"particles", A::Graphics, &Features::particles, kFeaturesApiLevel, kParticlesCommands, {}},
     {"weather", A::Graphics, &Features::weather, kFeaturesApiLevel, kWeatherCommands, {}},
     {"screenEffects", A::Graphics, &Features::screenEffects, kFeaturesApiLevel, kScreenEffectsCommands, {}},
@@ -118,6 +121,9 @@ std::string featureTitle(const FeatureInfo& info) {
     }
     if (id == "positionalSound") {
         return core::msg("feature.positionalSound", "Позиционный звук");
+    }
+    if (id == "soundEffects") {
+        return core::msg("feature.soundEffects", "Эффекты звука");
     }
     if (id == "particles") {
         return core::msg("feature.particles", "Частицы");

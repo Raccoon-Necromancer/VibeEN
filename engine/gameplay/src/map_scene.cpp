@@ -233,8 +233,9 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         }
         context.heroMaterial = start.restore->heroMaterial;
     }
-    // Звук игры (M15a): пути данных — от корня проекта.
+    // Звук игры (M15a): пути данных — от корня проекта; пресеты эффектов и их выключатель (M15c).
     context.gameAudio.bind(context.audio, &game.paths);
+    context.gameAudio.bindEffects(&game.database.system.audio, game.project.features.soundEffects);
     // Выключенные возможности (M14b): их системы не создаются и данные карты о них не читаются.
     const data::Features& features = game.project.features;
     if (features.particles) {
@@ -382,16 +383,20 @@ void MapScene::start() {
     const bool transfer = m_autosaveOnEnter;
     // Музыка и фон карты: если у карты их нет, звучат прежние. После загрузки — то, что звучало при сохранении.
     GameAudio& sound = m_context.gameAudio;
+    const data::MapDef& map = m_world->map();
     if (m_restoredAudio) {
         sound.restore(*m_restoredAudio);
+        if (!m_restoredAudio->effects) {
+            sound.enterMap(map.acoustics, 0); // сохранение до M15c: эффекты — акустика карты
+        }
     } else {
-        const data::MapDef& map = m_world->map();
         if (!map.music.empty()) {
             sound.playMusic({.file = map.music}, 60);
         }
         if (map.ambience) {
             sound.setAmbience(*map.ambience, 60);
         }
+        sound.enterMap(map.acoustics, 30); // акустика (M15c): своя у карты или проекта
     }
     if (std::exchange(m_weatherEntered, false)) {
         const data::WeatherSetting& weather = m_context.weather.current();

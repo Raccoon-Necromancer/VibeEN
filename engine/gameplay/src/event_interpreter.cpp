@@ -492,6 +492,14 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                     return false;
                 }
                 return true;
+            } else if constexpr (std::is_same_v<T, data::AudioEffectCommand>) {
+                // Эффект звука (M15c): "wait" — событие ждёт конца смены.
+                const bool done = m_host != nullptr && m_host->audioCommand(command);
+                if (done && cmd.wait && cmd.frames > 0) {
+                    m_waitFrames = cmd.frames;
+                    return false;
+                }
+                return true;
             } else if constexpr (std::is_same_v<T, data::PlayAmbienceCommand> ||
                                  std::is_same_v<T, data::StopAmbienceCommand> ||
                                  std::is_same_v<T, data::FadeMusicCommand> ||

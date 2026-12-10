@@ -1,4 +1,5 @@
 #include <rccfrg/data/database.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 
 #include <doctest/doctest.h>
 
@@ -1059,4 +1060,61 @@ TEST_CASE("Звуки шагов в system.json (M15b): по тегу местн
     CHECK(contains(errorOf(R"([ { "tag": 1, "file": "a.ogg" }, { "tag": 1, "file": "b.ogg" } ])"),
                    "«footsteps[1].tag»: тег 1 уже есть"));
     CHECK(contains(errorOf(R"([ { "file": "a.ogg", "volume": 120 } ])"), "«footsteps[0].volume»"));
+}
+
+TEST_CASE("Пресеты эффектов и акустика проекта в system.json (M15c)") {
+    const auto plain = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1 })"), "system.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    const AudioSystemDef& standard = plain.value->audio;
+    CHECK(standard.effects.empty());
+    CHECK(standard.effectPresets().size() == 6);
+    REQUIRE(standard.effectPreset("cave") != nullptr);
+    CHECK(*standard.effectPreset("cave") == *defaultEffectPreset("cave"));
+    CHECK(standard.effectPreset("cave")->echoDelay > 0);
+    CHECK(standard.effectPreset("cellar") == nullptr);
+    CHECK_FALSE(standard.acoustics.active()); // акустики по умолчанию нет
+
+    const auto custom = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "audio": {
+        "effects": [ { "id": "cave", "reverb": { "level": 20 } },
+                     { "id": "cellar", "name": "Погреб", "echo": { "delay": 200, "level": 30 }, "eq": { "gain": -3.5 } } ],
+        "acoustics": { "preset": "cellar", "share": 40 } } })"),
+                                    "system.json");
+    REQUIRE_MESSAGE(custom.ok(), custom.error);
+    const AudioSystemDef& audio = custom.value->audio;
+    REQUIRE(audio.effectPreset("cave") != nullptr);
+    CHECK(audio.effectPreset("cave")->reverbLevel == 20); // правка стандартного
+    CHECK(audio.effectPreset("cave")->echoDelay == 0); // поля, которых нет, — по умолчанию, а не стандартного
+    const std::vector<EffectPresetDef> all = audio.effectPresets();
+    REQUIRE(all.size() == 7);
+    CHECK(all[2].id == "cave");
+    CHECK(all[2].reverbLevel == 20);
+    CHECK(all[6].id == "cellar");
+    CHECK(all[6].name == "Погреб");
+    CHECK(all[6].echoDelay == 200);
+    CHECK(all[6].eqGain == doctest::Approx(-3.5));
+    CHECK(audio.acoustics == AcousticsSetting{"cellar", 40});
+    // Запись описанием — без значений по умолчанию, во вложенных объектах.
+    CHECK(toJson(all[6]).dump() ==
+          R"({"echo":{"delay":200,"level":30},"eq":{"gain":-3.5},"id":"cellar","name":"Погреб"})");
+
+    const auto errorOf = [](std::string_view audioBlock) {
+        return parseSystem(bytes(std::string(R"({ "format": "rccfrg.system", "version": 1, "audio": )") +
+                                 std::string(audioBlock) + " }"),
+                           "system.json")
+            .error;
+    };
+    CHECK(contains(errorOf(R"({ "effects": [ { "id": "a" }, { "id": "a" } ] })"),
+                   "«audio.effects[1].id»: пресет эффектов \"a\" уже есть"));
+    CHECK(contains(errorOf(R"({ "effects": [ { "id": "пещера" } ] })"), "«audio.effects[0]»: ID пресета эффектов"));
+    CHECK(contains(errorOf(R"({ "effects": [ { "name": "Без ID" } ] })"), "«audio.effects[0]»"));
+    CHECK(contains(errorOf(R"({ "effects": [ { "id": "a", "echo": { "delay": 2000 } } ] })"),
+                   "«audio.effects[0].echo.delay»"));
+    CHECK(contains(errorOf(R"({ "acoustics": { "preset": "nope" } })"),
+                   "«audio.acoustics.preset»: пресета эффектов \"nope\" нет"));
+    CHECK(contains(errorOf(R"({ "acoustics": { "preset": "room", "share": 150 } })"), "«audio.acoustics.share»"));
+    std::string many = R"({ "effects": [ )";
+    for (int i = 0; i <= kMaxEffectPresets; ++i) {
+        many += (i > 0 ? ", " : "") + std::string(R"({ "id": "p)") + std::to_string(i) + R"(" })";
+    }
+    CHECK(contains(errorOf(many + " ] }"), "пресетов эффектов больше 32"));
 }

@@ -41,6 +41,25 @@ audio::SoundTuningProvider soundTuningProvider() {
     };
 }
 
+audio::EffectPreset effectPreset(const data::EffectPresetDef& def) noexcept {
+    const auto percent = [](int value) { return static_cast<float>(value) / 100.0f; };
+    audio::EffectPreset preset;
+    preset.highpass = static_cast<float>(def.highpass);
+    preset.lowpass = static_cast<float>(def.lowpass);
+    preset.eqFrequency = static_cast<float>(def.eqFrequency);
+    preset.eqGain = static_cast<float>(def.eqGain);
+    preset.eqQ = static_cast<float>(def.eqQ);
+    preset.echoDelay = static_cast<float>(def.echoDelay) / 1000.0f;
+    preset.echoFeedback = percent(def.echoFeedback);
+    preset.echoLevel = percent(def.echoLevel);
+    preset.reverbSize = percent(def.reverbSize);
+    preset.reverbDamping = percent(def.reverbDamping);
+    preset.reverbWidth = percent(def.reverbWidth);
+    preset.reverbLevel = percent(def.reverbLevel);
+    preset.dry = percent(def.dry);
+    return preset;
+}
+
 float framesToSeconds(int frames) noexcept {
     return static_cast<float>(frames) / 60.0f;
 }
@@ -48,6 +67,11 @@ float framesToSeconds(int frames) noexcept {
 void GameAudio::bind(audio::AudioSystem* audio, const data::ProjectPaths* paths) noexcept {
     m_audio = audio;
     m_paths = paths;
+}
+
+void GameAudio::bindEffects(const data::AudioSystemDef* system, bool enabled) noexcept {
+    m_system = system;
+    m_effectsEnabled = enabled;
 }
 
 std::string GameAudio::resolve(const std::string& file) const {
@@ -69,12 +93,17 @@ void GameAudio::reset() {
     m_ambience = {};
     m_saved.reset();
     m_battle.reset();
+    m_effects = {};
 }
 
 void GameAudio::leaveGame(int fadeFrames) {
     if (m_audio != nullptr) {
         m_audio->stopAmbience(-1, framesToSeconds(fadeFrames));
         m_audio->stopJingle(framesToSeconds(fadeFrames));
+        // Титул — без эффектов: эхо погреба не остаётся на музыке титула (M15c).
+        for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+            applyEffect(static_cast<audio::EffectBus>(bus), {}, fadeFrames);
+        }
     }
     reset();
 }
@@ -189,6 +218,63 @@ void GameAudio::restoreMusic(int fadeFrames) {
     startMusic(m_saved->music, fadeFrames, m_saved->seconds);
 }
 
+void GameAudio::applyEffect(audio::EffectBus bus, const data::AcousticsSetting& effect, int frames) {
+    if (m_audio == nullptr) {
+        return;
+    }
+    const audio::EffectState current = m_audio->effect(bus);
+    const data::EffectPresetDef* def =
+        m_effectsEnabled && m_system != nullptr && effect.active() ? m_system->effectPreset(effect.preset) : nullptr;
+    if (def == nullptr) {
+        if (effect.active() && m_effectsEnabled && m_system != nullptr) {
+            RCCFRG_LOG_WARN("audio", "Пресета эффектов «%s» нет: звук без эффекта", effect.preset.c_str());
+        }
+        if (current.share > 0.0f) {
+            // Снять: пресет прежний — его хвост затихает вместе с долей.
+            m_audio->setEffect(bus, current.preset, 0.0f, framesToSeconds(frames));
+        }
+        return;
+    }
+    const audio::EffectState target{effectPreset(*def), static_cast<float>(effect.share) / 100.0f};
+    if (target != current) {
+        m_audio->setEffect(bus, target.preset, target.share, framesToSeconds(frames));
+    }
+}
+
+void GameAudio::setEffect(data::EffectTarget target, const data::AcousticsSetting& effect, int frames) {
+    static constexpr const char* kNames[] = {"музыка", "фон", "звуки мира"};
+    std::string buses;
+    for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+        const bool chosen = target == data::EffectTarget::All || static_cast<int>(target) == bus + 1;
+        if (!chosen) {
+            continue;
+        }
+        if (!inBattle()) {
+            m_effects[static_cast<std::size_t>(bus)] = effect;
+        }
+        applyEffect(static_cast<audio::EffectBus>(bus), effect, frames);
+        buses += (buses.empty() ? "" : ", ") + std::string(kNames[bus]);
+    }
+    if (!m_effectsEnabled) {
+        return;
+    }
+    if (effect.active()) {
+        RCCFRG_LOG_INFO("audio", "Акустика «%s», доля %d %%: %s", effect.preset.c_str(), effect.share, buses.c_str());
+    } else {
+        RCCFRG_LOG_INFO("audio", "Акустика снята: %s", buses.c_str());
+    }
+}
+
+void GameAudio::enterMap(const std::optional<data::AcousticsSetting>& acoustics, int frames) {
+    const data::AcousticsSetting& effect =
+        acoustics ? *acoustics : (m_system != nullptr ? m_system->acoustics : data::AcousticsSetting{});
+    const EffectSettings wanted{effect, effect, effect};
+    // Та же акустика — ничего не меняется (и в лог не пишется).
+    if (wanted != m_effects) {
+        setEffect(data::EffectTarget::All, effect, frames);
+    }
+}
+
 bool GameAudio::run(const data::EventCommand& command) {
     return std::visit(
         [this](const auto& cmd) {
@@ -220,6 +306,9 @@ bool GameAudio::run(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::StopSoundsCommand>) {
                 stopSounds();
                 return true;
+            } else if constexpr (std::is_same_v<T, data::AudioEffectCommand>) {
+                setEffect(cmd.bus, cmd.effect, cmd.frames);
+                return true;
             } else {
                 return false;
             }
@@ -248,15 +337,18 @@ void GameAudio::endBattle() {
     if (m_audio == nullptr) {
         return;
     }
-    // Музыка карты — с того места, где её прервал бой; фон — тот, что был.
+    // Музыка карты — с того места, где её прервал бой; фон — тот, что был; эффекты — карты (если бой их менял).
     m_audio->resumeMusic(battle.music, 1.0f);
     for (int i = 0; i < data::kAmbienceTracks; ++i) {
         startAmbience(i, m_ambience[static_cast<std::size_t>(i)], 60);
     }
+    for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+        applyEffect(static_cast<audio::EffectBus>(bus), m_effects[static_cast<std::size_t>(bus)], 30);
+    }
 }
 
 AudioSnapshot GameAudio::snapshot() const {
-    return {m_music, m_ambience, m_saved};
+    return {m_music, m_ambience, m_saved, m_effects};
 }
 
 void GameAudio::restore(const AudioSnapshot& snapshot) {
@@ -265,6 +357,12 @@ void GameAudio::restore(const AudioSnapshot& snapshot) {
     playMusic(snapshot.music, 60);
     for (int i = 0; i < data::kAmbienceTracks; ++i) {
         playAmbience(i, snapshot.ambience[static_cast<std::size_t>(i)], 60);
+    }
+    if (snapshot.effects) {
+        m_effects = *snapshot.effects;
+        for (int bus = 0; bus < audio::kEffectBusCount; ++bus) {
+            applyEffect(static_cast<audio::EffectBus>(bus), m_effects[static_cast<std::size_t>(bus)], 0);
+        }
     }
 }
 

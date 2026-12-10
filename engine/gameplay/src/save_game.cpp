@@ -150,6 +150,10 @@ data::SoundSetting soundFromJson(const Json& object, const std::string& path) {
     return std::move(*sound.value);
 }
 
+// Эффекты шин в снимке (M15c): ключи — по порядку audio::EffectBus.
+constexpr const char* kEffectBusKeys[] = {"music", "ambience", "world"};
+static_assert(std::size(kEffectBusKeys) == audio::kEffectBusCount);
+
 void audioToJson(const AudioSnapshot& audio, Json& body) {
     body["music"] = audio.music.file;
     if (audio.music.volume != 100 || audio.music.pitch != 100 || audio.music.pan != 0) {
@@ -168,6 +172,16 @@ void audioToJson(const AudioSnapshot& audio, Json& body) {
         Json saved = data::toJson(audio.savedMusic->music);
         saved["seconds"] = audio.savedMusic->seconds;
         body["savedMusic"] = std::move(saved);
+    }
+    // Эффекты — всегда (пустой объект — без эффектов): нет поля — сохранение до M15c, тогда — акустика карты.
+    if (audio.effects) {
+        Json effects = Json::object();
+        for (std::size_t i = 0; i < audio.effects->size(); ++i) {
+            if ((*audio.effects)[i].active()) {
+                effects[kEffectBusKeys[i]] = data::toJson((*audio.effects)[i]);
+            }
+        }
+        body["effects"] = std::move(effects);
     }
 }
 
@@ -199,6 +213,22 @@ void audioFromJson(const Json& body, AudioSnapshot& audio) {
         const double seconds = sound.value("seconds", 0.0);
         sound.erase("seconds");
         audio.savedMusic = SavedMusic{soundFromJson(sound, "savedMusic"), std::max(0.0, seconds)};
+    }
+    if (const auto effects = body.find("effects"); effects != body.end()) {
+        if (!effects->is_object()) {
+            broken("поле «effects» — не объект");
+        }
+        EffectSettings& settings = audio.effects.emplace();
+        for (std::size_t i = 0; i < settings.size(); ++i) {
+            if (const auto effect = effects->find(kEffectBusKeys[i]); effect != effects->end()) {
+                const std::string path = std::string("effects.") + kEffectBusKeys[i];
+                auto parsed = data::fromJson<data::AcousticsSetting>(*effect, path);
+                if (!parsed) {
+                    broken(parsed.error);
+                }
+                settings[i] = std::move(*parsed.value);
+            }
+        }
     }
 }
 
