@@ -53,6 +53,11 @@ enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, Other };
 [[nodiscard]] std::string importAsset(const EditorProject& project, const std::string& source,
                                       const std::string& folder, std::string& error);
 
+// Звук с петлёй в тегах файла (LOOPSTART и LOOPLENGTH, блок smpl — audio::readLoopTags) получает при импорте
+// метаданные с этой петлёй (M15b, data/sound_meta.hpp) — сразу на диске, рядом со звуком, как и сам файл. Метаданные
+// уже есть или тегов нет — ничего (false). Ошибка записи — false и error.
+bool importLoopTags(const EditorProject& project, const std::string& path, std::string& error);
+
 // --- переименование и удаление
 // Путь подходит для файла ресурса: в assets/, от корня, через «/», без «..» и пустых частей.
 [[nodiscard]] bool validAssetFilePath(std::string_view path) noexcept;
@@ -64,7 +69,8 @@ struct RenameResult {
     std::vector<gameplay::AssetRef> missed; // ссылки, которые переписать не вышло (значение по умолчанию плагина)
 };
 // Переименовать (переместить) файл ресурса from → to (пути от корня) одним шагом истории label: ссылки
-// данных переписываются (лист персонажа — по имени листа, вместе с .meta.json), путь в LICENSES.md — тоже;
+// данных переписываются (лист персонажа — по имени листа, вместе с .meta.json; звук — вместе с метаданными, M15b),
+// путь в LICENSES.md — тоже;
 // файл переносится на диске сразу, затронутые документы сразу записываются (иначе данные на диске
 // ссылались бы на файл, которого уже нет). Отмена (Ctrl+Z) возвращает и файл, и ссылки. Так же
 // исправляется регистр букв в имени (from и to отличаются только регистром).
@@ -72,7 +78,7 @@ struct RenameResult {
                                        const std::string& to, const std::string& label);
 
 // Удалить файл в .trash/ проекта (тот же путь внутри) одним шагом истории — только неиспользуемый:
-// uses — его ссылки (assetUses); есть — false и error. Лист персонажа — вместе с .meta.json.
+// uses — его ссылки (assetUses); есть — false и error. Лист персонажа — вместе с .meta.json, звук — с метаданными.
 [[nodiscard]] bool trashAsset(EditorProject& project, History& history, const std::string& path,
                               const std::vector<gameplay::AssetRef>& uses, const std::string& label,
                               std::string& error);

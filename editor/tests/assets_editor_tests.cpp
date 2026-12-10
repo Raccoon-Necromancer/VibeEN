@@ -144,6 +144,48 @@ TEST_CASE("Ресурсы: переименование звука перепи�
     CHECK_FALSE(renameAsset(*project, history, "assets/audio/sounds/buy.ogg", "assets/../buy.ogg", "x").ok);
 }
 
+TEST_CASE("Ресурсы (M15b): импорт звука с петлёй в тегах — метаданные; переименование и корзина — вместе с ними") {
+    const auto dir = copyDemo("rccfrg-assets-loop-tags");
+    auto project = openProject(dir);
+    History history;
+    std::string error;
+    // Звук с LOOPSTART и LOOPLENGTH — метаданные с той же петлёй рядом с ним.
+    const std::string path =
+        importAsset(*project, std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/tone-loop.ogg", "assets/audio/music", error);
+    REQUIRE_MESSAGE(path == "assets/audio/music/tone-loop.ogg", error);
+    REQUIRE(importLoopTags(*project, path, error));
+    const std::string meta = readText(dir / "assets/audio/music/tone-loop.meta.json");
+    CHECK(meta.find(R"("loop": { "start": 1000, "length": 8000 })") != std::string::npos);
+    // Метаданные уже есть — не трогаются; звук без тегов — без метаданных.
+    CHECK_FALSE(importLoopTags(*project, path, error));
+    const std::string plain =
+        importAsset(*project, std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/tone.flac", "assets/audio/music", error);
+    REQUIRE(!plain.empty());
+    CHECK_FALSE(importLoopTags(*project, plain, error));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/music/tone.meta.json"));
+    CHECK(error.empty());
+
+    // Переименование звука переносит и метаданные; отмена — обратно.
+    const RenameResult result =
+        renameAsset(*project, history, path, "assets/audio/music/intro-song.ogg", "Переименовать");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::exists(dir / "assets/audio/music/intro-song.ogg"));
+    CHECK(std::filesystem::exists(dir / "assets/audio/music/intro-song.meta.json"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/music/tone-loop.meta.json"));
+    history.undo(*project);
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::exists(dir / "assets/audio/music/tone-loop.meta.json"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/music/intro-song.meta.json"));
+
+    // Неиспользуемый звук — в корзину вместе с метаданными.
+    const std::vector<gameplay::AssetRef> refs = projectAssetRefs(*project);
+    REQUIRE(trashAsset(*project, history, path, assetUses(refs, path), "Удалить", error));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/music/tone-loop.ogg"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/music/tone-loop.meta.json"));
+    CHECK(std::filesystem::exists(dir / ".trash/assets/audio/music/tone-loop.meta.json"));
+}
+
 TEST_CASE("Ресурсы: в корзину — только неиспользуемый, отмена возвращает") {
     const auto dir = copyDemo("rccfrg-assets-trash");
     auto project = openProject(dir);

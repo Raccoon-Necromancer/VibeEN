@@ -157,6 +157,9 @@ void EditorApp::importAssets(const std::vector<std::string>& sources) {
             showError(trf("error.addAsset", source, error));
             continue;
         }
+        if (!importLoopTags(*m_project, path, error) && !error.empty()) {
+            showError(error); // петля из тегов (M15b) не записалась — сам звук в проекте
+        }
         last = path;
         ++imported;
     }

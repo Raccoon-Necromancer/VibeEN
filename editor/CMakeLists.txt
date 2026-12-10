@@ -6,7 +6,7 @@
 
 rccfrg_add_module(editor_core
     LAYER 4
-    DEPENDS core data ai gameplay script
+    DEPENDS core data audio ai gameplay script
     SOURCES
         src/core/assets.cpp
         src/core/command_list.cpp
@@ -51,7 +51,8 @@ if(TARGET rccfrg_editor_core_tests)
         RCCFRG_API_DTS="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.d.ts"
         RCCFRG_API_DTS_EN="${PROJECT_SOURCE_DIR}/engine/script/rccfrg.en.d.ts"
         RCCFRG_LANG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/lang"
-        RCCFRG_EDITOR_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+        RCCFRG_EDITOR_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
+        RCCFRG_TEST_AUDIO_DATA_DIR="${PROJECT_SOURCE_DIR}/engine/audio/tests/data")
 endif()
 
 # Компиляция шейдеров плагинов (M13e): glslang — только у редактора и сборщика, плеер получает SPIR-V.

@@ -31,6 +31,18 @@ struct SoundTuning {
 // nullopt — формат не распознан. Нужен проверкам ресурсов и тестам.
 [[nodiscard]] std::optional<SoundInfo> probeSound(std::span<const std::uint8_t> bytes);
 
+// Петля, записанная в самом файле (M15b, решение 8 плана M15): теги LOOPSTART и LOOPLENGTH (или LOOPEND) в
+// комментариях Vorbis — у Ogg Vorbis и FLAC, как у RPG Maker; первая петля блока smpl — у WAV (её конец в блоке
+// включительный). Числа — отсчёты файла. nullopt — тегов нет, они не числа или петля пустая. Файл не декодируется:
+// разбираются только заголовки.
+struct LoopPoints {
+    std::uint64_t start = 0;
+    std::uint64_t length = 0;
+
+    friend bool operator==(const LoopPoints&, const LoopPoints&) = default;
+};
+[[nodiscard]] std::optional<LoopPoints> readLoopTags(std::span<const std::uint8_t> bytes);
+
 // Отсчёты звука (f32, каналы подряд) так, как их читает голос музыки или фона с петлёй tuning (M15b): с отсчёта
 // startFrame, frames отсчётов, порциями по chunk (как поток звука), между порциями главный поток готовит запасной
 // декодер, если serviceSpare. Для тестов стыка: на нём не должно быть ни щели, ни лишнего отсчёта.

@@ -2,9 +2,11 @@
 
 #include <rccfrg/core/message.hpp>
 
+#include <rccfrg/audio/decode.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/vfs.hpp>
+#include <rccfrg/data/sound_meta.hpp>
 #include <rccfrg/editor/json_utils.hpp>
 
 #include <algorithm>
@@ -540,6 +542,36 @@ std::string importAsset(const EditorProject& project, const std::string& source,
     return dir + "/" + target;
 }
 
+bool importLoopTags(const EditorProject& project, const std::string& path, std::string& error) {
+    if (assetTypeOf(path) != AssetType::Audio) {
+        return false;
+    }
+    const std::string metaPath = data::soundMetaPath(path);
+    if (core::fileExists(project.paths().resolve(metaPath))) {
+        return false; // метаданные уже есть — их не трогаем
+    }
+    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(project.paths().resolve(path));
+    if (!bytes) {
+        return false;
+    }
+    const std::optional<audio::LoopPoints> loop = audio::readLoopTags(*bytes);
+    if (!loop) {
+        return false;
+    }
+    data::SoundMeta meta;
+    meta.loop = data::SoundLoop{static_cast<std::int64_t>(loop->start), static_cast<std::int64_t>(loop->length)};
+    const std::string text = data::writeJson(data::soundMetaDocument(meta), data::jsonStyleForPath(metaPath));
+    if (!core::writeFileAtomic(project.paths().resolve(metaPath),
+                               std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()))) {
+        error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", metaPath);
+        return false;
+    }
+    RCCFRG_LOG_INFO("editor", "Петля из тегов файла %s: %llu–%llu — в %s", path.c_str(),
+                    static_cast<unsigned long long>(loop->start),
+                    static_cast<unsigned long long>(loop->start + loop->length), metaPath.c_str());
+    return true;
+}
+
 bool validAssetFilePath(std::string_view path) noexcept {
     return path.starts_with(kAssetsDir) && path.size() > kAssetsDir.size() && gameplay::validAssetPath(path) &&
            !hiddenOrJunk(path);
@@ -594,6 +626,18 @@ RenameResult renameAsset(EditorProject& project, History& history, const std::st
         return result;
     }
     std::vector<std::pair<std::string, std::string>> files{{from, to}};
+    // Звук: метаданные (M15b) — вместе с ним.
+    if (assetTypeOf(from) == AssetType::Audio) {
+        const std::string oldMeta = data::soundMetaPath(from);
+        const std::string newMeta = data::soundMetaPath(to);
+        if (oldMeta != newMeta && (core::fileExists(paths.resolve(oldMeta)) || project.document(oldMeta) != nullptr)) {
+            if (taken(oldMeta, newMeta)) {
+                result.error = core::msg("assets.fileExists", "{0}: такой файл уже есть", newMeta);
+                return result;
+            }
+            files.emplace_back(oldMeta, newMeta);
+        }
+    }
     if (!oldSheet.empty()) {
         const std::string oldPng = std::string(kCharactersDir) + oldSheet + ".png";
         const std::string newPng = std::string(kCharactersDir) + newSheet + ".png";
@@ -712,6 +756,8 @@ bool trashAsset(EditorProject& project, History& history, const std::string& pat
     std::vector<std::string> files{path};
     if (const std::string sheet = sheetNameOf(path); !sheet.empty()) {
         files = {std::string(kCharactersDir) + sheet + ".png", sheetMetaPath(sheet)};
+    } else if (assetTypeOf(path) == AssetType::Audio) {
+        files.push_back(data::soundMetaPath(path)); // метаданные звука (M15b) — вместе с ним
     }
     Transaction edit(project, label, {});
     for (const std::string& file : files) {

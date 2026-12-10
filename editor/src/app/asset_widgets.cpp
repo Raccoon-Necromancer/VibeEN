@@ -72,6 +72,9 @@ void EditorApp::addAsset(const std::string& source) {
         showError(trf("error.addAsset", source, error));
         return;
     }
+    if (!importLoopTags(*m_project, path, error) && !error.empty()) {
+        showError(error); // петля из тегов не записалась — сам звук в проекте
+    }
     assetsChanged();
     m_assetResult = {m_assetRequest.widget, path};
     m_assetRequest = {};

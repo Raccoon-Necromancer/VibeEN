@@ -111,6 +111,58 @@ TEST_CASE("Петля без щели: вступление один раз, д�
     CHECK(rampIndex(tail[2]) == 7000);
 }
 
+TEST_CASE("Петля из тегов файла: LOOPSTART и LOOPLENGTH в Ogg, LOOPEND во FLAC, smpl в WAV (M15b)") {
+    const auto file = [](const char* name) {
+        const auto bytes = rccfrg::core::readFile(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/" + name);
+        REQUIRE(bytes.has_value());
+        return *bytes;
+    };
+    CHECK(readLoopTags(file("tone-loop.ogg")) == LoopPoints{1000, 8000});
+    CHECK(readLoopTags(file("tone-loop.flac")) == LoopPoints{500, 10000}); // LOOPEND 10500
+    CHECK_FALSE(readLoopTags(file("tone.flac")));
+    CHECK_FALSE(readLoopTags(file("tone.mp3")));
+    // WAV: блок smpl после данных, конец петли — включительно.
+    std::vector<std::uint8_t> wav = makeWav(22050, 4000);
+    CHECK_FALSE(readLoopTags(wav));
+    std::vector<std::uint8_t> smpl;
+    for (const char c : {'s', 'm', 'p', 'l'}) {
+        smpl.push_back(static_cast<std::uint8_t>(c));
+    }
+    put32(smpl, 36 + 24);
+    for (int i = 0; i < 7; ++i) {
+        put32(smpl, 0); // производитель, продукт, период, нота, доля ноты, SMPTE
+    }
+    put32(smpl, 1); // одна петля
+    put32(smpl, 0); // данных сэмплера нет
+    put32(smpl, 0); // ID точки
+    put32(smpl, 0); // вперёд
+    put32(smpl, 300); // начало
+    put32(smpl, 3299); // конец — включительно
+    put32(smpl, 0);
+    put32(smpl, 0);
+    wav.insert(wav.end(), smpl.begin(), smpl.end());
+    CHECK(readLoopTags(wav) == LoopPoints{300, 3000});
+    // Обрезанный файл и мусор — без петли, без падения.
+    const std::vector<std::uint8_t> ogg = file("tone-loop.ogg");
+    for (std::size_t size = 0; size < 200; size += 7) {
+        CHECK_FALSE(readLoopTags(std::span(ogg).first(std::min(size, ogg.size()))));
+    }
+    CHECK_FALSE(readLoopTags(std::span(wav).first(wav.size() - 10)));
+    // Испорченные байты (длины блоков и сегментов) — без чтения за краем (санитайзеры).
+    std::uint32_t seed = 20261210u;
+    for (const std::vector<std::uint8_t>& source : {ogg, file("tone-loop.flac"), wav}) {
+        for (int round = 0; round < 300; ++round) {
+            std::vector<std::uint8_t> broken = source;
+            for (int flip = 0; flip < 4; ++flip) {
+                seed = seed * 1664525u + 1013904223u;
+                const std::size_t at = (seed >> 8) % std::min<std::size_t>(broken.size(), 4096);
+                broken[at] = static_cast<std::uint8_t>(seed >> 24);
+            }
+            (void)readLoopTags(broken);
+        }
+    }
+}
+
 TEST_CASE("Разбор звука из памяти: WAV и мусор") {
     const std::vector<std::uint8_t> wav = makeWav(22050, 11025);
     const auto info = probeSound(wav);
