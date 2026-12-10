@@ -29,7 +29,7 @@
 | `audio/music/battle.ogg` | Action3 — Preparing For Battle (из «JRPG Music Pack #5 [Action]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-5-action | CC0 1.0 | 44,1 кГц, Ogg Vorbis, качество 1 (музыка боя по умолчанию) |
 | `audio/music/boss.ogg` | Action1 — Encounter With The Witches (из «JRPG Music Pack #5 [Action]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-5-action | CC0 1.0 | 44,1 кГц, Ogg Vorbis, качество 1 (бой с вороной) |
 | `audio/music/defeat.ogg` | Medieval Defeat Theme (`defeat.wav`) | RandomMind | https://opengameart.org/content/medieval-defeat-theme | CC0 1.0 | из WAV в Ogg Vorbis, качество 1 (музыка окна «Поражение»; лицензия проверена 29.11.2026) |
-| `audio/music/victory.ogg` | Victory Fanfare Short (`Heavy_ConceptB.wav`) | cynicmusic | https://opengameart.org/content/victory-fanfare-short | CC0 1.0 | из WAV в Ogg Vorbis, качество 2 (фанфары победы) |
+| `audio/jingles/victory.ogg` | Victory Fanfare Short (`Heavy_ConceptB.wav`) | cynicmusic | https://opengameart.org/content/victory-fanfare-short | CC0 1.0 | из WAV в Ogg Vorbis, качество 2 (джингл победы; до M15a — `audio/music/victory.ogg`) |
 | `audio/sounds/slash.ogg` | blade_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (анимация «Удар») |
 | `audio/sounds/thump.ogg` | wood_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Удар хвостом») |
 | `audio/sounds/heal.ogg` | spell_01 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis («Исцеление») |
@@ -50,6 +50,10 @@
 | `audio/sounds/recovery.ogg` | item_gem_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (лечение) |
 | `audio/sounds/miss.ogg` | blade_02 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (промах и уклонение) |
 | `audio/sounds/escape.ogg` | wood_04 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (побег) |
+| `audio/ambience/birds.ogg` | Forest Ambience (`Forest_Ambience.mp3`) | TinyWorlds | https://opengameart.org/content/forest-ambience | CC0 1.0 | 44,1 кГц, громче на 25 дБ (пик −3 дБ), Ogg Vorbis, качество 1 (фон луга — птицы; лицензия проверена 10.12.2026) |
+| `audio/ambience/wind.ogg` | wind1 (`wind1.wav`) | Luke.RUSTLTD | https://opengameart.org/content/wind1 | CC0 1.0 | первые 30 с, начало (0–2 с) смешано с отрезком 30–32 с — бесшовная петля, громче на 18 дБ, Ogg Vorbis, качество 0 (ветер луга и дома; лицензия проверена 10.12.2026) |
+| `audio/jingles/item.ogg` | Win Jingle, вариант WinHarpsichord (из `winjingle.zip`) | Fupi | https://opengameart.org/content/win-jingle | CC0 1.0 | 44,1 кГц, без тишины в конце, затухание с 2,6 с, громче на 11 дБ, Ogg Vorbis, качество 3 (джингл «Находка» у сундука; лицензия проверена 10.12.2026) |
+| `audio/jingles/levelup.ogg` | jingles_STEEL02 (из «85 Short music jingles») | Kenney | https://opengameart.org/content/85-short-music-jingles | CC0 1.0 | 44,1 кГц, тише на 1 дБ, Ogg Vorbis, качество 3 (джингл нового уровня; лицензия проверена 10.12.2026) |
 
 Перекодирование (ffmpeg и oggenc из vorbis-tools):
 
@@ -65,8 +69,13 @@ ffmpeg -i item_gem_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/use.o
 ffmpeg -i metal_03.ogg -ac 1 -ar 44100 -af "afade=t=out:st=0.33:d=0.09" -f wav - | oggenc -q 3 -o sounds/equip.ogg -
 ffmpeg -i "Action3 - Preparing For Battle.ogg" -ar 44100 -f wav - | oggenc -q 1 -o music/battle.ogg -
 ffmpeg -i "Action1 - Encounter With The Witches.ogg" -ar 44100 -f wav - | oggenc -q 1 -o music/boss.ogg -
-ffmpeg -i Heavy_ConceptB.wav -ar 44100 -f wav - | oggenc -q 2 -o music/victory.ogg -
+ffmpeg -i Heavy_ConceptB.wav -ar 44100 -f wav - | oggenc -q 2 -o jingles/victory.ogg -
 ffmpeg -i defeat.wav -ar 44100 -f wav - | oggenc -q 1 -o music/defeat.ogg -
+# фон и джинглы (M15a); ветер — петля: начало вплетено в отрезок 30–32 с (четверть синуса), стык без щелчка
+ffmpeg -i Forest_Ambience.mp3 -ar 44100 -af "volume=25dB" -f wav - | oggenc -q 1 -o ambience/birds.ogg -
+ffmpeg -i wind1.wav -i wind1.wav -i wind1.wav -filter_complex "[0]atrim=0:2,afade=t=in:d=2:curve=qsin[h];[1]atrim=30:32,asetpts=PTS-STARTPTS,afade=t=out:d=2:curve=qsin[t];[h][t]amix=inputs=2:normalize=0[x];[2]atrim=2:30,asetpts=PTS-STARTPTS[m];[x][m]concat=n=2:v=0:a=1,volume=18dB" -f wav - | oggenc -q 0 -o ambience/wind.ogg -
+ffmpeg -i WinHarpsichord.ogg -ar 44100 -af "silenceremove=stop_periods=1:stop_duration=0.3:stop_threshold=-55dB,afade=t=out:st=2.6:d=0.4,volume=11dB" -f wav - | oggenc -q 3 -o jingles/item.ogg -
+ffmpeg -i jingles_STEEL02.ogg -ar 44100 -af "volume=-1dB" -f wav - | oggenc -q 3 -o jingles/levelup.ogg -
 # звуки боя из «80 CC0 RPG SFX»: slash ← blade_01, thump ← wood_01, heal ← spell_01 … (см. таблицу)
 ffmpeg -i blade_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/slash.ogg -
 ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.09,asetrate=44100*0.5,aresample=44100,volume=1.6,afade=t=out:st=0.12:d=0.06,asplit[b][c];[c]adelay=200[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0,alimiter=limit=0.95" -f wav - | oggenc -q 3 -o sounds/error.ogg -

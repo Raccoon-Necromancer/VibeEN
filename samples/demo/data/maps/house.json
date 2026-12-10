@@ -7,6 +7,13 @@
   "height": 9,
   "tilemaps": ["field", "house"],
   "music": "assets/audio/music/house.ogg",
+  "ambience": [
+    {
+      "file": "assets/audio/ambience/wind.ogg",
+      "volume": 25,
+      "pitch": 80
+    }
+  ],
   "lighting": {
     "mode": "indoor",
     "ambient": "#8a786a",
@@ -333,9 +340,10 @@
           },
           "commands": [
             {
-              "cmd": "play-sound",
-              "file": "assets/audio/sounds/cursor.ogg",
-              "pitch": 70
+              "cmd": "play-jingle",
+              "file": "assets/audio/jingles/item.ogg",
+              "volume": 100,
+              "wait": false
             },
             {
               "cmd": "self-switch",

@@ -636,8 +636,9 @@ private:
         if (m_music && !m_musicHeld) {
             float cursor = 0.0f;
             ma_sound_get_cursor_in_seconds(&m_music->sound, &cursor);
-            RCCFRG_LOG_INFO("audio", "Музыка %s на паузе на %.2f с", relative(m_musicPath).c_str(),
-                            static_cast<double>(cursor));
+            // Музыка стихает за kJinglePauseFade: продолжится с места, где стихла (cursor + затухание).
+            RCCFRG_LOG_INFO("audio", "Музыка %s на паузе на %.2f с (стихает %.2f с)", relative(m_musicPath).c_str(),
+                            static_cast<double>(cursor), static_cast<double>(kJinglePauseFade));
             ma_sound_stop_with_fade_in_milliseconds(&m_music->sound, milliseconds(kJinglePauseFade));
             m_musicHeld = true;
         }

@@ -7,6 +7,16 @@
   "height": 30,
   "tilemaps": ["field"],
   "music": "assets/audio/music/meadow.ogg",
+  "ambience": [
+    {
+      "file": "assets/audio/ambience/birds.ogg",
+      "volume": 80
+    },
+    {
+      "file": "assets/audio/ambience/wind.ogg",
+      "volume": 30
+    }
+  ],
   "lighting": {
     "mode": "outdoor"
   },

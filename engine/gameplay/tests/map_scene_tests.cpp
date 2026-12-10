@@ -1000,6 +1000,44 @@ TEST_CASE("Погода: команда перекрывает погоду ка
     CHECK(changes.back().kind == data::WeatherKind::None);
 }
 
+TEST_CASE("Фон карты: при входе — дорожки карты, без поля — прежний, снимок — фон из сохранения (M15a)") {
+    // Событие ставит ветер на дорожку 3 поверх фона карты; потом сохранение, загрузка и переходы.
+    constexpr std::string_view kEvents = R"([
+  { "id": 1, "name": "Ветер", "x": 8, "y": 4, "pages": [
+      { "trigger": "autorun", "priority": "below", "commands": [
+          { "cmd": "play-ambience", "track": 3, "file": "assets/audio/ambience/wind.ogg", "volume": 40, "pan": -50 },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] } ])";
+    Lab lab("rccfrg-map-scene-ambience", kEvents);
+    lab.writeMap(kEvents, R"("music": "assets/audio/music/house.ogg",
+        "ambience": [ { "file": "assets/audio/ambience/birds.ogg", "volume": 70 } ])");
+    const data::SoundSetting birds{"assets/audio/ambience/birds.ogg", 70, 100, 0};
+    const data::SoundSetting wind{"assets/audio/ambience/wind.ogg", 40, 100, -50};
+    lab.open(4, 2);
+    const GameAudio& sound = lab.context().gameAudio;
+    CHECK(sound.music().file == "assets/audio/music/house.ogg");
+    CHECK(sound.ambience()[0] == birds);
+    CHECK(sound.ambience()[2].file.empty());
+    lab.run(5);
+    CHECK(sound.ambience()[2] == wind);
+
+    // Загрузка: фон — из снимка (с дорожкой команды), а не только по карте.
+    lab.reload(4, 2);
+    CHECK(sound.ambience()[0] == birds);
+    CHECK(sound.ambience()[2] == wind);
+
+    // Вход на карту без поля "ambience" — фон прежний; с пустым списком — тишина.
+    lab.writeMap(kEvents, R"("music": "assets/audio/music/house.ogg")");
+    lab.open(4, 2);
+    CHECK(sound.ambience()[0] == birds);
+    CHECK(sound.ambience()[2] == wind);
+    lab.writeMap(kEvents, R"("ambience": [])");
+    lab.open(4, 2);
+    CHECK(std::all_of(sound.ambience().begin(), sound.ambience().end(),
+                      [](const data::SoundSetting& track) { return track.file.empty(); }));
+    CHECK(sound.music().file == "assets/audio/music/house.ogg"); // карта без музыки — музыка та же
+}
+
 TEST_CASE("Зацикленная карта: копии чанков и персонажей у края, камера не упирается в край (M13c)") {
     Lab lab("rccfrg-map-scene-loop", "[]");
     // Карта 9×5 (432×240 лп) без зацикливания: вид 1280×720 — карта по центру, один ряд чанков без сдвига.

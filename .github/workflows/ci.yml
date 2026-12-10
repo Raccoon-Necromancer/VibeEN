@@ -1006,6 +1006,14 @@ jobs:
             echo "::error::Экран боя не закрылся после победы"
             exit 1
           fi
+          # M15a: победа и новый уровень — джинглами (музыка боя на паузе, после боя — музыка и фон луга).
+          for line in "Джингл assets/audio/jingles/victory.ogg: музыка на паузе" \
+                      "Джингл assets/audio/jingles/levelup.ogg" "Фон, дорожка 1: assets/audio/ambience/birds.ogg"; do
+            if ! grep -q "$line" battle-end.log; then
+              echo "::error::Нет строки «$line» в логе боя"
+              exit 1
+            fi
+          done
           grep -q "Снимок кадра сохранён" battle.log
           if grep -q "\[vulkan\]" battle.log battle-end.log; then
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
@@ -1220,6 +1228,36 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save)\]" blur.log; then
             echo "::error::Предупреждения в сценарии «Меню с размытием»"
+            exit 1
+          fi
+      - name: Фон луга — птицы и ветер после загрузки сохранения (M15a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-ambience ambience.log
+          # Новая игра на лугу: фон карты — птицы и ветер. Меню → Сохранить → слот 1; второй запуск загружает
+          # слот 1 — дорожки фона приходят из сохранения.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-ambience \
+            --press "menu@60,down@80,down@90,down@100,down@110,down@120,ok@130,ok@150" --steps 190 2>&1 | tee ambience.log
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-ambience \
+            --load-slot 1 --steps 120 --screenshot ambience-${{ matrix.preset }}.png 2>&1 | tee -a ambience.log
+          grep -q "Сохранено: слот 1" ambience.log
+          grep -q "Снимок кадра сохранён" ambience.log
+          # После строки о загрузке — обе дорожки луга.
+          for track in "Фон, дорожка 1: assets/audio/ambience/birds.ogg" "Фон, дорожка 2: assets/audio/ambience/wind.ogg"; do
+            if ! sed -n '/Загружено: слот 1/,$p' ambience.log | grep -q "$track"; then
+              echo "::error::После загрузки нет строки «$track»"
+              exit 1
+            fi
+          done
+          if grep -q "\[vulkan\]" ambience.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|audio|save)\]" ambience.log; then
+            echo "::error::Предупреждения в сценарии «Фон луга»"
             exit 1
           fi
       - name: Миниатюры в дневнике — автосохранение с картой дома (M13a, автоматический ввод --press)
@@ -1496,6 +1534,46 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|render|save|plugin|shaders)\]" chest.log; then
             echo "::error::Предупреждения в сценарии «Мерцание сундука»"
+            exit 1
+          fi
+      - name: Сундук и джингл — музыка дома на паузе и с того же места (M15a, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-jingle jingle.log
+          # Дом Соседа: после приветствия Хозяйки герой открывает сундук — джингл «Находка». Музыка дома стихает
+          # на паузу и после джингла продолжается с места, где стихла (место паузы + затухание). Фон дома — ветер
+          # ниже тоном (высота 80).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-jingle \
+            --start-map house --start-pos 7,3 --press "ok@330,ok@360,up@400,ok@420,ok@470" --steps 700 \
+            --screenshot jingle-${{ matrix.preset }}.png 2>&1 | tee jingle.log
+          for line in "Фон, дорожка 1: assets/audio/ambience/wind.ogg (громкость 0.25, высота 0.80" \
+                      "Джингл assets/audio/jingles/item.ogg: музыка на паузе" \
+                      "Джингл assets/audio/jingles/item.ogg доиграл" "Снимок кадра сохранён"; do
+            if ! grep -q "$line" jingle.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Сундук и джингл»"
+              exit 1
+            fi
+          done
+          # Место в треке: «на паузе на P с (стихает F с)» → «продолжается с R с», R ≈ P + F.
+          python3 - jingle.log <<'PY'
+          import re, sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          held = re.search(r"Музыка assets/audio/music/house.ogg на паузе на ([0-9.]+) с \(стихает ([0-9.]+) с\)", text)
+          resumed = re.search(r"Музыка assets/audio/music/house.ogg продолжается с ([0-9.]+) с", text)
+          if not held or not resumed:
+              sys.exit("::error::Нет строк о паузе и продолжении музыки дома")
+          expected = float(held.group(1)) + float(held.group(2))
+          if abs(float(resumed.group(1)) - expected) > 0.1:
+              sys.exit(f"::error::Музыка продолжилась с {resumed.group(1)} с, а стихла на {expected:.2f} с")
+          PY
+          if grep -q "\[vulkan\]" jingle.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|audio|save)\]" jingle.log; then
+            echo "::error::Предупреждения в сценарии «Сундук и джингл»"
             exit 1
           fi
       - name: Числа урона — SDF-текст с наездом (M13e, автоматический ввод --press)

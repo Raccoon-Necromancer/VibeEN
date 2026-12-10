@@ -110,7 +110,6 @@
     ],
     "attackAnimation": 1,
     "music": "assets/audio/music/battle.ogg",
-    "victoryMusic": "assets/audio/music/victory.ogg",
     "defeatMusic": "assets/audio/music/defeat.ogg",
     "sounds": {
       "start": "assets/audio/sounds/encounter.ogg",
@@ -139,5 +138,11 @@
   },
   "time": {
     "hourVariable": 9
+  },
+  "audio": {
+    "jingles": {
+      "victory": "assets/audio/jingles/victory.ogg",
+      "levelUp": "assets/audio/jingles/levelup.ogg"
+    }
   }
 }

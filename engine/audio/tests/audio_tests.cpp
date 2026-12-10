@@ -151,12 +151,27 @@ TEST_CASE("Ogg Vorbis демо-проекта декодируется") {
         double maxSeconds;
     };
     const Expected files[] = {
-        {"/music/meadow.ogg", 60.0, 80.0},   {"/music/house.ogg", 40.0, 60.0},  {"/sounds/cursor.ogg", 0.1, 0.5},
-        {"/sounds/ok.ogg", 0.1, 0.5},        {"/sounds/cancel.ogg", 0.1, 0.5},  {"/sounds/error.ogg", 0.1, 0.5},
-        {"/sounds/buy.ogg", 0.1, 0.6},       {"/sounds/use.ogg", 0.1, 0.5},     {"/sounds/equip.ogg", 0.1, 0.6},
-        {"/music/battle.ogg", 50.0, 60.0},   {"/music/boss.ogg", 105.0, 120.0}, {"/music/victory.ogg", 10.0, 14.0},
-        {"/music/defeat.ogg", 40.0, 50.0},   {"/sounds/slash.ogg", 0.1, 0.5},   {"/sounds/enemy_damage.ogg", 0.3, 0.9},
+        {"/music/meadow.ogg", 60.0, 80.0},
+        {"/music/house.ogg", 40.0, 60.0},
+        {"/sounds/cursor.ogg", 0.1, 0.5},
+        {"/sounds/ok.ogg", 0.1, 0.5},
+        {"/sounds/cancel.ogg", 0.1, 0.5},
+        {"/sounds/error.ogg", 0.1, 0.5},
+        {"/sounds/buy.ogg", 0.1, 0.6},
+        {"/sounds/use.ogg", 0.1, 0.5},
+        {"/sounds/equip.ogg", 0.1, 0.6},
+        {"/music/battle.ogg", 50.0, 60.0},
+        {"/music/boss.ogg", 105.0, 120.0},
+        {"/jingles/victory.ogg", 10.0, 14.0},
+        {"/music/defeat.ogg", 40.0, 50.0},
+        {"/sounds/slash.ogg", 0.1, 0.5},
+        {"/sounds/enemy_damage.ogg", 0.3, 0.9},
         {"/sounds/encounter.ogg", 0.2, 0.6},
+        // M15a: фон (петли) и джинглы.
+        {"/ambience/birds.ogg", 40.0, 50.0},
+        {"/ambience/wind.ogg", 29.0, 31.0},
+        {"/jingles/item.ogg", 2.0, 3.5},
+        {"/jingles/levelup.ogg", 1.0, 2.0},
     };
     for (const Expected& expected : files) {
         CAPTURE(expected.file);
