@@ -401,11 +401,16 @@ void EditorApp::drawMapProperties() {
     ImGui::SeparatorText(tr("props.look"));
     // Необязательные поля (core::omitDefault): пусто — поле убирается из файла.
     inspect("music");
+    // Поля выключенных возможностей (M14b) — серые, с кнопкой «Включить»: фон боя, погода, параллакс, свет, встречи.
+    bool off = beginFeatureBlock("battle");
     inspect("battleBackground");
+    endFeatureBlock(off);
     // Погода при входе на карту (M13b); команда «Погода» меняет её до перехода на другую карту.
+    off = beginFeatureBlock("weather");
     if (data::WeatherSetting weather = mapWeather(*map); weatherFields(weather)) {
         editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapWeather(document, weather); });
     }
+    endFeatureBlock(off);
     // Зацикливание (M13c): "none" — поля нет в файле.
     const core::FieldInfo& loopField = *props.field("loop");
     if (const std::optional<core::Value> edited =
@@ -416,12 +421,17 @@ void EditorApp::drawMapProperties() {
     }
 
     ImGui::SeparatorText(tr("props.parallax"));
+    off = beginFeatureBlock("parallax");
     drawMapParallax(*map);
+    endFeatureBlock(off);
 
     ImGui::SeparatorText(tr("props.lighting"));
+    off = beginFeatureBlock("lighting");
     drawMapLighting(*map);
+    endFeatureBlock(off);
 
     ImGui::SeparatorText(tr("props.encounters"));
+    const bool encountersOff = beginFeatureBlock("encounters");
     const JsonDocument* encounters = map->contains("encounters") ? &(*map)["encounters"] : nullptr;
     inspect("encounterSteps");
     const std::size_t troopCount =
@@ -489,6 +499,7 @@ void EditorApp::drawMapProperties() {
         });
     }
     ImGui::EndDisabled();
+    endFeatureBlock(encountersOff);
     ImGui::PopItemWidth();
     ImGui::End();
 }

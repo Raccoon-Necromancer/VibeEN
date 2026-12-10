@@ -51,7 +51,7 @@ void EditorApp::resetFilterPreview() {
 
 void EditorApp::drawFilterMenu() {
     FilterPreview& p = m_filterPreview;
-    if (!ImGui::BeginMenu(tr("menu.view.filters"), m_project != nullptr)) {
+    if (!ImGui::BeginMenu(tr("menu.view.filters"), m_project != nullptr && featureOn("pluginShaders"))) {
         return;
     }
     const auto list = projectShaders(data::PluginShaderKind::Filter);
@@ -81,8 +81,9 @@ void EditorApp::drawFilterMenu() {
 void EditorApp::renderFilterPreview() {
     FilterPreview& p = m_filterPreview;
     p.ready = false;
-    if (p.enabled.empty() || !m_project || !m_resources || !m_map.def || m_map.tiles.empty() || m_canvasSize.x < 8.0f ||
-        m_canvasSize.y < 8.0f) {
+    // Шейдеры плагинов выключены (M14b) — фильтров нет и в окне карты.
+    if (p.enabled.empty() || !m_project || !featureOn("pluginShaders") || !m_resources || !m_map.def ||
+        m_map.tiles.empty() || m_canvasSize.x < 8.0f || m_canvasSize.y < 8.0f) {
         if (p.enabled.empty() && p.world.valid()) {
             destroyFilterPreview(); // ни одного фильтра — цели не нужны
         }

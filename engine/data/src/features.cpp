@@ -1,5 +1,7 @@
 #include <rccfrg/data/features.hpp>
 
+#include <rccfrg/core/message.hpp>
+
 #include <algorithm>
 
 namespace rccfrg::data {
@@ -65,6 +67,90 @@ const FeatureInfo* findFeature(std::string_view id) noexcept {
 
 std::string_view featureAreaId(FeatureArea area) noexcept {
     return kAreaIds[static_cast<std::size_t>(area)];
+}
+
+std::string featureTitle(const FeatureInfo& info) {
+    // Ключ и русский текст — литералами: их собирает tools/check_lang.py (таблица сообщений редактора).
+    const std::string_view id = info.id;
+    if (id == "battle") {
+        return core::msg("feature.battle", "Бой");
+    }
+    if (id == "encounters") {
+        return core::msg("feature.encounters", "Случайные встречи");
+    }
+    if (id == "dash") {
+        return core::msg("feature.dash", "Бег");
+    }
+    if (id == "dayTime") {
+        return core::msg("feature.dayTime", "Время суток");
+    }
+    if (id == "saves") {
+        return core::msg("feature.saves", "Сохранения");
+    }
+    if (id == "autosave") {
+        return core::msg("feature.autosave", "Автосохранение");
+    }
+    if (id == "menuItems") {
+        return core::msg("feature.menuItems", "Меню: «Предметы»");
+    }
+    if (id == "menuSkills") {
+        return core::msg("feature.menuSkills", "Меню: «Навыки»");
+    }
+    if (id == "menuEquipment") {
+        return core::msg("feature.menuEquipment", "Меню: «Снаряжение»");
+    }
+    if (id == "menuStatus") {
+        return core::msg("feature.menuStatus", "Меню: «Статус»");
+    }
+    if (id == "menuFormation") {
+        return core::msg("feature.menuFormation", "Меню: «Порядок»");
+    }
+    if (id == "plugins") {
+        return core::msg("feature.plugins", "Плагины");
+    }
+    if (id == "virtualGamepad") {
+        return core::msg("feature.virtualGamepad", "Экранный геймпад");
+    }
+    if (id == "debugPanel") {
+        return core::msg("feature.debugPanel", "Панель отладки в собранной игре");
+    }
+    if (id == "particles") {
+        return core::msg("feature.particles", "Частицы");
+    }
+    if (id == "weather") {
+        return core::msg("feature.weather", "Погода");
+    }
+    if (id == "screenEffects") {
+        return core::msg("feature.screenEffects", "Эффекты экрана");
+    }
+    if (id == "lighting") {
+        return core::msg("feature.lighting", "Свет и тени");
+    }
+    if (id == "parallax") {
+        return core::msg("feature.parallax", "Параллакс");
+    }
+    if (id == "pluginShaders") {
+        return core::msg("feature.pluginShaders", "Шейдеры плагинов");
+    }
+    if (id == "saveThumbnails") {
+        return core::msg("feature.saveThumbnails", "Миниатюры сохранений");
+    }
+    if (id == "dissolve") {
+        return core::msg("feature.dissolve", "Растворение при переходе");
+    }
+    return std::string(id);
+}
+
+std::string featureAreaTitle(FeatureArea area) {
+    switch (area) {
+    case FeatureArea::Gameplay:
+        return core::msg("featureArea.gameplay", "Геймплей");
+    case FeatureArea::Technology:
+        return core::msg("featureArea.technology", "Технологии");
+    case FeatureArea::Graphics:
+        break;
+    }
+    return core::msg("featureArea.graphics", "Графика");
 }
 
 const FeatureInfo* commandFeature(std::string_view cmd) noexcept {

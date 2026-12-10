@@ -84,11 +84,18 @@ std::vector<std::string> builtKeys() {
         for (const FieldGroup& group : page.groups) {
             addFields(addFields, group.fields);
             for (const DbField& field : group.fields) {
+                if (field.kind != DbFieldKind::Choice) {
+                    continue; // у выключателей (M14b) values — ID окна, а не значения выбора
+                }
                 for (const std::string_view value : dbChoiceValues(field)) {
                     keys.push_back("dbvalue." + std::string(field.label) + "." + std::string(value));
                 }
             }
         }
+    }
+    // Описания выключателей возможностей (M14b): что выключается.
+    for (const data::FeatureInfo& feature : data::featureTable()) {
+        keys.push_back("feature." + std::string(feature.id) + "Hint");
     }
     return keys;
 }
@@ -161,4 +168,18 @@ TEST_CASE("языки: английская таблица переводит с
     CHECK_FALSE(hasCyrillic(message));
     REQUIRE(loadLanguage(kLangDir, "ru"));
     CHECK(core::messageTable() == nullptr);
+}
+
+TEST_CASE("языки: названия возможностей и их окон — на языке редактора (M14b)") {
+    const LanguageGuard guard;
+    REQUIRE(loadLanguage(kLangDir, "en"));
+    for (const data::FeatureInfo& feature : data::featureTable()) {
+        CAPTURE(feature.id);
+        CHECK_FALSE(hasCyrillic(data::featureTitle(feature)));
+        CHECK_FALSE(hasCyrillic(data::featureAreaTitle(feature.area)));
+    }
+    CHECK(data::featureTitle(*data::findFeature("weather")) == "Weather");
+    REQUIRE(loadLanguage(kLangDir, "ru"));
+    CHECK(data::featureTitle(*data::findFeature("weather")) == "Погода");
+    CHECK(data::featureAreaTitle(data::FeatureArea::Graphics) == "Графика");
 }

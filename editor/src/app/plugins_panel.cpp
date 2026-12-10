@@ -343,6 +343,8 @@ void EditorApp::drawPluginsPanel() {
         ImGui::End();
         return;
     }
+    // Плагины выключены (M14b, «Технологии → Возможности»): окно серое, сверху — «Включить».
+    const bool pluginsOff = beginFeatureBlock("plugins");
     std::vector<PluginEntry> entries = pluginPanelEntries(*project, m_pluginFolders);
     const data::PluginManifests manifests = [this](std::string_view id) { return pluginManifest(std::string(id)); };
     const std::vector<data::ProjectPlugin> list = projectPlugins(entries);
@@ -402,6 +404,7 @@ void EditorApp::drawPluginsPanel() {
     // Слева — список, справа — выбранный плагин.
     if (!ImGui::BeginTable("layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
                            ImVec2(0.0f, ImGui::GetContentRegionAvail().y))) {
+        endFeatureBlock(pluginsOff);
         ImGui::End();
         return;
     }
@@ -482,6 +485,7 @@ void EditorApp::drawPluginsPanel() {
     }
     ImGui::EndChild();
     ImGui::EndTable();
+    endFeatureBlock(pluginsOff);
     ImGui::End();
 }
 
@@ -534,6 +538,19 @@ void EditorApp::drawPluginDetails(std::vector<PluginEntry>& entries, std::size_t
         }
     } else if (!entry.enabled) {
         hintText(tr("plugins.disabled"));
+    }
+    // Нужные плагину возможности (поле "features", API 5): выключенная — предупреждение с кнопкой «Включить».
+    for (const std::string& feature : data::disabledPluginFeatures(*def, projectFeatures())) {
+        const data::FeatureInfo* info = data::findFeature(feature);
+        ImGui::PushID(feature.c_str());
+        ImGui::TextColored(
+            ImVec4(1.0f, 0.78f, 0.4f, 1.0f), "%s",
+            trf("plugins.needsFeature", data::featureTitle(*info), data::featureAreaTitle(info->area)).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton(tr("features.enable"))) {
+            setFeature(feature, true);
+        }
+        ImGui::PopID();
     }
     if (ImGui::Button(tr("plugins.openFolder"))) {
         (void)core::openInSystem(m_project->paths().resolve("plugins/" + entry.id));

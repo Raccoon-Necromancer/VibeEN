@@ -419,6 +419,7 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     case DbFieldKind::WindowSkin:
     case DbFieldKind::GameIcon:
     case DbFieldKind::Build:
+    case DbFieldKind::Features:
         changed = drawProjectField(field, label, object, order);
         break;
     case DbFieldKind::Object: {

@@ -89,6 +89,18 @@ TEST_CASE("каждая команда таблицы по умолчанию р
         SummaryContext context;
         context.game = &game;
         CHECK(commandSummary(command, context).starts_with("cmd." + std::string(desc.id)));
+        // Возможность команды (M14b) — одна у редактора и движка: по имени и по виду разобранной команды.
+        if (parsed.ok() && !desc.loopOnly) {
+            const data::EventCommand& engineCommand = parsed.value->events[0].pages[0].commands[0];
+            CHECK(data::commandName(engineCommand) == desc.id);
+            CHECK(data::commandFeature(engineCommand) == data::commandFeature(desc.id));
+        }
+    }
+    // Каждая команда таблицы возможностей есть в таблице команд.
+    for (const data::FeatureInfo& feature : data::featureTable()) {
+        for (const std::string_view cmd : feature.commands) {
+            CHECK_MESSAGE(findCommand(cmd) != nullptr, cmd);
+        }
     }
     CHECK(ids.size() == commandTable().size()); // ID не повторяются
 

@@ -203,6 +203,12 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
                 if (m_listBattle && desc != nullptr && skippedInBattle(desc->id)) {
                     color = IM_COL32(120, 120, 125, 255);
                 }
+                // Команда выключенной возможности (M14b) — бледная, с пометкой, где выключатель.
+                if (const data::FeatureInfo* feature = desc != nullptr ? data::commandFeature(desc->id) : nullptr;
+                    feature != nullptr && !featureOn(feature->id)) {
+                    color = IM_COL32(120, 120, 125, 255);
+                    text += "  " + trf("commands.featureOff", data::featureAreaTitle(feature->area));
+                }
             } else if (row.kind == CommandRow::Kind::Branch) {
                 text = ": " + std::string(tr(row.term.c_str()));
                 if (!row.label.empty()) {
@@ -244,9 +250,15 @@ void EditorApp::drawCommandList(const std::string& path, const JsonPointer& root
                 }
             }
             ImGui::PopStyleColor();
-            if (m_listBattle && row.kind == CommandRow::Kind::Command && ImGui::IsItemHovered()) {
+            if (row.kind == CommandRow::Kind::Command && ImGui::IsItemHovered()) {
                 const JsonDocument* command = resolve(*document, row.command);
-                if (command != nullptr && skippedInBattle(stringOr(*command, "cmd"))) {
+                const std::string cmd = command != nullptr ? stringOr(*command, "cmd") : std::string();
+                const data::FeatureInfo* feature = data::commandFeature(cmd);
+                if (feature != nullptr && !featureOn(feature->id)) {
+                    ImGui::SetTooltip("%s", trf("commands.featureOffHint", data::featureTitle(*feature),
+                                                data::featureAreaTitle(feature->area))
+                                                .c_str());
+                } else if (m_listBattle && skippedInBattle(cmd)) {
                     ImGui::SetTooltip("%s", tr("commands.skippedInBattle"));
                 }
             }
@@ -512,8 +524,13 @@ void EditorApp::drawPalette() {
             if (static_cast<std::size_t>(desc.group) != group) {
                 continue;
             }
-            // Палитра боевых событий не предлагает команд, которые бой пропускает.
+            // Палитра боевых событий не предлагает команд, которые бой пропускает; ни одна — команд выключенных
+            // возможностей (M14b).
             if (m_paletteBattle && skippedInBattle(desc.id)) {
+                continue;
+            }
+            if (const data::FeatureInfo* feature = data::commandFeature(desc.id);
+                feature != nullptr && !featureOn(feature->id)) {
                 continue;
             }
             const std::string key = "cmd." + std::string(desc.id);
@@ -549,8 +566,9 @@ void EditorApp::drawPalette() {
     const PluginCommandItem* firstPlugin = nullptr;
     const gameplay::GameData& game = m_project->game();
     const std::vector<PluginCommandItem> pluginItems =
-        m_paletteBattle ? std::vector<PluginCommandItem>{}
-                        : pluginPalette(game.project.plugins, [&game](std::string_view id) { return game.plugin(id); });
+        m_paletteBattle || !featureOn("plugins")
+            ? std::vector<PluginCommandItem>{}
+            : pluginPalette(game.project.plugins, [&game](std::string_view id) { return game.plugin(id); });
     bool pluginHeader = false;
     for (const PluginCommandItem& item : pluginItems) {
         const std::string name = item.command->label + " (" + item.plugin->name + ")";

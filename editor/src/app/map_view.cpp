@@ -713,7 +713,7 @@ void EditorApp::drawMapWorld(render::Renderer& renderer, const render::RectF& vi
     const float tile = m_map.tileSize();
     // «Вид → Параллакс» (M13c): нижние слои — под всем, вместо тёмного фона карты (видны сквозь прозрачные тайлы и
     // за краем карты, как в игре).
-    const bool parallax = m_showParallax && !def.parallax.empty();
+    const bool parallax = m_showParallax && !def.parallax.empty() && featureOn("parallax"); // выключен (M14b) — нет
     if (parallax) {
         drawParallaxPreview(renderer, visible, data::ParallaxPlace::Below);
     }

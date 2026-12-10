@@ -486,7 +486,8 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
         flag(tr("page.through"), "through");
         ImGui::SameLine();
         flag(tr("page.directionFix"), "directionFix");
-        // Постоянный эффект частиц страницы (M13a): идёт, пока страница действует.
+        // Постоянный эффект частиц страницы (M13a): идёт, пока страница действует. Частицы выключены (M14b) — серое.
+        bool off = beginFeatureBlock("particles");
         int particles = intOr(page, "particles", 0);
         const std::string current =
             particles == 0 ? std::string(tr("page.noParticles")) : recordName(Record::Particle, particles);
@@ -508,6 +509,8 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", tr("page.particlesHint"));
         }
+        endFeatureBlock(off);
+        off = beginFeatureBlock("lighting"); // тень и свет страницы — возможность «Свет и тени» (M14b)
         // Тень и свет страницы (M13d). Тень по умолчанию — у персонажа (графика — лист), у тайла и пустого события
         // её нет; совпадает с умолчанием — поля в файле нет.
         const JsonDocument graphic = valueOr(page, "graphic", JsonDocument::object());
@@ -540,7 +543,9 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
             });
         }
         ImGui::PopItemWidth();
+        endFeatureBlock(off);
         // Материал персонажа (M13e): шейдер плагина вида «материал» и его параметры; «нет» — поля в файле нет.
+        off = beginFeatureBlock("pluginShaders");
         const JsonDocument material = valueOr(page, "material", JsonDocument::object());
         std::string shader = material.is_object() ? stringOr(material, "shader") : std::string();
         ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
@@ -574,6 +579,7 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
             ImGui::Unindent();
         }
         ImGui::PopItemWidth();
+        endFeatureBlock(off);
     }
     if (ImGui::CollapsingHeader(tr("page.movement"), ImGuiTreeNodeFlags_DefaultOpen)) {
         drawPageMovement(page, pagePointer);

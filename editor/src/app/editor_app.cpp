@@ -917,7 +917,8 @@ void EditorApp::drawMenuBar() {
         // Погода (M13b): погода движка поверх карты в окне карты.
         drawWeatherMenu();
         // Параллакс (M13c): слои карты под тайлами и над ними в окне карты.
-        ImGui::MenuItem(tr("menu.view.parallax"), nullptr, &m_showParallax, m_project != nullptr);
+        ImGui::MenuItem(tr("menu.view.parallax"), nullptr, &m_showParallax,
+                        m_project != nullptr && featureOn("parallax"));
         // Освещение и тени (M13d): свет и тени карты в окне карты в выбранный час.
         drawLightingMenu();
         // Фильтры плагинов (M13e): шейдеры плагинов на карте в окне карты.

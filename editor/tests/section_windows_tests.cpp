@@ -125,13 +125,39 @@ TEST_CASE("окна разделов: ни одно поле файла прое
         }
         const auto it = covered.find(std::string(key));
         REQUIRE_MESSAGE(it != covered.end(), "поле проекта без раздела: " << key);
-        CHECK_MESSAGE(it->second == 1, key);
+        // Выключатели (M14b) — в разделах «Возможности» трёх окон, у каждого свои флажки.
+        CHECK_MESSAGE(it->second == (key == "features" ? 3 : 1), key);
     }
     CHECK(covered.size() == projectKeyOrder().size() - 3);
     CHECK(fieldPage(FieldFile::Project, "font")->id == "windows");
     CHECK(fieldPage(FieldFile::Project, "title")->window == SectionWindow::Technology);
     CHECK(fieldPage(FieldFile::Project, "start")->window == SectionWindow::Gameplay);
     CHECK(fieldPage(FieldFile::Project, "build")->id == "build");
+    CHECK(fieldPage(FieldFile::Project, "features")->window == SectionWindow::Gameplay);
+    CHECK(fieldPage(FieldFile::Project, "features", "weather")->window == SectionWindow::Graphics);
+    CHECK(fieldPage(FieldFile::Project, "features", "plugins")->window == SectionWindow::Technology);
+    CHECK(fieldPage(FieldFile::Project, "features", "battle")->id == "features");
+}
+
+TEST_CASE("окна разделов: «Возможности» в трёх окнах, разделы выключаемых возможностей знают свою (M14b)") {
+    for (const data::FeatureArea area :
+         {data::FeatureArea::Gameplay, data::FeatureArea::Technology, data::FeatureArea::Graphics}) {
+        const WindowPage* page = findPage(featureWindow(area), "features");
+        REQUIRE(page != nullptr);
+        CHECK(page == &windowPages(featureWindow(area)).back()); // последний раздел окна
+        REQUIRE(page->groups.size() == 1);
+        CHECK(page->groups[0].fields[0].kind == DbFieldKind::Features);
+        CHECK(page->groups[0].fields[0].values == data::featureAreaId(area));
+    }
+    CHECK(findPage(SectionWindow::Gameplay, "battle")->feature == "battle");
+    CHECK(sectionPage(DbSection::Troops)->feature == "battle");
+    CHECK(sectionPage(DbSection::Particles)->feature == "particles");
+    CHECK(findPage(SectionWindow::Graphics, "shaders")->feature == "pluginShaders");
+    CHECK(sectionPage(DbSection::Actors)->feature.empty());
+    for (const WindowPage& page : windowPages()) {
+        const bool known = page.feature.empty() || data::findFeature(page.feature) != nullptr;
+        CHECK_MESSAGE(known, page.id);
+    }
 }
 
 TEST_CASE("окна разделов: каждое поле разделов читает разборщик движка") {

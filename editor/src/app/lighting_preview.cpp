@@ -61,7 +61,7 @@ void EditorApp::destroyLightingPreview() {
 
 void EditorApp::drawLightingMenu() {
     LightingPreview& p = m_lightingPreview;
-    if (!ImGui::BeginMenu(tr("menu.view.lighting"), m_project != nullptr)) {
+    if (!ImGui::BeginMenu(tr("menu.view.lighting"), m_project != nullptr && featureOn("lighting"))) {
         return;
     }
     ImGui::MenuItem(tr("menu.view.lightingShow"), nullptr, &p.shown);
@@ -81,7 +81,9 @@ void EditorApp::drawLightingMenu() {
 void EditorApp::renderLightingPreview() {
     LightingPreview& p = m_lightingPreview;
     p.ready = false;
-    if (!p.shown || !m_project || !m_map.def || m_map.tiles.empty() || m_canvasSize.x < 8.0f || m_canvasSize.y < 8.0f) {
+    // Свет и тени выключены (M14b) — предпросмотра нет.
+    if (!p.shown || !m_project || !featureOn("lighting") || !m_map.def || m_map.tiles.empty() ||
+        m_canvasSize.x < 8.0f || m_canvasSize.y < 8.0f) {
         if (!p.shown && p.built) {
             destroyLightingPreview(); // выключен — цели не нужны (создать их снова — дело одного кадра)
         }

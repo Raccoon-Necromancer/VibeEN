@@ -88,6 +88,8 @@ public:
     [[nodiscard]] const gameplay::GameData& game() const noexcept { return m_game; }
     // Ошибки проекта на момент последней проверки (решение 5 плана M5c): по одной на файл.
     [[nodiscard]] const std::vector<gameplay::ProjectIssue>& issues() const noexcept { return m_issues; }
+    // Предупреждения последней проверки (M14b: выключенные возможности): не ошибки — сборку и плейтест не держат.
+    [[nodiscard]] const std::vector<gameplay::ProjectIssue>& warnings() const noexcept { return m_warnings; }
     // Проверить проект заново по документам: данные игры и ошибки. Редактор вызывает её при сохранении и
     // кнопкой; идущая в фоне проверка (startCheck) при этом отменяется.
     void refresh();
@@ -285,6 +287,7 @@ private:
     std::string m_checkFile; // "project://<файл проекта>" — для проверки
     gameplay::GameData m_game;
     std::vector<gameplay::ProjectIssue> m_issues;
+    std::vector<gameplay::ProjectIssue> m_warnings;
     data::TilemapDatabase m_tilemaps;
     std::uint64_t m_tilemapsRevision = 0;
     std::uint64_t m_editCount = 0;

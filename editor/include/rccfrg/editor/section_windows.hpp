@@ -8,6 +8,7 @@
 //
 // Надписи: окно — термин "panel.<ID окна>", раздел записей — "db.section.<ID>", остальные разделы — "section.<ID>".
 
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/editor/database_documents.hpp>
 
 #include <cstddef>
@@ -44,6 +45,8 @@ struct WindowPage {
     PageKind kind = PageKind::Fields;
     DbSection records = DbSection::Actors; // Records
     std::span<const FieldGroup> groups; // Fields
+    // Возможность, без которой раздел не работает в игре (M14b): выключена — форма серая, с кнопкой «Включить».
+    std::string_view feature = {};
 };
 
 // ID окна: "database", "gameplay", "technology", "graphics" (флаг --window, термин "panel.<ID>").
@@ -65,7 +68,12 @@ struct WindowPage {
 // Раздел, который правит поле key (ключ верхнего уровня) файла file; nullptr — поле не правит ни один раздел
 // (у файла проекта — "format", "version" и "plugins": список плагинов — окно «Плагины»). Блок "time" «Системы»
 // поделён: subkey "curve" — кривая суток («Графика → Освещение и сутки»), остальное — часы («Геймплей → Время суток»).
+// Объект "features" файла проекта (M14b) — в разделах «Возможности» трёх окон: subkey — ID возможности (её окно),
+// без него — «Геймплей».
 [[nodiscard]] const WindowPage* fieldPage(FieldFile file, std::string_view key, std::string_view subkey = {});
+
+// Окно, в разделе «Возможности» которого выключатель области area (M14b).
+[[nodiscard]] SectionWindow featureWindow(data::FeatureArea area) noexcept;
 
 // Ключи файла проекта в привычном порядке (как в демо и шаблоне): правка формы вписывает новое поле на его место.
 [[nodiscard]] std::span<const std::string_view> projectKeyOrder();

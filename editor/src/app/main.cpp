@@ -279,11 +279,13 @@ int main(int argc, char** argv) {
         for (const auto& issue : editorProject.issues()) {
             messages.push_back(issue.message);
         }
-        // Шейдеры включённых плагинов (M13e): .spv рядом с исходником, ошибки компиляции — ошибки проверки.
+        // Шейдеры включённых плагинов (M13e): .spv рядом с исходником, ошибки компиляции — ошибки проверки. Шейдеры
+        // плагинов выключены (M14b) — не компилируются: игра их не читает.
         const gameplay::GameData& checked = editorProject.game();
+        const bool shadersOn = data::featureEnabled(checked.project.features, "pluginShaders");
         for (const data::ProjectPlugin& entry : checked.project.plugins) {
             const data::PluginDef* plugin = checked.plugin(entry.id);
-            if (!entry.enabled || plugin == nullptr) {
+            if (!entry.enabled || plugin == nullptr || !shadersOn) {
                 continue;
             }
             for (const shaders::PluginShaderStatus& status :
@@ -299,7 +301,14 @@ int main(int argc, char** argv) {
         for (const std::string& message : messages) {
             std::printf("%s\n", message.c_str());
         }
+        // Предупреждения (M14b: выключенные возможности) — после ошибок, код выхода от них не зависит.
+        for (const gameplay::ProjectIssue& warning : editorProject.warnings()) {
+            std::printf("%s\n", editor::trf("cli.warning", warning.message).c_str());
+        }
         std::printf("%s\n", editor::trf("cli.checkDone", messages.size()).c_str());
+        if (!editorProject.warnings().empty()) {
+            std::printf("%s\n", editor::trf("cli.checkWarnings", editorProject.warnings().size()).c_str());
+        }
         return messages.empty() ? 0 : 1;
     }
 

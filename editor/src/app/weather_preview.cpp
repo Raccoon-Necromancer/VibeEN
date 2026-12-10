@@ -55,7 +55,9 @@ data::WeatherSetting EditorApp::wantedPreviewWeather() const {
 
 void EditorApp::updateWeatherPreview() {
     WeatherPreview& p = m_weatherPreview;
-    const data::WeatherSetting wanted = m_project && m_map.def ? wantedPreviewWeather() : data::WeatherSetting{};
+    // Погода выключена (M14b) — её нет и в окне карты.
+    const data::WeatherSetting wanted =
+        m_project && m_map.def && featureOn("weather") ? wantedPreviewWeather() : data::WeatherSetting{};
     if (wanted.none() && (!p.weather || p.weather->particleCount() == 0)) {
         p.weather.reset(); // погоды нет и частицы долетели — система частиц не нужна
         p.map.clear();
@@ -113,7 +115,7 @@ void EditorApp::drawWeatherPreview(render::Renderer& renderer, const render::Rec
 
 void EditorApp::drawWeatherMenu() {
     WeatherPreview& p = m_weatherPreview;
-    if (!ImGui::BeginMenu(tr("menu.view.weather"), m_project != nullptr)) {
+    if (!ImGui::BeginMenu(tr("menu.view.weather"), m_project != nullptr && featureOn("weather"))) {
         return;
     }
     const auto item = [&](const char* term, int mode) {

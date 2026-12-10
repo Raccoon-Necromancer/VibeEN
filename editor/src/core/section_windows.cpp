@@ -21,9 +21,9 @@ constexpr DbField projectObject(std::string_view key, std::string_view label, st
 }
 
 // --- поля файла проекта (data/project.hpp: parseProject)
-constexpr std::string_view kProjectOrder[] = {"format", "version", "id",     "title", "language",   "tileSize",
-                                              "filter", "start",   "player", "font",  "windowSkin", "titleScreen",
-                                              "sounds", "plugins", "icon",   "build"};
+constexpr std::string_view kProjectOrder[] = {"format", "version", "id",       "title", "language",   "tileSize",
+                                              "filter", "start",   "player",   "font",  "windowSkin", "titleScreen",
+                                              "sounds", "plugins", "features", "icon",  "build"};
 constexpr std::string_view kPlayerOrder[] = {"sheet"};
 constexpr DbField kPlayer[] = {projectField("sheet", K::Sheet, "playerSheet", false)};
 constexpr std::string_view kUiSoundsOrder[] = {"cursor", "ok", "cancel"};
@@ -61,6 +61,16 @@ constexpr DbField kWindowsProject[] = {
     projectField("font", K::Font, "font", true),
 };
 constexpr DbField kTitleProject[] = {projectObject("titleScreen", "titleScreen", kTitle, kTitleOrder, true)};
+// Выключатели возможностей (M14b): один объект "features", у каждого окна — свои флажки (values — ID окна).
+constexpr DbField kFeaturesGameplay[] = {
+    {"features", K::Features, "featuresGameplay", 0, 0, 0, "gameplay", S::Actors, {}, true, {}, {}}};
+constexpr DbField kFeaturesTechnology[] = {
+    {"features", K::Features, "featuresTechnology", 0, 0, 0, "technology", S::Actors, {}, true, {}, {}}};
+constexpr DbField kFeaturesGraphics[] = {
+    {"features", K::Features, "featuresGraphics", 0, 0, 0, "graphics", S::Actors, {}, true, {}, {}}};
+constexpr FieldGroup kFeaturesGameplayGroups[] = {{FieldFile::Project, kFeaturesGameplay}};
+constexpr FieldGroup kFeaturesTechnologyGroups[] = {{FieldFile::Project, kFeaturesTechnology}};
+constexpr FieldGroup kFeaturesGraphicsGroups[] = {{FieldFile::Project, kFeaturesGraphics}};
 
 // Поле «Системы» по ключу (и виду — у поделённого блока "time"): описания — из kSystemFields
 // (database_documents.cpp), чтобы форма раздела была той же, что у прежней формы «Системы».
@@ -138,7 +148,10 @@ struct Tables {
         // «База данных»: всё RPG-содержимое — разделы записей по порядку, затем общие события и имена.
         for (const DbSectionDesc& desc : databaseSections()) {
             if (desc.isList() && desc.section != S::Animations && desc.section != S::Particles) {
-                pages.push_back({W::Database, desc.id, PageKind::Records, desc.section, {}});
+                // Враги и группы — только для боя (M14b).
+                const bool battleOnly = desc.section == S::Enemies || desc.section == S::Troops;
+                pages.push_back(
+                    {W::Database, desc.id, PageKind::Records, desc.section, {}, battleOnly ? "battle" : ""});
             }
         }
         pages.push_back({W::Database, "common-events", PageKind::CommonEvents, S::Actors, {}});
@@ -147,22 +160,25 @@ struct Tables {
         pages.push_back({W::Gameplay, "start", PageKind::Fields, S::System, startGroups});
         pages.push_back({W::Gameplay, "equipment", PageKind::Fields, S::System, equipmentGroups});
         pages.push_back({W::Gameplay, "elements", PageKind::Fields, S::System, elementsGroups});
-        pages.push_back({W::Gameplay, "battle", PageKind::Fields, S::System, battleGroups});
-        pages.push_back({W::Gameplay, "saves", PageKind::Fields, S::System, savesGroups});
-        pages.push_back({W::Gameplay, "time", PageKind::Fields, S::System, clockGroups});
+        pages.push_back({W::Gameplay, "battle", PageKind::Fields, S::System, battleGroups, "battle"});
+        pages.push_back({W::Gameplay, "saves", PageKind::Fields, S::System, savesGroups, "saves"});
+        pages.push_back({W::Gameplay, "time", PageKind::Fields, S::System, clockGroups, "dayTime"});
+        pages.push_back({W::Gameplay, "features", PageKind::Fields, S::System, kFeaturesGameplayGroups});
         // «Технологии» — проект, экран, звук, сборка.
         pages.push_back({W::Technology, "project", PageKind::Fields, S::System, projectGroups});
         pages.push_back({W::Technology, "screen", PageKind::Fields, S::System, screenGroups});
         pages.push_back({W::Technology, "sound", PageKind::Fields, S::System, soundGroups});
         pages.push_back({W::Technology, "build", PageKind::Fields, S::System, buildGroups});
+        pages.push_back({W::Technology, "features", PageKind::Fields, S::System, kFeaturesTechnologyGroups});
         // «Графика» — окна, иконки, титул, анимации, частицы, свет, шейдеры.
         pages.push_back({W::Graphics, "windows", PageKind::Fields, S::System, windowsGroups});
         pages.push_back({W::Graphics, "icons", PageKind::Fields, S::System, iconsGroups});
         pages.push_back({W::Graphics, "title", PageKind::Fields, S::System, titleGroups});
         pages.push_back({W::Graphics, "animations", PageKind::Records, S::Animations, {}});
-        pages.push_back({W::Graphics, "particles", PageKind::Records, S::Particles, {}});
-        pages.push_back({W::Graphics, "lighting", PageKind::Fields, S::System, curveGroups});
-        pages.push_back({W::Graphics, "shaders", PageKind::PluginShaders, S::System, {}});
+        pages.push_back({W::Graphics, "particles", PageKind::Records, S::Particles, {}, "particles"});
+        pages.push_back({W::Graphics, "lighting", PageKind::Fields, S::System, curveGroups, "lighting"});
+        pages.push_back({W::Graphics, "shaders", PageKind::PluginShaders, S::System, {}, "pluginShaders"});
+        pages.push_back({W::Graphics, "features", PageKind::Fields, S::System, kFeaturesGraphicsGroups});
     }
 };
 
@@ -234,7 +250,24 @@ const WindowPage* sectionPage(DbSection section) {
     return nullptr;
 }
 
+SectionWindow featureWindow(data::FeatureArea area) noexcept {
+    switch (area) {
+    case data::FeatureArea::Gameplay:
+        return W::Gameplay;
+    case data::FeatureArea::Technology:
+        return W::Technology;
+    case data::FeatureArea::Graphics:
+        break;
+    }
+    return W::Graphics;
+}
+
 const WindowPage* fieldPage(FieldFile file, std::string_view key, std::string_view subkey) {
+    // Выключатели (M14b): раздел «Возможности» окна возможности subkey.
+    if (file == FieldFile::Project && key == "features") {
+        const data::FeatureInfo* feature = data::findFeature(subkey);
+        return findPage(featureWindow(feature != nullptr ? feature->area : data::FeatureArea::Gameplay), "features");
+    }
     for (const WindowPage& page : windowPages()) {
         for (const FieldGroup& group : page.groups) {
             if (group.file != file) {

@@ -6,6 +6,7 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/core/version.hpp>
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/data/plugin.hpp>
 
 #include <algorithm>
@@ -799,6 +800,183 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
     }
 }
 
+namespace {
+
+// Где выключенное используется в документе событий (карта, общее событие, группы врагов): команды выключенных
+// возможностей; у страниц — частицы, свет и материал; у карты (верхний уровень) — погода, параллакс, освещение и
+// встречи. Предупреждение — у каждого места.
+class FeatureUses {
+public:
+    FeatureUses(const data::Features& features, Issues& warnings) : m_features(features), m_warnings(warnings) {}
+
+    void map(const data::JsonDocument& document, const std::string& file) {
+        if (!document.is_object()) {
+            return;
+        }
+        const auto has = [&](std::string_view key) {
+            const auto it = document.find(key);
+            return it != document.end() ? &*it : nullptr;
+        };
+        if (const data::JsonDocument* weather = has("weather");
+            weather != nullptr && weather->is_object() && weather->value("kind", std::string("none")) != "none") {
+            use(file, "weather", "weather");
+        }
+        if (const data::JsonDocument* parallax = has("parallax");
+            parallax != nullptr && parallax->is_array() && !parallax->empty()) {
+            use(file, "parallax", "parallax");
+        }
+        if (const data::JsonDocument* lighting = has("lighting");
+            lighting != nullptr && lighting->is_object() && lighting->value("mode", std::string("none")) != "none") {
+            use(file, "lighting", "lighting");
+        }
+        if (const data::JsonDocument* encounters = has("encounters");
+            encounters != nullptr && encounters->is_object()) {
+            const auto troops = encounters->find("troops");
+            if (troops != encounters->end() && troops->is_array() && !troops->empty()) {
+                use(file, "encounters", "encounters");
+            }
+        }
+        events(document, {}, file);
+    }
+
+    void events(const data::JsonDocument& value, const std::string& path, const std::string& file) {
+        if (value.is_object()) {
+            if (const auto cmd = value.find("cmd"); cmd != value.end() && cmd->is_string()) {
+                if (const data::FeatureInfo* feature = data::commandFeature(cmd->get<std::string>())) {
+                    use(file, path, feature->id, cmd->get<std::string>());
+                }
+            }
+            // Поля страницы события ("…pages[2]"): с тем же именем в аргументах команд — не они.
+            const std::size_t dot = path.rfind('.');
+            const std::string_view last =
+                dot == std::string::npos ? std::string_view(path) : std::string_view(path).substr(dot + 1);
+            if (last.starts_with("pages[")) {
+                if (const auto particles = value.find("particles");
+                    particles != value.end() && particles->is_number_integer() && particles->get<int>() != 0) {
+                    use(file, childPath(path, "particles"), "particles");
+                }
+                if (const auto light = value.find("light"); light != value.end() && light->is_object()) {
+                    use(file, childPath(path, "light"), "lighting");
+                }
+                if (const auto material = value.find("material"); material != value.end() && material->is_object()) {
+                    use(file, childPath(path, "material"), "pluginShaders");
+                }
+            }
+            for (const auto& [key, member] : value.items()) {
+                if (member.is_structured()) {
+                    events(member, childPath(path, key), file);
+                }
+            }
+        } else if (value.is_array()) {
+            for (std::size_t i = 0; i < value.size(); ++i) {
+                if (value[i].is_structured()) {
+                    events(value[i], path + "[" + std::to_string(i) + "]", file);
+                }
+            }
+        }
+    }
+
+private:
+    // Место path файла file использует возможность id (command — команда события, пусто — поле).
+    void use(const std::string& file, const std::string& path, std::string_view id, const std::string& command = {}) {
+        const data::FeatureInfo* feature = data::findFeature(id);
+        if (feature == nullptr || data::featureEnabled(m_features, *feature)) {
+            return;
+        }
+        // Свой выключатель включён — выключена та, без которой она не работает (встречи без боя): её и называем.
+        const data::FeatureInfo* off =
+            data::featureFlag(m_features, *feature) ? data::findFeature(feature->needs) : feature;
+        const std::string title = data::featureTitle(*off);
+        const std::string area = data::featureAreaTitle(off->area);
+        m_warnings.field(
+            file, path,
+            command.empty() ? core::msg("check.featureField",
+                                        "использует выключенную возможность «{0}» ({1} → Возможности)", title, area)
+                            : core::msg("check.featureCommand",
+                                        "команда \"{0}\" пропускается: выключена возможность «{1}» ({2} → Возможности)",
+                                        command, title, area));
+    }
+
+    const data::Features& m_features;
+    Issues& m_warnings;
+};
+
+} // namespace
+
+void checkFeatures(const GameData& game, const std::string& projectFile, const ProjectFiles& files,
+                   std::vector<ProjectIssue>& warnings) {
+    Issues issues(warnings);
+    const std::string projectName = fileName(projectFile);
+    const data::Features& features = game.project.features;
+    // Незнакомые ключи "features": выключатель возможности, которой у движка нет (опечатка или движок новее).
+    if (const std::optional<std::vector<std::uint8_t>> bytes = files(projectName)) {
+        std::string error;
+        if (const std::optional<data::JsonDocument> document = data::parseJsonDocument(*bytes, error);
+            document && document->is_object()) {
+            const auto object = document->find("features");
+            if (object != document->end() && object->is_object()) {
+                for (const auto& [key, value] : object->items()) {
+                    if (data::findFeature(key) == nullptr) {
+                        issues.field(projectName, "features." + key,
+                                     core::msg("check.unknownFeature",
+                                               "неизвестная возможность «{0}»: её выключатель не действует", key));
+                    }
+                }
+            }
+        }
+    }
+    if (features.allEnabled()) {
+        return;
+    }
+    // Плагины проекта при выключенных плагинах и нужные включённым плагинам выключенные возможности.
+    const std::vector<data::ProjectPlugin>& plugins = game.project.plugins;
+    for (std::size_t i = 0; i < plugins.size(); ++i) {
+        const data::ProjectPlugin& entry = plugins[i];
+        if (!entry.enabled) {
+            continue;
+        }
+        const std::string at = "plugins[" + std::to_string(i) + "]";
+        if (!features.plugins) {
+            issues.field(projectName, at,
+                         core::msg("check.pluginsOff", "плагин {0} не загружается: выключена возможность «{1}»",
+                                   pluginName(game, entry.id), data::featureTitle(*data::findFeature("plugins"))));
+            continue;
+        }
+        if (const data::PluginDef* plugin = game.plugin(entry.id); plugin != nullptr && !plugin->tooNew()) {
+            for (const std::string& id : data::disabledPluginFeatures(*plugin, features)) {
+                issues.field(projectName, at,
+                             core::msg("check.pluginFeature", "плагину {0} нужна выключенная возможность «{1}»",
+                                       pluginName(game, entry.id), data::featureTitle(*data::findFeature(id))));
+            }
+        }
+    }
+    // События: карты, общие события, боевые страницы групп.
+    FeatureUses uses(features, issues);
+    const auto document = [&files](const std::string& path) -> std::optional<data::JsonDocument> {
+        const std::optional<std::vector<std::uint8_t>> bytes = files(path);
+        if (!bytes) {
+            return std::nullopt;
+        }
+        std::string error;
+        return data::parseJsonDocument(*bytes, error); // ошибку JSON уже показал разборщик файла
+    };
+    for (const data::MapIndexEntry& entry : game.maps.maps) {
+        const std::string path = "data/maps/" + entry.file;
+        if (const std::optional<data::JsonDocument> map = document(path)) {
+            uses.map(*map, path);
+        }
+    }
+    for (const auto& [id, event] : game.commonEvents) {
+        const std::string path = "data/common-events/" + std::to_string(id) + ".json";
+        if (const std::optional<data::JsonDocument> common = document(path)) {
+            uses.events(*common, {}, path);
+        }
+    }
+    if (const std::optional<data::JsonDocument> troops = document("data/database/troops.json")) {
+        uses.events(*troops, {}, "data/database/troops.json");
+    }
+}
+
 ProjectData checkProject(const std::string& projectFile, const ProjectFiles& projectFiles, const FormulaCheck& formulas,
                          const GameData* previous) {
     // Каждый файл — одно чтение на проверку: карты и разделы базы данных читают несколько проходов (раньше
@@ -825,6 +1003,7 @@ ProjectData checkProject(const std::string& projectFile, const ProjectFiles& pro
             Issues(result.issues).add(std::move(file), std::move(error));
         }
     }
+    checkFeatures(result.game, projectFile, files, result.warnings);
     return result;
 }
 

@@ -366,6 +366,7 @@ void EditorProject::applyCheck(CheckResult result) {
     }
     m_game = std::move(result.data.game);
     m_issues = std::move(result.data.issues);
+    m_warnings = std::move(result.data.warnings);
     m_checkedEdit = result.edit;
     ++m_checkCount;
     if (m_databaseCheck == 0 || result.database != m_checkedDatabase) {

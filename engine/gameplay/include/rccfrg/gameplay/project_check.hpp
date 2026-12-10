@@ -41,6 +41,8 @@ struct ProjectIssue {
 struct ProjectData {
     GameData game;
     std::vector<ProjectIssue> issues;
+    // Предупреждения (M14b): не ошибки — игра с ними загружается, сборка и плейтест не останавливаются.
+    std::vector<ProjectIssue> warnings;
 };
 
 // Проверка формул навыков (выражения JavaScript компилирует модуль script): первая ошибка (файл, путь
@@ -68,8 +70,15 @@ void checkMaps(const GameData& game, const ProjectFiles& files, std::vector<Proj
 void checkPlugins(GameData& game, const std::string& projectFile, const ProjectFiles& files,
                   std::vector<ProjectIssue>& list);
 
+// Выключенные возможности (M14b, data/features.hpp) — предупреждения, не ошибки: где выключенное ещё используется
+// (команды событий карт, общих событий и боевых страниц групп; частицы, свет и материал страниц; погода, параллакс,
+// освещение и встречи карт), каким включённым плагинам нужна выключенная возможность, плагины проекта при
+// выключенных плагинах и незнакомые ключи объекта "features" (выключатель не действует). Путь — до места.
+void checkFeatures(const GameData& game, const std::string& projectFile, const ProjectFiles& files,
+                   std::vector<ProjectIssue>& warnings);
+
 // Весь проект: loadProjectData, карты, плагины, ссылки на файлы ресурсов (asset_refs.hpp — по файлам на
-// диске в корне проекта) и формулы (если formulas задана).
+// диске в корне проекта), формулы (если formulas задана) и предупреждения о выключенных возможностях.
 [[nodiscard]] ProjectData checkProject(const std::string& projectFile, const ProjectFiles& files,
                                        const FormulaCheck& formulas = {}, const GameData* previous = nullptr);
 

@@ -98,6 +98,8 @@ enum class DbFieldKind : std::uint8_t {
     WindowSkin, // скин окон — метаданные assets/system/*.meta.json
     GameIcon, // значок игры (PNG из assets/) — у окна, у .exe и APK
     Build, // настройки сборки "build" — те же поля, что в окне «Собрать игру…»
+    // --- выключатели возможностей (M14b)
+    Features, // объект "features" файла проекта: выключатели окна values ("gameplay", "technology", "graphics")
 };
 
 struct DbField {

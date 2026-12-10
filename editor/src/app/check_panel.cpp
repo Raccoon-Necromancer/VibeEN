@@ -24,6 +24,13 @@ namespace rccfrg::editor {
 
 namespace {
 
+// Предупреждения «Проверки» (M14b) — янтарным, ошибки — красным.
+constexpr ImVec4 kWarningColor{1.0f, 0.8f, 0.4f, 1.0f};
+
+} // namespace
+
+namespace {
+
 // Ключи, под которыми в команде лежат вложенные списки команд.
 const std::set<std::string, std::less<>> kListKeys = {"commands", "then", "else", "win", "escape", "lose"};
 
@@ -302,8 +309,11 @@ void EditorApp::drawCheckPanel() {
         shown = &withShaders;
     }
     const std::vector<gameplay::ProjectIssue>& issues = *shown;
-    const std::string title =
-        issues.empty() ? std::string(tr("panel.check")) : trf("panel.checkCount", std::to_string(issues.size()));
+    // Предупреждения (M14b: выключенные возможности) — после ошибок, другим цветом; сборку и плейтест не держат.
+    const std::vector<gameplay::ProjectIssue>& warnings = m_project->warnings();
+    const std::string title = !issues.empty()     ? trf("panel.checkCount", std::to_string(issues.size()))
+                              : !warnings.empty() ? trf("panel.checkWarnings", std::to_string(warnings.size()))
+                                                  : std::string(tr("panel.check"));
     if (!ImGui::Begin((title + "###check").c_str(), &m_showCheck)) {
         ImGui::End();
         return;
@@ -321,6 +331,10 @@ void EditorApp::drawCheckPanel() {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", tr(pending ? "check.pending" : "check.hint"));
     }
+    if (!warnings.empty()) {
+        ImGui::SameLine();
+        ImGui::TextColored(kWarningColor, "%s", trf("check.warningCount", std::to_string(warnings.size())).c_str());
+    }
     if (ImGui::BeginTable("issues", 3,
                           ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
                               ImGuiTableFlags_Resizable)) {
@@ -329,14 +343,15 @@ void EditorApp::drawCheckPanel() {
         ImGui::TableSetupColumn(tr("check.where"), ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 18.0f);
         ImGui::TableSetupColumn(tr("check.message"), ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
-        std::optional<std::size_t> open;
-        for (std::size_t i = 0; i < issues.size(); ++i) {
-            const gameplay::ProjectIssue& issue = issues[i];
+        const gameplay::ProjectIssue* open = nullptr;
+        for (std::size_t i = 0; i < issues.size() + warnings.size(); ++i) {
+            const bool warning = i >= issues.size();
+            const gameplay::ProjectIssue& issue = warning ? warnings[i - issues.size()] : issues[i];
             ImGui::PushID(static_cast<int>(i));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             if (ImGui::Selectable(issue.file.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) {
-                open = i;
+                open = &issue;
             }
             ImGui::TableNextColumn();
             const std::optional<JsonPointer> pointer = pointerFromEnginePath(issue.field);
@@ -357,12 +372,18 @@ void EditorApp::drawCheckPanel() {
                     break;
                 }
             }
-            ImGui::TextWrapped("%s", message.c_str());
+            if (warning) {
+                ImGui::PushStyleColor(ImGuiCol_Text, kWarningColor);
+                ImGui::TextWrapped("%s", trf("check.warning", message).c_str());
+                ImGui::PopStyleColor();
+            } else {
+                ImGui::TextWrapped("%s", message.c_str());
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
-        if (open) {
-            openIssue(issues[*open]);
+        if (open != nullptr) {
+            openIssue(*open);
         }
     }
     ImGui::End();

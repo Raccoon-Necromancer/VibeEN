@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace rccfrg::data {
@@ -90,6 +91,9 @@ struct FeatureInfo {
 [[nodiscard]] const FeatureInfo* findFeature(std::string_view id) noexcept;
 // "gameplay", "technology", "graphics".
 [[nodiscard]] std::string_view featureAreaId(FeatureArea area) noexcept;
+// Название возможности и её окна на языке сообщений (core::msg): «Погода», «Графика».
+[[nodiscard]] std::string featureTitle(const FeatureInfo& info);
+[[nodiscard]] std::string featureAreaTitle(FeatureArea area);
 // Возможность команды событий "cmd" ("weather" → погода); nullptr — команда есть всегда.
 [[nodiscard]] const FeatureInfo* commandFeature(std::string_view cmd) noexcept;
 

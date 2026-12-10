@@ -611,6 +611,25 @@ private:
     // Поля файла проекта (project_fields.cpp): ID, язык, стартовая точка, шрифт, скин окон, значок, сборка.
     bool drawProjectField(const DbField& field, const char* label, JsonDocument& object,
                           std::span<const std::string_view> order);
+    // --- выключатели возможностей (features_page.cpp, M14b)
+    // Выключатели проекта — из документа файла проекта (сразу после правки, без ожидания проверки).
+    [[nodiscard]] const data::Features& projectFeatures();
+    // Возможность работает (с той, без которой не работает); неизвестный ID — да.
+    [[nodiscard]] bool featureOn(std::string_view id);
+    // Включить или выключить возможность — шаг истории над файлом проекта.
+    void setFeature(std::string_view id, bool enabled);
+    // Выключатель в объекте "features" рабочей копии файла проекта: пишется только выключенное.
+    static void writeFeature(JsonDocument& project, std::string_view id, bool enabled,
+                             std::span<const std::string_view> order);
+    // Блок выключенной возможности id: строка «… выключена» с кнопками «Включить» и «К выключателю», дальше — серое
+    // до endFeatureBlock. true — выключена (endFeatureBlock(true) закрывает серое).
+    bool beginFeatureBlock(std::string_view id);
+    void endFeatureBlock(bool disabled);
+    // Раздел «Возможности» окна: флажки области field.values с описаниями (поле "features" файла проекта).
+    bool drawFeatures(const DbField& field, JsonDocument& object, std::span<const std::string_view> order);
+    data::Features m_features;
+    std::uint64_t m_featuresRevision = ~std::uint64_t{0};
+    const EditorProject* m_featuresProject = nullptr;
     // Стартовая точка: карта, клетка на мини-карте, направление.
     bool drawStartPoint(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     // Значок игры (рабочая копия файла проекта); true — изменился.

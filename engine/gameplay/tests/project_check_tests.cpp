@@ -72,6 +72,40 @@ TEST_CASE("проверка проекта: демо без ошибок, всё
     CHECK(!data.game.database.actors.empty());
     CHECK(!data.game.maps.maps.empty());
     CHECK(!data.game.commonEvents.empty());
+    CHECK(data.warnings.empty()); // всё включено — предупреждений нет (M14b)
+}
+
+TEST_CASE("проверка проекта: где используются выключенные возможности — предупреждения, не ошибки (M14b)") {
+    DemoFiles files;
+    files.edit("game.rccfrg", [](data::JsonDocument& project) {
+        project["features"] = data::JsonDocument::object({{"battle", false}, {"weather", false}, {"rain", false}});
+    });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.warnings));
+    CHECK(data.issues.empty()); // ошибок нет: игра загружается
+    const auto has = [&](std::string_view file, std::string_view field, std::string_view text) {
+        return std::any_of(data.warnings.begin(), data.warnings.end(), [&](const gameplay::ProjectIssue& warning) {
+            return warning.file == file && warning.field == field && warning.message.find(text) != std::string::npos;
+        });
+    };
+    // Незнакомый ключ — его выключатель не действует.
+    CHECK(has("game.rccfrg", "features.rain", "неизвестная возможность «rain»"));
+    // «Награде за бой» нужен бой; встречи луга — без боя их нет (называется бой).
+    CHECK(has("game.rccfrg", "plugins[1]", "нужна выключенная возможность «Бой»"));
+    CHECK(has("data/maps/meadow.json", "encounters", "«Бой»"));
+    // Команды «Погода» и «Бой» на лугу — с местом до команды.
+    const std::size_t weather =
+        static_cast<std::size_t>(std::count_if(data.warnings.begin(), data.warnings.end(), [](const auto& warning) {
+            return warning.message.find("команда \"weather\"") != std::string::npos;
+        }));
+    CHECK(weather >= 2);
+    CHECK(std::any_of(data.warnings.begin(), data.warnings.end(), [](const gameplay::ProjectIssue& warning) {
+        return warning.field.starts_with("events[") && warning.message.find("команда \"battle\"") != std::string::npos;
+    }));
+    // Частицы включены — о них предупреждений нет.
+    CHECK_FALSE(std::any_of(data.warnings.begin(), data.warnings.end(), [](const gameplay::ProjectIssue& warning) {
+        return warning.message.find("«Частицы»") != std::string::npos;
+    }));
 }
 
 TEST_CASE("проверка проекта: путь до поля — отдельно от текста, и с таблицей сообщений на другом языке") {

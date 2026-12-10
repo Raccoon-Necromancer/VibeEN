@@ -193,7 +193,22 @@ void EditorApp::drawPageList(SectionWindow window, const WindowPage& current) {
             continue;
         }
         any = true;
-        if (ImGui::Selectable(tr(pageTitleKey(page).c_str()), &page == &current) && &page != &current) {
+        // Раздел выключенной возможности (M14b) — бледный.
+        const bool off = !page.feature.empty() && !featureOn(page.feature);
+        if (off) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        }
+        const bool clicked = ImGui::Selectable(tr(pageTitleKey(page).c_str()), &page == &current);
+        if (off) {
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) {
+                const data::FeatureInfo* feature = data::findFeature(page.feature);
+                ImGui::SetTooltip(
+                    "%s",
+                    trf("features.off", data::featureTitle(*feature), data::featureAreaTitle(feature->area)).c_str());
+            }
+        }
+        if (clicked && &page != &current) {
             state.page = std::string(page.id);
             state.json.clear();
             if (page.kind == PageKind::Records) {
@@ -214,6 +229,8 @@ void EditorApp::drawPageList(SectionWindow window, const WindowPage& current) {
 }
 
 void EditorApp::drawPageForm(const WindowPage& page) {
+    // Возможность раздела выключена (M14b): форма серая, сверху — «Включить» и переход к выключателю.
+    const bool off = !page.feature.empty() && beginFeatureBlock(page.feature);
     switch (page.kind) {
     case PageKind::Records:
         drawRecordForm(page.records);
@@ -231,6 +248,7 @@ void EditorApp::drawPageForm(const WindowPage& page) {
         drawPluginShadersPage();
         break;
     }
+    endFeatureBlock(off);
 }
 
 // ---------------------------------------------------------------------------------------------

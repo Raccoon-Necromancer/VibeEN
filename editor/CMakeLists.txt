@@ -159,6 +159,7 @@ add_executable(rccfrg_editor
     src/app/database_panel.cpp
     src/app/editor_app.cpp
     src/app/event_panel.cpp
+    src/app/features_page.cpp
     src/app/imgui_backend.cpp
     src/app/inspector.cpp
     src/app/filter_preview.cpp
