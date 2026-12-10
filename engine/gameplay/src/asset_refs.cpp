@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/asset_refs.hpp>
 
 #include <rccfrg/audio/decode.hpp>
+#include <rccfrg/audio/midi.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/data/character_sheet.hpp>
@@ -40,8 +41,11 @@ AssetKind kindByExtension(std::string_view path) {
     if (ext == "png") {
         return AssetKind::Image;
     }
-    if (ext == "ogg" || ext == "wav" || ext == "mp3" || ext == "flac") {
+    if (ext == "ogg" || ext == "wav" || ext == "mp3" || ext == "flac" || ext == "mid" || ext == "midi") {
         return AssetKind::Audio;
+    }
+    if (ext == "sf2") {
+        return AssetKind::SoundFont;
     }
     if (ext == "ttf" || ext == "otf") {
         return AssetKind::Font;
@@ -216,7 +220,11 @@ std::string kindProblem(AssetKind kind, const std::vector<std::uint8_t>& head) {
                                                             : core::msg("assets.notPng", "не картинка PNG");
     case AssetKind::Audio:
         return looksLikeAudio(head) ? std::string()
-                                    : core::msg("assets.notAudio", "не звук Ogg Vorbis, WAV, MP3 или FLAC");
+                                    : core::msg("assets.notAudio", "не звук Ogg Vorbis, WAV, MP3, FLAC или MIDI");
+    case AssetKind::SoundFont:
+        return hasSignature(head, 0, "RIFF"sv) && hasSignature(head, 8, "sfbk"sv)
+                   ? std::string()
+                   : core::msg("assets.notSoundFont", "не SoundFont 2 (.sf2)");
     case AssetKind::Font:
         return hasSignature(head, 0, "\x00\x01\x00\x00"sv) || hasSignature(head, 0, "OTTO"sv) ||
                        hasSignature(head, 0, "true"sv) || hasSignature(head, 0, "ttcf"sv)
@@ -305,6 +313,18 @@ data::DataIssue soundMetaProblem(DiskIndex& disk, const AssetRef& ref) {
         return {};
     }
     const std::optional<std::vector<std::uint8_t>> sound = core::readFile(disk.full(ref.sound));
+    // Петля мелодии MIDI (M15d) — в тиках.
+    if (sound && audio::isMidi(*sound)) {
+        const std::shared_ptr<const audio::MidiSong> song = audio::MidiSong::parse(*sound);
+        if (!song) {
+            return {};
+        }
+        if (std::string problem = data::validateSoundLoop(*meta.value->loop, song->info().ticks, true);
+            !problem.empty()) {
+            return data::fieldIssue(ref.path, "loop", core::msg("assets.soundLoop", "{0}: {1}", ref.sound, problem));
+        }
+        return {};
+    }
     const std::optional<audio::SoundInfo> info = sound ? audio::probeSound(*sound) : std::nullopt;
     if (!info) {
         return {};
@@ -322,7 +342,7 @@ bool looksLikeAudio(std::span<const std::uint8_t> head) noexcept {
         return head.size() >= offset + signature.size() &&
                std::memcmp(head.data() + offset, signature.data(), signature.size()) == 0;
     };
-    if (at(0, "OggS") || at(0, "fLaC") || at(0, "ID3") || (at(0, "RIFF") && at(8, "WAVE"))) {
+    if (at(0, "OggS") || at(0, "fLaC") || at(0, "ID3") || (at(0, "RIFF") && at(8, "WAVE")) || at(0, "MThd")) {
         return true;
     }
     // Кадр MPEG без тега: синхрослово — 11 единиц, слой не «00» (зарезервирован).
@@ -396,6 +416,9 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     c.add(db.system.sounds.error, AssetKind::Audio, system, "sounds.error");
     c.setFeature("weather");
     c.add(db.system.sounds.thunder, AssetKind::Audio, system, "sounds.thunder");
+    // SoundFont мелодий MIDI (M15d).
+    c.setFeature("midi");
+    c.add(db.system.audio.soundFont, AssetKind::SoundFont, system, "audio.soundFont");
     c.setFeature({});
     c.add(db.system.icons.image, AssetKind::Image, system, "icons.image");
     // Бой: фоны, музыка и звуки, враги, группы и их события, анимации (их показывает только бой).
@@ -571,6 +594,13 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
             const std::optional<std::vector<std::uint8_t>> head = core::readFileHead(disk.full(ref.path), 16);
             if (std::string kind = kindProblem(ref.kind, head.value_or(std::vector<std::uint8_t>{})); !kind.empty()) {
                 problem = core::msg("assets.wrongKind", "{0} — {1}", ref.path, kind);
+            } else if (ref.kind == AssetKind::SoundFont) {
+                // SoundFont (M15d) разбирается целиком: заголовок верный, а пресеты испорчены — тоже ошибка.
+                const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(ref.path));
+                std::string error = "файл не прочитан";
+                if (!bytes || !audio::SoundFont::load(*bytes, &error)) {
+                    problem = core::msg("assets.wrongKind", "{0} — {1}", ref.path, error);
+                }
             }
         }
         if (problem.empty()) {
@@ -579,6 +609,85 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
         fields.insert({ref.file, ref.field});
         data::DataIssue issue = data::fieldIssue(ref.file, ref.field, problem);
         issues.push_back({ref.file, std::move(issue.field), std::move(issue.message)});
+    }
+}
+
+void checkMidi(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
+               std::vector<ProjectIssue>& warnings) {
+    DiskIndex disk(game.paths.root());
+    const data::Features& features = game.project.features;
+    const std::string& soundFontPath = game.database.system.audio.soundFont;
+    std::shared_ptr<const audio::SoundFont> font; // разбирается при первой мелодии
+    bool fontRead = false;
+    std::map<std::string, std::shared_ptr<const audio::MidiSong>> songs; // путь — мелодия (nullptr — не MIDI)
+    std::set<std::pair<std::string, std::string>> reported; // файл данных — путь
+    const auto report = [](std::vector<ProjectIssue>& list, const AssetRef& ref, const std::string& message) {
+        data::DataIssue issue = data::fieldIssue(ref.file, ref.field, message);
+        list.push_back({ref.file, std::move(issue.field), std::move(issue.message)});
+    };
+    for (const AssetRef& ref : refs) {
+        std::string actual;
+        if (ref.kind != AssetKind::Audio || !validAssetPath(ref.path) || !disk.exists(ref.path, actual) ||
+            !reported.insert({ref.file, ref.path}).second) {
+            continue;
+        }
+        auto known = songs.find(ref.path);
+        if (known == songs.end()) {
+            std::shared_ptr<const audio::MidiSong> song;
+            const std::optional<std::vector<std::uint8_t>> head = core::readFileHead(disk.full(ref.path), 16);
+            if (head && audio::isMidi(*head)) {
+                const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(ref.path));
+                std::string error = "файл не прочитан";
+                song = bytes ? audio::MidiSong::parse(*bytes, &error) : nullptr;
+                if (!song) {
+                    report(issues, ref,
+                           core::msg("assets.midiBroken", "{0} — файл MIDI не разбирается: {1}", ref.path, error));
+                    songs.emplace(ref.path, nullptr);
+                    continue;
+                }
+            }
+            known = songs.emplace(ref.path, std::move(song)).first;
+        }
+        if (!known->second) {
+            continue; // не MIDI
+        }
+        const audio::MidiSong& song = *known->second;
+        if (!features.midi) {
+            const data::FeatureInfo* feature = data::findFeature("midi");
+            report(warnings, ref,
+                   core::msg("check.featureField", "использует выключенную возможность «{0}» ({1} → Возможности)",
+                             data::featureTitle(*feature), data::featureAreaTitle(feature->area)));
+            continue;
+        }
+        if (soundFontPath.empty()) {
+            report(issues, ref,
+                   core::msg("assets.midiNoSoundFont",
+                             "{0} — MIDI без SoundFont не звучит: задайте SoundFont в «Технологии → Звук» (поле "
+                             "audio.soundFont файла system.json)",
+                             ref.path));
+            continue;
+        }
+        if (!std::exchange(fontRead, true) && validAssetPath(soundFontPath) && disk.exists(soundFontPath, actual)) {
+            if (const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(soundFontPath))) {
+                font = audio::SoundFont::load(*bytes); // испорченный — ошибка у самого поля SoundFont
+            }
+        }
+        if (!font) {
+            continue;
+        }
+        if (const std::vector<audio::MidiProgram> missing = audio::missingPrograms(song.info(), *font);
+            !missing.empty()) {
+            std::string list;
+            for (const audio::MidiProgram& program : missing) {
+                list += list.empty() ? "" : ", ";
+                list += program.bank == 128
+                            ? core::msg("assets.midiDrums", "ударные {0}", program.program)
+                            : core::msg("assets.midiProgram", "{0} (банк {1})", program.program, program.bank);
+            }
+            report(warnings, ref,
+                   core::msg("assets.midiMissing", "{0}: в SoundFont {1} нет инструментов {2} — звучат ближайшие",
+                             ref.path, soundFontPath, list));
+        }
     }
 }
 

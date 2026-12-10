@@ -521,7 +521,7 @@ TEST_CASE("ссылки на файлы (M6d): нет файла, другой �
     CHECK(command);
 }
 
-TEST_CASE("ссылки на файлы (M15a): звук узнаётся по содержимому — Ogg, WAV, MP3, FLAC") {
+TEST_CASE("ссылки на файлы (M15a, M15d): звук узнаётся по содержимому — Ogg, WAV, MP3, FLAC, MIDI") {
     const auto bytes = [](std::initializer_list<int> list) {
         std::vector<std::uint8_t> out;
         for (const int b : list) {
@@ -535,6 +535,7 @@ TEST_CASE("ссылки на файлы (M15a): звук узнаётся по �
     CHECK(gameplay::looksLikeAudio(bytes({'I', 'D', '3', 3, 0})));
     CHECK(gameplay::looksLikeAudio(bytes({0xff, 0xfb, 0x90, 0x64}))); // MPEG-1, слой III
     CHECK(gameplay::looksLikeAudio(bytes({0xff, 0xf3, 0x40, 0xc4}))); // MPEG-2, слой III
+    CHECK(gameplay::looksLikeAudio(bytes({'M', 'T', 'h', 'd', 0, 0, 0, 6})));
     CHECK_FALSE(gameplay::looksLikeAudio(bytes({0xff, 0xe1, 0x00, 0x00}))); // слой «00» — не кадр
     CHECK_FALSE(gameplay::looksLikeAudio(bytes({'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I', ' '})));
     CHECK_FALSE(gameplay::looksLikeAudio(bytes({0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})));
@@ -545,7 +546,7 @@ TEST_CASE("ссылки на файлы (M15a): звук узнаётся по �
     const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
     INFO(describe(data.issues));
     REQUIRE(data.issues.size() == 1);
-    CHECK(data.issues.front().message.find("не звук Ogg Vorbis, WAV, MP3 или FLAC") != std::string::npos);
+    CHECK(data.issues.front().message.find("не звук Ogg Vorbis, WAV, MP3, FLAC или MIDI") != std::string::npos);
 }
 
 TEST_CASE("ссылки на файлы (M15b): метаданные звука — вторая ссылка, разбор и петля внутри звука") {
@@ -595,6 +596,86 @@ TEST_CASE("ссылки на файлы (M15b): метаданные звука 
     REQUIRE(issues.size() == 1);
     CHECK(issues[0].file == "assets/audio/music/song.meta.json");
     CHECK(issues[0].field == "volume");
+    std::filesystem::remove_all(root);
+}
+
+TEST_CASE("ссылки на файлы (M15d): MIDI — SoundFont проекта, инструменты мелодии, выключенная возможность") {
+    const std::filesystem::path demo = std::filesystem::path(RCCFRG_DEMO_DIR);
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "rccfrg-midi-check";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "assets/audio/music");
+    std::filesystem::create_directories(root / "assets/audio/soundfonts");
+    std::filesystem::copy_file(demo / "assets/audio/music/musicbox.mid", root / "assets/audio/music/song.mid");
+    std::filesystem::copy_file(demo / "assets/audio/soundfonts/default.sf2",
+                               root / "assets/audio/soundfonts/default.sf2");
+    const auto write = [&](const std::string& path, const std::vector<std::uint8_t>& bytes) {
+        std::ofstream(root / path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    // Мелодия формата 0: банк 5 (CC0), программа 10, одна нота.
+    write("assets/audio/music/bank5.mid",
+          {'M', 'T', 'h',  'd', 0, 0, 0,    6,  0, 0,    0,  1,   0x01, 0xe0, 'M',  'T', 'r', 'k', 0,    0,    0,
+           18,  0,   0xb0, 0,   5, 0, 0xc0, 10, 0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60,  0,   0,   0xff, 0x2f, 0});
+    write("assets/audio/music/broken.mid", {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0, 'M', 'T', 'r'});
+    const gameplay::ProjectFiles files = gameplay::diskFiles(data::ProjectPaths(root.string() + "/"));
+    gameplay::GameData game;
+    game.paths = data::ProjectPaths(root.string() + "/");
+    game.project.titleScreen.music = "assets/audio/music/song.mid";
+    struct Result {
+        std::vector<gameplay::ProjectIssue> issues;
+        std::vector<gameplay::ProjectIssue> warnings;
+    };
+    const auto check = [&] {
+        Result result;
+        const std::vector<gameplay::AssetRef> refs = gameplay::collectAssetRefs(game, files);
+        gameplay::checkAssetRefs(game, refs, result.issues);
+        gameplay::checkMidi(game, refs, result.issues, result.warnings);
+        return result;
+    };
+    // Без SoundFont мелодия не звучит — ошибка у поля мелодии.
+    Result result = check();
+    INFO(describe(result.issues));
+    REQUIRE(result.issues.size() == 1);
+    CHECK(result.issues[0].field == "titleScreen.music");
+    CHECK(result.issues[0].message.find("MIDI без SoundFont не звучит") != std::string::npos);
+    CHECK(result.warnings.empty());
+    // SoundFont демо — в нём все 128 программ и ударные: ни ошибок, ни предупреждений.
+    game.database.system.audio.soundFont = "assets/audio/soundfonts/default.sf2";
+    result = check();
+    CHECK_MESSAGE(result.issues.empty(), describe(result.issues));
+    CHECK_MESSAGE(result.warnings.empty(), describe(result.warnings));
+    // Программы 10 в банке 5 нет — предупреждение, звучит ближайший.
+    game.project.titleScreen.music = "assets/audio/music/bank5.mid";
+    result = check();
+    CHECK(result.issues.empty());
+    REQUIRE(result.warnings.size() == 1);
+    CHECK(result.warnings[0].message.find("нет инструментов 10 (банк 5)") != std::string::npos);
+    // Испорченная мелодия — ошибка разбора.
+    game.project.titleScreen.music = "assets/audio/music/broken.mid";
+    result = check();
+    REQUIRE(result.issues.size() == 1);
+    CHECK(result.issues[0].message.find("файл MIDI не разбирается") != std::string::npos);
+    // Возможность «MIDI» выключена — предупреждение вместо проверки SoundFont.
+    game.project.titleScreen.music = "assets/audio/music/song.mid";
+    game.project.features.midi = false;
+    game.database.system.audio.soundFont.clear();
+    result = check();
+    CHECK(result.issues.empty());
+    REQUIRE(result.warnings.size() == 1);
+    CHECK(result.warnings[0].message.find("«MIDI»") != std::string::npos);
+    // Заголовок SoundFont верный, а содержимое испорчено — ошибка у поля SoundFont.
+    game.project.features.midi = true;
+    game.database.system.audio.soundFont = "assets/audio/soundfonts/broken.sf2";
+    write("assets/audio/soundfonts/broken.sf2", {'R', 'I', 'F', 'F', 4, 0, 0, 0, 's', 'f', 'b', 'k'});
+    result = check();
+    REQUIRE(result.issues.size() == 1);
+    CHECK(result.issues[0].file == "data/database/system.json");
+    CHECK(result.issues[0].field == "audio.soundFont");
+    // Не SoundFont вовсе — «не SoundFont 2».
+    game.database.system.audio.soundFont = "assets/audio/music/song.mid";
+    result = check();
+    REQUIRE(!result.issues.empty());
+    CHECK(result.issues[0].message.find("не SoundFont 2") != std::string::npos);
     std::filesystem::remove_all(root);
 }
 

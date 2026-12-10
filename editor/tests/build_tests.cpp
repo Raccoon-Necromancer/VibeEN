@@ -800,6 +800,7 @@ TEST_CASE("Отбор файлов демо: файлы выключенных �
     CHECK(feature("assets/audio/sounds/thunder.ogg") == "weather");
     CHECK(feature("assets/enemies/slime.png") == "battle");
     CHECK(feature("assets/parallax/sky.png") == "parallax");
+    CHECK(feature("assets/audio/soundfonts/default.sf2") == "midi"); // M15d
     CHECK(feature("assets/characters/hero.png").empty());
 
     const std::vector<std::string> before = build::selectGameFiles(game, refs, "game.rccfrg", false, "build/").files;
@@ -809,11 +810,15 @@ TEST_CASE("Отбор файлов демо: файлы выключенных �
     game.project.features.battle = false;
     game.project.features.parallax = false;
     game.project.features.pluginShaders = false;
+    game.project.features.midi = false;
     const build::GameFiles off = build::selectGameFiles(game, refs, "game.rccfrg", false, "build/");
     CHECK_FALSE(contains(off.files, "assets/audio/sounds/thunder.ogg"));
     CHECK_FALSE(contains(off.unused, "assets/audio/sounds/thunder.ogg")); // не «без ссылок»: нужен выключенному
     CHECK(off.disabled.at("assets/audio/sounds/thunder.ogg") == "weather");
     CHECK(off.disabled.at("assets/enemies/slime.png") == "battle");
+    CHECK(off.disabled.at("assets/audio/soundfonts/default.sf2") == "midi");
+    CHECK_FALSE(contains(off.files, "assets/audio/soundfonts/default.sf2"));
+    CHECK(contains(before, "assets/audio/soundfonts/default.sf2"));
     CHECK_FALSE(contains(off.files, "assets/enemies/slime.png"));
     CHECK_FALSE(contains(off.files, "assets/parallax/sky.png"));
     CHECK_FALSE(contains(off.files, "plugins/daynight-grade/shaders/grade.spv"));

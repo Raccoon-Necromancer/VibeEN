@@ -19,7 +19,8 @@ namespace rccfrg::gameplay {
 
 enum class AssetKind : std::uint8_t {
     Image, // PNG
-    Audio, // Ogg Vorbis, WAV, MP3 или FLAC (M15a)
+    Audio, // Ogg Vorbis, WAV, MP3, FLAC (M15a) или MIDI (M15d)
+    SoundFont, // SoundFont 2 (.sf2) мелодий MIDI (M15d) — audio::SoundFont разбирает его целиком
     Font, // TTF или OTF
     CharacterMeta, // <лист>.meta.json — разбирается data::parseCharacterSheet
     WindowSkinMeta, // метаданные скина окон — data::parseWindowSkin
@@ -52,7 +53,7 @@ struct AssetRef {
                                                      std::string_view projectFileName = "game.rccfrg");
 
 // Первые байты файла (хватает 12) — звук, который играет движок: Ogg, WAV (RIFF…WAVE), FLAC (fLaC), MP3 с тегом
-// ID3 или сразу с кадра MPEG (M15a).
+// ID3 или сразу с кадра MPEG (M15a), MIDI (MThd, M15d).
 [[nodiscard]] bool looksLikeAudio(std::span<const std::uint8_t> head) noexcept;
 
 // Путь подходит для ссылки: от корня проекта, через «/», без «..», «./», «\» и диска.
@@ -63,5 +64,11 @@ struct AssetRef {
 // Vorbis, WAV, MP3 или FLAC, TTF или OTF; метаданные листов, скина и звуков разбираются, петля звука — внутри файла
 // (M15b). Одна ошибка на пару «файл данных — путь ресурса» и на поле (у листа персонажа — одна, хотя файлов два).
 void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues);
+
+// Мелодии MIDI среди звуков (M15d): файл MIDI разбирается (иначе — ошибка); без SoundFont проекта — ошибка у каждой
+// мелодии; инструментов мелодии нет в SoundFont — предупреждение (звучат ближайшие); выключенная возможность «MIDI» —
+// предупреждение у каждой мелодии.
+void checkMidi(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
+               std::vector<ProjectIssue>& warnings);
 
 } // namespace rccfrg::gameplay
