@@ -1,5 +1,6 @@
 #include <rccfrg/gameplay/events.hpp>
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 
@@ -8,7 +9,7 @@
 namespace rccfrg::gameplay {
 
 std::span<const core::TypeInfo* const> engineEvents() {
-    static const std::array<const core::TypeInfo*, 21> kEvents = {
+    static const std::array<const core::TypeInfo*, 23> kEvents = {
         &core::typeInfo<FrameInfo>(),
         &core::typeInfo<MapEntered>(),
         &core::typeInfo<MapLeft>(),
@@ -28,6 +29,8 @@ std::span<const core::TypeInfo* const> engineEvents() {
         &core::typeInfo<WeatherChanged>(),
         &core::typeInfo<HourChanged>(),
         &core::typeInfo<DayChanged>(),
+        &core::typeInfo<audio::MusicChanged>(), // события звука (M15a) — модуль Аудио
+        &core::typeInfo<audio::JingleEnded>(),
         &core::typeInfo<BattleSound>(),
         &core::typeInfo<BattleMusic>(),
     };

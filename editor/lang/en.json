@@ -2467,6 +2467,7 @@
     "plugin.numberValue": "expected a number{0}, got {1}",
     "plugin.paramError": "parameter {0}: {1}",
     "plugin.paramsObject": "parameters must be an object { \"id\": value }",
+    "plugin.permission.audio": "music, ambience, jingles and sounds",
     "plugin.permission.battle": "battle hooks and damage changes",
     "plugin.permission.inventory": "gold and items",
     "plugin.permission.party": "party members, level, HP and MP, states",

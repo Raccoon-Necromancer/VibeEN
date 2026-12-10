@@ -14,8 +14,10 @@
 #include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/data/window_skin.hpp>
+#include <rccfrg/gameplay/asset_refs.hpp>
 #include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 
@@ -262,6 +264,7 @@ struct ScriptEngine::Impl {
     const data::Features* features = nullptr;
     std::vector<bool> warnedFeature;
     gameplay::PluginScreen* screen = nullptr; // screen.* и particles.* (API 4): сцена карты; nullptr — карты нет
+    gameplay::GameAudio* audio = nullptr; // audio.* (API 6, M15a); nullptr — звука нет
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
@@ -1725,6 +1728,179 @@ struct ScriptEngine::Impl {
         return result;
     }
 
+    // --- audio (уровень 6, M15a) ---
+
+    // Файл звука из argv[index]: путь от корня проекта ("assets/…"); пусто — допустимо, если allowEmpty.
+    static bool audioFile(Impl& self, JSContext* ctx, int argc, JSValueConst* argv, int index, bool allowEmpty,
+                          const char* usage, std::string& file) {
+        if (index >= argc || JS_IsUndefined(argv[index]) || JS_IsNull(argv[index])) {
+            file.clear();
+        } else if (!JS_IsString(argv[index])) {
+            JS_ThrowTypeError(ctx, "%s", usage);
+            return false;
+        } else if (!self.argString(argv[index], file)) {
+            return false;
+        }
+        if (file.empty() ? !allowEmpty : !gameplay::validAssetPath(file)) {
+            JS_ThrowTypeError(ctx, "%s: файл — путь от корня проекта (\"assets/audio/…\"), а не \"%s\"", usage,
+                              file.c_str());
+            return false;
+        }
+        return true;
+    }
+
+    // Громкость, высота и панорама из argv[first…first+2] — проценты, как в данных (data/sound.hpp).
+    static bool soundArgs(JSContext* ctx, int argc, JSValueConst* argv, int first, data::SoundSetting& sound) {
+        return optionalInt(ctx, argc, argv, first, 0, 100, 100, sound.volume) &&
+               optionalInt(ctx, argc, argv, first + 1, data::kMinSoundPitch, data::kMaxSoundPitch, 100, sound.pitch) &&
+               optionalInt(ctx, argc, argv, first + 2, data::kMinSoundPan, data::kMaxSoundPan, 0, sound.pan);
+    }
+
+    // audio.playMusic(file, volume?, pitch?, pan?, fade?) — пустой файл — музыка затихает.
+    static JSValue audioPlayMusic(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "audio.playMusic(file, volume?, pitch?, pan?, fade?)";
+        data::SoundSetting music;
+        int fade = 60;
+        if (!audioFile(self, ctx, argc, argv, 0, true, kUsage, music.file) || !soundArgs(ctx, argc, argv, 1, music) ||
+            !optionalInt(ctx, argc, argv, 4, 0, 60 * 60, 60, fade)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->playMusic(music, fade);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // audio.fadeMusic(frames?)
+    static JSValue audioFadeMusic(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int fade = 60;
+        if (!optionalInt(ctx, argc, argv, 0, 0, 60 * 60, 60, fade)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->fadeMusic(fade);
+        }
+        return JS_UNDEFINED;
+    }
+
+    static JSValue audioSaveMusic(Impl& self, JSContext* /*ctx*/, int /*argc*/, JSValueConst* /*argv*/) {
+        if (self.audio != nullptr) {
+            self.audio->saveMusic();
+        }
+        return JS_UNDEFINED;
+    }
+
+    // audio.restoreMusic(frames?)
+    static JSValue audioRestoreMusic(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int fade = 30;
+        if (!optionalInt(ctx, argc, argv, 0, 0, 60 * 60, 30, fade)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->restoreMusic(fade);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // audio.playAmbience(track, file, volume?, pitch?, pan?, fade?) — дорожка 1–4; пустой файл — дорожка затихает.
+    static JSValue audioPlayAmbience(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "audio.playAmbience(track 1–4, file, volume?, pitch?, pan?, fade?)";
+        int track = 0;
+        if (argc < 2 || !readInt(ctx, argv[0], track)) {
+            return argc < 2 ? JS_ThrowTypeError(ctx, "%s", kUsage) : JS_EXCEPTION;
+        }
+        if (track < 1 || track > data::kAmbienceTracks) {
+            return JS_ThrowRangeError(ctx, "%s: дорожки %d нет", kUsage, track);
+        }
+        data::SoundSetting sound;
+        int fade = 60;
+        if (!audioFile(self, ctx, argc, argv, 1, true, kUsage, sound.file) || !soundArgs(ctx, argc, argv, 2, sound) ||
+            !optionalInt(ctx, argc, argv, 5, 0, 60 * 60, 60, fade)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->playAmbience(track - 1, sound, fade);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // audio.stopAmbience(track?, fade?) — 0 или без дорожки — все.
+    static JSValue audioStopAmbience(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        int track = 0;
+        int fade = 60;
+        if (!optionalInt(ctx, argc, argv, 0, 0, data::kAmbienceTracks, 0, track) ||
+            !optionalInt(ctx, argc, argv, 1, 0, 60 * 60, 60, fade)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->stopAmbience(track - 1, fade);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // audio.playJingle(file, volume?, pitch?, pan?, duck?)
+    static JSValue audioPlayJingle(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "audio.playJingle(file, volume?, pitch?, pan?, duck?)";
+        data::SoundSetting jingle;
+        if (!audioFile(self, ctx, argc, argv, 0, false, kUsage, jingle.file) ||
+            !soundArgs(ctx, argc, argv, 1, jingle)) {
+            return JS_EXCEPTION;
+        }
+        const bool duck = argc > 4 && JS_ToBool(ctx, argv[4]) > 0;
+        if (self.audio != nullptr) {
+            self.audio->playJingle(jingle, duck);
+        }
+        return JS_UNDEFINED;
+    }
+
+    // audio.playSound(file, volume?, pitch?, pan?) — высота 50–200 %.
+    static JSValue audioPlaySound(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage = "audio.playSound(file, volume?, pitch?, pan?)";
+        data::SoundSetting sound;
+        if (!audioFile(self, ctx, argc, argv, 0, false, kUsage, sound.file) ||
+            !optionalInt(ctx, argc, argv, 1, 0, 100, 100, sound.volume) ||
+            !optionalInt(ctx, argc, argv, 2, 50, 200, 100, sound.pitch) ||
+            !optionalInt(ctx, argc, argv, 3, data::kMinSoundPan, data::kMaxSoundPan, 0, sound.pan)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->playSound(sound);
+        }
+        return JS_UNDEFINED;
+    }
+
+    static JSValue audioStopSounds(Impl& self, JSContext* /*ctx*/, int /*argc*/, JSValueConst* /*argv*/) {
+        if (self.audio != nullptr) {
+            self.audio->stopSounds();
+        }
+        return JS_UNDEFINED;
+    }
+
+    static JSValue soundObject(JSContext* ctx, const data::SoundSetting& sound) {
+        JSValue result = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, result, "file", JS_NewStringLen(ctx, sound.file.data(), sound.file.size()));
+        JS_SetPropertyStr(ctx, result, "volume", JS_NewInt32(ctx, sound.volume));
+        JS_SetPropertyStr(ctx, result, "pitch", JS_NewInt32(ctx, sound.pitch));
+        JS_SetPropertyStr(ctx, result, "pan", JS_NewInt32(ctx, sound.pan));
+        return result;
+    }
+
+    // audio.current() — { music: { file, volume, pitch, pan }, ambience: [ 4 дорожки ], jingle: bool }.
+    static JSValue audioCurrent(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        const gameplay::AudioSnapshot state =
+            self.audio != nullptr ? self.audio->snapshot() : gameplay::AudioSnapshot{};
+        JSValue result = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, result, "music", soundObject(ctx, state.music));
+        JSValue ambience = JS_NewArray(ctx);
+        for (std::size_t i = 0; i < state.ambience.size(); ++i) {
+            JS_SetPropertyUint32(ctx, ambience, static_cast<std::uint32_t>(i), soundObject(ctx, state.ambience[i]));
+        }
+        JS_SetPropertyStr(ctx, result, "ambience", ambience);
+        JS_SetPropertyStr(ctx, result, "jingle",
+                          JS_NewBool(ctx, self.audio != nullptr && self.audio->jinglePlaying() ? 1 : 0));
+        return result;
+    }
+
     // --- features (уровень 5, M14b) ---
 
     // features.enabled(id) — возможность работает (с учётом той, без которой не работает); неизвестный ID — false.
@@ -2069,6 +2245,16 @@ struct ScriptEngine::Impl {
             {"shaders.material", shadersMaterial},
             {"features.enabled", featuresEnabled},
             {"features.list", featuresList},
+            {"audio.playMusic", audioPlayMusic},
+            {"audio.fadeMusic", audioFadeMusic},
+            {"audio.saveMusic", audioSaveMusic},
+            {"audio.restoreMusic", audioRestoreMusic},
+            {"audio.playAmbience", audioPlayAmbience},
+            {"audio.stopAmbience", audioStopAmbience},
+            {"audio.playJingle", audioPlayJingle},
+            {"audio.playSound", audioPlaySound},
+            {"audio.stopSounds", audioStopSounds},
+            {"audio.current", audioCurrent},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;
@@ -2543,6 +2729,10 @@ void ScriptEngine::setSettings(const data::Settings* settings) {
 
 void ScriptEngine::setFeatures(const data::Features* features) {
     m_impl->features = features;
+}
+
+void ScriptEngine::setAudio(gameplay::GameAudio* audio) {
+    m_impl->audio = audio;
 }
 
 void registerScriptResource(core::Resources& resources) {

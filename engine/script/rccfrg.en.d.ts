@@ -10,7 +10,8 @@
 //   4 — M13: screen effects screen (tint, flash, blur and wave), particles, weather, the weatherChanged event,
 //       the screen permission; the camera (screen.scroll, follow, zoom, shake); the game clock time, the
 //       hourChanged and dayChanged events, lights (M13d); plugin shaders, the shaders permission (M13e);
-//   5 — M14b: feature switches features (enabled, list), the "features" manifest field.
+//   5 — M14b: feature switches features (enabled, list), the "features" manifest field;
+//   6 — M15: sound audio (music, ambience, jingles, sounds), the audio permission, events musicChanged and jingleEnded.
 // Functions of a feature switched off in the project (particles, weather, screen effects, lights, the clock, shaders)
 // do nothing and return undefined for a plugin of any level; a warning goes to the log once per function.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
@@ -176,6 +177,13 @@ declare module "rccfrg" {
         on(name: "hourChanged", handler: (info: { hour: number; day: number }) => void): void;
         /** A new day began on the game clock. @since API 4 */
         on(name: "dayChanged", handler: (info: { day: number }) => void): void;
+        /**
+         * The music changed (command, map, battle, plugin): the file from the project root (empty — silence), volume
+         * 0–1, pitch 0.5–1.5 and pan −1…1. Permission audio. @since API 6
+         */
+        on(name: "musicChanged", handler: (info: { path: string; volume: number; pitch: number; pan: number }) => void): void;
+        /** A jingle finished (or another one replaced it). Permission audio. @since API 6 */
+        on(name: "jingleEnded", handler: (info: { path: string }) => void): void;
         /**
          * A plugin's own event: a dotted name, "<plugin ID>.<name>" (events.emit). The handler gets a copy of the
          * value. @since API 3
@@ -473,6 +481,49 @@ declare module "rccfrg" {
         enabled(id: string): boolean;
         /** All engine features in section order. @since API 5 */
         list(): Feature[];
+    };
+
+    /** A sound: file from the project root, volume 0–100, pitch 50–150 (sounds — up to 200), pan −100…100. */
+    export interface Sound {
+        file: string;
+        volume: number;
+        pitch: number;
+        pan: number;
+    }
+
+    /**
+     * Game sound (M15a) — like the event commands "Music", "Ambience", "Jingle" and others. A file is a path from the
+     * project root ("assets/audio/music/meadow.ogg"); volume — percent 0–100 (100), pitch — 50–150 % (100; for music
+     * and ambience it changes the speed too), pan — −100 (left) … 100 (right) (0), fade — steps (60 is a second).
+     * Permission audio, except current. @since API 6
+     */
+    export const audio: {
+        /** Music; an empty file fades it out. The same file does not start over. @since API 6 */
+        playMusic(file: string, volume?: number, pitch?: number, pan?: number, fade?: number): void;
+        /** The music fades out over fade steps (60). @since API 6 */
+        fadeMusic(fade?: number): void;
+        /** Remember the playing music and its position (one per game, kept in the save). @since API 6 */
+        saveMusic(): void;
+        /** Bring back the remembered music from the same place; nothing remembered — nothing. @since API 6 */
+        restoreMusic(fade?: number): void;
+        /**
+         * Ambience on track 1–4 (looping, independent of the music); an empty file fades the track out. Lasts until
+         * a transfer to a map with its own ambience. @since API 6
+         */
+        playAmbience(track: number, file: string, volume?: number, pitch?: number, pan?: number, fade?: number): void;
+        /** An ambience track fades out; track 0 or none — all of them. @since API 6 */
+        stopAmbience(track?: number, fade?: number): void;
+        /**
+         * A jingle: the music stops until it ends and continues from the same place (duck — only lowered), the
+         * ambience gets quieter. @since API 6
+         */
+        playJingle(file: string, volume?: number, pitch?: number, pan?: number, duck?: boolean): void;
+        /** A world sound (pitch 50–200). @since API 6 */
+        playSound(file: string, volume?: number, pitch?: number, pan?: number): void;
+        /** Cut off the sounds; music, ambience and jingle keep playing. @since API 6 */
+        stopSounds(): void;
+        /** What is playing: music, 4 ambience tracks (silent — empty file), whether a jingle plays. No permission. @since API 6 */
+        current(): { music: Sound; ambience: Sound[]; jingle: boolean };
     };
 }
 

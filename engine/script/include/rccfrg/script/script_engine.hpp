@@ -20,6 +20,10 @@ struct PluginDef;
 struct Settings;
 } // namespace rccfrg::data
 
+namespace rccfrg::gameplay {
+class GameAudio;
+}
+
 namespace rccfrg::script {
 
 struct ScriptLimits {
@@ -104,6 +108,8 @@ public:
     // Выключатели возможностей проекта (M14b): функции API выключенной возможности ничего не делают (undefined),
     // features.* читает их. nullptr — всё включено. Должны жить, пока заданы.
     void setFeatures(const data::Features* features);
+    // Звук игры для audio.* (API 6, M15a); nullptr — функции ничего не делают. Должен жить, пока задан.
+    void setAudio(gameplay::GameAudio* audio);
     // Горячая перезагрузка (решение 4 плана M6e): новый контекст JS и заново — плагины списка (с диска);
     // хранилище плагинов (rccfrg.storage) остаётся как было. Обработчики и команды старого контекста
     // пропадают — звать вне событий и вызовов плагинов.

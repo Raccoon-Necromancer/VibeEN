@@ -72,8 +72,9 @@ namespace rccfrg::data {
 // 4 — M13 (эффекты экрана screen.*, частицы particles.*, разрешение screen; с M13e — шейдеры shaders.*, разрешение
 // shaders, манифест версии 3);
 // 5 — M14b (выключатели возможностей: features.enabled и features.list, поле манифеста "features"; функции
-// выключенной возможности ничего не делают и возвращают undefined).
-inline constexpr int kPluginApiLevel = 5;
+// выключенной возможности ничего не делают и возвращают undefined);
+// 6 — M15 (звук audio.*: музыка, фон, джинглы, звуки, разрешение audio; события musicChanged и jingleEnded).
+inline constexpr int kPluginApiLevel = 6;
 // Самый старый уровень, который движок ещё поддерживает.
 inline constexpr int kOldestPluginApiLevel = 1;
 

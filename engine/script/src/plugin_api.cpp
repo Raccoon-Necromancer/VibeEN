@@ -80,6 +80,18 @@ constexpr PluginApiEntry kLevel5[] = {
     {"features.enabled", K::Function, "", 5, 0, 1, "включена ли возможность движка (выключатели проекта)"},
     {"features.list", K::Function, "", 5, 0, 0, "возможности движка: ID, окно и включена ли"},
 };
+constexpr PluginApiEntry kLevel6[] = {
+    {"audio.playMusic", K::Function, "audio", 6, 0, 5, "музыка: файл, громкость, высота, панорама, переход в шагах"},
+    {"audio.fadeMusic", K::Function, "audio", 6, 0, 1, "музыка затихает за шаги"},
+    {"audio.saveMusic", K::Function, "audio", 6, 0, 0, "запомнить музыку и место в ней (как команда)"},
+    {"audio.restoreMusic", K::Function, "audio", 6, 0, 1, "вернуть запомненную музыку с того же места"},
+    {"audio.playAmbience", K::Function, "audio", 6, 0, 6, "фон на дорожке 1–4: файл, громкость, высота, панорама"},
+    {"audio.stopAmbience", K::Function, "audio", 6, 0, 2, "дорожка фона затихает (0 — все)"},
+    {"audio.playJingle", K::Function, "audio", 6, 0, 5, "джингл: музыка на паузе (или приглушена) до его конца"},
+    {"audio.playSound", K::Function, "audio", 6, 0, 4, "звук: файл, громкость, высота, панорама"},
+    {"audio.stopSounds", K::Function, "audio", 6, 0, 0, "оборвать звуки (не музыку, фон и джингл)"},
+    {"audio.current", K::Function, "", 6, 0, 0, "что звучит: музыка, дорожки фона, джингл"},
+};
 
 // Возможности групп API (M14b): имя строки или начало пути ("particles.") → ID возможности.
 constexpr std::pair<std::string_view, std::string_view> kApiFeatures[] = {
@@ -151,6 +163,9 @@ Table build() {
     // --- уровень 5 (M14b): выключатели возможностей ---
     table.add(kLevel5);
     table.addEvents(5);
+    // --- уровень 6 (M15): звук ---
+    table.add(kLevel6);
+    table.addEvents(6);
     for (PluginApiEntry& entry : table.entries) {
         entry.feature = apiFeature(entry.name);
     }

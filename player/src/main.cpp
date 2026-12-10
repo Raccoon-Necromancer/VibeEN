@@ -1058,6 +1058,9 @@ int main(int argc, char** argv) {
                                     .titleOutline = windowSkin ? ui::toColor(windowSkin->def.outlineColor)
                                                                : render::Color{0.0f, 0.0f, 0.0f, 0.86f},
                                     .titleOutlineWidth = windowSkin ? windowSkin->def.outlineWidth : 1.0f};
+    // Звук игры (M15a) — сразу: плагины (audio.*, API 6) зовут его и с титула.
+    mapContext.gameAudio.bind(audio.get(), &gameData.paths);
+    scripts.setAudio(&mapContext.gameAudio);
 
     // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).
     const auto soundPath = [&gameData](const std::string& file) {

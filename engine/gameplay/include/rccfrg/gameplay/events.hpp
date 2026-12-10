@@ -158,7 +158,8 @@ struct BattleMusic {
 };
 RCCFRG_REFLECT(BattleMusic, RCCFRG_FIELD(command))
 
-// События движка по порядку (для шины и списка API плагинов): ResourceReloaded (core/resources.hpp) — тоже.
+// События движка по порядку (для шины и списка API плагинов): ResourceReloaded (core/resources.hpp), MusicChanged и
+// JingleEnded (audio/audio.hpp, M15a) — тоже.
 [[nodiscard]] std::span<const core::TypeInfo* const> engineEvents();
 
 // События движка — в шину (findEvent по имени), описания — в реестр типов. Звать при запуске (плеер, тесты).

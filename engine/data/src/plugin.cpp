@@ -46,7 +46,8 @@ constexpr std::string_view kRecordKeys[] = {"actor", "item",  "weapon", "armor",
                                             "skill", "state", "enemy",  "troop", "common-event"};
 
 constexpr PluginPermissionInfo kPermissions[] = {
-    {"state", 2}, {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2}, {"screen", 4}, {"shaders", 4},
+    {"state", 2},  {"inventory", 2}, {"party", 2},   {"storage", 2},
+    {"battle", 2}, {"screen", 4},    {"shaders", 4}, {"audio", 6},
 };
 
 constexpr std::string_view kShaderKindKeys[] = {"filter", "material"};
@@ -412,6 +413,9 @@ std::string pluginPermissionDescription(std::string_view key) {
     if (key == "shaders") {
         return core::msg("plugin.permission.shaders",
                          "свои шейдеры: фильтры экрана и материалы персонажей (код на GPU)");
+    }
+    if (key == "audio") {
+        return core::msg("plugin.permission.audio", "музыка, фон, джинглы и звуки");
     }
     return {};
 }

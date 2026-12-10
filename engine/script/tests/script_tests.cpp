@@ -1,5 +1,6 @@
 #include <rccfrg/script/script_engine.hpp>
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/pak.hpp>
@@ -8,6 +9,7 @@
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/gameplay/events.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
@@ -483,6 +485,68 @@ TEST_CASE("Плагин уровня 4: weather — команда «Погод�
     CHECK(petals.frames == 120);
     CHECK(f.run("sky.bad") == "TypeError");
     f.engine.setScreen(nullptr);
+}
+
+TEST_CASE("Плагин уровня 6: audio — музыка, фон, джингл, звуки; current — без разрешения; события (M15a)") {
+    Fixture f;
+    auto system = rccfrg::audio::AudioSystem::create({.device = false});
+    const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile("/games/demo/game.rccfrg");
+    system->setProjectRoot(paths.root());
+    gameplay::GameAudio sound;
+    sound.bind(system.get(), &paths);
+    f.engine.setAudio(&sound);
+    const data::PluginDef dj = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "dj", "api": 6,
+        "permissions": ["audio"] })");
+    REQUIRE(f.loadPlugin(dj, R"js(
+        import { commands, audio, events } from "rccfrg";
+        let heard = [];
+        events.on("musicChanged", (info) => heard.push(info.path));
+        events.on("jingleEnded", (info) => heard.push("jingle " + info.path));
+        commands.register("dj.play", () => {
+            audio.playMusic("assets/audio/music/house.ogg", 80, 120, -50, 30);
+            audio.playAmbience(2, "assets/audio/ambience/birds.ogg", 60);
+            audio.playJingle("assets/audio/jingles/find.ogg", 90, 100, 0, true);
+            audio.playSound("assets/audio/sounds/ok.ogg", 100, 180, 20);
+            audio.saveMusic();
+            const now = audio.current();
+            return `${now.music.file}:${now.music.volume}:${now.music.pitch}:${now.music.pan}|${now.ambience[1].file}|${now.ambience.length}`;
+        });
+        commands.register("dj.quiet", () => {
+            audio.stopAmbience();
+            audio.fadeMusic(0);
+            audio.stopSounds();
+            return `${audio.current().music.file}|${audio.current().ambience[1].file}`;
+        });
+        commands.register("dj.back", () => { audio.restoreMusic(); return audio.current().music.file; });
+        commands.register("dj.heard", () => heard.join(","));
+        commands.register("dj.bad", () => {
+            const errors = [];
+            try { audio.playMusic("/etc/passwd"); } catch (e) { errors.push(e instanceof TypeError); }
+            try { audio.playAmbience(5, "assets/a.ogg"); } catch (e) { errors.push(e instanceof RangeError); }
+            try { audio.playJingle(""); } catch (e) { errors.push(e instanceof TypeError); }
+            try { audio.playSound(3); } catch (e) { errors.push(e instanceof TypeError); }
+            return errors.join(",");
+        });
+    )js"));
+    CHECK(f.run("dj.play") == "assets/audio/music/house.ogg:80:120:-50|assets/audio/ambience/birds.ogg|4");
+    CHECK(system->currentMusic() == paths.resolve("assets/audio/music/house.ogg"));
+    CHECK(sound.savedMusic().has_value());
+    CHECK(f.run("dj.quiet") == "|");
+    CHECK(f.run("dj.back") == "assets/audio/music/house.ogg");
+    system->update(); // без устройства джингл «доиграл» сразу — событие в этом кадре
+    rccfrg::core::events().dispatchQueued();
+    CHECK(f.run("dj.heard") ==
+          "assets/audio/music/house.ogg,,assets/audio/music/house.ogg,jingle assets/audio/jingles/find.ogg");
+    CHECK(f.run("dj.bad") == "true,true,true,true");
+
+    // Без разрешения audio — ничего, кроме current.
+    const data::PluginDef mute = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "mute", "api": 6 })");
+    REQUIRE(f.loadPlugin(mute, R"js(
+        import { commands, audio } from "rccfrg";
+        commands.register("mute.try", () => { audio.fadeMusic(0); return audio.current().music.file; });
+    )js"));
+    CHECK(f.run("mute.try") == "assets/audio/music/house.ogg");
+    f.engine.setAudio(nullptr);
 }
 
 TEST_CASE("Плагин уровня 4: камера — screen.scroll, follow, zoom, shake (M13c)") {

@@ -10,7 +10,8 @@
 //   4 — M13: эффекты экрана screen (тон, вспышка, размытие и волна), частицы particles, погода weather,
 //       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake); часы игры time,
 //       события hourChanged и dayChanged, свет lights (M13d); шейдеры плагинов shaders, разрешение shaders (M13e);
-//   5 — M14b: выключатели возможностей features (enabled, list), поле манифеста "features".
+//   5 — M14b: выключатели возможностей features (enabled, list), поле манифеста "features";
+//   6 — M15: звук audio (музыка, фон, джинглы, звуки), разрешение audio, события musicChanged и jingleEnded.
 // Функции возможности, выключенной в проекте (частицы, погода, эффекты экрана, свет, часы, шейдеры), у плагина
 // любого уровня ничего не делают и возвращают undefined; предупреждение — в логе, один раз на функцию.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
@@ -175,6 +176,13 @@ declare module "rccfrg" {
         on(name: "hourChanged", handler: (info: { hour: number; day: number }) => void): void;
         /** Начался новый день игровых часов. @since API 4 */
         on(name: "dayChanged", handler: (info: { day: number }) => void): void;
+        /**
+         * Сменилась музыка (команда, карта, бой, плагин): файл от корня проекта (пусто — тишина), громкость 0–1,
+         * высота 0,5–1,5 и панорама −1…1. Разрешение audio. @since API 6
+         */
+        on(name: "musicChanged", handler: (info: { path: string; volume: number; pitch: number; pan: number }) => void): void;
+        /** Джингл доиграл (или его сменил другой). Разрешение audio. @since API 6 */
+        on(name: "jingleEnded", handler: (info: { path: string }) => void): void;
         /**
          * Своё событие плагина: имя с точкой, "<ID плагина>.<имя>" (events.emit). Обработчик получает копию
          * значения. @since API 3
@@ -467,6 +475,49 @@ declare module "rccfrg" {
         enabled(id: string): boolean;
         /** Все возможности движка по порядку разделов. @since API 5 */
         list(): Feature[];
+    };
+
+    /** Звук: файл от корня проекта, громкость 0–100, высота 50–150 (у звуков — до 200), панорама −100…100. */
+    export interface Sound {
+        file: string;
+        volume: number;
+        pitch: number;
+        pan: number;
+    }
+
+    /**
+     * Звук игры (M15a) — как команды событий «Музыка», «Фон», «Джингл» и другие. Файл — путь от корня проекта
+     * ("assets/audio/music/meadow.ogg"); громкость — проценты 0–100 (100), высота — 50–150 % (100; у музыки и фона
+     * меняет и скорость), панорама — −100 (слева) … 100 (справа) (0), переход — шаги (60 — секунда). Разрешение
+     * audio, кроме current. @since API 6
+     */
+    export const audio: {
+        /** Музыка; пустой файл — затихает. Тот же файл не начинается заново. @since API 6 */
+        playMusic(file: string, volume?: number, pitch?: number, pan?: number, fade?: number): void;
+        /** Музыка затихает за fade шагов (60). @since API 6 */
+        fadeMusic(fade?: number): void;
+        /** Запомнить музыку, которая звучит, и место в ней (одна на игру, в сохранении). @since API 6 */
+        saveMusic(): void;
+        /** Вернуть запомненную музыку с того же места; не запоминали — ничего. @since API 6 */
+        restoreMusic(fade?: number): void;
+        /**
+         * Фон на дорожке track 1–4 (по кругу, независимо от музыки); пустой файл — дорожка затихает. До перехода на
+         * карту со своим фоном. @since API 6
+         */
+        playAmbience(track: number, file: string, volume?: number, pitch?: number, pan?: number, fade?: number): void;
+        /** Дорожка фона затихает; track 0 или без него — все. @since API 6 */
+        stopAmbience(track?: number, fade?: number): void;
+        /**
+         * Джингл: музыка стоит до его конца и продолжается с того же места (duck — только приглушается), фон тише.
+         * @since API 6
+         */
+        playJingle(file: string, volume?: number, pitch?: number, pan?: number, duck?: boolean): void;
+        /** Звук мира (высота 50–200). @since API 6 */
+        playSound(file: string, volume?: number, pitch?: number, pan?: number): void;
+        /** Оборвать звуки; музыка, фон и джингл звучат дальше. @since API 6 */
+        stopSounds(): void;
+        /** Что звучит: музыка, 4 дорожки фона (молчит — пустой file), идёт ли джингл. Без разрешения. @since API 6 */
+        current(): { music: Sound; ambience: Sound[]; jingle: boolean };
     };
 }
 
