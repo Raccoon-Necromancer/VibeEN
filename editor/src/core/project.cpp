@@ -1,5 +1,6 @@
 #include <rccfrg/editor/project.hpp>
 
+#include <rccfrg/editor/database_documents.hpp>
 #include <rccfrg/editor/event_documents.hpp>
 #include <rccfrg/editor/history.hpp>
 #include <rccfrg/editor/map_documents.hpp>
@@ -31,10 +32,13 @@ std::span<const std::uint8_t> bytesOf(const std::string& text) {
     return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
 }
 
-// Документ, прочитанный с диска: карта старой версии — в версию 5 (доработка M13d, upgradeMapDocument).
+// Документ, прочитанный с диска: карта старой версии — в версию 5 (доработка M13d, upgradeMapDocument); фанфары
+// победы «Системы» — в джингл победы (M15a, upgradeSystemDocument).
 void upgradeDocument(std::string_view path, JsonDocument& document) {
     if (path.starts_with(kMapsDir) && path != kMapIndexPath) {
         (void)upgradeMapDocument(document);
+    } else if (path == "data/database/system.json") {
+        (void)upgradeSystemDocument(document);
     }
 }
 

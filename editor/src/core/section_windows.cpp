@@ -126,7 +126,7 @@ struct Tables {
         saves = pick({"saveSlots", "saveInMenu"});
         clock = {systemField("time", K::DayClock)};
         camera = pick({"camera"});
-        sounds = pick({"sounds"});
+        sounds = pick({"sounds", "audio"}); // системные звуки, джинглы и громкости по умолчанию (M15a)
         icons = pick({"icons"});
         curve = {systemField("time", K::DayCurve)};
 

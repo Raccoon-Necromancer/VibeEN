@@ -860,6 +860,7 @@ private:
     void openMapProperties();
     void drawMapProperties();
     void drawMapParallax(const JsonDocument& map);
+    void drawMapAmbience(const JsonDocument& map); // фон карты по умолчанию (M15a)
     void drawMapLighting(const JsonDocument& map);
     void drawTilePalette();
     void drawLayers();

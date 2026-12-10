@@ -103,8 +103,8 @@ namespace {
 
 // Поля вида карты в порядке окна «Свойства карты»: новый ключ встаёт после последнего из предшествующих ему, что есть
 // в файле (иначе — в конец).
-constexpr const char* kLookKeys[] = {"tilemaps", "music",    "battleBackground", "weather",
-                                     "loop",     "parallax", "lighting"};
+constexpr const char* kLookKeys[] = {"tilemaps", "music", "ambience", "battleBackground",
+                                     "weather",  "loop",  "parallax", "lighting"};
 
 // Записать поле вида key (null — убрать поле); версия карты — не ниже 4. false — значение то же.
 bool setLookField(JsonDocument& map, const char* key, JsonDocument value) {
@@ -163,6 +163,43 @@ bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather) {
         object["effect"] = weather.effect;
     }
     return setLookField(map, "weather", std::move(object));
+}
+
+std::optional<std::vector<data::SoundSetting>> mapAmbience(const JsonDocument& map) {
+    const JsonDocument* list = fieldOf(map, "ambience");
+    if (list == nullptr || !list->is_array()) {
+        return std::nullopt;
+    }
+    std::vector<data::SoundSetting> tracks;
+    for (const JsonDocument& track : *list) {
+        if (!track.is_object() || stringOr(track, "file").empty()) {
+            continue;
+        }
+        tracks.push_back({stringOr(track, "file"), std::clamp(intOr(track, "volume", 100), 0, 100),
+                          std::clamp(intOr(track, "pitch", 100), data::kMinSoundPitch, data::kMaxSoundPitch),
+                          std::clamp(intOr(track, "pan", 0), data::kMinSoundPan, data::kMaxSoundPan)});
+    }
+    return tracks;
+}
+
+bool setMapAmbience(JsonDocument& map, const std::optional<std::vector<data::SoundSetting>>& tracks) {
+    if (!tracks) {
+        return setLookField(map, "ambience", nullptr);
+    }
+    JsonDocument list = JsonDocument::array();
+    for (const data::SoundSetting& track : *tracks) {
+        JsonDocument object = JsonDocument::object();
+        object["file"] = track.file;
+        object["volume"] = track.volume;
+        if (track.pitch != 100) {
+            object["pitch"] = track.pitch;
+        }
+        if (track.pan != 0) {
+            object["pan"] = track.pan;
+        }
+        list.push_back(std::move(object));
+    }
+    return setLookField(map, "ambience", std::move(list));
 }
 
 data::MapLoop mapLoop(const JsonDocument& map) {

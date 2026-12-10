@@ -294,8 +294,11 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         } else if (field.kind == DbFieldKind::Sheet) {
             edited = sheetCombo(label, file, field.optional);
         } else {
-            edited = audioCombo(label, field.kind == DbFieldKind::Music ? "assets/audio/music" : "assets/audio/sounds",
-                                file, field.optional);
+            // Своя папка у поля (джинглы M15a) — или по виду: музыка, звуки.
+            const std::string folder = !field.folder.empty()              ? std::string(field.folder)
+                                       : field.kind == DbFieldKind::Music ? "assets/audio/music"
+                                                                          : "assets/audio/sounds";
+            edited = audioCombo(label, folder, file, field.optional);
         }
         if (edited) {
             if (file.empty() && field.optional) {

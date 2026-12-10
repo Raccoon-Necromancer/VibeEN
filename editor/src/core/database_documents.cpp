@@ -145,8 +145,8 @@ constexpr DbField kBattleSounds[] = {
     optional("escape", K::Sound, "soundEscape"),
 };
 constexpr std::string_view kBattleOrder[] = {
-    "view",   "turnOrder",       "attackSkill", "criticalRate", "background",  "knockoutState", "slipDeathOnMap",
-    "params", "attackAnimation", "music",       "victoryMusic", "defeatMusic", "sounds"};
+    "view",           "turnOrder", "attackSkill",     "criticalRate", "background",  "knockoutState",
+    "slipDeathOnMap", "params",    "attackAnimation", "music",        "defeatMusic", "sounds"};
 constexpr DbField kBattle[] = {
     choice("view", "battleView", "front"),
     choice("turnOrder", "turnOrder", "d20"),
@@ -157,7 +157,6 @@ constexpr DbField kBattle[] = {
     flag("slipDeathOnMap", "slipDeathOnMap", false),
     ref("attackAnimation", "attackAnimation", S::Animations, true),
     optional("music", K::Music, "battleMusic"),
-    optional("victoryMusic", K::Music, "victoryMusic"),
     optional("defeatMusic", K::Music, "defeatMusic"),
     object("sounds", "battleSounds", kBattleSounds, kBattleSoundsOrder),
     optional("params", K::FormulaParams, "formulaParams"),
@@ -167,9 +166,26 @@ constexpr DbField kCamera[] = {
     number("smoothTime", "cameraSmoothTime", 0, data::kMaxCameraSmoothTime, 0),
     number("deadZone", "cameraDeadZone", 0, data::kMaxCameraDeadZone, 0),
 };
+// Звук игры (M15a, блок "audio"): джинглы — из assets/audio/jingles, громкости настроек у нового игрока.
+constexpr std::string_view kJinglesOrder[] = {"victory", "levelUp"};
+constexpr DbField kJingles[] = {
+    {"victory", K::Sound, "jingleVictory", 0, 0, 0, {}, S::Actors, "assets/audio/jingles", true, {}, {}},
+    {"levelUp", K::Sound, "jingleLevelUp", 0, 0, 0, {}, S::Actors, "assets/audio/jingles", true, {}, {}},
+};
+constexpr std::string_view kVolumesOrder[] = {"master", "music", "ambience", "jingle", "sound"};
+constexpr DbField kVolumes[] = {
+    number("master", "volumeMaster", 0, 100, 100),     number("music", "volumeMusic", 0, 100, 100),
+    number("ambience", "volumeAmbience", 0, 100, 100), number("jingle", "volumeJingle", 0, 100, 100),
+    number("sound", "volumeSound", 0, 100, 100),
+};
+constexpr std::string_view kAudioOrder[] = {"jingles", "volumes"};
+constexpr DbField kAudio[] = {
+    object("jingles", "jingles", kJingles, kJinglesOrder),
+    object("volumes", "defaultVolumes", kVolumes, kVolumesOrder),
+};
 constexpr std::string_view kSystemOrder[] = {"format",     "version",  "party",  "gold",      "currency",
                                              "equipSlots", "sounds",   "icons",  "saveSlots", "saveInMenu",
-                                             "battle",     "elements", "camera", "time"};
+                                             "battle",     "elements", "camera", "time",      "audio"};
 constexpr DbField kSystemFields[] = {
     optional("party", K::Party, "party"),
     number("gold", "gold", 0, data::kMaxGold, 0),
@@ -185,6 +201,7 @@ constexpr DbField kSystemFields[] = {
     // Блок "time" — два поля: часы и кривая суток в разных разделах окон (M14a, section_windows.hpp).
     optional("time", K::DayClock, "dayTime"),
     optional("time", K::DayCurve, "dayCurve"),
+    object("audio", "audioSystem", kAudio, kAudioOrder),
 };
 
 // --- навыки (M6a)
@@ -434,6 +451,32 @@ std::vector<std::string_view> dbChoiceValues(const DbField& field) {
         rest = bar == std::string_view::npos ? std::string_view() : rest.substr(bar + 1);
     }
     return values;
+}
+
+bool upgradeSystemDocument(JsonDocument& system) {
+    if (!system.is_object() || !system.contains("battle") || !system["battle"].is_object()) {
+        return false;
+    }
+    JsonDocument& battle = system["battle"];
+    const auto legacy = battle.find("victoryMusic");
+    if (legacy == battle.end()) {
+        return false;
+    }
+    JsonDocument music = *legacy;
+    battle.erase("victoryMusic");
+    if (!music.is_string() || music.get<std::string>().empty()) {
+        return true;
+    }
+    JsonDocument audio =
+        system.contains("audio") && system["audio"].is_object() ? system["audio"] : JsonDocument::object();
+    JsonDocument jingles =
+        audio.contains("jingles") && audio["jingles"].is_object() ? audio["jingles"] : JsonDocument::object();
+    if (!jingles.contains("victory")) {
+        setOrdered(jingles, "victory", std::move(music), kJinglesOrder);
+    }
+    setOrdered(audio, "jingles", std::move(jingles), kAudioOrder);
+    setOrdered(system, "audio", std::move(audio), kSystemOrder);
+    return true;
 }
 
 JsonDocument newSectionDocument(DbSection section) {

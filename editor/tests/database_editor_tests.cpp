@@ -317,6 +317,50 @@ TEST_CASE("перевод старого проекта: снаряжение о
     CHECK(project->document(sectionPath(DbSection::Weapons)) == nullptr);
 }
 
+TEST_CASE("Звук игры (M15a): фанфары победы боя при открытии — джингл победы в блоке «Звук игры»") {
+    JsonDocument system = JsonDocument::parse(
+        R"({"format": "rccfrg.system", "version": 1, "battle": {"music": "assets/audio/battle.ogg",
+            "victoryMusic": "assets/audio/victory.ogg", "sounds": {}}, "camera": {}, "time": {}})");
+    CHECK(upgradeSystemDocument(system));
+    CHECK_FALSE(system["battle"].contains("victoryMusic"));
+    CHECK(system["audio"] == JsonDocument::parse(R"({"jingles": {"victory": "assets/audio/victory.ogg"}})"));
+    std::vector<std::string> keys;
+    for (auto it = system.begin(); it != system.end(); ++it) {
+        keys.push_back(it.key());
+    }
+    CHECK(keys == std::vector<std::string>{"format", "version", "battle", "camera", "time", "audio"});
+    CHECK_FALSE(upgradeSystemDocument(system)); // второй раз переводить нечего
+
+    // Джингл победы уже задан — он и остаётся; пустое старое поле просто убирается.
+    JsonDocument both = JsonDocument::parse(
+        R"({"battle": {"victoryMusic": "a.ogg"}, "audio": {"volumes": {"music": 80},
+            "jingles": {"levelUp": "b.ogg", "victory": "c.ogg"}}})");
+    CHECK(upgradeSystemDocument(both));
+    CHECK(both["audio"]["jingles"] == JsonDocument::parse(R"({"levelUp": "b.ogg", "victory": "c.ogg"})"));
+    JsonDocument empty = JsonDocument::parse(R"({"battle": {"victoryMusic": ""}})");
+    CHECK(upgradeSystemDocument(empty));
+    CHECK_FALSE(empty.contains("audio"));
+
+    // Проект со старым полем открывается без ошибок: перевод — при чтении файла.
+    test::TempFolder dir = copyDemo("rccfrg-db-victory-music");
+    const std::filesystem::path path = dir / "data/database/system.json";
+    JsonDocument demo = JsonDocument::parse(readText(path));
+    std::string victory = stringOr(demo["battle"], "victoryMusic");
+    if (demo.contains("audio")) {
+        victory = demo["audio"]["jingles"]["victory"].get<std::string>();
+        demo["audio"]["jingles"].erase("victory");
+    }
+    REQUIRE_FALSE(victory.empty());
+    demo["battle"]["victoryMusic"] = victory;
+    writeText(path, demo.dump(2));
+    auto project = openDir(dir);
+    const JsonDocument& opened = *project->document(sectionPath(DbSection::System));
+    CHECK_FALSE(opened["battle"].contains("victoryMusic"));
+    CHECK(opened["audio"]["jingles"]["victory"].get<std::string>() == victory);
+    const std::vector<gameplay::ProjectIssue> issues = check(*project);
+    CHECK_MESSAGE(issues.empty(), describe(issues));
+}
+
 TEST_CASE("перевод старого проекта (M7a): плагин-ссылка (symlink) на equipment() — под своим путём") {
     auto project = openDemo("rccfrg-db-legacy-plugin-link-m7a");
     const std::filesystem::path dir = core::fsPath(project->paths().root());

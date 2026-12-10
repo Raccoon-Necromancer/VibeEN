@@ -111,7 +111,7 @@ struct DbField {
     int fallback = 0; // значение, когда поля нет (Int, Bool, Ref)
     std::string_view values; // Choice: значения через '|'
     DbSection ref = DbSection::Actors; // Ref, RefList
-    std::string_view folder; // Image
+    std::string_view folder; // Image; у Music и Sound — своя папка (пусто — assets/audio/music или sounds)
     bool optional = false; // пусто или «нет» — поле убирается из записи
     std::span<const DbField> children; // Object
     std::span<const std::string_view> childOrder; // Object: ключи в привычном порядке
@@ -155,6 +155,10 @@ struct DbSectionDesc {
 [[nodiscard]] std::optional<data::ItemKind> sectionItemKind(DbSection section) noexcept;
 // Раздел вида вещи: предметы, оружие, экипировка, аксессуары.
 [[nodiscard]] DbSection itemKindSection(data::ItemKind kind) noexcept;
+
+// Документ system.json до M15a: фанфары победы "battle.victoryMusic" — в джингл победы "audio.jingles.victory" (если
+// его ещё нет; старое поле убирается). Редактор переводит его при чтении, как карты. true — документ изменился.
+bool upgradeSystemDocument(JsonDocument& system);
 
 // --- записи раздела-списка
 

@@ -401,6 +401,7 @@ void EditorApp::drawMapProperties() {
     ImGui::SeparatorText(tr("props.look"));
     // Необязательные поля (core::omitDefault): пусто — поле убирается из файла.
     inspect("music");
+    drawMapAmbience(*map);
     // Поля выключенных возможностей (M14b) — серые, с кнопкой «Включить»: фон боя, погода, параллакс, свет, встречи.
     bool off = beginFeatureBlock("battle");
     inspect("battleBackground");
@@ -528,6 +529,70 @@ void EditorApp::drawMapLighting(const JsonDocument& map) {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("%s", tr("props.lightingShadowtiles"));
     ImGui::PopTextWrapPos();
+}
+
+// Фон карты (M15a): флажок «Менять фон при входе» (поле "ambience" есть), дорожки — файл из assets/audio/ambience,
+// громкость, высота, панорама, «Убрать дорожку»; «Добавить дорожку фона» — до 4, с первым звуком папки.
+void EditorApp::drawMapAmbience(const JsonDocument& map) {
+    std::optional<std::vector<data::SoundSetting>> tracks = mapAmbience(map);
+    bool changed = false;
+    bool on = tracks.has_value();
+    if (ImGui::Checkbox(tr("props.ambienceOn"), &on)) {
+        tracks = on ? std::optional<std::vector<data::SoundSetting>>(std::in_place) : std::nullopt;
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("props.ambienceOnHint"));
+    }
+    if (tracks) {
+        std::optional<std::size_t> remove;
+        int value = 0;
+        for (std::size_t i = 0; i < tracks->size(); ++i) {
+            data::SoundSetting& track = (*tracks)[i];
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextUnformatted(trf("props.ambienceTrack", static_cast<int>(i + 1)).c_str());
+            changed |= audioCombo(tr("props.ambienceFile"), "assets/audio/ambience", track.file, false);
+            if (intField(tr("field.volume"), track.volume, value, 10)) {
+                track.volume = std::clamp(value, 0, 100);
+                changed = true;
+            }
+            if (intField(tr("field.pitch"), track.pitch, value, 10)) {
+                track.pitch = std::clamp(value, data::kMinSoundPitch, data::kMaxSoundPitch);
+                changed = true;
+            }
+            if (intField(tr("field.pan"), track.pan, value, 10)) {
+                track.pan = std::clamp(value, data::kMinSoundPan, data::kMaxSoundPan);
+                changed = true;
+            }
+            if (ImGui::SmallButton(tr("props.removeAmbience"))) {
+                remove = i;
+            }
+            ImGui::PopID();
+        }
+        if (remove) {
+            tracks->erase(tracks->begin() + static_cast<std::ptrdiff_t>(*remove));
+            changed = true;
+        }
+        ImGui::BeginDisabled(tracks->size() >= static_cast<std::size_t>(data::kAmbienceTracks));
+        if (ImGui::Button(tr("props.addAmbience"))) {
+            // Папка читается по нажатию; файлов нет — подсказка, как их добавить.
+            const std::vector<std::string> files = assetFiles("assets/audio/ambience", true);
+            if (files.empty()) {
+                ImGui::OpenPopup("##noAmbience");
+            } else {
+                tracks->push_back({files.front(), 100, 100, 0});
+                changed = true;
+            }
+        }
+        ImGui::EndDisabled();
+        if (ImGui::BeginPopup("##noAmbience")) {
+            ImGui::TextUnformatted(tr("props.ambienceNoFiles"));
+            ImGui::EndPopup();
+        }
+    }
+    if (changed) {
+        editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapAmbience(document, tracks); });
+    }
 }
 
 // Слои параллакса карты (M13c): у каждого — узел с полями по описанию data::ParallaxLayer (картинка — список

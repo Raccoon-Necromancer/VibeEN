@@ -4,6 +4,7 @@
 // (project.hpp); после правки их проверяет разборщик движка.
 
 #include <rccfrg/data/map.hpp>
+#include <rccfrg/data/sound.hpp>
 #include <rccfrg/data/weather.hpp>
 #include <rccfrg/editor/project.hpp>
 #include <rccfrg/editor/tilemap_documents.hpp>
@@ -37,6 +38,13 @@ void writeMapCells(JsonDocument& map, int layer, const std::vector<int>& cells, 
 // Записать погоду: без погоды — объект убирается; иначе встаёт после "music" и "battleBackground" (как поля окна
 // «Свойства карты»), версия карты — не ниже 4. false — погода та же.
 bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather);
+
+// Фон карты по умолчанию (M15a): nullopt — поля "ambience" нет (при входе фон не меняется); иначе — дорожки по порядку
+// (пусто — при входе тишина). Дорожки без файла пропускаются.
+[[nodiscard]] std::optional<std::vector<data::SoundSetting>> mapAmbience(const JsonDocument& map);
+// Записать фон: nullopt — поле убирается; иначе встаёт после "music" (высота 100 и панорама 0 — без полей). false — тот
+// же.
+bool setMapAmbience(JsonDocument& map, const std::optional<std::vector<data::SoundSetting>>& tracks);
 
 // Зацикливание карты (M13c): нет поля или значение неизвестно — без зацикливания.
 [[nodiscard]] data::MapLoop mapLoop(const JsonDocument& map);

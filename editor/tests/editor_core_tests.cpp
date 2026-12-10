@@ -260,6 +260,36 @@ TEST_CASE("Освещение карты (M13d): после параллакса
     CHECK_FALSE(upgradeMapDocument(old));
 }
 
+TEST_CASE("Фон карты (M15a): после музыки, высота 100 и панорама 0 — без полей; пусто — тишина, нет — фон тот же") {
+    JsonDocument map = JsonDocument::parse(
+        R"({"format": "rccfrg.map", "version": 5, "id": "m", "name": "М", "width": 2, "height": 2,
+            "tilemaps": ["field"], "music": "a.ogg", "weather": {"kind": "rain", "power": 5}, "layers": [],
+            "events": []})");
+    CHECK_FALSE(mapAmbience(map));
+    CHECK_FALSE(setMapAmbience(map, std::nullopt));
+    const std::vector<data::SoundSetting> tracks{{"assets/audio/ambience/birds.ogg", 60, 100, 0},
+                                                 {"assets/audio/ambience/wind.ogg", 40, 90, -30}};
+    CHECK(setMapAmbience(map, tracks));
+    CHECK(map["ambience"] == JsonDocument::parse(R"([{"file": "assets/audio/ambience/birds.ogg", "volume": 60},
+        {"file": "assets/audio/ambience/wind.ogg", "volume": 40, "pitch": 90, "pan": -30}])"));
+    CHECK(mapAmbience(map) == tracks);
+    CHECK_FALSE(setMapAmbience(map, tracks));
+    std::vector<std::string> keys;
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        keys.push_back(it.key());
+    }
+    CHECK(keys == std::vector<std::string>{"format", "version", "id", "name", "width", "height", "tilemaps", "music",
+                                           "ambience", "weather", "layers", "events"});
+    CHECK(setMapAmbience(map, std::vector<data::SoundSetting>{}));
+    CHECK(map["ambience"] == JsonDocument::array());
+    CHECK(mapAmbience(map) == std::vector<data::SoundSetting>{});
+    CHECK(setMapAmbience(map, std::nullopt));
+    CHECK_FALSE(map.contains("ambience"));
+    // Дорожки без файла пропускаются, значения — в пределах полей окна.
+    map["ambience"] = JsonDocument::parse(R"([{"volume": 50}, {"file": "w.ogg", "volume": 300, "pitch": 10}])");
+    CHECK(mapAmbience(map) == std::vector<data::SoundSetting>{{"w.ogg", 100, data::kMinSoundPitch, 0}});
+}
+
 TEST_CASE("документ карты: размер, слои, клетки") {
     JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}}, 0);
     CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});
