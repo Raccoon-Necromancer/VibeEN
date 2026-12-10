@@ -18,7 +18,7 @@
 |---|---|---|---|---|---|
 | `audio/music/meadow.ogg` | Exploration1 — Grasslands (из «JRPG Music Pack #1 [Exploration]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-1-exploration | CC0 1.0 | перекодировано в Ogg Vorbis, качество 1 |
 | `audio/music/title.ogg` | Exploration4 — Prairie Nights (из «JRPG Music Pack #1 [Exploration]») | Juhani Junkala (SubspaceAudio) | https://opengameart.org/content/jrpg-pack-1-exploration | CC0 1.0 | перекодировано в Ogg Vorbis, качество 1 (музыка титула) |
-| `audio/music/house.ogg` | The Old Tower Inn (версия-петля) | RandomMind | https://opengameart.org/content/medieval-the-old-tower-inn | CC0 1.0 | из `Loop_The_Old_Tower_Inn.wav` в Ogg Vorbis, качество 1 |
+| `audio/music/house.ogg` | The Old Tower Inn (полная версия и версия-петля) | RandomMind | https://opengameart.org/content/medieval-the-old-tower-inn | CC0 1.0 | вступление (отсчёты 0–215890) из `The_Old_Tower_Inn.mp3`, дальше петля `Loop_The_Old_Tower_Inn.wav`, последние 4096 отсчётов петли сведены с концом вступления — стык без щелчка; теги LOOPSTART=215891 и LOOPLENGTH=2202856 (M15b), Ogg Vorbis, качество 1 (лицензия проверена 10.12.2026) |
 | `audio/sounds/cursor.ogg` | beep-03 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | моно, первые 0,2 с с затуханием, Ogg Vorbis |
 | `audio/sounds/cancel.ogg` | beep-01 (из «Interface beeps») | bart | https://opengameart.org/content/interface-beeps | CC0 1.0 | моно, первые 0,22 с с затуханием, Ogg Vorbis |
 | `audio/sounds/ok.ogg` | 8bit Menu Select | Fupi | https://opengameart.org/content/8bit-menu-select | CC0 1.0 | моно, первые 0,3 с с затуханием, Ogg Vorbis |
@@ -52,6 +52,10 @@
 | `audio/sounds/escape.ogg` | wood_04 (из «80 CC0 RPG SFX») | rubberduck | https://opengameart.org/content/80-cc0-rpg-sfx | CC0 1.0 | моно, 44,1 кГц, Ogg Vorbis (побег) |
 | `audio/ambience/birds.ogg` | Forest Ambience (`Forest_Ambience.mp3`) | TinyWorlds | https://opengameart.org/content/forest-ambience | CC0 1.0 | 44,1 кГц, громче на 25 дБ (пик −3 дБ), Ogg Vorbis, качество 1 (фон луга — птицы; лицензия проверена 10.12.2026) |
 | `audio/ambience/wind.ogg` | wind1 (`wind1.wav`) | Luke.RUSTLTD | https://opengameart.org/content/wind1 | CC0 1.0 | первые 30 с, начало (0–2 с) смешано с отрезком 30–32 с — бесшовная петля, громче на 18 дБ, Ogg Vorbis, качество 0 (ветер луга и дома; лицензия проверена 10.12.2026) |
+| `audio/ambience/fire.ogg` | Fireplace Sound loop (`fire.wav`) | PagDev | https://opengameart.org/content/fireplace-sound-loop | CC0 1.0 | моно, первые 20 с (без первых 8192 отсчётов), конец сведён с началом — бесшовная петля, громче на 17 дБ, Ogg Vorbis, качество 1 (треск очага в доме — источник звука, M15b; лицензия проверена 10.12.2026) |
+| `audio/ambience/brook.ogg` | water_flowing (из «30 CC0 SFX loops», `sfx_loops.zip`) | rubberduck | https://opengameart.org/content/30-cc0-sfx-loops | CC0 1.0 | моно, 44,1 кГц, конец сведён с началом — бесшовная петля, громче на 13 дБ, Ogg Vorbis, качество 1 (ручей у мостика на лугу — источник звука, M15b; лицензия проверена 10.12.2026) |
+| `audio/sounds/step-grass.ogg` | Fantozzi-SandL1 (из «Fantozzi's Footsteps (Grass/Sand & Stone)», `Fantozzi-footsteps.7z`) | Fantozzi | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | CC0 1.0 | моно, тише на 3 дБ, Ogg Vorbis, качество 1 (шаг по траве и земле, M15b; лицензия проверена 10.12.2026) |
+| `audio/sounds/step-floor.ogg` | Fantozzi-StoneL1 (оттуда же) | Fantozzi | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | CC0 1.0 | моно, тише на 4 дБ, Ogg Vorbis, качество 1 (шаг по полу дома и мостику, M15b; лицензия проверена 10.12.2026) |
 | `audio/jingles/item.ogg` | Win Jingle, вариант WinHarpsichord (из `winjingle.zip`) | Fupi | https://opengameart.org/content/win-jingle | CC0 1.0 | 44,1 кГц, без тишины в конце, затухание с 2,6 с, громче на 11 дБ, Ogg Vorbis, качество 3 (джингл «Находка» у сундука; лицензия проверена 10.12.2026) |
 | `audio/jingles/levelup.ogg` | jingles_STEEL02 (из «85 Short music jingles») | Kenney | https://opengameart.org/content/85-short-music-jingles | CC0 1.0 | 44,1 кГц, тише на 1 дБ, Ogg Vorbis, качество 3 (джингл нового уровня; лицензия проверена 10.12.2026) |
 
@@ -59,7 +63,8 @@
 
 ```bash
 ffmpeg -i "Exploration1 - Grasslands.ogg" -f wav - | oggenc -q 1 -o music/meadow.ogg -
-ffmpeg -i Loop_The_Old_Tower_Inn.wav -f wav - | oggenc -q 1 -o music/house.ogg -
+# музыка дома (M15b): вступление из полной версии + петля; конец петли сведён с концом вступления (4096 отсчётов)
+ffmpeg -i The_Old_Tower_Inn.mp3 -i Loop_The_Old_Tower_Inn.wav -filter_complex "[0]asplit[a][b];[a]atrim=end_sample=215891[i];[b]atrim=start_sample=211795:end_sample=215891,asetpts=PTS-STARTPTS,afade=t=in:ns=4096:curve=qsin[p];[1]asplit[c][d];[c]atrim=end_sample=2198760[m];[d]atrim=start_sample=2198760,asetpts=PTS-STARTPTS,afade=t=out:ns=4096:curve=qsin[t];[t][p]amix=inputs=2:normalize=0[x];[i][m][x]concat=n=3:v=0:a=1" -f wav - | oggenc -q 1 -c LOOPSTART=215891 -c LOOPLENGTH=2202856 -o music/house.ogg -
 ffmpeg -i "Exploration4 - Prairie Nights.ogg" -f wav - | oggenc -q 1 -o music/title.ogg -
 ffmpeg -i beep-03.wav -ac 1 -t 0.2 -af "afade=t=out:st=0.12:d=0.08" -f wav - | oggenc -q 3 -o sounds/cursor.ogg -
 ffmpeg -i beep-01.wav -ac 1 -t 0.22 -af "afade=t=out:st=0.14:d=0.08" -f wav - | oggenc -q 3 -o sounds/cancel.ogg -
@@ -76,6 +81,11 @@ ffmpeg -i Forest_Ambience.mp3 -ar 44100 -af "volume=25dB" -f wav - | oggenc -q 1
 ffmpeg -i wind1.wav -i wind1.wav -i wind1.wav -filter_complex "[0]atrim=0:2,afade=t=in:d=2:curve=qsin[h];[1]atrim=30:32,asetpts=PTS-STARTPTS,afade=t=out:d=2:curve=qsin[t];[h][t]amix=inputs=2:normalize=0[x];[2]atrim=2:30,asetpts=PTS-STARTPTS[m];[x][m]concat=n=2:v=0:a=1,volume=18dB" -f wav - | oggenc -q 0 -o ambience/wind.ogg -
 ffmpeg -i WinHarpsichord.ogg -ar 44100 -af "silenceremove=stop_periods=1:stop_duration=0.3:stop_threshold=-55dB,afade=t=out:st=2.6:d=0.4,volume=11dB" -f wav - | oggenc -q 3 -o jingles/item.ogg -
 ffmpeg -i jingles_STEEL02.ogg -ar 44100 -af "volume=-1dB" -f wav - | oggenc -q 3 -o jingles/levelup.ogg -
+# источники звука и шаги (M15b); петли — конец сведён с началом (четверть синуса), стык без щелчка
+ffmpeg -i fire.wav -filter_complex "[0]pan=mono|c0=0.5*c0+0.5*c1,asplit=3[a][b][c];[a]atrim=start_sample=8192:end_sample=882000,asetpts=PTS-STARTPTS[m];[b]atrim=start_sample=882000:end_sample=890192,asetpts=PTS-STARTPTS,afade=t=out:ns=8192:curve=qsin[t];[c]atrim=end_sample=8192,afade=t=in:ns=8192:curve=qsin[h];[t][h]amix=inputs=2:normalize=0[x];[m][x]concat=n=2:v=0:a=1,volume=17dB" -f wav - | oggenc -q 1 -o ambience/fire.ogg -
+ffmpeg -i water_flowing.ogg -filter_complex "[0]pan=mono|c0=0.5*c0+0.5*c1,aresample=44100,asplit=3[a][b][c];[a]atrim=start_sample=1024:end_sample=82026,asetpts=PTS-STARTPTS[m];[b]atrim=start_sample=82026:end_sample=83050,asetpts=PTS-STARTPTS,afade=t=out:ns=1024:curve=qsin[t];[c]atrim=end_sample=1024,afade=t=in:ns=1024:curve=qsin[h];[t][h]amix=inputs=2:normalize=0[x];[m][x]concat=n=2:v=0:a=1,volume=13dB" -f wav - | oggenc -q 1 -o ambience/brook.ogg -
+ffmpeg -i Fantozzi-SandL1.ogg -af "pan=mono|c0=0.5*c0+0.5*c1,volume=-3dB" -f wav - | oggenc -q 1 -o sounds/step-grass.ogg -
+ffmpeg -i Fantozzi-StoneL1.ogg -af "pan=mono|c0=0.5*c0+0.5*c1,volume=-4dB" -f wav - | oggenc -q 1 -o sounds/step-floor.ogg -
 # звуки боя из «80 CC0 RPG SFX»: slash ← blade_01, thump ← wood_01, heal ← spell_01 … (см. таблицу)
 ffmpeg -i blade_01.ogg -ac 1 -ar 44100 -f wav - | oggenc -q 3 -o sounds/slash.ogg -
 ffmpeg -i beep-00.wav -filter_complex "[0]atrim=0:0.09,asetrate=44100*0.5,aresample=44100,volume=1.6,afade=t=out:st=0.12:d=0.06,asplit[b][c];[c]adelay=200[d];[b][d]amix=inputs=2:normalize=0,pan=mono|c0=c0,alimiter=limit=0.95" -f wav - | oggenc -q 3 -o sounds/error.ogg -

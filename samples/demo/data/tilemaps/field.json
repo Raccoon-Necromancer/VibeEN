@@ -17,10 +17,10 @@
       "columns": 8,
       "rows": 8,
       "cells": [
-        { "at": [0, 0], "src": [0, 0, 0] },
-        { "at": [1, 0], "src": [0, 1, 0] },
-        { "at": [2, 0], "src": [0, 2, 0] },
-        { "at": [3, 0], "src": [0, 3, 0] },
+        { "at": [0, 0], "src": [0, 0, 0], "terrainTag": 3 },
+        { "at": [1, 0], "src": [0, 1, 0], "terrainTag": 3 },
+        { "at": [2, 0], "src": [0, 2, 0], "terrainTag": 3 },
+        { "at": [3, 0], "src": [0, 3, 0], "terrainTag": 3 },
         { "at": [4, 0], "src": [0, 4, 0], "terrainTag": 2 },
         { "at": [5, 0], "src": [0, 5, 0], "passage": "blocked", "terrainTag": 1 },
         { "at": [6, 0], "src": [0, 6, 0] },
@@ -32,7 +32,7 @@
         { "at": [4, 1], "src": [0, 4, 1], "blockedSides": ["up"] },
         { "at": [5, 1], "src": [0, 5, 1], "blockedSides": ["left"] },
         { "at": [6, 1], "src": [0, 6, 1], "blockedSides": ["up", "left"] },
-        { "at": [7, 1], "src": [0, 7, 1] },
+        { "at": [7, 1], "src": [0, 7, 1], "terrainTag": 3 },
         { "at": [0, 2], "src": [0, 0, 2], "passage": "above" },
         { "at": [1, 2], "src": [0, 1, 2], "passage": "blocked" },
         { "at": [2, 2], "src": [0, 2, 2], "passage": "blocked" },
@@ -44,7 +44,7 @@
           "passage": "blocked",
           "light": { "radius": 88, "color": "#ffc874", "intensity": 0.9, "flicker": 0.05 }
         },
-        { "at": [6, 2], "src": [0, 6, 2] },
+        { "at": [6, 2], "src": [0, 6, 2], "terrainTag": 2 },
         { "at": [7, 2], "src": [0, 7, 2], "passage": "blocked" },
         { "at": [0, 3], "src": [0, 0, 3] },
         { "at": [1, 3], "src": [0, 1, 3], "passage": "blocked" },
@@ -52,7 +52,7 @@
         { "at": [3, 3], "src": [0, 3, 3], "passage": "blocked" },
         { "at": [4, 3], "src": [0, 4, 3] },
         { "at": [5, 3], "src": [0, 5, 3], "passage": "blocked" },
-        { "at": [6, 3], "src": [0, 6, 3] },
+        { "at": [6, 3], "src": [0, 6, 3], "terrainTag": 3 },
         { "at": [7, 3], "src": [0, 7, 3] },
         { "at": [0, 4], "src": [0, 0, 4] },
         { "at": [1, 4], "src": [0, 1, 4] },
@@ -96,7 +96,7 @@
         "passage": "blocked",
         "terrainTag": 1
       },
-      { "id": 2, "at": [1, 0], "name": "Дорожка", "src": [0, 0, 4] },
+      { "id": 2, "at": [1, 0], "name": "Дорожка", "src": [0, 0, 4], "terrainTag": 3 },
       { "id": 3, "at": [2, 0], "name": "Обрыв", "src": [2, 0, 0], "passage": "blocked" },
       {
         "id": 4,
@@ -130,6 +130,7 @@
         "at": [1, 0],
         "name": "Цветы",
         "frameTime": 15,
+        "terrainTag": 3,
         "frames": [
           [1, 0, 0],
           [1, 1, 0],
@@ -142,6 +143,7 @@
         "at": [2, 0],
         "name": "Колокольчики",
         "frameTime": 18,
+        "terrainTag": 3,
         "frames": [
           [1, 0, 1],
           [1, 1, 1],

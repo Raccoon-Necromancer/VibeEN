@@ -1591,6 +1591,52 @@ jobs:
             echo "::error::Предупреждения в сценарии «Сундук и джингл»"
             exit 1
           fi
+      - name: Очаг — источник звука громче у камина и слышен с его стороны, шаги по полу (M15b, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-hearth hearth.log
+          # Дом Соседа: после приветствия Хозяйки герой с ковра идёт к камину (событие «Искры» — источник треска
+          # очага, радиус 7). Громкость источника растёт с каждой клеткой, панорама — влево (камин левее героя). Шаги
+          # по полу — тег местности 2; ковёр без тега — тихий.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-hearth \
+            --start-map house --start-pos 6,6 --log-level debug --press "ok@330,ok@360,up@400,up@440,up@480,up@520" \
+            --steps 700 --screenshot hearth-${{ matrix.preset }}.png 2>&1 | tee hearth.log
+          for line in "Шаг героя (6, 4): тег местности 2 — assets/audio/sounds/step-floor.ogg" "Снимок кадра сохранён"; do
+            if ! grep -qF "$line" hearth.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Очаг»"
+              exit 1
+            fi
+          done
+          if grep -qF "Шаг героя (6, 5)" hearth.log; then
+            echo "::error::Шаг по ковру (тега местности нет) не должен звучать"
+            exit 1
+          fi
+          # Громкость на трёх расстояниях (у двери, посреди комнаты, у камина) растёт, панорама — слева.
+          python3 - hearth.log <<'PY'
+          import re, sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          found = re.findall(r"Источник звука события 7 \(assets/audio/ambience/fire.ogg\): громкость ([0-9.]+), "
+                             r"панорама (-?[0-9.]+)", text)
+          volumes = [float(volume) for volume, _ in found]
+          pans = [float(pan) for _, pan in found]
+          if len(volumes) < 3:
+              sys.exit(f"::error::Строк громкости источника очага {len(volumes)}, нужно не меньше трёх")
+          if volumes != sorted(volumes) or volumes[0] > 0.35 or volumes[-1] < 0.75:
+              sys.exit(f"::error::Громкость очага не растёт от двери к камину: {volumes}")
+          if any(pan >= 0.0 for pan in pans):
+              sys.exit(f"::error::Камин левее героя, а панорама не слева: {pans}")
+          print("Очаг: громкость", volumes, "панорама", pans)
+          PY
+          if grep -q "\[vulkan\]" hearth.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|audio|save)\]" hearth.log; then
+            echo "::error::Предупреждения в сценарии «Очаг»"
+            exit 1
+          fi
       - name: Числа урона — SDF-текст с наездом (M13e, автоматический ввод --press)
         shell: bash
         run: |

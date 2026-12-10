@@ -465,7 +465,11 @@
       "pages": [
         {
           "priority": "below",
-          "particles": 1
+          "particles": 1,
+          "sound": {
+            "file": "assets/audio/ambience/fire.ogg",
+            "radius": 7
+          }
         }
       ]
     },

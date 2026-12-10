@@ -1150,6 +1150,22 @@
           ]
         }
       ]
+    },
+    {
+      "id": 15,
+      "name": "Ручей",
+      "x": 24,
+      "y": 9,
+      "pages": [
+        {
+          "priority": "below",
+          "sound": {
+            "file": "assets/audio/ambience/brook.ogg",
+            "volume": 80,
+            "radius": 7
+          }
+        }
+      ]
     }
   ]
 }

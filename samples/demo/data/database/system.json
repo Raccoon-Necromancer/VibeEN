@@ -144,5 +144,17 @@
       "victory": "assets/audio/jingles/victory.ogg",
       "levelUp": "assets/audio/jingles/levelup.ogg"
     }
-  }
+  },
+  "footsteps": [
+    {
+      "tag": 2,
+      "file": "assets/audio/sounds/step-floor.ogg",
+      "volume": 45
+    },
+    {
+      "tag": 3,
+      "file": "assets/audio/sounds/step-grass.ogg",
+      "volume": 55
+    }
+  ]
 }

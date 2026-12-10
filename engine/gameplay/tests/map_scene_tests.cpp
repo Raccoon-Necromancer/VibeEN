@@ -1067,6 +1067,22 @@ TEST_CASE("Источники звука страниц (M15b): в радиус�
     }
     lab.key(SDL_SCANCODE_LEFT, false);
     CHECK(steps >= 2);
+    // Шаг на одну клетку с места — один звук шага: нога встаёт в конце шага (кадр 2 клипа ходьбы).
+    lab.run(30);
+    const int before = scene.world().registry().get<scene::GridPosition>(scene.player()).x;
+    steps = 0;
+    lab.key(SDL_SCANCODE_RIGHT, true);
+    lab.run(1);
+    steps += static_cast<int>(
+        std::count(scene.world().footsteps().begin(), scene.world().footsteps().end(), scene.player()));
+    lab.key(SDL_SCANCODE_RIGHT, false);
+    for (int i = 0; i < 30; ++i) {
+        lab.run(1);
+        steps += static_cast<int>(
+            std::count(scene.world().footsteps().begin(), scene.world().footsteps().end(), scene.player()));
+    }
+    CHECK(scene.world().registry().get<scene::GridPosition>(scene.player()).x == before + 1);
+    CHECK(steps == 1);
 
     // Позиционный звук выключен (M14b) — источники затихают.
     MapScene& back = lab.open(4, 2);
