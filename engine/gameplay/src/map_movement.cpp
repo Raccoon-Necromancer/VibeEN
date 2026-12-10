@@ -317,7 +317,10 @@ void MapScene::controlPlayer(bool finishedStep, bool inputBlocked) {
     }
 
     if (const std::optional<StepIntent> intent = keyboardIntent()) {
-        if (!m_world->tryStep(m_player, *intent, input.isPressed(input::Action::Dash) != m_context.alwaysDash)) {
+        // Бег выключен (M14b) — герой всегда идёт шагом.
+        const bool dash =
+            m_context.game.project.features.dash && (input.isPressed(input::Action::Dash) != m_context.alwaysDash);
+        if (!m_world->tryStep(m_player, *intent, dash)) {
             // Упёрся в жителя с триггером «касание».
             const auto& turned = m_world->registry().get<scene::GridPosition>(m_player);
             if (const auto index = findEvent(m_world->collision().grid().next(here, turned.direction), true,

@@ -163,6 +163,8 @@ struct BattleSetup {
 struct BattleServices {
     const std::map<int, data::CommonEventDef>* commonEvents = nullptr;
     PluginHost* plugins = nullptr;
+    // Выключатели возможностей проекта (M14b): команды выключенных в боевых событиях пропускаются; nullptr — всё есть.
+    const data::Features* features = nullptr;
 };
 
 // Награды победы.

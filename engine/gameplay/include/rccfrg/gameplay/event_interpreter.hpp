@@ -89,8 +89,11 @@ public:
     // host может быть nullptr: тогда перенос, маршруты, звук и общие события пропускаются.
     // database — определения для команд партии (опыт, уровни, вход в партию); nullptr — пустая БД:
     // золото и инвентарь меняются, а команды персонажей пропускаются.
+    // features — выключатели возможностей проекта (M14b): команды выключенной возможности пропускаются, о каждой
+    // команде — одно предупреждение в лог за запуск игры; «Бой» при выключенном бое идёт по ветви «Победа» без
+    // наград. nullptr — всё включено. Должны жить дольше интерпретатора.
     EventInterpreter(GameState& state, MessageModel& messages, EventHost* host = nullptr,
-                     const data::Database* database = nullptr);
+                     const data::Database* database = nullptr, const data::Features* features = nullptr);
     ~EventInterpreter();
 
     EventInterpreter(const EventInterpreter&) = delete;
@@ -124,11 +127,14 @@ private:
     void showText(const data::TextCommand& text);
     void showChoice(const data::ChoiceCommand& choice, const data::TextCommand* text);
     void pushBranch(const data::CommandList& list);
+    // Команда выключенной возможности (M14b): true — пропущена (продолжать), иначе выполнять как обычно.
+    bool skipDisabled(const data::EventCommand& command);
 
     GameState& m_state;
     MessageModel& m_messages;
     EventHost* m_host;
     const data::Database& m_database;
+    const data::Features* m_features = nullptr;
     std::vector<Frame> m_stack;
     std::string m_mapId;
     int m_eventId = 0;

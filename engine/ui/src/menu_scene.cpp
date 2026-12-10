@@ -961,10 +961,22 @@ private:
 
     // Команды меню: «Сохранить» — если проект разрешает сохраняться из меню; настройки и титул —
     // если плеер их поддерживает.
+    // Пункты выключенных возможностей (M14b) — нет; «Сохранить» — ещё и без сохранений.
     void buildCommands(const ScreenScene& screen) {
-        m_list = {Command::Items, Command::Skills, Command::Equip, Command::Status, Command::Formation};
+        const data::Features& features = screen.env().game.project.features;
+        m_list.clear();
+        const std::pair<bool, Command> items[] = {{features.menuItems, Command::Items},
+                                                  {features.menuSkills, Command::Skills},
+                                                  {features.menuEquipment, Command::Equip},
+                                                  {features.menuStatus, Command::Status},
+                                                  {features.menuFormation, Command::Formation}};
+        for (const auto& [enabled, command] : items) {
+            if (enabled) {
+                m_list.push_back(command);
+            }
+        }
         if (screen.env().flow != nullptr) {
-            if (screen.db().system.saveInMenu) {
+            if (screen.db().system.saveInMenu && features.saves) {
                 m_list.push_back(Command::Save);
             }
             m_list.push_back(Command::Options);

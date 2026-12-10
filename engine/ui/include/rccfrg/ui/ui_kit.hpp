@@ -55,6 +55,8 @@ struct UiContext {
     UiSounds sounds;
     // Экранный геймпад (телефон, --virtual-gamepad); nullptr — его нет: в «Настройках» нет его строк.
     VirtualGamepad* virtualGamepad = nullptr;
+    // Строка «Панель отладки» в «Настройках»: нет в собранной игре с выключенной возможностью (M14b).
+    bool debugPanel = true;
 
     void play(const std::string& sound, float volume = 1.0f) const;
 

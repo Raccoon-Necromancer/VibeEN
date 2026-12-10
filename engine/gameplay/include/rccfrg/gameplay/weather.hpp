@@ -93,8 +93,8 @@ public:
     [[nodiscard]] bool takeThunder() noexcept;
 
     // Доля частиц по качеству эффектов (0.05…1).
-    void setDensity(double density) noexcept { m_particles->setDensity(density); }
-    [[nodiscard]] int particleCount() const noexcept { return m_particles->alive(); }
+    void setDensity(double density) noexcept;
+    [[nodiscard]] int particleCount() const noexcept { return m_particles ? m_particles->alive() : 0; }
     // Сила погоды сейчас: доля полной частоты новой погоды (0…1, тесты и F3).
     [[nodiscard]] float intensity() const noexcept { return m_current.scale; }
     // Затемнение дождя или грозы сейчас (0 — нет) и яркость вспышки молнии (0…1).
@@ -130,7 +130,12 @@ private:
     void updateStorm();
 
     Sources m_sources;
-    std::unique_ptr<scene::ParticleSystem> m_particles; // в куче: MapContext переносится при создании
+    // Система частиц — в куче (MapContext переносится при создании) и только с первой погодой: без погоды (и с
+    // выключенной возможностью «Погода», M14b) её нет.
+    std::unique_ptr<scene::ParticleSystem> m_particles;
+    double m_density = 1.0;
+    // Система частиц (создаётся при первом обращении).
+    scene::ParticleSystem& particles();
     Layer m_current; // новая погода (после перехода — единственная)
     Layer m_previous; // гаснущая прежняя
     int m_frames = 0;

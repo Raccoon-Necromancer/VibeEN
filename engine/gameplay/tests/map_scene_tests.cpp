@@ -1864,3 +1864,61 @@ TEST_CASE("Шейдеры плагинов: фильтры, материал с�
     CHECK_FALSE(shaders.disable("glow.tint", 0));
     lab.context().shaders = nullptr;
 }
+
+TEST_CASE("Выключенные возможности: частиц, погоды, параллакса, света и часов нет, бег — шагом (M14b)") {
+    const std::string events = R"([
+  { "id": 1, "name": "Костёр", "x": 6, "y": 1, "pages": [ { "particles": 1, "priority": "below" } ] },
+  { "id": 2, "name": "Небо", "x": 8, "y": 4, "pages": [
+      { "trigger": "autorun", "priority": "below", "commands": [
+          { "cmd": "weather", "kind": "storm", "power": 6 },
+          { "cmd": "particles", "effect": 1, "target": "player", "mode": "loop" },
+          { "cmd": "self-switch", "id": "A" } ] },
+      { "conditions": { "selfSwitch": "A" }, "priority": "below" } ] } ])";
+    Lab lab("rccfrg-map-scene-features", events);
+    lab.writeMap(events, R"("weather": { "kind": "rain", "power": 5 }, "lighting": { "mode": "outdoor" },
+        "parallax": [ { "image": "assets/parallax/none.png" } ])");
+    data::Features& features = lab.game().project.features;
+
+    SUBCASE("всё включено — системы есть") {
+        lab.state.setClock({.day = 1, .minute = 12 * 60, .units = 0, .running = true, .speed = 100});
+        MapScene& scene = lab.open(4, 2);
+        lab.run(60);
+        CHECK(scene.particleCount() > 0);
+        CHECK(lab.context().weather.current().kind == data::WeatherKind::Storm);
+        CHECK_FALSE(scene.parallax().empty());
+        scene.draw(lab.renderer(), 1.0);
+        CHECK(scene.lighting().enabled());
+        CHECK(lab.state.clock().minute > 12 * 60);
+    }
+    SUBCASE("выключены — их системы не создаются, команды пропущены") {
+        features.particles = false;
+        features.weather = false;
+        features.parallax = false;
+        features.lighting = false;
+        features.dayTime = false;
+        features.dash = false;
+        lab.state.setClock({.day = 1, .minute = 12 * 60, .units = 0, .running = true, .speed = 100});
+        MapScene& scene = lab.open(4, 2);
+        lab.run(60);
+        CHECK(scene.particleCount() == 0);
+        CHECK(lab.context().weather.current().none());
+        CHECK(lab.context().weather.particleCount() == 0);
+        CHECK(scene.parallax().empty());
+        scene.draw(lab.renderer(), 1.0);
+        CHECK_FALSE(scene.lighting().enabled());
+        CHECK(lab.state.clock().minute == 12 * 60); // часы стоят
+        // Снимок: ни погоды, ни слоёв параллакса.
+        const GameSnapshot snapshot = scene.snapshot();
+        CHECK(snapshot.weather.none());
+        CHECK_FALSE(snapshot.parallax.has_value());
+
+        // Бег выключен: и с «всегда бежать» шаг — 12 кадров (бегом — 6).
+        lab.context().alwaysDash = true;
+        lab.key(SDL_SCANCODE_LEFT, true);
+        lab.run(1);
+        lab.key(SDL_SCANCODE_LEFT, false);
+        lab.run(7);
+        CHECK(lab.heroCell() == Cell{3, 2});
+        CHECK(scene.world().isMoving(scene.player())); // бегом шаг уже кончился бы
+    }
+}

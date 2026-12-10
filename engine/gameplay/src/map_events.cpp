@@ -164,8 +164,8 @@ void MapScene::applyPage(std::size_t index, int page) {
     }
     // Постоянный эффект частиц страницы (M13a): сменился — прежний гаснет (живые частицы долетают), новый начинается.
     const int particlesEffect = current != nullptr ? current->particles : 0;
-    if (particlesEffect != slot.particlesEffect || !m_particles.active(slot.particles)) {
-        m_particles.stop(slot.particles);
+    if (m_particles && (particlesEffect != slot.particlesEffect || !m_particles->active(slot.particles))) {
+        m_particles->stop(slot.particles);
         slot.particles = {};
         slot.particlesEffect = particlesEffect;
         if (particlesEffect != 0) {
@@ -183,7 +183,7 @@ void MapScene::applyPage(std::size_t index, int page) {
     }
     if (current->trigger == data::EventTrigger::Parallel && !current->commands.empty()) {
         slot.parallel = std::make_unique<EventInterpreter>(m_context.state, m_messages, static_cast<EventHost*>(this),
-                                                           &m_context.game.database);
+                                                           &m_context.game.database, &m_context.game.project.features);
     }
     slot.stepTicks = data::stepTicksForSpeed(current->movement.speed);
     slot.idle = data::idleTicksForFrequency(current->movement.frequency);
@@ -232,9 +232,11 @@ void MapScene::performTransfer() {
     // Новая карта готовится в фоне, пока экран гаснет (шаг M12b); эта карта стоит до замены. Не вышло — экран
     // проявляется на этой карте, событие идёт дальше.
     m_transferring = true;
-    const scene::Transition transition = command.transition == data::Transition::Dissolve ? scene::Transition::Dissolve
-                                         : command.transition == data::Transition::None   ? scene::Transition::None
-                                                                                          : scene::Transition::Fade;
+    // Растворение выключено (M14b) — переход затемнением.
+    const bool dissolve = command.transition == data::Transition::Dissolve && m_context.game.project.features.dissolve;
+    const scene::Transition transition = dissolve                                       ? scene::Transition::Dissolve
+                                         : command.transition == data::Transition::None ? scene::Transition::None
+                                                                                        : scene::Transition::Fade;
     scenes().goTo(load(m_context, start), transition, [this, map = command.map](const std::string& error) {
         RCCFRG_LOG_ERROR("event", "Перенос на карту \"%s\" не удался: %s", map.c_str(), error.c_str());
         m_transferring = false;
@@ -272,6 +274,9 @@ bool MapScene::screenCommand(const data::EventCommand& command) {
 }
 
 void MapScene::changeWeather(const data::WeatherSetting& setting, int frames) {
+    if (!m_context.game.project.features.weather) {
+        return; // погода выключена (M14b): команду пропускает интерпретатор, функции плагинов — таблица API
+    }
     Weather& weather = m_context.weather;
     const data::WeatherSetting before = weather.current();
     if (setting.kind == data::WeatherKind::Storm && before.kind != data::WeatherKind::Storm) {
@@ -302,7 +307,9 @@ bool MapScene::pluginCommand(const data::EventCommand& command) {
 void MapScene::applyMaterial(scene::Entity entity, const data::MaterialSetting* setting) {
     scene::World& registry = m_world->registry();
     std::optional<PluginShaders::MaterialRef> material;
-    if (setting != nullptr && !setting->shader.empty() && m_context.shaders != nullptr) {
+    // Шейдеры плагинов выключены (M14b) — без материалов, молча: библиотека пуста.
+    if (setting != nullptr && !setting->shader.empty() && m_context.shaders != nullptr &&
+        data::featureEnabled(m_context.game.project.features, "pluginShaders")) {
         material = m_context.shaders->material(*setting);
     }
     if (material) {
@@ -521,12 +528,15 @@ std::optional<std::pair<float, float>> MapScene::particleAnchor(int target, int 
 }
 
 scene::ParticleHandle MapScene::startParticles(int effect, float x, float y) {
+    if (!m_particles) {
+        return {}; // возможность «Частицы» выключена (M14b)
+    }
     const data::ParticleEffectDef* def = m_context.game.database.particleEffect(effect);
     if (def == nullptr) {
         RCCFRG_LOG_WARN("map", "Эффекта частиц %d нет в particles.json", effect);
         return {};
     }
-    return m_particles.play(def->emitter, x, y, m_context.resources.particleTexture(def->emitter));
+    return m_particles->play(def->emitter, x, y, m_context.resources.particleTexture(def->emitter));
 }
 
 bool MapScene::playParticles(int effect, int target, int x, int y, data::ParticlesMode mode) {
@@ -535,8 +545,8 @@ bool MapScene::playParticles(int effect, int target, int x, int y, data::Particl
         for (ParticleRun& run : m_particleRuns) {
             const bool sameTarget =
                 run.target == target && (target != data::kParticlesAtCell || (run.x == x && run.y == y));
-            if (sameTarget && (effect == 0 || run.effect == effect)) {
-                m_particles.stop(run.handle);
+            if (sameTarget && (effect == 0 || run.effect == effect) && m_particles) {
+                m_particles->stop(run.handle);
                 found = true;
             }
         }
@@ -565,30 +575,32 @@ bool MapScene::playParticles(int effect, int target, int x, int y, data::Particl
 }
 
 void MapScene::updateParticles() {
-    // Эффекты следуют за целью: герой и события ходят.
-    for (ParticleRun& run : m_particleRuns) {
-        if (run.target != data::kParticlesAtCell) {
-            if (const auto anchor = particleAnchor(run.target, run.x, run.y)) {
-                m_particles.move(run.handle, anchor->first, anchor->second);
+    if (m_particles) {
+        // Эффекты следуют за целью: герой и события ходят.
+        for (ParticleRun& run : m_particleRuns) {
+            if (run.target != data::kParticlesAtCell) {
+                if (const auto anchor = particleAnchor(run.target, run.x, run.y)) {
+                    m_particles->move(run.handle, anchor->first, anchor->second);
+                }
+            }
+            if (run.stopIn > 0) {
+                --run.stopIn;
+                if (run.stopIn == 0) {
+                    m_particles->stop(run.handle);
+                }
             }
         }
-        if (run.stopIn > 0) {
-            --run.stopIn;
-            if (run.stopIn == 0) {
-                m_particles.stop(run.handle);
+        std::erase_if(m_particleRuns, [this](const ParticleRun& run) { return !m_particles->active(run.handle); });
+        const float half = static_cast<float>(m_world->tileSize()) / 2.0f;
+        for (const EventSlot& slot : m_events) {
+            if (slot.particles.valid()) {
+                const auto& motion = m_world->registry().get<scene::Motion>(slot.entity);
+                m_particles->move(slot.particles, motion.x + half, motion.y + half);
             }
         }
+        m_particles->setDensity(data::particleDensity(m_context.effectsQuality));
+        m_particles->update(1.0 / 60.0);
     }
-    std::erase_if(m_particleRuns, [this](const ParticleRun& run) { return !m_particles.active(run.handle); });
-    const float half = static_cast<float>(m_world->tileSize()) / 2.0f;
-    for (const EventSlot& slot : m_events) {
-        if (slot.particles.valid()) {
-            const auto& motion = m_world->registry().get<scene::Motion>(slot.entity);
-            m_particles.move(slot.particles, motion.x + half, motion.y + half);
-        }
-    }
-    m_particles.setDensity(data::particleDensity(m_context.effectsQuality));
-    m_particles.update(1.0 / 60.0);
     // Погода (M13b): идёт только с шагами карты; молния — гром из «Системы».
     Weather& weather = m_context.weather;
     weather.setDensity(data::particleDensity(m_context.effectsQuality));
@@ -834,7 +846,9 @@ void MapScene::resetEncounter() {
 
 bool MapScene::checkEncounter() {
     const data::MapDef& map = m_world->map();
-    if (map.encounters.empty() || m_context.screens == nullptr) {
+    // Встречи или бой выключены (M14b) — встреч нет, шаги до них не считаются.
+    const data::Features& features = m_context.game.project.features;
+    if (map.encounters.empty() || m_context.screens == nullptr || !features.battle || !features.encounters) {
         return false;
     }
     const auto& grid = m_world->registry().get<scene::GridPosition>(m_player);

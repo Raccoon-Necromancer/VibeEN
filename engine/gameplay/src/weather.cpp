@@ -59,7 +59,22 @@ std::uint64_t weatherSeed(std::uint64_t playFrames) noexcept {
     return (playFrames + 1u) * std::uint64_t{0x9E3779B97F4A7C15u} ^ kDefaultSeed;
 }
 
-Weather::Weather() : m_particles(std::make_unique<scene::ParticleSystem>(kCapacity)), m_random(kDefaultSeed) {}
+Weather::Weather() : m_random(kDefaultSeed) {}
+
+scene::ParticleSystem& Weather::particles() {
+    if (!m_particles) {
+        m_particles = std::make_unique<scene::ParticleSystem>(kCapacity);
+        m_particles->setDensity(m_density);
+    }
+    return *m_particles;
+}
+
+void Weather::setDensity(double density) noexcept {
+    m_density = density;
+    if (m_particles) {
+        m_particles->setDensity(density);
+    }
+}
 
 void Weather::bind(Sources sources) {
     m_sources = std::move(sources);
@@ -149,7 +164,7 @@ void Weather::start(Layer& layer) {
             std::min(static_cast<int>(std::ceil(static_cast<double>(emitter.maxParticles) * kMaxAreaScale)),
                      data::kMaxParticlesPerEffect);
         const render::Texture texture = m_sources.texture ? m_sources.texture(emitter) : render::Texture{};
-        layer.handles[slot] = m_particles->play(emitter, m_width / 2.0f, m_height / 2.0f, texture);
+        layer.handles[slot] = particles().play(emitter, m_width / 2.0f, m_height / 2.0f, texture);
         m_particles->setAspect(layer.handles[slot], aspect);
     };
     const data::WeatherSetting& setting = layer.setting;
@@ -196,12 +211,17 @@ void Weather::start(Layer& layer) {
 
 void Weather::stop(Layer& layer) noexcept {
     for (scene::ParticleHandle& handle : layer.handles) {
-        m_particles->stop(handle);
+        if (m_particles) {
+            m_particles->stop(handle);
+        }
         handle = {};
     }
 }
 
 void Weather::applyScale(Layer& layer) noexcept {
+    if (!m_particles) {
+        return;
+    }
     const float area = areaScale();
     for (const scene::ParticleHandle& handle : layer.handles) {
         m_particles->setRateScale(handle, layer.scale * area);
@@ -236,7 +256,9 @@ void Weather::set(const data::WeatherSetting& setting, int frames) {
 }
 
 void Weather::reset(const data::WeatherSetting& setting) {
-    m_particles->clear();
+    if (m_particles) {
+        m_particles->clear();
+    }
     m_previous = Layer{};
     m_current = Layer{};
     m_current.setting = setting;
@@ -257,7 +279,7 @@ void Weather::reset(const data::WeatherSetting& setting) {
 
 void Weather::prewarm() {
     m_prewarmed = !m_current.setting.none();
-    if (!m_prewarmed) {
+    if (!m_prewarmed || !m_particles) {
         return;
     }
     for (int i = 0; i < kPrewarmSteps; ++i) {
@@ -274,7 +296,9 @@ void Weather::setViewSize(float width, float height) {
     if (m_prewarmed && !m_hasView) {
         // После reset ещё не рисовали: частицы набраны на прежний размер — набрать заново на этот, иначе край
         // широкого экрана пуст, пока не родятся новые.
-        m_particles->clear();
+        if (m_particles) {
+            m_particles->clear();
+        }
         m_current.handles = {};
         start(m_current);
         applyScale(m_current);
@@ -283,6 +307,9 @@ void Weather::setViewSize(float width, float height) {
     }
     for (Layer* layer : {&m_current, &m_previous}) {
         for (const scene::ParticleHandle& handle : layer->handles) {
+            if (!m_particles) {
+                break;
+            }
             m_particles->setArea(handle, width + 2.0f * kMargin, height + 2.0f * kMargin);
             m_particles->move(handle, width / 2.0f, height / 2.0f);
         }
@@ -354,7 +381,9 @@ void Weather::update() {
     applyScale(m_current);
     applyScale(m_previous);
     updateStorm();
-    m_particles->update(kStep);
+    if (m_particles) {
+        m_particles->update(kStep);
+    }
 }
 
 void Weather::draw(render::Renderer& renderer, const render::RectF& view, const render::Color& tint) {
@@ -369,7 +398,7 @@ void Weather::draw(render::Renderer& renderer, const render::RectF& view, const 
     m_prewarmed = false;
     m_viewX = view.x;
     m_viewY = view.y;
-    if (m_particles->alive() == 0) {
+    if (!m_particles || m_particles->alive() == 0) {
         return;
     }
     // Камера ушла на dx — частицы на экране уходят на −dx; вышедшие за запас — с другой стороны.

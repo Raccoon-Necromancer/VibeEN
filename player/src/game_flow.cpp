@@ -48,7 +48,8 @@ PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
 }
 
 void PlayerFlow::autosaveAfterTransfer(const gameplay::MapEntered& entered) {
-    if (!entered.transfer) {
+    // Автосохранение или сохранения выключены (M14b) — без него.
+    if (!entered.transfer || !data::featureEnabled(m_deps.game.project.features, "autosave")) {
         return;
     }
     const gameplay::MapScene* map = currentMap();
@@ -60,7 +61,7 @@ void PlayerFlow::autosaveAfterTransfer(const gameplay::MapEntered& entered) {
         return takeSnapshot(*map);
     }();
     job.autosaveMap = entered.mapId;
-    if (m_deps.snapshots == nullptr) {
+    if (m_deps.snapshots == nullptr || !m_deps.game.project.features.saveThumbnails) {
         queueSnapshot(std::move(job));
         return;
     }
@@ -133,8 +134,8 @@ std::vector<std::uint8_t> PlayerFlow::encode(const gameplay::MapScene& map) cons
     gameplay::GameSnapshot snapshot = map.snapshot();
     snapshot.pluginData = m_deps.scripts.saveData();
     gameplay::SaveHeader header = gameplay::makeSaveHeader(snapshot, map.mapName(), nowSeconds());
-    // Сохранение из меню: миниатюра — с фона меню (снимок карты этого открытия).
-    if (m_deps.snapshots != nullptr) {
+    // Сохранение из меню: миниатюра — с фона меню (снимок карты этого открытия). Миниатюры выключены (M14b) — без неё.
+    if (m_deps.snapshots != nullptr && m_deps.game.project.features.saveThumbnails) {
         if (const render::Image* thumbnail = m_deps.snapshots->latestThumbnail()) {
             header.thumbnail = render::encodePng(captionedThumbnail(*thumbnail, header.mapName));
         }
@@ -533,7 +534,7 @@ void PlayerFlow::loadSettings() {
 
 void PlayerFlow::applySettings() {
     m_deps.map.alwaysDash = m_settings.alwaysDash;
-    m_deps.map.showDebug = m_settings.showDebug;
+    m_deps.map.showDebug = m_settings.showDebug && m_debugAllowed;
     m_deps.map.effectsQuality = data::resolveEffectsQuality(m_settings.effectsQuality, core::Platform::isMobile());
     // Громкость (подписка выше), плагины (rccfrg.settings — уже новые значения).
     core::events().publish(gameplay::SettingsChanged{});

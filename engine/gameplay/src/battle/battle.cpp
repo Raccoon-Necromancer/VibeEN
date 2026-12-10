@@ -108,7 +108,8 @@ BattleManager::BattleManager(GameState& state, const data::Database& database, F
     : m_state(state), m_db(database), m_formulas(formulas), m_setup(setup), m_text(std::move(text)),
       m_term(std::move(term)), m_services(services), m_troop(database.troop(setup.troop)), m_random(setup.seed),
       m_host(std::make_unique<EventHostImpl>(*this)),
-      m_interpreter(std::make_unique<EventInterpreter>(state, m_messages, m_host.get(), &database)) {}
+      m_interpreter(std::make_unique<EventInterpreter>(state, m_messages, m_host.get(), &database, services.features)) {
+}
 
 BattleManager::~BattleManager() = default;
 

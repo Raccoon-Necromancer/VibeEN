@@ -56,6 +56,12 @@ public:
 
     // Экраны титула и сохранения берут из этого окружения шрифт, скин, звуки и т.д.
     void setScreenEnv(const ui::ScreenEnv& env) { m_env = &env; }
+    // Панель отладки можно показывать (M14b: в собранной игре — если возможность не выключена). Нельзя — настройка
+    // «Панель отладки» её не показывает.
+    void setDebugAllowed(bool allowed) {
+        m_debugAllowed = allowed;
+        m_deps.map.showDebug = m_deps.map.showDebug && allowed;
+    }
     void showTitle();
     // Новая игра: стартовая карта готовится в фоне (шаг M12b), пока гаснет экран. Не загрузилась — причина в логе;
     // если других сцен нет (--new-game), — окно ошибки, и плеер закрывается (fatalError()).
@@ -126,6 +132,7 @@ private:
     data::Settings m_settings;
     const ui::ScreenEnv* m_env = nullptr;
     bool m_fatalError = false;
+    bool m_debugAllowed = true;
     core::Subscription m_mapEntered; // автосохранение после перехода
     core::Subscription m_settingsChanged; // громкость
 

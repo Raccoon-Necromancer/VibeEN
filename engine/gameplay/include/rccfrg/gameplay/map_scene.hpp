@@ -103,6 +103,8 @@ struct MapContext {
     std::optional<data::MaterialSetting> heroMaterial;
 
     bool showDebug = false; // рамка безопасной области и панель отладки
+    // F3 показывает и прячет панель отладки: в собранной игре — если не выключена возможность «Панель отладки» (M14b).
+    bool debugAllowed = true;
     // Кнопка «≡» экранного геймпада в физических пикселях области вывода (если видна): панель отладки — правее.
     std::optional<render::RectF> menuButton;
     std::string debugText; // текст панели отладки (строки через '\n'), его собирает плеер
@@ -181,7 +183,9 @@ public:
     // Сущностей мира карты (герой, события) — счётчик профайлера.
     [[nodiscard]] std::uint32_t entityCount() const noexcept;
     // Живых частиц карты и погоды (строка «Рендер» панели отладки).
-    [[nodiscard]] int particleCount() const noexcept { return m_particles.alive() + m_context.weather.particleCount(); }
+    [[nodiscard]] int particleCount() const noexcept {
+        return (m_particles ? m_particles->alive() : 0) + m_context.weather.particleCount();
+    }
     // Освещение и тени последнего кадра (M13d; строка «Время» панели отладки, тесты).
     [[nodiscard]] const MapLighting& lighting() const noexcept { return m_lighting; }
     // Эффект частиц effect (particles.json) на герое (kRoutePlayer), событии по ID или в клетке (kParticlesAtCell):
@@ -442,8 +446,9 @@ private:
     core::Random m_encounterRandom; // шаги до встречи и выбор группы — повторяемо
     int m_encounterCount = -1; // шагов до случайной встречи (-1 — ещё не брошено)
     static constexpr int kFlashSteps = 24; // вспышка экрана от урона «каждый ход» (шагов)
-    // Частицы карты (M13a): эффекты страниц событий, команд и плагинов.
-    scene::ParticleSystem m_particles;
+    // Частицы карты (M13a): эффекты страниц событий, команд и плагинов. nullptr — возможность «Частицы» выключена
+    // (M14b): система не создаётся.
+    std::unique_ptr<scene::ParticleSystem> m_particles;
     std::vector<ParticleRun> m_particleRuns;
     // Переход к бою: шаг перехода (-1 — нет), экран боя, который откроется после него, и музыка
     // карты до боя (продолжится с того же места).

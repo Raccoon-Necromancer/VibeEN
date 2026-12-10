@@ -303,6 +303,7 @@ private:
         gameplay::battle::BattleServices result;
         result.commonEvents = &env.game.commonEvents;
         result.plugins = env.plugins;
+        result.features = &env.game.project.features;
         return result;
     }
 

@@ -1006,7 +1006,14 @@ int main(int argc, char** argv) {
     // Плагины JavaScript из поля "plugins" проекта. Плагин с ошибкой пропускается (причина — в логе).
     script::ScriptEngine scripts(gameState, {}, &gameData.database);
     scripts.setResources(&registry);
-    scripts.loadPlugins(gameData.paths, project.plugins);
+    // Выключенная возможность «Плагины» (M14b): плагины не грузятся, их файлы не читаются.
+    const auto pluginList = [&project] {
+        return project.features.plugins ? project.plugins : std::vector<data::ProjectPlugin>{};
+    };
+    if (!project.features.plugins) {
+        RCCFRG_LOG_INFO("player", "Плагины выключены (\"features\" файла проекта)");
+    }
+    scripts.loadPlugins(gameData.paths, pluginList());
 
     // Выражения в данных (формулы урона): отдельный контекст QuickJS, компиляция при загрузке.
     std::string formulaError;
@@ -1083,9 +1090,10 @@ int main(int argc, char** argv) {
                                        soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                        soundPath(system.sounds.buy), soundPath(system.sounds.use),
                                        soundPath(system.sounds.equip)}};
-    // Экранный геймпад: на телефоне всегда, на компьютере — с --virtual-gamepad (решение 5 M8).
+    // Экранный геймпад: на телефоне всегда, на компьютере — с --virtual-gamepad (решение 5 M8); выключенная возможность
+    // (M14b) — нигде.
     std::unique_ptr<ui::VirtualGamepad> virtualGamepad;
-    if (options.virtualGamepad || core::Platform::isMobile()) {
+    if ((options.virtualGamepad || core::Platform::isMobile()) && project.features.virtualGamepad) {
         virtualGamepad = std::make_unique<ui::VirtualGamepad>();
         input.setVirtualPadEnabled(true);
         uiContext.virtualGamepad = virtualGamepad.get();
@@ -1107,6 +1115,12 @@ int main(int argc, char** argv) {
                              .snapshots = &snapshots,
                              .captionFont = text ? &text->font() : nullptr},
                             saveDir.empty() ? std::string() : std::string("user://"));
+    // Панель отладки (M14b): в собранной игре (из архива) — только если возможность не выключена; плейтест из папки
+    // проекта — всегда. --show-debug показывает её в любом случае.
+    const bool debugAllowed = !location.archive || project.features.debugPanel;
+    mapContext.debugAllowed = debugAllowed;
+    uiContext.debugPanel = debugAllowed;
+    flow.setDebugAllowed(debugAllowed);
     if (options.showDebug) {
         mapContext.showDebug = true;
     }
@@ -1256,7 +1270,7 @@ int main(int argc, char** argv) {
         }
 
         // Плагины — новым контекстом, их хранилище остаётся. Партия — по новой базе данных.
-        scripts.restart(gameData.paths, project.plugins);
+        scripts.restart(gameData.paths, pluginList());
         const int removed = gameplay::Party(gameState, gameData.database).reconcile();
 
         if (!flow.reenterMap(at.mapId, at.x, at.y, at.direction)) {

@@ -1,7 +1,10 @@
 #include <rccfrg/gameplay/event_interpreter.hpp>
 
+#include <SDL3/SDL.h>
+
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <map>
 #include <span>
 #include <string>
@@ -389,4 +392,117 @@ TEST_CASE("Профайлер: время события — в таблице �
     CHECK(slow.calls == 1);
     CHECK(slow.totalMs > 0.0);
     CHECK(summary->phaseMs[static_cast<std::size_t>(core::ProfilePhase::Events)] > 0.0);
+}
+
+namespace {
+
+// Заглушка карты для выключенных возможностей (M14b): считает, что дошло до карты.
+struct FeatureHost final : EventHost {
+    int screenCommands = 0;
+    int battles = 0;
+    int plugins = 0;
+
+    void transfer(const data::TransferCommand&) override {}
+    bool startRoute(int, int, const data::MoveRoute&) override { return false; }
+    bool routeRunning(int, int) const override { return false; }
+    const data::CommonEventDef* commonEvent(int) const override { return nullptr; }
+    void playMusic(const data::PlayMusicCommand&) override {}
+    void playSound(const data::PlaySoundCommand&) override {}
+    std::optional<std::string> pluginCommand(const data::PluginCommand&, int) override {
+        ++plugins;
+        return std::nullopt;
+    }
+    void script(const data::ScriptCommand&, int) override {}
+    bool screenCommand(const data::EventCommand&) override {
+        ++screenCommands;
+        return true;
+    }
+    bool openBattle(const data::BattleCommand&) override {
+        ++battles;
+        return false;
+    }
+};
+
+// Предупреждения лога, пока объект жив (вывод SDL перехватывается и передаётся дальше).
+class WarningCapture {
+public:
+    WarningCapture() {
+        SDL_GetLogOutputFunction(&m_previous, &m_previousData);
+        SDL_SetLogOutputFunction(output, this);
+    }
+    ~WarningCapture() { SDL_SetLogOutputFunction(m_previous, m_previousData); }
+    WarningCapture(const WarningCapture&) = delete;
+    WarningCapture& operator=(const WarningCapture&) = delete;
+
+    [[nodiscard]] std::size_t count(std::string_view text) const {
+        return static_cast<std::size_t>(std::count_if(m_lines.begin(), m_lines.end(), [&](const std::string& line) {
+            return line.find(text) != std::string::npos;
+        }));
+    }
+
+private:
+    static void SDLCALL output(void* userdata, int category, SDL_LogPriority priority, const char* message) {
+        auto* self = static_cast<WarningCapture*>(userdata);
+        if (priority == SDL_LOG_PRIORITY_WARN) {
+            self->m_lines.emplace_back(message);
+        }
+        if (self->m_previous != nullptr) {
+            self->m_previous(self->m_previousData, category, priority, message);
+        }
+    }
+
+    SDL_LogOutputFunction m_previous = nullptr;
+    void* m_previousData = nullptr;
+    std::vector<std::string> m_lines;
+};
+
+} // namespace
+
+TEST_CASE("Выключенные возможности: команды пропускаются с одним предупреждением, бой — по ветви «Победа»") {
+    data::Features features;
+    features.screenEffects = false;
+    features.battle = false;
+    features.dayTime = false;
+    features.plugins = false;
+    GameState state;
+    MessageModel messages;
+    FeatureHost host;
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "screen-effect", "effect": "blur", "strength": 4, "frames": 60, "wait": true },
+      { "cmd": "time", "mode": "set", "hour": 7, "minute": 30 },
+      { "cmd": "plugin", "id": "chatter.phrase" },
+      { "cmd": "battle", "troop": 1, "canLose": true,
+        "win": [ { "cmd": "set-var", "id": 1, "value": 1 } ], "lose": [ { "cmd": "set-var", "id": 1, "value": 2 } ] },
+      { "cmd": "weather", "kind": "rain", "power": 5 },
+      { "cmd": "set-var", "id": 2, "value": 1 } ] } ])");
+    const WarningCapture log;
+    const int hour = state.clock().hour();
+    for (int run = 0; run < 2; ++run) {
+        EventInterpreter interpreter{state, messages, &host, nullptr, &features};
+        interpreter.start(event.pages[0].commands, "m", event.id);
+        interpreter.update(); // пропущенный эффект экрана не ждёт: всё — за один шаг
+        CHECK_FALSE(interpreter.running());
+    }
+    CHECK(state.variable(1) == 1); // ветвь «Победа»
+    CHECK(state.variable(2) == 1);
+    CHECK(state.clock().hour() == hour); // часы не тронуты
+    CHECK(host.battles == 0);
+    CHECK(host.plugins == 0);
+    CHECK(host.screenCommands == 2); // погода включена — дошла до карты
+    // Одно предупреждение на команду за запуск игры, хотя событие шло дважды.
+    CHECK(log.count("«screen-effect» пропущена") == 1);
+    CHECK(log.count("«battle» пропущена") == 1);
+    CHECK(log.count("«time» пропущена") == 1);
+    CHECK(log.count("«plugin» пропущена") == 1);
+    CHECK(log.count("«weather» пропущена") == 0);
+
+    // Всё включено — бой идёт к карте (здесь экранов нет: пропущен без ветвей).
+    EventInterpreter all{state, messages, &host, nullptr, nullptr};
+    state.setVariable(1, 0);
+    all.start(event.pages[0].commands, "m", event.id);
+    for (int step = 0; step < 100 && all.running(); ++step) {
+        all.update(); // эффект экрана с ожиданием — 60 шагов
+    }
+    CHECK(host.battles == 1);
+    CHECK(state.variable(1) == 0);
 }

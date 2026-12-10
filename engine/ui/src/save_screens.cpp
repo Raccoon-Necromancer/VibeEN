@@ -609,13 +609,28 @@ private:
         Debug
     };
 
-    // Строки по порядку: строки экранного геймпада — только там, где он есть (телефон, --virtual-gamepad).
+    // Строки по порядку: строки экранного геймпада — только там, где он есть (телефон, --virtual-gamepad); строк
+    // выключенных возможностей (M14b) нет: бега, боя, эффектов (частицы, погода, эффекты экрана, свет — все
+    // выключены), панели отладки.
     [[nodiscard]] static std::vector<Row> rows(const ScreenScene& screen) {
-        std::vector<Row> result = {Master, Music, Sound, AlwaysDash, BattleSpeed, AutoBattle, UiScale, Effects};
+        const data::Features& features = screen.env().game.project.features;
+        std::vector<Row> result = {Master, Music, Sound};
+        if (features.dash) {
+            result.push_back(AlwaysDash);
+        }
+        if (features.battle) {
+            result.insert(result.end(), {BattleSpeed, AutoBattle});
+        }
+        result.push_back(UiScale);
+        if (features.particles || features.weather || features.screenEffects || features.lighting) {
+            result.push_back(Effects);
+        }
         if (screen.ui().virtualGamepad != nullptr) {
             result.insert(result.end(), {PadSize, PadTransparency, PadLayout});
         }
-        result.push_back(Debug);
+        if (screen.ui().debugPanel) {
+            result.push_back(Debug);
+        }
         return result;
     }
 
@@ -881,7 +896,7 @@ public:
             return;
         }
         const std::optional<int> latest = flow->saves().latest();
-        switch (static_cast<TitleCommand>(m_commands.index())) {
+        switch (commandAt(m_commands.index())) {
         case TitleCommand::NewGame:
             screen.playOk();
             flow->newGame();
@@ -931,7 +946,7 @@ public:
         }
         const Color text = screen.ui().color("text", colors::kText);
         m_commands.draw(painter, screen, true, [&](int index, const RectF& rect) {
-            const auto command = static_cast<TitleCommand>(index);
+            const TitleCommand command = commandAt(index);
             const bool disabled =
                 (command == TitleCommand::Continue || command == TitleCommand::Load) && !m_hasSaves.value_or(false);
             painter.textIn(name(screen, command), rect, kFont, disabled ? colors::kDisabled : text,
@@ -955,8 +970,26 @@ private:
         }
     }
 
+    // Команды титула: без сохранений (возможность выключена, M14b) — без «Продолжить» и «Загрузить».
+    void buildCommands(const ScreenScene& screen) {
+        m_list.clear();
+        const bool saves = screen.env().game.project.features.saves;
+        for (int i = 0; i < static_cast<int>(TitleCommand::Count); ++i) {
+            const auto command = static_cast<TitleCommand>(i);
+            if (saves || (command != TitleCommand::Continue && command != TitleCommand::Load)) {
+                m_list.push_back(command);
+            }
+        }
+    }
+
+    [[nodiscard]] TitleCommand commandAt(int index) const {
+        return index >= 0 && static_cast<std::size_t>(index) < m_list.size() ? m_list[static_cast<std::size_t>(index)]
+                                                                             : TitleCommand::Count;
+    }
+
     void layout(const ScreenScene& screen) {
-        const auto count = static_cast<int>(TitleCommand::Count);
+        buildCommands(screen);
+        const auto count = static_cast<int>(m_list.size());
         const float width = std::min(360.0f, screen.width() - kMargin * 2.0f);
         const float height = screen.windowHeight(count);
         const float top = std::max(screen.height() * 0.16f + 96.0f, screen.height() - kMargin * 2.0f - height);
@@ -964,7 +997,8 @@ private:
         m_commands.layout(screen, {std::round((screen.width() - width) / 2.0f), top, width, height}, count);
         if (index >= 0) {
             m_commands.restoreIndex(index);
-        } else if (screen.env().flow != nullptr && screen.env().flow->saves().latest()) {
+        } else if (screen.env().flow != nullptr && screen.env().game.project.features.saves &&
+                   screen.env().flow->saves().latest()) {
             m_commands.setIndex(static_cast<int>(TitleCommand::Continue)); // есть сохранения — сразу «Продолжить»
         }
     }
@@ -972,6 +1006,7 @@ private:
     static constexpr int kTitleZoomSteps = 36;
 
     ListWindow m_commands;
+    std::vector<TitleCommand> m_list;
     std::optional<bool> m_hasSaves;
     int m_age = 0; // кадров с появления титула (до kTitleZoomSteps)
 };

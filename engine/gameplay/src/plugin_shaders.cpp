@@ -64,6 +64,11 @@ render::ShaderFrame shaderFrame(double ticks, double hour, const LightingSetup* 
 }
 
 void PluginShaders::load(ResourceCache& resources, const GameData& game) {
+    // Шейдеры плагинов (или сами плагины) выключены (M14b): библиотеки нет, файлы .spv не читаются.
+    if (!data::featureEnabled(game.project.features, "pluginShaders")) {
+        clear();
+        return;
+    }
     // Включённые фильтры — по ID: после перезагрузки номера в библиотеке другие.
     const Saved previous = saved();
     m_entries.clear();

@@ -2,6 +2,7 @@
 
 #include <rccfrg/gameplay/day_time.hpp>
 
+#include <array>
 #include <atomic>
 
 #include <rccfrg/core/frame_arena.hpp>
@@ -65,9 +66,31 @@ const data::Database& emptyDatabase() {
 } // namespace
 
 EventInterpreter::EventInterpreter(GameState& state, MessageModel& messages, EventHost* host,
-                                   const data::Database* database)
-    : m_state(state), m_messages(messages), m_host(host),
-      m_database(database != nullptr ? *database : emptyDatabase()) {}
+                                   const data::Database* database, const data::Features* features)
+    : m_state(state), m_messages(messages), m_host(host), m_database(database != nullptr ? *database : emptyDatabase()),
+      m_features(features) {}
+
+bool EventInterpreter::skipDisabled(const data::EventCommand& command) {
+    const data::FeatureInfo* feature = data::commandFeature(command);
+    if (feature == nullptr || data::featureEnabled(*m_features, *feature)) {
+        return false;
+    }
+    // Одно предупреждение на команду за запуск игры: событие с параллельным триггером повторяло бы его каждый шаг.
+    static std::array<std::atomic<bool>, std::variant_size_v<decltype(data::EventCommand::body)>> warned{};
+    if (!warned[command.body.index()].exchange(true)) {
+        const std::string_view name = data::commandName(command);
+        RCCFRG_LOG_WARN("event",
+                        "Событие %d: команда «%.*s» пропущена — возможность «%.*s» выключена (\"features\" файла "
+                        "проекта)",
+                        m_eventId, static_cast<int>(name.size()), name.data(), static_cast<int>(feature->id.size()),
+                        feature->id.data());
+    }
+    // Бой выключен: событие идёт дальше, будто бой выигран, — по ветви «Победа», без наград.
+    if (const auto* battle = std::get_if<data::BattleCommand>(&command.body)) {
+        pushBranch(battle->win);
+    }
+    return true;
+}
 
 void EventInterpreter::start(const data::CommandList& commands, std::string mapId, int eventId) {
     stop();
@@ -239,6 +262,9 @@ void EventInterpreter::showChoice(const data::ChoiceCommand& choice, const data:
 }
 
 bool EventInterpreter::execute(const data::EventCommand& command) {
+    if (m_features != nullptr && skipDisabled(command)) {
+        return true;
+    }
     return std::visit(
         [this, &command](const auto& cmd) -> bool {
             using T = std::decay_t<decltype(cmd)>;

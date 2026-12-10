@@ -119,8 +119,11 @@ core::Future<PreparedMap> MapScene::prepare(MapContext& context, const std::stri
                             prepared.sheets.emplace(name, std::move(sheet));
                         }
                     }
-                    // Картинки параллакса: ошибка не мешает карте (слой не рисуется, текст — в журнале).
-                    for (const data::ParallaxLayer& layer : prepared.world->map().parallax) {
+                    // Картинки параллакса: ошибка не мешает карте (слой не рисуется, текст — в журнале). Параллакс
+                    // выключен (M14b) — не грузятся.
+                    const bool parallaxOn = game->project.features.parallax;
+                    for (const data::ParallaxLayer& layer : parallaxOn ? std::span(prepared.world->map().parallax)
+                                                                       : std::span<const data::ParallaxLayer>{}) {
                         core::Handle<render::Texture> texture = parallaxTexture(*resources, layer);
                         parts.push_back(resources->registry().whenLoaded(texture).then(
                             [](Future<core::Handle<render::Texture>>&) {}));
@@ -230,17 +233,23 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         }
         context.heroMaterial = start.restore->heroMaterial;
     }
-    // Погода берёт эффекты «на весь экран» из базы данных и текстуры частиц из кэша ресурсов.
+    // Выключенные возможности (M14b): их системы не создаются и данные карты о них не читаются.
+    const data::Features& features = game.project.features;
+    if (features.particles) {
+        scene->m_particles = std::make_unique<scene::ParticleSystem>();
+    }
+    // Погода берёт эффекты «на весь экран» из базы данных и текстуры частиц из кэша ресурсов (без частиц — их нет).
     context.weather.bind({[&game = context.game](int id) -> const data::ParticleEmitter* {
-                              const data::ParticleEffectDef* def = game.database.particleEffect(id);
+                              const data::ParticleEffectDef* def =
+                                  game.project.features.particles ? game.database.particleEffect(id) : nullptr;
                               return def != nullptr ? &def->emitter : nullptr;
                           },
                           [&resources = context.resources](const data::ParticleEmitter& emitter) {
                               return resources.particleTexture(emitter);
                           }});
     // Погода (M13b): после загрузки — как при сохранении, при входе — погода карты (команда действовала до перехода).
-    // Та же погода не начинается заново: частицы идут дальше.
-    {
+    // Та же погода не начинается заново: частицы идут дальше. Погода выключена (M14b) — её нет и после загрузки.
+    if (features.weather) {
         const data::WeatherSetting& wanted =
             start.restore != nullptr ? start.restore->weather : sceneWorld.map().weather;
         if (context.weather.current() != wanted) {
@@ -249,8 +258,11 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             scene->m_weatherEntered = true;
         }
     }
-    // Параллакс — слои карты, после загрузки — как при сохранении (если их меняла команда).
-    if (start.restore != nullptr && start.restore->parallax) {
+    // Параллакс — слои карты, после загрузки — как при сохранении (если их меняла команда). Выключен (M14b) — слоёв
+    // нет.
+    if (!features.parallax) {
+        scene->m_parallax.reset(resources, std::span<const data::ParallaxLayer>{});
+    } else if (start.restore != nullptr && start.restore->parallax) {
         scene->m_parallax.reset(resources, *start.restore->parallax);
     } else {
         scene->m_parallax.reset(resources, sceneWorld.map().parallax);
@@ -296,9 +308,11 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         scene->m_camera.zoomTo(camera.zoom, 0);
     }
     scene->buildTileLayers(resources.renderer());
-    // Освещение (M13d): источники тайлов — по чанкам.
-    scene->m_lighting.build(sceneWorld.map(), sceneWorld.tileTable(), static_cast<float>(sceneWorld.tileSize()));
-    if (sceneWorld.map().lighting.mode != data::LightingMode::None) {
+    // Освещение (M13d): источники тайлов — по чанкам. Свет и тени выключены (M14b) — не строится.
+    if (features.lighting) {
+        scene->m_lighting.build(sceneWorld.map(), sceneWorld.tileTable(), static_cast<float>(sceneWorld.tileSize()));
+    }
+    if (features.lighting && sceneWorld.map().lighting.mode != data::LightingMode::None) {
         RCCFRG_LOG_DEBUG("game",
                          "Освещение карты \"%s\": %s, тайлов со светом %zu, клеток тенетайлов %zu, анитайлов с тенью "
                          "%zu, клеток автотайлов с тенью %zu",
@@ -315,7 +329,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
             CommonRunner runner;
             runner.def = &common;
             runner.interpreter = std::make_unique<EventInterpreter>(
-                context.state, scene->m_messages, static_cast<EventHost*>(scene.get()), &game.database);
+                context.state, scene->m_messages, static_cast<EventHost*>(scene.get()), &game.database, &features);
             scene->m_commonParallel.push_back(std::move(runner));
         }
     }
@@ -335,7 +349,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
 MapScene::MapScene(MapContext& context, std::shared_ptr<MapWorld> world, core::Handle<MapAtlas> atlas,
                    std::string mapName)
     : m_context(context), m_world(std::move(world)), m_atlas(std::move(atlas)), m_mapName(std::move(mapName)),
-      m_interpreter(context.state, m_messages, this, &context.game.database) {}
+      m_interpreter(context.state, m_messages, this, &context.game.database, &context.game.project.features) {}
 
 MapScene::~MapScene() {
     if (m_context.plugins != nullptr && m_context.plugins->screen() == static_cast<PluginScreen*>(this)) {
@@ -407,7 +421,7 @@ GameSnapshot MapScene::snapshot() const {
         Parallax::Layers mapLayers{};
         const std::vector<data::ParallaxLayer>& defined = m_world->map().parallax;
         std::copy_n(defined.begin(), std::min(defined.size(), mapLayers.size()), mapLayers.begin());
-        if (m_parallax.layers() != mapLayers) {
+        if (m_context.game.project.features.parallax && m_parallax.layers() != mapLayers) {
             snapshot.parallax = m_parallax.layers();
         }
     }
@@ -504,6 +518,7 @@ void MapScene::update() {
 }
 
 void MapScene::updateMap() {
+    const data::Features& features = m_context.game.project.features;
     if (m_transferring) {
         return; // ждём затемнения: сцена вот-вот сменится
     }
@@ -524,7 +539,7 @@ void MapScene::updateMap() {
     // отвечало и сразу начинало разговор. Оно забирает только ввод: клетку, на которую пришёл герой,
     // controlPlayer проверяет и при нём.
     const bool messageBusy = m_messages.busy();
-    if (m_context.input.isTriggered(input::Action::Debug)) {
+    if (m_context.input.isTriggered(input::Action::Debug) && m_context.debugAllowed) {
         m_context.showDebug = !m_context.showDebug;
     }
     if (!eventBusy && !messageBusy) {
@@ -542,8 +557,9 @@ void MapScene::updateMap() {
 
     ++m_context.frame;
     m_context.state.addPlayFrame();
-    // Часы игры (M13d) идут с шагом карты; пока открыто сообщение — стоят (в меню и бою карта не идёт вовсе).
-    if (!m_messages.isOpen()) {
+    // Часы игры (M13d) идут с шагом карты; пока открыто сообщение — стоят (в меню и бою карта не идёт вовсе). С
+    // выключенным временем суток (M14b) часы стоят на начале игры.
+    if (!m_messages.isOpen() && features.dayTime) {
         tickClock(m_context.state, m_context.game.database.system.time);
     }
     // Шаг карты — событие шины (обработчики frame плагинов); без подписчиков — без сборки события.
@@ -736,10 +752,12 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
     });
     m_parallax.draw(renderer, data::ParallaxPlace::Above, parallax);
     // Частицы — поверх всего мира (у копий карты — свои копии): привязанные к экрану — от левого верхнего угла вида.
-    forEachCopy([&](float offsetX, float offsetY) {
-        m_particles.draw(renderer, data::ParticleSpace::World, offsetX, offsetY);
-    });
-    m_particles.draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
+    if (m_particles) {
+        forEachCopy([&](float offsetX, float offsetY) {
+            m_particles->draw(renderer, data::ParticleSpace::World, offsetX, offsetY);
+        });
+        m_particles->draw(renderer, data::ParticleSpace::Screen, view.x, view.y);
+    }
     // Освещение (M13d) — после персонажей, верхних слоёв и частиц, до погоды.
     m_lighting.applyLight(renderer);
     // Погода — поверх частиц карты, тоже в мире: фильтры мира (тон, гроза) действуют и на неё; источники её не
@@ -777,7 +795,8 @@ void MapScene::prepareLighting(render::Renderer& renderer, const RectF& view, do
                                std::span<const MapWorld::CharacterDraw> characters) {
     const data::MapDef& map = m_world->map();
     const std::uint64_t time = m_world->time();
-    if (map.lighting.mode == data::LightingMode::None) {
+    // Возможность «Свет и тени» выключена (M14b) — как режим «нет».
+    if (map.lighting.mode == data::LightingMode::None || !m_context.game.project.features.lighting) {
         m_lighting.beginFrame({}, view, 0.0, time); // режим «нет»: ни целей, ни проходов
         return;
     }
