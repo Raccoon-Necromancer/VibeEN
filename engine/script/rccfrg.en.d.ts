@@ -491,6 +491,12 @@ declare module "rccfrg" {
         pan: number;
     }
 
+    /** A bus effect (M15c): the preset ID and the share 0–100. */
+    export interface Effect {
+        preset: string;
+        share: number;
+    }
+
     /**
      * Game sound (M15a) — like the event commands "Music", "Ambience", "Jingle" and others. A file is a path from the
      * project root ("assets/audio/music/meadow.ogg"); volume — percent 0–100 (100), pitch — 50–150 % (100; for music
@@ -529,8 +535,23 @@ declare module "rccfrg" {
                     pitch?: number): void;
         /** Cut off the sounds; music, ambience and jingle keep playing. @since API 6 */
         stopSounds(): void;
-        /** What is playing: music, 4 ambience tracks (silent — empty file), whether a jingle plays. No permission. @since API 6 */
-        current(): { music: Sound; ambience: Sound[]; jingle: boolean };
+        /**
+         * A sound effect (M15c): on the world buses ("all" — music, ambience and world sounds, or one of them), the
+         * preset is the ID of a standard one ("room", "hall", "cave", "underwater", "radio", "distance") or of your own
+         * from "Technology → Sound → Effects", "" — remove; share 0–100 (100); the change takes frames steps (60).
+         * Until the transfer to another map. With the "Sound effects" feature off — nothing. @since API 6
+         */
+        setEffect(bus: "all" | "music" | "ambience" | "world", preset: string, share?: number, frames?: number): void;
+        /**
+         * What is playing: music, 4 ambience tracks (silent — empty file), whether a jingle plays, the bus effects (no
+         * effect — empty preset). No permission. @since API 6
+         */
+        current(): {
+            music: Sound;
+            ambience: Sound[];
+            jingle: boolean;
+            effects: { music: Effect; ambience: Effect; world: Effect };
+        };
     };
 }
 

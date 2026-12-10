@@ -485,6 +485,12 @@ declare module "rccfrg" {
         pan: number;
     }
 
+    /** Эффект шины (M15c): ID пресета и доля 0–100. */
+    export interface Effect {
+        preset: string;
+        share: number;
+    }
+
     /**
      * Звук игры (M15a) — как команды событий «Музыка», «Фон», «Джингл» и другие. Файл — путь от корня проекта
      * ("assets/audio/music/meadow.ogg"); громкость — проценты 0–100 (100), высота — 50–150 % (100; у музыки и фона
@@ -523,8 +529,23 @@ declare module "rccfrg" {
                     pitch?: number): void;
         /** Оборвать звуки; музыка, фон и джингл звучат дальше. @since API 6 */
         stopSounds(): void;
-        /** Что звучит: музыка, 4 дорожки фона (молчит — пустой file), идёт ли джингл. Без разрешения. @since API 6 */
-        current(): { music: Sound; ambience: Sound[]; jingle: boolean };
+        /**
+         * Эффект звука (M15c): на шинах мира ("all" — музыка, фон и звуки мира, или одна), пресет — ID стандартного
+         * ("room", "hall", "cave", "underwater", "radio", "distance") или своего из «Технологии → Звук → Эффекты», ""
+         * — снять; доля 0–100 (100); смена — за frames шагов (60). До перехода на другую карту. Возможность «Эффекты
+         * звука» выключена — ничего. @since API 6
+         */
+        setEffect(bus: "all" | "music" | "ambience" | "world", preset: string, share?: number, frames?: number): void;
+        /**
+         * Что звучит: музыка, 4 дорожки фона (молчит — пустой file), идёт ли джингл, эффекты шин (без эффекта — пустой
+         * preset). Без разрешения. @since API 6
+         */
+        current(): {
+            music: Sound;
+            ambience: Sound[];
+            jingle: boolean;
+            effects: { music: Effect; ambience: Effect; world: Effect };
+        };
     };
 }
 

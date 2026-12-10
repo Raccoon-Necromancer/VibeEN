@@ -1928,6 +1928,39 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
+    // audio.setEffect(bus, preset, share?, frames?) — эффект звука (M15c): bus — "all", "music", "ambience", "world";
+    // preset — ID пресета ("" — снять), share — доля 0–100, frames — время смены в шагах.
+    static JSValue audioSetEffect(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage =
+            "audio.setEffect(bus: \"all\" | \"music\" | \"ambience\" | \"world\", preset, share?, frames?)";
+        if (argc < 2 || !JS_IsString(argv[0]) || !JS_IsString(argv[1])) {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        std::string bus;
+        data::AudioEffectCommand command;
+        if (!self.argString(argv[0], bus) || !self.argString(argv[1], command.effect.preset)) {
+            return JS_EXCEPTION;
+        }
+        const std::optional<data::EffectTarget> target = core::enumFromName<data::EffectTarget>(bus);
+        if (!target) {
+            return JS_ThrowRangeError(ctx, "%s", kUsage);
+        }
+        command.bus = *target;
+        if (!command.effect.preset.empty() &&
+            (self.audio != nullptr && !self.audio->knowsEffect(command.effect.preset))) {
+            return JS_ThrowRangeError(ctx, "audio.setEffect: пресета эффектов \"%s\" нет",
+                                      command.effect.preset.c_str());
+        }
+        if (!optionalInt(ctx, argc, argv, 2, 0, 100, 100, command.effect.share) ||
+            !optionalInt(ctx, argc, argv, 3, 0, 60 * 60, 60, command.frames)) {
+            return JS_EXCEPTION;
+        }
+        if (self.audio != nullptr) {
+            self.audio->setEffect(command.bus, command.effect, command.frames);
+        }
+        return JS_UNDEFINED;
+    }
+
     static JSValue soundObject(JSContext* ctx, const data::SoundSetting& sound) {
         JSValue result = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, result, "file", JS_NewStringLen(ctx, sound.file.data(), sound.file.size()));
@@ -1950,6 +1983,19 @@ struct ScriptEngine::Impl {
         JS_SetPropertyStr(ctx, result, "ambience", ambience);
         JS_SetPropertyStr(ctx, result, "jingle",
                           JS_NewBool(ctx, self.audio != nullptr && self.audio->jinglePlaying() ? 1 : 0));
+        // Эффекты шин (M15c): { music: { preset, share }, ambience: …, world: … }.
+        JSValue effects = JS_NewObject(ctx);
+        const gameplay::EffectSettings settings =
+            self.audio != nullptr ? self.audio->effects() : gameplay::EffectSettings{};
+        constexpr const char* kBuses[] = {"music", "ambience", "world"};
+        for (std::size_t i = 0; i < settings.size(); ++i) {
+            JSValue effect = JS_NewObject(ctx);
+            const std::string& preset = settings[i].active() ? settings[i].preset : std::string();
+            JS_SetPropertyStr(ctx, effect, "preset", JS_NewStringLen(ctx, preset.data(), preset.size()));
+            JS_SetPropertyStr(ctx, effect, "share", JS_NewInt32(ctx, settings[i].active() ? settings[i].share : 0));
+            JS_SetPropertyStr(ctx, effects, kBuses[i], effect);
+        }
+        JS_SetPropertyStr(ctx, result, "effects", effects);
         return result;
     }
 
@@ -2307,6 +2353,7 @@ struct ScriptEngine::Impl {
             {"audio.playSound", audioPlaySound},
             {"audio.playSoundAt", audioPlaySoundAt},
             {"audio.stopSounds", audioStopSounds},
+            {"audio.setEffect", audioSetEffect},
             {"audio.current", audioCurrent},
         };
         const auto it = kFunctions.find(name);

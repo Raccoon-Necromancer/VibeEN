@@ -92,14 +92,23 @@ constexpr PluginApiEntry kLevel6[] = {
     {"audio.playSoundAt", K::Function, "audio", 6, 0, 5,
      "звук с позицией (M15b): файл, герой, событие или клетка, радиус, громкость, высота"},
     {"audio.stopSounds", K::Function, "audio", 6, 0, 0, "оборвать звуки (не музыку, фон и джингл)"},
-    {"audio.current", K::Function, "", 6, 0, 0, "что звучит: музыка, дорожки фона, джингл"},
+    {"audio.setEffect", K::Function, "audio", 6, 0, 4,
+     "эффект звука (M15c): шины мира, пресет (\"\" — снять), доля, смена в шагах"},
+    {"audio.current", K::Function, "", 6, 0, 0, "что звучит: музыка, дорожки фона, джингл, эффекты шин"},
 };
 
 // Возможности групп API (M14b): имя строки или начало пути ("particles.") → ID возможности.
 constexpr std::pair<std::string_view, std::string_view> kApiFeatures[] = {
-    {"screen.tint", "screenEffects"}, {"screen.flash", "screenEffects"}, {"screen.effect", "screenEffects"},
-    {"particles.", "particles"},      {"weather.", "weather"},           {"time.", "dayTime"},
-    {"lights.", "lighting"},          {"shaders.", "pluginShaders"},     {"damage", "battle"},
+    {"screen.tint", "screenEffects"},
+    {"screen.flash", "screenEffects"},
+    {"screen.effect", "screenEffects"},
+    {"particles.", "particles"},
+    {"weather.", "weather"},
+    {"time.", "dayTime"},
+    {"lights.", "lighting"},
+    {"shaders.", "pluginShaders"},
+    {"damage", "battle"},
+    {"audio.setEffect", "soundEffects"},
 };
 
 std::string_view apiFeature(std::string_view name) {

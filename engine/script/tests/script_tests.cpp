@@ -549,6 +549,51 @@ TEST_CASE("Плагин уровня 6: audio — музыка, фон, джин
     f.engine.setAudio(nullptr);
 }
 
+TEST_CASE("Плагин уровня 6: audio.setEffect — эффект на шинах мира, в current — эффекты; выключатель (M15c)") {
+    Fixture f;
+    auto system = rccfrg::audio::AudioSystem::create({.device = false});
+    const data::ProjectPaths paths = data::ProjectPaths::fromProjectFile("/games/demo/game.rccfrg");
+    gameplay::GameAudio sound;
+    sound.bind(system.get(), &paths);
+    const data::AudioSystemDef presets;
+    sound.bindEffects(&presets, true);
+    f.engine.setAudio(&sound);
+    data::Features features;
+    f.engine.setFeatures(&features);
+    const data::PluginDef cave = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "cave", "api": 6,
+        "permissions": ["audio"] })");
+    REQUIRE(f.loadPlugin(cave, R"js(
+        import { commands, audio } from "rccfrg";
+        const show = () => {
+            const e = audio.current().effects;
+            return `${e.music.preset}:${e.music.share}|${e.ambience.preset}|${e.world.preset}:${e.world.share}`;
+        };
+        commands.register("cave.in", () => { audio.setEffect("all", "cave"); return show(); });
+        commands.register("cave.radio", () => { audio.setEffect("music", "radio", 40, 0); return show(); });
+        commands.register("cave.out", () => { audio.setEffect("world", ""); return show(); });
+        commands.register("cave.bad", () => {
+            const errors = [];
+            try { audio.setEffect("ui", "cave"); } catch (e) { errors.push(e instanceof RangeError); }
+            try { audio.setEffect("all", "nope"); } catch (e) { errors.push(e instanceof RangeError); }
+            try { audio.setEffect("all"); } catch (e) { errors.push(e instanceof TypeError); }
+            try { audio.setEffect("all", 3); } catch (e) { errors.push(e instanceof TypeError); }
+            return errors.join(",");
+        });
+    )js"));
+    CHECK(f.run("cave.in") == "cave:100|cave|cave:100");
+    CHECK(system->stats().effects == 3);
+    CHECK(f.run("cave.radio") == "radio:40|cave|cave:100");
+    CHECK(system->effect(rccfrg::audio::EffectBus::Music).share == doctest::Approx(0.4f));
+    CHECK(f.run("cave.out") == "radio:40|cave|:0");
+    CHECK(f.run("cave.bad") == "true,true,true,true");
+
+    // Возможность «Эффекты звука» выключена — функция ничего не делает.
+    features.soundEffects = false;
+    CHECK(f.run("cave.in") == "radio:40|cave|:0");
+    f.engine.setFeatures(nullptr);
+    f.engine.setAudio(nullptr);
+}
+
 TEST_CASE("Плагин уровня 6: audio.playSoundAt — звук из клетки героя, события или клетки карты (M15b)") {
     Fixture f;
     RecordingScreen screen;
