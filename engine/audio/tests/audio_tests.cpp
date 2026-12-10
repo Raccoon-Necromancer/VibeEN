@@ -674,8 +674,8 @@ TEST_CASE("Смена эффекта плавная: доля — по отсч�
     chain.set({}, 1.0f, 0.0f); // dry 1: эффект ничего не меняет
     std::vector<float> shortRun(std::size_t{2000} * 2, 1.0f);
     const std::vector<float> back = runChain(chain, shortRun, 64);
-    CHECK(back[10 * 2] < 0.51f); // через 10 отсчётов — ещё почти 0,5
-    CHECK(back[1500 * 2] == doctest::Approx(1.0f)); // через 31 мс — уже 1
+    CHECK(back[std::size_t{10} * 2] < 0.51f); // через 10 отсчётов — ещё почти 0,5
+    CHECK(back[std::size_t{1500} * 2] == doctest::Approx(1.0f)); // через 31 мс — уже 1
 
     // Фильтр низких частот съезжает с 8 кГц на 300 Гц за полсекунды: синус 1 кГц стихает без щелчков.
     EffectChain sweep(kRate, 2);
@@ -804,6 +804,7 @@ TEST_CASE("Замер: эффекты «пещеры» на трёх шинах 
         value = static_cast<float>(seed >> 8) / static_cast<float>(1u << 24) - 0.5f;
     }
     std::vector<std::unique_ptr<EffectChain>> chains;
+    chains.reserve(kEffectBusCount);
     for (int i = 0; i < kEffectBusCount; ++i) {
         chains.push_back(std::make_unique<EffectChain>(kRate, 2));
     }

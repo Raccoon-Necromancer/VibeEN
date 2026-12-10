@@ -1987,12 +1987,16 @@ struct ScriptEngine::Impl {
         JSValue effects = JS_NewObject(ctx);
         const gameplay::EffectSettings settings =
             self.audio != nullptr ? self.audio->effects() : gameplay::EffectSettings{};
-        constexpr const char* kBuses[] = {"music", "ambience", "world"};
-        for (std::size_t i = 0; i < settings.size(); ++i) {
+        constexpr std::array<const char*, audio::kEffectBusCount> kBuses = {"music", "ambience", "world"};
+        static_assert(kBuses.size() == std::tuple_size_v<gameplay::EffectSettings>);
+        for (std::size_t i = 0; i < kBuses.size(); ++i) {
+            const data::AcousticsSetting& setting = settings[i];
+            const bool active = setting.active();
             JSValue effect = JS_NewObject(ctx);
-            const std::string& preset = settings[i].active() ? settings[i].preset : std::string();
-            JS_SetPropertyStr(ctx, effect, "preset", JS_NewStringLen(ctx, preset.data(), preset.size()));
-            JS_SetPropertyStr(ctx, effect, "share", JS_NewInt32(ctx, settings[i].active() ? settings[i].share : 0));
+            JS_SetPropertyStr(ctx, effect, "preset",
+                              active ? JS_NewStringLen(ctx, setting.preset.data(), setting.preset.size())
+                                     : JS_NewString(ctx, ""));
+            JS_SetPropertyStr(ctx, effect, "share", JS_NewInt32(ctx, active ? setting.share : 0));
             JS_SetPropertyStr(ctx, effects, kBuses[i], effect);
         }
         JS_SetPropertyStr(ctx, result, "effects", effects);
