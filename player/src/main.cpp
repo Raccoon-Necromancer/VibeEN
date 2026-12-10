@@ -985,6 +985,7 @@ int main(int argc, char** argv) {
     // Звук. Без устройства вывода (или с --no-audio) игра идёт молча.
     std::unique_ptr<audio::AudioSystem> audio = audio::AudioSystem::create({.device = options.audio});
     audio->setResources(&registry);
+    audio->setProjectRoot(game.value->paths.root()); // события звука для плагинов — с путями от корня проекта
 
     // Скин окон и окно сообщений. Без шрифта окна нет: сообщения пропускаются, в выборе — первый вариант.
     std::optional<ui::WindowSkin> windowSkin;

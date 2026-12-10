@@ -1,5 +1,8 @@
 #pragma once
 
+#include <rccfrg/core/reflect.hpp>
+
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -11,8 +14,27 @@ class Resources;
 
 namespace rccfrg::audio {
 
-// Шины громкости: общая и её две ветви — музыка и звуки.
-enum class Bus { Master, Music, Sound };
+// Шины громкости игрока (настройки): общая и её ветви — музыка, фон, джинглы и звуки (M15a). Звук — звуки мира и
+// интерфейса вместе (одна громкость «Звуки»), внутри он делится на две шины (SoundBus).
+enum class Bus { Master, Music, Sound, Ambience, Jingle };
+inline constexpr int kBusCount = 5;
+
+// Куда идёт звук (M15a, решение 6 плана M15): мир — карта, события, бой; интерфейс — курсор, окна, меню. Эффекты
+// (M15c) и позиционный звук (M15b) — только у мира: эхо пещеры не задевает щелчок курсора.
+enum class SoundBus { World, Interface };
+
+// Дорожек фона сразу (решение 3 плана M15): ручей, ветер, птицы.
+inline constexpr int kAmbienceTracks = 4;
+
+// Громкость (1 — как в файле), высота (1 — обычная; 1,2 — выше и быстрее, у музыки и фона — тоже: как в MZ) и
+// панорама (−1 — слева, 0 — посередине, 1 — справа).
+struct SoundParams {
+    float volume = 1.0f;
+    float pitch = 1.0f;
+    float pan = 0.0f;
+
+    friend bool operator==(const SoundParams&, const SoundParams&) = default;
+};
 
 struct AudioConfig {
     // false — без устройства вывода (тесты): всё работает, но ничего не слышно.
@@ -20,20 +42,62 @@ struct AudioConfig {
 };
 
 // Звук игры (docs/architecture/07-audio.md): miniaudio (WASAPI, PulseAudio/ALSA, AAudio/OpenSL ES),
-// Ogg Vorbis через stb_vorbis. Файлы читаются через core::readFile (на Android — из APK)
-// и декодируются из памяти.
+// Ogg Vorbis через stb_vorbis, WAV, MP3 и FLAC — декодерами miniaudio. Файлы читаются через core::readFile (на
+// Android — из APK) и декодируются из памяти.
 //
-// Музыка — один трек: новый плавно сменяет старый, тот же трек не перезапускается.
-// Звуки — сколько угодно одновременно, закончившиеся убираются в update().
+// Музыка — один трек: новый плавно сменяет старый, тот же трек не перезапускается. Фон — до четырёх зацикленных
+// дорожек (M15a). Джингл — короткая фраза: на это время музыка стоит на паузе (или приглушена) и потом продолжается
+// с того же места, фон приглушён. Звуки — сколько угодно одновременно, закончившиеся убираются в update().
 //
 // Если устройства вывода нет (CI, сервер), система работает молча: вызовы ничего не делают,
 // причина один раз пишется в лог.
-// Музыка и место в ней (секунды от начала трека) — для возврата после боя.
+// Музыка и место в ней (секунды от начала трека) — для возврата после боя и команды «Вернуть музыку».
 struct MusicState {
     std::string path;
     float volume = 1.0f;
     double seconds = 0.0;
+    float pitch = 1.0f;
+    float pan = 0.0f;
 };
+
+// Дорожка фона: путь (пусто — дорожка молчит) и громкость, высота, панорама.
+struct AmbienceTrack {
+    std::string path;
+    SoundParams params;
+
+    friend bool operator==(const AmbienceTrack&, const AmbienceTrack&) = default;
+};
+using AmbienceState = std::array<AmbienceTrack, kAmbienceTracks>;
+
+// Что джингл делает с музыкой (решение 4 плана M15): ставит на паузу и потом продолжает с того же места (как в MZ)
+// или приглушает. Фон приглушается в обоих случаях.
+enum class JingleMode { Pause, Duck };
+
+// Сколько чего звучит — для панели отладки и тестов.
+struct AudioStats {
+    int sounds = 0; // звуков мира и интерфейса
+    int ambience = 0; // дорожек фона
+    int fading = 0; // затихающих музыки и фона
+    bool jingle = false; // звучит джингл
+    bool musicHeld = false; // музыка ждёт конца джингла
+    int voices = 0; // голосов пула занято
+};
+
+// События шины (M15a): для плагинов уровня API 6 с разрешением "audio". Путь — от корня проекта
+// (AudioSystem::setProjectRoot); пусто — тишина.
+struct MusicChanged {
+    std::string path;
+    float volume = 1.0f;
+    float pitch = 1.0f;
+    float pan = 0.0f;
+};
+RCCFRG_REFLECT(MusicChanged, core::since(6), core::permission("audio"), core::hint("сменилась музыка"),
+               RCCFRG_FIELD(path), RCCFRG_FIELD(volume), RCCFRG_FIELD(pitch), RCCFRG_FIELD(pan))
+
+struct JingleEnded {
+    std::string path;
+};
+RCCFRG_REFLECT(JingleEnded, core::since(6), core::permission("audio"), core::hint("джингл доиграл"), RCCFRG_FIELD(path))
 
 // Звук в реестре ресурсов (тип "sound", шаг M12c): байты файла. Звучащий голос держит их сам — перезагрузка и
 // выгрузка звука из реестра его не обрывают.
@@ -54,12 +118,14 @@ public:
     // Устройство вывода работает.
     [[nodiscard]] virtual bool available() const = 0;
 
-    // path — путь к файлу (как для core::readFile). Пустой путь — то же, что stopMusic().
-    virtual void playMusic(const std::string& path, float volume = 1.0f, float fadeSeconds = 1.0f) = 0;
+    // path — путь к файлу (как для core::readFile). Пустой путь — то же, что stopMusic(). Тот же трек не
+    // перезапускается: меняются громкость, высота и панорама. Во время джингла с паузой новая музыка ждёт его конца.
+    virtual void playMusic(const std::string& path, float volume = 1.0f, float fadeSeconds = 1.0f, float pitch = 1.0f,
+                           float pan = 0.0f) = 0;
     virtual void stopMusic(float fadeSeconds = 1.0f) = 0;
     // Путь текущей музыки (пусто — тишина).
     [[nodiscard]] virtual const std::string& currentMusic() const = 0;
-    // Сыграть один раз, без зацикливания (фанфары): по окончании — тишина, currentMusic() пусто.
+    // Сыграть один раз, без зацикливания (музыка поражения): по окончании — тишина, currentMusic() пусто.
     // Тот же трек начинается заново.
     virtual void playMusicOnce(const std::string& path, float volume = 1.0f, float fadeSeconds = 0.0f) = 0;
     // Текущая музыка и место в ней — запомнить перед боем и продолжить после (resumeMusic).
@@ -68,10 +134,30 @@ public:
     // он не перезапускается. Пустой путь — тишина.
     virtual void resumeMusic(const MusicState& state, float fadeSeconds = 1.0f) = 0;
 
-    // pitch — 1 обычная высота; 1.2 — выше и быстрее.
-    virtual void playSound(const std::string& path, float volume = 1.0f, float pitch = 1.0f) = 0;
+    // Фон (M15a): дорожка track — 0…kAmbienceTracks-1. Тот же файл на дорожке не перезапускается, другой — плавно
+    // сменяет прежний. Пустой путь — то же, что stopAmbience(track).
+    virtual void playAmbience(int track, const std::string& path, const SoundParams& params = {},
+                              float fadeSeconds = 1.0f) = 0;
+    // track < 0 — все дорожки.
+    virtual void stopAmbience(int track, float fadeSeconds = 1.0f) = 0;
+    [[nodiscard]] virtual AmbienceState ambience() const = 0;
+    // Все дорожки сразу (после боя, загрузки, входа на карту): одинаковые не трогаются.
+    virtual void setAmbience(const AmbienceState& state, float fadeSeconds = 1.0f) = 0;
+
+    // Джингл (M15a): новый сменяет прежний. Пустой путь — ничего.
+    virtual void playJingle(const std::string& path, const SoundParams& params = {},
+                            JingleMode mode = JingleMode::Pause) = 0;
+    // Джингл ещё звучит (команда «Джингл» с «ждать конца»). Без устройства — false сразу.
+    [[nodiscard]] virtual bool jinglePlaying() const = 0;
+
+    // pitch — 1 обычная высота; 1.2 — выше и быстрее. pan — −1…1.
+    virtual void playSound(const std::string& path, float volume = 1.0f, float pitch = 1.0f, float pan = 0.0f,
+                           SoundBus bus = SoundBus::World) = 0;
+    // Остановить все звуки мира и интерфейса (команда «Остановить звуки»): музыка, фон и джингл звучат дальше.
+    virtual void stopSounds() = 0;
     // Сколько звуков сейчас звучит (для отладки и тестов).
     [[nodiscard]] virtual int activeSounds() const = 0;
+    [[nodiscard]] virtual AudioStats stats() const = 0;
 
     virtual void setVolume(Bus bus, float volume) = 0;
     [[nodiscard]] virtual float volume(Bus bus) const = 0;
@@ -84,13 +170,17 @@ public:
     virtual void resume() = 0;
     [[nodiscard]] virtual bool paused() const = 0;
 
-    // Раз в кадр: убрать закончившиеся звуки и затихшую музыку.
+    // Раз в кадр: убрать закончившиеся звуки и затихшую музыку, по концу джингла — вернуть музыку и фон.
     virtual void update() = 0;
 
     // Файлы звуков — из реестра ресурсов (тип "sound", registerSoundResource): звук читается один раз и ждёт там,
     // пока его не выгрузят; изменённый на диске перечитывается (горячая перезагрузка). nullptr — свой кэш файлов
     // (тесты). Реестр должен жить, пока он задан.
     virtual void setResources(core::Resources* resources) = 0;
+
+    // Корень проекта (data::ProjectPaths::resolve добавляет его к путям): события шины (MusicChanged, JingleEnded) и
+    // лог дают пути без него — от корня проекта, как в данных.
+    virtual void setProjectRoot(std::string root) = 0;
 
     // Забыть прочитанные файлы: следующий звук читается с диска (горячая перезагрузка плейтеста,
     // решение 4 плана M6e). С реестром — только предупреждения о непрочитанных: изменённые файлы перечитывает

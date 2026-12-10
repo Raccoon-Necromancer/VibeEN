@@ -17,7 +17,7 @@ Color withOpacity(Color color, float opacity) noexcept {
 
 void UiContext::play(const std::string& sound, float volume) const {
     if (audio != nullptr && !sound.empty()) {
-        audio->playSound(sound, volume);
+        audio->playSound(sound, volume, 1.0f, 0.0f, audio::SoundBus::Interface);
     }
 }
 

@@ -1,6 +1,7 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/audio/decode.hpp>
 
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/pool.hpp>
@@ -9,10 +10,12 @@
 #include <miniaudio.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::audio {
@@ -100,46 +103,156 @@ struct Voice {
     }
 };
 
-// Без устройства: ничего не играет, но выбор музыки и громкость запоминаются.
-class SilentAudio final : public AudioSystem {
+constexpr float kJinglePauseFade = 0.12f; // музыка замолкает перед джинглом
+constexpr float kJingleResumeFade = 0.5f; // и нарастает после (как в MZ)
+constexpr float kDuckFade = 0.3f; // приглушение и возврат музыки и фона
+constexpr float kMusicDuck = 0.25f; // громкость музыки под джинглом «приглушать»
+constexpr float kAmbienceDuck = 0.35f; // громкость фона под джинглом
+constexpr float kSoundStopFade = 0.03f; // «Остановить звуки» — без щелчка
+
+float clampPitch(float pitch) {
+    return std::clamp(pitch, 0.25f, 4.0f);
+}
+
+float clampPan(float pan) {
+    return std::clamp(pan, -1.0f, 1.0f);
+}
+
+bool validTrack(int track) {
+    return track >= 0 && track < kAmbienceTracks;
+}
+
+// Общее у обеих реализаций: пути для событий и лога, события шины.
+class AudioBase : public AudioSystem {
+public:
+    void setProjectRoot(std::string root) override { m_root = std::move(root); }
+
+protected:
+    // Путь от корня проекта: без префикса, который добавил data::ProjectPaths::resolve.
+    [[nodiscard]] std::string relative(const std::string& path) const {
+        if (!m_root.empty() && path.starts_with(m_root)) {
+            return path.substr(m_root.size());
+        }
+        return path;
+    }
+
+    void musicChanged(const std::string& path, const SoundParams& params) const {
+        if (core::events().hasSubscribers<MusicChanged>()) {
+            core::events().enqueue(MusicChanged{relative(path), params.volume, params.pitch, params.pan});
+        }
+    }
+
+    void jingleEnded(const std::string& path) const {
+        if (core::events().hasSubscribers<JingleEnded>()) {
+            core::events().enqueue(JingleEnded{relative(path)});
+        }
+    }
+
+private:
+    std::string m_root;
+};
+
+// Без устройства: ничего не играет, но выбор музыки, фона и громкость запоминаются.
+class SilentAudio final : public AudioBase {
 public:
     bool available() const override { return false; }
-    void playMusic(const std::string& path, float volume, float) override {
+    void playMusic(const std::string& path, float volume, float, float pitch, float pan) override {
+        if (path.empty()) {
+            stopMusic(0.0f);
+            return;
+        }
+        const bool changed =
+            path != m_music.path || volume != m_music.volume || pitch != m_music.pitch || pan != m_music.pan;
         if (path != m_music.path) {
-            m_music = {path, volume, 0.0};
+            m_music = {path, volume, 0.0, pitch, pan};
         }
         m_music.volume = volume;
-    }
-    void stopMusic(float) override { m_music = {}; }
-    const std::string& currentMusic() const override { return m_music.path; }
-    // Без устройства «однократная» музыка сразу закончилась.
-    void playMusicOnce(const std::string&, float, float) override { m_music = {}; }
-    MusicState musicState() const override { return m_music; }
-    void resumeMusic(const MusicState& state, float) override {
-        if (state.path != m_music.path) {
-            m_music = state;
+        m_music.pitch = pitch;
+        m_music.pan = pan;
+        if (changed) {
+            musicChanged(path, {volume, pitch, pan});
         }
     }
-    void playSound(const std::string&, float, float) override {}
+    void stopMusic(float) override {
+        if (!m_music.path.empty()) {
+            musicChanged({}, {});
+        }
+        m_music = {};
+    }
+    const std::string& currentMusic() const override { return m_music.path; }
+    // Без устройства «однократная» музыка сразу закончилась.
+    void playMusicOnce(const std::string&, float, float) override { stopMusic(0.0f); }
+    MusicState musicState() const override { return m_music; }
+    void resumeMusic(const MusicState& state, float) override {
+        if (state.path.empty()) {
+            stopMusic(0.0f);
+            return;
+        }
+        if (state.path != m_music.path) {
+            m_music = state;
+            musicChanged(state.path, {state.volume, state.pitch, state.pan});
+            return;
+        }
+        playMusic(state.path, state.volume, 0.0f, state.pitch, state.pan);
+    }
+    void playAmbience(int track, const std::string& path, const SoundParams& params, float) override {
+        if (validTrack(track)) {
+            m_ambience[static_cast<std::size_t>(track)] = path.empty() ? AmbienceTrack{} : AmbienceTrack{path, params};
+        }
+    }
+    void stopAmbience(int track, float) override {
+        if (track < 0) {
+            m_ambience = {};
+        } else if (validTrack(track)) {
+            m_ambience[static_cast<std::size_t>(track)] = {};
+        }
+    }
+    AmbienceState ambience() const override { return m_ambience; }
+    void setAmbience(const AmbienceState& state, float) override { m_ambience = state; }
+    // Без устройства джингл сразу доиграл: событие — в следующем update().
+    void playJingle(const std::string& path, const SoundParams&, JingleMode) override {
+        if (!path.empty()) {
+            m_endedJingle = path;
+        }
+    }
+    bool jinglePlaying() const override { return false; }
+    void playSound(const std::string&, float, float, float, SoundBus) override {}
+    void stopSounds() override {}
     int activeSounds() const override { return 0; }
+    AudioStats stats() const override {
+        AudioStats stats;
+        for (const AmbienceTrack& track : m_ambience) {
+            stats.ambience += track.path.empty() ? 0 : 1;
+        }
+        return stats;
+    }
     void setVolume(Bus bus, float value) override { m_volumes[static_cast<int>(bus)] = std::clamp(value, 0.0f, 1.0f); }
     float volume(Bus bus) const override { return m_volumes[static_cast<int>(bus)]; }
     void pause() override { m_paused = true; }
     void resume() override { m_paused = false; }
     bool paused() const override { return m_paused; }
-    void update() override {}
+    void update() override {
+        if (!m_endedJingle.empty()) {
+            jingleEnded(std::exchange(m_endedJingle, {}));
+        }
+    }
     void setResources(core::Resources*) override {}
     void forgetFiles() override {}
 
 private:
     MusicState m_music;
-    float m_volumes[3] = {1.0f, 1.0f, 1.0f};
+    AmbienceState m_ambience;
+    std::string m_endedJingle;
+    float m_volumes[kBusCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     std::atomic<bool> m_paused{false};
 };
 
-class MiniaudioSystem final : public AudioSystem {
+class MiniaudioSystem final : public AudioBase {
     using VoicePtr = core::Pool<Voice>::Ptr;
     static constexpr std::size_t kMaxSounds = 32; // звуков сразу
+    static constexpr std::size_t kMaxFading = 12; // затихающих музыки и фона сразу
+    // Музыка, джингл, дорожки фона, затихающие и звуки: голоса берутся из пула, память за кадр не выделяется (M12d).
+    static constexpr std::size_t kVoices = kMaxSounds + kMaxFading + 2 + kAmbienceTracks;
 
     static std::vector<VoicePtr> reserved(std::size_t count) {
         std::vector<VoicePtr> list;
@@ -147,13 +260,37 @@ class MiniaudioSystem final : public AudioSystem {
         return list;
     }
 
+    struct Sound {
+        VoicePtr voice;
+        SoundBus bus = SoundBus::World;
+    };
+
+    static std::vector<Sound> reservedSounds() {
+        std::vector<Sound> list;
+        list.reserve(kMaxSounds);
+        return list;
+    }
+
+    struct Ambience {
+        VoicePtr voice;
+        AmbienceTrack track;
+    };
+
 public:
     ~MiniaudioSystem() override {
         m_sounds.clear();
         m_fading.clear();
         m_music.reset();
+        m_jingle.reset();
+        for (Ambience& track : m_ambience) {
+            track.voice.reset();
+        }
         if (m_groupsReady) {
+            ma_sound_group_uninit(&m_worldGroup);
+            ma_sound_group_uninit(&m_uiGroup);
             ma_sound_group_uninit(&m_soundGroup);
+            ma_sound_group_uninit(&m_jingleGroup);
+            ma_sound_group_uninit(&m_ambienceGroup);
             ma_sound_group_uninit(&m_musicGroup);
         }
         if (m_engineReady) {
@@ -167,14 +304,29 @@ public:
             return false;
         }
         m_engineReady = true;
-        if (ma_sound_group_init(&m_engine, 0, nullptr, &m_musicGroup) != MA_SUCCESS) {
+        // Шины: Общая → Музыка, Фон, Джингл, Звук (→ Мир, Интерфейс).
+        ma_sound_group* const groups[] = {&m_musicGroup, &m_ambienceGroup, &m_jingleGroup, &m_soundGroup};
+        std::size_t ready = 0;
+        for (ma_sound_group* group : groups) {
+            if (ma_sound_group_init(&m_engine, 0, nullptr, group) != MA_SUCCESS) {
+                break;
+            }
+            ++ready;
+        }
+        if (ready == std::size(groups) &&
+            ma_sound_group_init(&m_engine, 0, &m_soundGroup, &m_worldGroup) == MA_SUCCESS) {
+            if (ma_sound_group_init(&m_engine, 0, &m_soundGroup, &m_uiGroup) == MA_SUCCESS) {
+                m_groupsReady = true;
+            } else {
+                ma_sound_group_uninit(&m_worldGroup);
+            }
+        }
+        if (!m_groupsReady) {
+            for (std::size_t i = ready; i > 0; --i) {
+                ma_sound_group_uninit(groups[i - 1]);
+            }
             return false;
         }
-        if (ma_sound_group_init(&m_engine, 0, nullptr, &m_soundGroup) != MA_SUCCESS) {
-            ma_sound_group_uninit(&m_musicGroup);
-            return false;
-        }
-        m_groupsReady = true;
         if (ma_device* device = ma_engine_get_device(&m_engine)) {
             const ma_backend backend = device->pContext->backend;
             RCCFRG_LOG_INFO("audio", "Звук: %s, %u Гц, каналов: %u%s", ma_get_backend_name(backend),
@@ -186,22 +338,30 @@ public:
 
     bool available() const override { return true; }
 
-    void playMusic(const std::string& path, float volume, float fadeSeconds) override {
+    void playMusic(const std::string& path, float volume, float fadeSeconds, float pitch, float pan) override {
         if (path.empty()) {
             stopMusic(fadeSeconds);
             return;
         }
+        const SoundParams params{volume, pitch, pan};
         if (path == m_musicPath && m_music) {
-            ma_sound_set_volume(&m_music->sound, volume);
-            m_musicVolume = volume;
+            if (params != m_musicParams) {
+                m_musicParams = params;
+                applyParams(m_music->sound, params);
+                musicChanged(path, params);
+            }
             return;
         }
-        startMusic(path, volume, fadeSeconds, true, 0.0);
+        startMusic(path, params, fadeSeconds, true, 0.0);
     }
 
     void stopMusic(float fadeSeconds) override {
-        fadeOutMusic(fadeSeconds);
-        m_musicPath.clear();
+        fadeOut(m_music, fadeSeconds);
+        m_musicHeld = false;
+        if (!m_musicPath.empty()) {
+            m_musicPath.clear();
+            musicChanged({}, {});
+        }
     }
 
     const std::string& currentMusic() const override { return m_musicPath; }
@@ -211,11 +371,11 @@ public:
             stopMusic(fadeSeconds);
             return;
         }
-        startMusic(path, volume, fadeSeconds, false, 0.0);
+        startMusic(path, {volume, 1.0f, 0.0f}, fadeSeconds, false, 0.0);
     }
 
     MusicState musicState() const override {
-        MusicState state{m_musicPath, m_musicVolume, 0.0};
+        MusicState state{m_musicPath, m_musicParams.volume, 0.0, m_musicParams.pitch, m_musicParams.pan};
         float cursor = 0.0f;
         if (m_music && ma_sound_get_cursor_in_seconds(&m_music->sound, &cursor) == MA_SUCCESS) {
             state.seconds = static_cast<double>(cursor);
@@ -229,29 +389,136 @@ public:
             return;
         }
         if (state.path == m_musicPath && m_music) {
-            ma_sound_set_volume(&m_music->sound, state.volume);
-            m_musicVolume = state.volume;
+            playMusic(state.path, state.volume, fadeSeconds, state.pitch, state.pan);
             return;
         }
-        startMusic(state.path, state.volume, fadeSeconds, true, state.seconds);
+        startMusic(state.path, {state.volume, state.pitch, state.pan}, fadeSeconds, true, state.seconds);
     }
 
-    void playSound(const std::string& path, float volume, float pitch) override {
+    void playAmbience(int track, const std::string& path, const SoundParams& params, float fadeSeconds) override {
+        if (!validTrack(track)) {
+            RCCFRG_LOG_WARN("audio", "Дорожки фона %d нет (есть 1–%d)", track + 1, kAmbienceTracks);
+            return;
+        }
+        if (path.empty()) {
+            stopAmbience(track, fadeSeconds);
+            return;
+        }
+        Ambience& slot = m_ambience[static_cast<std::size_t>(track)];
+        if (slot.voice && slot.track.path == path) {
+            if (slot.track.params != params) {
+                slot.track.params = params;
+                applyParams(slot.voice->sound, params);
+            }
+            return;
+        }
+        fadeOut(slot.voice, fadeSeconds);
+        slot.track = {path, params};
+        slot.voice = makeVoice(path, &m_ambienceGroup);
+        if (!slot.voice) {
+            return;
+        }
+        ma_sound_set_looping(&slot.voice->sound, MA_TRUE);
+        applyParams(slot.voice->sound, params);
+        ma_sound_set_fade_in_milliseconds(&slot.voice->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
+        ma_sound_start(&slot.voice->sound);
+        RCCFRG_LOG_INFO("audio", "Фон, дорожка %d: %s (громкость %.2f, высота %.2f, панорама %.2f)", track + 1,
+                        relative(path).c_str(), static_cast<double>(params.volume), static_cast<double>(params.pitch),
+                        static_cast<double>(params.pan));
+    }
+
+    void stopAmbience(int track, float fadeSeconds) override {
+        for (int i = 0; i < kAmbienceTracks; ++i) {
+            if (track >= 0 && i != track) {
+                continue;
+            }
+            Ambience& slot = m_ambience[static_cast<std::size_t>(i)];
+            if (!slot.track.path.empty()) {
+                RCCFRG_LOG_INFO("audio", "Фон, дорожка %d затихает", i + 1);
+            }
+            fadeOut(slot.voice, fadeSeconds);
+            slot.track = {};
+        }
+    }
+
+    AmbienceState ambience() const override {
+        AmbienceState state;
+        for (std::size_t i = 0; i < state.size(); ++i) {
+            state[i] = m_ambience[i].track;
+        }
+        return state;
+    }
+
+    void setAmbience(const AmbienceState& state, float fadeSeconds) override {
+        for (std::size_t i = 0; i < state.size(); ++i) {
+            if (state[i] != m_ambience[i].track) {
+                playAmbience(static_cast<int>(i), state[i].path, state[i].params, fadeSeconds);
+            }
+        }
+    }
+
+    void playJingle(const std::string& path, const SoundParams& params, JingleMode mode) override {
+        if (path.empty()) {
+            return;
+        }
+        if (m_jingle) {
+            // Джингл во время джингла сменяет прежний.
+            fadeOut(m_jingle, kSoundStopFade);
+        }
+        VoicePtr voice = makeVoice(path, &m_jingleGroup);
+        if (!voice) {
+            finishJingle();
+            return;
+        }
+        m_jingle = std::move(voice);
+        m_jinglePath = path;
+        applyParams(m_jingle->sound, params);
+        ma_sound_start(&m_jingle->sound);
+        holdMusic(mode);
+        ma_sound_group_set_fade_in_milliseconds(&m_ambienceGroup, -1.0f, kAmbienceDuck, milliseconds(kDuckFade));
+        RCCFRG_LOG_INFO("audio", "Джингл %s: музыка %s", relative(path).c_str(),
+                        m_musicPath.empty()        ? "не играет"
+                        : mode == JingleMode::Duck ? "приглушена"
+                                                   : "на паузе");
+    }
+
+    bool jinglePlaying() const override { return m_jingle != nullptr; }
+
+    void playSound(const std::string& path, float volume, float pitch, float pan, SoundBus bus) override {
         // Предохранитель: десятки одинаковых звуков в одном кадре только искажают звук (kMaxSounds).
         if (m_sounds.size() >= kMaxSounds) {
             return;
         }
-        auto voice = makeVoice(path, &m_soundGroup);
+        VoicePtr voice = makeVoice(path, bus == SoundBus::Interface ? &m_uiGroup : &m_worldGroup);
         if (!voice) {
             return;
         }
-        ma_sound_set_volume(&voice->sound, volume);
-        ma_sound_set_pitch(&voice->sound, pitch);
+        applyParams(voice->sound, {volume, pitch, pan});
         ma_sound_start(&voice->sound);
-        m_sounds.push_back(std::move(voice));
+        m_sounds.push_back({std::move(voice), bus});
+    }
+
+    void stopSounds() override {
+        for (Sound& sound : m_sounds) {
+            fadeOut(sound.voice, kSoundStopFade);
+        }
+        m_sounds.clear();
     }
 
     int activeSounds() const override { return static_cast<int>(m_sounds.size()); }
+
+    AudioStats stats() const override {
+        AudioStats stats;
+        stats.sounds = static_cast<int>(m_sounds.size());
+        for (const Ambience& slot : m_ambience) {
+            stats.ambience += slot.voice ? 1 : 0;
+        }
+        stats.fading = static_cast<int>(m_fading.size());
+        stats.jingle = m_jingle != nullptr;
+        stats.musicHeld = m_musicHeld;
+        stats.voices = static_cast<int>(m_voices.used());
+        return stats;
+    }
 
     void setVolume(Bus bus, float value) override {
         value = std::clamp(value, 0.0f, 1.0f);
@@ -265,6 +532,12 @@ public:
             break;
         case Bus::Sound:
             ma_sound_group_set_volume(&m_soundGroup, value);
+            break;
+        case Bus::Ambience:
+            ma_sound_group_set_volume(&m_ambienceGroup, value);
+            break;
+        case Bus::Jingle:
+            ma_sound_group_set_volume(&m_jingleGroup, value);
             break;
         }
     }
@@ -288,27 +561,43 @@ public:
     bool paused() const override { return m_paused; }
 
     void update() override {
+        if (m_paused) {
+            return;
+        }
         const auto finished = [](const VoicePtr& voice) {
-            return !ma_sound_is_playing(&voice->sound) || ma_sound_at_end(&voice->sound);
+            return !voice || !ma_sound_is_playing(&voice->sound) || ma_sound_at_end(&voice->sound);
         };
-        if (!m_paused) {
-            std::erase_if(m_sounds, finished);
-            std::erase_if(m_fading, finished);
-            // Однократная музыка (фанфары) доиграла — тишина.
-            if (m_music && !m_musicLoops && ma_sound_at_end(&m_music->sound)) {
-                m_music.reset();
-                m_musicPath.clear();
-            }
+        std::erase_if(m_sounds, [&](const Sound& sound) { return finished(sound.voice); });
+        std::erase_if(m_fading, finished);
+        // Однократная музыка доиграла — тишина.
+        if (m_music && !m_musicLoops && !m_musicHeld && ma_sound_at_end(&m_music->sound)) {
+            m_music.reset();
+            m_musicPath.clear();
+            musicChanged({}, {});
+        }
+        if (m_jingle && finished(m_jingle)) {
+            finishJingle();
         }
     }
 
 private:
-    void startMusic(const std::string& path, float volume, float fadeSeconds, bool loop, double seconds) {
-        fadeOutMusic(fadeSeconds);
+    static void applyParams(ma_sound& sound, const SoundParams& params) {
+        ma_sound_set_volume(&sound, std::max(0.0f, params.volume));
+        ma_sound_set_pitch(&sound, clampPitch(params.pitch));
+        ma_sound_set_pan(&sound, clampPan(params.pan));
+    }
+
+    void startMusic(const std::string& path, const SoundParams& params, float fadeSeconds, bool loop, double seconds) {
+        fadeOut(m_music, fadeSeconds);
+        m_musicHeld = false;
+        const bool changed = path != m_musicPath || params != m_musicParams;
         m_musicPath = path;
-        m_musicVolume = volume;
+        m_musicParams = params;
         m_musicLoops = loop;
         m_music = makeVoice(path, &m_musicGroup);
+        if (changed) {
+            musicChanged(path, params);
+        }
         if (!m_music) {
             return;
         }
@@ -325,17 +614,75 @@ private:
             }
         }
         ma_sound_set_looping(&m_music->sound, loop ? MA_TRUE : MA_FALSE);
-        ma_sound_set_volume(&m_music->sound, volume);
+        applyParams(m_music->sound, params);
+        if (m_jingle && m_jingleMode == JingleMode::Pause) {
+            // Джингл с паузой: новая музыка начнётся, когда он доиграет (как в MZ).
+            m_musicHeld = true;
+            return;
+        }
         ma_sound_set_fade_in_milliseconds(&m_music->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
         ma_sound_start(&m_music->sound);
     }
 
-    void fadeOutMusic(float fadeSeconds) {
+    // Музыка под джинглом: пауза с коротким затуханием или приглушение шины музыки.
+    void holdMusic(JingleMode mode) {
+        m_jingleMode = mode;
+        if (mode == JingleMode::Duck) {
+            releaseMusic(kDuckFade);
+            ma_sound_group_set_fade_in_milliseconds(&m_musicGroup, -1.0f, kMusicDuck, milliseconds(kDuckFade));
+            return;
+        }
+        ma_sound_group_set_fade_in_milliseconds(&m_musicGroup, -1.0f, 1.0f, milliseconds(kDuckFade));
+        if (m_music && !m_musicHeld) {
+            float cursor = 0.0f;
+            ma_sound_get_cursor_in_seconds(&m_music->sound, &cursor);
+            RCCFRG_LOG_INFO("audio", "Музыка %s на паузе на %.2f с", relative(m_musicPath).c_str(),
+                            static_cast<double>(cursor));
+            ma_sound_stop_with_fade_in_milliseconds(&m_music->sound, milliseconds(kJinglePauseFade));
+            m_musicHeld = true;
+        }
+    }
+
+    // Вернуть музыку, которая ждёт конца джингла: с того же места, с нарастанием.
+    void releaseMusic(float fadeSeconds) {
+        if (!m_musicHeld) {
+            return;
+        }
+        m_musicHeld = false;
         if (!m_music) {
             return;
         }
-        ma_sound_stop_with_fade_in_milliseconds(&m_music->sound, milliseconds(fadeSeconds));
-        m_fading.push_back(std::move(m_music));
+        ma_sound_reset_stop_time_and_fade(&m_music->sound);
+        ma_sound_set_fade_in_milliseconds(&m_music->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
+        ma_sound_start(&m_music->sound);
+        float cursor = 0.0f;
+        ma_sound_get_cursor_in_seconds(&m_music->sound, &cursor);
+        RCCFRG_LOG_INFO("audio", "Музыка %s продолжается с %.2f с", relative(m_musicPath).c_str(),
+                        static_cast<double>(cursor));
+    }
+
+    void finishJingle() {
+        const std::string path = std::exchange(m_jinglePath, {});
+        m_jingle.reset();
+        releaseMusic(kJingleResumeFade);
+        ma_sound_group_set_fade_in_milliseconds(&m_musicGroup, -1.0f, 1.0f, milliseconds(kDuckFade));
+        ma_sound_group_set_fade_in_milliseconds(&m_ambienceGroup, -1.0f, 1.0f, milliseconds(kDuckFade));
+        if (!path.empty()) {
+            RCCFRG_LOG_INFO("audio", "Джингл %s доиграл", relative(path).c_str());
+            jingleEnded(path);
+        }
+    }
+
+    // Голос затихает и доигрывает в m_fading; затихающих больше kMaxFading — самый старый обрывается.
+    void fadeOut(VoicePtr& voice, float fadeSeconds) {
+        if (!voice) {
+            return;
+        }
+        if (m_fading.size() >= kMaxFading) {
+            m_fading.erase(m_fading.begin());
+        }
+        ma_sound_stop_with_fade_in_milliseconds(&voice->sound, milliseconds(fadeSeconds));
+        m_fading.push_back(std::move(voice));
     }
 
     void setResources(core::Resources* resources) override {
@@ -410,24 +757,33 @@ private:
 
     ma_engine m_engine{};
     ma_sound_group m_musicGroup{};
+    ma_sound_group m_ambienceGroup{};
+    ma_sound_group m_jingleGroup{};
     ma_sound_group m_soundGroup{};
+    ma_sound_group m_worldGroup{}; // звуки мира — в шине «Звук»
+    ma_sound_group m_uiGroup{}; // звуки интерфейса — в шине «Звук»
     bool m_engineReady = false;
     bool m_groupsReady = false;
     // pause() и resume() можно звать из наблюдателя событий SDL — не обязательно из главного потока.
     std::atomic<bool> m_paused{false};
-    float m_volumes[3] = {1.0f, 1.0f, 1.0f};
+    float m_volumes[kBusCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 
     core::Resources* m_resources = nullptr;
     std::map<std::string, Bytes, std::less<>> m_files; // без реестра
     std::set<std::string, std::less<>> m_missing; // о каких файлах уже предупредили
     std::string m_musicPath;
-    float m_musicVolume = 1.0f;
+    SoundParams m_musicParams;
     bool m_musicLoops = true;
+    bool m_musicHeld = false; // музыка стоит и ждёт конца джингла
+    std::string m_jinglePath;
+    JingleMode m_jingleMode = JingleMode::Pause;
     // Пул голосов — раньше голосов: удаляется после них.
-    core::Pool<Voice> m_voices{"audio.voices", kMaxSounds + 8};
+    core::Pool<Voice> m_voices{"audio.voices", kVoices};
     VoicePtr m_music;
-    std::vector<VoicePtr> m_fading; // прежняя музыка затихает
-    std::vector<VoicePtr> m_sounds = reserved(kMaxSounds);
+    VoicePtr m_jingle;
+    std::array<Ambience, kAmbienceTracks> m_ambience;
+    std::vector<VoicePtr> m_fading = reserved(kMaxFading); // прежние музыка и фон затихают
+    std::vector<Sound> m_sounds = reservedSounds();
 };
 
 } // namespace

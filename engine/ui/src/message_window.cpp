@@ -116,7 +116,7 @@ render::Color MessageWindow::skinColor(std::string_view name, render::Color fall
 
 void MessageWindow::play(const std::string& sound, float volume) {
     if (m_audio != nullptr && !sound.empty()) {
-        m_audio->playSound(sound, volume);
+        m_audio->playSound(sound, volume, 1.0f, 0.0f, audio::SoundBus::Interface);
     }
 }
 
