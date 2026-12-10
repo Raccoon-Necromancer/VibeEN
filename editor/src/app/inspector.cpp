@@ -179,6 +179,41 @@ bool EditorApp::inspectObject(const core::TypeInfo& type, void* object) {
     return changed;
 }
 
+bool EditorApp::soundSourceFields(std::optional<data::SoundSource>& sound) {
+    bool changed = false;
+    bool on = sound.has_value();
+    ImGui::PushID("sound");
+    if (ImGui::Checkbox(tr("source.enabled"), &on)) {
+        if (!on) {
+            sound.reset();
+            changed = true;
+        } else {
+            // Источник без файла не разбирается: сразу — первый файл фона (или любой звук проекта).
+            std::vector<std::string> files = assetFiles("assets/audio/ambience", true);
+            if (files.empty()) {
+                files = assetFiles("assets/audio", true, true);
+            }
+            if (!files.empty()) {
+                sound.emplace().file = files.front();
+                changed = true;
+            }
+        }
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("source.pageHint"));
+    }
+    if (sound) {
+        ImGui::Indent();
+        changed = inspectObject(core::typeInfo<data::SoundSource>(), &*sound) || changed;
+        ImGui::Unindent();
+        if (sound->file.empty()) {
+            sound.reset(); // «нет файла» — источника нет
+        }
+    }
+    ImGui::PopID();
+    return changed;
+}
+
 bool EditorApp::lightFields(std::optional<data::LightSource>& light, const char* hint) {
     bool changed = false;
     bool on = light.has_value();

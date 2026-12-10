@@ -43,6 +43,15 @@ struct LoopPoints {
 };
 [[nodiscard]] std::optional<LoopPoints> readLoopTags(std::span<const std::uint8_t> bytes);
 
+// Волна звука для редактора (M15b, «Ресурсы»): файл декодируется целиком, каналы сводятся, на каждый из columns
+// столбцов — наименьшее и наибольшее значение (−1…1). nullopt — формат не распознан.
+struct Waveform {
+    SoundInfo info;
+    std::vector<float> low;
+    std::vector<float> high;
+};
+[[nodiscard]] std::optional<Waveform> readWaveform(std::span<const std::uint8_t> bytes, int columns);
+
 // Отсчёты звука (f32, каналы подряд) так, как их читает голос музыки или фона с петлёй tuning (M15b): с отсчёта
 // startFrame, frames отсчётов, порциями по chunk (как поток звука), между порциями главный поток готовит запасной
 // декодер, если serviceSpare. Для тестов стыка: на нём не должно быть ни щели, ни лишнего отсчёта.

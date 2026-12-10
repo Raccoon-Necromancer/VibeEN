@@ -20,10 +20,12 @@
 #include <rccfrg/anim/clip_player.hpp>
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/audio/decode.hpp>
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/platform.hpp>
 #include <rccfrg/core/resources.hpp>
+#include <rccfrg/data/sound_meta.hpp>
 #include <rccfrg/editor/assets.hpp>
 #include <rccfrg/editor/command_list.hpp>
 #include <rccfrg/editor/command_table.hpp>
@@ -212,6 +214,13 @@ struct RouteForm {
     int step = -1;
 };
 
+// Звук в «Ресурсах» (M15b): длина, волна и теги петли файла. ok — формат распознан.
+struct SoundPreview {
+    bool ok = false;
+    audio::Waveform wave;
+    std::optional<audio::LoopPoints> tags;
+};
+
 // Открытая карта: документ разобран движком, графика построена.
 struct MapSession {
     std::string id;
@@ -247,6 +256,7 @@ struct MapSession {
         data::Direction direction = data::Direction::Down;
         bool shadow = false; // флажок «тень» первой страницы (M13d)
         std::optional<data::LightSource> light; // свет первой страницы или её тайла
+        int soundRadius = 0; // источник звука первой страницы (M15b): радиус в клетках, 0 — источника нет
     };
     std::vector<EventSprite> events;
 
@@ -536,6 +546,15 @@ private:
     void addAsset(const std::string& source);
     bool takeAddedAsset(unsigned int widget, std::string& file);
     void playAudio(const std::string& file, bool music, float volume = 1.0f, float pitch = 1.0f);
+    // Звук редактора (поднимается по первому «▶»): петли и громкость звуков — из документов проекта, с
+    // несохранёнными правками (M15b).
+    audio::AudioSystem& editorAudio();
+    // Метаданные звука file (путь от корня) из документа проекта; ошибка разбора — в error.
+    data::SoundMeta soundMetaOf(const std::string& file, std::string* error = nullptr);
+    // Записать метаданные звука шагом истории; по умолчанию — файла метаданных нет. series — ключ серии шагов.
+    void setSoundMeta(const std::string& file, const data::SoundMeta& meta, std::string series = {});
+    void drawSoundPreview(const std::string& path);
+    bool drawSoundWave(const std::string& path, const SoundPreview& preview, data::SoundMeta& meta);
     bool audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
     // preview — картинка под списком (форма врага показывает свою — на фоне боя).
     bool imageCombo(const char* label, const std::string& folder, std::string& file, bool allowNone,
@@ -678,6 +697,7 @@ private:
     bool drawTraits(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool drawLearnings(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool drawStartEquipment(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    bool drawFootsteps(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool drawIdNameList(JsonDocument& object, const std::string& key, std::span<const std::string_view> order,
                         bool elements);
     bool drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
@@ -892,6 +912,8 @@ private:
     // Поля объекта object типа type в памяти (скаляры и перечисления). true — какое-то изменилось.
     bool inspectObject(const core::TypeInfo& type, void* object);
     // Свет (M13d): флажок «Свет» (подсказка hint) и поля источника. true — изменился.
+    // Источник звука страницы (M15b): флажок и поля; без файла источника нет.
+    bool soundSourceFields(std::optional<data::SoundSource>& sound);
     bool lightFields(std::optional<data::LightSource>& light, const char* hint);
     [[nodiscard]] const data::MapIndex& mapIndex();
     [[nodiscard]] std::string mapDisplayName(const std::string& id);
@@ -1309,8 +1331,13 @@ private:
         std::map<std::string, ImFont*, std::less<>> fonts;
         std::string fontRead; // шрифт для превью, который читается: в атлас ImGui — до следующего кадра после чтения
         core::Future<core::Bytes> fontBytes;
-        std::map<std::string, double, std::less<>> durations; // длина звука, с
-        std::map<std::string, core::Future<double>, std::less<>> durationReads;
+        // Звук: длина, волна и теги петли (M15b) — файл декодируется в фоне один раз.
+        std::map<std::string, std::shared_ptr<const SoundPreview>, std::less<>> sounds;
+        std::map<std::string, core::Future<std::shared_ptr<const SoundPreview>>, std::less<>> soundReads;
+        // «Слушать стык» (M15b): музыка seamPath с места перед концом петли — до seamUntil (SDL_GetTicks, мс).
+        std::string seamPath;
+        std::uint64_t seamUntil = 0;
+        int waveMarker = 0; // метка петли, которую тянут на волне: 1 — начало, 2 — конец
         std::string textFor;
         std::string text; // превью текста или JSON
         core::Future<core::Bytes> textBytes; // текст textFor, который читается

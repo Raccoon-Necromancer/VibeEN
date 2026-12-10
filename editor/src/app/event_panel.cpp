@@ -580,6 +580,25 @@ void EditorApp::drawPageSettings(const JsonDocument& page, const JsonPointer& pa
         }
         ImGui::PopItemWidth();
         endFeatureBlock(off);
+        // Источник звука страницы (M15b): звук по кругу, громче у события и со стороны события. Позиционный звук
+        // выключен (окно «Технологии») — серое.
+        off = beginFeatureBlock("positionalSound");
+        std::optional<data::SoundSource> sound;
+        if (const auto found = page.find("sound"); found != page.end() && found->is_object()) {
+            sound = reflectedObject<data::SoundSource>(*found);
+        }
+        ImGui::PushItemWidth(ImGui::GetFontSize() * 12.0f);
+        if (soundSourceFields(sound)) {
+            edit([&](JsonDocument& target) {
+                if (sound) {
+                    setOrdered(target, "sound", reflectedDocument(*sound), kPageKeyOrder);
+                } else {
+                    target.erase("sound");
+                }
+            });
+        }
+        ImGui::PopItemWidth();
+        endFeatureBlock(off);
     }
     if (ImGui::CollapsingHeader(tr("page.movement"), ImGuiTreeNodeFlags_DefaultOpen)) {
         drawPageMovement(page, pagePointer);

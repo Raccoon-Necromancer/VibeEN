@@ -19,9 +19,9 @@ class EditorProject;
 
 // Ключи события и страницы в привычном порядке (новые поля встают на место — json_utils.hpp).
 inline constexpr std::string_view kEventKeyOrder[] = {"id", "name", "x", "y", "pages"};
-inline constexpr std::string_view kPageKeyOrder[] = {"conditions", "graphic",      "trigger",  "priority",
-                                                     "through",    "directionFix", "movement", "particles",
-                                                     "light",      "shadow",       "material", "commands"};
+inline constexpr std::string_view kPageKeyOrder[] = {"conditions",   "graphic",  "trigger",   "priority", "through",
+                                                     "directionFix", "movement", "particles", "light",    "shadow",
+                                                     "material",     "sound",    "commands"};
 
 // --- события карты ("events" в документе карты)
 

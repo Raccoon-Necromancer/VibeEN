@@ -766,13 +766,15 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
     }
     case FieldKind::ParticleTarget:
     case FieldKind::CameraTarget:
-    case FieldKind::CharacterTarget: {
+    case FieldKind::CharacterTarget:
+    case FieldKind::SoundTarget: {
         // Цель частиц: это событие, герой, клетка или событие по ID; цель камеры (M13c) — вместо клетки «стоять»;
-        // персонаж (свет, M13d) — без третьего пункта.
+        // персонаж (свет, M13d) — без третьего пункта; звук (M15b) — ещё «без позиции» (поля нет) и радиус.
         const bool camera = field.kind == FieldKind::CameraTarget;
         const bool character = field.kind == FieldKind::CharacterTarget;
+        const bool sound = field.kind == FieldKind::SoundTarget;
         const JsonDocument* target = fieldOf(command, key);
-        const std::string fallback = camera || character ? "player" : "this";
+        const std::string fallback = sound ? "none" : camera || character ? "player" : "this";
         const std::string kind = target == nullptr             ? fallback
                                  : target->is_number_integer() ? std::string()
                                  : target->is_string()         ? target->get<std::string>()
@@ -786,6 +788,9 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             }
             if (kind == "stay") {
                 return std::string(tr("value.target.stay"));
+            }
+            if (kind == "none") {
+                return std::string(tr("value.target.none"));
             }
             if (kind.empty()) {
                 return trf("value.target.event", std::to_string(target->get<int>()));
@@ -805,6 +810,12 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
             changed = true;
         };
         if (ImGui::BeginCombo(label, targetName().c_str())) {
+            if (sound && ImGui::Selectable(tr("value.target.none"), kind == "none") && kind != "none") {
+                for (const char* name : {"target", "x", "y", "radius"}) {
+                    command.erase(name);
+                }
+                changed = true;
+            }
             if (ImGui::Selectable(tr("value.target.this"), kind == "this")) {
                 setKind("this");
             }
@@ -841,6 +852,22 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
                 changed = true;
             }
             ImGui::PopItemWidth();
+        }
+        if (sound && fieldOf(command, key) != nullptr) {
+            int radius = intOr(command, "radius", data::kDefaultSoundRadius);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+            if (ImGui::InputInt(tr("field.soundRadius"), &radius)) {
+                radius = std::clamp(radius, data::kMinSoundRadius, data::kMaxSoundRadius);
+                if (radius == data::kDefaultSoundRadius) {
+                    command.erase("radius");
+                } else {
+                    setField(command, "radius", radius);
+                }
+                changed = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", tr("field.soundRadiusHint"));
+            }
         }
         break;
     }

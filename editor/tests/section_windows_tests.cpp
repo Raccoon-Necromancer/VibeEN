@@ -218,3 +218,13 @@ TEST_CASE("окна разделов: правка формы файла про�
     (void)history.undo(project);
     CHECK((*project.document(path))["tileSize"] == 48);
 }
+
+TEST_CASE("окна разделов: «Звуки шагов» — в «Геймплее», поле footsteps «Системы» (M15b)") {
+    const WindowPage* page = findPage(SectionWindow::Gameplay, "footsteps");
+    REQUIRE(page != nullptr);
+    CHECK(pageTitleKey(*page) == "section.footsteps");
+    REQUIRE(page->groups.size() == 1);
+    REQUIRE(page->groups[0].fields.size() == 1);
+    CHECK(page->groups[0].fields[0].key == "footsteps");
+    CHECK(page->groups[0].fields[0].kind == DbFieldKind::Footsteps);
+}

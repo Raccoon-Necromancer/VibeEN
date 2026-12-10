@@ -502,6 +502,13 @@ int EditorApp::run() {
         }
         if (m_audio) {
             m_audio->update();
+            // «Слушать стык» (M15b) — несколько секунд вокруг стыка петли, дальше тишина.
+            if (!m_assets.seamPath.empty() && SDL_GetTicks() >= m_assets.seamUntil) {
+                if (m_audio->currentMusic() == m_assets.seamPath) {
+                    m_audio->stopMusic(0.3f);
+                }
+                m_assets.seamPath.clear();
+            }
         }
         if ((SDL_GetWindowFlags(m_window.handle()) & SDL_WINDOW_MINIMIZED) != 0) {
             SDL_Delay(16);

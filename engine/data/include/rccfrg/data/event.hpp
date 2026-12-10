@@ -283,6 +283,7 @@ inline constexpr int kSoundNoTarget = -3; // звук без позиции
 inline constexpr int kSoundAtCell = -2; // как kParticlesAtCell
 inline constexpr int kMinSoundRadius = 1;
 inline constexpr int kMaxSoundRadius = 64;
+inline constexpr int kDefaultSoundRadius = 8; // "radius" команды по умолчанию
 struct PlaySoundCommand {
     std::string file;
     int volume = 100;
@@ -291,7 +292,7 @@ struct PlaySoundCommand {
     int target = kSoundNoTarget; // kSoundNoTarget, kRoutePlayer, kRouteThisEvent, ID события или kSoundAtCell
     int x = 0; // клетка (kSoundAtCell)
     int y = 0;
-    int radius = 8; // клетки
+    int radius = kDefaultSoundRadius; // клетки
 
     [[nodiscard]] bool positional() const noexcept { return target != kSoundNoTarget; }
 };
@@ -756,7 +757,7 @@ struct SoundSource {
 
     friend bool operator==(const SoundSource&, const SoundSource&) = default;
 };
-RCCFRG_REFLECT(SoundSource, RCCFRG_FIELD(file, core::label("source.file"), core::asset("assets/audio")),
+RCCFRG_REFLECT(SoundSource, RCCFRG_FIELD(file, core::label("source.file"), core::asset("assets/audio/ambience")),
                RCCFRG_FIELD(volume, core::label("source.volume"), core::range(0, 100), core::absent(100)),
                RCCFRG_FIELD(pitch, core::label("source.pitch"), core::range(kMinSoundPitch, kMaxSoundPitch),
                             core::absent(100)),

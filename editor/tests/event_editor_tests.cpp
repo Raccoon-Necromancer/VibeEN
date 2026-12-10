@@ -374,3 +374,23 @@ TEST_CASE("сводка: имена переменных и записей БД,
     CHECK(uses["str:y"] == 1);
     CHECK(uses.size() == 2);
 }
+
+TEST_CASE("сводка «Звук» с позицией (M15b): место и радиус; без позиции — только файл") {
+    SummaryContext context;
+    context.term = [](std::string_view key) {
+        if (key == "summary.soundAt") {
+            return std::string("{0}, радиус {1}");
+        }
+        if (key == "value.target.cell") {
+            return std::string("клетка ({0}, {1})");
+        }
+        return std::string(key);
+    };
+    CHECK(commandSummary(JsonDocument::parse(R"({ "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg" })"),
+                         context) == "cmd.play-sound: assets/audio/sounds/ok.ogg");
+    CHECK(commandSummary(JsonDocument::parse(R"({ "cmd": "play-sound", "file": "a.ogg", "target": "cell", "x": 3,
+                                                  "y": 4, "radius": 5 })"),
+                         context) == "cmd.play-sound: a.ogg — клетка (3, 4), радиус 5");
+    CHECK(commandSummary(JsonDocument::parse(R"({ "cmd": "play-sound", "file": "a.ogg", "target": 7 })"), context) ==
+          "cmd.play-sound: a.ogg — value.target.event, радиус 8");
+}

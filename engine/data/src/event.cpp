@@ -721,7 +721,7 @@ EventCommand parsePlaySound(const Json& object, const std::string& path, ParseCo
         } else {
             command.target = asIntInRange(*target, targetPath, 1, 1 << 20);
         }
-        command.radius = intRange(object, "radius", path, kMinSoundRadius, kMaxSoundRadius, 8);
+        command.radius = intRange(object, "radius", path, kMinSoundRadius, kMaxSoundRadius, kDefaultSoundRadius);
     }
     return {std::move(command)};
 }

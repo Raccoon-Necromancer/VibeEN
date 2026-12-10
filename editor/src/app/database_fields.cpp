@@ -354,6 +354,10 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         ImGui::SeparatorText(label);
         changed = drawIdNameList(object, key, order, field.kind == DbFieldKind::Elements);
         break;
+    case DbFieldKind::Footsteps:
+        ImGui::SeparatorText(label);
+        changed = drawFootsteps(object, key, order);
+        break;
     case DbFieldKind::FormulaParams:
         ImGui::SeparatorText(label);
         changed = drawFormulaParams(object, key, order);
@@ -1089,6 +1093,96 @@ bool EditorApp::drawIdNameList(JsonDocument& object, const std::string& key, std
         }
         list.push_back(std::move(entry));
     }
+    if (list == before) {
+        return false;
+    }
+    if (list.empty()) {
+        object.erase(key);
+    } else {
+        setOrdered(object, key, std::move(list), order);
+    }
+    return true;
+}
+
+bool EditorApp::drawFootsteps(JsonDocument& object, const std::string& key, std::span<const std::string_view> order) {
+    static constexpr std::string_view kStepOrder[] = {"tag", "file", "volume", "pitch"};
+    JsonDocument list = object.value(key, JsonDocument::array());
+    if (!list.is_array()) {
+        list = JsonDocument::array();
+    }
+    const JsonDocument before = list;
+    hintText(tr("footstep.hint"));
+    std::optional<std::size_t> remove;
+    std::set<int> tags;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        JsonDocument& entry = list[i];
+        if (!entry.is_object()) {
+            continue;
+        }
+        ImGui::PushID(static_cast<int>(i));
+        int tag = intOr(entry, "tag", 0);
+        const bool repeated = !tags.insert(tag).second;
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+        if (ImGui::InputInt("##tag", &tag, 0)) {
+            setOrdered(entry, "tag", std::clamp(tag, -data::kMaxTerrainTag, data::kMaxTerrainTag), kStepOrder);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("footstep.tagHint"));
+        }
+        ImGui::SameLine();
+        std::string file = stringOr(entry, "file");
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 22.0f);
+        if (audioCombo("##file", "assets/audio/sounds", file, false) && !file.empty()) {
+            setOrdered(entry, "file", file, kStepOrder);
+        }
+        ImGui::SameLine();
+        int volume = intOr(entry, "volume", 100);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        if (ImGui::SliderInt("##volume", &volume, 0, 100, "%d%%")) {
+            setOrdered(entry, "volume", std::clamp(volume, 0, 100), kStepOrder);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("footstep.volume"));
+        }
+        ImGui::SameLine();
+        int pitch = intOr(entry, "pitch", 100);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        if (ImGui::SliderInt("##pitch", &pitch, data::kMinSoundPitch, data::kMaxSoundPitch, "%d%%")) {
+            setOrdered(entry, "pitch", std::clamp(pitch, data::kMinSoundPitch, data::kMaxSoundPitch), kStepOrder);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("footstep.pitch"));
+        }
+        ImGui::SameLine();
+        if (removeButton()) {
+            remove = i;
+        }
+        if (repeated) {
+            ImGui::TextColored(ImVec4(1.0f, 0.51f, 0.45f, 1.0f), "%s", trf("footstep.repeated", tag).c_str());
+        }
+        // Громкость и высота по умолчанию — поля нет (как пишет движок).
+        if (intOr(entry, "volume", 100) == 100) {
+            entry.erase("volume");
+        }
+        if (intOr(entry, "pitch", 100) == 100) {
+            entry.erase("pitch");
+        }
+        ImGui::PopID();
+    }
+    if (remove) {
+        list.erase(*remove);
+    }
+    // Строка без файла не разбирается: новая — сразу с первым звуком проекта.
+    const std::vector<std::string> sounds = assetFiles("assets/audio/sounds", true);
+    ImGui::BeginDisabled(sounds.empty());
+    if (ImGui::SmallButton(tr("footstep.add")) && !sounds.empty()) {
+        int tag = 1;
+        while (tags.contains(tag)) {
+            ++tag;
+        }
+        list.push_back(JsonDocument::object({{"tag", tag}, {"file", sounds.front()}}));
+    }
+    ImGui::EndDisabled();
     if (list == before) {
         return false;
     }

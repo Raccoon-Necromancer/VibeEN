@@ -100,6 +100,8 @@ enum class DbFieldKind : std::uint8_t {
     Build, // настройки сборки "build" — те же поля, что в окне «Собрать игру…»
     // --- выключатели возможностей (M14b)
     Features, // объект "features" файла проекта: выключатели окна values ("gameplay", "technology", "graphics")
+    // --- звук (M15b)
+    Footsteps, // звуки шагов по тегу местности (system.json "footsteps")
 };
 
 struct DbField {

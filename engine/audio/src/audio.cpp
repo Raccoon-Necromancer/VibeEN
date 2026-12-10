@@ -1087,6 +1087,44 @@ std::optional<SoundInfo> probeSound(std::span<const std::uint8_t> bytes) {
     return info;
 }
 
+std::optional<Waveform> readWaveform(std::span<const std::uint8_t> bytes, int columns) {
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+    ma_decoder decoder;
+    if (columns <= 0 || ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoder) != MA_SUCCESS) {
+        return std::nullopt;
+    }
+    const ma_uint32 channels = std::max<ma_uint32>(1, decoder.outputChannels);
+    // Длина нужна заранее (столбец — доля файла): у потоковых форматов её может не быть — тогда разбор целиком.
+    std::optional<SoundInfo> info = probeSound(bytes);
+    if (!info || info->frames == 0) {
+        ma_decoder_uninit(&decoder);
+        return std::nullopt;
+    }
+    Waveform wave;
+    wave.info = *info;
+    const auto count = static_cast<std::size_t>(columns);
+    wave.low.assign(count, 0.0f);
+    wave.high.assign(count, 0.0f);
+    std::vector<float> buffer(std::size_t{4096} * channels);
+    std::uint64_t frame = 0;
+    ma_uint64 read = 0;
+    while (ma_decoder_read_pcm_frames(&decoder, buffer.data(), 4096, &read) == MA_SUCCESS && read > 0) {
+        for (ma_uint64 i = 0; i < read; ++i, ++frame) {
+            float sum = 0.0f;
+            for (ma_uint32 c = 0; c < channels; ++c) {
+                sum += buffer[static_cast<std::size_t>(i) * channels + c];
+            }
+            const float value = sum / static_cast<float>(channels);
+            const std::size_t column = std::min<std::size_t>(
+                count - 1, static_cast<std::size_t>(frame * count / std::max<std::uint64_t>(1, info->frames)));
+            wave.low[column] = std::min(wave.low[column], value);
+            wave.high[column] = std::max(wave.high[column], value);
+        }
+    }
+    ma_decoder_uninit(&decoder);
+    return wave;
+}
+
 std::vector<float> readLooped(std::span<const std::uint8_t> bytes, const SoundTuning& tuning, std::uint64_t startFrame,
                               std::uint64_t frames, std::uint64_t chunk, bool serviceSpareStep) {
     const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);

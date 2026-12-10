@@ -183,25 +183,19 @@ constexpr DbField kAudio[] = {
     object("jingles", "jingles", kJingles, kJinglesOrder),
     object("volumes", "defaultVolumes", kVolumes, kVolumesOrder),
 };
-constexpr std::string_view kSystemOrder[] = {"format",     "version",  "party",  "gold",      "currency",
-                                             "equipSlots", "sounds",   "icons",  "saveSlots", "saveInMenu",
-                                             "battle",     "elements", "camera", "time",      "audio"};
+constexpr std::string_view kSystemOrder[] = {"format", "version", "party",     "gold",       "currency", "equipSlots",
+                                             "sounds", "icons",   "saveSlots", "saveInMenu", "battle",   "elements",
+                                             "camera", "time",    "audio",     "footsteps"};
 constexpr DbField kSystemFields[] = {
-    optional("party", K::Party, "party"),
-    number("gold", "gold", 0, data::kMaxGold, 0),
-    optional("currency", K::Text, "currency"),
-    optional("equipSlots", K::EquipSlots, "equipSlots"),
-    object("sounds", "systemSounds", kSystemSounds, kSystemSoundsOrder),
-    object("icons", "icons", kIcons, kIconsOrder),
-    number("saveSlots", "saveSlots", 1, 99, 8),
-    flag("saveInMenu", "saveInMenu", true),
-    object("battle", "battle", kBattle, kBattleOrder),
-    optional("elements", K::Elements, "elements"),
+    optional("party", K::Party, "party"), number("gold", "gold", 0, data::kMaxGold, 0),
+    optional("currency", K::Text, "currency"), optional("equipSlots", K::EquipSlots, "equipSlots"),
+    object("sounds", "systemSounds", kSystemSounds, kSystemSoundsOrder), object("icons", "icons", kIcons, kIconsOrder),
+    number("saveSlots", "saveSlots", 1, 99, 8), flag("saveInMenu", "saveInMenu", true),
+    object("battle", "battle", kBattle, kBattleOrder), optional("elements", K::Elements, "elements"),
     object("camera", "camera", kCamera, kCameraOrder),
     // Блок "time" — два поля: часы и кривая суток в разных разделах окон (M14a, section_windows.hpp).
-    optional("time", K::DayClock, "dayTime"),
-    optional("time", K::DayCurve, "dayCurve"),
-    object("audio", "audioSystem", kAudio, kAudioOrder),
+    optional("time", K::DayClock, "dayTime"), optional("time", K::DayCurve, "dayCurve"),
+    object("audio", "audioSystem", kAudio, kAudioOrder), optional("footsteps", K::Footsteps, "footsteps"), // M15b
 };
 
 // --- навыки (M6a)

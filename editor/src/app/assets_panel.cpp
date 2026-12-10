@@ -97,6 +97,16 @@ void EditorApp::openAsset(const std::string& path) {
         m_assets.selected = std::string(kCharactersDir) + sheet + ".png";
         m_assets.sheetTab = 3;
     }
+    // Метаданные звука (M15b) — сам звук: петля и громкость правятся в его превью.
+    if (path.starts_with("assets/audio/") && path.ends_with(".meta.json")) {
+        updateAssetRefs();
+        for (const std::string& file : m_assets.files) {
+            if (assetTypeOf(file) == AssetType::Audio && data::soundMetaPath(file) == path) {
+                m_assets.selected = file;
+                break;
+            }
+        }
+    }
 }
 
 void EditorApp::assetsChanged() {
@@ -104,8 +114,8 @@ void EditorApp::assetsChanged() {
     m_assets.licensesLoaded = false;
     m_assets.refreshResources = true;
     m_assets.textFor.clear();
-    m_assets.durations.clear();
-    m_assets.durationReads.clear();
+    m_assets.sounds.clear();
+    m_assets.soundReads.clear();
     m_sheetsScanned = false;
 }
 
@@ -546,63 +556,9 @@ void EditorApp::drawAssetPreview(const std::string& path) {
         ImGui::EndChild();
         break;
     }
-    case AssetType::Audio: {
-        if (!m_assets.durations.contains(path)) {
-            auto read = m_assets.durationReads.find(path);
-            if (read == m_assets.durationReads.end()) {
-                read = m_assets.durationReads
-                           .emplace(path, core::readFileAsync(full, core::ReadPriority::Prefetch)
-                                              .then([](core::Future<core::Bytes>& done) {
-                                                  if (done.failed()) {
-                                                      return core::Future<double>::resolved(-1.0);
-                                                  }
-                                                  return core::runInBackground([bytes = done.take()] {
-                                                      const std::optional<audio::SoundInfo> info =
-                                                          audio::probeSound(bytes);
-                                                      return info ? info->seconds() : -1.0;
-                                                  });
-                                              }))
-                           .first;
-            }
-            if (read->second.ready()) {
-                m_assets.durations[path] = read->second.ok() ? read->second.get() : -1.0;
-                m_assets.durationReads.erase(read);
-            }
-        }
-        const bool music = path.find("/music/") != std::string::npos;
-        const bool playing = m_audio && m_audio->currentMusic() == full;
-        if (ImGui::Button(playing ? "■" : "▶", ImVec2(ImGui::GetFrameHeight() * 1.5f, 0.0f))) {
-            if (playing) {
-                m_audio->stopMusic(0.2f);
-            } else if (music) {
-                playAudio(path, true);
-            } else {
-                playAudio(path, false);
-            }
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", tr(playing ? "asset.stop" : "asset.play"));
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("■##stop") && m_audio) {
-            m_audio->stopMusic(0.2f);
-        }
-        ImGui::SameLine();
-        const auto duration = m_assets.durations.find(path);
-        const double seconds = duration != m_assets.durations.end() ? duration->second : -1.0;
-        if (duration == m_assets.durations.end()) {
-            ImGui::TextDisabled("%s", tr("assets.reading"));
-        } else if (seconds >= 0.0) {
-            ImGui::Text("%s", trf("assets.duration", std::to_string(static_cast<int>(seconds) / 60) + ":" +
-                                                         (static_cast<int>(seconds) % 60 < 10 ? "0" : "") +
-                                                         std::to_string(static_cast<int>(seconds) % 60) + "." +
-                                                         std::to_string(static_cast<int>(seconds * 10.0) % 10))
-                                  .c_str());
-        } else {
-            ImGui::TextColored(kWarningColor, "%s", tr("assets.audioUnknown"));
-        }
+    case AssetType::Audio:
+        drawSoundPreview(path);
         break;
-    }
     case AssetType::Font: {
         const auto it = m_assets.fonts.find(path);
         if (it == m_assets.fonts.end()) {

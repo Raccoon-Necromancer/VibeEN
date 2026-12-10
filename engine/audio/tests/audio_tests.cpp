@@ -562,3 +562,18 @@ TEST_CASE("Источники звука на карте: не больше во
         }
     }
 }
+
+TEST_CASE("Волна звука для «Ресурсов»: столбцы с наименьшим и наибольшим значением (M15b)") {
+    // Рампа 0…29999 и снова с нуля: в первой половине столбцов значения растут.
+    const std::vector<std::uint8_t> wav = makeRampWav(60000);
+    const std::optional<Waveform> wave = readWaveform(wav, 60);
+    REQUIRE(wave.has_value());
+    CHECK(wave->info.frames == 60000);
+    REQUIRE(wave->high.size() == 60);
+    CHECK(wave->high[0] < wave->high[20]);
+    CHECK(wave->high[29] == doctest::Approx(29999.0 / 32768.0).epsilon(0.001));
+    CHECK(wave->low[30] == doctest::Approx(0.0));
+    CHECK_FALSE(readWaveform(wav, 0));
+    const std::vector<std::uint8_t> junk(64, 7);
+    CHECK_FALSE(readWaveform(junk, 10));
+}

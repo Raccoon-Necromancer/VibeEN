@@ -63,6 +63,9 @@ enum class FieldKind : std::uint8_t {
     ParallaxImage, // картинка слоя параллакса из assets/parallax; пусто — слой скрыт (M13c)
     FilterShader, // фильтр плагина: ID шейдера вида "filter" включённого плагина (M13e)
     ShaderParams, // параметры шейдера поля "shader" по манифесту плагина: объект; нет поля — по умолчанию (M13e)
+    // Где звучит звук (M15b): нет поля — без позиции; "player", "this", "cell" (с полями x, y) или ID события — с
+    // позицией и радиусом "radius" (по умолчанию 8 — поля нет).
+    SoundTarget,
 };
 
 struct FieldDesc {

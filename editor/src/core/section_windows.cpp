@@ -94,6 +94,7 @@ struct Tables {
     std::vector<DbField> sounds;
     std::vector<DbField> icons;
     std::vector<DbField> curve;
+    std::vector<DbField> footsteps;
     // Группы разделов.
     std::array<FieldGroup, 2> startGroups;
     std::array<FieldGroup, 1> equipmentGroups;
@@ -109,6 +110,7 @@ struct Tables {
     std::array<FieldGroup, 1> iconsGroups;
     std::array<FieldGroup, 1> titleGroups;
     std::array<FieldGroup, 1> curveGroups;
+    std::array<FieldGroup, 1> footstepsGroups;
     std::vector<WindowPage> pages;
 
     Tables() {
@@ -129,6 +131,7 @@ struct Tables {
         sounds = pick({"sounds", "audio"}); // системные звуки, джинглы и громкости по умолчанию (M15a)
         icons = pick({"icons"});
         curve = {systemField("time", K::DayCurve)};
+        footsteps = pick({"footsteps"});
 
         startGroups = {FieldGroup{FieldFile::Project, kStartProject}, FieldGroup{FieldFile::System, start}};
         equipmentGroups = {FieldGroup{FieldFile::System, equipment}};
@@ -144,6 +147,7 @@ struct Tables {
         iconsGroups = {FieldGroup{FieldFile::System, icons}};
         titleGroups = {FieldGroup{FieldFile::Project, kTitleProject}};
         curveGroups = {FieldGroup{FieldFile::System, curve}};
+        footstepsGroups = {FieldGroup{FieldFile::System, footsteps}};
 
         // «База данных»: всё RPG-содержимое — разделы записей по порядку, затем общие события и имена.
         for (const DbSectionDesc& desc : databaseSections()) {
@@ -163,6 +167,7 @@ struct Tables {
         pages.push_back({W::Gameplay, "battle", PageKind::Fields, S::System, battleGroups, "battle"});
         pages.push_back({W::Gameplay, "saves", PageKind::Fields, S::System, savesGroups, "saves"});
         pages.push_back({W::Gameplay, "time", PageKind::Fields, S::System, clockGroups, "dayTime"});
+        pages.push_back({W::Gameplay, "footsteps", PageKind::Fields, S::System, footstepsGroups}); // M15b
         pages.push_back({W::Gameplay, "features", PageKind::Fields, S::System, kFeaturesGameplayGroups});
         // «Технологии» — проект, экран, звук, сборка.
         pages.push_back({W::Technology, "project", PageKind::Fields, S::System, projectGroups});

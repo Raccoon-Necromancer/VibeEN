@@ -94,20 +94,63 @@ void EditorApp::playAudio(const std::string& file, bool music, float volume, flo
     if (file.empty()) {
         return;
     }
-    if (!m_audio) {
-        m_audio = audio::AudioSystem::create({.device = true});
-        m_audio->setTuningProvider(gameplay::soundTuningProvider()); // петли и громкость звуков (M15b)
-    }
+    audio::AudioSystem& audio = editorAudio();
     const std::string path = m_project->paths().resolve(file);
     if (music) {
-        if (m_audio->currentMusic() == path) {
-            m_audio->stopMusic(0.3f);
+        if (audio.currentMusic() == path) {
+            audio.stopMusic(0.3f);
         } else {
-            m_audio->playMusic(path, 1.0f, 0.2f);
+            audio.playMusic(path, 1.0f, 0.2f);
         }
     } else {
-        m_audio->playSound(path, volume, pitch);
+        audio.playSound(path, volume, pitch);
     }
+}
+
+audio::AudioSystem& EditorApp::editorAudio() {
+    if (!m_audio) {
+        m_audio = audio::AudioSystem::create({.device = true});
+    }
+    // Поставщик — заново перед каждым звуком: звук запоминает метаданные пути, а их могли только что поправить.
+    m_audio->setTuningProvider([this](const std::string& path) {
+        const std::string& root = m_project ? m_project->paths().root() : std::string();
+        if (root.empty() || !path.starts_with(root)) {
+            return audio::SoundTuning{};
+        }
+        return gameplay::soundTuning(soundMetaOf(path.substr(root.size())));
+    });
+    return *m_audio;
+}
+
+data::SoundMeta EditorApp::soundMetaOf(const std::string& file, std::string* error) {
+    const std::string metaPath = data::soundMetaPath(file);
+    const JsonDocument* document = m_project ? m_project->document(metaPath) : nullptr;
+    if (document == nullptr) {
+        return {};
+    }
+    const std::string text = document->dump();
+    const data::LoadResult<data::SoundMeta> meta =
+        data::parseSoundMeta(std::span(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()), metaPath);
+    if (!meta) {
+        if (error != nullptr) {
+            *error = meta.error;
+        }
+        return {};
+    }
+    return *meta.value;
+}
+
+void EditorApp::setSoundMeta(const std::string& file, const data::SoundMeta& meta, std::string series) {
+    const std::string metaPath = data::soundMetaPath(file);
+    Transaction edit(*m_project, trf("history.soundMeta", file), {metaPath});
+    edit.setSeries(std::move(series));
+    if (meta != data::SoundMeta{}) {
+        m_project->setDocument(metaPath, data::soundMetaDocument(meta));
+    } else if (m_project->document(metaPath) != nullptr) {
+        // Всё по умолчанию — файла метаданных нет (при сохранении он удаляется).
+        m_project->setDocument(metaPath, std::nullopt);
+    }
+    edit.commit(m_history);
 }
 
 bool EditorApp::audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone) {

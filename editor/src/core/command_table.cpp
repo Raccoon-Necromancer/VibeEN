@@ -90,8 +90,9 @@ constexpr std::string_view kMusicKeys[] = {"cmd", "file", "volume", "fade", "pit
 constexpr FieldDesc kMusicFields[] = {optional("file", K::Music, "music"), kVolume, kFade,
                                       pitch(data::kMinSoundPitch, data::kMaxSoundPitch), kPan};
 
-constexpr std::string_view kSoundKeys[] = {"cmd", "file", "volume", "pitch", "pan"};
-constexpr FieldDesc kSoundFields[] = {field("file", K::Sound, "sound"), kVolume, pitch(50, 200), kPan};
+constexpr std::string_view kSoundKeys[] = {"cmd", "file", "volume", "pitch", "pan", "target", "x", "y", "radius"};
+constexpr FieldDesc kSoundFields[] = {field("file", K::Sound, "sound"), kVolume, pitch(50, 200), kPan,
+                                      field("target", K::SoundTarget, "soundTarget")};
 
 // Команды звука M15a.
 constexpr std::string_view kAmbienceKeys[] = {"cmd", "track", "file", "volume", "pitch", "pan", "fade"};
@@ -1145,6 +1146,12 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         details = file.empty() ? term(context, "summary.silence") : file;
     } else if (id == "play-sound") {
         details = stringOr(command, "file");
+        if (fieldOf(command, "target") != nullptr) {
+            // С позицией (M15b): где и радиус.
+            details += " — " + format(context, "summary.soundAt",
+                                      {particleTargetLabel(command, context),
+                                       std::to_string(intOr(command, "radius", data::kDefaultSoundRadius))});
+        }
     } else if (id == "play-ambience") {
         const std::string file = stringOr(command, "file");
         details = format(context, "summary.ambienceTrack", {std::to_string(intOr(command, "track", 1))}) + ": " +

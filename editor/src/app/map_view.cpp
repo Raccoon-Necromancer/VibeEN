@@ -158,7 +158,7 @@ bool EditorApp::loadingInBackground() {
     const auto pending = [](const auto& future) { return future.valid() && !future.ready(); };
     return m_opening || m_mapLoad || (m_resources && m_resources->loading()) ||
            (m_showParallax && m_map.parallax.loading()) || pending(m_assets.fontBytes) || pending(m_assets.textBytes) ||
-           std::any_of(m_assets.durationReads.begin(), m_assets.durationReads.end(),
+           std::any_of(m_assets.soundReads.begin(), m_assets.soundReads.end(),
                        [&](const auto& read) { return pending(read.second); });
 }
 
@@ -235,6 +235,7 @@ void EditorApp::reloadMap(MapLoad* prepared) {
             !sprite.light && graphic.sheet.empty() && tile != nullptr) {
             sprite.light = tile->props.light;
         }
+        sprite.soundRadius = page.sound ? page.sound->radius : 0;
         if (!graphic.sheet.empty()) {
             data::LoadResult<const gameplay::CharacterSheet*> sheet = m_resources->characterSheet(graphic.sheet);
             if (sheet) {
@@ -1007,6 +1008,19 @@ void EditorApp::drawMapOverlay(ImDrawList& drawList, const ImVec2& origin) {
     for (const MapSession::EventSprite& event : m_map.events) {
         const ImVec2 a = screen(event.x, event.y);
         const ImVec2 b = screen(event.x + 1, event.y + 1);
+        // Источник звука (M15b): на краю круга радиуса громкость падает до нуля. Круги — на слое событий, у
+        // выбранного события — всегда.
+        const bool selectedEvent = event.id == m_selectedEvent || (m_event.kind == EventTarget::Kind::Map &&
+                                                                   m_event.mapId == m_map.id && m_event.id == event.id);
+        if (event.soundRadius > 0 && (eventLayer || selectedEvent)) {
+            const ImVec2 center((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+            const float radius = (b.x - a.x) * static_cast<float>(event.soundRadius);
+            if (selectedEvent) {
+                drawList.AddCircleFilled(center, radius, IM_COL32(110, 230, 210, 28), 64);
+            }
+            drawList.AddCircle(center, radius, IM_COL32(110, 230, 210, selectedEvent ? 230 : 120), 64,
+                               selectedEvent ? 2.0f : 1.0f);
+        }
         if (event.sheet == nullptr && event.tile < 0) {
             drawList.AddRectFilled(a, b, IM_COL32(90, 160, 255, eventLayer ? 110 : 70));
         }
