@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/log.hpp>
 
+#include <cmath>
 #include <type_traits>
 #include <variant>
 
@@ -134,9 +135,9 @@ void GameAudio::saveMusic() {
     }
     data::SoundSetting music;
     music.file = relative(state.path);
-    music.volume = static_cast<int>(state.volume * 100.0f + 0.5f);
-    music.pitch = static_cast<int>(state.pitch * 100.0f + 0.5f);
-    music.pan = static_cast<int>(state.pan * 100.0f + (state.pan < 0.0f ? -0.5f : 0.5f));
+    music.volume = static_cast<int>(std::lround(state.volume * 100.0f));
+    music.pitch = static_cast<int>(std::lround(state.pitch * 100.0f));
+    music.pan = static_cast<int>(std::lround(state.pan * 100.0f));
     m_saved = SavedMusic{std::move(music), state.seconds};
     RCCFRG_LOG_INFO("audio", "Музыка %s запомнена на %.2f с", m_saved->music.file.c_str(), m_saved->seconds);
 }
