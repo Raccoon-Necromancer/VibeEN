@@ -698,6 +698,15 @@ private:
     bool drawLearnings(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool drawStartEquipment(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     bool drawFootsteps(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
+    // Эффекты звука (M15c, effects_panel.cpp): пресеты «Технологии → Звук» с прослушиванием, акустика проекта и карты,
+    // выбор пресета (noneTerm — термин пункта «без пресета»; nullptr — такого пункта нет). Выбор — новый ID.
+    bool drawSoundEffects(JsonDocument& audio, const std::string& key, std::span<const std::string_view> order);
+    bool drawProjectAcoustics(const char* label, JsonDocument& audio, const std::string& key,
+                              std::span<const std::string_view> order);
+    void drawMapAcoustics(const JsonDocument& map);
+    std::optional<std::string> effectPresetCombo(const char* label, const std::string& current, const char* noneTerm);
+    // Прослушать файл через пресет (шина звуков мира редактора); preset == nullptr — без эффекта.
+    void listenEffect(const std::string& file, const data::EffectPresetDef* preset);
     bool drawIdNameList(JsonDocument& object, const std::string& key, std::span<const std::string_view> order,
                         bool elements);
     bool drawFormulaParams(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
@@ -1304,6 +1313,9 @@ private:
         std::string path;
     } m_assetResult;
     std::unique_ptr<audio::AudioSystem> m_audio; // поднимается по первому «▶»
+    std::string m_effectPreset = "room"; // пресет, выбранный в «Технологии → Звук → Эффекты» (M15c)
+    std::string m_effectListenFile; // звук для прослушивания пресета
+    bool m_effectListening = false; // звучит прослушивание через пресет: правка параметров — сразу в звук
     // Панель «Профайлер» (M6e).
     bool m_showProfiler = true;
     int m_focusProfiler = 0;

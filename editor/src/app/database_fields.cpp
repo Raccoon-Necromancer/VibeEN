@@ -358,6 +358,13 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
         ImGui::SeparatorText(label);
         changed = drawFootsteps(object, key, order);
         break;
+    case DbFieldKind::SoundEffects:
+        ImGui::SeparatorText(label);
+        changed = drawSoundEffects(object, key, order);
+        break;
+    case DbFieldKind::Acoustics:
+        changed = drawProjectAcoustics(label, object, key, order);
+        break;
     case DbFieldKind::FormulaParams:
         ImGui::SeparatorText(label);
         changed = drawFormulaParams(object, key, order);

@@ -102,6 +102,9 @@ enum class DbFieldKind : std::uint8_t {
     Features, // объект "features" файла проекта: выключатели окна values ("gameplay", "technology", "graphics")
     // --- звук (M15b)
     Footsteps, // звуки шагов по тегу местности (system.json "footsteps")
+    // --- эффекты звука (M15c)
+    SoundEffects, // пресеты эффектов "audio.effects": стандартные с правками и свои, прослушивание
+    Acoustics, // акустика по умолчанию "audio.acoustics": пресет и доля
 };
 
 struct DbField {

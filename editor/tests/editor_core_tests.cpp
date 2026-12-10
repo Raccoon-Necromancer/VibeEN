@@ -290,6 +290,33 @@ TEST_CASE("Фон карты (M15a): после музыки, высота 100 �
     CHECK(mapAmbience(map) == std::vector<data::SoundSetting>{{"w.ogg", 100, data::kMinSoundPitch, 0}});
 }
 
+TEST_CASE(
+    "Акустика карты (M15c): после фона, доля 100 — без поля; нет поля — как в проекте, пустой пресет — без эффектов") {
+    JsonDocument map = JsonDocument::parse(
+        R"({"format": "rccfrg.map", "version": 5, "id": "m", "name": "М", "width": 2, "height": 2,
+            "tilemaps": ["field"], "music": "a.ogg", "ambience": [], "weather": {"kind": "rain", "power": 5},
+            "layers": [], "events": []})");
+    CHECK_FALSE(mapAcoustics(map));
+    CHECK_FALSE(setMapAcoustics(map, std::nullopt));
+    CHECK(setMapAcoustics(map, data::AcousticsSetting{"cave", 100}));
+    CHECK(map["acoustics"] == JsonDocument::parse(R"({"preset": "cave"})"));
+    CHECK(mapAcoustics(map) == data::AcousticsSetting{"cave", 100});
+    CHECK_FALSE(setMapAcoustics(map, data::AcousticsSetting{"cave", 100}));
+    std::vector<std::string> keys;
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        keys.push_back(it.key());
+    }
+    CHECK(keys == std::vector<std::string>{"format", "version", "id", "name", "width", "height", "tilemaps", "music",
+                                           "ambience", "acoustics", "weather", "layers", "events"});
+    CHECK(setMapAcoustics(map, data::AcousticsSetting{"room", 30}));
+    CHECK(map["acoustics"] == JsonDocument::parse(R"({"preset": "room", "share": 30})"));
+    CHECK(setMapAcoustics(map, data::AcousticsSetting{}));
+    CHECK(map["acoustics"] == JsonDocument::parse(R"({"preset": ""})"));
+    CHECK(mapAcoustics(map) == data::AcousticsSetting{});
+    CHECK(setMapAcoustics(map, std::nullopt));
+    CHECK_FALSE(map.contains("acoustics"));
+}
+
 TEST_CASE("документ карты: размер, слои, клетки") {
     JsonDocument map = newMapDocument("m", "Карта", 3, 2, {"field"}, SlotLists{{{"field", 1}}, {}, {}, {}}, 0);
     CHECK(mapTilemaps(map) == std::vector<std::string>{"field"});

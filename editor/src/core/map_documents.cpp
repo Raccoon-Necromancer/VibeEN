@@ -103,7 +103,7 @@ namespace {
 
 // Поля вида карты в порядке окна «Свойства карты»: новый ключ встаёт после последнего из предшествующих ему, что есть
 // в файле (иначе — в конец).
-constexpr const char* kLookKeys[] = {"tilemaps", "music", "ambience", "battleBackground",
+constexpr const char* kLookKeys[] = {"tilemaps", "music", "ambience", "acoustics", "battleBackground",
                                      "weather",  "loop",  "parallax", "lighting"};
 
 // Записать поле вида key (null — убрать поле); версия карты — не ниже 4. false — значение то же.
@@ -200,6 +200,26 @@ bool setMapAmbience(JsonDocument& map, const std::optional<std::vector<data::Sou
         list.push_back(std::move(object));
     }
     return setLookField(map, "ambience", std::move(list));
+}
+
+std::optional<data::AcousticsSetting> mapAcoustics(const JsonDocument& map) {
+    const JsonDocument* object = fieldOf(map, "acoustics");
+    if (object == nullptr || !object->is_object()) {
+        return std::nullopt;
+    }
+    return data::AcousticsSetting{stringOr(*object, "preset"), std::clamp(intOr(*object, "share", 100), 0, 100)};
+}
+
+bool setMapAcoustics(JsonDocument& map, const std::optional<data::AcousticsSetting>& acoustics) {
+    if (!acoustics) {
+        return setLookField(map, "acoustics", nullptr);
+    }
+    JsonDocument object = JsonDocument::object();
+    object["preset"] = acoustics->preset;
+    if (acoustics->share != 100) {
+        object["share"] = std::clamp(acoustics->share, 0, 100);
+    }
+    return setLookField(map, "acoustics", std::move(object));
 }
 
 data::MapLoop mapLoop(const JsonDocument& map) {

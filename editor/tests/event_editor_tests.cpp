@@ -394,3 +394,31 @@ TEST_CASE("сводка «Звук» с позицией (M15b): место и �
     CHECK(commandSummary(JsonDocument::parse(R"({ "cmd": "play-sound", "file": "a.ogg", "target": 7 })"), context) ==
           "cmd.play-sound: a.ogg — value.target.event, радиус 8");
 }
+
+TEST_CASE("сводка «Эффект звука» (M15c): пресет по названию, доля, шины, время; без пресета — снять") {
+    const gameplay::GameData& game = demo();
+    SummaryContext context;
+    context.game = &game;
+    context.term = [](std::string_view key) {
+        if (key == "summary.frames") {
+            return std::string("{0} шагов");
+        }
+        if (key == "fxPreset.cave") {
+            return std::string("Пещера");
+        }
+        return std::string(key);
+    };
+    CHECK(commandSummary(JsonDocument::parse(R"({ "cmd": "audio-effect", "bus": "all", "preset": "cave", "share": 80,
+                                                  "frames": 30, "wait": true })"),
+                         context) == "cmd.audio-effect: Пещера 80 % — value.effectBus.all, 30 шагов, summary.wait");
+    CHECK(commandSummary(JsonDocument::parse(R"({ "cmd": "audio-effect", "bus": "music", "preset": "" })"), context) ==
+          "cmd.audio-effect: summary.audioEffectOff — value.effectBus.music, 60 шагов");
+    // Свой пресет — по своему названию; без названия — по ID.
+    data::EffectPresetDef cellar;
+    cellar.id = "cellar";
+    cellar.name = "Погреб";
+    CHECK(effectPresetName(cellar, context.term) == "Погреб");
+    cellar.name.clear();
+    CHECK(effectPresetName(cellar, context.term) == "cellar");
+    CHECK(effectPresetName(*data::defaultEffectPreset("cave"), context.term) == "Пещера");
+}

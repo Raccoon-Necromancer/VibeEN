@@ -46,6 +46,11 @@ bool setMapWeather(JsonDocument& map, const data::WeatherSetting& weather);
 // же.
 bool setMapAmbience(JsonDocument& map, const std::optional<std::vector<data::SoundSetting>>& tracks);
 
+// Акустика карты (M15c): nullopt — поля "acoustics" нет (при входе — акустика проекта); пустой пресет — без эффектов.
+[[nodiscard]] std::optional<data::AcousticsSetting> mapAcoustics(const JsonDocument& map);
+// Записать акустику: nullopt — поле убирается; иначе встаёт после фона (доля 100 — без поля). false — та же.
+bool setMapAcoustics(JsonDocument& map, const std::optional<data::AcousticsSetting>& acoustics);
+
 // Зацикливание карты (M13c): нет поля или значение неизвестно — без зацикливания.
 [[nodiscard]] data::MapLoop mapLoop(const JsonDocument& map);
 // Записать зацикливание: "none" — поле убирается; иначе встаёт после погоды, версия карты — не ниже 4.

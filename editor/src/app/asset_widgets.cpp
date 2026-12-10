@@ -103,6 +103,11 @@ void EditorApp::playAudio(const std::string& file, bool music, float volume, flo
             audio.playMusic(path, 1.0f, 0.2f);
         }
     } else {
+        // После прослушивания пресета (M15c) звуки снова слышны без эффекта.
+        if (audio.effect(audio::EffectBus::World).share > 0.0f) {
+            audio.setEffect(audio::EffectBus::World, audio.effect(audio::EffectBus::World).preset, 0.0f, 0.0f);
+            m_effectListening = false;
+        }
         audio.playSound(path, volume, pitch);
     }
 }

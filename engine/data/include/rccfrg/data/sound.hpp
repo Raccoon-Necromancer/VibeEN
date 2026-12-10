@@ -74,7 +74,7 @@ struct EffectPresetDef {
     friend bool operator==(const EffectPresetDef&, const EffectPresetDef&) = default;
 };
 RCCFRG_REFLECT(
-    EffectPresetDef, RCCFRG_FIELD(id, core::hidden()), RCCFRG_FIELD(name, core::hidden()),
+    EffectPresetDef, RCCFRG_FIELD(id, core::hidden()), RCCFRG_FIELD(name, core::hidden(), core::omitDefault()),
     RCCFRG_FIELD(highpass, core::key("filter.highpass"), core::label("fx.highpass"), core::hint("fx.highpassHint"),
                  core::range(0, kMaxEffectFrequency), core::step(50), core::absent(0)),
     RCCFRG_FIELD(lowpass, core::key("filter.lowpass"), core::label("fx.lowpass"), core::hint("fx.lowpassHint"),

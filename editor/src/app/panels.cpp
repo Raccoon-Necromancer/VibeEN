@@ -402,8 +402,12 @@ void EditorApp::drawMapProperties() {
     // Необязательные поля (core::omitDefault): пусто — поле убирается из файла.
     inspect("music");
     drawMapAmbience(*map);
+    // Акустика (M15c): эффект звука при входе на карту.
+    bool off = beginFeatureBlock("soundEffects");
+    drawMapAcoustics(*map);
+    endFeatureBlock(off);
     // Поля выключенных возможностей (M14b) — серые, с кнопкой «Включить»: фон боя, погода, параллакс, свет, встречи.
-    bool off = beginFeatureBlock("battle");
+    off = beginFeatureBlock("battle");
     inspect("battleBackground");
     endFeatureBlock(off);
     // Погода при входе на карту (M13b); команда «Погода» меняет её до перехода на другую карту.
@@ -592,6 +596,59 @@ void EditorApp::drawMapAmbience(const JsonDocument& map) {
     }
     if (changed) {
         editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapAmbience(document, tracks); });
+    }
+}
+
+// Акустика карты (M15c): «Как в проекте» (поля нет), «Без эффектов» или пресет с долей.
+void EditorApp::drawMapAcoustics(const JsonDocument& map) {
+    const auto term = [](std::string_view key) { return std::string(tr(std::string(key).c_str())); };
+    std::optional<data::AcousticsSetting> acoustics = mapAcoustics(map);
+    const data::AudioSystemDef& audio = m_project->game().database.system.audio;
+    const auto presetName = [&](const std::string& id) {
+        if (id.empty()) {
+            return std::string(tr("value.effectNone"));
+        }
+        const data::EffectPresetDef* preset = audio.effectPreset(id);
+        return preset != nullptr ? effectPresetName(*preset, term) : trf("fx.unknown", id);
+    };
+    const std::string projectDefault = audio.acoustics.active() ? presetName(audio.acoustics.preset) + " " +
+                                                                      std::to_string(audio.acoustics.share) + " %"
+                                                                : std::string(tr("value.effectNone"));
+    const std::string shown = acoustics ? presetName(acoustics->preset) : trf("props.acousticsProject", projectDefault);
+    bool changed = false;
+    if (ImGui::BeginCombo(tr("props.acoustics"), shown.c_str())) {
+        if (ImGui::Selectable(trf("props.acousticsProject", projectDefault).c_str(), !acoustics) && acoustics) {
+            acoustics.reset();
+            changed = true;
+        }
+        if (ImGui::Selectable(tr("value.effectNone"), acoustics && acoustics->preset.empty()) &&
+            !(acoustics && acoustics->preset.empty())) {
+            acoustics = data::AcousticsSetting{"", 100};
+            changed = true;
+        }
+        for (const data::EffectPresetDef& preset : audio.effectPresets()) {
+            ImGui::PushID(preset.id.c_str());
+            const bool current = acoustics && acoustics->preset == preset.id;
+            if (ImGui::Selectable(effectPresetName(preset, term).c_str(), current) && !current) {
+                acoustics = data::AcousticsSetting{preset.id, acoustics ? acoustics->share : 100};
+                changed = true;
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("props.acousticsHint"));
+    }
+    if (acoustics && !acoustics->preset.empty()) {
+        int share = acoustics->share;
+        if (ImGui::SliderInt(tr("fx.share"), &share, 0, 100, "%d %%")) {
+            acoustics->share = std::clamp(share, 0, 100);
+            changed = true;
+        }
+    }
+    if (changed) {
+        editMap(tr("history.mapProperty"), [&](JsonDocument& document) { setMapAcoustics(document, acoustics); });
     }
 }
 

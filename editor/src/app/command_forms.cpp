@@ -697,6 +697,15 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         }
         break;
     }
+    case FieldKind::EffectPreset: {
+        // Пресет эффектов (M15c): стандартные и свои из «Технологии → Звук → Эффекты»; пусто — снять эффект.
+        if (const std::optional<std::string> preset =
+                effectPresetCombo(label, stringOr(command, key), "value.effectOff")) {
+            setField(command, key, *preset);
+            changed = true;
+        }
+        break;
+    }
     case FieldKind::Pitch:
     case FieldKind::Pan: {
         // Ползунок; значение по умолчанию (100 % и середина) — поля в данных нет.

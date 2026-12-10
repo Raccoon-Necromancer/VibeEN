@@ -182,6 +182,7 @@ add_executable(rccfrg_editor
     src/app/settings.cpp
     src/app/sheet_form.cpp
     src/app/sound_panel.cpp
+    src/app/effects_panel.cpp
     src/app/strings_panel.cpp
     src/app/test_battle.cpp
     src/app/tile_images.cpp

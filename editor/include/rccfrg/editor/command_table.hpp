@@ -66,6 +66,7 @@ enum class FieldKind : std::uint8_t {
     // Где звучит звук (M15b): нет поля — без позиции; "player", "this", "cell" (с полями x, y) или ID события — с
     // позицией и радиусом "radius" (по умолчанию 8 — поля нет).
     SoundTarget,
+    EffectPreset, // пресет эффектов звука: стандартный или свой из system.json; "" — снять эффект (M15c)
 };
 
 struct FieldDesc {
@@ -181,5 +182,9 @@ struct SummaryContext {
 
 // Подстановка {0}, {1}… в термин.
 [[nodiscard]] std::string formatTerm(std::string_view pattern, std::span<const std::string> args);
+
+// Название пресета эффектов звука (M15c): своё ("name"), у стандартного — термин "fxPreset.<ID>", иначе — ID.
+[[nodiscard]] std::string effectPresetName(const data::EffectPresetDef& preset,
+                                           const std::function<std::string(std::string_view)>& term);
 
 } // namespace rccfrg::editor

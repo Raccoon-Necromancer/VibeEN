@@ -113,6 +113,11 @@ constexpr FieldDesc kJingleFields[] = {field("file", K::Jingle, "jingle"),
                                        field("wait", K::Bool, "waitEnd")};
 constexpr std::string_view kFadeKeys[] = {"cmd", "fade"};
 constexpr FieldDesc kFadeFields[] = {kFade};
+// Эффект звука (M15c).
+constexpr std::string_view kAudioEffectKeys[] = {"cmd", "bus", "preset", "share", "frames", "wait"};
+constexpr FieldDesc kAudioEffectFields[] = {
+    choice("bus", "effectBus", "all|music|ambience|world"), field("preset", K::EffectPreset, "effectPreset"),
+    number("share", "effectShare", 0, 100), number("frames", "frames", 0, 3600), field("wait", K::Bool, "waitEnd")};
 
 constexpr std::string_view kPluginKeys[] = {"cmd", "id", "args", "speaker"};
 constexpr FieldDesc kPluginFields[] = {field("id", K::Text, "pluginCommand"), optional("args", K::Json, "pluginArgs"),
@@ -298,6 +303,7 @@ const CommandDesc kTable[] = {
     {"fade-music", G::Audio, kFadeFields, F::None, false, kFadeKeys},
     {"save-music", G::Audio, {}, F::None, false, kCmdOnly},
     {"restore-music", G::Audio, kFadeFields, F::None, false, kFadeKeys},
+    {"audio-effect", G::Audio, kAudioEffectFields, F::None, false, kAudioEffectKeys},
     {"stop-sounds", G::Audio, {}, F::None, false, kCmdOnly},
     {"plugin", G::Advanced, kPluginFields, F::None, false, kPluginKeys},
     {"script", G::Advanced, kScriptFields, F::None, false, kScriptKeys},
@@ -658,6 +664,12 @@ JsonDocument fullDefaultCommand(std::string_view id, const CommandDefaults& defa
         c["fade"] = 60;
     } else if (id == "restore-music") {
         c["fade"] = 30;
+    } else if (id == "audio-effect") {
+        c["bus"] = "all";
+        c["preset"] = "cave";
+        c["share"] = 100;
+        c["frames"] = 60;
+        c["wait"] = false;
     } else if (id == "plugin") {
         c["id"] = "plugin.command";
         c["args"] = JsonDocument::object();
@@ -795,6 +807,20 @@ JsonDocument defaultField(std::string_view id, std::string_view key) {
     const JsonDocument command = fullDefaultCommand(id, CommandDefaults{});
     const JsonDocument* value = fieldOf(command, key);
     return value != nullptr ? *value : JsonDocument();
+}
+
+std::string effectPresetName(const data::EffectPresetDef& preset,
+                             const std::function<std::string(std::string_view)>& term) {
+    if (!preset.name.empty()) {
+        return preset.name;
+    }
+    if (data::defaultEffectPreset(preset.id) != nullptr && term) {
+        const std::string key = "fxPreset." + preset.id;
+        if (std::string name = term(key); name != key) {
+            return name;
+        }
+    }
+    return preset.id;
 }
 
 std::string formatTerm(std::string_view pattern, std::span<const std::string> args) {
@@ -1172,6 +1198,23 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
     } else if (id == "fade-music" || id == "restore-music") {
         details =
             format(context, "summary.frames", {std::to_string(intOr(command, "fade", id == "fade-music" ? 60 : 30))});
+    } else if (id == "audio-effect") {
+        // «Пещера 100 % — все шины мира, 60 шагов» или «Снять — музыка».
+        const std::string preset = stringOr(command, "preset");
+        const std::string bus = stringOr(command, "bus", "all");
+        if (preset.empty()) {
+            details = term(context, "summary.audioEffectOff");
+        } else {
+            const data::EffectPresetDef* def =
+                context.game != nullptr ? context.game->database.system.audio.effectPreset(preset) : nullptr;
+            details = (def != nullptr ? effectPresetName(*def, context.term) : preset) + " " +
+                      std::to_string(intOr(command, "share", 100)) + " %";
+        }
+        details += " — " + term(context, "value.effectBus." + bus) + ", " +
+                   format(context, "summary.frames", {std::to_string(intOr(command, "frames", 60))});
+        if (boolOr(command, "wait", false)) {
+            details += ", " + term(context, "summary.wait");
+        }
     } else if (id == "plugin") {
         details = stringOr(command, "id");
     } else if (id == "script") {
