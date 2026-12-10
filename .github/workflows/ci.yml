@@ -621,8 +621,7 @@ jobs:
           # Окна строки engineer: «Геймплей → Бой» (поля бывшей «Системы»), «Технологии → Проект» (поля файла
           # проекта), «Графика → Частицы» (эффект «Искры» с предпросмотром); с M15c — «Технологии → Звук» (пресеты
           # эффектов и акустика по умолчанию). Открытие окон ничего не правит.
-          for target in "gameplay:battle:battle" "technology:project:technology" "graphics:particles:1:graphics" \
-                        "technology:sound:sound"; do
+          for target in "gameplay:battle:battle" "technology:project:technology" "graphics:particles:1:graphics"; do
             window="${target%:*}"
             name="${target##*:}"
             xvfb-run -a -s "-screen 0 1920x1080x24" \
@@ -630,6 +629,13 @@ jobs:
               --size 1600x900 --frames 60 --window "$window" \
               --screenshot editor-window-$name-${{ matrix.preset }}.png 2>&1 | tee -a editor-m14.log
           done
+          # «Технологии → Звук» (M15c) — в высоком окне со своими настройками (размер окна разделов не запомнен):
+          # блок «Эффекты» ниже звуков и громкостей.
+          rm -rf editor-settings-m15c
+          xvfb-run -a -s "-screen 0 1700x2700x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m15c \
+            --size 1600x2600 --frames 60 --window technology:sound \
+            --screenshot editor-window-sound-${{ matrix.preset }}.png 2>&1 | tee -a editor-m14.log
           # Остальные разделы — без снимков: каждый открывается без ошибок и предупреждений.
           for page in gameplay:start gameplay:equipment gameplay:elements gameplay:saves gameplay:time \
                       technology:screen technology:build \
