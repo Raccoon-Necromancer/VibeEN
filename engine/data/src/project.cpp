@@ -3,6 +3,7 @@
 #include <rccfrg/core/message.hpp>
 
 #include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 
 #include <rccfrg/core/file.hpp>
 
@@ -97,6 +98,10 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
                 project.plugins.push_back(std::move(plugin));
             }
         }
+        if (const Json* features = optionalField(document, "features")) {
+            // Флажки по описанию типа: не логическое значение — ошибка у поля, незнакомый ключ не мешает.
+            readJson(*features, project.features, "features");
+        }
         if (const Json* icon = optionalField(document, "icon")) {
             project.icon = asString(*icon, "icon");
         }
@@ -157,6 +162,9 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
 
 std::vector<std::string> ProjectDef::enabledPlugins() const {
     std::vector<std::string> ids;
+    if (!features.plugins) {
+        return ids;
+    }
     for (const ProjectPlugin& plugin : plugins) {
         if (plugin.enabled) {
             ids.push_back(plugin.id);

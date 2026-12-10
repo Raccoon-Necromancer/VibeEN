@@ -2,6 +2,7 @@
 
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/weather.hpp>
@@ -601,6 +602,11 @@ struct EventCommand {
                  CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand>
         body;
 };
+
+// Имя команды в данных ("cmd"): "text", "weather"… (M14b: по нему — возможность команды, data/features.hpp).
+[[nodiscard]] std::string_view commandName(const EventCommand& command) noexcept;
+// Возможность команды (data/features.hpp): nullptr — команда есть всегда. По виду команды, без поиска по имени.
+[[nodiscard]] const FeatureInfo* commandFeature(const EventCommand& command) noexcept;
 
 // Когда запускается страница события.
 enum class EventTrigger : std::uint8_t {

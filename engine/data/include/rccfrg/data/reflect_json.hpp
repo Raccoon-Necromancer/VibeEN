@@ -13,8 +13,9 @@
 //   * перечисление — по имени значения; std::array с core::keys — объект с этими ключами;
 //   * после чтения структуры — её проверка rccfrgValidate(const T&) → текст ошибки (пусто — всё верно), если она
 //     объявлена рядом с описанием.
-// Запись: дробное округляется до core::step; значение core::absent, пустая строка, false, структура T{} и элемент
-// массива T{} с core::omitDefault и пустой std::optional не пишутся.
+// Запись: дробное округляется до core::step; значение core::absent, пустая строка, структура T{} и элемент массива T{}
+// с core::omitDefault, логическое с core::omitDefault, равное значению поля по умолчанию (у структуры T{}: false или
+// true — выключатели возможностей, M14b), и пустой std::optional не пишутся.
 
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/load_result.hpp>
@@ -85,11 +86,12 @@ template <class M> Json valueToJson(const M& value, const core::Attributes& attr
 template <class M>
 void readValue(const Json& json, M& value, const std::string& path, const core::Attributes& attributes);
 
-template <class M> bool omitted(const M& value, const core::Attributes& attributes) {
+// fallback — значение поля у структуры по умолчанию (T{}).
+template <class M> bool omitted(const M& value, const M& fallback, const core::Attributes& attributes) {
     if constexpr (std::is_arithmetic_v<M> && !std::is_same_v<M, bool>) {
         return attributes.hasAbsent && static_cast<double>(value) == attributes.absentValue;
     } else if constexpr (std::is_same_v<M, bool>) {
-        return attributes.omitDefault && !value;
+        return attributes.omitDefault && value == fallback;
     } else if constexpr (std::is_same_v<M, std::string>) {
         return attributes.omitDefault && value.empty();
     } else if constexpr (OptionalOf<M>::value) {
@@ -102,9 +104,10 @@ template <class M> bool omitted(const M& value, const core::Attributes& attribut
 }
 
 template <core::Reflected T> Json objectToJson(const T& object) {
+    [[maybe_unused]] static const T defaults{}; // у структуры без полей не нужно
     Json result = Json::object();
     core::forEachField(object, [&](const auto& field, const auto& value) {
-        if (omitted(value, field.attributes)) {
+        if (omitted(value, defaults.*(field.member), field.attributes)) {
             return;
         }
         const std::string_view key = field.attributes.key.empty() ? field.name : field.attributes.key;

@@ -4,6 +4,7 @@
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/core/pak.hpp>
 
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/data/particles.hpp>
 #include <rccfrg/data/reflect_json.hpp>
 
@@ -243,6 +244,7 @@ double particleDensity(EffectsQuality quality) noexcept {
 
 void registerTypes() {
     core::types().add<Settings>();
+    core::types().add<Features>();
     core::types().add<VirtualGamepadSettings>();
     core::types().add<PadPlacement>();
     registerParticleTypes();

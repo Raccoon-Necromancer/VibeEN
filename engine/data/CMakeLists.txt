@@ -8,6 +8,7 @@ rccfrg_add_module(data
         src/database.cpp
         src/direction.cpp
         src/event.cpp
+        src/features.cpp
         src/json_reader.cpp
         src/json_writer.cpp
         src/lighting.cpp
@@ -30,6 +31,7 @@ rccfrg_add_module(data
         tests/autotile_tests.cpp
         tests/data_tests.cpp
         tests/database_tests.cpp
+        tests/features_tests.cpp
         tests/hostile_input_tests.cpp
         tests/json_writer_tests.cpp
         tests/particles_tests.cpp

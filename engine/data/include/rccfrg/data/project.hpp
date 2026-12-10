@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rccfrg/data/direction.hpp>
+#include <rccfrg/data/features.hpp>
 #include <rccfrg/data/load_result.hpp>
 
 #include <cstdint>
@@ -24,6 +25,7 @@ enum class FilterMode { PixelArt, Smooth };
 //     "windowSkin": "assets/system/window.meta.json",
 //     "sounds": { "cursor": "assets/audio/sounds/cursor.ogg", "ok": "…", "cancel": "…" },
 //     "plugins": ["chatter", { "id": "battle-reward", "enabled": true, "params": { "bonus": 20 } }],
+//     "features": { "weather": false },
 //     "icon": "assets/system/icon.png",
 //     "build": { "version": "1.0.0", "author": "…", "appId": "dev.raccoonforge.game.meadow_demo",
 //                "versionCode": 1, "files": "used", "include": ["assets/extra/"] } }
@@ -34,6 +36,8 @@ enum class FilterMode { PixelArt, Smooth };
 // "sounds" необязателен: звуки окон сообщений и выбора.
 // "plugins" необязателен: плагины JavaScript в порядке загрузки (решение 4 плана M6) — строка ID
 // (включён, параметры по умолчанию) или объект { "id", "enabled", "params" }.
+// "features" необязателен: выключенные возможности движка (features.hpp, шаг M14b); незнакомые ключи не мешают —
+// о них предупреждает «Проверка».
 // "icon" необязателен: значок игры (PNG, квадратный, лучше 512×512) — у окна, у .exe и APK собранной
 // игры; без него — значок плеера. "build" необязателен: настройки сборки игры (план M6d, BuildSettings).
 
@@ -110,6 +114,9 @@ struct ProjectDef {
     // Плагины JavaScript: папки plugins/<id>/ (plugin.json и main.js), в порядке загрузки.
     std::vector<ProjectPlugin> plugins;
 
+    // Выключатели возможностей (M14b): по умолчанию всё включено.
+    Features features;
+
     // Значок игры (PNG от корня проекта); пусто — значок плеера.
     std::string icon;
     BuildSettings build;
@@ -117,7 +124,7 @@ struct ProjectDef {
     // ID программы: build.appId или defaultAppId(id).
     [[nodiscard]] std::string appId() const;
 
-    // ID включённых плагинов по порядку загрузки.
+    // ID включённых плагинов по порядку загрузки; с выключенной возможностью «Плагины» — пусто.
     [[nodiscard]] std::vector<std::string> enabledPlugins() const;
 };
 

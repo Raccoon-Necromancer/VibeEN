@@ -9,6 +9,7 @@
 #include <rccfrg/data/window_skin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <string_view>
 #include <utility>
@@ -1226,6 +1227,10 @@ constexpr CommandEntry kCommands[] = {
     {"screen-filter", parseScreenFilter},
 };
 
+// Порядок таблицы — порядок видов EventCommand::body: по номеру вида — имя команды (commandName).
+static_assert(std::size(kCommands) == std::variant_size_v<decltype(EventCommand::body)>,
+              "kCommands: строка на каждый вид команды, в порядке EventCommand::body");
+
 EventCommand parseCommand(const Json& object, const std::string& path, ParseContext& context) {
     requireObject(object, path);
     const std::string cmdPath = child(path, "cmd");
@@ -1387,6 +1392,22 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
 }
 
 } // namespace detail
+
+std::string_view commandName(const EventCommand& command) noexcept {
+    return detail::kCommands[command.body.index()].name;
+}
+
+const FeatureInfo* commandFeature(const EventCommand& command) noexcept {
+    // Таблица «вид команды → возможность» — один раз, по именам команд (из любого потока: статическая инициализация).
+    static const auto kByKind = [] {
+        std::array<const FeatureInfo*, std::size(detail::kCommands)> table{};
+        for (std::size_t i = 0; i < table.size(); ++i) {
+            table[i] = commandFeature(detail::kCommands[i].name);
+        }
+        return table;
+    }();
+    return kByKind[command.body.index()];
+}
 
 namespace {
 constexpr std::string_view kItemKindKeys[] = {"item", "weapon", "armor", "accessory"};
