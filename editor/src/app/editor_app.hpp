@@ -21,6 +21,7 @@
 #include <rccfrg/anim/effect_player.hpp>
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/audio/decode.hpp>
+#include <rccfrg/audio/midi.hpp>
 #include <rccfrg/build/android_tools.hpp>
 #include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/platform.hpp>
@@ -218,8 +219,23 @@ struct RouteForm {
 struct SoundPreview {
     bool ok = false;
     audio::Waveform wave;
-    std::optional<audio::LoopPoints> tags;
+    std::optional<audio::LoopPoints> tags; // у MIDI — метка CC111 до конца мелодии, в тиках
+    // Мелодия MIDI (M15d): петля в метаданных — в тиках, волна — синтез по SoundFont проекта (без него — пустая).
+    std::shared_ptr<const audio::MidiSong> midi;
+    bool silent = false; // MIDI без SoundFont: волны нет
 };
+
+// SoundFont в «Ресурсах» и в «Технологии → Звук» (M15d): файл разобран в фоне.
+struct SoundFontSummary {
+    bool ok = false;
+    std::string error;
+    int presets = 0;
+    int drumKits = 0; // пресетов банка 128
+    std::vector<std::string> names; // "банк:номер — название"
+};
+
+// Что добавить в проект диалогом файла: картинку, звук или SoundFont.
+enum class AssetFilter : std::uint8_t { Image, Audio, SoundFont };
 
 // Открытая карта: документ разобран движком, графика построена.
 struct MapSession {
@@ -543,6 +559,7 @@ private:
     // recursive — и из подпапок (значок игры: assets/system/icon.png).
     [[nodiscard]] std::vector<std::string> assetFiles(const std::string& folder, bool audio, bool recursive = false);
     void requestAddAsset(unsigned int widget, const std::string& folder, bool audio);
+    void requestAddAsset(unsigned int widget, const std::string& folder, AssetFilter filter);
     void addAsset(const std::string& source);
     bool takeAddedAsset(unsigned int widget, std::string& file);
     void playAudio(const std::string& file, bool music, float volume = 1.0f, float pitch = 1.0f);
@@ -554,6 +571,11 @@ private:
     // Записать метаданные звука шагом истории; по умолчанию — файла метаданных нет. series — ключ серии шагов.
     void setSoundMeta(const std::string& file, const data::SoundMeta& meta, std::string series = {});
     void drawSoundPreview(const std::string& path);
+    // SoundFont (M15d): сводка файла (nullptr — ещё читается), превью в «Ресурсах», поле «Технологии → Звук».
+    [[nodiscard]] const SoundFontSummary* soundFontSummary(const std::string& path);
+    void drawSoundFontPreview(const std::string& path);
+    bool drawSoundFontField(const char* label, JsonDocument& audio, const std::string& key,
+                            std::span<const std::string_view> order);
     bool drawSoundWave(const std::string& path, const SoundPreview& preview, data::SoundMeta& meta);
     bool audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone);
     // preview — картинка под списком (форма врага показывает свою — на фоне боя).
@@ -1351,6 +1373,10 @@ private:
         std::string seamPath;
         std::uint64_t seamUntil = 0;
         int waveMarker = 0; // метка петли, которую тянут на волне: 1 — начало, 2 — конец
+        // SoundFont (M15d): сводка файла — в фоне один раз; мелодия для «Прослушать» в «Технологии → Звук».
+        std::map<std::string, std::shared_ptr<const SoundFontSummary>, std::less<>> soundFonts;
+        std::map<std::string, core::Future<std::shared_ptr<const SoundFontSummary>>, std::less<>> soundFontReads;
+        std::string midiListen;
         std::string textFor;
         std::string text; // превью текста или JSON
         core::Future<core::Bytes> textBytes; // текст textFor, который читается

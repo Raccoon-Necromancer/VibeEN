@@ -179,12 +179,11 @@ constexpr DbField kVolumes[] = {
     number("sound", "volumeSound", 0, 100, 100),
 };
 // Эффекты (M15c): пресеты и акустика карт без своей.
-constexpr std::string_view kAudioOrder[] = {"jingles", "volumes", "effects", "acoustics"};
+constexpr std::string_view kAudioOrder[] = {"jingles", "soundFont", "volumes", "effects", "acoustics"};
 constexpr DbField kAudio[] = {
-    object("jingles", "jingles", kJingles, kJinglesOrder),
-    object("volumes", "defaultVolumes", kVolumes, kVolumesOrder),
-    optional("effects", K::SoundEffects, "soundEffects"),
-    optional("acoustics", K::Acoustics, "defaultAcoustics"),
+    object("jingles", "jingles", kJingles, kJinglesOrder), object("volumes", "defaultVolumes", kVolumes, kVolumesOrder),
+    optional("soundFont", K::SoundFont, "soundFont"), // M15d
+    optional("effects", K::SoundEffects, "soundEffects"),  optional("acoustics", K::Acoustics, "defaultAcoustics"),
 };
 constexpr std::string_view kSystemOrder[] = {"format", "version", "party",     "gold",       "currency", "equipSlots",
                                              "sounds", "icons",   "saveSlots", "saveInMenu", "battle",   "elements",

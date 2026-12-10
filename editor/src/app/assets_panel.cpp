@@ -50,6 +50,8 @@ const char* typeIcon(AssetType type) {
         return "{}";
     case AssetType::Text:
         return "¶";
+    case AssetType::SoundFont:
+        return "♪";
     case AssetType::Other:
         return "·";
     }
@@ -116,6 +118,8 @@ void EditorApp::assetsChanged() {
     m_assets.textFor.clear();
     m_assets.sounds.clear();
     m_assets.soundReads.clear();
+    m_assets.soundFonts.clear();
+    m_assets.soundFontReads.clear();
     m_sheetsScanned = false;
 }
 
@@ -611,6 +615,9 @@ void EditorApp::drawAssetPreview(const std::string& path) {
         ImGui::InputTextMultiline("##text", &m_assets.text, ImVec2(-1.0f, -1.0f), ImGuiInputTextFlags_ReadOnly);
         break;
     }
+    case AssetType::SoundFont:
+        drawSoundFontPreview(path);
+        break;
     case AssetType::Other:
         ImGui::TextDisabled("%s", tr("assets.noPreview"));
         break;

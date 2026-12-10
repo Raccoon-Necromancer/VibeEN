@@ -24,7 +24,8 @@ inline constexpr std::string_view kLicensesPath = "assets/LICENSES.md";
 inline constexpr std::string_view kTrashDir = ".trash/";
 inline constexpr std::string_view kCharactersDir = "assets/characters/";
 
-enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, Other };
+// Audio — и мелодии MIDI (.mid, .midi), SoundFont — .sf2 (M15d).
+enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, SoundFont, Other };
 // Вид файла по расширению (без учёта регистра).
 [[nodiscard]] AssetType assetTypeOf(std::string_view path) noexcept;
 

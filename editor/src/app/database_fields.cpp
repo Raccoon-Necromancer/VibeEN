@@ -365,6 +365,12 @@ bool EditorApp::drawDbField(const DbField& field, JsonDocument& object, std::spa
     case DbFieldKind::Acoustics:
         changed = drawProjectAcoustics(label, object, key, order);
         break;
+    case DbFieldKind::SoundFont:
+        ImGui::SeparatorText(label);
+        ImGui::Indent(ImGui::GetFontSize() * 0.5f); // как поля вложенного объекта («Джинглы», «Громкость»)
+        changed = drawSoundFontField(label, object, key, order);
+        ImGui::Unindent(ImGui::GetFontSize() * 0.5f);
+        break;
     case DbFieldKind::FormulaParams:
         ImGui::SeparatorText(label);
         changed = drawFormulaParams(object, key, order);

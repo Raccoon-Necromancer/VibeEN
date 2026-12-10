@@ -1,11 +1,15 @@
 // Звук в окне «Ресурсы» (шаг M15b, решение 8 плана M15): длина и формат, волна с петлёй и перетаскиванием её меток,
 // «Слушать стык», «Взять из файла» (теги петли) и громкость по умолчанию. Петля и громкость — в метаданных звука
 // <звук>.meta.json (data/sound_meta.hpp), сам файл звука не переписывается.
+//
+// Мелодия MIDI (M15d): волна — синтез по SoundFont проекта, петля — в тиках, «Взять из файла» — метка CC111. У файла
+// SoundFont — сводка в «Ресурсах» и поле «Технологии → Звук → SoundFont» с прослушиванием мелодий проекта.
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
 
 #include <rccfrg/audio/decode.hpp>
+#include <rccfrg/audio/midi.hpp>
 #include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/editor/terms.hpp>
@@ -41,6 +45,61 @@ std::string secondsText(std::int64_t frames, double rate) {
     return trf("sound.seconds", std::string(text));
 }
 
+// Фоновая задача: звук целиком — волна и теги петли; мелодия MIDI — разбор, синтез волны по SoundFont (путь soundFont;
+// пусто или не разобран — без волны) и метка CC111.
+std::shared_ptr<SoundPreview> readSoundPreview(const std::vector<std::uint8_t>& bytes, const std::string& soundFont) {
+    auto preview = std::make_shared<SoundPreview>();
+    if (audio::isMidi(bytes)) {
+        preview->midi = audio::MidiSong::parse(bytes);
+        if (!preview->midi) {
+            return preview;
+        }
+        preview->ok = true;
+        const std::optional<std::vector<std::uint8_t>> font =
+            soundFont.empty() ? std::nullopt : core::readFile(soundFont);
+        if (std::optional<audio::Waveform> wave =
+                font ? audio::readMidiWaveform(bytes, *font, kWaveColumns) : std::nullopt) {
+            preview->wave = std::move(*wave);
+        } else {
+            preview->silent = true;
+            preview->wave.info = {2, audio::kMidiSampleRate, preview->midi->length()};
+            preview->wave.low.assign(kWaveColumns, 0.0f);
+            preview->wave.high.assign(kWaveColumns, 0.0f);
+        }
+        const audio::MidiInfo& info = preview->midi->info();
+        if (info.loopTick && *info.loopTick < info.ticks) {
+            preview->tags = audio::LoopPoints{*info.loopTick, info.ticks - *info.loopTick};
+        }
+        return preview;
+    }
+    if (std::optional<audio::Waveform> wave = audio::readWaveform(bytes, kWaveColumns)) {
+        preview->ok = true;
+        preview->wave = std::move(*wave);
+        preview->tags = audio::readLoopTags(bytes);
+    }
+    return preview;
+}
+
+// Перевод мест петли: у мелодии MIDI метаданные — в тиках, волна и время — в отсчётах.
+struct LoopUnits {
+    const audio::MidiSong* song = nullptr;
+    std::int64_t frames = 0; // длина звука в отсчётах
+
+    [[nodiscard]] std::int64_t length() const {
+        return song != nullptr ? static_cast<std::int64_t>(song->info().ticks) : frames;
+    }
+    [[nodiscard]] std::int64_t toFrames(std::int64_t value) const {
+        return song != nullptr ? static_cast<std::int64_t>(
+                                     song->ticksToFrames(static_cast<std::uint64_t>(std::max<std::int64_t>(0, value))))
+                               : value;
+    }
+    [[nodiscard]] std::int64_t fromFrames(std::int64_t frame) const {
+        return song != nullptr ? static_cast<std::int64_t>(
+                                     song->framesToTicks(static_cast<std::uint64_t>(std::max<std::int64_t>(0, frame))))
+                               : frame;
+    }
+};
+
 } // namespace
 
 void EditorApp::drawSoundPreview(const std::string& path) {
@@ -50,22 +109,18 @@ void EditorApp::drawSoundPreview(const std::string& path) {
         // Файл декодируется в фоне целиком (волна): окно пишет «Чтение файла…» и не ждёт.
         auto read = m_assets.soundReads.find(path);
         if (read == m_assets.soundReads.end()) {
+            // Мелодия MIDI рисуется SoundFont проекта (M15d): путь — сейчас, файл читает фоновая задача.
+            const std::string& font = m_project->game().database.system.audio.soundFont;
+            const std::string soundFont = font.empty() ? std::string() : m_project->paths().resolve(font);
             read = m_assets.soundReads
                        .emplace(path, core::readFileAsync(full, core::ReadPriority::Prefetch)
-                                          .then([](core::Future<core::Bytes>& done) {
+                                          .then([soundFont](core::Future<core::Bytes>& done) {
                                               if (done.failed()) {
                                                   return core::Future<Preview>::resolved(
                                                       std::make_shared<const SoundPreview>());
                                               }
-                                              return core::runInBackground([bytes = done.take()] {
-                                                  auto preview = std::make_shared<SoundPreview>();
-                                                  if (std::optional<audio::Waveform> wave =
-                                                          audio::readWaveform(bytes, kWaveColumns)) {
-                                                      preview->ok = true;
-                                                      preview->wave = std::move(*wave);
-                                                      preview->tags = audio::readLoopTags(bytes);
-                                                  }
-                                                  return Preview(std::move(preview));
+                                              return core::runInBackground([bytes = done.take(), soundFont] {
+                                                  return Preview(readSoundPreview(bytes, soundFont));
                                               });
                                           }))
                        .first;
@@ -107,7 +162,15 @@ void EditorApp::drawSoundPreview(const std::string& path) {
     const audio::SoundInfo& info = preview->wave.info;
     ImGui::Text("%s", trf("assets.duration", clockText(info.seconds())).c_str());
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", trf("sound.format", info.sampleRate, info.channels).c_str());
+    if (preview->midi) {
+        const audio::MidiInfo& midi = preview->midi->info();
+        ImGui::TextDisabled("%s", trf("sound.midiFormat", midi.notes, midi.channels, midi.division).c_str());
+        if (preview->silent) {
+            ImGui::TextColored(kWarningColor, "%s", tr("sound.midiSilent"));
+        }
+    } else {
+        ImGui::TextDisabled("%s", trf("sound.format", info.sampleRate, info.channels).c_str());
+    }
 
     // Метаданные с ошибкой JSON (правка вручную) — не «метаданных нет»: новые затёрли бы их при сохранении.
     const std::string metaPath = data::soundMetaPath(path);
@@ -122,37 +185,46 @@ void EditorApp::drawSoundPreview(const std::string& path) {
         series = "sound/" + path + "/marker";
     }
 
-    const auto frames = static_cast<std::int64_t>(info.frames);
+    // Места петли — в единицах метаданных: отсчёты файла или тики мелодии MIDI.
+    const LoopUnits units{preview->midi.get(), static_cast<std::int64_t>(info.frames)};
+    const std::int64_t frames = units.length();
     const double rate = std::max(1, info.sampleRate);
+    const auto seconds = [&](std::int64_t from, std::int64_t to) {
+        return secondsText(units.toFrames(to) - units.toFrames(from), rate);
+    };
     const float field = ImGui::GetFontSize() * 7.0f;
     bool loop = meta.loop.has_value();
     if (ImGui::Checkbox(tr("sound.loop"), &loop)) {
         meta.loop = loop ? std::optional(data::SoundLoop{0, frames}) : std::nullopt;
     }
     ImGui::SameLine();
-    helpMarker(tr("sound.loopHint"));
+    helpMarker(tr(preview->midi ? "sound.loopHintMidi" : "sound.loopHint"));
     if (meta.loop) {
         // Начало двигается при неподвижном конце (как метка на волне), длина — при неподвижном начале.
         std::int64_t start = meta.loop->start;
         ImGui::SetNextItemWidth(field);
-        if (ImGui::InputScalar(tr("sound.loopStart"), ImGuiDataType_S64, &start)) {
+        if (ImGui::InputScalar(tr(preview->midi ? "sound.loopStartTicks" : "sound.loopStart"), ImGuiDataType_S64,
+                               &start)) {
             const std::int64_t end = std::min(meta.loop->end(), frames);
             start = std::clamp<std::int64_t>(start, 0, std::max<std::int64_t>(0, end - 1));
             meta.loop = data::SoundLoop{start, std::max<std::int64_t>(1, end - start)};
             series = "sound/" + path + "/start";
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", secondsText(meta.loop->start, rate).c_str());
+        ImGui::TextDisabled("%s", seconds(0, meta.loop->start).c_str());
         std::int64_t length = meta.loop->length;
         ImGui::SetNextItemWidth(field);
-        if (ImGui::InputScalar(tr("sound.loopLength"), ImGuiDataType_S64, &length)) {
+        if (ImGui::InputScalar(tr(preview->midi ? "sound.loopLengthTicks" : "sound.loopLength"), ImGuiDataType_S64,
+                               &length)) {
             meta.loop->length =
                 std::clamp<std::int64_t>(length, 1, std::max<std::int64_t>(1, frames - meta.loop->start));
             series = "sound/" + path + "/length";
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", secondsText(meta.loop->length, rate).c_str());
-        if (const std::string problem = data::validateSoundLoop(*meta.loop, info.frames); !problem.empty()) {
+        ImGui::TextDisabled("%s", seconds(meta.loop->start, meta.loop->end()).c_str());
+        if (const std::string problem =
+                data::validateSoundLoop(*meta.loop, static_cast<std::uint64_t>(frames), preview->midi != nullptr);
+            !problem.empty()) {
             ImGui::TextColored(kErrorColor, "%s", problem.c_str());
         }
     }
@@ -161,7 +233,7 @@ void EditorApp::drawSoundPreview(const std::string& path) {
         // Последние секунды петли и первые после стыка — так, как их сыграет игра (метаданные — с несохранёнными
         // правками: поставщик редактора читает документ проекта).
         const data::SoundLoop seam = meta.loop.value_or(data::SoundLoop{0, frames});
-        const double end = static_cast<double>(std::min(seam.end(), frames)) / rate;
+        const double end = static_cast<double>(units.toFrames(std::min(seam.end(), frames))) / rate;
         const double from = std::max(0.0, end - kSeamSeconds);
         audio::AudioSystem& audio = editorAudio();
         audio.stopMusic(0.0f);
@@ -180,11 +252,10 @@ void EditorApp::drawSoundPreview(const std::string& path) {
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const char* hint = preview->midi ? "sound.fromFileMidiHint" : "sound.fromFileHint";
         ImGui::SetTooltip(
-            "%s",
-            preview->tags
-                ? trf("sound.fromFileHint", preview->tags->start, preview->tags->start + preview->tags->length).c_str()
-                : tr("sound.noTags"));
+            "%s", preview->tags ? trf(hint, preview->tags->start, preview->tags->start + preview->tags->length).c_str()
+                                : tr(preview->midi ? "sound.noCc111" : "sound.noTags"));
     }
 
     int volume = meta.volume;
@@ -207,6 +278,9 @@ bool EditorApp::drawSoundWave(const std::string& path, const SoundPreview& previ
     const audio::Waveform& wave = preview.wave;
     const auto frames = static_cast<std::int64_t>(wave.info.frames);
     const double rate = std::max(1, wave.info.sampleRate);
+    // Метки петли — в единицах метаданных (тики у MIDI), волна — в отсчётах.
+    const LoopUnits units{preview.midi.get(), frames};
+    const std::int64_t length = units.length();
     const float width = std::max(64.0f, ImGui::GetContentRegionAvail().x - 8.0f);
     const float height = ImGui::GetFontSize() * 5.0f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -228,7 +302,8 @@ bool EditorApp::drawSoundWave(const std::string& path, const SoundPreview& previ
     draw.AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), IM_COL32(30, 32, 38, 255));
     // Петля — подсвечена; вступление перед ней — без подсветки.
     if (meta.loop) {
-        draw.AddRectFilled(ImVec2(xOf(meta.loop->start), origin.y), ImVec2(xOf(meta.loop->end()), origin.y + height),
+        draw.AddRectFilled(ImVec2(xOf(units.toFrames(meta.loop->start)), origin.y),
+                           ImVec2(xOf(units.toFrames(meta.loop->end())), origin.y + height),
                            IM_COL32(70, 110, 170, 90));
     }
     const float middle = origin.y + height * 0.5f;
@@ -250,8 +325,8 @@ bool EditorApp::drawSoundWave(const std::string& path, const SoundPreview& previ
     }
     bool changed = false;
     if (meta.loop) {
-        const float startX = xOf(meta.loop->start);
-        const float endX = xOf(meta.loop->end());
+        const float startX = xOf(units.toFrames(meta.loop->start));
+        const float endX = xOf(units.toFrames(meta.loop->end()));
         const float mouseX = ImGui::GetIO().MousePos.x;
         const float toStart = std::abs(mouseX - startX);
         const float toEnd = std::abs(mouseX - endX);
@@ -264,15 +339,15 @@ bool EditorApp::drawSoundWave(const std::string& path, const SoundPreview& previ
         }
         if (active && m_assets.waveMarker != 0) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-            const std::int64_t end = std::min(meta.loop->end(), frames);
-            const std::int64_t frame = frameOf(mouseX);
+            const std::int64_t end = std::min(meta.loop->end(), length);
+            const std::int64_t frame = units.fromFrames(frameOf(mouseX));
             data::SoundLoop loop = *meta.loop;
             if (m_assets.waveMarker == 1) {
                 loop.start = std::clamp<std::int64_t>(frame, 0, std::max<std::int64_t>(0, end - 1));
                 loop.length = std::max<std::int64_t>(1, end - loop.start);
             } else {
                 loop.length =
-                    std::clamp<std::int64_t>(frame - loop.start, 1, std::max<std::int64_t>(1, frames - loop.start));
+                    std::clamp<std::int64_t>(frame - loop.start, 1, std::max<std::int64_t>(1, length - loop.start));
             }
             changed = loop != *meta.loop;
             meta.loop = loop;
@@ -283,8 +358,8 @@ bool EditorApp::drawSoundWave(const std::string& path, const SoundPreview& previ
             draw.AddTriangleFilled(ImVec2(x - 5.0f, origin.y), ImVec2(x + 5.0f, origin.y), ImVec2(x, origin.y + 7.0f),
                                    color);
         };
-        marker(xOf(meta.loop->start), IM_COL32(110, 220, 120, 255));
-        marker(xOf(meta.loop->end()), IM_COL32(255, 160, 70, 255));
+        marker(xOf(units.toFrames(meta.loop->start)), IM_COL32(110, 220, 120, 255));
+        marker(xOf(units.toFrames(meta.loop->end())), IM_COL32(255, 160, 70, 255));
     }
     if (!active) {
         m_assets.waveMarker = 0;
@@ -297,9 +372,175 @@ bool EditorApp::drawSoundWave(const std::string& path, const SoundPreview& previ
     }
     if (hovered) {
         const std::int64_t frame = frameOf(ImGui::GetIO().MousePos.x);
-        ImGui::SetTooltip("%s", trf("sound.waveAt", clockText(static_cast<double>(frame) / rate), frame).c_str());
+        ImGui::SetTooltip("%s", trf(preview.midi ? "sound.waveAtTick" : "sound.waveAt",
+                                    clockText(static_cast<double>(frame) / rate), units.fromFrames(frame))
+                                    .c_str());
     }
     return changed;
+}
+
+const SoundFontSummary* EditorApp::soundFontSummary(const std::string& path) {
+    using Summary = std::shared_ptr<const SoundFontSummary>;
+    if (const auto found = m_assets.soundFonts.find(path); found != m_assets.soundFonts.end()) {
+        return found->second.get();
+    }
+    // Файл разбирается в фоне (SoundFont бывает в десятки мегабайт): пока — «Чтение файла…».
+    auto read = m_assets.soundFontReads.find(path);
+    if (read == m_assets.soundFontReads.end()) {
+        read = m_assets.soundFontReads
+                   .emplace(path, core::readFileAsync(m_project->paths().resolve(path), core::ReadPriority::Prefetch)
+                                      .then([](core::Future<core::Bytes>& done) {
+                                          if (done.failed()) {
+                                              auto failed = std::make_shared<SoundFontSummary>();
+                                              failed->error = tr("soundFont.readFailed");
+                                              return core::Future<Summary>::resolved(Summary(std::move(failed)));
+                                          }
+                                          return core::runInBackground([bytes = done.take()] {
+                                              auto summary = std::make_shared<SoundFontSummary>();
+                                              const std::shared_ptr<const audio::SoundFont> font =
+                                                  audio::SoundFont::load(bytes, &summary->error);
+                                              if (font) {
+                                                  summary->ok = true;
+                                                  summary->presets = font->presetCount();
+                                                  for (const audio::MidiProgram& preset : font->presets()) {
+                                                      summary->drumKits += preset.bank == 128 ? 1 : 0;
+                                                      summary->names.push_back(std::to_string(preset.bank) + ":" +
+                                                                               std::to_string(preset.program) + " — " +
+                                                                               font->presetName(preset));
+                                                  }
+                                              }
+                                              return Summary(std::move(summary));
+                                          });
+                                      }))
+                   .first;
+    }
+    if (!read->second.ready()) {
+        return nullptr;
+    }
+    const Summary summary = read->second.ok() ? read->second.get() : std::make_shared<const SoundFontSummary>();
+    m_assets.soundFontReads.erase(read);
+    return m_assets.soundFonts.emplace(path, summary).first->second.get();
+}
+
+// Сводка SoundFont в «Ресурсах»: пресетов, наборов ударных и их список «банк:номер — название».
+void EditorApp::drawSoundFontPreview(const std::string& path) {
+    const SoundFontSummary* summary = soundFontSummary(path);
+    if (summary == nullptr) {
+        ImGui::TextDisabled("%s", tr("assets.reading"));
+        return;
+    }
+    if (!summary->ok) {
+        ImGui::TextColored(kErrorColor, "%s", trf("soundFont.broken", summary->error).c_str());
+        return;
+    }
+    ImGui::Text("%s", trf("soundFont.presets", summary->presets, summary->drumKits).c_str());
+    if (ImGui::BeginChild("presets", ImVec2(-1.0f, -1.0f), ImGuiChildFlags_Borders)) {
+        for (const std::string& name : summary->names) {
+            ImGui::TextUnformatted(name.c_str());
+        }
+    }
+    ImGui::EndChild();
+}
+
+// «Технологии → Звук → SoundFont» (M15d): файл .sf2 из assets/audio/soundfonts («+» — добавить в проект), сводка
+// файла и «Прослушать» — мелодия MIDI проекта через этот SoundFont. Серое — при выключенной возможности «MIDI».
+bool EditorApp::drawSoundFontField(const char* label, JsonDocument& audio, const std::string& key,
+                                   std::span<const std::string_view> order) {
+    static constexpr std::string_view kFolder = "assets/audio/soundfonts";
+    static constexpr std::string_view kSoundFonts[] = {".sf2"};
+    static constexpr std::string_view kMelodies[] = {".mid", ".midi"};
+    const bool off = beginFeatureBlock("midi");
+    std::string file = stringOr(audio, key);
+    bool changed = false;
+    ImGui::PushID(label);
+    const float buttons = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x * 0.5f;
+    ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 6.0f, ImGui::CalcItemWidth() - buttons));
+    if (ImGui::BeginCombo("##file", file.empty() ? tr("form.noFile") : file.c_str())) {
+        if (ImGui::Selectable(tr("form.noFile"), file.empty()) && !file.empty()) {
+            file.clear();
+            changed = true;
+        }
+        for (const std::string& candidate : listFolderFiles(*m_project, std::string(kFolder), kSoundFonts, true)) {
+            if (ImGui::Selectable(candidate.c_str(), candidate == file) && candidate != file) {
+                file = candidate;
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 0.5f);
+    const bool add = ImGui::Button("+", ImVec2(ImGui::GetFrameHeight(), 0.0f));
+    const ImGuiID addId = ImGui::GetItemID();
+    if (add) {
+        requestAddAsset(addId, std::string(kFolder), AssetFilter::SoundFont);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", trf("asset.add", std::string(kFolder)).c_str());
+    }
+    if (takeAddedAsset(addId, file)) {
+        changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(tr("soundFont.file"));
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", tr("soundFont.fileHint"));
+    }
+    if (file.empty()) {
+        ImGui::TextDisabled("%s", tr("soundFont.none"));
+    } else if (const SoundFontSummary* summary = soundFontSummary(file); summary == nullptr) {
+        ImGui::TextDisabled("%s", tr("assets.reading"));
+    } else if (!summary->ok) {
+        ImGui::TextColored(kErrorColor, "%s", trf("soundFont.broken", summary->error).c_str());
+    } else {
+        ImGui::TextDisabled("%s", trf("soundFont.presets", summary->presets, summary->drumKits).c_str());
+    }
+
+    // «Прослушать»: мелодия проекта через выбранный SoundFont (и ещё не записанный).
+    const std::vector<std::string> melodies = listFolderFiles(*m_project, "assets/audio", kMelodies, true);
+    if (m_assets.midiListen.empty() && !melodies.empty()) {
+        m_assets.midiListen = melodies.front();
+    }
+    ImGui::BeginDisabled(file.empty() || melodies.empty());
+    const std::string listen = m_assets.midiListen.empty() ? std::string(tr("form.noFile")) : m_assets.midiListen;
+    const bool playing = m_audio && !m_assets.midiListen.empty() &&
+                         m_audio->currentMusic() == m_project->paths().resolve(m_assets.midiListen);
+    if (ImGui::Button(playing ? "■" : "▶", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
+        audio::AudioSystem& player = editorAudio();
+        if (playing) {
+            player.stopMusic(0.2f);
+        } else {
+            player.setSoundFont(m_project->paths().resolve(file));
+            player.stopMusic(0.0f);
+            player.playMusic(m_project->paths().resolve(m_assets.midiListen), 1.0f, 0.0f);
+        }
+    }
+    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 0.5f);
+    ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 6.0f, ImGui::CalcItemWidth() - buttons));
+    if (ImGui::BeginCombo("##listen", listen.c_str())) {
+        for (const std::string& melody : melodies) {
+            if (ImGui::Selectable(melody.c_str(), melody == m_assets.midiListen)) {
+                m_assets.midiListen = melody;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(tr("soundFont.listen"));
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", tr(melodies.empty() ? "soundFont.noMelodies" : "soundFont.listenHint"));
+    }
+    ImGui::PopID();
+    endFeatureBlock(off);
+    if (!changed) {
+        return false;
+    }
+    if (file.empty()) {
+        audio.erase(key);
+    } else {
+        setOrdered(audio, key, JsonDocument(file), order);
+    }
+    return true;
 }
 
 } // namespace rccfrg::editor

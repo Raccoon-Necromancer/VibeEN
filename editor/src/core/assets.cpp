@@ -417,8 +417,12 @@ AssetType assetTypeOf(std::string_view path) noexcept {
     if (extension == "png" || extension == "jpg" || extension == "jpeg") {
         return AssetType::Image;
     }
-    if (extension == "ogg" || extension == "wav" || extension == "mp3" || extension == "flac") {
+    if (extension == "ogg" || extension == "wav" || extension == "mp3" || extension == "flac" || extension == "mid" ||
+        extension == "midi") {
         return AssetType::Audio;
+    }
+    if (extension == "sf2") {
+        return AssetType::SoundFont;
     }
     if (extension == "ttf" || extension == "otf") {
         return AssetType::Font;

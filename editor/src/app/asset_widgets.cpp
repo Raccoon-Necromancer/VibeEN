@@ -23,7 +23,7 @@ namespace rccfrg::editor {
 namespace {
 
 constexpr std::string_view kImageExtensions[] = {".png"};
-constexpr std::string_view kAudioExtensions[] = {".ogg", ".wav", ".mp3", ".flac"};
+constexpr std::string_view kAudioExtensions[] = {".ogg", ".wav", ".mp3", ".flac", ".mid", ".midi"};
 
 // Превью картинки: вписать в квадрат side точек.
 ImVec2 fitSize(const render::Texture& texture, float side) {
@@ -42,9 +42,17 @@ std::vector<std::string> EditorApp::assetFiles(const std::string& folder, bool a
 }
 
 void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, bool audio) {
+    requestAddAsset(widget, folder, audio ? AssetFilter::Audio : AssetFilter::Image);
+}
+
+void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, AssetFilter filter) {
     m_assetRequest = {widget, folder};
     static const SDL_DialogFileFilter kImages[] = {{"PNG", "png"}};
-    static const SDL_DialogFileFilter kAudio[] = {{"Ogg Vorbis, WAV, MP3, FLAC", "ogg;wav;mp3;flac"}};
+    static const SDL_DialogFileFilter kAudio[] = {{"Ogg Vorbis, WAV, MP3, FLAC, MIDI", "ogg;wav;mp3;flac;mid;midi"}};
+    static const SDL_DialogFileFilter kSoundFonts[] = {{"SoundFont 2", "sf2"}}; // M15d
+    const SDL_DialogFileFilter* filters = filter == AssetFilter::Audio       ? kAudio
+                                          : filter == AssetFilter::SoundFont ? kSoundFonts
+                                                                             : kImages;
     auto* context = new std::pair<EditorApp*, DialogKind>(this, DialogKind::AddAsset);
     SDL_ShowOpenFileDialog(
         [](void* userdata, const char* const* files, int) {
@@ -57,7 +65,7 @@ void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, 
             }
             delete request;
         },
-        context, m_window.handle(), audio ? kAudio : kImages, 1, nullptr, false);
+        context, m_window.handle(), filters, 1, nullptr, false);
 }
 
 void EditorApp::addAsset(const std::string& source) {
@@ -115,6 +123,13 @@ void EditorApp::playAudio(const std::string& file, bool music, float volume, flo
 audio::AudioSystem& EditorApp::editorAudio() {
     if (!m_audio) {
         m_audio = audio::AudioSystem::create({.device = true});
+    }
+    // SoundFont мелодий MIDI (M15d) — как у игры: тот же путь не перечитывается, другой — со следующей мелодии.
+    if (m_project) {
+        const gameplay::GameData& game = m_project->game();
+        const std::string& soundFont = game.database.system.audio.soundFont;
+        m_audio->setSoundFont(game.project.features.midi && !soundFont.empty() ? m_project->paths().resolve(soundFont)
+                                                                               : std::string());
     }
     // Поставщик — заново перед каждым звуком: звук запоминает метаданные пути, а их могли только что поправить.
     m_audio->setTuningProvider([this](const std::string& path) {
