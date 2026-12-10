@@ -1,7 +1,6 @@
 // Проверка проекта по файлам (M5c): исправное демо — без ошибок; ошибка в одном файле находится с
 // путём до поля, остальное разбирается; раздел с ошибкой берётся из прошлой загрузки.
 
-#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
@@ -109,6 +108,39 @@ TEST_CASE("проверка проекта: где используются вы
     CHECK_FALSE(std::any_of(data.warnings.begin(), data.warnings.end(), [](const gameplay::ProjectIssue& warning) {
         return warning.message.find("«Частицы»") != std::string::npos;
     }));
+}
+
+TEST_CASE("проверка проекта: позиционный звук выключен — источник страницы и «Звук» с позицией (M15b)") {
+    DemoFiles files;
+    files.edit("game.rccfrg", [](data::JsonDocument& project) {
+        project["features"] = data::JsonDocument::object({{"positionalSound", false}});
+    });
+    files.edit("data/maps/house.json", [](data::JsonDocument& map) {
+        data::JsonDocument& page = map["events"][0]["pages"][0];
+        page["sound"] = data::JsonDocument::parse(R"({ "file": "assets/audio/ambience/wind.ogg", "radius": 4 })");
+        page["commands"].push_back(data::JsonDocument::parse(
+            R"({ "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "target": "this" })"));
+    });
+    files.edit("data/database/system.json", [](data::JsonDocument& system) {
+        system["footsteps"] =
+            data::JsonDocument::parse(R"([ { "tag": 0, "file": "assets/audio/sounds/missing-step.ogg" } ])");
+    });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.warnings));
+    INFO(describe(data.issues));
+    const auto has = [](const std::vector<gameplay::ProjectIssue>& list, std::string_view file, std::string_view field,
+                        std::string_view text) {
+        return std::any_of(list.begin(), list.end(), [&](const gameplay::ProjectIssue& issue) {
+            return issue.file == file && issue.field == field && issue.message.find(text) != std::string::npos;
+        });
+    };
+    CHECK(has(data.warnings, "data/maps/house.json", "events[0].pages[0].sound", "«Позиционный звук»"));
+    CHECK(std::any_of(data.warnings.begin(), data.warnings.end(), [](const gameplay::ProjectIssue& warning) {
+        return warning.field.ends_with(".target") && warning.message.find("«Позиционный звук»") != std::string::npos;
+    }));
+    // Файл звука шага проверяется, как любая ссылка.
+    REQUIRE(data.issues.size() == 1);
+    CHECK(has(data.issues, "data/database/system.json", "footsteps[0].file", "missing-step.ogg"));
 }
 
 TEST_CASE("проверка проекта: путь до поля — отдельно от текста, и с таблицей сообщений на другом языке") {
@@ -526,9 +558,7 @@ TEST_CASE("ссылки на файлы (M15b): метаданные звука 
     const auto write = [&](const std::string& path, std::string_view text) {
         std::ofstream(root / path, std::ios::binary) << text;
     };
-    const gameplay::ProjectFiles files = [&](std::string_view path) -> std::optional<std::vector<std::uint8_t>> {
-        return core::readFile((root / path).string());
-    };
+    const gameplay::ProjectFiles files = gameplay::diskFiles(data::ProjectPaths(root.string() + "/"));
     gameplay::GameData game;
     game.paths = data::ProjectPaths(root.string() + "/");
     game.project.titleScreen.music = "assets/audio/music/song.flac";

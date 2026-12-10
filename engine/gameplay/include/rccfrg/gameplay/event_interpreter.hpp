@@ -36,7 +36,8 @@ public:
     [[nodiscard]] virtual bool routeRunning(int target, int eventId) const = 0;
     [[nodiscard]] virtual const data::CommonEventDef* commonEvent(int id) const = 0;
     virtual void playMusic(const data::PlayMusicCommand& command) = 0;
-    virtual void playSound(const data::PlaySoundCommand& command) = 0;
+    // eventId — событие, которое выполняет команду (0 — общее или боевое): цель "this" звука с позицией (M15b).
+    virtual void playSound(const data::PlaySoundCommand& command, int eventId) = 0;
     // Команда плагина: строка — показать сообщением; nullopt — ничего.
     virtual std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) = 0;
     virtual void script(const data::ScriptCommand& command, int eventId) = 0;

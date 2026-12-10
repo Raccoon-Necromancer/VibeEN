@@ -4,6 +4,7 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/project.hpp>
+#include <rccfrg/data/reflect_json.hpp>
 #include <rccfrg/data/sound_meta.hpp>
 #include <rccfrg/data/strings.hpp>
 #include <rccfrg/data/tile_table.hpp>
@@ -1959,4 +1960,53 @@ TEST_CASE("Метаданные звука: петля в отсчётах, гр
     CHECK(validateSoundLoop({1000, 44100}, 0).empty()); // длина неизвестна — не проверяется
     CHECK(contains(validateSoundLoop({1000, 44101}, 45100), "45101"));
     CHECK_FALSE(validateSoundLoop({0, 0}, 100).empty());
+}
+
+TEST_CASE("Позиционный звук (M15b): источник звука страницы и «Звук» с позицией") {
+    const auto result = parseMap(bytes(mapWithPage(R"({ "sound": { "file": "assets/audio/ambience/fire.ogg",
+        "volume": 80, "radius": 5, "onScreen": true }, "commands": [
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg" },
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "target": "player" },
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "target": "this", "radius": 3 },
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "target": 4 },
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "target": "cell", "x": 5, "y": 6 } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const EventPage& page = result.value->events[0].pages[0];
+    REQUIRE(page.sound.has_value());
+    CHECK(page.sound->file == "assets/audio/ambience/fire.ogg");
+    CHECK(page.sound->volume == 80);
+    CHECK(page.sound->pitch == 100);
+    CHECK(page.sound->radius == 5);
+    CHECK(page.sound->onScreen);
+    const CommandList& c = page.commands;
+    CHECK_FALSE(std::get<PlaySoundCommand>(c[0].body).positional());
+    CHECK(std::get<PlaySoundCommand>(c[1].body).target == kRoutePlayer);
+    CHECK(std::get<PlaySoundCommand>(c[1].body).radius == 8);
+    CHECK(std::get<PlaySoundCommand>(c[2].body).target == kRouteThisEvent);
+    CHECK(std::get<PlaySoundCommand>(c[2].body).radius == 3);
+    CHECK(std::get<PlaySoundCommand>(c[3].body).target == 4);
+    const auto& cell = std::get<PlaySoundCommand>(c[4].body);
+    CHECK(cell.target == kSoundAtCell);
+    CHECK(cell.x == 5);
+    CHECK(cell.y == 6);
+
+    // По умолчанию — радиус 6, без «только на экране»; запись описанием — без значений по умолчанию.
+    const auto plain = parseMap(bytes(mapWithPage(R"({ "sound": { "file": "a.ogg" } })")), "m.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->events[0].pages[0].sound->radius == 6);
+    CHECK_FALSE(plain.value->events[0].pages[0].sound->onScreen);
+    CHECK(toJson(*plain.value->events[0].pages[0].sound).dump() == R"({"file":"a.ogg"})");
+
+    const auto errorOf = [](std::string_view text) { return parseMap(bytes(mapWithPage(text)), "m.json").error; };
+    CHECK(contains(errorOf(R"({ "sound": { "volume": 50 } })"), "«events[0].pages[0].sound»: у источника звука нет"));
+    CHECK(contains(errorOf(R"({ "sound": { "file": "a.ogg", "radius": 0 } })"), "«events[0].pages[0].sound.radius»"));
+    CHECK(contains(errorOf(R"({ "sound": "a.ogg" })"), "«events[0].pages[0].sound»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-sound", "file": "a.ogg", "target": "hero" } ] })"),
+                   "«events[0].pages[0].commands[0].target»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-sound", "file": "a.ogg", "target": "cell" } ] })"),
+                   "«events[0].pages[0].commands[0].x»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-sound", "file": "a.ogg", "target": 1, "radius": 99 } ]
+        })"),
+                   "«events[0].pages[0].commands[0].radius»"));
 }

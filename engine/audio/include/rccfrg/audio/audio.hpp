@@ -27,6 +27,8 @@ enum class SoundBus { World, Interface };
 
 // Дорожек фона сразу (решение 3 плана M15): ручей, ветер, птицы.
 inline constexpr int kAmbienceTracks = 4;
+// Источников звука на карте сразу (M15b): ближние важнее — дальние не держат голоса.
+inline constexpr int kMaxEmitters = 8;
 
 // Громкость (1 — как в файле), высота (1 — обычная; 1,2 — выше и быстрее, у музыки и фона — тоже: как в MZ) и
 // панорама (−1 — слева, 0 — посередине, 1 — справа).
@@ -91,6 +93,7 @@ struct AudioStats {
     bool musicHeld = false; // музыка ждёт конца джингла
     int voices = 0; // голосов пула занято
     std::uint32_t musicLoops = 0; // сколько раз музыка прошла стык петли (M15b)
+    int emitters = 0; // источников звука на карте звучит (M15b)
 };
 
 // События шины (M15a): для плагинов уровня API 6 с разрешением "audio". Путь — от корня проекта
@@ -166,6 +169,15 @@ public:
     // pitch — 1 обычная высота; 1.2 — выше и быстрее. pan — −1…1.
     virtual void playSound(const std::string& path, float volume = 1.0f, float pitch = 1.0f, float pan = 0.0f,
                            SoundBus bus = SoundBus::World) = 0;
+    // Источник звука на карте (M15b, позиционный звук): зацикленный звук мира (петля — из метаданных), громкость и
+    // панорама меняются каждый кадр — их считает логика (gameplay::SoundSources). Громкость меняется плавно, без
+    // щелчков. Источников сразу — не больше kMaxEmitters. Возвращает номер источника; 0 — не начался (нет файла или
+    // свободного места).
+    [[nodiscard]] virtual int startEmitter(const std::string& path, const SoundParams& params,
+                                           float fadeSeconds = 0.3f) = 0;
+    virtual void moveEmitter(int id, float volume, float pan) = 0;
+    virtual void stopEmitter(int id, float fadeSeconds = 0.3f) = 0;
+
     // Остановить все звуки мира и интерфейса (команда «Остановить звуки»): музыка, фон и джингл звучат дальше.
     virtual void stopSounds() = 0;
     // Сколько звуков сейчас звучит (для отладки и тестов).

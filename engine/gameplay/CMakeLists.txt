@@ -8,6 +8,7 @@ rccfrg_add_module(gameplay
         src/event_interpreter.cpp
         src/events.cpp
         src/game_audio.cpp
+        src/sound_sources.cpp
         src/formula.cpp
         src/game_data.cpp
         src/game_state.cpp

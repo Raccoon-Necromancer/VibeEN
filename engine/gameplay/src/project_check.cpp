@@ -803,8 +803,8 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
 namespace {
 
 // Где выключенное используется в документе событий (карта, общее событие, группы врагов): команды выключенных
-// возможностей; у страниц — частицы, свет и материал; у карты (верхний уровень) — погода, параллакс, освещение и
-// встречи. Предупреждение — у каждого места.
+// возможностей; у страниц — частицы, свет, материал и источник звука; у «Звука» — позиция; у карты (верхний уровень) —
+// погода, параллакс, освещение и встречи. Предупреждение — у каждого места.
 class FeatureUses {
 public:
     FeatureUses(const data::Features& features, Issues& warnings) : m_features(features), m_warnings(warnings) {}
@@ -861,6 +861,14 @@ public:
                 if (const auto material = value.find("material"); material != value.end() && material->is_object()) {
                     use(file, childPath(path, "material"), "pluginShaders");
                 }
+                if (const auto sound = value.find("sound"); sound != value.end() && sound->is_object()) {
+                    use(file, childPath(path, "sound"), "positionalSound"); // источник звука (M15b)
+                }
+            }
+            // «Звук» с позицией (M15b): без позиционного звука играет без неё.
+            if (const auto cmd = value.find("cmd");
+                cmd != value.end() && cmd->is_string() && *cmd == "play-sound" && value.contains("target")) {
+                use(file, childPath(path, "target"), "positionalSound");
             }
             for (const auto& [key, member] : value.items()) {
                 if (member.is_structured()) {

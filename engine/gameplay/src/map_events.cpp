@@ -290,6 +290,10 @@ void MapScene::changeWeather(const data::WeatherSetting& setting, int frames) {
 }
 
 bool MapScene::pluginCommand(const data::EventCommand& command) {
+    if (const auto* sound = std::get_if<data::PlaySoundCommand>(&command.body)) {
+        playSound(*sound, 0); // audio.playSoundAt (M15b): звук с позицией
+        return true;
+    }
     if (const auto* particles = std::get_if<data::ParticlesCommand>(&command.body)) {
         const int target = particles->target == data::kRouteThisEvent ? data::kRoutePlayer : particles->target;
         return playParticles(particles->effect, target, particles->x, particles->y, particles->mode);
@@ -660,8 +664,99 @@ void MapScene::playMusic(const data::PlayMusicCommand& command) {
     m_context.gameAudio.playMusic({command.file, command.volume, command.pitch, command.pan}, command.fadeFrames);
 }
 
-void MapScene::playSound(const data::PlaySoundCommand& command) {
-    m_context.gameAudio.playSound({command.file, command.volume, command.pitch, command.pan});
+void MapScene::playSound(const data::PlaySoundCommand& command, int eventId) {
+    // Звук с позицией (M15b): громкость и панорама — по расстоянию от центра камеры. Позиционный звук выключен (M14b)
+    // или цели нет — звук без позиции.
+    if (!command.positional() || !m_context.game.project.features.positionalSound) {
+        m_context.gameAudio.playSound({command.file, command.volume, command.pitch, command.pan});
+        return;
+    }
+    const int target = command.target == data::kRouteThisEvent ? eventId : command.target;
+    const std::optional<std::pair<float, float>> anchor =
+        target == data::kRouteThisEvent ? std::nullopt : particleAnchor(target, command.x, command.y);
+    if (!anchor) {
+        RCCFRG_LOG_WARN("event", "Звук %s: цели %d на карте нет — звук без позиции", command.file.c_str(), target);
+        m_context.gameAudio.playSound({command.file, command.volume, command.pitch, command.pan});
+        return;
+    }
+    const auto tile = static_cast<float>(m_world->tileSize());
+    const auto [listenerX, listenerY] = listener();
+    const data::MapDef& map = m_world->map();
+    const PositionalMix mix = positionalMix(
+        listenerX, listenerY, anchor->first / tile, anchor->second / tile, static_cast<float>(command.radius),
+        map.loopsX() ? static_cast<float>(map.width) : 0.0f, map.loopsY() ? static_cast<float>(map.height) : 0.0f);
+    RCCFRG_LOG_DEBUG("audio", "Звук %s с позицией: расстояние %.1f, громкость %.2f, панорама %.2f",
+                     command.file.c_str(), static_cast<double>(mix.distance), static_cast<double>(mix.volume),
+                     static_cast<double>(mix.pan));
+    if (mix.volume <= 0.0f || m_context.audio == nullptr) {
+        return; // за радиусом — тишина
+    }
+    m_context.audio->playSound(m_context.game.paths.resolve(command.file),
+                               static_cast<float>(command.volume) / 100.0f * mix.volume,
+                               static_cast<float>(command.pitch) / 100.0f, mix.pan);
+}
+
+std::pair<float, float> MapScene::listener() const {
+    const auto tile = static_cast<float>(m_world->tileSize());
+    return {m_camera.centerX() / tile, m_camera.centerY() / tile};
+}
+
+void MapScene::updateSoundSources() {
+    // Позиционный звук выключен (M14b), бой (переход к нему), уход с карты — источники затихают.
+    if (!m_context.game.project.features.positionalSound || m_transferring || m_encounterStep >= 0 || m_battleRunning) {
+        m_soundSources.stopAll(0.5f);
+        return;
+    }
+    const auto tile = static_cast<float>(m_world->tileSize());
+    const data::MapDef& map = m_world->map();
+    const float wrapWidth = map.loopsX() ? static_cast<float>(map.width) : 0.0f;
+    const float wrapHeight = map.loopsY() ? static_cast<float>(map.height) : 0.0f;
+    const auto [listenerX, listenerY] = listener();
+    // На экране ли событие (для "onScreen"): вид — из последнего кадра, на зацикленной карте — через край.
+    const auto onScreen = [&](float x, float y) {
+        if (m_viewWidth <= 0.0f || m_viewHeight <= 0.0f) {
+            return true;
+        }
+        const float dx = wrapWidth > 0.0f ? std::remainder(x - listenerX, wrapWidth) : x - listenerX;
+        const float dy = wrapHeight > 0.0f ? std::remainder(y - listenerY, wrapHeight) : y - listenerY;
+        return std::abs(dx) <= m_viewWidth / tile / 2.0f + 0.5f && std::abs(dy) <= m_viewHeight / tile / 2.0f + 0.5f;
+    };
+    m_soundSourceList.clear();
+    for (std::size_t i = 0; i < m_events.size(); ++i) {
+        const data::EventPage* page = activePageOf(i);
+        if (page == nullptr || !page->sound || m_events[i].entity == scene::kNoEntity) {
+            continue;
+        }
+        const auto& motion = m_world->registry().get<scene::Motion>(m_events[i].entity);
+        const float x = motion.x / tile + 0.5f;
+        const float y = motion.y / tile + 0.5f;
+        m_soundSourceList.push_back({map.events[i].id, &*page->sound, x, y, onScreen(x, y)});
+    }
+    m_soundSources.update(m_soundSourceList, listenerX, listenerY, wrapWidth, wrapHeight);
+}
+
+void MapScene::playFootsteps() {
+    const data::SystemDef& system = m_context.game.database.system;
+    if (system.footsteps.empty() || m_context.audio == nullptr) {
+        return;
+    }
+    for (const scene::Entity entity : m_world->footsteps()) {
+        if (entity != m_player) {
+            continue; // шаги жителей молчат: десятки шагов по карте — только шум
+        }
+        const auto& grid = m_world->registry().get<scene::GridPosition>(entity);
+        const int tag = m_world->collision().grid().terrainTag({grid.x, grid.y});
+        const data::FootstepSound* step = system.footstep(tag);
+        if (step == nullptr) {
+            continue;
+        }
+        // Высота каждого шага чуть другая (±4 %, по кругу) — шаги не звучат одинаково.
+        constexpr float kPitchSteps[] = {1.0f, 0.96f, 1.04f, 0.98f};
+        const float pitch = static_cast<float>(step->pitch) / 100.0f * kPitchSteps[m_footstepCount++ % 4];
+        m_context.audio->playSound(m_context.game.paths.resolve(step->file), static_cast<float>(step->volume) / 100.0f,
+                                   pitch);
+        RCCFRG_LOG_DEBUG("audio", "Шаг героя (%d, %d): тег местности %d — %s", grid.x, grid.y, tag, step->file.c_str());
+    }
 }
 
 bool MapScene::audioCommand(const data::EventCommand& command) {
@@ -750,6 +845,7 @@ bool MapScene::openBattle(const data::BattleCommand& command) {
 
 void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
     m_battleRunning = true;
+    m_soundSources.stopAll(0.5f); // источники звука карты затихают вместе с фоном (M15b)
     m_encounterBattle = std::move(battle);
     m_encounterStep = 0;
     m_context.screen.flash({1.0f, 1.0f, 1.0f, 0.85f}, kEncounterFlashSteps / 2); // первая из двух вспышек

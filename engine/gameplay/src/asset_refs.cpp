@@ -122,6 +122,15 @@ public:
                     withFeature("plugins", [&] { pluginCommand(value, path, file); });
                 }
             }
+            // Источник звука страницы (M15b) — звук позиционного звука.
+            if (const auto sound = value.find("sound"); sound != value.end() && sound->is_object()) {
+                if (const auto target = sound->find("file"); target != sound->end() && target->is_string()) {
+                    withFeature("positionalSound", [&] {
+                        add(target->get<std::string>(), AssetKind::Audio, file,
+                            childPath(childPath(path, "sound"), "file"));
+                    });
+                }
+            }
             const auto graphic = value.find("graphic");
             if (graphic != value.end() && graphic->is_object()) {
                 const auto sheetName = graphic->find("sheet");
@@ -396,6 +405,9 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     c.add(battle.music, AssetKind::Audio, system, "battle.music");
     // Джинглы победы и нового уровня (M15a) — только после боя.
     c.add(db.system.audio.jingles.victory, AssetKind::Audio, system, "audio.jingles.victory");
+    for (std::size_t i = 0; i < db.system.footsteps.size(); ++i) {
+        c.add(db.system.footsteps[i].file, AssetKind::Audio, system, at("footsteps", i) + ".file"); // M15b
+    }
     c.add(db.system.audio.jingles.levelUp, AssetKind::Audio, system, "audio.jingles.levelUp");
     c.add(battle.defeatMusic, AssetKind::Audio, system, "battle.defeatMusic");
     const std::pair<const std::string*, const char*> battleSounds[] = {

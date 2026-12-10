@@ -521,3 +521,44 @@ TEST_CASE("Музыка с петлёй из метаданных: после с
     audio->stopMusic(0.0f);
     std::filesystem::remove(path);
 }
+
+TEST_CASE("Источники звука на карте: не больше восьми, голос освобождается сразу (M15b)") {
+    for (const bool device : {false, true}) {
+        CAPTURE(device);
+        auto audio = device ? quietDevice() : AudioSystem::create({.device = false});
+        if (!audio) {
+            continue;
+        }
+        const int voicesBefore = audio->stats().voices;
+        std::vector<int> ids;
+        for (int i = 0; i < kMaxEmitters; ++i) {
+            const int id = audio->startEmitter(demoAudio("/ambience/wind.ogg"), {0.5f, 1.0f, -0.5f});
+            REQUIRE(id != 0);
+            ids.push_back(id);
+        }
+        CHECK(audio->stats().emitters == kMaxEmitters);
+        CHECK(audio->startEmitter(demoAudio("/ambience/wind.ogg"), {}) == 0); // места нет
+        CHECK(audio->startEmitter({}, {}) == 0);
+        audio->moveEmitter(ids[0], 0.2f, 0.8f);
+        audio->moveEmitter(12345, 0.2f, 0.8f); // нет такого — ничего
+        audio->stopEmitter(ids[0], 0.0f);
+        audio->stopEmitter(ids[0], 0.0f); // уже остановлен — ничего
+        CHECK(audio->stats().emitters == kMaxEmitters - 1);
+        const int again = audio->startEmitter(demoAudio("/ambience/wind.ogg"), {});
+        CHECK(again != 0);
+        CHECK(again != ids[0]); // номера не повторяются
+        for (const int id : ids) {
+            audio->stopEmitter(id, 0.0f);
+        }
+        audio->stopEmitter(again, 0.0f);
+        CHECK(audio->stats().emitters == 0);
+        if (device) {
+            // Затихшие голоса уходят из пула в update().
+            for (int i = 0; i < 50 && audio->stats().voices > voicesBefore; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                audio->update();
+            }
+            CHECK(audio->stats().voices == voicesBefore);
+        }
+    }
+}

@@ -514,6 +514,13 @@ declare module "rccfrg" {
         playJingle(file: string, volume?: number, pitch?: number, pan?: number, duck?: boolean): void;
         /** Звук мира (высота 50–200). @since API 6 */
         playSound(file: string, volume?: number, pitch?: number, pan?: number): void;
+        /**
+         * Звук мира с позицией (M15b): из клетки героя ("player"), события (ID) или клетки ({ x, y }) — громкость
+         * падает до нуля на радиусе в клетках (8), панорама — по горизонтали от центра камеры. Не на карте или
+         * позиционный звук выключен — звук без позиции. @since API 6
+         */
+        playSoundAt(file: string, at: "player" | number | { x: number; y: number }, radius?: number, volume?: number,
+                    pitch?: number): void;
         /** Оборвать звуки; музыка, фон и джингл звучат дальше. @since API 6 */
         stopSounds(): void;
         /** Что звучит: музыка, 4 дорожки фона (молчит — пустой file), идёт ли джингл. Без разрешения. @since API 6 */

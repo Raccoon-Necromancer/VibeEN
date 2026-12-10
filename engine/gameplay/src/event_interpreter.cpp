@@ -338,7 +338,7 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                 return true;
             } else if constexpr (std::is_same_v<T, data::PlaySoundCommand>) {
                 if (m_host != nullptr) {
-                    m_host->playSound(cmd);
+                    m_host->playSound(cmd, m_eventId);
                 }
                 return true;
             } else if constexpr (std::is_same_v<T, data::PluginCommand>) {

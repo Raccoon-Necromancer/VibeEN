@@ -417,7 +417,7 @@ struct ShopHost final : EventHost {
     bool routeRunning(int, int) const override { return false; }
     const data::CommonEventDef* commonEvent(int) const override { return nullptr; }
     void playMusic(const data::PlayMusicCommand&) override {}
-    void playSound(const data::PlaySoundCommand&) override {}
+    void playSound(const data::PlaySoundCommand&, int) override {}
     std::optional<std::string> pluginCommand(const data::PluginCommand&, int) override { return std::nullopt; }
     void script(const data::ScriptCommand&, int) override {}
     bool openShop(const data::ShopCommand& command) override {

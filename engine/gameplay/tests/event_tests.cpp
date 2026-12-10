@@ -239,7 +239,7 @@ struct FakeHost final : EventHost {
         return it == common.end() ? nullptr : &it->second;
     }
     void playMusic(const data::PlayMusicCommand& command) override { log.push_back("music " + command.file); }
-    void playSound(const data::PlaySoundCommand& command) override { log.push_back("sound " + command.file); }
+    void playSound(const data::PlaySoundCommand& command, int) override { log.push_back("sound " + command.file); }
     std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) override {
         log.push_back("plugin " + command.id + " " + command.argsJson + " from " + std::to_string(eventId));
         if (command.id == "say") {
@@ -444,7 +444,7 @@ struct FeatureHost final : EventHost {
     bool routeRunning(int, int) const override { return false; }
     const data::CommonEventDef* commonEvent(int) const override { return nullptr; }
     void playMusic(const data::PlayMusicCommand&) override {}
-    void playSound(const data::PlaySoundCommand&) override {}
+    void playSound(const data::PlaySoundCommand&, int) override {}
     std::optional<std::string> pluginCommand(const data::PluginCommand&, int) override {
         ++plugins;
         return std::nullopt;

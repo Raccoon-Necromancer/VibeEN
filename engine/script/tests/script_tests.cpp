@@ -549,6 +549,50 @@ TEST_CASE("Плагин уровня 6: audio — музыка, фон, джин
     f.engine.setAudio(nullptr);
 }
 
+TEST_CASE("Плагин уровня 6: audio.playSoundAt — звук из клетки героя, события или клетки карты (M15b)") {
+    Fixture f;
+    RecordingScreen screen;
+    const data::PluginDef echo = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "echo", "api": 6,
+        "permissions": ["audio"] })");
+    REQUIRE(f.loadPlugin(echo, R"js(
+        import { commands, audio } from "rccfrg";
+        commands.register("echo.all", () => {
+            audio.playSoundAt("assets/audio/sounds/ok.ogg", "player");
+            audio.playSoundAt("assets/audio/sounds/ok.ogg", 7, 3, 50, 120);
+            audio.playSoundAt("assets/audio/sounds/ok.ogg", { x: 4, y: 9 }, 99); // радиус — к пределу 64
+            return "ok";
+        });
+        commands.register("echo.bad", () => {
+            const errors = [];
+            try { audio.playSoundAt("assets/audio/sounds/ok.ogg"); } catch (e) { errors.push(e.constructor.name); }
+            try { audio.playSoundAt("assets/audio/sounds/ok.ogg", "hero"); } catch (e) { errors.push(e.constructor.name); }
+            try { audio.playSoundAt("assets/audio/sounds/ok.ogg", { x: -1, y: 2 }); } catch (e) { errors.push(e.constructor.name); }
+            return errors.join(",");
+        });
+    )js"));
+    CHECK(f.run("echo.all") == "ok"); // не на карте — без позиции, молча
+    CHECK(screen.commands.empty());
+    f.engine.setScreen(&screen);
+    CHECK(f.run("echo.all") == "ok");
+    REQUIRE(screen.commands.size() == 3);
+    const auto& hero = std::get<data::PlaySoundCommand>(screen.commands[0].body);
+    CHECK(hero.target == data::kRoutePlayer);
+    CHECK(hero.radius == 8);
+    const auto& event = std::get<data::PlaySoundCommand>(screen.commands[1].body);
+    CHECK(event.target == 7);
+    CHECK(event.radius == 3);
+    CHECK(event.volume == 50);
+    CHECK(event.pitch == 120);
+    const auto& cell = std::get<data::PlaySoundCommand>(screen.commands[2].body);
+    CHECK(cell.target == data::kSoundAtCell);
+    CHECK(cell.x == 4);
+    CHECK(cell.y == 9);
+    CHECK(cell.radius == 64);
+    const std::string bad = f.run("echo.bad").value_or("нет ответа");
+    CHECK_MESSAGE(bad == "TypeError,RangeError,RangeError", bad);
+    f.engine.setScreen(nullptr);
+}
+
 TEST_CASE("Плагин уровня 4: камера — screen.scroll, follow, zoom, shake (M13c)") {
     Fixture f;
     RecordingScreen screen;

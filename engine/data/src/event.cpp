@@ -701,6 +701,28 @@ EventCommand parsePlaySound(const Json& object, const std::string& path, ParseCo
     command.volume = intRange(object, "volume", path, 0, 100, 100);
     command.pitch = intRange(object, "pitch", path, 50, 200, 100);
     command.pan = intRange(object, "pan", path, kMinSoundPan, kMaxSoundPan, 0);
+    // Позиция (M15b).
+    if (const Json* target = optionalField(object, "target")) {
+        const std::string targetPath = child(path, "target");
+        if (target->is_string()) {
+            const std::string name = asString(*target, targetPath);
+            if (name == "player") {
+                command.target = kRoutePlayer;
+            } else if (name == "this") {
+                command.target = kRouteThisEvent;
+            } else if (name == "cell") {
+                command.target = kSoundAtCell;
+                command.x = asIntInRange(field(object, "x", path), child(path, "x"), 0, 1023);
+                command.y = asIntInRange(field(object, "y", path), child(path, "y"), 0, 1023);
+            } else {
+                fail(targetPath,
+                     core::msg("event.soundTarget", "ожидалось \"player\", \"this\", \"cell\" или ID события"));
+            }
+        } else {
+            command.target = asIntInRange(*target, targetPath, 1, 1 << 20);
+        }
+        command.radius = intRange(object, "radius", path, kMinSoundRadius, kMaxSoundRadius, 8);
+    }
     return {std::move(command)};
 }
 
@@ -1436,6 +1458,11 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
     if (const Json* shadow = optionalField(object, "shadow")) {
         page.shadow = asBool(*shadow, child(path, "shadow"));
     }
+    if (const Json* sound = optionalField(object, "sound"); sound != nullptr && !sound->is_null()) {
+        const std::string soundPath = child(path, "sound");
+        requireObject(*sound, soundPath);
+        readJson(*sound, page.sound.emplace(), soundPath);
+    }
     if (const Json* material = optionalField(object, "material"); material != nullptr && !material->is_null()) {
         const std::string materialPath = child(path, "material");
         requireObject(*material, materialPath);
@@ -1451,6 +1478,13 @@ EventPage parseEventPage(const Json& object, const std::string& path, const Data
 }
 
 } // namespace detail
+
+std::string rccfrgValidate(const SoundSource& source) {
+    if (source.file.empty()) {
+        return core::msg("event.soundNoFile", "у источника звука нет файла (\"file\")");
+    }
+    return {};
+}
 
 std::string_view commandName(const EventCommand& command) noexcept {
     return detail::kCommands[command.body.index()].name;

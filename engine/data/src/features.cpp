@@ -37,6 +37,8 @@ constexpr FeatureInfo kFeatures[] = {
     {"plugins", A::Technology, &Features::plugins, kFeaturesApiLevel, kPluginsCommands, {}},
     {"virtualGamepad", A::Technology, &Features::virtualGamepad, kFeaturesApiLevel, {}, {}},
     {"debugPanel", A::Technology, &Features::debugPanel, kFeaturesApiLevel, {}, {}},
+    // Позиционный звук (M15b, решение 14 плана M15): выключен — источники страниц молчат, «Звук» с позицией — без неё.
+    {"positionalSound", A::Technology, &Features::positionalSound, 6, {}, {}},
     {"particles", A::Graphics, &Features::particles, kFeaturesApiLevel, kParticlesCommands, {}},
     {"weather", A::Graphics, &Features::weather, kFeaturesApiLevel, kWeatherCommands, {}},
     {"screenEffects", A::Graphics, &Features::screenEffects, kFeaturesApiLevel, kScreenEffectsCommands, {}},
@@ -113,6 +115,9 @@ std::string featureTitle(const FeatureInfo& info) {
     }
     if (id == "debugPanel") {
         return core::msg("feature.debugPanel", "Панель отладки в собранной игре");
+    }
+    if (id == "positionalSound") {
+        return core::msg("feature.positionalSound", "Позиционный звук");
     }
     if (id == "particles") {
         return core::msg("feature.particles", "Частицы");

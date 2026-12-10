@@ -351,7 +351,9 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
 MapScene::MapScene(MapContext& context, std::shared_ptr<MapWorld> world, core::Handle<MapAtlas> atlas,
                    std::string mapName)
     : m_context(context), m_world(std::move(world)), m_atlas(std::move(atlas)), m_mapName(std::move(mapName)),
-      m_interpreter(context.state, m_messages, this, &context.game.database, &context.game.project.features) {}
+      m_interpreter(context.state, m_messages, this, &context.game.database, &context.game.project.features) {
+    m_soundSources.bind(context.audio, &context.game.paths); // источники звука страниц (M15b)
+}
 
 MapScene::~MapScene() {
     if (m_context.plugins != nullptr && m_context.plugins->screen() == static_cast<PluginScreen*>(this)) {
@@ -514,6 +516,7 @@ std::string MapScene::statusText() const {
 void MapScene::update() {
     updateMap();
     updateCamera();
+    updateSoundSources(); // слушатель — центр камеры после её шага (M15b)
 }
 
 void MapScene::updateMap() {
@@ -594,6 +597,7 @@ void MapScene::updateMap() {
         controlPlayer(playerWasMoving && !m_world->isMoving(m_player), messageBusy);
     }
     m_world->updateAnimations();
+    playFootsteps();
     if (playerWasMoving && !m_world->isMoving(m_player)) {
         m_context.state.addStep();
         afterHeroStep();
@@ -651,6 +655,8 @@ void MapScene::draw(render::Renderer& renderer, double alpha) {
 
     // Вид — от камеры (с интерполяцией между логическими шагами): масштаб, тряска, край мира.
     RectF view = m_camera.view(alpha, visibleWidth, visibleHeight);
+    m_viewWidth = view.width; // для источников звука «только на экране» (M15b)
+    m_viewHeight = view.height;
     float zoom = m_camera.zoom(alpha);
     // Переход к бою: вид сужается к герою — он остаётся на месте, мир вокруг приближается (множитель масштаба камеры).
     const float encounter = encounterZoom();

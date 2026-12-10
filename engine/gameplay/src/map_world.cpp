@@ -170,21 +170,26 @@ bool MapWorld::tryStep(scene::Entity entity, const StepIntent& intent, bool dash
 
 void MapWorld::updateAnimations() {
     ++m_time;
-    m_registry.view<CharacterGraphic, StepMovement>().each([](CharacterGraphic& graphic, const StepMovement& step) {
-        if (graphic.sheet == nullptr) {
-            return;
-        }
-        const data::CharacterSheetDef& sheet = graphic.sheet->def;
-        if (step.moving) {
-            const data::ClipDef* walk = sheet.clip("walk");
-            graphic.clip.play(walk != nullptr ? walk : sheet.clip("idle"));
-            // Скорость анимации — по скорости шага: при беге ноги двигаются вдвое чаще.
-            graphic.clip.advance(kWalkStepTicks * 100 / step.length);
-        } else {
-            graphic.clip.play(sheet.clip("idle"));
-            graphic.clip.advance();
-        }
-    });
+    m_footsteps.clear();
+    m_registry.view<CharacterGraphic, StepMovement>().each(
+        [this](scene::Entity entity, CharacterGraphic& graphic, const StepMovement& step) {
+            if (graphic.sheet == nullptr) {
+                return;
+            }
+            const data::CharacterSheetDef& sheet = graphic.sheet->def;
+            if (step.moving) {
+                const data::ClipDef* walk = sheet.clip("walk");
+                graphic.clip.play(walk != nullptr ? walk : sheet.clip("idle"));
+                // Скорость анимации — по скорости шага: при беге ноги двигаются вдвое чаще.
+                graphic.clip.advance(kWalkStepTicks * 100 / step.length);
+            } else {
+                graphic.clip.play(sheet.clip("idle"));
+                graphic.clip.advance();
+            }
+            if (const std::string* event = graphic.clip.event(); event != nullptr && *event == "footstep") {
+                m_footsteps.push_back(entity);
+            }
+        });
 }
 
 void MapWorld::teleport(scene::Entity entity, int x, int y, std::optional<Direction> direction) {

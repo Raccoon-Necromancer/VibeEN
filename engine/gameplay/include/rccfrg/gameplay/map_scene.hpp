@@ -15,6 +15,7 @@
 #include <rccfrg/gameplay/plugin_shaders.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
+#include <rccfrg/gameplay/sound_sources.hpp>
 #include <rccfrg/gameplay/weather.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
@@ -190,6 +191,8 @@ public:
     }
     // Освещение и тени последнего кадра (M13d; строка «Время» панели отладки, тесты).
     [[nodiscard]] const MapLighting& lighting() const noexcept { return m_lighting; }
+    // Источники звука страниц (M15b): что звучит — для отладки и тестов.
+    [[nodiscard]] const SoundSources& soundSources() const noexcept { return m_soundSources; }
     // Эффект частиц effect (particles.json) на герое (kRoutePlayer), событии по ID или в клетке (kParticlesAtCell):
     // once — частицы рождаются в пределах длительности эффекта (без неё — секунду); stop — снять (effect 0 — все
     // эффекты цели из команд и плагинов). false — эффекта или цели нет.
@@ -294,7 +297,7 @@ private:
     [[nodiscard]] bool routeRunning(int target, int eventId) const override;
     [[nodiscard]] const data::CommonEventDef* commonEvent(int id) const override;
     void playMusic(const data::PlayMusicCommand& command) override;
-    void playSound(const data::PlaySoundCommand& command) override;
+    void playSound(const data::PlaySoundCommand& command, int eventId) override;
     bool audioCommand(const data::EventCommand& command) override;
     [[nodiscard]] bool jinglePlaying() const override;
     std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) override;
@@ -381,6 +384,14 @@ private:
     [[nodiscard]] std::pair<float, float> cameraTarget() const;
     // Камера сразу в цели: вход на карту, перенос по той же карте, загрузка.
     void jumpCamera();
+
+    // --- позиционный звук (map_events.cpp, M15b) ---
+    // Источники звука страниц: каждый шаг сцены — после камеры (слушатель — её центр).
+    void updateSoundSources();
+    // Звуки шагов героя по тегу местности (кадр "footstep" листа).
+    void playFootsteps();
+    // Слушатель — центр камеры, клетки.
+    [[nodiscard]] std::pair<float, float> listener() const;
 
     // --- отрисовка (map_scene.cpp) ---
     void buildTileLayers(render::Renderer& renderer);
@@ -482,6 +493,14 @@ private:
     int m_nextPluginLight = 1;
     static constexpr std::size_t kMaxPluginLights = 256;
     bool m_lightingLogged = false; // первый кадр со светом записан в лог (проверки)
+
+    // Позиционный звук (M15b): источники страниц, список кадра (без выделений после первого), размер вида для
+    // «только на экране» (лп, из последнего кадра; 0 — кадра ещё не было) и счётчик шагов героя (высота шага).
+    SoundSources m_soundSources;
+    std::vector<SoundSources::Source> m_soundSourceList;
+    float m_viewWidth = 0.0f;
+    float m_viewHeight = 0.0f;
+    int m_footstepCount = 0;
 };
 
 } // namespace rccfrg::gameplay

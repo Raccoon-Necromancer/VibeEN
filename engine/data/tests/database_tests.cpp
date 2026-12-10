@@ -1027,3 +1027,36 @@ TEST_CASE("Виды слотов и наборы снаряжения (M5d)") {
         CHECK(contains(validateDatabase(db).message, "sets[1].items[0].armor»: вещь уже входит в набор 1"));
     }
 }
+
+TEST_CASE("Звуки шагов в system.json (M15b): по тегу местности, тег — один раз") {
+    const auto plain = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1 })"), "system.json");
+    REQUIRE_MESSAGE(plain.ok(), plain.error);
+    CHECK(plain.value->footsteps.empty());
+    CHECK(plain.value->footstep(0) == nullptr);
+
+    const auto custom = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "footsteps": [
+        { "tag": 1, "file": "assets/audio/sounds/step-grass.ogg", "volume": 50 },
+        { "file": "assets/audio/sounds/step-dirt.ogg" },
+        { "tag": 2, "file": "assets/audio/sounds/step-wood.ogg", "pitch": 90 } ] })"),
+                                    "system.json");
+    REQUIRE_MESSAGE(custom.ok(), custom.error);
+    REQUIRE(custom.value->footsteps.size() == 3);
+    REQUIRE(custom.value->footstep(1) != nullptr);
+    CHECK(custom.value->footstep(1)->file == "assets/audio/sounds/step-grass.ogg");
+    CHECK(custom.value->footstep(1)->volume == 50);
+    CHECK(custom.value->footstep(0)->file == "assets/audio/sounds/step-dirt.ogg"); // без "tag" — клетки без тега
+    CHECK(custom.value->footstep(2)->pitch == 90);
+    CHECK(custom.value->footstep(3) == nullptr);
+
+    const auto errorOf = [](std::string_view footsteps) {
+        return parseSystem(bytes(std::string(R"({ "format": "rccfrg.system", "version": 1, "footsteps": )") +
+                                 std::string(footsteps) + " }"),
+                           "system.json")
+            .error;
+    };
+    CHECK(contains(errorOf(R"({ "tag": 1 })"), "«footsteps»"));
+    CHECK(contains(errorOf(R"([ { "tag": 1 } ])"), "«footsteps[0]»: у звука шага нет файла"));
+    CHECK(contains(errorOf(R"([ { "tag": 1, "file": "a.ogg" }, { "tag": 1, "file": "b.ogg" } ])"),
+                   "«footsteps[1].tag»: тег 1 уже есть"));
+    CHECK(contains(errorOf(R"([ { "file": "a.ogg", "volume": 120 } ])"), "«footsteps[0].volume»"));
+}

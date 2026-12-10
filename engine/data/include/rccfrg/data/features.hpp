@@ -45,6 +45,7 @@ struct Features {
     bool plugins = true; // плагины JavaScript
     bool virtualGamepad = true; // экранный геймпад телефона
     bool debugPanel = true; // панель отладки F3 в собранной игре
+    bool positionalSound = true; // позиционный звук (M15b): источники звука страниц, позиция у команды «Звук»
     // Графика.
     bool particles = true; // эффекты частиц: команда «Частицы», частицы страниц, particles.*, погода-эффект
     bool weather = true; // погода карт, команда «Погода», weather.*, гром
@@ -69,10 +70,11 @@ RCCFRG_REFLECT(Features, RCCFRG_FIELD(battle, core::omitDefault()), RCCFRG_FIELD
                RCCFRG_FIELD(menuEquipment, core::omitDefault()), RCCFRG_FIELD(menuStatus, core::omitDefault()),
                RCCFRG_FIELD(menuFormation, core::omitDefault()), RCCFRG_FIELD(plugins, core::omitDefault()),
                RCCFRG_FIELD(virtualGamepad, core::omitDefault()), RCCFRG_FIELD(debugPanel, core::omitDefault()),
-               RCCFRG_FIELD(particles, core::omitDefault()), RCCFRG_FIELD(weather, core::omitDefault()),
-               RCCFRG_FIELD(screenEffects, core::omitDefault()), RCCFRG_FIELD(lighting, core::omitDefault()),
-               RCCFRG_FIELD(parallax, core::omitDefault()), RCCFRG_FIELD(pluginShaders, core::omitDefault()),
-               RCCFRG_FIELD(saveThumbnails, core::omitDefault()), RCCFRG_FIELD(dissolve, core::omitDefault()))
+               RCCFRG_FIELD(positionalSound, core::omitDefault()), RCCFRG_FIELD(particles, core::omitDefault()),
+               RCCFRG_FIELD(weather, core::omitDefault()), RCCFRG_FIELD(screenEffects, core::omitDefault()),
+               RCCFRG_FIELD(lighting, core::omitDefault()), RCCFRG_FIELD(parallax, core::omitDefault()),
+               RCCFRG_FIELD(pluginShaders, core::omitDefault()), RCCFRG_FIELD(saveThumbnails, core::omitDefault()),
+               RCCFRG_FIELD(dissolve, core::omitDefault()))
 
 // Уровень API плагинов, с которого есть выключатели (группа features, поле манифеста "features").
 inline constexpr int kFeaturesApiLevel = 5;

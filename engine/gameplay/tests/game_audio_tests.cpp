@@ -2,6 +2,7 @@
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/gameplay/game_audio.hpp>
+#include <rccfrg/gameplay/sound_sources.hpp>
 
 #include <doctest/doctest.h>
 
@@ -164,4 +165,76 @@ TEST_CASE("Звук игры (M15b): метаданные звука — пет�
     CHECK(provider((dir / "broken.ogg").string()) == audio::SoundTuning{});
     CHECK(provider((dir / "none.ogg").string()) == audio::SoundTuning{});
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Позиционный звук (M15b): громкость линейно до радиуса, панорама по горизонтали, через край карты") {
+    using gameplay::positionalMix;
+    const gameplay::PositionalMix here = positionalMix(5.5f, 5.5f, 5.5f, 5.5f, 6.0f);
+    CHECK(here.volume == doctest::Approx(1.0f));
+    CHECK(here.pan == doctest::Approx(0.0f));
+    const gameplay::PositionalMix left = positionalMix(5.5f, 5.5f, 2.5f, 5.5f, 6.0f);
+    CHECK(left.distance == doctest::Approx(3.0f));
+    CHECK(left.volume == doctest::Approx(0.5f));
+    CHECK(left.pan == doctest::Approx(-gameplay::kMaxPositionalPan));
+    const gameplay::PositionalMix diagonal = positionalMix(0.0f, 0.0f, 3.0f, 4.0f, 10.0f);
+    CHECK(diagonal.volume == doctest::Approx(0.5f));
+    CHECK(diagonal.pan == doctest::Approx(0.6f * gameplay::kMaxPositionalPan)); // направление: 3 из 5
+    CHECK(positionalMix(0.0f, 0.0f, 0.0f, 6.0f, 6.0f).volume == 0.0f); // на радиусе — тишина
+    CHECK(positionalMix(0.0f, 0.0f, 0.5f, 0.0f, 6.0f).pan == doctest::Approx(0.5f * gameplay::kMaxPositionalPan));
+    // Зацикленная по X карта шириной 40: источник в клетке 39 — в двух клетках слева через край.
+    const gameplay::PositionalMix wrapped = positionalMix(1.5f, 5.5f, 39.5f, 5.5f, 6.0f, 40.0f);
+    CHECK(wrapped.distance == doctest::Approx(2.0f));
+    CHECK(wrapped.pan < 0.0f);
+    CHECK(positionalMix(1.5f, 5.5f, 39.5f, 5.5f, 6.0f).volume == 0.0f); // без зацикливания — далеко
+    // По Y — так же; слушатель за краем (камера зацикленной карты) — тоже.
+    CHECK(positionalMix(5.5f, 0.5f, 5.5f, 29.5f, 6.0f, 0.0f, 30.0f).distance == doctest::Approx(1.0f));
+    CHECK(positionalMix(41.5f, 5.5f, 2.5f, 5.5f, 6.0f, 40.0f).distance == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Источники звука карты (M15b): за радиусом без голоса, ближние важнее, «только на экране»") {
+    auto audio = audio::AudioSystem::create({.device = false});
+    gameplay::SoundSources sources;
+    sources.bind(audio.get(), nullptr);
+    // Десять источников в ряд через клетку: голосов восемь — у ближних.
+    std::vector<data::SoundSource> sounds(10, data::SoundSource{"assets/audio/ambience/fire.ogg", 100, 100, 30});
+    std::vector<gameplay::SoundSources::Source> list;
+    for (int i = 0; i < 10; ++i) {
+        list.push_back({i + 1, &sounds[static_cast<std::size_t>(i)], 0.5f + static_cast<float>(i), 0.5f, true});
+    }
+    sources.update(list, 0.5f, 0.5f);
+    CHECK(sources.playing() == audio::kMaxEmitters);
+    CHECK(audio->stats().emitters == audio::kMaxEmitters);
+    CHECK(sources.isPlaying(1));
+    CHECK(sources.isPlaying(8));
+    CHECK_FALSE(sources.isPlaying(9));
+    CHECK(sources.volumeOf(1) == doctest::Approx(1.0f));
+    CHECK(sources.volumeOf(4) == doctest::Approx(0.9f));
+    // Слушатель ушёл к дальнему краю ряда: звучат дальние, голоса ближних освободились.
+    sources.update(list, 9.5f, 0.5f);
+    CHECK(sources.isPlaying(10));
+    CHECK(sources.isPlaying(3));
+    CHECK_FALSE(sources.isPlaying(2));
+    CHECK(audio->stats().emitters == audio::kMaxEmitters);
+    // Далеко от всех — ни одного голоса.
+    sources.update(list, 200.5f, 0.5f);
+    CHECK(sources.playing() == 0);
+    CHECK(audio->stats().emitters == 0);
+    // «Только на экране»: невидимое событие молчит.
+    data::SoundSource shy{"assets/audio/ambience/fire.ogg", 100, 100, 6, true};
+    const gameplay::SoundSources::Source hidden{20, &shy, 1.5f, 1.5f, false};
+    sources.update(std::span(&hidden, 1), 1.5f, 1.5f);
+    CHECK(sources.playing() == 0);
+    gameplay::SoundSources::Source shown = hidden;
+    shown.visible = true;
+    sources.update(std::span(&shown, 1), 1.5f, 1.5f);
+    CHECK(sources.isPlaying(20));
+    // Другой звук у того же события (сменилась страница) — новый голос вместо прежнего.
+    data::SoundSource other{"assets/audio/ambience/wind.ogg", 50, 100, 6};
+    shown.sound = &other;
+    sources.update(std::span(&shown, 1), 1.5f, 1.5f);
+    CHECK(sources.playing() == 1);
+    CHECK(audio->stats().emitters == 1);
+    CHECK(sources.volumeOf(20) == doctest::Approx(0.5f));
+    sources.stopAll();
+    CHECK(audio->stats().emitters == 0);
 }

@@ -276,11 +276,24 @@ RCCFRG_REFLECT(PlayMusicCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFR
 
 // { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 100, "pitch": 100, "pan": 0 }
 // "pitch" — 50–200 %, "pan" — −100…100 (M15a).
+// Позиция (M15b, позиционный звук): "target": "player" | "this" | 3 | "cell" (с "x" и "y"), "radius": 8 — звук из
+// клетки героя, события или клетки: громкость падает до нуля на радиусе (клетки), панорама — по горизонтали от центра
+// камеры (тогда "pan" не действует). Без "target" — звук без позиции.
+inline constexpr int kSoundNoTarget = -3; // звук без позиции
+inline constexpr int kSoundAtCell = -2; // как kParticlesAtCell
+inline constexpr int kMinSoundRadius = 1;
+inline constexpr int kMaxSoundRadius = 64;
 struct PlaySoundCommand {
     std::string file;
     int volume = 100;
     int pitch = 100;
     int pan = 0;
+    int target = kSoundNoTarget; // kSoundNoTarget, kRoutePlayer, kRouteThisEvent, ID события или kSoundAtCell
+    int x = 0; // клетка (kSoundAtCell)
+    int y = 0;
+    int radius = 8; // клетки
+
+    [[nodiscard]] bool positional() const noexcept { return target != kSoundNoTarget; }
 };
 RCCFRG_REFLECT(PlaySoundCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(pitch), RCCFRG_FIELD(pan))
 
@@ -729,6 +742,32 @@ struct EventGraphic {
     [[nodiscard]] bool empty() const noexcept { return sheet.empty() && tile.empty(); }
 };
 
+// Источник звука страницы (M15b, решение 7 плана M15): пока страница действует, из клетки события звучит зацикленный
+// звук мира. Громкость линейно падает до нуля на радиусе (клетки), панорама — по горизонтали от центра камеры; на
+// зацикленной карте расстояние считается и через край. Источник за радиусом не держит голоса.
+//   "sound": { "file": "assets/audio/ambience/fire.ogg", "volume": 80, "pitch": 100, "radius": 6, "onScreen": false }
+// "onScreen": true — звучит, только пока событие на экране.
+struct SoundSource {
+    std::string file;
+    int volume = 100;
+    int pitch = 100;
+    int radius = 6;
+    bool onScreen = false;
+
+    friend bool operator==(const SoundSource&, const SoundSource&) = default;
+};
+RCCFRG_REFLECT(SoundSource, RCCFRG_FIELD(file, core::label("source.file"), core::asset("assets/audio")),
+               RCCFRG_FIELD(volume, core::label("source.volume"), core::range(0, 100), core::absent(100)),
+               RCCFRG_FIELD(pitch, core::label("source.pitch"), core::range(kMinSoundPitch, kMaxSoundPitch),
+                            core::absent(100)),
+               RCCFRG_FIELD(radius, core::label("source.radius"), core::hint("source.radiusHint"),
+                            core::range(kMinSoundRadius, kMaxSoundRadius), core::absent(6)),
+               RCCFRG_FIELD(onScreen, core::label("source.onScreen"), core::hint("source.onScreenHint"),
+                            core::omitDefault()))
+
+// Проверка после чтения: файл задан.
+[[nodiscard]] std::string rccfrgValidate(const SoundSource& source);
+
 // Страница события:
 //
 //   { "conditions": { ... }, "graphic": { "sheet": "villager", "direction": "down" } (или { "tile": { ... } }),
@@ -738,7 +777,7 @@ struct EventGraphic {
 //
 // Все поля необязательны. "particles" — эффект частиц, который идёт на событии, пока страница активна (M13a).
 // "light" — свет события (M13d, data/lighting.hpp), "shadow" — отбрасывает ли тень (по умолчанию — у персонажа да,
-// у тайла нет).
+// у тайла нет). "sound" — источник звука (M15b, SoundSource).
 // "directionFix": true — событие не поворачивается к герою при разговоре
 // (сундук, табличка: направление листа — это их вид, например закрытый и открытый сундук).
 struct EventPage {
@@ -754,6 +793,7 @@ struct EventPage {
     // Отбрасывает ли событие тень (M13d); нет поля — да у персонажа (лист), нет у тайла и невидимого.
     std::optional<bool> shadow;
     std::optional<MaterialSetting> material; // материал персонажа (M13e); нет — обычный спрайт
+    std::optional<SoundSource> sound; // источник звука (M15b); нет — тихо
     CommandList commands;
 
     [[nodiscard]] bool castsShadow() const noexcept { return shadow.value_or(!graphic.sheet.empty()); }

@@ -314,6 +314,16 @@ public:
     bool jinglePlaying() const override { return false; }
     void stopJingle(float) override {} // уже доиграл: событие — в update()
     void playSound(const std::string&, float, float, float, SoundBus) override {}
+    // Без устройства источник «звучит»: место занято, пока его не остановят (тесты логики позиционного звука).
+    int startEmitter(const std::string& path, const SoundParams&, float) override {
+        if (path.empty() || m_emitters.size() >= static_cast<std::size_t>(kMaxEmitters)) {
+            return 0;
+        }
+        m_emitters.push_back(++m_nextEmitter);
+        return m_nextEmitter;
+    }
+    void moveEmitter(int, float, float) override {}
+    void stopEmitter(int id, float) override { std::erase(m_emitters, id); }
     void stopSounds() override {}
     int activeSounds() const override { return 0; }
     AudioStats stats() const override {
@@ -321,6 +331,7 @@ public:
         for (const AmbienceTrack& track : m_ambience) {
             stats.ambience += track.path.empty() ? 0 : 1;
         }
+        stats.emitters = static_cast<int>(m_emitters.size());
         return stats;
     }
     void setVolume(Bus bus, float value) override { m_volumes[static_cast<int>(bus)] = std::clamp(value, 0.0f, 1.0f); }
@@ -341,6 +352,8 @@ private:
     MusicState m_music;
     AmbienceState m_ambience;
     std::string m_endedJingle;
+    std::vector<int> m_emitters;
+    int m_nextEmitter = 0;
     float m_volumes[kBusCount] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     std::atomic<bool> m_paused{false};
 };
@@ -349,8 +362,9 @@ class MiniaudioSystem final : public AudioBase {
     using VoicePtr = core::Pool<Voice>::Ptr;
     static constexpr std::size_t kMaxSounds = 32; // звуков сразу
     static constexpr std::size_t kMaxFading = 12; // затихающих музыки и фона сразу
-    // Музыка, джингл, дорожки фона, затихающие и звуки: голоса берутся из пула, память за кадр не выделяется (M12d).
-    static constexpr std::size_t kVoices = kMaxSounds + kMaxFading + 2 + kAmbienceTracks;
+    // Музыка, джингл, дорожки фона, источники на карте (M15b), затихающие и звуки: голоса берутся из пула, память за
+    // кадр не выделяется (M12d).
+    static constexpr std::size_t kVoices = kMaxSounds + kMaxFading + 2 + kAmbienceTracks + kMaxEmitters;
 
     static std::vector<VoicePtr> reserved(std::size_t count) {
         std::vector<VoicePtr> list;
@@ -374,6 +388,11 @@ class MiniaudioSystem final : public AudioBase {
         AmbienceTrack track;
     };
 
+    struct Emitter {
+        int id = 0; // 0 — место свободно
+        VoicePtr voice;
+    };
+
 public:
     ~MiniaudioSystem() override {
         m_sounds.clear();
@@ -382,6 +401,9 @@ public:
         m_jingle.reset();
         for (Ambience& track : m_ambience) {
             track.voice.reset();
+        }
+        for (Emitter& emitter : m_emitters) {
+            emitter.voice.reset();
         }
         if (m_groupsReady) {
             ma_sound_group_uninit(&m_worldGroup);
@@ -398,6 +420,8 @@ public:
 
     bool init() {
         ma_engine_config config = ma_engine_config_init();
+        // Громкость меняется плавно (~10 мс): источники на карте меняют её каждый кадр — без щелчков (M15b).
+        config.defaultVolumeSmoothTimeInPCMFrames = 480;
         if (ma_engine_init(&config, &m_engine) != MA_SUCCESS) {
             return false;
         }
@@ -603,6 +627,38 @@ public:
         m_sounds.push_back({std::move(voice), bus});
     }
 
+    int startEmitter(const std::string& path, const SoundParams& params, float fadeSeconds) override {
+        const auto free =
+            std::find_if(m_emitters.begin(), m_emitters.end(), [](const Emitter& e) { return e.id == 0; });
+        if (free == m_emitters.end()) {
+            return 0;
+        }
+        VoicePtr voice = makeVoice(path, &m_worldGroup, true);
+        if (!voice) {
+            return 0;
+        }
+        applyParams(*voice, params);
+        ma_sound_set_fade_in_milliseconds(&voice->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
+        ma_sound_start(&voice->sound);
+        free->id = ++m_nextEmitter;
+        free->voice = std::move(voice);
+        return free->id;
+    }
+
+    void moveEmitter(int id, float volume, float pan) override {
+        if (Emitter* emitter = findEmitter(id)) {
+            ma_sound_set_volume(&emitter->voice->sound, std::max(0.0f, volume * emitter->voice->gain));
+            ma_sound_set_pan(&emitter->voice->sound, clampPan(pan));
+        }
+    }
+
+    void stopEmitter(int id, float fadeSeconds) override {
+        if (Emitter* emitter = findEmitter(id)) {
+            fadeOut(emitter->voice, fadeSeconds);
+            emitter->id = 0;
+        }
+    }
+
     void stopSounds() override {
         for (Sound& sound : m_sounds) {
             fadeOut(sound.voice, kSoundStopFade);
@@ -623,6 +679,9 @@ public:
         stats.musicHeld = m_musicHeld;
         stats.voices = static_cast<int>(m_voices.used());
         stats.musicLoops = m_music ? m_music->source.wraps.load(std::memory_order_relaxed) : 0;
+        for (const Emitter& emitter : m_emitters) {
+            stats.emitters += emitter.id != 0 ? 1 : 0;
+        }
         return stats;
     }
 
@@ -694,6 +753,9 @@ public:
         for (const Ambience& slot : m_ambience) {
             service(slot.voice);
         }
+        for (const Emitter& emitter : m_emitters) {
+            service(emitter.voice);
+        }
         for (const VoicePtr& voice : m_fading) {
             service(voice);
         }
@@ -709,6 +771,15 @@ public:
     }
 
 private:
+    Emitter* findEmitter(int id) {
+        if (id == 0) {
+            return nullptr;
+        }
+        const auto it =
+            std::find_if(m_emitters.begin(), m_emitters.end(), [&](const Emitter& e) { return e.id == id; });
+        return it != m_emitters.end() && it->voice ? &*it : nullptr;
+    }
+
     static void applyParams(Voice& voice, const SoundParams& params) {
         ma_sound_set_volume(&voice.sound, std::max(0.0f, params.volume * voice.gain));
         ma_sound_set_pitch(&voice.sound, clampPitch(params.pitch));
@@ -959,6 +1030,8 @@ private:
     VoicePtr m_music;
     VoicePtr m_jingle;
     std::array<Ambience, kAmbienceTracks> m_ambience;
+    std::array<Emitter, kMaxEmitters> m_emitters;
+    int m_nextEmitter = 0;
     std::vector<VoicePtr> m_fading = reserved(kMaxFading); // прежние музыка и фон затихают
     std::vector<Sound> m_sounds = reservedSounds();
 };

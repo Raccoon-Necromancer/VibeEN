@@ -2,6 +2,7 @@
 // ввод — синтетические события SDL, окно сообщений — заглушка, которая держит сообщение открытым, пока
 // тест не разрешит ответить.
 
+#include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
@@ -1036,6 +1037,53 @@ TEST_CASE("Фон карты: при входе — дорожки карты, �
     CHECK(std::all_of(sound.ambience().begin(), sound.ambience().end(),
                       [](const data::SoundSetting& track) { return track.file.empty(); }));
     CHECK(sound.music().file == "assets/audio/music/house.ogg"); // карта без музыки — музыка та же
+}
+
+TEST_CASE("Источники звука страниц (M15b): в радиусе звучат, за ним — без голоса; выключатель; шаги героя") {
+    // Камера — у героя в клетке (4, 2): источник в клетке (5, 2) — в клетке справа, (8, 4) — за радиусом.
+    constexpr std::string_view kEvents = R"([
+  { "id": 1, "name": "Очаг", "x": 5, "y": 2, "pages": [
+      { "priority": "below", "sound": { "file": "assets/audio/ambience/wind.ogg", "volume": 80, "radius": 4 } } ] },
+  { "id": 2, "name": "Ручей", "x": 8, "y": 4, "pages": [
+      { "priority": "below", "sound": { "file": "assets/audio/ambience/birds.ogg", "radius": 4 } } ] } ])";
+    Lab lab("rccfrg-map-scene-sources", kEvents);
+    auto audio = audio::AudioSystem::create({.device = false});
+    lab.context().audio = audio.get();
+    MapScene& scene = lab.open(4, 2);
+    lab.run(2);
+    CHECK(scene.soundSources().isPlaying(1));
+    CHECK_FALSE(scene.soundSources().isPlaying(2));
+    CHECK(scene.soundSources().volumeOf(1) == doctest::Approx(0.8f * 0.75f));
+    CHECK(audio->stats().emitters == 1);
+
+    // Шаги героя: кадр "footstep" листа — звук по тегу местности (у клеток лаборатории тега нет — строка тега 0).
+    lab.game().database.system.footsteps = {{0, "assets/audio/sounds/ok.ogg", 50, 100}};
+    int steps = 0;
+    lab.key(SDL_SCANCODE_LEFT, true);
+    for (int i = 0; i < 40; ++i) {
+        lab.run(1);
+        const std::vector<scene::Entity>& footsteps = scene.world().footsteps();
+        steps += static_cast<int>(std::count(footsteps.begin(), footsteps.end(), scene.player()));
+    }
+    lab.key(SDL_SCANCODE_LEFT, false);
+    CHECK(steps >= 2);
+
+    // Позиционный звук выключен (M14b) — источники затихают.
+    MapScene& back = lab.open(4, 2);
+    lab.run(1);
+    CHECK(back.soundSources().isPlaying(1));
+    lab.game().project.features.positionalSound = false;
+    lab.run(1);
+    CHECK(back.soundSources().playing() == 0);
+    CHECK(audio->stats().emitters == 0);
+    lab.game().project.features.positionalSound = true;
+    lab.run(1);
+    CHECK(audio->stats().emitters == 1);
+    // Уход с карты — голоса свободны.
+    lab.writeMap("[]");
+    lab.open(1, 2);
+    CHECK(audio->stats().emitters == 0);
+    lab.context().audio = nullptr;
 }
 
 TEST_CASE("Зацикленная карта: копии чанков и персонажей у края, камера не упирается в край (M13c)") {

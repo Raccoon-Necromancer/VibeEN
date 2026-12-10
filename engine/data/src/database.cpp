@@ -1257,6 +1257,22 @@ std::optional<int> NameTable::switchId(std::string_view name) const noexcept {
     return std::nullopt;
 }
 
+std::string rccfrgValidate(const FootstepSound& step) {
+    if (step.file.empty()) {
+        return core::msg("system.footstepNoFile", "у звука шага нет файла (\"file\")");
+    }
+    return {};
+}
+
+const FootstepSound* SystemDef::footstep(int terrainTag) const noexcept {
+    for (const FootstepSound& step : footsteps) {
+        if (step.tag == terrainTag) {
+            return &step;
+        }
+    }
+    return nullptr;
+}
+
 std::string_view formulaStatKey(FormulaStat stat) noexcept {
     for (const auto& [key, value] : kFormulaStats) {
         if (value == stat) {
@@ -1547,6 +1563,21 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
                 out.ambience = intRange(*volumes, "ambience", "audio.volumes", 0, 100, 100);
                 out.jingle = intRange(*volumes, "jingle", "audio.volumes", 0, 100, 100);
                 out.sound = intRange(*volumes, "sound", "audio.volumes", 0, 100, 100);
+            }
+        }
+        // Звуки шагов (M15b): тег — один раз.
+        if (const Json* footsteps = optionalField(document, "footsteps")) {
+            const Json& list = requireArray(*footsteps, "footsteps");
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const std::string at = element("footsteps", i);
+                requireObject(list[i], at);
+                FootstepSound step;
+                readJson(list[i], step, at);
+                if (system.footstep(step.tag) != nullptr) {
+                    fail(child(at, "tag"),
+                         core::msg("system.footstepTag", "тег {0} уже есть в таблице шагов", step.tag));
+                }
+                system.footsteps.push_back(std::move(step));
             }
         }
         // Фанфары победы до M15a — "battle.victoryMusic": теперь это джингл победы.

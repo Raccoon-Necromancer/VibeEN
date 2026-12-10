@@ -520,6 +520,13 @@ declare module "rccfrg" {
         playJingle(file: string, volume?: number, pitch?: number, pan?: number, duck?: boolean): void;
         /** A world sound (pitch 50–200). @since API 6 */
         playSound(file: string, volume?: number, pitch?: number, pan?: number): void;
+        /**
+         * A world sound with a position (M15b): from the hero's cell ("player"), an event (ID) or a cell ({ x, y }) —
+         * the volume falls to zero at the radius in cells (8), the pan follows the horizontal offset from the camera
+         * center. Off the map or with positional sound turned off — a sound without a position. @since API 6
+         */
+        playSoundAt(file: string, at: "player" | number | { x: number; y: number }, radius?: number, volume?: number,
+                    pitch?: number): void;
         /** Cut off the sounds; music, ambience and jingle keep playing. @since API 6 */
         stopSounds(): void;
         /** What is playing: music, 4 ambience tracks (silent — empty file), whether a jingle plays. No permission. @since API 6 */

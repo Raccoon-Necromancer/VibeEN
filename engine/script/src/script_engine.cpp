@@ -1869,6 +1869,58 @@ struct ScriptEngine::Impl {
         return JS_UNDEFINED;
     }
 
+    // audio.playSoundAt(file, at, radius?, volume?, pitch?) — звук с позицией (M15b): at — "player", ID события или
+    // { x, y } — клетка; громкость и панорама — по расстоянию от центра камеры. Не на карте — звук без позиции.
+    static JSValue audioPlaySoundAt(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        constexpr const char* kUsage =
+            "audio.playSoundAt(file, at: \"player\" | eventId | { x, y }, radius?, volume?, pitch?)";
+        data::PlaySoundCommand command;
+        if (!audioFile(self, ctx, argc, argv, 0, false, kUsage, command.file)) {
+            return JS_EXCEPTION;
+        }
+        if (argc < 2) {
+            return JS_ThrowTypeError(ctx, "%s", kUsage);
+        }
+        if (JS_IsObject(argv[1])) {
+            int cell[2] = {0, 0};
+            const char* const keys[2] = {"x", "y"};
+            for (int i = 0; i < 2; ++i) {
+                const JSValue value = JS_GetPropertyStr(ctx, argv[1], keys[i]);
+                const bool ok = !JS_IsException(value) && readId(ctx, value, cell[i], 0);
+                JS_FreeValue(ctx, value);
+                if (!ok) {
+                    return JS_ThrowRangeError(ctx, "%s", kUsage);
+                }
+            }
+            command.target = data::kSoundAtCell;
+            command.x = std::min(cell[0], 1023);
+            command.y = std::min(cell[1], 1023);
+        } else if (JS_IsString(argv[1])) {
+            std::string name;
+            if (!self.argString(argv[1], name)) {
+                return JS_EXCEPTION;
+            }
+            if (name == "player") {
+                command.target = data::kRoutePlayer;
+            } else if (!readId(ctx, argv[1], command.target)) {
+                return JS_EXCEPTION;
+            }
+        } else if (!readId(ctx, argv[1], command.target)) {
+            return JS_EXCEPTION;
+        }
+        if (!optionalInt(ctx, argc, argv, 2, data::kMinSoundRadius, data::kMaxSoundRadius, 8, command.radius) ||
+            !optionalInt(ctx, argc, argv, 3, 0, 100, 100, command.volume) ||
+            !optionalInt(ctx, argc, argv, 4, 50, 200, 100, command.pitch)) {
+            return JS_EXCEPTION;
+        }
+        if (self.screen != nullptr) {
+            (void)self.screen->pluginCommand({command});
+        } else if (self.audio != nullptr) {
+            self.audio->playSound({command.file, command.volume, command.pitch, 0});
+        }
+        return JS_UNDEFINED;
+    }
+
     static JSValue audioStopSounds(Impl& self, JSContext* /*ctx*/, int /*argc*/, JSValueConst* /*argv*/) {
         if (self.audio != nullptr) {
             self.audio->stopSounds();
@@ -2253,6 +2305,7 @@ struct ScriptEngine::Impl {
             {"audio.stopAmbience", audioStopAmbience},
             {"audio.playJingle", audioPlayJingle},
             {"audio.playSound", audioPlaySound},
+            {"audio.playSoundAt", audioPlaySoundAt},
             {"audio.stopSounds", audioStopSounds},
             {"audio.current", audioCurrent},
         };

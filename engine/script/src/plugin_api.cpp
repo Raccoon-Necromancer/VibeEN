@@ -89,6 +89,8 @@ constexpr PluginApiEntry kLevel6[] = {
     {"audio.stopAmbience", K::Function, "audio", 6, 0, 2, "дорожка фона затихает (0 — все)"},
     {"audio.playJingle", K::Function, "audio", 6, 0, 5, "джингл: музыка на паузе (или приглушена) до его конца"},
     {"audio.playSound", K::Function, "audio", 6, 0, 4, "звук: файл, громкость, высота, панорама"},
+    {"audio.playSoundAt", K::Function, "audio", 6, 0, 5,
+     "звук с позицией (M15b): файл, герой, событие или клетка, радиус, громкость, высота"},
     {"audio.stopSounds", K::Function, "audio", 6, 0, 0, "оборвать звуки (не музыку, фон и джингл)"},
     {"audio.current", K::Function, "", 6, 0, 0, "что звучит: музыка, дорожки фона, джингл"},
 };

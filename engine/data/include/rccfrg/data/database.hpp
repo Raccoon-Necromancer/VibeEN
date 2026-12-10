@@ -595,6 +595,31 @@ struct AudioSystemDef {
     } volumes;
 };
 
+// Звуки шагов (M15b, блок "footsteps" файла system.json; редактор — «Геймплей → Звуки шагов»): звук шага героя по тегу
+// местности клетки (свойство тайла "terrainTag", 3.1). Играет на событии кадра "footstep" листа персонажа.
+//
+//   "footsteps": [ { "tag": 1, "file": "assets/audio/sounds/step-grass.ogg", "volume": 50 },
+//                  { "tag": 2, "file": "assets/audio/sounds/step-wood.ogg", "volume": 70, "pitch": 90 } ]
+//
+// Тег 0 — клетки без тега. Нет строки для тега — шаг тихий. Высота каждого шага чуть меняется (±4 %), чтобы шаги не
+// звучали одинаково.
+struct FootstepSound {
+    int tag = 0;
+    std::string file;
+    int volume = 100;
+    int pitch = 100;
+
+    friend bool operator==(const FootstepSound&, const FootstepSound&) = default;
+};
+inline constexpr int kMaxTerrainTag = 999999;
+RCCFRG_REFLECT(FootstepSound, RCCFRG_FIELD(tag, core::range(-kMaxTerrainTag, kMaxTerrainTag), core::absent(0)),
+               RCCFRG_FIELD(file, core::asset("assets/audio/sounds")),
+               RCCFRG_FIELD(volume, core::range(0, 100), core::absent(100)),
+               RCCFRG_FIELD(pitch, core::range(kMinSoundPitch, kMaxSoundPitch), core::absent(100)))
+
+// Проверка после чтения: файл задан.
+[[nodiscard]] std::string rccfrgValidate(const FootstepSound& step);
+
 [[nodiscard]] std::string_view formulaStatKey(FormulaStat stat) noexcept;
 [[nodiscard]] std::optional<FormulaStat> formulaStatByKey(std::string_view key) noexcept;
 // Таблица имён по умолчанию (см. BattleSystemDef).
@@ -681,6 +706,10 @@ struct SystemDef {
     // Время суток (M13d, блок "time", data/lighting.hpp): длина суток, начало игры, переменная часа, кривая суток.
     DayTimeDef time;
     AudioSystemDef audio; // джинглы и громкости по умолчанию (M15a)
+    std::vector<FootstepSound> footsteps; // звуки шагов по тегу местности (M15b)
+
+    // Звук шага для тега местности; nullptr — шаг тихий.
+    [[nodiscard]] const FootstepSound* footstep(int terrainTag) const noexcept;
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
     // Вид вещей слота; слота нет — вид по умолчанию по ID.

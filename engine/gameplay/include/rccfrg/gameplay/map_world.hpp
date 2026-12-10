@@ -150,6 +150,8 @@ public:
     bool tryStep(scene::Entity entity, const StepIntent& intent, bool dash);
     // Обновить анимации персонажей (ходьба во время шага, иначе ожидание) и таймер тайлов.
     void updateAnimations();
+    // Персонажи, у которых в последнем updateAnimations() был кадр с событием "footstep" (M15b: звук шага).
+    [[nodiscard]] const std::vector<scene::Entity>& footsteps() const noexcept { return m_footsteps; }
 
     [[nodiscard]] bool isMoving(scene::Entity entity) const;
     // Поставить персонажа в клетку сразу, без шага (перенос в пределах карты).
@@ -184,6 +186,7 @@ private:
     scene::World m_registry;
     physics::CollisionWorld m_collision;
     std::uint64_t m_time = 0;
+    std::vector<scene::Entity> m_footsteps;
 };
 
 // Намерение шага из вектора ввода (стик, клавиши, направление на палец).
