@@ -57,7 +57,14 @@ struct VoiceSource {
     std::atomic<ma_uint64> cursor{0};
     std::atomic<std::uint8_t> spare{kSpareNone};
     std::atomic<std::uint32_t> wraps{0}; // сколько раз прошли стык петли
+    // Панорама голоса (M15b): miniaudio хранит её не атомарно и читает в потоке звука каждый буфер, поэтому её меняет
+    // только поток звука — в начале sourceRead берёт новую из pan (kNoPan — нового значения нет). Источник на карте
+    // меняет панораму каждый шаг, пока звучит: из главного потока это была гонка (нашёл ThreadSanitizer).
+    ma_panner* panner = nullptr;
+    std::atomic<float> pan{2.0f};
 };
+
+constexpr float kNoPan = 2.0f; // вне −1…1
 
 VoiceSource& sourceOf(ma_data_source* data) {
     return *static_cast<VoiceSource*>(data);
@@ -90,6 +97,9 @@ void wrapLoop(VoiceSource& source) {
 
 ma_result sourceRead(ma_data_source* data, void* out, ma_uint64 count, ma_uint64* read) {
     VoiceSource& source = sourceOf(data);
+    if (const float pan = source.pan.exchange(kNoPan, std::memory_order_acq_rel); pan != kNoPan && source.panner) {
+        ma_panner_set_pan(source.panner, pan); // miniaudio панорамирует уже прочитанное — этот же буфер
+    }
     auto* bytes = static_cast<std::uint8_t*>(out);
     const std::size_t frameBytes = source.channels * sizeof(float);
     ma_uint64 total = 0;
@@ -648,7 +658,7 @@ public:
     void moveEmitter(int id, float volume, float pan) override {
         if (Emitter* emitter = findEmitter(id)) {
             ma_sound_set_volume(&emitter->voice->sound, std::max(0.0f, volume * emitter->voice->gain));
-            ma_sound_set_pan(&emitter->voice->sound, clampPan(pan));
+            setPan(*emitter->voice, pan);
         }
     }
 
@@ -783,8 +793,11 @@ private:
     static void applyParams(Voice& voice, const SoundParams& params) {
         ma_sound_set_volume(&voice.sound, std::max(0.0f, params.volume * voice.gain));
         ma_sound_set_pitch(&voice.sound, clampPitch(params.pitch));
-        ma_sound_set_pan(&voice.sound, clampPan(params.pan));
+        setPan(voice, params.pan);
     }
+
+    // Громкость и высоту miniaudio хранит атомарно, панораму — нет: её ставит поток звука (VoiceSource::pan).
+    static void setPan(Voice& voice, float pan) { voice.source.pan.store(clampPan(pan), std::memory_order_release); }
 
     void startMusic(const std::string& path, const SoundParams& params, float fadeSeconds, bool loop, double seconds) {
         fadeOut(m_music, fadeSeconds);
@@ -996,6 +1009,7 @@ private:
             return nullptr;
         }
         voice->soundReady = true;
+        voice->source.panner = &voice->sound.engineNode.panner;
         return voice;
     }
 
