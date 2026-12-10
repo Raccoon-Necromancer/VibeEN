@@ -344,8 +344,12 @@ JsonStyle jsonStyleForPath(std::string_view relativePath) {
         }
     }
     const auto endsWith = [&path](std::string_view tail) { return path == tail.substr(1) || path.ends_with(tail); };
-    // Файлы, которые пишут вручную: проект, дерево карт, тайлмапы, листы персонажей.
+    // Файлы, которые пишут вручную: проект, дерево карт, тайлмапы, листы персонажей, метаданные звуков (M15b).
+    const auto inAssets = [&path](std::string_view folder) {
+        return path.starts_with(folder.substr(1)) || path.find(folder) != std::string::npos;
+    };
     if (path.ends_with(".rccfrg") || endsWith("/data/maps/index.json") ||
+        (inAssets("/assets/audio/") && path.ends_with(".meta.json")) ||
         ((path.starts_with("data/tilemaps/") || path.find("/data/tilemaps/") != std::string::npos) &&
          path.ends_with(".json")) ||
         ((path.starts_with("assets/characters/") || path.find("/assets/characters/") != std::string::npos) &&

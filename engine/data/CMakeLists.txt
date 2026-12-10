@@ -18,6 +18,7 @@ rccfrg_add_module(data
         src/project.cpp
         src/reflect_json.cpp
         src/save_file.cpp
+        src/sound_meta.cpp
         src/strings.cpp
         src/tile_table.cpp
         src/tilemap.cpp

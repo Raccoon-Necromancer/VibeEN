@@ -4,6 +4,7 @@
 #include <rccfrg/data/map.hpp>
 #include <rccfrg/data/plugin.hpp>
 #include <rccfrg/data/project.hpp>
+#include <rccfrg/data/sound_meta.hpp>
 #include <rccfrg/data/strings.hpp>
 #include <rccfrg/data/tile_table.hpp>
 #include <rccfrg/data/tilemap.hpp>
@@ -1914,4 +1915,48 @@ TEST_CASE("Части тенетайлов на карте: таблица та�
     CHECK(contains(
         parseMap(bytes(shadowMap("[-1, " + std::to_string(shadowtileCode(3)) + ", -1, -1, -1, -1]")), "m").error,
         "shadowtiles"));
+}
+
+TEST_CASE("Метаданные звука: петля в отсчётах, громкость, путь рядом со звуком (M15b)") {
+    const auto meta = parseSoundMeta(
+        bytes(
+            R"({ "format": "rccfrg.sound", "version": 1, "loop": { "start": 1000, "length": 44100 }, "volume": 80 })"),
+        "house.meta.json");
+    REQUIRE(meta);
+    REQUIRE(meta.value->loop);
+    CHECK(meta.value->loop->start == 1000);
+    CHECK(meta.value->loop->length == 44100);
+    CHECK(meta.value->loop->end() == 45100);
+    CHECK(meta.value->volume == 80);
+    // Без полей — петля весь файл, громкость 100.
+    const auto plain = parseSoundMeta(bytes(R"({ "format": "rccfrg.sound", "version": 1 })"), "a.meta.json");
+    REQUIRE(plain);
+    CHECK_FALSE(plain.value->loop);
+    CHECK(plain.value->volume == 100);
+    // Документ редактора — без полей по умолчанию; разбирается обратно в то же.
+    CHECK(soundMetaDocument(*plain.value).dump() == R"({"format":"rccfrg.sound","version":1})");
+    const std::string written = soundMetaDocument(*meta.value).dump();
+    CHECK(written == R"({"format":"rccfrg.sound","version":1,"loop":{"start":1000,"length":44100},"volume":80})");
+    const auto again = parseSoundMeta(bytes(written), "house.meta.json");
+    REQUIRE(again);
+    CHECK(*again.value == *meta.value);
+    // Ошибки называют поле.
+    const auto empty = parseSoundMeta(
+        bytes(R"({ "format": "rccfrg.sound", "version": 1, "loop": { "start": 5, "length": 0 } })"), "b.meta.json");
+    REQUIRE_FALSE(empty);
+    CHECK(contains(empty.error, "loop.length"));
+    const auto loud = parseSoundMeta(bytes(R"({ "format": "rccfrg.sound", "version": 1, "volume": 150 })"), "c");
+    REQUIRE_FALSE(loud);
+    CHECK(contains(loud.error, "volume"));
+    CHECK_FALSE(parseSoundMeta(bytes(R"({ "format": "rccfrg.character", "version": 1 })"), "d"));
+    CHECK_FALSE(parseSoundMeta(bytes(R"({ "format": "rccfrg.sound", "version": 2 })"), "e"));
+
+    CHECK(soundMetaPath("assets/audio/music/house.ogg") == "assets/audio/music/house.meta.json");
+    CHECK(soundMetaPath("assets/audio/v1.2/song") == "assets/audio/v1.2/song.meta.json");
+    CHECK(soundMetaPath("game/.hidden") == "game/.hidden.meta.json");
+
+    CHECK(validateSoundLoop({1000, 44100}, 45100).empty());
+    CHECK(validateSoundLoop({1000, 44100}, 0).empty()); // длина неизвестна — не проверяется
+    CHECK(contains(validateSoundLoop({1000, 44101}, 45100), "45101"));
+    CHECK_FALSE(validateSoundLoop({0, 0}, 100).empty());
 }

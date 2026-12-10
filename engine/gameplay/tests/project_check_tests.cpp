@@ -1,6 +1,7 @@
 // Проверка проекта по файлам (M5c): исправное демо — без ошибок; ошибка в одном файле находится с
 // путём до поля, остальное разбирается; раздел с ошибкой берётся из прошлой загрузки.
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
@@ -10,6 +11,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <string>
@@ -511,6 +514,58 @@ TEST_CASE("ссылки на файлы (M15a): звук узнаётся по �
     INFO(describe(data.issues));
     REQUIRE(data.issues.size() == 1);
     CHECK(data.issues.front().message.find("не звук Ogg Vorbis, WAV, MP3 или FLAC") != std::string::npos);
+}
+
+TEST_CASE("ссылки на файлы (M15b): метаданные звука — вторая ссылка, разбор и петля внутри звука") {
+    // Папка-проект во временном каталоге: звук (тон из тестов модуля audio) и его метаданные.
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "rccfrg-sound-meta-check";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "assets/audio/music");
+    std::filesystem::copy_file(std::filesystem::path(RCCFRG_TEST_AUDIO_DATA_DIR) / "tone.flac",
+                               root / "assets/audio/music/song.flac");
+    const auto write = [&](const std::string& path, std::string_view text) {
+        std::ofstream(root / path, std::ios::binary) << text;
+    };
+    const gameplay::ProjectFiles files = [&](std::string_view path) -> std::optional<std::vector<std::uint8_t>> {
+        return core::readFile((root / path).string());
+    };
+    gameplay::GameData game;
+    game.paths = data::ProjectPaths(root.string() + "/");
+    game.project.titleScreen.music = "assets/audio/music/song.flac";
+    const auto check = [&] {
+        std::vector<gameplay::ProjectIssue> issues;
+        gameplay::checkAssetRefs(game, gameplay::collectAssetRefs(game, files), issues);
+        return issues;
+    };
+    // Без метаданных — одна ссылка, ошибок нет.
+    std::vector<gameplay::AssetRef> refs = gameplay::collectAssetRefs(game, files);
+    REQUIRE(refs.size() == 1);
+    CHECK(check().empty());
+    // С метаданными — вторая ссылка с тем же местом; петля внутри файла — в порядке.
+    write("assets/audio/music/song.meta.json",
+          R"({ "format": "rccfrg.sound", "version": 1, "loop": { "start": 100, "length": 1000 } })");
+    refs = gameplay::collectAssetRefs(game, files);
+    REQUIRE(refs.size() == 2);
+    CHECK(refs[1].path == "assets/audio/music/song.meta.json");
+    CHECK(refs[1].kind == gameplay::AssetKind::SoundMeta);
+    CHECK(refs[1].field == "titleScreen.music");
+    CHECK(refs[1].sound == "assets/audio/music/song.flac");
+    CHECK(check().empty());
+    // Петля за концом звука — ошибка у файла метаданных, поле loop.
+    write("assets/audio/music/song.meta.json",
+          R"({ "format": "rccfrg.sound", "version": 1, "loop": { "start": 100, "length": 100000000 } })");
+    std::vector<gameplay::ProjectIssue> issues = check();
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].file == "assets/audio/music/song.meta.json");
+    CHECK(issues[0].field == "loop");
+    CHECK(issues[0].message.find("выходит за конец звука") != std::string::npos);
+    // Ошибка разбора — тоже у файла метаданных.
+    write("assets/audio/music/song.meta.json", R"({ "format": "rccfrg.sound", "version": 1, "volume": -5 })");
+    issues = check();
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].file == "assets/audio/music/song.meta.json");
+    CHECK(issues[0].field == "volume");
+    std::filesystem::remove_all(root);
 }
 
 TEST_CASE("ссылки на файлы (M6d): нет листа персонажа — одна ошибка на поле") {

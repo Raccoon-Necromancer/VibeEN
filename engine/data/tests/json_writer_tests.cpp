@@ -42,6 +42,9 @@ TEST_CASE("стиль записи — по пути файла") {
     CHECK(jsonStyleForPath("data/tilemaps/index.json") == JsonStyle::Compact);
     CHECK(jsonStyleForPath("assets/characters/hero.meta.json") == JsonStyle::Compact);
     CHECK(jsonStyleForPath("assets/system/window.meta.json") == JsonStyle::Expanded);
+    CHECK(jsonStyleForPath("assets/audio/music/house.meta.json") == JsonStyle::Compact);
+    CHECK(jsonStyleForPath("game/assets/audio/ambience/fire.meta.json") == JsonStyle::Compact);
+    CHECK(jsonStyleForPath("assets/audio/music/house.json") == JsonStyle::Expanded);
     CHECK(jsonStyleForPath("data/strings/ru.json") == JsonStyle::Expanded);
 }
 

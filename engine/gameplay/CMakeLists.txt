@@ -46,5 +46,6 @@ target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)
 
 # Тесты на демо-проекте: правка документов редактора и разбор движком.
 if(TARGET rccfrg_gameplay_tests)
-    target_compile_definitions(rccfrg_gameplay_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo")
+    target_compile_definitions(rccfrg_gameplay_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
+        RCCFRG_TEST_AUDIO_DATA_DIR="${PROJECT_SOURCE_DIR}/engine/audio/tests/data")
 endif()

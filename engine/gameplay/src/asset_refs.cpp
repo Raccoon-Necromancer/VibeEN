@@ -1,10 +1,12 @@
 #include <rccfrg/gameplay/asset_refs.hpp>
 
+#include <rccfrg/audio/decode.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/message.hpp>
 #include <rccfrg/data/character_sheet.hpp>
 #include <rccfrg/data/json_writer.hpp>
 #include <rccfrg/data/plugin.hpp>
+#include <rccfrg/data/sound_meta.hpp>
 #include <rccfrg/data/window_skin.hpp>
 
 #include <SDL3/SDL.h>
@@ -53,8 +55,20 @@ public:
         : m_game(game), m_files(files), m_out(out) {}
 
     void add(const std::string& path, AssetKind kind, const std::string& file, const std::string& field) {
-        if (!path.empty()) {
-            m_out.push_back({path, kind, file, field, m_feature});
+        if (path.empty()) {
+            return;
+        }
+        m_out.push_back({path, kind, file, field, m_feature, {}});
+        // Метаданные звука (M15b): если файл есть — ссылка с тем же местом.
+        if (kind == AssetKind::Audio && validAssetPath(path)) {
+            const std::string meta = data::soundMetaPath(path);
+            auto known = m_soundMeta.find(meta);
+            if (known == m_soundMeta.end()) {
+                known = m_soundMeta.emplace(meta, m_files(meta).has_value()).first;
+            }
+            if (known->second) {
+                m_out.push_back({meta, AssetKind::SoundMeta, file, field, m_feature, path});
+            }
         }
     }
 
@@ -176,6 +190,7 @@ private:
     const ProjectFiles& m_files;
     std::vector<AssetRef>& m_out;
     std::string_view m_feature;
+    std::map<std::string, bool, std::less<>> m_soundMeta; // есть ли метаданные у звука (файл читается один раз)
 };
 
 // Сигнатура файла по его первым байтам.
@@ -200,6 +215,7 @@ std::string kindProblem(AssetKind kind, const std::vector<std::uint8_t>& head) {
                    : core::msg("assets.notFont", "не шрифт TTF или OTF");
     case AssetKind::CharacterMeta:
     case AssetKind::WindowSkinMeta:
+    case AssetKind::SoundMeta:
     case AssetKind::Any:
         return {};
     }
@@ -260,6 +276,35 @@ private:
     std::string m_root;
     std::map<std::string, std::vector<std::string>> m_dirs;
 };
+
+// Метаданные звука (M15b): разбираются, петля — внутри звука (его длина — audio::probeSound). Звука нет или он не
+// звук — об этом скажет ссылка на сам звук.
+data::DataIssue soundMetaProblem(DiskIndex& disk, const AssetRef& ref) {
+    const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(ref.path));
+    if (!bytes) {
+        return {core::msg("assets.readFailed", "не удалось прочитать файл {0}", ref.path), {}, {}};
+    }
+    const data::LoadResult<data::SoundMeta> meta = data::parseSoundMeta(*bytes, ref.path);
+    if (!meta) {
+        return meta.issue();
+    }
+    if (!meta.value->loop || ref.sound.empty()) {
+        return {};
+    }
+    std::string actual;
+    if (!disk.exists(ref.sound, actual)) {
+        return {};
+    }
+    const std::optional<std::vector<std::uint8_t>> sound = core::readFile(disk.full(ref.sound));
+    const std::optional<audio::SoundInfo> info = sound ? audio::probeSound(*sound) : std::nullopt;
+    if (!info) {
+        return {};
+    }
+    if (std::string problem = data::validateSoundLoop(*meta.value->loop, info->frames); !problem.empty()) {
+        return data::fieldIssue(ref.path, "loop", core::msg("assets.soundLoop", "{0}: {1}", ref.sound, problem));
+    }
+    return {};
+}
 
 } // namespace
 
@@ -486,6 +531,14 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
                                       "файла {0} нет, есть {1} — регистр букв отличается: Windows его не различает, а "
                                       "собранная игра, Linux и Android различают",
                                       ref.path, actual);
+        } else if (ref.kind == AssetKind::SoundMeta) {
+            if (data::DataIssue error = soundMetaProblem(disk, ref); !error.empty()) {
+                // Ошибка — в самом файле метаданных: показываем её у него.
+                if (reported.insert({ref.path, ref.path}).second) {
+                    issues.push_back({ref.path, std::move(error.field), std::move(error.message)});
+                }
+            }
+            continue;
         } else if (ref.kind == AssetKind::CharacterMeta || ref.kind == AssetKind::WindowSkinMeta) {
             const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(disk.full(ref.path));
             if (!bytes) {
