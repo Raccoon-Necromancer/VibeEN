@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Генератор демо-проекта (развивается от этапа к этапу): тайлсет, листы персонажей, скин окна,
-иконки предметов, портреты, враги, анимации эффектов, фон боя, слои параллакса и значок игры.
+иконки предметов, портреты, враги, анимации эффектов, фон боя, слои параллакса и значок игры; с M15d —
+SoundFont по умолчанию и мелодия шкатулки в MIDI (модуль tools/demo_audio.py).
 
 Вся графика рисуется этим скриптом с нуля (собственная работа проекта, см. ADR-0003),
 поэтому её можно свободно менять и пересоздавать:
@@ -31,6 +32,8 @@ import pathlib
 import random
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
+import demo_audio
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "samples" / "demo"
@@ -536,13 +539,13 @@ def wall_clock():
 
 
 def pot_shelf():
-    """Полка с горшками на стене (прозрачный фон)."""
+    """Полка с горшками на стене (прозрачный фон). Справа — место шкатулки (событие «Шкатулка» дома, M15d)."""
     tile = Image.new("RGBA", (TILE, TILE), TRANSPARENT)
     d = ImageDraw.Draw(tile)
     d.rectangle([4, 20, 43, 23], fill=(110, 70, 40, 255))
     d.polygon([(8, 20), (12, 26), (14, 23)], fill=(92, 58, 34, 255))
     d.polygon([(39, 20), (35, 26), (33, 23)], fill=(92, 58, 34, 255))
-    for x, colour in ((8, (176, 96, 60)), (20, (90, 120, 170)), (32, (190, 150, 80))):
+    for x, colour in ((6, (176, 96, 60)), (16, (90, 120, 170))):
         d.rounded_rectangle([x, 9, x + 8, 19], 3, fill=colour + (255,))
         d.rectangle([x + 1, 8, x + 7, 10], fill=tuple(min(255, c + 30) for c in colour) + (255,))
     return tile
@@ -1262,6 +1265,56 @@ def draw_chest(opened):
         d.rectangle([22, 20, 25, 26], fill=metal)
         d.point((23, 23), fill=OUTLINE)
     return img
+
+
+def draw_music_box(opened):
+    """Музыкальная шкатулка 48×48 (M15d): стоит на полке с горшками (тайл pot_shelf, планка — y 20), справа.
+    Закрытая — крышка с золотой каймой и ключик завода сбоку; открытая — крышка откинута, видно гребёнку и
+    барабан, над шкатулкой — нота."""
+    img = Image.new("RGBA", (FRAME_W, FRAME_H), TRANSPARENT)
+    d = ImageDraw.Draw(img)
+    wood, wood_dark, wood_light = (120, 58, 70, 255), (78, 34, 44, 255), (164, 92, 100, 255)
+    gold, gold_dark = (232, 198, 96, 255), (164, 126, 46, 255)
+    d.line([27, 20, 42, 20], fill=(70, 44, 26, 255))  # тень на планке
+    # Корпус.
+    d.rectangle([27, 11, 42, 19], fill=OUTLINE)
+    d.rectangle([28, 12, 41, 18], fill=wood)
+    d.line([28, 16, 41, 16], fill=gold_dark)
+    d.line([28, 12, 41, 12], fill=wood_light)
+    d.point((34, 14), fill=gold)
+    d.point((35, 14), fill=gold)
+    # Ключик завода справа.
+    d.line([43, 15, 44, 15], fill=gold_dark)
+    d.rectangle([45, 13, 46, 17], fill=gold)
+    if opened:
+        # Крышка откинута назад: тёмная изнанка, внутри — гребёнка и барабан.
+        d.rectangle([27, 3, 42, 10], fill=OUTLINE)
+        d.rectangle([28, 4, 41, 9], fill=wood_dark)
+        d.line([29, 5, 40, 5], fill=(196, 150, 160, 255))  # зеркальце на изнанке
+        d.rectangle([28, 11, 41, 13], fill=(40, 22, 26, 255))
+        d.line([29, 12, 34, 12], fill=gold)  # барабан
+        for x in range(36, 41, 2):  # зубцы гребёнки
+            d.point((x, 12), fill=(220, 220, 228, 255))
+        # Нота над шкатулкой.
+        d.ellipse([21, 3, 24, 6], fill=gold)
+        d.line([24, 0, 24, 5], fill=gold)
+        d.line([24, 0, 26, 2], fill=gold)
+    else:
+        # Крышка с золотой каймой.
+        d.rectangle([26, 8, 43, 11], fill=OUTLINE)
+        d.rectangle([27, 9, 42, 10], fill=wood_light)
+        d.line([27, 11, 42, 11], fill=gold)
+        d.rectangle([33, 10, 36, 12], fill=gold)  # застёжка
+    return img
+
+
+def make_music_box():
+    """Лист шкатулки: строки down, left, right — закрыта, up — открыта (как у сундука, страница с directionFix)."""
+    sheet = Image.new("RGBA", (FRAME_W, FRAME_H * 4), TRANSPARENT)
+    for row in range(4):
+        img = draw_music_box(opened=row == 3)
+        sheet.paste(img, (0, row * FRAME_H), img)
+    return sheet
 
 
 def make_chest():
@@ -2349,6 +2402,13 @@ def main():
     chest_path = characters / "chest.png"
     make_chest().save(chest_path, optimize=True)
     outputs.append(chest_path)
+    music_box_path = characters / "musicbox.png"
+    make_music_box().save(music_box_path, optimize=True)
+    outputs.append(music_box_path)
+    music_box_meta = characters / "musicbox.meta.json"
+    if not music_box_meta.exists():  # раскладка — как у сундука: один кадр, четыре направления
+        music_box_meta.write_text((characters / "chest.meta.json").read_text(encoding="utf-8"), encoding="utf-8")
+        outputs.append(music_box_meta)
 
     system = SAMPLE / "assets" / "system"
     system.mkdir(parents=True, exist_ok=True)
@@ -2367,6 +2427,16 @@ def main():
     meta_path = system / "window.meta.json"
     meta_path.write_text(json.dumps(skin_meta(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     outputs.append(meta_path)
+
+    # Звук, который синтезирует скрипт (M15d): SoundFont по умолчанию и мелодия шкатулки в MIDI (tools/demo_audio.py).
+    soundfonts = SAMPLE / "assets" / "audio" / "soundfonts"
+    soundfonts.mkdir(parents=True, exist_ok=True)
+    soundfont_path = soundfonts / "default.sf2"
+    soundfont_path.write_bytes(demo_audio.soundfont_bytes())
+    outputs.append(soundfont_path)
+    music_box_path = SAMPLE / "assets" / "audio" / "music" / "musicbox.mid"
+    music_box_path.write_bytes(demo_audio.music_box_midi())
+    outputs.append(music_box_path)
 
     lut_path = SAMPLE / "plugins" / "daynight-grade" / "shaders" / "grade_lut.png"
     lut_path.parent.mkdir(parents=True, exist_ok=True)

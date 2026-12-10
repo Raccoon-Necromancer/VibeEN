@@ -77,5 +77,5 @@ TEST_CASE("демо (план M9): кадр листов персонажей �
         CHECK(text.find("\"anchor\"") == std::string::npos);
         ++sheets;
     }
-    CHECK(sheets == 7);
+    CHECK(sheets == 8); // с M15d — шкатулка
 }

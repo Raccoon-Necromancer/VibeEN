@@ -579,6 +579,65 @@
           ]
         }
       ]
+    },
+    {
+      "id": 10,
+      "name": "Шкатулка",
+      "x": 8,
+      "y": 1,
+      "pages": [
+        {
+          "graphic": {
+            "sheet": "musicbox",
+            "direction": "down"
+          },
+          "directionFix": true,
+          "commands": [
+            {
+              "cmd": "text",
+              "text": "str:musicbox.ask"
+            },
+            {
+              "cmd": "choice",
+              "options": [
+                "str:musicbox.wind",
+                "str:musicbox.leave"
+              ],
+              "cancel": 1,
+              "branches": [
+                [
+                  {
+                    "cmd": "self-switch",
+                    "id": "A"
+                  },
+                  {
+                    "cmd": "play-jingle",
+                    "file": "assets/audio/music/musicbox.mid",
+                    "volume": 100,
+                    "wait": true
+                  },
+                  {
+                    "cmd": "self-switch",
+                    "id": "A",
+                    "value": false
+                  }
+                ],
+                []
+              ]
+            }
+          ]
+        },
+        {
+          "conditions": {
+            "selfSwitch": "A"
+          },
+          "graphic": {
+            "sheet": "musicbox",
+            "direction": "up"
+          },
+          "directionFix": true
+        }
+      ]
     }
   ]
 }

@@ -1,6 +1,6 @@
 # Сторонние ресурсы демо-проекта
 
-Здесь перечислены все ресурсы, которые сделаны не в проекте. Графику (тайлсет, листы персонажей, скин окна, лист иконок, портреты, фон титула, врагов, фон боя, листы эффектов боя и значок игры) рисует скрипт [`tools/make_demo_assets.py`](../../../tools/make_demo_assets.py) — это собственная работа проекта, в этом списке её нет.
+Здесь перечислены все ресурсы, которые сделаны не в проекте. Графику (тайлсет, листы персонажей, скин окна, лист иконок, портреты, фон титула, врагов, фон боя, листы эффектов боя и значок игры) рисует скрипт [`tools/make_demo_assets.py`](../../../tools/make_demo_assets.py) — это собственная работа проекта, в этом списке её нет. SoundFont и мелодию шкатулки синтезирует тот же скрипт (M15d) — они тоже собственная работа, но, как всякий звук демо, записаны с источником и лицензией в [раздел ниже](#soundfont-и-мелодия-midi).
 
 Ресурсы RPG Maker не используются ни в каком виде ([ADR-0003](../../../docs/decisions/0003-own-formats-no-mz.md)).
 
@@ -59,6 +59,15 @@
 | `audio/sounds/neighbor-call.ogg` | greet0 (из «Voice Clip Pack - Male Adventurer RPG», `RPG Male Adventurer.zip`) | wolfwoot (Brandon Song) | https://opengameart.org/content/voice-clip-pack-male-adventurer-rpg | CC0 1.0 | моно, тише на 1 дБ, Ogg Vorbis, качество 3 (оклик Соседа сверху в погребе — эхо «Пещеры», M15c; лицензия проверена 10.12.2026) |
 | `audio/jingles/item.ogg` | Win Jingle, вариант WinHarpsichord (из `winjingle.zip`) | Fupi | https://opengameart.org/content/win-jingle | CC0 1.0 | 44,1 кГц, без тишины в конце, затухание с 2,6 с, громче на 11 дБ, Ogg Vorbis, качество 3 (джингл «Находка» у сундука; лицензия проверена 10.12.2026) |
 | `audio/jingles/levelup.ogg` | jingles_STEEL02 (из «85 Short music jingles») | Kenney | https://opengameart.org/content/85-short-music-jingles | CC0 1.0 | 44,1 кГц, тише на 1 дБ, Ogg Vorbis, качество 3 (джингл нового уровня; лицензия проверена 10.12.2026) |
+
+## SoundFont и мелодия MIDI
+
+Собственная работа проекта (M15d), отдана в общественное достояние — CC0 1.0. Оба файла синтезирует скрипт [`tools/demo_audio.py`](../../../tools/demo_audio.py) (его зовёт `tools/make_demo_assets.py`): простые волны с огибающими, без чужих сэмплов. Тот же SoundFont кладётся в шаблон нового проекта.
+
+| Файл | Название | Автор | Источник | Лицензия | Что изменено |
+|---|---|---|---|---|---|
+| `audio/soundfonts/default.sf2` | Raccoon GM — SoundFont по умолчанию: 15 инструментов на все 128 программ General MIDI и набор ударных | Raccoon RPG Forge | `tools/demo_audio.py` | CC0 1.0 | — |
+| `audio/music/musicbox.mid` | Мелодия шкатулки (вальс 3/4, 100 ударов в минуту, петля с метки CC111) | Raccoon RPG Forge | `tools/demo_audio.py` | CC0 1.0 | — |
 
 Перекодирование (ffmpeg и oggenc из vorbis-tools):
 
