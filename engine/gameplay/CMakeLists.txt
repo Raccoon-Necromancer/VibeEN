@@ -7,6 +7,7 @@ rccfrg_add_module(gameplay
         src/day_time.cpp
         src/event_interpreter.cpp
         src/events.cpp
+        src/game_audio.cpp
         src/formula.cpp
         src/game_data.cpp
         src/game_state.cpp
@@ -33,6 +34,7 @@ rccfrg_add_module(gameplay
         tests/day_time_tests.cpp
         tests/demo_project_tests.cpp
         tests/event_tests.cpp
+        tests/game_audio_tests.cpp
         tests/map_scene_tests.cpp
         tests/map_world_tests.cpp
         tests/party_tests.cpp

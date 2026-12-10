@@ -1,0 +1,234 @@
+#include <rccfrg/gameplay/game_audio.hpp>
+
+#include <rccfrg/core/log.hpp>
+
+#include <type_traits>
+#include <variant>
+
+namespace rccfrg::gameplay {
+
+audio::SoundParams soundParams(const data::SoundSetting& sound) noexcept {
+    return {static_cast<float>(sound.volume) / 100.0f, static_cast<float>(sound.pitch) / 100.0f,
+            static_cast<float>(sound.pan) / 100.0f};
+}
+
+float framesToSeconds(int frames) noexcept {
+    return static_cast<float>(frames) / 60.0f;
+}
+
+void GameAudio::bind(audio::AudioSystem* audio, const data::ProjectPaths* paths) noexcept {
+    m_audio = audio;
+    m_paths = paths;
+}
+
+std::string GameAudio::resolve(const std::string& file) const {
+    if (file.empty() || m_paths == nullptr) {
+        return file;
+    }
+    return m_paths->resolve(file);
+}
+
+std::string GameAudio::relative(const std::string& path) const {
+    if (m_paths != nullptr && !m_paths->root().empty() && path.starts_with(m_paths->root())) {
+        return path.substr(m_paths->root().size());
+    }
+    return path;
+}
+
+void GameAudio::reset() {
+    m_music = {};
+    m_ambience = {};
+    m_saved.reset();
+    m_battle.reset();
+}
+
+void GameAudio::startMusic(const data::SoundSetting& music, int fadeFrames, double seconds) {
+    if (m_audio == nullptr) {
+        return;
+    }
+    if (music.file.empty()) {
+        m_audio->stopMusic(framesToSeconds(fadeFrames));
+        return;
+    }
+    const audio::SoundParams params = soundParams(music);
+    m_audio->resumeMusic({resolve(music.file), params.volume, seconds, params.pitch, params.pan},
+                         framesToSeconds(fadeFrames));
+}
+
+void GameAudio::playMusic(const data::SoundSetting& music, int fadeFrames) {
+    if (!inBattle()) {
+        m_music = music;
+    }
+    startMusic(music, fadeFrames, 0.0);
+}
+
+void GameAudio::fadeMusic(int fadeFrames) {
+    playMusic({}, fadeFrames);
+}
+
+void GameAudio::startAmbience(int track, const data::SoundSetting& sound, int fadeFrames) {
+    if (m_audio != nullptr) {
+        m_audio->playAmbience(track, resolve(sound.file), soundParams(sound), framesToSeconds(fadeFrames));
+    }
+}
+
+void GameAudio::playAmbience(int track, const data::SoundSetting& sound, int fadeFrames) {
+    if (track < 0 || track >= data::kAmbienceTracks) {
+        RCCFRG_LOG_WARN("audio", "Дорожки фона %d нет (есть 1–%d)", track + 1, data::kAmbienceTracks);
+        return;
+    }
+    if (!inBattle()) {
+        m_ambience[static_cast<std::size_t>(track)] = sound;
+    }
+    startAmbience(track, sound, fadeFrames);
+}
+
+void GameAudio::stopAmbience(int track, int fadeFrames) {
+    for (int i = 0; i < data::kAmbienceTracks; ++i) {
+        if (track < 0 || i == track) {
+            playAmbience(i, {}, fadeFrames);
+        }
+    }
+}
+
+void GameAudio::setAmbience(std::span<const data::SoundSetting> tracks, int fadeFrames) {
+    for (int i = 0; i < data::kAmbienceTracks; ++i) {
+        const auto index = static_cast<std::size_t>(i);
+        playAmbience(i, index < tracks.size() ? tracks[index] : data::SoundSetting{}, fadeFrames);
+    }
+}
+
+void GameAudio::playJingle(const data::SoundSetting& jingle, bool duck) {
+    if (m_audio != nullptr && !jingle.file.empty()) {
+        m_audio->playJingle(resolve(jingle.file), soundParams(jingle),
+                            duck ? audio::JingleMode::Duck : audio::JingleMode::Pause);
+    }
+}
+
+bool GameAudio::jinglePlaying() const {
+    return m_audio != nullptr && m_audio->jinglePlaying();
+}
+
+void GameAudio::playSound(const data::SoundSetting& sound) {
+    if (m_audio != nullptr && !sound.file.empty()) {
+        const audio::SoundParams params = soundParams(sound);
+        m_audio->playSound(resolve(sound.file), params.volume, params.pitch, params.pan);
+    }
+}
+
+void GameAudio::stopSounds() {
+    if (m_audio != nullptr) {
+        m_audio->stopSounds();
+    }
+}
+
+void GameAudio::saveMusic() {
+    if (m_audio == nullptr) {
+        m_saved = SavedMusic{m_music, 0.0};
+        return;
+    }
+    const audio::MusicState state = m_audio->musicState();
+    if (state.path.empty()) {
+        m_saved = SavedMusic{};
+        return;
+    }
+    data::SoundSetting music;
+    music.file = relative(state.path);
+    music.volume = static_cast<int>(state.volume * 100.0f + 0.5f);
+    music.pitch = static_cast<int>(state.pitch * 100.0f + 0.5f);
+    music.pan = static_cast<int>(state.pan * 100.0f + (state.pan < 0.0f ? -0.5f : 0.5f));
+    m_saved = SavedMusic{std::move(music), state.seconds};
+    RCCFRG_LOG_INFO("audio", "Музыка %s запомнена на %.2f с", m_saved->music.file.c_str(), m_saved->seconds);
+}
+
+void GameAudio::restoreMusic(int fadeFrames) {
+    if (!m_saved) {
+        RCCFRG_LOG_INFO("audio", "«Вернуть музыку»: музыку не запоминали");
+        return;
+    }
+    if (!inBattle()) {
+        m_music = m_saved->music;
+    }
+    startMusic(m_saved->music, fadeFrames, m_saved->seconds);
+}
+
+bool GameAudio::run(const data::EventCommand& command) {
+    return std::visit(
+        [this](const auto& cmd) {
+            using T = std::decay_t<decltype(cmd)>;
+            if constexpr (std::is_same_v<T, data::PlayMusicCommand>) {
+                playMusic({cmd.file, cmd.volume, cmd.pitch, cmd.pan}, cmd.fadeFrames);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PlaySoundCommand>) {
+                playSound({cmd.file, cmd.volume, cmd.pitch, cmd.pan});
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PlayAmbienceCommand>) {
+                playAmbience(cmd.track - 1, cmd.sound, cmd.fadeFrames);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::StopAmbienceCommand>) {
+                stopAmbience(cmd.track - 1, cmd.fadeFrames);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PlayJingleCommand>) {
+                playJingle(cmd.sound, cmd.duck);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::FadeMusicCommand>) {
+                fadeMusic(cmd.fadeFrames);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::SaveMusicCommand>) {
+                saveMusic();
+                return true;
+            } else if constexpr (std::is_same_v<T, data::RestoreMusicCommand>) {
+                restoreMusic(cmd.fadeFrames);
+                return true;
+            } else if constexpr (std::is_same_v<T, data::StopSoundsCommand>) {
+                stopSounds();
+                return true;
+            } else {
+                return false;
+            }
+        },
+        command.body);
+}
+
+void GameAudio::beginBattle(const std::string& battleMusic) {
+    Battle battle;
+    if (m_audio != nullptr) {
+        battle.music = m_audio->musicState();
+        if (!battleMusic.empty()) {
+            m_audio->playMusic(resolve(battleMusic), 1.0f, 0.2f);
+        }
+        m_audio->stopAmbience(-1, 0.5f);
+    }
+    m_battle = std::move(battle);
+}
+
+void GameAudio::endBattle() {
+    if (!m_battle) {
+        return;
+    }
+    const Battle battle = std::move(*m_battle);
+    m_battle.reset();
+    if (m_audio == nullptr) {
+        return;
+    }
+    // Музыка карты — с того места, где её прервал бой; фон — тот, что был.
+    m_audio->resumeMusic(battle.music, 1.0f);
+    for (int i = 0; i < data::kAmbienceTracks; ++i) {
+        startAmbience(i, m_ambience[static_cast<std::size_t>(i)], 60);
+    }
+}
+
+AudioSnapshot GameAudio::snapshot() const {
+    return {m_music, m_ambience, m_saved};
+}
+
+void GameAudio::restore(const AudioSnapshot& snapshot) {
+    m_battle.reset();
+    m_saved = snapshot.savedMusic;
+    playMusic(snapshot.music, 60);
+    for (int i = 0; i < data::kAmbienceTracks; ++i) {
+        playAmbience(i, snapshot.ambience[static_cast<std::size_t>(i)], 60);
+    }
+}
+
+} // namespace rccfrg::gameplay

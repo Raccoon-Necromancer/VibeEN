@@ -24,7 +24,7 @@ data::SaveData engineSave() {
     snapshot.y = 4;
     snapshot.direction = data::Direction::Left;
     snapshot.events.push_back({2, 5, 6, data::Direction::Up});
-    snapshot.music = "assets/audio/music/meadow.ogg";
+    snapshot.audio.music.file = "assets/audio/music/meadow.ogg";
     snapshot.pluginData = R"({"chatter":{"talks":2}})";
     snapshot.state.setGold(120);
     snapshot.state.setSwitch(7, true);
@@ -64,7 +64,7 @@ TEST_CASE("Фаззинг сохранений: тело снимка в кон�
     CHECK(back.x == 3);
     CHECK(back.direction == data::Direction::Left);
     CHECK(back.events == std::vector<gameplay::SavedEvent>{{2, 5, 6, data::Direction::Up}});
-    CHECK(back.music == "assets/audio/music/meadow.ogg");
+    CHECK(back.audio.music.file == "assets/audio/music/meadow.ogg");
     CHECK(back.state.gold() == 120);
     CHECK(back.state.switchValue(7));
 

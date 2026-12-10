@@ -248,6 +248,16 @@ struct FakeHost final : EventHost {
         return std::nullopt;
     }
     void script(const data::ScriptCommand& command, int) override { log.push_back("script " + command.code); }
+    // Команды звука M15a: джингл «звучит» jingleSteps шагов.
+    bool audioCommand(const data::EventCommand& command) override {
+        log.push_back("audio " + std::string(data::commandName(command)));
+        if (std::holds_alternative<data::PlayJingleCommand>(command.body)) {
+            jingleSteps = 3;
+        }
+        return true;
+    }
+    bool jinglePlaying() const override { return jingleSteps > 0; }
+    int jingleSteps = 0;
 };
 
 struct HostFixture {
@@ -272,6 +282,33 @@ TEST_CASE("Цикл и break: повторяет тело, пока услови
     CHECK(f.state.variable(1) == 5);
     CHECK(f.state.variable(2) == 1);
     CHECK_FALSE(f.interpreter.running());
+}
+
+TEST_CASE("Команды звука M15a: идут хосту, «Джингл» с «ждать конца» ждёт") {
+    HostFixture f;
+    const data::MapEventDef event = eventFrom(R"([ { "commands": [
+      { "cmd": "play-ambience", "track": 2, "file": "a.ogg" },
+      { "cmd": "play-jingle", "file": "j.ogg" },
+      { "cmd": "play-jingle", "file": "j.ogg", "wait": true },
+      { "cmd": "set-var", "id": 1, "value": 7 },
+      { "cmd": "stop-ambience" },
+      { "cmd": "fade-music" },
+      { "cmd": "save-music" },
+      { "cmd": "restore-music" },
+      { "cmd": "stop-sounds" } ] } ])");
+    f.interpreter.start(event.pages[0].commands, "m", event.id);
+    f.interpreter.update();
+    CHECK(f.state.variable(1) == 0); // ждёт джингл
+    CHECK(f.host.log == std::vector<std::string>{"audio play-ambience", "audio play-jingle", "audio play-jingle"});
+    for (int i = 0; i < 3; ++i) {
+        f.interpreter.update();
+        --f.host.jingleSteps;
+    }
+    f.interpreter.update();
+    CHECK(f.state.variable(1) == 7);
+    CHECK_FALSE(f.interpreter.running());
+    CHECK(f.host.log.size() == 8);
+    CHECK(f.host.log.back() == "audio stop-sounds");
 }
 
 TEST_CASE("Бесконечный цикл не вешает шаг") {

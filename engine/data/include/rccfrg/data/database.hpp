@@ -540,8 +540,8 @@ struct FormulaParam {
 // может ли урон «каждый ход» убить на карте. Без "params" — таблица по умолчанию:
 // mhp, mmp, atk, def, mat, mdf, agi, luk (параметры), hp, mp, level.
 // Подача (M4c): "attackAnimation" — анимация атаки без оружия, "music" — музыка боя по умолчанию,
-// "victoryMusic" — фанфары победы (играют один раз), "defeatMusic" — музыка окна «Поражение»
-// (один раз; в бою и на карте), "sounds" — звуки боя:
+// "defeatMusic" — музыка окна «Поражение» (один раз; в бою и на карте), "sounds" — звуки боя (фанфары победы — с
+// M15a джингл "audio.jingles.victory"; прежнее "victoryMusic" читается как он):
 //   "sounds": { "start": "…", "enemyDamage": "…", "enemyCollapse": "…", "actorDamage": "…",
 //               "actorCollapse": "…", "recovery": "…", "miss": "…", "evade": "…", "escape": "…" }
 struct BattleSounds {
@@ -569,9 +569,30 @@ struct BattleSystemDef {
     bool slipDeathOnMap = false;
     int attackAnimation = 0;
     std::string music;
-    std::string victoryMusic;
     std::string defeatMusic;
     BattleSounds sounds;
+};
+
+// Звук игры (M15a, блок "audio" файла system.json):
+//
+//   "audio": { "jingles": { "victory": "assets/audio/me/victory.ogg", "levelUp": "assets/audio/me/levelup.ogg" },
+//              "volumes": { "master": 100, "music": 80, "ambience": 80, "jingle": 90, "sound": 90 } }
+//
+// "jingles" — джинглы победы в бою и нового уровня после боя (пусто — без джингла). "volumes" — громкость шин в
+// настройках у нового игрока (пока settings.json нет), проценты 0–100 шагом 10. Прежнее "battle.victoryMusic"
+// читается как "jingles.victory", если его нет.
+struct AudioSystemDef {
+    struct Jingles {
+        std::string victory;
+        std::string levelUp;
+    } jingles;
+    struct Volumes {
+        int master = 100;
+        int music = 100;
+        int ambience = 100;
+        int jingle = 100;
+        int sound = 100;
+    } volumes;
 };
 
 [[nodiscard]] std::string_view formulaStatKey(FormulaStat stat) noexcept;
@@ -659,6 +680,7 @@ struct SystemDef {
     } camera;
     // Время суток (M13d, блок "time", data/lighting.hpp): длина суток, начало игры, переменная часа, кривая суток.
     DayTimeDef time;
+    AudioSystemDef audio; // джинглы и громкости по умолчанию (M15a)
 
     [[nodiscard]] const EquipSlotDef* slot(std::string_view id) const noexcept;
     // Вид вещей слота; слота нет — вид по умолчанию по ID.

@@ -70,6 +70,11 @@ public:
     // Команда "light" (M13d): свет героя или события (eventId — событие, которое выполняет команду). false — нет цели
     // или команда пропущена (в бою света нет).
     virtual bool lightCommand(const data::LightCommand& /*command*/, int /*eventId*/) { return false; }
+    // Команды звука M15a: "play-ambience", "stop-ambience", "play-jingle", "fade-music", "save-music",
+    // "restore-music", "stop-sounds" (gameplay::GameAudio). false — команда пропущена (звука нет): "wait" не ждёт.
+    virtual bool audioCommand(const data::EventCommand& /*command*/) { return false; }
+    // Джингл ещё звучит ("play-jingle" с "wait").
+    [[nodiscard]] virtual bool jinglePlaying() const { return false; }
 };
 
 // Интерпретатор команд события — сопрограмма: стек кадров (список команд, индекс следующей).
@@ -145,6 +150,7 @@ private:
     std::optional<int> m_waitRoute; // цель маршрута, конца которого ждём
     bool m_waitScreen = false; // ждём, пока закроется магазин, меню или бой
     bool m_waitScroll = false; // ждём конца прокрутки карты
+    bool m_waitJingle = false; // ждём конца джингла (M15a)
     const data::BattleCommand* m_pendingBattle = nullptr; // бой, исхода которого ждём
     core::ProfileSource m_source;
 };

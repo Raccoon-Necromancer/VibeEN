@@ -657,25 +657,19 @@ const data::CommonEventDef* MapScene::commonEvent(int id) const {
 }
 
 void MapScene::playMusic(const data::PlayMusicCommand& command) {
-    if (m_context.audio == nullptr) {
-        return;
-    }
-    const float fade = static_cast<float>(command.fadeFrames) / 60.0f;
-    m_context.music = command.file;
-    if (command.file.empty()) {
-        m_context.audio->stopMusic(fade);
-    } else {
-        m_context.audio->playMusic(m_context.game.paths.resolve(command.file),
-                                   static_cast<float>(command.volume) / 100.0f, fade);
-    }
+    m_context.gameAudio.playMusic({command.file, command.volume, command.pitch, command.pan}, command.fadeFrames);
 }
 
 void MapScene::playSound(const data::PlaySoundCommand& command) {
-    if (m_context.audio != nullptr) {
-        m_context.audio->playSound(m_context.game.paths.resolve(command.file),
-                                   static_cast<float>(command.volume) / 100.0f,
-                                   static_cast<float>(command.pitch) / 100.0f);
-    }
+    m_context.gameAudio.playSound({command.file, command.volume, command.pitch, command.pan});
+}
+
+bool MapScene::audioCommand(const data::EventCommand& command) {
+    return m_context.gameAudio.run(command);
+}
+
+bool MapScene::jinglePlaying() const {
+    return m_context.gameAudio.jinglePlaying();
 }
 
 std::optional<std::string> MapScene::pluginCommand(const data::PluginCommand& command, int eventId) {
@@ -760,18 +754,10 @@ void MapScene::beginEncounter(std::unique_ptr<scene::Scene> battle, int troop) {
     m_encounterStep = 0;
     m_context.screen.flash({1.0f, 1.0f, 1.0f, 0.85f}, kEncounterFlashSteps / 2); // первая из двух вспышек
     const data::BattleSystemDef& system = m_context.game.database.system.battle;
-    if (m_context.audio != nullptr) {
-        // Музыка карты — с того места, где была; музыка боя (у группы или в системе) — сразу.
-        m_mapMusic = m_context.audio->musicState();
-        const data::TroopDef* def = m_context.game.database.troop(troop);
-        const std::string& music = def != nullptr && !def->music.empty() ? def->music : system.music;
-        if (!music.empty()) {
-            m_context.audio->playMusic(m_context.game.paths.resolve(music), 1.0f, 0.2f);
-        }
-        if (!system.sounds.start.empty()) {
-            m_context.audio->playSound(m_context.game.paths.resolve(system.sounds.start));
-        }
-    }
+    // Музыка карты запоминается с местом, фон затихает (M15a); музыка боя (у группы или в системе) — сразу.
+    const data::TroopDef* def = m_context.game.database.troop(troop);
+    m_context.gameAudio.beginBattle(def != nullptr && !def->music.empty() ? def->music : system.music);
+    m_context.gameAudio.playSound({.file = system.sounds.start});
 }
 
 void MapScene::updateEncounter() {

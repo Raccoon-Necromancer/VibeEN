@@ -78,13 +78,40 @@ constexpr FieldDesc kCallCommonFields[] = {field("id", K::CommonEvent, "commonEv
 constexpr std::string_view kLoopKeys[] = {"cmd", "commands"};
 constexpr std::string_view kCmdOnly[] = {"cmd"};
 
-constexpr std::string_view kMusicKeys[] = {"cmd", "file", "volume", "fade"};
-constexpr FieldDesc kMusicFields[] = {optional("file", K::Music, "music"), number("volume", "volume", 0, 100),
-                                      number("fade", "fadeFrames", 0, 60 * 60)};
+// Высота (проценты, по умолчанию 100) и панорама (−100…100, по умолчанию 0) звука (M15a).
+constexpr FieldDesc pitch(int min, int max) {
+    return {"pitch", K::Pitch, "pitch", min, max, {}, true, {}};
+}
+constexpr FieldDesc kPan = {"pan", K::Pan, "pan", data::kMinSoundPan, data::kMaxSoundPan, {}, true, {}};
+constexpr FieldDesc kVolume = number("volume", "volume", 0, 100);
+constexpr FieldDesc kFade = number("fade", "fadeFrames", 0, 60 * 60);
 
-constexpr std::string_view kSoundKeys[] = {"cmd", "file", "volume", "pitch"};
-constexpr FieldDesc kSoundFields[] = {field("file", K::Sound, "sound"), number("volume", "volume", 0, 100),
-                                      number("pitch", "pitch", 50, 200)};
+constexpr std::string_view kMusicKeys[] = {"cmd", "file", "volume", "fade", "pitch", "pan"};
+constexpr FieldDesc kMusicFields[] = {optional("file", K::Music, "music"), kVolume, kFade,
+                                      pitch(data::kMinSoundPitch, data::kMaxSoundPitch), kPan};
+
+constexpr std::string_view kSoundKeys[] = {"cmd", "file", "volume", "pitch", "pan"};
+constexpr FieldDesc kSoundFields[] = {field("file", K::Sound, "sound"), kVolume, pitch(50, 200), kPan};
+
+// Команды звука M15a.
+constexpr std::string_view kAmbienceKeys[] = {"cmd", "track", "file", "volume", "pitch", "pan", "fade"};
+constexpr FieldDesc kAmbienceFields[] = {number("track", "ambienceTrack", 1, data::kAmbienceTracks),
+                                         optional("file", K::Ambience, "ambience"),
+                                         kVolume,
+                                         pitch(data::kMinSoundPitch, data::kMaxSoundPitch),
+                                         kPan,
+                                         kFade};
+constexpr std::string_view kStopAmbienceKeys[] = {"cmd", "track", "fade"};
+constexpr FieldDesc kStopAmbienceFields[] = {number("track", "ambienceTrackAll", 0, data::kAmbienceTracks), kFade};
+constexpr std::string_view kJingleKeys[] = {"cmd", "file", "volume", "pitch", "pan", "duck", "wait"};
+constexpr FieldDesc kJingleFields[] = {field("file", K::Jingle, "jingle"),
+                                       kVolume,
+                                       pitch(data::kMinSoundPitch, data::kMaxSoundPitch),
+                                       kPan,
+                                       field("duck", K::Bool, "jingleDuck"),
+                                       field("wait", K::Bool, "waitEnd")};
+constexpr std::string_view kFadeKeys[] = {"cmd", "fade"};
+constexpr FieldDesc kFadeFields[] = {kFade};
 
 constexpr std::string_view kPluginKeys[] = {"cmd", "id", "args", "speaker"};
 constexpr FieldDesc kPluginFields[] = {field("id", K::Text, "pluginCommand"), optional("args", K::Json, "pluginArgs"),
@@ -264,6 +291,13 @@ const CommandDesc kTable[] = {
     {"enemy-escape", G::Battle, kEscapeFields, F::None, false, kEscapeKeys},
     {"play-music", G::Audio, kMusicFields, F::None, false, kMusicKeys},
     {"play-sound", G::Audio, kSoundFields, F::None, false, kSoundKeys},
+    {"play-ambience", G::Audio, kAmbienceFields, F::None, false, kAmbienceKeys},
+    {"stop-ambience", G::Audio, kStopAmbienceFields, F::None, false, kStopAmbienceKeys},
+    {"play-jingle", G::Audio, kJingleFields, F::None, false, kJingleKeys},
+    {"fade-music", G::Audio, kFadeFields, F::None, false, kFadeKeys},
+    {"save-music", G::Audio, {}, F::None, false, kCmdOnly},
+    {"restore-music", G::Audio, kFadeFields, F::None, false, kFadeKeys},
+    {"stop-sounds", G::Audio, {}, F::None, false, kCmdOnly},
     {"plugin", G::Advanced, kPluginFields, F::None, false, kPluginKeys},
     {"script", G::Advanced, kScriptFields, F::None, false, kScriptKeys},
 };
@@ -497,6 +531,19 @@ std::string_view blockEndTerm(std::string_view id) {
     return {};
 }
 
+const char* audioFolder(FieldKind kind) noexcept {
+    switch (kind) {
+    case K::Music:
+        return "assets/audio/music";
+    case K::Ambience:
+        return "assets/audio/ambience";
+    case K::Jingle:
+        return "assets/audio/jingles";
+    default:
+        return "assets/audio/sounds";
+    }
+}
+
 CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
                                 std::function<std::string(std::string_view)> term) {
     CommandDefaults defaults;
@@ -516,6 +563,11 @@ CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
     }
     if (!game.commonEvents.empty()) {
         defaults.commonEvent = game.commonEvents.begin()->first;
+    }
+    if (!db.system.audio.jingles.victory.empty()) {
+        defaults.jingle = db.system.audio.jingles.victory;
+    } else if (!db.system.audio.jingles.levelUp.empty()) {
+        defaults.jingle = db.system.audio.jingles.levelUp;
     }
     if (!game.project.sounds.ok.empty()) {
         defaults.sound = game.project.sounds.ok;
@@ -589,6 +641,22 @@ JsonDocument fullDefaultCommand(std::string_view id, const CommandDefaults& defa
         c["file"] = defaults.sound;
         c["volume"] = 100;
         c["pitch"] = 100;
+    } else if (id == "play-ambience") {
+        c["track"] = 1;
+        c["file"] = "";
+        c["volume"] = 100;
+        c["fade"] = 60;
+    } else if (id == "stop-ambience") {
+        c["track"] = 0;
+        c["fade"] = 60;
+    } else if (id == "play-jingle") {
+        c["file"] = defaults.jingle;
+        c["volume"] = 100;
+        c["wait"] = false;
+    } else if (id == "fade-music") {
+        c["fade"] = 60;
+    } else if (id == "restore-music") {
+        c["fade"] = 30;
     } else if (id == "plugin") {
         c["id"] = "plugin.command";
         c["args"] = JsonDocument::object();
@@ -1077,6 +1145,26 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
         details = file.empty() ? term(context, "summary.silence") : file;
     } else if (id == "play-sound") {
         details = stringOr(command, "file");
+    } else if (id == "play-ambience") {
+        const std::string file = stringOr(command, "file");
+        details = format(context, "summary.ambienceTrack", {std::to_string(intOr(command, "track", 1))}) + ": " +
+                  (file.empty() ? term(context, "summary.silence") : file);
+    } else if (id == "stop-ambience") {
+        const int track = intOr(command, "track", 0);
+        details = track == 0 ? term(context, "summary.ambienceAll")
+                             : format(context, "summary.ambienceTrack", {std::to_string(track)});
+        details += ", " + format(context, "summary.frames", {std::to_string(intOr(command, "fade", 60))});
+    } else if (id == "play-jingle") {
+        details = stringOr(command, "file");
+        if (boolOr(command, "duck", false)) {
+            details += ", " + term(context, "summary.jingleDuck");
+        }
+        if (boolOr(command, "wait", false)) {
+            details += ", " + term(context, "summary.wait");
+        }
+    } else if (id == "fade-music" || id == "restore-music") {
+        details =
+            format(context, "summary.frames", {std::to_string(intOr(command, "fade", id == "fade-music" ? 60 : 30))});
     } else if (id == "plugin") {
         details = stringOr(command, "id");
     } else if (id == "script") {

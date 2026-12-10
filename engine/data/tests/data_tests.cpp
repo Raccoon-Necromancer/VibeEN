@@ -812,6 +812,88 @@ TEST_CASE("Команды M2b: ошибки") {
                    "«events[0].pages[0].commands[0].map»"));
 }
 
+TEST_CASE("Команды звука M15a: фон, джингл, затухание, сохранить и вернуть музыку, высота и панорама") {
+    const auto result = parseMap(bytes(mapWithPage(R"({ "commands": [
+        { "cmd": "play-music", "file": "assets/audio/music/house.ogg", "pitch": 120, "pan": -40 },
+        { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "pan": 100 },
+        { "cmd": "play-ambience", "track": 3, "file": "assets/audio/ambience/birds.ogg", "volume": 60, "pitch": 90,
+          "pan": 20, "fade": 120 },
+        { "cmd": "play-ambience" },
+        { "cmd": "stop-ambience", "track": 2, "fade": 0 },
+        { "cmd": "stop-ambience" },
+        { "cmd": "play-jingle", "file": "assets/audio/jingles/find.ogg", "volume": 90, "duck": true, "wait": true },
+        { "cmd": "fade-music", "fade": 90 },
+        { "cmd": "save-music" },
+        { "cmd": "restore-music" },
+        { "cmd": "stop-sounds" } ] })")),
+                                 "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    const CommandList& c = result.value->events[0].pages[0].commands;
+    REQUIRE(c.size() == 11);
+    const auto& music = std::get<PlayMusicCommand>(c[0].body);
+    CHECK(music.pitch == 120);
+    CHECK(music.pan == -40);
+    CHECK(music.volume == 100);
+    CHECK(std::get<PlaySoundCommand>(c[1].body).pan == 100);
+    CHECK(std::get<PlaySoundCommand>(c[1].body).pitch == 100);
+    const auto& ambience = std::get<PlayAmbienceCommand>(c[2].body);
+    CHECK(ambience.track == 3);
+    CHECK(ambience.sound == SoundSetting{"assets/audio/ambience/birds.ogg", 60, 90, 20});
+    CHECK(ambience.fadeFrames == 120);
+    CHECK(std::get<PlayAmbienceCommand>(c[3].body).track == 1);
+    CHECK(std::get<PlayAmbienceCommand>(c[3].body).sound.file.empty()); // без файла — дорожка затихает
+    CHECK(std::get<StopAmbienceCommand>(c[4].body).track == 2);
+    CHECK(std::get<StopAmbienceCommand>(c[4].body).fadeFrames == 0);
+    CHECK(std::get<StopAmbienceCommand>(c[5].body).track == 0); // все дорожки
+    const auto& jingle = std::get<PlayJingleCommand>(c[6].body);
+    CHECK(jingle.sound.file == "assets/audio/jingles/find.ogg");
+    CHECK(jingle.sound.volume == 90);
+    CHECK(jingle.duck);
+    CHECK(jingle.wait);
+    CHECK(std::get<FadeMusicCommand>(c[7].body).fadeFrames == 90);
+    CHECK(std::holds_alternative<SaveMusicCommand>(c[8].body));
+    CHECK(std::get<RestoreMusicCommand>(c[9].body).fadeFrames == 30);
+    CHECK(std::holds_alternative<StopSoundsCommand>(c[10].body));
+    CHECK(commandName(c[6]) == "play-jingle");
+    CHECK(commandName(c[10]) == "stop-sounds");
+
+    const auto errorOf = [](std::string_view page) { return parseMap(bytes(mapWithPage(page)), "m.json").error; };
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-ambience", "track": 5 } ] })"),
+                   "«events[0].pages[0].commands[0].track»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-music", "file": "a.ogg", "pitch": 200 } ] })"),
+                   "«events[0].pages[0].commands[0].pitch»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-sound", "file": "a.ogg", "pan": -101 } ] })"),
+                   "«events[0].pages[0].commands[0].pan»"));
+    CHECK(contains(errorOf(R"({ "commands": [ { "cmd": "play-jingle", "volume": 50 } ] })"),
+                   "«events[0].pages[0].commands[0].file»"));
+}
+
+TEST_CASE("Фон карты по умолчанию (M15a)") {
+    std::string text = mapV3("");
+    text.insert(text.find("\"layers\""), R"("ambience": [ { "file": "assets/audio/ambience/birds.ogg", "volume": 60 },
+        { "file": "assets/audio/ambience/wind.ogg", "pan": -50 } ], )");
+    const auto result = parseMap(bytes(text), "m.json");
+    REQUIRE_MESSAGE(result.ok(), result.error);
+    REQUIRE(result.value->ambience.has_value());
+    REQUIRE(result.value->ambience->size() == 2);
+    CHECK((*result.value->ambience)[0] == SoundSetting{"assets/audio/ambience/birds.ogg", 60, 100, 0});
+    CHECK((*result.value->ambience)[1].pan == -50);
+    // Нет поля — фон не меняется; [] — тишина.
+    CHECK_FALSE(parseMap(bytes(mapV3("")), "m.json").value->ambience.has_value());
+    std::string silent = mapV3("");
+    silent.insert(silent.find("\"layers\""), R"("ambience": [], )");
+    const auto quiet = parseMap(bytes(silent), "m.json");
+    REQUIRE_MESSAGE(quiet.ok(), quiet.error);
+    CHECK(quiet.value->ambience->empty());
+    std::string five = mapV3("");
+    five.insert(five.find("\"layers\""), R"("ambience": [ { "file": "a.ogg" }, { "file": "a.ogg" }, { "file": "a.ogg" },
+        { "file": "a.ogg" }, { "file": "a.ogg" } ], )");
+    CHECK(contains(parseMap(bytes(five), "m.json").error, "дорожек фона больше 4"));
+    std::string noFile = mapV3("");
+    noFile.insert(noFile.find("\"layers\""), R"("ambience": [ { "volume": 50 } ], )");
+    CHECK(contains(parseMap(bytes(noFile), "m.json").error, "«ambience[0].file»"));
+}
+
 TEST_CASE("Команды M13a: экран, частицы, вид перехода, частицы страницы") {
     const auto result = parseMap(bytes(mapWithPage(R"({ "particles": 0,
       "commands": [

@@ -47,6 +47,10 @@ enum class FieldKind : std::uint8_t {
     Direction, // направление: down, left, right, up; пусто — поле убирается
     Music, // файл музыки (пусто — тишина)
     Sound, // файл звука
+    Ambience, // файл фона из assets/audio/ambience (пусто — дорожка молчит, M15a)
+    Jingle, // файл джингла из assets/audio/jingles (M15a)
+    Pitch, // высота звука в процентах [min, max], по умолчанию 100 — поля нет (M15a)
+    Pan, // панорама −100…100, по умолчанию 0 — поля нет (M15a)
     Code, // код JavaScript
     Json, // любой JSON (аргументы плагина)
     Color, // цвет "#rrggbb" (вспышка экрана)
@@ -124,11 +128,15 @@ struct CommandDefaults {
     int state = 1;
     int commonEvent = 1;
     std::string sound = "assets/audio/sounds/ok.ogg";
+    std::string jingle = "assets/audio/jingles/victory.ogg"; // джингл победы проекта (M15a)
     int particleEffect = 1;
     std::string filterShader = "plugin.filter"; // первый фильтр включённых плагинов (M13e); нет — заглушка
     // Тексты по умолчанию (варианты выбора): термин → надпись. Пусто — ключ термина.
     std::function<std::string(std::string_view)> term;
 };
+// Папка файлов поля звука (Music, Sound, Ambience, Jingle): assets/audio/music, sounds, ambience, jingles (M15a).
+[[nodiscard]] const char* audioFolder(FieldKind kind) noexcept;
+
 [[nodiscard]] CommandDefaults commandDefaults(const gameplay::GameData& game, std::string map,
                                               std::function<std::string(std::string_view)> term);
 [[nodiscard]] JsonDocument defaultCommand(std::string_view id, const CommandDefaults& defaults);

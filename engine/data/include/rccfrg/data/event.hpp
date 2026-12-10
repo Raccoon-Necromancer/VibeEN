@@ -5,6 +5,7 @@
 #include <rccfrg/data/features.hpp>
 #include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
+#include <rccfrg/data/sound.hpp>
 #include <rccfrg/data/weather.hpp>
 
 #include <array>
@@ -260,22 +261,69 @@ struct LoopCommand {
 // { "cmd": "break" } — выйти из ближайшего "loop". Вне цикла — ошибка разбора.
 struct BreakCommand {};
 
-// { "cmd": "play-music", "file": "assets/audio/music/meadow.ogg", "volume": 80, "fade": 60 }
-// Без "file" (или пустой) — музыка затихает. "volume" — проценты, "fade" — шаги (60 = 1 с).
+// { "cmd": "play-music", "file": "assets/audio/music/meadow.ogg", "volume": 80, "fade": 60, "pitch": 100, "pan": 0 }
+// Без "file" (или пустой) — музыка затихает. "volume" — проценты, "fade" — шаги (60 = 1 с); "pitch" (50–150 %) и
+// "pan" (−100…100) — с M15a, необязательные (data/sound.hpp).
 struct PlayMusicCommand {
     std::string file;
     int volume = 100;
     int fadeFrames = 60;
+    int pitch = 100;
+    int pan = 0;
 };
-RCCFRG_REFLECT(PlayMusicCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(fadeFrames))
+RCCFRG_REFLECT(PlayMusicCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(fadeFrames),
+               RCCFRG_FIELD(pitch), RCCFRG_FIELD(pan))
 
-// { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 100, "pitch": 100 }
+// { "cmd": "play-sound", "file": "assets/audio/sounds/ok.ogg", "volume": 100, "pitch": 100, "pan": 0 }
+// "pitch" — 50–200 %, "pan" — −100…100 (M15a).
 struct PlaySoundCommand {
     std::string file;
     int volume = 100;
     int pitch = 100;
+    int pan = 0;
 };
-RCCFRG_REFLECT(PlaySoundCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(pitch))
+RCCFRG_REFLECT(PlaySoundCommand, RCCFRG_FIELD(file), RCCFRG_FIELD(volume), RCCFRG_FIELD(pitch), RCCFRG_FIELD(pan))
+
+// Команды звука M15a (решения 3–5 плана M15). Звук — поля data::SoundSetting в самой команде ("file", "volume",
+// "pitch", "pan"), "fade" — шаги (60 = 1 с).
+//
+// { "cmd": "play-ambience", "track": 1, "file": "assets/audio/ambience/birds.ogg", "volume": 60, "fade": 60 }
+// — фон на дорожке 1–4; без "file" — дорожка затихает. Перекрывает фон карты до перехода на другую карту.
+struct PlayAmbienceCommand {
+    int track = 1;
+    SoundSetting sound;
+    int fadeFrames = 60;
+};
+
+// { "cmd": "stop-ambience", "track": 0, "fade": 60 } — "track" 0 (по умолчанию) — все дорожки.
+struct StopAmbienceCommand {
+    int track = 0;
+    int fadeFrames = 60;
+};
+
+// { "cmd": "play-jingle", "file": "assets/audio/me/find.ogg", "volume": 90, "duck": false, "wait": true } — джингл:
+// музыка на паузе и потом продолжается с того же места ("duck" — приглушается), фон тише; "wait" — ждать конца.
+struct PlayJingleCommand {
+    SoundSetting sound;
+    bool duck = false;
+    bool wait = false;
+};
+
+// { "cmd": "fade-music", "fade": 120 } — музыка затихает.
+struct FadeMusicCommand {
+    int fadeFrames = 60;
+};
+
+// { "cmd": "save-music" } — запомнить музыку и место в ней (одна на игру, в сохранении), как в MZ.
+struct SaveMusicCommand {};
+
+// { "cmd": "restore-music", "fade": 30 } — вернуть запомненную музыку с того же места; не запоминали — ничего.
+struct RestoreMusicCommand {
+    int fadeFrames = 30;
+};
+
+// { "cmd": "stop-sounds" } — оборвать звуки (не музыку, фон и джингл).
+struct StopSoundsCommand {};
 
 // { "cmd": "plugin", "id": "chatter.phrase", "args": { … }, "speaker": "str:npc.traveler" }
 // Вызвать команду, которую зарегистрировал плагин JavaScript. "args" — любой JSON, его получает
@@ -599,7 +647,9 @@ struct EventCommand {
                  ShopCommand, OpenMenuCommand, MenuAccessCommand, SaveMenuCommand, SaveAccessCommand, BattleCommand,
                  ChangeHpCommand, ChangeStateCommand, EnemyEscapeCommand, ScreenToneCommand, ScreenFlashCommand,
                  ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
-                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand>
+                 CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand,
+                 PlayAmbienceCommand, StopAmbienceCommand, PlayJingleCommand, FadeMusicCommand, SaveMusicCommand,
+                 RestoreMusicCommand, StopSoundsCommand>
         body;
 };
 

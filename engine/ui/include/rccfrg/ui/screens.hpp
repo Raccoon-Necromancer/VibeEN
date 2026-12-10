@@ -52,6 +52,8 @@ struct ScreenEnv {
     gameplay::PluginHost* plugins = nullptr; // хуки боя плагинов (M6c); nullptr — без плагинов
     // Снимки мира (M13a): фон экранов поверх карты — размытый снимок, миниатюры слотов; nullptr — затемнение карты.
     Snapshots* snapshots = nullptr;
+    // Звук игры (M15a): команды звука боевых событий (джингл, фон, «Остановить звуки»); nullptr — пропускаются.
+    gameplay::GameAudio* gameAudio = nullptr;
 };
 
 // Стандартные экраны (docs/architecture/11-ui.md, 11.5) — сцены поверх карты.

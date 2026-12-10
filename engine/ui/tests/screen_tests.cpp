@@ -254,8 +254,8 @@ TEST_CASE("Настройки: экранный геймпад — размер,
         lab.press(Action::Down); // «Настройки»
     }
     lab.press(Action::Ok);
-    for (int i = 0; i < 8; ++i) {
-        lab.press(Action::Down); // «Экранный геймпад: размер» (после «Качества эффектов»)
+    for (int i = 0; i < 10; ++i) {
+        lab.press(Action::Down); // «Экранный геймпад: размер» (после «Качества эффектов»; с M15a — и фона, джинглов)
     }
     lab.press(Action::Right);
     lab.press(Action::Right);

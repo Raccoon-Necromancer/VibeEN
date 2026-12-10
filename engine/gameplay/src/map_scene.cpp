@@ -233,6 +233,8 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         }
         context.heroMaterial = start.restore->heroMaterial;
     }
+    // Звук игры (M15a): пути данных — от корня проекта.
+    context.gameAudio.bind(context.audio, &game.paths);
     // Выключенные возможности (M14b): их системы не создаются и данные карты о них не читаются.
     const data::Features& features = game.project.features;
     if (features.particles) {
@@ -293,7 +295,7 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
                 scene->refreshMaterial(*index);
             }
         }
-        scene->m_restoredMusic = start.restore->music;
+        scene->m_restoredAudio = start.restore->audio;
         context.heroLight = start.restore->heroLight;
         // Камера (M13c): цель, сдвиг прокрутки и масштаб — сразу на месте.
         const SavedCamera& camera = start.restore->camera;
@@ -368,28 +370,25 @@ void MapScene::start() {
     if (m_entered) {
         // Возврат из меню или магазина: событие, которое его открыло, идёт дальше.
         m_screenOpen = false;
-        // После боя музыка карты продолжается с того места, где её прервал бой.
-        if (m_mapMusic && m_context.audio != nullptr) {
-            m_context.audio->resumeMusic(*m_mapMusic, 1.0f);
-        }
-        m_mapMusic.reset();
+        // После боя музыка карты продолжается с того места, где её прервал бой, фон — тот же (M15a).
+        m_context.gameAudio.endBattle();
         return;
     }
     m_entered = true;
     // Плагины (mapEnter), панель отладки; вход переходом — ещё и автосохранение (подписка плеера, шаг M12e).
     // Музыка карты — до события: подписчик сохраняет снимок с ней.
     const bool transfer = m_autosaveOnEnter;
-    // Музыка карты: если у карты её нет, продолжает играть прежняя. После загрузки — та, что
-    // играла при сохранении.
-    const std::string music = m_restoredMusic.value_or(m_world->map().music);
-    if (m_restoredMusic || !music.empty()) {
-        m_context.music = music;
-        if (m_context.audio != nullptr) {
-            if (music.empty()) {
-                m_context.audio->stopMusic(1.0f);
-            } else {
-                m_context.audio->playMusic(m_context.game.paths.resolve(music));
-            }
+    // Музыка и фон карты: если у карты их нет, звучат прежние. После загрузки — то, что звучало при сохранении.
+    GameAudio& sound = m_context.gameAudio;
+    if (m_restoredAudio) {
+        sound.restore(*m_restoredAudio);
+    } else {
+        const data::MapDef& map = m_world->map();
+        if (!map.music.empty()) {
+            sound.playMusic({.file = map.music}, 60);
+        }
+        if (map.ambience) {
+            sound.setAmbience(*map.ambience, 60);
         }
     }
     if (std::exchange(m_weatherEntered, false)) {
@@ -483,7 +482,7 @@ GameSnapshot MapScene::snapshot() const {
             }
         }
     }
-    snapshot.music = m_context.music;
+    snapshot.audio = m_context.gameAudio.snapshot();
     return snapshot;
 }
 

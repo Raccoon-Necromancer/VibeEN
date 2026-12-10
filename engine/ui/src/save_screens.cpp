@@ -597,6 +597,8 @@ private:
     enum Row {
         Master,
         Music,
+        Ambience,
+        Jingle,
         Sound,
         AlwaysDash,
         BattleSpeed,
@@ -614,7 +616,7 @@ private:
     // выключены), панели отладки.
     [[nodiscard]] static std::vector<Row> rows(const ScreenScene& screen) {
         const data::Features& features = screen.env().game.project.features;
-        std::vector<Row> result = {Master, Music, Sound};
+        std::vector<Row> result = {Master, Music, Ambience, Jingle, Sound}; // громкость шин, как в MZ (M15a)
         if (features.dash) {
             result.push_back(AlwaysDash);
         }
@@ -645,6 +647,10 @@ private:
             return screen.term("options.master", "Общая громкость");
         case Music:
             return screen.term("options.music", "Музыка");
+        case Ambience:
+            return screen.term("options.ambience", "Фон");
+        case Jingle:
+            return screen.term("options.jingle", "Джинглы");
         case Sound:
             return screen.term("options.sound", "Звуки");
         case AlwaysDash:
@@ -672,6 +678,8 @@ private:
         switch (row) {
         case Master:
         case Music:
+        case Ambience:
+        case Jingle:
         case Sound:
             return screen.term("options.volumeHelp", "Громкость в процентах: ← и →.");
         case AlwaysDash:
@@ -712,6 +720,10 @@ private:
             return std::to_string(s.masterVolume) + " %";
         case Music:
             return std::to_string(s.musicVolume) + " %";
+        case Ambience:
+            return std::to_string(s.ambienceVolume) + " %";
+        case Jingle:
+            return std::to_string(s.jingleVolume) + " %";
         case Sound:
             return std::to_string(s.soundVolume) + " %";
         case AlwaysDash:
@@ -777,6 +789,12 @@ private:
             break;
         case Music:
             volume(s.musicVolume);
+            break;
+        case Ambience:
+            volume(s.ambienceVolume);
+            break;
+        case Jingle:
+            volume(s.jingleVolume);
             break;
         case Sound:
             volume(s.soundVolume);

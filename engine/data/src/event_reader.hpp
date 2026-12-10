@@ -23,5 +23,8 @@ namespace rccfrg::data::detail {
 // Погода из полей объекта: "kind", "power", "effect" (команда "weather", погода карты). С базой данных эффект
 // проверяется: есть и с флажком «на весь экран».
 [[nodiscard]] WeatherSetting readWeatherSetting(const Json& object, const std::string& path, const Database* database);
+// Звук из полей объекта (M15a, data/sound.hpp): "file", "volume", "pitch", "pan". needFile — "file" обязателен и не
+// пуст (джингл, фон карты); иначе пустой — тишина (фон команды).
+[[nodiscard]] SoundSetting readSoundSetting(const Json& object, const std::string& path, bool needFile);
 
 } // namespace rccfrg::data::detail

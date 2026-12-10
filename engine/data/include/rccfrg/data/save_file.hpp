@@ -116,6 +116,8 @@ struct Settings {
     int masterVolume = 100;
     int musicVolume = 100;
     int soundVolume = 100;
+    int ambienceVolume = 100; // фон (M15a)
+    int jingleVolume = 100; // джинглы (M15a)
     bool alwaysDash = false;
     double uiScale = 0.0; // 0 — «авто»
     bool showDebug = false;
@@ -133,6 +135,8 @@ RCCFRG_REFLECT(
     RCCFRG_FIELD(masterVolume, core::key("volume.master"), core::range(0, 100), core::hint("общая громкость, %")),
     RCCFRG_FIELD(musicVolume, core::key("volume.music"), core::range(0, 100), core::hint("громкость музыки, %")),
     RCCFRG_FIELD(soundVolume, core::key("volume.sound"), core::range(0, 100), core::hint("громкость звуков, %")),
+    RCCFRG_FIELD(ambienceVolume, core::key("volume.ambience"), core::range(0, 100), core::hint("громкость фона, %")),
+    RCCFRG_FIELD(jingleVolume, core::key("volume.jingle"), core::range(0, 100), core::hint("громкость джинглов, %")),
     RCCFRG_FIELD(alwaysDash, core::hint("всегда бежать")),
     RCCFRG_FIELD(uiScale, core::range(1.0, 1.5), core::step(0.01), core::special(0.0, "auto"),
                  core::hint("масштаб интерфейса; 0 — «авто»")),

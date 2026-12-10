@@ -3,6 +3,7 @@
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/random.hpp>
 #include <rccfrg/gameplay/event_interpreter.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_lighting.hpp>
@@ -85,8 +86,9 @@ struct MapContext {
     ScreenFactory* screens = nullptr; // nullptr — меню и магазина нет
     // Общие события, которые нужно выполнить на карте (эффект предмета из меню), по очереди.
     std::vector<int> reservedCommonEvents;
-    // Текущая музыка — путь от корня проекта (для снимка); пусто — тишина.
-    std::string music;
+    // Звук игры (M15a): музыка, фон и запомненная музыка в путях от корня проекта (для снимка), команды звука, бой.
+    // Привязывается к audio при создании карты (MapScene::create).
+    GameAudio gameAudio;
     // «Всегда бежать» (настройка): Shift и кнопка бега тогда переводят на шаг.
     bool alwaysDash = false;
     // Тон, вспышка и эффекты мира (M13a): переживают переход между картами, тон и эффекты — в снимке.
@@ -293,6 +295,8 @@ private:
     [[nodiscard]] const data::CommonEventDef* commonEvent(int id) const override;
     void playMusic(const data::PlayMusicCommand& command) override;
     void playSound(const data::PlaySoundCommand& command) override;
+    bool audioCommand(const data::EventCommand& command) override;
+    [[nodiscard]] bool jinglePlaying() const override;
     std::optional<std::string> pluginCommand(const data::PluginCommand& command, int eventId) override;
     void script(const data::ScriptCommand& command, int eventId) override;
     bool openShop(const data::ShopCommand& command) override;
@@ -433,7 +437,7 @@ private:
     bool m_battleRunning = false;
     std::optional<BattleOutcome> m_battleOutcome; // исход последнего боя для интерпретатора
     bool m_autosaveOnEnter = false;
-    std::optional<std::string> m_restoredMusic; // музыка из снимка при загрузке
+    std::optional<AudioSnapshot> m_restoredAudio; // звук из снимка при загрузке (M15a)
     bool m_weatherEntered = false; // при входе погода сменилась: событие шины — в start()
     // Фильтры мира кадра: движка и плагинов (M13e) — вектор живёт со сценой, без выделений памяти в кадре.
     std::vector<render::ScreenFilter> m_worldFilters;
@@ -450,11 +454,10 @@ private:
     // (M14b): система не создаётся.
     std::unique_ptr<scene::ParticleSystem> m_particles;
     std::vector<ParticleRun> m_particleRuns;
-    // Переход к бою: шаг перехода (-1 — нет), экран боя, который откроется после него, и музыка
-    // карты до боя (продолжится с того же места).
+    // Переход к бою: шаг перехода (-1 — нет) и экран боя, который откроется после него. Музыку и фон карты до боя
+    // помнит MapContext::gameAudio (M15a): после боя они продолжаются.
     std::unique_ptr<scene::Scene> m_encounterBattle;
     int m_encounterStep = -1;
-    std::optional<audio::MusicState> m_mapMusic;
     static constexpr int kEncounterFlashSteps = 18; // две вспышки
     static constexpr int kEncounterSteps = 44; // всего (около 0,7 с)
 

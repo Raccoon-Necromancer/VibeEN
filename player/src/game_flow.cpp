@@ -229,7 +229,7 @@ void PlayerFlow::startNewGame() {
                 m_deps.state = gameplay::GameState{};
                 gameplay::Party(m_deps.state, m_deps.game.database).setupNewGame();
                 m_deps.scripts.loadData("{}");
-                m_deps.map.music.clear();
+                m_deps.map.gameAudio.reset(); // музыка, фон и запомненная музыка прежней игры (M15a)
                 m_deps.map.screen.reset(); // тон и эффекты экрана прежней игры
                 m_deps.map.heroLight.reset(); // и фонарь героя (M13d)
                 m_deps.map.heroMaterial.reset(); // фильтры и материал героя плагинов (M13e)
@@ -515,6 +515,13 @@ void PlayerFlow::writeBackgroundSave() {
 }
 
 void PlayerFlow::loadSettings() {
+    // Громкость у нового игрока — из проекта (M15a, "audio.volumes" в system.json).
+    const data::AudioSystemDef::Volumes& volumes = m_deps.game.database.system.audio.volumes;
+    m_settings.masterVolume = volumes.master;
+    m_settings.musicVolume = volumes.music;
+    m_settings.ambienceVolume = volumes.ambience;
+    m_settings.jingleVolume = volumes.jingle;
+    m_settings.soundVolume = volumes.sound;
     const std::string path = m_directory + "settings.json";
     if (!core::fileModifiedTime(path)) {
         applySettings();
@@ -545,6 +552,8 @@ void PlayerFlow::applyVolume() {
         m_deps.audio->setVolume(audio::Bus::Master, static_cast<float>(m_settings.masterVolume) / 100.0f);
         m_deps.audio->setVolume(audio::Bus::Music, static_cast<float>(m_settings.musicVolume) / 100.0f);
         m_deps.audio->setVolume(audio::Bus::Sound, static_cast<float>(m_settings.soundVolume) / 100.0f);
+        m_deps.audio->setVolume(audio::Bus::Ambience, static_cast<float>(m_settings.ambienceVolume) / 100.0f);
+        m_deps.audio->setVolume(audio::Bus::Jingle, static_cast<float>(m_settings.jingleVolume) / 100.0f);
     }
 }
 

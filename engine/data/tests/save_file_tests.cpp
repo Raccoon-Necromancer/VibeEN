@@ -210,16 +210,20 @@ nlohmann::json legacyPad(const VirtualGamepadSettings& pad) {
 }
 
 std::string legacySerializeSettings(const Settings& settings) {
-    nlohmann::json document = {
-        {"format", "rccfrg.settings"},
-        {"version", 1},
-        {"volume",
-         {{"master", settings.masterVolume}, {"music", settings.musicVolume}, {"sound", settings.soundVolume}}},
-        {"alwaysDash", settings.alwaysDash},
-        {"showDebug", settings.showDebug},
-        {"battleSpeed", settings.battleSpeed},
-        {"autoBattle", settings.autoBattle},
-        {"virtualGamepad", legacyPad(settings.virtualGamepad)}};
+    nlohmann::json document = {{"format", "rccfrg.settings"},
+                               {"version", 1},
+                               // Громкость фона и джинглов (M15a) — в том же блоке.
+                               {"volume",
+                                {{"master", settings.masterVolume},
+                                 {"music", settings.musicVolume},
+                                 {"sound", settings.soundVolume},
+                                 {"ambience", settings.ambienceVolume},
+                                 {"jingle", settings.jingleVolume}}},
+                               {"alwaysDash", settings.alwaysDash},
+                               {"showDebug", settings.showDebug},
+                               {"battleSpeed", settings.battleSpeed},
+                               {"autoBattle", settings.autoBattle},
+                               {"virtualGamepad", legacyPad(settings.virtualGamepad)}};
     if (settings.uiScale > 0.0) {
         document["uiScale"] = std::round(settings.uiScale * 100.0) / 100.0;
     } else {
@@ -238,6 +242,8 @@ TEST_CASE("Настройки по описанию типов: запись —
     custom.masterVolume = 35;
     custom.musicVolume = 0;
     custom.soundVolume = 99;
+    custom.ambienceVolume = 40;
+    custom.jingleVolume = 70;
     custom.alwaysDash = true;
     custom.uiScale = 1.2345;
     custom.showDebug = true;
@@ -254,6 +260,8 @@ TEST_CASE("Настройки по описанию типов: запись —
     const auto back = parseSettings(bytes(text), "settings.json");
     REQUIRE_MESSAGE(back.ok(), back.error);
     CHECK(back.value->masterVolume == 35);
+    CHECK(back.value->ambienceVolume == 40);
+    CHECK(back.value->jingleVolume == 70);
     CHECK(back.value->uiScale == doctest::Approx(1.23));
     CHECK(back.value->virtualGamepad.elements[1].x == doctest::Approx(0.9123));
     CHECK(back.value->virtualGamepad.elements[3].scale == doctest::Approx(0.7));

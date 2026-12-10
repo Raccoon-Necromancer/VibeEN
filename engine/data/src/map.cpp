@@ -205,6 +205,17 @@ LoadResult<MapDef> parseMap(std::span<const std::uint8_t> bytes, std::string_vie
         if (const Json* weather = optionalField(document, "weather")) {
             map.weather = readWeatherSetting(requireObject(*weather, "weather"), "weather", database);
         }
+        if (const Json* ambience = optionalField(document, "ambience")) {
+            const Json& tracks = requireArray(*ambience, "ambience");
+            if (tracks.size() > static_cast<std::size_t>(kAmbienceTracks)) {
+                fail("ambience", core::msg("map.ambienceTracks", "дорожек фона больше {0}", kAmbienceTracks));
+            }
+            std::vector<SoundSetting>& list = map.ambience.emplace();
+            for (std::size_t i = 0; i < tracks.size(); ++i) {
+                const std::string at = element("ambience", i);
+                list.push_back(readSoundSetting(requireObject(tracks[i], at), at, true));
+            }
+        }
         if (const Json* loop = optionalField(document, "loop")) {
             const std::optional<MapLoop> parsed = core::enumFromName<MapLoop>(asString(*loop, "loop"));
             if (!parsed) {

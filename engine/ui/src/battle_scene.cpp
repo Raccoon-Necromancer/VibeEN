@@ -261,8 +261,10 @@ public:
             updateTarget(screen);
             break;
         case Mode::Rewards:
+            levelUpJingle(screen, false);
             if (screen.input().isTriggered(input::Action::Ok)) {
                 screen.playOk();
+                levelUpJingle(screen, true);
                 finish(screen, BattleOutcome::Victory);
             }
             break;
@@ -304,6 +306,7 @@ private:
         result.commonEvents = &env.game.commonEvents;
         result.plugins = env.plugins;
         result.features = &env.game.project.features;
+        result.audio = env.gameAudio;
         return result;
     }
 
@@ -349,6 +352,7 @@ private:
         for (Event& event : m_manager.takeEvents()) {
             const bool reward = event.kind == EventKind::Exp || event.kind == EventKind::Gold ||
                                 event.kind == EventKind::Drop || event.kind == EventKind::LevelUp;
+            m_levelUpJingle = m_levelUpJingle || event.kind == EventKind::LevelUp;
             if (reward) {
                 m_rewards.push_back(m_manager.describe(event));
             } else {
@@ -427,10 +431,8 @@ private:
             playFile(screen, system.sounds.escape);
             break;
         case EventKind::Victory:
-            // Фанфары — один раз, потом тишина до конца окна наград (решение 1 M4c).
-            if (audio::AudioSystem* audio = screen.env().ui.audio; audio != nullptr && !system.victoryMusic.empty()) {
-                audio->playMusicOnce(screen.env().game.paths.resolve(system.victoryMusic));
-            }
+            // Джингл победы (M15a): музыка боя стоит, музыка карты после боя ждёт его конца, как в MZ.
+            playJingle(screen, m_manager.database().system.audio.jingles.victory);
             break;
         case EventKind::Defeat:
             if (audio::AudioSystem* audio = screen.env().ui.audio) {
@@ -741,6 +743,22 @@ private:
         default:
             break;
         }
+    }
+
+    void playJingle(ScreenScene& screen, const std::string& file) {
+        if (audio::AudioSystem* audio = screen.env().ui.audio; audio != nullptr && !file.empty()) {
+            audio->playJingle(screen.env().game.paths.resolve(file));
+        }
+    }
+
+    // Джингл нового уровня (M15a) — после джингла победы; окно наград закрыли раньше (now) — сразу.
+    void levelUpJingle(ScreenScene& screen, bool now) {
+        audio::AudioSystem* audio = screen.env().ui.audio;
+        if (!m_levelUpJingle || audio == nullptr || (!now && audio->jinglePlaying())) {
+            return;
+        }
+        m_levelUpJingle = false;
+        playJingle(screen, m_manager.database().system.audio.jingles.levelUp);
     }
 
     void finish(ScreenScene& screen, BattleOutcome outcome) {
@@ -1421,6 +1439,7 @@ private:
     std::deque<Event> m_pending; // записи журнала, которые ещё не показаны
     std::vector<std::string> m_log; // показанные записи
     std::vector<std::string> m_rewards; // строки окна наград
+    bool m_levelUpJingle = false; // кто-то получил уровень: джингл после джингла победы (M15a)
     int m_wait = 0;
     std::map<int, int> m_blink; // враг → шагов мигания
     std::map<int, int> m_fade; // враг → шагов исчезновения

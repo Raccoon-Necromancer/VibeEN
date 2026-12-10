@@ -5,6 +5,7 @@
 #include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/parallax.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/plugin_shaders.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
@@ -96,7 +97,9 @@ struct GameSnapshot {
     int y = 0;
     Direction direction = Direction::Down;
     std::vector<SavedEvent> events; // события текущей карты
-    std::string music; // путь от корня проекта; пусто — тишина
+    // Звук (M15a): музыка (путь от корня проекта; пусто — тишина) с громкостью, высотой, панорамой, дорожки фона и
+    // запомненная музыка.
+    AudioSnapshot audio;
     std::string pluginData = "{}"; // JSON: ID плагина → его объект (rccfrg.storage)
     ScreenEffects::Saved screen; // тон и эффекты экрана (версия 4); у старых снимков — нейтральные
     data::WeatherSetting weather; // погода (версия 4, M13b); нет в снимке — без погоды
@@ -139,6 +142,9 @@ inline constexpr int kThumbnailHeight = 135;
 // "heroLight" (свет героя, поля data/lighting.hpp), у события — "light" (свет из команды). Шейдеры плагинов (M13e) —
 // тоже: "shaders": [ { "shader": "daynight-grade.grade", "params": { "strength": 0.8 } } ] — включённые фильтры по
 // порядку, "heroMaterial" и у события "material" — материал из shaders.material ({ "shader": …, "params": { … } }).
+// Звук (M15a) — тоже: "music" — путь, как прежде, "musicParams": { "volume": 80, "pitch": 120, "pan": 0 } — если не
+// 100 %, 100 % и 0; "ambience": [ звук | null, … ] — 4 дорожки фона (data/sound.hpp; все молчат — поля нет),
+// "savedMusic": { "file": …, "volume": …, "seconds": 12.5 } — музыка команды «Сохранить музыку».
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

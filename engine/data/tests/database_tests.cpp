@@ -861,9 +861,31 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
     REQUIRE_MESSAGE(system.ok(), system.error);
     CHECK(system.value->battle.attackAnimation == 1);
     CHECK(system.value->battle.music == "assets/audio/music/battle.ogg");
-    CHECK(system.value->battle.victoryMusic == "assets/audio/music/victory.ogg");
+    // Прежнее "battle.victoryMusic" — джингл победы (M15a).
+    CHECK(system.value->audio.jingles.victory == "assets/audio/music/victory.ogg");
     CHECK(system.value->battle.defeatMusic == "assets/audio/music/defeat.ogg");
     CHECK(system.value->battle.sounds.enemyDamage == "hit.ogg");
+    CHECK(system.value->audio.volumes.music == 100);
+
+    // Блок "audio" (M15a): джинглы и громкости по умолчанию; "jingles.victory" важнее прежнего "victoryMusic".
+    const auto audio = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
+        "battle": { "victoryMusic": "assets/audio/music/victory.ogg" },
+        "audio": { "jingles": { "victory": "assets/audio/jingles/victory.ogg", "levelUp": "assets/audio/jingles/up.ogg" },
+                   "volumes": { "music": 80, "ambience": 60, "jingle": 90 } } })"),
+                                   "system.json");
+    REQUIRE_MESSAGE(audio.ok(), audio.error);
+    CHECK(audio.value->audio.jingles.victory == "assets/audio/jingles/victory.ogg");
+    CHECK(audio.value->audio.jingles.levelUp == "assets/audio/jingles/up.ogg");
+    CHECK(audio.value->audio.volumes.master == 100);
+    CHECK(audio.value->audio.volumes.music == 80);
+    CHECK(audio.value->audio.volumes.ambience == 60);
+    CHECK(audio.value->audio.volumes.jingle == 90);
+    CHECK(audio.value->audio.volumes.sound == 100);
+    CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
+        "audio": { "volumes": { "sound": 120 } } })"),
+                               "system.json")
+                       .error,
+                   "«audio.volumes.sound»"));
     CHECK(system.value->battle.sounds.miss == "miss.ogg");
     CHECK(system.value->battle.sounds.start.empty());
     CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {

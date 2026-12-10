@@ -687,10 +687,28 @@ bool EditorApp::drawField(const FieldDesc& field, JsonDocument& command, const J
         break;
     }
     case FieldKind::Music:
-    case FieldKind::Sound: {
+    case FieldKind::Sound:
+    case FieldKind::Ambience:
+    case FieldKind::Jingle: {
         std::string file = stringOr(command, key);
-        if (fileCombo(label, field.kind == FieldKind::Music ? "assets/audio/music" : "assets/audio/sounds", file)) {
+        if (fileCombo(label, audioFolder(field.kind), file)) {
             setField(command, key, file);
+            changed = true;
+        }
+        break;
+    }
+    case FieldKind::Pitch:
+    case FieldKind::Pan: {
+        // Ползунок; значение по умолчанию (100 % и середина) — поля в данных нет.
+        const int fallback = field.kind == FieldKind::Pitch ? 100 : 0;
+        int value = intOr(command, key, fallback);
+        if (ImGui::SliderInt(label, &value, field.min, field.max, field.kind == FieldKind::Pitch ? "%d %%" : "%d")) {
+            value = std::clamp(value, field.min, field.max);
+            if (value == fallback) {
+                command.erase(std::string(key));
+            } else {
+                setField(command, key, value);
+            }
             changed = true;
         }
         break;

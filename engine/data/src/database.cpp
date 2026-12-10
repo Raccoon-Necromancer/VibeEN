@@ -794,7 +794,6 @@ BattleSystemDef parseBattleSystem(const Json& object, const std::string& path) {
     battle.slipDeathOnMap = boolField(object, "slipDeathOnMap", path, false);
     battle.attackAnimation = intRange(object, "attackAnimation", path, 0, kMaxRecordId, 0);
     battle.music = stringField(object, "music", path, {});
-    battle.victoryMusic = stringField(object, "victoryMusic", path, {});
     battle.defeatMusic = stringField(object, "defeatMusic", path, {});
     if (const Json* sounds = optionalField(object, "sounds")) {
         const std::string soundsPath = child(path, "sounds");
@@ -1532,6 +1531,28 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
         if (const Json* time = optionalField(document, "time")) {
             requireObject(*time, "time");
             readJson(*time, system.time, "time");
+        }
+        if (const Json* audio = optionalField(document, "audio")) {
+            requireObject(*audio, "audio");
+            if (const Json* jingles = optionalField(*audio, "jingles")) {
+                requireObject(*jingles, "audio.jingles");
+                system.audio.jingles.victory = stringField(*jingles, "victory", "audio.jingles", {});
+                system.audio.jingles.levelUp = stringField(*jingles, "levelUp", "audio.jingles", {});
+            }
+            if (const Json* volumes = optionalField(*audio, "volumes")) {
+                requireObject(*volumes, "audio.volumes");
+                AudioSystemDef::Volumes& out = system.audio.volumes;
+                out.master = intRange(*volumes, "master", "audio.volumes", 0, 100, 100);
+                out.music = intRange(*volumes, "music", "audio.volumes", 0, 100, 100);
+                out.ambience = intRange(*volumes, "ambience", "audio.volumes", 0, 100, 100);
+                out.jingle = intRange(*volumes, "jingle", "audio.volumes", 0, 100, 100);
+                out.sound = intRange(*volumes, "sound", "audio.volumes", 0, 100, 100);
+            }
+        }
+        // Фанфары победы до M15a — "battle.victoryMusic": теперь это джингл победы.
+        if (const Json* battle = optionalField(document, "battle");
+            battle != nullptr && system.audio.jingles.victory.empty()) {
+            system.audio.jingles.victory = stringField(*battle, "victoryMusic", "battle", {});
         }
         return system;
     });

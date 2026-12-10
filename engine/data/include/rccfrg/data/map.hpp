@@ -5,9 +5,11 @@
 #include <rccfrg/data/lighting.hpp>
 #include <rccfrg/data/load_result.hpp>
 #include <rccfrg/data/parallax.hpp>
+#include <rccfrg/data/sound.hpp>
 #include <rccfrg/data/tilemap.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -202,6 +204,10 @@ inline constexpr int kMapTilemapsVersion = 3;
 //
 // Освещение (версия 4, M13d): "lighting": { "mode": "outdoor" } — см. data/lighting.hpp. Нет поля — без освещения и
 // теней. Флажок слоя "shadow" версии 4 (тень слоя) заменён тенетайлами и пропускается.
+//
+// Фон по умолчанию (M15a, data/sound.hpp): "ambience": [ { "file": "assets/audio/ambience/birds.ogg", "volume": 60 },
+// … ] — до 4 дорожек по порядку: при входе на карту звучат они, остальные дорожки затихают ([] — тишина). Нет поля —
+// фон не меняется, как музыка без "music". Команда «Фон» перекрывает его до перехода на другую карту.
 struct EncounterDef {
     int troop = 0;
     int weight = 10;
@@ -228,6 +234,7 @@ struct MapDef {
     MapLoop loop = MapLoop::None; // зацикливание (M13c)
     std::vector<ParallaxLayer> parallax; // слои параллакса (M13c), до kMaxParallaxLayers
     MapLightingDef lighting; // освещение (M13d)
+    std::optional<std::vector<SoundSetting>> ambience; // фон при входе (M15a); nullopt — не меняется
 
     [[nodiscard]] bool contains(int x, int y) const noexcept { return x >= 0 && y >= 0 && x < width && y < height; }
     [[nodiscard]] bool loopsX() const noexcept { return data::loopsX(loop); }

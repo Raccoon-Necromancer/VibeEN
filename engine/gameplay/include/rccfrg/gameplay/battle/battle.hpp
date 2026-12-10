@@ -20,6 +20,10 @@
 #include <string_view>
 #include <vector>
 
+namespace rccfrg::gameplay {
+class GameAudio;
+}
+
 namespace rccfrg::gameplay::battle {
 
 // Боевая система (docs/architecture/04-gameplay-scripting.md, 4.6) — менеджер боя без графики и
@@ -165,6 +169,8 @@ struct BattleServices {
     PluginHost* plugins = nullptr;
     // Выключатели возможностей проекта (M14b): команды выключенных в боевых событиях пропускаются; nullptr — всё есть.
     const data::Features* features = nullptr;
+    // Звук игры (M15a): команды звука боевых событий; nullptr — пропускаются (кроме «Музыки» и «Звука»).
+    GameAudio* audio = nullptr;
 };
 
 // Награды победы.

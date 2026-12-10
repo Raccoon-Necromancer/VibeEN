@@ -106,7 +106,8 @@ void EditorApp::playAudio(const std::string& file, bool music, float volume, flo
 }
 
 bool EditorApp::audioCombo(const char* label, const std::string& folder, std::string& file, bool allowNone) {
-    const bool music = folder.find("music") != std::string::npos;
+    // Музыка и фон — по кругу, кнопка «■» их останавливает; звуки и джинглы — один раз.
+    const bool music = folder.find("music") != std::string::npos || folder.find("ambience") != std::string::npos;
     bool changed = false;
     ImGui::PushID(label);
     ImGui::BeginGroup();

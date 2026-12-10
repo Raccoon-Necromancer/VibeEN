@@ -85,14 +85,14 @@ public:
         }
     }
 
-    // Команды событий в документе (карта, общее событие, группы): «Музыка», «Звук», «Параллакс», команды
-    // плагинов, графика страниц.
+    // Команды событий в документе (карта, общее событие, группы): «Музыка», «Звук», «Фон», «Джингл», «Параллакс»,
+    // команды плагинов, графика страниц.
     void walkEvents(const data::JsonDocument& value, const std::string& path, const std::string& file) {
         if (value.is_object()) {
             const auto cmd = value.find("cmd");
             if (cmd != value.end() && cmd->is_string()) {
                 const std::string name = cmd->get<std::string>();
-                if (name == "play-music" || name == "play-sound") {
+                if (name == "play-music" || name == "play-sound" || name == "play-ambience" || name == "play-jingle") {
                     const auto target = value.find("file");
                     if (target != value.end() && target->is_string()) {
                         add(target->get<std::string>(), AssetKind::Audio, file, childPath(path, "file"));
@@ -349,7 +349,9 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
     const data::BattleSystemDef& battle = db.system.battle;
     c.add(battle.background, AssetKind::Image, system, "battle.background");
     c.add(battle.music, AssetKind::Audio, system, "battle.music");
-    c.add(battle.victoryMusic, AssetKind::Audio, system, "battle.victoryMusic");
+    // Джинглы победы и нового уровня (M15a) — только после боя.
+    c.add(db.system.audio.jingles.victory, AssetKind::Audio, system, "audio.jingles.victory");
+    c.add(db.system.audio.jingles.levelUp, AssetKind::Audio, system, "audio.jingles.levelUp");
     c.add(battle.defeatMusic, AssetKind::Audio, system, "battle.defeatMusic");
     const std::pair<const std::string*, const char*> battleSounds[] = {
         {&battle.sounds.start, "start"},
@@ -425,6 +427,17 @@ std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles&
             if (value != document->end() && value->is_string()) {
                 c.setFeature(feature);
                 c.add(value->get<std::string>(), kind, path, key);
+            }
+        }
+        // Фон карты (M15a).
+        c.setFeature({});
+        if (const auto ambience = document->find("ambience"); ambience != document->end() && ambience->is_array()) {
+            for (std::size_t i = 0; i < ambience->size(); ++i) {
+                const data::JsonDocument& track = (*ambience)[i];
+                const auto file = track.is_object() ? track.find("file") : track.end();
+                if (file != track.end() && file->is_string()) {
+                    c.add(file->get<std::string>(), AssetKind::Audio, path, at("ambience", i) + ".file");
+                }
             }
         }
         // Слои параллакса (M13c).

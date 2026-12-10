@@ -120,7 +120,7 @@ public:
                                                             .frame = 0,
                                                             .screens = nullptr,
                                                             .reservedCommonEvents = {},
-                                                            .music = {},
+                                                            .gameAudio = {},
                                                             .alwaysDash = false,
                                                             .screen = {},
                                                             .weather = {},

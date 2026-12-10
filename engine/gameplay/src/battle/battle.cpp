@@ -3,6 +3,7 @@
 #include <rccfrg/ai/battle_ai.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/gameplay/events.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/party.hpp>
 
 #include <algorithm>
@@ -77,6 +78,15 @@ public:
     // Звук и музыка боевых событий — событием шины: играет тот, кто подписан (экран боя, шаг M12e).
     void playMusic(const data::PlayMusicCommand& command) override { core::events().publish(BattleMusic{command}); }
     void playSound(const data::PlaySoundCommand& command) override { core::events().publish(BattleSound{command}); }
+    // Команды звука M15a — звуком игры: музыка и фон карты после боя от них не меняются (GameAudio в бою).
+    bool audioCommand(const data::EventCommand& command) override {
+        GameAudio* audio = m_manager.m_services.audio;
+        return audio != nullptr && audio->run(command);
+    }
+    [[nodiscard]] bool jinglePlaying() const override {
+        const GameAudio* audio = m_manager.m_services.audio;
+        return audio != nullptr && audio->jinglePlaying();
+    }
     std::optional<std::string> pluginCommand(const data::PluginCommand& command, int) override {
         RCCFRG_LOG_WARN("battle", "Команда плагина \"%s\" в бою пропущена", command.id.c_str());
         return std::nullopt;

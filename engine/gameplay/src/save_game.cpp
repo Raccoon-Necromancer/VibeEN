@@ -141,6 +141,67 @@ GameClock clockFromJson(const Json& object) {
     return clock;
 }
 
+// Звук из снимка (M15a): поля и пределы — как в данных (data/sound.hpp).
+data::SoundSetting soundFromJson(const Json& object, const std::string& path) {
+    auto sound = data::fromJson<data::SoundSetting>(object, path);
+    if (!sound) {
+        broken(sound.error);
+    }
+    return std::move(*sound.value);
+}
+
+void audioToJson(const AudioSnapshot& audio, Json& body) {
+    body["music"] = audio.music.file;
+    if (audio.music.volume != 100 || audio.music.pitch != 100 || audio.music.pan != 0) {
+        body["musicParams"] = {{"volume", audio.music.volume}, {"pitch", audio.music.pitch}, {"pan", audio.music.pan}};
+    }
+    const bool ambience = std::any_of(audio.ambience.begin(), audio.ambience.end(),
+                                      [](const data::SoundSetting& track) { return !track.file.empty(); });
+    if (ambience) {
+        Json tracks = Json::array();
+        for (const data::SoundSetting& track : audio.ambience) {
+            tracks.push_back(track.file.empty() ? Json(nullptr) : data::toJson(track));
+        }
+        body["ambience"] = std::move(tracks);
+    }
+    if (audio.savedMusic) {
+        Json saved = data::toJson(audio.savedMusic->music);
+        saved["seconds"] = audio.savedMusic->seconds;
+        body["savedMusic"] = std::move(saved);
+    }
+}
+
+void audioFromJson(const Json& body, AudioSnapshot& audio) {
+    audio.music.file = stringOf(need(body, "music"), "music");
+    if (const auto params = body.find("musicParams"); params != body.end()) {
+        if (!params->is_object()) {
+            broken("поле «musicParams» — не объект");
+        }
+        Json sound = *params;
+        sound["file"] = audio.music.file;
+        audio.music = soundFromJson(sound, "musicParams");
+    }
+    if (const auto ambience = body.find("ambience"); ambience != body.end()) {
+        if (!ambience->is_array() || ambience->size() > audio.ambience.size()) {
+            broken("поле «ambience» — не список до 4 дорожек");
+        }
+        for (std::size_t i = 0; i < ambience->size(); ++i) {
+            if (!(*ambience)[i].is_null()) {
+                audio.ambience[i] = soundFromJson((*ambience)[i], "ambience[" + std::to_string(i) + "]");
+            }
+        }
+    }
+    if (const auto saved = body.find("savedMusic"); saved != body.end()) {
+        if (!saved->is_object()) {
+            broken("поле «savedMusic» — не объект");
+        }
+        Json sound = *saved;
+        const double seconds = sound.value("seconds", 0.0);
+        sound.erase("seconds");
+        audio.savedMusic = SavedMusic{soundFromJson(sound, "savedMusic"), std::max(0.0, seconds)};
+    }
+}
+
 // Свет из снимка (M13d): поля и пределы — как в данных.
 data::LightSource lightFromJson(const Json& object, const std::string& path) {
     auto light = data::fromJson<data::LightSource>(object, path);
@@ -626,7 +687,7 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     body["y"] = snapshot.y;
     body["direction"] = data::directionName(snapshot.direction);
     body["events"] = std::move(events);
-    body["music"] = snapshot.music;
+    audioToJson(snapshot.audio, body);
     body["plugins"] = std::move(plugins);
     body["screen"] = screenToJson(snapshot.screen);
     if (!snapshot.weather.none()) {
@@ -729,7 +790,7 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
                 saved.material = materialFromJson(*material, "events.material");
             }
         }
-        snapshot.music = stringOf(need(body, "music"), "music");
+        audioFromJson(body, snapshot.audio);
         snapshot.pluginData = need(body, "plugins").dump();
         // С версии 4 (M13a); в старых сохранениях тон нейтральный, эффектов нет.
         if (const auto screen = body.find("screen"); screen != body.end()) {

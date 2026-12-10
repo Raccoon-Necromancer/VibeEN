@@ -1044,7 +1044,7 @@ int main(int argc, char** argv) {
                                     .frame = 0,
                                     .screens = nullptr,
                                     .reservedCommonEvents = {},
-                                    .music = {},
+                                    .gameAudio = {},
                                     .alwaysDash = false,
                                     .screen = {},
                                     .weather = {},
@@ -1150,7 +1150,8 @@ int main(int argc, char** argv) {
                                   .formulas = &formulas,
                                   .messages = messageWindow.get(),
                                   .plugins = &scripts,
-                                  .snapshots = &snapshots};
+                                  .snapshots = &snapshots,
+                                  .gameAudio = &mapContext.gameAudio};
     std::unique_ptr<ui::Screens> screens;
     if (text) {
         screens = std::make_unique<ui::Screens>(screenEnv);

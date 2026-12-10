@@ -115,6 +115,7 @@ void EventInterpreter::stop() {
     m_waitRoute.reset();
     m_waitScreen = false;
     m_waitScroll = false;
+    m_waitJingle = false;
     m_pendingBattle = nullptr;
 }
 
@@ -173,6 +174,12 @@ void EventInterpreter::step() {
             return;
         }
         m_waitScroll = false;
+    }
+    if (m_waitJingle) {
+        if (m_host != nullptr && m_host->jinglePlaying()) {
+            return;
+        }
+        m_waitJingle = false;
     }
     if (m_waitScreen) {
         if (m_host != nullptr && m_host->screenOpen()) {
@@ -476,6 +483,23 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
             } else if constexpr (std::is_same_v<T, data::LightCommand>) {
                 if (m_host != nullptr) {
                     (void)m_host->lightCommand(cmd, m_eventId);
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PlayJingleCommand>) {
+                // Джингл (M15a): "wait" — событие ждёт, пока он не доиграет.
+                if (m_host != nullptr && m_host->audioCommand(command) && cmd.wait && m_host->jinglePlaying()) {
+                    m_waitJingle = true;
+                    return false;
+                }
+                return true;
+            } else if constexpr (std::is_same_v<T, data::PlayAmbienceCommand> ||
+                                 std::is_same_v<T, data::StopAmbienceCommand> ||
+                                 std::is_same_v<T, data::FadeMusicCommand> ||
+                                 std::is_same_v<T, data::SaveMusicCommand> ||
+                                 std::is_same_v<T, data::RestoreMusicCommand> ||
+                                 std::is_same_v<T, data::StopSoundsCommand>) {
+                if (m_host != nullptr) {
+                    (void)m_host->audioCommand(command);
                 }
                 return true;
             } else {

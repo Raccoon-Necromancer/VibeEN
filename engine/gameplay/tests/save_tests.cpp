@@ -65,7 +65,9 @@ GameSnapshot sampleSnapshot() {
     snapshot.events = {{1, 4, 3, Direction::Left, true, 0, 0, 0},
                        {2, 8, 6, Direction::Down, false, 3, 25, 1, 64, true, 0xF00DCAFEU},
                        {3, 2, 2, Direction::Right, false, 1, 0, 0, std::nullopt, std::nullopt, 7, false}};
-    snapshot.music = "assets/audio/music/house.ogg";
+    snapshot.audio.music = {"assets/audio/music/house.ogg", 80, 120, -30};
+    snapshot.audio.ambience[1] = {"assets/audio/music/meadow.ogg", 40, 100, 0};
+    snapshot.audio.savedMusic = gameplay::SavedMusic{{"assets/audio/music/title.ogg", 100, 100, 0}, 12.5};
     snapshot.pluginData = R"({"chatter":{"phrases":3}})";
     return snapshot;
 }
@@ -162,7 +164,7 @@ TEST_CASE("Снимок: круг «сохранить → загрузить �
     CHECK(back.y == 7);
     CHECK(back.direction == Direction::Up);
     CHECK(back.events == snapshot.events);
-    CHECK(back.music == "assets/audio/music/house.ogg");
+    CHECK(back.audio == snapshot.audio); // музыка с параметрами, фон, запомненная музыка (M15a)
     CHECK(back.pluginData == R"({"chatter":{"phrases":3}})");
 
     const SaveHeader& headerBack = loaded.value->header;

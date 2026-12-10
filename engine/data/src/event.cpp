@@ -118,6 +118,16 @@ AssignOp parseAssignOp(const Json& value, const std::string& path) {
 
 } // namespace
 
+SoundSetting readSoundSetting(const Json& object, const std::string& path, bool needFile) {
+    SoundSetting sound;
+    sound.file = needFile ? asNonEmptyString(field(object, "file", path), child(path, "file"))
+                          : stringField(object, "file", path, {});
+    sound.volume = intRange(object, "volume", path, 0, 100, 100);
+    sound.pitch = intRange(object, "pitch", path, kMinSoundPitch, kMaxSoundPitch, 100);
+    sound.pan = intRange(object, "pan", path, kMinSoundPan, kMaxSoundPan, 0);
+    return sound;
+}
+
 WeatherSetting readWeatherSetting(const Json& object, const std::string& path, const Database* database) {
     WeatherSetting setting;
     if (const Json* kind = optionalField(object, "kind")) {
@@ -680,6 +690,8 @@ EventCommand parsePlayMusic(const Json& object, const std::string& path, ParseCo
     command.file = stringField(object, "file", path, {});
     command.volume = intRange(object, "volume", path, 0, 100, 100);
     command.fadeFrames = intRange(object, "fade", path, 0, 60 * 60, 60);
+    command.pitch = intRange(object, "pitch", path, kMinSoundPitch, kMaxSoundPitch, 100);
+    command.pan = intRange(object, "pan", path, kMinSoundPan, kMaxSoundPan, 0);
     return {std::move(command)};
 }
 
@@ -688,7 +700,47 @@ EventCommand parsePlaySound(const Json& object, const std::string& path, ParseCo
     command.file = asNonEmptyString(field(object, "file", path), child(path, "file"));
     command.volume = intRange(object, "volume", path, 0, 100, 100);
     command.pitch = intRange(object, "pitch", path, 50, 200, 100);
+    command.pan = intRange(object, "pan", path, kMinSoundPan, kMaxSoundPan, 0);
     return {std::move(command)};
+}
+
+EventCommand parsePlayAmbience(const Json& object, const std::string& path, ParseContext&) {
+    PlayAmbienceCommand command;
+    command.track = intRange(object, "track", path, 1, kAmbienceTracks, 1);
+    command.sound = readSoundSetting(object, path, false);
+    command.fadeFrames = intRange(object, "fade", path, 0, 60 * 60, 60);
+    return {std::move(command)};
+}
+
+EventCommand parseStopAmbience(const Json& object, const std::string& path, ParseContext&) {
+    StopAmbienceCommand command;
+    command.track = intRange(object, "track", path, 0, kAmbienceTracks, 0);
+    command.fadeFrames = intRange(object, "fade", path, 0, 60 * 60, 60);
+    return {command};
+}
+
+EventCommand parsePlayJingle(const Json& object, const std::string& path, ParseContext&) {
+    PlayJingleCommand command;
+    command.sound = readSoundSetting(object, path, true);
+    command.duck = boolField(object, "duck", path, false);
+    command.wait = boolField(object, "wait", path, false);
+    return {std::move(command)};
+}
+
+EventCommand parseFadeMusic(const Json& object, const std::string& path, ParseContext&) {
+    return {FadeMusicCommand{intRange(object, "fade", path, 0, 60 * 60, 60)}};
+}
+
+EventCommand parseSaveMusic(const Json&, const std::string&, ParseContext&) {
+    return {SaveMusicCommand{}};
+}
+
+EventCommand parseRestoreMusic(const Json& object, const std::string& path, ParseContext&) {
+    return {RestoreMusicCommand{intRange(object, "fade", path, 0, 60 * 60, 30)}};
+}
+
+EventCommand parseStopSounds(const Json&, const std::string&, ParseContext&) {
+    return {StopSoundsCommand{}};
 }
 
 EventCommand parsePlugin(const Json& object, const std::string& path, ParseContext&) {
@@ -1225,6 +1277,13 @@ constexpr CommandEntry kCommands[] = {
     {"time", parseTime},
     {"light", parseLight},
     {"screen-filter", parseScreenFilter},
+    {"play-ambience", parsePlayAmbience},
+    {"stop-ambience", parseStopAmbience},
+    {"play-jingle", parsePlayJingle},
+    {"fade-music", parseFadeMusic},
+    {"save-music", parseSaveMusic},
+    {"restore-music", parseRestoreMusic},
+    {"stop-sounds", parseStopSounds},
 };
 
 // Порядок таблицы — порядок видов EventCommand::body: по номеру вида — имя команды (commandName).
