@@ -1,5 +1,6 @@
 #include <rccfrg/gameplay/game_audio.hpp>
 
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
 #include <cmath>
@@ -11,6 +12,33 @@ namespace rccfrg::gameplay {
 audio::SoundParams soundParams(const data::SoundSetting& sound) noexcept {
     return {static_cast<float>(sound.volume) / 100.0f, static_cast<float>(sound.pitch) / 100.0f,
             static_cast<float>(sound.pan) / 100.0f};
+}
+
+audio::SoundTuning soundTuning(const data::SoundMeta& meta) noexcept {
+    audio::SoundTuning tuning;
+    if (meta.loop) {
+        tuning.loopStart = static_cast<std::uint64_t>(meta.loop->start);
+        tuning.loopLength = static_cast<std::uint64_t>(meta.loop->length);
+    }
+    tuning.volume = static_cast<float>(meta.volume) / 100.0f;
+    return tuning;
+}
+
+audio::SoundTuningProvider soundTuningProvider() {
+    return [](const std::string& path) {
+        const std::string metaPath = data::soundMetaPath(path);
+        std::string error;
+        const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(metaPath, error);
+        if (!bytes) {
+            return audio::SoundTuning{}; // метаданных нет — обычный случай
+        }
+        const data::LoadResult<data::SoundMeta> meta = data::parseSoundMeta(*bytes, metaPath);
+        if (!meta) {
+            RCCFRG_LOG_WARN("audio", "%s — звук без метаданных", meta.error.c_str());
+            return audio::SoundTuning{};
+        }
+        return soundTuning(*meta.value);
+    };
 }
 
 float framesToSeconds(int frames) noexcept {

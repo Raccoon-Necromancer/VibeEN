@@ -5,6 +5,8 @@
 
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -139,4 +141,27 @@ TEST_CASE("Звук игры без системы звука: состояни�
     REQUIRE(sound.savedMusic().has_value());
     CHECK(sound.savedMusic()->music.file == "assets/audio/music/meadow.ogg");
     CHECK_FALSE(sound.jinglePlaying());
+}
+
+TEST_CASE("Звук игры (M15b): метаданные звука — петля и громкость для модуля звука") {
+    const audio::SoundTuning tuned = gameplay::soundTuning({data::SoundLoop{1000, 44100}, 80});
+    CHECK(tuned.loopStart == 1000);
+    CHECK(tuned.loopLength == 44100);
+    CHECK(tuned.volume == doctest::Approx(0.8f));
+    CHECK(gameplay::soundTuning({}) == audio::SoundTuning{});
+
+    // Поставщик читает <звук>.meta.json рядом с файлом; нет файла или он не разбирается — без метаданных.
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "rccfrg-tuning-provider";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "song.meta.json")
+        << R"({ "format": "rccfrg.sound", "version": 1, "loop": { "start": 5, "length": 10 }, "volume": 50 })";
+    std::ofstream(dir / "broken.meta.json") << R"({ "format": "rccfrg.sound", "version": 1, "volume": "loud" })";
+    const audio::SoundTuningProvider provider = gameplay::soundTuningProvider();
+    const audio::SoundTuning song = provider((dir / "song.ogg").string());
+    CHECK(song.loopStart == 5);
+    CHECK(song.loopLength == 10);
+    CHECK(song.volume == doctest::Approx(0.5f));
+    CHECK(provider((dir / "broken.ogg").string()) == audio::SoundTuning{});
+    CHECK(provider((dir / "none.ogg").string()) == audio::SoundTuning{});
+    std::filesystem::remove_all(dir);
 }

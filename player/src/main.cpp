@@ -69,6 +69,7 @@
 #include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/formula.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
@@ -986,6 +987,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<audio::AudioSystem> audio = audio::AudioSystem::create({.device = options.audio});
     audio->setResources(&registry);
     audio->setProjectRoot(game.value->paths.root()); // события звука для плагинов — с путями от корня проекта
+    audio->setTuningProvider(gameplay::soundTuningProvider()); // петли и громкость из метаданных звуков (M15b)
 
     // Скин окон и окно сообщений. Без шрифта окна нет: сообщения пропускаются, в выборе — первый вариант.
     std::optional<ui::WindowSkin> windowSkin;

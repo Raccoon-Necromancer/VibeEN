@@ -12,6 +12,7 @@
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/data/sound.hpp>
+#include <rccfrg/data/sound_meta.hpp>
 
 #include <array>
 #include <optional>
@@ -100,6 +101,13 @@ private:
     std::optional<SavedMusic> m_saved;
     std::optional<Battle> m_battle;
 };
+
+// Метаданные звука (M15b) → петля и громкость для модуля звука.
+[[nodiscard]] audio::SoundTuning soundTuning(const data::SoundMeta& meta) noexcept;
+// Поставщик метаданных для audio::AudioSystem::setTuningProvider: <звук>.meta.json рядом с файлом (из папки, APK или
+// архива); нет файла — петля весь файл. Файл не разбирается — предупреждение в лог (его же показывает «Проверка»), звук
+// играет без метаданных.
+[[nodiscard]] audio::SoundTuningProvider soundTuningProvider();
 
 // Проценты данных → параметры звука: громкость 0–1, высота 0,5–2, панорама −1…1.
 [[nodiscard]] audio::SoundParams soundParams(const data::SoundSetting& sound) noexcept;

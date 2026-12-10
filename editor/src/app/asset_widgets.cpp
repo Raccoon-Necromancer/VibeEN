@@ -9,6 +9,7 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/editor/terms.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -92,6 +93,7 @@ void EditorApp::playAudio(const std::string& file, bool music, float volume, flo
     }
     if (!m_audio) {
         m_audio = audio::AudioSystem::create({.device = true});
+        m_audio->setTuningProvider(gameplay::soundTuningProvider()); // петли и громкость звуков (M15b)
     }
     const std::string path = m_project->paths().resolve(file);
     if (music) {

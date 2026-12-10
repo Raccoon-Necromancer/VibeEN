@@ -28,32 +28,107 @@ ma_uint64 milliseconds(float seconds) {
     return static_cast<ma_uint64>(std::max(0.0f, seconds) * 1000.0f);
 }
 
-// Декодер для miniaudio с позицией в атомарной переменной. Позицию музыки (musicState) спрашивает
-// главный поток, а сам декодер её меняет в потоке звука: чтение напрямую из декодера — гонка (TSan).
+// Источник данных miniaudio для голоса (M7a, петля — M15b): декодер с позицией в атомарной переменной и своя петля.
+//
+// Позицию музыки (musicState) спрашивает главный поток, а сам декодер её меняет в потоке звука: чтение напрямую из
+// декодера — гонка (TSan). Поэтому место в треке — атомарный cursor.
+//
+// Петля (решение 8 плана M15): у музыки и фона отрезок [loopStart, loopEnd) крутится сам, без зацикливания miniaudio:
+// на конце петли чтение продолжается с её начала в том же буфере вывода — стык без щели. Перемотка stb_vorbis на
+// середину файла дорогая (поиск страницы и разбор пакетов) и в потоке звука на телефоне дала бы провал. Поэтому у петли
+// со вступлением (loopStart > 0) есть второй декодер, заранее стоящий на начале петли: на стыке поток звука лишь
+// меняет декодеры местами, а прежний перематывает главный поток (serviceSpare, раз в кадр) — к следующему стыку он
+// снова готов. Кто владеет запасным декодером, решает атомарный spare: «перемотать i» — главный поток, «i готов» —
+// поток звука (передача с release/acquire). Петля короче кадра или запасной не готов — перемотка в потоке звука.
+enum : std::uint8_t { kSpareNone = 0, kSpareSeek0, kSpareSeek1, kSpareReady0, kSpareReady1 };
+
 struct VoiceSource {
     ma_data_source_base base{}; // первым: miniaudio приводит адрес источника к ma_data_source_base
-    ma_decoder* decoder = nullptr;
+    std::array<ma_decoder*, 2> decoders{nullptr, nullptr}; // второй — запасной (петля со вступлением)
+    ma_uint32 channels = 1;
+    ma_uint64 length = 0; // отсчётов в файле; 0 — неизвестно
+    bool loop = false; // крутить петлю (музыка, фон)
+    ma_uint64 loopStart = 0; // после запуска не меняется
+    // Поток звука (после запуска голоса — только он):
+    int active = 0; // декодер, из которого идёт чтение
+    ma_uint64 loopEnd = 0; // конец петли (не включая); конец файла раньше — loopEnd = конец файла
+    ma_uint64 position = 0; // место в файле
+    // Главный поток читает:
     std::atomic<ma_uint64> cursor{0};
+    std::atomic<std::uint8_t> spare{kSpareNone};
+    std::atomic<std::uint32_t> wraps{0}; // сколько раз прошли стык петли
 };
 
 VoiceSource& sourceOf(ma_data_source* data) {
     return *static_cast<VoiceSource*>(data);
 }
 
+// Место петли для отсчёта frame: за концом петли — внутрь неё (продолжение после боя, «Вернуть музыку»).
+ma_uint64 intoLoop(const VoiceSource& source, ma_uint64 frame) {
+    if (source.loop && source.loopEnd > source.loopStart && frame >= source.loopEnd) {
+        return source.loopStart + (frame - source.loopStart) % (source.loopEnd - source.loopStart);
+    }
+    if (source.length > 0 && frame >= source.length) {
+        return source.loop ? frame % source.length : source.length;
+    }
+    return frame;
+}
+
+// Стык петли (поток звука): запасной декодер готов — меняемся с ним, иначе перематываем свой.
+void wrapLoop(VoiceSource& source) {
+    const std::uint8_t spare = source.spare.load(std::memory_order_acquire);
+    if ((spare == kSpareReady0 && source.active == 1) || (spare == kSpareReady1 && source.active == 0)) {
+        const int old = source.active;
+        source.active = 1 - old;
+        source.spare.store(old == 0 ? kSpareSeek0 : kSpareSeek1, std::memory_order_release);
+    } else {
+        ma_decoder_seek_to_pcm_frame(source.decoders[static_cast<std::size_t>(source.active)], source.loopStart);
+    }
+    source.position = source.loopStart;
+    source.wraps.fetch_add(1, std::memory_order_relaxed);
+}
+
 ma_result sourceRead(ma_data_source* data, void* out, ma_uint64 count, ma_uint64* read) {
     VoiceSource& source = sourceOf(data);
-    const ma_result result = ma_decoder_read_pcm_frames(source.decoder, out, count, read);
-    ma_uint64 cursor = 0;
-    if (ma_decoder_get_cursor_in_pcm_frames(source.decoder, &cursor) == MA_SUCCESS) {
-        source.cursor.store(cursor, std::memory_order_relaxed);
+    auto* bytes = static_cast<std::uint8_t*>(out);
+    const std::size_t frameBytes = source.channels * sizeof(float);
+    ma_uint64 total = 0;
+    int emptyReads = 0;
+    while (total < count) {
+        ma_uint64 want = count - total;
+        if (source.loop) {
+            if (source.position >= source.loopEnd) {
+                wrapLoop(source);
+            }
+            want = std::min(want, source.loopEnd - source.position);
+        }
+        ma_uint64 got = 0;
+        ma_decoder_read_pcm_frames(source.decoders[static_cast<std::size_t>(source.active)], bytes + total * frameBytes,
+                                   want, &got);
+        total += got;
+        source.position += got;
+        if (got < want) {
+            // Конец файла раньше конца петли (или петли нет).
+            if (!source.loop || (got == 0 && ++emptyReads > 1)) {
+                break; // без петли — звук кончился; петля за концом пустого файла — тишина
+            }
+            source.loopEnd = std::max(source.position, source.loopStart + 1);
+        }
     }
-    return result;
+    source.cursor.store(source.position, std::memory_order_relaxed);
+    if (read != nullptr) {
+        *read = total;
+    }
+    return total == 0 && count > 0 ? MA_AT_END : MA_SUCCESS;
 }
 
 ma_result sourceSeek(ma_data_source* data, ma_uint64 frame) {
     VoiceSource& source = sourceOf(data);
-    const ma_result result = ma_decoder_seek_to_pcm_frame(source.decoder, frame);
+    frame = intoLoop(source, frame);
+    const ma_result result =
+        ma_decoder_seek_to_pcm_frame(source.decoders[static_cast<std::size_t>(source.active)], frame);
     if (result == MA_SUCCESS) {
+        source.position = frame;
         source.cursor.store(frame, std::memory_order_relaxed);
     }
     return result;
@@ -61,7 +136,9 @@ ma_result sourceSeek(ma_data_source* data, ma_uint64 frame) {
 
 ma_result sourceFormat(ma_data_source* data, ma_format* format, ma_uint32* channels, ma_uint32* sampleRate,
                        ma_channel* channelMap, size_t channelMapCap) {
-    return ma_decoder_get_data_format(sourceOf(data).decoder, format, channels, sampleRate, channelMap, channelMapCap);
+    // Формат у декодеров одинаковый и после создания не меняется: спрашиваем первый.
+    return ma_decoder_get_data_format(sourceOf(data).decoders[0], format, channels, sampleRate, channelMap,
+                                      channelMapCap);
 }
 
 ma_result sourceCursor(ma_data_source* data, ma_uint64* cursor) {
@@ -70,20 +147,26 @@ ma_result sourceCursor(ma_data_source* data, ma_uint64* cursor) {
 }
 
 ma_result sourceLength(ma_data_source* data, ma_uint64* length) {
-    return ma_decoder_get_length_in_pcm_frames(sourceOf(data).decoder, length);
+    // Длина запомнена при создании: спрашивать декодер, который читает поток звука, — гонка.
+    *length = sourceOf(data).length;
+    return *length > 0 ? MA_SUCCESS : MA_NOT_IMPLEMENTED;
 }
 
 const ma_data_source_vtable kVoiceSource = {sourceRead, sourceSeek, sourceFormat, sourceCursor, sourceLength,
                                             nullptr,    0};
 
-// Звук, который сейчас играет: байты файла, декодер из памяти и сам звук miniaudio.
-// Адрес не должен меняться (miniaudio хранит указатели): голос живёт в блоке пула (M12d) — звук без выделения памяти.
+// Звук, который сейчас играет: байты файла, декодеры из памяти (второй — запасной у петли со вступлением) и сам звук
+// miniaudio. Адрес не должен меняться (miniaudio хранит указатели): голос живёт в блоке пула (M12d) — звук без
+// выделения памяти.
 struct Voice {
     Bytes bytes;
     ma_decoder decoder{};
+    ma_decoder spareDecoder{};
     VoiceSource source;
     ma_sound sound{};
+    float gain = 1.0f; // громкость по умолчанию из метаданных звука (M15b)
     bool decoderReady = false;
+    bool spareReady = false;
     bool sourceReady = false;
     bool soundReady = false;
 
@@ -97,11 +180,24 @@ struct Voice {
         if (sourceReady) {
             ma_data_source_uninit(&source.base);
         }
+        if (spareReady) {
+            ma_decoder_uninit(&spareDecoder);
+        }
         if (decoderReady) {
             ma_decoder_uninit(&decoder);
         }
     }
 };
+
+// Главный поток, раз в кадр: запасной декодер петли, который поток звука отдал после стыка, — снова на начало петли.
+void serviceSpare(VoiceSource& source) {
+    const std::uint8_t spare = source.spare.load(std::memory_order_acquire);
+    if (spare == kSpareSeek0 || spare == kSpareSeek1) {
+        const std::size_t index = spare == kSpareSeek0 ? 0 : 1;
+        ma_decoder_seek_to_pcm_frame(source.decoders[index], source.loopStart);
+        source.spare.store(index == 0 ? kSpareReady0 : kSpareReady1, std::memory_order_release);
+    }
+}
 
 constexpr float kJinglePauseFade = 0.12f; // музыка замолкает перед джинглом
 constexpr float kJingleResumeFade = 0.5f; // и нарастает после (как в MZ)
@@ -238,6 +334,7 @@ public:
         }
     }
     void setResources(core::Resources*) override {}
+    void setTuningProvider(SoundTuningProvider) override {}
     void forgetFiles() override {}
 
 private:
@@ -348,7 +445,7 @@ public:
         if (path == m_musicPath && m_music) {
             if (params != m_musicParams) {
                 m_musicParams = params;
-                applyParams(m_music->sound, params);
+                applyParams(*m_music, params);
                 musicChanged(path, params);
             }
             return;
@@ -409,18 +506,17 @@ public:
         if (slot.voice && slot.track.path == path) {
             if (slot.track.params != params) {
                 slot.track.params = params;
-                applyParams(slot.voice->sound, params);
+                applyParams(*slot.voice, params);
             }
             return;
         }
         fadeOut(slot.voice, fadeSeconds);
         slot.track = {path, params};
-        slot.voice = makeVoice(path, &m_ambienceGroup);
+        slot.voice = makeVoice(path, &m_ambienceGroup, true);
         if (!slot.voice) {
             return;
         }
-        ma_sound_set_looping(&slot.voice->sound, MA_TRUE);
-        applyParams(slot.voice->sound, params);
+        applyParams(*slot.voice, params);
         ma_sound_set_fade_in_milliseconds(&slot.voice->sound, 0.0f, 1.0f, milliseconds(fadeSeconds));
         ma_sound_start(&slot.voice->sound);
         RCCFRG_LOG_INFO("audio", "Фон, дорожка %d: %s (громкость %.2f, высота %.2f, панорама %.2f)", track + 1,
@@ -473,7 +569,7 @@ public:
         }
         m_jingle = std::move(voice);
         m_jinglePath = path;
-        applyParams(m_jingle->sound, params);
+        applyParams(*m_jingle, params);
         ma_sound_start(&m_jingle->sound);
         holdMusic(mode);
         ma_sound_group_set_fade_in_milliseconds(&m_ambienceGroup, -1.0f, kAmbienceDuck, milliseconds(kDuckFade));
@@ -502,7 +598,7 @@ public:
         if (!voice) {
             return;
         }
-        applyParams(voice->sound, {volume, pitch, pan});
+        applyParams(*voice, {volume, pitch, pan});
         ma_sound_start(&voice->sound);
         m_sounds.push_back({std::move(voice), bus});
     }
@@ -526,6 +622,7 @@ public:
         stats.jingle = m_jingle != nullptr;
         stats.musicHeld = m_musicHeld;
         stats.voices = static_cast<int>(m_voices.used());
+        stats.musicLoops = m_music ? m_music->source.wraps.load(std::memory_order_relaxed) : 0;
         return stats;
     }
 
@@ -587,13 +684,35 @@ public:
         if (m_jingle && finished(m_jingle)) {
             finishJingle();
         }
+        // Петли (M15b): запасные декодеры — снова на начало петли; стык музыки — в лог (проверки CI).
+        const auto service = [](const VoicePtr& voice) {
+            if (voice && voice->source.loop) {
+                serviceSpare(voice->source);
+            }
+        };
+        service(m_music);
+        for (const Ambience& slot : m_ambience) {
+            service(slot.voice);
+        }
+        for (const VoicePtr& voice : m_fading) {
+            service(voice);
+        }
+        if (m_music && m_music->source.loop) {
+            const std::uint32_t wraps = m_music->source.wraps.load(std::memory_order_relaxed);
+            if (wraps != m_musicWraps) {
+                m_musicWraps = wraps;
+                RCCFRG_LOG_INFO("audio", "Музыка %s: стык петли %u, с %.2f с", relative(m_musicPath).c_str(),
+                                static_cast<unsigned>(wraps),
+                                static_cast<double>(m_music->source.loopStart) / m_musicRate);
+            }
+        }
     }
 
 private:
-    static void applyParams(ma_sound& sound, const SoundParams& params) {
-        ma_sound_set_volume(&sound, std::max(0.0f, params.volume));
-        ma_sound_set_pitch(&sound, clampPitch(params.pitch));
-        ma_sound_set_pan(&sound, clampPan(params.pan));
+    static void applyParams(Voice& voice, const SoundParams& params) {
+        ma_sound_set_volume(&voice.sound, std::max(0.0f, params.volume * voice.gain));
+        ma_sound_set_pitch(&voice.sound, clampPitch(params.pitch));
+        ma_sound_set_pan(&voice.sound, clampPan(params.pan));
     }
 
     void startMusic(const std::string& path, const SoundParams& params, float fadeSeconds, bool loop, double seconds) {
@@ -603,27 +722,22 @@ private:
         m_musicPath = path;
         m_musicParams = params;
         m_musicLoops = loop;
-        m_music = makeVoice(path, &m_musicGroup);
+        m_music = makeVoice(path, &m_musicGroup, loop);
+        m_musicWraps = 0;
         if (changed) {
             musicChanged(path, params);
         }
         if (!m_music) {
             return;
         }
+        ma_uint32 sampleRate = 0;
+        ma_sound_get_data_format(&m_music->sound, nullptr, nullptr, &sampleRate, nullptr, 0);
+        m_musicRate = sampleRate > 0 ? static_cast<double>(sampleRate) : 44100.0;
         if (seconds > 0.0) {
-            ma_uint32 sampleRate = 0;
-            if (ma_sound_get_data_format(&m_music->sound, nullptr, nullptr, &sampleRate, nullptr, 0) == MA_SUCCESS &&
-                sampleRate > 0) {
-                ma_uint64 length = 0;
-                ma_uint64 frame = static_cast<ma_uint64>(seconds * static_cast<double>(sampleRate));
-                if (ma_sound_get_length_in_pcm_frames(&m_music->sound, &length) == MA_SUCCESS && length > 0) {
-                    frame %= length;
-                }
-                ma_sound_seek_to_pcm_frame(&m_music->sound, frame);
-            }
+            // Место за концом петли источник переводит внутрь неё (intoLoop): после боя музыка — в петле.
+            ma_sound_seek_to_pcm_frame(&m_music->sound, static_cast<ma_uint64>(seconds * m_musicRate));
         }
-        ma_sound_set_looping(&m_music->sound, loop ? MA_TRUE : MA_FALSE);
-        applyParams(m_music->sound, params);
+        applyParams(*m_music, params);
         if (m_jingle && m_jingleMode == JingleMode::Pause) {
             // Джингл с паузой: новая музыка начнётся, когда он доиграет (как в MZ).
             m_musicHeld = true;
@@ -701,9 +815,22 @@ private:
         m_files.clear();
     }
 
+    void setTuningProvider(SoundTuningProvider provider) override {
+        m_tuningProvider = std::move(provider);
+        m_tunings.clear();
+    }
+
     void forgetFiles() override {
         m_files.clear();
         m_missing.clear();
+        m_tunings.clear();
+    }
+
+    const SoundTuning& tuning(const std::string& path) {
+        if (const auto it = m_tunings.find(path); it != m_tunings.end()) {
+            return it->second;
+        }
+        return m_tunings.emplace(path, m_tuningProvider ? m_tuningProvider(path) : SoundTuning{}).first->second;
     }
 
     Bytes load(const std::string& path) {
@@ -733,7 +860,8 @@ private:
         return shared;
     }
 
-    VoicePtr makeVoice(const std::string& path, ma_sound_group* group) {
+    // loop — голос крутит петлю сам (музыка, фон): из метаданных звука или весь файл.
+    VoicePtr makeVoice(const std::string& path, ma_sound_group* group, bool loop = false) {
         Bytes bytes = load(path);
         if (!bytes) {
             return nullptr;
@@ -750,12 +878,46 @@ private:
             return nullptr;
         }
         voice->decoderReady = true;
-        ma_data_source_config source = ma_data_source_config_init();
-        source.vtable = &kVoiceSource;
-        if (ma_data_source_init(&source, &voice->source.base) != MA_SUCCESS) {
+        const SoundTuning& tuned = tuning(path);
+        voice->gain = std::max(0.0f, tuned.volume);
+        VoiceSource& source = voice->source;
+        source.decoders = {&voice->decoder, nullptr};
+        source.channels = std::max<ma_uint32>(1, voice->decoder.outputChannels);
+        ma_uint64 length = 0;
+        if (ma_decoder_get_length_in_pcm_frames(&voice->decoder, &length) == MA_SUCCESS) {
+            source.length = length;
+        }
+        source.loop = loop;
+        source.loopEnd = ~ma_uint64{0};
+        if (loop && tuned.loopLength > 0) {
+            const ma_uint64 end = tuned.loopStart + tuned.loopLength;
+            if (source.length > 0 && end > source.length) {
+                if (m_missing.insert(path + "#loop").second) {
+                    RCCFRG_LOG_WARN("audio", "%s: петля %llu–%llu за концом звука (%llu): петля — весь файл",
+                                    relative(path).c_str(), static_cast<unsigned long long>(tuned.loopStart),
+                                    static_cast<unsigned long long>(end),
+                                    static_cast<unsigned long long>(source.length));
+                }
+            } else {
+                source.loopStart = tuned.loopStart;
+                source.loopEnd = end;
+            }
+        }
+        // Петля со вступлением: запасной декодер заранее на её начале (решение 8 плана M15).
+        if (loop && source.loopStart > 0 &&
+            ma_decoder_init_memory(voice->bytes->data(), voice->bytes->size(), &config, &voice->spareDecoder) ==
+                MA_SUCCESS) {
+            voice->spareReady = true;
+            source.decoders[1] = &voice->spareDecoder;
+            if (ma_decoder_seek_to_pcm_frame(&voice->spareDecoder, source.loopStart) == MA_SUCCESS) {
+                source.spare.store(kSpareReady1, std::memory_order_release);
+            }
+        }
+        ma_data_source_config sourceConfig = ma_data_source_config_init();
+        sourceConfig.vtable = &kVoiceSource;
+        if (ma_data_source_init(&sourceConfig, &source.base) != MA_SUCCESS) {
             return nullptr;
         }
-        voice->source.decoder = &voice->decoder;
         voice->sourceReady = true;
         if (ma_sound_init_from_data_source(&m_engine, &voice->source, MA_SOUND_FLAG_NO_SPATIALIZATION, group,
                                            &voice->sound) != MA_SUCCESS) {
@@ -781,10 +943,14 @@ private:
 
     core::Resources* m_resources = nullptr;
     std::map<std::string, Bytes, std::less<>> m_files; // без реестра
+    SoundTuningProvider m_tuningProvider;
+    std::map<std::string, SoundTuning, std::less<>> m_tunings; // метаданные по пути (M15b)
     std::set<std::string, std::less<>> m_missing; // о каких файлах уже предупредили
     std::string m_musicPath;
     SoundParams m_musicParams;
     bool m_musicLoops = true;
+    double m_musicRate = 44100.0; // частота файла музыки
+    std::uint32_t m_musicWraps = 0; // стыков петли музыки в логе
     bool m_musicHeld = false; // музыка стоит и ждёт конца джингла
     std::string m_jinglePath;
     JingleMode m_jingleMode = JingleMode::Pause;
@@ -846,6 +1012,53 @@ std::optional<SoundInfo> probeSound(std::span<const std::uint8_t> bytes) {
     info.frames = static_cast<std::uint64_t>(frames);
     ma_decoder_uninit(&decoder);
     return info;
+}
+
+std::vector<float> readLooped(std::span<const std::uint8_t> bytes, const SoundTuning& tuning, std::uint64_t startFrame,
+                              std::uint64_t frames, std::uint64_t chunk, bool serviceSpareStep) {
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+    ma_decoder decoders[2];
+    if (ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoders[0]) != MA_SUCCESS) {
+        return {};
+    }
+    VoiceSource source;
+    source.decoders = {&decoders[0], nullptr};
+    source.channels = std::max<ma_uint32>(1, decoders[0].outputChannels);
+    ma_decoder_get_length_in_pcm_frames(&decoders[0], &source.length);
+    source.loop = true;
+    source.loopEnd = ~ma_uint64{0};
+    if (tuning.loopLength > 0) {
+        source.loopStart = tuning.loopStart;
+        source.loopEnd = tuning.loopStart + tuning.loopLength;
+    }
+    const bool spare =
+        source.loopStart > 0 && ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoders[1]) == MA_SUCCESS;
+    if (spare) {
+        source.decoders[1] = &decoders[1];
+        ma_decoder_seek_to_pcm_frame(&decoders[1], source.loopStart);
+        source.spare.store(kSpareReady1);
+    }
+    sourceSeek(&source.base, startFrame);
+    std::vector<float> out(static_cast<std::size_t>(frames) * source.channels);
+    ma_uint64 done = 0;
+    while (done < frames) {
+        ma_uint64 read = 0;
+        const ma_uint64 want = std::min<ma_uint64>(std::max<ma_uint64>(1, chunk), frames - done);
+        sourceRead(&source.base, out.data() + done * source.channels, want, &read);
+        if (read == 0) {
+            out.resize(static_cast<std::size_t>(done) * source.channels);
+            break;
+        }
+        done += read;
+        if (serviceSpareStep) {
+            serviceSpare(source);
+        }
+    }
+    if (spare) {
+        ma_decoder_uninit(&decoders[1]);
+    }
+    ma_decoder_uninit(&decoders[0]);
+    return out;
 }
 
 } // namespace rccfrg::audio

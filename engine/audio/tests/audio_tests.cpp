@@ -6,7 +6,10 @@
 #include <doctest/doctest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -52,7 +55,61 @@ std::vector<std::uint8_t> makeWav(std::uint32_t sampleRate, std::uint32_t frames
     return out;
 }
 
+// WAV PCM 16 бит моно: отсчёт i — число (i % 30000), ровно представимое в f32 после декодера (i / 32768).
+std::vector<std::uint8_t> makeRampWav(std::uint32_t frames) {
+    std::vector<std::uint8_t> out = makeWav(44100, frames);
+    const std::size_t data = out.size() - std::size_t{frames} * 2;
+    for (std::uint32_t i = 0; i < frames; ++i) {
+        const std::uint32_t value = i % 30000;
+        out[data + i * 2] = static_cast<std::uint8_t>(value & 0xff);
+        out[data + i * 2 + 1] = static_cast<std::uint8_t>(value >> 8);
+    }
+    return out;
+}
+
+// Номер отсчёта рампы по значению после декодера.
+long rampIndex(float sample) {
+    return std::lround(static_cast<double>(sample) * 32768.0);
+}
+
 } // namespace
+
+TEST_CASE("Петля без щели: вступление один раз, дальше только петля, запасной декодер (M15b)") {
+    const std::vector<std::uint8_t> wav = makeRampWav(8000);
+    const SoundTuning tuning{1000, 5000, 1.0f};
+    for (const bool service : {true, false}) {
+        CAPTURE(service);
+        // Порции разной длины: стык попадает и внутрь порции, и на её край.
+        for (const std::uint64_t chunk : {std::uint64_t{777}, std::uint64_t{1000}, std::uint64_t{4096}}) {
+            CAPTURE(chunk);
+            const std::vector<float> out = readLooped(wav, tuning, 0, 20000, chunk, service);
+            REQUIRE(out.size() == 20000);
+            bool exact = true;
+            for (std::size_t i = 0; i < out.size() && exact; ++i) {
+                // 0…5999 — вступление и первый круг, дальше 1000…5999 снова и снова.
+                const long expected = i < 6000 ? static_cast<long>(i) : 1000 + static_cast<long>((i - 6000) % 5000);
+                exact = rampIndex(out[i]) == expected;
+                if (!exact) {
+                    FAIL_CHECK("отсчёт " << i << ": " << rampIndex(out[i]) << " вместо " << expected);
+                }
+            }
+        }
+    }
+    // Начало за концом петли (продолжение после боя) — внутрь петли.
+    const std::vector<float> late = readLooped(wav, tuning, 7500, 10, 64);
+    REQUIRE(late.size() == 10);
+    CHECK(rampIndex(late[0]) == 1000 + (7500 - 1000) % 5000);
+    // Без петли в метаданных — петля весь файл: после последнего отсчёта — первый.
+    const std::vector<float> whole = readLooped(wav, {}, 7990, 20, 7);
+    REQUIRE(whole.size() == 20);
+    CHECK(rampIndex(whole[9]) == 7999);
+    CHECK(rampIndex(whole[10]) == 0);
+    // Петля до самого конца файла: стык на последнем отсчёте.
+    const std::vector<float> tail = readLooped(wav, {7000, 1000, 1.0f}, 7998, 4, 3);
+    REQUIRE(tail.size() == 4);
+    CHECK(rampIndex(tail[1]) == 7999);
+    CHECK(rampIndex(tail[2]) == 7000);
+}
 
 TEST_CASE("Разбор звука из памяти: WAV и мусор") {
     const std::vector<std::uint8_t> wav = makeWav(22050, 11025);
@@ -366,4 +423,49 @@ TEST_CASE("Без устройства: фон и джингл запомина�
     audio->setVolume(Bus::Ambience, 0.3f);
     CHECK(audio->volume(Bus::Ambience) == doctest::Approx(0.3f));
     CHECK(audio->volume(Bus::Jingle) == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Музыка с петлёй из метаданных: после стыка — внутри петли, место для боя — тоже (M15b)") {
+    auto audio = quietDevice();
+    if (!audio) {
+        return;
+    }
+    // Файл на диске: рампа 3 с, петля 1–2 с.
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "rccfrg-loop-ramp.wav";
+    {
+        const std::vector<std::uint8_t> wav = makeRampWav(3 * 44100);
+        std::ofstream(path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(wav.data()), static_cast<std::streamsize>(wav.size()));
+    }
+    std::vector<std::string> asked;
+    audio->setTuningProvider([&](const std::string& file) {
+        asked.push_back(file);
+        return SoundTuning{44100, 44100, 0.5f};
+    });
+    // Перед самым концом петли: через 0,1 с — стык, музыка снова в начале петли.
+    audio->resumeMusic({path.string(), 1.0f, 1.95}, 0.0f);
+    REQUIRE(asked.size() == 1);
+    for (int i = 0; i < 300 && audio->stats().musicLoops == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        audio->update();
+    }
+    REQUIRE(audio->stats().musicLoops >= 1);
+    const double seconds = audio->musicState().seconds;
+    CHECK(seconds >= 1.0);
+    CHECK(seconds < 2.0);
+    // Место за концом петли (сохранённое до правки метаданных) — внутрь петли.
+    audio->stopMusic(0.0f);
+    audio->resumeMusic({path.string(), 1.0f, 2.5}, 0.0f);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const double inside = audio->musicState().seconds;
+    CHECK(inside >= 1.5);
+    CHECK(inside < 1.9);
+    // Метаданные спрашиваются один раз на путь, forgetFiles — снова.
+    CHECK(asked.size() == 1);
+    audio->forgetFiles();
+    audio->playAmbience(0, path.string());
+    CHECK(asked.size() == 2);
+    audio->stopAmbience(-1, 0.0f);
+    audio->stopMusic(0.0f);
+    std::filesystem::remove(path);
 }
