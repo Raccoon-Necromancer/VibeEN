@@ -1685,6 +1685,38 @@ jobs:
             echo "::error::Предупреждения в сценарии «Погреб»"
             exit 1
           fi
+      - name: Шкатулка — мелодия MIDI джинглом, музыка дома стоит и продолжается (M15d, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-musicbox musicbox.log
+          # Дом Соседа: после приветствия Хозяйки герой у полки (8, 2) поворачивается к шкатулке (событие 10) и
+          # заводит её: SoundFont проекта читается при первой мелодии, мелодия MIDI (18 с, синтезатор TinySoundFont)
+          # звучит джинглом — музыка дома на паузе, крышка шкатулки открыта. Мелодия доиграла — музыка дома
+          # продолжается с того же места, шкатулка закрывается. Снимок — после мелодии.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-musicbox \
+            --start-map house --start-pos 8,2 --log-level debug --press "ok@330,ok@360,up@400,ok@440,ok@500,ok@560" \
+            --steps 1900 --show-debug --screenshot musicbox-${{ matrix.preset }}.png 2>&1 | tee musicbox.log
+          for line in "SoundFont assets/audio/soundfonts/default.sf2: пресетов 129" \
+                      "MIDI assets/audio/music/musicbox.mid: 18.00 с, нот 91, без петли" \
+                      "Джингл assets/audio/music/musicbox.mid: музыка на паузе" \
+                      "Музыка assets/audio/music/house.ogg продолжается с" \
+                      "Джингл assets/audio/music/musicbox.mid доиграл" "Снимок кадра сохранён"; do
+            if ! grep -qF "$line" musicbox.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Шкатулка»"
+              exit 1
+            fi
+          done
+          grep -Eq "Музыка assets/audio/music/house.ogg на паузе на [0-9.]+ с" musicbox.log
+          if grep -q "\[vulkan\]" musicbox.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|audio|save)\]" musicbox.log; then
+            echo "::error::Предупреждения в сценарии «Шкатулка»"
+            exit 1
+          fi
       - name: Числа урона — SDF-текст с наездом (M13e, автоматический ввод --press)
         shell: bash
         run: |
@@ -2366,6 +2398,8 @@ jobs:
             fire.log
             cellar-${{ matrix.preset }}.png
             cellar.log
+            musicbox-${{ matrix.preset }}.png
+            musicbox.log
             grade-06-${{ matrix.preset }}.png
             grade-22-${{ matrix.preset }}.png
             grade.log
