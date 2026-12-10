@@ -22,7 +22,7 @@ namespace rccfrg::editor {
 namespace {
 
 constexpr std::string_view kImageExtensions[] = {".png"};
-constexpr std::string_view kAudioExtensions[] = {".ogg", ".wav", ".mp3"};
+constexpr std::string_view kAudioExtensions[] = {".ogg", ".wav", ".mp3", ".flac"};
 
 // Превью картинки: вписать в квадрат side точек.
 ImVec2 fitSize(const render::Texture& texture, float side) {
@@ -43,7 +43,7 @@ std::vector<std::string> EditorApp::assetFiles(const std::string& folder, bool a
 void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, bool audio) {
     m_assetRequest = {widget, folder};
     static const SDL_DialogFileFilter kImages[] = {{"PNG", "png"}};
-    static const SDL_DialogFileFilter kAudio[] = {{"Ogg Vorbis, WAV, MP3", "ogg;wav;mp3"}};
+    static const SDL_DialogFileFilter kAudio[] = {{"Ogg Vorbis, WAV, MP3, FLAC", "ogg;wav;mp3;flac"}};
     auto* context = new std::pair<EditorApp*, DialogKind>(this, DialogKind::AddAsset);
     SDL_ShowOpenFileDialog(
         [](void* userdata, const char* const* files, int) {

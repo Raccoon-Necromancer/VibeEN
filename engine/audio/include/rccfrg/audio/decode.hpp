@@ -16,7 +16,7 @@ struct SoundInfo {
     }
 };
 
-// Разобрать файл звука (Ogg Vorbis или WAV) без устройства вывода: каналы, частота, длина.
+// Разобрать файл звука (Ogg Vorbis, WAV, MP3 или FLAC) без устройства вывода: каналы, частота, длина.
 // nullopt — формат не распознан. Нужен проверкам ресурсов и тестам.
 [[nodiscard]] std::optional<SoundInfo> probeSound(std::span<const std::uint8_t> bytes);
 

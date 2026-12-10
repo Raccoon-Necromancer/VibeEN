@@ -93,7 +93,8 @@ bool alreadyCompressed(std::string_view path) {
     }
     std::string ext(path.substr(dot + 1));
     std::transform(ext.begin(), ext.end(), ext.begin(), [](char c) { return static_cast<char>(SDL_tolower(c)); });
-    return ext == "png" || ext == "ogg" || ext == "jpg" || ext == "jpeg" || ext == "zip" || ext == "rccpak";
+    return ext == "png" || ext == "ogg" || ext == "mp3" || ext == "flac" || ext == "jpg" || ext == "jpeg" ||
+           ext == "zip" || ext == "rccpak";
 }
 
 bool readAt(SDL_IOStream* stream, std::uint64_t offset, void* out, std::size_t size) {

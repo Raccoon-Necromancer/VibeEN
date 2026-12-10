@@ -65,6 +65,22 @@ TEST_CASE("Разбор звука из памяти: WAV и мусор") {
     CHECK_FALSE(probeSound(junk).has_value());
 }
 
+TEST_CASE("MP3 и FLAC разбираются (M15a)") {
+    // Тон 440 Гц, 0,5 с, 22 050 Гц, моно — сделан ffmpeg (sine): с тегом ID3, без тега (сразу кадр MPEG) и FLAC.
+    for (const char* file : {"/tone.mp3", "/tone-raw.mp3", "/tone.flac"}) {
+        CAPTURE(file);
+        const auto bytes = rccfrg::core::readFile(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + file);
+        REQUIRE(bytes.has_value());
+        const auto info = probeSound(*bytes);
+        REQUIRE(info.has_value());
+        CHECK(info->channels == 1);
+        CHECK(info->sampleRate == 22050);
+        // У MP3 кодер добавляет задержку и дополняет последний кадр: длина — около 0,5 с.
+        CHECK(info->seconds() > 0.45);
+        CHECK(info->seconds() < 0.62);
+    }
+}
+
 TEST_CASE("Позиция музыки читается из главного потока, пока поток звука её двигает") {
     // Без звуковой карты miniaudio играет в «нулевое» устройство — поток звука идёт так же. Позицию
     // ведёт свой источник данных с атомарной переменной (M7a): раньше главный поток читал её прямо

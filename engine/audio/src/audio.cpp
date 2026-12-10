@@ -386,7 +386,8 @@ private:
         if (ma_decoder_init_memory(voice->bytes->data(), voice->bytes->size(), &config, &voice->decoder) !=
             MA_SUCCESS) {
             if (m_missing.insert(path).second) {
-                RCCFRG_LOG_WARN("audio", "%s: формат звука не распознан (нужен Ogg Vorbis или WAV)", path.c_str());
+                RCCFRG_LOG_WARN("audio", "%s: формат звука не распознан (нужен Ogg Vorbis, WAV, MP3 или FLAC)",
+                                path.c_str());
             }
             return nullptr;
         }

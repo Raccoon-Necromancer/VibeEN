@@ -38,7 +38,7 @@ AssetKind kindByExtension(std::string_view path) {
     if (ext == "png") {
         return AssetKind::Image;
     }
-    if (ext == "ogg" || ext == "wav") {
+    if (ext == "ogg" || ext == "wav" || ext == "mp3" || ext == "flac") {
         return AssetKind::Audio;
     }
     if (ext == "ttf" || ext == "otf") {
@@ -191,9 +191,8 @@ std::string kindProblem(AssetKind kind, const std::vector<std::uint8_t>& head) {
         return hasSignature(head, 0, "\x89PNG\r\n\x1a\n"sv) ? std::string()
                                                             : core::msg("assets.notPng", "не картинка PNG");
     case AssetKind::Audio:
-        return hasSignature(head, 0, "OggS"sv) || (hasSignature(head, 0, "RIFF"sv) && hasSignature(head, 8, "WAVE"sv))
-                   ? std::string()
-                   : core::msg("assets.notAudio", "не звук Ogg Vorbis или WAV");
+        return looksLikeAudio(head) ? std::string()
+                                    : core::msg("assets.notAudio", "не звук Ogg Vorbis, WAV, MP3 или FLAC");
     case AssetKind::Font:
         return hasSignature(head, 0, "\x00\x01\x00\x00"sv) || hasSignature(head, 0, "OTTO"sv) ||
                        hasSignature(head, 0, "true"sv) || hasSignature(head, 0, "ttcf"sv)
@@ -263,6 +262,18 @@ private:
 };
 
 } // namespace
+
+bool looksLikeAudio(std::span<const std::uint8_t> head) noexcept {
+    const auto at = [&](std::size_t offset, std::string_view signature) {
+        return head.size() >= offset + signature.size() &&
+               std::memcmp(head.data() + offset, signature.data(), signature.size()) == 0;
+    };
+    if (at(0, "OggS") || at(0, "fLaC") || at(0, "ID3") || (at(0, "RIFF") && at(8, "WAVE"))) {
+        return true;
+    }
+    // Кадр MPEG без тега: синхрослово — 11 единиц, слой не «00» (зарезервирован).
+    return head.size() >= 2 && head[0] == 0xff && (head[1] & 0xe0) == 0xe0 && (head[1] & 0x06) != 0;
+}
 
 bool validAssetPath(std::string_view path) noexcept {
     if (path.empty() || path.front() == '/' || path.find('\\') != std::string_view::npos ||

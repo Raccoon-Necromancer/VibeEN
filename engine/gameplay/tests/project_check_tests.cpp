@@ -486,6 +486,33 @@ TEST_CASE("ссылки на файлы (M6d): нет файла, другой �
     CHECK(command);
 }
 
+TEST_CASE("ссылки на файлы (M15a): звук узнаётся по содержимому — Ogg, WAV, MP3, FLAC") {
+    const auto bytes = [](std::initializer_list<int> list) {
+        std::vector<std::uint8_t> out;
+        for (const int b : list) {
+            out.push_back(static_cast<std::uint8_t>(b));
+        }
+        return out;
+    };
+    CHECK(gameplay::looksLikeAudio(bytes({'O', 'g', 'g', 'S', 0})));
+    CHECK(gameplay::looksLikeAudio(bytes({'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'})));
+    CHECK(gameplay::looksLikeAudio(bytes({'f', 'L', 'a', 'C', 0, 0, 0, 34})));
+    CHECK(gameplay::looksLikeAudio(bytes({'I', 'D', '3', 3, 0})));
+    CHECK(gameplay::looksLikeAudio(bytes({0xff, 0xfb, 0x90, 0x64}))); // MPEG-1, слой III
+    CHECK(gameplay::looksLikeAudio(bytes({0xff, 0xf3, 0x40, 0xc4}))); // MPEG-2, слой III
+    CHECK_FALSE(gameplay::looksLikeAudio(bytes({0xff, 0xe1, 0x00, 0x00}))); // слой «00» — не кадр
+    CHECK_FALSE(gameplay::looksLikeAudio(bytes({'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I', ' '})));
+    CHECK_FALSE(gameplay::looksLikeAudio(bytes({0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})));
+    CHECK_FALSE(gameplay::looksLikeAudio(bytes({})));
+    // PNG вместо музыки карты — ошибка «не звук».
+    DemoFiles files;
+    files.edit("data/maps/house.json", [](data::JsonDocument& map) { map["music"] = "assets/system/window.png"; });
+    const gameplay::ProjectData data = gameplay::checkProject(kProject, files.source());
+    INFO(describe(data.issues));
+    REQUIRE(data.issues.size() == 1);
+    CHECK(data.issues.front().message.find("не звук Ogg Vorbis, WAV, MP3 или FLAC") != std::string::npos);
+}
+
 TEST_CASE("ссылки на файлы (M6d): нет листа персонажа — одна ошибка на поле") {
     DemoFiles files;
     files.edit("data/database/actors.json", [](data::JsonDocument& db) { db["actors"][0]["sheet"] = "ghost"; });

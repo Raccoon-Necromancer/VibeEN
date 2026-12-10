@@ -415,7 +415,7 @@ AssetType assetTypeOf(std::string_view path) noexcept {
     if (extension == "png" || extension == "jpg" || extension == "jpeg") {
         return AssetType::Image;
     }
-    if (extension == "ogg" || extension == "wav" || extension == "mp3") {
+    if (extension == "ogg" || extension == "wav" || extension == "mp3" || extension == "flac") {
         return AssetType::Audio;
     }
     if (extension == "ttf" || extension == "otf") {

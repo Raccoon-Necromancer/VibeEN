@@ -10,6 +10,7 @@
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,7 +19,7 @@ namespace rccfrg::gameplay {
 
 enum class AssetKind : std::uint8_t {
     Image, // PNG
-    Audio, // Ogg Vorbis или WAV
+    Audio, // Ogg Vorbis, WAV, MP3 или FLAC (M15a)
     Font, // TTF или OTF
     CharacterMeta, // <лист>.meta.json — разбирается data::parseCharacterSheet
     WindowSkinMeta, // метаданные скина окон — data::parseWindowSkin
@@ -46,12 +47,16 @@ struct AssetRef {
 [[nodiscard]] std::vector<AssetRef> collectAssetRefs(const GameData& game, const ProjectFiles& files,
                                                      std::string_view projectFileName = "game.rccfrg");
 
+// Первые байты файла (хватает 12) — звук, который играет движок: Ogg, WAV (RIFF…WAVE), FLAC (fLaC), MP3 с тегом
+// ID3 или сразу с кадра MPEG (M15a).
+[[nodiscard]] bool looksLikeAudio(std::span<const std::uint8_t> head) noexcept;
+
 // Путь подходит для ссылки: от корня проекта, через «/», без «..», «./», «\» и диска.
 [[nodiscard]] bool validAssetPath(std::string_view path) noexcept;
 
 // Проверить ссылки по файлам на диске (корень — game.paths.root()): путь правильный, файл есть с
 // точностью до регистра букв (иначе — подсказка с настоящим именем), вид по содержимому — PNG, Ogg
-// Vorbis или WAV, TTF или OTF; метаданные листов и скина разбираются. Одна ошибка на пару «файл
+// Vorbis, WAV, MP3 или FLAC, TTF или OTF; метаданные листов и скина разбираются. Одна ошибка на пару «файл
 // данных — путь ресурса» и на поле (у листа персонажа — одна, хотя файлов два).
 void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues);
 

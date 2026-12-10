@@ -46,7 +46,7 @@
     "asset.noIconSheet": "Нет листа иконок (system.json, поле «icons»)",
     "asset.play": "Прослушать",
     "asset.stop": "Остановить",
-    "assets.audioUnknown": "Формат не распознан (нужен Ogg Vorbis или WAV).",
+    "assets.audioUnknown": "Формат не распознан (нужен Ogg Vorbis, WAV, MP3 или FLAC).",
     "assets.caseFix": "Переименовать так же",
     "assets.caseMismatch": "В данных — «{0}»: другой регистр букв (на Linux и Android файл не найдётся).",
     "assets.delete": "Удалить",

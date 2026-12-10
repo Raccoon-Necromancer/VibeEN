@@ -15,7 +15,7 @@
 | [EnTT](https://github.com/skypjack/entt) | v3.16.0 | MIT | сцена и геймплей (сущности и компоненты) |
 | [FreeType](https://github.com/freetype/freetype) | VER-2-15-0 | FTL (BSD-подобная) | рендер (растеризация глифов) |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.1.0 | MIT | рендер (раскладка строки в глифы) |
-| [miniaudio](https://github.com/mackron/miniaudio) | 0.11.26 | public domain / MIT-0 | аудио (вывод звука, декодеры; собирается без JACK, FLAC и MP3) |
+| [miniaudio](https://github.com/mackron/miniaudio) | 0.11.26 | public domain / MIT-0 | аудио (вывод звука, декодеры WAV, FLAC и MP3 — с M15a; собирается без JACK) |
 | stb_vorbis (из того же stb) | коммит 9f755b6 | public domain / MIT | аудио (декодер Ogg Vorbis) |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | v0.18.0 + правки | MIT | плагины на JavaScript и выражения в данных — формулы урона (только библиотека, без консоли и os/std). `quickjs.c` собирается с правками `cmake/PatchQuickJS.cmake` (копия в папке сборки): лимит времени плагинов (1–4), исправления из master, которых нет в 0.18.0 (5–25), свои исправления порчи памяти при её нехватке во время компиляции (26–31). При смене версии настройка останавливается на правке, текст которой не найден: каждую правку нужно пересмотреть, а перенесённые из master, которые уже вошли в выпуск, — убрать |
 | [zstd](https://github.com/facebook/zstd) | v1.5.7 | BSD-3-Clause | данные (сжатие тела файлов сохранения; только lib/common, compress, decompress, без ассемблера и многопоточности). v1.6.0 (23.11.2026) — моложе двух недель на 29.11.2026 |
