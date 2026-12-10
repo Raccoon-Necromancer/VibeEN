@@ -648,6 +648,40 @@ jobs:
           fi
           # Ни одно окно не изменило демо: файлы данных — те же.
           git diff --exit-code -- samples/demo
+      - name: Редактор — разделы «Возможности» и выключенный бой (M14b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Демо (всё включено): «Графика → Возможности» — снимок; «Геймплей» и «Технологии» — без снимков. Копия демо
+          # без боя и погоды: «Геймплей → Бой» — серый, с «Включить» и «К выключателю»; «Проверка» — предупреждения о
+          # местах выключенного (не ошибки: код выхода 0). Открытие окон ничего не правит.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14b \
+            --size 1600x900 --frames 60 --window graphics:features \
+            --screenshot editor-features-${{ matrix.preset }}.png 2>&1 | tee editor-m14b.log
+          for page in gameplay:features technology:features; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m14b \
+              --size 1600x900 --frames 20 --window $page 2>&1 | tee -a editor-m14b.log
+          done
+          rm -rf demo-features && cp -r samples/demo demo-features
+          python3 -c 'import json; p = "demo-features/game.rccfrg"; d = json.load(open(p, encoding="utf-8")); d["features"] = {"battle": False, "weather": False}; json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)'
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project demo-features --settings-dir editor-settings-m14b \
+            --size 1600x900 --frames 60 --window gameplay:battle \
+            --screenshot editor-features-off-${{ matrix.preset }}.png 2>&1 | tee -a editor-m14b.log
+          test "$(grep -c "Снимок кадра сохранён" editor-m14b.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-m14b.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-m14b.log; then
+            echo "::error::Ошибки в разделах «Возможности» редактора"
+            exit 1
+          fi
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-features --check 2>&1 | tee check-features.log
+          grep -q "Проверка проекта: ошибок 0" check-features.log
+          grep -q "плагину «Награда за бой» (battle-reward) нужна выключенная возможность «Бой»" check-features.log
+          grep -q "data/maps/meadow.json: поле «encounters»: использует выключенную возможность «Бой»" check-features.log
+          grep -q 'команда "weather" пропускается: выключена возможность «Погода» (Графика → Возможности)' check-features.log
+          grep -q 'команда "battle" пропускается' check-features.log
+          git diff --exit-code -- samples/demo
       - name: Редактор — окно «Плагины» (M6c, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -1518,6 +1552,77 @@ jobs:
             echo "::error::Предупреждения в сценарии «Ворона — тряска экрана»"
             exit 1
           fi
+      - name: Демо без боя и погоды — выключатели возможностей (M14b, автоматический ввод --press)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо с выключенными боем и погодой ("features" файла проекта). У Рыбака дождь не начинается: команда
+          # «Погода» пропущена (одна строка лога), событие идёт дальше. В траве встреч нет. Ворона-задира не нападает:
+          # команда «Бой» пропущена. В настройках нет строк «Скорость боя» и «Автобой» (снимок). Сборка — без звука
+          # грома и картинок врагов (файлы выключенных возможностей — в отчёте).
+          rm -rf demo-off demo-off-build saves-off-*
+          cp -r samples/demo demo-off
+          python3 -c 'import json; p = "demo-off/game.rccfrg"; d = json.load(open(p, encoding="utf-8")); d["features"] = {"battle": False, "weather": False}; json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)'
+          PRESS="up@10,up@24,ok@160,up@170,up@184,up@198,up@212,up@226,up@240,up@254,up@268"
+          PRESS="$PRESS,right@282,right@296,right@310,right@324,right@338"
+          PRESS="$PRESS,ok@600,ok@680,ok@740,ok@800,ok@860,ok@920,ok@980"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --project demo-off --new-game \
+            --save-dir saves-off-rain --log-level debug --press "$PRESS" --steps 1240 2>&1 | tee off-rain.log
+          test "$(grep -c "команда «weather» пропущена — возможность «weather» выключена" off-rain.log)" -eq 1
+          grep -q "variableChanged {id: 8, value: 1}" off-rain.log # разговор с Рыбаком дошёл до конца
+          if grep -q "weatherChanged" off-rain.log; then
+            echo "::error::Погода началась, хотя выключена"
+            exit 1
+          fi
+          grep -q "Плагину battle-reward нужна возможность «battle», а она выключена в проекте" off-rain.log
+          # Встречи: тот же путь по траве, что у сценария «Случайная встреча», — ни одной.
+          PRESS="right@10,right@24,up@38,up@52,up@66"
+          for k in $(seq 0 8); do PRESS="$PRESS,right@$((80 + 14 * k))"; done
+          for k in $(seq 0 20); do PRESS="$PRESS,right@$((230 + 28 * k)),left@$((244 + 28 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --project demo-off --new-game \
+            --save-dir saves-off-grass --press "$PRESS" --steps 900 2>&1 | tee off-grass.log
+          # Ворона-задира в проходе развалин: «Сразиться» — команда «Бой» пропущена, боя нет.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --project demo-off --save-dir saves-off-crow \
+            --start-map meadow --start-pos 9,23 --log-level debug --press "up@5,ok@20,ok@100,ok@120,ok@200,ok@220" \
+            --steps 300 2>&1 | tee off-crow.log
+          grep -q "команда «battle» пропущена — возможность «battle» выключена" off-crow.log
+          for log in off-grass.log off-crow.log; do
+            if grep -q "Случайная встреча\|Начало боя" $log; then
+              echo "::error::Бой начался, хотя выключен ($log)"
+              exit 1
+            fi
+          done
+          # Настройки игрока: меню → «Настройки» — без строк боя.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --project demo-off --new-game \
+            --save-dir saves-off-options --press "menu@60,down@80,down@90,down@100,down@110,down@120,down@130,ok@140" \
+            --steps 190 --screenshot features-off-options-${{ matrix.preset }}.png 2>&1 | tee off-options.log
+          grep -q "Снимок кадра сохранён" off-options.log
+          if grep -q "\[vulkan\]" off-rain.log off-grass.log off-crow.log off-options.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          # Предупреждения — только о пропущенных командах и плагине, которому нужен бой.
+          if grep -E "^(WARNING|ERROR): \[(ui|player|game|particles|weather|render|battle|map)\]" \
+              off-rain.log off-grass.log off-crow.log off-options.log \
+              || grep -h -E "^WARNING: \[event\]" off-rain.log off-crow.log | grep -v "пропущена — возможность"; then
+            echo "::error::Предупреждения в сценарии «Демо без боя и погоды»"
+            exit 1
+          fi
+          # Сборка без файлов выключенного: звука грома и картинок врагов в архиве нет.
+          build/${{ matrix.preset }}/player/rccfrg-build --lang ru --project demo-off --platform linux --out demo-off-build 2>&1 \
+            | tee off-build.log
+          grep -q "^Готово:" off-build.log
+          grep -q "Файлы выключенных возможностей" demo-off-build/build-report.md
+          for file in assets/audio/sounds/thunder.ogg assets/enemies/slime.png; do
+            if grep -q -a "$file" demo-off-build/meadow-demo-linux/game.rccpak; then
+              echo "::error::В архив игры без боя и погоды попал $file"
+              exit 1
+            fi
+          done
       - name: Прокрутка без дрожания — серия кадров в «пиксель-арте» (M13c)
         shell: bash
         run: |
