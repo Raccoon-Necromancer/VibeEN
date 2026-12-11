@@ -276,6 +276,33 @@ TEST_CASE("WAV всех видов: 8, 24, 32 бита, float, A-law, µ-law, AD
     CHECK_FALSE(decodeSound(std::vector<std::uint8_t>(100, 0x42)));
 }
 
+TEST_CASE("Капель погреба демо: WAV IMA ADPCM, петля из smpl, стык без щелчка (M15e)") {
+    const auto bytes = rccfrg::core::readFile(std::string(RCCFRG_TEST_AUDIO_DIR) + "/ambience/drip.wav");
+    REQUIRE(bytes.has_value());
+    const std::optional<WavFormat> format = readWavFormat(*bytes);
+    REQUIRE(format.has_value());
+    CHECK(format->codec == WavCodec::ImaAdpcm);
+    CHECK(format->channels == 1);
+    CHECK(format->sampleRate == 22050);
+    // Ровно 210 блоков по 2041 отсчёту: декодер не добавляет тишины в конце.
+    const std::optional<SoundInfo> info = probeSound(*bytes);
+    REQUIRE(info.has_value());
+    CHECK(info->frames == 210u * 2041u);
+    const std::optional<LoopPoints> loop = readLoopTags(*bytes);
+    REQUIRE(loop.has_value());
+    CHECK(*loop == LoopPoints{11025, 210u * 2041u - 11025});
+    // Стык: последние отсчёты петли и первые после него — без скачка больше обычного шага волны.
+    const SoundTuning tuning{loop->start, loop->length, 1.0f};
+    const std::uint64_t from = loop->start + loop->length - 64;
+    const std::vector<float> seam = readLooped(*bytes, tuning, from, 128, 4096);
+    REQUIRE(seam.size() == 128);
+    float largest = 0.0f;
+    for (std::size_t i = 1; i < seam.size(); ++i) {
+        largest = std::max(largest, std::fabs(seam[i] - seam[i - 1]));
+    }
+    CHECK(std::fabs(seam[64] - seam[63]) <= std::max(largest * 0.5f, 0.01f));
+}
+
 TEST_CASE("Позиция музыки читается из главного потока, пока поток звука её двигает") {
     // Без звуковой карты miniaudio играет в «нулевое» устройство — поток звука идёт так же. Позицию
     // ведёт свой источник данных с атомарной переменной (M7a): раньше главный поток читал её прямо

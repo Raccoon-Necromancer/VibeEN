@@ -195,8 +195,9 @@ jobs:
           sudo apt-get update
           # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
           # fonts-wqy-zenhei — шрифт CJK для стресса атласа глифов (шаг «Атлас глифов под нагрузкой», M13b).
+          # ffmpeg — системный декодер AAC редактора (M15e): тесты перевода AAC в Ogg и шаг «Импорт AAC».
           sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers vulkan-validationlayers xvfb xauth python3-pil \
-            fonts-wqy-zenhei
+            fonts-wqy-zenhei ffmpeg
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DRCCFRG_WARNINGS_AS_ERRORS=ON
       - name: Build
@@ -1652,8 +1653,9 @@ jobs:
           rm -rf saves-cellar cellar.log
           # Дом Соседа: акустика «Комната» с долей 25 %. После приветствия Хозяйки герой наступает на люк у кровати
           # (событие 9) и спускается в погреб: акустика «Пещера» — эхо на шагах и оклике Соседа (звук из клетки люка),
-          # музыка дома — без эффекта (шина музыки у акустики погреба снята, M15d, пункт 0). Снимок — погреб со свечой
-          # на пне. Второй запуск: по лестнице герой поднимается обратно — снова «Комната» на всех шинах.
+          # музыка дома — без эффекта (шина музыки у акустики погреба снята, M15d, пункт 0); фон погреба — капель,
+          # WAV IMA ADPCM с петлёй из блока smpl (M15e). Снимок — погреб со свечой на пне. Второй запуск: по лестнице
+          # герой поднимается обратно — снова «Комната» на всех шинах.
           PRESS="ok@330,ok@360,up@400,ok@440,ok@480,ok@600,ok@630,down@670,down@700"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-cellar \
@@ -1667,6 +1669,7 @@ jobs:
                       "Акустика «cave», доля 100 %: фон, звуки мира" "Акустика снята: музыка" \
                       "Эффект звука, звуки мира: доля 1.00 за 0.50 с" "Эффект звука, музыка: доля 0.00 за 0.50 с" \
                       "Звук assets/audio/sounds/neighbor-call.ogg с позицией" \
+                      "Фон, дорожка 1: assets/audio/ambience/drip.wav (громкость 0.90" \
                       "Шаг героя (4, 4): тег местности 3 — assets/audio/sounds/step-grass.ogg" \
                       'Перенос: "cellar" → "house" (9, 4)' "Снимок кадра сохранён"; do
             if ! grep -qF "$line" cellar.log; then
@@ -2027,6 +2030,46 @@ jobs:
               exit 1
             fi
           done
+      - name: Редактор — импорт AAC в Ogg с петлёй, «Перевести в Ogg» у WAV демо (M15e, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf demo-convert song.wav "Песня с петлёй.m4a"
+          # AAC (.m4a) с петлёй в метаданных (ключи QuickTime, их пишет ffmpeg): редактор переводит его в Ogg Vorbis
+          # (ffmpeg декодирует, libvorbis кодирует) — в проекте .ogg ровно исходной длины (задержка кодера AAC убрана) с
+          # петлёй в тегах и метаданных звука. Затем «Перевести в Ogg» фона погреба (WAV IMA ADPCM с петлёй в smpl): файл
+          # .ogg вместо него, ссылка карты погреба — на .ogg, исходный WAV — в .trash/; проект проверяется без ошибок.
+          ffmpeg -v error -y -f lavfi -i "aevalsrc=0.4*sin(2*PI*330*t)|0.4*sin(2*PI*440*t):s=44100:d=4" song.wav
+          ffmpeg -v error -y -i song.wav -c:a aac -b:a 128k -metadata LOOPSTART=22050 -metadata LOOPLENGTH=132300 \
+            -movflags +use_metadata_tags "Песня с петлёй.m4a"
+          cp -r samples/demo demo-convert
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project demo-convert \
+            --settings-dir editor-settings-convert --size 1920x1080 --frames 30 --import "Песня с петлёй.m4a" \
+            --convert-to-ogg assets/audio/ambience/drip.wav --asset assets/audio/music/pesnya-s-petlyoy.ogg \
+            --screenshot editor-convert-${{ matrix.preset }}.png 2>&1 | tee editor-convert.log
+          for line in "→ Ogg Vorbis (качество 5): ffmpeg, 44100 Гц, каналов 2, отсчётов 176400, задержки кодера убрано 0, петля 22050+132300" \
+                      "добавлен в проект: assets/audio/music/pesnya-s-petlyoy.ogg" \
+                      "Петля из тегов файла assets/audio/music/pesnya-s-petlyoy.ogg: 22050–154350" \
+                      "drip.wav → Ogg Vorbis (качество 5): miniaudio, 22050 Гц, каналов 1, отсчётов 428610" \
+                      "Переведено в Ogg Vorbis: assets/audio/ambience/drip.wav → assets/audio/ambience/drip.ogg" \
+                      "ссылок переписано 1" "Снимок кадра сохранён"; do
+            if ! grep -qF "$line" editor-convert.log; then
+              echo "::error::Нет строки «$line» в логе перевода в Ogg"
+              exit 1
+            fi
+          done
+          test -f demo-convert/assets/audio/music/pesnya-s-petlyoy.meta.json
+          test ! -e demo-convert/assets/audio/ambience/drip.wav
+          test -f demo-convert/.trash/assets/audio/ambience/drip.wav
+          grep -q '"assets/audio/ambience/drip.ogg"' demo-convert/data/maps/cellar.json
+          grep -q 'audio/ambience/drip.ogg' demo-convert/assets/LICENSES.md
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-convert --check 2>&1 | tee convert-check.log
+          grep -q "Проверка проекта: ошибок 0" convert-check.log
+          if grep -q "\[vulkan\]" editor-convert.log || grep -E "^(WARNING|ERROR): \[(editor|transcode|render)\]" editor-convert.log; then
+            echo "::error::Ошибки или предупреждения при переводе в Ogg"
+            exit 1
+          fi
       - name: Картинки 2048×2048 — мастер-файл, лист персонажа, иконки, анимации, фон боя и враг (M9a, M11a, Xvfb + слой проверки)
         shell: bash
         run: |

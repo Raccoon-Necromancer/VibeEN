@@ -6,7 +6,12 @@
   "width": 9,
   "height": 7,
   "tilemaps": ["field", "house"],
-  "ambience": [],
+  "ambience": [
+    {
+      "file": "assets/audio/ambience/drip.wav",
+      "volume": 90
+    }
+  ],
   "acoustics": {
     "preset": "cave",
     "music": false
