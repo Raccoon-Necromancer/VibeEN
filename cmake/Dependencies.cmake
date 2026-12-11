@@ -162,6 +162,24 @@ if(RCCFRG_BUILD_EDITOR)
     FetchContent_MakeAvailable(glslang)
 endif()
 
+# --- libogg и libvorbis: кодер Ogg Vorbis (BSD-3-Clause) — M15e ------------------------------------------------
+# Только редактор (решение 12 плана M15): перевод AAC и больших WAV в Ogg Vorbis; игра Ogg только декодирует (stb_vorbis).
+# Свой CMake библиотек не подключаем (libvorbis ищет libogg среди установленных) — цель rccfrg_vorbisenc ниже.
+# libogg v1.3.6 (16.06.2025) и libvorbis v1.3.7 (04.07.2020) — последние релизы на 11.12.2026.
+if(RCCFRG_BUILD_EDITOR)
+    FetchContent_Declare(ogg
+        GIT_REPOSITORY https://github.com/xiph/ogg.git
+        GIT_TAG v1.3.6
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR doc)
+    FetchContent_Declare(vorbis
+        GIT_REPOSITORY https://github.com/xiph/vorbis.git
+        GIT_TAG v1.3.7
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR doc)
+    FetchContent_MakeAvailable(ogg vorbis)
+endif()
+
 FetchContent_MakeAvailable(SDL3 vulkan_headers volk vma stb nlohmann_json entt freetype harfbuzz miniaudio tinysoundfont
     quickjs zstd)
 
@@ -323,6 +341,40 @@ add_library(rccfrg::zstd ALIAS rccfrg_zstd)
 target_include_directories(rccfrg_zstd SYSTEM PUBLIC ${zstd_SOURCE_DIR}/lib)
 target_compile_definitions(rccfrg_zstd PRIVATE ZSTD_DISABLE_ASM=1 ZSTD_LEGACY_SUPPORT=0 ZSTD_MULTITHREAD=0)
 rccfrg_third_party_quiet(rccfrg_zstd)
+
+# Кодер Ogg Vorbis (M15e, только редактор): libogg (bitwise.c, framing.c) и libvorbis с vorbisenc.c, без vorbisfile —
+# декодирует Ogg в редакторе, как и в игре, stb_vorbis. config_types.h libogg — из его шаблона, типы — <stdint.h>.
+if(RCCFRG_BUILD_EDITOR)
+    set(INCLUDE_INTTYPES_H 0)
+    set(INCLUDE_STDINT_H 1)
+    set(INCLUDE_SYS_TYPES_H 0)
+    set(SIZE16 int16_t)
+    set(USIZE16 uint16_t)
+    set(SIZE32 int32_t)
+    set(USIZE32 uint32_t)
+    set(SIZE64 int64_t)
+    set(USIZE64 uint64_t)
+    configure_file(${ogg_SOURCE_DIR}/include/ogg/config_types.h.in
+        ${CMAKE_CURRENT_BINARY_DIR}/ogg-config/ogg/config_types.h @ONLY)
+    set(rccfrg_vorbis_sources mdct.c smallft.c block.c envelope.c window.c lsp.c lpc.c analysis.c synthesis.c psy.c
+        info.c floor1.c floor0.c res0.c mapping0.c registry.c codebook.c sharedbook.c lookup.c bitrate.c vorbisenc.c)
+    list(TRANSFORM rccfrg_vorbis_sources PREPEND ${vorbis_SOURCE_DIR}/lib/)
+    add_library(rccfrg_vorbisenc STATIC
+        ${ogg_SOURCE_DIR}/src/bitwise.c
+        ${ogg_SOURCE_DIR}/src/framing.c
+        ${rccfrg_vorbis_sources})
+    add_library(rccfrg::vorbisenc ALIAS rccfrg_vorbisenc)
+    target_include_directories(rccfrg_vorbisenc SYSTEM PUBLIC
+        ${ogg_SOURCE_DIR}/include ${CMAKE_CURRENT_BINARY_DIR}/ogg-config ${vorbis_SOURCE_DIR}/include)
+    target_include_directories(rccfrg_vorbisenc PRIVATE ${vorbis_SOURCE_DIR}/lib)
+    if(MSVC)
+        target_compile_definitions(rccfrg_vorbisenc PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
+    else()
+        target_compile_definitions(rccfrg_vorbisenc PRIVATE HAVE_ALLOCA_H)
+        target_link_libraries(rccfrg_vorbisenc PUBLIC m)
+    endif()
+    rccfrg_third_party_quiet(rccfrg_vorbisenc)
+endif()
 
 # Dear ImGui: ядро, ввод через SDL3 (imgui_impl_sdl3 рендер не трогает) и растеризация FreeType.
 # Отрисовка — свой бэкенд поверх модуля рендера (editor/src/imgui_backend.cpp, решение 1 плана M5).

@@ -74,6 +74,29 @@ if(TARGET rccfrg_shaders_tests)
         RCCFRG_PLUGIN_TEMPLATE_EN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/plugin-template-en")
 endif()
 
+# Перевод звука в Ogg Vorbis (M15e): кодер libvorbis — только у редактора, игра Ogg только декодирует. AAC декодирует
+# система: Media Foundation (Windows; библиотеки грузятся во время работы — ole32 и GUID из mfuuid линкуются) или ffmpeg.
+rccfrg_add_module(transcode
+    LAYER 4
+    DEPENDS core audio
+    SOURCES
+        src/transcode/mp4_info.cpp
+        src/transcode/ogg_encoder.cpp
+        src/transcode/system_decoder.cpp
+        src/transcode/transcode.cpp
+    PRIVATE_LIBS
+        rccfrg::vorbisenc
+    TESTS
+        tests/transcode_tests.cpp)
+if(WIN32)
+    target_link_libraries(rccfrg_transcode PRIVATE ole32 mfuuid)
+endif()
+
+if(TARGET rccfrg_transcode_tests)
+    target_compile_definitions(rccfrg_transcode_tests PRIVATE
+        RCCFRG_TEST_AUDIO_DATA_DIR="${PROJECT_SOURCE_DIR}/engine/audio/tests/data")
+endif()
+
 # Сборка игры (план M6d): конвейер — библиотека rccfrg_build (её проверяют тесты), консольный
 # сборщик rccfrg-build — рядом с редактором (окно «Собрать игру…» запускает его отдельным процессом).
 rccfrg_add_module(build
