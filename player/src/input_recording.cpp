@@ -37,12 +37,12 @@ std::string duration(std::uint64_t steps) {
     return text;
 }
 
-// Ввод шага без правок поля: правки — события шага, а не состояние (строка записи — при любой правке).
+// Ввод шага без правок поля и нажатий захвата: это события шага, а не состояние (строка записи — при любом).
 bool sameState(const input::StepInput& a, const input::StepInput& b) {
     return a.pressed == b.pressed && a.triggered == b.triggered && a.released == b.released &&
-           a.repeated == b.repeated && a.moveX == b.moveX && a.moveY == b.moveY && a.lastDevice == b.lastDevice &&
-           a.screenKeyboardShown == b.screenKeyboardShown && a.editTouch == b.editTouch &&
-           a.composition == b.composition;
+           a.repeated == b.repeated && a.longPressed == b.longPressed && a.moveX == b.moveX && a.moveY == b.moveY &&
+           a.lastDevice == b.lastDevice && a.screenKeyboardShown == b.screenKeyboardShown &&
+           a.editTouch == b.editTouch && a.composition == b.composition;
 }
 
 bool writeRecordFile(const std::string& path, const std::vector<std::uint8_t>& bytes) {
@@ -265,9 +265,10 @@ void InputRecording::beforeStep(std::uint64_t logicStep, input::Input& input) {
         input.applyStep(row.input);
         return;
     }
-    // Правки поля — только на своём шаге; до старта — тоже без них.
+    // Правки поля и нажатия захвата — только на своём шаге; до старта — тоже без них.
     input::StepInput held = row.input;
     held.edits.clear();
+    held.captured.clear();
     input.applyStep(held);
 }
 
@@ -300,7 +301,8 @@ void InputRecording::afterStep(const input::StepInput& step, const gameplay::Rec
     const bool limitHit = limitHits != m_limitHits;
     m_limitHits = limitHits;
     if (m_mode == Mode::Record) {
-        if (!m_lastInput || !sameState(*m_lastInput, step) || !step.edits.empty()) {
+        // Правки поля и нажатия захвата (M16d) — события своего шага: строка пишется всегда.
+        if (!m_lastInput || !sameState(*m_lastInput, step) || !step.edits.empty() || !step.captured.empty()) {
             m_record.inputs.push_back({at, step});
             m_lastInput = step;
         }
