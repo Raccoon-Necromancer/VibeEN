@@ -679,6 +679,33 @@ jobs:
           fi
           # Ни одно окно не изменило демо: файлы данных — те же.
           git diff --exit-code -- samples/demo
+      - name: Редактор — «Технологии → Управление → Сетка букв» (M16b, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Демо — страницы по языку игры (ru: кириллица, латиница, цифры и знаки) и предпросмотр экрана «Ввод имени» с
+          # сеткой. Копия демо со своими страницами (латиница, кириллица и своя «ÄÖÜ»): снимок, «Проверка» без ошибок,
+          # «загрузить → записать» не меняет поле "controls". Открытие окна демо не правит.
+          xvfb-run -a -s "-screen 0 1920x1200x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings-m16b \
+            --size 1600x1100 --frames 60 --window technology:controls \
+            --screenshot editor-controls-${{ matrix.preset }}.png 2>&1 | tee editor-m16b.log
+          rm -rf demo-letters && cp -r samples/demo demo-letters
+          python3 -c 'import json; p = "demo-letters/game.rccfrg"; d = json.load(open(p, encoding="utf-8")); d["controls"] = {"letterPages": ["latin", "cyrillic", {"label": "ÄÖÜ", "columns": 7, "letters": "ÄÖÜäöüß"}]}; json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)'
+          xvfb-run -a -s "-screen 0 1920x1200x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project demo-letters --settings-dir editor-settings-m16b \
+            --size 1600x1100 --frames 60 --window technology:controls \
+            --screenshot editor-controls-own-${{ matrix.preset }}.png 2>&1 | tee -a editor-m16b.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-letters --check 2>&1 | tee -a editor-m16b.log
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --project demo-letters \
+            --settings-dir editor-settings-m16b --resave 2>&1 | tee -a editor-m16b.log
+          python3 -c 'import json, sys; d = json.load(open("demo-letters/game.rccfrg", encoding="utf-8")); sys.exit(0 if d["controls"]["letterPages"][2]["letters"] == "ÄÖÜäöüß" and d["controls"]["letterPages"][0] == "latin" else 1)'
+          test "$(grep -c "Снимок кадра сохранён" editor-m16b.log)" -eq 2
+          if grep -q "\[vulkan\]" editor-m16b.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-m16b.log; then
+            echo "::error::Ошибки в разделе «Управление» редактора"
+            exit 1
+          fi
+          git diff --exit-code -- samples/demo
       - name: Редактор — разделы «Возможности» и выключенный бой (M14b, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -1137,6 +1164,90 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|save|input)\]" name.log name-loaded.log; then
             echo "::error::Предупреждения в сценарии «Имя героя»"
+            exit 1
+          fi
+      - name: Имя с геймпада — сетка букв (M16b, --device gamepad)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-grid grid.log && mkdir -p saves-grid
+          # Шаг M16b: с геймпада экран «Ввод имени» — сетка букв. Нажатия --press — «кнопками геймпада» (--device):
+          # «отмена» стирает «Енот», «Лис» — по клеткам кириллицы (Л — 2-я строка, и — 4-я, с — 5-я). Снимок — сетка.
+          TALK="right@5,ok@20,ok@70,ok@100"
+          GRID="cancel@200,cancel@210,cancel@220,cancel@230,down@240,right@250,ok@260,down@270,down@280"
+          for k in 0 1 2 3 4 5 6 7; do GRID="$GRID,right@$((290 + 10 * k))"; done
+          GRID="$GRID,ok@370,down@380,left@390,left@400,ok@410"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-grid \
+            --start-map meadow --start-pos 25,14 --log-level debug --device gamepad --press "$TALK,$GRID" \
+            --steps 425 --screenshot grid-${{ matrix.preset }}.png 2>&1 | tee grid.log
+          # Второй запуск: «меню» — курсор на «Готово», «действие» — имя принято; Летописец зовёт героя «Лис».
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-grid \
+            --start-map meadow --start-pos 25,14 --log-level debug --device gamepad \
+            --press "$TALK,$GRID,pagedown@420,menu@430,ok@440,ok@500" --steps 540 2>&1 | tee -a grid.log
+          for line in "Ввод имени: сетка букв" "Ввод имени: персонаж 1 — «Лис»" \
+                      "Сообщение: Лис… Так и запишу на первой странице."; do
+            if ! grep -qF "$line" grid.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Имя с геймпада»"
+              exit 1
+            fi
+          done
+          if grep -qF "Ввод имени: набор с клавиатуры" grid.log; then
+            echo "::error::С геймпада экран «Ввод имени» открылся набором, а не сеткой"
+            exit 1
+          fi
+          test "$(grep -c "Снимок кадра сохранён" grid.log)" -eq 1
+          if grep -q "\[vulkan\]" grid.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|input)\]" grid.log; then
+            echo "::error::Предупреждения в сценарии «Имя с геймпада»"
+            exit 1
+          fi
+      - name: Имя на телефоне — экранная клавиатура и сетка по экранному геймпаду (M16b, --screen-keyboard)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-phone phone.log phone-grid.log && mkdir -p saves-phone
+          # Окно телефона 2400×1080, масштаб ×1,5, экранный геймпад, заглушка экранной клавиатуры (55 % высоты).
+          # Касания экранного геймпада (--device touch) на телефоне открывают набор экранной клавиатурой — окна над
+          # ней (снимок); касание во время набора — сетка с командой «Клавиатура» (второй снимок).
+          PHONE="--size 2400x1080 --ui-scale 1.5 --virtual-gamepad --device touch --screen-keyboard 55"
+          TALK="right@5,ok@20,ok@70,ok@100"
+          xvfb-run -a -s "-screen 0 2400x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation $PHONE --save-dir saves-phone \
+            --start-map meadow --start-pos 25,14 --log-level debug --press "$TALK" --text "{bs}{bs}{bs}{bs}Аня@200" \
+            --steps 230 --screenshot phone-typing-${{ matrix.preset }}.png 2>&1 | tee phone.log
+          xvfb-run -a -s "-screen 0 2400x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation $PHONE --save-dir saves-phone \
+            --start-map meadow --start-pos 25,14 --log-level debug --press "$TALK,down@200,menu@210,up@220,up@230" \
+            --steps 250 --screenshot phone-grid-${{ matrix.preset }}.png 2>&1 | tee phone-grid.log
+          # Набор с экранной клавиатуры (--text) — набор, а не сетка.
+          if grep -qF "Ввод имени: сетка букв" phone.log; then
+            echo "::error::Набор с экранной клавиатуры сменился сеткой"
+            exit 1
+          fi
+          for line in "Ввод имени: набор с клавиатуры" "Экранная клавиатура закрывает 594 пикселей снизу"; do
+            if ! grep -qF "$line" phone.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Имя на телефоне»"
+              exit 1
+            fi
+          done
+          for line in "Ввод имени: набор с клавиатуры" "Ввод имени: сетка букв" "Экранная клавиатура спрятана"; do
+            if ! grep -qF "$line" phone-grid.log; then
+              echo "::error::Нет строки «$line» в логе сетки сценария «Имя на телефоне»"
+              exit 1
+            fi
+          done
+          test "$(cat phone.log phone-grid.log | grep -c "Снимок кадра сохранён")" -eq 2
+          if grep -q "\[vulkan\]" phone.log phone-grid.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|input)\]" phone.log phone-grid.log; then
+            echo "::error::Предупреждения в сценарии «Имя на телефоне»"
             exit 1
           fi
       - name: Анимации и автобой (автоматический ввод --press)
