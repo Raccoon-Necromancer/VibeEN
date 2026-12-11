@@ -1577,6 +1577,8 @@ LoadResult<SystemDef> parseSystem(std::span<const std::uint8_t> bytes, std::stri
             }
             // SoundFont мелодий MIDI (M15d).
             system.audio.soundFont = stringField(*audio, "soundFont", "audio", {});
+            // Качество Ogg при переводе звука в редакторе (M15e).
+            system.audio.oggQuality = intRange(*audio, "oggQuality", "audio", 0, 10, 5);
             if (const Json* volumes = optionalField(*audio, "volumes")) {
                 requireObject(*volumes, "audio.volumes");
                 AudioSystemDef::Volumes& out = system.audio.volumes;

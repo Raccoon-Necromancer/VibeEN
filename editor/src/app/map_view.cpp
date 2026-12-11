@@ -159,7 +159,8 @@ bool EditorApp::loadingInBackground() {
     return m_opening || m_mapLoad || (m_resources && m_resources->loading()) ||
            (m_showParallax && m_map.parallax.loading()) || pending(m_assets.fontBytes) || pending(m_assets.textBytes) ||
            std::any_of(m_assets.soundReads.begin(), m_assets.soundReads.end(),
-                       [&](const auto& read) { return pending(read.second); });
+                       [&](const auto& read) { return pending(read.second); }) ||
+           !m_conversions.empty(); // перевод звука в Ogg (M15e)
 }
 
 void EditorApp::reloadMap(MapLoad* prepared) {

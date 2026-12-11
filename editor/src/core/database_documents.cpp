@@ -179,10 +179,12 @@ constexpr DbField kVolumes[] = {
     number("sound", "volumeSound", 0, 100, 100),
 };
 // Эффекты (M15c): пресеты и акустика карт без своей.
-constexpr std::string_view kAudioOrder[] = {"jingles", "soundFont", "volumes", "effects", "acoustics"};
+// Качество Ogg (M15e) — перевод звука в редакторе (AAC при импорте, «Перевести в Ogg» в «Ресурсах»).
+constexpr std::string_view kAudioOrder[] = {"jingles", "soundFont", "oggQuality", "volumes", "effects", "acoustics"};
 constexpr DbField kAudio[] = {
     object("jingles", "jingles", kJingles, kJinglesOrder), object("volumes", "defaultVolumes", kVolumes, kVolumesOrder),
     optional("soundFont", K::SoundFont, "soundFont"), // M15d
+    number("oggQuality", "oggQuality", 0, 10, 5), // M15e
     optional("effects", K::SoundEffects, "soundEffects"),  optional("acoustics", K::Acoustics, "defaultAcoustics"),
 };
 constexpr std::string_view kSystemOrder[] = {"format", "version", "party",     "gold",       "currency", "equipSlots",

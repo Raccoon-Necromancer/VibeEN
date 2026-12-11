@@ -587,6 +587,9 @@ struct BattleSystemDef {
 // маленький набор General MIDI "assets/audio/soundfonts/default.sf2" (его синтезирует tools/demo_audio.py):
 //   "audio": { "soundFont": "assets/audio/soundfonts/default.sf2" }
 //
+// Перевод в Ogg (M15e): "oggQuality" — качество Ogg Vorbis 0–10 у редактора (AAC при импорте, «Перевести в Ogg»):
+//   "audio": { "oggQuality": 6 }
+//
 // Эффекты (M15c, data/sound.hpp): "effects" — пресеты автора (с ID стандартного — меняют его), "acoustics" — акустика
 // карт, у которых нет своей (нет поля — без эффектов), с шинами, на которые она ложится (M15d, пункт 0):
 //   "audio": { "effects": [ { "id": "cellar", "name": "Погреб", "reverb": { "size": 60, "level": 40 } } ],
@@ -597,6 +600,9 @@ struct AudioSystemDef {
         std::string levelUp;
     } jingles;
     std::string soundFont; // SoundFont мелодий MIDI (M15d); пусто — MIDI не звучит
+    // Качество Ogg Vorbis 0–10 (как у oggenc -q), с которым редактор переводит в Ogg AAC при импорте и большие WAV и
+    // FLAC (M15e, "oggQuality"; по умолчанию 5 — около 160 кбит/с стерео). Игра его не использует.
+    int oggQuality = 5;
     struct Volumes {
         int master = 100;
         int music = 100;

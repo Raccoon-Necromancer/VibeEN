@@ -93,16 +93,22 @@ std::vector<std::uint8_t> freeform(std::string_view name, std::string_view value
                              box("name", join({be32(0), text(name)})), dataBox(value)}));
 }
 
-// Дорожка звука: hdlr "soun", mdhd (timescale, duration), правка elst (начало, длительность в единицах фильма).
+// Дорожка звука: hdlr "soun", mdhd (timescale, duration), правка elst (начало, длительность в единицах фильма), таблица
+// stts — кадров frames по 1024 отсчёта, последний — короче, как у ffmpeg (0 — таблицы нет).
 std::vector<std::uint8_t> soundTrack(std::uint32_t timescale, std::uint32_t duration, std::int32_t editStart,
-                                     std::uint32_t editLength) {
+                                     std::uint32_t editLength, std::uint32_t frames = 0) {
     const std::vector<std::uint8_t> mdhd =
         box("mdhd", join({be32(0), be32(0), be32(0), be32(timescale), be32(duration), be32(0)}));
     const std::vector<std::uint8_t> hdlr =
         box("hdlr", join({be32(0), be32(0), text("soun"), be32(0), be32(0), be32(0)}));
     const std::vector<std::uint8_t> elst = box(
         "elst", join({be32(0), be32(1), be32(editLength), be32(static_cast<std::uint32_t>(editStart)), be32(0x10000)}));
-    return box("trak", join({box("edts", elst), box("mdia", join({mdhd, hdlr}))}));
+    const std::vector<std::uint8_t> minf =
+        frames > 0
+            ? box("minf",
+                  box("stbl", box("stts", join({be32(0), be32(2), be32(frames - 1), be32(1024), be32(1), be32(512)}))))
+            : std::vector<std::uint8_t>{};
+    return box("trak", join({box("edts", elst), box("mdia", join({mdhd, hdlr, minf}))}));
 }
 
 std::vector<std::uint8_t> ftyp() {
@@ -264,7 +270,7 @@ TEST_CASE("MP4: петля iTunes и QuickTime, задержка кодера и
         box("ilst", join({box("\0\0\0\1", dataBox("100")), box("\0\0\0\2", dataBox("40100"))}));
     const std::vector<std::uint8_t> quicktime =
         join({ftyp(), box("moov", join({box("mvhd", join({be32(0), be32(0), be32(0), be32(1000), be32(1000)})),
-                                        soundTrack(48000, 50176, 1024, 1000),
+                                        soundTrack(48000, 49024, 1024, 1000, 49),
                                         box("meta", join({box("hdlr", join({be32(0), be32(0), text("mdta"), be32(0)})),
                                                           keys, ilst}))}))});
     info = readMp4Info(quicktime);
@@ -273,7 +279,10 @@ TEST_CASE("MP4: петля iTunes и QuickTime, задержка кодера и
     CHECK_FALSE(info.smpb);
     CHECK(info.delay == 1024);
     CHECK(info.length == 48000);
-    CHECK(info.padding == 50176 - 1024 - 48000);
+    // Длительность mdhd (49024) — без дополнения последнего кадра, как пишет ffmpeg: весь поток — по stts (кадры по
+    // 1024 отсчёта; у ffmpeg последний кадр в stts короче — отсчётов в кадре — наибольшая длительность).
+    CHECK(info.mediaLength == 49 * 1024);
+    CHECK(info.padding == 49 * 1024 - 1024 - 48000);
     CHECK(info.timescale == 48000);
 
     // Не MP4, обрезанный и испорченный — без падений (санитайзеры).
@@ -382,36 +391,42 @@ TEST_CASE("Перевод файла в Ogg: WAV с петлёй smpl и из м
         std::filesystem::remove_all(dir);
         return;
     }
-    // AAC из тона 1,5 с 44,1 кГц стерео с петлёй в метаданных (ffmpeg пишет ключи QuickTime и правку elst).
-    const std::filesystem::path wav = dir / "tone.wav";
-    const std::filesystem::path m4a = dir / "tone.m4a";
-    REQUIRE(run({"ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
-                 "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*440*t):s=44100:d=1.5", "-c:a", "pcm_s16le",
-                 wav.string()}) == 0);
-    REQUIRE(run({"ffmpeg", "-v", "error", "-y", "-i", wav.string(), "-c:a", "aac", "-b:a", "128k", "-metadata",
-                 "LOOPSTART=4410", "-metadata", "LOOPLENGTH=44100", "-movflags", "+use_metadata_tags", m4a.string()}) ==
-            0);
-    const Mp4Info info = readMp4Info(*core::readFile(m4a.string()));
-    CHECK(info.mp4);
-    CHECK(info.loop == audio::LoopPoints{4410, 44100});
-    CHECK(info.length == 66150);
-    CHECK(info.delay > 0);
-    std::atomic<float> progress{0.0f};
-    ConvertOptions aac;
-    aac.system.mediaFoundation = false; // в тесте — ffmpeg и на Windows
-    aac.progress = &progress;
-    result = convertToOgg(m4a.string(), aac);
-    REQUIRE_MESSAGE(result.error.empty(), result.error);
-    CHECK(result.decoder == "ffmpeg");
-    CHECK(progress.load() == doctest::Approx(1.0f));
-    CHECK(result.info.channels == 2);
-    CHECK(result.info.sampleRate == 44100);
-    CHECK(result.info.frames == 66150); // ровно исходная длина: задержка и дополнение кодера убраны
-    CHECK(result.loop == audio::LoopPoints{4410, 44100});
-    CHECK(audio::readLoopTags(result.ogg) == audio::LoopPoints{4410, 44100});
-    // Звук на месте: тон без сдвига (сдвиг на задержку кодера дал бы шум вместо тона).
-    const std::optional<audio::DecodedSound> decoded = audio::decodeSound(result.ogg);
-    REQUIRE(decoded.has_value());
-    CHECK(snr(*audio::decodeSound(*core::readFile(wav.string())), *decoded, 0, 4410, 60000) > 15.0);
+    // AAC из тона 44,1 кГц стерео с петлёй в метаданных (ffmpeg пишет ключи QuickTime и правку elst). Длины разные:
+    // дополнение последнего кадра то меньше задержки кодера, то больше — по длине без stts их было не различить.
+    for (const char* seconds : {"1.5", "6", "2.99"}) {
+        CAPTURE(std::string(seconds));
+        const std::filesystem::path wav = dir / "tone.wav";
+        const std::filesystem::path m4a = dir / "tone.m4a";
+        REQUIRE(run({"ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                     std::string("aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*440*t):s=44100:d=") + seconds, "-c:a",
+                     "pcm_s16le", wav.string()}) == 0);
+        REQUIRE(run({"ffmpeg", "-v", "error", "-y", "-i", wav.string(), "-c:a", "aac", "-b:a", "128k", "-metadata",
+                     "LOOPSTART=4410", "-metadata", "LOOPLENGTH=44100", "-movflags", "+use_metadata_tags",
+                     m4a.string()}) == 0);
+        const audio::DecodedSound source = *audio::decodeSound(*core::readFile(wav.string()));
+        const Mp4Info info = readMp4Info(*core::readFile(m4a.string()));
+        CHECK(info.mp4);
+        CHECK(info.loop == audio::LoopPoints{4410, 44100});
+        CHECK(info.length == source.info.frames);
+        CHECK(info.delay > 0);
+        CHECK(info.mediaLength % 1024 == 0);
+        std::atomic<float> progress{0.0f};
+        ConvertOptions aac;
+        aac.system.mediaFoundation = false; // в тесте — ffmpeg и на Windows
+        aac.progress = &progress;
+        result = convertToOgg(m4a.string(), aac);
+        REQUIRE_MESSAGE(result.error.empty(), result.error);
+        CHECK(result.decoder == "ffmpeg");
+        CHECK(progress.load() == doctest::Approx(1.0f));
+        CHECK(result.info.channels == 2);
+        CHECK(result.info.sampleRate == 44100);
+        CHECK(result.info.frames == source.info.frames); // ровно исходная длина: задержка и дополнение кодера убраны
+        CHECK(result.loop == audio::LoopPoints{4410, 44100});
+        CHECK(audio::readLoopTags(result.ogg) == audio::LoopPoints{4410, 44100});
+        // Звук на месте: тон без сдвига (сдвиг на задержку кодера дал бы шум вместо тона).
+        const std::optional<audio::DecodedSound> decoded = audio::decodeSound(result.ogg);
+        REQUIRE(decoded.has_value());
+        CHECK(snr(source, *decoded, 0, 4410, source.info.frames - 4410) > 15.0);
+    }
     std::filesystem::remove_all(dir);
 }

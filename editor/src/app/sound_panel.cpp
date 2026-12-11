@@ -13,6 +13,7 @@
 #include <rccfrg/core/async.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/editor/terms.hpp>
+#include <rccfrg/gameplay/asset_refs.hpp>
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -73,6 +74,8 @@ std::shared_ptr<SoundPreview> readSoundPreview(const std::vector<std::uint8_t>& 
         return preview;
     }
     preview->wav = audio::readWavFormat(bytes);
+    preview->aac = gameplay::looksLikeAac(bytes);
+    preview->bytes = bytes.size();
     if (std::optional<audio::Waveform> wave = audio::readWaveform(bytes, kWaveColumns)) {
         preview->ok = true;
         preview->wave = std::move(*wave);
@@ -166,12 +169,15 @@ void EditorApp::drawSoundPreview(const std::string& path) {
         return;
     }
     if (!preview->ok) {
-        // WAV с кодеком, которого движок не декодирует (M15e): игра его не сыграет.
+        // WAV с кодеком, которого движок не декодирует, и AAC (M15e): игра их не сыграет — перевести в Ogg.
         if (preview->wav && !preview->wav->playable()) {
             ImGui::TextColored(kErrorColor, "%s", trf("sound.wavUnplayable", wavKindText(*preview->wav)).c_str());
+        } else if (preview->aac) {
+            ImGui::TextColored(kErrorColor, "%s", tr("sound.aacInProject"));
         } else {
             ImGui::TextColored(kWarningColor, "%s", tr("assets.audioUnknown"));
         }
+        drawConvertToOgg(path, *preview);
         return;
     }
     const audio::SoundInfo& info = preview->wave.info;
@@ -190,6 +196,7 @@ void EditorApp::drawSoundPreview(const std::string& path) {
             ImGui::TextDisabled("%s", trf("sound.wav", wavKindText(*preview->wav)).c_str());
         }
     }
+    drawConvertToOgg(path, *preview);
 
     // Метаданные с ошибкой JSON (правка вручную) — не «метаданных нет»: новые затёрли бы их при сохранении.
     const std::string metaPath = data::soundMetaPath(path);
@@ -442,6 +449,40 @@ const SoundFontSummary* EditorApp::soundFontSummary(const std::string& path) {
 }
 
 // Сводка SoundFont в «Ресурсах»: пресетов, наборов ударных и их список «банк:номер — название».
+void EditorApp::drawConvertToOgg(const std::string& path, const SoundPreview& preview) {
+    const std::string lower = [&] {
+        std::string text = path;
+        std::transform(text.begin(), text.end(), text.begin(),
+                       [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+        return text;
+    }();
+    const bool convertible = lower.ends_with(".wav") || lower.ends_with(".flac") || isAacFile(lower);
+    if (!convertible) {
+        return;
+    }
+    if (const SoundConversion* job = soundConversion(path)) {
+        const float done = job->progress ? job->progress->load(std::memory_order_relaxed) : 0.0f;
+        ImGui::ProgressBar(done, ImVec2(ImGui::GetFontSize() * 16.0f, 0.0f),
+                           done > 0.0f ? nullptr : tr("convert.decoding"));
+        return;
+    }
+    const std::string target = oggPathFor(path);
+    if (ImGui::Button(tr("sound.convert"))) {
+        startSoundConversion(path);
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+            "%s", trf("sound.convertHint", target, std::to_string(m_project->game().database.system.audio.oggQuality))
+                      .c_str());
+    }
+    // Большой WAV (как в «Проверке»): в игре он целиком в памяти.
+    if (preview.wav && preview.bytes > gameplay::kLargeWavBytes) {
+        ImGui::SameLine();
+        ImGui::TextColored(kWarningColor, "%s",
+                           trf("sound.largeWav", std::to_string((preview.bytes + 512 * 1024) / (1024 * 1024))).c_str());
+    }
+}
+
 void EditorApp::drawSoundFontPreview(const std::string& path) {
     const SoundFontSummary* summary = soundFontSummary(path);
     if (summary == nullptr) {

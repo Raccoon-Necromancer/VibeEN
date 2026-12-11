@@ -54,7 +54,7 @@ struct Mp4Info {
     std::uint64_t delay = 0;
     std::uint64_t padding = 0;
     std::optional<std::uint64_t> length;
-    std::uint64_t mediaLength = 0; // весь поток звука (длительность mdhd): задержка + длина + дополнение
+    std::uint64_t mediaLength = 0; // весь поток звука (таблица stts, иначе mdhd): задержка + длина + дополнение
     std::uint32_t timescale = 0; // частота единиц выше (mdhd дорожки звука); 0 — неизвестна
     bool smpb = false; // задержка — из iTunSMPB (иначе — из elst)
 };

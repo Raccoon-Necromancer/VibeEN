@@ -48,7 +48,9 @@ void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, 
 void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, AssetFilter filter) {
     m_assetRequest = {widget, folder};
     static const SDL_DialogFileFilter kImages[] = {{"PNG", "png"}};
-    static const SDL_DialogFileFilter kAudio[] = {{"Ogg Vorbis, WAV, MP3, FLAC, MIDI", "ogg;wav;mp3;flac;mid;midi"}};
+    // AAC (.m4a, .aac; M15e) — при импорте переводится в Ogg Vorbis.
+    static const SDL_DialogFileFilter kAudio[] = {
+        {"Ogg Vorbis, WAV, MP3, FLAC, MIDI, AAC", "ogg;wav;mp3;flac;mid;midi;m4a;aac"}};
     static const SDL_DialogFileFilter kSoundFonts[] = {{"SoundFont 2", "sf2"}}; // M15d
     const SDL_DialogFileFilter* filters = filter == AssetFilter::Audio       ? kAudio
                                           : filter == AssetFilter::SoundFont ? kSoundFonts
@@ -70,6 +72,12 @@ void EditorApp::requestAddAsset(unsigned int widget, const std::string& folder, 
 
 void EditorApp::addAsset(const std::string& source) {
     if (!m_project || m_assetRequest.folder.empty()) {
+        return;
+    }
+    // AAC (M15e): в поле попадёт его перевод в Ogg, когда фоновая задача закончит.
+    if (isAacFile(source)) {
+        startSoundImport(source, m_assetRequest.folder, m_assetRequest.widget);
+        m_assetRequest = {};
         return;
     }
     // Имя — латиницей строчными (решение 2 плана M6e); такой же файл уже в проекте — берём его, другой с тем

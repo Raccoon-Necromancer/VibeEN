@@ -96,11 +96,13 @@ SystemDecodeResult decodeWithFfmpeg(const std::string& path, const std::string& 
     SystemDecodeResult result;
     result.decoder = "ffmpeg";
     const std::string output = temporaryWav();
+    // Путь проекта бывает виртуальным (project://…, M12b): ffmpeg нужен путь на диске.
+    const std::string input = core::utf8Path(core::fsPath(path));
     // Только первая дорожка звука; float, моно или стерео (5.1 ffmpeg сводит в стерео сам); метаданные не нужны.
     const ProcessResult run =
         runProcess({program,     "-nostdin",  "-hide_banner",
                     "-loglevel", "error",     "-y",
-                    "-i",        path,        "-map",
+                    "-i",        input,       "-map",
                     "0:a:0",     "-vn",       "-map_metadata",
                     "-1",        "-af",       "aformat=sample_fmts=flt:channel_layouts=mono|stereo",
                     "-c:a",      "pcm_f32le", "-f",

@@ -887,6 +887,18 @@ TEST_CASE("Анимации эффектов и подача боя (M4c)") {
                                "system.json")
                        .error,
                    "«audio.volumes.sound»"));
+    // Качество Ogg при переводе звука в редакторе (M15e): по умолчанию 5, 0–10.
+    CHECK(audio.value->audio.oggQuality == 5);
+    const auto quality = parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
+        "audio": { "oggQuality": 8 } })"),
+                                     "system.json");
+    REQUIRE_MESSAGE(quality.ok(), quality.error);
+    CHECK(quality.value->audio.oggQuality == 8);
+    CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1,
+        "audio": { "oggQuality": 11 } })"),
+                               "system.json")
+                       .error,
+                   "«audio.oggQuality»"));
     CHECK(system.value->battle.sounds.miss == "miss.ogg");
     CHECK(system.value->battle.sounds.start.empty());
     CHECK(contains(parseSystem(bytes(R"({ "format": "rccfrg.system", "version": 1, "battle": {

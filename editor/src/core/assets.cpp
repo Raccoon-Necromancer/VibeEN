@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <system_error>
@@ -417,8 +418,9 @@ AssetType assetTypeOf(std::string_view path) noexcept {
     if (extension == "png" || extension == "jpg" || extension == "jpeg") {
         return AssetType::Image;
     }
+    // AAC (M15e) — звук, который игра не играет: в «Ресурсах» у него «Перевести в Ogg».
     if (extension == "ogg" || extension == "wav" || extension == "mp3" || extension == "flac" || extension == "mid" ||
-        extension == "midi") {
+        extension == "midi" || extension == "m4a" || extension == "aac") {
         return AssetType::Audio;
     }
     if (extension == "sf2") {
@@ -512,10 +514,12 @@ std::string importFileName(std::string_view name) {
     return extension.empty() ? stem : stem + "." + extension;
 }
 
-std::string importAsset(const EditorProject& project, const std::string& source, const std::string& folder,
-                        std::string& error) {
-    const fs::path from = fsPath(source);
-    std::string dir = folder;
+namespace {
+
+// Папка импорта (от корня, без «/» в конце) создана, имя файла name в ней — свободное или занятое таким же файлом
+// (same). Ответ — имя файла в папке и флаг «такой же уже есть»; пусто — папку не создать (error).
+std::pair<std::string, bool> importTarget(const EditorProject& project, std::string& dir, const std::string& name,
+                                          const std::function<bool(const std::string&)>& same, std::string& error) {
     while (!dir.empty() && dir.back() == '/') {
         dir.pop_back();
     }
@@ -524,26 +528,169 @@ std::string importAsset(const EditorProject& project, const std::string& source,
         error = core::msg("editor.mkdirFailed", "{0}: не удалось создать папку", dir);
         return {};
     }
-    const std::string name = importFileName(utf8(from.filename()));
     const std::size_t dot = name.rfind('.');
     const std::string stem = dot == std::string::npos ? name : name.substr(0, dot);
     const std::string extension = dot == std::string::npos ? std::string() : name.substr(dot);
     std::string target = name;
     for (int n = 2; core::fileExists(fullDir + "/" + target); ++n) {
-        std::error_code ec;
-        if (fs::equivalent(from, fsPath(fullDir + "/" + target), ec) || sameContent(source, fullDir + "/" + target)) {
-            return dir + "/" + target; // такой же файл уже в проекте
+        if (same(fullDir + "/" + target)) {
+            return {target, true};
         }
         target = stem + "-" + std::to_string(n) + extension;
     }
+    return {target, false};
+}
+
+} // namespace
+
+std::string importAsset(const EditorProject& project, const std::string& source, const std::string& folder,
+                        std::string& error) {
+    const fs::path from = fsPath(source);
+    std::string dir = folder;
+    const auto [target, existing] = importTarget(
+        project, dir, importFileName(utf8(from.filename())),
+        [&](const std::string& candidate) {
+            std::error_code ec;
+            return fs::equivalent(from, fsPath(candidate), ec) || sameContent(source, candidate);
+        },
+        error);
+    if (target.empty()) {
+        return {};
+    }
+    if (existing) {
+        return dir + "/" + target; // такой же файл уже в проекте
+    }
     std::error_code ec;
-    fs::copy_file(from, fsPath(fullDir + "/" + target), ec);
+    fs::copy_file(from, fsPath(project.paths().resolve(dir) + "/" + target), ec);
     if (ec) {
         error = source + ": " + ec.message();
         return {};
     }
     RCCFRG_LOG_INFO("editor", "Файл добавлен в проект: %s/%s", dir.c_str(), target.c_str());
     return dir + "/" + target;
+}
+
+bool isAacFile(std::string_view path) noexcept {
+    const std::string extension = extensionOf(path);
+    return extension == "m4a" || extension == "aac";
+}
+
+std::string importConvertedSound(const EditorProject& project, std::string_view sourceName,
+                                 std::span<const std::uint8_t> ogg, const std::string& folder, std::string& error) {
+    std::string name = importFileName(sourceName);
+    const std::size_t dot = name.rfind('.');
+    name = (dot == std::string::npos ? name : name.substr(0, dot)) + ".ogg";
+    std::string dir = folder;
+    const auto [target, existing] = importTarget(
+        project, dir, name,
+        [&](const std::string& candidate) {
+            const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(candidate);
+            return bytes && std::equal(bytes->begin(), bytes->end(), ogg.begin(), ogg.end());
+        },
+        error);
+    if (target.empty()) {
+        return {};
+    }
+    if (!existing && !core::writeFileAtomic(project.paths().resolve(dir) + "/" + target, ogg)) {
+        error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", dir + "/" + target);
+        return {};
+    }
+    RCCFRG_LOG_INFO("editor", "Звук %.*s переведён в Ogg Vorbis и добавлен в проект: %s/%s",
+                    static_cast<int>(sourceName.size()), sourceName.data(), dir.c_str(), target.c_str());
+    return dir + "/" + target;
+}
+
+std::string oggPathFor(std::string_view path) {
+    const std::size_t slash = path.rfind('/');
+    const std::size_t dot = path.rfind('.');
+    const std::string_view stem = dot != std::string_view::npos && (slash == std::string_view::npos || dot > slash + 1)
+                                      ? path.substr(0, dot)
+                                      : path;
+    return std::string(stem) + ".ogg";
+}
+
+RenameResult convertAssetToOgg(EditorProject& project, History& history, const std::string& path,
+                               std::span<const std::uint8_t> ogg, const std::string& label) {
+    RenameResult result;
+    const data::ProjectPaths& paths = project.paths();
+    const std::string target = oggPathFor(path);
+    if (target == path || !validAssetFilePath(path) || assetTypeOf(path) != AssetType::Audio) {
+        result.error = core::msg("assets.notConvertible", "{0}: в Ogg переводится только звук из assets/", path);
+        return result;
+    }
+    if (!core::fileExists(paths.resolve(path))) {
+        result.error = core::msg("editor.noFile", "{0}: файла нет", path);
+        return result;
+    }
+    if (project.unsaved(target) || core::fileExists(paths.resolve(target))) {
+        result.error = core::msg("assets.fileExists", "{0}: такой файл уже есть", target);
+        return result;
+    }
+    // Место в корзине (.trash/<путь>, занято — с номером): там ждёт новый Ogg и туда уходит исходный файл.
+    const auto trashPlace = [&](const std::string& file) {
+        const std::size_t slash = file.rfind('/');
+        const std::size_t dot = file.find('.', slash == std::string::npos ? 0 : slash + 1);
+        const std::string stem = dot == std::string::npos ? file : file.substr(0, dot);
+        const std::string extension = dot == std::string::npos ? std::string() : file.substr(dot);
+        std::string place = std::string(kTrashDir) + file;
+        for (int n = 2; core::fileExists(paths.resolve(place)); ++n) {
+            place = std::string(kTrashDir) + stem + "-" + std::to_string(n) + extension;
+        }
+        return place;
+    };
+    // Новый файл пишется в корзину и переносится на место шагом истории: отмена уносит его обратно в корзину.
+    const std::string staged = trashPlace(target);
+    const std::string stagedFull = paths.resolve(staged);
+    if (!core::createDirectories(utf8(fsPath(stagedFull).parent_path())) || !core::writeFileAtomic(stagedFull, ogg)) {
+        result.error = core::msg("editor.writeFailed", "{0}: не удалось записать файл", staged);
+        return result;
+    }
+
+    project.refresh();
+    const std::vector<gameplay::AssetRef> uses = assetUses(projectAssetRefs(project), path);
+    Transaction edit(project, label, {});
+    edit.setSaved();
+    // Исходный файл: на место нового (строка LICENSES.md — тоже), оттуда — в корзину; затем новый — на место.
+    const std::string trashed = trashPlace(path);
+    for (FileMove move :
+         {FileMove{path, target, true}, FileMove{target, trashed, false}, FileMove{staged, target, false}}) {
+        std::string error;
+        if (!moveProjectFile(project, move, error)) {
+            edit.cancel();
+            std::error_code ec;
+            fs::remove(fsPath(stagedFull), ec);
+            result.error = error;
+            return result;
+        }
+        edit.addMove(std::move(move));
+    }
+    for (const gameplay::AssetRef& ref : uses) {
+        const std::optional<JsonPointer> pointer = ref.field.empty() ? std::nullopt : pointerFromEnginePath(ref.field);
+        const JsonDocument* document = project.document(ref.file);
+        const JsonDocument* value = pointer && document != nullptr ? resolve(*document, *pointer) : nullptr;
+        if (value == nullptr || !value->is_string() || value->get<std::string>() != path) {
+            result.missed.push_back(ref);
+            continue;
+        }
+        edit.touch(ref.file);
+        if (JsonDocument* writable = project.edit(ref.file)) {
+            if (JsonDocument* place = resolve(*writable, *pointer)) {
+                *place = target;
+                ++result.rewritten;
+            }
+        }
+    }
+    const std::vector<std::string> touched = edit.paths();
+    edit.commit(history);
+    std::string error;
+    if (!project.saveFiles(touched, error)) {
+        result.error = error;
+        return result;
+    }
+    RCCFRG_LOG_INFO("editor", "Переведено в Ogg Vorbis: %s → %s (%zu байт), ссылок переписано %d, исходный файл — в %s",
+                    path.c_str(), target.c_str(), ogg.size(), result.rewritten, trashed.c_str());
+    result.ok = true;
+    return result;
 }
 
 bool importLoopTags(const EditorProject& project, const std::string& path, std::string& error) {

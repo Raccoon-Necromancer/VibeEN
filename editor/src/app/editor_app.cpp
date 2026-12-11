@@ -407,6 +407,14 @@ void EditorApp::applyStartupOptions() {
         }
         start = comma + 1;
     }
+    // Проверки CI (M15e): импорт файлов и «Перевести в Ogg», как в «Ресурсах».
+    if (!m_options.importFiles.empty() && m_project) {
+        m_assets.folder = m_options.importFolder;
+        importAssets(m_options.importFiles);
+    }
+    if (!m_options.convertAsset.empty() && m_project) {
+        startSoundConversion(m_options.convertAsset);
+    }
     if (!m_options.asset.empty() && m_project) {
         openAsset(m_options.asset); // проверки CI: файл в панели «Ресурсы»
     }
@@ -486,6 +494,7 @@ int EditorApp::run() {
             }
             m_playtest.poll();
             processDialogResults();
+            updateSoundConversions(); // перевод звука в Ogg закончен — файл в проект (M15e)
         }
         {
             // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
@@ -574,7 +583,7 @@ int EditorApp::run() {
                 m_running = false;
                 // Автоматический прогон (--frames) ничего не правит: если в истории появилась правка,
                 // какая-то форма меняет запись при показе (CI ловит это предупреждение).
-                if (m_history.canUndo()) {
+                if (m_history.canUndo() && m_options.convertAsset.empty()) {
                     RCCFRG_LOG_WARN("editor", "Проект изменён без правок пользователя: «%s»",
                                     m_history.undoLabel().c_str());
                 }
@@ -731,6 +740,7 @@ void EditorApp::frame() {
         drawMigrationModal();
         drawNewPluginModal();
         drawBuildWindow();
+        drawSoundConversions();
     } else {
         drawWelcome();
     }

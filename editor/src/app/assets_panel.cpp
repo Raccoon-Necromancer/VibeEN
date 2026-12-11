@@ -165,6 +165,11 @@ void EditorApp::importAssets(const std::vector<std::string>& sources) {
     std::string last;
     int imported = 0;
     for (const std::string& source : sources) {
+        // AAC (M15e) игра не играет: в проект ложится его перевод в Ogg, когда фоновая задача закончит.
+        if (isAacFile(source)) {
+            startSoundImport(source, m_assets.folder, 0);
+            continue;
+        }
         std::string error;
         const std::string path = importAsset(*m_project, source, m_assets.folder, error);
         if (path.empty()) {

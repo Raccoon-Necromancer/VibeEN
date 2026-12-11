@@ -14,6 +14,11 @@
 //                       tilesets, autotiles, anitiles или shadowtiles
 //   --plugins [ID]      открыть окно «Плагины» (и выбрать плагин ID)
 //   --asset PATH        открыть файл в окне «Ресурсы» (путь от корня проекта; …meta.json листа — с формой метаданных)
+//   --import FILE       добавить файл в проект, как «Добавить файлы…» в «Ресурсах» (можно несколько раз); AAC
+//                       (.m4a, .aac) переводится в Ogg Vorbis (M15e); кадры до конца перевода не считаются
+//   --import-folder DIR папка проекта для --import (по умолчанию assets/audio/music)
+//   --convert-to-ogg PATH  «Перевести в Ogg» звука проекта (путь от корня; M15e): файл .ogg вместо него, ссылки — на
+//   .ogg
 //   --screen-tone R,G,B,GRAY  открыть окно «Тон экрана» с этим тоном: карта — с тоном (снимки проверок)
 //   --weather KIND[:POWER]   «Вид → Погода»: map (погода карты), rain, storm или snow, сила 1–9 (снимки проверок)
 //   --parallax          «Вид → Параллакс»: слои параллакса карты в окне карты (снимки проверок)
@@ -132,6 +137,12 @@ int main(int argc, char** argv) {
                 options.buildGameRun = true;
                 ++i;
             }
+        } else if (arg == "--import" && hasValue) {
+            options.importFiles.emplace_back(argv[++i]);
+        } else if (arg == "--import-folder" && hasValue) {
+            options.importFolder = argv[++i];
+        } else if (arg == "--convert-to-ogg" && hasValue) {
+            options.convertAsset = argv[++i];
         } else if (arg == "--asset" && hasValue) {
             options.asset = argv[++i];
         } else if (arg == "--screen-tone" && hasValue) {

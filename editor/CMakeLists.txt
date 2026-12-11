@@ -205,6 +205,7 @@ add_executable(rccfrg_editor
     src/app/section_window.cpp
     src/app/settings.cpp
     src/app/sheet_form.cpp
+    src/app/sound_convert.cpp
     src/app/sound_panel.cpp
     src/app/effects_panel.cpp
     src/app/strings_panel.cpp
@@ -227,7 +228,7 @@ if(WIN32)
 endif()
 target_link_libraries(rccfrg_editor PRIVATE
     rccfrg::editor_core rccfrg::build rccfrg::shaders rccfrg::core rccfrg::render rccfrg::data rccfrg::anim rccfrg::physics rccfrg::gameplay
-    rccfrg::input rccfrg::ui rccfrg::audio rccfrg::imgui)
+    rccfrg::input rccfrg::ui rccfrg::audio rccfrg::transcode rccfrg::imgui)
 target_compile_features(rccfrg_editor PRIVATE cxx_std_20)
 rccfrg_set_warnings(rccfrg_editor)
 rccfrg_precompile_headers(rccfrg_editor ${RCCFRG_PCH_ENTT} <imgui.h>)

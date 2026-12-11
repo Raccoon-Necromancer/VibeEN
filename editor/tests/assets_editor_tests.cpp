@@ -186,6 +186,78 @@ TEST_CASE("Ресурсы (M15b): импорт звука с петлёй в т�
     CHECK(std::filesystem::exists(dir / ".trash/assets/audio/music/tone-loop.meta.json"));
 }
 
+TEST_CASE("Ресурсы (M15e): импорт AAC — файл Ogg в проекте; «Перевести в Ogg» — ссылки, LICENSES.md, отмена") {
+    const auto dir = copyDemo("rccfrg-assets-convert");
+    auto project = openProject(dir);
+    History history;
+    std::string error;
+    CHECK(isAacFile("C:/Музыка/Песня.M4A"));
+    CHECK(isAacFile("song.aac"));
+    CHECK_FALSE(isAacFile("song.ogg"));
+    CHECK(assetTypeOf("assets/audio/music/song.m4a") == AssetType::Audio);
+    CHECK(oggPathFor("assets/audio/ambience/drip.wav") == "assets/audio/ambience/drip.ogg");
+    CHECK(oggPathFor("assets/audio/a.b/noext") == "assets/audio/a.b/noext.ogg");
+
+    // Импорт: имя — от исходного файла (латиницей), расширение .ogg; такой же — тот же путь, другой — с номером.
+    const std::vector<std::uint8_t> ogg = *core::readFile(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/tone-loop.ogg");
+    const std::string imported = importConvertedSound(*project, "Моя Песня.m4a", ogg, "assets/audio/music", error);
+    REQUIRE_MESSAGE(imported == "assets/audio/music/moya-pesnya.ogg", error);
+    CHECK(std::filesystem::file_size(dir / "assets/audio/music/moya-pesnya.ogg") == ogg.size());
+    CHECK(importConvertedSound(*project, "Моя Песня.m4a", ogg, "assets/audio/music", error) == imported);
+    std::vector<std::uint8_t> other = ogg;
+    other.push_back(0);
+    CHECK(importConvertedSound(*project, "моя песня.aac", other, "assets/audio/music", error) ==
+          "assets/audio/music/moya-pesnya-2.ogg");
+    // Петля — в тегах Ogg: метаданные, как у любого звука с тегами.
+    REQUIRE(importLoopTags(*project, imported, error));
+    CHECK(std::filesystem::exists(dir / "assets/audio/music/moya-pesnya.meta.json"));
+
+    // «Перевести в Ogg»: WAV, на который ссылаются карта и LICENSES.md, с метаданными.
+    std::filesystem::copy_file(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/tone-ima.wav",
+                               dir / "assets/audio/ambience/drip.wav");
+    std::ofstream(dir / "assets/audio/ambience/drip.meta.json")
+        << R"({ "format": "rccfrg.sound", "version": 1, "loop": { "start": 10, "length": 1000 } })";
+    std::string licenses = readLicenses(*project);
+    licenses = setLicense(licenses, "assets/audio/ambience/drip.wav",
+                          {"", "Drip", "Author", "https://example.org", "CC0 1.0", ""});
+    REQUIRE(writeLicenses(*project, licenses, error));
+    if (JsonDocument* map = project->edit("data/maps/cellar.json")) {
+        (*map)["music"] = "assets/audio/ambience/drip.wav";
+    }
+    REQUIRE(project->save(error));
+    RenameResult result =
+        convertAssetToOgg(*project, history, "assets/audio/ambience/drip.wav", ogg, "Перевести в Ogg: drip.ogg");
+    REQUIRE_MESSAGE(result.ok, result.error);
+    CHECK(result.rewritten == 1);
+    CHECK(stringAt(*project, "data/maps/cellar.json", "/music") == "assets/audio/ambience/drip.ogg");
+    CHECK(readText(dir / "data/maps/cellar.json").find("drip.ogg") != std::string::npos); // записано сразу
+    CHECK(std::filesystem::file_size(dir / "assets/audio/ambience/drip.ogg") == ogg.size());
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/ambience/drip.wav"));
+    CHECK(std::filesystem::exists(dir / ".trash/assets/audio/ambience/drip.wav"));
+    CHECK(std::filesystem::exists(dir / "assets/audio/ambience/drip.meta.json")); // то же имя — остаётся
+    CHECK(findLicense(readLicenses(*project), "assets/audio/ambience/drip.ogg").has_value());
+    CHECK_FALSE(findLicense(readLicenses(*project), "assets/audio/ambience/drip.wav").has_value());
+    // Отмена: WAV на месте, ссылка и LICENSES.md — на него, Ogg — снова в корзине.
+    history.undo(*project);
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::file_size(dir / "assets/audio/ambience/drip.wav") ==
+          std::filesystem::file_size(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/tone-ima.wav"));
+    CHECK_FALSE(std::filesystem::exists(dir / "assets/audio/ambience/drip.ogg"));
+    CHECK(stringAt(*project, "data/maps/cellar.json", "/music") == "assets/audio/ambience/drip.wav");
+    CHECK(findLicense(readLicenses(*project), "assets/audio/ambience/drip.wav").has_value());
+    // Повтор — снова Ogg.
+    history.redo(*project);
+    REQUIRE(project->save(error));
+    CHECK(std::filesystem::file_size(dir / "assets/audio/ambience/drip.ogg") == ogg.size());
+    CHECK(stringAt(*project, "data/maps/cellar.json", "/music") == "assets/audio/ambience/drip.ogg");
+    // Файл .ogg с таким именем уже есть, не звук, не из assets/ — ошибка.
+    std::filesystem::copy_file(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/tone-u8.wav",
+                               dir / "assets/audio/ambience/drip.wav");
+    CHECK_FALSE(convertAssetToOgg(*project, history, "assets/audio/ambience/drip.wav", ogg, "x").ok);
+    CHECK_FALSE(convertAssetToOgg(*project, history, "assets/enemies/slime.png", ogg, "x").ok);
+    CHECK_FALSE(convertAssetToOgg(*project, history, "data/maps/cellar.json", ogg, "x").ok);
+}
+
 TEST_CASE("Ресурсы: в корзину — только неиспользуемый, отмена возвращает") {
     const auto dir = copyDemo("rccfrg-assets-trash");
     auto project = openProject(dir);

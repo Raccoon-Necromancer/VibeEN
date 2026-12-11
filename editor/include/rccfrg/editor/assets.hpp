@@ -24,7 +24,7 @@ inline constexpr std::string_view kLicensesPath = "assets/LICENSES.md";
 inline constexpr std::string_view kTrashDir = ".trash/";
 inline constexpr std::string_view kCharactersDir = "assets/characters/";
 
-// Audio — и мелодии MIDI (.mid, .midi), SoundFont — .sf2 (M15d).
+// Audio — и мелодии MIDI (.mid, .midi), SoundFont — .sf2 (M15d), и AAC (.m4a, .aac — игра его не играет, M15e).
 enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, SoundFont, Other };
 // Вид файла по расширению (без учёта регистра).
 [[nodiscard]] AssetType assetTypeOf(std::string_view path) noexcept;
@@ -54,6 +54,15 @@ enum class AssetType : std::uint8_t { Image, Audio, Font, Json, Text, SoundFont,
 [[nodiscard]] std::string importAsset(const EditorProject& project, const std::string& source,
                                       const std::string& folder, std::string& error);
 
+// Звук AAC (.m4a, .aac; M15e): игра его не играет — редактор при импорте переводит его в Ogg Vorbis (transcode).
+[[nodiscard]] bool isAacFile(std::string_view path) noexcept;
+// Записать звук, переведённый в Ogg (импорт AAC, M15e), в папку folder проекта: имя — importFileName(sourceName) с
+// расширением .ogg; такой же файл уже есть — его путь, другой с тем же именем — имя с номером. Исходный файл в проект
+// не копируется. Путь от корня; пусто — ошибка (error).
+[[nodiscard]] std::string importConvertedSound(const EditorProject& project, std::string_view sourceName,
+                                               std::span<const std::uint8_t> ogg, const std::string& folder,
+                                               std::string& error);
+
 // Звук с петлёй в тегах файла (LOOPSTART и LOOPLENGTH, блок smpl — audio::readLoopTags) получает при импорте
 // метаданные с этой петлёй (M15b, data/sound_meta.hpp) — сразу на диске, рядом со звуком, как и сам файл. Метаданные
 // уже есть или тегов нет — ничего (false). Ошибка записи — false и error.
@@ -77,6 +86,15 @@ struct RenameResult {
 // исправляется регистр букв в имени (from и to отличаются только регистром).
 [[nodiscard]] RenameResult renameAsset(EditorProject& project, History& history, const std::string& from,
                                        const std::string& to, const std::string& label);
+
+// «Перевести в Ogg» (M15e): звук path (WAV, FLAC… в assets/) заменяется файлом Ogg Vorbis ogg с тем же именем и
+// расширением .ogg (oggPathFor) одним шагом истории label: ссылки данных переписываются, строка LICENSES.md — тоже,
+// метаданные звука (<звук>.meta.json — то же имя) остаются, исходный файл уходит в .trash/. Файлы переносятся на диске
+// сразу, документы сразу записываются; отмена возвращает исходный файл и ссылки. Файл .ogg с таким именем уже есть —
+// ошибка.
+[[nodiscard]] std::string oggPathFor(std::string_view path);
+[[nodiscard]] RenameResult convertAssetToOgg(EditorProject& project, History& history, const std::string& path,
+                                             std::span<const std::uint8_t> ogg, const std::string& label);
 
 // Удалить файл в .trash/ проекта (тот же путь внутри) одним шагом истории — только неиспользуемый:
 // uses — его ссылки (assetUses); есть — false и error. Лист персонажа — вместе с .meta.json, звук — с метаданными.

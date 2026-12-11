@@ -199,6 +199,7 @@ struct Track {
     bool sound = false;
     std::uint32_t timescale = 0;
     std::uint64_t duration = 0;
+    std::uint64_t samples = 0; // весь поток по таблице stts (кадров × отсчётов в кадре): с задержкой и дополнением
     std::optional<std::uint64_t> editStart; // время медиа первой правки (задержка кодера)
     std::optional<std::uint64_t> editLength; // её длительность, в единицах фильма (mvhd)
 };
@@ -210,6 +211,23 @@ Track readTrack(Bytes trak) {
         const std::vector<Box> media = boxes(mdia->body);
         if (const Box* hdlr = find(media, "hdlr"); hdlr != nullptr && hdlr->body.size() >= 12) {
             track.sound = std::memcmp(hdlr->body.data() + 8, "soun", 4) == 0;
+        }
+        // Таблица stts — весь поток: кадров AAC × отсчётов в кадре (наибольшая длительность записи — у ffmpeg последний
+        // кадр в stts короче, а декодер отдаёт его целиком; длительность mdhd у ffmpeg тоже без дополнения).
+        if (const Box* minf = find(media, "minf")) {
+            if (const Box* stbl = find(boxes(minf->body), "stbl")) {
+                if (const Box* stts = find(boxes(stbl->body), "stts"); stts != nullptr && stts->body.size() >= 8) {
+                    const std::uint32_t count = be32(stts->body, 4);
+                    std::uint64_t frames = 0;
+                    std::uint32_t frameSize = 0;
+                    for (std::uint32_t i = 0; i < count && 8 + (std::size_t{i} + 1) * 8 <= stts->body.size(); ++i) {
+                        const std::size_t at = 8 + std::size_t{i} * 8;
+                        frames += be32(stts->body, at);
+                        frameSize = std::max(frameSize, be32(stts->body, at + 4));
+                    }
+                    track.samples = frames * frameSize;
+                }
+            }
         }
         if (const Box* mdhd = find(media, "mdhd"); mdhd != nullptr && !mdhd->body.empty()) {
             const Bytes body = mdhd->body;
@@ -284,7 +302,7 @@ Mp4Info readMp4Info(std::span<const std::uint8_t> bytes) {
         }
     }
     info.timescale = sound.timescale;
-    info.mediaLength = sound.duration;
+    info.mediaLength = sound.samples > 0 ? sound.samples : sound.duration;
 
     // Петля.
     const std::string* start = tag(tags, "LOOPSTART");

@@ -53,6 +53,7 @@
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/particles.hpp>
 #include <rccfrg/shaders/compiler.hpp>
+#include <rccfrg/transcode/transcode.hpp>
 
 #include <imgui.h>
 
@@ -103,6 +104,11 @@ struct EditorOptions {
     long frames = 0; // закрыться после N кадров
     bool resave = false; // открыть проект, записать все файлы JSON и закрыться
     bool profile = false; // сводки времени кадра ("##profile") и время долгих операций ("##time") в лог
+    // Импорт файлов (M15e, проверки CI): как «Добавить файлы…» в «Ресурсах», в папку importFolder; AAC переводится в
+    // Ogg.
+    std::vector<std::string> importFiles;
+    std::string importFolder = "assets/audio/music";
+    std::string convertAsset; // «Перевести в Ogg» звука проекта (путь от корня; M15e, проверки CI)
 };
 
 // Папка настроек редактора (с «/» на конце): settingsDir или папка данных пользователя.
@@ -224,6 +230,8 @@ struct SoundPreview {
     std::shared_ptr<const audio::MidiSong> midi;
     bool silent = false; // MIDI без SoundFont: волны нет
     std::optional<audio::WavFormat> wav; // вид файла WAV (M15e): кодек и разрядность — в сводке
+    bool aac = false; // звук AAC в assets/ (M15e): игра его не играет — «Перевести в Ogg»
+    std::uint64_t bytes = 0; // размер файла: большой WAV — совет перевести в Ogg
 };
 
 // SoundFont в «Ресурсах» и в «Технологии → Звук» (M15d): файл разобран в фоне.
@@ -572,6 +580,8 @@ private:
     // Записать метаданные звука шагом истории; по умолчанию — файла метаданных нет. series — ключ серии шагов.
     void setSoundMeta(const std::string& file, const data::SoundMeta& meta, std::string series = {});
     void drawSoundPreview(const std::string& path);
+    // «Перевести в Ogg» (M15e): у WAV, FLAC и AAC — кнопка, во время перевода — его ход.
+    void drawConvertToOgg(const std::string& path, const SoundPreview& preview);
     // SoundFont (M15d): сводка файла (nullptr — ещё читается), превью в «Ресурсах», поле «Технологии → Звук».
     [[nodiscard]] const SoundFontSummary* soundFontSummary(const std::string& path);
     void drawSoundFontPreview(const std::string& path);
@@ -611,8 +621,24 @@ private:
     void drawSheetPreview(const data::CharacterSheetDef& def, const render::Texture& texture);
     // Открыть файл в панели «Ресурсы».
     void openAsset(const std::string& path);
+    // Перевод звука в Ogg Vorbis в фоне (M15e): импорт AAC (из «Ресурсов» или поля выбора файла) и «Перевести в Ogg».
+    struct SoundConversion {
+        bool import = true; // импорт AAC; иначе — «Перевести в Ogg» файла проекта
+        std::string source; // импорт — путь на диске, перевод — путь от корня проекта
+        std::string folder; // импорт — папка проекта
+        unsigned int widget = 0; // импорт из поля выбора файла — виджет, которому отдать файл (0 — «Ресурсы»)
+        std::shared_ptr<std::atomic<float>> progress;
+        core::Future<transcode::ConvertResult> result;
+    };
     void requestImportAssets();
     void importAssets(const std::vector<std::string>& sources);
+    // Перевод в Ogg в фоне (M15e): импорт AAC source в папку folder (widget — поле выбора файла, 0 — «Ресурсы») и
+    // «Перевести в Ogg» звука проекта path. Готовые — в начале кадра; окно хода перевода — пока идут.
+    void startSoundImport(const std::string& source, const std::string& folder, unsigned int widget);
+    void startSoundConversion(const std::string& path);
+    [[nodiscard]] const SoundConversion* soundConversion(const std::string& path) const;
+    void updateSoundConversions();
+    void drawSoundConversions();
     // Ссылки данных на файлы и неиспользуемые — по последней проверке проекта.
     void updateAssetRefs();
     // Файлы на диске изменились (импорт, переименование, сохранение метаданных): список заново, изменённые
@@ -1336,6 +1362,7 @@ private:
         unsigned int widget = 0;
         std::string path;
     } m_assetResult;
+    std::vector<SoundConversion> m_conversions;
     std::unique_ptr<audio::AudioSystem> m_audio; // поднимается по первому «▶»
     std::string m_effectPreset = "room"; // пресет, выбранный в «Технологии → Звук → Эффекты» (M15c)
     std::string m_effectListenFile; // звук для прослушивания пресета
