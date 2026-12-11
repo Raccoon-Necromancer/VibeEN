@@ -55,7 +55,7 @@ std::shared_ptr<const MidiSong> MidiSong::parse(std::span<const std::uint8_t> by
     if (division <= 0 || bytes.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return fail("испорчен заголовок MThd");
     }
-    const Messages messages(tml_load_memory(bytes.data(), static_cast<int>(bytes.size())));
+    const Messages messages(rccfrg_tml_load_memory(bytes.data(), bytes.size()));
     if (!messages) {
         return fail("файл MIDI испорчен");
     }
@@ -199,7 +199,7 @@ std::shared_ptr<const SoundFont> SoundFont::load(std::span<const std::uint8_t> b
         }
         return nullptr;
     }
-    tsf* font = tsf_load_memory(bytes.data(), static_cast<int>(bytes.size()));
+    tsf* font = rccfrg_tsf_load_memory(bytes.data(), bytes.size());
     if (font == nullptr || tsf_get_presetcount(font) == 0) {
         if (font != nullptr) {
             tsf_close(font);
