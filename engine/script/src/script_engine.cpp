@@ -2714,7 +2714,7 @@ struct ScriptEngine::Impl {
 
     // performance.now (M16c): мс с начала часов игры, по шагам логики.
     static JSValue performanceNow(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-        return JS_NewFloat64(ctx, static_cast<double>(from(ctx).steps) * (1000.0 / 60.0));
+        return JS_NewFloat64(ctx, static_cast<double>(from(ctx).steps) * 1000.0 / 60.0);
     }
 
     // Часы и случайность плагинов — у движка (M16c, решение 2 плана M16): Math.random — общий генератор с состоянием в

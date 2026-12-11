@@ -3796,3 +3796,43 @@ TEST_CASE("Плагин уровня 5: features.enabled и list, функции
     f.engine.setScreen(nullptr);
     f.engine.setFeatures(nullptr);
 }
+
+TEST_CASE("Повторяемость плагинов (M16c): Math.random — генератор движка, Date и performance.now — время игры") {
+    Fixture f;
+    REQUIRE(f.load(R"js(
+        import { commands } from "rccfrg";
+        commands.register("test.random", () => [Math.random(), Math.random(), Math.random()].join(","));
+        commands.register("test.now", () => `${Date.now()}|${performance.now()}|${new Date().getTime()}`);
+        commands.register("test.date", () => {
+            class Stamp extends Date {}
+            const stamp = new Stamp();
+            const fixed = new Date(5);
+            return [fixed.getTime(), new Date(2026, 11, 11).getFullYear(), Date.parse("1970-01-01T00:00:01Z"),
+                    Date.UTC(1970, 0, 1, 0, 0, 2), new Date() instanceof Date, stamp instanceof Date,
+                    stamp instanceof Stamp, stamp.getTime(), Date.prototype.constructor === Date,
+                    typeof Date(), Date.length].join(",");
+        });
+        commands.register("test.range", () => {
+            for (let i = 0; i < 1000; ++i) {
+                const x = Math.random();
+                if (!(x >= 0 && x < 1)) return "вне [0, 1): " + x;
+            }
+            return "ok";
+        });
+    )js"));
+    const core::RandomState seed = core::Random(2026).state();
+    f.engine.setRandomState(seed);
+    const std::optional<std::string> first = f.run("test.random");
+    REQUIRE(first);
+    f.engine.setRandomState(seed);
+    CHECK(f.run("test.random") == first); // то же состояние — те же числа
+    CHECK(f.engine.randomState() != seed);
+    CHECK(f.run("test.range") == "ok");
+
+    f.engine.setClock(1765400000000, 120); // 120 шагов — 2 с
+    CHECK(f.run("test.now") == "1765400002000|2000|1765400002000");
+    f.engine.tick();
+    CHECK(f.engine.clockSteps() == 121);
+    CHECK(f.run("test.now") == "1765400002016|2016.6666666666667|1765400002016");
+    CHECK(f.run("test.date") == "5,2026,1000,2000,true,true,true,1765400002016,true,string,7");
+}

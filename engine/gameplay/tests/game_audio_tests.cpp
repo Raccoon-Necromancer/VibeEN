@@ -1,4 +1,7 @@
 #include <rccfrg/audio/audio.hpp>
+#include <rccfrg/audio/decode.hpp>
+#include <rccfrg/core/event_bus.hpp>
+#include <rccfrg/core/file.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/project.hpp>
 #include <rccfrg/gameplay/game_audio.hpp>
@@ -6,10 +9,12 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <vector>
 
 using namespace rccfrg;
 using namespace rccfrg::gameplay;
@@ -361,4 +366,60 @@ TEST_CASE("MIDI (M15d): SoundFont проекта и выключатель «MID
     CHECK(system->currentMusic() == paths.resolve("assets/audio/music/musicbox.mid"));
     sound.bindMidi("", true);
     CHECK(play() == 0);
+}
+
+TEST_CASE("Джингл в шагах логики (M16c): ожидание и событие JingleEnded — по длине файла, а не по потоку звука") {
+    const data::ProjectPaths paths(std::string(RCCFRG_DEMO_DIR) + "/");
+    std::unique_ptr<audio::AudioSystem> system = audio::AudioSystem::create({.device = false});
+    GameAudio sound;
+    sound.bind(system.get(), &paths);
+    std::vector<std::string> ended;
+    const core::Subscription subscription =
+        core::events().subscribe<audio::JingleEnded>([&](const audio::JingleEnded& e) { ended.push_back(e.path); });
+
+    // Длина — из файла (Ogg Vorbis): шагов — секунд × 60 вверх; вдвое выше — вдвое короче.
+    const std::optional<std::vector<std::uint8_t>> bytes =
+        core::readFile(paths.resolve("assets/audio/jingles/item.ogg"));
+    REQUIRE(bytes);
+    const std::optional<audio::SoundInfo> info = audio::probeSound(*bytes);
+    REQUIRE(info);
+    const int steps = static_cast<int>(std::ceil(info->seconds() * 60.0 - 1e-9));
+    CHECK(sound.soundSteps("assets/audio/jingles/item.ogg") == steps);
+    CHECK(sound.soundSteps("assets/audio/jingles/item.ogg", 2.0f) ==
+          static_cast<int>(std::ceil(info->seconds() * 30.0 - 1e-9)));
+    // MIDI — мелодия до конца дорожек.
+    CHECK(sound.soundSteps("assets/audio/music/musicbox.mid") > 60);
+    CHECK(sound.soundSteps("assets/audio/нет.ogg") == 0);
+
+    // Без устройства джингл звучит для логики столько же шагов, сколько с ним.
+    sound.playJingle({"assets/audio/jingles/item.ogg"}, false);
+    CHECK_FALSE(system->jinglePlaying());
+    for (int i = 1; i < steps; ++i) {
+        REQUIRE(sound.jinglePlaying());
+        sound.step();
+    }
+    core::events().dispatchQueued();
+    CHECK(ended.empty());
+    CHECK(sound.jinglePlaying());
+    sound.step();
+    CHECK_FALSE(sound.jinglePlaying());
+    core::events().dispatchQueued();
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0] == "assets/audio/jingles/item.ogg");
+
+    // Новый сменяет прежний без события о прежнем; выход на титул обрывает — событие сразу.
+    sound.playJingle({"assets/audio/jingles/victory.ogg"}, false);
+    sound.playJingle({"assets/audio/jingles/levelup.ogg"}, false);
+    sound.step();
+    sound.leaveGame(0);
+    CHECK_FALSE(sound.jinglePlaying());
+    core::events().dispatchQueued();
+    REQUIRE(ended.size() == 2);
+    CHECK(ended[1] == "assets/audio/jingles/levelup.ogg");
+
+    // Файла нет — длина неизвестна: джингл сразу доиграл.
+    sound.playJingle({"assets/audio/нет.ogg"}, false);
+    CHECK_FALSE(sound.jinglePlaying());
+    core::events().dispatchQueued();
+    REQUIRE(ended.size() == 3);
 }

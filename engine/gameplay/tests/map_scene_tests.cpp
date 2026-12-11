@@ -2074,3 +2074,29 @@ TEST_CASE("Выключенные возможности: частиц, пого
         CHECK(scene.world().isMoving(scene.player())); // бегом шаг уже кончился бы
     }
 }
+
+TEST_CASE("Генераторы карты (M16c): после загрузки ходьба и встречи продолжают последовательности сохранения") {
+    Lab lab("rccfrg-map-scene-random", R"([
+  { "id": 1, "name": "Бродяга", "x": 2, "y": 2, "pages": [ {
+      "graphic": { "sheet": "villager", "direction": "down" },
+      "movement": { "type": "random", "speed": 4, "frequency": 5 } } ] }
+])");
+    const auto randomHash = [](const MapScene& scene) {
+        StateHasher hasher;
+        scene.hashRandom(hasher);
+        return hasher.value();
+    };
+    MapScene& scene = lab.open(7, 3);
+    const std::uint64_t seeded = randomHash(scene);
+    lab.run(240); // житель бродит: генератор ходьбы сдвинулся
+    const std::uint64_t played = randomHash(scene);
+    CHECK(played != seeded);
+    CHECK(randomHash(lab.reload(7, 3)) == played); // снимок продолжает последовательность
+
+    // Снимок до M16c (генераторов в нём нет): ходьба — с зерна карты, встречи — от шагов героя, как при входе.
+    const std::uint64_t old = randomHash(lab.reload(7, 3, [](GameSnapshot& snapshot) {
+        REQUIRE(snapshot.random);
+        snapshot.random.reset();
+    }));
+    CHECK(old == randomHash(lab.open(7, 3)));
+}

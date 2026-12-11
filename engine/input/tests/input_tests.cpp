@@ -12,6 +12,7 @@ using rccfrg::input::Device;
 using rccfrg::input::Input;
 using rccfrg::input::PadElement;
 using rccfrg::input::PadLayout;
+using rccfrg::input::StepInput;
 
 namespace {
 
@@ -761,4 +762,49 @@ TEST_CASE("автоматический ввод с устройством (--de
     CHECK(input.isTriggered(Action::Down));
     input.setLastDevice(Device::Keyboard);
     CHECK(input.lastDevice() == Device::Keyboard);
+}
+
+TEST_CASE("ввод шага (M16c): что видит логика — записывается и кладётся обратно в другом вводе") {
+    Input recorded;
+    applyDefaultKeyBindings(recorded);
+    ContextScope map(recorded, Context::Map);
+    recorded.handleEvent(key(SDL_SCANCODE_RIGHT, true));
+    recorded.handleEvent(key(SDL_SCANCODE_UP, true));
+    recorded.handleEvent(key(SDL_SCANCODE_RETURN, true));
+    recorded.beginStep();
+    const StepInput step = recorded.stepInput();
+    CHECK(step.pressed == ((1u << static_cast<unsigned>(Action::Up)) | (1u << static_cast<unsigned>(Action::Right)) |
+                           (1u << static_cast<unsigned>(Action::Ok))));
+    CHECK(step.triggered == step.pressed);
+    CHECK(step.moveX == 90); // диагональ: √½ × 127 — по байту на ось
+    CHECK(step.moveY == -90);
+    CHECK(recorded.moveVector().x == doctest::Approx(90.0f / 127.0f));
+
+    // Воспроизведение: устройства другого ввода ни при чём — логика видит записанное.
+    Input replay;
+    replay.handleEvent(key(SDL_SCANCODE_LEFT, true));
+    replay.beginStep();
+    replay.applyStep(step);
+    CHECK(replay.isPressed(Action::Right));
+    CHECK(replay.isTriggered(Action::Ok));
+    CHECK_FALSE(replay.isPressed(Action::Left));
+    CHECK(replay.moveVector().x == recorded.moveVector().x);
+    CHECK(replay.moveVector().y == recorded.moveVector().y);
+    CHECK(replay.stepInput() == step);
+
+    // Правки поля, строка составления и устройство — тоже.
+    StepInput typed;
+    typed.lastDevice = Device::Touch;
+    typed.screenKeyboardShown = true;
+    typed.edits = {{TextEditKind::Insert, "Аня"}};
+    typed.composition = {"かな", 3};
+    typed.editTouch = {true, false, false, 10.0f, 20.0f};
+    replay.applyStep(typed);
+    CHECK(replay.lastDevice() == Device::Touch);
+    REQUIRE(replay.text().edits().size() == 1);
+    CHECK(replay.text().edits()[0].text == "Аня");
+    CHECK(replay.text().composition().text == "かな");
+    CHECK(replay.text().screenKeyboardShown());
+    CHECK(replay.editTouch().x == 10.0f);
+    CHECK(replay.stepInput() == typed);
 }

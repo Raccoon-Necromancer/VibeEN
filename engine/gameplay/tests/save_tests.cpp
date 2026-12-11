@@ -548,3 +548,45 @@ TEST_CASE("Снимок: имена персонажей, заданные иг�
     list["state"]["names"] = Json::array({"Аня"});
     CHECK_FALSE(decodeSave(data::encodeSaveFile(headerJson.dump(), list.dump()), "slot01.rccsave").ok());
 }
+
+TEST_CASE("Снимок: генераторы случайных чисел (M16c) — сохраняются, без них поля нет, неверные — повреждён") {
+    using Json = nlohmann::json;
+    GameSnapshot snapshot = sampleSnapshot();
+    core::Random walk(11);
+    (void)walk.range(0, 3);
+    core::Random encounter(12);
+    snapshot.random = SavedRandom{walk.state(), encounter.state(), 17};
+    snapshot.pluginRandom = core::Random(13).state();
+    const SaveHeader header = makeSaveHeader(snapshot, "Луг", 1);
+    const auto file = encodeSave(header, snapshot);
+    const auto loaded = decodeSave(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.random == snapshot.random);
+    CHECK(loaded.value->snapshot.pluginRandom == snapshot.pluginRandom);
+
+    const auto container = data::decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE(container.ok());
+    const Json headerJson = Json::parse(container.value->header);
+    const Json body = Json::parse(container.value->body);
+    CHECK(body["random"]["encounterSteps"] == 17);
+    CHECK(body["random"]["walk"] == core::formatRandomState(walk.state()));
+
+    // Без генераторов поля нет (снимок до M16c) — после загрузки ходьба и встречи с зерном карты.
+    const auto plain = data::decodeSaveFile(encodeSave(header, sampleSnapshot()), "slot01.rccsave");
+    REQUIRE(plain.ok());
+    CHECK_FALSE(Json::parse(plain.value->body).contains("random"));
+    Json old = body;
+    old.erase("random");
+    const auto oldLoaded = decodeSave(data::encodeSaveFile(headerJson.dump(), old.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(oldLoaded.ok(), oldLoaded.error);
+    CHECK_FALSE(oldLoaded.value->snapshot.random);
+    CHECK_FALSE(oldLoaded.value->snapshot.pluginRandom);
+
+    // Не 32 шестнадцатеричные цифры, одного генератора карты нет — снимок повреждён.
+    Json bad = body;
+    bad["random"]["walk"] = "xyz";
+    CHECK_FALSE(decodeSave(data::encodeSaveFile(headerJson.dump(), bad.dump()), "slot01.rccsave").ok());
+    Json half = body;
+    half["random"].erase("encounter");
+    CHECK_FALSE(decodeSave(data::encodeSaveFile(headerJson.dump(), half.dump()), "slot01.rccsave").ok());
+}

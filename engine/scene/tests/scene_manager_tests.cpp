@@ -87,9 +87,15 @@ TEST_CASE("goTo с растворением: снимок мира, замена
     CHECK(scenes.top() == first);
     CHECK(first->updates == 1);
     CHECK(scenes.fadeAmount() == 0.0f);
+    // Ждут кадра рендерера: на 30 и на 144 Гц — разное число шагов, они не шаги игры (M16c).
+    CHECK(scenes.waiting());
+    scenes.update();
+    CHECK(scenes.waiting());
+    CHECK(first->updates == 1);
     scenes.draw(renderer, 0.0);
     CHECK(renderer.snapshots == 1);
     scenes.update(); // снимок есть — замена
+    CHECK_FALSE(scenes.waiting());
     REQUIRE(scenes.top() != first);
     CHECK(scenes.dissolveAmount() == doctest::Approx(1.0f));
     CHECK(scenes.fadeAmount() == 0.0f);
@@ -156,6 +162,7 @@ TEST_CASE("goTo с обещанием: экран тёмный, пока сце�
     CHECK(scenes.fadeAmount() == doctest::Approx(1.0f));
     for (int i = 0; i < 5; ++i) {
         scenes.update();
+        CHECK(scenes.waiting()); // ожидание диска — не шаг игры (M16c)
     }
     CHECK(scenes.loadingSteps() == 5);
     CHECK(first->updates == 1); // пока ждём — сцены стоят
