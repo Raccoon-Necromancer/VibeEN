@@ -5,6 +5,7 @@ rccfrg_add_module(data
         src/animation.cpp
         src/autotile.cpp
         src/character_sheet.cpp
+        src/controls.cpp
         src/database.cpp
         src/direction.cpp
         src/event.cpp
@@ -31,6 +32,7 @@ rccfrg_add_module(data
     PCH ${RCCFRG_PCH_JSON}
     TESTS
         tests/autotile_tests.cpp
+        tests/controls_tests.cpp
         tests/data_tests.cpp
         tests/database_tests.cpp
         tests/features_tests.cpp

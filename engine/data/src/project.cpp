@@ -19,6 +19,55 @@ namespace rccfrg::data {
 
 using namespace detail;
 
+namespace {
+
+// "controls.letterPages": ID встроенной страницы или своя { "label", "columns", "letters" }.
+std::vector<LetterPage> parseLetterPages(const Json& pages) {
+    const std::string path = "controls.letterPages";
+    requireArray(pages, path);
+    if (pages.size() > kMaxLetterPages) {
+        fail(path, core::msg("project.letterPagesCount", "страниц — не больше {0}", kMaxLetterPages));
+    }
+    std::vector<LetterPage> result;
+    for (std::size_t i = 0; i < pages.size(); ++i) {
+        const std::string entryPath = element(path, i);
+        const Json& entry = pages[i];
+        LetterPage page;
+        if (entry.is_string()) {
+            const LetterPage* builtin = findBuiltinLetterPage(asString(entry, entryPath));
+            if (builtin == nullptr) {
+                fail(entryPath, core::msg("project.letterPageId",
+                                          "встроенной страницы \"{0}\" нет: есть cyrillic, latin, symbols, hiragana и "
+                                          "katakana",
+                                          asString(entry, entryPath)));
+            }
+            page = *builtin;
+            if (std::any_of(result.begin(), result.end(),
+                            [&](const LetterPage& other) { return other.id == page.id; })) {
+                fail(entryPath, core::msg("project.letterPageTaken", "страница \"{0}\" уже есть", page.id));
+            }
+        } else if (entry.is_object()) {
+            page.label = asNonEmptyString(field(entry, "label", entryPath), child(entryPath, "label"));
+            page.letters = asNonEmptyString(field(entry, "letters", entryPath), child(entryPath, "letters"));
+            if (page.letters.size() > kMaxLetterPageBytes) {
+                fail(child(entryPath, "letters"),
+                     core::msg("project.letterPageSize", "букв — не больше {0} байт UTF-8", kMaxLetterPageBytes));
+            }
+            if (const Json* columns = optionalField(entry, "columns")) {
+                page.columns = asIntInRange(*columns, child(entryPath, "columns"), 1, kMaxLetterColumns);
+            }
+        } else {
+            fail(entryPath, core::msg("project.letterPageEntry",
+                                      "ожидался ID встроенной страницы или объект { \"label\", \"columns\", "
+                                      "\"letters\" }"));
+        }
+        result.push_back(std::move(page));
+    }
+    return result;
+}
+
+} // namespace
+
 LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
     return guard<ProjectDef>(sourceName, [&] {
         const Json document = parseDocument(bytes, "rccfrg.project");
@@ -101,6 +150,12 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
         if (const Json* features = optionalField(document, "features")) {
             // Флажки по описанию типа: не логическое значение — ошибка у поля, незнакомый ключ не мешает.
             readJson(*features, project.features, "features");
+        }
+        if (const Json* controls = optionalField(document, "controls")) {
+            requireObject(*controls, "controls");
+            if (const Json* pages = optionalField(*controls, "letterPages")) {
+                project.controls.letterPages = parseLetterPages(*pages);
+            }
         }
         if (const Json* icon = optionalField(document, "icon")) {
             project.icon = asString(*icon, "icon");
