@@ -579,11 +579,11 @@ public:
             const Row row = rowAt(index);
             const float inset = painter.px(12.0f);
             painter.textIn(name(screen, row), {rect.x + inset, rect.y, rect.width, rect.height}, kFont, text);
-            // ← значение →: стрелки меняют значение; у строки под курсором они ярче. У «расположения»
-            // значений нет — его открывает «действие».
+            // ← значение →: стрелки меняют значение; у строки под курсором они ярче. У «расположения» и
+            // «управления» значений нет — их открывает «действие».
             const RectF left = painter.toPixels(arrowRect(screen, index, false));
             const RectF right = painter.toPixels(arrowRect(screen, index, true));
-            if (row != PadLayout && row != Recording) {
+            if (row != PadLayout && row != Recording && row != Controls) {
                 const Color arrows = index == m_rows.index() ? accent : muted;
                 painter.textIn("←", left, kFont, arrows, render::TextAlign::Center);
                 painter.textIn("→", right, kFont, arrows, render::TextAlign::Center);
@@ -605,6 +605,7 @@ private:
         AutoBattle,
         UiScale,
         Effects,
+        Controls,
         PadSize,
         PadTransparency,
         PadLayout,
@@ -628,6 +629,7 @@ private:
         if (features.particles || features.weather || features.screenEffects || features.lighting) {
             result.push_back(Effects);
         }
+        result.push_back(Controls); // раскладка игрока (M16d)
         if (screen.ui().virtualGamepad != nullptr) {
             result.insert(result.end(), {PadSize, PadTransparency, PadLayout});
         }
@@ -667,6 +669,8 @@ private:
             return screen.term("options.uiScale", "Масштаб интерфейса");
         case Effects:
             return screen.term("options.effects", "Качество эффектов");
+        case Controls:
+            return screen.term("options.controls", "Управление");
         case PadSize:
             return screen.term("options.padSize", "Экранный геймпад: размер");
         case PadTransparency:
@@ -700,6 +704,9 @@ private:
         case Effects:
             return screen.term("options.effectsHelp",
                                "Частицы и размытие. «Авто» — высокое на компьютере, среднее на телефоне.");
+        case Controls:
+            return screen.term("options.controlsHelp",
+                               "«Действие» — клавиши клавиатуры и кнопки геймпада для каждого действия.");
         case PadSize:
             return screen.term("options.padSizeHelp", "Размер всего экранного геймпада.");
         case PadTransparency:
@@ -756,6 +763,9 @@ private:
                 break;
             }
             return screen.term("options.auto", "Авто");
+        case Controls:
+            return s.controls.empty() ? screen.term("options.controlsDefault", "Обычное")
+                                      : screen.term("options.controlsCustom", "Своё");
         case PadSize:
             return times(s.virtualGamepad.size);
         case PadTransparency:
@@ -779,6 +789,13 @@ private:
             if (byOk) {
                 screen.playOk();
                 screen.pushPage(std::make_unique<PadLayoutPage>());
+            }
+            return;
+        }
+        if (row == Controls) {
+            if (byOk) {
+                screen.playOk();
+                screen.pushPage(makeControlsPage());
             }
             return;
         }

@@ -3,6 +3,7 @@ rccfrg_add_module(ui
     DEPENDS core render input audio data scene anim gameplay
     SOURCES
         src/battle_scene.cpp
+        src/controls_page.cpp
         src/letter_grid.cpp
         src/markup.cpp
         src/menu_scene.cpp

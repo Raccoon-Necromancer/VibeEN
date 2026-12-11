@@ -129,12 +129,12 @@ void ScreenScene::update() {
     if (!m_drawn || m_pages.empty()) {
         return; // раскладка известна только после первой отрисовки
     }
-    if (m_closeOnMenu && input().isTriggered(input::Action::Menu)) {
+    Page* top = m_pages.back().get();
+    if (m_closeOnMenu && !top->blocksMenu() && input().isTriggered(input::Action::Menu)) {
         playCancel();
         close();
         return;
     }
-    Page* top = m_pages.back().get();
     top->update(*this);
     if (!m_removed.empty()) {
         for (const Page* page : m_removed) {

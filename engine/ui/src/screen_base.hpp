@@ -43,6 +43,8 @@ public:
     virtual void resume(ScreenScene& /*screen*/) {}
     // Окно поверх предыдущей страницы (выбор персонажа, количество): та рисуется под ним.
     [[nodiscard]] virtual bool overlay() const { return false; }
+    // «Меню» сейчас не закрывает экран (захват клавиши на экране «Управление», M16d).
+    [[nodiscard]] virtual bool blocksMenu() const { return false; }
 };
 
 // Окно со списком: рамка, пункты, курсор, стрелки прокрутки.
@@ -228,5 +230,7 @@ private:
 // Вопрос «Да / Нет» окном поверх страницы; onYes вызывается после закрытия окна.
 [[nodiscard]] std::unique_ptr<Page> makeConfirmPage(std::string question, std::function<void(ScreenScene&)> onYes);
 [[nodiscard]] std::unique_ptr<Page> makeSettingsPage();
+// «Настройки → Управление» (M16d, controls_page.cpp): раскладка игрока.
+[[nodiscard]] std::unique_ptr<Page> makeControlsPage();
 
 } // namespace rccfrg::ui::detail

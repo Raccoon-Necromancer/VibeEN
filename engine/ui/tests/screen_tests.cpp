@@ -284,8 +284,8 @@ TEST_CASE("Настройки: экранный геймпад — размер,
         lab.press(Action::Down); // «Настройки»
     }
     lab.press(Action::Ok);
-    for (int i = 0; i < 10; ++i) {
-        lab.press(Action::Down); // «Экранный геймпад: размер» (после «Качества эффектов»; с M15a — и фона, джинглов)
+    for (int i = 0; i < 11; ++i) {
+        lab.press(Action::Down); // «Экранный геймпад: размер» (после «Качества эффектов» и «Управления» — M16d)
     }
     lab.press(Action::Right);
     lab.press(Action::Right);
@@ -318,6 +318,104 @@ TEST_CASE("Настройки: экранный геймпад — размер,
     CHECK(pad.elements[static_cast<std::size_t>(input::PadElement::Ok)] == data::PadPlacement{});
     lab.touch(926.0f, 388.0f);
     CHECK_FALSE(lab.input.virtualPadEditing());
+}
+
+TEST_CASE("Настройки → Управление (M16d): захват клавиши и кнопки, обмен, «меню» не закрывает, выход, «Сбросить»") {
+    ScreenLab lab(1.0);
+    lab.open(ui::createMenuScene(lab.env()));
+    for (int i = 0; i < 6; ++i) {
+        lab.press(Action::Down); // «Настройки»
+    }
+    lab.press(Action::Ok);
+    for (int i = 0; i < 10; ++i) {
+        lab.press(Action::Down); // «Управление» — после «Качества эффектов»
+    }
+    lab.press(Action::Ok);
+    for (int i = 0; i < 4; ++i) {
+        lab.press(Action::Down); // «Действие»
+    }
+    std::vector<data::ActionBinding>& layer = lab.flow.settings().controls;
+    const auto keys = [](std::initializer_list<const char*> names) {
+        return std::optional<std::vector<std::string>>(std::vector<std::string>(names.begin(), names.end()));
+    };
+
+    // «Действие» на ячейке — захват; клавиша назначается, когда её отпустили.
+    lab.press(Action::Ok);
+    REQUIRE(lab.input.capturing());
+    lab.key(SDL_SCANCODE_F);
+    CHECK_FALSE(lab.input.capturing());
+    CHECK(layer == std::vector<data::ActionBinding>{{"ok", keys({"f", "z"}), std::nullopt}});
+
+    // X — у «отмены»: обмен, у «отмены» встаёт F. Короткое нажатие клавиши отмены — назначение, не выход.
+    lab.press(Action::Ok);
+    lab.key(SDL_SCANCODE_X);
+    CHECK(layer == std::vector<data::ActionBinding>{{"ok", keys({"x", "z"}), std::nullopt},
+                                                    {"cancel", keys({"f", "backspace"}), std::nullopt}});
+
+    // M — клавиша «меню»: в захвате экран не закрывается, M встаёт в ячейку.
+    lab.press(Action::Ok);
+    lab.key(SDL_SCANCODE_M);
+    CHECK(layer.front().keys == keys({"m", "z"}));
+    CHECK(lab.input.context() == input::Context::Menu); // экран открыт
+
+    // Системная клавиша не назначается (захват ждёт дальше), Esc — выход без изменений.
+    const std::vector<data::ActionBinding> before = layer;
+    lab.press(Action::Ok);
+    lab.key(SDL_SCANCODE_RETURN);
+    CHECK(lab.input.capturing());
+    lab.key(SDL_SCANCODE_ESCAPE);
+    CHECK_FALSE(lab.input.capturing());
+    CHECK(layer == before);
+
+    // Кнопка геймпада — в своём столбце: обмен с «отменой».
+    lab.press(Action::Right);
+    lab.press(Action::Right);
+    lab.press(Action::Ok);
+    lab.input.injectButton(SDL_GAMEPAD_BUTTON_EAST, true);
+    lab.input.injectButton(SDL_GAMEPAD_BUTTON_EAST, false);
+    lab.step();
+    CHECK(layer[0].button == "east");
+    CHECK(layer[1].button == "south");
+
+    // Удержание «отмены» — выход без изменений.
+    const std::vector<data::ActionBinding> kept = layer;
+    lab.press(Action::Ok);
+    SDL_Event hold{};
+    hold.type = SDL_EVENT_KEY_DOWN;
+    hold.key.scancode = SDL_SCANCODE_BACKSPACE;
+    hold.key.down = true;
+    lab.input.handleEvent(hold);
+    for (int i = 0; i <= lab.input.longPressSteps() && lab.input.capturing(); ++i) {
+        lab.step();
+    }
+    CHECK_FALSE(lab.input.capturing());
+    hold.type = SDL_EVENT_KEY_UP;
+    hold.key.down = false;
+    lab.input.handleEvent(hold);
+    lab.step();
+    CHECK(layer == kept);
+
+    // У направления кнопки нет — захвата нет. «Сбросить» (последняя строка) — раскладка проекта.
+    for (int i = 0; i < 4; ++i) {
+        lab.press(Action::Up);
+    }
+    lab.press(Action::Ok);
+    CHECK_FALSE(lab.input.capturing());
+    lab.press(Action::Up); // с первой строки — на последнюю: «Сбросить»
+    lab.press(Action::Ok);
+    lab.press(Action::Left); // «Да»
+    lab.press(Action::Ok);
+    CHECK(layer.empty());
+
+    // Экран закрыли посреди захвата — захват кончился.
+    lab.press(Action::Down); // «Вверх»
+    lab.press(Action::Left); // столбец геймпада → клавиша 1 (по кругу)
+    lab.press(Action::Right);
+    lab.press(Action::Right);
+    lab.press(Action::Ok);
+    REQUIRE(lab.input.capturing());
+    lab.press(Action::Cancel); // в захвате «отмена» — не выход со страницы
+    CHECK(lab.input.capturing());
 }
 
 // --- ввод имени (M16a) ---
