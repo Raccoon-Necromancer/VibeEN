@@ -17,6 +17,10 @@
 //                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown, debug)
 //                       или касание экрана tap:X:Y@шаг (физические пиксели окна; нажимает экранный геймпад),
 //                       например --press right@10,ok@90,down@150,tap:900:500@200
+//   --text TEXT@STEP    автоматический ввод текста в поле (M16a) на логическом шаге (можно несколько раз): текст и
+//                       клавиши правки {bs}, {del}, {left}, {right}, {home}, {end}; {compose:かな} — строка составления
+//                       IME (подчёркнута, ещё не принята); {{ — сам символ «{». Например --text
+//                       "{bs}{bs}{bs}{bs}Аня@300"
 //   --validation        включить слой проверки Vulkan (по умолчанию включён в отладочной сборке)
 //   --no-validation     выключить слой проверки Vulkan
 //   --no-vsync          без вертикальной синхронизации
@@ -117,12 +121,23 @@ struct ScriptedInput {
     float y = 0.0f;
 };
 
+// Ввод текста на шаге (--text): правки и строки составления по порядку.
+struct ScriptedText {
+    long step = 0;
+    struct Item {
+        bool composition = false; // строка составления IME (edit.text), а не правка
+        input::TextEdit edit;
+    };
+    std::vector<Item> items;
+};
+
 struct Options {
     int width = 1280;
     int height = 720;
     long frames = 0;
     long steps = 0;
     std::vector<ScriptedInput> presses;
+    std::vector<ScriptedText> texts;
     double seconds = 0.0;
     std::string screenshot;
     int screenshotSeries = 0;
@@ -218,6 +233,64 @@ std::vector<ScriptedInput> parsePresses(std::string_view list) {
     return presses;
 }
 
+// "{bs}{bs}Аня{compose:かな}@300" — ввод текста на шаге (--text).
+std::optional<ScriptedText> parseText(std::string_view value) {
+    const std::size_t at = value.rfind('@');
+    if (at == std::string_view::npos) {
+        RCCFRG_LOG_WARN("player", "--text: нет номера шага в «%s»", std::string(value).c_str());
+        return std::nullopt;
+    }
+    ScriptedText scripted;
+    scripted.step = std::strtol(std::string(value.substr(at + 1)).c_str(), nullptr, 10);
+    std::string_view text = value.substr(0, at);
+    std::string plain;
+    const auto flush = [&] {
+        if (!plain.empty()) {
+            scripted.items.push_back({false, {input::TextEditKind::Insert, std::move(plain)}});
+            plain.clear();
+        }
+    };
+    constexpr std::pair<std::string_view, input::TextEditKind> kKeys[] = {
+        {"bs", input::TextEditKind::Backspace}, {"del", input::TextEditKind::Delete},
+        {"left", input::TextEditKind::Left},    {"right", input::TextEditKind::Right},
+        {"home", input::TextEditKind::Home},    {"end", input::TextEditKind::End},
+    };
+    while (!text.empty()) {
+        if (text.starts_with("{{")) {
+            plain += '{';
+            text.remove_prefix(2);
+            continue;
+        }
+        if (text.front() != '{') {
+            plain += text.front();
+            text.remove_prefix(1);
+            continue;
+        }
+        const std::size_t close = text.find('}');
+        if (close == std::string_view::npos) {
+            RCCFRG_LOG_WARN("player", "--text: незакрытая «{» в «%s»", std::string(value).c_str());
+            return std::nullopt;
+        }
+        const std::string_view name = text.substr(1, close - 1);
+        text.remove_prefix(close + 1);
+        flush();
+        if (name.starts_with("compose:")) {
+            std::string composition(name.substr(8));
+            scripted.items.push_back({true, {input::TextEditKind::Insert, std::move(composition)}});
+            continue;
+        }
+        const auto key =
+            std::find_if(std::begin(kKeys), std::end(kKeys), [name](const auto& entry) { return entry.first == name; });
+        if (key == std::end(kKeys)) {
+            RCCFRG_LOG_WARN("player", "--text: неизвестная клавиша {%s}", std::string(name).c_str());
+            return std::nullopt;
+        }
+        scripted.items.push_back({false, {key->second, {}}});
+    }
+    flush();
+    return scripted;
+}
+
 // "1:5,2:4" — персонажи и уровни тестового боя.
 std::vector<player::TestMember> parseTestParty(std::string_view list) {
     std::vector<player::TestMember> members;
@@ -250,6 +323,10 @@ Options parseOptions(int argc, char** argv) {
         } else if (arg == "--press" && hasValue) {
             const std::vector<ScriptedInput> more = parsePresses(argv[++i]);
             options.presses.insert(options.presses.end(), more.begin(), more.end());
+        } else if (arg == "--text" && hasValue) {
+            if (std::optional<ScriptedText> text = parseText(argv[++i])) {
+                options.texts.push_back(std::move(*text));
+            }
         } else if (arg == "--seconds" && hasValue) {
             options.seconds = std::strtod(argv[++i], nullptr);
         } else if (arg == "--project" && hasValue) {
@@ -863,6 +940,8 @@ int main(int argc, char** argv) {
     // только у собранной игры; плеер разработчика и плейтест остаются плеером.
     const std::string appId = location.archive ? game.value->project.appId() : core::kPlayerAppId;
 
+    // Ввод текста (M16a, решение 3 плана M16): строку составления IME рисует поле игры, окно кандидатов — системное.
+    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
     core::Platform platform(gameTitle.empty() ? "Raccoon RPG Forge" : gameTitle.c_str(), appId.c_str());
     if (!platform.ok()) {
         core::showFatalError("Raccoon RPG Forge",
@@ -953,6 +1032,7 @@ int main(int argc, char** argv) {
 
     input::Input input;
     input::applyDefaultKeyBindings(input);
+    input.setWindow(window->handle()); // ввод текста и окно кандидатов IME (M16a)
 
     const data::FilterMode filterMode = options.filter.value_or(game.value->project.filter);
     const bool pixelArt = filterMode == data::FilterMode::PixelArt;
@@ -1521,6 +1601,22 @@ int main(int argc, char** argv) {
                     input.injectTouch(press.x, press.y);
                 } else {
                     input.injectPress(press.action);
+                }
+            }
+            for (const ScriptedText& typed : options.texts) {
+                if (typed.step != logicSteps) {
+                    continue;
+                }
+                if (input.context() != input::Context::Text) {
+                    RCCFRG_LOG_WARN("player", "--text на шаге %ld: поля ввода нет — текст пропущен", typed.step);
+                    continue;
+                }
+                for (const ScriptedText::Item& item : typed.items) {
+                    if (item.composition) {
+                        input.injectComposition({item.edit.text, item.edit.text.size()});
+                    } else {
+                        input.injectText(item.edit);
+                    }
                 }
             }
             input.beginStep();
