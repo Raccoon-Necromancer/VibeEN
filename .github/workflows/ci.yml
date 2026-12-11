@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install glslang, clang-format
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools clang-format-18
+        run: tools/ci_apt_update.sh && sudo apt-get install -y glslang-tools clang-format-18
       - name: Сгенерированные шейдеры актуальны
         run: python3 tools/compile_shaders.py --check
       - name: Формат кода (clang-format 18, решение 3 плана M7)
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          tools/ci_apt_update.sh
           # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
           # fonts-wqy-zenhei — шрифт CJK для стресса атласа глифов (шаг «Атлас глифов под нагрузкой», M13b).
           # ffmpeg — системный декодер AAC редактора (M15e): тесты перевода AAC в Ogg и шаг «Импорт AAC».
@@ -126,7 +126,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          tools/ci_apt_update.sh
           sudo apt-get install -y $LINUX_SDL_DEPS mesa-vulkan-drivers xvfb xauth
           version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
           sudo apt-get install -y "libclang-rt-$version-dev"
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          tools/ci_apt_update.sh
           sudo apt-get install -y $LINUX_SDL_DEPS clang-tidy-18
           # Рантаймы compiler-rt: с RCCFRG_FUZZ настройка проверяет, что код с покрытием libFuzzer линкуется.
           version=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -1)
@@ -194,7 +194,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install dependencies
         run: |
-          sudo apt-get update
+          tools/ci_apt_update.sh
           # python3-pil — для tools/make_big_images_project.py (шаг «Картинки 2048×2048»).
           # fonts-wqy-zenhei — шрифт CJK для стресса атласа глифов (шаг «Атлас глифов под нагрузкой», M13b).
           # ffmpeg — системный декодер AAC редактора (M15e): тесты перевода AAC в Ogg и шаг «Импорт AAC».
@@ -2624,7 +2624,7 @@ jobs:
           cache-provider: basic
           cache-read-only: false
       - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: tools/ci_apt_update.sh && sudo apt-get install -y ninja-build
       - name: Build APK
         working-directory: android
         run: |
@@ -2659,7 +2659,7 @@ jobs:
           cache-provider: basic
           cache-read-only: false
       - name: Install Ninja
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: tools/ci_apt_update.sh && sudo apt-get install -y ninja-build
       - name: Build template APK
         working-directory: android
         run: |
