@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace rccfrg::input {
 
@@ -22,6 +23,13 @@ constexpr float kStickDigitalLimit = 0.5f; // отклонение стика, �
 // этот номер ни с чем не путается; номер автоматических — свой.
 constexpr std::uint64_t kMouseTouch = static_cast<std::uint64_t>(SDL_MOUSE_TOUCHID);
 constexpr std::uint64_t kInjectedTouch = kMouseTouch - 1;
+
+// Системные клавиши в контексте «текст» (поле ввода): только они нажимают действия.
+constexpr std::pair<SDL_Scancode, Action> kTextContextKeys[] = {
+    {SDL_SCANCODE_RETURN, Action::Ok},      {SDL_SCANCODE_KP_ENTER, Action::Ok}, {SDL_SCANCODE_ESCAPE, Action::Cancel},
+    {SDL_SCANCODE_AC_BACK, Action::Cancel}, {SDL_SCANCODE_UP, Action::Up},       {SDL_SCANCODE_DOWN, Action::Down},
+    {SDL_SCANCODE_F3, Action::Debug},
+};
 
 std::size_t index(Action action) noexcept {
     return static_cast<std::size_t>(action);
@@ -273,27 +281,13 @@ void Input::onKey(SDL_Scancode scancode, bool down, bool repeat) {
 }
 
 bool Input::textContextAction(SDL_Scancode scancode, Action& action) noexcept {
-    switch (scancode) {
-    case SDL_SCANCODE_RETURN:
-    case SDL_SCANCODE_KP_ENTER:
-        action = Action::Ok;
-        return true;
-    case SDL_SCANCODE_ESCAPE:
-    case SDL_SCANCODE_AC_BACK:
-        action = Action::Cancel;
-        return true;
-    case SDL_SCANCODE_UP:
-        action = Action::Up;
-        return true;
-    case SDL_SCANCODE_DOWN:
-        action = Action::Down;
-        return true;
-    case SDL_SCANCODE_F3:
-        action = Action::Debug;
-        return true;
-    default:
-        return false;
+    for (const auto& [key, mapped] : kTextContextKeys) {
+        if (key == scancode) {
+            action = mapped;
+            return true;
+        }
     }
+    return false;
 }
 
 bool Input::keyActive(SDL_Scancode scancode) const noexcept {
@@ -485,10 +479,8 @@ bool Input::keyboardHeld(Action action) const noexcept {
         if (m_text.composing()) {
             return false;
         }
-        for (std::size_t key = 0; key < m_keys.size(); ++key) {
-            Action mapped{};
-            if (m_keys[key] && !m_suppressedKeys[key] && textContextAction(static_cast<SDL_Scancode>(key), mapped) &&
-                mapped == action) {
+        for (const auto& [key, mapped] : kTextContextKeys) {
+            if (mapped == action && keyActive(key)) {
                 return true;
             }
         }
