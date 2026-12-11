@@ -1,7 +1,9 @@
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/input/text_input.hpp>
 
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_rect.h>
 
 #include <algorithm>
@@ -22,8 +24,8 @@ std::size_t utf8Advance(std::string_view text, int count) noexcept {
 }
 
 TextInput::~TextInput() {
-    if (m_active && m_window != nullptr) {
-        SDL_StopTextInput(m_window);
+    if (m_active) {
+        stopSdl();
     }
 }
 
@@ -41,20 +43,65 @@ void TextInput::setActive(bool active) {
     m_pendingComposition = {};
     m_composition = {};
     m_areaApplied = false;
-    if (m_window == nullptr) {
-        return;
-    }
     if (active) {
-        if (!SDL_StartTextInput(m_window)) {
-            RCCFRG_LOG_WARN("input", "Ввод текста не включился: %s", SDL_GetError());
-        }
+        startSdl();
         applyArea();
     } else {
-        SDL_StopTextInput(m_window);
+        stopSdl();
+        m_options = {}; // у следующего поля — свои свойства
     }
 }
 
+void TextInput::setOptions(const TextInputOptions& options) {
+    if (options == m_options) {
+        return;
+    }
+    m_options = options;
+    if (m_active) {
+        // Свойства и экранную клавиатуру SDL берёт в начале набора: набор начинается заново, правки шага остаются.
+        stopSdl();
+        startSdl();
+        m_areaApplied = false;
+        applyArea();
+    }
+}
+
+void TextInput::startSdl() {
+    if (m_window == nullptr) {
+        return;
+    }
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTINPUT_TYPE_NUMBER,
+                          m_options.kind == TextKind::Name ? SDL_TEXTINPUT_TYPE_TEXT_NAME : SDL_TEXTINPUT_TYPE_TEXT);
+    SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+    SDL_SetBooleanProperty(props, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, false);
+    // Экранную клавиатуру SDL показывает в начале набора, если подсказка её не запрещает (читает подсказку каждый раз).
+    if (m_options.screenKeyboard) {
+        SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);
+    } else {
+        SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+    }
+    if (!SDL_StartTextInputWithProperties(m_window, props)) {
+        RCCFRG_LOG_WARN("input", "Ввод текста не включился: %s", SDL_GetError());
+    }
+    SDL_DestroyProperties(props);
+}
+
+void TextInput::stopSdl() {
+    if (m_window == nullptr) {
+        return;
+    }
+    // Прячет клавиатуру SDL тоже по подсказке: запрет снимается до конца набора, иначе клавиатура осталась бы на
+    // экране.
+    SDL_ResetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD);
+    SDL_StopTextInput(m_window);
+}
+
 bool TextInput::handleEvent(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_SCREEN_KEYBOARD_SHOWN || event.type == SDL_EVENT_SCREEN_KEYBOARD_HIDDEN) {
+        m_screenKeyboardShown = event.type == SDL_EVENT_SCREEN_KEYBOARD_SHOWN;
+        return true;
+    }
     if (!m_active) {
         return false;
     }

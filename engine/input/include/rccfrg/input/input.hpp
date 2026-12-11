@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -121,6 +122,8 @@ public:
     [[nodiscard]] Vec2 moveVector() const noexcept { return m_moveVector; }
 
     [[nodiscard]] Device lastDevice() const noexcept { return m_lastDevice; }
+    // Последнее устройство задано извне: флаг плеера --device (M16b) и тесты.
+    void setLastDevice(Device device) noexcept { m_lastDevice = device; }
     [[nodiscard]] int connectedGamepads() const noexcept { return static_cast<int>(m_gamepads.size()); }
 
     // --- контексты ввода (M16a) ---
@@ -143,6 +146,8 @@ public:
     // Автоматический ввод текста (--text, тесты): правка и строка составления видны в следующем шаге.
     void injectText(TextEdit edit) { m_text.inject(std::move(edit)); }
     void injectComposition(TextComposition composition) { m_text.injectComposition(std::move(composition)); }
+    // Свойства набора (M16b): что набирается и видна ли экранная клавиатура телефона — TextInput::setOptions.
+    void setTextOptions(const TextInputOptions& options) { m_text.setOptions(options); }
 
     void bindKey(Action action, SDL_Scancode scancode);
     void clearKeyBindings();
@@ -170,8 +175,10 @@ public:
     [[nodiscard]] const EditTouch& editTouch() const noexcept { return m_editTouch; }
 
     // Автоматический ввод (проверки без человека, плеер --press): короткое нажатие действия и
-    // короткое касание экрана в точке окна (физические пиксели). Видны в следующем шаге.
-    void injectPress(Action action) noexcept;
+    // короткое касание экрана в точке окна (физические пиксели). Видны в следующем шаге. device — устройство, которым
+    // будто бы нажали (--device, M16b): оно становится последним, геймпад прячет экранный; без него последнее
+    // устройство не меняется.
+    void injectPress(Action action, std::optional<Device> device = std::nullopt) noexcept;
     void injectTouch(float x, float y);
 
 private:

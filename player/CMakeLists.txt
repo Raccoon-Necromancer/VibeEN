@@ -5,7 +5,8 @@
 set(PLAYER_SOURCES
     src/command_input.cpp
     src/game_flow.cpp
-    src/main.cpp)
+    src/main.cpp
+    src/screen_keyboard.cpp)
 
 if(ANDROID)
     add_library(main SHARED ${PLAYER_SOURCES})

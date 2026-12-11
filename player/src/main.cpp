@@ -28,6 +28,10 @@
 //   --show-debug        сразу показать рамку безопасной области и панель отладки (F3 — показать и скрыть)
 //   --ui-scale X        масштаб интерфейса (по умолчанию на телефоне — по плотности экрана, иначе 1)
 //   --virtual-gamepad   экранный геймпад, как на телефоне (окно — экран высотой 66 мм; мышь — палец)
+//   --device DEVICE     последнее устройство с запуска и устройство нажатий --press (M16b): keyboard (по умолчанию),
+//                       gamepad или touch (экранный геймпад) — от него зависит, например, сетка букв при вводе имени
+//   --screen-keyboard P экранная клавиатура телефона на компьютере (M16b, проверки раскладки): пока идёт набор текста
+//                       с клавиатурой, нижние P процентов окна закрывает её заглушка
 //   --new-game          сразу новая игра, без титула (автоматические проверки)
 //   --start-map ID      новая игра с карты ID вместо стартовой (плейтест из редактора; включает --new-game)
 //   --start-pos X,Y     клетка героя на этой карте (по умолчанию — как в проекте, на другой карте — её середина)
@@ -54,6 +58,7 @@
 
 #include "command_input.hpp"
 #include "game_flow.hpp"
+#include "screen_keyboard.hpp"
 
 #include <rccfrg/audio/audio.hpp>
 #include <rccfrg/core/async.hpp>
@@ -153,6 +158,8 @@ struct Options {
     bool simulateBackground = false;
     bool showDebug = false;
     bool virtualGamepad = false;
+    std::optional<input::Device> device; // --device: последнее устройство и устройство нажатий --press (M16b)
+    double screenKeyboard = 0.0; // --screen-keyboard: заглушка экранной клавиатуры, проценты высоты окна (M16b)
     double uiScale = 0.0; // 0 — по умолчанию
     bool newGame = false;
     std::string startMap;
@@ -349,6 +356,19 @@ Options parseOptions(int argc, char** argv) {
             options.glyphStress = argv[++i];
         } else if (arg == "--virtual-gamepad") {
             options.virtualGamepad = true;
+        } else if (arg == "--device" && hasValue) {
+            const std::string_view device = argv[++i];
+            if (device == "keyboard") {
+                options.device = input::Device::Keyboard;
+            } else if (device == "gamepad") {
+                options.device = input::Device::Gamepad;
+            } else if (device == "touch") {
+                options.device = input::Device::Touch;
+            } else {
+                RCCFRG_LOG_WARN("player", "--device: нужно keyboard, gamepad или touch, а не «%s»", argv[i]);
+            }
+        } else if (arg == "--screen-keyboard" && hasValue) {
+            options.screenKeyboard = std::clamp(std::strtod(argv[++i], nullptr), 0.0, 90.0);
         } else if (arg == "--show-debug") {
             options.showDebug = true;
         } else if (arg == "--ui-scale" && hasValue) {
@@ -901,6 +921,27 @@ void drawLoading(render::Renderer& renderer, render::TextRenderer& text, const r
     text.draw(label, area.x + area.width - area.px(32.0f), area.y + area.height - area.px(28.0f) - size.height, style);
 }
 
+// Заглушка экранной клавиатуры телефона (--screen-keyboard, M16b): закрывает окно от top (пиксели окна) до низа, как
+// клавиатура, — для снимков раскладки экрана ввода имени на компьютере.
+void drawScreenKeyboard(render::Renderer& renderer, render::TextRenderer& text, const render::UiMetrics& metrics,
+                        int top) {
+    const render::Viewport& viewport = renderer.viewport();
+    const render::UiArea area = render::computeUiArea(viewport, metrics);
+    renderer.beginUi();
+    renderer.resetClip();
+    const auto width = static_cast<float>(viewport.output.width);
+    const auto height = static_cast<float>(viewport.output.height);
+    renderer.setView({0.0f, 0.0f, width, height});
+    const float y = static_cast<float>(top - viewport.output.y);
+    renderer.drawRect({0.0f, y, width, height - y}, {0.16f, 0.17f, 0.19f, 1.0f});
+    renderer.drawRect({0.0f, y, width, std::max(1.0f, area.px(2.0f))}, {0.4f, 0.42f, 0.46f, 1.0f});
+    render::TextStyle style;
+    style.pixelSize = render::TextRenderer::pixelSizeFor(26.0f, area.unit);
+    style.align = render::TextAlign::Center;
+    style.color = {0.75f, 0.77f, 0.8f, 1.0f};
+    text.draw("Экранная клавиатура (--screen-keyboard)", width / 2.0f, y + area.px(24.0f), style);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1032,6 +1073,9 @@ int main(int argc, char** argv) {
 
     input::Input input;
     input::applyDefaultKeyBindings(input);
+    if (options.device) {
+        input.setLastDevice(*options.device);
+    }
     input.setWindow(window->handle()); // ввод текста и окно кандидатов IME (M16a)
 
     const data::FilterMode filterMode = options.filter.value_or(game.value->project.filter);
@@ -1527,6 +1571,24 @@ int main(int argc, char** argv) {
             RCCFRG_LOG_INFO("player", "Системная безопасная область: %d,%d %d×%d (окно %d×%d)", safe.x, safe.y,
                             safe.width, safe.height, size.width, size.height);
         }
+        // Экранная клавиатура телефона (M16b): высота — от Java-обвязки Android, с --screen-keyboard — заглушка.
+        int keyboardHeight = player::screenKeyboardHeight();
+        if (options.screenKeyboard > 0.0 && input.text().active() && input.text().options().screenKeyboard) {
+            keyboardHeight =
+                static_cast<int>(std::lround(static_cast<double>(size.height) * options.screenKeyboard / 100.0));
+        }
+        keyboardHeight = std::clamp(keyboardHeight, 0, size.height);
+        const std::optional<int> keyboardTop =
+            keyboardHeight > 0 ? std::optional<int>(size.height - keyboardHeight) : std::nullopt;
+        if (keyboardTop != uiMetrics.screenKeyboardTop) {
+            if (keyboardTop) {
+                RCCFRG_LOG_INFO("player", "Экранная клавиатура закрывает %d пикселей снизу (окно %d×%d)",
+                                keyboardHeight, size.width, size.height);
+            } else {
+                RCCFRG_LOG_INFO("player", "Экранная клавиатура спрятана");
+            }
+            uiMetrics.screenKeyboardTop = keyboardTop;
+        }
         double automaticScale = 1.0;
         if (options.uiScale > 0.0) {
             automaticScale = options.uiScale;
@@ -1600,7 +1662,7 @@ int main(int argc, char** argv) {
                 if (press.tap) {
                     input.injectTouch(press.x, press.y);
                 } else {
-                    input.injectPress(press.action);
+                    input.injectPress(press.action, options.device);
                 }
             }
             for (const ScriptedText& typed : options.texts) {
@@ -1675,6 +1737,9 @@ int main(int argc, char** argv) {
                 }
                 if (virtualGamepad) {
                     virtualGamepad->draw(*renderer, input, flow.settings().virtualGamepad.transparency);
+                }
+                if (text && options.screenKeyboard > 0.0 && uiMetrics.screenKeyboardTop) {
+                    drawScreenKeyboard(*renderer, *text, uiMetrics, *uiMetrics.screenKeyboardTop);
                 }
                 if (glyphStress) {
                     glyphStress->draw();

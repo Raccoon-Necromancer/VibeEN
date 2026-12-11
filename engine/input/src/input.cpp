@@ -404,6 +404,10 @@ void Input::handleEvent(const SDL_Event& event) {
             m_lastDevice = Device::Keyboard;
         }
         break;
+    case SDL_EVENT_SCREEN_KEYBOARD_SHOWN:
+    case SDL_EVENT_SCREEN_KEYBOARD_HIDDEN:
+        (void)m_text.handleEvent(event);
+        break;
 
     case SDL_EVENT_GAMEPAD_ADDED:
         onGamepadAdded(event.gdevice.which);
@@ -542,8 +546,14 @@ Vec2 Input::stickVector() const noexcept {
     return {best.x / bestLength * scaled, best.y / bestLength * scaled};
 }
 
-void Input::injectPress(Action action) noexcept {
+void Input::injectPress(Action action, std::optional<Device> device) noexcept {
     notePress(action);
+    if (device) {
+        m_lastDevice = *device;
+        if (*device == Device::Gamepad) {
+            hideVirtualPad(); // как кнопка настоящего геймпада
+        }
+    }
 }
 
 void Input::injectTouch(float x, float y) {

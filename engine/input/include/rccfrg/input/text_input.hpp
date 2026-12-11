@@ -53,11 +53,25 @@ struct TextArea {
     friend bool operator==(const TextArea&, const TextArea&) = default;
 };
 
+// Что набирается (M16b): у экранной клавиатуры телефона — своя раскладка. Имя — с заглавной буквы каждого слова.
+enum class TextKind : std::uint8_t { Text, Name };
+
+// Как набирать (M16b): что набирается и показывать ли экранную клавиатуру телефона. Сетка букв (набор с геймпада) её
+// прячет: набор остаётся включённым — буквы с настоящей клавиатуры по-прежнему набираются, — но клавиатура на экране не
+// появляется. Автозамены и подсказок слов у клавиатуры нет: в имени они только мешают.
+struct TextInputOptions {
+    TextKind kind = TextKind::Text;
+    bool screenKeyboard = true;
+
+    friend bool operator==(const TextInputOptions&, const TextInputOptions&) = default;
+};
+
 // Ввод текста SDL3 (M16a, docs/architecture/09-input-network.md, 9.5). Включается, пока сверху стека контекстов —
 // «текст» (input::Context::Text): тогда окно получает события набора (SDL_EVENT_TEXT_INPUT) и составления IME
-// (SDL_EVENT_TEXT_EDITING), а на телефоне появляется экранная клавиатура. Окно кандидатов IME — системное; игра рисует
-// только строку составления (подсказка SDL_HINT_IME_IMPLEMENTED_UI = "composition" ставит плеер до SDL_Init) и сообщает
-// системе место поля (setArea → SDL_SetTextInputArea).
+// (SDL_EVENT_TEXT_EDITING), а на телефоне появляется экранная клавиатура (M16b: со свойствами options, её можно
+// спрятать — setOptions). Окно кандидатов IME — системное; игра рисует только строку составления (подсказка
+// SDL_HINT_IME_IMPLEMENTED_UI = "composition" ставит плеер до SDL_Init) и сообщает системе место поля (setArea →
+// SDL_SetTextInputArea).
 //
 // Правки, как и действия, — по шагам логики: события между шагами копятся и в beginStep становятся правками шага
 // (edits), по порядку; строка составления — какой она была к началу шага. Так ввод текста — событие шага логики, как
@@ -72,11 +86,21 @@ public:
     // Окно, в котором включается набор (плеер). Без окна (тесты, редактор) набор включается только для игры: события и
     // правки идут, а SDL не трогается.
     void setWindow(SDL_Window* window) noexcept;
-    // Включить или выключить набор. Выключение забывает правки и строку составления (и закрывает окно IME).
+    // Включить или выключить набор. Выключение забывает правки и строку составления (и закрывает окно IME), а свойства
+    // набора возвращает к обычным: у каждого поля — свои.
     void setActive(bool active);
     [[nodiscard]] bool active() const noexcept { return m_active; }
 
-    // Событие набора или составления; true — взято. Без включённого набора события не берутся.
+    // Свойства набора (M16b): поле задаёт их до включения или во время набора — включённый набор SDL начинается заново
+    // (так экранная клавиатура появляется и прячется). Правки и строка составления при этом не забываются.
+    void setOptions(const TextInputOptions& options);
+    [[nodiscard]] const TextInputOptions& options() const noexcept { return m_options; }
+    // Видна ли экранная клавиатура (события SDL_EVENT_SCREEN_KEYBOARD_SHOWN и HIDDEN — на телефоне). Игрок прячет её и
+    // сам (жест «назад»): набор при этом не выключается.
+    [[nodiscard]] bool screenKeyboardShown() const noexcept { return m_screenKeyboardShown; }
+
+    // Событие набора или составления, показ и прятанье экранной клавиатуры; true — взято. Без включённого набора
+    // события набора и составления не берутся.
     bool handleEvent(const SDL_Event& event);
     // Нажатие клавиши (и её автоповтор системы — так Backspace, удержанный, стирает дальше): клавиши правки поля —
     // Backspace, Delete, ←, →, Home, End. true — клавиша правки (её правка добавлена).
@@ -101,9 +125,14 @@ public:
 
 private:
     void applyArea();
+    // Начать и закончить набор SDL окна со свойствами m_options (экранная клавиатура — по m_options.screenKeyboard).
+    void startSdl();
+    void stopSdl();
 
     SDL_Window* m_window = nullptr;
     bool m_active = false;
+    TextInputOptions m_options;
+    bool m_screenKeyboardShown = false;
     std::vector<TextEdit> m_pending;
     std::vector<TextEdit> m_edits;
     TextComposition m_pendingComposition;

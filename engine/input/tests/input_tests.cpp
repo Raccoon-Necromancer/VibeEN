@@ -711,3 +711,54 @@ TEST_CASE("место поля для окна кандидатов: в пикс
     CHECK(rccfrg::input::utf8Advance("aйb", 2) == 3);
     CHECK(rccfrg::input::utf8Advance("aйb", 10) == 4);
 }
+
+TEST_CASE("свойства набора: поле задаёт их, выход из поля возвращает обычные; правки шага остаются") {
+    Input input;
+    CHECK(input.text().options() == rccfrg::input::TextInputOptions{});
+    {
+        ContextScope text(input, Context::Text);
+        input.setTextOptions({rccfrg::input::TextKind::Name, true});
+        input.handleEvent(textInput("А"));
+        // Сетка букв прячет экранную клавиатуру: набор при этом не выключается и набранное не теряется.
+        input.setTextOptions({rccfrg::input::TextKind::Name, false});
+        CHECK(input.text().active());
+        CHECK_FALSE(input.text().options().screenKeyboard);
+        input.handleEvent(textInput("н"));
+        input.beginStep();
+        REQUIRE(input.text().edits().size() == 2);
+        CHECK(input.text().edits()[1].text == "н");
+    }
+    CHECK_FALSE(input.text().active());
+    CHECK(input.text().options() == rccfrg::input::TextInputOptions{});
+}
+
+TEST_CASE("экранная клавиатура: видна по событиям SDL, и вне поля ввода") {
+    Input input;
+    CHECK_FALSE(input.text().screenKeyboardShown());
+    SDL_Event shown{};
+    shown.type = SDL_EVENT_SCREEN_KEYBOARD_SHOWN;
+    input.handleEvent(shown);
+    CHECK(input.text().screenKeyboardShown());
+    SDL_Event hidden{};
+    hidden.type = SDL_EVENT_SCREEN_KEYBOARD_HIDDEN;
+    input.handleEvent(hidden);
+    CHECK_FALSE(input.text().screenKeyboardShown());
+    CHECK(input.lastDevice() == Device::Keyboard); // показ клавиатуры — не нажатие
+}
+
+TEST_CASE("автоматический ввод с устройством (--device): последнее устройство, геймпад прячет экранный") {
+    Input input;
+    input.setVirtualPadEnabled(true);
+    input.injectPress(Action::Ok);
+    CHECK(input.lastDevice() == Device::Keyboard); // без устройства — не меняется
+    input.injectPress(Action::Ok, Device::Touch);
+    CHECK(input.lastDevice() == Device::Touch);
+    CHECK(input.virtualPadVisible());
+    input.injectPress(Action::Down, Device::Gamepad);
+    input.beginStep();
+    CHECK(input.lastDevice() == Device::Gamepad);
+    CHECK_FALSE(input.virtualPadVisible());
+    CHECK(input.isTriggered(Action::Down));
+    input.setLastDevice(Device::Keyboard);
+    CHECK(input.lastDevice() == Device::Keyboard);
+}
