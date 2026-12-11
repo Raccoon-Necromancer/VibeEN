@@ -77,7 +77,8 @@ jobs:
             --save-dir saves-lsan --steps 200 --size 1280x720 2>&1 | tail -n 20
           xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-player --validation \
             --test-battle 1 --save-dir saves-lsan --steps 400 --size 1280x720 2>&1 | tail -n 20
-          for args in "--event 10" "--database animations:1" "--plugins battle-reward" "--build-game"; do
+          for args in "--event 10" "--event 12 --new-command name-input" "--database animations:1" "--plugins battle-reward" \
+                      "--build-game"; do
             xvfb-run -a -s "-screen 0 1920x1080x24" env LD_PRELOAD=$lvp $bin/rccfrg-editor --lang ru --validation \
               --project samples/demo --settings-dir editor-lsan --size 1600x900 --frames 60 $args 2>&1 | tail -n 20
           done
@@ -270,6 +271,26 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor.log; then
             echo "::error::Предупреждения при запуске редактора"
+            exit 1
+          fi
+      - name: Редактор — форма команды «Ввод имени» с предпросмотром экрана (M16a, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Событие 12 (Летописец), форма новой команды «Ввод имени», как из палитры: персонаж, длина имени и
+          # предпросмотр экрана игры — портрет, поле с именем, «Готово» и «По умолчанию». Проверка команды в форме —
+          # без ошибок (раньше временная карта проверки была формата до M11).
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project samples/demo --settings-dir editor-settings \
+            --size 1600x900 --frames 60 --map meadow --event 12 --new-command name-input \
+            --screenshot editor-name-input-${{ matrix.preset }}.png 2>&1 | tee editor-name-input.log
+          grep -q "Снимок кадра сохранён" editor-name-input.log
+          if grep -q "\[vulkan\]" editor-name-input.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках в редакторе"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(editor|game|render|ui)\]" editor-name-input.log; then
+            echo "::error::Предупреждения в форме «Ввод имени»"
             exit 1
           fi
       - name: Редактор — снимок окна с открытой записью базы данных (Xvfb + слой проверки)
@@ -1039,16 +1060,18 @@ jobs:
           set -o pipefail
           # Шаг M12e: плагин «Награда за бой» считает побеждённых врагов по событию шины enemyKilled
           # (переменная 7). После боя со слаймами герой поворачивается к Летописцу (справа) и
-          # заговаривает с ним — снимок кадра: «Ты победил 2 врагов».
+          # заговаривает с ним. С M16a при первой встрече Летописец спрашивает имя: на экране «Ввод имени»
+          # «Готово» с прежним именем. Снимок кадра: «Енот, ты победил 2 врагов».
           WALK="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
           PRESS="$WALK"
           for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
-          PRESS="$PRESS,right@1260,ok@1290"
+          PRESS="$PRESS,right@1260,ok@1290,ok@1340,ok@1370,ok@1420,ok@1490,ok@1520"
           rm -rf saves-chronicler && mkdir -p saves-chronicler
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-chronicler --press "$PRESS" \
-            --steps 1420 --screenshot chronicler-${{ matrix.preset }}.png 2>&1 | tee chronicler.log
+            --steps 1580 --log-level debug --screenshot chronicler-${{ matrix.preset }}.png 2>&1 | tee chronicler.log
           for line in "\[battle-reward\] враг 1 побеждён (группа 1) — всего 2" "\[battle\] Экран боя закрыт: победа" \
+                      "Ввод имени: персонаж 1 — «Енот»" "Сообщение: Енот, ты победил 2 врагов" \
                       "Снимок кадра сохранён"; do
             if ! grep -q "$line" chronicler.log; then
               echo "::error::Нет строки «$line» в логе сценария «Летописец»"
@@ -1061,6 +1084,59 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|battle|formula|plugin|events)\]" chronicler.log; then
             echo "::error::Предупреждения в сценарии «Летописец»"
+            exit 1
+          fi
+      - name: Имя героя — экран «Ввод имени», набор текста, имя в сообщениях, меню и сохранении (M16a, --text)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-name name.log && mkdir -p saves-name
+          # Шаг M16a: Летописец при первой встрече спрашивает имя героя (команда «Ввод имени»). Ввод текста —
+          # флагом --text: Backspace в поле стирает «Енот» (а не отменяет), набирается «Аня»; строка составления
+          # IME подчёркнута (латиницей: в шрифте демо нет японских глифов до M17c). Снимок — экран с полем.
+          TALK="right@5,ok@20,ok@70,ok@100"
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-name \
+            --start-map meadow --start-pos 25,14 --log-level debug --press "$TALK" \
+            --text "{bs}{bs}{bs}{bs}Аня@200" --text "{compose:nihon}@215" \
+            --steps 240 --screenshot name-${{ matrix.preset }}.png 2>&1 | tee name.log
+          # Второй запуск: «Готово» — Летописец зовёт героя «Аня»; меню, «Сохранить» в слот 1.
+          PRESS="$TALK,ok@230,ok@300,ok@330,ok@370,menu@430"
+          for k in 0 1 2 3 4; do PRESS="$PRESS,down@$((460 + 15 * k))"; done
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-name \
+            --start-map meadow --start-pos 25,14 --log-level debug --press "$PRESS,ok@550,ok@600" \
+            --text "{bs}{bs}{bs}{bs}Аня@200" --steps 680 2>&1 | tee -a name.log
+          # Третий запуск: загрузка слота 1 — Летописец больше не спрашивает и зовёт героя «Аня». Снимок.
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --save-dir saves-name \
+            --load-slot 1 --log-level debug --press "ok@40,ok@90" --steps 130 \
+            --screenshot name-loaded-${{ matrix.preset }}.png 2>&1 | tee name-loaded.log
+          for line in "Ввод имени: персонаж 1, до 8 букв" "Ввод имени: персонаж 1 — «Аня»" \
+                      "Сообщение: Аня… Так и запишу на первой странице." \
+                      "Сообщение: Аня, о тебе в моей книге пока ни строчки" "Сохранено: слот 1"; do
+            if ! grep -qF "$line" name.log; then
+              echo "::error::Нет строки «$line» в логе сценария «Имя героя»"
+              exit 1
+            fi
+          done
+          test "$(grep -c "Снимок кадра сохранён" name.log)" -eq 1
+          for line in "Загружено: слот 1" "Сообщение: Аня, о тебе в моей книге пока ни строчки" "Снимок кадра сохранён"; do
+            if ! grep -qF "$line" name-loaded.log; then
+              echo "::error::Нет строки «$line» в логе загрузки сценария «Имя героя»"
+              exit 1
+            fi
+          done
+          if grep -qF "Ввод имени: персонаж 1, до" name-loaded.log; then
+            echo "::error::После загрузки Летописец снова спрашивает имя"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" name.log name-loaded.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|map|save|input)\]" name.log name-loaded.log; then
+            echo "::error::Предупреждения в сценарии «Имя героя»"
             exit 1
           fi
       - name: Анимации и автобой (автоматический ввод --press)
@@ -2319,6 +2395,8 @@ jobs:
             player.log
             editor-${{ matrix.preset }}.png
             editor.log
+            editor-name-input-${{ matrix.preset }}.png
+            editor-name-input.log
             editor-db-${{ matrix.preset }}.png
             editor-db.log
             editor-properties-${{ matrix.preset }}.png
@@ -2393,6 +2471,10 @@ jobs:
             battle-end.log
             chronicler-${{ matrix.preset }}.png
             chronicler.log
+            name-${{ matrix.preset }}.png
+            name-loaded-${{ matrix.preset }}.png
+            name.log
+            name-loaded.log
             encounter-${{ matrix.preset }}.png
             encounter.log
             pad-${{ matrix.preset }}.png

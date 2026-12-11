@@ -1049,6 +1049,36 @@
                     {
                       "cmd": "if",
                       "cond": {
+                        "selfSwitch": {
+                          "id": "A",
+                          "value": false
+                        }
+                      },
+                      "then": [
+                        {
+                          "cmd": "text",
+                          "speaker": "str:npc.chronicler",
+                          "text": "str:chronicler.ask"
+                        },
+                        {
+                          "cmd": "name-input",
+                          "actor": 1,
+                          "maxLength": 8
+                        },
+                        {
+                          "cmd": "self-switch",
+                          "id": "A"
+                        },
+                        {
+                          "cmd": "text",
+                          "speaker": "str:npc.chronicler",
+                          "text": "str:chronicler.named"
+                        }
+                      ]
+                    },
+                    {
+                      "cmd": "if",
+                      "cond": {
                         "variable": {
                           "id": "enemies_defeated",
                           "op": "==",

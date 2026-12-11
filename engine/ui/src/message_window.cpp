@@ -136,6 +136,8 @@ void MessageWindow::sync(const gameplay::MessageModel& model) {
     m_text = parseMarkup(source, m_markup);
     if (!m_preview) { // предпросмотр показывает ошибки разметки сам, пока автор печатает
         logWarnings(m_text, source);
+        // Текст после разметки и вставок ({actor:1} — имя, заданное игроком, M16a) — для проверок CI.
+        RCCFRG_LOG_DEBUG("ui", "Сообщение: %s", m_text.text.c_str());
     }
     m_typewriter.start(&m_text, m_settings.charactersPerStep);
 

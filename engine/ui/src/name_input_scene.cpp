@@ -131,7 +131,10 @@ public:
         if (m_field.apply(in.text().edits())) {
             m_editedAt = screen.ticks();
         }
-        m_composition = in.text().composition();
+        if (in.text().composition() != m_composition) {
+            m_composition = in.text().composition();
+            m_editedAt = screen.ticks(); // каретка видна сразу и во время составления IME
+        }
         if (in.isRepeated(input::Action::Up) || in.isRepeated(input::Action::Down)) {
             m_selected = 1 - m_selected;
             screen.playCursor();
