@@ -143,9 +143,16 @@ public:
     [[nodiscard]] const TextInput& text() const noexcept { return m_text; }
     // Место поля ввода для окна кандидатов IME, физические пиксели окна (поле сообщает его при отрисовке).
     void setTextArea(const TextArea& area) { m_text.setArea(area, m_pixelDensity); }
-    // Автоматический ввод текста (--text, тесты): правка и строка составления видны в следующем шаге.
-    void injectText(TextEdit edit) { m_text.inject(std::move(edit)); }
-    void injectComposition(TextComposition composition) { m_text.injectComposition(std::move(composition)); }
+    // Автоматический ввод текста (--text, тесты): правка и строка составления видны в следующем шаге. Как события
+    // набора SDL, они — от клавиатуры (последнее устройство).
+    void injectText(TextEdit edit) {
+        m_text.inject(std::move(edit));
+        m_lastDevice = Device::Keyboard;
+    }
+    void injectComposition(TextComposition composition) {
+        m_text.injectComposition(std::move(composition));
+        m_lastDevice = Device::Keyboard;
+    }
     // Свойства набора (M16b): что набирается и видна ли экранная клавиатура телефона — TextInput::setOptions.
     void setTextOptions(const TextInputOptions& options) { m_text.setOptions(options); }
 

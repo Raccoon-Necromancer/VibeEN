@@ -342,13 +342,14 @@ private:
             setMode(in, NameInputMode::Grid);
             return true;
         }
-        const bool acted =
-            !in.text().edits().empty() || std::any_of(std::begin(kDeviceActions), std::end(kDeviceActions),
-                                                      [&in](input::Action action) { return in.isTriggered(action); });
+        // Набранный текст — всегда клавиатура (на телефоне — экранная).
+        const bool typed = !in.text().edits().empty();
+        const bool acted = typed || std::any_of(std::begin(kDeviceActions), std::end(kDeviceActions),
+                                                [&in](input::Action action) { return in.isTriggered(action); });
         if (!acted) {
             return false;
         }
-        if (in.lastDevice() == input::Device::Keyboard) {
+        if (typed || in.lastDevice() == input::Device::Keyboard) {
             if (m_mode == NameInputMode::Grid) {
                 setMode(in, NameInputMode::Typing); // и набранное в этом шаге — в поле
             }

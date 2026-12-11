@@ -450,6 +450,12 @@ TEST_CASE("Ввод имени на телефоне: экранная клав�
     lab.open(ui::createNameInputScene(lab.env(), nameInput()));
     lab.step();
     CHECK(lab.input.text().options().screenKeyboard); // экранный геймпад на телефоне — экранная клавиатура
+    // Набор (автоматический — как с экранной клавиатуры) — по-прежнему набор, текст — в поле.
+    lab.input.setLastDevice(input::Device::Touch);
+    lab.input.injectText({input::TextEditKind::Insert, "ик"});
+    lab.step();
+    CHECK(lab.input.text().options().screenKeyboard);
+    CHECK(lab.input.lastDevice() == input::Device::Keyboard);
     SDL_Event event{};
     event.type = SDL_EVENT_SCREEN_KEYBOARD_SHOWN;
     lab.input.handleEvent(event);
