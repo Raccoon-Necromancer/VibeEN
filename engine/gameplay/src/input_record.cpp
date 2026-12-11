@@ -172,6 +172,16 @@ Json inputToJson(const RecordInput& entry) {
     if (!in.composition.empty()) {
         rare["composition"] = Json::array({in.composition.text, in.composition.caret});
     }
+    if (in.longPressed != 0) {
+        rare["long"] = in.longPressed;
+    }
+    if (!in.captured.empty()) {
+        Json captured = Json::array();
+        for (const input::CaptureEvent& event : in.captured) {
+            captured.push_back(Json::array({event.button, event.code, event.down}));
+        }
+        rare["capture"] = std::move(captured);
+    }
     if (!rare.empty()) {
         row.push_back(std::move(rare));
     }
@@ -179,6 +189,7 @@ Json inputToJson(const RecordInput& entry) {
 }
 
 constexpr std::size_t kMaxTextBytes = 4096; // правка или строка составления шага — с запасом
+constexpr std::size_t kMaxCaptureEvents = 256; // сырых нажатий захвата за шаг — с запасом
 
 RecordInput inputFromJson(const Json& row) {
     const Json& list = arrayOf(row, "inputs");
@@ -187,12 +198,11 @@ RecordInput inputFromJson(const Json& row) {
     }
     RecordInput entry;
     entry.step = u64Of(list[0], "inputs.step");
-    constexpr int kMask = (1 << input::kActionCount) - 1;
     input::StepInput& in = entry.input;
-    in.pressed = static_cast<std::uint16_t>(intOf(list[1], "inputs.pressed", 0, kMask));
-    in.triggered = static_cast<std::uint16_t>(intOf(list[2], "inputs.triggered", 0, kMask));
-    in.released = static_cast<std::uint16_t>(intOf(list[3], "inputs.released", 0, kMask));
-    in.repeated = static_cast<std::uint16_t>(intOf(list[4], "inputs.repeated", 0, kMask));
+    in.pressed = u64Of(list[1], "inputs.pressed");
+    in.triggered = u64Of(list[2], "inputs.triggered");
+    in.released = u64Of(list[3], "inputs.released");
+    in.repeated = u64Of(list[4], "inputs.repeated");
     in.moveX = static_cast<std::int8_t>(intOf(list[5], "inputs.x", -127, 127));
     in.moveY = static_cast<std::int8_t>(intOf(list[6], "inputs.y", -127, 127));
     const int device = intOf(list[7], "inputs.device", 0, 5);
@@ -254,6 +264,28 @@ RecordInput inputFromJson(const Json& row) {
             }
             in.composition.caret = static_cast<std::size_t>(
                 intOf(c[1], "inputs.composition", 0, static_cast<int>(in.composition.text.size())));
+        }
+        if (const auto longPressed = rare.find("long"); longPressed != rare.end()) {
+            in.longPressed = u64Of(*longPressed, "inputs.long");
+        }
+        if (const auto captured = rare.find("capture"); captured != rare.end()) {
+            const Json& events = arrayOf(*captured, "inputs.capture");
+            if (events.size() > kMaxCaptureEvents) {
+                broken("нажатий «inputs.capture» больше " + std::to_string(kMaxCaptureEvents));
+            }
+            for (const Json& item : events) {
+                const Json& e = arrayOf(item, "inputs.capture");
+                if (e.size() != 3) {
+                    broken("нажатие «inputs.capture» — не три элемента");
+                }
+                input::CaptureEvent event;
+                event.button = boolOf(e[0], "inputs.capture");
+                event.code = static_cast<std::int16_t>(
+                    intOf(e[1], "inputs.capture", 0,
+                          event.button ? static_cast<int>(input::kPadButtonCount) - 1 : SDL_SCANCODE_COUNT - 1));
+                event.down = boolOf(e[2], "inputs.capture");
+                in.captured.push_back(event);
+            }
         }
     }
     return entry;

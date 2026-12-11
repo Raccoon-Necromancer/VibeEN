@@ -74,6 +74,14 @@ InputRecord sampleRecord() {
     typed.input.editTouch = {true, true, false, 120.5f, 64.0f};
     record.inputs.push_back(typed);
     record.inputs.push_back({12, {}});
+    // M16d: действие плагина (бит 40 — за пределами 32 бит), долгое нажатие, сырые нажатия захвата клавиши.
+    RecordInput remap;
+    remap.step = 13;
+    remap.input.pressed = (std::uint64_t{1} << 40) | (std::uint64_t{1} << static_cast<unsigned>(input::Action::Cancel));
+    remap.input.longPressed = std::uint64_t{1} << static_cast<unsigned>(input::Action::Cancel);
+    remap.input.captured = {
+        {false, SDL_SCANCODE_F, true}, {false, SDL_SCANCODE_F, false}, {true, input::kRightTrigger, true}};
+    record.inputs.push_back(remap);
 
     record.windows.push_back({150, {1920, 1080, 1.0, 600, std::nullopt}});
     record.limits = {42, 42, 99};

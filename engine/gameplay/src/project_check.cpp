@@ -1,6 +1,7 @@
 #include <rccfrg/gameplay/project_check.hpp>
 
 #include <rccfrg/gameplay/asset_refs.hpp>
+#include <rccfrg/gameplay/controls.hpp>
 
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
@@ -915,6 +916,84 @@ private:
 
 } // namespace
 
+void checkControls(const GameData& game, const std::string& projectFile, std::vector<ProjectIssue>& list,
+                   std::vector<ProjectIssue>& warnings) {
+    const std::string projectName = fileName(projectFile);
+    Issues errors(list);
+    Issues notes(warnings);
+    std::vector<std::string> tooMany;
+    const std::vector<GameAction> actions = gameActions(game, &tooMany);
+    for (const std::string& message : tooMany) {
+        errors.field(projectName, "plugins", message);
+    }
+    // Клавиши и кнопки по умолчанию действий плагинов.
+    for (const std::string& pluginId : game.project.enabledPlugins()) {
+        const data::PluginDef* plugin = game.plugin(pluginId);
+        if (plugin == nullptr || plugin->tooNew()) {
+            continue;
+        }
+        const std::string manifest = "plugins/" + pluginId + "/plugin.json";
+        for (std::size_t i = 0; i < plugin->actions.size(); ++i) {
+            const data::PluginActionDef& def = plugin->actions[i];
+            const std::string at = "actions[" + std::to_string(i) + "]";
+            for (const std::string& name : def.keys) {
+                const SDL_Scancode key = input::keyFromName(name);
+                if (key == SDL_SCANCODE_UNKNOWN || input::systemKey(key)) {
+                    errors.field(manifest, at + ".keys",
+                                 key == SDL_SCANCODE_UNKNOWN
+                                     ? core::msg("controls.unknownKey", "клавиши \"{0}\" нет", name)
+                                     : core::msg("controls.systemKey",
+                                                 "клавиша \"{0}\" — системная, её не переназначить", name));
+                }
+            }
+            if (!def.button.empty()) {
+                const input::PadButton button = input::buttonFromName(def.button);
+                if (button == input::kNoButton || input::systemButton(button)) {
+                    errors.field(manifest, at + ".button",
+                                 button == input::kNoButton
+                                     ? core::msg("controls.unknownButton", "кнопки геймпада \"{0}\" нет", def.button)
+                                     : core::msg("controls.systemButton",
+                                                 "кнопка \"{0}\" — системная, её не переназначить", def.button));
+                }
+            }
+        }
+    }
+    // Раскладка проекта.
+    const std::vector<data::ActionBinding>& layer = game.project.controls.bindings;
+    std::vector<LayerProblem> problems;
+    const input::Bindings bindings = projectBindings(actions, layer, &problems);
+    for (const LayerProblem& problem : problems) {
+        errors.field(projectName, "controls.bindings[" + std::to_string(problem.index) + "]", problem.message);
+    }
+    // Занятые клавиши и кнопки по умолчанию действий плагинов, если проект их действию ничего не назначил.
+    for (const GameAction& action : actions) {
+        if (action.plugin.empty() || std::any_of(layer.begin(), layer.end(),
+                                                 [&](const data::ActionBinding& b) { return b.action == action.id; })) {
+            continue;
+        }
+        std::vector<std::string> taken;
+        for (const std::string& name : action.keys) {
+            const SDL_Scancode key = input::keyFromName(name);
+            const auto& keys = bindings.keys(action.index);
+            if (key != SDL_SCANCODE_UNKNOWN && !input::systemKey(key) &&
+                std::find(keys.begin(), keys.end(), key) == keys.end()) {
+                taken.push_back(name);
+            }
+        }
+        const input::PadButton button = action.button.empty() ? input::kNoButton : input::buttonFromName(action.button);
+        if (button != input::kNoButton && !input::systemButton(button) && bindings.button(action.index) != button) {
+            taken.push_back(action.button);
+        }
+        for (const std::string& name : taken) {
+            notes.field("plugins/" + action.plugin + "/plugin.json", "actions",
+                        core::msg("check.actionKeyTaken",
+                                  "у действия «{0}» нет «{1}»: занято другим действием — назначьте в «Технологии → "
+                                  "Управление»",
+                                  action.id, name));
+        }
+    }
+}
+
 void checkFeatures(const GameData& game, const std::string& projectFile, const ProjectFiles& files,
                    std::vector<ProjectIssue>& warnings) {
     Issues issues(warnings);
@@ -1018,6 +1097,7 @@ ProjectData checkProject(const std::string& projectFile, const ProjectFiles& pro
             Issues(result.issues).add(std::move(file), std::move(error));
         }
     }
+    checkControls(result.game, projectFile, result.issues, result.warnings);
     checkFeatures(result.game, projectFile, files, result.warnings);
     return result;
 }

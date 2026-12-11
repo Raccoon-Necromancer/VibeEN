@@ -77,8 +77,14 @@ void checkPlugins(GameData& game, const std::string& projectFile, const ProjectF
 void checkFeatures(const GameData& game, const std::string& projectFile, const ProjectFiles& files,
                    std::vector<ProjectIssue>& warnings);
 
+// Управление (M16d): раскладка проекта ("controls.bindings": действия, клавиши, кнопки — ошибки у привязки) и
+// действия плагинов (лишние сверх input::kMaxPluginActions, неизвестные клавиши и кнопки по умолчанию — ошибки у
+// манифеста; клавиша или кнопка по умолчанию занята, а проект действию ничего не назначил — предупреждение).
+void checkControls(const GameData& game, const std::string& projectFile, std::vector<ProjectIssue>& list,
+                   std::vector<ProjectIssue>& warnings);
+
 // Весь проект: loadProjectData, карты, плагины, ссылки на файлы ресурсов (asset_refs.hpp — по файлам на
-// диске в корне проекта), формулы (если formulas задана) и предупреждения о выключенных возможностях.
+// диске в корне проекта), формулы (если formulas задана), управление и предупреждения о выключенных возможностях.
 [[nodiscard]] ProjectData checkProject(const std::string& projectFile, const ProjectFiles& files,
                                        const FormulaCheck& formulas = {}, const GameData* previous = nullptr);
 
