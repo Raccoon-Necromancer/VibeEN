@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -261,9 +262,8 @@ RecordInput inputFromJson(const Json& row) {
 Json startToJson(const RecordStart& start) {
     Json json = {{"step", start.step},
                  {"new", start.newGame},
-                 {"plugins", core::formatRandomState(start.plugins)},
-                 {"epoch", start.clockEpoch},
-                 {"clock", start.clockSteps}};
+                 {"fade", start.fade},
+                 {"plugins", core::formatRandomState(start.plugins)}};
     if (!start.save.empty()) {
         json["save"] = encodeBase64(start.save);
     }
@@ -273,6 +273,14 @@ Json startToJson(const RecordStart& start) {
     return json;
 }
 
+std::vector<std::uint8_t> bytesOf(const Json& value, const char* what) {
+    std::optional<std::vector<std::uint8_t>> bytes = decodeBase64(stringOf(value, what));
+    if (!bytes) {
+        broken(std::string("поле «") + what + "» — не base64");
+    }
+    return std::move(*bytes);
+}
+
 RecordStart startFromJson(const Json& json) {
     if (!json.is_object()) {
         broken("строка «starts» — не объект");
@@ -280,23 +288,15 @@ RecordStart startFromJson(const Json& json) {
     RecordStart start;
     start.step = u64Of(need(json, "step"), "starts.step");
     start.newGame = boolOf(need(json, "new"), "starts.new");
+    start.fade = boolOf(need(json, "fade"), "starts.fade");
     const std::optional<core::RandomState> plugins =
         core::parseRandomState(stringOf(need(json, "plugins"), "starts.plugins"));
     if (!plugins) {
         broken("поле «starts.plugins» — не 32 шестнадцатеричные цифры");
     }
     start.plugins = *plugins;
-    start.clockEpoch = integerOf(need(json, "epoch"), "starts.epoch", -(std::int64_t{1} << 52), std::int64_t{1} << 52);
-    start.clockSteps = u64Of(need(json, "clock"), "starts.clock");
-    if (start.clockSteps > (std::uint64_t{1} << 52)) {
-        broken("поле «starts.clock» — слишком большое");
-    }
     if (const auto save = json.find("save"); save != json.end()) {
-        std::optional<std::vector<std::uint8_t>> bytes = decodeBase64(stringOf(*save, "starts.save"));
-        if (!bytes) {
-            broken("поле «starts.save» — не base64");
-        }
-        start.save = std::move(*bytes);
+        start.save = bytesOf(*save, "starts.save");
     }
     if (const auto slot = json.find("slot"); slot != json.end()) {
         start.slot = intOf(*slot, "starts.slot", 0, 9999);
@@ -322,7 +322,19 @@ Json headerToJson(const RecordHeader& header) {
             {"steps", header.steps},
             {"device", kDevices[static_cast<int>(header.device)]},
             {"window", windowToJson(header.window)},
-            {"settings", std::move(settings)}};
+            {"settings", std::move(settings)},
+            {"newGame",
+             {{"map", header.newGame.map},
+              {"x", header.newGame.x},
+              {"y", header.newGame.y},
+              {"direction", header.newGame.direction},
+              {"hour", header.newGame.hour},
+              {"minute", header.newGame.minute}}},
+            {"clock", Json::array({header.clockEpoch, header.clockSteps})},
+            {"virtualPad", header.virtualPad},
+            {"screenKeyboard", header.screenKeyboard},
+            {"debugPanel", header.debugPanel},
+            {"recordingExport", header.recordingExport}};
 }
 
 RecordHeader headerFromJson(const Json& json) {
@@ -350,6 +362,28 @@ RecordHeader headerFromJson(const Json& json) {
         broken("поле «settings» — не объект");
     }
     header.settings = settings.dump();
+    const Json& start = need(json, "newGame");
+    if (!start.is_object()) {
+        broken("поле «newGame» — не объект");
+    }
+    constexpr int kMaxCell = 1 << 20;
+    header.newGame.map = stringOf(need(start, "map"), "newGame.map");
+    header.newGame.x = intOf(need(start, "x"), "newGame.x", 0, kMaxCell);
+    header.newGame.y = intOf(need(start, "y"), "newGame.y", 0, kMaxCell);
+    header.newGame.direction = intOf(need(start, "direction"), "newGame.direction", 0, 3);
+    header.newGame.hour = intOf(need(start, "hour"), "newGame.hour", 0, 23);
+    header.newGame.minute = intOf(need(start, "minute"), "newGame.minute", 0, 59);
+    const Json& clock = arrayOf(need(json, "clock"), "clock");
+    if (clock.size() != 2) {
+        broken("поле «clock» — не два числа");
+    }
+    constexpr std::int64_t kLimit = std::int64_t{1} << 52; // точно в double: часы плагинов — числа JavaScript
+    header.clockEpoch = integerOf(clock[0], "clock", -kLimit, kLimit);
+    header.clockSteps = static_cast<std::uint64_t>(integerOf(clock[1], "clock", 0, kLimit));
+    header.virtualPad = boolOf(need(json, "virtualPad"), "virtualPad");
+    header.screenKeyboard = boolOf(need(json, "screenKeyboard"), "screenKeyboard");
+    header.debugPanel = boolOf(need(json, "debugPanel"), "debugPanel");
+    header.recordingExport = boolOf(need(json, "recordingExport"), "recordingExport");
     return header;
 }
 
@@ -375,6 +409,10 @@ std::vector<std::uint8_t> encodeRecord(const InputRecord& record) {
     for (const RecordStart& start : record.starts) {
         starts.push_back(startToJson(start));
     }
+    Json slots = Json::array();
+    for (const RecordSlot& slot : record.slots) {
+        slots.push_back(Json::array({slot.slot, encodeBase64(slot.save)}));
+    }
     Json windows = Json::array();
     for (const RecordWindowChange& change : record.windows) {
         Json row = Json::array(
@@ -394,11 +432,8 @@ std::vector<std::uint8_t> encodeRecord(const InputRecord& record) {
         }
         hashes.push_back(std::move(row));
     }
-    Json body = {{"inputs", std::move(inputs)},
-                 {"starts", std::move(starts)},
-                 {"windows", std::move(windows)},
-                 {"limits", record.limits},
-                 {"hashes", std::move(hashes)}};
+    Json body = {{"inputs", std::move(inputs)},   {"starts", std::move(starts)}, {"slots", std::move(slots)},
+                 {"windows", std::move(windows)}, {"limits", record.limits},     {"hashes", std::move(hashes)}};
     return data::encodeContainerDocuments(data::kRecordContainer, headerToJson(record.header), body);
 }
 
@@ -420,6 +455,16 @@ data::LoadResult<InputRecord> decodeRecord(std::span<const std::uint8_t> bytes, 
         }
         for (const Json& row : arrayOf(need(body, "starts"), "starts")) {
             record.starts.push_back(startFromJson(row));
+        }
+        for (const Json& row : arrayOf(need(body, "slots"), "slots")) {
+            const Json& list = arrayOf(row, "slots");
+            if (list.size() != 2) {
+                broken("строка «slots» — не два элемента");
+            }
+            RecordSlot slot;
+            slot.slot = intOf(list[0], "slots", 0, 9999);
+            slot.save = bytesOf(list[1], "slots");
+            record.slots.push_back(std::move(slot));
         }
         for (const Json& row : arrayOf(need(body, "windows"), "windows")) {
             const Json& list = arrayOf(row, "windows");
@@ -481,32 +526,53 @@ data::LoadResult<RecordHeader> decodeRecordHeader(std::span<const std::uint8_t> 
     }
 }
 
-std::string dataHash(const GameData& game, const std::string& projectFile) {
+std::vector<HashedFile> dataHashFiles(const GameData& game, const std::string& projectFile) {
+    std::vector<HashedFile> files;
+    files.push_back({projectFile, "project"});
+    for (const char* folder : {"data/strings/", "data/tilemaps/", "data/database/", "data/common-events/"}) {
+        // По имени: порядок папки на диске и в архиве собранной игры разный, а хеш должен совпасть.
+        std::vector<std::string> names = core::listFiles(game.paths.resolve(folder));
+        std::sort(names.begin(), names.end());
+        for (const std::string& name : names) {
+            if (name.ends_with(".json") && name.find('/') == std::string::npos) {
+                files.push_back({game.paths.resolve(std::string(folder) + name), std::string(folder) + name});
+            }
+        }
+    }
+    files.push_back({game.paths.mapIndex(), "data/maps/index.json"});
+    for (const data::MapIndexEntry& entry : game.maps.maps) {
+        files.push_back({game.paths.map(entry.file), entry.file});
+    }
+    return files;
+}
+
+std::string hashFiles(const std::vector<HashedFile>& files) {
     StateHasher hasher;
-    const auto file = [&hasher](const std::string& path, std::string_view name) {
-        hasher.add(name);
-        if (const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(path)) {
+    for (const HashedFile& file : files) {
+        hasher.add(std::string_view(file.name));
+        if (const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(file.path)) {
             hasher.add(static_cast<std::uint64_t>(bytes->size()));
             hasher.bytes(bytes->data(), bytes->size());
         } else {
             hasher.add(std::uint64_t{0});
         }
-    };
-    file(projectFile, "project");
-    for (const char* folder : {"data/strings/", "data/tilemaps/", "data/database/", "data/common-events/"}) {
-        for (const std::string& name : core::listFiles(game.paths.resolve(folder))) {
-            if (name.ends_with(".json") && name.find('/') == std::string::npos) {
-                file(game.paths.resolve(std::string(folder) + name), std::string(folder) + name);
-            }
-        }
-    }
-    file(game.paths.mapIndex(), "data/maps/index.json");
-    for (const data::MapIndexEntry& entry : game.maps.maps) {
-        file(game.paths.map(entry.file), entry.file);
     }
     char text[17];
     std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(hasher.value()));
     return text;
+}
+
+std::string dataHash(const GameData& game, const std::string& projectFile) {
+    return hashFiles(dataHashFiles(game, projectFile));
+}
+
+std::vector<std::uint8_t> slotHeaderSave(std::span<const std::uint8_t> save) {
+    data::LoadResult<SaveHeader> header = decodeSaveHeader(save, "слот");
+    if (!header) {
+        return {};
+    }
+    header.value->thumbnail.clear();
+    return encodeSave(*header.value, GameSnapshot{});
 }
 
 const char* recordPlatform() noexcept {

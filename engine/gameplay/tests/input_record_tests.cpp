@@ -28,10 +28,17 @@ InputRecord sampleRecord() {
     record.header.device = input::Device::Gamepad;
     record.header.window = {1280, 720, 1.25, -1, std::array<int, 4>{0, 0, 1280, 700}};
     record.header.settings = R"({"alwaysDash":true,"battleSpeed":2})";
+    record.header.newGame = {"meadow", 5, 7, 3, 21, 30};
+    record.header.clockEpoch = 1765400000000;
+    record.header.clockSteps = 1200;
+    record.header.virtualPad = true;
+    record.header.screenKeyboard = true;
+    record.header.debugPanel = false;
+    record.header.recordingExport = true;
 
     RecordStart fresh;
+    fresh.fade = false;
     fresh.plugins = core::Random(7).state();
-    fresh.clockEpoch = 1765400000000;
     record.starts.push_back(fresh);
     GameSnapshot snapshot;
     snapshot.mapId = "meadow";
@@ -42,9 +49,9 @@ InputRecord sampleRecord() {
     load.slot = 2;
     load.save = encodeSave(makeSaveHeader(snapshot, "Луг", 0), snapshot);
     load.plugins = core::Random(9).state();
-    load.clockEpoch = 1765400000000;
-    load.clockSteps = 200;
     record.starts.push_back(load);
+    record.slots.push_back({3, slotHeaderSave(load.save)});
+    record.slots.push_back({0, slotHeaderSave(load.save)});
 
     RecordInput ok;
     ok.step = 10;
@@ -85,6 +92,7 @@ TEST_CASE("Запись ввода: записать и прочитать — �
     CHECK(back.value->header == record.header);
     CHECK(back.value->inputs == record.inputs);
     CHECK(back.value->starts == record.starts);
+    CHECK(back.value->slots == record.slots);
     CHECK(back.value->windows == record.windows);
     CHECK(back.value->limits == record.limits);
     CHECK(back.value->hashes == record.hashes);
@@ -95,6 +103,13 @@ TEST_CASE("Запись ввода: записать и прочитать — �
     REQUIRE_MESSAGE(save, save.error);
     CHECK(save.value->snapshot.mapId == "meadow");
     CHECK(save.value->snapshot.state.gold() == 50);
+    // Слот — только заголовок: название карты есть, снимка нет.
+    REQUIRE_FALSE(back.value->slots[0].save.empty());
+    const data::LoadResult<SaveHeader> slot = decodeSaveHeader(back.value->slots[0].save, "slot");
+    REQUIRE_MESSAGE(slot, slot.error);
+    CHECK(slot.value->mapName == "Луг");
+    CHECK(slot.value->thumbnail.empty());
+    CHECK(back.value->slots[0].save.size() < back.value->starts[1].save.size());
 
     const data::LoadResult<RecordHeader> header = decodeRecordHeader(file, "test.rccrec");
     REQUIRE_MESSAGE(header, header.error);
@@ -136,19 +151,19 @@ TEST_CASE("Запись ввода: неверное содержимое — п
         REQUIRE_FALSE(record);
         return record.error;
     };
-    const std::string tail = R"(, "windows": [], "limits": [], "hashes": [])";
-    const std::string start = R"([{"step": 0, "new": true, "plugins": "00000000000000000000000000000001", )"
-                              R"("epoch": 0, "clock": 0}])";
+    const std::string tail = R"(, "slots": [], "windows": [], "limits": [], "hashes": [])";
+    const std::string start =
+        R"([{"step": 0, "new": true, "fade": true, "plugins": "00000000000000000000000000000001"}])";
     CHECK(error(withBody(R"({"inputs": [[2,0,0,0,0,0,0,0],[1,0,0,0,0,0,0,0]], "starts": )" + start + tail + "}")) ==
           "bad.rccrec: запись повреждена: список «inputs» — не по возрастанию шага");
     CHECK(error(withBody(R"({"inputs": [[1,0,0,0,0,200,0,0]], "starts": )" + start + tail + "}")) ==
           "bad.rccrec: запись повреждена: поле «inputs.x» — вне -127…127");
-    CHECK(error(withBody(R"({"inputs": [], "starts": [], "windows": [], "limits": [], "hashes": []})")) ==
+    CHECK(error(withBody(R"({"inputs": [], "starts": [])" + tail + "}")) ==
           "bad.rccrec: запись повреждена: нет ни одного старта игры («starts»)");
     CHECK(error(withBody(R"({"inputs": [[1,0,0,0,0,0,0,0,{"edits":[[0]]}]], "starts": )" + start + tail + "}")) ==
           "bad.rccrec: запись повреждена: у вставки «inputs.edits» нет текста");
-    CHECK(error(withBody(R"({"inputs": [], "starts": [{"step": 0, "new": false, )"
-                         R"("plugins": "00000000000000000000000000000001", "epoch": 0, "clock": 0}])" +
+    CHECK(error(withBody(R"({"inputs": [], "starts": [{"step": 0, "new": false, "fade": false, )"
+                         R"("plugins": "00000000000000000000000000000001"}])" +
                          tail + "}")) == "bad.rccrec: запись повреждена: у старта со снимка нет «save»");
 }
 
