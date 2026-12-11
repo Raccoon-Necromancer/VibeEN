@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace rccfrg;
 using namespace rccfrg::gameplay;
