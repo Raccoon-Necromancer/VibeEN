@@ -259,7 +259,7 @@ TEST_CASE("Описание API по-английски (rccfrg.en.d.ts) — т�
 TEST_CASE("Демо: плагины версий 2 и 3, описание API у плагина из шаблона — как у движка") {
     const std::filesystem::path demo = RCCFRG_DEMO_DIR;
     const std::vector<std::string> folders = pluginFolders(demo);
-    CHECK(folders == std::vector<std::string>{"battle-reward", "chatter", "daynight-grade"});
+    CHECK(folders == std::vector<std::string>{"battle-reward", "camera", "chatter", "daynight-grade"});
     const auto read = [&](const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());

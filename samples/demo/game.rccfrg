@@ -19,7 +19,8 @@
   "plugins": [
     "chatter",
     { "id": "battle-reward", "params": { "bonusGold": 20 } },
-    "daynight-grade"
+    "daynight-grade",
+    "camera"
   ],
   "icon": "assets/system/icon.png",
   "build": { "author": "Raccoon RPG Forge" }

@@ -214,7 +214,7 @@ TEST_CASE("окна разделов: правка формы файла про�
     const JsonDocument& after = *project.document(path);
     CHECK(after["tileSize"] == 32);
     CHECK(after["x-tool"]["keep"] == true);
-    CHECK(after["plugins"].size() == 3); // список плагинов форма не трогает
+    CHECK(after["plugins"].size() == 4); // список плагинов форма не трогает
     project.refresh();
     CHECK(project.game().project.tileSize == 32);
     // Отмена возвращает прежнее значение.
