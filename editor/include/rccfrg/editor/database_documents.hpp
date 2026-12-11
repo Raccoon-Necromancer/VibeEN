@@ -107,6 +107,8 @@ enum class DbFieldKind : std::uint8_t {
     Acoustics, // акустика по умолчанию "audio.acoustics": пресет и доля
     // --- MIDI (M15d)
     SoundFont, // SoundFont мелодий MIDI "audio.soundFont": файл .sf2, сводка, прослушивание мелодий проекта
+    // --- управление (M16b)
+    LetterPages, // объект "controls" файла проекта: страницы сетки букв "letterPages" — по языку или свои, предпросмотр
 };
 
 struct DbField {

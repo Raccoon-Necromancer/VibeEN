@@ -180,6 +180,7 @@ add_executable(rccfrg_editor
     src/app/command_forms.cpp
     src/app/common_events.cpp
     src/app/console.cpp
+    src/app/controls_page.cpp
     src/app/database_fields.cpp
     src/app/database_panel.cpp
     src/app/editor_app.cpp

@@ -133,6 +133,8 @@ TEST_CASE("окна разделов: ни одно поле файла прое
     CHECK(fieldPage(FieldFile::Project, "title")->window == SectionWindow::Technology);
     CHECK(fieldPage(FieldFile::Project, "start")->window == SectionWindow::Gameplay);
     CHECK(fieldPage(FieldFile::Project, "build")->id == "build");
+    CHECK(fieldPage(FieldFile::Project, "controls")->id == "controls"); // «Технологии → Управление» (M16b)
+    CHECK(fieldPage(FieldFile::Project, "controls")->window == SectionWindow::Technology);
     CHECK(fieldPage(FieldFile::Project, "features")->window == SectionWindow::Gameplay);
     CHECK(fieldPage(FieldFile::Project, "features", "weather")->window == SectionWindow::Graphics);
     CHECK(fieldPage(FieldFile::Project, "features", "plugins")->window == SectionWindow::Technology);

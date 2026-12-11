@@ -702,6 +702,11 @@ private:
     data::Features m_features;
     std::uint64_t m_featuresRevision = ~std::uint64_t{0};
     const EditorProject* m_featuresProject = nullptr;
+    // «Технологии → Управление» (M16b): страницы сетки букв ("controls.letterPages" файла проекта) с предпросмотром
+    // экрана «Ввод имени» (страница предпросмотра — m_letterPreviewPage).
+    bool drawLetterPages(const char* label, JsonDocument& project, std::span<const std::string_view> order);
+    void drawLetterGridPreview(const std::vector<data::LetterPage>& pages);
+    int m_letterPreviewPage = 0;
     // Стартовая точка: карта, клетка на мини-карте, направление.
     bool drawStartPoint(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     // Значок игры (рабочая копия файла проекта); true — изменился.

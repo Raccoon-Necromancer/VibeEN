@@ -21,9 +21,9 @@ constexpr DbField projectObject(std::string_view key, std::string_view label, st
 }
 
 // --- поля файла проекта (data/project.hpp: parseProject)
-constexpr std::string_view kProjectOrder[] = {"format", "version", "id",       "title", "language",   "tileSize",
-                                              "filter", "start",   "player",   "font",  "windowSkin", "titleScreen",
-                                              "sounds", "plugins", "features", "icon",  "build"};
+constexpr std::string_view kProjectOrder[] = {"format", "version", "id",       "title",    "language",   "tileSize",
+                                              "filter", "start",   "player",   "font",     "windowSkin", "titleScreen",
+                                              "sounds", "plugins", "features", "controls", "icon",       "build"};
 constexpr std::string_view kPlayerOrder[] = {"sheet"};
 constexpr DbField kPlayer[] = {projectField("sheet", K::Sheet, "playerSheet", false)};
 constexpr std::string_view kUiSoundsOrder[] = {"cursor", "ok", "cancel"};
@@ -61,6 +61,8 @@ constexpr DbField kWindowsProject[] = {
     projectField("font", K::Font, "font", true),
 };
 constexpr DbField kTitleProject[] = {projectObject("titleScreen", "titleScreen", kTitle, kTitleOrder, true)};
+// Управление (M16b): страницы сетки букв.
+constexpr DbField kControlsProject[] = {projectField("controls", K::LetterPages, "letterPages", true)};
 // Выключатели возможностей (M14b): один объект "features", у каждого окна — свои флажки (values — ID окна).
 constexpr DbField kFeaturesGameplay[] = {
     {"features", K::Features, "featuresGameplay", 0, 0, 0, "gameplay", S::Actors, {}, true, {}, {}}};
@@ -105,6 +107,7 @@ struct Tables {
     std::array<FieldGroup, 1> projectGroups;
     std::array<FieldGroup, 2> screenGroups;
     std::array<FieldGroup, 2> soundGroups;
+    std::array<FieldGroup, 1> controlsGroups;
     std::array<FieldGroup, 1> buildGroups;
     std::array<FieldGroup, 1> windowsGroups;
     std::array<FieldGroup, 1> iconsGroups;
@@ -142,6 +145,7 @@ struct Tables {
         projectGroups = {FieldGroup{FieldFile::Project, kProjectMain}};
         screenGroups = {FieldGroup{FieldFile::Project, kScreenProject}, FieldGroup{FieldFile::System, camera}};
         soundGroups = {FieldGroup{FieldFile::Project, kSoundProject}, FieldGroup{FieldFile::System, sounds}};
+        controlsGroups = {FieldGroup{FieldFile::Project, kControlsProject}};
         buildGroups = {FieldGroup{FieldFile::Project, kBuildProject}};
         windowsGroups = {FieldGroup{FieldFile::Project, kWindowsProject}};
         iconsGroups = {FieldGroup{FieldFile::System, icons}};
@@ -169,10 +173,11 @@ struct Tables {
         pages.push_back({W::Gameplay, "time", PageKind::Fields, S::System, clockGroups, "dayTime"});
         pages.push_back({W::Gameplay, "footsteps", PageKind::Fields, S::System, footstepsGroups}); // M15b
         pages.push_back({W::Gameplay, "features", PageKind::Fields, S::System, kFeaturesGameplayGroups});
-        // «Технологии» — проект, экран, звук, сборка.
+        // «Технологии» — проект, экран, звук, управление, сборка.
         pages.push_back({W::Technology, "project", PageKind::Fields, S::System, projectGroups});
         pages.push_back({W::Technology, "screen", PageKind::Fields, S::System, screenGroups});
         pages.push_back({W::Technology, "sound", PageKind::Fields, S::System, soundGroups});
+        pages.push_back({W::Technology, "controls", PageKind::Fields, S::System, controlsGroups}); // M16b
         pages.push_back({W::Technology, "build", PageKind::Fields, S::System, buildGroups});
         pages.push_back({W::Technology, "features", PageKind::Fields, S::System, kFeaturesTechnologyGroups});
         // «Графика» — окна, иконки, титул, анимации, частицы, свет, шейдеры.

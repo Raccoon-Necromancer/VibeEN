@@ -76,7 +76,8 @@ void MessagePreview::draw(ImDrawList& list, float minX, float minY, float maxX, 
 }
 
 void MessagePreview::drawNameInput(ImDrawList& list, float minX, float minY, float maxX, float maxY,
-                                   const std::string& name, int maxLength, const render::Texture* portrait) {
+                                   const std::string& name, int maxLength, const render::Texture* portrait,
+                                   const std::vector<data::LetterPage>* grid, int gridPage) {
     list.AddRectFilled(ImVec2(minX, minY), ImVec2(maxX, maxY), IM_COL32(28, 40, 34, 255));
     if (!ready()) {
         return;
@@ -85,6 +86,20 @@ void MessagePreview::drawNameInput(ImDrawList& list, float minX, float minY, flo
     m_nameField.setMaxLength(maxLength);
     m_nameField.setText(name);
     m_portrait = portrait != nullptr ? std::optional(*portrait) : std::nullopt;
+    if (grid == nullptr || grid->empty()) {
+        m_gridPages.clear();
+    } else {
+        if (*grid != m_gridPages) {
+            m_gridPages = *grid;
+            m_grid.setPages(m_gridPages);
+            // Команды — как у экрана игры на компьютере (без «Клавиатуры»).
+            constexpr ui::GridCommand kCommands[] = {ui::GridCommand::Space, ui::GridCommand::Erase,
+                                                     ui::GridCommand::Page, ui::GridCommand::Reset,
+                                                     ui::GridCommand::Done};
+            m_grid.setCommands(kCommands);
+        }
+        m_grid.setPage(gridPage);
+    }
     m_rect[0] = minX;
     m_rect[1] = minY;
     m_rect[2] = maxX;
@@ -117,6 +132,19 @@ void MessagePreview::renderNameInput(render::Renderer& renderer, const render::U
     view.reset = term("menu.nameInput.reset", "По умолчанию");
     view.field = &m_nameField;
     view.pulse = 0.5f;
+    if (!m_gridPages.empty()) {
+        view.grid = &m_grid;
+        // Те же подписи команд, что у экрана игры.
+        const auto at = [&view](ui::GridCommand command) -> std::string& {
+            return view.gridLabels.commands[static_cast<std::size_t>(command)];
+        };
+        at(ui::GridCommand::Space) = term("menu.nameInput.space", "Пробел");
+        at(ui::GridCommand::Erase) = term("menu.nameInput.erase", "Стереть");
+        at(ui::GridCommand::Page) = term("menu.nameInput.page", "Страница");
+        at(ui::GridCommand::Keyboard) = term("menu.nameInput.keyboard", "Клавиатура");
+        at(ui::GridCommand::Reset) = view.reset;
+        at(ui::GridCommand::Done) = view.done;
+    }
     (void)ui::drawNameInput(painter, view);
 }
 
