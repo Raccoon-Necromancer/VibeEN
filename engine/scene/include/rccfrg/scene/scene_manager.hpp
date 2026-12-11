@@ -52,6 +52,11 @@ class SceneManager {
 public:
     // Ошибка сцены, которая готовилась в фоне (текст ошибки).
     using LoadError = std::function<void(const std::string&)>;
+    // Сборка сцены из того, что приготовил фон (M16c): главный поток зовёт её в момент замены — в конце затемнения
+    // или ожидания, — а не когда пришёл результат фона. Состояние игры, которое она меняет (новая игра, загрузка, вход
+    // на карту), меняется на одном и том же шаге игры на любой машине. nullptr — ошибка (текст — в error). Сборка
+    // сцены не переключает.
+    using SceneBuilder = std::function<std::unique_ptr<Scene>(std::string& error)>;
 
     explicit SceneManager(int fadeSteps = 20);
     ~SceneManager();
@@ -68,6 +73,9 @@ public:
     // (новое переключение, replaceNow) отменяет подготовку, onError не вызывается.
     void goTo(core::Future<std::unique_ptr<Scene>> scene, bool fade, LoadError onError);
     void goTo(core::Future<std::unique_ptr<Scene>> scene, Transition transition, LoadError onError);
+    // То же со сборкой сцены в момент замены (SceneBuilder).
+    void goTo(core::Future<SceneBuilder> builder, bool fade, LoadError onError);
+    void goTo(core::Future<SceneBuilder> builder, Transition transition, LoadError onError);
     // Положить сцену поверх текущей (например, меню поверх карты).
     void push(std::unique_ptr<Scene> scene);
     // Убрать верхнюю сцену.
@@ -128,6 +136,7 @@ private:
     bool m_loadingFromIdle = false;
     // Сцена из фона (goTo с обещанием) и что делать, если она не готовится.
     core::Future<std::unique_ptr<Scene>> m_pendingFuture;
+    core::Future<SceneBuilder> m_pendingBuilder; // или сборка сцены (M16c)
     LoadError m_onError;
     // Снимок для растворения: цель размером с область вывода, живёт до конца менеджера (рендерер — дольше).
     render::Renderer* m_renderer = nullptr;

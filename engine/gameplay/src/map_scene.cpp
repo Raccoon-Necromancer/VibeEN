@@ -141,24 +141,29 @@ core::Future<PreparedMap> MapScene::prepare(MapContext& context, const std::stri
         });
 }
 
-core::Future<std::unique_ptr<scene::Scene>> MapScene::load(MapContext& context, const Start& start) {
+core::Future<scene::SceneManager::SceneBuilder> MapScene::load(MapContext& context, const Start& start) {
     using core::Future;
-    using Scene = std::unique_ptr<scene::Scene>;
+    using Builder = scene::SceneManager::SceneBuilder;
     const auto began = core::Profiler::Clock::now();
     return prepare(context, start.mapId).then([&context, start, began](Future<PreparedMap>& done) {
         if (done.failed()) {
-            return Future<Scene>::failure(done.error());
+            return Future<Builder>::failure(done.error());
         }
-        auto scene = create(context, start, done.take());
-        if (!scene) {
-            return Future<Scene>::failure(scene.error);
-        }
-        // Время перехода целиком: от запроса до готовой сцены (главный поток всё это время рисует кадры).
+        // Время перехода до готовой карты: от запроса до конца подготовки (главный поток всё это время рисует кадры).
         if (core::timingLog()) {
             core::logTiming("map-load",
                             std::chrono::duration<double, std::milli>(core::Profiler::Clock::now() - began).count());
         }
-        return Future<Scene>::resolved(std::move(*scene.value));
+        auto prepared = std::make_shared<PreparedMap>(done.take());
+        return Future<Builder>::resolved(
+            [&context, start, prepared](std::string& error) -> std::unique_ptr<scene::Scene> {
+                auto scene = create(context, start, std::move(*prepared));
+                if (!scene) {
+                    error = scene.error;
+                    return nullptr;
+                }
+                return std::move(*scene.value);
+            });
     });
 }
 

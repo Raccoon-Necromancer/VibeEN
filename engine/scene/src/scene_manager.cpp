@@ -36,6 +36,7 @@ void SceneManager::goTo(std::unique_ptr<Scene> scene, Transition transition) {
     m_pendingFade = transition == Transition::Fade;
     m_pendingDissolve = transition == Transition::Dissolve;
     m_pendingFuture = {};
+    m_pendingBuilder = {};
     m_onError = nullptr;
 }
 
@@ -49,6 +50,21 @@ void SceneManager::goTo(core::Future<std::unique_ptr<Scene>> scene, Transition t
     m_pendingFade = transition == Transition::Fade;
     m_pendingDissolve = transition == Transition::Dissolve;
     m_pendingFuture = std::move(scene);
+    m_pendingBuilder = {};
+    m_onError = std::move(onError);
+}
+
+void SceneManager::goTo(core::Future<SceneBuilder> builder, bool fade, LoadError onError) {
+    goTo(std::move(builder), fade ? Transition::Fade : Transition::None, std::move(onError));
+}
+
+void SceneManager::goTo(core::Future<SceneBuilder> builder, Transition transition, LoadError onError) {
+    m_pending = Operation::GoTo;
+    m_pendingScene.reset();
+    m_pendingFade = transition == Transition::Fade;
+    m_pendingDissolve = transition == Transition::Dissolve;
+    m_pendingFuture = {};
+    m_pendingBuilder = std::move(builder);
     m_onError = std::move(onError);
 }
 
@@ -85,11 +101,13 @@ void SceneManager::clearPending() {
     m_pending = Operation::None;
     m_pendingScene.reset();
     m_pendingFuture = {}; // не готова — подготовка отменяется
+    m_pendingBuilder = {};
     m_onError = nullptr;
 }
 
 void SceneManager::finishLoading() {
-    if (m_pendingFuture.valid() && !m_pendingFuture.ready()) {
+    if ((m_pendingFuture.valid() && !m_pendingFuture.ready()) ||
+        (m_pendingBuilder.valid() && !m_pendingBuilder.ready())) {
         if (m_phase != Phase::Loading) {
             m_loadingFromIdle = m_phase == Phase::Idle;
             m_phase = Phase::Loading;
@@ -100,9 +118,29 @@ void SceneManager::finishLoading() {
     const bool fade = m_pendingFade;
     const bool dissolve = m_pendingDissolve && m_captured;
     m_captured = false;
-    if (m_pendingFuture.failed()) {
+    std::unique_ptr<Scene> scene;
+    std::string error;
+    if (m_pendingFuture.valid()) {
+        if (m_pendingFuture.failed()) {
+            error = m_pendingFuture.error();
+        } else {
+            scene = m_pendingFuture.take();
+        }
+    } else if (m_pendingBuilder.valid()) {
+        if (m_pendingBuilder.failed()) {
+            error = m_pendingBuilder.error();
+        } else {
+            const SceneBuilder build = m_pendingBuilder.take();
+            scene = build ? build(error) : nullptr;
+            if (!scene && error.empty()) {
+                error = "сцена не собралась";
+            }
+        }
+    } else {
+        scene = std::move(m_pendingScene);
+    }
+    if (!scene && !error.empty()) {
         // Сцена не готовится: прежние сцены остаются, экран (если гас) проявляется снова.
-        const std::string error = m_pendingFuture.error();
         const LoadError onError = std::move(m_onError);
         clearPending();
         m_phase = fade && !m_stack.empty() ? Phase::FadeIn : Phase::Idle;
@@ -112,7 +150,6 @@ void SceneManager::finishLoading() {
         }
         return;
     }
-    std::unique_ptr<Scene> scene = m_pendingFuture.valid() ? m_pendingFuture.take() : std::move(m_pendingScene);
     clearPending();
     replaceStack(std::move(scene));
     m_phase = fade ? Phase::FadeIn : dissolve ? Phase::Dissolve : Phase::Idle;

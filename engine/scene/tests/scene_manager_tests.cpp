@@ -257,3 +257,55 @@ TEST_CASE("goTo с обещанием: replaceNow и новое переключ
     CHECK_FALSE(scenes.isTransitioning());
     CHECK_FALSE(called);
 }
+
+TEST_CASE("goTo со сборкой сцены (M16c): сборка — в конце затемнения, на одном шаге при любой скорости фона") {
+    // Результат фона пришёл на первом шаге затемнения или на десятом шаге ожидания — сборка (а с ней новая игра,
+    // загрузка, вход на карту) идёт на шаге, который считается шагом игры, и номер этого шага игры один и тот же.
+    for (const int readyAfter : {0, 2, 6}) {
+        CAPTURE(readyAfter);
+        Journal journal;
+        SceneManager scenes(3);
+        scenes.goTo(std::make_unique<TestScene>(journal, "a"), /*fade=*/false);
+        scenes.update();
+
+        Promise<SceneManager::SceneBuilder> promise;
+        int builtAtGameStep = -1;
+        int gameSteps = 0; // шаги, которые не ушли на ожидание
+        scenes.goTo(promise.future(), /*fade=*/true, {});
+        for (int i = 0; i < 12; ++i) {
+            if (i == readyAfter) {
+                promise.resolve([&](std::string& /*error*/) -> std::unique_ptr<Scene> {
+                    builtAtGameStep = gameSteps;
+                    return std::make_unique<TestScene>(journal, "b");
+                });
+            }
+            scenes.update();
+            if (!scenes.waiting()) {
+                ++gameSteps;
+            }
+        }
+        CHECK(builtAtGameStep == 3); // до сборки — шаг применения и два шага затемнения; сборка — в конце затемнения
+        CHECK(journal.events.back() == "b.start");
+        CHECK(gameSteps == (readyAfter == 6 ? 12 - 3 : 12)); // шаги ожидания не считаются
+    }
+}
+
+TEST_CASE("goTo со сборкой сцены: сборка вернула ошибку — прежняя сцена остаётся") {
+    Journal journal;
+    SceneManager scenes(2);
+    scenes.goTo(std::make_unique<TestScene>(journal, "a"), /*fade=*/false);
+    scenes.update();
+    auto* first = static_cast<TestScene*>(scenes.top());
+
+    Promise<SceneManager::SceneBuilder> promise;
+    promise.resolve([](std::string& error) -> std::unique_ptr<Scene> {
+        error = "карта не собралась";
+        return nullptr;
+    });
+    std::string error;
+    scenes.goTo(promise.future(), /*fade=*/false, [&error](const std::string& text) { error = text; });
+    scenes.update();
+    CHECK(error == "карта не собралась");
+    CHECK(scenes.top() == first);
+    CHECK_FALSE(scenes.isTransitioning());
+}

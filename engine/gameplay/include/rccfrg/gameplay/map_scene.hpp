@@ -164,9 +164,10 @@ public:
     // Сцена из подготовленной карты: листы и атлас уже готовы — без диска (каких нет, грузятся сейчас).
     [[nodiscard]] static data::LoadResult<std::unique_ptr<MapScene>> create(MapContext& context, const Start& start,
                                                                             PreparedMap prepared);
-    // prepare, затем create — сцена для SceneManager::goTo с обещанием (переход на карту). start.restore должен
-    // жить, пока обещание не готово.
-    [[nodiscard]] static core::Future<std::unique_ptr<scene::Scene>> load(MapContext& context, const Start& start);
+    // prepare, затем create — сборка сцены для SceneManager::goTo (переход на карту): create — в момент замены, на
+    // шаге конца затемнения (M16c: погода, экран и звук карты меняются на том же шаге игры на любой машине).
+    // start.restore должен жить, пока сцена не собрана.
+    [[nodiscard]] static core::Future<scene::SceneManager::SceneBuilder> load(MapContext& context, const Start& start);
 
     ~MapScene() override;
     MapScene(const MapScene&) = delete;
