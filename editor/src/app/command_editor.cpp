@@ -741,6 +741,10 @@ void EditorApp::drawCommandForm() {
         case CustomForm::Shop:
             drawShopForm(m_form.command);
             break;
+        case CustomForm::NameInput:
+            drawFields(*desc, m_form.command);
+            drawNameInputPreview(m_form.command);
+            break;
         case CustomForm::None:
             drawFields(*desc, m_form.command);
             break;
@@ -771,8 +775,9 @@ void EditorApp::drawCommandForm() {
         if (document != nullptr && insideLoop(*document, m_form.list)) {
             list = JsonDocument::array({JsonDocument::object({{"cmd", "loop"}, {"commands", list}})});
         }
-        JsonDocument map = JsonDocument::parse(R"({ "format": "rccfrg.map", "version": 2, "id": "check", "width": 1,
-            "height": 1, "tileset": "t", "layers": [ { "name": "g", "tiles": [0] } ],
+        // Карта формата M11 (тайлмапы): карта версии 2 с тайлсетом — «проект старого формата».
+        JsonDocument map = JsonDocument::parse(R"({ "format": "rccfrg.map", "version": 3, "id": "check", "width": 1,
+            "height": 1, "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
             "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [] } ] } ] })");
         map["events"][0]["pages"][0]["commands"] = std::move(list);
         const std::string text = data::writeJson(map, data::JsonStyle::Map);

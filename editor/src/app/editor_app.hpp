@@ -85,6 +85,7 @@ struct EditorOptions {
     std::string switchLanguage; // сменить язык на 10-м кадре, как «Вид → Язык» (--switch-lang, проверка CI)
     std::string screenshot; // снимок окна последнего кадра
     int event = 0; // открыть событие текущей карты в окне «Событие»
+    std::string newCommand; // с event: открыть форму новой команды этого вида в конце страницы (M16a)
     bool mapProperties = false; // открыть окно «Свойства карты» (снимки проверок, M10)
     std::string database; // открыть раздел БД "items" или запись "items:3" — там, где раздел теперь лежит (M14a)
     std::string window; // открыть окно разделов "gameplay", раздел "gameplay:battle" или запись "graphics:particles:1"
@@ -562,6 +563,8 @@ private:
     [[nodiscard]] std::string formText(const JsonPointer& at, const std::string& value);
     void drawMiniMap(const std::string& mapId, int& x, int& y);
     void drawMessagePreview(const gameplay::MessageRequest& request);
+    // Предпросмотр экрана «Ввод имени» (M16a) в форме команды "name-input": портрет, нынешнее имя, предел длины.
+    void drawNameInputPreview(const JsonDocument& command);
     void refreshStringUses();
 
     // --- ресурсы: картинки, звук, листы, иконки (asset_widgets.cpp)

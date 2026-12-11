@@ -436,6 +436,38 @@ void EditorApp::drawMessagePreview(const gameplay::MessageRequest& request) {
     m_preview->draw(*ImGui::GetWindowDrawList(), min.x, min.y, min.x + width, min.y + height, request);
 }
 
+void EditorApp::drawNameInputPreview(const JsonDocument& command) {
+    if (!m_preview) {
+        m_preview = std::make_unique<MessagePreview>(m_renderer, *m_registry, m_project->game());
+    }
+    ImGui::SeparatorText(tr("form.preview"));
+    if (!m_preview->ready()) {
+        ImGui::TextDisabled("%s", tr("form.previewNoFont"));
+        return;
+    }
+    // В поле — имя персонажа из базы данных (в игре — нынешнее, у героя после ввода — заданное игроком).
+    const data::Database& db = m_project->game().database;
+    const data::ActorDef* actor = db.actor(intOr(command, "actor", 0));
+    const std::string name = actor != nullptr ? m_project->text(actor->name) : std::string();
+    std::optional<render::Texture> portrait;
+    if (actor != nullptr && !actor->portrait.empty()) {
+        if (const data::LoadResult<render::Texture> texture = textureFor(actor->portrait); texture) {
+            portrait = *texture.value;
+        }
+    }
+    float width = ImGui::GetContentRegionAvail().x;
+    float height = width * 9.0f / 16.0f;
+    const float maxHeight = ImGui::GetFontSize() * 16.0f;
+    if (height > maxHeight) {
+        height = maxHeight;
+        width = height * 16.0f / 9.0f;
+    }
+    const ImVec2 min = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("preview", ImVec2(width, height));
+    m_preview->drawNameInput(*ImGui::GetWindowDrawList(), min.x, min.y, min.x + width, min.y + height, name,
+                             intOr(command, "maxLength", data::kDefaultNameLength), portrait ? &*portrait : nullptr);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Поля по таблице
 

@@ -171,9 +171,9 @@ public:
         if (def != nullptr && !def->portrait.empty() && screen.env().image) {
             view.portrait = screen.env().image(def->portrait);
         }
-        view.title = screen.term("nameInput.title", "Введите имя");
-        view.done = screen.term("nameInput.done", "Готово");
-        view.reset = screen.term("nameInput.reset", "По умолчанию");
+        view.title = screen.term("menu.nameInput.title", "Введите имя");
+        view.done = screen.term("menu.nameInput.done", "Готово");
+        view.reset = screen.term("menu.nameInput.reset", "По умолчанию");
         view.field = &m_field;
         view.composition = m_composition;
         view.selected = m_selected;

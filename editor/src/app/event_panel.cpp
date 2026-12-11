@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <system_error>
+#include <utility>
 
 namespace rccfrg::editor {
 
@@ -269,6 +270,13 @@ void EditorApp::drawEventPanel() {
     const auto pageIndex = static_cast<std::size_t>(m_event.page);
     const JsonDocument& page = (*pages)[pageIndex];
     const JsonPointer pagePointer = root / "pages" / pageIndex;
+    if (!m_options.newCommand.empty()) {
+        // Проверки CI (M16a): форма новой команды в конце страницы, как из палитры.
+        const std::string id = std::exchange(m_options.newCommand, {});
+        const JsonDocument* commands = fieldOf(page, "commands");
+        openCommandForm(path, pagePointer / "commands", commands != nullptr ? commands->size() : 0,
+                        defaultCommand(id, commandDefaults()), true);
+    }
 
     // Широкая панель — настройки слева, команды справа; узкая — друг под другом.
     const float width = ImGui::GetContentRegionAvail().x;

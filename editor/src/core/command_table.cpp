@@ -76,6 +76,10 @@ constexpr std::string_view kCallCommonKeys[] = {"cmd", "id"};
 constexpr FieldDesc kCallCommonFields[] = {field("id", K::CommonEvent, "commonEvent")};
 
 constexpr std::string_view kLoopKeys[] = {"cmd", "commands"};
+
+constexpr std::string_view kNameInputKeys[] = {"cmd", "actor", "maxLength"};
+constexpr FieldDesc kNameInputFields[] = {field("actor", K::Actor, "actor"),
+                                          number("maxLength", "maxLength", 1, data::kMaxNameLength)};
 constexpr std::string_view kCmdOnly[] = {"cmd"};
 
 // Высота (проценты, по умолчанию 100) и панорама (−100…100, по умолчанию 0) звука (M15a).
@@ -293,6 +297,7 @@ const CommandDesc kTable[] = {
     {"menu-access", G::Screens, kAccessFields, F::None, false, kAccessKeys},
     {"save-menu", G::Screens, {}, F::None, false, kCmdOnly},
     {"save-access", G::Screens, kAccessFields, F::None, false, kAccessKeys},
+    {"name-input", G::Screens, kNameInputFields, F::NameInput, false, kNameInputKeys},
     {"battle", G::Battle, kBattleFields, F::None, false, kBattleKeys},
     {"enemy-escape", G::Battle, kEscapeFields, F::None, false, kEscapeKeys},
     {"play-music", G::Audio, kMusicFields, F::None, false, kMusicKeys},
@@ -698,6 +703,9 @@ JsonDocument fullDefaultCommand(std::string_view id, const CommandDefaults& defa
         c["actor"] = "party";
     } else if (id == "shop") {
         c["goods"] = JsonDocument::array({JsonDocument::object({{"item", defaults.item}})});
+    } else if (id == "name-input") {
+        c["actor"] = defaults.actor;
+        c["maxLength"] = data::kDefaultNameLength;
         c["purchaseOnly"] = false;
     } else if (id == "menu-access" || id == "save-access") {
         c["enabled"] = false;
@@ -945,9 +953,9 @@ std::string transitionOf(const JsonDocument& command) {
 bool skippedInBattle(std::string_view id) noexcept {
     // BattleManager::EventHostImpl: переноса, маршрутов, экранов, эффектов карты и плагинов в бою нет.
     constexpr std::string_view kSkipped[] = {
-        "transfer", "move-route",  "shop",         "open-menu",     "save-menu", "battle",       "plugin",
-        "script",   "screen-tone", "screen-flash", "screen-effect", "particles", "weather",      "scroll-map",
-        "camera",   "camera-zoom", "screen-shake", "parallax",      "light",     "screen-filter"};
+        "transfer",   "move-route", "shop",        "open-menu",    "save-menu",     "name-input", "battle",
+        "plugin",     "script",     "screen-tone", "screen-flash", "screen-effect", "particles",  "weather",
+        "scroll-map", "camera",     "camera-zoom", "screen-shake", "parallax",      "light",      "screen-filter"};
     return std::find(std::begin(kSkipped), std::end(kSkipped), id) != std::end(kSkipped);
 }
 
@@ -1230,6 +1238,10 @@ std::string commandSummary(const JsonDocument& command, const SummaryContext& co
                   term(context, "value.partyOp." + stringOr(command, "op", "add"));
     } else if (id == "change-exp" || id == "change-level") {
         details = actorTarget(command, context) + " " + signed_(command, id == "change-level" ? 1 : 0);
+    } else if (id == "name-input") {
+        details = recordLabel(K::Actor, intOr(command, "actor", 0), context) + ", " +
+                  format(context, "summary.nameLength",
+                         {std::to_string(intOr(command, "maxLength", data::kDefaultNameLength))});
     } else if (id == "recover-all") {
         details = actorTarget(command, context);
     } else if (id == "shop") {

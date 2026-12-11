@@ -89,7 +89,7 @@ inline constexpr std::string_view kCommandGroupNames[] = {"message", "flow",   "
                                                           "screens", "battle", "audio",     "advanced"};
 
 // Свои формы у сложных команд; у остальных форма строится по полям.
-enum class CustomForm : std::uint8_t { None, Text, Choice, If, Transfer, MoveRoute, Shop };
+enum class CustomForm : std::uint8_t { None, Text, Choice, If, Transfer, MoveRoute, Shop, NameInput };
 
 struct CommandDesc {
     std::string_view id;
@@ -160,7 +160,7 @@ struct SummaryContext {
 [[nodiscard]] std::string transitionOf(const JsonDocument& command);
 
 // Команда ничего не делает в бою — боевые события группы её пропускают (решение 3 плана M6b): перенос,
-// маршрут движения, магазин, меню, экран сохранения, бой, команда плагина, код JavaScript, эффекты экрана
+// маршрут движения, магазин, меню, экран сохранения, ввод имени, бой, команда плагина, код JavaScript, эффекты экрана
 // карты и частицы (M13a). Палитра боевых событий её не предлагает, в списке она бледная.
 [[nodiscard]] bool skippedInBattle(std::string_view id) noexcept;
 

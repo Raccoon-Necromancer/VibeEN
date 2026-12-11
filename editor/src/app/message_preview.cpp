@@ -5,6 +5,8 @@
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
+#include <rccfrg/ui/name_input.hpp>
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -64,12 +66,58 @@ void MessagePreview::draw(ImDrawList& list, float minX, float minY, float maxX, 
         m_shown = request;
         m_haveShown = true;
     }
+    m_nameInput = false;
     m_rect[0] = minX;
     m_rect[1] = minY;
     m_rect[2] = maxX;
     m_rect[3] = maxY;
     list.AddCallback(callback, this);
     list.AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
+}
+
+void MessagePreview::drawNameInput(ImDrawList& list, float minX, float minY, float maxX, float maxY,
+                                   const std::string& name, int maxLength, const render::Texture* portrait) {
+    list.AddRectFilled(ImVec2(minX, minY), ImVec2(maxX, maxY), IM_COL32(28, 40, 34, 255));
+    if (!ready()) {
+        return;
+    }
+    m_nameInput = true;
+    m_nameField.setMaxLength(maxLength);
+    m_nameField.setText(name);
+    m_portrait = portrait != nullptr ? std::optional(*portrait) : std::nullopt;
+    m_rect[0] = minX;
+    m_rect[1] = minY;
+    m_rect[2] = maxX;
+    m_rect[3] = maxY;
+    list.AddCallback(callback, this);
+    list.AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
+}
+
+std::string MessagePreview::term(std::string_view key, std::string_view fallback) const {
+    if (m_game.strings.has(key)) {
+        return m_game.text(std::string(data::kStringKeyPrefix) + std::string(key));
+    }
+    return std::string(fallback);
+}
+
+void MessagePreview::renderNameInput(render::Renderer& renderer, const render::UiArea& area) {
+    const ui::UiContext context{.input = m_input,
+                                .text = m_text.get(),
+                                .skin = m_skin ? &*m_skin : nullptr,
+                                .audio = nullptr,
+                                .metrics = nullptr,
+                                .icons = nullptr,
+                                .sounds = {}};
+    const ui::UiPainter painter(renderer, context, area);
+    ui::NameInputView view;
+    view.portrait = m_portrait ? &*m_portrait : nullptr;
+    // Те же тексты, что у экрана игры (ui/name_input_scene.cpp).
+    view.title = term("menu.nameInput.title", "Введите имя");
+    view.done = term("menu.nameInput.done", "Готово");
+    view.reset = term("menu.nameInput.reset", "По умолчанию");
+    view.field = &m_nameField;
+    view.pulse = 0.5f;
+    (void)ui::drawNameInput(painter, view);
 }
 
 std::vector<std::string> MessagePreview::markupWarnings(const std::string& text) const {
@@ -97,6 +145,10 @@ void MessagePreview::render(const ImDrawCmd& cmd) {
     area.y = std::round(box.y + (box.height - area.height) / 2.0f);
     area.unit = unit;
     renderer.drawRect({area.x, area.y, area.width, area.height}, render::Color::rgba8(52, 78, 62));
+    if (m_nameInput) {
+        renderNameInput(renderer, area);
+        return;
+    }
     m_window->setArea(area);
     m_window->draw(renderer, m_model, 0.0);
 }
