@@ -117,7 +117,11 @@ std::string actionTitle(const gameplay::GameAction& action, EditorProject& proje
         return tr(("controls.action." + action.id).c_str());
     }
     const std::string label = action.label.empty() ? action.id : project.text(action.label);
-    return trf("controls.pluginAction", label, action.plugin);
+    const auto plugin = project.game().plugins.find(action.plugin);
+    const std::string owner = plugin != project.game().plugins.end() && plugin->second && !plugin->second->name.empty()
+                                  ? project.text(plugin->second->name)
+                                  : action.plugin;
+    return trf("controls.pluginAction", label, owner);
 }
 
 } // namespace
