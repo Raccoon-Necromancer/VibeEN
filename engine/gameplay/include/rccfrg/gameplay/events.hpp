@@ -147,6 +147,13 @@ struct DayChanged {
 };
 RCCFRG_REFLECT(DayChanged, core::since(4), core::hint("начался новый день"), RCCFRG_FIELD(day))
 
+// Сменилось последнее устройство (M16d): "keyboard", "gamepad" или "touch" (экранный геймпад). Ставит плеер на шаге
+// игры, где устройство шага другое (при воспроизведении записи — то же, что при записи).
+struct DeviceChanged {
+    std::string device;
+};
+RCCFRG_REFLECT(DeviceChanged, core::since(7), core::hint("сменилось последнее устройство ввода"), RCCFRG_FIELD(device))
+
 // Бой просит звук или музыку (команды боевых событий): играет экран боя, подписавшись. Только внутри движка.
 struct BattleSound {
     data::PlaySoundCommand command;

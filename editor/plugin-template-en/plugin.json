@@ -6,7 +6,7 @@
   "description": "A new plugin: a sample parameter, event command and shader.",
   "pluginVersion": "0.1.0",
   "author": "{{author}}",
-  "api": 6,
+  "api": 7,
   "engine": ">=0.1",
   "main": "main.js",
   "permissions": ["state", "shaders"],

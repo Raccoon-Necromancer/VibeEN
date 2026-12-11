@@ -16,10 +16,12 @@
 #include <rccfrg/data/save_file.hpp>
 #include <rccfrg/data/window_skin.hpp>
 #include <rccfrg/gameplay/asset_refs.hpp>
+#include <rccfrg/gameplay/controls.hpp>
 #include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/input/input.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 
 #include <nlohmann/json.hpp>
@@ -32,6 +34,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -266,6 +269,10 @@ struct ScriptEngine::Impl {
     std::vector<bool> warnedFeature;
     gameplay::PluginScreen* screen = nullptr; // screen.* и particles.* (API 4): сцена карты; nullptr — карты нет
     gameplay::GameAudio* audio = nullptr; // audio.* (API 6, M15a); nullptr — звука нет
+    // input.* (API 7, M16d): ввод шага и действия раскладки (номер — по порядку); nullptr — ничего не нажато.
+    const input::Input* input = nullptr;
+    std::vector<gameplay::GameAction> actions;
+    std::function<void()> screenshot; // screen.screenshot (API 7); пусто — ничего не делает
     std::map<std::string, Handler, std::less<>> markupTags;
     std::vector<PluginInfo> plugins;
     int currentSlot = -1; // чей код сейчас выполняется (для сообщений об ошибках)
@@ -2032,6 +2039,80 @@ struct ScriptEngine::Impl {
         return result;
     }
 
+    // --- input (уровень 7, M16d) ---
+
+    // Действие из argv[0]: ID встроенного ("ok", "pageUp") или действия плагина ("camera.snap"); без точки — сначала
+    // своё действие плагина ("snap" у плагина camera — "camera.snap"), потом встроенное. Нет такого — RangeError.
+    static bool actionArg(Impl& self, JSContext* ctx, int argc, JSValueConst* argv, const char* usage,
+                          input::ActionId& action) {
+        if (argc < 1 || !JS_IsString(argv[0])) {
+            JS_ThrowTypeError(ctx, "%s", usage);
+            return false;
+        }
+        std::string id;
+        if (!self.argString(argv[0], id)) {
+            return false;
+        }
+        std::optional<input::ActionId> found;
+        if (id.find('.') == std::string::npos && self.callerSlot >= 0) {
+            found = gameplay::findAction(self.actions, self.caller().id + "." + id);
+        }
+        if (!found) {
+            found = gameplay::findAction(self.actions, id);
+        }
+        if (!found || *found == input::actionId(input::Action::Debug)) {
+            JS_ThrowRangeError(ctx,
+                               "%s: действия \"%s\" нет (встроенные — ok, cancel, menu, dash, up, down, left, "
+                               "right, pageUp, pageDown; свои — из \"actions\" манифеста)",
+                               usage, id.c_str());
+            return false;
+        }
+        action = *found;
+        return true;
+    }
+
+    // input.pressed(action) — действие нажато (держат) в этом шаге.
+    static JSValue inputPressed(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        input::ActionId action = 0;
+        if (!actionArg(self, ctx, argc, argv, "input.pressed(action)", action)) {
+            return JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.input != nullptr && self.input->isPressed(action) ? 1 : 0);
+    }
+
+    // input.triggered(action) — нажато в этом шаге (один шаг на нажатие).
+    static JSValue inputTriggered(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        input::ActionId action = 0;
+        if (!actionArg(self, ctx, argc, argv, "input.triggered(action)", action)) {
+            return JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.input != nullptr && self.input->isTriggered(action) ? 1 : 0);
+    }
+
+    // input.longPressed(action) — в этом шаге удержание дошло до порога долгого нажатия (один шаг на нажатие).
+    static JSValue inputLongPressed(Impl& self, JSContext* ctx, int argc, JSValueConst* argv) {
+        input::ActionId action = 0;
+        if (!actionArg(self, ctx, argc, argv, "input.longPressed(action)", action)) {
+            return JS_EXCEPTION;
+        }
+        return JS_NewBool(ctx, self.input != nullptr && self.input->isLongPressed(action) ? 1 : 0);
+    }
+
+    // input.lastDevice() — "keyboard", "gamepad" или "touch" (экранный геймпад).
+    static JSValue inputLastDevice(Impl& self, JSContext* ctx, int /*argc*/, JSValueConst* /*argv*/) {
+        const std::string_view name =
+            gameplay::deviceName(self.input != nullptr ? self.input->lastDevice() : input::Device::Keyboard);
+        return JS_NewStringLen(ctx, name.data(), name.size());
+    }
+
+    // screen.screenshot() — снимок кадра в user://screenshots/ (после отрисовки кадра; имя — в логе).
+    static JSValue screenScreenshot(Impl& self, JSContext* /*ctx*/, int /*argc*/, JSValueConst* /*argv*/) {
+        if (self.screenshot) {
+            self.screenshot();
+        }
+        return JS_UNDEFINED;
+    }
+
     // --- features (уровень 5, M14b) ---
 
     // features.enabled(id) — возможность работает (с учётом той, без которой не работает); неизвестный ID — false.
@@ -2388,6 +2469,11 @@ struct ScriptEngine::Impl {
             {"audio.stopSounds", audioStopSounds},
             {"audio.setEffect", audioSetEffect},
             {"audio.current", audioCurrent},
+            {"input.pressed", inputPressed},
+            {"input.triggered", inputTriggered},
+            {"input.longPressed", inputLongPressed},
+            {"input.lastDevice", inputLastDevice},
+            {"screen.screenshot", screenScreenshot},
         };
         const auto it = kFunctions.find(name);
         return it == kFunctions.end() ? nullptr : it->second;
@@ -2929,6 +3015,15 @@ void ScriptEngine::setResources(core::Resources* resources) {
     m_impl->resources = resources;
 }
 
+void ScriptEngine::setInput(const input::Input* input, std::vector<gameplay::GameAction> actions) {
+    m_impl->input = input;
+    m_impl->actions = std::move(actions);
+}
+
+void ScriptEngine::setScreenshot(std::function<void()> screenshot) {
+    m_impl->screenshot = std::move(screenshot);
+}
+
 void ScriptEngine::setSettings(const data::Settings* settings) {
     m_impl->settings = settings;
 }
@@ -2991,6 +3086,9 @@ void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<da
     fresh->screen = m_impl->screen;
     fresh->features = m_impl->features;
     fresh->audio = m_impl->audio;
+    fresh->input = m_impl->input;
+    fresh->actions = m_impl->actions;
+    fresh->screenshot = m_impl->screenshot;
     // Часы и генератор плагинов (M16c) идут дальше: горячая перезагрузка их не сбрасывает.
     fresh->random = m_impl->random;
     fresh->epochMs = m_impl->epochMs;

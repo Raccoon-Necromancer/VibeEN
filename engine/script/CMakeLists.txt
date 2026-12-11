@@ -1,6 +1,6 @@
 rccfrg_add_module(script
     LAYER 3
-    DEPENDS core data gameplay
+    DEPENDS core data input gameplay
     SOURCES
         src/expression_engine.cpp
         src/plugin_api.cpp

@@ -4,11 +4,13 @@
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/project.hpp>
+#include <rccfrg/gameplay/controls.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/plugin_host.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -24,6 +26,10 @@ struct Settings;
 
 namespace rccfrg::gameplay {
 class GameAudio;
+}
+
+namespace rccfrg::input {
+class Input;
 }
 
 namespace rccfrg::script {
@@ -112,6 +118,11 @@ public:
     void setFeatures(const data::Features* features);
     // Звук игры для audio.* (API 6, M15a); nullptr — функции ничего не делают. Должен жить, пока задан.
     void setAudio(gameplay::GameAudio* audio);
+    // Ввод для input.* (API 7, M16d): действия шага (ввод должен жить, пока задан) и действия раскладки — по ним ID
+    // ("ok", "camera.snap") переводится в номер действия. nullptr — ничего не нажато.
+    void setInput(const input::Input* input, std::vector<gameplay::GameAction> actions);
+    // Снимок кадра для screen.screenshot (API 7, M16d): пусто — функция ничего не делает.
+    void setScreenshot(std::function<void()> screenshot);
 
     // Повторяемость (M16c, решение 2 плана M16). Math.random всех плагинов — один генератор PCG32: его состояние — в
     // снимке сохранения и в записи ввода. Date и performance.now — время игры: Date.now() = epochMs + шаги × 1000/60,

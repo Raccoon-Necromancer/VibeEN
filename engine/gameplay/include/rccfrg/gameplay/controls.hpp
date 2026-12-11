@@ -64,6 +64,9 @@ bindingLayer(const input::Bindings& bindings, const input::Bindings& base, std::
 // Порог долгого нажатия проекта в шагах логики (60 в секунду).
 [[nodiscard]] int longPressSteps(const data::ControlsDef& controls) noexcept;
 
+// Имя устройства для плагинов и записи: "keyboard", "gamepad", "touch".
+[[nodiscard]] std::string_view deviceName(input::Device device) noexcept;
+
 // Раскладка игры целиком: проект и игрок (слои 1–4); ошибки слоя игрока — предупреждением в лог.
 [[nodiscard]] input::Bindings gameBindings(const GameData& game, std::span<const GameAction> actions,
                                            std::span<const data::ActionBinding> playerLayer);

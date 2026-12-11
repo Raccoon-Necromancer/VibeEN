@@ -11,7 +11,9 @@
 //       the screen permission; the camera (screen.scroll, follow, zoom, shake); the game clock time, the
 //       hourChanged and dayChanged events, lights (M13d); plugin shaders, the shaders permission (M13e);
 //   5 — M14b: feature switches features (enabled, list), the "features" manifest field;
-//   6 — M15: sound audio (music, ambience, jingles, sounds), the audio permission, events musicChanged and jingleEnded.
+//   6 — M15: sound audio (music, ambience, jingles, sounds), the audio permission, events musicChanged and jingleEnded;
+//   7 — M16: input (actions — built-in ones and the plugin's own from the manifest field "actions", long press, the
+//       last device), the deviceChanged event, frame screenshot screen.screenshot; the inputRecording feature.
 // Functions of a feature switched off in the project (particles, weather, screen effects, lights, the clock, shaders)
 // do nothing and return undefined for a plugin of any level; a warning goes to the log once per function.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
@@ -185,6 +187,11 @@ declare module "rccfrg" {
         /** A jingle finished (or another one replaced it). Permission audio. @since API 6 */
         on(name: "jingleEnded", handler: (info: { path: string }) => void): void;
         /**
+         * The last device changed: "keyboard", "gamepad" or "touch" (the on-screen gamepad) — on the game step where the
+         * player picked up another device. @since API 7
+         */
+        on(name: "deviceChanged", handler: (info: { device: "keyboard" | "gamepad" | "touch" }) => void): void;
+        /**
          * A plugin's own event: a dotted name, "<plugin ID>.<name>" (events.emit). The handler gets a copy of the
          * value. @since API 3
          */
@@ -334,6 +341,12 @@ declare module "rccfrg" {
         zoom(zoom: number, frames?: number): void;
         /** Horizontal screen shake: power and speed 1–9 (5), frames steps (60; 0 removes it). @since API 4 */
         shake(power?: number, speed?: number, frames?: number): void;
+        /**
+         * A screenshot of the frame (with windows) as PNG — into the screenshots/ folder of the player's data
+         * (user://screenshots/), the name goes to the log. Written after the frame is drawn. Works without a map too.
+         * @since API 7
+         */
+        screenshot(): void;
     };
 
     /** Where a particle effect plays: "player" is the hero, a number is a map event ID, { x, y } is a map cell. */
@@ -552,6 +565,27 @@ declare module "rccfrg" {
             jingle: boolean;
             effects: { music: Effect; ambience: Effect; world: Effect };
         };
+    };
+
+    /**
+     * Input (M16d): the step's actions — the same ones the game sees (by the player's layout; when a recording is
+     * replayed — from the recording). An action is the ID of a built-in one: "up", "down", "left", "right", "ok",
+     * "cancel", "menu", "dash", "pageUp", "pageDown" — or of a plugin action from the manifest field "actions":
+     * "camera.snap" (your own may go without the prefix: "snap"). An unknown one — RangeError. No permission.
+     * @since API 7
+     */
+    export const input: {
+        /** The action is pressed (held) on this step. @since API 7 */
+        pressed(action: string): boolean;
+        /** The action was pressed on this step — one step per press. @since API 7 */
+        triggered(action: string): boolean;
+        /**
+         * Holding the action reached the long-press threshold (0.5 s; "Technology → Controls") — one step per press.
+         * @since API 7
+         */
+        longPressed(action: string): boolean;
+        /** The last device: keyboard, gamepad or the on-screen gamepad ("touch"). @since API 7 */
+        lastDevice(): "keyboard" | "gamepad" | "touch";
     };
 }
 

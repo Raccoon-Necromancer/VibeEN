@@ -11,7 +11,9 @@
 //       событие weatherChanged, разрешение screen; камера (screen.scroll, follow, zoom, shake); часы игры time,
 //       события hourChanged и dayChanged, свет lights (M13d); шейдеры плагинов shaders, разрешение shaders (M13e);
 //   5 — M14b: выключатели возможностей features (enabled, list), поле манифеста "features";
-//   6 — M15: звук audio (музыка, фон, джинглы, звуки), разрешение audio, события musicChanged и jingleEnded.
+//   6 — M15: звук audio (музыка, фон, джинглы, звуки), разрешение audio, события musicChanged и jingleEnded;
+//   7 — M16: ввод input (действия — встроенные и свои из поля манифеста "actions", долгое нажатие, последнее
+//       устройство), событие deviceChanged, снимок кадра screen.screenshot; возможность inputRecording.
 // Функции возможности, выключенной в проекте (частицы, погода, эффекты экрана, свет, часы, шейдеры), у плагина
 // любого уровня ничего не делают и возвращают undefined; предупреждение — в логе, один раз на функцию.
 // Функция, которой не хватает разрешения из "permissions" манифеста, пишет ошибку в лог и
@@ -184,6 +186,11 @@ declare module "rccfrg" {
         /** Джингл доиграл (или его сменил другой). Разрешение audio. @since API 6 */
         on(name: "jingleEnded", handler: (info: { path: string }) => void): void;
         /**
+         * Сменилось последнее устройство: "keyboard", "gamepad" или "touch" (экранный геймпад) — на шаге игры, где
+         * игрок взялся за другое устройство. @since API 7
+         */
+        on(name: "deviceChanged", handler: (info: { device: "keyboard" | "gamepad" | "touch" }) => void): void;
+        /**
          * Своё событие плагина: имя с точкой, "<ID плагина>.<имя>" (events.emit). Обработчик получает копию
          * значения. @since API 3
          */
@@ -333,6 +340,11 @@ declare module "rccfrg" {
         zoom(zoom: number, frames?: number): void;
         /** Тряска экрана по горизонтали: сила и скорость 1–9 (5), frames шагов (60; 0 — снять). @since API 4 */
         shake(power?: number, speed?: number, frames?: number): void;
+        /**
+         * Снимок кадра (с окнами) в PNG — в папку screenshots/ данных игрока (user://screenshots/), имя — в логе.
+         * Пишется после отрисовки кадра. Работает и без карты. @since API 7
+         */
+        screenshot(): void;
     };
 
     /** Где эффект частиц: "player" — герой, число — событие карты по ID, { x, y } — клетка карты. */
@@ -546,6 +558,26 @@ declare module "rccfrg" {
             jingle: boolean;
             effects: { music: Effect; ambience: Effect; world: Effect };
         };
+    };
+
+    /**
+     * Ввод (M16d): действия шага — те же, что видит игра (по раскладке игрока; при воспроизведении записи — из
+     * записи). Действие — ID встроенного: "up", "down", "left", "right", "ok", "cancel", "menu", "dash", "pageUp",
+     * "pageDown" — или действия плагина из поля "actions" манифеста: "camera.snap" (своё можно и без приставки:
+     * "snap"). Неизвестное — RangeError. Без разрешения. @since API 7
+     */
+    export const input: {
+        /** Действие нажато (держат) в этом шаге. @since API 7 */
+        pressed(action: string): boolean;
+        /** Действие нажато в этом шаге — один шаг на нажатие. @since API 7 */
+        triggered(action: string): boolean;
+        /**
+         * Удержание действия дошло до порога долгого нажатия (0,5 с; «Технологии → Управление») — один шаг на
+         * нажатие. @since API 7
+         */
+        longPressed(action: string): boolean;
+        /** Последнее устройство: клавиатура, геймпад или экранный геймпад ("touch"). @since API 7 */
+        lastDevice(): "keyboard" | "gamepad" | "touch";
     };
 }
 

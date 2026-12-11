@@ -179,6 +179,18 @@ int longPressSteps(const data::ControlsDef& controls) noexcept {
     return static_cast<int>(std::lround(seconds * 60.0));
 }
 
+std::string_view deviceName(input::Device device) noexcept {
+    switch (device) {
+    case input::Device::Gamepad:
+        return "gamepad";
+    case input::Device::Touch:
+        return "touch";
+    case input::Device::Keyboard:
+        break;
+    }
+    return "keyboard";
+}
+
 input::Bindings gameBindings(const GameData& game, std::span<const GameAction> actions,
                              std::span<const data::ActionBinding> playerLayer) {
     input::Bindings bindings = projectBindings(actions, game.project.controls.bindings);

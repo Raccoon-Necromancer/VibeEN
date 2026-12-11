@@ -96,6 +96,14 @@ constexpr PluginApiEntry kLevel6[] = {
      "эффект звука (M15c): шины мира, пресет (\"\" — снять), доля, смена в шагах"},
     {"audio.current", K::Function, "", 6, 0, 0, "что звучит: музыка, дорожки фона, джингл, эффекты шин"},
 };
+constexpr PluginApiEntry kLevel7[] = {
+    // M16d: ввод — действия (встроенные и свои из "actions" манифеста), последнее устройство; снимок кадра.
+    {"input.pressed", K::Function, "", 7, 0, 1, "действие нажато (держат): \"ok\", \"pageUp\", своё \"camera.snap\""},
+    {"input.triggered", K::Function, "", 7, 0, 1, "действие нажато в этом шаге"},
+    {"input.longPressed", K::Function, "", 7, 0, 1, "долгое нажатие действия дошло до порога в этом шаге"},
+    {"input.lastDevice", K::Function, "", 7, 0, 0, "последнее устройство: \"keyboard\", \"gamepad\", \"touch\""},
+    {"screen.screenshot", K::Function, "screen", 7, 0, 0, "снимок кадра в user://screenshots/"},
+};
 
 // Возможности групп API (M14b): имя строки или начало пути ("particles.") → ID возможности.
 constexpr std::pair<std::string_view, std::string_view> kApiFeatures[] = {
@@ -177,6 +185,9 @@ Table build() {
     // --- уровень 6 (M15): звук ---
     table.add(kLevel6);
     table.addEvents(6);
+    // --- уровень 7 (M16): ввод — действия плагинов, последнее устройство, снимок кадра ---
+    table.add(kLevel7);
+    table.addEvents(7);
     for (PluginApiEntry& entry : table.entries) {
         entry.feature = apiFeature(entry.name);
     }

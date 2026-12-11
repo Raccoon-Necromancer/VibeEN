@@ -13,6 +13,7 @@
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/party.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
+#include <rccfrg/input/input.hpp>
 #include <rccfrg/script/plugin_api.hpp>
 #include <rccfrg/test/temp_folder.hpp>
 
@@ -547,6 +548,87 @@ TEST_CASE("Плагин уровня 6: audio — музыка, фон, джин
     )js"));
     CHECK(f.run("mute.try") == "assets/audio/music/house.ogg");
     f.engine.setAudio(nullptr);
+}
+
+TEST_CASE("Плагин уровня 7: input — свои действия и встроенные, долгое нажатие, устройство; deviceChanged (M16d)") {
+    Fixture f;
+    input::Input in;
+    input::Bindings bindings(input::kActionCount + 1);
+    const SDL_Scancode keys[] = {SDL_SCANCODE_P};
+    const auto snap = static_cast<input::ActionId>(input::kActionCount);
+    bindings.assignIfFree(snap, keys, input::kNoButton);
+    in.setBindings(bindings);
+    in.setLongPressSteps(3);
+    std::vector<gameplay::GameAction> actions;
+    for (std::size_t i = 0; i < input::kActionCount; ++i) {
+        actions.push_back({std::string(input::actionName(static_cast<input::Action>(i))),
+                           static_cast<input::ActionId>(i),
+                           {},
+                           {},
+                           {},
+                           {},
+                           {}});
+    }
+    actions.push_back({"camera.snap", snap, "camera", "Снимок", {}, {"p"}, {}});
+    f.engine.setInput(&in, actions);
+    int shots = 0;
+    f.engine.setScreenshot([&shots] { ++shots; });
+    const data::PluginDef camera = manifest(R"({ "format": "rccfrg.plugin", "version": 3, "id": "camera", "api": 7,
+        "permissions": ["screen"], "actions": [ { "id": "camera.snap", "keys": ["p"] } ] })");
+    REQUIRE(f.loadPlugin(camera, R"js(
+        import { commands, input, screen, events } from "rccfrg";
+        let devices = [];
+        events.on("deviceChanged", (info) => devices.push(info.device));
+        commands.register("camera.state", () => [input.pressed("snap"), input.triggered("camera.snap"),
+            input.longPressed("snap"), input.pressed("ok"), input.triggered("pageUp"), input.lastDevice()].join(","));
+        commands.register("camera.shoot", () => { if (input.triggered("snap")) screen.screenshot(); return ""; });
+        commands.register("camera.devices", () => devices.join(","));
+        commands.register("camera.bad", () => {
+            const errors = [];
+            try { input.pressed("nope"); } catch (e) { errors.push(e instanceof RangeError); }
+            try { input.pressed("debug"); } catch (e) { errors.push(e instanceof RangeError); }
+            try { input.triggered(3); } catch (e) { errors.push(e instanceof TypeError); }
+            return errors.join(",");
+        });
+    )js"));
+    in.injectKey(SDL_SCANCODE_P, true);
+    in.handleEvent([] {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.scancode = SDL_SCANCODE_RETURN;
+        event.key.down = true;
+        return event;
+    }());
+    in.beginStep();
+    CHECK(f.run("camera.state") == "true,true,false,true,false,keyboard");
+    CHECK(f.run("camera.shoot") == "");
+    CHECK(shots == 1);
+    for (int i = 0; i < 3; ++i) {
+        in.beginStep();
+    }
+    CHECK(f.run("camera.state") == "true,false,true,true,false,keyboard");
+    CHECK(f.run("camera.shoot") == "");
+    CHECK(shots == 1);
+    in.injectPress(input::Action::PageUp, input::Device::Gamepad);
+    in.beginStep();
+    CHECK(f.run("camera.state") == "true,false,false,true,true,gamepad");
+    CHECK(f.run("camera.bad") == "true,true,true");
+
+    // Событие deviceChanged — с шины, как остальные события движка.
+    core::events().publish(gameplay::DeviceChanged{"gamepad"});
+    core::events().publish(gameplay::DeviceChanged{"touch"});
+    CHECK(f.run("camera.devices") == "gamepad,touch");
+
+    // Без ввода — ничего не нажато, устройство — клавиатура; без разрешения screen снимка нет.
+    f.engine.setInput(nullptr, actions);
+    CHECK(f.run("camera.state") == "false,false,false,false,false,keyboard");
+    const data::PluginDef blind = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "blind", "api": 7 })");
+    REQUIRE(f.loadPlugin(blind, R"js(
+        import { commands, screen } from "rccfrg";
+        commands.register("blind.shoot", () => { screen.screenshot(); return "ok"; });
+    )js"));
+    CHECK(f.run("blind.shoot") == "ok");
+    CHECK(shots == 1);
 }
 
 TEST_CASE("Плагин уровня 6: audio.setEffect — эффект на шинах мира, в current — эффекты; выключатель (M15c)") {
