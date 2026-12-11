@@ -56,6 +56,10 @@ struct AssetRef {
 // ID3 или сразу с кадра MPEG (M15a), MIDI (MThd, M15d).
 [[nodiscard]] bool looksLikeAudio(std::span<const std::uint8_t> head) noexcept;
 
+// Первые байты файла (хватает 8) — звук AAC (M15e): контейнер MP4 (.m4a, блок ftyp) или поток ADTS (.aac). Игра
+// AAC не играет — редактор переводит его в Ogg Vorbis при импорте; «Проверка» говорит об этом у ссылки.
+[[nodiscard]] bool looksLikeAac(std::span<const std::uint8_t> head) noexcept;
+
 // Путь подходит для ссылки: от корня проекта, через «/», без «..», «./», «\» и диска.
 [[nodiscard]] bool validAssetPath(std::string_view path) noexcept;
 
@@ -70,5 +74,13 @@ void checkAssetRefs(const GameData& game, const std::vector<AssetRef>& refs, std
 // предупреждение у каждой мелодии.
 void checkMidi(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
                std::vector<ProjectIssue>& warnings);
+
+// WAV среди звуков (M15e, решение 13 плана M15): кодек, которого движок не декодирует (MP3, GSM… внутри WAV; PCM не
+// 8–32 бита), — ошибка у каждой ссылки; файл больше kLargeWavBytes — предупреждение: перевести в Ogg Vorbis. Файл
+// читается один раз: начало (kWavHead байт — блок fmt) и размер.
+inline constexpr std::size_t kWavHead = 64 * 1024;
+inline constexpr std::uint64_t kLargeWavBytes = 20ull * 1024 * 1024;
+void checkWav(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
+              std::vector<ProjectIssue>& warnings);
 
 } // namespace rccfrg::gameplay

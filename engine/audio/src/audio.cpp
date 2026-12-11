@@ -1530,6 +1530,32 @@ std::optional<Waveform> readWaveform(std::span<const std::uint8_t> bytes, int co
     return wave;
 }
 
+std::optional<DecodedSound> decodeSound(std::span<const std::uint8_t> bytes) {
+    const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+    ma_decoder decoder;
+    if (ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &decoder) != MA_SUCCESS) {
+        return std::nullopt;
+    }
+    DecodedSound sound;
+    sound.info.channels = static_cast<int>(std::max<ma_uint32>(1, decoder.outputChannels));
+    sound.info.sampleRate = static_cast<int>(decoder.outputSampleRate);
+    const auto channels = static_cast<std::size_t>(sound.info.channels);
+    ma_uint64 length = 0;
+    if (ma_decoder_get_length_in_pcm_frames(&decoder, &length) == MA_SUCCESS && length > 0) {
+        sound.samples.reserve(static_cast<std::size_t>(length) * channels);
+    }
+    // Порциями до конца: длина из заголовка у потоковых форматов бывает неточной или неизвестной.
+    std::vector<float> buffer(std::size_t{4096} * channels);
+    ma_uint64 read = 0;
+    while (ma_decoder_read_pcm_frames(&decoder, buffer.data(), 4096, &read) == MA_SUCCESS && read > 0) {
+        sound.samples.insert(sound.samples.end(), buffer.begin(),
+                             buffer.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(read) * channels));
+    }
+    ma_decoder_uninit(&decoder);
+    sound.info.frames = sound.samples.size() / channels;
+    return sound;
+}
+
 std::vector<float> readLooped(std::span<const std::uint8_t> bytes, const SoundTuning& tuning, std::uint64_t startFrame,
                               std::uint64_t frames, std::uint64_t chunk, bool serviceSpareStep) {
     const ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);

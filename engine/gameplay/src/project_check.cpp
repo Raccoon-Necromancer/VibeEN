@@ -1011,6 +1011,7 @@ ProjectData checkProject(const std::string& projectFile, const ProjectFiles& pro
     const std::vector<AssetRef> refs = collectAssetRefs(result.game, files, fileName(projectFile));
     checkAssetRefs(result.game, refs, result.issues);
     checkMidi(result.game, refs, result.issues, result.warnings); // M15d
+    checkWav(result.game, refs, result.issues, result.warnings); // M15e
     if (formulas) {
         if (data::DataIssue error = formulas(result.game.database); !error.empty()) {
             std::string file = error.file;

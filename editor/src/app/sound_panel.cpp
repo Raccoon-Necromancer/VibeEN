@@ -72,12 +72,22 @@ std::shared_ptr<SoundPreview> readSoundPreview(const std::vector<std::uint8_t>& 
         }
         return preview;
     }
+    preview->wav = audio::readWavFormat(bytes);
     if (std::optional<audio::Waveform> wave = audio::readWaveform(bytes, kWaveColumns)) {
         preview->ok = true;
         preview->wave = std::move(*wave);
         preview->tags = audio::readLoopTags(bytes);
     }
     return preview;
+}
+
+// Вид WAV (M15e): «IMA ADPCM, 4 бит», «PCM, 24 бит, EXTENSIBLE».
+std::string wavKindText(const audio::WavFormat& wav) {
+    std::string text = audio::wavCodecName(wav);
+    if (wav.bits > 0) {
+        text = trf("sound.wavBits", text, wav.bits);
+    }
+    return wav.extensible ? text + ", EXTENSIBLE" : text;
 }
 
 // Перевод мест петли: у мелодии MIDI метаданные — в тиках, волна и время — в отсчётах.
@@ -156,7 +166,12 @@ void EditorApp::drawSoundPreview(const std::string& path) {
         return;
     }
     if (!preview->ok) {
-        ImGui::TextColored(kWarningColor, "%s", tr("assets.audioUnknown"));
+        // WAV с кодеком, которого движок не декодирует (M15e): игра его не сыграет.
+        if (preview->wav && !preview->wav->playable()) {
+            ImGui::TextColored(kErrorColor, "%s", trf("sound.wavUnplayable", wavKindText(*preview->wav)).c_str());
+        } else {
+            ImGui::TextColored(kWarningColor, "%s", tr("assets.audioUnknown"));
+        }
         return;
     }
     const audio::SoundInfo& info = preview->wave.info;
@@ -170,6 +185,10 @@ void EditorApp::drawSoundPreview(const std::string& path) {
         }
     } else {
         ImGui::TextDisabled("%s", trf("sound.format", info.sampleRate, info.channels).c_str());
+        if (preview->wav) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", trf("sound.wav", wavKindText(*preview->wav)).c_str());
+        }
     }
 
     // Метаданные с ошибкой JSON (правка вручную) — не «метаданных нет»: новые затёрли бы их при сохранении.

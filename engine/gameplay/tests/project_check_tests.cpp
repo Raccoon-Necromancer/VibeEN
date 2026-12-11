@@ -679,6 +679,99 @@ TEST_CASE("ссылки на файлы (M15d): MIDI — SoundFont проект�
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("ссылки на файлы (M15e): WAV — кодек, который игра не играет, большая музыка; AAC — через «Ресурсы»") {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "rccfrg-wav-check";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "assets/audio/music");
+    const auto write = [&](const std::string& path, const std::vector<std::uint8_t>& bytes) {
+        std::ofstream(root / path, std::ios::binary)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    // WAV моно 8 кГц: кодек tag, бит bits, данных dataBytes (нулями).
+    const auto wav = [](std::uint16_t tag, std::uint16_t bits, std::uint32_t dataBytes) {
+        std::vector<std::uint8_t> out;
+        const auto put = [&](std::uint32_t value, int bytes) {
+            for (int i = 0; i < bytes; ++i) {
+                out.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xff));
+            }
+        };
+        const auto text = [&](const char* chars) { out.insert(out.end(), chars, chars + 4); };
+        text("RIFF");
+        put(36 + dataBytes, 4);
+        text("WAVE");
+        text("fmt ");
+        put(16, 4);
+        put(tag, 2);
+        put(1, 2);
+        put(8000, 4);
+        put(8000 * bits / 8, 4);
+        put(bits / 8 == 0 ? 1 : bits / 8, 2);
+        put(bits, 2);
+        text("data");
+        put(dataBytes, 4);
+        out.resize(out.size() + dataBytes, 0);
+        return out;
+    };
+    for (const char* name : {"tone-u8.wav", "tone-s24.wav", "tone-f64.wav", "tone-ima.wav", "tone-msadpcm.wav"}) {
+        std::filesystem::copy_file(std::filesystem::path(RCCFRG_TEST_AUDIO_DATA_DIR) / name,
+                                   root / "assets/audio/music" / name);
+    }
+    write("assets/audio/music/mp3.wav", wav(0x55, 0, 400)); // MP3 внутри WAV
+    write("assets/audio/music/pcm12.wav", wav(1, 12, 400));
+    const gameplay::ProjectFiles files = gameplay::diskFiles(data::ProjectPaths(root.string() + "/"));
+    gameplay::GameData game;
+    game.paths = data::ProjectPaths(root.string() + "/");
+    struct Result {
+        std::vector<gameplay::ProjectIssue> issues;
+        std::vector<gameplay::ProjectIssue> warnings;
+    };
+    const auto check = [&](const std::string& music) {
+        game.project.titleScreen.music = music;
+        Result result;
+        const std::vector<gameplay::AssetRef> refs = gameplay::collectAssetRefs(game, files);
+        gameplay::checkAssetRefs(game, refs, result.issues);
+        gameplay::checkWav(game, refs, result.issues, result.warnings);
+        return result;
+    };
+    // Все виды, которые декодирует miniaudio, — без ошибок и предупреждений.
+    for (const char* name : {"tone-u8.wav", "tone-s24.wav", "tone-f64.wav", "tone-ima.wav", "tone-msadpcm.wav"}) {
+        CAPTURE(std::string(name));
+        const Result result = check(std::string("assets/audio/music/") + name);
+        CHECK_MESSAGE(result.issues.empty(), describe(result.issues));
+        CHECK_MESSAGE(result.warnings.empty(), describe(result.warnings));
+    }
+    // Чужой кодек и PCM 12 бит — ошибка у поля с предложением перевести в Ogg.
+    Result result = check("assets/audio/music/mp3.wav");
+    REQUIRE(result.issues.size() == 1);
+    CHECK(result.issues[0].field == "titleScreen.music");
+    CHECK(result.issues[0].message.find("WAV (MPEG Layer 3) игра не играет") != std::string::npos);
+    CHECK(result.issues[0].message.find("«Перевести в Ogg»") != std::string::npos);
+    result = check("assets/audio/music/pcm12.wav");
+    REQUIRE(result.issues.size() == 1);
+    CHECK(result.issues[0].message.find("WAV (PCM, 12 бит)") != std::string::npos);
+    // Больше 20 МБ — предупреждение (файл разреженный: читается только начало).
+    write("assets/audio/music/big.wav", wav(1, 16, 400));
+    std::filesystem::resize_file(root / "assets/audio/music/big.wav", gameplay::kLargeWavBytes + 4 * 1024 * 1024);
+    result = check("assets/audio/music/big.wav");
+    CHECK(result.issues.empty());
+    REQUIRE(result.warnings.size() == 1);
+    CHECK(result.warnings[0].message.find("WAV 24 МБ: большой файл") != std::string::npos);
+    // AAC в проекте — «не звук» с подсказкой: добавить через «Ресурсы».
+    write("assets/audio/music/song.m4a", {0, 0, 0, 0x20, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '});
+    write("assets/audio/music/song.aac", {0xff, 0xf1, 0x50, 0x80});
+    for (const char* name : {"assets/audio/music/song.m4a", "assets/audio/music/song.aac"}) {
+        CAPTURE(std::string(name));
+        result = check(name);
+        REQUIRE(result.issues.size() == 1);
+        CHECK(result.issues[0].message.find("звук AAC игра не играет") != std::string::npos);
+    }
+    CHECK(gameplay::looksLikeAac(std::vector<std::uint8_t>{0, 0, 0, 0x1c, 'f', 't', 'y', 'p'}));
+    CHECK(gameplay::looksLikeAac(std::vector<std::uint8_t>{0xff, 0xf9}));
+    CHECK_FALSE(gameplay::looksLikeAac(std::vector<std::uint8_t>{0xff, 0xfb})); // MP3
+    CHECK_FALSE(gameplay::looksLikeAudio(std::vector<std::uint8_t>{0xff, 0xf1, 0x50, 0x80}));
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("ссылки на файлы (M6d): нет листа персонажа — одна ошибка на поле") {
     DemoFiles files;
     files.edit("data/database/actors.json", [](data::JsonDocument& db) { db["actors"][0]["sheet"] = "ghost"; });

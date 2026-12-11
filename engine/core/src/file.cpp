@@ -271,6 +271,18 @@ std::optional<std::int64_t> fileModifiedTime(const std::string& path) {
     return static_cast<std::int64_t>(info.modify_time);
 }
 
+std::optional<std::uint64_t> fileSize(const std::string& path) {
+    const ResolvedPath resolved = detail::resolvePath(path);
+    if (resolved.kind == ResolvedPath::Kind::Archive || resolved.kind == ResolvedPath::Kind::Error) {
+        return std::nullopt;
+    }
+    SDL_PathInfo info{};
+    if (!SDL_GetPathInfo(resolved.path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(info.size);
+}
+
 namespace {
 
 // Файлы (subtree) или имена в папке (!subtree) архива: prefix — папка внутри архива ("" — корень).

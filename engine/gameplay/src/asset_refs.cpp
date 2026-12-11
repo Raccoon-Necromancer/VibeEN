@@ -219,8 +219,14 @@ std::string kindProblem(AssetKind kind, const std::vector<std::uint8_t>& head) {
         return hasSignature(head, 0, "\x89PNG\r\n\x1a\n"sv) ? std::string()
                                                             : core::msg("assets.notPng", "не картинка PNG");
     case AssetKind::Audio:
-        return looksLikeAudio(head) ? std::string()
-                                    : core::msg("assets.notAudio", "не звук Ogg Vorbis, WAV, MP3, FLAC или MIDI");
+        if (looksLikeAudio(head)) {
+            return {};
+        }
+        // AAC (M15e, решение 12 плана M15): игра его не декодирует — редактор переводит его в Ogg при импорте.
+        return looksLikeAac(head)
+                   ? core::msg("assets.aac", "звук AAC игра не играет: добавьте файл через «Ресурсы» — редактор "
+                                             "переведёт его в Ogg Vorbis")
+                   : core::msg("assets.notAudio", "не звук Ogg Vorbis, WAV, MP3, FLAC или MIDI");
     case AssetKind::SoundFont:
         return hasSignature(head, 0, "RIFF"sv) && hasSignature(head, 8, "sfbk"sv)
                    ? std::string()
@@ -347,6 +353,12 @@ bool looksLikeAudio(std::span<const std::uint8_t> head) noexcept {
     }
     // Кадр MPEG без тега: синхрослово — 11 единиц, слой не «00» (зарезервирован).
     return head.size() >= 2 && head[0] == 0xff && (head[1] & 0xe0) == 0xe0 && (head[1] & 0x06) != 0;
+}
+
+bool looksLikeAac(std::span<const std::uint8_t> head) noexcept {
+    // Контейнер MP4 (.m4a): блок ftyp первым. Поток ADTS (.aac): синхрослово 12 единиц, слой «00».
+    return (head.size() >= 8 && std::memcmp(head.data() + 4, "ftyp", 4) == 0) ||
+           (head.size() >= 2 && head[0] == 0xff && (head[1] & 0xf6) == 0xf0);
 }
 
 bool validAssetPath(std::string_view path) noexcept {
@@ -687,6 +699,63 @@ void checkMidi(const GameData& game, const std::vector<AssetRef>& refs, std::vec
             report(warnings, ref,
                    core::msg("assets.midiMissing", "{0}: в SoundFont {1} нет инструментов {2} — звучат ближайшие",
                              ref.path, soundFontPath, list));
+        }
+    }
+}
+
+void checkWav(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
+              std::vector<ProjectIssue>& warnings) {
+    DiskIndex disk(game.paths.root());
+    struct Wav {
+        std::optional<audio::WavFormat> format; // nullopt — не WAV
+        std::uint64_t size = 0;
+    };
+    std::map<std::string, Wav> files; // путь — вид файла (читается один раз)
+    std::set<std::pair<std::string, std::string>> reported; // файл данных — путь
+    const auto report = [](std::vector<ProjectIssue>& list, const AssetRef& ref, const std::string& message) {
+        data::DataIssue issue = data::fieldIssue(ref.file, ref.field, message);
+        list.push_back({ref.file, std::move(issue.field), std::move(issue.message)});
+    };
+    for (const AssetRef& ref : refs) {
+        std::string actual;
+        if (ref.kind != AssetKind::Audio || !validAssetPath(ref.path) || !disk.exists(ref.path, actual) ||
+            !reported.insert({ref.file, ref.path}).second) {
+            continue;
+        }
+        auto known = files.find(ref.path);
+        if (known == files.end()) {
+            Wav wav;
+            if (const std::optional<std::vector<std::uint8_t>> head =
+                    core::readFileHead(disk.full(ref.path), kWavHead)) {
+                wav.format = audio::readWavFormat(*head);
+            }
+            if (wav.format) {
+                wav.size = core::fileSize(disk.full(ref.path)).value_or(0);
+            }
+            known = files.emplace(ref.path, wav).first;
+        }
+        const Wav& wav = known->second;
+        if (!wav.format) {
+            continue; // не WAV или блока fmt нет в начале файла — такой файл не разберёт и игра
+        }
+        if (!wav.format->playable()) {
+            const std::string codec =
+                wav.format->bits > 0
+                    ? core::msg("assets.wavBits", "{0}, {1} бит", audio::wavCodecName(*wav.format), wav.format->bits)
+                    : audio::wavCodecName(*wav.format);
+            report(issues, ref,
+                   core::msg("assets.wavCodec",
+                             "{0} — WAV ({1}) игра не играет: она играет WAV PCM 8–32 бита, float, A-law, µ-law и "
+                             "ADPCM; переведите файл в Ogg Vorbis («Ресурсы» → «Перевести в Ogg»)",
+                             ref.path, codec));
+            continue;
+        }
+        if (wav.size > kLargeWavBytes) {
+            report(warnings, ref,
+                   core::msg("assets.wavLarge",
+                             "{0} — WAV {1} МБ: большой файл (в игре он целиком лежит в памяти) — переведите его в "
+                             "Ogg Vorbis («Ресурсы» → «Перевести в Ogg»)",
+                             ref.path, (wav.size + 512 * 1024) / (1024 * 1024)));
         }
     }
 }

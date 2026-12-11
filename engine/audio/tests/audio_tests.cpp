@@ -192,6 +192,90 @@ TEST_CASE("MP3 и FLAC разбираются (M15a)") {
     }
 }
 
+TEST_CASE("WAV всех видов: 8, 24, 32 бита, float, A-law, µ-law, ADPCM — вид и отсчёты (M15e)") {
+    // Тон 440 Гц, 0,25 с, 8000 Гц, половина полной громкости — сделан ffmpeg (sine, volume=0.5, -c:a …). 24, 32 бита и
+    // float — WAVE_FORMAT_EXTENSIBLE (так их пишет ffmpeg), 24 бита — стерео (правый канал вдвое тише).
+    struct Kind {
+        const char* file;
+        WavCodec codec;
+        int bits;
+        bool extensible;
+        int channels;
+        double tolerance; // отличие от идеального тона: у 8 бит и сжатых видов — больше
+    };
+    const Kind kinds[] = {
+        {"tone-u8.wav", WavCodec::Pcm, 8, false, 1, 0.02},
+        {"tone-s24.wav", WavCodec::Pcm, 24, true, 2, 0.001},
+        {"tone-s32.wav", WavCodec::Pcm, 32, true, 1, 0.001},
+        {"tone-f32.wav", WavCodec::Float, 32, true, 1, 0.001},
+        {"tone-f64.wav", WavCodec::Float, 64, true, 1, 0.001},
+        {"tone-alaw.wav", WavCodec::ALaw, 8, false, 1, 0.03},
+        {"tone-mulaw.wav", WavCodec::MuLaw, 8, false, 1, 0.03},
+        {"tone-ima.wav", WavCodec::ImaAdpcm, 4, false, 1, 0.08},
+        {"tone-msadpcm.wav", WavCodec::MsAdpcm, 4, false, 1, 0.08},
+    };
+    for (const Kind& kind : kinds) {
+        const std::string name = kind.file;
+        CAPTURE(name);
+        const auto bytes = rccfrg::core::readFile(std::string(RCCFRG_TEST_AUDIO_DATA_DIR) + "/" + kind.file);
+        REQUIRE(bytes.has_value());
+        const std::optional<WavFormat> format = readWavFormat(*bytes);
+        REQUIRE(format.has_value());
+        CHECK(format->codec == kind.codec);
+        CHECK(format->bits == kind.bits);
+        CHECK(format->extensible == kind.extensible);
+        CHECK(format->channels == kind.channels);
+        CHECK(format->sampleRate == 8000);
+        CHECK(format->dataBytes > 0);
+        CHECK(format->playable());
+        const std::optional<DecodedSound> sound = decodeSound(*bytes);
+        REQUIRE(sound.has_value());
+        CHECK(sound->info.channels == kind.channels);
+        CHECK(sound->info.sampleRate == 8000);
+        // ADPCM дополняет последний блок: отсчётов не меньше 2000 и не больше блока сверху.
+        CHECK(sound->info.frames >= 2000);
+        CHECK(sound->info.frames <= 2000 + 1017);
+        REQUIRE(sound->samples.size() == sound->info.frames * static_cast<std::size_t>(kind.channels));
+        // Отсчёты — тот же тон: средний квадрат отличия от 0,5·sin(2π·440·t/8000) мал. ADPCM начинает с нуля
+        // и догоняет сигнал за несколько отсчётов — первые 64 не считаются.
+        double error = 0.0;
+        for (std::size_t i = 64; i < 2000; ++i) {
+            const double ideal = 0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * static_cast<double>(i) / 8000.0);
+            const double diff =
+                static_cast<double>(sound->samples[i * static_cast<std::size_t>(kind.channels)]) - ideal;
+            error += diff * diff;
+        }
+        CHECK(std::sqrt(error / (2000.0 - 64.0)) < kind.tolerance);
+    }
+    // WAV PCM 16 бит без EXTENSIBLE.
+    const std::vector<std::uint8_t> plain = makeWav(22050, 100);
+    const std::optional<WavFormat> pcm = readWavFormat(plain);
+    REQUIRE(pcm.has_value());
+    CHECK(pcm->codec == WavCodec::Pcm);
+    CHECK(pcm->bits == 16);
+    CHECK_FALSE(pcm->extensible);
+    CHECK(pcm->dataBytes == 200);
+    CHECK(wavCodecName(*pcm) == "PCM");
+    // Чужой кодек внутри WAV (MP3, 0x0055) и неизвестный — не играют, у них имя для сообщения.
+    std::vector<std::uint8_t> mp3 = plain;
+    mp3[20] = 0x55;
+    const std::optional<WavFormat> foreign = readWavFormat(mp3);
+    REQUIRE(foreign.has_value());
+    CHECK(foreign->codec == WavCodec::Other);
+    CHECK_FALSE(foreign->playable());
+    CHECK(wavCodecName(*foreign) == "MPEG Layer 3");
+    mp3[20] = 0x34;
+    mp3[21] = 0x12;
+    CHECK(wavCodecName(*readWavFormat(mp3)) == "0x1234");
+    // PCM 12 бит движок не играет; не WAV и обрезанный заголовок — nullopt.
+    std::vector<std::uint8_t> odd = plain;
+    odd[34] = 12;
+    CHECK_FALSE(readWavFormat(odd)->playable());
+    CHECK_FALSE(readWavFormat(std::vector<std::uint8_t>(100, 0x42)));
+    CHECK_FALSE(readWavFormat(std::span(plain).first(30)));
+    CHECK_FALSE(decodeSound(std::vector<std::uint8_t>(100, 0x42)));
+}
+
 TEST_CASE("Позиция музыки читается из главного потока, пока поток звука её двигает") {
     // Без звуковой карты miniaudio играет в «нулевое» устройство — поток звука идёт так же. Позицию
     // ведёт свой источник данных с атомарной переменной (M7a): раньше главный поток читал её прямо

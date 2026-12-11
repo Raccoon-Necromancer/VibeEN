@@ -223,6 +223,7 @@ struct SoundPreview {
     // Мелодия MIDI (M15d): петля в метаданных — в тиках, волна — синтез по SoundFont проекта (без него — пустая).
     std::shared_ptr<const audio::MidiSong> midi;
     bool silent = false; // MIDI без SoundFont: волны нет
+    std::optional<audio::WavFormat> wav; // вид файла WAV (M15e): кодек и разрядность — в сводке
 };
 
 // SoundFont в «Ресурсах» и в «Технологии → Звук» (M15d): файл разобран в фоне.

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace rccfrg::audio {
@@ -51,6 +52,40 @@ struct Waveform {
     std::vector<float> high;
 };
 [[nodiscard]] std::optional<Waveform> readWaveform(std::span<const std::uint8_t> bytes, int columns);
+
+// Звук целиком (M15e): отсчёты f32, каналы подряд, с частотой и каналами файла — вход кодера Ogg Vorbis редактора
+// (перевод большого WAV в Ogg). nullopt — формат не распознан.
+struct DecodedSound {
+    SoundInfo info;
+    std::vector<float> samples;
+};
+[[nodiscard]] std::optional<DecodedSound> decodeSound(std::span<const std::uint8_t> bytes);
+
+// Вид файла WAV по блоку fmt (M15e, решение 13 плана M15). Движок (декодер WAV miniaudio) играет PCM 8, 16, 24 и
+// 32 бита, float 32 и 64 бита, A-law, µ-law, MS ADPCM и IMA ADPCM — и в WAVE_FORMAT_EXTENSIBLE. Другие кодеки внутри
+// WAV (MP3, GSM, AAC…) не звучат: «Проверка» — ошибка с предложением перевести файл в Ogg.
+enum class WavCodec : std::uint8_t { Pcm, Float, ALaw, MuLaw, MsAdpcm, ImaAdpcm, Other };
+
+struct WavFormat {
+    std::uint16_t tag = 0; // кодек блока fmt; у WAVE_FORMAT_EXTENSIBLE — из подформата
+    WavCodec codec = WavCodec::Other;
+    int bits = 0; // бит на отсчёт (у ADPCM — 4)
+    int channels = 0;
+    int sampleRate = 0;
+    bool extensible = false; // WAVE_FORMAT_EXTENSIBLE (0xFFFE)
+    std::uint64_t dataBytes = 0; // размер блока data; 0 — блока нет в прочитанных байтах
+
+    // Декодирует ли этот WAV движок.
+    [[nodiscard]] bool playable() const noexcept;
+};
+
+// Блок fmt файла WAV (RIFF…WAVE) по началу файла head (блок fmt обычно в первых сотнях байт). nullopt — не WAV или
+// блока fmt нет в прочитанных байтах.
+[[nodiscard]] std::optional<WavFormat> readWavFormat(std::span<const std::uint8_t> head);
+
+// Название кодека WAV для сообщений: "PCM", "IEEE float", "A-law", "µ-law", "MS ADPCM", "IMA ADPCM", известные
+// чужие ("MPEG Layer 3", "GSM 6.10", "AAC"…) и "0x0055" для неизвестных.
+[[nodiscard]] std::string wavCodecName(const WavFormat& format);
 
 // Отсчёты звука (f32, каналы подряд) так, как их читает голос музыки или фона с петлёй tuning (M15b): с отсчёта
 // startFrame, frames отсчётов, порциями по chunk (как поток звука), между порциями главный поток готовит запасной
