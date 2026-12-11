@@ -4,6 +4,7 @@
 #include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/jobs.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/controls.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
@@ -49,6 +50,10 @@ public:
         // Снимки мира (M13a): миниатюры сохранений; nullptr — сохранения без миниатюр. Шрифт подписи миниатюры.
         ui::Snapshots* snapshots = nullptr;
         render::Font* captionFont = nullptr;
+        // Ввод (M16d): настройки ставят ему раскладку игрока; действия раскладки — gameplay::gameActions. nullptr —
+        // нет.
+        input::Input* input = nullptr;
+        const std::vector<gameplay::GameAction>* actions = nullptr;
     };
 
     // saveDirectory — папка сохранений и настроек (с '/' на конце или без).

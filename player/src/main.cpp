@@ -16,7 +16,10 @@
 //   --press LIST        автоматический ввод по логическим шагам, через запятую: действие@шаг
 //                       (up, down, left, right, ok, cancel, menu, dash, pageup, pagedown, debug)
 //                       или касание экрана tap:X:Y@шаг (физические пиксели окна; нажимает экранный геймпад),
-//                       например --press right@10,ok@90,down@150,tap:900:500@200
+//                       например --press right@10,ok@90,down@150,tap:900:500@200; действие плагина — по ID
+//                       (camera.snap@300); клавиша и кнопка геймпада — через раскладку (M16d): key:ИМЯ@шаг,
+//                       button:ИМЯ@шаг, удержание N шагов — key:x:40@шаг (имена — input/bindings.hpp: f, space,
+//                       lshift, escape…; south, east, back, lefttrigger…)
 //   --text TEXT@STEP    автоматический ввод текста в поле (M16a) на логическом шаге (можно несколько раз): текст и
 //                       клавиши правки {bs}, {del}, {left}, {right}, {home}, {end}; {compose:かな} — строка составления
 //                       IME (подчёркнута, ещё не принята); {{ — сам символ «{». Например --text
@@ -83,6 +86,7 @@
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/data/save_file.hpp>
+#include <rccfrg/gameplay/controls.hpp>
 #include <rccfrg/gameplay/day_time.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/formula.hpp>
@@ -131,9 +135,13 @@ namespace {
 
 // Одно нажатие автоматического ввода (--press).
 struct ScriptedInput {
+    enum class Kind { Action, PluginAction, Tap, Key, Button };
     long step = 0;
-    bool tap = false;
+    Kind kind = Kind::Action;
     input::Action action = input::Action::Ok;
+    std::string name; // PluginAction — ID действия плагина ("camera.snap")
+    int code = 0; // Key — SDL_Scancode, Button — input::PadButton
+    long hold = 0; // Key, Button: отпустить через столько шагов (0 — в том же шаге)
     float x = 0.0f;
     float y = 0.0f;
 };
@@ -240,13 +248,30 @@ std::vector<ScriptedInput> parsePresses(std::string_view list) {
         press.step = std::strtol(entry.c_str() + at + 1, nullptr, 10);
         const std::string name = entry.substr(0, at);
         if (name.starts_with("tap:")) {
-            press.tap = true;
+            press.kind = ScriptedInput::Kind::Tap;
             if (std::sscanf(name.c_str(), "tap:%f:%f", &press.x, &press.y) != 2) {
                 RCCFRG_LOG_WARN("player", "--press: касание пишется как tap:X:Y@шаг, а не «%s»", entry.c_str());
                 continue;
             }
+        } else if (name.starts_with("key:") || name.starts_with("button:")) {
+            // key:ИМЯ[:ШАГИ] и button:ИМЯ[:ШАГИ] — клавиша или кнопка геймпада (M16d): через раскладку.
+            const bool key = name.starts_with("key:");
+            std::string rest = name.substr(key ? 4 : 7);
+            if (const std::size_t colon = rest.find(':'); colon != std::string::npos) {
+                press.hold = std::max(0L, std::strtol(rest.c_str() + colon + 1, nullptr, 10));
+                rest.resize(colon);
+            }
+            press.kind = key ? ScriptedInput::Kind::Key : ScriptedInput::Kind::Button;
+            press.code = key ? static_cast<int>(input::keyFromName(rest)) : input::buttonFromName(rest);
+            if (key ? press.code == SDL_SCANCODE_UNKNOWN : press.code == input::kNoButton) {
+                RCCFRG_LOG_WARN("player", "--press: неизвестная %s «%s»", key ? "клавиша" : "кнопка", rest.c_str());
+                continue;
+            }
         } else if (const auto action = actionByName(name)) {
             press.action = *action;
+        } else if (name.find('.') != std::string::npos) {
+            press.kind = ScriptedInput::Kind::PluginAction; // действие плагина — по ID, когда данные игры загружены
+            press.name = name;
         } else {
             RCCFRG_LOG_WARN("player", "--press: неизвестное действие «%s»", name.c_str());
             continue;
@@ -1137,7 +1162,14 @@ int main(int argc, char** argv) {
                     projectMount && !projectMount->source.empty() ? projectMount->source.c_str() : "ресурсы программы");
 
     input::Input input;
-    input::applyDefaultKeyBindings(input);
+    // Действия раскладки (M16d): встроенные и плагинов; раскладку игрока ставят настройки (PlayerFlow::applySettings).
+    std::vector<std::string> actionProblems;
+    std::vector<gameplay::GameAction> gameActions = gameplay::gameActions(*game.value, &actionProblems);
+    for (const std::string& problem : actionProblems) {
+        RCCFRG_LOG_WARN("input", "%s", problem.c_str());
+    }
+    input.setBindings(gameplay::projectBindings(gameActions, game.value->project.controls.bindings));
+    input.setLongPressSteps(gameplay::longPressSteps(game.value->project.controls));
     if (options.device) {
         input.setLastDevice(*options.device);
     }
@@ -1272,6 +1304,30 @@ int main(int argc, char** argv) {
     mapContext.gameAudio.bindEffects(&gameData.database.system.audio, gameData.project.features.soundEffects);
     mapContext.gameAudio.bindMidi(gameData.database.system.audio.soundFont, gameData.project.features.midi); // M15d
     scripts.setAudio(&mapContext.gameAudio);
+    // Ввод для плагинов (API 7, M16d): действия шага и ID действий; снимок кадра screen.screenshot — в
+    // user://screenshots/ (рендер пишет его после отрисовки кадра).
+    scripts.setInput(&input, gameActions);
+    scripts.setScreenshot([&renderer, &gameData, shot = 0]() mutable {
+        if (!core::mountInfo(core::kUserScheme)) {
+            RCCFRG_LOG_WARN("player", "Снимок кадра: папки данных пользователя нет");
+            return;
+        }
+        const std::string folder = core::realPath("user://screenshots/");
+        core::createDirectories(folder);
+        char name[96];
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        std::snprintf(name, sizeof(name), "%s-%04d%02d%02d-%02d%02d%02d-%d.png",
+                      gameData.project.id.empty() ? "game" : gameData.project.id.c_str(), local.tm_year + 1900,
+                      local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec, ++shot);
+        renderer->requestScreenshot(folder + name);
+        RCCFRG_LOG_INFO("player", "Снимок кадра: %s%s", folder.c_str(), name);
+    });
 
     // Звуки окон и меню: из проекта (курсор, выбор, отмена) и из system.json (покупка и т.д.).
     const auto soundPath = [&gameData](const std::string& file) {
@@ -1345,7 +1401,9 @@ int main(int argc, char** argv) {
                              .audio = audio.get(),
                              .running = running,
                              .snapshots = &snapshots,
-                             .captionFont = text ? &text->font() : nullptr},
+                             .captionFont = text ? &text->font() : nullptr,
+                             .input = &input,
+                             .actions = &gameActions},
                             flowDirectory);
     // Панель отладки (M14b): в собранной игре (из архива) — только если возможность не выключена; плейтест из папки
     // проекта — всегда. --show-debug показывает её в любом случае.
@@ -1461,6 +1519,7 @@ int main(int argc, char** argv) {
     int fpsFrames = 0;
     long renderedFrames = 0;
     long logicSteps = 0; // номер следующего логического шага (для --press и --steps)
+    std::optional<input::Device> gameStepDevice; // последнее устройство прошлого шага игры (событие deviceChanged)
     const auto startTime = lastTime;
     bool lastFrame = false; // следующий отрисованный кадр — последний (--frames / --seconds)
     int seriesIndex = 0; // номер следующего снимка серии (--screenshot-series)
@@ -1542,8 +1601,13 @@ int main(int argc, char** argv) {
                                                    soundPath(project.sounds.cancel)});
         }
 
-        // Плагины — новым контекстом, их хранилище остаётся. Партия — по новой базе данных.
+        // Плагины — новым контекстом, их хранилище остаётся. Партия — по новой базе данных. Действия раскладки и
+        // раскладка (M16d) — по новым данным: манифесты и "controls" могли измениться.
         scripts.restart(gameData.paths, pluginList());
+        gameActions = gameplay::gameActions(gameData);
+        scripts.setInput(&input, gameActions);
+        input.setBindings(gameplay::gameBindings(gameData, gameActions, flow.settings().controls));
+        input.setLongPressSteps(gameplay::longPressSteps(project.controls));
         const int removed = gameplay::Party(gameState, gameData.database).reconcile();
 
         if (!flow.reenterMap(at.mapId, at.x, at.y, at.direction)) {
@@ -1856,13 +1920,45 @@ int main(int argc, char** argv) {
                 break; // дальше не считаем: снимок — ровно после заданного шага
             }
             for (const ScriptedInput& press : options.presses) {
-                if (press.step != logicSteps) {
+                const bool down = press.step == logicSteps;
+                const bool up = press.step + press.hold == logicSteps;
+                if (!down && !up) {
                     continue;
                 }
-                if (press.tap) {
-                    input.injectTouch(press.x, press.y);
-                } else {
-                    input.injectPress(press.action, options.device);
+                switch (press.kind) {
+                case ScriptedInput::Kind::Tap:
+                    if (down) {
+                        input.injectTouch(press.x, press.y);
+                    }
+                    break;
+                case ScriptedInput::Kind::Key:
+                    if (down) {
+                        input.injectKey(static_cast<SDL_Scancode>(press.code), true);
+                    }
+                    if (up) {
+                        input.injectKey(static_cast<SDL_Scancode>(press.code), false);
+                    }
+                    break;
+                case ScriptedInput::Kind::Button:
+                    if (down) {
+                        input.injectButton(static_cast<input::PadButton>(press.code), true);
+                    }
+                    if (up) {
+                        input.injectButton(static_cast<input::PadButton>(press.code), false);
+                    }
+                    break;
+                case ScriptedInput::Kind::PluginAction:
+                    if (const auto action = gameplay::findAction(gameActions, press.name); action && down) {
+                        input.injectPress(*action, options.device);
+                    } else if (down) {
+                        RCCFRG_LOG_WARN("player", "--press: действия «%s» нет", press.name.c_str());
+                    }
+                    break;
+                case ScriptedInput::Kind::Action:
+                    if (down) {
+                        input.injectPress(press.action, options.device);
+                    }
+                    break;
                 }
             }
             for (const ScriptedText& typed : options.texts) {
@@ -1906,6 +2002,12 @@ int main(int argc, char** argv) {
             // Шаг игры: джинглы считают шаги, часы плагинов идут (M16c).
             mapContext.gameAudio.step();
             scripts.tick();
+            // Сменилось последнее устройство (M16d) — событие плагинов на этом шаге игры (при воспроизведении —
+            // устройство из записи, то есть на том же шаге).
+            if (gameStepDevice && *gameStepDevice != input.lastDevice()) {
+                core::events().enqueue(gameplay::DeviceChanged{std::string(gameplay::deviceName(input.lastDevice()))});
+            }
+            gameStepDevice = input.lastDevice();
             {
                 // Фаза «Шина»: события, поставленные в очередь за шаг (состояние игры, сохранения, плагины) — в конце
                 // каждого шага игры, а не кадра (M16c): плагин видит одно и то же на 30 и на 144 Гц.

@@ -666,6 +666,11 @@ void PlayerFlow::loadSettings() {
 }
 
 void PlayerFlow::applySettings() {
+    if (m_deps.input != nullptr && m_deps.actions != nullptr) {
+        // Раскладка игрока поверх раскладки проекта (M16d) и порог долгого нажатия проекта.
+        m_deps.input->setBindings(gameplay::gameBindings(m_deps.game, *m_deps.actions, m_settings.controls));
+        m_deps.input->setLongPressSteps(gameplay::longPressSteps(m_deps.game.project.controls));
+    }
     m_deps.map.alwaysDash = m_settings.alwaysDash;
     m_deps.map.showDebug = m_settings.showDebug && m_debugAllowed;
     m_deps.map.effectsQuality = data::resolveEffectsQuality(m_settings.effectsQuality, core::Platform::isMobile());
