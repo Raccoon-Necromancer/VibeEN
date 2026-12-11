@@ -178,6 +178,34 @@ void ScreenScene::draw(render::Renderer& renderer, double /*alpha*/) {
     }
     m_area = ui().area(renderer.viewport());
     m_drawn = true;
+    m_keyboardTop.reset();
+    if (ui().metrics != nullptr && ui().metrics->screenKeyboardTop && m_area.unit > 0.0f) {
+        // Верх клавиатуры — в пикселях окна, проход UI — от угла области вывода.
+        const auto top = static_cast<float>(*ui().metrics->screenKeyboardTop - renderer.viewport().output.y);
+        m_keyboardTop = (top - m_area.y) / m_area.unit;
+    }
+    m_padGap.reset();
+    const input::Input& in = ui().input;
+    if (in.virtualPadVisible() && m_area.unit > 0.0f) {
+        // Круги — в пикселях окна: слева от середины окна — крестовина, справа — кнопки («≡» — вверху, не мешает).
+        const render::PixelRect& output = renderer.viewport().output;
+        const float middle = static_cast<float>(output.x) + static_cast<float>(output.width) / 2.0f;
+        float left = 0.0f;
+        float right = m_area.logicalWidth();
+        for (std::size_t i = 0; i < input::kPadElementCount; ++i) {
+            const input::PadCircle& circle = in.virtualPadLayout()[i];
+            if (circle.radius <= 0.0f || static_cast<input::PadElement>(i) == input::PadElement::Menu) {
+                continue;
+            }
+            const auto toLogical = [&](float x) { return (x - static_cast<float>(output.x) - m_area.x) / m_area.unit; };
+            if (circle.x < middle) {
+                left = std::max(left, toLogical(circle.x + circle.radius));
+            } else {
+                right = std::min(right, toLogical(circle.x - circle.radius));
+            }
+        }
+        m_padGap = std::make_pair(left, right);
+    }
 
     const float t = static_cast<float>(m_openness) / static_cast<float>(kOpenSteps);
     const float opacity = t * t * (3.0f - 2.0f * t);

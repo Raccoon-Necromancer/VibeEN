@@ -80,6 +80,7 @@ public:
 
     [[nodiscard]] gameplay::Party party() { return {state, m_game->database}; }
     [[nodiscard]] data::Database& database() { return m_game->database; }
+    [[nodiscard]] data::ProjectDef& project() { return m_game->project; }
 
     // Инвентарь — ровно эти предметы (ID → количество), без снаряжения.
     void setItems(std::initializer_list<std::pair<int, int>> items) {
@@ -124,6 +125,13 @@ public:
         input.injectPress(action);
         step();
     }
+    // Нажатие устройством device (геймпад, экранный геймпад): оно становится последним (M16b).
+    void press(Action action, input::Device device) {
+        input.injectPress(action, device);
+        step();
+    }
+    // Есть ли экранная клавиатура (телефон, M16b).
+    void setScreenKeyboard(bool available) { m_ui.screenKeyboard = available; }
 
     // Экранный геймпад, как на телефоне: окно — экран высотой 66 мм.
     void enableVirtualGamepad() {
@@ -387,4 +395,87 @@ TEST_CASE("Ввод имени: персонажа нет — экрана не�
     CHECK(ui::parseMarkup("{actor:1} и {actor:2}", markup).text == "Аня и Енотёнок");
     CHECK(gameplay::actorDisplayName(lab.state, game.database, 1,
                                      [&game](std::string_view key) { return game.text(key); }) == "Аня");
+}
+
+// --- ввод имени без клавиатуры (M16b) ---
+
+TEST_CASE("Ввод имени: сетка букв с геймпада — «отмена» стирает, буквы, «меню» — на «Готово»") {
+    ScreenLab lab(1.0);
+    lab.input.setLastDevice(input::Device::Gamepad);
+    lab.open(ui::createNameInputScene(lab.env(), nameInput()));
+    lab.step();
+    REQUIRE(lab.input.context() == input::Context::Text);
+    // Сетка прячет экранную клавиатуру, набор при этом включён.
+    CHECK_FALSE(lab.input.text().options().screenKeyboard);
+    CHECK(lab.input.text().options().kind == input::TextKind::Name);
+    for (int i = 0; i < 5; ++i) {
+        lab.press(Action::Cancel, input::Device::Gamepad); // «Енот» стёрт; пятый раз — стирать нечего
+    }
+    REQUIRE(lab.input.context() == input::Context::Text); // «отмена» в сетке экран не закрывает
+    // Кириллица: «А» — первая буква, «л» — пятая строка (строчные со второй половины), вторая колонка.
+    lab.press(Action::Ok, input::Device::Gamepad);
+    for (int i = 0; i < 4; ++i) {
+        lab.press(Action::Down, input::Device::Gamepad);
+    }
+    lab.press(Action::Right, input::Device::Gamepad);
+    lab.press(Action::Ok, input::Device::Gamepad);
+    lab.press(Action::Menu, input::Device::Gamepad); // курсор — на «Готово»
+    lab.press(Action::Ok, input::Device::Gamepad);
+    REQUIRE(lab.state.actorName(1) != nullptr);
+    CHECK(*lab.state.actorName(1) == "Ал");
+    CHECK(lab.input.context() != input::Context::Text);
+}
+
+TEST_CASE("Ввод имени: клавиша клавиатуры сменяет сетку набором, кнопка геймпада — набор сеткой") {
+    ScreenLab lab(1.0);
+    lab.input.setLastDevice(input::Device::Gamepad);
+    lab.open(ui::createNameInputScene(lab.env(), nameInput()));
+    lab.step();
+    REQUIRE_FALSE(lab.input.text().options().screenKeyboard);
+    lab.type("ик"); // набранное с клавиатуры — в поле, дальше — набор
+    CHECK(lab.input.text().options().screenKeyboard);
+    // Кнопка геймпада только показывает сетку: «действие» не принимает имя.
+    lab.press(Action::Ok, input::Device::Gamepad);
+    CHECK_FALSE(lab.input.text().options().screenKeyboard);
+    CHECK(lab.state.actorName(1) == nullptr);
+    lab.key(SDL_SCANCODE_RETURN); // Enter — снова набор, и «Готово» под курсором набора
+    REQUIRE(lab.state.actorName(1) != nullptr);
+    CHECK(*lab.state.actorName(1) == "Енотик");
+}
+
+TEST_CASE("Ввод имени на телефоне: экранная клавиатура, спрятанная игроком, — сетка; «Клавиатура» — снова набор") {
+    ScreenLab lab(1.0);
+    lab.setScreenKeyboard(true);
+    lab.input.setLastDevice(input::Device::Touch);
+    lab.open(ui::createNameInputScene(lab.env(), nameInput()));
+    lab.step();
+    CHECK(lab.input.text().options().screenKeyboard); // экранный геймпад на телефоне — экранная клавиатура
+    SDL_Event event{};
+    event.type = SDL_EVENT_SCREEN_KEYBOARD_SHOWN;
+    lab.input.handleEvent(event);
+    lab.step();
+    CHECK(lab.input.text().options().screenKeyboard);
+    event.type = SDL_EVENT_SCREEN_KEYBOARD_HIDDEN; // игрок спрятал клавиатуру жестом «назад»
+    lab.input.handleEvent(event);
+    lab.step();
+    CHECK_FALSE(lab.input.text().options().screenKeyboard);
+    // Команды сетки на телефоне: …, «Клавиатура», «По умолчанию», «Готово».
+    lab.press(Action::Menu, input::Device::Touch);
+    lab.press(Action::Up, input::Device::Touch);
+    lab.press(Action::Up, input::Device::Touch);
+    lab.press(Action::Ok, input::Device::Touch);
+    CHECK(lab.input.text().options().screenKeyboard);
+    CHECK(lab.input.context() == input::Context::Text);
+}
+
+TEST_CASE("Ввод имени: у языка без сетки (пустой список страниц) геймпад выбирает «Готово» в наборе") {
+    ScreenLab lab(1.0);
+    lab.project().controls.letterPages.emplace();
+    lab.input.setLastDevice(input::Device::Gamepad);
+    lab.open(ui::createNameInputScene(lab.env(), nameInput()));
+    lab.step();
+    CHECK(lab.input.text().options().screenKeyboard); // сетки нет — набор
+    lab.press(Action::Ok, input::Device::Gamepad);
+    CHECK(lab.input.context() != input::Context::Text);
+    CHECK(lab.state.actorName(1) == nullptr); // принято имя из базы данных
 }

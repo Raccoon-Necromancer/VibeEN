@@ -3,6 +3,7 @@ rccfrg_add_module(ui
     DEPENDS core render input audio data scene anim gameplay
     SOURCES
         src/battle_scene.cpp
+        src/letter_grid.cpp
         src/markup.cpp
         src/menu_scene.cpp
         src/message_window.cpp
@@ -20,6 +21,7 @@ rccfrg_add_module(ui
     PCH ${RCCFRG_PCH_ENTT}
     TESTS
         tests/battle_layout_tests.cpp
+        tests/letter_grid_tests.cpp
         tests/list_tests.cpp
         tests/markup_tests.cpp
         tests/screen_tests.cpp

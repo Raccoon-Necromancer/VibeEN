@@ -14,8 +14,10 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rccfrg::ui::detail {
@@ -125,6 +127,12 @@ public:
     [[nodiscard]] render::RectF toPixels(const render::RectF& logical) const noexcept;
     [[nodiscard]] ListGeometry geometry(const render::RectF& contentLogical, float rowHeightLogical) const;
 
+    // Верх экранной клавиатуры телефона в лп интерфейса от верха области (M16b, с последней отрисовки); нет — не видна.
+    [[nodiscard]] std::optional<float> keyboardTop() const noexcept { return m_keyboardTop; }
+    // Полоса между крестовиной и кнопками видимого экранного геймпада — лп интерфейса от левого края области (M16b, с
+    // последней отрисовки): окна у низа экрана встают в неё. Нет — геймпада не видно.
+    [[nodiscard]] std::optional<std::pair<float, float>> padGap() const noexcept { return m_padGap; }
+
     [[nodiscard]] std::uint64_t ticks() const noexcept { return m_ticks; }
     // Снимки мира (фон, миниатюры слотов); nullptr — нет.
     [[nodiscard]] Snapshots* snapshots() const noexcept { return m_env.snapshots; }
@@ -203,6 +211,8 @@ private:
     std::vector<const Page*> m_removed; // убрать после шага (страница могла убрать саму себя)
     bool m_popped = false; // экран уже снят со стека сцен
     render::UiArea m_area; // область интерфейса
+    std::optional<float> m_keyboardTop;
+    std::optional<std::pair<float, float>> m_padGap;
     bool m_drawn = false;
     bool m_backdropChecked = false; // решено, берёт ли экран фон-снимок (после конструктора наследника)
     bool m_backdrop = false; // экран взял фон (Snapshots::acquire)

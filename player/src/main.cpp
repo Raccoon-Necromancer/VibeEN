@@ -1241,6 +1241,8 @@ int main(int argc, char** argv) {
                                        soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                        soundPath(system.sounds.buy), soundPath(system.sounds.use),
                                        soundPath(system.sounds.equip)}};
+    // Экранная клавиатура (M16b): на телефоне; на компьютере — заглушка с --screen-keyboard.
+    uiContext.screenKeyboard = core::Platform::isMobile() || options.screenKeyboard > 0.0;
     // Экранный геймпад: на телефоне всегда, на компьютере — с --virtual-gamepad (решение 5 M8); выключенная возможность
     // (M14b) — нигде.
     std::unique_ptr<ui::VirtualGamepad> virtualGamepad;

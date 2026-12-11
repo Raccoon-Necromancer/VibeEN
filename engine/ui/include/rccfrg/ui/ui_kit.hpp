@@ -57,6 +57,9 @@ struct UiContext {
     VirtualGamepad* virtualGamepad = nullptr;
     // Строка «Панель отладки» в «Настройках»: нет в собранной игре с выключенной возможностью (M14b).
     bool debugPanel = true;
+    // Есть экранная клавиатура (телефон; на компьютере — с флагом плеера --screen-keyboard, M16b): экран ввода имени
+    // набирает ею, а в сетке букв есть команда «Клавиатура». Где она на экране — UiMetrics::screenKeyboardTop.
+    bool screenKeyboard = false;
 
     void play(const std::string& sound, float volume = 1.0f) const;
 
