@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <vector>
 
 using rccfrg::input::Action;
 using rccfrg::input::Device;
@@ -486,4 +487,227 @@ TEST_CASE("автоматический ввод: нажатие действи�
     CHECK_FALSE(input.isPressed(Action::Dash));
     CHECK(input.isReleased(Action::Dash));
     CHECK(input.moveVector().y == doctest::Approx(0.0f));
+}
+
+// --- контексты ввода и ввод текста (M16a) ---
+
+namespace {
+
+using rccfrg::input::Context;
+using rccfrg::input::ContextScope;
+using rccfrg::input::TextComposition;
+using rccfrg::input::TextEdit;
+using rccfrg::input::TextEditKind;
+
+SDL_Event textInput(const char* text) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_TEXT_INPUT;
+    event.text.text = text;
+    return event;
+}
+
+SDL_Event textEditing(const char* text, Sint32 start) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_TEXT_EDITING;
+    event.edit.text = text;
+    event.edit.start = start;
+    event.edit.length = -1;
+    return event;
+}
+
+// Нажать и отпустить клавишу между шагами.
+void tap(Input& input, SDL_Scancode scancode) {
+    input.handleEvent(key(scancode, true));
+    input.handleEvent(key(scancode, false));
+}
+
+} // namespace
+
+TEST_CASE("контексты ввода: стек, верхний — текущий, снимаются в любом порядке") {
+    Input input;
+    CHECK(input.context() == Context::Map);
+    {
+        ContextScope map(input, Context::Map);
+        ContextScope menu(input, Context::Menu);
+        CHECK(input.context() == Context::Menu);
+        CHECK(input.contextDepth() == 2);
+        ContextScope text(input, Context::Text);
+        CHECK(input.context() == Context::Text);
+        CHECK(input.text().active());
+        menu.leave(); // снят из середины стека: сверху по-прежнему «текст»
+        CHECK(input.context() == Context::Text);
+        text.leave();
+        CHECK(input.context() == Context::Map);
+        CHECK_FALSE(input.text().active());
+    }
+    CHECK(input.contextDepth() == 0);
+}
+
+TEST_CASE("контекст «текст»: буквы не нажимают действий, а набираются") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    ContextScope map(input, Context::Map);
+    ContextScope text(input, Context::Text);
+    // W, A, S, D, Z, X, пробел, Q, E, M, Tab, Shift — набор, а не направления, Ok, отмена, листание, меню и бег.
+    for (const SDL_Scancode scancode :
+         {SDL_SCANCODE_W, SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_Z, SDL_SCANCODE_X,
+          SDL_SCANCODE_SPACE, SDL_SCANCODE_Q, SDL_SCANCODE_E, SDL_SCANCODE_M, SDL_SCANCODE_TAB, SDL_SCANCODE_LSHIFT}) {
+        input.handleEvent(key(scancode, true));
+    }
+    input.handleEvent(textInput("wasd"));
+    input.beginStep();
+    for (std::size_t i = 0; i < rccfrg::input::kActionCount; ++i) {
+        CHECK_FALSE(input.isPressed(static_cast<Action>(i)));
+    }
+    CHECK(input.moveVector().x == doctest::Approx(0.0f));
+    REQUIRE(input.text().edits().size() == 1);
+    CHECK(input.text().edits()[0] == TextEdit{TextEditKind::Insert, "wasd"});
+    input.beginStep();
+    CHECK(input.text().edits().empty()); // правки — только в своём шаге
+}
+
+TEST_CASE("контекст «текст»: Backspace стирает, а не отменяет; Enter, Esc, ↑/↓ и F3 — действия") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    ContextScope text(input, Context::Text);
+    tap(input, SDL_SCANCODE_BACKSPACE);
+    tap(input, SDL_SCANCODE_LEFT);
+    tap(input, SDL_SCANCODE_RIGHT);
+    tap(input, SDL_SCANCODE_HOME);
+    tap(input, SDL_SCANCODE_END);
+    tap(input, SDL_SCANCODE_DELETE);
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Cancel));
+    CHECK_FALSE(input.isPressed(Action::Left));
+    CHECK_FALSE(input.isPressed(Action::Right));
+    std::vector<TextEditKind> kinds;
+    for (const TextEdit& edit : input.text().edits()) {
+        kinds.push_back(edit.kind);
+    }
+    CHECK(kinds == std::vector<TextEditKind>{TextEditKind::Backspace, TextEditKind::Left, TextEditKind::Right,
+                                             TextEditKind::Home, TextEditKind::End, TextEditKind::Delete});
+
+    // Автоповтор системы у клавиш правки стирает дальше.
+    input.handleEvent(key(SDL_SCANCODE_BACKSPACE, true));
+    input.handleEvent(key(SDL_SCANCODE_BACKSPACE, true, true));
+    input.handleEvent(key(SDL_SCANCODE_BACKSPACE, true, true));
+    input.handleEvent(key(SDL_SCANCODE_BACKSPACE, false));
+    input.beginStep();
+    CHECK(input.text().edits().size() == 3);
+
+    tap(input, SDL_SCANCODE_RETURN);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    tap(input, SDL_SCANCODE_ESCAPE);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Cancel));
+    CHECK_FALSE(input.isTriggered(Action::Menu)); // Esc в поле — только отмена
+    tap(input, SDL_SCANCODE_DOWN);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Down));
+    tap(input, SDL_SCANCODE_F3);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Debug));
+}
+
+TEST_CASE("контекст «текст»: геймпад нажимает действия как прежде") {
+    Input input;
+    ContextScope text(input, Context::Text);
+    input.handleEvent(padButton(1, SDL_GAMEPAD_BUTTON_SOUTH, true));
+    input.handleEvent(padButton(1, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    CHECK(input.isPressed(Action::Left));
+    CHECK(input.text().edits().empty());
+}
+
+TEST_CASE("смена «текста» на стеке: удержанные клавиши не нажимают действий, пока их не отпустят") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    ContextScope map(input, Context::Map);
+    ContextScope text(input, Context::Text);
+    // Enter принимает имя: поле закрывается, Enter ещё держат — на карте он не нажимает Ok.
+    input.handleEvent(key(SDL_SCANCODE_RETURN, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    text.leave();
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    input.handleEvent(key(SDL_SCANCODE_RETURN, false));
+    input.beginStep();
+    tap(input, SDL_SCANCODE_RETURN);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok)); // отпустили и нажали снова — действие
+
+    // Z держали до поля: в поле она не Ok, после поля — тоже, пока её не отпустят.
+    input.handleEvent(key(SDL_SCANCODE_Z, true));
+    input.beginStep();
+    CHECK(input.isPressed(Action::Ok));
+    text.enter(input, Context::Text);
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    text.leave();
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+}
+
+TEST_CASE("строка составления IME: на начало шага; клавиши во время составления — у IME") {
+    Input input;
+    rccfrg::input::applyDefaultKeyBindings(input);
+    ContextScope text(input, Context::Text);
+    input.handleEvent(textEditing("にほ", 1)); // каретка SDL — в символах
+    input.beginStep();
+    CHECK(input.text().composition() == TextComposition{"にほ", 3});
+    // Enter и Backspace во время составления — у IME: не действие и не правка поля.
+    tap(input, SDL_SCANCODE_BACKSPACE);
+    tap(input, SDL_SCANCODE_RETURN);
+    input.handleEvent(textEditing("に", -1));
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    CHECK(input.text().edits().empty());
+    CHECK(input.text().composition() == TextComposition{"に", 3});
+    // Принятый текст заканчивает составление.
+    input.handleEvent(textInput("日本"));
+    input.beginStep();
+    CHECK(input.text().composition().empty());
+    REQUIRE(input.text().edits().size() == 1);
+    CHECK(input.text().edits()[0].text == "日本");
+}
+
+TEST_CASE("ввод текста выключен вне «текста»: события набора не берутся, выход из поля забывает правки") {
+    Input input;
+    input.handleEvent(textInput("a"));
+    input.beginStep();
+    CHECK(input.text().edits().empty());
+    {
+        ContextScope text(input, Context::Text);
+        input.handleEvent(textInput("b"));
+        input.injectComposition({"か", 3});
+    }
+    input.beginStep();
+    CHECK(input.text().edits().empty());
+    CHECK(input.text().composition().empty());
+}
+
+TEST_CASE("автоматический ввод текста: правки и составление видны в следующем шаге") {
+    Input input;
+    ContextScope text(input, Context::Text);
+    input.injectComposition({"かな", 6});
+    input.beginStep();
+    CHECK(input.text().composition().text == "かな");
+    input.injectText({TextEditKind::Backspace, {}});
+    input.injectText({TextEditKind::Insert, "Аня"});
+    input.beginStep();
+    CHECK(input.text().composition().empty()); // набранный текст заканчивает составление
+    REQUIRE(input.text().edits().size() == 2);
+    CHECK(input.text().edits()[1].text == "Аня");
+}
+
+TEST_CASE("место поля для окна кандидатов: в пикселях окна, плотность — от окна") {
+    Input input;
+    input.setWindowMetrics(2560, 1440, 2.0f);
+    input.setTextArea({100.0f, 200.0f, 600.0f, 60.0f, 42.0f});
+    CHECK(input.text().area() == rccfrg::input::TextArea{100.0f, 200.0f, 600.0f, 60.0f, 42.0f});
+    CHECK(rccfrg::input::utf8Advance("aйb", 2) == 3);
+    CHECK(rccfrg::input::utf8Advance("aйb", 10) == 4);
 }

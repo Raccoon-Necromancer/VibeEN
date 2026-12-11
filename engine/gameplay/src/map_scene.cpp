@@ -366,6 +366,7 @@ MapScene::~MapScene() {
 
 void MapScene::start() {
     m_covered = false;
+    m_inputContext.enter(m_context.input, input::Context::Map); // M16a: ввод читает карта
     // Эффекты экрана и частицы плагинов (API 4) — на этой карте; под меню тоже (карта стоит, эффект виден после).
     if (m_context.plugins != nullptr) {
         m_context.plugins->setScreen(this);
@@ -507,6 +508,7 @@ bool MapScene::idle() const noexcept {
 
 void MapScene::stop() {
     m_covered = true;
+    m_inputContext.leave();
 }
 
 std::uint32_t MapScene::entityCount() const noexcept {

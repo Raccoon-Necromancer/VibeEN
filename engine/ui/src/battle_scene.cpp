@@ -1490,15 +1490,16 @@ public:
         : ScreenScene(env), m_troop(command.troop), m_mapBackground(std::move(mapBackground)) {
         m_opaque = true;
         m_closeOnMenu = false;
+        m_inputContextKind = input::Context::Battle;
         // Кнопка «←» видна весь бой (раскладка не прыгает); «отмена» на первом уровне ничего не делает.
         m_keepRoot = false;
         // Странице — своё окружение экрана (живёт столько же, сколько экран).
         pushPage(std::make_unique<BattlePage>(this->env(), std::move(command), std::move(onFinish)));
     }
 
-    void start() override { RCCFRG_LOG_INFO("ui", "Экран боя (вид спереди)"); }
-
 protected:
+    void onStart() override { RCCFRG_LOG_INFO("ui", "Экран боя (вид спереди)"); }
+
     void drawBackground(render::Renderer& renderer, float opacity) override {
         const render::Viewport& viewport = renderer.viewport();
         const auto width = static_cast<float>(viewport.output.width);

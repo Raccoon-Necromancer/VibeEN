@@ -101,6 +101,15 @@ void ListWindow::draw(const UiPainter& painter, ScreenScene& screen, bool active
 
 // --- ScreenScene ---
 
+void ScreenScene::start() {
+    m_inputContext.enter(m_env.ui.input, m_inputContextKind);
+    onStart();
+}
+
+void ScreenScene::stop() {
+    m_inputContext.leave();
+}
+
 void ScreenScene::update() {
     checkBackdrop();
     ++m_ticks;

@@ -4,6 +4,7 @@
 
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/ui/screens.hpp>
 #include <rccfrg/ui/selectable_list.hpp>
@@ -94,6 +95,9 @@ public:
     ScreenScene(const ScreenScene&) = delete;
     ScreenScene& operator=(const ScreenScene&) = delete;
 
+    // Сверху стека сцен: контекст ввода экрана (меню, бой — M16a) и onStart наследника.
+    void start() final;
+    void stop() final;
     void update() final;
     void draw(render::Renderer& renderer, double alpha) final;
     // Непрозрачен и экран с готовым фоном-снимком (M13a): карта под ним не рисуется.
@@ -172,6 +176,9 @@ public:
     [[nodiscard]] float windowHeight(int rows, float rowHeight = kRow) const;
 
 protected:
+    // Экран стал верхним в стеке сцен (после контекста ввода).
+    virtual void onStart() {}
+
     // Фон под окнами: по умолчанию — размытый снимок карты (M13a), пока его нет — затемнение карты под экраном.
     // Титул и бой рисуют свой.
     virtual void drawBackground(render::Renderer& renderer, float opacity);
@@ -183,12 +190,15 @@ protected:
     bool m_opaque = false;
     // Последнюю страницу «отмена» не закрывает (титул).
     bool m_keepRoot = false;
+    // Контекст ввода экрана (M16a): меню, магазин, сохранения, титул — «меню», бой — «бой».
+    input::Context m_inputContextKind = input::Context::Menu;
 
 private:
     // Взять фон-снимок, если экран прозрачный (поверх карты): решается при первом шаге или кадре.
     void checkBackdrop();
 
     ScreenEnv m_env;
+    input::ContextScope m_inputContext; // пока экран сверху; страницы снимают свои контексты раньше (они — ниже)
     std::vector<std::unique_ptr<Page>> m_pages;
     std::vector<const Page*> m_removed; // убрать после шага (страница могла убрать саму себя)
     bool m_popped = false; // экран уже снят со стека сцен

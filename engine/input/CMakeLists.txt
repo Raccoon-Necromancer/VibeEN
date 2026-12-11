@@ -3,6 +3,7 @@ rccfrg_add_module(input
     DEPENDS core
     SOURCES
         src/input.cpp
+        src/text_input.cpp
         src/virtual_pad.cpp
     TESTS
         tests/input_tests.cpp)

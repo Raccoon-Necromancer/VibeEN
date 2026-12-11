@@ -442,6 +442,7 @@ private:
     bool m_transferring = false;
     bool m_entered = false; // start() уже был: следующий — возврат из меню или магазина
     bool m_covered = false; // сверху меню или магазин
+    input::ContextScope m_inputContext; // контекст ввода «карта», пока карта сверху (M16a)
     bool m_screenOpen = false; // открыт экран, которого ждёт событие (shop, open-menu, battle)
     // Бой поверх карты (команда battle или случайная встреча) — с переходом до конца: HP, состояния и
     // предметы в GameState — боевые, снимок для сохранения делать нельзя.

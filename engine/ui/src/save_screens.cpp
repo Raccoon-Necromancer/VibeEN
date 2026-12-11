@@ -1038,7 +1038,8 @@ public:
         pushPage(std::make_unique<TitlePage>());
     }
 
-    void start() override {
+protected:
+    void onStart() override {
         const std::string& music = env().game.project.titleScreen.music;
         if (ui().audio != nullptr) {
             if (music.empty()) {
@@ -1050,7 +1051,6 @@ public:
         RCCFRG_LOG_INFO("ui", "Титул");
     }
 
-protected:
     void drawBackground(render::Renderer& renderer, float /*opacity*/) override {
         const render::Viewport& viewport = renderer.viewport();
         const auto width = static_cast<float>(viewport.output.width);

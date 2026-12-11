@@ -95,6 +95,7 @@ void Input::clearKeyBindings() {
 
 void Input::releaseAll() noexcept {
     m_keys.fill(false);
+    m_suppressedKeys.fill(false);
     for (auto& pad : m_gamepads) {
         pad.buttons.fill(false);
         pad.leftX = 0.0f;
@@ -231,18 +232,37 @@ void Input::onKey(SDL_Scancode scancode, bool down, bool repeat) {
         return;
     }
     m_lastDevice = Device::Keyboard;
-    if (repeat) {
-        return; // автоповтор считаем сами, по логическим шагам
+    const auto key = static_cast<std::size_t>(scancode);
+    const bool text = context() == Context::Text;
+    if (text && down && (m_text.composing() || m_text.handleKey(scancode))) {
+        // Клавиша правки поля (с автоповтором системы) или клавиша, которую забрал IME: действий не нажимает.
+        if (!repeat) {
+            m_keys[key] = true;
+            m_suppressedKeys[key] = true;
+        }
+        return;
     }
-    m_keys[static_cast<std::size_t>(scancode)] = down;
+    if (repeat) {
+        return; // автоповтор действий считаем сами, по логическим шагам
+    }
+    m_keys[key] = down;
     if (!down) {
+        m_suppressedKeys[key] = false;
         return;
     }
     bool bound = false;
-    for (const auto& [key, action] : m_keyBindings) {
-        if (key == scancode) {
+    if (text) {
+        Action action{};
+        if (textContextAction(scancode, action)) {
             notePress(action);
             bound = true;
+        }
+    } else {
+        for (const auto& [bindingKey, action] : m_keyBindings) {
+            if (bindingKey == scancode) {
+                notePress(action);
+                bound = true;
+            }
         }
     }
     // Играют клавиатурой — экранный геймпад не нужен. «Назад» на Android — жест или кнопка самого
@@ -250,6 +270,72 @@ void Input::onKey(SDL_Scancode scancode, bool down, bool repeat) {
     if (bound && scancode != SDL_SCANCODE_AC_BACK) {
         hideVirtualPad();
     }
+}
+
+bool Input::textContextAction(SDL_Scancode scancode, Action& action) noexcept {
+    switch (scancode) {
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER:
+        action = Action::Ok;
+        return true;
+    case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_AC_BACK:
+        action = Action::Cancel;
+        return true;
+    case SDL_SCANCODE_UP:
+        action = Action::Up;
+        return true;
+    case SDL_SCANCODE_DOWN:
+        action = Action::Down;
+        return true;
+    case SDL_SCANCODE_F3:
+        action = Action::Debug;
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool Input::keyActive(SDL_Scancode scancode) const noexcept {
+    const auto key = static_cast<std::size_t>(scancode);
+    return m_keys[key] && !m_suppressedKeys[key];
+}
+
+ContextId Input::pushContext(Context context) {
+    const Context previous = this->context();
+    const ContextId id = m_nextContext++;
+    m_contexts.push_back({id, context});
+    onContextChanged(previous);
+    return id;
+}
+
+void Input::removeContext(ContextId id) noexcept {
+    const auto it =
+        std::find_if(m_contexts.begin(), m_contexts.end(), [id](const ContextEntry& entry) { return entry.id == id; });
+    if (it == m_contexts.end()) {
+        return;
+    }
+    const Context previous = context();
+    m_contexts.erase(it);
+    onContextChanged(previous);
+}
+
+Context Input::context() const noexcept {
+    return m_contexts.empty() ? Context::Map : m_contexts.back().context;
+}
+
+void Input::onContextChanged(Context previous) {
+    const bool text = context() == Context::Text;
+    if (text == (previous == Context::Text)) {
+        return;
+    }
+    // Клавиши, которые держат при входе в поле и выходе из него, не нажимают действий, пока их не отпустят.
+    for (std::size_t key = 0; key < m_keys.size(); ++key) {
+        if (m_keys[key]) {
+            m_suppressedKeys[key] = true;
+        }
+    }
+    m_text.setActive(text);
 }
 
 void Input::onGamepadAdded(SDL_JoystickID id) {
@@ -317,6 +403,12 @@ void Input::handleEvent(const SDL_Event& event) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
         onKey(event.key.scancode, event.key.down, event.key.repeat);
+        break;
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+        if (m_text.handleEvent(event)) {
+            m_lastDevice = Device::Keyboard;
+        }
         break;
 
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -388,8 +480,22 @@ void Input::handleEvent(const SDL_Event& event) {
 }
 
 bool Input::keyboardHeld(Action action) const noexcept {
+    if (context() == Context::Text) {
+        // В поле ввода действия дают только системные клавиши; пока идёт составление IME — ни одна.
+        if (m_text.composing()) {
+            return false;
+        }
+        for (std::size_t key = 0; key < m_keys.size(); ++key) {
+            Action mapped{};
+            if (m_keys[key] && !m_suppressedKeys[key] && textContextAction(static_cast<SDL_Scancode>(key), mapped) &&
+                mapped == action) {
+                return true;
+            }
+        }
+        return false;
+    }
     for (const auto& [key, bound] : m_keyBindings) {
-        if (bound == action && m_keys[static_cast<std::size_t>(key)]) {
+        if (bound == action && keyActive(key)) {
             return true;
         }
     }
@@ -456,6 +562,7 @@ void Input::injectTouch(float x, float y) {
 }
 
 void Input::beginStep() {
+    m_text.beginStep();
     // Клавиши и кнопки (без стика) в этом шаге — для вектора движения. Короткое нажатие между
     // шагами тоже считается: иначе быстрый тап по стрелке не сдвинул бы героя.
     std::array<bool, kActionCount> digital{};
