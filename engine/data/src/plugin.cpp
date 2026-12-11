@@ -456,6 +456,15 @@ const PluginCommandDef* PluginDef::command(std::string_view commandId) const {
     return nullptr;
 }
 
+const PluginActionDef* PluginDef::action(std::string_view actionId) const {
+    for (const PluginActionDef& def : actions) {
+        if (def.id == actionId) {
+            return &def;
+        }
+    }
+    return nullptr;
+}
+
 const PluginShaderDef* PluginDef::shader(std::string_view shaderId) const {
     for (const PluginShaderDef& def : shaders) {
         if (def.id == shaderId) {
@@ -703,6 +712,46 @@ LoadResult<PluginDef> parsePlugin(std::span<const std::uint8_t> bytes, std::stri
                 command.description = stringField(entry, "description", path, {});
                 command.args = parseFields(entry, "args", path, plugin.api);
                 plugin.commands.push_back(std::move(command));
+            }
+        }
+        if (const Json* actions = optionalField(document, "actions")) {
+            if (plugin.api < kPluginActionsApiLevel) {
+                fail("actions", core::msg("plugin.actionsApi", "поле \"actions\" — с API {0} (\"api\": {0})",
+                                          kPluginActionsApiLevel));
+            }
+            requireArray(*actions, "actions");
+            if (actions->size() > kMaxPluginActionsPerPlugin) {
+                fail("actions", core::msg("plugin.actionsCount", "действий у плагина — не больше {0}",
+                                          kMaxPluginActionsPerPlugin));
+            }
+            for (std::size_t i = 0; i < actions->size(); ++i) {
+                const std::string path = element("actions", i);
+                const Json& entry = requireObject((*actions)[i], path);
+                PluginActionDef action;
+                action.id = asNonEmptyString(field(entry, "id", path), child(path, "id"));
+                const std::string prefix = plugin.id + ".";
+                if (!action.id.starts_with(prefix) || !identifier(std::string_view(action.id).substr(prefix.size()))) {
+                    fail(child(path, "id"),
+                         core::msg("plugin.actionId", "ID действия — \"{0}<имя>\" (имя — латинские буквы, цифры и «_»)",
+                                   prefix));
+                }
+                if (plugin.action(action.id) != nullptr) {
+                    fail(child(path, "id"), core::msg("plugin.actionTaken", "действие \"{0}\" уже есть", action.id));
+                }
+                action.label = stringField(entry, "label", path, {});
+                action.description = stringField(entry, "description", path, {});
+                if (const Json* keys = optionalField(entry, "keys")) {
+                    const std::string keysPath = child(path, "keys");
+                    requireArray(*keys, keysPath);
+                    if (keys->size() > 2) {
+                        fail(keysPath, core::msg("plugin.actionKeys", "клавиш у действия — не больше двух"));
+                    }
+                    for (std::size_t k = 0; k < keys->size(); ++k) {
+                        action.keys.push_back(asNonEmptyString((*keys)[k], element(keysPath, k)));
+                    }
+                }
+                action.button = stringField(entry, "button", path, {});
+                plugin.actions.push_back(std::move(action));
             }
         }
         if (const Json* shaders = optionalField(document, "shaders")) {

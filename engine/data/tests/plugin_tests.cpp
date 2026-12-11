@@ -367,3 +367,41 @@ TEST_CASE("Манифест: \"features\" — нужные возможност�
     CHECK(parse(R"({ "format": "rccfrg.plugin", "version": 2, "id": "a", "api": 5, "features": "dash" })")
               .error.find("«features»") != std::string::npos);
 }
+
+TEST_CASE("Манифест: \"actions\" — действия плагина, с API 7 (M16d)") {
+    const auto parse = [](std::string_view json) {
+        return parsePlugin({reinterpret_cast<const std::uint8_t*>(json.data()), json.size()}, "plugin.json");
+    };
+    const auto plugin = parse(R"({ "format": "rccfrg.plugin", "version": 3, "id": "camera", "api": 7,
+        "actions": [ { "id": "camera.snap", "label": "Снимок", "description": "Снимок кадра", "keys": ["p"],
+                       "button": "back" },
+                     { "id": "camera.zoom" } ] })");
+    REQUIRE_MESSAGE(plugin.ok(), plugin.error);
+    REQUIRE(plugin.value->actions.size() == 2);
+    const PluginActionDef& snap = plugin.value->actions[0];
+    CHECK(snap.id == "camera.snap");
+    CHECK(snap.title() == "Снимок");
+    CHECK(snap.description == "Снимок кадра");
+    CHECK(snap.keys == std::vector<std::string>{"p"});
+    CHECK(snap.button == "back");
+    CHECK(plugin.value->action("camera.zoom") != nullptr);
+    CHECK(plugin.value->action("camera.zoom")->title() == "camera.zoom");
+    CHECK(plugin.value->action("camera.none") == nullptr);
+
+    const auto error = [&](std::string_view actions, int api = 7) {
+        return parse(R"({ "format": "rccfrg.plugin", "version": 3, "id": "a", "api": )" + std::to_string(api) +
+                     R"(, "actions": )" + std::string(actions) + "}")
+            .error;
+    };
+    CHECK(contains(error(R"([{ "id": "a.x" }])", 6), "«actions»"));
+    CHECK(contains(error(R"([{ "id": "b.x" }])"), "«actions[0].id»"));
+    CHECK(contains(error(R"([{ "id": "a.x y" }])"), "«actions[0].id»"));
+    CHECK(contains(error(R"([{ "id": "a.x" }, { "id": "a.x" }])"), "«actions[1].id»"));
+    CHECK(contains(error(R"([{ "id": "a.x", "keys": ["p", "o", "i"] }])"), "«actions[0].keys»"));
+    CHECK(contains(error(R"([{ "id": "a.x", "keys": "p" }])"), "«actions[0].keys»"));
+    std::string many = "[";
+    for (std::size_t i = 0; i <= kMaxPluginActionsPerPlugin; ++i) {
+        many += (i > 0 ? ", " : "") + std::string(R"({ "id": "a.x)") + std::to_string(i) + "\" }";
+    }
+    CHECK(contains(error(many + "]"), "«actions»"));
+}

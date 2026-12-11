@@ -257,6 +257,7 @@ void registerTypes() {
     core::types().add<Features>();
     core::types().add<VirtualGamepadSettings>();
     core::types().add<PadPlacement>();
+    core::types().add<ActionBinding>();
     registerParticleTypes();
 }
 

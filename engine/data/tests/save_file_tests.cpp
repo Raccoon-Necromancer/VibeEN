@@ -347,3 +347,22 @@ TEST_CASE("Команда name-input (M16a): персонаж и предел д
     CHECK_FALSE(parse(R"({ "cmd": "name-input", "actor": 1, "maxLength": 0 })").ok());
     CHECK_FALSE(parse(R"({ "cmd": "name-input" })").ok());
 }
+
+TEST_CASE("Настройки: раскладка игрока (M16d) — только изменённые действия, без неё поля нет") {
+    Settings settings;
+    CHECK(serializeSettings(settings).find("controls") == std::string::npos);
+    settings.controls = {{"ok", std::vector<std::string>{"f", "z"}, std::nullopt},
+                         {"cancel", std::nullopt, std::string("south")},
+                         {"camera.snap", std::vector<std::string>{}, std::string()}};
+    const std::string text = serializeSettings(settings);
+    CHECK(text.find("\"controls\"") != std::string::npos);
+    const auto back = parseSettings(bytes(text), "settings.json");
+    REQUIRE_MESSAGE(back.ok(), back.error);
+    CHECK(back.value->controls == settings.controls);
+    // Имена здесь не проверяются: неизвестное пропустит игра, а не разбор настроек.
+    const auto odd = parseSettings(bytes(R"({ "format": "rccfrg.settings", "version": 1,
+        "controls": [ { "action": "нет", "keys": ["???"] } ] })"),
+                                   "settings.json");
+    REQUIRE_MESSAGE(odd.ok(), odd.error);
+    CHECK(odd.value->controls.size() == 1);
+}

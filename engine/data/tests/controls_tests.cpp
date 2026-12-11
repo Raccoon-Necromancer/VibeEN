@@ -109,3 +109,37 @@ TEST_CASE("Сетка букв: ошибки в \"controls\" — с полем �
         R"(, "controls": { "letterPages": [{ "label": "A", "letters": ")" + std::string(1025, 'a') + R"(" }] })";
     CHECK(error(big).find("«controls.letterPages[0].letters»") != std::string::npos);
 }
+
+TEST_CASE("Раскладка проекта (M16d): привязки и долгое нажатие, ошибки с местом") {
+    const auto parsed = project(R"(, "controls": { "bindings": [
+        { "action": "ok", "keys": ["space", "f"] },
+        { "action": "cancel", "button": "south" },
+        { "action": "camera.snap", "keys": [], "button": "" } ], "longPress": 0.8 })");
+    REQUIRE_MESSAGE(parsed.ok(), parsed.error);
+    const ControlsDef& controls = parsed.value->controls;
+    REQUIRE(controls.bindings.size() == 3);
+    CHECK(controls.bindings[0].action == "ok");
+    CHECK(controls.bindings[0].keys == std::vector<std::string>{"space", "f"});
+    CHECK_FALSE(controls.bindings[0].button.has_value());
+    CHECK_FALSE(controls.bindings[1].keys.has_value());
+    CHECK(controls.bindings[1].button == "south");
+    CHECK(controls.bindings[2].keys == std::vector<std::string>{});
+    CHECK(controls.bindings[2].button == "");
+    CHECK(controls.longPress == doctest::Approx(0.8));
+    CHECK(project("").value->controls.longPress == doctest::Approx(kDefaultLongPress));
+    CHECK(project("").value->controls.bindings.empty());
+
+    const auto error = [](std::string_view object) {
+        return project(std::string(R"(, "controls": )") + std::string(object)).error;
+    };
+    CHECK(error(R"({ "bindings": [{ "keys": ["a"] }] })").find("«controls.bindings[0].action»") != std::string::npos);
+    CHECK(error(R"({ "bindings": [{ "action": "ok" }, { "action": "ok" }] })").find("«controls.bindings[1].action»") !=
+          std::string::npos);
+    CHECK(
+        error(R"({ "bindings": [{ "action": "ok", "keys": ["a", "b", "c"] }] })").find("«controls.bindings[0].keys»") !=
+        std::string::npos);
+    CHECK(error(R"({ "bindings": [{ "action": "ok", "button": 3 }] })").find("«controls.bindings[0].button»") !=
+          std::string::npos);
+    CHECK(error(R"({ "longPress": 5 })").find("«controls.longPress»") != std::string::npos);
+    CHECK(error(R"({ "bindings": {} })").find("«controls.bindings»") != std::string::npos);
+}

@@ -66,6 +66,44 @@ std::vector<LetterPage> parseLetterPages(const Json& pages) {
     return result;
 }
 
+// "controls.bindings": { "action", "keys"?, "button"? } — имена клавиш и кнопок проверяет «Проверка».
+std::vector<ActionBinding> parseBindings(const Json& list, const std::string& path) {
+    requireArray(list, path);
+    if (list.size() > kMaxBindings) {
+        fail(path, core::msg("project.bindingsCount", "привязок — не больше {0}", kMaxBindings));
+    }
+    std::vector<ActionBinding> result;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const std::string entryPath = element(path, i);
+        const Json& entry = list[i];
+        requireObject(entry, entryPath);
+        ActionBinding binding;
+        binding.action = asNonEmptyString(field(entry, "action", entryPath), child(entryPath, "action"));
+        if (std::any_of(result.begin(), result.end(),
+                        [&](const ActionBinding& other) { return other.action == binding.action; })) {
+            fail(child(entryPath, "action"),
+                 core::msg("project.bindingTaken", "у действия \"{0}\" уже есть привязка", binding.action));
+        }
+        if (const Json* keys = optionalField(entry, "keys")) {
+            const std::string keysPath = child(entryPath, "keys");
+            requireArray(*keys, keysPath);
+            if (keys->size() > 2) {
+                fail(keysPath, core::msg("project.bindingKeys", "клавиш у действия — не больше двух"));
+            }
+            std::vector<std::string> names;
+            for (std::size_t k = 0; k < keys->size(); ++k) {
+                names.push_back(asNonEmptyString((*keys)[k], element(keysPath, k)));
+            }
+            binding.keys = std::move(names);
+        }
+        if (const Json* button = optionalField(entry, "button")) {
+            binding.button = asString(*button, child(entryPath, "button"));
+        }
+        result.push_back(std::move(binding));
+    }
+    return result;
+}
+
 } // namespace
 
 LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::string_view sourceName) {
@@ -155,6 +193,16 @@ LoadResult<ProjectDef> parseProject(std::span<const std::uint8_t> bytes, std::st
             requireObject(*controls, "controls");
             if (const Json* pages = optionalField(*controls, "letterPages")) {
                 project.controls.letterPages = parseLetterPages(*pages);
+            }
+            if (const Json* bindings = optionalField(*controls, "bindings")) {
+                project.controls.bindings = parseBindings(*bindings, "controls.bindings");
+            }
+            if (const Json* longPress = optionalField(*controls, "longPress")) {
+                project.controls.longPress = asNumber(*longPress, "controls.longPress");
+                if (project.controls.longPress < kMinLongPress || project.controls.longPress > kMaxLongPress) {
+                    fail("controls.longPress",
+                         core::msg("project.longPress", "долгое нажатие — от {0} до {1} с", "0.2", "2"));
+                }
             }
         }
         if (const Json* icon = optionalField(document, "icon")) {

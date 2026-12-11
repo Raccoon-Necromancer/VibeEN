@@ -1,6 +1,7 @@
 #pragma once
 
 #include <rccfrg/core/reflect.hpp>
+#include <rccfrg/data/controls.hpp>
 #include <rccfrg/data/load_result.hpp>
 
 #include <nlohmann/json_fwd.hpp>
@@ -140,6 +141,8 @@ struct Settings {
     bool autoBattle = false;
     EffectsQuality effectsQuality = EffectsQuality::Auto;
     VirtualGamepadSettings virtualGamepad;
+    // Раскладка игрока поверх раскладки проекта (M16d, экран «Управление»): только изменённые действия.
+    std::vector<ActionBinding> controls;
 
     friend bool operator==(const Settings&, const Settings&) = default;
 };
@@ -159,7 +162,9 @@ RCCFRG_REFLECT(
     RCCFRG_FIELD(battleSpeed, core::range(1, 3), core::hint("скорость боя ×1…×3")),
     RCCFRG_FIELD(autoBattle, core::hint("автобой")),
     RCCFRG_FIELD(effectsQuality, core::hint("качество эффектов: auto, high, medium, low"), core::omitDefault()),
-    RCCFRG_FIELD(virtualGamepad, core::hint("экранный геймпад: размер, прозрачность, места кнопок")))
+    RCCFRG_FIELD(virtualGamepad, core::hint("экранный геймпад: размер, прозрачность, места кнопок")),
+    RCCFRG_FIELD(controls, core::omitDefault(),
+                 core::hint("раскладка игрока: действие, клавиши, кнопка геймпада (изменённые)")))
 
 [[nodiscard]] LoadResult<Settings> parseSettings(std::span<const std::uint8_t> bytes, std::string_view sourceName);
 [[nodiscard]] std::string serializeSettings(const Settings& settings);

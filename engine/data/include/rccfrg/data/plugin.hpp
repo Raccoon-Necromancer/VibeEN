@@ -35,6 +35,16 @@
 // ("features": ["weather", "battle"]; ID — data/features.hpp). Выключена в проекте — плагин грузится, а «Проверка» и
 // окно «Плагины» предупреждают.
 //
+// С API 7 (M16d, решение 11 плана M16) — необязательное поле "actions": свои действия плагина — в раскладках, на экране
+// «Управление» игрока и в «Технологии → Управление» редактора, плагин читает их input.pressed и input.triggered:
+//
+//     "actions": [ { "id": "camera.snap", "label": "Снимок", "description": "…", "keys": ["p"], "button": "back" } ]
+//
+//   ID — "<id плагина>.<имя>" (имя — латинские буквы, цифры и «_»), как у команд; "label" — текст или ключ строки
+//   "str:…"; "keys" — до двух клавиш по умолчанию, "button" — кнопка геймпада по умолчанию (имена —
+//   input/bindings.hpp); занятые встроенной раскладкой или другим плагином не назначаются (проект назначит их в
+//   «Технологии → Управление»). Действий у плагина — не больше kMaxPluginActionsPerPlugin.
+//
 // Поля параметров и аргументов: "id", "type", "label", "description", "default" и по типу:
 //   int — "min", "max" (целые); number — "min", "max"; bool; text; string-key (текст или ключ "str:…");
 //   choice — "values": [ "a", "b" ] или [ { "value": "a", "label": "А" } ]; switch, variable — ID 1…9999;
@@ -73,8 +83,14 @@ namespace rccfrg::data {
 // shaders, манифест версии 3);
 // 5 — M14b (выключатели возможностей: features.enabled и features.list, поле манифеста "features"; функции
 // выключенной возможности ничего не делают и возвращают undefined);
-// 6 — M15 (звук audio.*: музыка, фон, джинглы, звуки, разрешение audio; события musicChanged и jingleEnded).
-inline constexpr int kPluginApiLevel = 6;
+// 6 — M15 (звук audio.*: музыка, фон, джинглы, звуки, разрешение audio; события musicChanged и jingleEnded);
+// 7 — M16 (запись ввода в собранной игре — возможность inputRecording; действия плагинов: поле манифеста "actions",
+// input.pressed, input.triggered, input.longPressed, input.lastDevice, событие deviceChanged; снимок кадра
+// screen.screenshot).
+inline constexpr int kPluginApiLevel = 7;
+// С какого уровня API — поле манифеста "actions" (M16d).
+inline constexpr int kPluginActionsApiLevel = 7;
+inline constexpr std::size_t kMaxPluginActionsPerPlugin = 16;
 // Самый старый уровень, который движок ещё поддерживает.
 inline constexpr int kOldestPluginApiLevel = 1;
 
@@ -190,6 +206,17 @@ struct PluginCommandDef {
     [[nodiscard]] const PluginField* arg(std::string_view argId) const;
 };
 
+// Действие плагина (API 7, M16d).
+struct PluginActionDef {
+    std::string id; // "<плагин>.<имя>"
+    std::string label; // текст или ключ строки "str:…"; пусто — имя из ID
+    std::string description;
+    std::vector<std::string> keys; // клавиши по умолчанию (до двух)
+    std::string button; // кнопка геймпада по умолчанию; пусто — без
+
+    [[nodiscard]] const std::string& title() const noexcept { return label.empty() ? id : label; }
+};
+
 // Шейдер плагина (манифест версии 3, M13e).
 enum class PluginShaderKind : std::uint8_t { Filter, Material };
 enum class PluginShaderTarget : std::uint8_t { World, Screen };
@@ -244,10 +271,12 @@ struct PluginDef {
     std::vector<PluginField> params;
     std::vector<PluginCommandDef> commands;
     std::vector<PluginShaderDef> shaders; // версия 3
+    std::vector<PluginActionDef> actions; // API 7
 
     [[nodiscard]] const PluginField* param(std::string_view paramId) const;
     [[nodiscard]] const PluginCommandDef* command(std::string_view commandId) const;
     [[nodiscard]] const PluginShaderDef* shader(std::string_view shaderId) const;
+    [[nodiscard]] const PluginActionDef* action(std::string_view actionId) const;
     // Объявлено или есть без объявления на уровне api.
     [[nodiscard]] bool allows(std::string_view permission) const;
     // Плагин написан для API новее движка: описание параметров, команд и разрешений не разбиралось.

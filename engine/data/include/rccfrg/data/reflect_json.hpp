@@ -13,9 +13,9 @@
 //   * перечисление — по имени значения; std::array с core::keys — объект с этими ключами;
 //   * после чтения структуры — её проверка rccfrgValidate(const T&) → текст ошибки (пусто — всё верно), если она
 //     объявлена рядом с описанием.
-// Запись: дробное округляется до core::step; значение core::absent, пустая строка, структура T{} и элемент массива T{}
-// с core::omitDefault, логическое с core::omitDefault, равное значению поля по умолчанию (у структуры T{}: false или
-// true — выключатели возможностей, M14b), и пустой std::optional не пишутся.
+// Запись: дробное округляется до core::step; значение core::absent, пустая строка, пустой список (M16d), структура T{}
+// и элемент массива T{} с core::omitDefault, логическое с core::omitDefault, равное значению поля по умолчанию (у
+// структуры T{}: false или true — выключатели возможностей, M14b), и пустой std::optional не пишутся.
 
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/load_result.hpp>
@@ -96,6 +96,8 @@ template <class M> bool omitted(const M& value, const M& fallback, const core::A
         return attributes.omitDefault && value.empty();
     } else if constexpr (OptionalOf<M>::value) {
         return !value.has_value();
+    } else if constexpr (VectorOf<M>::value) {
+        return attributes.omitDefault && value.empty();
     } else if constexpr (std::is_enum_v<M> || (core::Reflected<M> && std::equality_comparable<M>)) {
         return attributes.omitDefault && value == M{};
     } else {
