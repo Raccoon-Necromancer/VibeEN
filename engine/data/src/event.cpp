@@ -877,6 +877,13 @@ EventCommand parseSaveMenu(const Json&, const std::string&, ParseContext&) {
     return {SaveMenuCommand{}};
 }
 
+EventCommand parseNameInput(const Json& object, const std::string& path, ParseContext& context) {
+    NameInputCommand command;
+    command.actor = actorId(field(object, "actor", path), child(path, "actor"), context.database);
+    command.maxLength = intRange(object, "maxLength", path, 1, kMaxNameLength, kDefaultNameLength);
+    return {command};
+}
+
 EventCommand parseSaveAccess(const Json& object, const std::string& path, ParseContext&) {
     return {SaveAccessCommand{asBool(field(object, "enabled", path), child(path, "enabled"))}};
 }
@@ -1329,6 +1336,7 @@ constexpr CommandEntry kCommands[] = {
     {"restore-music", parseRestoreMusic},
     {"stop-sounds", parseStopSounds},
     {"audio-effect", parseAudioEffect},
+    {"name-input", parseNameInput},
 };
 
 // Порядок таблицы — порядок видов EventCommand::body: по номеру вида — имя команды (commandName).

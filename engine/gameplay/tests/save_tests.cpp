@@ -511,3 +511,40 @@ TEST_CASE("Снимок: камера и параллакс (M13c) — сохр�
     CHECK_FALSE(broken("parallax", Json::array({Json{{"scrollX", 0.5}}})).ok()); // без картинки
     CHECK_FALSE(broken("parallax", Json::array({nullptr, nullptr, nullptr, nullptr, nullptr})).ok());
 }
+
+TEST_CASE("Снимок: имена персонажей, заданные игроком (M16a), — сохраняются, без них поля нет, неверные — повреждён") {
+    using Json = nlohmann::json;
+    GameSnapshot snapshot = sampleSnapshot();
+    snapshot.state.setActorName(1, "Аня");
+    snapshot.state.setActorName(2, "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD Кит");
+    const SaveHeader header = makeSaveHeader(snapshot, "Луг", 1);
+    const auto file = encodeSave(header, snapshot);
+    const auto loaded = decodeSave(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(loaded.ok(), loaded.error);
+    CHECK(loaded.value->snapshot.state.actorNames() == snapshot.state.actorNames());
+
+    const auto container = data::decodeSaveFile(file, "slot01.rccsave");
+    REQUIRE_MESSAGE(container.ok(), container.error);
+    const Json headerJson = Json::parse(container.value->header);
+    const Json body = Json::parse(container.value->body);
+    CHECK(body["state"]["names"]["1"] == "Аня");
+
+    // Без имён поля нет; сохранение без поля (до M16a) — имена из базы данных.
+    GameSnapshot plain = sampleSnapshot();
+    const auto plainContainer = data::decodeSaveFile(encodeSave(header, plain), "slot01.rccsave");
+    REQUIRE(plainContainer.ok());
+    CHECK_FALSE(Json::parse(plainContainer.value->body)["state"].contains("names"));
+    Json old = body;
+    old["state"].erase("names");
+    const auto oldLoaded = decodeSave(data::encodeSaveFile(headerJson.dump(), old.dump()), "slot01.rccsave");
+    REQUIRE_MESSAGE(oldLoaded.ok(), oldLoaded.error);
+    CHECK(oldLoaded.value->snapshot.state.actorNames().empty());
+
+    // Имя — не строка, имена — не объект: снимок повреждён.
+    Json number = body;
+    number["state"]["names"]["1"] = 5;
+    CHECK_FALSE(decodeSave(data::encodeSaveFile(headerJson.dump(), number.dump()), "slot01.rccsave").ok());
+    Json list = body;
+    list["state"]["names"] = Json::array({"Аня"});
+    CHECK_FALSE(decodeSave(data::encodeSaveFile(headerJson.dump(), list.dump()), "slot01.rccsave").ok());
+}

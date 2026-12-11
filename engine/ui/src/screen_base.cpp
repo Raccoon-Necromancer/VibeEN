@@ -340,8 +340,7 @@ std::string ScreenScene::itemHelp(data::ItemRef item, const gameplay::ActorState
 }
 
 std::string ScreenScene::actorName(int actorId) const {
-    const data::ActorDef* def = db().actor(actorId);
-    return def != nullptr ? text(def->name) : "#" + std::to_string(actorId);
+    return gameplay::actorDisplayName(m_env.state, db(), actorId, [this](std::string_view name) { return text(name); });
 }
 
 void ScreenScene::drawBacking(const UiPainter& painter, const RectF& rect) const {
@@ -432,7 +431,7 @@ void ScreenScene::drawActor(const UiPainter& painter, int actorId, const RectF& 
     const Color text = ui().color("text", colors::kText);
     const Color muted = ui().color("muted", colors::kMuted);
     const std::string level = term("menu.level", "Ур.") + " " + std::to_string(actor->level);
-    painter.textIn(this->text(def->name), row(0), kFont, ui().color("accent", colors::kAccent));
+    painter.textIn(actorName(actorId), row(0), kFont, ui().color("accent", colors::kAccent));
     if (compact) {
         painter.textIn(level, row(0), kSmallFont, text, render::TextAlign::Right);
     } else {

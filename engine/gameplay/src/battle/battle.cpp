@@ -241,7 +241,7 @@ void BattleManager::start() {
         Battler b;
         b.ref = {Side::Party, static_cast<int>(m_party.size())};
         b.actorId = actorId;
-        b.name = text(def->name);
+        b.name = actorDisplayName(m_state, m_db, actorId, [this](std::string_view name) { return text(name); });
         b.level = actor->level;
         b.hp = actor->hp;
         b.mp = actor->mp;

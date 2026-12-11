@@ -150,6 +150,19 @@ int GameState::equippedCount(data::ItemRef item) const noexcept {
     return count;
 }
 
+const std::string* GameState::actorName(int id) const noexcept {
+    const auto it = m_actorNames.find(id);
+    return it != m_actorNames.end() ? &it->second : nullptr;
+}
+
+void GameState::setActorName(int id, std::string name) {
+    if (name.empty()) {
+        m_actorNames.erase(id);
+    } else {
+        m_actorNames[id] = std::move(name);
+    }
+}
+
 bool GameState::check(const data::Condition& condition, std::string_view mapId, int eventId) const {
     if (condition.switchCheck && switchValue(condition.switchCheck->id) != condition.switchCheck->value) {
         return false;

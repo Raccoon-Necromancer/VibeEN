@@ -826,6 +826,20 @@ bool MapScene::openSaveMenu() {
     return true;
 }
 
+bool MapScene::openNameInput(const data::NameInputCommand& command) {
+    if (m_context.screens == nullptr) {
+        RCCFRG_LOG_WARN("event", "Команда name-input: экранов нет — пропущена");
+        return false;
+    }
+    std::unique_ptr<scene::Scene> screen = m_context.screens->createNameInput(command);
+    if (!screen) {
+        return false;
+    }
+    m_screenOpen = true;
+    scenes().push(std::move(screen));
+    return true;
+}
+
 bool MapScene::openBattle(const data::BattleCommand& command) {
     if (m_context.screens == nullptr) {
         RCCFRG_LOG_WARN("event", "Команда battle: экранов нет — бой пропущен");

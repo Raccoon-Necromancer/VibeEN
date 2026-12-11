@@ -118,6 +118,13 @@ public:
     // Сколько вещи item надето на персонажей партии.
     [[nodiscard]] int equippedCount(data::ItemRef item) const noexcept;
 
+    // Имя персонажа, заданное игроком (команда «Ввод имени», M16a); nullptr — имя из базы данных (actorDisplayName).
+    [[nodiscard]] const std::string* actorName(int id) const noexcept;
+    // Записать имя персонажа; пустое — снова имя из базы данных. Не меняет revision(): страницы событий от имён не
+    // зависят.
+    void setActorName(int id, std::string name);
+    [[nodiscard]] const std::map<int, std::string>& actorNames() const noexcept { return m_actorNames; }
+
     // Можно ли игроку открыть главное меню (команда "menu-access").
     [[nodiscard]] bool menuEnabled() const noexcept { return m_menuEnabled; }
     void setMenuEnabled(bool enabled);
@@ -181,6 +188,7 @@ private:
     std::array<std::map<int, int>, data::kItemKindCount> m_inventory;
     std::vector<int> m_party;
     std::map<int, ActorState> m_actors;
+    std::map<int, std::string> m_actorNames; // имена, заданные игроком (M16a)
     bool m_menuEnabled = true;
     bool m_saveEnabled = true;
     std::uint64_t m_playFrames = 0;
@@ -190,6 +198,20 @@ private:
     std::uint64_t m_revision = 0;
     PublishFlag m_publish;
 };
+
+// Имя персонажа для показа (M16a): заданное игроком (GameState::actorName) — как есть, иначе имя из базы данных через
+// translate (ключ строки или текст → текст); персонажа нет в базе — "#id".
+template <typename Translate>
+[[nodiscard]] std::string actorDisplayName(const GameState& state, const data::Database& db, int id,
+                                           const Translate& translate) {
+    if (const std::string* own = state.actorName(id)) {
+        return *own;
+    }
+    if (const data::ActorDef* def = db.actor(id)) {
+        return translate(def->name);
+    }
+    return "#" + std::to_string(id);
+}
 
 // Методы для плагинов (state.* в JavaScript, шаг M12e): имя, разрешение, уровень API, описание для списка API.
 RCCFRG_REFLECT(GameState,

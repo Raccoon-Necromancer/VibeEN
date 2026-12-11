@@ -98,6 +98,7 @@ public:
     [[nodiscard]] render::Renderer& renderer() const noexcept { return m_renderer; }
     [[nodiscard]] const render::UiArea& area() const noexcept { return m_area; }
     [[nodiscard]] float opacity() const noexcept { return m_opacity; }
+    [[nodiscard]] const UiContext& context() const noexcept { return m_context; }
     // Прямоугольник в лп интерфейса (от угла области UI) → физические пиксели.
     [[nodiscard]] render::RectF toPixels(const render::RectF& logical) const noexcept;
     [[nodiscard]] float px(float logical) const noexcept { return m_area.px(logical); }

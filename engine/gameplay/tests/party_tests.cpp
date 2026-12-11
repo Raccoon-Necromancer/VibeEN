@@ -431,7 +431,14 @@ struct ShopHost final : EventHost {
         open = true;
         return true;
     }
+    bool openNameInput(const data::NameInputCommand& command) override {
+        names.push_back(command.actor * 100 + command.maxLength);
+        open = true;
+        return true;
+    }
     bool screenOpen() const override { return open; }
+
+    std::vector<int> names; // персонаж × 100 + предел длины
 };
 
 } // namespace
@@ -840,4 +847,33 @@ TEST_CASE("Горячая перезагрузка: партия сверяет�
     CHECK(hero->states.empty());
     CHECK(hero->hp == 1); // без меча наибольшее HP выросло, текущее не меняется
     CHECK(Party(state, fresh).reconcile() == 0);
+}
+
+TEST_CASE("Команда name-input (M16a): экран «Ввод имени», событие ждёт его закрытия; без экранов — пропускается") {
+    const data::Database db = menuDatabase();
+    GameState state;
+    MessageModel messages;
+    ShopHost host;
+    EventInterpreter interpreter(state, messages, &host, &db);
+    const std::string text = R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1, "height": 1,
+      "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
+      "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [
+          { "cmd": "name-input", "actor": 1, "maxLength": 6 },
+          { "cmd": "set-var", "id": 1, "value": 1 } ] } ] } ] })";
+    const data::MapDef map = value(data::parseMap(bytes(text), "m.json", &db));
+    interpreter.start(map.events[0].pages[0].commands, "m", 1);
+    interpreter.update();
+    CHECK(host.names == std::vector<int>{106});
+    interpreter.update(); // экран открыт — ждём
+    CHECK(state.variable(1) == 0);
+    host.open = false;
+    interpreter.update();
+    CHECK(state.variable(1) == 1);
+
+    // Без экранов (проверки без окна, бой) команда пропускается.
+    GameState other;
+    EventInterpreter bare(other, messages, nullptr, &db);
+    bare.start(map.events[0].pages[0].commands, "m", 1);
+    bare.update();
+    CHECK(other.variable(1) == 1);
 }

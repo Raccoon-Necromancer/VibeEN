@@ -6,6 +6,7 @@ rccfrg_add_module(ui
         src/markup.cpp
         src/menu_scene.cpp
         src/message_window.cpp
+        src/name_input_scene.cpp
         src/save_screens.cpp
         src/screen_base.cpp
         src/selectable_list.cpp

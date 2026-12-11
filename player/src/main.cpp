@@ -1748,9 +1748,10 @@ int main(int argc, char** argv) {
                     continue;
                 }
                 char member[256];
-                std::snprintf(member, sizeof(member), "\n%s · ур. %d (опыт %d) · HP %d/%d · MP %d/%d",
-                              gameData.text(def->name).c_str(), actor->level, actor->exp, actor->hp,
-                              party.maxHp(*actor), actor->mp, party.maxMp(*actor));
+                const std::string name = gameplay::actorDisplayName(
+                    gameState, gameData.database, id, [&gameData](std::string_view key) { return gameData.text(key); });
+                std::snprintf(member, sizeof(member), "\n%s · ур. %d (опыт %d) · HP %d/%d · MP %d/%d", name.c_str(),
+                              actor->level, actor->exp, actor->hp, party.maxHp(*actor), actor->mp, party.maxMp(*actor));
                 state += member;
                 for (const auto& [slot, worn] : actor->equipment) {
                     if (const data::EquipmentDef* equipment = gameData.database.equipmentDef(worn.kind, worn.id)) {

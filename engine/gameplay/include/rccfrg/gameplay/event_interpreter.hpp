@@ -46,6 +46,8 @@ public:
     virtual bool openShop(const data::ShopCommand& /*command*/) { return false; }
     virtual bool openMenu() { return false; }
     virtual bool openSaveMenu() { return false; }
+    // Экран «Ввод имени» (команда "name-input", M16a); false — экранов нет (или бой): команда пропускается.
+    virtual bool openNameInput(const data::NameInputCommand& /*command*/) { return false; }
     // Бой (команда "battle") — экран поверх карты, событие ждёт его конца; false — экранов нет,
     // команда пропускается. Исход боя забирают после закрытия экрана (nullopt — неизвестен:
     // после поражения игра ушла на титул или загрузку).

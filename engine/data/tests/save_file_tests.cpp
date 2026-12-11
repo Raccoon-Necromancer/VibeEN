@@ -326,3 +326,24 @@ TEST_CASE("Команды save-menu и save-access") {
     CHECK(std::holds_alternative<SaveMenuCommand>(c.at(0).body));
     CHECK_FALSE(std::get<SaveAccessCommand>(c.at(1).body).enabled);
 }
+
+TEST_CASE("Команда name-input (M16a): персонаж и предел длины 1–16, по умолчанию 8") {
+    const auto parse = [](const char* command) {
+        return parseMap(bytes(std::string(R"({ "format": "rccfrg.map", "version": 3, "id": "m", "width": 1,
+          "height": 1, "tilemaps": [], "layers": [ { "name": "g", "tiles": [-1] } ],
+          "events": [ { "id": 1, "x": 0, "y": 0, "pages": [ { "commands": [ )") +
+                              command + " ] } ] } ] }"),
+                        "m.json");
+    };
+    const auto map =
+        parse(R"({ "cmd": "name-input", "actor": 2, "maxLength": 12 }, { "cmd": "name-input", "actor": 1 })");
+    REQUIRE_MESSAGE(map.ok(), map.error);
+    const CommandList& c = map.value->events.at(0).pages.at(0).commands;
+    CHECK(std::get<NameInputCommand>(c.at(0).body).actor == 2);
+    CHECK(std::get<NameInputCommand>(c.at(0).body).maxLength == 12);
+    CHECK(std::get<NameInputCommand>(c.at(1).body).maxLength == kDefaultNameLength);
+    CHECK(commandName(c.at(0)) == "name-input");
+    CHECK_FALSE(parse(R"({ "cmd": "name-input", "actor": 1, "maxLength": 17 })").ok());
+    CHECK_FALSE(parse(R"({ "cmd": "name-input", "actor": 1, "maxLength": 0 })").ok());
+    CHECK_FALSE(parse(R"({ "cmd": "name-input" })").ok());
+}

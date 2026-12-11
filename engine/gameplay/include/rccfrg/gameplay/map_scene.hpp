@@ -47,6 +47,10 @@ public:
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createShop(const data::ShopCommand& command) = 0;
     // Экран сохранения (команда "save-menu"); nullptr — сохранений нет.
     [[nodiscard]] virtual std::unique_ptr<scene::Scene> createSaveMenu() { return nullptr; }
+    // Экран «Ввод имени» (команда "name-input", M16a); nullptr — нет.
+    [[nodiscard]] virtual std::unique_ptr<scene::Scene> createNameInput(const data::NameInputCommand& /*command*/) {
+        return nullptr;
+    }
     // Экран боя (команда "battle"); onFinish получает исход, когда экран закрывается сам (после
     // поражения с переходом на титул или загрузку — не вызывается). mapBackground — фон боя карты
     // ("battleBackground"; фон группы важнее). nullptr — боя нет.
@@ -305,6 +309,7 @@ private:
     bool openShop(const data::ShopCommand& command) override;
     bool openMenu() override;
     bool openSaveMenu() override;
+    bool openNameInput(const data::NameInputCommand& command) override;
     bool openBattle(const data::BattleCommand& command) override;
     [[nodiscard]] std::optional<BattleOutcome> takeBattleOutcome() override {
         return std::exchange(m_battleOutcome, {});

@@ -447,6 +447,16 @@ struct SaveAccessCommand {
     bool enabled = true;
 };
 
+// { "cmd": "name-input", "actor": 1, "maxLength": 8 } — экран «Ввод имени» (M16a): игрок вводит имя персонажа,
+// событие ждёт конца ввода. "maxLength" — предел длины в буквах (графемах), 1…kMaxNameLength, по умолчанию 8 (как в
+// MZ). Имя, заданное игроком, — в состоянии игры (GameState::actorName) и в снимке сохранения.
+inline constexpr int kMaxNameLength = 16;
+inline constexpr int kDefaultNameLength = 8;
+struct NameInputCommand {
+    int actor = 1;
+    int maxLength = kDefaultNameLength;
+};
+
 // { "cmd": "battle", "troop": 1, "canEscape": true, "canLose": false,
 //   "win": [ … ], "escape": [ … ], "lose": [ … ] }
 // Бой с группой врагов (troops.json); событие ждёт его конца и продолжает ветвью по исходу.
@@ -674,7 +684,7 @@ struct EventCommand {
                  ScreenEffectCommand, ParticlesCommand, WeatherCommand, ScrollMapCommand, CameraCommand,
                  CameraZoomCommand, ScreenShakeCommand, ParallaxCommand, TimeCommand, LightCommand, ScreenFilterCommand,
                  PlayAmbienceCommand, StopAmbienceCommand, PlayJingleCommand, FadeMusicCommand, SaveMusicCommand,
-                 RestoreMusicCommand, StopSoundsCommand, AudioEffectCommand>
+                 RestoreMusicCommand, StopSoundsCommand, AudioEffectCommand, NameInputCommand>
         body;
 };
 

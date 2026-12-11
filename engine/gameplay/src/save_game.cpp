@@ -23,6 +23,9 @@ using Json = nlohmann::json;
 
 namespace {
 
+// Имя персонажа в снимке (M16a): до kMaxNameLength графем — с запасом на эмодзи из многих кодовых точек.
+constexpr std::size_t kMaxSavedNameBytes = 1024;
+
 // Ошибка разбора снимка: текст для LoadResult.
 struct SnapshotError {
     std::string message;
@@ -302,22 +305,31 @@ Json stateToJson(const GameState& state) {
                           {"skills", actor.skills},
                           {"growth", actor.growth}});
     }
-    return {{"switches", switches},
-            {"variables", intMap(state.variables())},
-            {"selfSwitches", selfSwitches},
-            {"gold", state.gold()},
-            {"items", intMap(state.items(data::ItemKind::Item))},
-            {"weapons", intMap(state.items(data::ItemKind::Weapon))},
-            {"armors", intMap(state.items(data::ItemKind::Armor))},
-            {"accessories", intMap(state.items(data::ItemKind::Accessory))},
-            {"party", state.party()},
-            {"actors", actors},
-            {"menuEnabled", state.menuEnabled()},
-            {"saveEnabled", state.saveEnabled()},
-            {"playFrames", state.playFrames()},
-            {"steps", state.steps()},
-            {"battles", state.battleCount()},
-            {"clock", clockToJson(state.clock())}};
+    Json json = {{"switches", switches},
+                 {"variables", intMap(state.variables())},
+                 {"selfSwitches", selfSwitches},
+                 {"gold", state.gold()},
+                 {"items", intMap(state.items(data::ItemKind::Item))},
+                 {"weapons", intMap(state.items(data::ItemKind::Weapon))},
+                 {"armors", intMap(state.items(data::ItemKind::Armor))},
+                 {"accessories", intMap(state.items(data::ItemKind::Accessory))},
+                 {"party", state.party()},
+                 {"actors", actors},
+                 {"menuEnabled", state.menuEnabled()},
+                 {"saveEnabled", state.saveEnabled()},
+                 {"playFrames", state.playFrames()},
+                 {"steps", state.steps()},
+                 {"battles", state.battleCount()},
+                 {"clock", clockToJson(state.clock())}};
+    // Имена персонажей, заданные игроком (M16a): { "1": "Аня" }; нет имён — поля нет.
+    if (!state.actorNames().empty()) {
+        Json names = Json::object();
+        for (const auto& [id, name] : state.actorNames()) {
+            names[std::to_string(id)] = name;
+        }
+        json["names"] = std::move(names);
+    }
+    return json;
 }
 
 // legacy — снаряжение инвентаря сохранения версии 1 (один вид, ID → количество): вид по ID узнаёт
@@ -420,6 +432,19 @@ GameState stateFromJson(const Json& object, std::map<int, int>& legacy) {
     // Часы — с M13d; в старых сохранениях — 9:00 первого дня.
     if (const auto clock = object.find("clock"); clock != object.end()) {
         state.setClock(clockFromJson(*clock));
+    }
+    // Имена персонажей — с M16a; в старых сохранениях — из базы данных.
+    if (const auto names = object.find("names"); names != object.end()) {
+        if (!names->is_object()) {
+            broken("поле «state.names» — не объект");
+        }
+        for (const auto& [key, value] : names->items()) {
+            std::string name = stringOf(value, "state.names");
+            if (name.size() > kMaxSavedNameBytes) {
+                broken("слишком длинное имя персонажа");
+            }
+            state.setActorName(keyToInt(key), std::move(name));
+        }
     }
     return state;
 }

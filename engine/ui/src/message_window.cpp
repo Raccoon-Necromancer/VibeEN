@@ -79,8 +79,12 @@ MarkupContext makeMarkupContext(const gameplay::GameData& game, const gameplay::
         }
         const data::Database& db = game.database;
         if (key == "actor") {
-            const data::ActorDef* actor = db.actor(id);
-            return actor != nullptr ? std::optional(game.text(actor->name)) : std::nullopt;
+            // Имя, заданное игроком (M16a), иначе — из базы данных.
+            if (db.actor(id) == nullptr) {
+                return std::nullopt;
+            }
+            return gameplay::actorDisplayName(state, db, id,
+                                              [&game](std::string_view name) { return game.text(name); });
         }
         if (key == "item") {
             const data::ItemDef* item = db.item(id);

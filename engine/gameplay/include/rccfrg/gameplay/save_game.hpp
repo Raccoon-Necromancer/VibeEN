@@ -144,7 +144,8 @@ inline constexpr int kThumbnailHeight = 135;
 // порядку, "heroMaterial" и у события "material" — материал из shaders.material ({ "shader": …, "params": { … } }).
 // Звук (M15a) — тоже: "music" — путь, как прежде, "musicParams": { "volume": 80, "pitch": 120, "pan": 0 } — если не
 // 100 %, 100 % и 0; "ambience": [ звук | null, … ] — 4 дорожки фона (data/sound.hpp; все молчат — поля нет),
-// "savedMusic": { "file": …, "volume": …, "seconds": 12.5 } — музыка команды «Сохранить музыку».
+// "savedMusic": { "file": …, "volume": …, "seconds": 12.5 } — музыка команды «Сохранить музыку». Имена персонажей,
+// заданные игроком (M16a), — тоже: в "state" — "names": { "1": "Аня" } (нет имён — поля нет).
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

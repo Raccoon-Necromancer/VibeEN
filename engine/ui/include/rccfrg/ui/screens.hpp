@@ -75,6 +75,10 @@ struct ScreenEnv {
 [[nodiscard]] std::unique_ptr<scene::Scene> createShopScene(const ScreenEnv& env, data::ShopCommand command);
 // Экран сохранения поверх карты (команда "save-menu"): после записи закрывается.
 [[nodiscard]] std::unique_ptr<scene::Scene> createSaveScene(const ScreenEnv& env);
+// Экран «Ввод имени» поверх карты (команда "name-input", M16a): портрет персонажа, поле с его нынешним именем, «Готово»
+// и «По умолчанию». Набор — с клавиатуры (контекст ввода «текст», IME); Enter — выбранная команда, Esc — закрыть, не
+// меняя имени. Пустое имя не принимается. Принятое имя — в состоянии игры (GameState::setActorName).
+[[nodiscard]] std::unique_ptr<scene::Scene> createNameInputScene(const ScreenEnv& env, data::NameInputCommand command);
 // Бой (команда "battle") — непрозрачный экран поверх карты; вид — "battle.view" из system.json
 // (сейчас — вид спереди): враги на фоне, журнал сверху, команды и окно партии снизу. onFinish —
 // исход боя (не вызывается, если после поражения игрок ушёл на титул или в загрузку). Фон —
@@ -132,6 +136,9 @@ public:
     }
     [[nodiscard]] std::unique_ptr<scene::Scene> createSaveMenu() override {
         return m_env.flow != nullptr ? createSaveScene(m_env) : nullptr;
+    }
+    [[nodiscard]] std::unique_ptr<scene::Scene> createNameInput(const data::NameInputCommand& command) override {
+        return createNameInputScene(m_env, command);
     }
     [[nodiscard]] std::unique_ptr<scene::Scene> createBattle(const data::BattleCommand& command,
                                                              std::function<void(gameplay::BattleOutcome)> onFinish,

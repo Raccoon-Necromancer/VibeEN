@@ -405,6 +405,12 @@ bool EventInterpreter::execute(const data::EventCommand& command) {
                     return false;
                 }
                 return true;
+            } else if constexpr (std::is_same_v<T, data::NameInputCommand>) {
+                if (m_host != nullptr && m_host->openNameInput(cmd)) {
+                    m_waitScreen = true;
+                    return false;
+                }
+                return true;
             } else if constexpr (std::is_same_v<T, data::SaveAccessCommand>) {
                 m_state.setSaveEnabled(cmd.enabled);
                 return true;

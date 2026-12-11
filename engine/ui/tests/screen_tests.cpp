@@ -8,6 +8,8 @@
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/scene/scene_manager.hpp>
 #include <rccfrg/test/fake_renderer.hpp>
+#include <rccfrg/ui/markup.hpp>
+#include <rccfrg/ui/message_window.hpp>
 #include <rccfrg/ui/screens.hpp>
 #include <rccfrg/ui/virtual_gamepad.hpp>
 
@@ -160,6 +162,26 @@ public:
         input.injectTouch(x, y);
         step();
     }
+    // Клавиша клавиатуры: нажать и отпустить, шаг.
+    void key(SDL_Scancode scancode) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.scancode = scancode;
+        event.key.down = true;
+        input.handleEvent(event);
+        event.type = SDL_EVENT_KEY_UP;
+        event.key.down = false;
+        input.handleEvent(event);
+        step();
+    }
+    // Набрать текст (как событие набора SDL), шаг.
+    void type(const char* text) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_TEXT_INPUT;
+        event.text.text = text;
+        input.handleEvent(event);
+        step();
+    }
 
     input::Input input;
     gameplay::GameState state;
@@ -288,4 +310,81 @@ TEST_CASE("Настройки: экранный геймпад — размер,
     CHECK(pad.elements[static_cast<std::size_t>(input::PadElement::Ok)] == data::PadPlacement{});
     lab.touch(926.0f, 388.0f);
     CHECK_FALSE(lab.input.virtualPadEditing());
+}
+
+// --- ввод имени (M16a) ---
+
+namespace {
+
+data::NameInputCommand nameInput(int maxLength = 8) {
+    return {.actor = 1, .maxLength = maxLength};
+}
+
+} // namespace
+
+TEST_CASE("Ввод имени: набор с клавиатуры, буквы не нажимают действий, Backspace стирает, Enter принимает") {
+    ScreenLab lab(1.0);
+    lab.open(ui::createNameInputScene(lab.env(), nameInput()));
+    lab.step();
+    REQUIRE(lab.input.context() == input::Context::Text);
+    // Поле — с нынешним именем «Енот»: стереть его Backspace (не «отмена»).
+    for (int i = 0; i < 4; ++i) {
+        lab.key(SDL_SCANCODE_BACKSPACE);
+    }
+    REQUIRE(lab.input.context() == input::Context::Text); // экран не закрылся
+    // X и Esc в раскладке — «отмена», Z и пробел — Ok: в поле X, Z и пробел — буквы.
+    lab.key(SDL_SCANCODE_X);
+    lab.key(SDL_SCANCODE_Z);
+    lab.key(SDL_SCANCODE_SPACE);
+    lab.key(SDL_SCANCODE_DOWN); // курсор — на «По умолчанию» и обратно
+    lab.key(SDL_SCANCODE_UP);
+    lab.type("Аня");
+    CHECK(lab.state.actorName(1) == nullptr);
+    lab.key(SDL_SCANCODE_RETURN);
+    REQUIRE(lab.state.actorName(1) != nullptr);
+    CHECK(*lab.state.actorName(1) == "Аня");
+    CHECK(lab.input.context() != input::Context::Text); // поле закрыто сразу, экран гаснет
+}
+
+TEST_CASE("Ввод имени: предел длины, пустое не принимается, «По умолчанию» и отмена") {
+    ScreenLab lab(1.0);
+    lab.state.setActorName(1, "Лис");
+    lab.open(ui::createNameInputScene(lab.env(), nameInput(4)));
+    lab.step();
+    lab.type("ичка"); // «Лисичка» не помещается: «Лиси»
+    lab.input.injectText({input::TextEditKind::Home, {}});
+    for (int i = 0; i < 6; ++i) {
+        lab.input.injectText({input::TextEditKind::Delete, {}});
+    }
+    lab.type("  ");
+    lab.key(SDL_SCANCODE_RETURN); // одни пробелы — пустое имя: экран остаётся
+    CHECK(lab.input.context() == input::Context::Text);
+    CHECK(*lab.state.actorName(1) == "Лис");
+
+    // «По умолчанию» — имя из базы данных; принять его — снова имя из базы (за переводом строк).
+    lab.key(SDL_SCANCODE_DOWN);
+    lab.key(SDL_SCANCODE_RETURN);
+    lab.key(SDL_SCANCODE_RETURN);
+    CHECK(lab.state.actorName(1) == nullptr);
+
+    // Отмена — имя прежнее.
+    ScreenLab cancel(1.0);
+    cancel.state.setActorName(1, "Лис");
+    cancel.open(ui::createNameInputScene(cancel.env(), nameInput()));
+    cancel.step();
+    cancel.type("ица");
+    cancel.key(SDL_SCANCODE_ESCAPE);
+    CHECK(*cancel.state.actorName(1) == "Лис");
+    CHECK(cancel.input.context() != input::Context::Text);
+}
+
+TEST_CASE("Ввод имени: персонажа нет — экрана нет; имя игрока — в {actor:N} и в меню") {
+    ScreenLab lab(1.0);
+    CHECK(ui::createNameInputScene(lab.env(), {.actor = 99, .maxLength = 8}) == nullptr);
+    lab.state.setActorName(1, "Аня");
+    const gameplay::GameData& game = lab.env().game;
+    const ui::MarkupContext markup = ui::makeMarkupContext(game, lab.state, nullptr, nullptr);
+    CHECK(ui::parseMarkup("{actor:1} и {actor:2}", markup).text == "Аня и Енотёнок");
+    CHECK(gameplay::actorDisplayName(lab.state, game.database, 1,
+                                     [&game](std::string_view key) { return game.text(key); }) == "Аня");
 }
