@@ -131,8 +131,9 @@ bool haveFfmpeg() {
     return code == 0;
 }
 
-int run(std::vector<std::string> args) {
+int run(const std::vector<std::string>& args) {
     std::vector<const char*> argv;
+    argv.reserve(args.size() + 1);
     for (const std::string& arg : args) {
         argv.push_back(arg.c_str());
     }

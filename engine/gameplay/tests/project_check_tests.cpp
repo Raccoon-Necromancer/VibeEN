@@ -751,7 +751,8 @@ TEST_CASE("ссылки на файлы (M15e): WAV — кодек, которы
     CHECK(result.issues[0].message.find("WAV (PCM, 12 бит)") != std::string::npos);
     // Больше 20 МБ — предупреждение (файл разреженный: читается только начало).
     write("assets/audio/music/big.wav", wav(1, 16, 400));
-    std::filesystem::resize_file(root / "assets/audio/music/big.wav", gameplay::kLargeWavBytes + 4 * 1024 * 1024);
+    std::filesystem::resize_file(root / "assets/audio/music/big.wav",
+                                 gameplay::kLargeWavBytes + std::uint64_t{4} * 1024 * 1024);
     result = check("assets/audio/music/big.wav");
     CHECK(result.issues.empty());
     REQUIRE(result.warnings.size() == 1);

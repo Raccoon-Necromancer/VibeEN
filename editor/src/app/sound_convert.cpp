@@ -33,6 +33,7 @@ void EditorApp::startSoundImport(const std::string& source, const std::string& f
     job.source = source;
     job.folder = folder;
     job.widget = widget;
+    job.root = m_project->paths().root();
     job.progress = std::make_shared<std::atomic<float>>(0.0f);
     transcode::ConvertOptions options;
     options.quality = m_project->game().database.system.audio.oggQuality;
@@ -52,6 +53,7 @@ void EditorApp::startSoundConversion(const std::string& path) {
     SoundConversion job;
     job.import = false;
     job.source = path;
+    job.root = m_project->paths().root();
     job.progress = std::make_shared<std::atomic<float>>(0.0f);
     transcode::ConvertOptions options;
     options.quality = m_project->game().database.system.audio.oggQuality;
@@ -84,7 +86,9 @@ void EditorApp::updateSoundConversions() {
         }
         SoundConversion job = std::move(*it);
         it = m_conversions.erase(it);
-        if (!m_project) {
+        if (!m_project || m_project->paths().root() != job.root) {
+            RCCFRG_LOG_INFO("editor", "Перевод в Ogg Vorbis закончен для другого проекта — не нужен: %s",
+                            job.source.c_str());
             continue;
         }
         transcode::ConvertResult result;

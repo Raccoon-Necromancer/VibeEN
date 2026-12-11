@@ -627,6 +627,7 @@ private:
         std::string source; // импорт — путь на диске, перевод — путь от корня проекта
         std::string folder; // импорт — папка проекта
         unsigned int widget = 0; // импорт из поля выбора файла — виджет, которому отдать файл (0 — «Ресурсы»)
+        std::string root; // корень проекта, для которого начат перевод: открыли другой — результат не нужен
         std::shared_ptr<std::atomic<float>> progress;
         core::Future<transcode::ConvertResult> result;
     };

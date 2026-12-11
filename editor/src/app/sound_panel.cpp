@@ -31,6 +31,7 @@ const ImVec4 kWarningColor(1.0f, 0.82f, 0.4f, 1.0f);
 constexpr int kWaveColumns = 1024; // столбцов волны: окно шире — столбцы растягиваются, уже — сводятся
 constexpr double kSeamSeconds = 2.0; // «Слушать стык»: столько до конца петли и столько же после её начала
 constexpr float kMarkerGrab = 6.0f; // метку петли берут в пределах стольких пикселей
+constexpr std::uint64_t kMegabyte = std::uint64_t{1024} * 1024;
 
 // 65.34 с → "1:05.3".
 std::string clockText(double seconds) {
@@ -479,7 +480,7 @@ void EditorApp::drawConvertToOgg(const std::string& path, const SoundPreview& pr
     if (preview.wav && preview.bytes > gameplay::kLargeWavBytes) {
         ImGui::SameLine();
         ImGui::TextColored(kWarningColor, "%s",
-                           trf("sound.largeWav", std::to_string((preview.bytes + 512 * 1024) / (1024 * 1024))).c_str());
+                           trf("sound.largeWav", std::to_string((preview.bytes + kMegabyte / 2) / kMegabyte)).c_str());
     }
 }
 

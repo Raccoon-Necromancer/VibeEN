@@ -78,8 +78,8 @@ void checkMidi(const GameData& game, const std::vector<AssetRef>& refs, std::vec
 // WAV среди звуков (M15e, решение 13 плана M15): кодек, которого движок не декодирует (MP3, GSM… внутри WAV; PCM не
 // 8–32 бита), — ошибка у каждой ссылки; файл больше kLargeWavBytes — предупреждение: перевести в Ogg Vorbis. Файл
 // читается один раз: начало (kWavHead байт — блок fmt) и размер.
-inline constexpr std::size_t kWavHead = 64 * 1024;
-inline constexpr std::uint64_t kLargeWavBytes = 20ull * 1024 * 1024;
+inline constexpr std::size_t kWavHead = std::size_t{64} * 1024;
+inline constexpr std::uint64_t kLargeWavBytes = std::uint64_t{20} * 1024 * 1024;
 void checkWav(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
               std::vector<ProjectIssue>& warnings);
 

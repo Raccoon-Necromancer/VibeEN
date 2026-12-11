@@ -705,6 +705,7 @@ void checkMidi(const GameData& game, const std::vector<AssetRef>& refs, std::vec
 
 void checkWav(const GameData& game, const std::vector<AssetRef>& refs, std::vector<ProjectIssue>& issues,
               std::vector<ProjectIssue>& warnings) {
+    constexpr std::uint64_t kMegabyte = std::uint64_t{1024} * 1024;
     DiskIndex disk(game.paths.root());
     struct Wav {
         std::optional<audio::WavFormat> format; // nullopt — не WAV
@@ -755,7 +756,7 @@ void checkWav(const GameData& game, const std::vector<AssetRef>& refs, std::vect
                    core::msg("assets.wavLarge",
                              "{0} — WAV {1} МБ: большой файл (в игре он целиком лежит в памяти) — переведите его в "
                              "Ogg Vorbis («Ресурсы» → «Перевести в Ogg»)",
-                             ref.path, (wav.size + 512 * 1024) / (1024 * 1024)));
+                             ref.path, (wav.size + kMegabyte / 2) / kMegabyte));
         }
     }
 }
