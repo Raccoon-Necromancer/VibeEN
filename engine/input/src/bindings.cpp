@@ -164,9 +164,9 @@ constexpr ButtonInfo kButtons[] = {
 };
 
 constexpr ButtonInfo kSystemButtons[] = {
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, "dpup", "↑"},     {SDL_GAMEPAD_BUTTON_DPAD_DOWN, "dpdown", "↓"},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, "dpleft", "←"}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "dpright", "→"},
-    {SDL_GAMEPAD_BUTTON_START, "start", "Start"},  {SDL_GAMEPAD_BUTTON_GUIDE, "guide", "Guide"},
+    {SDL_GAMEPAD_BUTTON_DPAD_UP, "dpup", "D-pad ↑"},     {SDL_GAMEPAD_BUTTON_DPAD_DOWN, "dpdown", "D-pad ↓"},
+    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, "dpleft", "D-pad ←"}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "dpright", "D-pad →"},
+    {SDL_GAMEPAD_BUTTON_START, "start", "Start"},        {SDL_GAMEPAD_BUTTON_GUIDE, "guide", "Guide"},
 };
 
 constexpr auto kBindableKeys = [] {
