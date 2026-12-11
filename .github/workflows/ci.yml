@@ -86,7 +86,8 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          mkdir -p fuzz/data-seed fuzz/markup-seed fuzz/save-seed fuzz/image-seed fuzz/pak-seed fuzz/artifacts
+          mkdir -p fuzz/data-seed fuzz/markup-seed fuzz/save-seed fuzz/image-seed fuzz/pak-seed fuzz/record-seed \
+            fuzz/artifacts
           build/linux-asan/tests/fuzz/rccfrg_fuzz_pak --make-seed=fuzz/pak-seed/seed.rccpak
           n=0
           for f in $(git ls-files 'samples/demo/*.json' 'samples/demo/*.rccfrg' 'editor/template/*'); do
@@ -101,7 +102,14 @@ jobs:
             build/linux-asan/tests/fuzz/rccfrg_fuzz_save --make-seed="fuzz/save-seed/$n-snapshot" "$f"
             build/linux-asan/tests/fuzz/rccfrg_fuzz_save --make-header-seed="fuzz/save-seed/$n-header" "$f"
           done
-          for target in data save pak markup image; do
+          # Записи ввода из сценария «Запись ввода и воспроизведение» (tests/fuzz/fuzz_record.cpp, M16c): байт 0 — файл
+          # целиком, 1 — тело (JSON), 3 — заголовок.
+          for f in $(find build/ci-steps-linux-asan -name '*.rccrec'); do
+            n=$((n + 1)); { printf '\0'; cat "$f"; } > "fuzz/record-seed/$n"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_record --make-seed="fuzz/record-seed/$n-body" "$f"
+            build/linux-asan/tests/fuzz/rccfrg_fuzz_record --make-header-seed="fuzz/record-seed/$n-header" "$f"
+          done
+          for target in data save pak markup image record; do
             seed=fuzz/$target-seed; mkdir -p "$seed" "fuzz/$target-corpus"
             build/linux-asan/tests/fuzz/rccfrg_fuzz_$target -max_total_time=30 -timeout=10 -rss_limit_mb=4096 \
               -artifact_prefix=fuzz/artifacts/$target- "fuzz/$target-corpus" "$seed" 2>&1 | tail -n 5
@@ -903,16 +911,17 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # В доме Соседа: к сундуку — открыть (деревянный меч), к Хозяйке — истории («Хватит»), она
-          # отпускает Енотёнка в партию. Снимок — с панелью отладки.
+          # В доме Соседа: к сундуку — открыть (деревянный меч; джингл находки — 2,6 с, 156 шагов, M16c), Енотёнок
+          # ловит героя («Поймал!»), к Хозяйке — истории («Хватит»), она отпускает Енотёнка в партию. Снимок — с
+          # панелью отладки. Хозяйка ходит сама (генератор PCG32 с M16c): путь к ней — по её клеткам в этой партии.
           PRESS="down@10,down@24,down@38"
           for k in $(seq 0 10); do PRESS="$PRESS,right@$((52 + 14 * k))"; done
-          PRESS="$PRESS,up@210,ok@570,right@600,up@614,up@628,up@642,up@656,right@670,up@684,ok@700,ok@900"
-          PRESS="$PRESS,left@1000,left@1014,left@1028,down@1042,down@1056,down@1070,down@1084,left@1098,ok@1112"
-          PRESS="$PRESS,ok@1160,ok@1280,down@1400,ok@1410,ok@1530,ok@1650,ok@1800"
+          PRESS="$PRESS,up@210,ok@570,right@600,up@614,up@628,up@642,up@656,right@670,up@684,ok@700,ok@960"
+          PRESS="$PRESS,ok@1120,left@1170,left@1184,left@1198,down@1212,down@1230,ok@1248"
+          PRESS="$PRESS,ok@1296,ok@1416,down@1536,ok@1546,ok@1666,ok@1786,ok@1936"
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves --show-debug \
-            --press "$PRESS" --steps 1900 --screenshot party-${{ matrix.preset }}.png 2>&1 | tee party.log
+            --press "$PRESS" --steps 2036 --screenshot party-${{ matrix.preset }}.png 2>&1 | tee party.log
           grep -q "Снимок кадра сохранён" party.log
           if ! grep -q "\[party\] Партия: 1, 2" party.log; then
             echo "::error::Енотёнок не присоединился к партии"
@@ -1267,7 +1276,8 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-fast \
             --press "$WALK" --steps 700 2>&1 | tee auto.log
-          for line in "\[map\] Бой с группой 1" "\[battle\] Слайм A атакует!" "\[battle\] Енот получает 12 урона"; do
+          # Броски и урон — от генератора PCG32 (M16c): Слайм B ходит после Енота и бьёт его на 14.
+          for line in "\[map\] Бой с группой 1" "\[battle\] Слайм B атакует!" "\[battle\] Енот получает 14 урона"; do
             if ! grep -q "$line" effect.log; then
               echo "::error::Нет строки «$line» в логе анимаций"
               exit 1
@@ -1380,6 +1390,75 @@ jobs:
           fi
           if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|party|shop|map|save)\]" load.log; then
             echo "::error::Предупреждения в сценарии «Сохранение и загрузка»"
+            exit 1
+          fi
+      - name: Запись ввода и воспроизведение — шаг в шаг на 60, 30 и 144 кадрах (M16c, --record, --replay)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-rec saves-replay demo-changed record*.log replay*.log ./*.rccrec
+          player=build/${{ matrix.preset }}/player/rccfrg-player
+          # Запись A: бой со слаймами (плагин «Награда за бой»), разговор с Летописцем и «Ввод имени», меню →
+          # Сохранить в слот 1 → На титул → Продолжить (старт-загрузка внутри записи) и шаги после загрузки.
+          PRESS="right@10,right@24,right@38,right@52,right@66,up@90,up@104,up@118,up@132,up@146"
+          for k in $(seq 0 40); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
+          PRESS="$PRESS,right@1260,ok@1290,ok@1340,ok@1370,ok@1420,ok@1490,ok@1520"
+          PRESS="$PRESS,ok@1600,menu@1630,down@1636,down@1644,down@1652,down@1660,down@1668,ok@1680,ok@1700"
+          PRESS="$PRESS,cancel@1720,down@1730,down@1740,ok@1750,left@1760,ok@1770,ok@1850,left@1930,left@1944,down@1970"
+          xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1280x720 --new-game --save-dir saves-rec \
+            --press "$PRESS" --steps 2030 --record battle.rccrec 2>&1 | tee record-a.log
+          for line in "Запись ввода идёт: старт — новая игра" "\[battle\] Экран боя закрыт: победа" \
+                      "Ввод имени: персонаж 1" "Сохранено: слот 1" "Выход на титул" "Загружено: слот 1" \
+                      "Запись ввода окончена (выход): 2030 шагов"; do
+            if ! grep -q "$line" record-a.log; then
+              echo "::error::Нет строки «$line» в логе записи A"
+              exit 1
+            fi
+          done
+          # Запись B: плейтест с карты и клетки (--start-map, --start-pos, --start-time — в заголовке записи), ввод
+          # имени с клавиатуры и строка составления IME; запись — на 144 кадрах в секунду.
+          TALK="right@5,ok@20,ok@70,ok@100"
+          xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1280x720 --save-dir saves-rec \
+            --start-map meadow --start-pos 25,14 --start-time 20:30 --frame-rate 144 --press "$TALK,ok@230,ok@300" \
+            --text "{bs}{bs}{bs}{bs}Аня@200" --text "{compose:nihon}@215" --steps 420 --record name.rccrec \
+            2>&1 | tee record-b.log
+          grep -q "Ввод имени: персонаж 1 — «Аня»" record-b.log
+          # Воспроизведение той же сборкой: по часам, на 30 и на 144 кадрах в секунду — хеши каждые 60 шагов совпадают.
+          for run in "battle.rccrec" "battle.rccrec --frame-rate 30" "battle.rccrec --frame-rate 144" \
+                     "name.rccrec --frame-rate 30" "name.rccrec"; do
+            log=replay-$(printf '%s' "$run" | tr -c 'a-z0-9' '-').log
+            xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --save-dir saves-replay --replay $run \
+              --replay-check 2>&1 | tee "$log"
+            if ! grep -q "Воспроизведение окончено: .*расхождений нет" "$log"; then
+              echo "::error::Воспроизведение «$run» разошлось с записью"
+              exit 1
+            fi
+          done
+          grep -q "Ввод имени: персонаж 1 — «Аня»" replay-name-rccrec.log
+          grep -q "Загружено: слот 1" replay-battle-rccrec.log
+          # Другие данные (у слаймов больше HP) — расхождение видно: строка лога с шагом и частью, код выхода 1.
+          cp -r samples/demo demo-changed
+          python3 - <<'PY'
+          import json
+          path = "demo-changed/data/database/enemies.json"
+          data = json.load(open(path, encoding="utf-8"))
+          for enemy in data["enemies"]:
+              enemy["params"]["maxHp"] = enemy["params"]["maxHp"] * 3
+          json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+          if xvfb-run -a -s "-screen 0 1920x1080x24" $player --project demo-changed --save-dir saves-replay \
+               --replay battle.rccrec --replay-check 2>&1 | tee replay-changed.log; then
+            echo "::error::Воспроизведение с другими данными не заметило расхождения"
+            exit 1
+          fi
+          for line in "Данные игры не те, что при записи" "Расхождение на шаге" "расхождений: "; do
+            if ! grep -q "$line" replay-changed.log; then
+              echo "::error::Нет строки «$line» в логе воспроизведения с другими данными"
+              exit 1
+            fi
+          done
+          if grep -q "\[vulkan\]" record-a.log record-b.log replay-*.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
             exit 1
           fi
       - name: Искры в доме — частицы над очагом (M13a, автоматический ввод --press)
@@ -1920,7 +1999,7 @@ jobs:
           for k in $(seq 0 30); do PRESS="$PRESS,ok@$((200 + 25 * k))"; done
           xvfb-run -a -s "-screen 0 1920x1080x24" \
             build/${{ matrix.preset }}/player/rccfrg-player --validation --size 1920x1080 --new-game --save-dir saves-damage \
-            --press "$PRESS" --steps 276 --screenshot damage-${{ matrix.preset }}.png 2>&1 | tee damage.log
+            --press "$PRESS" --steps 351 --screenshot damage-${{ matrix.preset }}.png 2>&1 | tee damage.log
           grep -q "Снимок кадра сохранён" damage.log
           grep -Eq "\[battle\] Енот получает [0-9]+ урона" damage.log
           grep -q "Атлас глифов: страница [0-9]* — SDF-глифы" damage.log
