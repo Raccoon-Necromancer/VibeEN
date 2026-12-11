@@ -374,11 +374,12 @@ if(RCCFRG_BUILD_EDITOR)
         target_link_libraries(rccfrg_vorbisenc PUBLIC m)
     endif()
     rccfrg_third_party_quiet(rccfrg_vorbisenc)
-    # Под UBSan (пресет linux-asan): libvorbis сдвигает влево отрицательное число в таблице барков
-    # (psy.c, _vp_psy_init: ((lo-1)<<16)) — формально неопределённое поведение, на деле — обычный сдвиг
-    # дополнительного кода; нашёл тест transcode. Чужой код не правим.
+    # Под UBSan (пресет linux-asan) у libvorbis два формальных нарушения в _vp_psy_init (psy.c), оба безвредны,
+    # нашёл тест transcode: сдвиг влево отрицательного числа в таблице барков (((lo-1)<<16) — обычный сдвиг
+    # дополнительного кода) и чтение noiseoff[j][P_BANDS] на последней полосе — с множителем 0, внутри той же
+    # структуры. Чужой код не правим — как у stb, снимаем только эти проверки и только у этой цели.
     if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_C_FLAGS MATCHES "-fsanitize=[^ ]*undefined")
-        target_compile_options(rccfrg_vorbisenc PRIVATE -fno-sanitize=shift-base)
+        target_compile_options(rccfrg_vorbisenc PRIVATE -fno-sanitize=shift-base,array-bounds)
     endif()
 endif()
 
