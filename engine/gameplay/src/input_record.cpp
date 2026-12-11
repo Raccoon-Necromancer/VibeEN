@@ -478,7 +478,7 @@ data::LoadResult<InputRecord> decodeRecord(std::span<const std::uint8_t> bytes, 
                 window["safeArea"] = Json::array({list[5], list[6], list[7], list[8]});
             }
             change.window = windowFromJson(window);
-            record.windows.push_back(std::move(change));
+            record.windows.push_back(change);
         }
         for (const Json& step : arrayOf(need(body, "limits"), "limits")) {
             record.limits.push_back(u64Of(step, "limits"));

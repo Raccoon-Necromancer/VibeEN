@@ -200,7 +200,11 @@ void GameAudio::playJingle(const data::SoundSetting& jingle, bool duck) {
 }
 
 void GameAudio::step() {
-    if (m_jingleSteps > 0 && --m_jingleSteps == 0) {
+    if (m_jingleSteps <= 0) {
+        return;
+    }
+    --m_jingleSteps;
+    if (m_jingleSteps == 0) {
         core::events().enqueue(audio::JingleEnded{std::exchange(m_jingle, {})});
     }
 }
