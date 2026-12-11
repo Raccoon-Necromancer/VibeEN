@@ -139,6 +139,12 @@ public:
     float textIn(std::string_view utf8, const render::RectF& rect, float sizeLogical, render::Color color,
                  render::TextAlign align = render::TextAlign::Left, bool outline = false) const;
     [[nodiscard]] float textWidth(std::string_view utf8, float sizeLogical) const;
+    // Высота строки шрифта размером sizeLogical лп (над и под базовой линией), в пикселях.
+    [[nodiscard]] float lineHeight(float sizeLogical) const;
+    // Цвет скина по имени или fallback (UiContext::color).
+    [[nodiscard]] render::Color color(std::string_view name, render::Color fallback) const {
+        return m_context.color(name, fallback);
+    }
 
 private:
     render::Renderer& m_renderer;

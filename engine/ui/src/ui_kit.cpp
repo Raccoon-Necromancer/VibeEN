@@ -253,4 +253,13 @@ float UiPainter::textWidth(std::string_view utf8, float sizeLogical) const {
     return m_context.text->lineWidth(utf8, render::TextRenderer::pixelSizeFor(sizeLogical, m_area.unit));
 }
 
+float UiPainter::lineHeight(float sizeLogical) const {
+    if (m_context.text == nullptr) {
+        return px(sizeLogical);
+    }
+    const render::FontMetrics metrics =
+        m_context.text->metrics(render::TextRenderer::pixelSizeFor(sizeLogical, m_area.unit));
+    return metrics.ascender + metrics.descender;
+}
+
 } // namespace rccfrg::ui
