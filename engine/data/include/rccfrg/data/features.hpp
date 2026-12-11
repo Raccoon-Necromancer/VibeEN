@@ -1,9 +1,10 @@
 #pragma once
 
 // Выключатели возможностей движка (шаг M14b, решения 4, 5 и 7 плана M14). В файле проекта — объект "features":
-// пишется только выключенное, по умолчанию всё включено (проект без объекта — всё включено):
+// пишется только то, что не по умолчанию; по умолчанию всё включено (проект без объекта — всё включено), кроме записи
+// ввода в собранной игре (M16c, решение 16 плана M16) — она включается:
 //
-//   "features": { "weather": false, "battle": false }
+//   "features": { "weather": false, "battle": false, "inputRecording": true }
 //
 // Выключенная возможность ничего не стоит: её система в игре не создаётся, команды событий пропускаются (одно
 // предупреждение в лог на команду), функции API плагинов ничего не делают и возвращают undefined, строки настроек
@@ -48,6 +49,9 @@ struct Features {
     bool positionalSound = true; // позиционный звук (M15b): источники звука страниц, позиция у команды «Звук»
     bool soundEffects = true; // эффекты звука (M15c): акустика карт, команда «Эффект звука», audio.setEffect
     bool midi = true; // музыка и звуки из файлов MIDI и SoundFont (M15d)
+    // Запись ввода в собранной игре (M16c): записи двух последних запусков в user://, «Сохранить запись…» в настройках.
+    // Единственная выключенная по умолчанию.
+    bool inputRecording = false;
     // Графика.
     bool particles = true; // эффекты частиц: команда «Частицы», частицы страниц, particles.*, погода-эффект
     bool weather = true; // погода карт, команда «Погода», weather.*, гром
@@ -60,11 +64,11 @@ struct Features {
 
     friend bool operator==(const Features&, const Features&) = default;
 
-    // Всё включено (объекта "features" в файле проекта нет).
+    // Всё по умолчанию (объекта "features" в файле проекта нет): включено всё, кроме записи ввода.
     [[nodiscard]] bool allEnabled() const noexcept { return *this == Features{}; }
 };
 
-// В JSON — только выключенное (omitDefault: значение по умолчанию — true).
+// В JSON — только не по умолчанию (omitDefault: у всех, кроме inputRecording, значение по умолчанию — true).
 RCCFRG_REFLECT(Features, RCCFRG_FIELD(battle, core::omitDefault()), RCCFRG_FIELD(encounters, core::omitDefault()),
                RCCFRG_FIELD(dash, core::omitDefault()), RCCFRG_FIELD(dayTime, core::omitDefault()),
                RCCFRG_FIELD(saves, core::omitDefault()), RCCFRG_FIELD(autosave, core::omitDefault()),
@@ -73,11 +77,11 @@ RCCFRG_REFLECT(Features, RCCFRG_FIELD(battle, core::omitDefault()), RCCFRG_FIELD
                RCCFRG_FIELD(menuFormation, core::omitDefault()), RCCFRG_FIELD(plugins, core::omitDefault()),
                RCCFRG_FIELD(virtualGamepad, core::omitDefault()), RCCFRG_FIELD(debugPanel, core::omitDefault()),
                RCCFRG_FIELD(positionalSound, core::omitDefault()), RCCFRG_FIELD(soundEffects, core::omitDefault()),
-               RCCFRG_FIELD(midi, core::omitDefault()), RCCFRG_FIELD(particles, core::omitDefault()),
-               RCCFRG_FIELD(weather, core::omitDefault()), RCCFRG_FIELD(screenEffects, core::omitDefault()),
-               RCCFRG_FIELD(lighting, core::omitDefault()), RCCFRG_FIELD(parallax, core::omitDefault()),
-               RCCFRG_FIELD(pluginShaders, core::omitDefault()), RCCFRG_FIELD(saveThumbnails, core::omitDefault()),
-               RCCFRG_FIELD(dissolve, core::omitDefault()))
+               RCCFRG_FIELD(midi, core::omitDefault()), RCCFRG_FIELD(inputRecording, core::omitDefault()),
+               RCCFRG_FIELD(particles, core::omitDefault()), RCCFRG_FIELD(weather, core::omitDefault()),
+               RCCFRG_FIELD(screenEffects, core::omitDefault()), RCCFRG_FIELD(lighting, core::omitDefault()),
+               RCCFRG_FIELD(parallax, core::omitDefault()), RCCFRG_FIELD(pluginShaders, core::omitDefault()),
+               RCCFRG_FIELD(saveThumbnails, core::omitDefault()), RCCFRG_FIELD(dissolve, core::omitDefault()))
 
 // Уровень API плагинов, с которого есть выключатели (группа features, поле манифеста "features").
 inline constexpr int kFeaturesApiLevel = 5;

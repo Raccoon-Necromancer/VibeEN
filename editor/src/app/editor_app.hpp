@@ -307,7 +307,7 @@ public:
 
 private:
     enum class Pending { None, Quit, Open, New, Close };
-    enum class DialogKind { OpenProject, NewProjectFolder, AddAsset, ImportAssets };
+    enum class DialogKind { OpenProject, NewProjectFolder, AddAsset, ImportAssets, PlayRecording };
     // Вкладки палитры «Тайлы» (M11a): то, что назначено выбранному слою.
     enum class PaletteTab { Tilesets, Autotiles, Anitiles, Shadowtiles };
     // Кисти свойств в окне «Тайлмаппер».
@@ -359,6 +359,12 @@ private:
 
     void requestOpenDialog();
     void requestNewProjectDialog();
+    // «Игра → Записать ввод» (M16c): плейтест с записью в папку записей проекта; идёт — запись с этого места.
+    void recordInput();
+    // «Игра → Воспроизвести запись…»: выбор файла .rccrec и плейтест с ним.
+    void requestRecordingDialog();
+    // Папка записей ввода проекта: user://recordings/ плеера (папка данных пользователя по ID проекта).
+    [[nodiscard]] std::string recordingsDirectory() const;
     // Действие, которое теряет несохранённые изменения: сначала вопрос «Сохранить?».
     void requestPending(Pending action, std::string path = {});
     void runPending();

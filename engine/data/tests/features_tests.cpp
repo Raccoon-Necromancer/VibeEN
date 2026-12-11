@@ -44,11 +44,13 @@ TEST_CASE("Возможности: таблица и описание типа �
             REQUIRE(findFeature(info.needs) != nullptr);
             CHECK(findFeature(info.needs)->needs.empty()); // цепочка — в одно звено
         }
-        // Флажок — тот самый член структуры.
+        // Флажок — тот самый член структуры (по умолчанию включено всё, кроме записи ввода — M16c).
         Features features;
-        features.*(info.flag) = false;
+        const bool byDefault = features.*(info.flag);
+        CHECK(byDefault == (info.id != "inputRecording"));
+        features.*(info.flag) = !byDefault;
         CHECK_FALSE(features.allEnabled());
-        CHECK(std::get<bool>(type.fields[i].get(&features)) == false);
+        CHECK(std::get<bool>(type.fields[i].get(&features)) == !byDefault);
         for (const std::string_view cmd : info.commands) {
             CHECK(commandFeature(cmd) == &info);
         }
@@ -69,8 +71,9 @@ TEST_CASE("Возможности: в JSON — только выключенно
     CHECK(toJson(features).empty());
     features.weather = false;
     features.battle = false;
+    features.inputRecording = true; // единственная выключенная по умолчанию (M16c) — пишется true
     const nlohmann::json json = toJson(features);
-    CHECK(json.dump() == R"({"battle":false,"weather":false})");
+    CHECK(json.dump() == R"({"battle":false,"inputRecording":true,"weather":false})");
 
     const LoadResult<Features> back = fromJson<Features>(json, "game.rccfrg");
     REQUIRE(back.ok());

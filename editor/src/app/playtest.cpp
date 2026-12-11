@@ -79,7 +79,7 @@ void Playtest::addLine(const std::string& line) {
     m_console.addPlayerLine(line);
 }
 
-bool Playtest::sendReload(const std::vector<std::string>& files) {
+bool Playtest::sendLine(const std::string& line) {
     if (m_process == nullptr) {
         return false;
     }
@@ -87,16 +87,30 @@ bool Playtest::sendReload(const std::vector<std::string>& files) {
     if (input == nullptr) {
         return false;
     }
-    std::string line = "reload";
-    for (const std::string& file : files) {
-        line += "\t" + file;
-    }
-    line += "\n";
     if (SDL_WriteIO(input, line.data(), line.size()) != line.size() || !SDL_FlushIO(input)) {
         m_console.add(ConsoleLevel::Warning, trf("playtest.reloadFailed", SDL_GetError()));
         return false;
     }
+    return true;
+}
+
+bool Playtest::sendReload(const std::vector<std::string>& files) {
+    std::string line = "reload";
+    for (const std::string& file : files) {
+        line += "\t" + file;
+    }
+    if (!sendLine(line + "\n")) {
+        return false;
+    }
     m_console.add(ConsoleLevel::Info, trf("playtest.reloadSent", std::to_string(files.size())));
+    return true;
+}
+
+bool Playtest::sendRecord(const std::string& file) {
+    if (!sendLine("record\t" + file + "\n")) {
+        return false;
+    }
+    m_console.add(ConsoleLevel::Info, trf("playtest.recordSent", file));
     return true;
 }
 

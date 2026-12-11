@@ -73,15 +73,18 @@ void EditorApp::setFeature(std::string_view id, bool enabled) {
 
 void EditorApp::writeFeature(JsonDocument& project, std::string_view id, bool enabled,
                              std::span<const std::string_view> order) {
-    // Пишется только выключенное; незнакомые ключи (возможности движка новее) остаются как были.
+    // Пишется только то, что не по умолчанию (по умолчанию всё включено, кроме записи ввода — M16c); незнакомые ключи
+    // (возможности движка новее) остаются как были.
     JsonDocument features = valueOr(project, "features", JsonDocument::object());
     if (!features.is_object()) {
         features = JsonDocument::object();
     }
-    if (enabled) {
+    const data::FeatureInfo* info = data::findFeature(id);
+    const bool byDefault = info == nullptr || data::featureFlag(data::Features{}, *info);
+    if (enabled == byDefault) {
         features.erase(std::string(id));
     } else {
-        features[std::string(id)] = false;
+        features[std::string(id)] = enabled;
     }
     if (features.empty()) {
         project.erase("features");

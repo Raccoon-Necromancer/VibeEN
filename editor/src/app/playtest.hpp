@@ -46,6 +46,8 @@ public:
     // Горячая перезагрузка: команда "reload" с сохранёнными файлами (пусто — данные целиком). false — игра
     // не идёт или ввод процесса закрыт.
     bool sendReload(const std::vector<std::string>& files);
+    // Запись ввода с этого места (M16c): команда "record" с файлом записи. false — игра не идёт или ввод закрыт.
+    bool sendRecord(const std::string& file);
 
     // Сводки профайлера запущенной (или последней) игры; пауза — новые не добавляются.
     [[nodiscard]] ProfileHistory& profile() noexcept { return m_profile; }
@@ -56,6 +58,8 @@ public:
 
 private:
     void readOutput();
+    // Строка команды — во ввод процесса. false — игра не идёт или ввод закрыт (причина — в консоли).
+    bool sendLine(const std::string& line);
 
     Console& m_console;
     SDL_Process* m_process = nullptr;

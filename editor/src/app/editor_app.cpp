@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <iterator>
 #include <string_view>
@@ -971,6 +972,15 @@ void EditorApp::drawMenuBar() {
             const WindowPage& page = currentPage(SectionWindow::Database);
             openTestBattle(page.kind == PageKind::Records && page.records == DbSection::Troops ? database.record : 0);
         }
+        if (ImGui::MenuItem(tr("menu.game.recordInput"), nullptr, false, m_project != nullptr)) {
+            recordInput();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", tr("menu.game.recordInputHint"));
+        }
+        if (ImGui::MenuItem(tr("menu.game.playRecording"), nullptr, false, m_project != nullptr)) {
+            requestRecordingDialog();
+        }
         if (ImGui::MenuItem(tr("menu.game.check"), nullptr, false, m_project != nullptr)) {
             m_project->refresh();
             m_showCheck = true;
@@ -1341,6 +1351,57 @@ void EditorApp::requestOpenDialog() {
         context, m_window.handle(), filters, 1, nullptr, false);
 }
 
+std::string EditorApp::recordingsDirectory() const {
+    if (!m_project) {
+        return {};
+    }
+    const std::string& id = m_project->game().project.id;
+    const std::string base = core::userDataPath("RaccoonRPGForge", id.empty() ? "game" : id);
+    return base.empty() ? std::string() : base + "recordings/";
+}
+
+void EditorApp::recordInput() {
+    const std::string directory = recordingsDirectory();
+    if (directory.empty()) {
+        return;
+    }
+    char name[64];
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    std::strftime(name, sizeof(name), "rec-%Y%m%d-%H%M%S.rccrec", &local);
+    const std::string file = directory + name;
+    // Игра идёт — запись с этого места (снимок и сразу его загрузка, решение 7 плана M16); нет — плейтест с записью.
+    if (m_playtest.running() && m_playtest.sendRecord(file)) {
+        return;
+    }
+    m_console.add(ConsoleLevel::Info, trf("playtest.recordFile", file));
+    requestPlaytest({m_project->projectFile(), {}, std::nullopt, {"--record", file}});
+}
+
+void EditorApp::requestRecordingDialog() {
+    static const SDL_DialogFileFilter filters[] = {{"Запись ввода (*.rccrec)", "rccrec"}};
+    const std::string directory = recordingsDirectory();
+    core::createDirectories(directory);
+    auto* context = new std::pair<EditorApp*, DialogKind>(this, DialogKind::PlayRecording);
+    SDL_ShowOpenFileDialog(
+        [](void* userdata, const char* const* files, int) {
+            auto* request = static_cast<std::pair<EditorApp*, DialogKind>*>(userdata);
+            if (files != nullptr && files[0] != nullptr) {
+                const std::lock_guard lock(request->first->m_dialogMutex);
+                request->first->m_dialogResults.emplace_back(request->second, files[0]);
+            } else if (files == nullptr) {
+                RCCFRG_LOG_WARN("editor", "Диалог выбора файла: %s", SDL_GetError());
+            }
+            delete request;
+        },
+        context, m_window.handle(), filters, 1, directory.empty() ? nullptr : directory.c_str(), false);
+}
+
 void EditorApp::requestNewProjectDialog() {
     auto* context = new std::pair<EditorApp*, DialogKind>(this, DialogKind::NewProjectFolder);
     SDL_ShowOpenFolderDialog(
@@ -1369,6 +1430,10 @@ void EditorApp::processDialogResults() {
             addAsset(path);
         } else if (kind == DialogKind::ImportAssets) {
             imports.push_back(path);
+        } else if (kind == DialogKind::PlayRecording) {
+            if (m_project) {
+                requestPlaytest({m_project->projectFile(), {}, std::nullopt, {"--replay", path}});
+            }
         } else {
             requestPending(kind == DialogKind::OpenProject ? Pending::Open : Pending::New, path);
         }

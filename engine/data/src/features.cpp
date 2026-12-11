@@ -44,6 +44,8 @@ constexpr FeatureInfo kFeatures[] = {
     {"soundEffects", A::Technology, &Features::soundEffects, 6, kSoundEffectsCommands, {}},
     // MIDI (M15d): выключен — файлы MIDI не звучат, SoundFont не читается и не входит в сборку.
     {"midi", A::Technology, &Features::midi, 6, {}, {}},
+    // Запись ввода в собранной игре (M16c, решение 16 плана M16): выключена по умолчанию — включается для баг-репортов.
+    {"inputRecording", A::Technology, &Features::inputRecording, 7, {}, {}},
     {"particles", A::Graphics, &Features::particles, kFeaturesApiLevel, kParticlesCommands, {}},
     {"weather", A::Graphics, &Features::weather, kFeaturesApiLevel, kWeatherCommands, {}},
     {"screenEffects", A::Graphics, &Features::screenEffects, kFeaturesApiLevel, kScreenEffectsCommands, {}},
@@ -129,6 +131,9 @@ std::string featureTitle(const FeatureInfo& info) {
     }
     if (id == "midi") {
         return core::msg("feature.midi", "MIDI");
+    }
+    if (id == "inputRecording") {
+        return core::msg("feature.inputRecording", "Запись ввода в собранной игре");
     }
     if (id == "particles") {
         return core::msg("feature.particles", "Частицы");
