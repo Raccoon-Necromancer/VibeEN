@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/random.hpp>
 #include <rccfrg/data/direction.hpp>
 #include <rccfrg/data/event.hpp>
 #include <rccfrg/data/lighting.hpp>
@@ -84,6 +85,16 @@ struct SavedCamera {
     friend bool operator==(const SavedCamera&, const SavedCamera&) = default;
 };
 
+// Генераторы случайных чисел карты (M16c, решение 9 плана M16): случайная ходьба жителей, встречи и сколько шагов до
+// встречи осталось (-1 — ещё не брошено). После загрузки последовательности продолжаются с того же места.
+struct SavedRandom {
+    core::RandomState walk;
+    core::RandomState encounter;
+    int encounterSteps = -1;
+
+    friend bool operator==(const SavedRandom&, const SavedRandom&) = default;
+};
+
 // Слои параллакса после команды «Параллакс» (M13c): все kMaxParallaxLayers, скрытый — с пустой картинкой.
 using SavedParallax = std::array<data::ParallaxLayer, data::kMaxParallaxLayers>;
 
@@ -108,6 +119,10 @@ struct GameSnapshot {
     std::optional<data::LightSource> heroLight; // фонарь героя — команда «Свет» (версия 4, M13d); nullopt — нет
     PluginShaders::Saved shaders; // включённые фильтры плагинов (версия 4, M13e)
     std::optional<data::MaterialSetting> heroMaterial; // материал героя (версия 4, M13e); nullopt — нет
+    // Генераторы карты (версия 4, M16c); nullopt — снимок до M16c: ходьба — с зерном карты, встречи — от шагов героя.
+    std::optional<SavedRandom> random;
+    // Генератор Math.random плагинов (версия 4, M16c); nullopt — нет в снимке: остаётся тот, что был.
+    std::optional<core::RandomState> pluginRandom;
     // Сохранение версии 1 (снаряжение одним видом): снаряжение инвентаря, ID → количество. Разложить
     // по видам — Party::restoreEquipmentKinds (нужна база данных).
     std::map<int, int> legacyEquipment;
@@ -145,7 +160,9 @@ inline constexpr int kThumbnailHeight = 135;
 // Звук (M15a) — тоже: "music" — путь, как прежде, "musicParams": { "volume": 80, "pitch": 120, "pan": 0 } — если не
 // 100 %, 100 % и 0; "ambience": [ звук | null, … ] — 4 дорожки фона (data/sound.hpp; все молчат — поля нет),
 // "savedMusic": { "file": …, "volume": …, "seconds": 12.5 } — музыка команды «Сохранить музыку». Имена персонажей,
-// заданные игроком (M16a), — тоже: в "state" — "names": { "1": "Аня" } (нет имён — поля нет).
+// заданные игроком (M16a), — тоже: в "state" — "names": { "1": "Аня" } (нет имён — поля нет). Генераторы случайных
+// чисел (M16c) — тоже: "random": { "walk": "…", "encounter": "…", "encounterSteps": 12, "plugins": "…" } — состояния
+// PCG32 по 32 шестнадцатеричные цифры (core::formatRandomState); нет поля — как до M16c.
 inline constexpr int kSnapshotVersion = 4;
 
 [[nodiscard]] SaveHeader makeSaveHeader(const GameSnapshot& snapshot, std::string mapName, std::int64_t savedAt);

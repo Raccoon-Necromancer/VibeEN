@@ -599,12 +599,20 @@ void Input::beginStep() {
     };
     const float digitalX = axis(Action::Left, Action::Right);
     const float digitalY = axis(Action::Up, Action::Down);
+    Vec2 move;
     if (digitalX != 0.0f || digitalY != 0.0f) {
         const float length = std::hypot(digitalX, digitalY);
-        m_moveVector = {digitalX / length, digitalY / length};
+        move = {digitalX / length, digitalY / length};
     } else {
-        m_moveVector = stickVector();
+        move = stickVector();
     }
+    // По байту на ось (M16c): то, что видит игра, запись ввода хранит без потерь.
+    const auto quantize = [](float value) {
+        return static_cast<std::int8_t>(std::lround(std::clamp(value, -1.0f, 1.0f) * 127.0f));
+    };
+    m_moveX = quantize(move.x);
+    m_moveY = quantize(move.y);
+    m_moveVector = {static_cast<float>(m_moveX) / 127.0f, static_cast<float>(m_moveY) / 127.0f};
 
     m_editTouch.triggered = m_editRaw.pendingPress;
     m_editTouch.released = m_editRaw.pendingRelease && !m_editRaw.down;
@@ -613,6 +621,43 @@ void Input::beginStep() {
     m_editTouch.y = m_editRaw.y;
     m_editRaw.pendingPress = false;
     m_editRaw.pendingRelease = false;
+}
+
+StepInput Input::stepInput() const {
+    StepInput step;
+    for (std::size_t i = 0; i < kActionCount; ++i) {
+        const auto bit = static_cast<std::uint16_t>(1u << i);
+        const ActionState& state = m_actions[i];
+        step.pressed |= state.pressed ? bit : 0u;
+        step.triggered |= state.triggered ? bit : 0u;
+        step.released |= state.released ? bit : 0u;
+        step.repeated |= state.repeated ? bit : 0u;
+    }
+    step.moveX = m_moveX;
+    step.moveY = m_moveY;
+    step.lastDevice = m_lastDevice;
+    step.screenKeyboardShown = m_text.screenKeyboardShown();
+    step.editTouch = m_editTouch;
+    step.edits.assign(m_text.edits().begin(), m_text.edits().end());
+    step.composition = m_text.composition();
+    return step;
+}
+
+void Input::applyStep(const StepInput& step) {
+    for (std::size_t i = 0; i < kActionCount; ++i) {
+        const auto bit = static_cast<std::uint16_t>(1u << i);
+        ActionState& state = m_actions[i];
+        state.pressed = (step.pressed & bit) != 0;
+        state.triggered = (step.triggered & bit) != 0;
+        state.released = (step.released & bit) != 0;
+        state.repeated = (step.repeated & bit) != 0;
+    }
+    m_moveX = step.moveX;
+    m_moveY = step.moveY;
+    m_moveVector = {static_cast<float>(m_moveX) / 127.0f, static_cast<float>(m_moveY) / 127.0f};
+    m_lastDevice = step.lastDevice;
+    m_editTouch = step.editTouch;
+    m_text.applyStep(step.edits, step.composition, step.screenKeyboardShown);
 }
 
 bool Input::isPressed(Action action) const noexcept {

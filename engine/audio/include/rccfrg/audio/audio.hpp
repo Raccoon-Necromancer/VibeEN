@@ -114,7 +114,8 @@ struct AudioStats {
 };
 
 // События шины (M15a): для плагинов уровня API 6 с разрешением "audio". Путь — от корня проекта
-// (AudioSystem::setProjectRoot); пусто — тишина.
+// (AudioSystem::setProjectRoot); пусто — тишина. MusicChanged ставит в очередь система звука, JingleEnded — логика
+// (gameplay::GameAudio, M16c): конец джингла — по его длине в шагах логики, а не по потоку звука.
 struct MusicChanged {
     std::string path;
     float volume = 1.0f;
@@ -177,10 +178,11 @@ public:
     // Джингл (M15a): новый сменяет прежний. Пустой путь — ничего.
     virtual void playJingle(const std::string& path, const SoundParams& params = {},
                             JingleMode mode = JingleMode::Pause) = 0;
-    // Джингл ещё звучит (команда «Джингл» с «ждать конца»). Без устройства — false сразу.
+    // Джингл ещё звучит в потоке звука. Без устройства — false сразу. Логика игры (ожидание конца джингла) смотрит не
+    // сюда, а на gameplay::GameAudio — длину в шагах (M16c).
     [[nodiscard]] virtual bool jinglePlaying() const = 0;
-    // Оборвать джингл (выход на титул, поражение): затихает за fadeSeconds, музыка — как после его конца, событие
-    // JingleEnded. Джингла нет — ничего.
+    // Оборвать джингл (выход на титул, поражение): затихает за fadeSeconds, музыка — как после его конца. Джингла нет —
+    // ничего.
     virtual void stopJingle(float fadeSeconds = 0.5f) = 0;
 
     // pitch — 1 обычная высота; 1.2 — выше и быстрее. pan — −1…1.

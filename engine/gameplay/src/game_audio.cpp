@@ -1,5 +1,8 @@
 #include <rccfrg/gameplay/game_audio.hpp>
 
+#include <rccfrg/audio/decode.hpp>
+#include <rccfrg/audio/midi.hpp>
+#include <rccfrg/core/event_bus.hpp>
 #include <rccfrg/core/file.hpp>
 #include <rccfrg/core/log.hpp>
 
@@ -108,6 +111,10 @@ void GameAudio::reset() {
 }
 
 void GameAudio::leaveGame(int fadeFrames) {
+    if (m_jingleSteps > 0) {
+        m_jingleSteps = 0;
+        core::events().enqueue(audio::JingleEnded{std::exchange(m_jingle, {})}); // оборван (M16c)
+    }
     if (m_audio != nullptr) {
         m_audio->stopAmbience(-1, framesToSeconds(fadeFrames));
         m_audio->stopJingle(framesToSeconds(fadeFrames));
@@ -176,14 +183,51 @@ void GameAudio::setAmbience(std::span<const data::SoundSetting> tracks, int fade
 }
 
 void GameAudio::playJingle(const data::SoundSetting& jingle, bool duck) {
-    if (m_audio != nullptr && !jingle.file.empty()) {
+    if (jingle.file.empty()) {
+        return;
+    }
+    if (m_audio != nullptr) {
         m_audio->playJingle(resolve(jingle.file), soundParams(jingle),
                             duck ? audio::JingleMode::Duck : audio::JingleMode::Pause);
     }
+    m_jingle = jingle.file;
+    m_jingleSteps = soundSteps(jingle.file, soundParams(jingle).pitch);
+    if (m_jingleSteps <= 0) {
+        // Длины нет (файла нет, формат не распознан) — джингл сразу доиграл, как без звука.
+        m_jingleSteps = 0;
+        core::events().enqueue(audio::JingleEnded{std::exchange(m_jingle, {})});
+    }
 }
 
-bool GameAudio::jinglePlaying() const {
-    return m_audio != nullptr && m_audio->jinglePlaying();
+void GameAudio::step() {
+    if (m_jingleSteps > 0 && --m_jingleSteps == 0) {
+        core::events().enqueue(audio::JingleEnded{std::exchange(m_jingle, {})});
+    }
+}
+
+int GameAudio::soundSteps(const std::string& file, float pitch) {
+    if (file.empty()) {
+        return 0;
+    }
+    auto it = m_lengths.find(file);
+    if (it == m_lengths.end()) {
+        double seconds = 0.0;
+        if (const std::optional<std::vector<std::uint8_t>> bytes = core::readFile(resolve(file))) {
+            if (audio::isMidi(*bytes)) {
+                if (const std::shared_ptr<const audio::MidiSong> song = audio::MidiSong::parse(*bytes)) {
+                    seconds = song->info().seconds();
+                }
+            } else if (const std::optional<audio::SoundInfo> info = audio::probeSound(*bytes)) {
+                seconds = info->seconds();
+            }
+        }
+        if (seconds <= 0.0) {
+            RCCFRG_LOG_WARN("audio", "Длина звука %s неизвестна — он не ждётся", file.c_str());
+        }
+        it = m_lengths.emplace(file, seconds).first;
+    }
+    const double rate = pitch > 0.0f ? static_cast<double>(pitch) : 1.0;
+    return static_cast<int>(std::ceil(it->second / rate * 60.0 - 1e-9));
 }
 
 void GameAudio::playSound(const data::SoundSetting& sound) {

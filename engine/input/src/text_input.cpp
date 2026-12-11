@@ -163,6 +163,12 @@ void TextInput::beginStep() {
     m_composition = m_pendingComposition;
 }
 
+void TextInput::applyStep(std::vector<TextEdit> edits, TextComposition composition, bool screenKeyboardShown) {
+    m_edits = std::move(edits);
+    m_composition = std::move(composition);
+    m_screenKeyboardShown = screenKeyboardShown;
+}
+
 void TextInput::setArea(const TextArea& area, float pixelDensity) {
     const float density = pixelDensity > 0.0f ? pixelDensity : 1.0f;
     if (m_areaSet && area == m_area && density == m_pixelDensity) {

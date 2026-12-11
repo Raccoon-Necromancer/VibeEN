@@ -19,6 +19,7 @@
 #include <rccfrg/data/sound_meta.hpp>
 
 #include <array>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -73,8 +74,16 @@ public:
     void stopAmbience(int track, int fadeFrames);
     // Фон карты при входе: дорожки по порядку, остальные затихают.
     void setAmbience(std::span<const data::SoundSetting> tracks, int fadeFrames);
+    // Джингл (M16c, решение 8 плана M16): звучит, пока не пройдёт столько шагов логики, сколько длится файл (у MIDI —
+    // мелодия до конца дорожек) с его высотой, — а не пока его играет поток звука: ожидание конца джингла и событие
+    // JingleEnded одинаковы на любой машине и без устройства вывода. Новый сменяет прежний (события о прежнем нет).
     void playJingle(const data::SoundSetting& jingle, bool duck);
-    [[nodiscard]] bool jinglePlaying() const;
+    [[nodiscard]] bool jinglePlaying() const noexcept { return m_jingleSteps > 0; }
+    // Шаг логики (плеер — раз в шаг игры): джингл доиграл — событие шины JingleEnded (в очередь).
+    void step();
+    // Длина звука в шагах логики (60 в секунду) при высоте pitch (1 — обычная): файл по пути данных (MIDI — мелодия до
+    // конца дорожек). 0 — файла нет или формат не распознан. Длина файла запоминается.
+    [[nodiscard]] int soundSteps(const std::string& file, float pitch = 1.0f);
     // Звук мира (высота — 50–200 %).
     void playSound(const data::SoundSetting& sound);
     void stopSounds();
@@ -134,6 +143,10 @@ private:
     bool m_effectsEnabled = true;
     bool m_midiOffLogged = false;
     EffectSettings m_effects;
+    // Джингл (M16c): путь данных и сколько шагов логики он ещё звучит; длины файлов в секундах (по пути данных).
+    std::string m_jingle;
+    int m_jingleSteps = 0;
+    std::map<std::string, double, std::less<>> m_lengths;
 };
 
 // Пресет данных (проценты, мс) → параметры цепочки эффектов (audio/effects.hpp).

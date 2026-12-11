@@ -1,5 +1,6 @@
 #pragma once
 
+#include <rccfrg/core/random.hpp>
 #include <rccfrg/core/reflect.hpp>
 #include <rccfrg/data/database.hpp>
 #include <rccfrg/data/project.hpp>
@@ -7,6 +8,7 @@
 #include <rccfrg/gameplay/plugin_host.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -110,6 +112,20 @@ public:
     void setFeatures(const data::Features* features);
     // Звук игры для audio.* (API 6, M15a); nullptr — функции ничего не делают. Должен жить, пока задан.
     void setAudio(gameplay::GameAudio* audio);
+
+    // Повторяемость (M16c, решение 2 плана M16). Math.random всех плагинов — один генератор PCG32: его состояние — в
+    // снимке сохранения и в записи ввода. Date и performance.now — время игры: Date.now() = epochMs + шаги × 1000/60,
+    // performance.now() = шаги × 1000/60; шаги прибавляет tick() — плеер на каждом шаге логики. По умолчанию генератор
+    // и epochMs — от часов системы при создании, шагов 0. Горячая перезагрузка (restart) их не сбрасывает.
+    [[nodiscard]] core::RandomState randomState() const noexcept;
+    void setRandomState(const core::RandomState& state) noexcept;
+    void setClock(std::int64_t epochMs, std::uint64_t steps) noexcept;
+    [[nodiscard]] std::int64_t clockEpoch() const noexcept;
+    [[nodiscard]] std::uint64_t clockSteps() const noexcept;
+    void tick() noexcept;
+    // Вызовов плагинов, прерванных пределом времени (ScriptLimits::callMilliseconds), с запуска: срабатывание предела
+    // зависит от машины — запись ввода отмечает его, воспроизведение предупреждает.
+    [[nodiscard]] std::uint64_t limitHits() const noexcept;
     // Горячая перезагрузка (решение 4 плана M6e): новый контекст JS и заново — плагины списка (с диска);
     // хранилище плагинов (rccfrg.storage) остаётся как было. Обработчики и команды старого контекста
     // пропадают — звать вне событий и вызовов плагинов.

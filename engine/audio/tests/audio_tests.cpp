@@ -489,11 +489,12 @@ TEST_CASE("Музыка, включённая во время джингла, ж
     audio->stopMusic(0.0f);
 }
 
-TEST_CASE("Оборванный джингл: музыка — с места паузы, событие JingleEnded (замечание после M15a)") {
+TEST_CASE("Оборванный джингл: музыка — с места паузы (замечание после M15a)") {
     auto audio = quietDevice();
     if (!audio) {
         return;
     }
+    // Событие JingleEnded ставит логика (gameplay::GameAudio, M16c), система звука — нет.
     std::vector<std::string> ended;
     const rccfrg::core::Subscription subscription =
         rccfrg::core::events().subscribe<JingleEnded>([&](const JingleEnded& event) { ended.push_back(event.path); });
@@ -510,8 +511,7 @@ TEST_CASE("Оборванный джингл: музыка — с места п�
     CHECK(audio->musicState().seconds >= 2.99);
     CHECK(audio->musicState().seconds < 3.6);
     rccfrg::core::events().dispatchQueued();
-    REQUIRE(ended.size() == 1);
-    CHECK(ended[0] == demoAudio("/jingles/victory.ogg"));
+    CHECK(ended.empty());
     audio->stopMusic(0.0f);
 }
 
@@ -558,7 +558,7 @@ TEST_CASE("Четыре дорожки фона, высота и панорам�
     audio->stopMusic(0.0f);
 }
 
-TEST_CASE("Без устройства: фон и джингл запоминаются, события шины с путями от корня проекта (M15a)") {
+TEST_CASE("Без устройства: фон запоминается, джингл сразу доиграл, события шины с путями от корня проекта (M15a)") {
     rccfrg::core::EventBus& bus = rccfrg::core::events();
     std::vector<std::string> music;
     std::vector<std::string> jingles;
@@ -581,8 +581,7 @@ TEST_CASE("Без устройства: фон и джингл запомина�
     REQUIRE(music.size() == 2);
     CHECK(music[0] == "assets/audio/music/meadow.ogg");
     CHECK(music[1].empty());
-    REQUIRE(jingles.size() == 1);
-    CHECK(jingles[0] == "assets/audio/me/find.ogg");
+    CHECK(jingles.empty()); // JingleEnded — от логики по длине джингла в шагах (M16c)
     audio->setVolume(Bus::Ambience, 0.3f);
     CHECK(audio->volume(Bus::Ambience) == doctest::Approx(0.3f));
     CHECK(audio->volume(Bus::Jingle) == doctest::Approx(1.0f));

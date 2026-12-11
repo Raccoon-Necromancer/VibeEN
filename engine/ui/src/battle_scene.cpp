@@ -15,6 +15,7 @@
 #include <rccfrg/core/profiler.hpp>
 #include <rccfrg/gameplay/battle/battle.hpp>
 #include <rccfrg/gameplay/events.hpp>
+#include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/input/input.hpp>
 
 #include <algorithm>
@@ -748,16 +749,21 @@ private:
         }
     }
 
+    // Джинглы боя — звуком игры (M16c): конец джингла — по его длине в шагах логики.
     void playJingle(ScreenScene& screen, const std::string& file) {
-        if (audio::AudioSystem* audio = screen.env().ui.audio; audio != nullptr && !file.empty()) {
-            audio->playJingle(screen.env().game.paths.resolve(file));
+        if (gameplay::GameAudio* audio = screen.env().gameAudio; audio != nullptr && !file.empty()) {
+            data::SoundSetting jingle;
+            jingle.file = file;
+            audio->playJingle(jingle, false);
+        } else if (audio::AudioSystem* system = screen.env().ui.audio; system != nullptr && !file.empty()) {
+            system->playJingle(screen.env().game.paths.resolve(file)); // без звука игры (проверки экранов)
         }
     }
 
     // Джингл нового уровня (M15a) — после джингла победы; окно наград закрыли раньше (now) — сразу.
     void levelUpJingle(ScreenScene& screen, bool now) {
-        audio::AudioSystem* audio = screen.env().ui.audio;
-        if (!m_levelUpJingle || audio == nullptr || (!now && audio->jinglePlaying())) {
+        const gameplay::GameAudio* audio = screen.env().gameAudio;
+        if (!m_levelUpJingle || (!now && audio != nullptr && audio->jinglePlaying())) {
             return;
         }
         m_levelUpJingle = false;

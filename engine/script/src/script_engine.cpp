@@ -6,6 +6,7 @@
 #include <rccfrg/core/jobs.hpp>
 #include <rccfrg/core/log.hpp>
 #include <rccfrg/core/profiler.hpp>
+#include <rccfrg/core/random.hpp>
 #include <rccfrg/core/resources.hpp>
 #include <rccfrg/core/version.hpp>
 #include <rccfrg/data/event.hpp>
@@ -286,6 +287,18 @@ struct ScriptEngine::Impl {
     std::unordered_map<const void*, Rejection> rejections;
     std::uint64_t rejectionCount = 0;
     Clock::time_point deadline = Clock::time_point::max();
+    bool limitNoted = false; // предел времени этого вызова уже посчитан (limitHits)
+    std::uint64_t limitHits = 0; // вызовов, прерванных пределом времени, с запуска (M16c: отметки в записи ввода)
+    // Повторяемость (M16c, решение 2 плана M16): Math.random всех плагинов — общий генератор с состоянием в снимке
+    // сохранения, Date и performance.now — время игры: epochMs — начало часов (Date.now() на шаге 0), steps — шагов
+    // логики с него.
+    core::Random random{static_cast<std::uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count())};
+    std::int64_t epochMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    std::uint64_t steps = 0;
 
     Impl(gameplay::GameState& gameState, ScriptLimits scriptLimits, const data::Database* db)
         : state(gameState), limits(scriptLimits), database(db) {}
@@ -396,7 +409,21 @@ struct ScriptEngine::Impl {
         deadline = Clock::now() + std::chrono::milliseconds(limits.callMilliseconds);
         jobReports = 0;
         lateGrace = true;
+        limitNoted = false;
         JS_UpdateStackTop(runtime);
+    }
+
+    // Время вызова вышло: вызов считается один раз (limitHits). Срабатывание предела зависит от машины — запись ввода
+    // отмечает его, воспроизведение предупреждает (M16c, решение 8 плана M16).
+    void noteLimit() {
+        if (!std::exchange(limitNoted, true)) {
+            ++limitHits;
+        }
+    }
+
+    // Время игры для Date.now (мс с 1970 года).
+    [[nodiscard]] std::int64_t nowMs() const noexcept {
+        return epochMs + static_cast<std::int64_t>(steps * 50u / 3u); // 1000 / 60 мс на шаг
     }
 
     void disarm() { deadline = Clock::time_point::max(); }
@@ -502,6 +529,7 @@ struct ScriptEngine::Impl {
         std::size_t hidden = 0;
         while (JS_IsJobPending(runtime)) {
             if (Clock::now() > deadline) {
+                noteLimit();
                 const std::size_t dropped = rccfrg_JS_DropPendingJobs(runtime);
                 RCCFRG_LOG_ERROR("plugin", "[%s] %s: ещё %zu задач обещаний не выполнено — время вызова вышло",
                                  slotName(currentSlot).c_str(), std::string(where).c_str(), dropped);
@@ -752,6 +780,7 @@ struct ScriptEngine::Impl {
         // прерывания не каждый раз (раз в сотню проверок, пока вызов не прерывался): цикл с дорогим вызовом API
         // (storage.set большого значения) шёл бы после лимита ещё десятки раз, а с прежним счётчиком — тысячи.
         if (Clock::now() > self.deadline) {
+            self.noteLimit();
             return throwInterrupted(ctx);
         }
         int slot = 0;
@@ -2617,6 +2646,7 @@ struct ScriptEngine::Impl {
         if (Clock::now() <= self.deadline) {
             return 0;
         }
+        self.noteLimit();
         // Передышка после лимита — одна на вызов (relax).
         return grace && std::exchange(self.lateGrace, false) ? 0 : 1;
     }
@@ -2669,6 +2699,77 @@ struct ScriptEngine::Impl {
         return JS_Call(ctx, self.builtinCapture, thisValue, 2, args);
     }
 
+    // Math.random плагинов (M16c): общий генератор движка — 53 бита из двух чисел PCG32, как у double.
+    static JSValue mathRandom(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        core::Random& random = from(ctx).random;
+        const std::uint64_t high = random.next() >> 5u;
+        const std::uint64_t low = random.next() >> 6u;
+        return JS_NewFloat64(ctx, static_cast<double>((high << 26u) | low) / 9007199254740992.0);
+    }
+
+    // Date.now и время новой даты без аргументов (M16c): время игры.
+    static JSValue dateNow(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return JS_NewInt64(ctx, from(ctx).nowMs());
+    }
+
+    // performance.now (M16c): мс с начала часов игры, по шагам логики.
+    static JSValue performanceNow(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+        return JS_NewFloat64(ctx, static_cast<double>(from(ctx).steps) * (1000.0 / 60.0));
+    }
+
+    // Часы и случайность плагинов — у движка (M16c, решение 2 плана M16): Math.random — общий генератор с состоянием в
+    // снимке, Date (new Date(), Date(), Date.now()) и performance.now — время игры по шагам логики, а не часы системы:
+    // запись ввода воспроизводится шаг в шаг на любой машине. Date — обёртка над встроенным: с аргументами — как он,
+    // без аргументов — время игры; встроенный конструктор плагинам больше не виден (prototype.constructor — обёртка,
+    // у обёртки нет прототипа-конструктора), наследование (class … extends Date) работает. performance — свой объект.
+    bool installClock(JSValueConst global) {
+        bool ok = true;
+        JSValue math = JS_GetPropertyStr(context, global, "Math");
+        ok = ok && JS_DefinePropertyValueStr(context, math, "random", JS_NewCFunction(context, mathRandom, "random", 0),
+                                             JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) >= 0;
+        JS_FreeValue(context, math);
+        JSValue performance = JS_NewObject(context);
+        ok = ok &&
+             JS_DefinePropertyValueStr(context, performance, "now", JS_NewCFunction(context, performanceNow, "now", 0),
+                                       JS_PROP_ENUMERABLE) >= 0 &&
+             JS_DefinePropertyValueStr(context, performance, "timeOrigin",
+                                       JS_NewFloat64(context, static_cast<double>(epochMs)), JS_PROP_ENUMERABLE) >= 0 &&
+             JS_FreezeObject(context, performance) >= 0;
+        ok = ok && JS_DefinePropertyValueStr(context, global, "performance", performance,
+                                             JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE) >= 0;
+        static constexpr std::string_view kDate = R"((function (now) {
+    "use strict";
+    const NativeDate = Date;
+    const construct = Reflect.construct;
+    const define = Object.defineProperty;
+    const GameDate = function Date(...args) {
+        if (new.target === undefined) {
+            return construct(NativeDate, [now()], NativeDate).toString();
+        }
+        return construct(NativeDate, args.length === 0 ? [now()] : args, new.target);
+    };
+    define(GameDate, "prototype", { value: NativeDate.prototype, writable: false });
+    define(GameDate, "length", { value: 7 });
+    for (const key of ["parse", "UTC"]) {
+        define(GameDate, key, { value: NativeDate[key], writable: true, enumerable: false, configurable: true });
+    }
+    define(GameDate, "now", { value: now, writable: true, enumerable: false, configurable: true });
+    define(NativeDate.prototype, "constructor", { value: GameDate, writable: true, enumerable: false, configurable: true });
+    define(globalThis, "Date", { value: GameDate, writable: true, enumerable: false, configurable: true });
+}))";
+        JSValue factory = JS_Eval(context, kDate.data(), kDate.size(), "<rccfrg-date>", JS_EVAL_TYPE_GLOBAL);
+        JSValue now = JS_NewCFunction(context, dateNow, "now", 0);
+        JSValue result = JS_IsException(factory) ? JS_EXCEPTION : JS_Call(context, factory, JS_UNDEFINED, 1, &now);
+        if (JS_IsException(result)) {
+            JS_FreeValue(context, JS_GetException(context));
+            ok = false;
+        }
+        JS_FreeValue(context, result);
+        JS_FreeValue(context, now);
+        JS_FreeValue(context, factory);
+        return ok;
+    }
+
     // До кода плагинов. Error.prepareStackTrace и Error.stackTraceLimit — постоянные (undefined и 10): QuickJS
     // зовёт первый и valueOf второго при создании каждой ошибки, а исключение из них — и прерывание по
     // времени — забирает. Бесконечный цикл в них прерывался там, ошибка создавалась как обычно, и try/catch
@@ -2699,6 +2800,7 @@ struct ScriptEngine::Impl {
             ok = ok && JS_DeleteProperty(context, global, atom, 0) > 0;
             JS_FreeAtom(context, atom);
         }
+        ok = ok && installClock(global);
         JS_FreeValue(context, global);
         JSValue builtin = JS_GetFunctionProto(context);
         functionPrototype = JS_NewObjectProto(context, JS_NULL);
@@ -2839,6 +2941,35 @@ void ScriptEngine::setAudio(gameplay::GameAudio* audio) {
     m_impl->audio = audio;
 }
 
+core::RandomState ScriptEngine::randomState() const noexcept {
+    return m_impl->random.state();
+}
+
+void ScriptEngine::setRandomState(const core::RandomState& state) noexcept {
+    m_impl->random.setState(state);
+}
+
+void ScriptEngine::setClock(std::int64_t epochMs, std::uint64_t steps) noexcept {
+    m_impl->epochMs = epochMs;
+    m_impl->steps = steps;
+}
+
+std::int64_t ScriptEngine::clockEpoch() const noexcept {
+    return m_impl->epochMs;
+}
+
+std::uint64_t ScriptEngine::clockSteps() const noexcept {
+    return m_impl->steps;
+}
+
+void ScriptEngine::tick() noexcept {
+    ++m_impl->steps;
+}
+
+std::uint64_t ScriptEngine::limitHits() const noexcept {
+    return m_impl->limitHits;
+}
+
 void registerScriptResource(core::Resources& resources) {
     resources.registerType(core::ResourceLoader<ScriptSource>{
         .name = "script",
@@ -2858,6 +2989,13 @@ void ScriptEngine::restart(const data::ProjectPaths& paths, const std::vector<da
     auto fresh = std::make_unique<Impl>(m_impl->state, m_impl->limits, m_impl->database);
     fresh->settings = m_impl->settings;
     fresh->screen = m_impl->screen;
+    fresh->features = m_impl->features;
+    fresh->audio = m_impl->audio;
+    // Часы и генератор плагинов (M16c) идут дальше: горячая перезагрузка их не сбрасывает.
+    fresh->random = m_impl->random;
+    fresh->epochMs = m_impl->epochMs;
+    fresh->steps = m_impl->steps;
+    fresh->limitHits = m_impl->limitHits;
     m_impl.reset(); // старый контекст — до нового: среда выполнения QuickJS одна на поток
     m_impl = std::move(fresh);
     if (!m_impl->init()) {

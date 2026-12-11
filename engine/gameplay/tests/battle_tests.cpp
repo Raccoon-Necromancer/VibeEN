@@ -822,8 +822,9 @@ TEST_CASE("Автобой: партия побеждает сама, ранен�
     for (int i = 0; i < 2000 && !manager.finished(); ++i) {
         if (manager.phase() == BattleManager::Phase::Input) {
             const BattlerRef who = *manager.current();
-            // Енотёнок тяжело ранен — Енот (у него «Лечение») лечит его.
-            if (who.index == 0 && actions == 0) {
+            // Енотёнок тяжело ранен до первого хода (кто ходит первым — решает бросок инициативы) — Енот (у него
+            // «Лечение») лечит его.
+            if (actions == 0) {
                 data::ChangeHpCommand wound;
                 wound.target = {false, 2};
                 wound.delta = 20 - manager.party()[1].hp;

@@ -533,10 +533,10 @@ TEST_CASE("Плагин уровня 6: audio — музыка, фон, джин
     CHECK(sound.savedMusic().has_value());
     CHECK(f.run("dj.quiet") == "|");
     CHECK(f.run("dj.back") == "assets/audio/music/house.ogg");
-    system->update(); // без устройства джингл «доиграл» сразу — событие в этом кадре
+    // Файла джингла нет — его длина неизвестна: джингл «доиграл» сразу (M16c — по длине в шагах логики).
     rccfrg::core::events().dispatchQueued();
     CHECK(f.run("dj.heard") ==
-          "assets/audio/music/house.ogg,,assets/audio/music/house.ogg,jingle assets/audio/jingles/find.ogg");
+          "assets/audio/music/house.ogg,jingle assets/audio/jingles/find.ogg,,assets/audio/music/house.ogg");
     CHECK(f.run("dj.bad") == "true,true,true,true");
 
     // Без разрешения audio — ничего, кроме current.

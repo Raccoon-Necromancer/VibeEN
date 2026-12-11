@@ -64,6 +64,8 @@ struct EditTouch {
     bool released = false; // касание закончилось в этом шаге
     float x = 0.0f;
     float y = 0.0f;
+
+    friend bool operator==(const EditTouch&, const EditTouch&) = default;
 };
 
 // Контекст ввода (M16a): кто сейчас читает ввод. Контексты образуют стек (сцены и окна кладут и снимают свои,
@@ -75,6 +77,29 @@ enum class Context : std::uint8_t { Map, Menu, Battle, Text };
 
 // Номер записи стека контекстов (Input::pushContext); 0 — нет записи.
 using ContextId = std::uint32_t;
+
+// Ввод шага логики (M16c, решение 6 плана M16): всё, что логика видит после beginStep, — действия (по биту на
+// действие: нажато, нажато в этом шаге, отпущено, автоповтор), вектор движения (по байту на ось, −127…127 —
+// одинаково на всех платформах), последнее устройство, касание правки экранного геймпада, правки и строка составления
+// поля ввода, видна ли экранная клавиатура. Не клавиши и не кнопки: запись ввода от раскладки и устройства не зависит.
+// Запись ввода пишет изменения по шагам, воспроизведение кладёт его обратно (Input::applyStep).
+struct StepInput {
+    std::uint16_t pressed = 0;
+    std::uint16_t triggered = 0;
+    std::uint16_t released = 0;
+    std::uint16_t repeated = 0;
+    std::int8_t moveX = 0;
+    std::int8_t moveY = 0;
+    Device lastDevice = Device::Keyboard;
+    bool screenKeyboardShown = false;
+    EditTouch editTouch;
+    std::vector<TextEdit> edits;
+    TextComposition composition;
+
+    friend bool operator==(const StepInput&, const StepInput&) = default;
+};
+
+static_assert(kActionCount <= 16, "StepInput: бит действия — в 16 битах");
 
 struct RepeatSettings {
     int firstDelaySteps = 24; // задержка перед автоповтором при удержании
@@ -118,8 +143,13 @@ public:
     [[nodiscard]] bool isRepeated(Action action) const noexcept;
 
     // Направление движения: стик геймпада (аналоговое) или клавиши и крестовина (8 направлений).
-    // Длина вектора не больше 1.
+    // Длина вектора не больше 1. Оси — с шагом 1/127 (M16c): запись ввода хранит их байтами, и игра видит то же.
     [[nodiscard]] Vec2 moveVector() const noexcept { return m_moveVector; }
+
+    // Ввод этого шага для записи (M16c) и воспроизведение: положить ввод шага из записи вместо того, что дали
+    // устройства (после beginStep). Контексты ввода и набор SDL от этого не меняются.
+    [[nodiscard]] StepInput stepInput() const;
+    void applyStep(const StepInput& step);
 
     [[nodiscard]] Device lastDevice() const noexcept { return m_lastDevice; }
     // Последнее устройство задано извне: флаг плеера --device (M16b) и тесты.
@@ -259,6 +289,8 @@ private:
     std::array<ActionState, kActionCount> m_actions{};
     RepeatSettings m_repeat;
     Vec2 m_moveVector;
+    std::int8_t m_moveX = 0; // вектор движения байтами (M16c)
+    std::int8_t m_moveY = 0;
 
     std::unique_ptr<detail::VirtualPad> m_pad;
     bool m_padEnabled = false;

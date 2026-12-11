@@ -767,6 +767,18 @@ std::vector<std::uint8_t> encodeSave(const SaveHeader& header, const GameSnapsho
     if (snapshot.heroMaterial) {
         body["heroMaterial"] = materialToJson(snapshot.heroMaterial->shader, snapshot.heroMaterial->paramsJson);
     }
+    if (snapshot.random || snapshot.pluginRandom) {
+        Json random = Json::object();
+        if (snapshot.random) {
+            random["walk"] = core::formatRandomState(snapshot.random->walk);
+            random["encounter"] = core::formatRandomState(snapshot.random->encounter);
+            random["encounterSteps"] = snapshot.random->encounterSteps;
+        }
+        if (snapshot.pluginRandom) {
+            random["plugins"] = core::formatRandomState(*snapshot.pluginRandom);
+        }
+        body["random"] = std::move(random);
+    }
     return data::encodeSaveDocuments(headerToJson(header), body);
 }
 
@@ -881,6 +893,39 @@ data::LoadResult<LoadedSave> decodeSave(std::span<const std::uint8_t> bytes, std
         }
         if (const auto material = body.find("heroMaterial"); material != body.end()) {
             snapshot.heroMaterial = materialFromJson(*material, "heroMaterial");
+        }
+        // Генераторы случайных чисел (M16c).
+        if (const auto random = body.find("random"); random != body.end()) {
+            if (!random->is_object()) {
+                broken("поле «random» — не объект");
+            }
+            const auto state = [&random](const char* key) -> std::optional<core::RandomState> {
+                const auto it = random->find(key);
+                if (it == random->end()) {
+                    return std::nullopt;
+                }
+                const std::string path = std::string("random.") + key;
+                std::optional<core::RandomState> parsed = core::parseRandomState(stringOf(*it, path.c_str()));
+                if (!parsed) {
+                    broken("поле «" + path + "» — не 32 шестнадцатеричные цифры");
+                }
+                return parsed;
+            };
+            const std::optional<core::RandomState> walk = state("walk");
+            const std::optional<core::RandomState> encounter = state("encounter");
+            if (walk && encounter) {
+                SavedRandom saved{*walk, *encounter, -1};
+                if (const auto steps = random->find("encounterSteps"); steps != random->end()) {
+                    saved.encounterSteps = intOf(*steps, "random.encounterSteps");
+                    if (saved.encounterSteps < -1) {
+                        broken("поле «random.encounterSteps» — меньше -1");
+                    }
+                }
+                snapshot.random = saved;
+            } else if (walk || encounter) {
+                broken("в поле «random» нужны и «walk», и «encounter»");
+            }
+            snapshot.pluginRandom = state("plugins");
         }
         return Result::success(std::move(loaded));
     } catch (const SnapshotError& error) {

@@ -16,6 +16,7 @@
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/gameplay/screen_effects.hpp>
 #include <rccfrg/gameplay/sound_sources.hpp>
+#include <rccfrg/gameplay/state_hash.hpp>
 #include <rccfrg/gameplay/weather.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/camera.hpp>
@@ -31,7 +32,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <random>
 #include <span>
 #include <string>
 #include <utility>
@@ -201,6 +201,11 @@ public:
     // once — частицы рождаются в пределах длительности эффекта (без неё — секунду); stop — снять (effect 0 — все
     // эффекты цели из команд и плагинов). false — эффекта или цели нет.
     bool playParticles(int effect, int target, int x, int y, data::ParticlesMode mode);
+
+    // Контрольный хеш (M16c, gameplay/state_hash.hpp): мир карты — карта, герой и события (клетки, направления, точное
+    // положение, страницы, маршруты), идущее событие; генераторы карты — ходьба и встречи.
+    void hashWorld(StateHasher& hasher) const;
+    void hashRandom(StateHasher& hasher) const;
 
     // Снимок для сохранения: GameState, клетка героя, положения событий, музыка. Данные плагинов
     // добавляет плеер.
@@ -463,7 +468,9 @@ private:
     render::ShaderParams m_materialParams;
 
     std::optional<RouteRunner> m_playerRoute;
-    std::mt19937 m_random{20261128u}; // случайное движение повторяемо (снимки, проверки)
+    // Случайное движение жителей (PCG32, M16c): с постоянным зерном при входе на карту, после загрузки — с состоянием
+    // из снимка.
+    core::Random m_random{20261128u};
     core::Random m_encounterRandom; // шаги до встречи и выбор группы — повторяемо
     int m_encounterCount = -1; // шагов до случайной встречи (-1 — ещё не брошено)
     static constexpr int kFlashSteps = 24; // вспышка экрана от урона «каждый ход» (шагов)

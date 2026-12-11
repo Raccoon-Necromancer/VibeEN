@@ -344,6 +344,13 @@ data::LoadResult<std::unique_ptr<MapScene>> MapScene::create(MapContext& context
         seed = (seed ^ static_cast<std::uint8_t>(c)) * 16777619u;
     }
     scene->m_encounterRandom = core::Random(seed ^ static_cast<std::uint32_t>(context.state.steps()));
+    // Загрузка (M16c): ходьба и встречи продолжают последовательности сохранения.
+    if (start.restore != nullptr && start.restore->random) {
+        const SavedRandom& random = *start.restore->random;
+        scene->m_random.setState(random.walk);
+        scene->m_encounterRandom.setState(random.encounter);
+        scene->m_encounterCount = std::max(-1, random.encounterSteps);
+    }
 
     RCCFRG_LOG_INFO("game", "Карта \"%s\" %d×%d, событий: %zu", sceneWorld.map().id.c_str(), sceneWorld.map().width,
                     sceneWorld.map().height, sceneWorld.map().events.size());
@@ -407,6 +414,47 @@ void MapScene::start() {
     core::events().publish(MapEntered{m_world->map().id, transfer});
 }
 
+void MapScene::hashWorld(StateHasher& hasher) const {
+    const auto& registry = m_world->registry();
+    const auto hashEntity = [&](scene::Entity entity) {
+        if (const auto* grid = registry.try_get<scene::GridPosition>(entity)) {
+            hasher.add(*grid);
+        }
+        if (const auto* motion = registry.try_get<scene::Motion>(entity)) {
+            hasher.add(motion->x);
+            hasher.add(motion->y);
+        }
+        hasher.add(m_world->isThrough(entity));
+    };
+    hasher.add(m_world->map().id);
+    hashEntity(m_player);
+    hasher.add(m_playerRoute.has_value());
+    hasher.add(static_cast<std::uint64_t>(m_events.size()));
+    for (const EventSlot& slot : m_events) {
+        hashEntity(slot.entity);
+        hasher.add(slot.page);
+        hasher.add(slot.pageRouteDone);
+        hasher.add(slot.idle);
+        hasher.add(slot.route.has_value());
+        if (slot.route) {
+            hasher.add(static_cast<std::uint64_t>(slot.route->index));
+            hasher.add(slot.route->wait);
+            hasher.add(slot.route->stepTicks);
+        }
+        hasher.add(slot.parallel != nullptr && slot.parallel->running());
+    }
+    hasher.add(m_interpreter.running());
+    hasher.add(m_interpreter.eventId());
+    hasher.add(m_pendingTransfer.has_value());
+    hasher.add(m_encounterStep);
+}
+
+void MapScene::hashRandom(StateHasher& hasher) const {
+    hasher.add(m_random.state());
+    hasher.add(m_encounterRandom.state());
+    hasher.add(m_encounterCount);
+}
+
 GameSnapshot MapScene::snapshot() const {
     GameSnapshot snapshot;
     snapshot.state = m_context.state;
@@ -438,6 +486,7 @@ GameSnapshot MapScene::snapshot() const {
         snapshot.shaders = m_context.shaders->saved(); // фильтры плагинов (M13e)
     }
     snapshot.heroMaterial = m_context.heroMaterial;
+    snapshot.random = SavedRandom{m_random.state(), m_encounterRandom.state(), m_encounterCount}; // M16c
     snapshot.x = hero.x;
     snapshot.y = hero.y;
     snapshot.direction = hero.direction;

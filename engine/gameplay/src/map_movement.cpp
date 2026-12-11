@@ -48,7 +48,7 @@ Direction MapScene::resolveDirection(scene::Entity entity, data::RouteDirection 
     case data::RouteDirection::Forward:
         return m_world->registry().get<scene::GridPosition>(entity).direction;
     case data::RouteDirection::Random:
-        return static_cast<Direction>(m_random() % 4u);
+        return static_cast<Direction>(m_random.range(0, 3));
     case data::RouteDirection::TowardPlayer:
         return directionToPlayer(entity, false);
     case data::RouteDirection::AwayFromPlayer:
@@ -196,7 +196,7 @@ void MapScene::selfMove(std::size_t index) {
     slot.idle = data::idleTicksForFrequency(page->movement.frequency);
     switch (page->movement.type) {
     case data::MovementType::Random:
-        (void)stepCharacter(slot.entity, static_cast<Direction>(m_random() % 4u), slot.stepTicks);
+        (void)stepCharacter(slot.entity, static_cast<Direction>(m_random.range(0, 3)), slot.stepTicks);
         break;
     case data::MovementType::TowardPlayer:
     case data::MovementType::AwayFromPlayer: {

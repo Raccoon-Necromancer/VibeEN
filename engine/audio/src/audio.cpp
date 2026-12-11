@@ -364,12 +364,6 @@ protected:
         }
     }
 
-    void jingleEnded(const std::string& path) const {
-        if (core::events().hasSubscribers<JingleEnded>()) {
-            core::events().enqueue(JingleEnded{relative(path)});
-        }
-    }
-
 private:
     std::string m_root;
 };
@@ -431,14 +425,11 @@ public:
     }
     AmbienceState ambience() const override { return m_ambience; }
     void setAmbience(const AmbienceState& state, float) override { m_ambience = state; }
-    // Без устройства джингл сразу доиграл: событие — в следующем update().
-    void playJingle(const std::string& path, const SoundParams&, JingleMode) override {
-        if (!path.empty()) {
-            m_endedJingle = path;
-        }
-    }
+    // Без устройства джингл сразу доиграл (конец джингла для логики и событие JingleEnded считает
+    // gameplay::GameAudio по длине файла, M16c).
+    void playJingle(const std::string&, const SoundParams&, JingleMode) override {}
     bool jinglePlaying() const override { return false; }
-    void stopJingle(float) override {} // уже доиграл: событие — в update()
+    void stopJingle(float) override {}
     void playSound(const std::string&, float, float, float, SoundBus) override {}
     // Без устройства источник «звучит»: место занято, пока его не остановят (тесты логики позиционного звука).
     int startEmitter(const std::string& path, const SoundParams&, float) override {
@@ -472,11 +463,7 @@ public:
     void pause() override { m_paused = true; }
     void resume() override { m_paused = false; }
     bool paused() const override { return m_paused; }
-    void update() override {
-        if (!m_endedJingle.empty()) {
-            jingleEnded(std::exchange(m_endedJingle, {}));
-        }
-    }
+    void update() override {}
     std::size_t render(std::span<float>) override { return 0; }
     void setResources(core::Resources*) override {}
     void setTuningProvider(SoundTuningProvider) override {}
@@ -486,7 +473,6 @@ public:
 private:
     MusicState m_music;
     AmbienceState m_ambience;
-    std::string m_endedJingle;
     std::vector<int> m_emitters;
     int m_nextEmitter = 0;
     std::array<EffectState, kEffectBusCount> m_effects{};
@@ -1133,7 +1119,6 @@ private:
         ma_sound_group_set_fade_in_milliseconds(&m_ambienceGroup, -1.0f, 1.0f, milliseconds(kDuckFade));
         if (!path.empty()) {
             RCCFRG_LOG_INFO("audio", "Джингл %s %s", relative(path).c_str(), how);
-            jingleEnded(path);
         }
     }
 

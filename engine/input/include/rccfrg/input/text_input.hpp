@@ -122,6 +122,9 @@ public:
     // Автоматический ввод (флаг плеера --text, тесты): правка и строка составления — в следующем шаге, как события.
     void inject(TextEdit edit);
     void injectComposition(TextComposition composition);
+    // Воспроизведение записи ввода (M16c): правки шага, строка составления и видна ли экранная клавиатура — из записи,
+    // вместо того, что пришло от устройств (Input::applyStep). Набор SDL при этом идёт как обычно.
+    void applyStep(std::vector<TextEdit> edits, TextComposition composition, bool screenKeyboardShown);
 
 private:
     void applyArea();

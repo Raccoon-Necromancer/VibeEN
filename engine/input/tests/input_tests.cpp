@@ -167,8 +167,8 @@ TEST_CASE("направление с клавиатуры: 8 направлен�
     input.handleEvent(key(SDL_SCANCODE_W, true));
     input.beginStep();
     const auto v = input.moveVector();
-    CHECK(v.x == doctest::Approx(std::sqrt(0.5f)));
-    CHECK(v.y == doctest::Approx(-std::sqrt(0.5f)));
+    CHECK(v.x == doctest::Approx(std::sqrt(0.5f)).epsilon(0.01));
+    CHECK(v.y == doctest::Approx(-std::sqrt(0.5f)).epsilon(0.01));
 }
 
 TEST_CASE("геймпад: кнопки дают действия, стик — аналоговое направление с мёртвой зоной") {
@@ -258,8 +258,8 @@ TEST_CASE("экранный геймпад: палец ведут по крес�
     CHECK(input.isTriggered(Action::Up));
     CHECK(input.isTriggered(Action::Left));
     CHECK(input.isReleased(Action::Right));
-    CHECK(input.moveVector().x == doctest::Approx(-std::sqrt(0.5f)));
-    CHECK(input.moveVector().y == doctest::Approx(-std::sqrt(0.5f)));
+    CHECK(input.moveVector().x == doctest::Approx(-std::sqrt(0.5f)).epsilon(0.01));
+    CHECK(input.moveVector().y == doctest::Approx(-std::sqrt(0.5f)).epsilon(0.01));
 
     input.handleEvent(finger(SDL_EVENT_FINGER_MOTION, 1, 310.0f, 790.0f)); // у середины
     input.beginStep();
