@@ -8,6 +8,7 @@
 #include <vector>
 
 using rccfrg::input::Action;
+using rccfrg::input::actionId;
 using rccfrg::input::Device;
 using rccfrg::input::Input;
 using rccfrg::input::PadElement;
@@ -807,4 +808,255 @@ TEST_CASE("ввод шага (M16c): что видит логика — запи
     CHECK(replay.text().screenKeyboardShown());
     CHECK(replay.editTouch().x == 10.0f);
     CHECK(replay.stepInput() == typed);
+}
+
+// --- раскладки, долгое нажатие и захват (M16d) ---
+
+using rccfrg::input::Bindings;
+using rccfrg::input::CaptureEvent;
+using rccfrg::input::PadButton;
+
+TEST_CASE("раскладка (M16d): встроенная — две клавиши и кнопка, системные клавиши, имена") {
+    const Bindings bindings;
+    CHECK(bindings.actionCount() == rccfrg::input::kActionCount);
+    CHECK(bindings.keys(actionId(Action::Ok))[0] == SDL_SCANCODE_SPACE);
+    CHECK(bindings.keys(actionId(Action::Ok))[1] == SDL_SCANCODE_Z);
+    CHECK(bindings.keys(actionId(Action::Up))[0] == SDL_SCANCODE_W);
+    CHECK(bindings.keys(actionId(Action::Up))[1] == SDL_SCANCODE_UNKNOWN);
+    CHECK(bindings.button(actionId(Action::Ok)) == SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(bindings.button(actionId(Action::Cancel)) == SDL_GAMEPAD_BUTTON_EAST);
+    CHECK(bindings.button(actionId(Action::Up)) == rccfrg::input::kNoButton); // крестовина — системная
+    CHECK(bindings.buttonActions(SDL_GAMEPAD_BUTTON_BACK) == 0); // Back свободна (с M16d)
+    CHECK(bindings.keyActions(SDL_SCANCODE_ESCAPE) == 0); // Esc — системная, не в раскладке
+
+    CHECK(rccfrg::input::systemKey(SDL_SCANCODE_UP));
+    CHECK(rccfrg::input::systemKey(SDL_SCANCODE_RETURN));
+    CHECK(rccfrg::input::systemKey(SDL_SCANCODE_F3));
+    CHECK_FALSE(rccfrg::input::systemKey(SDL_SCANCODE_SPACE));
+    CHECK(rccfrg::input::systemButton(SDL_GAMEPAD_BUTTON_START));
+    CHECK(rccfrg::input::systemButton(SDL_GAMEPAD_BUTTON_DPAD_LEFT));
+    CHECK_FALSE(rccfrg::input::systemButton(SDL_GAMEPAD_BUTTON_BACK));
+
+    // Имена — свои и постоянные: каждая назначаемая клавиша и кнопка читается обратно.
+    for (const SDL_Scancode key : rccfrg::input::bindableKeys()) {
+        CHECK(rccfrg::input::keyFromName(rccfrg::input::keyName(key)) == key);
+        CHECK_FALSE(rccfrg::input::keyLabel(key).empty());
+    }
+    for (const PadButton button : rccfrg::input::bindableButtons()) {
+        CHECK(rccfrg::input::buttonFromName(rccfrg::input::buttonName(button)) == button);
+    }
+    CHECK(rccfrg::input::keyFromName("LShift") == SDL_SCANCODE_LSHIFT);
+    CHECK(rccfrg::input::keyFromName("escape") == SDL_SCANCODE_ESCAPE);
+    CHECK(rccfrg::input::keyFromName("нет") == SDL_SCANCODE_UNKNOWN);
+    CHECK(rccfrg::input::buttonFromName("lefttrigger") == rccfrg::input::kLeftTrigger);
+    CHECK(rccfrg::input::actionFromName("pageup") == Action::PageUp);
+    CHECK(rccfrg::input::actionName(Action::PageDown) == "pageDown");
+    CHECK(rccfrg::input::keyLabel(SDL_SCANCODE_SPACE) == "Space");
+}
+
+TEST_CASE("раскладка (M16d): обмен при конфликте, системные не переназначаются, кнопку не снять") {
+    Bindings bindings;
+    const auto ok = actionId(Action::Ok);
+    const auto cancel = actionId(Action::Cancel);
+    const auto menu = actionId(Action::Menu);
+    // X — у отмены: ставим её «действию» — обмен, у отмены встаёт прежняя клавиша ячейки (пробел).
+    CHECK(bindings.setKey(ok, 0, SDL_SCANCODE_X));
+    CHECK(bindings.keys(ok)[0] == SDL_SCANCODE_X);
+    CHECK(bindings.keys(cancel)[0] == SDL_SCANCODE_SPACE);
+    // Клавиша из другой ячейки того же действия — ячейки меняются местами.
+    CHECK(bindings.setKey(ok, 0, SDL_SCANCODE_Z));
+    CHECK(bindings.keys(ok)[0] == SDL_SCANCODE_Z);
+    CHECK(bindings.keys(ok)[1] == SDL_SCANCODE_X);
+    // Свободная клавиша просто встаёт.
+    CHECK(bindings.setKey(ok, 1, SDL_SCANCODE_F));
+    CHECK(bindings.keyActions(SDL_SCANCODE_F) == (std::uint64_t{1} << ok));
+    CHECK(bindings.keyActions(SDL_SCANCODE_X) == 0);
+    // Системные клавиши и Debug — нельзя.
+    CHECK_FALSE(bindings.setKey(ok, 0, SDL_SCANCODE_RETURN));
+    CHECK_FALSE(bindings.setKey(ok, 0, SDL_SCANCODE_UP));
+    CHECK_FALSE(bindings.setKey(actionId(Action::Debug), 0, SDL_SCANCODE_G));
+
+    // Кнопка: обмен с действием, у которого она была.
+    CHECK(bindings.setButton(ok, SDL_GAMEPAD_BUTTON_EAST));
+    CHECK(bindings.button(ok) == SDL_GAMEPAD_BUTTON_EAST);
+    CHECK(bindings.button(cancel) == SDL_GAMEPAD_BUTTON_SOUTH);
+    // Свободная кнопка: у действия меняется, прежняя освобождается.
+    CHECK(bindings.setButton(menu, SDL_GAMEPAD_BUTTON_BACK));
+    CHECK(bindings.buttonActions(SDL_GAMEPAD_BUTTON_NORTH) == 0);
+    // Системные кнопки и кнопка направлению — нельзя.
+    CHECK_FALSE(bindings.setButton(ok, SDL_GAMEPAD_BUTTON_START));
+    CHECK_FALSE(bindings.setButton(actionId(Action::Up), SDL_GAMEPAD_BUTTON_NORTH));
+
+    // Действие плагина без кнопки: занятую кнопку взять нельзя — обмен оставил бы то действие без кнопки.
+    Bindings withPlugin(rccfrg::input::kActionCount + 1);
+    const auto snap = static_cast<rccfrg::input::ActionId>(rccfrg::input::kActionCount);
+    rccfrg::input::ActionId taken = 0;
+    CHECK_FALSE(withPlugin.setButton(snap, SDL_GAMEPAD_BUTTON_SOUTH, &taken));
+    CHECK(taken == ok);
+    CHECK(withPlugin.setButton(snap, SDL_GAMEPAD_BUTTON_BACK));
+    CHECK(withPlugin.setButton(snap, SDL_GAMEPAD_BUTTON_SOUTH)); // теперь есть что отдать — обмен
+    CHECK(withPlugin.button(ok) == SDL_GAMEPAD_BUTTON_BACK);
+}
+
+TEST_CASE("раскладка (M16d): слой снимает свои клавиши с других действий, свободное — только если свободно") {
+    Bindings bindings(rccfrg::input::kActionCount + 2);
+    const auto ok = actionId(Action::Ok);
+    const auto cancel = actionId(Action::Cancel);
+    const SDL_Scancode keys[] = {SDL_SCANCODE_X, SDL_SCANCODE_F};
+    CHECK(bindings.assignKeys(ok, keys));
+    CHECK(bindings.keys(ok)[0] == SDL_SCANCODE_X);
+    CHECK(bindings.keys(ok)[1] == SDL_SCANCODE_F);
+    CHECK(bindings.keys(cancel)[0] == SDL_SCANCODE_UNKNOWN); // X снята с отмены
+    CHECK(bindings.keys(cancel)[1] == SDL_SCANCODE_BACKSPACE);
+    const SDL_Scancode system[] = {SDL_SCANCODE_ESCAPE};
+    CHECK_FALSE(bindings.assignKeys(cancel, system)); // системная пропущена
+    CHECK(bindings.keys(cancel)[0] == SDL_SCANCODE_UNKNOWN);
+
+    // Значения по умолчанию действия плагина: P свободна — встаёт, E занята листанием — нет; Back свободна.
+    const auto first = static_cast<rccfrg::input::ActionId>(rccfrg::input::kActionCount);
+    const SDL_Scancode pluginKeys[] = {SDL_SCANCODE_P, SDL_SCANCODE_E};
+    bindings.assignIfFree(first, pluginKeys, SDL_GAMEPAD_BUTTON_BACK);
+    CHECK(bindings.keys(first)[0] == SDL_SCANCODE_P);
+    CHECK(bindings.keys(first)[1] == SDL_SCANCODE_UNKNOWN);
+    CHECK(bindings.button(first) == SDL_GAMEPAD_BUTTON_BACK);
+    // Второе действие хочет то же — всё занято.
+    bindings.assignIfFree(first + 1, pluginKeys, SDL_GAMEPAD_BUTTON_BACK);
+    CHECK(bindings.keys(first + 1)[0] == SDL_SCANCODE_UNKNOWN);
+    CHECK(bindings.button(first + 1) == rccfrg::input::kNoButton);
+    // Кнопка слоя у действия без кнопки — общая.
+    CHECK(bindings.assignButton(first + 1, SDL_GAMEPAD_BUTTON_BACK));
+    CHECK(bindings.buttonActions(SDL_GAMEPAD_BUTTON_BACK) ==
+          ((std::uint64_t{1} << first) | (std::uint64_t{1} << (first + 1))));
+}
+
+TEST_CASE("раскладка в вводе (M16d): переназначенная клавиша, системные клавиши, курок, действия плагинов") {
+    Input input;
+    Bindings bindings(rccfrg::input::kActionCount + 1);
+    const auto snap = static_cast<rccfrg::input::ActionId>(rccfrg::input::kActionCount);
+    REQUIRE(bindings.setKey(actionId(Action::Ok), 0, SDL_SCANCODE_F));
+    const SDL_Scancode keys[] = {SDL_SCANCODE_P};
+    bindings.assignIfFree(snap, keys, rccfrg::input::kRightTrigger);
+    input.setBindings(bindings);
+    CHECK(input.actionCount() == rccfrg::input::kActionCount + 1);
+
+    input.handleEvent(key(SDL_SCANCODE_F, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    input.handleEvent(key(SDL_SCANCODE_F, false));
+    input.handleEvent(key(SDL_SCANCODE_SPACE, true)); // пробел больше не «действие»
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(Action::Ok));
+    input.handleEvent(key(SDL_SCANCODE_SPACE, false));
+    input.handleEvent(key(SDL_SCANCODE_RETURN, true)); // Enter — системная, всегда «действие»
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    input.handleEvent(key(SDL_SCANCODE_RETURN, false));
+    input.handleEvent(key(SDL_SCANCODE_P, true)); // действие плагина
+    input.beginStep();
+    CHECK(input.isTriggered(snap));
+    CHECK(input.stepInput().triggered == (std::uint64_t{1} << snap));
+    input.handleEvent(key(SDL_SCANCODE_P, false));
+    input.beginStep();
+    CHECK(input.isReleased(snap));
+
+    // Курок дальше половины хода — кнопка раскладки; Back геймпада больше не отмена.
+    input.handleEvent(padAxis(3, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 30000));
+    input.handleEvent(padButton(3, SDL_GAMEPAD_BUTTON_BACK, true));
+    input.beginStep();
+    CHECK(input.isTriggered(snap));
+    CHECK_FALSE(input.isPressed(Action::Cancel));
+    CHECK(input.lastDevice() == Device::Gamepad);
+    input.handleEvent(padAxis(3, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 1000));
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(snap));
+    // Start — системная кнопка меню.
+    input.handleEvent(padButton(3, SDL_GAMEPAD_BUTTON_START, true));
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Menu));
+    // Номер действия вне раскладки — не нажат.
+    CHECK_FALSE(input.isPressed(static_cast<rccfrg::input::ActionId>(snap + 1)));
+
+    // Автоматический ввод клавиши и кнопки — через ту же раскладку.
+    input.injectKey(SDL_SCANCODE_F, true);
+    input.injectKey(SDL_SCANCODE_F, false);
+    input.beginStep();
+    CHECK(input.isTriggered(Action::Ok));
+    input.injectButton(rccfrg::input::kRightTrigger, true);
+    input.beginStep();
+    CHECK(input.isTriggered(snap));
+    input.injectButton(rccfrg::input::kRightTrigger, false);
+    input.beginStep();
+    CHECK_FALSE(input.isPressed(snap));
+}
+
+TEST_CASE("долгое нажатие (M16d): один шаг — когда удержание дошло до порога") {
+    Input input;
+    input.setLongPressSteps(5);
+    input.handleEvent(key(SDL_SCANCODE_X, true));
+    int longSteps = 0;
+    int at = -1;
+    for (int step = 0; step < 20; ++step) {
+        input.beginStep();
+        if (input.isLongPressed(Action::Cancel)) {
+            ++longSteps;
+            at = step;
+        }
+    }
+    CHECK(longSteps == 1);
+    CHECK(at == 5); // нажато на шаге 0, порог — 5 шагов удержания
+    // Короткое нажатие — не долгое.
+    input.handleEvent(key(SDL_SCANCODE_X, false));
+    input.beginStep();
+    input.handleEvent(key(SDL_SCANCODE_X, true));
+    input.beginStep();
+    input.handleEvent(key(SDL_SCANCODE_X, false));
+    for (int step = 0; step < 10; ++step) {
+        input.beginStep();
+        CHECK_FALSE(input.isLongPressed(Action::Cancel));
+    }
+    // В записи — своим битом, и воспроизведение его кладёт.
+    input.handleEvent(key(SDL_SCANCODE_X, true));
+    StepInput longStep;
+    for (int step = 0; step <= 5; ++step) {
+        input.beginStep();
+        longStep = input.stepInput();
+    }
+    CHECK(longStep.longPressed == (std::uint64_t{1} << actionId(Action::Cancel)));
+    Input replay;
+    replay.applyStep(longStep);
+    CHECK(replay.isLongPressed(Action::Cancel));
+}
+
+TEST_CASE("захват клавиши (M16d): сырые нажатия по порядку, только пока он включён") {
+    Input input;
+    input.handleEvent(key(SDL_SCANCODE_G, true));
+    input.beginStep();
+    CHECK(input.captured().empty());
+    input.setCapturing(true);
+    input.handleEvent(key(SDL_SCANCODE_G, false));
+    input.handleEvent(key(SDL_SCANCODE_H, true));
+    input.handleEvent(key(SDL_SCANCODE_H, true, true)); // автоповтор системы — не нажатие
+    input.handleEvent(padButton(2, SDL_GAMEPAD_BUTTON_BACK, true));
+    input.handleEvent(padAxis(2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32000));
+    input.beginStep();
+    const std::vector<CaptureEvent> expected = {
+        {false, SDL_SCANCODE_G, false},
+        {false, SDL_SCANCODE_H, true},
+        {true, SDL_GAMEPAD_BUTTON_BACK, true},
+        {true, rccfrg::input::kLeftTrigger, true},
+    };
+    CHECK(input.captured() == expected);
+    CHECK(input.stepInput().captured == expected);
+    input.beginStep();
+    CHECK(input.captured().empty());
+    // Воспроизведение кладёт нажатия захвата шага.
+    Input replay;
+    StepInput step;
+    step.captured = expected;
+    replay.applyStep(step);
+    CHECK(replay.captured() == expected);
+    input.setCapturing(false);
+    input.handleEvent(key(SDL_SCANCODE_J, true));
+    input.beginStep();
+    CHECK(input.captured().empty());
 }

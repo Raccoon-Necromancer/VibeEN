@@ -23,6 +23,8 @@ constexpr float kStickDigitalLimit = 0.5f; // отклонение стика, �
 // этот номер ни с чем не путается; номер автоматических — свой.
 constexpr std::uint64_t kMouseTouch = static_cast<std::uint64_t>(SDL_MOUSE_TOUCHID);
 constexpr std::uint64_t kInjectedTouch = kMouseTouch - 1;
+// Геймпад автоматического ввода (--press button:…): номер, которого у настоящих геймпадов SDL не бывает.
+constexpr SDL_JoystickID kInjectedPad = 0x7fffffffu;
 
 // Системные клавиши в контексте «текст» (поле ввода): только они нажимают действия.
 constexpr std::pair<SDL_Scancode, Action> kTextContextKeys[] = {
@@ -31,48 +33,10 @@ constexpr std::pair<SDL_Scancode, Action> kTextContextKeys[] = {
     {SDL_SCANCODE_F3, Action::Debug},
 };
 
-std::size_t index(Action action) noexcept {
-    return static_cast<std::size_t>(action);
-}
+constexpr float kTriggerLimit = 0.5f; // курок дальше половины хода — нажатая кнопка (раскладки M16d)
 
-// Какое действие даёт кнопка геймпада (позиционная раскладка: South — нижняя кнопка).
-bool gamepadButtonAction(int button, Action& action) noexcept {
-    switch (button) {
-    case SDL_GAMEPAD_BUTTON_SOUTH:
-        action = Action::Ok;
-        return true;
-    case SDL_GAMEPAD_BUTTON_EAST:
-    case SDL_GAMEPAD_BUTTON_BACK:
-        action = Action::Cancel;
-        return true;
-    case SDL_GAMEPAD_BUTTON_NORTH:
-    case SDL_GAMEPAD_BUTTON_START:
-        action = Action::Menu;
-        return true;
-    case SDL_GAMEPAD_BUTTON_WEST:
-        action = Action::Dash;
-        return true;
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
-        action = Action::PageUp;
-        return true;
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
-        action = Action::PageDown;
-        return true;
-    case SDL_GAMEPAD_BUTTON_DPAD_UP:
-        action = Action::Up;
-        return true;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
-        action = Action::Down;
-        return true;
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
-        action = Action::Left;
-        return true;
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
-        action = Action::Right;
-        return true;
-    default:
-        return false;
-    }
+std::uint64_t bit(std::size_t index) noexcept {
+    return std::uint64_t{1} << index;
 }
 
 } // namespace
@@ -93,12 +57,23 @@ void Input::setWindowMetrics(int pixelWidth, int pixelHeight, float pixelDensity
     m_pixelDensity = pixelDensity > 0.0f ? pixelDensity : 1.0f;
 }
 
-void Input::bindKey(Action action, SDL_Scancode scancode) {
-    m_keyBindings.emplace_back(scancode, action);
+void Input::setBindings(const Bindings& bindings) {
+    m_bindings = bindings;
+    for (std::size_t i = m_bindings.actionCount(); i < kMaxActions; ++i) {
+        m_actions[i] = {};
+    }
 }
 
-void Input::clearKeyBindings() {
-    m_keyBindings.clear();
+void Input::setCapturing(bool capturing) noexcept {
+    m_capturing = capturing;
+    m_pendingCapture.clear();
+    m_captured.clear();
+}
+
+void Input::noteCapture(bool button, int code, bool down) {
+    if (m_capturing) {
+        m_pendingCapture.push_back({button, static_cast<std::int16_t>(code), down});
+    }
 }
 
 void Input::releaseAll() noexcept {
@@ -118,14 +93,16 @@ void Input::releaseAll() noexcept {
     m_editRaw.active = false;
 }
 
-void Input::notePress(Action action) noexcept {
-    m_actions[index(action)].pendingPress = true;
+void Input::notePress(ActionId action) noexcept {
+    if (action < m_bindings.actionCount()) {
+        m_actions[action].pendingPress = true;
+    }
 }
 
-void Input::notePresses(std::uint32_t actions) noexcept {
-    for (std::size_t i = 0; i < kActionCount; ++i) {
-        if ((actions & detail::actionBit(static_cast<Action>(i))) != 0) {
-            notePress(static_cast<Action>(i));
+void Input::notePresses(std::uint64_t actions) noexcept {
+    for (std::size_t i = 0; i < m_bindings.actionCount(); ++i) {
+        if ((actions & bit(i)) != 0) {
+            m_actions[i].pendingPress = true;
         }
     }
 }
@@ -240,6 +217,9 @@ void Input::onKey(SDL_Scancode scancode, bool down, bool repeat) {
         return;
     }
     m_lastDevice = Device::Keyboard;
+    if (!repeat) {
+        noteCapture(false, scancode, down);
+    }
     const auto key = static_cast<std::size_t>(scancode);
     const bool text = context() == Context::Text;
     if (text && down && (m_text.composing() || m_text.handleKey(scancode))) {
@@ -258,24 +238,19 @@ void Input::onKey(SDL_Scancode scancode, bool down, bool repeat) {
         m_suppressedKeys[key] = false;
         return;
     }
-    bool bound = false;
+    std::uint64_t actions = 0;
     if (text) {
         Action action{};
         if (textContextAction(scancode, action)) {
-            notePress(action);
-            bound = true;
+            actions = bit(actionId(action));
         }
     } else {
-        for (const auto& [bindingKey, action] : m_keyBindings) {
-            if (bindingKey == scancode) {
-                notePress(action);
-                bound = true;
-            }
-        }
+        actions = systemKeyActions(scancode) | m_bindings.keyActions(scancode);
     }
+    notePresses(actions);
     // Играют клавиатурой — экранный геймпад не нужен. «Назад» на Android — жест или кнопка самого
     // телефона, а не клавиатура: геймпад остаётся.
-    if (bound && scancode != SDL_SCANCODE_AC_BACK) {
+    if (actions != 0 && scancode != SDL_SCANCODE_AC_BACK) {
         hideVirtualPad();
     }
 }
@@ -357,26 +332,33 @@ void Input::onGamepadRemoved(SDL_JoystickID id) {
     RCCFRG_LOG_INFO("input", "Геймпад отключён");
 }
 
-void Input::onGamepadButton(SDL_JoystickID id, int button, bool down) {
-    if (button < 0 || button >= SDL_GAMEPAD_BUTTON_COUNT) {
+void Input::onGamepadButton(SDL_JoystickID id, PadButton button, bool down) {
+    if (button < 0 || static_cast<std::size_t>(button) >= kPadButtonCount) {
         return;
     }
     Gamepad& pad = gamepad(id);
     pad.buttons[static_cast<std::size_t>(button)] = down;
     m_lastDevice = Device::Gamepad;
+    noteCapture(true, button, down);
     if (!down) {
         return;
     }
     hideVirtualPad();
-    Action action{};
-    if (gamepadButtonAction(button, action)) {
-        notePress(action);
-    }
+    notePresses(systemButtonActions(button) | m_bindings.buttonActions(button));
 }
 
 void Input::onGamepadAxis(SDL_JoystickID id, int axis, std::int16_t value) {
-    Gamepad& pad = gamepad(id);
     const float normalized = std::clamp(static_cast<float>(value) / 32767.0f, -1.0f, 1.0f);
+    if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+        // Курок — кнопка раскладки (M16d): нажат дальше половины хода.
+        const PadButton button = axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? kLeftTrigger : kRightTrigger;
+        const bool down = normalized > kTriggerLimit;
+        if (down != gamepad(id).buttons[static_cast<std::size_t>(button)]) {
+            onGamepadButton(id, button, down);
+        }
+        return;
+    }
+    Gamepad& pad = gamepad(id);
     if (axis == SDL_GAMEPAD_AXIS_LEFTX) {
         pad.leftX = normalized;
     } else if (axis == SDL_GAMEPAD_AXIS_LEFTY) {
@@ -477,55 +459,60 @@ void Input::handleEvent(const SDL_Event& event) {
     }
 }
 
-bool Input::keyboardHeld(Action action) const noexcept {
+std::uint64_t Input::keyboardHeld() const noexcept {
+    std::uint64_t actions = 0;
     if (context() == Context::Text) {
         // В поле ввода действия дают только системные клавиши; пока идёт составление IME — ни одна.
         if (m_text.composing()) {
-            return false;
+            return 0;
         }
         for (const auto& [key, mapped] : kTextContextKeys) {
-            if (mapped == action && keyActive(key)) {
-                return true;
+            if (keyActive(key)) {
+                actions |= bit(actionId(mapped));
             }
         }
-        return false;
+        return actions;
     }
-    for (const auto& [key, bound] : m_keyBindings) {
-        if (bound == action && keyActive(key)) {
-            return true;
+    for (std::size_t key = 0; key < m_keys.size(); ++key) {
+        if (m_keys[key] && !m_suppressedKeys[key]) {
+            const auto scancode = static_cast<SDL_Scancode>(key);
+            actions |= systemKeyActions(scancode) | m_bindings.keyActions(scancode);
         }
     }
-    return false;
+    return actions;
 }
 
-bool Input::gamepadButtonHeld(Action action) const noexcept {
+std::uint64_t Input::gamepadButtonsHeld() const noexcept {
+    std::uint64_t actions = 0;
     for (const auto& pad : m_gamepads) {
-        for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
-            Action mapped{};
-            if (pad.buttons[static_cast<std::size_t>(button)] && gamepadButtonAction(button, mapped) &&
-                mapped == action) {
-                return true;
+        for (std::size_t button = 0; button < kPadButtonCount; ++button) {
+            if (pad.buttons[button]) {
+                const auto padButton = static_cast<PadButton>(button);
+                actions |= systemButtonActions(padButton) | m_bindings.buttonActions(padButton);
             }
         }
     }
-    return false;
+    return actions;
 }
 
 // Стик тоже «нажимает» направления — так им можно управлять курсором в меню.
-bool Input::stickHeld(Action action) const noexcept {
+std::uint64_t Input::stickHeld() const noexcept {
+    std::uint64_t actions = 0;
     for (const auto& pad : m_gamepads) {
-        if ((action == Action::Left && pad.leftX < -kStickDigitalLimit) ||
-            (action == Action::Right && pad.leftX > kStickDigitalLimit) ||
-            (action == Action::Up && pad.leftY < -kStickDigitalLimit) ||
-            (action == Action::Down && pad.leftY > kStickDigitalLimit)) {
-            return true;
+        if (pad.leftX < -kStickDigitalLimit) {
+            actions |= bit(actionId(Action::Left));
+        }
+        if (pad.leftX > kStickDigitalLimit) {
+            actions |= bit(actionId(Action::Right));
+        }
+        if (pad.leftY < -kStickDigitalLimit) {
+            actions |= bit(actionId(Action::Up));
+        }
+        if (pad.leftY > kStickDigitalLimit) {
+            actions |= bit(actionId(Action::Down));
         }
     }
-    return false;
-}
-
-bool Input::digitalHeld(Action action) const noexcept {
-    return keyboardHeld(action) || gamepadButtonHeld(action) || (m_pad->held() & detail::actionBit(action)) != 0;
+    return actions;
 }
 
 Vec2 Input::stickVector() const noexcept {
@@ -546,7 +533,7 @@ Vec2 Input::stickVector() const noexcept {
     return {best.x / bestLength * scaled, best.y / bestLength * scaled};
 }
 
-void Input::injectPress(Action action, std::optional<Device> device) noexcept {
+void Input::injectPress(ActionId action, std::optional<Device> device) noexcept {
     notePress(action);
     if (device) {
         m_lastDevice = *device;
@@ -554,6 +541,14 @@ void Input::injectPress(Action action, std::optional<Device> device) noexcept {
             hideVirtualPad(); // как кнопка настоящего геймпада
         }
     }
+}
+
+void Input::injectKey(SDL_Scancode key, bool down) {
+    onKey(key, down, false);
+}
+
+void Input::injectButton(PadButton button, bool down) {
+    onGamepadButton(kInjectedPad, button, down);
 }
 
 void Input::injectTouch(float x, float y) {
@@ -565,20 +560,25 @@ void Input::injectTouch(float x, float y) {
 
 void Input::beginStep() {
     m_text.beginStep();
+    m_captured = std::exchange(m_pendingCapture, {});
     // Клавиши и кнопки (без стика) в этом шаге — для вектора движения. Короткое нажатие между
     // шагами тоже считается: иначе быстрый тап по стрелке не сдвинул бы героя.
+    const std::uint64_t held = keyboardHeld() | gamepadButtonsHeld() | m_pad->held();
+    const std::uint64_t stick = stickHeld();
     std::array<bool, kActionCount> digital{};
-    for (std::size_t i = 0; i < kActionCount; ++i) {
-        const auto action = static_cast<Action>(i);
+    for (std::size_t i = 0; i < m_bindings.actionCount(); ++i) {
         ActionState& state = m_actions[i];
-        digital[i] = digitalHeld(action) || state.pendingPress;
-        const bool held = digitalHeld(action) || stickHeld(action);
-        const bool pressedNow = held || state.pendingPress;
+        const bool digitalNow = (held & bit(i)) != 0;
+        if (i < kActionCount) {
+            digital[i] = digitalNow || state.pendingPress;
+        }
+        const bool pressedNow = digitalNow || (stick & bit(i)) != 0 || state.pendingPress;
 
         state.triggered = pressedNow && (!state.pressed || state.pendingPress);
         state.released = state.pressed && !pressedNow;
         state.pressed = pressedNow;
         state.pendingPress = false;
+        state.longPressed = false;
 
         if (state.triggered) {
             state.heldSteps = 0;
@@ -587,6 +587,7 @@ void Input::beginStep() {
             ++state.heldSteps;
             const int sinceDelay = state.heldSteps - m_repeat.firstDelaySteps;
             state.repeated = sinceDelay >= 0 && m_repeat.intervalSteps > 0 && sinceDelay % m_repeat.intervalSteps == 0;
+            state.longPressed = state.heldSteps == m_longPressSteps;
         } else {
             state.heldSteps = 0;
             state.repeated = false;
@@ -595,7 +596,7 @@ void Input::beginStep() {
 
     // Направление: клавиши и крестовина (8 направлений) важнее стика; без них — аналоговый стик.
     const auto axis = [&digital](Action negative, Action positive) {
-        return (digital[index(positive)] ? 1.0f : 0.0f) - (digital[index(negative)] ? 1.0f : 0.0f);
+        return (digital[actionId(positive)] ? 1.0f : 0.0f) - (digital[actionId(negative)] ? 1.0f : 0.0f);
     };
     const float digitalX = axis(Action::Left, Action::Right);
     const float digitalY = axis(Action::Up, Action::Down);
@@ -625,13 +626,14 @@ void Input::beginStep() {
 
 StepInput Input::stepInput() const {
     StepInput step;
-    for (std::size_t i = 0; i < kActionCount; ++i) {
-        const auto bit = static_cast<std::uint16_t>(1u << i);
+    for (std::size_t i = 0; i < m_bindings.actionCount(); ++i) {
+        const std::uint64_t mask = bit(i);
         const ActionState& state = m_actions[i];
-        step.pressed |= state.pressed ? bit : 0u;
-        step.triggered |= state.triggered ? bit : 0u;
-        step.released |= state.released ? bit : 0u;
-        step.repeated |= state.repeated ? bit : 0u;
+        step.pressed |= state.pressed ? mask : 0u;
+        step.triggered |= state.triggered ? mask : 0u;
+        step.released |= state.released ? mask : 0u;
+        step.repeated |= state.repeated ? mask : 0u;
+        step.longPressed |= state.longPressed ? mask : 0u;
     }
     step.moveX = m_moveX;
     step.moveY = m_moveY;
@@ -640,17 +642,19 @@ StepInput Input::stepInput() const {
     step.editTouch = m_editTouch;
     step.edits.assign(m_text.edits().begin(), m_text.edits().end());
     step.composition = m_text.composition();
+    step.captured = m_captured;
     return step;
 }
 
 void Input::applyStep(const StepInput& step) {
-    for (std::size_t i = 0; i < kActionCount; ++i) {
-        const auto bit = static_cast<std::uint16_t>(1u << i);
+    for (std::size_t i = 0; i < kMaxActions; ++i) {
+        const std::uint64_t mask = i < m_bindings.actionCount() ? bit(i) : 0u;
         ActionState& state = m_actions[i];
-        state.pressed = (step.pressed & bit) != 0;
-        state.triggered = (step.triggered & bit) != 0;
-        state.released = (step.released & bit) != 0;
-        state.repeated = (step.repeated & bit) != 0;
+        state.pressed = (step.pressed & mask) != 0;
+        state.triggered = (step.triggered & mask) != 0;
+        state.released = (step.released & mask) != 0;
+        state.repeated = (step.repeated & mask) != 0;
+        state.longPressed = (step.longPressed & mask) != 0;
     }
     m_moveX = step.moveX;
     m_moveY = step.moveY;
@@ -658,58 +662,31 @@ void Input::applyStep(const StepInput& step) {
     m_lastDevice = step.lastDevice;
     m_editTouch = step.editTouch;
     m_text.applyStep(step.edits, step.composition, step.screenKeyboardShown);
+    m_captured = step.captured;
 }
 
-bool Input::isPressed(Action action) const noexcept {
-    return m_actions[index(action)].pressed;
+bool Input::isPressed(ActionId action) const noexcept {
+    return action < kMaxActions && m_actions[action].pressed;
 }
 
-bool Input::isTriggered(Action action) const noexcept {
-    return m_actions[index(action)].triggered;
+bool Input::isTriggered(ActionId action) const noexcept {
+    return action < kMaxActions && m_actions[action].triggered;
 }
 
-bool Input::isReleased(Action action) const noexcept {
-    return m_actions[index(action)].released;
+bool Input::isReleased(ActionId action) const noexcept {
+    return action < kMaxActions && m_actions[action].released;
 }
 
-bool Input::isRepeated(Action action) const noexcept {
-    return m_actions[index(action)].repeated;
+bool Input::isRepeated(ActionId action) const noexcept {
+    return action < kMaxActions && m_actions[action].repeated;
+}
+
+bool Input::isLongPressed(ActionId action) const noexcept {
+    return action < kMaxActions && m_actions[action].longPressed;
 }
 
 void applyDefaultKeyBindings(Input& input) {
-    input.clearKeyBindings();
-    const std::pair<Action, SDL_Scancode> bindings[] = {
-        {Action::Up, SDL_SCANCODE_UP},
-        {Action::Up, SDL_SCANCODE_W},
-        {Action::Down, SDL_SCANCODE_DOWN},
-        {Action::Down, SDL_SCANCODE_S},
-        {Action::Left, SDL_SCANCODE_LEFT},
-        {Action::Left, SDL_SCANCODE_A},
-        {Action::Right, SDL_SCANCODE_RIGHT},
-        {Action::Right, SDL_SCANCODE_D},
-        {Action::Ok, SDL_SCANCODE_RETURN},
-        {Action::Ok, SDL_SCANCODE_KP_ENTER},
-        {Action::Ok, SDL_SCANCODE_SPACE},
-        {Action::Ok, SDL_SCANCODE_Z},
-        {Action::Cancel, SDL_SCANCODE_ESCAPE},
-        {Action::Cancel, SDL_SCANCODE_X},
-        {Action::Cancel, SDL_SCANCODE_BACKSPACE},
-        {Action::Cancel, SDL_SCANCODE_AC_BACK}, // кнопка «Назад» на Android
-        {Action::Menu, SDL_SCANCODE_ESCAPE},
-        {Action::Menu, SDL_SCANCODE_TAB},
-        {Action::Menu, SDL_SCANCODE_M},
-        {Action::Menu, SDL_SCANCODE_MENU}, // клавиша Menu (Android-клавиатуры и пульты)
-        {Action::Dash, SDL_SCANCODE_LSHIFT},
-        {Action::Dash, SDL_SCANCODE_RSHIFT},
-        {Action::PageUp, SDL_SCANCODE_Q},
-        {Action::PageUp, SDL_SCANCODE_PAGEUP},
-        {Action::PageDown, SDL_SCANCODE_E},
-        {Action::PageDown, SDL_SCANCODE_PAGEDOWN},
-        {Action::Debug, SDL_SCANCODE_F3},
-    };
-    for (const auto& [action, key] : bindings) {
-        input.bindKey(action, key);
-    }
+    input.setBindings(Bindings{});
 }
 
 } // namespace rccfrg::input

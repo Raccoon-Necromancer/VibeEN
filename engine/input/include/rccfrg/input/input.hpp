@@ -1,5 +1,7 @@
 #pragma once
 
+#include <rccfrg/input/action.hpp>
+#include <rccfrg/input/bindings.hpp>
 #include <rccfrg/input/text_input.hpp>
 
 #include <array>
@@ -14,27 +16,6 @@
 #include <SDL3/SDL_video.h>
 
 namespace rccfrg::input {
-
-// Игровые действия. Игра работает с ними, а не с конкретными клавишами и кнопками.
-enum class Action : std::uint8_t {
-    Up,
-    Down,
-    Left,
-    Right,
-    Ok,
-    Cancel,
-    Menu,
-    Dash,
-    PageUp,
-    PageDown,
-    Debug, // панель отладки (F3); не игровое действие, геймпадом не вызывается
-    Count
-};
-
-inline constexpr std::size_t kActionCount = static_cast<std::size_t>(Action::Count);
-
-// Устройство, которым игрок пользовался последним (для подсказок на экране). Touch — экранный геймпад.
-enum class Device : std::uint8_t { Keyboard, Gamepad, Touch };
 
 struct Vec2 {
     float x = 0.0f;
@@ -78,16 +59,28 @@ enum class Context : std::uint8_t { Map, Menu, Battle, Text };
 // Номер записи стека контекстов (Input::pushContext); 0 — нет записи.
 using ContextId = std::uint32_t;
 
+// Сырое нажатие при захвате клавиши (M16d, экран «Управление»): клавиша или кнопка геймпада, нажата или отпущена — по
+// порядку событий между шагами. Видно в шаге, пока включён захват (Input::setCapturing).
+struct CaptureEvent {
+    bool button = false; // кнопка геймпада (PadButton), иначе клавиша (SDL_Scancode)
+    std::int16_t code = 0;
+    bool down = false;
+
+    friend bool operator==(const CaptureEvent&, const CaptureEvent&) = default;
+};
+
 // Ввод шага логики (M16c, решение 6 плана M16): всё, что логика видит после beginStep, — действия (по биту на
-// действие: нажато, нажато в этом шаге, отпущено, автоповтор), вектор движения (по байту на ось, −127…127 —
-// одинаково на всех платформах), последнее устройство, касание правки экранного геймпада, правки и строка составления
-// поля ввода, видна ли экранная клавиатура. Не клавиши и не кнопки: запись ввода от раскладки и устройства не зависит.
+// действие: нажато, нажато в этом шаге, отпущено, автоповтор, долгое нажатие — M16d; действия плагинов — с бита
+// kActionCount), вектор движения (по байту на ось, −127…127 — одинаково на всех платформах), последнее устройство,
+// касание правки экранного геймпада, правки и строка составления поля ввода, видна ли экранная клавиатура, сырые
+// нажатия захвата клавиши (M16d). Не клавиши и не кнопки: запись ввода от раскладки и устройства не зависит.
 // Запись ввода пишет изменения по шагам, воспроизведение кладёт его обратно (Input::applyStep).
 struct StepInput {
-    std::uint16_t pressed = 0;
-    std::uint16_t triggered = 0;
-    std::uint16_t released = 0;
-    std::uint16_t repeated = 0;
+    std::uint64_t pressed = 0;
+    std::uint64_t triggered = 0;
+    std::uint64_t released = 0;
+    std::uint64_t repeated = 0;
+    std::uint64_t longPressed = 0;
     std::int8_t moveX = 0;
     std::int8_t moveY = 0;
     Device lastDevice = Device::Keyboard;
@@ -95,16 +88,20 @@ struct StepInput {
     EditTouch editTouch;
     std::vector<TextEdit> edits;
     TextComposition composition;
+    std::vector<CaptureEvent> captured;
 
     friend bool operator==(const StepInput&, const StepInput&) = default;
 };
 
-static_assert(kActionCount <= 16, "StepInput: бит действия — в 16 битах");
+static_assert(kMaxActions <= 64, "StepInput: бит действия — в 64 битах");
 
 struct RepeatSettings {
     int firstDelaySteps = 24; // задержка перед автоповтором при удержании
     int intervalSteps = 6; // интервал автоповтора
 };
+
+// Долгое нажатие по умолчанию (M16d): удержание 0,5 с.
+inline constexpr int kDefaultLongPressSteps = 30;
 
 namespace detail {
 class VirtualPad;
@@ -136,11 +133,19 @@ public:
     // Размер окна в пикселях и плотность пикселей: нужны для перевода координат мыши и касаний.
     void setWindowMetrics(int pixelWidth, int pixelHeight, float pixelDensity) noexcept;
 
-    [[nodiscard]] bool isPressed(Action action) const noexcept;
-    [[nodiscard]] bool isTriggered(Action action) const noexcept;
-    [[nodiscard]] bool isReleased(Action action) const noexcept;
+    [[nodiscard]] bool isPressed(Action action) const noexcept { return isPressed(actionId(action)); }
+    [[nodiscard]] bool isTriggered(Action action) const noexcept { return isTriggered(actionId(action)); }
+    [[nodiscard]] bool isReleased(Action action) const noexcept { return isReleased(actionId(action)); }
     // Нажато в этом шаге или сработал автоповтор при удержании (для курсора в меню).
-    [[nodiscard]] bool isRepeated(Action action) const noexcept;
+    [[nodiscard]] bool isRepeated(Action action) const noexcept { return isRepeated(actionId(action)); }
+    // Долгое нажатие (M16d): в этом шаге удержание дошло до порога (setLongPressSteps) — один шаг на нажатие.
+    [[nodiscard]] bool isLongPressed(Action action) const noexcept { return isLongPressed(actionId(action)); }
+    // То же по номеру действия (действия плагинов — с kActionCount); номер вне раскладки — false.
+    [[nodiscard]] bool isPressed(ActionId action) const noexcept;
+    [[nodiscard]] bool isTriggered(ActionId action) const noexcept;
+    [[nodiscard]] bool isReleased(ActionId action) const noexcept;
+    [[nodiscard]] bool isRepeated(ActionId action) const noexcept;
+    [[nodiscard]] bool isLongPressed(ActionId action) const noexcept;
 
     // Направление движения: стик геймпада (аналоговое) или клавиши и крестовина (8 направлений).
     // Длина вектора не больше 1. Оси — с шагом 1/127 (M16c): запись ввода хранит их байтами, и игра видит то же.
@@ -186,9 +191,22 @@ public:
     // Свойства набора (M16b): что набирается и видна ли экранная клавиатура телефона — TextInput::setOptions.
     void setTextOptions(const TextInputOptions& options) { m_text.setOptions(options); }
 
-    void bindKey(Action action, SDL_Scancode scancode);
-    void clearKeyBindings();
+    // --- раскладка (M16d) ---
+    // Клавиши и кнопки действий; число действий раскладки — сколько действий видит игра (встроенные и плагинов).
+    // Системные клавиши и кнопки (bindings.hpp) действуют всегда. По умолчанию — встроенная раскладка.
+    void setBindings(const Bindings& bindings);
+    [[nodiscard]] const Bindings& bindings() const noexcept { return m_bindings; }
+    [[nodiscard]] std::size_t actionCount() const noexcept { return m_bindings.actionCount(); }
     void setRepeatSettings(RepeatSettings settings) noexcept { m_repeat = settings; }
+    // Порог долгого нажатия в шагах (не меньше 1).
+    void setLongPressSteps(int steps) noexcept { m_longPressSteps = steps < 1 ? 1 : steps; }
+    [[nodiscard]] int longPressSteps() const noexcept { return m_longPressSteps; }
+
+    // Захват клавиши (экран «Управление», M16d): пока включён, каждое нажатие и отпускание клавиши и кнопки геймпада
+    // (и курка дальше половины хода) видно шагу по порядку — captured(). Действия при этом нажимаются как обычно.
+    void setCapturing(bool capturing) noexcept;
+    [[nodiscard]] bool capturing() const noexcept { return m_capturing; }
+    [[nodiscard]] const std::vector<CaptureEvent>& captured() const noexcept { return m_captured; }
 
     // Отпустить всё (например, при потере фокуса окна), чтобы клавиши не «залипали».
     void releaseAll() noexcept;
@@ -215,14 +233,21 @@ public:
     // короткое касание экрана в точке окна (физические пиксели). Видны в следующем шаге. device — устройство, которым
     // будто бы нажали (--device, M16b): оно становится последним, геймпад прячет экранный; без него последнее
     // устройство не меняется.
-    void injectPress(Action action, std::optional<Device> device = std::nullopt) noexcept;
+    void injectPress(Action action, std::optional<Device> device = std::nullopt) noexcept {
+        injectPress(actionId(action), device);
+    }
+    void injectPress(ActionId action, std::optional<Device> device = std::nullopt) noexcept;
     void injectTouch(float x, float y);
+    // Нажатие и отпускание клавиши или кнопки геймпада (--press key:…, button:…, M16d) — как событие SDL: через
+    // раскладку, контексты и захват. Кнопка — от геймпада «автоматического ввода».
+    void injectKey(SDL_Scancode key, bool down);
+    void injectButton(PadButton button, bool down);
 
 private:
     struct Gamepad {
         SDL_JoystickID id = 0;
         SDL_Gamepad* handle = nullptr;
-        std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> buttons{};
+        std::array<bool, kPadButtonCount> buttons{}; // кнопки SDL и курки (kLeftTrigger, kRightTrigger)
         float leftX = 0.0f;
         float leftY = 0.0f;
     };
@@ -232,6 +257,7 @@ private:
         bool triggered = false;
         bool released = false;
         bool repeated = false;
+        bool longPressed = false;
         bool pendingPress = false; // было событие нажатия после прошлого шага
         int heldSteps = 0;
     };
@@ -259,7 +285,7 @@ private:
     // Действие клавиши в контексте «текст» (системные клавиши); false — клавиша действий не даёт.
     [[nodiscard]] static bool textContextAction(SDL_Scancode scancode, Action& action) noexcept;
     [[nodiscard]] bool keyActive(SDL_Scancode scancode) const noexcept;
-    void onGamepadButton(SDL_JoystickID id, int button, bool down);
+    void onGamepadButton(SDL_JoystickID id, PadButton button, bool down);
     void onGamepadAxis(SDL_JoystickID id, int axis, std::int16_t value);
     void onGamepadAdded(SDL_JoystickID id);
     void onGamepadRemoved(SDL_JoystickID id);
@@ -267,15 +293,15 @@ private:
     void onFingerMove(std::uint64_t touch, std::uint64_t finger, float x, float y);
     void onFingerUp(std::uint64_t touch, std::uint64_t finger, float x, float y);
     void hideVirtualPad() noexcept;
-    void notePress(Action action) noexcept;
-    void notePresses(std::uint32_t actions) noexcept;
+    void notePress(ActionId action) noexcept;
+    void notePresses(std::uint64_t actions) noexcept;
+    void noteCapture(bool button, int code, bool down);
     Gamepad& gamepad(SDL_JoystickID id);
 
-    [[nodiscard]] bool keyboardHeld(Action action) const noexcept;
-    [[nodiscard]] bool gamepadButtonHeld(Action action) const noexcept;
-    [[nodiscard]] bool stickHeld(Action action) const noexcept;
-    // Клавиатура, кнопки геймпада или экранный геймпад.
-    [[nodiscard]] bool digitalHeld(Action action) const noexcept;
+    // Действия, которые сейчас держат клавиатура, кнопки геймпада и экранный геймпад (без стика), — по биту.
+    [[nodiscard]] std::uint64_t keyboardHeld() const noexcept;
+    [[nodiscard]] std::uint64_t gamepadButtonsHeld() const noexcept;
+    [[nodiscard]] std::uint64_t stickHeld() const noexcept;
     [[nodiscard]] Vec2 stickVector() const noexcept;
 
     std::array<bool, SDL_SCANCODE_COUNT> m_keys{};
@@ -284,10 +310,14 @@ private:
     std::vector<ContextEntry> m_contexts;
     ContextId m_nextContext = 1;
     TextInput m_text;
-    std::vector<std::pair<SDL_Scancode, Action>> m_keyBindings;
+    Bindings m_bindings;
     std::vector<Gamepad> m_gamepads;
-    std::array<ActionState, kActionCount> m_actions{};
+    std::array<ActionState, kMaxActions> m_actions{};
     RepeatSettings m_repeat;
+    int m_longPressSteps = kDefaultLongPressSteps;
+    bool m_capturing = false;
+    std::vector<CaptureEvent> m_pendingCapture; // нажатия захвата с прошлого шага
+    std::vector<CaptureEvent> m_captured; // нажатия захвата этого шага
     Vec2 m_moveVector;
     std::int8_t m_moveX = 0; // вектор движения байтами (M16c)
     std::int8_t m_moveY = 0;
@@ -347,9 +377,9 @@ private:
     ContextId m_id = 0;
 };
 
-// Раскладка клавиатуры по умолчанию: стрелки и WASD, Enter/Пробел/Z — ok, Esc/X/Backspace — отмена,
-// Esc/Tab/M/Menu — меню (Esc — и то и другое: на карте открывает меню, в окнах отменяет), Shift — бег,
-// F3 — панель отладки. На Android «Назад» — отмена, центр крестовины пульта — Enter.
+// Встроенная раскладка (bindings.hpp): системные клавиши и кнопки и переназначаемые по умолчанию — WASD, пробел и Z —
+// ok, X и Backspace — отмена, Tab и M — меню, Shift — бег, Q/E и PageUp/PageDown — листание; геймпад — по положению.
+// Действий плагинов нет.
 void applyDefaultKeyBindings(Input& input);
 
 } // namespace rccfrg::input
