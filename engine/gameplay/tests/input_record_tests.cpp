@@ -4,12 +4,15 @@
 #include <rccfrg/gameplay/input_record.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/gameplay/state_hash.hpp>
+#include <rccfrg/scene/components.hpp>
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace rccfrg;
@@ -192,4 +195,19 @@ TEST_CASE("Контрольный хеш: одинаковое состояни�
     CHECK(hashState(a, nullptr, plugins).parts[static_cast<std::size_t>(HashPart::Random)] !=
           hashState(a, nullptr, advanced.state()).parts[static_cast<std::size_t>(HashPart::Random)]);
     CHECK(std::string(hashPartName(HashPart::Map)) == "мир карты");
+}
+
+TEST_CASE("Контрольный хеш: описанные типы — по полям, контейнеры — с размером") {
+    const auto hashOf = [](const auto& value) {
+        StateHasher hasher;
+        hasher.add(value);
+        return hasher.value();
+    };
+    const scene::GridPosition at{3, 4, data::Direction::Left};
+    CHECK(hashOf(at) == hashOf(scene::GridPosition{3, 4, data::Direction::Left}));
+    CHECK(hashOf(at) != hashOf(scene::GridPosition{3, 5, data::Direction::Left}));
+    CHECK(hashOf(at) != hashOf(scene::GridPosition{3, 4, data::Direction::Up}));
+    CHECK(hashOf(std::vector<int>{1, 2}) != hashOf(std::vector<int>{1, 2, 0}));
+    CHECK(hashOf(std::optional<int>{}) != hashOf(std::optional<int>{0}));
+    CHECK(hashOf(std::tuple<std::string, int>{"a", 1}) != hashOf(std::tuple<std::string, int>{"a", 2}));
 }

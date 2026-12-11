@@ -145,7 +145,6 @@ private:
     std::uint64_t m_firstDivergence = 0;
     std::string m_firstDivergencePart;
     std::size_t m_inputIndex = 0;
-    std::size_t m_windowIndex = 0;
     std::size_t m_hashIndex = 0;
     std::size_t m_limitIndex = 0;
     std::size_t m_nextStart = 0;

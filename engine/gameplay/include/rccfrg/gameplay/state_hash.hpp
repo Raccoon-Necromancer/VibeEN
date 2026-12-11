@@ -101,7 +101,7 @@ public:
     template <core::Reflected T>
         requires(!std::is_enum_v<T>)
     void add(const T& object) noexcept {
-        core::forEachField(object, [this](const auto&, const auto& value) { add(value); });
+        core::forEachField(object, [&](const auto&, const auto& value) { add(value); });
     }
     template <class T> void add(const std::vector<T>& list) noexcept {
         add(static_cast<std::uint64_t>(list.size()));
@@ -134,7 +134,7 @@ public:
         }
     }
     template <class... T> void add(const std::tuple<T...>& tuple) noexcept {
-        std::apply([this](const auto&... items) { (add(items), ...); }, tuple);
+        std::apply([&](const auto&... items) { (add(items), ...); }, tuple);
     }
 
     [[nodiscard]] std::uint64_t value() const noexcept { return m_value; }
