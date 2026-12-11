@@ -5,6 +5,7 @@
 set(PLAYER_SOURCES
     src/command_input.cpp
     src/game_flow.cpp
+    src/input_recording.cpp
     src/main.cpp
     src/screen_keyboard.cpp)
 

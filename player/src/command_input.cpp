@@ -34,6 +34,12 @@ std::optional<PlayerCommand> parsePlayerCommand(std::string_view line) {
         }
         return command;
     }
+    if (parts.front() == "record" && parts.size() == 2 && !parts[1].empty()) {
+        PlayerCommand command;
+        command.kind = PlayerCommand::Kind::Record;
+        command.files.push_back(parts[1]);
+        return command;
+    }
     RCCFRG_LOG_WARN("player", "Неизвестная команда редактора: «%s»", parts.front().c_str());
     return std::nullopt;
 }

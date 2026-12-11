@@ -583,7 +583,7 @@ public:
             // значений нет — его открывает «действие».
             const RectF left = painter.toPixels(arrowRect(screen, index, false));
             const RectF right = painter.toPixels(arrowRect(screen, index, true));
-            if (row != PadLayout) {
+            if (row != PadLayout && row != Recording) {
                 const Color arrows = index == m_rows.index() ? accent : muted;
                 painter.textIn("←", left, kFont, arrows, render::TextAlign::Center);
                 painter.textIn("→", right, kFont, arrows, render::TextAlign::Center);
@@ -608,6 +608,7 @@ private:
         PadSize,
         PadTransparency,
         PadLayout,
+        Recording,
         Debug
     };
 
@@ -629,6 +630,9 @@ private:
         }
         if (screen.ui().virtualGamepad != nullptr) {
             result.insert(result.end(), {PadSize, PadTransparency, PadLayout});
+        }
+        if (const GameFlow* flow = screen.env().flow; flow != nullptr && flow->recordingExport()) {
+            result.push_back(Recording); // запись ввода собранной игры (M16c)
         }
         if (screen.ui().debugPanel) {
             result.push_back(Debug);
@@ -669,6 +673,8 @@ private:
             return screen.term("options.padTransparency", "Экранный геймпад: прозрачность");
         case PadLayout:
             return screen.term("options.padLayout", "Экранный геймпад: расположение");
+        case Recording:
+            return screen.term("options.recording", "Сохранить запись…");
         default:
             return screen.term("options.debug", "Панель отладки");
         }
@@ -701,6 +707,10 @@ private:
         case PadLayout:
             return screen.term("options.padLayoutHelp",
                                "«Действие» — переставить кнопки пальцем и изменить их размер.");
+        case Recording:
+            return screen.term(
+                "options.recordingHelp",
+                "Запись игры для разработчика: она повторяет игру шаг в шаг. «Действие» — сохранить файл.");
         default:
             return screen.term("options.debugHelp", "Рамка безопасной области и панель с FPS и состоянием игры.");
         }
@@ -755,6 +765,8 @@ private:
                                             [](const data::PadPlacement& p) { return p != data::PadPlacement{}; });
             return custom ? screen.term("options.padCustom", "Своё") : screen.term("options.padDefault", "Обычное");
         }
+        case Recording:
+            return screen.env().flow != nullptr ? screen.env().flow->recordingLabel() : std::string();
         default:
             return onOff(s.showDebug);
         }
@@ -767,6 +779,13 @@ private:
             if (byOk) {
                 screen.playOk();
                 screen.pushPage(std::make_unique<PadLayoutPage>());
+            }
+            return;
+        }
+        if (row == Recording) {
+            if (byOk) {
+                screen.playOk();
+                screen.env().flow->exportRecording();
             }
             return;
         }

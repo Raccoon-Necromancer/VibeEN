@@ -55,9 +55,17 @@
 //                       перезагрузка данных на карте вне события, боя и меню (плейтест, проверки CI)
 //   --glyph-stress FONT стресс атласа глифов (проверки CI, M13b): каждый кадр — 100 новых иероглифов шрифта FONT
 //                       (с U+4E00, размер 32 px), всего 5000; в конце — строка лога «Стресс атласа глифов: …»
+//   --record FILE       записать ввод в FILE (M16c, формат .rccrec): с первого старта игры (новая игра, загрузка) до
+//                       выхода; файл обновляется раз в 10 секунд игры
+//   --replay FILE       воспроизвести запись FILE: ввод с устройств логика не видит, первый старт — сразу, окно и
+//                       настройки — как при записи, сохранения — в user://replay/; расхождение хешей — строка лога;
+//                       после конца записи игра идёт дальше от игрока
+//   --replay-check      вместе с --replay: в конце записи закрыться, код выхода 1 — если было расхождение (CI)
+//   --frame-rate N      кадры идут по N в секунду времени игры, а не по часам (проверки записи на 30 и 144 Гц, M16c)
 
 #include "command_input.hpp"
 #include "game_flow.hpp"
+#include "input_recording.hpp"
 #include "screen_keyboard.hpp"
 
 #include <rccfrg/audio/audio.hpp>
@@ -81,8 +89,10 @@
 #include <rccfrg/gameplay/game_audio.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/input_record.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/gameplay/state_hash.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/resources.hpp>
@@ -101,9 +111,11 @@
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <optional>
@@ -177,6 +189,10 @@ struct Options {
     bool stdinCommands = false; // команды редактора через ввод процесса (горячая перезагрузка)
     std::string glyphStress; // шрифт стресса атласа глифов
     std::optional<data::FilterMode> filter; // пусто — как в проекте
+    std::string record; // --record: файл записи ввода (M16c)
+    std::string replay; // --replay: файл записи для воспроизведения
+    bool replayCheck = false; // --replay-check: в конце записи — выход, расхождение — код 1
+    int frameRate = 0; // --frame-rate: кадров в секунду времени игры (0 — по часам)
 };
 
 std::optional<input::Action> actionByName(std::string_view name) {
@@ -418,6 +434,14 @@ Options parseOptions(int argc, char** argv) {
             options.profile = true;
         } else if (arg == "--stdin-commands") {
             options.stdinCommands = true;
+        } else if (arg == "--record" && hasValue) {
+            options.record = argv[++i];
+        } else if (arg == "--replay" && hasValue) {
+            options.replay = argv[++i];
+        } else if (arg == "--replay-check") {
+            options.replayCheck = true;
+        } else if (arg == "--frame-rate" && hasValue) {
+            options.frameRate = std::clamp(static_cast<int>(std::strtol(argv[++i], nullptr, 10)), 0, 1000);
         } else if (arg == "--filter" && hasValue) {
             const std::string_view mode = argv[++i];
             if (mode == "pixel-art") {
@@ -950,7 +974,7 @@ int main(int argc, char** argv) {
     core::setMainThread();
     // Папка лога известна после загрузки игры (ID проекта), строки до неё ждут в памяти (M12a).
     core::bufferLogUntilFileOpens();
-    const Options options = parseOptions(argc, argv);
+    Options options = parseOptions(argc, argv);
     if (options.logLevel) {
         core::setLogLevel(*options.logLevel);
     }
@@ -976,6 +1000,34 @@ int main(int argc, char** argv) {
         core::showFatalError("Raccoon RPG Forge", "Не удалось загрузить игру.\n\n" + game.error);
         return 1;
     }
+    // Воспроизведение записи (M16c): окно, устройство и экранный геймпад — как при записи; ввод с устройств выключен.
+    std::optional<gameplay::InputRecord> replayRecord;
+    if (!options.replay.empty()) {
+        data::LoadResult<gameplay::InputRecord> loaded = player::InputRecording::readReplay(options.replay);
+        if (!loaded) {
+            core::showFatalError("Raccoon RPG Forge", "Не удалось открыть запись ввода.\n\n" + loaded.error);
+            return 1;
+        }
+        replayRecord = std::move(*loaded.value);
+        const gameplay::RecordHeader& header = replayRecord->header;
+        options.width = header.window.width; // пиксели окна; плотность экрана — после создания окна
+        options.height = header.window.height;
+        options.device = header.device;
+        options.virtualGamepad = header.virtualPad;
+        options.presses.clear(); // ввод — из записи
+        options.texts.clear();
+        // Новая игра — оттуда же, откуда при записи (флаги плейтеста --start-map, --start-pos, --start-time).
+        data::ProjectDef& start = game.value->project;
+        start.startMap = header.newGame.map;
+        start.startX = header.newGame.x;
+        start.startY = header.newGame.y;
+        start.startDirection = static_cast<data::Direction>(header.newGame.direction);
+        options.startMap.clear();
+        options.startPos.reset();
+        options.startTime = std::make_pair(header.newGame.hour, header.newGame.minute);
+    } else if (!options.record.empty() && options.testBattle > 0) {
+        RCCFRG_LOG_WARN("player", "--record: тестовый бой не записывается (запись начинается со старта игры)");
+    }
     const std::string gameTitle = game.value->text(game.value->project.title);
     // ID программы игры (класс окна X11 и app_id Wayland — по нему меню Linux находит ярлык со значком) —
     // только у собранной игры; плеер разработчика и плейтест остаются плеером.
@@ -996,6 +1048,19 @@ int main(int argc, char** argv) {
     if (!window) {
         core::showFatalError("Raccoon RPG Forge", std::string("Не удалось создать окно: ") + SDL_GetError());
         return 1;
+    }
+    // Воспроизведение: окно — размера записи в пикселях (на экране с плотностью больше 1 — меньше в точках).
+    const auto resizeForReplay = [&window](int width, int height) {
+        const float density = window->pixelDensity();
+        if (density > 0.0f) {
+            (void)SDL_SetWindowSize(window->handle(),
+                                    static_cast<int>(std::lround(static_cast<float>(width) / density)),
+                                    static_cast<int>(std::lround(static_cast<float>(height) / density)));
+        }
+    };
+    std::pair<int, int> replayWindowSize{options.width, options.height};
+    if (!options.replay.empty() && window->pixelDensity() != 1.0f) {
+        resizeForReplay(options.width, options.height);
     }
 #if !defined(SDL_PLATFORM_WINDOWS) && !defined(SDL_PLATFORM_ANDROID)
     // Значок окна: "icon" проекта, без него — значок плеера. На Windows значок окна — из ресурса
@@ -1241,12 +1306,17 @@ int main(int argc, char** argv) {
                                        soundPath(project.sounds.cancel), soundPath(system.sounds.error),
                                        soundPath(system.sounds.buy), soundPath(system.sounds.use),
                                        soundPath(system.sounds.equip)}};
-    // Экранная клавиатура (M16b): на телефоне; на компьютере — заглушка с --screen-keyboard.
-    uiContext.screenKeyboard = core::Platform::isMobile() || options.screenKeyboard > 0.0;
+    // Экранная клавиатура (M16b): на телефоне; на компьютере — заглушка с --screen-keyboard; при воспроизведении — как
+    // при записи (от неё зависит ввод имени).
+    uiContext.screenKeyboard =
+        replayRecord ? replayRecord->header.screenKeyboard : core::Platform::isMobile() || options.screenKeyboard > 0.0;
     // Экранный геймпад: на телефоне всегда, на компьютере — с --virtual-gamepad (решение 5 M8); выключенная возможность
     // (M14b) — нигде.
     std::unique_ptr<ui::VirtualGamepad> virtualGamepad;
-    if ((options.virtualGamepad || core::Platform::isMobile()) && project.features.virtualGamepad) {
+    const bool padWanted =
+        replayRecord ? replayRecord->header.virtualPad
+                     : (options.virtualGamepad || core::Platform::isMobile()) && project.features.virtualGamepad;
+    if (padWanted) {
         virtualGamepad = std::make_unique<ui::VirtualGamepad>();
         input.setVirtualPadEnabled(true);
         uiContext.virtualGamepad = virtualGamepad.get();
@@ -1258,6 +1328,15 @@ int main(int argc, char** argv) {
     // Ход игры: титул, сохранения, настройки — в user:// (папка — mountUserData).
     scene::SceneManager scenes;
     bool running = true;
+    // Воспроизведение: сохранения и настройки — в своей папке, с настройками и слотами на начало записи (M16c): игра
+    // видит те же «Продолжить» и списки слотов, а сохранения игрока не трогаются.
+    std::string flowDirectory = saveDir.empty() ? std::string() : std::string("user://");
+    if (replayRecord && !saveDir.empty()) {
+        flowDirectory = "user://replay/";
+        if (!player::InputRecording::writeReplaySaves(*replayRecord, flowDirectory)) {
+            RCCFRG_LOG_WARN("replay", "Папка сохранений воспроизведения не записалась — настройки по умолчанию");
+        }
+    }
     player::PlayerFlow flow({.scenes = scenes,
                              .map = mapContext,
                              .state = gameState,
@@ -1267,10 +1346,11 @@ int main(int argc, char** argv) {
                              .running = running,
                              .snapshots = &snapshots,
                              .captionFont = text ? &text->font() : nullptr},
-                            saveDir.empty() ? std::string() : std::string("user://"));
+                            flowDirectory);
     // Панель отладки (M14b): в собранной игре (из архива) — только если возможность не выключена; плейтест из папки
     // проекта — всегда. --show-debug показывает её в любом случае.
-    const bool debugAllowed = !location.archive || project.features.debugPanel;
+    const bool debugAllowed =
+        replayRecord ? replayRecord->header.debugPanel : !location.archive || project.features.debugPanel;
     mapContext.debugAllowed = debugAllowed;
     uiContext.debugPanel = debugAllowed;
     flow.setDebugAllowed(debugAllowed);
@@ -1312,9 +1392,46 @@ int main(int argc, char** argv) {
         RCCFRG_LOG_WARN("player", "Без шрифта меню, магазина и титула нет");
     }
 
+    // Запись ввода (M16c): --record — в файл; плейтест (игра из папки проекта с командами редактора) — всегда, в
+    // памяти (F4 при панели отладки — сохранить); собранная игра с возможностью «Запись ввода в собранной игре» —
+    // записи двух последних запусков в user://recordings/ (в настройках — «Сохранить запись…»).
+    const bool playtestRecording = !location.archive && options.stdinCommands && !replayRecord;
+    const bool builtRecording =
+        location.archive && project.features.inputRecording && !replayRecord && !saveDir.empty();
+    const std::string lastLaunchRecording = "user://recordings/launch-1.rccrec";
+    const std::string previousLaunchRecording = "user://recordings/launch-2.rccrec";
+    const data::DayTimeDef& dayTime = gameData.database.system.time;
+    player::InputRecording recording(
+        scripts, {.project = project.id,
+                  .newGame = {project.startMap, project.startX, project.startY,
+                              static_cast<int>(project.startDirection), dayTime.startHour, dayTime.startMinute},
+                  .virtualPad = virtualGamepad != nullptr,
+                  .screenKeyboard = uiContext.screenKeyboard,
+                  .debugPanel = debugAllowed,
+                  .recordingExport = builtRecording});
+    flow.setRecording(&recording);
+    if (replayRecord) {
+        flow.enableRecordingExport(replayRecord->header.recordingExport, {});
+        recording.startReplay(std::move(*replayRecord), options.replayCheck);
+        replayRecord.reset();
+    } else if (!options.record.empty()) {
+        recording.arm(options.record);
+    } else if (builtRecording) {
+        // Прошлая запись этого файла станет записью прошлого запуска при первой записи этого — после старта игры.
+        flow.enableRecordingExport(true, lastLaunchRecording);
+        recording.arm(lastLaunchRecording, previousLaunchRecording);
+    } else if (playtestRecording) {
+        recording.arm({});
+    }
+    if (recording.armed() || recording.replaying()) {
+        recording.hashData(gameplay::dataHashFiles(gameData, gameFile)); // хеш данных — в фоне
+    }
+
     // Первая сцена: титул, или сразу новая игра (--new-game), или загрузка слота (--load-slot), или
-    // тестовый бой (--test-battle).
-    if (options.testBattle > 0) {
+    // тестовый бой (--test-battle); при воспроизведении — первый старт записи.
+    if (recording.replaying()) {
+        flow.replayStart(recording.record().starts.front());
+    } else if (options.testBattle > 0) {
         if (!screens) {
             core::showFatalError("Raccoon RPG Forge", "Тестовый бой: без шрифта экрана боя нет.");
             return 1;
@@ -1369,6 +1486,8 @@ int main(int argc, char** argv) {
     }
     std::optional<std::vector<std::string>> pendingReload; // изменённые файлы (могут прийти несколькими командами)
     bool reloadWaitLogged = false;
+    std::optional<std::string> pendingRecord; // команда редактора "record": файл записи ввода (M16c)
+    bool saveRecording = false; // F4: сохранить запись ввода
     const auto reloadGame = [&](const std::vector<std::string>& files, const gameplay::MapScene& map) {
         const gameplay::GameSnapshot at = map.snapshot();
         // Новые данные проверяются целиком до замены: с ошибкой игра идёт со старыми.
@@ -1441,6 +1560,28 @@ int main(int argc, char** argv) {
                         removed > 0 ? (", из партии убрано: " + std::to_string(removed)).c_str() : "");
     };
 
+    // Окно из записи (воспроизведение, M16c): размер, масштаб интерфейса, безопасная область и экранная клавиатура,
+    // которые видит логика, — как при записи; окно — того же размера в пикселях.
+    const auto applyRecordWindow = [&](const gameplay::RecordWindow& recorded) {
+        input.setWindowMetrics(recorded.width, recorded.height, window->pixelDensity());
+        uiMetrics.scale = recorded.uiScale;
+        uiMetrics.screenKeyboardTop =
+            recorded.keyboardTop >= 0 ? std::optional<int>(recorded.keyboardTop) : std::nullopt;
+        if (recorded.safeArea) {
+            const std::array<int, 4>& safe = *recorded.safeArea;
+            uiMetrics.deviceSafeArea = render::PixelRect{safe[0], safe[1], safe[2], safe[3]};
+        } else {
+            uiMetrics.deviceSafeArea.reset();
+        }
+        if (std::make_pair(recorded.width, recorded.height) != replayWindowSize) {
+            replayWindowSize = {recorded.width, recorded.height};
+            resizeForReplay(recorded.width, recorded.height);
+        }
+    };
+    // Размер окна, который видят плагины (событие windowResized — на шаге игры, M16c).
+    std::optional<std::pair<int, int>> stepWindowSize;
+    bool replayEnded = false; // --replay-check: запись кончилась — последний кадр
+
     core::ResourceStats resourceStats = registry.stats();
     std::optional<std::uint64_t> sentResourceList;
     while (running) {
@@ -1475,14 +1616,19 @@ int main(int argc, char** argv) {
                 if (cursorShown && !core::Platform::isMobile()) {
                     cursorShown = !SDL_HideCursor();
                 }
+                // F4 при панели отладки — сохранить запись ввода (M16c: в плейтесте она идёт всегда).
+                if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_F4 && !event.key.repeat &&
+                    mapContext.showDebug) {
+                    saveRecording = true;
+                }
                 break;
             case SDL_EVENT_QUIT:
             case SDL_EVENT_TERMINATING:
                 running = false;
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                // Событие плагинов WindowResized — на шаге игры, где окно уже другое (M16c), а не здесь.
                 renderer->onWindowResized();
-                core::events().publish(gameplay::WindowResized{event.window.data1, event.window.data2});
                 break;
             case SDL_EVENT_WILL_ENTER_BACKGROUND:
                 if (!inBackground) {
@@ -1506,6 +1652,23 @@ int main(int argc, char** argv) {
         if (!running) {
             break;
         }
+        if (saveRecording) {
+            saveRecording = false;
+            if (recording.recording()) {
+                char name[64];
+                const std::time_t now = std::time(nullptr);
+                std::tm local{};
+#if defined(_WIN32)
+                localtime_s(&local, &now);
+#else
+                localtime_r(&now, &local);
+#endif
+                std::strftime(name, sizeof(name), "playtest-%Y%m%d-%H%M%S.rccrec", &local);
+                (void)recording.saveCopy(std::string("user://recordings/") + name);
+            } else {
+                RCCFRG_LOG_INFO("record", "F4: записи ввода нет — она начинается со старта игры");
+            }
+        }
         {
             // Результаты фонового чтения и разбора (шаг M12b): колбэки — в начале кадра, в главном потоке.
             RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Колбэки чтения");
@@ -1521,6 +1684,10 @@ int main(int argc, char** argv) {
         if (commands) {
             for (const std::string& line : commands->take()) {
                 if (const std::optional<player::PlayerCommand> command = player::parsePlayerCommand(line)) {
+                    if (command->kind == player::PlayerCommand::Kind::Record) {
+                        pendingRecord = command->files.front();
+                        continue;
+                    }
                     std::vector<std::string>& files = pendingReload ? *pendingReload : pendingReload.emplace();
                     for (const std::string& file : command->files) {
                         if (std::find(files.begin(), files.end(), file) == files.end()) {
@@ -1535,10 +1702,27 @@ int main(int argc, char** argv) {
                 const std::vector<std::string> files = std::move(*pendingReload);
                 pendingReload.reset();
                 reloadWaitLogged = false;
+                // Горячая перезагрузка заканчивает запись ввода (решение 7 плана M16): дальше данные другие. Плейтест
+                // пишет дальше — с этого места.
+                recording.finish("горячая перезагрузка — дальше данные другие");
                 reloadGame(files, *map);
+                if (playtestRecording) {
+                    recording.arm({});
+                    recording.hashData(gameplay::dataHashFiles(gameData, gameFile));
+                    (void)flow.restartFromHere();
+                }
             } else if (!reloadWaitLogged) {
                 reloadWaitLogged = true;
                 RCCFRG_LOG_INFO("player", "Перезагрузка — когда на карте закончатся событие, бой или меню");
+            }
+        }
+        // «Игра → Записать ввод» при идущем плейтесте (M16c): запись — с этого места, когда на карте ничего не идёт.
+        if (pendingRecord && !pendingReload && flow.idleMap() != nullptr) {
+            recording.arm(*pendingRecord);
+            recording.hashData(gameplay::dataHashFiles(gameData, gameFile));
+            pendingRecord.reset();
+            if (!flow.restartFromHere()) {
+                RCCFRG_LOG_WARN("record", "Запись ввода начнётся со следующего старта игры: здесь нельзя сохраниться");
             }
         }
 
@@ -1605,6 +1789,17 @@ int main(int argc, char** argv) {
             RCCFRG_LOG_INFO("player", "Масштаб интерфейса ×%.2f (плотность ≈%.0f dpi)", uiMetrics.scale,
                             window->estimatedDpi());
         }
+        // Окно этого кадра для записи ввода (M16c); воспроизведение ставит окно из записи — и на каждом шаге.
+        gameplay::RecordWindow frameWindow{size.width, size.height, uiMetrics.scale,
+                                           uiMetrics.screenKeyboardTop.value_or(-1), std::nullopt};
+        if (uiMetrics.deviceSafeArea) {
+            const render::PixelRect& safe = *uiMetrics.deviceSafeArea;
+            frameWindow.safeArea = std::array<int, 4>{safe.x, safe.y, safe.width, safe.height};
+        }
+        if (const std::optional<gameplay::RecordWindow> recorded = recording.replayWindow()) {
+            applyRecordWindow(*recorded);
+            frameWindow = *recorded;
+        }
 
         if (virtualGamepad) {
             // Раскладка экранного геймпада: миллиметры экрана, вырез камеры, настройки игрока; «≡» —
@@ -1642,6 +1837,9 @@ int main(int argc, char** argv) {
         core::FrameTick tick;
         if (options.fixedStep) {
             tick.steps = 1; // --fixed-step: кадр — шаг, без интерполяции
+        } else if (options.frameRate > 0) {
+            // --frame-rate: кадр — 1/N секунды игры, сколько бы он ни шёл (проверка записи на 30 и 144 Гц).
+            tick = clock.advance(std::chrono::nanoseconds(1'000'000'000LL / options.frameRate));
         } else {
             tick = clock.advance(now - lastTime);
         }
@@ -1653,7 +1851,7 @@ int main(int argc, char** argv) {
         }
 
         std::optional<core::ProfileZone> logicZone(std::in_place, core::ProfilePhase::Logic);
-        for (int step = 0; step < tick.steps; ++step) {
+        for (int step = 0; step < tick.steps && running; ++step) {
             if (options.steps > 0 && logicSteps >= options.steps) {
                 break; // дальше не считаем: снимок — ровно после заданного шага
             }
@@ -1684,26 +1882,61 @@ int main(int argc, char** argv) {
                 }
             }
             input.beginStep();
+            // Воспроизведение: ввод шага — из записи, поверх устройств (M16c).
+            recording.beforeStep(static_cast<std::uint64_t>(logicSteps), input);
+            gameplay::RecordWindow stepWindow = frameWindow;
+            if (const std::optional<gameplay::RecordWindow> recorded = recording.replayWindow()) {
+                applyRecordWindow(*recorded);
+                stepWindow = *recorded;
+            }
+            if (!stepWindowSize) {
+                stepWindowSize = std::make_pair(stepWindow.width, stepWindow.height);
+            } else if (*stepWindowSize != std::make_pair(stepWindow.width, stepWindow.height)) {
+                stepWindowSize = std::make_pair(stepWindow.width, stepWindow.height);
+                core::events().enqueue(gameplay::WindowResized{stepWindow.width, stepWindow.height});
+            }
+            // Ввод шага для записи — до обновления: правки поля сцена забирает.
+            const input::StepInput stepInput = recording.armed() ? input.stepInput() : input::StepInput{};
             scenes.update();
-            if (scenes.loading()) {
-                continue; // шаг ушёл на ожидание сцены из фона — не считается (--press и --steps не сдвигаются)
+            if (scenes.waiting()) {
+                // Шаг ушёл на ожидание сцены из фона или снимка мира — не шаг игры (M16c): --press, --steps, запись,
+                // часы плагинов и звук не сдвигаются; события шины ждут шага игры.
+                continue;
+            }
+            // Шаг игры: джинглы считают шаги, часы плагинов идут (M16c).
+            mapContext.gameAudio.step();
+            scripts.tick();
+            {
+                // Фаза «Шина»: события, поставленные в очередь за шаг (состояние игры, сохранения, плагины) — в конце
+                // каждого шага игры, а не кадра (M16c): плагин видит одно и то же на 30 и на 144 Гц.
+                RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Шина");
+                core::events().dispatchQueued();
+            }
+            if (recording.armed() || recording.replaying()) {
+                std::optional<gameplay::StateHash> hash;
+                if (recording.hashDue()) {
+                    const auto* map = dynamic_cast<const gameplay::MapScene*>(scenes.bottom());
+                    hash = gameplay::hashState(gameState, map, scripts.randomState());
+                }
+                recording.afterStep(stepInput, stepWindow, hash ? &*hash : nullptr);
+                if (recording.replayDone() && options.replayCheck && !replayEnded) {
+                    replayEnded = true; // --replay-check: последний кадр — и выход
+                }
             }
             ++logicSteps;
             // Раз в секунду — снимок для автосохранения при уходе в фон (первый — через 0,5 с).
             if (logicSteps % 60 == 30) {
                 flow.prepareBackgroundSave();
             }
+            if (replayEnded) {
+                break;
+            }
         }
         logicZone.reset();
-        {
-            // Фаза «Шина»: события, поставленные в очередь за шаги кадра (состояние игры, сохранения, плагины).
-            RCCFRG_PROFILE_ZONE(core::ProfilePhase::Logic, "Шина");
-            core::events().dispatchQueued();
-        }
 
         const bool series = options.screenshotSeries > 0 && options.steps > 0 && !options.screenshot.empty();
         if (!lastFrame &&
-            ((options.frames > 0 && renderedFrames >= options.frames - 1) ||
+            (replayEnded || (options.frames > 0 && renderedFrames >= options.frames - 1) ||
              (options.steps > 0 && logicSteps >= options.steps) ||
              (options.seconds > 0.0 && std::chrono::duration<double>(now - startTime).count() >= options.seconds))) {
             lastFrame = true;
@@ -1879,7 +2112,24 @@ int main(int argc, char** argv) {
             if (const std::string logFile = core::logFilePath(); !logFile.empty()) {
                 state += "\nЛог: " + core::utf8Path(core::fsPath(logFile).filename());
             }
-            mapContext.debugText = std::string(debug) + "\n" + (profileText.empty() ? "" : profileText + "\n") + state;
+            // Запись ввода (M16c): сколько записано и как сохранить; воспроизведение — где оно.
+            std::string recordLine;
+            const auto minutes = [](std::uint64_t steps) {
+                char time[32];
+                std::snprintf(time, sizeof(time), "%llu:%02llu", static_cast<unsigned long long>(steps / 3600),
+                              static_cast<unsigned long long>(steps / 60 % 60));
+                return std::string(time);
+            };
+            if (recording.recording()) {
+                recordLine = "\nЗапись ввода: " + minutes(recording.steps()) + " · F4 — сохранить";
+            } else if (recording.armed()) {
+                recordLine = "\nЗапись ввода начнётся со старта игры";
+            } else if (recording.replaying()) {
+                recordLine = "\nВоспроизведение записи (" + minutes(recording.record().header.steps) +
+                             ") · расхождений: " + std::to_string(recording.divergences());
+            }
+            mapContext.debugText =
+                std::string(debug) + recordLine + "\n" + (profileText.empty() ? "" : profileText + "\n") + state;
 
             char title[512];
             std::snprintf(title, sizeof(title),
@@ -1897,6 +2147,17 @@ int main(int argc, char** argv) {
     }
 
     SDL_RemoveEventWatch(onAppLifecycle, &lifecycle);
+    // Запись ввода — в файл до остановки фоновых задач (хеш данных и прежняя запись файла — задачи планировщика).
+    recording.finish("выход");
+    int exitCode = flow.fatalError() ? 1 : 0;
+    if (options.replayCheck && !options.replay.empty()) {
+        if (!recording.replayDone()) {
+            RCCFRG_LOG_ERROR("replay", "Воспроизведение не дошло до конца записи");
+            exitCode = 1;
+        } else if (recording.divergences() > 0) {
+            exitCode = 1;
+        }
+    }
     // Цели снимков — до рендера; ждущая миниатюры автозапись уходит без неё (до остановки фоновых задач).
     snapshots.shutdown(*renderer);
     // Фоновое чтение и разбор (шаг M12b) останавливаются до удаления сцен и данных игры: работа на фоновых потоках
@@ -1904,5 +2165,5 @@ int main(int argc, char** argv) {
     core::stopAsync();
     RCCFRG_LOG_INFO("player", "Завершение, отрисовано кадров: %ld", renderedFrames);
     // Файл лога закрывается при выходе из программы — после деструкторов: рендер пишет снимок кадра в своём.
-    return flow.fatalError() ? 1 : 0;
+    return exitCode;
 }

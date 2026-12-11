@@ -7,6 +7,7 @@
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
+#include <rccfrg/gameplay/input_record.hpp>
 #include <rccfrg/gameplay/map_scene.hpp>
 #include <rccfrg/gameplay/save_game.hpp>
 #include <rccfrg/render/renderer.hpp>
@@ -24,6 +25,8 @@
 #include <vector>
 
 namespace rccfrg::player {
+
+class InputRecording;
 
 // Персонаж тестового боя (--test-party): ID и уровень (0 — начальный уровень из БД).
 struct TestMember {
@@ -63,9 +66,21 @@ public:
         m_deps.map.showDebug = m_deps.map.showDebug && allowed;
     }
     void showTitle();
-    // Новая игра: стартовая карта готовится в фоне (шаг M12b), пока гаснет экран. Не загрузилась — причина в логе;
-    // если других сцен нет (--new-game), — окно ошибки, и плеер закрывается (fatalError()).
+    // Запись и воспроизведение ввода (M16c): старты игры — им; nullptr — без записи.
+    void setRecording(InputRecording* recording) { m_recording = recording; }
+    // Строка «Сохранить запись…» в настройках (собранная игра с записью ввода; при воспроизведении — как в записи).
+    // previousFile — запись прошлого запуска: её строка сохраняет, пока у этого запуска записи нет (до старта игры).
+    void enableRecordingExport(bool shown, std::string previousFile);
+    // Новая игра: стартовая карта готовится в фоне (шаг M12b), пока гаснет экран; состояние игры меняется в сборке
+    // сцены — на шаге конца затемнения (M16c). Не загрузилась — причина в логе; если других сцен нет (--new-game), —
+    // окно ошибки, и плеер закрывается (fatalError()).
     void startNewGame();
+    // «С этого места» (M16c, решение 7 плана M16): снимок карты, на которой ничего не идёт (idleMap), и сразу его
+    // загрузка без затемнения — запись ввода начинается с неё. false — карта не свободна.
+    bool restartFromHere();
+    // Воспроизведение: первый старт записи — сразу при запуске (новая игра или снимок); если при записи перед ним
+    // гас экран, — затемнение с пустой сцены.
+    void replayStart(const gameplay::RecordStart& start);
     // Игра не началась: стартовая карта --new-game не загрузилась — код выхода 1.
     [[nodiscard]] bool fatalError() const noexcept { return m_fatalError; }
     // Тестовый бой из редактора (решение 8 плана M5c): новая игра с этой партией (пусто — начальная
@@ -107,9 +122,24 @@ public:
     [[nodiscard]] data::Settings& settings() override { return m_settings; }
     void applySettings() override;
     void storeSettings() override;
+    [[nodiscard]] bool recordingExport() const override { return m_recordingExport; }
+    [[nodiscard]] std::string recordingLabel() const override;
+    void exportRecording() override;
 
 private:
+    // Прочитанное сохранение: снимок и файл без миниатюры (для записи ввода — снимок старта).
+    struct LoadedFile {
+        gameplay::LoadedSave save;
+        std::vector<std::uint8_t> bytes;
+    };
+    // Загрузка: прочитанное в фоне сохранение, затем его карта; состояние — в сборке сцены. slot — слот (событие
+    // gameLoaded), -1 — снимок «с этого места»; fade — затемнение.
+    void startLoad(core::Future<std::shared_ptr<LoadedFile>> read, int slot, bool fade);
+    // Разобрать файл сохранения в фоне.
+    [[nodiscard]] static core::Future<std::shared_ptr<LoadedFile>> decodeInBackground(std::vector<std::uint8_t> bytes);
     [[nodiscard]] gameplay::MapScene* currentMap() const;
+    // В сборке сцены старта: перед ней гас экран со сцены, которая была на экране (InputRecording::Start::fade).
+    [[nodiscard]] bool fadedOut() const;
     [[nodiscard]] std::vector<std::uint8_t> encode(const gameplay::MapScene& map) const;
     // Сцена карты из подготовленного мира (MapScene::prepare) для новой игры и загрузки: общие события, отложенные
     // меню, достаются новой карте, автосохранение — после следующих переходов. Ошибка — в тексте.
@@ -133,6 +163,11 @@ private:
     const ui::ScreenEnv* m_env = nullptr;
     bool m_fatalError = false;
     bool m_debugAllowed = true;
+    InputRecording* m_recording = nullptr;
+    bool m_recordingExport = false;
+    std::string m_previousRecording; // файл записи прошлого запуска; пусто — нет
+    // Текст интерфейса игры из таблицы строк ("str:…"), иначе по-русски.
+    [[nodiscard]] std::string term(std::string_view key, std::string_view fallback) const;
     core::Subscription m_mapEntered; // автосохранение после перехода
     core::Subscription m_settingsChanged; // громкость
 
