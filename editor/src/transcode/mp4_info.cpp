@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string_view>
 
 namespace rccfrg::transcode {
@@ -60,9 +61,10 @@ std::vector<Box> boxes(Bytes bytes) {
     return out;
 }
 
-const Box* find(const std::vector<Box>& list, std::string_view type) {
+// Первый блок типа type — копией: блок смотрит в байты файла, а не в список, и список может быть временным.
+std::optional<Box> find(const std::vector<Box>& list, std::string_view type) {
     const auto it = std::find_if(list.begin(), list.end(), [&](const Box& box) { return box.type == type; });
-    return it == list.end() ? nullptr : &*it;
+    return it == list.end() ? std::nullopt : std::optional<Box>(*it);
 }
 
 // Содержимое meta: у iTunes — «полный блок» (4 байта версии и флагов), у QuickTime — сразу блоки.
@@ -144,13 +146,13 @@ bool sameKey(std::string_view a, std::string_view b) {
 // Теги meta: имя — значение (iTunes "----" и QuickTime mdta).
 void readTags(Bytes metaBody, std::map<std::string, std::string, std::less<>>& tags) {
     const std::vector<Box> children = boxes(metaChildren(metaBody));
-    const Box* ilst = find(children, "ilst");
-    if (ilst == nullptr) {
+    const auto ilst = find(children, "ilst");
+    if (!ilst) {
         return;
     }
     // Ключи QuickTime: версия и флаги, число ключей, ключи (размер, пространство, имя).
     std::vector<std::string> keys;
-    if (const Box* keysBox = find(children, "keys"); keysBox != nullptr && keysBox->body.size() >= 8) {
+    if (const auto keysBox = find(children, "keys"); keysBox && keysBox->body.size() >= 8) {
         const std::uint32_t count = be32(keysBox->body, 4);
         std::size_t at = 8;
         for (std::uint32_t i = 0; i < count && at + 8 <= keysBox->body.size(); ++i) {
@@ -207,16 +209,16 @@ struct Track {
 Track readTrack(Bytes trak) {
     Track track;
     const std::vector<Box> parts = boxes(trak);
-    if (const Box* mdia = find(parts, "mdia")) {
+    if (const auto mdia = find(parts, "mdia")) {
         const std::vector<Box> media = boxes(mdia->body);
-        if (const Box* hdlr = find(media, "hdlr"); hdlr != nullptr && hdlr->body.size() >= 12) {
+        if (const auto hdlr = find(media, "hdlr"); hdlr && hdlr->body.size() >= 12) {
             track.sound = std::memcmp(hdlr->body.data() + 8, "soun", 4) == 0;
         }
         // Таблица stts — весь поток: кадров AAC × отсчётов в кадре (наибольшая длительность записи — у ffmpeg последний
         // кадр в stts короче, а декодер отдаёт его целиком; длительность mdhd у ffmpeg тоже без дополнения).
-        if (const Box* minf = find(media, "minf")) {
-            if (const Box* stbl = find(boxes(minf->body), "stbl")) {
-                if (const Box* stts = find(boxes(stbl->body), "stts"); stts != nullptr && stts->body.size() >= 8) {
+        if (const auto minf = find(media, "minf")) {
+            if (const auto stbl = find(boxes(minf->body), "stbl")) {
+                if (const auto stts = find(boxes(stbl->body), "stts"); stts && stts->body.size() >= 8) {
                     const std::uint32_t count = be32(stts->body, 4);
                     std::uint64_t frames = 0;
                     std::uint32_t frameSize = 0;
@@ -229,7 +231,7 @@ Track readTrack(Bytes trak) {
                 }
             }
         }
-        if (const Box* mdhd = find(media, "mdhd"); mdhd != nullptr && !mdhd->body.empty()) {
+        if (const auto mdhd = find(media, "mdhd"); mdhd && !mdhd->body.empty()) {
             const Bytes body = mdhd->body;
             if (body[0] == 1 && body.size() >= 32) {
                 track.timescale = be32(body, 20);
@@ -240,8 +242,8 @@ Track readTrack(Bytes trak) {
             }
         }
     }
-    if (const Box* edts = find(parts, "edts")) {
-        if (const Box* elst = find(boxes(edts->body), "elst"); elst != nullptr && elst->body.size() >= 8) {
+    if (const auto edts = find(parts, "edts")) {
+        if (const auto elst = find(boxes(edts->body), "elst"); elst && elst->body.size() >= 8) {
             const Bytes body = elst->body;
             const bool wide = body[0] == 1;
             const std::size_t entry = wide ? 20 : 12;
@@ -271,25 +273,25 @@ Mp4Info readMp4Info(std::span<const std::uint8_t> bytes) {
         return info;
     }
     info.mp4 = true;
-    const Box* moov = find(top, "moov");
-    if (moov == nullptr) {
+    const auto moov = find(top, "moov");
+    if (!moov) {
         return info;
     }
     const std::vector<Box> movie = boxes(moov->body);
     std::uint32_t movieScale = 0;
-    if (const Box* mvhd = find(movie, "mvhd"); mvhd != nullptr && !mvhd->body.empty()) {
+    if (const auto mvhd = find(movie, "mvhd"); mvhd && !mvhd->body.empty()) {
         movieScale = mvhd->body[0] == 1 && mvhd->body.size() >= 24 ? be32(mvhd->body, 20)
                      : mvhd->body.size() >= 16                     ? be32(mvhd->body, 12)
                                                                    : 0;
     }
     // Теги: moov/udta/meta (iTunes) и moov/meta (QuickTime, ffmpeg).
     std::map<std::string, std::string, std::less<>> tags;
-    if (const Box* udta = find(movie, "udta")) {
-        if (const Box* meta = find(boxes(udta->body), "meta")) {
+    if (const auto udta = find(movie, "udta")) {
+        if (const auto meta = find(boxes(udta->body), "meta")) {
             readTags(meta->body, tags);
         }
     }
-    if (const Box* meta = find(movie, "meta")) {
+    if (const auto meta = find(movie, "meta")) {
         readTags(meta->body, tags);
     }
     Track sound;
