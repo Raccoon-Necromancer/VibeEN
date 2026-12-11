@@ -714,6 +714,45 @@ jobs:
             exit 1
           fi
           git diff --exit-code -- samples/demo
+      - name: Редактор — «Технологии → Управление → Раскладка по умолчанию» (M16d, Xvfb + слой проверки)
+        shell: bash
+        run: |
+          set -o pipefail
+          # Копия демо со своей раскладкой проекта: «Действие» — F и Z, у «Снимка» плагина «Фотоаппарат» — C и R3,
+          # долгое нажатие 0,8 с. Снимок таблицы (изменённое — жёлтым), «Проверка» без ошибок, «загрузить → записать»
+          # не меняет раскладку. Копия с ошибками: системная клавиша и кнопка, нет действия, нет клавиши — 4 ошибки.
+          rm -rf demo-keys demo-keys-broken
+          cp -r samples/demo demo-keys
+          python3 -c 'import json; p = "demo-keys/game.rccfrg"; d = json.load(open(p, encoding="utf-8")); d["controls"] = {"bindings": [{"action": "ok", "keys": ["f", "z"]}, {"action": "camera.snap", "keys": ["c"], "button": "rightstick"}], "longPress": 0.8}; json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)'
+          xvfb-run -a -s "-screen 0 1920x1200x24" \
+            build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --validation --project demo-keys --settings-dir editor-settings-m16d \
+            --size 1600x1100 --frames 60 --window technology:controls \
+            --screenshot editor-bindings-${{ matrix.preset }}.png 2>&1 | tee editor-m16d.log
+          build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-keys --check 2>&1 | tee -a editor-m16d.log
+          python3 -c 'import json; print(json.dumps(json.load(open("demo-keys/game.rccfrg", encoding="utf-8"))["controls"], sort_keys=True))' > keys-before.json
+          xvfb-run -a build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --no-validation --project demo-keys \
+            --settings-dir editor-settings-m16d --resave 2>&1 | tee -a editor-m16d.log
+          python3 -c 'import json; print(json.dumps(json.load(open("demo-keys/game.rccfrg", encoding="utf-8"))["controls"], sort_keys=True))' | cmp - keys-before.json
+          cp -r demo-keys demo-keys-broken
+          python3 -c 'import json; p = "demo-keys-broken/game.rccfrg"; d = json.load(open(p, encoding="utf-8")); d["controls"] = {"bindings": [{"action": "ok", "keys": ["return"]}, {"action": "jump", "keys": ["j"]}, {"action": "menu", "button": "dpup"}, {"action": "cancel", "keys": ["nokey"]}]}; json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)'
+          if build/${{ matrix.preset }}/player/rccfrg-editor --lang ru --project demo-keys-broken --check 2>&1 | tee editor-m16d-broken.log; then
+            echo "::error::«Проверка» не нашла ошибок в раскладке проекта"
+            exit 1
+          fi
+          for line in "controls.bindings\[0\]».*клавиша \"return\" — системная" "controls.bindings\[1\]».*действия \"jump\" нет" \
+                      "controls.bindings\[2\]».*кнопка \"dpup\" — системная" "controls.bindings\[3\]».*клавиши \"nokey\" нет" \
+                      "Проверка проекта: ошибок 4"; do
+            if ! grep -q "$line" editor-m16d-broken.log; then
+              echo "::error::Нет строки «$line» в «Проверке» копии с ошибками"
+              exit 1
+            fi
+          done
+          grep -q "Снимок кадра сохранён" editor-m16d.log
+          if grep -q "\[vulkan\]" editor-m16d.log || grep -E "^(WARNING|ERROR): \[(editor|game|render)\]" editor-m16d.log; then
+            echo "::error::Ошибки в разделе «Управление» редактора"
+            exit 1
+          fi
+          git diff --exit-code -- samples/demo
       - name: Редактор — разделы «Возможности» и выключенный бой (M14b, Xvfb + слой проверки)
         shell: bash
         run: |
@@ -1459,6 +1498,69 @@ jobs:
           done
           if grep -q "\[vulkan\]" record-a.log record-b.log replay-*.log; then
             echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+      - name: Управление — переназначение в «Настройках», раскладка игрока, «Фотоаппарат» (M16d, --press key:/button:)
+        shell: bash
+        run: |
+          set -o pipefail
+          rm -rf saves-remap saves-remap-replay saves-keys saves-space remap.rccrec controls-*.log
+          player=build/${{ matrix.preset }}/player/rccfrg-player
+          # Меню → Настройки → Управление: «Действие» — F вместо Space (клавиша 1), X во второй столбец (X была у
+          # «Отмены» — меняются местами), кнопка геймпада north (была у «Меню» — меняются). Закрыть экран — настройки
+          # записаны; открыть снова — снимок таблицы. Сессия пишется в запись и воспроизводится шаг в шаг.
+          PRESS="menu@60,down@80,down@90,down@100,down@110,down@120,down@130,ok@140"
+          for k in $(seq 0 9); do PRESS="$PRESS,down@$((160 + 8 * k))"; done
+          PRESS="$PRESS,ok@260,down@280,down@290,down@300,down@310,ok@330,key:f:6@350,right@380,ok@390,key:x:6@410"
+          PRESS="$PRESS,right@440,ok@450,button:north:6@470,cancel@500,ok@520"
+          xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1920x1080 --new-game --save-dir saves-remap \
+            --press "$PRESS" --steps 560 --record remap.rccrec --screenshot controls-remap-${{ matrix.preset }}.png \
+            2>&1 | tee controls-remap.log
+          grep -q "Настройки сохранены" controls-remap.log
+          python3 - <<'PY'
+          import json, sys
+          controls = {b["action"]: b for b in json.load(open("saves-remap/settings.json", encoding="utf-8"))["controls"]}
+          ok = controls["ok"]["keys"] == ["f", "x"] and controls["ok"]["button"] == "north"
+          ok = ok and controls["cancel"]["keys"] == ["z", "backspace"] and controls["menu"]["button"] == "south"
+          sys.exit(0 if ok and len(controls) == 3 else "раскладка игрока в settings.json не та: " + str(controls))
+          PY
+          xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --save-dir saves-remap-replay --replay remap.rccrec \
+            --replay-check 2>&1 | tee controls-replay.log
+          grep -q "Воспроизведение окончено: .*расхождений нет" controls-replay.log
+          # Воспроизведение снова переназначило клавиши (события захвата — в записи) и записало те же настройки.
+          cmp saves-remap/settings.json saves-remap-replay/replay/settings.json
+          # «Диалог с выбором» с раскладкой игрока из settings.json: «Действие» — F и Z, Space свободна. Клавиша P —
+          # действие «Снимок» плагина «Фотоаппарат»: картинка в screenshots/ папки сохранений.
+          mkdir -p saves-keys saves-space
+          printf '{ "format": "rccfrg.settings", "version": 1, "controls": [{ "action": "ok", "keys": ["f", "z"] }] }\n' \
+            | tee saves-keys/settings.json > saves-space/settings.json
+          for ok in "key:f:4" "key:space:4"; do
+            PRESS="key:p@5,up@10,up@24,$ok@160,up@170,up@184,up@198,up@212"
+            for k in $(seq 0 11); do PRESS="$PRESS,left@$((230 + 14 * k))"; done
+            PRESS="$PRESS,up@400,up@414,up@428,up@442,up@460,$ok@470,$ok@580,down@660"
+            dir=saves-keys; [ "$ok" = "key:space:4" ] && dir=saves-space
+            xvfb-run -a -s "-screen 0 1920x1080x24" $player --validation --size 1920x1080 --new-game --save-dir $dir \
+              --press "$PRESS" --steps 680 --log-level debug --screenshot controls-$dir-${{ matrix.preset }}.png \
+              2>&1 | tee controls-$dir.log
+          done
+          for line in "Сообщение: Поможешь мне прополоть грядки?" "\[camera\] снимок 1 (keyboard)"; do
+            if ! grep -q "$line" controls-saves-keys.log; then
+              echo "::error::Нет строки «$line» в логе сценария с раскладкой игрока"
+              exit 1
+            fi
+          done
+          test "$(find saves-keys/screenshots -name 'meadow-demo-*.png' | wc -l)" -eq 1
+          # Space больше не «Действие»: первое сообщение не закрылось, до Огородницы герой не дошёл.
+          if grep -q "Сообщение: Поможешь мне прополоть грядки?" controls-saves-space.log; then
+            echo "::error::Space осталась «Действием» после раскладки игрока"
+            exit 1
+          fi
+          if grep -q "\[vulkan\]" controls-*.log; then
+            echo "::error::Слой проверки Vulkan сообщил об ошибках"
+            exit 1
+          fi
+          if grep -E "^(WARNING|ERROR): \[(ui|event|player|game|input|plugin|record|replay)\]" controls-*.log; then
+            echo "::error::Предупреждения в сценарии «Управление»"
             exit 1
           fi
       - name: Искры в доме — частицы над очагом (M13a, автоматический ввод --press)
@@ -2665,6 +2767,13 @@ jobs:
             name-loaded-${{ matrix.preset }}.png
             name.log
             name-loaded.log
+            controls-remap-${{ matrix.preset }}.png
+            controls-saves-keys-${{ matrix.preset }}.png
+            controls-saves-space-${{ matrix.preset }}.png
+            controls-*.log
+            editor-bindings-${{ matrix.preset }}.png
+            editor-m16d.log
+            editor-m16d-broken.log
             encounter-${{ matrix.preset }}.png
             encounter.log
             pad-${{ matrix.preset }}.png
