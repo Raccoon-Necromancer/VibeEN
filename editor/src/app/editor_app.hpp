@@ -713,6 +713,9 @@ private:
     bool drawLetterPages(const char* label, JsonDocument& project, std::span<const std::string_view> order);
     void drawLetterGridPreview(const std::vector<data::LetterPage>& pages);
     int m_letterPreviewPage = 0;
+    // «Технологии → Управление» (M16d): раскладка проекта ("controls.bindings" — разница со встроенной раскладкой) —
+    // таблица действий (свои и плагинов) с клавишами и кнопками, порог долгого нажатия, «Сбросить к встроенной».
+    bool drawKeyBindings(const char* label, JsonDocument& project, std::span<const std::string_view> order);
     // Стартовая точка: карта, клетка на мини-карте, направление.
     bool drawStartPoint(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     // Значок игры (рабочая копия файла проекта); true — изменился.

@@ -34,25 +34,25 @@ constexpr int kColumns = 3; // клавиша 1, клавиша 2, кнопка 
 std::string builtinLabel(const ScreenScene& screen, input::Action action) {
     switch (action) {
     case input::Action::Up:
-        return screen.term("controls.action.up", "Вверх");
+        return screen.term("options.controls.action.up", "Вверх");
     case input::Action::Down:
-        return screen.term("controls.action.down", "Вниз");
+        return screen.term("options.controls.action.down", "Вниз");
     case input::Action::Left:
-        return screen.term("controls.action.left", "Влево");
+        return screen.term("options.controls.action.left", "Влево");
     case input::Action::Right:
-        return screen.term("controls.action.right", "Вправо");
+        return screen.term("options.controls.action.right", "Вправо");
     case input::Action::Ok:
-        return screen.term("controls.action.ok", "Действие");
+        return screen.term("options.controls.action.ok", "Действие");
     case input::Action::Cancel:
-        return screen.term("controls.action.cancel", "Отмена");
+        return screen.term("options.controls.action.cancel", "Отмена");
     case input::Action::Menu:
-        return screen.term("controls.action.menu", "Меню");
+        return screen.term("options.controls.action.menu", "Меню");
     case input::Action::Dash:
-        return screen.term("controls.action.dash", "Бег");
+        return screen.term("options.controls.action.dash", "Бег");
     case input::Action::PageUp:
-        return screen.term("controls.action.pageUp", "Листать назад");
+        return screen.term("options.controls.action.pageUp", "Листать назад");
     case input::Action::PageDown:
-        return screen.term("controls.action.pageDown", "Листать вперёд");
+        return screen.term("options.controls.action.pageDown", "Листать вперёд");
     default:
         return {};
     }
@@ -123,9 +123,9 @@ public:
 
         // Заголовки столбцов.
         const RectF header = painter.toPixels(m_header);
-        const std::array<std::string, kColumns> titles = {screen.term("controls.key1", "Клавиша 1"),
-                                                          screen.term("controls.key2", "Клавиша 2"),
-                                                          screen.term("controls.gamepad", "Геймпад")};
+        const std::array<std::string, kColumns> titles = {screen.term("options.controls.key1", "Клавиша 1"),
+                                                          screen.term("options.controls.key2", "Клавиша 2"),
+                                                          screen.term("options.controls.gamepad", "Геймпад")};
         const RectF headerContent = painter.toPixels(m_rows.content(screen));
         for (int column = 0; column < kColumns; ++column) {
             const RectF cell = cellRect(headerContent, column);
@@ -141,7 +141,7 @@ public:
                     if (index == m_rows.index()) {
                         painter.cursor(rect, screen.pulse());
                     }
-                    painter.textIn(screen.term("controls.reset", "Сбросить"), rect, kFont, text,
+                    painter.textIn(screen.term("options.controls.reset", "Сбросить"), rect, kFont, text,
                                    render::TextAlign::Center);
                     return;
                 }
@@ -162,7 +162,7 @@ public:
                         color = accent;
                     } else if (!editable(action, column)) {
                         value = column == 2 && action <= input::actionId(input::Action::Right)
-                                    ? screen.term("controls.dpad", "Крестовина")
+                                    ? screen.term("options.controls.dpad", "Крестовина")
                                     : std::string("—");
                         color = muted;
                     } else {
@@ -230,16 +230,17 @@ private:
 
     [[nodiscard]] std::string help(const ScreenScene& screen) const {
         if (m_capturing) {
-            return m_column < 2 ? screen.term("controls.pressKey",
-                                              "Нажмите клавишу… Esc или удержание «отмены» — выйти без изменений.")
-                                : screen.term("controls.pressButton", "Нажмите кнопку геймпада… Удержание «отмены» — "
-                                                                      "выйти без изменений.");
+            return m_column < 2
+                       ? screen.term("options.controls.pressKey",
+                                     "Нажмите клавишу… Esc или удержание «отмены» — выйти без изменений.")
+                       : screen.term("options.controls.pressButton", "Нажмите кнопку геймпада… Удержание «отмены» — "
+                                                                     "выйти без изменений.");
         }
         if (!m_message.empty()) {
             return m_message;
         }
         if (m_rows.index() == static_cast<int>(m_rowActions.size())) {
-            return screen.term("controls.resetHelp", "Вернуть клавиши и кнопки, как задумал автор игры.");
+            return screen.term("options.controls.resetHelp", "Вернуть клавиши и кнопки, как задумал автор игры.");
         }
         // Системные клавиши и кнопки действия — их не переназначить.
         const input::ActionId action = m_rowActions[static_cast<std::size_t>(std::max(0, m_rows.index()))];
@@ -256,9 +257,10 @@ private:
                 system += (system.empty() ? "" : " · ") + buttons;
             }
         }
-        std::string text = screen.term("controls.help", "«Действие» — назначить; занятая клавиша поменяется местами.");
+        std::string text =
+            screen.term("options.controls.help", "«Действие» — назначить; занятая клавиша поменяется местами.");
         if (!system.empty()) {
-            text += " " + screen.term("controls.system", "Всегда:") + " " + system + ".";
+            text += " " + screen.term("options.controls.system", "Всегда:") + " " + system + ".";
         }
         return text;
     }
@@ -323,7 +325,8 @@ private:
             input::ActionId taken = 0;
             done = bindings.setButton(action, code, &taken);
             if (!done && taken < m_actions.size()) {
-                m_message = screen.term("controls.buttonTaken", "Эта кнопка — у действия «{0}», а у этого действия "
+                m_message =
+                    screen.term("options.controls.buttonTaken", "Эта кнопка — у действия «{0}», а у этого действия "
                                                                 "своей кнопки нет: поменяться нечем.");
                 const std::size_t at = m_message.find("{0}");
                 if (at != std::string::npos) {
@@ -344,7 +347,7 @@ private:
 
     void askReset(ScreenScene& screen) {
         screen.playOk();
-        screen.pushPage(makeConfirmPage(screen.term("controls.resetAsk", "Вернуть раскладку по умолчанию?"),
+        screen.pushPage(makeConfirmPage(screen.term("options.controls.resetAsk", "Вернуть раскладку по умолчанию?"),
                                         [](ScreenScene& owner) {
                                             GameFlow* flow = owner.env().flow;
                                             if (flow != nullptr && !flow->settings().controls.empty()) {

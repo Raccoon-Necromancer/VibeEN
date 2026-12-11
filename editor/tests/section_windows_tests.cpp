@@ -125,8 +125,10 @@ TEST_CASE("окна разделов: ни одно поле файла прое
         }
         const auto it = covered.find(std::string(key));
         REQUIRE_MESSAGE(it != covered.end(), "поле проекта без раздела: " << key);
-        // Выключатели (M14b) — в разделах «Возможности» трёх окон, у каждого свои флажки.
-        CHECK_MESSAGE(it->second == (key == "features" ? 3 : 1), key);
+        // Выключатели (M14b) — в разделах «Возможности» трёх окон, у каждого свои флажки;
+        // «Управление» (M16d) — раскладка по умолчанию и сетка букв на одной странице.
+        const int expected = key == "features" ? 3 : key == "controls" ? 2 : 1;
+        CHECK_MESSAGE(it->second == expected, key);
     }
     CHECK(covered.size() == projectKeyOrder().size() - 3);
     CHECK(fieldPage(FieldFile::Project, "font")->id == "windows");

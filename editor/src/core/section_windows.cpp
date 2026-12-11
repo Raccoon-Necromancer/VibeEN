@@ -61,8 +61,9 @@ constexpr DbField kWindowsProject[] = {
     projectField("font", K::Font, "font", true),
 };
 constexpr DbField kTitleProject[] = {projectObject("titleScreen", "titleScreen", kTitle, kTitleOrder, true)};
-// Управление (M16b): страницы сетки букв.
-constexpr DbField kControlsProject[] = {projectField("controls", K::LetterPages, "letterPages", true)};
+// Управление: раскладка по умолчанию (M16d) и страницы сетки букв (M16b).
+constexpr DbField kControlsProject[] = {projectField("controls", K::KeyBindings, "keyBindings", true),
+                                        projectField("controls", K::LetterPages, "letterPages", true)};
 // Выключатели возможностей (M14b): один объект "features", у каждого окна — свои флажки (values — ID окна).
 constexpr DbField kFeaturesGameplay[] = {
     {"features", K::Features, "featuresGameplay", 0, 0, 0, "gameplay", S::Actors, {}, true, {}, {}}};

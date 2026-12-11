@@ -131,6 +131,9 @@ bool EditorApp::drawProjectField(const DbField& field, const char* label, JsonDo
     case DbFieldKind::LetterPages:
         changed = drawLetterPages(label, object, order);
         break;
+    case DbFieldKind::KeyBindings:
+        changed = drawKeyBindings(label, object, order);
+        break;
     case DbFieldKind::Build:
         ImGui::SeparatorText(label);
         changed = drawBuildFields(object, false);

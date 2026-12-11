@@ -1,6 +1,8 @@
-// «Технологии → Управление» (M16b): страницы сетки букв — поле "controls.letterPages" файла проекта
-// (data/controls.hpp). По языку игры или свои: встроенные страницы и свои (вкладка, колонки, буквы), их порядок;
-// предпросмотр — экран «Ввод имени» с сеткой тем же шрифтом и скином, что в игре.
+// «Технологии → Управление»: раскладка по умолчанию (M16d) — поле "controls.bindings" файла проекта (разница со
+// встроенной раскладкой, gameplay/controls.hpp): таблица действий — свои и плагинов — с клавишами и кнопкой, порог
+// долгого нажатия "controls.longPress", «Сбросить к встроенной»; страницы сетки букв (M16b) — поле
+// "controls.letterPages" (data/controls.hpp): по языку игры или свои — встроенные страницы и свои (вкладка, колонки,
+// буквы), их порядок; предпросмотр — экран «Ввод имени» с сеткой тем же шрифтом и скином, что в игре.
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
@@ -8,10 +10,13 @@
 
 #include <rccfrg/data/controls.hpp>
 #include <rccfrg/editor/terms.hpp>
+#include <rccfrg/gameplay/controls.hpp>
+#include <rccfrg/input/bindings.hpp>
 
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -19,7 +24,8 @@ namespace rccfrg::editor {
 
 namespace {
 
-constexpr std::string_view kControlsOrder[] = {"letterPages"};
+constexpr std::string_view kControlsOrder[] = {"letterPages", "bindings", "longPress"};
+constexpr std::string_view kBindingOrder[] = {"action", "keys", "button"};
 constexpr std::string_view kLetterPageOrder[] = {"label", "columns", "letters"};
 constexpr ImVec4 kWarnColor{1.0f, 0.78f, 0.35f, 1.0f};
 
@@ -55,7 +61,243 @@ std::vector<data::LetterPage> previewPages(const JsonDocument& project) {
     return pages;
 }
 
+// Слой "controls.bindings" из документа — как data::parseProject, но без ошибок: неверное пропускается.
+std::vector<data::ActionBinding> layerOf(const JsonDocument& controls) {
+    std::vector<data::ActionBinding> layer;
+    const auto list = controls.find("bindings");
+    if (list == controls.end() || !list->is_array()) {
+        return layer;
+    }
+    for (const JsonDocument& entry : *list) {
+        if (!entry.is_object() || stringOr(entry, "action").empty()) {
+            continue;
+        }
+        data::ActionBinding binding;
+        binding.action = stringOr(entry, "action");
+        if (const auto keys = entry.find("keys"); keys != entry.end() && keys->is_array()) {
+            std::vector<std::string> names;
+            for (const JsonDocument& key : *keys) {
+                if (key.is_string()) {
+                    names.push_back(key.get<std::string>());
+                }
+            }
+            binding.keys = std::move(names);
+        }
+        if (const auto button = entry.find("button"); button != entry.end() && button->is_string()) {
+            binding.button = button->get<std::string>();
+        }
+        layer.push_back(std::move(binding));
+    }
+    return layer;
+}
+
+JsonDocument layerJson(const std::vector<data::ActionBinding>& layer) {
+    JsonDocument list = JsonDocument::array();
+    for (const data::ActionBinding& binding : layer) {
+        JsonDocument entry = JsonDocument::object();
+        setOrdered(entry, "action", binding.action, kBindingOrder);
+        if (binding.keys) {
+            JsonDocument keys = JsonDocument::array();
+            for (const std::string& key : *binding.keys) {
+                keys.push_back(key);
+            }
+            setOrdered(entry, "keys", std::move(keys), kBindingOrder);
+        }
+        if (binding.button) {
+            setOrdered(entry, "button", *binding.button, kBindingOrder);
+        }
+        list.push_back(std::move(entry));
+    }
+    return list;
+}
+
+// Подпись действия в таблице: встроенное — термин, плагина — подпись манифеста (текст или ключ строки) и плагин.
+std::string actionTitle(const gameplay::GameAction& action, EditorProject& project) {
+    if (action.plugin.empty()) {
+        return tr(("controls.action." + action.id).c_str());
+    }
+    const std::string label = action.label.empty() ? action.id : project.text(action.label);
+    return trf("controls.pluginAction", label, action.plugin);
+}
+
 } // namespace
+
+bool EditorApp::drawKeyBindings(const char* label, JsonDocument& project, std::span<const std::string_view> order) {
+    ImGui::SeparatorText(label);
+    hintText(tr("controls.bindingsHint"));
+    JsonDocument controls = valueOr(project, "controls", JsonDocument::object());
+    if (!controls.is_object()) {
+        controls = JsonDocument::object();
+    }
+    const JsonDocument before = controls;
+    const std::vector<gameplay::GameAction> actions = gameplay::gameActions(m_project->game());
+    const input::Bindings builtin = gameplay::builtinBindings(actions);
+    std::vector<gameplay::LayerProblem> problems;
+    input::Bindings bindings = gameplay::projectBindings(actions, layerOf(controls), &problems);
+    bool edited = false;
+
+    // Порог долгого нажатия.
+    float seconds = static_cast<float>(numberOr(controls, "longPress", data::kDefaultLongPress));
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+    if (ImGui::SliderFloat(tr("controls.longPress"), &seconds, static_cast<float>(data::kMinLongPress),
+                           static_cast<float>(data::kMaxLongPress), "%.2f")) {
+        const double rounded = std::round(static_cast<double>(seconds) * 20.0) / 20.0;
+        if (std::abs(rounded - data::kDefaultLongPress) < 1e-9) {
+            controls.erase("longPress");
+        } else {
+            setOrdered(controls, "longPress", rounded, kControlsOrder);
+        }
+    }
+    helpMarker(tr("controls.longPressHint"));
+
+    constexpr ImGuiTableFlags kFlags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                                       ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoSavedSettings;
+    if (ImGui::BeginTable("##bindings", 4, kFlags)) {
+        ImGui::TableSetupColumn(tr("controls.actionColumn"), ImGuiTableColumnFlags_WidthStretch, 1.6f);
+        ImGui::TableSetupColumn(tr("controls.key1"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(tr("controls.key2"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(tr("controls.gamepad"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableHeadersRow();
+        const ImVec4 changedColor = kWarnColor;
+        for (const gameplay::GameAction& action : actions) {
+            const input::ActionId id = action.index;
+            if (!input::remappable(id)) {
+                continue;
+            }
+            ImGui::PushID(static_cast<int>(id));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(actionTitle(action, *m_project).c_str());
+            if (id < input::kActionCount) {
+                // Системные клавиши и кнопки — подсказкой.
+                std::string system;
+                for (const SDL_Scancode key : input::systemKeys(static_cast<input::Action>(id))) {
+                    system += (system.empty() ? "" : ", ") + input::keyLabel(key);
+                }
+                for (const input::PadButton button : input::systemButtons(static_cast<input::Action>(id))) {
+                    system += (system.empty() ? "" : ", ") + std::string(input::buttonLabel(button));
+                }
+                if (!system.empty()) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(%s)", trf("controls.always", system).c_str());
+                }
+            } else if (!action.description.empty()) {
+                helpMarker(m_project->text(action.description).c_str());
+            }
+            // Две клавиши.
+            for (std::size_t slot = 0; slot < input::kKeySlots; ++slot) {
+                ImGui::TableNextColumn();
+                const SDL_Scancode key = bindings.keys(id)[slot];
+                const bool changed = key != builtin.keys(id)[slot];
+                const std::string preview = key == SDL_SCANCODE_UNKNOWN ? std::string("—") : input::keyLabel(key);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (changed) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, changedColor);
+                }
+                const bool open = ImGui::BeginCombo(slot == 0 ? "##key1" : "##key2", preview.c_str());
+                if (changed) {
+                    ImGui::PopStyleColor();
+                }
+                if (open) {
+                    if (ImGui::Selectable("—", key == SDL_SCANCODE_UNKNOWN)) {
+                        edited = bindings.setKey(id, slot, SDL_SCANCODE_UNKNOWN) || edited;
+                    }
+                    for (const SDL_Scancode candidate : input::bindableKeys()) {
+                        const std::string item =
+                            input::keyLabel(candidate) + "##" + std::string(input::keyName(candidate));
+                        if (ImGui::Selectable(item.c_str(), candidate == key)) {
+                            edited = bindings.setKey(id, slot, candidate) || edited;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            // Кнопка геймпада.
+            ImGui::TableNextColumn();
+            if (!input::buttonRemappable(id)) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", tr("controls.dpad"));
+            } else {
+                const input::PadButton button = bindings.button(id);
+                const bool changed = button != builtin.button(id);
+                const std::string preview =
+                    button == input::kNoButton
+                        ? std::string("—")
+                        : std::string(input::buttonLabel(button)) + " · " + std::string(input::buttonName(button));
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                if (changed) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, changedColor);
+                }
+                const bool open = ImGui::BeginCombo("##button", preview.c_str());
+                if (changed) {
+                    ImGui::PopStyleColor();
+                }
+                if (open) {
+                    // Кнопку встроенного действия не снять (только поменять); у действия плагина — можно.
+                    if (id >= input::kActionCount && ImGui::Selectable("—", button == input::kNoButton)) {
+                        edited = bindings.assignButton(id, input::kNoButton) || edited;
+                    }
+                    for (const input::PadButton candidate : input::bindableButtons()) {
+                        const std::string item = std::string(input::buttonLabel(candidate)) + " · " +
+                                                 std::string(input::buttonName(candidate));
+                        if (ImGui::Selectable(item.c_str(), candidate == button)) {
+                            input::ActionId taken = 0;
+                            if (bindings.setButton(id, candidate, &taken)) {
+                                edited = true;
+                            } else if (taken < actions.size()) {
+                                showError(trf("controls.buttonTaken", input::buttonLabel(candidate),
+                                              actionTitle(actions[taken], *m_project)));
+                            }
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (edited) {
+        const std::vector<data::ActionBinding> layer = gameplay::bindingLayer(bindings, builtin, actions);
+        if (layer.empty()) {
+            controls.erase("bindings");
+        } else {
+            setOrdered(controls, "bindings", layerJson(layer), kControlsOrder);
+        }
+    }
+    const bool own = controls.contains("bindings");
+    if (!own) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::Button(tr("controls.resetBuiltin"))) {
+        controls.erase("bindings");
+    }
+    if (!own) {
+        ImGui::EndDisabled();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", tr("controls.changedHint"));
+    // Ошибки слоя (то же покажет «Проверка»): неизвестное действие, клавиша, системная — пропускаются в игре.
+    if (!problems.empty()) {
+        ImGui::PushTextWrapPos(0.0f);
+        for (const gameplay::LayerProblem& problem : problems) {
+            ImGui::TextColored(kWarnColor, "controls.bindings[%zu]: %s", problem.index, problem.message.c_str());
+        }
+        ImGui::PopTextWrapPos();
+    }
+
+    bool changed = false;
+    if (controls != before) {
+        if (controls.empty()) {
+            project.erase("controls");
+        } else {
+            setOrdered(project, "controls", std::move(controls), order);
+        }
+        changed = true;
+    }
+    return changed;
+}
 
 bool EditorApp::drawLetterPages(const char* label, JsonDocument& project, std::span<const std::string_view> order) {
     ImGui::SeparatorText(label);
