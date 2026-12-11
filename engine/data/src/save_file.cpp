@@ -23,7 +23,7 @@ using detail::Json;
 
 namespace {
 
-constexpr std::array<char, 8> kMagic = {'R', 'C', 'C', 'F', 'S', 'A', 'V', 'E'};
+constexpr std::size_t kMagicSize = 8;
 // Больше тело сохранения не бывает: защита от огромного выделения памяти по битому размеру.
 constexpr std::uint32_t kMaxBodySize = 64u * 1024u * 1024u;
 constexpr int kCompressionLevel = 6;
@@ -88,6 +88,11 @@ std::vector<std::uint8_t> encodeSaveFile(std::string_view headerJson, std::strin
 }
 
 std::vector<std::uint8_t> encodeSaveDocuments(const Json& headerDocument, const Json& bodyDocument) {
+    return encodeContainerDocuments(kSaveContainer, headerDocument, bodyDocument);
+}
+
+std::vector<std::uint8_t> encodeContainerDocuments(const ContainerKind& kind, const Json& headerDocument,
+                                                   const Json& bodyDocument) {
     std::vector<std::uint8_t> header;
     std::vector<std::uint8_t> body;
     try {
@@ -119,7 +124,7 @@ std::vector<std::uint8_t> encodeSaveDocuments(const Json& headerDocument, const 
 
     std::vector<std::uint8_t> out;
     out.reserve(32 + header.size() + compressed.size());
-    out.insert(out.end(), kMagic.begin(), kMagic.end());
+    out.insert(out.end(), kind.magic.begin(), kind.magic.end());
     putU32(out, kSaveContainerVersion);
     putU32(out, static_cast<std::uint32_t>(header.size()));
     out.insert(out.end(), header.begin(), header.end());
@@ -131,13 +136,18 @@ std::vector<std::uint8_t> encodeSaveDocuments(const Json& headerDocument, const 
 }
 
 LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::string_view sourceName, bool withBody) {
+    return decodeContainer(kSaveContainer, bytes, sourceName, withBody);
+}
+
+LoadResult<SaveData> decodeContainer(const ContainerKind& kind, std::span<const std::uint8_t> bytes,
+                                     std::string_view sourceName, bool withBody) {
     using Result = LoadResult<SaveData>;
     const auto fail = [&](const std::string& why) { return Result::failure(std::string(sourceName) + ": " + why); };
 
-    if (bytes.size() < kMagic.size() + 4 || std::memcmp(bytes.data(), kMagic.data(), kMagic.size()) != 0) {
-        return fail("это не файл сохранения");
+    if (bytes.size() < kMagicSize + 4 || std::memcmp(bytes.data(), kind.magic.data(), kMagicSize) != 0) {
+        return fail("это не " + std::string(kind.what));
     }
-    if (bytes.size() < kMagic.size() + 4 + 4 + 4 + 4 + 4) {
+    if (bytes.size() < kMagicSize + 4 + 4 + 4 + 4 + 4) {
         return fail("файл обрезан");
     }
     // Контрольная сумма — по всему, кроме последних 4 байт.
@@ -147,7 +157,7 @@ LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::st
     (void)tail.u32(stored);
     Reader reader(content);
     std::span<const std::uint8_t> skipped;
-    (void)reader.take(kMagic.size(), skipped);
+    (void)reader.take(kMagicSize, skipped);
     std::uint32_t version = 0;
     (void)reader.u32(version);
     if (version > kSaveContainerVersion) {

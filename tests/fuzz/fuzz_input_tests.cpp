@@ -1,6 +1,7 @@
 // Входы целей фаззинга (решение 2 плана M7): цель должна доходить до того, что фаззит. Тест собирается и
 // без RCCFRG_FUZZ — входы проверяются в каждой сборке с тестами.
 
+#include "fuzz_record_input.hpp"
 #include "fuzz_save_input.hpp"
 
 #include <rccfrg/data/save_file.hpp>
@@ -118,4 +119,26 @@ TEST_CASE("Фаззинг сохранений: «savedAt» заголовка �
     REQUIRE_FALSE(loaded);
     CHECK(loaded.error ==
           "fuzz.rccsave: снимок повреждён: поле «savedAt» — не целое число секунд от -9223372036 до 9223372036");
+}
+
+TEST_CASE("Фаззинг записи ввода: тело и заголовок в контейнере ветки JSON разбираются целиком (M16c)") {
+    using fuzz::RecordPart;
+    CHECK(fuzz::recordPart(fuzz::recordSeedByte(RecordPart::Body)) == RecordPart::Body);
+    CHECK(fuzz::recordPart(fuzz::recordSeedByte(RecordPart::Header)) == RecordPart::Header);
+    const data::SaveData& engine = fuzz::engineRecordParts();
+    REQUIRE_FALSE(engine.header.empty());
+    REQUIRE_FALSE(engine.body.empty());
+    for (const RecordPart part : {RecordPart::Body, RecordPart::Header}) {
+        const std::vector<std::uint8_t> file =
+            fuzz::recordFile(part, part == RecordPart::Body ? engine.body : engine.header);
+        const data::LoadResult<gameplay::InputRecord> record = gameplay::decodeRecord(file, "fuzz.rccrec");
+        REQUIRE_MESSAGE(record, record.error);
+        CHECK(record.value->starts.size() == 1);
+        CHECK(record.value->header.project == "fuzz");
+    }
+    // Ошибка в теле — ошибка разбора самой записи, а не контейнера.
+    const data::LoadResult<gameplay::InputRecord> broken =
+        gameplay::decodeRecord(fuzz::recordFile(RecordPart::Body, R"({"inputs": 3})"), "fuzz.rccrec");
+    REQUIRE_FALSE(broken);
+    CHECK(broken.error == "fuzz.rccrec: запись повреждена: поле «inputs» — не массив");
 }

@@ -27,6 +27,15 @@ namespace rccfrg::data {
 // Повреждённый файл (подпись, контрольная сумма, обрезан, не распаковывается) — понятная ошибка.
 inline constexpr std::uint32_t kSaveContainerVersion = 1;
 
+// Тот же контейнер со своей подписью (M16c, решение 14 плана M16): запись ввода .rccrec — подпись "RCCFRECD". what —
+// что это за файл, для ошибки «это не …».
+struct ContainerKind {
+    std::array<char, 8> magic;
+    std::string_view what;
+};
+inline constexpr ContainerKind kSaveContainer{{'R', 'C', 'C', 'F', 'S', 'A', 'V', 'E'}, "файл сохранения"};
+inline constexpr ContainerKind kRecordContainer{{'R', 'C', 'C', 'F', 'R', 'E', 'C', 'D'}, "файл записи ввода"};
+
 // Предел вложенности заголовка и тела (уровни массивов и объектов, корень — первый). Глубже файл не
 // читается (разбор CBOR рекурсивный) — поэтому глубже и не пишется: иначе сохранение легло бы поверх
 // хорошего слота, а загрузить его было бы нельзя.
@@ -43,11 +52,17 @@ struct SaveData {
 // То же из документов JSON — без перевода в текст и разбора обратно (снимок для автосохранения раз в секунду:
 // на карте с тысячами событий текст тела разбирался дольше, чем сжимался, — M7b).
 [[nodiscard]] std::vector<std::uint8_t> encodeSaveDocuments(const nlohmann::json& header, const nlohmann::json& body);
+// То же с подписью kind (запись ввода).
+[[nodiscard]] std::vector<std::uint8_t>
+encodeContainerDocuments(const ContainerKind& kind, const nlohmann::json& header, const nlohmann::json& body);
 
 // withBody == false — только заголовок (для списка слотов), тело не распаковывается; контрольная
 // сумма проверяется всегда.
 [[nodiscard]] LoadResult<SaveData> decodeSaveFile(std::span<const std::uint8_t> bytes, std::string_view sourceName,
                                                   bool withBody = true);
+// То же с подписью kind.
+[[nodiscard]] LoadResult<SaveData> decodeContainer(const ContainerKind& kind, std::span<const std::uint8_t> bytes,
+                                                   std::string_view sourceName, bool withBody = true);
 
 // CRC-32 (IEEE 802.3, как в zip и PNG).
 [[nodiscard]] std::uint32_t crc32(std::span<const std::uint8_t> bytes) noexcept;

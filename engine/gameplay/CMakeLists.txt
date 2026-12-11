@@ -12,6 +12,7 @@ rccfrg_add_module(gameplay
         src/formula.cpp
         src/game_data.cpp
         src/game_state.cpp
+        src/input_record.cpp
         src/map_events.cpp
         src/map_lighting.cpp
         src/map_movement.cpp
@@ -37,6 +38,7 @@ rccfrg_add_module(gameplay
         tests/demo_project_tests.cpp
         tests/event_tests.cpp
         tests/game_audio_tests.cpp
+        tests/input_record_tests.cpp
         tests/map_scene_tests.cpp
         tests/map_world_tests.cpp
         tests/party_tests.cpp
@@ -48,6 +50,7 @@ target_link_libraries(rccfrg_gameplay PRIVATE rccfrg::json)
 
 # Тесты на демо-проекте: правка документов редактора и разбор движком.
 if(TARGET rccfrg_gameplay_tests)
+    target_link_libraries(rccfrg_gameplay_tests PRIVATE rccfrg::json)
     target_compile_definitions(rccfrg_gameplay_tests PRIVATE RCCFRG_DEMO_DIR="${PROJECT_SOURCE_DIR}/samples/demo"
         RCCFRG_TEST_AUDIO_DATA_DIR="${PROJECT_SOURCE_DIR}/engine/audio/tests/data")
 endif()

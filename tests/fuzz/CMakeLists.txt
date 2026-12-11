@@ -8,7 +8,7 @@
 # RCCFRG_FUZZ: иначе цель могла молча перестать доходить до того, что фаззит.
 if(RCCFRG_BUILD_TESTS)
     add_executable(rccfrg_fuzz_input_tests fuzz_input_tests.cpp)
-    target_link_libraries(rccfrg_fuzz_input_tests PRIVATE rccfrg::gameplay rccfrg::doctest_main)
+    target_link_libraries(rccfrg_fuzz_input_tests PRIVATE rccfrg::gameplay rccfrg::json rccfrg::doctest_main)
     rccfrg_set_warnings(rccfrg_fuzz_input_tests)
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME fuzz_inputs COMMAND rccfrg_fuzz_input_tests)
@@ -31,6 +31,7 @@ endfunction()
 
 rccfrg_add_fuzzer(data LIBS rccfrg::data)
 rccfrg_add_fuzzer(save LIBS rccfrg::gameplay)
+rccfrg_add_fuzzer(record LIBS rccfrg::gameplay rccfrg::json)
 rccfrg_add_fuzzer(pak LIBS rccfrg::core)
 rccfrg_add_fuzzer(markup LIBS rccfrg::ui)
 rccfrg_add_fuzzer(image LIBS rccfrg::render)
