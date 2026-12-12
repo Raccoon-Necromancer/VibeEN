@@ -7,26 +7,37 @@
 // — в «Технологиях → Управление» (M16b).
 
 #include <rccfrg/data/controls.hpp>
+#include <rccfrg/gameplay/controls.hpp>
 #include <rccfrg/gameplay/game_data.hpp>
 #include <rccfrg/gameplay/game_state.hpp>
 #include <rccfrg/gameplay/message.hpp>
 #include <rccfrg/input/input.hpp>
 #include <rccfrg/render/renderer.hpp>
 #include <rccfrg/render/text.hpp>
+#include <rccfrg/ui/button_prompts.hpp>
 #include <rccfrg/ui/letter_grid.hpp>
 #include <rccfrg/ui/message_window.hpp>
 #include <rccfrg/ui/text_field.hpp>
 #include <rccfrg/ui/window_skin.hpp>
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct ImDrawList;
 struct ImDrawCmd;
 
 namespace rccfrg::editor {
+
+// Виды значков рядов предпросмотра «Графика → Подсказки кнопок» — по порядку рядов листа.
+inline constexpr ui::PromptStyle kPreviewPromptStyles[] = {ui::PromptStyle::Xbox,     ui::PromptStyle::PlayStation,
+                                                           ui::PromptStyle::Nintendo, ui::PromptStyle::Generic,
+                                                           ui::PromptStyle::Touch,    ui::PromptStyle::Keyboard};
 
 class MessagePreview {
 public:
@@ -51,6 +62,10 @@ public:
     void drawNameInput(ImDrawList& list, float minX, float minY, float maxX, float maxY, const std::string& name,
                        int maxLength, const render::Texture* portrait,
                        const std::vector<data::LetterPage>* grid = nullptr, int gridPage = 0);
+    // Значки кнопок всех видов (M16e, «Графика → Подсказки кнопок»): ряд значков листа на вид — в прямоугольниках
+    // rows (точки ImGui: x0, y0, x1, y1), по порядку видов kPreviewPromptStyles. Лист проекта — image с клеткой cell
+    // (пусто — значки движка); он же — у значков [key=…] в сообщениях.
+    void drawPrompts(ImDrawList& list, std::span<const std::array<float, 4>> rows, const std::string& image, int cell);
     // Ошибки разметки текста (незакрытый тег, неизвестный цвет) — для подсказки в форме.
     [[nodiscard]] std::vector<std::string> markupWarnings(const std::string& text) const;
 
@@ -68,13 +83,23 @@ private:
     };
 
     static void callback(const ImDrawList* list, const ImDrawCmd* cmd);
+    // Значки (drawPrompts) — своим вызовом: в одном кадре бывают и сообщение, и значки.
+    static void promptsCallback(const ImDrawList* list, const ImDrawCmd* cmd);
     void render(const ImDrawCmd& cmd);
     void renderNameInput(render::Renderer& renderer, const render::UiArea& area);
+    void renderPrompts(render::Renderer& renderer);
+    void usePromptSheet(const std::string& image, int cell);
     // Текст строки проекта по ключу (как ScreenScene::term) или запасной.
     [[nodiscard]] std::string term(std::string_view key, std::string_view fallback) const;
 
     const gameplay::GameData& m_game;
-    input::Input m_input;
+    core::Resources& m_resources;
+    input::Input m_input; // раскладка проекта, устройство — клавиатура: значки [key=…] — клавиши, как у игрока
+    std::vector<gameplay::GameAction> m_actions; // действия игры (встроенные и плагинов) для [key=…]
+    ui::ButtonPrompts m_prompts; // значки кнопок (M16e): живут меньше рендерера редактора
+    ui::PromptSheet m_promptSheet; // свой лист проекта
+    std::pair<std::string, int> m_promptSheetFile; // его файл и клетка
+    std::vector<std::array<float, 4>> m_promptRows; // ряды предпросмотра значков (точки ImGui)
     std::unique_ptr<render::TextRenderer> m_text;
     std::optional<ui::WindowSkin> m_skin;
     gameplay::GameState m_state;
@@ -85,7 +110,9 @@ private:
     std::string m_error;
     gameplay::MessageRequest m_shown;
     bool m_haveShown = false;
-    bool m_nameInput = false; // что рисовать в кадре: экран «Ввод имени», а не сообщение
+    // Что рисовать в кадре.
+    enum class Mode : std::uint8_t { Message, NameInput };
+    Mode m_mode = Mode::Message;
     ui::TextField m_nameField;
     std::vector<data::LetterPage> m_gridPages; // пусто — без сетки
     ui::LetterGrid m_grid;

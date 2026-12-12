@@ -21,9 +21,10 @@ constexpr DbField projectObject(std::string_view key, std::string_view label, st
 }
 
 // --- поля файла проекта (data/project.hpp: parseProject)
-constexpr std::string_view kProjectOrder[] = {"format", "version", "id",       "title",    "language",   "tileSize",
-                                              "filter", "start",   "player",   "font",     "windowSkin", "titleScreen",
-                                              "sounds", "plugins", "features", "controls", "icon",       "build"};
+constexpr std::string_view kProjectOrder[] = {
+    "format",  "version",  "id",       "title",      "language",    "tileSize",      "filter",
+    "start",   "player",   "font",     "windowSkin", "titleScreen", "buttonPrompts", "sounds",
+    "plugins", "features", "controls", "icon",       "build"};
 constexpr std::string_view kPlayerOrder[] = {"sheet"};
 constexpr DbField kPlayer[] = {projectField("sheet", K::Sheet, "playerSheet", false)};
 constexpr std::string_view kUiSoundsOrder[] = {"cursor", "ok", "cancel"};
@@ -61,6 +62,8 @@ constexpr DbField kWindowsProject[] = {
     projectField("font", K::Font, "font", true),
 };
 constexpr DbField kTitleProject[] = {projectObject("titleScreen", "titleScreen", kTitle, kTitleOrder, true)};
+// Свой лист значков кнопок (M16e) с предпросмотром всех видов значков.
+constexpr DbField kButtonPromptsProject[] = {projectField("buttonPrompts", K::ButtonPrompts, "buttonPrompts", true)};
 // Управление: раскладка по умолчанию (M16d) и страницы сетки букв (M16b).
 constexpr DbField kControlsProject[] = {projectField("controls", K::KeyBindings, "keyBindings", true),
                                         projectField("controls", K::LetterPages, "letterPages", true)};
@@ -113,6 +116,7 @@ struct Tables {
     std::array<FieldGroup, 1> windowsGroups;
     std::array<FieldGroup, 1> iconsGroups;
     std::array<FieldGroup, 1> titleGroups;
+    std::array<FieldGroup, 1> buttonPromptsGroups;
     std::array<FieldGroup, 1> curveGroups;
     std::array<FieldGroup, 1> footstepsGroups;
     std::vector<WindowPage> pages;
@@ -151,6 +155,7 @@ struct Tables {
         windowsGroups = {FieldGroup{FieldFile::Project, kWindowsProject}};
         iconsGroups = {FieldGroup{FieldFile::System, icons}};
         titleGroups = {FieldGroup{FieldFile::Project, kTitleProject}};
+        buttonPromptsGroups = {FieldGroup{FieldFile::Project, kButtonPromptsProject}};
         curveGroups = {FieldGroup{FieldFile::System, curve}};
         footstepsGroups = {FieldGroup{FieldFile::System, footsteps}};
 
@@ -181,10 +186,11 @@ struct Tables {
         pages.push_back({W::Technology, "controls", PageKind::Fields, S::System, controlsGroups}); // M16b
         pages.push_back({W::Technology, "build", PageKind::Fields, S::System, buildGroups});
         pages.push_back({W::Technology, "features", PageKind::Fields, S::System, kFeaturesTechnologyGroups});
-        // «Графика» — окна, иконки, титул, анимации, частицы, свет, шейдеры.
+        // «Графика» — окна, иконки, титул, подсказки кнопок, анимации, частицы, свет, шейдеры.
         pages.push_back({W::Graphics, "windows", PageKind::Fields, S::System, windowsGroups});
         pages.push_back({W::Graphics, "icons", PageKind::Fields, S::System, iconsGroups});
         pages.push_back({W::Graphics, "title", PageKind::Fields, S::System, titleGroups});
+        pages.push_back({W::Graphics, "buttonPrompts", PageKind::Fields, S::System, buttonPromptsGroups}); // M16e
         pages.push_back({W::Graphics, "animations", PageKind::Records, S::Animations, {}});
         pages.push_back({W::Graphics, "particles", PageKind::Records, S::Particles, {}, "particles"});
         pages.push_back({W::Graphics, "lighting", PageKind::Fields, S::System, curveGroups, "lighting"});

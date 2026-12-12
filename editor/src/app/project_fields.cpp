@@ -5,6 +5,7 @@
 
 #include "db_widgets.hpp"
 #include "editor_app.hpp"
+#include "message_preview.hpp"
 
 #include <rccfrg/editor/terms.hpp>
 
@@ -134,6 +135,9 @@ bool EditorApp::drawProjectField(const DbField& field, const char* label, JsonDo
     case DbFieldKind::KeyBindings:
         changed = drawKeyBindings(label, object, order);
         break;
+    case DbFieldKind::ButtonPrompts:
+        changed = drawButtonPrompts(label, object, order);
+        break;
     case DbFieldKind::Build:
         ImGui::SeparatorText(label);
         changed = drawBuildFields(object, false);
@@ -146,6 +150,78 @@ bool EditorApp::drawProjectField(const DbField& field, const char* label, JsonDo
     default:
         break;
     }
+    return changed;
+}
+
+bool EditorApp::drawButtonPrompts(const char* label, JsonDocument& project, std::span<const std::string_view> order) {
+    // Свой лист значков (M16e): PNG из assets/system — ряды видов (Xbox, PlayStation, Nintendo, общий, экранный
+    // геймпад, клавиатура), столбцы — кнопки; занятые клетки заменяют значки движка. Без листа — значки движка.
+    static constexpr std::string_view kPngExtensions[] = {".png"};
+    static constexpr std::string_view kSheetOrder[] = {"image", "cell"};
+    const std::string key = "buttonPrompts";
+    ImGui::SeparatorText(label);
+    JsonDocument sheet =
+        project.contains(key) && project[key].is_object() ? project[key] : JsonDocument(JsonDocument::object());
+    const JsonDocument before = sheet;
+    std::string image = stringOr(sheet, "image");
+    if (fileListCombo(tr("dbfield.promptSheet"), listFolderFiles(*m_project, "assets/system", kPngExtensions, true),
+                      image, true)) {
+        setOrdered(sheet, "image", image, kSheetOrder);
+    }
+    helpMarker(tr("dbhint.promptSheet"));
+    int cell = intOr(sheet, "cell", data::kDefaultPromptCell);
+    if (!image.empty()) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        if (ImGui::InputInt(tr("dbfield.promptCell"), &cell, 4, 16)) {
+            cell = std::clamp(cell, data::kMinPromptCell, data::kMaxPromptCell);
+            if (cell == data::kDefaultPromptCell) {
+                sheet.erase("cell");
+            } else {
+                setOrdered(sheet, "cell", cell, kSheetOrder);
+            }
+        }
+    }
+    bool changed = false;
+    if (sheet != before) {
+        if (image.empty()) {
+            project.erase(key);
+        } else {
+            setOrdered(project, key, std::move(sheet), order);
+        }
+        changed = true;
+    }
+
+    // Предпросмотр: ряд на вид значков — как в игре, со своим листом.
+    ImGui::SeparatorText(tr("form.preview"));
+    if (!m_preview) {
+        m_preview = std::make_unique<MessagePreview>(m_renderer, *m_registry, m_project->game());
+    }
+    if (!m_preview->ready()) {
+        ImGui::TextDisabled("%s", tr("form.previewNoFont"));
+        return changed;
+    }
+    static constexpr const char* kRowTerms[] = {"prompts.xbox",    "prompts.playstation", "prompts.nintendo",
+                                                "prompts.generic", "prompts.touch",       "prompts.keyboard"};
+    static_assert(std::size(kRowTerms) == std::size(kPreviewPromptStyles));
+    const float labelWidth = ImGui::GetFontSize() * 10.0f;
+    const float lineHeight = ImGui::GetFontSize() * 2.2f;
+    std::vector<std::array<float, 4>> rows;
+    for (const char* term : kRowTerms) {
+        // У геймпадов — по 23 значка: две строки; у экранного геймпада и клавиатуры — одна.
+        const bool gamepad = rows.size() < 4;
+        const float rowHeight = gamepad ? lineHeight * 2.0f : lineHeight;
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr(term));
+        ImGui::SameLine(labelWidth);
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        const float width = std::max(ImGui::GetContentRegionAvail().x, rowHeight);
+        ImGui::PushID(term);
+        ImGui::InvisibleButton("row", ImVec2(width, rowHeight));
+        ImGui::PopID();
+        rows.push_back({min.x, min.y, min.x + width, min.y + rowHeight});
+    }
+    m_preview->drawPrompts(*ImGui::GetWindowDrawList(), rows, image, cell);
+    ImGui::TextDisabled("%s", tr("section.buttonPromptsHint"));
     return changed;
 }
 

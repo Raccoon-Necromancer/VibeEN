@@ -716,6 +716,9 @@ private:
     // «Технологии → Управление» (M16d): раскладка проекта ("controls.bindings" — разница со встроенной раскладкой) —
     // таблица действий (свои и плагинов) с клавишами и кнопками, порог долгого нажатия, «Сбросить к встроенной».
     bool drawKeyBindings(const char* label, JsonDocument& project, std::span<const std::string_view> order);
+    // «Графика → Подсказки кнопок» (M16e): свой лист значков ("buttonPrompts" файла проекта) — картинка и клетка — и
+    // предпросмотр всех видов значков.
+    bool drawButtonPrompts(const char* label, JsonDocument& project, std::span<const std::string_view> order);
     // Стартовая точка: карта, клетка на мини-карте, направление.
     bool drawStartPoint(JsonDocument& object, const std::string& key, std::span<const std::string_view> order);
     // Значок игры (рабочая копия файла проекта); true — изменился.

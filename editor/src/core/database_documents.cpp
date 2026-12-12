@@ -145,8 +145,8 @@ constexpr DbField kBattleSounds[] = {
     optional("escape", K::Sound, "soundEscape"),
 };
 constexpr std::string_view kBattleOrder[] = {
-    "view",           "turnOrder", "attackSkill",     "criticalRate", "background",  "knockoutState",
-    "slipDeathOnMap", "params",    "attackAnimation", "music",        "defeatMusic", "sounds"};
+    "view",        "turnOrder", "attackSkill",     "criticalRate", "background",  "knockoutState", "slipDeathOnMap",
+    "rumbleOnHit", "params",    "attackAnimation", "music",        "defeatMusic", "sounds"};
 constexpr DbField kBattle[] = {
     choice("view", "battleView", "front"),
     choice("turnOrder", "turnOrder", "d20"),
@@ -155,6 +155,7 @@ constexpr DbField kBattle[] = {
     image("background", "battleBackground", "assets/battlebacks", true),
     ref("knockoutState", "knockoutState", S::States, true),
     flag("slipDeathOnMap", "slipDeathOnMap", false),
+    flag("rumbleOnHit", "battleRumble", true), // M16e: удар по партии — вибрация
     ref("attackAnimation", "attackAnimation", S::Animations, true),
     optional("music", K::Music, "battleMusic"),
     optional("defeatMusic", K::Music, "defeatMusic"),

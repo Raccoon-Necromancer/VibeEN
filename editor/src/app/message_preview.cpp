@@ -15,7 +15,7 @@
 namespace rccfrg::editor {
 
 MessagePreview::MessagePreview(render::Renderer& renderer, core::Resources& resources, const gameplay::GameData& game)
-    : m_game(game) {
+    : m_game(game), m_resources(resources) {
     const data::ProjectDef& project = game.project;
     if (project.font.empty()) {
         m_error = "font";
@@ -42,10 +42,19 @@ MessagePreview::MessagePreview(render::Renderer& renderer, core::Resources& reso
         }
     }
     const ui::WindowSkin* skin = m_skin ? &*m_skin : nullptr;
+    // Значки кнопок (M16e): [key=…] и строка подсказок под окном — как у игрока на клавиатуре, по раскладке проекта;
+    // свой лист проекта заменяет значки движка.
+    m_actions = gameplay::gameActions(game);
+    m_input.setBindings(gameplay::projectBindings(m_actions, project.controls.bindings));
+    m_prompts.setActionLookup([this](std::string_view name) { return gameplay::findAction(m_actions, name); });
+    usePromptSheet(project.buttonPrompts.image, project.buttonPrompts.cell);
     m_markup = ui::makeMarkupContext(m_game, m_state, skin, &m_pluginTags);
+    m_markup.actionExists = [this](std::string_view name) { return m_prompts.findAction(name).has_value(); };
     m_window = std::make_unique<ui::MessageWindow>(m_input, *m_text, skin, m_markup,
                                                    [this](std::string_view key) { return m_game.text(key); });
     m_window->setPreview(true);
+    m_window->setPrompts(&m_prompts);
+    m_window->setHintLabels(term("hint.next", "Дальше"), term("hint.select", "Выбрать"), term("hint.cancel", "Отмена"));
 }
 
 MessagePreview::~MessagePreview() {
@@ -66,7 +75,7 @@ void MessagePreview::draw(ImDrawList& list, float minX, float minY, float maxX, 
         m_shown = request;
         m_haveShown = true;
     }
-    m_nameInput = false;
+    m_mode = Mode::Message;
     m_rect[0] = minX;
     m_rect[1] = minY;
     m_rect[2] = maxX;
@@ -82,7 +91,7 @@ void MessagePreview::drawNameInput(ImDrawList& list, float minX, float minY, flo
     if (!ready()) {
         return;
     }
-    m_nameInput = true;
+    m_mode = Mode::NameInput;
     m_nameField.setMaxLength(maxLength);
     m_nameField.setText(name);
     m_portrait = portrait != nullptr ? std::optional(*portrait) : std::nullopt;
@@ -148,12 +157,92 @@ void MessagePreview::renderNameInput(render::Renderer& renderer, const render::U
     (void)ui::drawNameInput(painter, view);
 }
 
+void MessagePreview::usePromptSheet(const std::string& image, int cell) {
+    if (m_promptSheetFile == std::make_pair(image, cell)) {
+        return;
+    }
+    m_promptSheetFile = {image, cell};
+    m_promptSheet = image.empty() ? ui::PromptSheet{} : ui::loadPromptSheet(m_resources, m_game.paths, image, cell);
+    if (!m_promptSheet.error.empty()) {
+        RCCFRG_LOG_WARN("editor", "Предпросмотр: лист значков кнопок: %s", m_promptSheet.error.c_str());
+    }
+    ui::setPromptSheet(m_prompts, m_promptSheet);
+}
+
+void MessagePreview::drawPrompts(ImDrawList& list, std::span<const std::array<float, 4>> rows, const std::string& image,
+                                 int cell) {
+    if (!ready() || rows.empty()) {
+        return;
+    }
+    usePromptSheet(image, cell);
+    m_promptRows.assign(rows.begin(), rows.end());
+    list.AddCallback(promptsCallback, this);
+    list.AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
+}
+
+void MessagePreview::renderPrompts(render::Renderer& renderer) {
+    for (std::size_t row = 0; row < m_promptRows.size() && row < std::size(kPreviewPromptStyles); ++row) {
+        const std::array<float, 4>& r = m_promptRows[row];
+        const render::RectF box = ImGuiRenderer::toPixels(r[0], r[1], r[2], r[3]);
+        std::vector<ui::PromptIcon> icons = ui::promptSheetIcons(kPreviewPromptStyles[row]);
+        for (ui::PromptIcon& icon : icons) {
+            icon = m_prompts.withSheet(std::move(icon));
+        }
+        // Значки строками по ширине ряда: число строк (до kPromptLines) — то, при котором значки крупнее всего.
+        constexpr int kPromptLines = 3;
+        const float lineGap = 0.25f;
+        const auto fits = [&](float height, int lines) {
+            float x = 0.0f;
+            int line = 1;
+            for (const ui::PromptIcon& icon : icons) {
+                const float width = m_prompts.width(icon, height, m_text.get());
+                if (x > 0.0f && x + width > box.width) {
+                    ++line;
+                    x = 0.0f;
+                }
+                x += width + std::round(height * lineGap);
+            }
+            return line <= lines;
+        };
+        float height = 0.0f;
+        for (int lines = 1; lines <= kPromptLines; ++lines) {
+            float candidate = std::floor(box.height / static_cast<float>(lines) * 0.8f);
+            while (candidate >= 4.0f && !fits(candidate, lines)) {
+                candidate -= 1.0f;
+            }
+            height = std::max(height, candidate);
+        }
+        if (height < 4.0f) {
+            continue;
+        }
+        const float lineHeight = std::round(height / 0.8f);
+        float x = box.x;
+        float y = box.y + std::round((lineHeight - height) / 2.0f);
+        for (const ui::PromptIcon& icon : icons) {
+            const float width = m_prompts.width(icon, height, m_text.get());
+            if (x > box.x && x + width > box.x + box.width) {
+                x = box.x;
+                y += lineHeight;
+            }
+            m_prompts.draw(renderer, m_text.get(), icon, {x, y, width, height});
+            x += width + std::round(height * lineGap);
+        }
+    }
+}
+
 std::vector<std::string> MessagePreview::markupWarnings(const std::string& text) const {
     return ui::parseMarkup(text, m_markup).warnings;
 }
 
 void MessagePreview::callback(const ImDrawList* /*list*/, const ImDrawCmd* cmd) {
     static_cast<MessagePreview*>(cmd->UserCallbackData)->render(*cmd);
+}
+
+void MessagePreview::promptsCallback(const ImDrawList* /*list*/, const ImDrawCmd* cmd) {
+    render::Renderer& renderer = ImGuiRenderer::current();
+    renderer.setClip(ImGuiRenderer::clipRect(*cmd));
+    renderer.setView(ImGuiRenderer::pixelView());
+    static_cast<MessagePreview*>(cmd->UserCallbackData)->renderPrompts(renderer);
 }
 
 void MessagePreview::render(const ImDrawCmd& cmd) {
@@ -173,7 +262,7 @@ void MessagePreview::render(const ImDrawCmd& cmd) {
     area.y = std::round(box.y + (box.height - area.height) / 2.0f);
     area.unit = unit;
     renderer.drawRect({area.x, area.y, area.width, area.height}, render::Color::rgba8(52, 78, 62));
-    if (m_nameInput) {
+    if (m_mode == Mode::NameInput) {
         renderNameInput(renderer, area);
         return;
     }

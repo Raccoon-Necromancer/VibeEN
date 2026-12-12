@@ -111,6 +111,9 @@ enum class DbFieldKind : std::uint8_t {
     LetterPages, // объект "controls" файла проекта: страницы сетки букв "letterPages" — по языку или свои, предпросмотр
     // --- раскладка (M16d)
     KeyBindings, // объект "controls" файла проекта: раскладка по умолчанию "bindings" и порог долгого нажатия
+    // --- подсказки кнопок (M16e)
+    ButtonPrompts, // объект "buttonPrompts" файла проекта: свой лист значков (картинка, клетка), предпросмотр всех
+                   // видов
 };
 
 struct DbField {
