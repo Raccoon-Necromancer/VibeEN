@@ -64,12 +64,12 @@ build\windows-msvc\player\Debug\rccfrg-editor.exe --project samples\demo
 
 ### Linux
 
-Нужны CMake 3.25+, Ninja, GCC 13+ или Clang 17+ и заголовки X11 и Wayland для SDL. Для Ubuntu 24.04:
+Нужны CMake 3.25+, Ninja, GCC 13+ или Clang 17+ и заголовки X11 и Wayland для SDL; заголовки libusb — для геймпадов Switch 2 по USB (без них SDL соберётся и без этой поддержки). Для Ubuntu 24.04:
 
 ```bash
 sudo apt-get install ninja-build libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
   libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev libegl-dev libdecor-0-dev \
-  libudev-dev libdbus-1-dev
+  libudev-dev libdbus-1-dev libusb-1.0-0-dev
 cmake --preset linux-debug
 cmake --build --preset linux-debug
 ctest --preset linux-debug
