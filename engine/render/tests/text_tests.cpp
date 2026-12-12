@@ -502,3 +502,36 @@ TEST_CASE("текст: обводка, тень и свечение SDF-текс
     REQUIRE(renderer.sprites.size() == 8);
     CHECK(renderer.sprites[0].sdfEdge > 0.0f);
 }
+
+TEST_CASE("встроенные объекты строки (M16e): ширина и перенос по словам их учитывают") {
+    auto font = loadTestFont();
+    // «Нажмите ▢, чтобы» — значок шириной 40 пикселей на месте U+FFFC.
+    const std::string text = "Нажмите " + std::string(kInlineObject) + ", чтобы";
+    const std::size_t at = text.find(kInlineObject);
+    const InlineObject objects[] = {{at, 40.0f}};
+
+    const float before = font->width("Нажмите ", 20);
+    const float after = font->width(", чтобы", 20);
+    CHECK(textWidth(*font, text, 20, objects) == doctest::Approx(before + 40.0f + after));
+    // Часть текста с байта base: объект — по смещению в целом тексте.
+    const std::string_view tail = std::string_view(text).substr(at);
+    CHECK(textWidth(*font, tail, 20, objects, at) == doctest::Approx(40.0f + after));
+    // Без объектов — как раньше.
+    CHECK(textWidth(*font, "слово", 20, {}) == doctest::Approx(font->width("слово", 20)));
+
+    const auto lines = [&](float maxWidth, float objectWidth) {
+        const InlineObject wide[] = {{at, objectWidth}};
+        std::vector<std::string> result;
+        for (const TextLineRange& line : wrapText(*font, text, 20, maxWidth, wide)) {
+            result.emplace_back(std::string_view(text).substr(line.begin, line.end - line.begin));
+        }
+        return result;
+    };
+    // Значок — часть слова «▢,»: широкий значок переносит слово целиком.
+    const float all = before + 40.0f + after;
+    CHECK(lines(all + 1.0f, 40.0f) == std::vector<std::string>{text});
+    // Значок шире на длину «, чтобы»: «Нажмите ▢,» уже не помещается, а «▢, чтобы» — ещё да.
+    REQUIRE(after <= before);
+    CHECK(lines(all + 1.0f, 40.0f + after) ==
+          std::vector<std::string>{"Нажмите", std::string(kInlineObject) + ", чтобы"});
+}

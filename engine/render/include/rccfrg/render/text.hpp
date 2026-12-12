@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -54,10 +55,29 @@ struct TextLineRange {
     friend bool operator==(const TextLineRange&, const TextLineRange&) = default;
 };
 
+// Встроенный объект строки (M16e): картинка шириной width пикселей на месте символа-заместителя kInlineObject (U+FFFC,
+// три байта UTF-8) с байта offset текста — значок кнопки в сообщении ([key=ok], ui/markup.hpp). Ширина строки и перенос
+// по словам считают заместитель этой шириной (он — часть слова, как буква); рисует картинку вызывающий, а текст —
+// кусками между заместителями (сам заместитель шрифтом не рисуется). Объекты — по возрастанию offset.
+struct InlineObject {
+    std::size_t offset = 0;
+    float width = 0.0f;
+
+    friend bool operator==(const InlineObject&, const InlineObject&) = default;
+};
+inline constexpr std::string_view kInlineObject = "\xEF\xBF\xBC";
+
 // Перенос по словам: строки не шире maxWidth пикселей при размере pixelSize. Строки рвутся
 // по '\n' и по обычным пробелам (неразрывный пробел U+00A0 не рвёт), пробелы на месте переноса
 // отбрасываются. Слово шире строки режется по символам. Пустой текст — одна пустая строка.
 [[nodiscard]] std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth);
+// То же со встроенными объектами (M16e): их ширина — из objects.
+[[nodiscard]] std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth,
+                                                  std::span<const InlineObject> objects);
+// Ширина строки utf8 (без '\n') со встроенными объектами; utf8 — часть текста с байта base (offset объектов — в целом
+// тексте, объекты вне строки не считаются).
+[[nodiscard]] float textWidth(Font& font, std::string_view utf8, int pixelSize, std::span<const InlineObject> objects,
+                              std::size_t base = 0);
 
 // Текст в проходе интерфейса: строки собираются шрифтом, глифы растеризуются по требованию
 // в атлас и рисуются обычными спрайтами с цветом в tint. Координаты и размеры — физические пиксели.
@@ -95,6 +115,11 @@ public:
     [[nodiscard]] float lineWidth(std::string_view utf8, int pixelSize) { return m_font->width(utf8, pixelSize); }
     [[nodiscard]] std::vector<TextLineRange> wrap(std::string_view utf8, int pixelSize, float maxWidth) {
         return wrapText(*m_font, utf8, pixelSize, maxWidth);
+    }
+    // Со встроенными объектами (M16e).
+    [[nodiscard]] std::vector<TextLineRange> wrap(std::string_view utf8, int pixelSize, float maxWidth,
+                                                  std::span<const InlineObject> objects) {
+        return wrapText(*m_font, utf8, pixelSize, maxWidth, objects);
     }
     [[nodiscard]] FontMetrics metrics(int pixelSize) { return m_font->metrics(pixelSize); }
 

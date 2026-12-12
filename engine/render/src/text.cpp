@@ -61,11 +61,30 @@ std::size_t utf8Length(unsigned char lead) noexcept {
     return 1;
 }
 
+// Ширина байтов [from, to) текста text: встроенные объекты (M16e) — своей шириной, текст между ними — шрифтом.
+float rangeWidth(Font& font, std::string_view text, std::size_t from, std::size_t to, int pixelSize,
+                 std::span<const InlineObject> objects) {
+    float width = 0.0f;
+    std::size_t pos = from;
+    for (const InlineObject& object : objects) {
+        if (object.offset < pos) {
+            continue;
+        }
+        if (object.offset >= to) {
+            break;
+        }
+        width += font.width(text.substr(pos, object.offset - pos), pixelSize) + object.width;
+        pos = std::min(to, object.offset + kInlineObject.size());
+    }
+    return width + font.width(text.substr(pos, to - pos), pixelSize);
+}
+
 // Перенос одного абзаца [begin, end) без '\n'.
 void wrapParagraph(Font& font, std::string_view text, std::size_t begin, std::size_t end, int pixelSize, float maxWidth,
-                   std::vector<TextLineRange>& lines) {
+                   std::span<const InlineObject> objects, std::vector<TextLineRange>& lines) {
     const auto width = [&](std::size_t from, std::size_t to) {
-        return font.width(text.substr(from, to - from), pixelSize);
+        return objects.empty() ? font.width(text.substr(from, to - from), pixelSize)
+                               : rangeWidth(font, text, from, to, pixelSize, objects);
     };
     std::size_t lineStart = begin;
     std::size_t lineEnd = begin; // конец последнего слова, уже принятого в строку
@@ -125,18 +144,38 @@ void wrapParagraph(Font& font, std::string_view text, std::size_t begin, std::si
 } // namespace
 
 std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth) {
+    return wrapText(font, utf8, pixelSize, maxWidth, {});
+}
+
+std::vector<TextLineRange> wrapText(Font& font, std::string_view utf8, int pixelSize, float maxWidth,
+                                    std::span<const InlineObject> objects) {
     std::vector<TextLineRange> lines;
     std::size_t start = 0;
     while (true) {
         const std::size_t newline = utf8.find('\n', start);
         const std::size_t end = newline == std::string_view::npos ? utf8.size() : newline;
-        wrapParagraph(font, utf8, start, end, pixelSize, maxWidth, lines);
+        wrapParagraph(font, utf8, start, end, pixelSize, maxWidth, objects, lines);
         if (newline == std::string_view::npos) {
             break;
         }
         start = newline + 1;
     }
     return lines;
+}
+
+float textWidth(Font& font, std::string_view utf8, int pixelSize, std::span<const InlineObject> objects,
+                std::size_t base) {
+    if (objects.empty()) {
+        return font.width(utf8, pixelSize);
+    }
+    // Объекты — по смещению в целом тексте; строка utf8 — его часть с байта base.
+    std::vector<InlineObject> local;
+    for (const InlineObject& object : objects) {
+        if (object.offset >= base && object.offset < base + utf8.size()) {
+            local.push_back({object.offset - base, object.width});
+        }
+    }
+    return rangeWidth(font, utf8, 0, utf8.size(), pixelSize, local);
 }
 
 TextRenderer::TextRenderer(Renderer& renderer, std::unique_ptr<Font> font, const GlyphAtlas::Config& atlas)
