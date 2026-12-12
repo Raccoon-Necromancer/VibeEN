@@ -10,6 +10,8 @@
 #include <rccfrg/core/vfs.hpp>
 #include <rccfrg/gameplay/events.hpp>
 #include <rccfrg/gameplay/party.hpp>
+#include <rccfrg/input/gamepad.hpp>
+#include <rccfrg/input/input.hpp>
 
 #include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_iostream.h>
@@ -54,8 +56,27 @@ PlayerFlow::PlayerFlow(Deps deps, std::string saveDirectory)
         [this](const gameplay::MapEntered& entered) { autosaveAfterTransfer(entered); });
     m_settingsChanged = core::events().subscribe<gameplay::SettingsChanged>(
         [this](const gameplay::SettingsChanged&) { applyVolume(); });
+    m_rumble = core::events().subscribe<gameplay::RumbleRequested>(
+        [this](const gameplay::RumbleRequested& request) { rumble(request); });
     m_deps.scripts.setSettings(&m_settings);
     loadSettings();
+}
+
+void PlayerFlow::rumble(const gameplay::RumbleRequested& request) {
+    // Вибрация (M16e): команда «Вибрация», удар в бою, input.rumble. Трясётся геймпад, а с экранным геймпадом — телефон
+    // (решение 17 M16); выключенная игроком — ничего. Только вывод: на ход игры не влияет.
+    const int ms = request.frames * 1000 / 60;
+    if (!m_settings.vibration) {
+        RCCFRG_LOG_INFO("input", "Вибрация: сила %d %%, %d мс — выключена в настройках", request.power, ms);
+        return;
+    }
+    const input::RumbleTarget target = m_deps.input != nullptr
+                                           ? m_deps.input->rumble(static_cast<float>(request.power) / 100.0f, ms)
+                                           : input::RumbleTarget::None;
+    const char* where = target == input::RumbleTarget::Gamepad ? "геймпад"
+                        : target == input::RumbleTarget::Phone ? "телефон"
+                                                               : "нечему вибрировать";
+    RCCFRG_LOG_INFO("input", "Вибрация: сила %d %%, %d мс — %s", request.power, ms, where);
 }
 
 void PlayerFlow::autosaveAfterTransfer(const gameplay::MapEntered& entered) {

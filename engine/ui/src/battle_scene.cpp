@@ -400,6 +400,12 @@ private:
                 m_cellFlash[target->index].start({230, 60, 50, 80}, kFlashFrames);
                 m_partyShake.start(5, 14);
                 playFile(screen, system.sounds.actorDamage, true);
+                if (system.rumbleOnHit && !event.mp) {
+                    // Удар по бойцу партии — вибрация (M16e): крит сильнее и дольше; включена ли она у игрока и
+                    // на чём — решает плеер.
+                    core::events().publish(
+                        gameplay::RumbleRequested{event.critical ? 100 : 60, event.critical ? 18 : 10});
+                }
             }
             if (target) {
                 // Крит — крупнее и жёлтым, MP — синим.

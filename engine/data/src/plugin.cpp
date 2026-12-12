@@ -46,8 +46,8 @@ constexpr std::string_view kRecordKeys[] = {"actor", "item",  "weapon", "armor",
                                             "skill", "state", "enemy",  "troop", "common-event"};
 
 constexpr PluginPermissionInfo kPermissions[] = {
-    {"state", 2},  {"inventory", 2}, {"party", 2},   {"storage", 2},
-    {"battle", 2}, {"screen", 4},    {"shaders", 4}, {"audio", 6},
+    {"state", 2},  {"inventory", 2}, {"party", 2}, {"storage", 2}, {"battle", 2},
+    {"screen", 4}, {"shaders", 4},   {"audio", 6}, {"input", 7},
 };
 
 constexpr std::string_view kShaderKindKeys[] = {"filter", "material"};

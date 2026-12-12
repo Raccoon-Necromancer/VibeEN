@@ -102,6 +102,8 @@ constexpr PluginApiEntry kLevel7[] = {
     {"input.triggered", K::Function, "", 7, 0, 1, "действие нажато в этом шаге"},
     {"input.longPressed", K::Function, "", 7, 0, 1, "долгое нажатие действия дошло до порога в этом шаге"},
     {"input.lastDevice", K::Function, "", 7, 0, 0, "последнее устройство: \"keyboard\", \"gamepad\", \"touch\""},
+    {"input.rumble", K::Function, "input", 7, 0, 2,
+     "вибрация (M16e): сила 1–100 %, время в шагах; геймпад или телефон"},
     {"screen.screenshot", K::Function, "screen", 7, 0, 0, "снимок кадра в user://screenshots/"},
 };
 

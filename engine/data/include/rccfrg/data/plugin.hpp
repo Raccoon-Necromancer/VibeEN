@@ -86,7 +86,7 @@ namespace rccfrg::data {
 // 6 — M15 (звук audio.*: музыка, фон, джинглы, звуки, разрешение audio; события musicChanged и jingleEnded);
 // 7 — M16 (запись ввода в собранной игре — возможность inputRecording; действия плагинов: поле манифеста "actions",
 // input.pressed, input.triggered, input.longPressed, input.lastDevice, событие deviceChanged; снимок кадра
-// screen.screenshot).
+// screen.screenshot; с M16e — вибрация input.rumble, разрешение input).
 inline constexpr int kPluginApiLevel = 7;
 // С какого уровня API — поле манифеста "actions" (M16d).
 inline constexpr int kPluginActionsApiLevel = 7;

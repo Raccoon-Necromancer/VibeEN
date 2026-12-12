@@ -14,7 +14,7 @@
 //   6 — M15: sound audio (music, ambience, jingles, sounds), the audio permission, events musicChanged and jingleEnded;
 //   7 — M16: input (actions — built-in ones and the plugin's own from the manifest field "actions", long press, the
 //       last device), the deviceChanged and textEntered events, frame screenshot screen.screenshot; the inputRecording
-//       feature.
+//       feature; vibration input.rumble, the input permission (M16e).
 // Functions of a feature switched off in the project (particles, weather, screen effects, lights, the clock, shaders)
 // do nothing and return undefined for a plugin of any level; a warning goes to the log once per function.
 // A function that lacks a permission from the manifest's "permissions" writes an error to the log and
@@ -577,8 +577,8 @@ declare module "rccfrg" {
      * Input (M16d): the step's actions — the same ones the game sees (by the player's layout; when a recording is
      * replayed — from the recording). An action is the ID of a built-in one: "up", "down", "left", "right", "ok",
      * "cancel", "menu", "dash", "pageUp", "pageDown" — or of a plugin action from the manifest field "actions":
-     * "camera.snap" (your own may go without the prefix: "snap"). An unknown one — RangeError. No permission.
-     * @since API 7
+     * "camera.snap" (your own may go without the prefix: "snap"). An unknown one — RangeError. No permission, except
+     * rumble (the input permission). @since API 7
      */
     export const input: {
         /** The action is pressed (held) on this step. @since API 7 */
@@ -592,6 +592,12 @@ declare module "rccfrg" {
         longPressed(action: string): boolean;
         /** The last device: keyboard, gamepad or the on-screen gamepad ("touch"). @since API 7 */
         lastDevice(): "keyboard" | "gamepad" | "touch";
+        /**
+         * Vibration, like the "Rumble" command (M16e): strength 1–100% (default 60), duration in steps 1–600 (20). The
+         * gamepad rumbles, or the phone when playing with the on-screen gamepad; nothing if the player switched it off.
+         * Does not wait. The input permission. @since API 7
+         */
+        rumble(power?: number, steps?: number): void;
     };
 }
 

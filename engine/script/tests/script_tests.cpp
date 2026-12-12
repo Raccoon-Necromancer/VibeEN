@@ -633,6 +633,35 @@ TEST_CASE("Плагин уровня 7: input — свои действия и �
     CHECK(shots == 1);
 }
 
+TEST_CASE("Плагин уровня 7: input.rumble — вибрация на шине, сила и время в пределах; без разрешения — нет (M16e)") {
+    Fixture f;
+    std::vector<gameplay::RumbleRequested> requests;
+    const core::Subscription subscription = core::events().subscribe<gameplay::RumbleRequested>(
+        [&](const gameplay::RumbleRequested& r) { requests.push_back(r); });
+    const data::PluginDef buzz = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "buzz", "api": 7,
+        "permissions": ["input"] })");
+    REQUIRE(f.loadPlugin(buzz, R"js(
+        import { commands, input } from "rccfrg";
+        commands.register("buzz.hit", () => { input.rumble(80, 30); input.rumble(); input.rumble(500, 0); return ""; });
+    )js"));
+    CHECK(f.run("buzz.hit") == "");
+    REQUIRE(requests.size() == 3);
+    CHECK(requests[0].power == 80);
+    CHECK(requests[0].frames == 30);
+    CHECK(requests[1].power == 60); // как у команды «Вибрация»
+    CHECK(requests[1].frames == 20);
+    CHECK(requests[2].power == 100);
+    CHECK(requests[2].frames == 1);
+
+    const data::PluginDef still = manifest(R"({ "format": "rccfrg.plugin", "version": 2, "id": "still", "api": 7 })");
+    REQUIRE(f.loadPlugin(still, R"js(
+        import { commands, input } from "rccfrg";
+        commands.register("still.hit", () => { input.rumble(50, 10); return "ok"; });
+    )js"));
+    CHECK(f.run("still.hit") == "ok");
+    CHECK(requests.size() == 3);
+}
+
 TEST_CASE("Плагин уровня 6: audio.setEffect — эффект на шинах мира, в current — эффекты; выключатель (M15c)") {
     Fixture f;
     auto system = rccfrg::audio::AudioSystem::create({.device = false});

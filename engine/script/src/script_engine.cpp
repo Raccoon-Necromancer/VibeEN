@@ -2105,6 +2105,18 @@ struct ScriptEngine::Impl {
         return JS_NewStringLen(ctx, name.data(), name.size());
     }
 
+    // input.rumble(power?, frames?) — вибрация (M16e), как команда «Вибрация»: сила 1–100 %, время в шагах. Трясётся
+    // геймпад, а с экранным геймпадом — телефон; выключенная игроком вибрация — ничего.
+    static JSValue inputRumble(Impl& /*self*/, JSContext* ctx, int argc, JSValueConst* argv) {
+        data::RumbleCommand rumble;
+        if (!optionalInt(ctx, argc, argv, 0, 1, 100, rumble.power, rumble.power) ||
+            !optionalInt(ctx, argc, argv, 1, 1, data::kMaxRumbleFrames, rumble.frames, rumble.frames)) {
+            return JS_EXCEPTION;
+        }
+        core::events().publish(gameplay::RumbleRequested{rumble.power, rumble.frames});
+        return JS_UNDEFINED;
+    }
+
     // screen.screenshot() — снимок кадра в user://screenshots/ (после отрисовки кадра; имя — в логе).
     static JSValue screenScreenshot(Impl& self, JSContext* /*ctx*/, int /*argc*/, JSValueConst* /*argv*/) {
         if (self.screenshot) {
@@ -2473,6 +2485,7 @@ struct ScriptEngine::Impl {
             {"input.triggered", inputTriggered},
             {"input.longPressed", inputLongPressed},
             {"input.lastDevice", inputLastDevice},
+            {"input.rumble", inputRumble},
             {"screen.screenshot", screenScreenshot},
         };
         const auto it = kFunctions.find(name);

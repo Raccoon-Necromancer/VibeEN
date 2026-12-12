@@ -131,6 +131,9 @@ public:
     [[nodiscard]] std::string recordingLabel() const override;
     void exportRecording() override;
 
+    // Текст интерфейса игры из таблицы строк ("str:…"), иначе по-русски (подписи строки подсказок окна сообщений).
+    [[nodiscard]] std::string term(std::string_view key, std::string_view fallback) const;
+
 private:
     // Прочитанное сохранение: снимок и файл без миниатюры (для записи ввода — снимок старта).
     struct LoadedFile {
@@ -156,6 +159,7 @@ private:
     // Вход на карту переходом (MapEntered с transfer) — автосохранение: снимок здесь, кодирование и запись — в фоне.
     // Миниатюра (M13a) снимается за пару кадров: снимок ждёт её (m_thumbnailWait) и уходит на кодирование с ней.
     void autosaveAfterTransfer(const gameplay::MapEntered& entered);
+    void rumble(const gameplay::RumbleRequested& request);
     // Миниатюра с подписью названия карты (шрифт — общий с интерфейсом: только главный поток); пустая — нет картинки.
     [[nodiscard]] render::Image captionedThumbnail(const render::Image& image, const std::string& mapName) const;
     // Отдать на кодирование снимок, ждущий миниатюры (уход в фон, выход): без неё.
@@ -171,10 +175,9 @@ private:
     InputRecording* m_recording = nullptr;
     bool m_recordingExport = false;
     std::string m_previousRecording; // файл записи прошлого запуска; пусто — нет
-    // Текст интерфейса игры из таблицы строк ("str:…"), иначе по-русски.
-    [[nodiscard]] std::string term(std::string_view key, std::string_view fallback) const;
     core::Subscription m_mapEntered; // автосохранение после перехода
     core::Subscription m_settingsChanged; // громкость
+    core::Subscription m_rumble; // вибрация (M16e)
 
     // Снимок для кодирования фоновой задачей: копия состояния, заголовок — на момент снимка.
     struct SnapshotJob {
