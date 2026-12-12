@@ -177,6 +177,14 @@ constexpr auto kBindableKeys = [] {
     return keys;
 }();
 
+constexpr auto kSystemKeyList = [] {
+    std::array<SDL_Scancode, std::size(kSystemKeys)> keys{};
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        keys[i] = kSystemKeys[i].key;
+    }
+    return keys;
+}();
+
 constexpr auto kBindableButtons = [] {
     std::array<PadButton, std::size(kButtons)> buttons{};
     for (std::size_t i = 0; i < buttons.size(); ++i) {
@@ -300,6 +308,10 @@ bool systemKey(SDL_Scancode key) noexcept {
 
 std::span<const SDL_Scancode> bindableKeys() noexcept {
     return kBindableKeys;
+}
+
+std::span<const SDL_Scancode> systemKeyList() noexcept {
+    return kSystemKeyList;
 }
 
 std::string keyLabel(SDL_Scancode key) {

@@ -473,10 +473,19 @@ std::uint64_t Input::keyboardHeld() const noexcept {
         }
         return actions;
     }
-    for (std::size_t key = 0; key < m_keys.size(); ++key) {
-        if (m_keys[key] && !m_suppressedKeys[key]) {
-            const auto scancode = static_cast<SDL_Scancode>(key);
-            actions |= systemKeyActions(scancode) | m_bindings.keyActions(scancode);
+    // Только клавиши, у которых могут быть действия: системные и переназначаемые.
+    const auto held = [this](SDL_Scancode key) {
+        const auto index = static_cast<std::size_t>(key);
+        return index < m_keys.size() && m_keys[index] && !m_suppressedKeys[index];
+    };
+    for (const SDL_Scancode key : systemKeyList()) {
+        if (held(key)) {
+            actions |= systemKeyActions(key);
+        }
+    }
+    for (const SDL_Scancode key : bindableKeys()) {
+        if (held(key)) {
+            actions |= m_bindings.keyActions(key);
         }
     }
     return actions;

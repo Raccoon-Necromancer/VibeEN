@@ -68,6 +68,8 @@ inline constexpr std::size_t kPadButtonCount = SDL_GAMEPAD_BUTTON_COUNT + 2;
 [[nodiscard]] bool systemKey(SDL_Scancode key) noexcept;
 // Клавиши, которые можно назначить, по порядку (для списков редактора).
 [[nodiscard]] std::span<const SDL_Scancode> bindableKeys() noexcept;
+// Системные клавиши — все (стрелки, Enter, Esc, «Назад», Menu, F3).
+[[nodiscard]] std::span<const SDL_Scancode> systemKeyList() noexcept;
 // Подпись клавиши на экране: буквы, цифры и знаки — по раскладке клавиатуры (SDL_GetKeyName), остальные — по-английски,
 // как на клавишах ("Space", "Left Shift", "Page Up", "Num 1").
 [[nodiscard]] std::string keyLabel(SDL_Scancode key);

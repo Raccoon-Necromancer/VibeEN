@@ -92,12 +92,10 @@ template <class M> bool omitted(const M& value, const M& fallback, const core::A
         return attributes.hasAbsent && static_cast<double>(value) == attributes.absentValue;
     } else if constexpr (std::is_same_v<M, bool>) {
         return attributes.omitDefault && value == fallback;
-    } else if constexpr (std::is_same_v<M, std::string>) {
-        return attributes.omitDefault && value.empty();
+    } else if constexpr (std::is_same_v<M, std::string> || VectorOf<M>::value) {
+        return attributes.omitDefault && value.empty(); // пустая строка или список
     } else if constexpr (OptionalOf<M>::value) {
         return !value.has_value();
-    } else if constexpr (VectorOf<M>::value) {
-        return attributes.omitDefault && value.empty();
     } else if constexpr (std::is_enum_v<M> || (core::Reflected<M> && std::equality_comparable<M>)) {
         return attributes.omitDefault && value == M{};
     } else {
